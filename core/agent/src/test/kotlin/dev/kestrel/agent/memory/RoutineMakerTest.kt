@@ -3,8 +3,10 @@ package dev.kestrel.agent.memory
 import dev.kestrel.agent.EndReason
 import dev.kestrel.agent.Harness
 import dev.kestrel.agent.Screens
+import dev.kestrel.agent.observe.Quoting
 import dev.kestrel.agent.port.Answer
 import dev.kestrel.agent.port.ConfirmEnd
+import dev.kestrel.agent.prompt.SystemPrompt
 import dev.kestrel.agent.testing.FakeMemory
 import dev.kestrel.agent.testing.FakeOwner
 import dev.kestrel.agent.testing.ScreenBuilder
@@ -59,8 +61,8 @@ class RoutineMakerTest {
 
     private val calls = mutableListOf<Boolean>()
 
-    private fun maker(model: ScriptedModel = ScriptedModel(emptyList()), owner: FakeOwner = FakeOwner(), store: FakeMemory = FakeMemory()) =
-        RoutineMaker(model, owner, store, Redactor(Vault()), onCall = { _, reply -> calls += reply != null }) { 1_000 }
+    private fun maker(model: ScriptedModel = ScriptedModel(emptyList()), owner: FakeOwner = FakeOwner(), store: FakeMemory = FakeMemory(), quoting: Quoting = Quoting.OFF) =
+        RoutineMaker(model, owner, store, Redactor(Vault()), quoting, onCall = { _, reply -> calls += reply != null }) { 1_000 }
 
     @Test
     fun aGoodTemplateMarksTheStepsThatDependOnItsSlots() {
@@ -107,6 +109,30 @@ class RoutineMakerTest {
         assertTrue(lines.joinToString("\n"), lines.none { it.startsWith("4. tap") })
     }
 
+    // Plan 6C: with datamarking the request marks the recorded labels and the screens' titles, and its system text explains
+    // the mark; the owner's request, the typed texts and the arguments stay as recorded, and the reply loses its marks
+    // before Kestrel checks it.
+    @Test
+    fun withDatamarkingTheLabelsAndTitlesAreMarkedAndTheReplyLosesItsMarks() = runTest {
+        val marked = template(
+            phrasings = listOf("send {contact} a\u02C6fixtures message that {text}", "tell {contact} in fixtures that {text}", "fixtures message to {contact} saying {text}"),
+        )
+        val model = ScriptedModel(listOf(buildJsonObject { put("tool", RoutineMaker.TOOL_NAME); put("arguments", marked) }))
+        val store = FakeMemory()
+
+        val result = maker(model, FakeOwner().apply { answers += Answer.Yes }, store, Quoting(marked = true)).save("Fixtures late", recording, "task-1-0a1b2c3d")
+
+        assertTrue(result is SaveResult.Saved)
+        val request = model.requests.single()
+        assertEquals(RoutineMaker.PROMPT + "\n" + SystemPrompt.MARKING, request.system)
+        val lines = ((request.messages.single() as ChatMessage.User).parts.single() as Part.Text).text.lines()
+        assertEquals("The owner's request: \"Send Ana a fixtures message that I'm late\"", lines[0])
+        assertTrue(lines[2], lines[2].startsWith("1. tap \"Ana\u02C6Petrović\" (ViewGroup) arguments {"))
+        assertTrue(lines[2], lines[2].endsWith("} → screen \"Ana\u02C6Petrović\""))
+        assertTrue(lines[3], lines[3].startsWith("2. type_text \"Your\u02C6code\u02C6[OTP_1]\" (EditText) text \"I'm late\" arguments {"))
+        assertEquals("send {contact} a fixtures message that {text}", store.routines.single().phrasings.first())
+    }
+
     @Test
     fun savingAsksTheVersatileModelOnceReadsThePhrasingsBackAndStoresAfterTheYes() = runTest {
         val model = ScriptedModel(listOf(buildJsonObject { put("tool", RoutineMaker.TOOL_NAME); put("arguments", template()) }))
@@ -144,7 +170,7 @@ class RoutineMakerTest {
         assertEquals(EndReason.FINISHED, report.end)
 
         // The task's vault is gone by now, and "Copy 483920" alone holds no keyword.
-        RoutineMaker(harness.model, harness.owner, harness.memory, Redactor(Vault())) { 0 }.save("copy code", report.recording!!, "task-1-0a1b2c3d")
+        RoutineMaker(harness.model, harness.owner, harness.memory, Redactor(Vault()), Quoting.OFF) { 0 }.save("copy code", report.recording!!, "task-1-0a1b2c3d")
 
         val text = ((harness.model.requests.last().messages.single() as ChatMessage.User).parts.single() as Part.Text).text
         assertFalse(text, text.contains("483920"))
@@ -199,7 +225,7 @@ class RoutineMakerTest {
         assertEquals(2, report.recording!!.steps.size)
 
         // `:app` asks after it has spoken the report (D23).
-        val saved = RoutineMaker(harness.model, harness.owner, harness.memory, Redactor(Vault())) { 0 }.offer(report.recording!!, "task-1-0a1b2c3d")
+        val saved = RoutineMaker(harness.model, harness.owner, harness.memory, Redactor(Vault()), Quoting.OFF) { 0 }.offer(report.recording!!, "task-1-0a1b2c3d")
         assertTrue(saved is SaveResult.Saved)
         assertEquals(listOf(RoutineMaker.OFFER, RoutineMaker.NAME_QUESTION), harness.owner.asked.take(2).map { it.first })
         assertEquals(listOf("Ana late"), harness.memory.routines.map { it.name })

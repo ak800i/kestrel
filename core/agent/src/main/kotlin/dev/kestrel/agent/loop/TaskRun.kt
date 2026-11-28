@@ -238,7 +238,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         ports.model.model.lightweight.unusable?.let { throw Ended(EndReason.MODEL_UNUSABLE, it) }
         val model = ports.model.model
         conversation = Conversation(
-            system = SystemPrompt.TEXT,
+            system = if (quoting.marked) SystemPrompt.MARKED else SystemPrompt.TEXT,
             tools = Tools.ALL,
             context = TaskText.context(task, settings.safety.testMode, context, redactor),
             task = TaskText.message(task, request, today(), safety.allowance, routineNote),
@@ -269,7 +269,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         }
         account(priced)
         val message = priced.response.message
-        when (val reply = ToolCalls.read(priced.response, observation.table, vault)) {
+        when (val reply = ToolCalls.read(priced.response, observation.table, vault, quoting)) {
             is Reply.Invalid -> {
                 conversation.add(Step(replies, message, reply.results, reprompt = reply.reprompt))
                 pendingPrompt = (reply.results.map { it.text.text } + listOfNotNull(reply.reprompt?.text)).joinToString("\n")
@@ -338,7 +338,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
             handle(escalation.invalid(progress))
             return
         }
-        if (done.executed) record(message, reply, target, signature, failed)
+        if (done.executed) record(reply, target, signature, failed)
         // update_checklist neither makes progress nor counts as a step without progress (design 7.2 of sub-project 7).
         if (!done.counted) return
         progress.record(done.tool, done.outcome, done.target?.key, signature, done.data?.text, added = done.progress == true)
@@ -349,13 +349,14 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
 
     // The task's record for routines (D23), the labels that its steps acted on, for route notes (D22), and the apps that
     // they acted in, for the command's record (design 8.1 of sub-project 7).
-    private suspend fun record(message: ChatMessage.Assistant, reply: Reply.Act, target: TableEntry?, before: Signature, failed: Boolean) {
+    private suspend fun record(reply: Reply.Act, target: TableEntry?, before: Signature, failed: Boolean) {
         val call = reply.call
         if (call is AgentCall.TypeText && Vault.PLACEHOLDER.containsMatchIn(call.text)) typedSecret = true
         if (failed || reply.name in UNRECORDED) return
         memory.acted(target?.packageName, target?.label)
         target?.packageName?.let { trace.acted(it) }
-        val arguments = message.toolCalls.firstOrNull { it.id == reply.callId }?.arguments
+        // As Kestrel read them, without datamarking's marks (design D13 of sub-project 6).
+        val arguments = reply.arguments
         recorded += RoutineStep(
             tool = reply.name,
             key = target?.key,
@@ -365,7 +366,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
             label = target?.shownLabel?.let(quoting::unmarked),
             className = target?.className,
             packageName = target?.packageName,
-            category = (arguments?.get("category") as? JsonPrimitive)?.content,
+            category = (arguments["category"] as? JsonPrimitive)?.content,
             before = before,
             after = observation.signature,
             title = observation.title,

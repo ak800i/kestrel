@@ -17,6 +17,7 @@ import dev.kestrel.providers.client.PricedResponse
 import dev.kestrel.providers.cost.Cost
 import dev.kestrel.providers.http.ProviderError
 import dev.kestrel.providers.http.ProviderException
+import dev.kestrel.agent.observe.Quoting
 import dev.kestrel.providers.profiles.ModelRole
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -53,7 +54,9 @@ import kotlinx.serialization.json.put
  * task with [MISMATCH], which names no text. When the script is used up, the model fails the task with [USED_UP].
  * The model refuses a script with a key that it does not know, or with a `requires` or `refuses` that is not a list of
  * texts, when it is made (an [InvalidScript] that names the reply and the key, never a text), so that a typo stops a dry
- * run before it starts rather than letting its check pass without checking. toString prints only counts.
+ * run before it starts rather than letting its check pass without checking. It reads a request's texts as a model does,
+ * with each datamarking mark as a space (design D13 of sub-project 6), for its targets and for `requires` and `refuses`.
+ * toString prints only counts.
  */
 class ScriptedModel(
     replies: List<JsonObject>,
@@ -89,7 +92,7 @@ class ScriptedModel(
 
     /** [reply] when [request] holds each of its `requires` and none of its `refuses`, else a fail call with [MISMATCH]. */
     private fun matching(reply: JsonObject, request: ChatRequest): JsonObject {
-        val texts = listOfNotNull(request.context) + texts(request)
+        val texts = (listOfNotNull(request.context) + texts(request)).map { read(it) }
         fun named(key: String): List<String> = (reply[key] as? JsonArray).orEmpty().map { it.jsonPrimitive.content }
         fun held(text: String) = texts.any { text in it }
         return if (named("requires").all(::held) && named("refuses").none(::held)) reply else fail(MISMATCH)
@@ -143,7 +146,7 @@ class ScriptedModel(
             val lines = LINE.findAll(text).toList()
             if (lines.isEmpty()) continue
             val line = lines.firstOrNull { match ->
-                val shown = unescape(match.groupValues[3])
+                val shown = read(unescape(match.groupValues[3]))
                 (if (label != null) shown == label else shown.contains(contains!!, ignoreCase = true)) &&
                     (className == null || match.groupValues[2].contains(className, ignoreCase = true))
             } ?: throw IllegalStateException("The newest observation has no element for the script's target")
@@ -225,6 +228,9 @@ class ScriptedModel(
         }
 
         private fun unescape(text: String): String = text.replace("\\\"", "\"").replace("\\\\", "\\")
+
+        /** [text] as a model reads it: datamarking's marks as spaces. */
+        private fun read(text: String): String = text.replace(Quoting.MARK, ' ')
     }
 }
 

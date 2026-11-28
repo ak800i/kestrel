@@ -1,12 +1,16 @@
 package dev.kestrel.agent
 
+import dev.kestrel.agent.goal.TraceEntry
 import dev.kestrel.agent.loop.ScreenSteps
 import dev.kestrel.agent.loop.TaskRun
 import dev.kestrel.agent.loop.TaskText
 import dev.kestrel.agent.memory.RouteNote
 import dev.kestrel.agent.port.ActionOutcome
 import dev.kestrel.agent.port.Answer
+import dev.kestrel.agent.observe.Quoting
 import dev.kestrel.agent.port.ConfirmEnd
+import dev.kestrel.agent.port.DataField
+import dev.kestrel.agent.port.DataLine
 import dev.kestrel.agent.port.DataResult
 import dev.kestrel.agent.port.Gate
 import dev.kestrel.agent.port.HandOverEnd
@@ -15,8 +19,10 @@ import dev.kestrel.agent.port.OcrLine
 import dev.kestrel.agent.port.Press
 import dev.kestrel.agent.port.ScreenAction
 import dev.kestrel.agent.port.TaskLog
+import dev.kestrel.agent.prompt.SystemPrompt
 import dev.kestrel.agent.testing.ScreenBuilder
 import dev.kestrel.agent.testing.ScriptedModel.Companion.call
+import dev.kestrel.agent.tools.Tools
 import dev.kestrel.providers.chat.ChatMessage
 import dev.kestrel.safety.AgentFreeApps
 import dev.kestrel.safety.HandOverKind
@@ -27,6 +33,7 @@ import dev.kestrel.screen.model.ScreenSnapshot
 import dev.kestrel.screen.model.WindowKind
 import dev.kestrel.screen.model.WindowSummary
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -85,6 +92,44 @@ class AgentTest {
         assertEquals(1, report.confirmed)
         assertEquals(0, report.unconfirmed)
         assertEquals(0, report.beforeTestMode)
+    }
+
+    // Design D13 of sub-project 6: with datamarking the model reads marked data, and Kestrel types, reports, logs, records
+    // and keeps everything without the marks.
+    @Test
+    fun withDatamarkingTheModelReadsMarkedTextAndKestrelKeepsNothingMarked() = runTest {
+        val harness = Harness(Screens.chat("Ana Petrović", "Hi"), listOf(
+            call("list_sms", null, null, null, "limit" to 1),
+            call("type_text", "Type a message…", null, null, "text" to "I'm\u02C6late", "reason" to "write\u02C6it", "category" to "typing_request"),
+            call("tap", "Send", "Button", null, "reason" to "send it", "category" to "sending"),
+            finish("Sent\u02C6to Ana.", "I'm late"),
+        ), settings = AgentSettings(safety = SafetySettings(testMode = false), datamarking = true))
+        harness.data.answer("list_sms", DataResult.Ok(listOf(DataLine("SMS 1", listOf(DataField("from", "Ana Test"), DataField("body", "Running late"))))))
+        harness.screen.onTap("Send", Screens.chat("Ana Petrović", "Hi", "I'm late"))
+        harness.owner.confirms += ConfirmEnd.YES
+
+        val report = harness.run("Send Ana a message that I'm late")
+
+        assertEquals(EndReason.FINISHED, report.end)
+        assertEquals(SystemPrompt.MARKED, harness.model.requests.first().system)
+        val first = harness.requestText(0)
+        assertTrue(first, "Screen: \"Ana\u02C6Petrović\"" in first)
+        assertTrue(first, "hint \"Type\u02C6a\u02C6message…\"" in first)
+        // The owner's own words are never marked.
+        assertTrue(first, OwnerLines.task("Send Ana a message that I'm late") in first)
+        assertTrue(harness.requestText(1), "from: \"Ana\u02C6Test\" · body: \"Running\u02C6late\"" in harness.requestText(1))
+        assertEquals("I'm late", harness.screen.actions.filterIsInstance<ScreenAction.SetText>().single().text)
+        assertEquals("Sent to Ana.", report.summary)
+        assertEquals(listOf("Sent to Ana Petrović on Kestrel fixtures."), report.sends)
+        assertTrue(report.ledger.toString(), "typed into \"Type a message…\"" in report.ledger)
+        // The command's record keeps the data note without marks; a later command marks it by its own setting.
+        assertEquals("SMS 1 · from: \"Ana Test\" · body: \"Running late\"", harness.goal.traces.filterIsInstance<TraceEntry.Data>().single().text)
+        val typed = report.recording!!.steps.single { it.tool == Tools.TYPE_TEXT }
+        assertEquals("\"Type a message…\"", typed.label)
+        assertEquals(JsonPrimitive("I'm late"), typed.arguments!!["text"])
+        // The activity log's own lines are unmarked; the prompt's entries keep what the model got.
+        assertTrue(harness.log.texts(TaskLog.Kind.ACTION).none { Quoting.MARK in it })
+        assertTrue(harness.log.texts(TaskLog.Kind.PROMPT).any { Quoting.MARK in it })
     }
 
     @Test

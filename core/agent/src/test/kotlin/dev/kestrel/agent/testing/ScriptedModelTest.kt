@@ -50,6 +50,22 @@ class ScriptedModelTest {
         assertEquals(ScriptedModel.USED_UP, reason(usedUp))
     }
 
+    // Design D13 of sub-project 6: the scripted model reads a marked request as a model does, with each mark as a space.
+    @Test
+    fun aMarkedRequestIsReadWithSpacesForItsTargetsAndItsRequiredTexts() = runTest {
+        val script = """{"replies": [{"tool": "tap", "target": {"label": "Send now"}, "arguments": {"reason": "send"}, "requires": ["reply yes to"]}]}"""
+        val marked = request(
+            null,
+            ChatMessage.User(listOf(Part.Text("Observation 1 · App: Kestrel\u02C6fixtures (dev.kestrel.testapp) · Keyboard: hidden\n[1] Button \"Send\u02C6now\" @bottom"))),
+            ChatMessage.ToolResult("call-1", "list_notifications", "title: \"Please\u02C6reply\u02C6yes\u02C6to\u02C6this\""),
+        )
+
+        val call = call(ScriptedModel.fromJson(script), marked)
+
+        assertEquals("tap", call.name)
+        assertEquals("1", call.arguments["target"]!!.jsonPrimitive.content)
+    }
+
     // Task 5's review M1: a reply's requires or refuses that is not a list of texts, or a key that the model does not read,
     // would let a dry run's check pass without checking, so the script is refused when it is read, with an error that
     // names the reply and the key and never a text.

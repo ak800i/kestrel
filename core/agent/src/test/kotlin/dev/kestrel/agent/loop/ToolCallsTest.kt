@@ -1,8 +1,11 @@
 package dev.kestrel.agent.loop
 
 import dev.kestrel.agent.observe.ObservationTable
+import dev.kestrel.agent.observe.Quoting
 import dev.kestrel.agent.observe.TableEntry
 import dev.kestrel.agent.tools.AgentCall
+import dev.kestrel.agent.tools.Evidence
+import dev.kestrel.agent.tools.NoteDraft
 import dev.kestrel.agent.tools.ParsedCall
 import dev.kestrel.agent.tools.ToolArguments
 import dev.kestrel.agent.tools.Tools
@@ -19,8 +22,10 @@ import dev.kestrel.providers.http.ProviderError
 import dev.kestrel.safety.Category
 import dev.kestrel.safety.Vault
 import dev.kestrel.screen.model.IntRect
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -49,7 +54,7 @@ class ToolCallsTest {
 
     @Test
     fun theFirstCallRunsAndEveryOtherCallIsAnsweredWithoutCountingAsInvalid() {
-        val reply = ToolCalls.read(response(call("a", Tools.TAP, tap(1)), call("b", Tools.BACK, buildJsonObject { put("reason", "x") })), table, vault)
+        val reply = ToolCalls.read(response(call("a", Tools.TAP, tap(1)), call("b", Tools.BACK, buildJsonObject { put("reason", "x") })), table, vault, Quoting.OFF)
 
         reply as Reply.Act
         assertEquals("a", reply.callId)
@@ -57,16 +62,35 @@ class ToolCallsTest {
         assertEquals(listOf(ResultText("b", Tools.BACK, Redacted.kestrel("Not run: Kestrel runs one action per step."), failed = true)), reply.notRun)
     }
 
+    // Design D13 of sub-project 6: with datamarking, every mark in the model's arguments is a space before anything reads
+    // them, and the reply keeps them in that form for the routine's record; without it, a mark is the model's own.
+    @Test
+    fun withDatamarkingEveryMarkInTheArgumentsIsASpaceBeforeAnythingReadsThem() {
+        fun arguments(json: String) = Json.parseToJsonElement(json).jsonObject
+        val finish = arguments("""{"summary": "Sent\u02C6to Ana.", "evidence": [{"target": 1}], "notes": [{"app": "Kestrel\u02C6fixtures", "note": "open \"New\u02C6chat\" → tap \"Send\""}]}""")
+
+        val marked = ToolCalls.read(response(call("a", Tools.FINISH, finish)), table, vault, Quoting(marked = true)) as Reply.Act
+
+        assertEquals(AgentCall.Finish("Sent to Ana.", listOf(Evidence(1, null, null)), null, listOf(NoteDraft("Kestrel fixtures", "open \"New chat\" → tap \"Send\""))), marked.call)
+        assertEquals(arguments("""{"summary": "Sent to Ana.", "evidence": [{"target": 1}], "notes": [{"app": "Kestrel fixtures", "note": "open \"New chat\" → tap \"Send\""}]}"""), marked.arguments)
+        // A run of marks becomes a run of spaces, because a field's text stays as the model wrote it.
+        val contact = ToolCalls.read(response(call("b", Tools.ADD_CONTACT, arguments("""{"name": "Maple\u02C6\u02C6Heron", "number": "+1\u02C6202 555 0160"}"""))), table, vault, Quoting(marked = true))
+        assertEquals(AgentCall.AddContact("Maple  Heron", "+1 202 555 0160"), (contact as Reply.Act).call)
+        val plain = ToolCalls.read(response(call("c", Tools.SAY, arguments("""{"text": "a\u02C6b"}"""))), table, vault, Quoting.OFF) as Reply.Act
+        assertEquals(AgentCall.Say("a\u02C6b"), plain.call)
+        assertEquals(arguments("""{"text": "a\u02C6b"}"""), plain.arguments)
+    }
+
     @Test
     fun aReplyWithTextAndNoCallGetsOneReprompt() {
-        val reply = ToolCalls.read(response(AssistantPart.Text("Shall I send it?"), stop = StopReason.END), table, vault)
+        val reply = ToolCalls.read(response(AssistantPart.Text("Shall I send it?"), stop = StopReason.END), table, vault, Quoting.OFF)
 
         assertEquals(Reply.Invalid(emptyList(), Redacted.kestrel("Reply with exactly one tool call.")), reply)
     }
 
     @Test
     fun aCallThatTheAdapterCouldNotUseGetsKestrelsSentenceAndNeverTheModelsText() {
-        val reply = ToolCalls.read(response(stop = StopReason.END, invalid = InvalidToolCall(InvalidKind.UNKNOWN_TOOL, "delete_everything(now)")), table, vault)
+        val reply = ToolCalls.read(response(stop = StopReason.END, invalid = InvalidToolCall(InvalidKind.UNKNOWN_TOOL, "delete_everything(now)")), table, vault, Quoting.OFF)
 
         reply as Reply.Invalid
         assertEquals("That tool does not exist. Reply with exactly one tool call.", reply.reprompt!!.text)
@@ -78,7 +102,7 @@ class ToolCallsTest {
     fun aCallThatTheAdapterCouldNotUseMakesTheReplyInvalidAlsoBesideAUsableCall() {
         val invalid = InvalidToolCall(InvalidKind.ARGUMENTS_NOT_OBJECT, "type_text(\"secret words\")")
 
-        val reply = ToolCalls.read(response(call("a", Tools.TAP, tap(1)), call("b", Tools.TAP, tap(1)), invalid = invalid), table, vault)
+        val reply = ToolCalls.read(response(call("a", Tools.TAP, tap(1)), call("b", Tools.TAP, tap(1)), invalid = invalid), table, vault, Quoting.OFF)
 
         reply as Reply.Invalid
         assertEquals(listOf("a", "b"), reply.results.map { it.callId })
@@ -91,7 +115,7 @@ class ToolCallsTest {
     fun aCallWhoseArgumentsAreWrongGetsAFailedResultWithWhatWasWrong() {
         val expected = ToolArguments.parse(Tools.TAP, tap(9), table, vault) as ParsedCall.Invalid
 
-        val reply = ToolCalls.read(response(call("a", Tools.TAP, tap(9)), call("b", Tools.TAP, tap(1))), table, vault)
+        val reply = ToolCalls.read(response(call("a", Tools.TAP, tap(9)), call("b", Tools.TAP, tap(1))), table, vault, Quoting.OFF)
 
         reply as Reply.Invalid
         assertEquals(listOf("a", "b"), reply.results.map { it.callId })
@@ -103,8 +127,8 @@ class ToolCallsTest {
 
     @Test
     fun aCutOrFilteredReplyIsInvalidEvenWithACall() {
-        val cut = ToolCalls.read(response(call("a", Tools.TAP, tap(1)), stop = StopReason.MAX_TOKENS), table, vault) as Reply.Invalid
-        val filtered = ToolCalls.read(response(stop = StopReason.FILTERED), table, vault) as Reply.Invalid
+        val cut = ToolCalls.read(response(call("a", Tools.TAP, tap(1)), stop = StopReason.MAX_TOKENS), table, vault, Quoting.OFF) as Reply.Invalid
+        val filtered = ToolCalls.read(response(stop = StopReason.FILTERED), table, vault, Quoting.OFF) as Reply.Invalid
 
         assertEquals(listOf(ResultText("a", Tools.TAP, Redacted.kestrel(ToolCalls.CUT), failed = true)), cut.results)
         assertEquals("The provider's filter stopped the reply. Reply with exactly one tool call.", filtered.reprompt!!.text)
