@@ -163,8 +163,11 @@ internal class VoiceHooks(private val graph: AppGraph) {
         // Plan 4D: Kestrel hears this text, so a phone never gets "yes, call" (process rule 10).
         if (refused(text, Build.HARDWARE)) throw HookError(YES_CALL_REFUSED)
         val samples = try {
-            // Without variation, the voice says a text the same way every time.
-            graph.voice.synthesizer(VoiceOptions(variation = 0f)).use { voice -> ClipMicrophone.speech(voice, text) }
+            // Without variation, the voice says a text the same way every time. Its memory goes back after it closes, as
+            // after every close of speech engines (section 8.5).
+            graph.engineMemory.releasing {
+                graph.voice.synthesizer(VoiceOptions(variation = 0f)).use { voice -> ClipMicrophone.speech(voice, text) }
+            }
         } catch (e: ModelsNotReadyException) {
             throw HookError("the voice model is missing; run scripts\\push-models.ps1")
         }

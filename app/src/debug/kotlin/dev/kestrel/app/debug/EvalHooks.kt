@@ -87,7 +87,8 @@ internal class EvalHooks(private val graph: AppGraph, private val context: Conte
             else -> throw HookError("add --es voice with piper or kokoro")
         }
         val samples = voiceLock.withLock {
-            val current = voice?.takeIf { voiceChoice == choice } ?: run {
+            // The memory of the voice that closes, or of a load that failed, goes back to the system (section 8.5).
+            val current = voice?.takeIf { voiceChoice == choice } ?: graph.engineMemory.releasing {
                 voice?.close()
                 voice = null
                 val loaded = try {
@@ -108,8 +109,10 @@ internal class EvalHooks(private val graph: AppGraph, private val context: Conte
 
     private suspend fun closeVoice(): String {
         voiceLock.withLock {
-            voice?.close()
-            voice = null
+            graph.engineMemory.releasing {
+                voice?.close()
+                voice = null
+            }
         }
         return "closed the voice"
     }
@@ -213,14 +216,16 @@ internal class EvalHooks(private val graph: AppGraph, private val context: Conte
                         // Only the class, never a message (section 13.5).
                         Evaluation.Failed(e.javaClass.simpleName)
                     }
-                    synchronized(lock) {
+                    val unwanted = synchronized(lock) {
                         // A close, or a newer load after it, came first.
                         if ((evaluation as? Evaluation.Loading)?.job === self) {
                             evaluation = loaded
+                            null
                         } else {
-                            (loaded as? Evaluation.Ready)?.close()
+                            loaded as? Evaluation.Ready
                         }
                     }
+                    unwanted?.let { graph.engineMemory.releasing { it.close() } }
                 },
             )
         }
@@ -229,17 +234,21 @@ internal class EvalHooks(private val graph: AppGraph, private val context: Conte
 
     // The words come first, so that a cancellation while they are read leaves no engine open; VoiceEngines closes an
     // engine whose load a cancellation drops. The words are those of Kestrel's voice session: "Kestrel" and the names of
-    // the apps. A failed read of the names leaves "Kestrel" alone, and nothing is logged.
+    // the apps. A failed read of the names leaves "Kestrel" alone, and nothing is logged. After a load that failed, the
+    // memory of what it loaded and closed goes back to the system (section 8.5).
     private suspend fun loadEngines(): Evaluation.Ready {
         val words = BoostWordSource(LauncherAppLabels(context)) { _, _ -> }.words()
-        val detector = graph.voice.speechDetector()
+        var detector: SpeechDetector? = null
         var recognizer: Recognizer? = null
         try {
+            detector = graph.voice.speechDetector()
             recognizer = graph.voice.recognizer()
             return Evaluation.Ready(recognizer, detector, words, recognizer.keptBoostWords(words))
         } catch (e: Throwable) {
-            recognizer?.close()
-            detector.close()
+            graph.engineMemory.releasing {
+                recognizer?.close()
+                detector?.close()
+            }
             throw e
         }
     }
@@ -248,7 +257,7 @@ internal class EvalHooks(private val graph: AppGraph, private val context: Conte
         // After an evaluation that runs, which uses the engines.
         val closing = evaluationLock.withLock { synchronized(lock) { evaluation.also { evaluation = null } } }
         when (closing) {
-            is Evaluation.Ready -> closing.close()
+            is Evaluation.Ready -> graph.engineMemory.releasing { closing.close() }
             is Evaluation.Loading -> closing.job.cancel()
             else -> Unit
         }

@@ -244,7 +244,8 @@ class StoredSettingsData(private val graph: AppGraph, private val context: Conte
             }
             null
         } ?: withContext(Dispatchers.IO) {
-            try {
+            // The memory goes back also after a load that failed, and when the owner left the page.
+            graph.engineMemory.releasing {
                 graph.voice.synthesizer(options.options()).use { voice ->
                     val player = VoicePlayer(context, voice)
                     try {
@@ -255,9 +256,6 @@ class StoredSettingsData(private val graph: AppGraph, private val context: Conte
                         withContext(NonCancellable) { player.close() }
                     }
                 }
-            } finally {
-                // Also after a load that failed, and when the owner left the page.
-                withContext(NonCancellable) { graph.engineMemory.enginesClosed() }
             }
         }
         check(spoke != Spoke.REFUSED) { "Android refused the audio" }

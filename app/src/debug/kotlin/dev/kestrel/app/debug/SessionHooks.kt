@@ -277,7 +277,9 @@ internal class SessionHooks(private val graph: AppGraph, private val context: Co
             echo = Echo.Playing
             graph.scope.launch {
                 val ended = try {
-                    Echo.Ended(echo(text, choice), null)
+                    // The voice's and the spotter's memory goes back after they close, as after every close of speech
+                    // engines (section 8.5).
+                    Echo.Ended(graph.engineMemory.releasing { echo(text, choice) }, null)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: HookError) {

@@ -1,8 +1,12 @@
 package dev.kestrel.app.listen
 
 import dev.kestrel.voice.NativeMemory
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.coroutines.EmptyCoroutineContext
 
@@ -11,11 +15,12 @@ class EngineMemoryTest {
     private val reports = mutableListOf<Pair<String, Throwable>>()
     private var purges = 0
     private var failure: Throwable? = null
+    private var taken = NativeMemory.Purge.ALL
     private val memory = EngineMemory(
         purge = {
             purges++
             failure?.let { throw it }
-            NativeMemory.Purge.ALL
+            taken
         },
         context = EmptyCoroutineContext,
         report = { what, error -> reports += what to error },
@@ -44,5 +49,31 @@ class EngineMemoryTest {
         memory.enginesClosed()
 
         assertEquals(listOf("Releasing the engines' memory", "Releasing the engines' memory"), reports.map { it.first })
+    }
+
+    @Test
+    fun aPurgeThatTheAllocatorRefusesIsReportedByAClassOfItsOwn() = runTest {
+        taken = NativeMemory.Purge.REFUSED
+        memory.enginesClosed()
+
+        assertEquals("Releasing the engines' memory", reports.single().first)
+        assertTrue(reports.single().second is PurgeRefusedException)
+    }
+
+    @Test
+    fun releasingPurgesAfterItsBlockAlsoWhenTheBlockFailsOrItsCallerIsCancelled() = runTest {
+        assertEquals("spoke", memory.releasing { "spoke" })
+        assertEquals(1, purges)
+
+        val failed = runCatching { memory.releasing { error("The voice did not load") } }
+        assertTrue(failed.exceptionOrNull() is IllegalStateException)
+        assertEquals(2, purges)
+
+        val loading = CompletableDeferred<Unit>()
+        val caller = launch { memory.releasing { loading.await() } }
+        runCurrent()
+        caller.cancel()
+        runCurrent()
+        assertEquals(3, purges)
     }
 }
