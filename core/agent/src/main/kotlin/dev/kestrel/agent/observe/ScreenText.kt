@@ -64,7 +64,10 @@ object ScreenText {
         return text.substring(0, end).trimEnd() + "…"
     }
 
-    fun quote(text: String, limit: Int): String = "\"" + escape(cut(text, limit)) + "\""
+    fun quote(text: String, limit: Int): String = "\"" + bare(text, limit) + "\""
+
+    /** [text] cut at [limit] and escaped, without quotes: an app's label, which a header and a result line show unquoted. */
+    fun bare(text: String, limit: Int): String = escape(cut(text, limit))
 
     /**
      * [text] quoted and escaped, but never cut: the owner's own words, whose length his input bounds (design 7.3 of

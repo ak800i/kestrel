@@ -43,7 +43,8 @@ internal object ContextRules {
     private val PICKER_WORDS = setOf("search", "pretraga", "trazi", "back", "close", "nazad", "zatvori", "navigate up")
     private val CLEAR_COMPANIONS = setOf("text", "search", "query")
     private val TAB_CLASSES = listOf("TabLayout", "TabWidget", "TabRow", "TabView", "Tab")
-    private val RECIPIENT_FIELDS = setOf("to", "cc", "bcc")
+    /** The names of an e-mail's recipient fields, folded; [SelfChats] and [ConfirmationBuilder] read a field's words by them too. */
+    internal val RECIPIENT_FIELDS = setOf("to", "cc", "bcc")
 
     /** A page's heading by the title's rules 1 to 3, never the window's title (design D13). */
     fun heading(snapshot: ScreenSnapshot, window: WindowSummary): String? = ScreenTitle.of(snapshot, window, appLabel = null)
@@ -97,10 +98,16 @@ internal object ContextRules {
     fun recipientFields(snapshot: ScreenSnapshot, windowId: Int): List<Int> =
         snapshot.elements.indices.filter { snapshot.elements[it].windowId == windowId && isRecipientField(snapshot.elements[it]) }
 
-    fun isRecipientField(element: ScreenElement): Boolean {
-        val id = ScreenTree.idName(element.viewId)?.lowercase()
-        val hint = (element.hint ?: element.label)?.trim()?.lowercase()
-        return element.editable && (id in RECIPIENT_FIELDS || hint in RECIPIENT_FIELDS)
+    fun isRecipientField(element: ScreenElement): Boolean = recipientKind(element) != null
+
+    /**
+     * The recipient field that [element] is, `to`, `cc` or `bcc`: an editable field whose view ID or else whose hint (or
+     * label) folds to one of them; null for any other element.
+     */
+    fun recipientKind(element: ScreenElement): String? {
+        if (!element.editable) return null
+        return listOf(ScreenTree.idName(element.viewId), element.hint ?: element.label)
+            .firstNotNullOfOrNull { name -> name?.let(Normalizer::normalize)?.takeIf { it in RECIPIENT_FIELDS } }
     }
 
     /**
@@ -148,7 +155,7 @@ internal object ContextRules {
         val names = listOf(element.label, element.hint, element.contentDescription, ScreenTree.idName(element.viewId)?.replace('_', ' '))
         if (element.editable && names.any { LabelWords.holdsWord(it, CREDENTIAL_WORDS) }) return true
         val inWindow = snapshot.elements.filter { it.windowId == element.windowId }
-        if (inWindow.any { ScreenTree.idName(it.viewId)?.lowercase()?.let { id -> "biometric" in id || "autofill" in id } == true }) return true
+        if (inWindow.any { ScreenTree.idName(it.viewId)?.let(Normalizer::normalize)?.let { id -> "biometric" in id || "autofill" in id } == true }) return true
         return window != null && LabelWords.holdsWord(heading(snapshot, window), CREDENTIAL_PAGES)
     }
 

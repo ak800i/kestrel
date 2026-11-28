@@ -44,6 +44,12 @@ class AgentFreeAppsTest {
         assertFalse(AgentFreeApps.suggests("Telegram"))
     }
 
+    // Design D13 of sub-project 6: a model reads "mBa\u02C6nking" as "mBanking", and so does the check.
+    @Test
+    fun datamarkingsMarkInsideALabelHidesNoSuggestion() {
+        assertTrue(AgentFreeApps.suggests("mBa\u02C6nking"))
+    }
+
     @Test
     fun aPlayServicesWindowInFrontOrOverHalfTheScreenIsHandedOver() {
         val app = TestScreen()

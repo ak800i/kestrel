@@ -389,7 +389,7 @@ class ObservationBuilder(
      */
     private fun appText(label: String?, packageName: String?): String {
         val name = label?.trim()?.takeIf { it.isNotEmpty() }?.let { quoting.bare(it, ScreenText.LABEL_LIMIT) }
-        val pkg = packageName?.let { ScreenText.escape(ScreenText.cut(it, ScreenText.LABEL_LIMIT)) }
+        val pkg = packageName?.let { ScreenText.bare(it, ScreenText.LABEL_LIMIT) }
         return when {
             name != null && pkg != null -> "$name ($pkg)"
             else -> name ?: pkg ?: "none"

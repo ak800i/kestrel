@@ -33,7 +33,8 @@ object EmergencyGuard {
     val CONTACTS_PACKAGES: Set<String> = setOf("com.android.contacts", "com.google.android.contacts", "com.samsung.android.app.contacts")
 
     private val EMERGENCY_WORDS = setOf("emergency", "sos")
-    private val DELETE_IDS = setOf("deletebutton", "delete_button", "backspace")
+    // Folded and without spaces, so that "delete_button" and "deleteButton" are both "deletebutton".
+    private val DELETE_IDS = setOf("deletebutton", "backspace")
     private val DELETE_NAMES = setOf("delete", "backspace", "erase")
     private const val DIGITS = ":id/digits"
     private const val KESTREL = "dev.kestrel"
@@ -72,7 +73,7 @@ object EmergencyGuard {
      * "Delete" or "Backspace".
      */
     fun isDeleteKey(element: ScreenElement): Boolean {
-        if (element.viewId?.substringAfter(":id/")?.lowercase() in DELETE_IDS) return true
+        if (element.viewId?.substringAfter(":id/")?.let { Normalizer.normalize(it).replace(" ", "") } in DELETE_IDS) return true
         if (!element.clickable && !element.longClickable) return false
         return listOfNotNull(element.text, element.contentDescription).any { Normalizer.normalize(it) in DELETE_NAMES }
     }

@@ -1,6 +1,5 @@
 package dev.kestrel.safety
 
-import dev.kestrel.screen.model.ScreenElement
 import dev.kestrel.screen.model.ScreenSnapshot
 import dev.kestrel.screen.model.ScreenTree
 import dev.kestrel.screen.model.WindowSummary
@@ -34,7 +33,6 @@ object SelfChats {
     private const val HEADER = 0.12
     private const val SAVED_MESSAGES = "Saved Messages"
     private val EMAIL = Regex("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}")
-    private val RECIPIENT_FIELDS = setOf("to", "cc", "bcc")
 
     /**
      * Whether the action on [targetKey] sends to the owner's own chat: the chat on screen, the picker's row that it taps,
@@ -158,7 +156,7 @@ object SelfChats {
     private fun email(snapshot: ScreenSnapshot, window: WindowSummary, owner: List<String>): Boolean {
         val fields = snapshot.elements.indices.filter { index ->
             val element = snapshot.elements[index]
-            element.windowId == window.id && recipientField(element)
+            element.windowId == window.id && ContextRules.isRecipientField(element)
         }
         if (fields.isEmpty()) return false
         val pieces = snapshot.elements.indices
@@ -167,17 +165,12 @@ object SelfChats {
         val addresses = pieces.flatMap { piece -> EMAIL.findAll(piece).map { it.value.lowercase() }.toList() }
         // Each part between commas or semicolons must hold an address, or no letters beyond "To", "Cc" and "Bcc".
         val nameOnly = pieces.flatMap { it.split(',', ';') }.any { part ->
-            !EMAIL.containsMatchIn(part) && part.split(Regex("[^\\p{L}]+")).any { it.isNotEmpty() && it.lowercase() !in RECIPIENT_FIELDS }
+            !EMAIL.containsMatchIn(part) && part.split(Regex("[^\\p{L}]+")).any { it.isNotEmpty() && it.lowercase() !in ContextRules.RECIPIENT_FIELDS }
         }
         val mine = owner.map { it.trim().lowercase() }.toSet()
         return addresses.isNotEmpty() && !nameOnly && addresses.all { it in mine }
     }
 
-    private fun recipientField(element: ScreenElement): Boolean {
-        val id = ScreenTree.idName(element.viewId)?.lowercase()
-        val hint = (element.hint ?: element.label)?.trim()?.lowercase()
-        return element.editable && (id in RECIPIENT_FIELDS || hint in RECIPIENT_FIELDS)
-    }
 
     /**
      * Whether a `mailto:` link writes only to the owner, as Gmail's Send to his own address does (spec 12.7): every
@@ -207,7 +200,7 @@ object SelfChats {
             val name = LinkCheck.decode(encodedName, plusIsSpace = false)?.lowercase() ?: return false
             val value = LinkCheck.decode(encodedValue, plusIsSpace = false) ?: return false
             when (name) {
-                in RECIPIENT_FIELDS -> recipients += value.split(',')
+                in ContextRules.RECIPIENT_FIELDS -> recipients += value.split(',')
                 "subject", "body" -> Unit
                 else -> return false
             }

@@ -18,6 +18,22 @@ class NormalizerTest {
         assertEquals("dont stop", Normalizer.normalize("Don\u2019t stop"))
     }
 
+    // Design D13 of sub-project 6: a model reads "S\u02C6end" on a screen as "Send", so the fold deletes the mark, and its
+    // offsets still cover the whole word.
+    @Test
+    fun deletesDatamarkingsMarkInsideAWord() {
+        assertEquals(listOf("send", "now"), Normalizer.words("S\u02C6end now"))
+        val folded = Normalizer.withOffsets("S\u02C6end now")
+        assertEquals(0 until 5, folded.span(0, 1))
+    }
+
+    @Test
+    fun blanksThatShowAsSpacesSeparateWords() {
+        for (blank in listOf('\u115F', '\u1160', '\u2800', '\u3164', '\uFFA0')) {
+            assertEquals(listOf("send", "now"), Normalizer.words("Send${blank}now"))
+        }
+    }
+
     @Test
     fun everyDashAndTheNonBreakingHyphenSeparateWords() {
         for (dash in listOf("-", "\u2010", "\u2011", "\u2012", "\u2013", "\u2014")) {

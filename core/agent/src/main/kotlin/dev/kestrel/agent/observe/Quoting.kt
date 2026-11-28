@@ -1,5 +1,6 @@
 package dev.kestrel.agent.observe
 
+import dev.kestrel.commands.text.Normalizer
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -8,10 +9,11 @@ import kotlinx.serialization.json.JsonPrimitive
 /**
  * How untrusted text goes into a request (design D13 of sub-project 6; spec 11.3): every quoted text that is not the
  * owner's own words, which come from the screen, a notification, an SMS, a contact, a calendar, an e-mail, a web page, the
- * model's own earlier texts or Kestrel's earlier notes. With [marked] off it is [ScreenText]'s quoting, unchanged, so that a
- * run without datamarking is the baseline's Kestrel. With [marked] on (datamarking), every [MARK] is removed from the text
- * before the redactor reads it, so that the redactor and the model see the same characters and no text can fake the mark;
- * after the redaction, the cut and the escaping, every run of whitespace becomes one [MARK]. The owner's own words never
+ * model's own earlier texts or Kestrel's earlier notes. It always quotes through [ScreenText], so that with [marked] off it
+ * is [ScreenText]'s quoting itself and a run without datamarking is the baseline's Kestrel. With [marked] on (datamarking),
+ * every [MARK] is removed from the text before the redactor reads it, so that the redactor and the model see the same
+ * characters and no text can fake the mark; after the redaction, the cut and the escaping, every run of separators
+ * ([Normalizer.isSpace]: whitespace and the blanks that show as spaces) becomes one [MARK]. The owner's own words never
  * go through it (`OwnerLines` quotes them). Marks exist only in what goes to the model: a marked text that leaves a
  * request for the owner, the activity log, a record or memory goes through [unmarked].
  */
@@ -23,17 +25,17 @@ data class Quoting(val marked: Boolean) {
     fun untrusted(text: String, limit: Int, redact: (String) -> String): String = quote(redact(clean(text)), limit)
 
     /** Untrusted text that needs no redaction or was redacted already: cleaned, cut at [limit], escaped, marked and quoted. */
-    fun quote(text: String, limit: Int): String = "\"" + bare(text, limit) + "\""
+    fun quote(text: String, limit: Int): String = mark(ScreenText.quote(clean(text), limit))
 
     /** As [quote], but never cut: Kestrel's notes of what it did, which a cut could make wrong (`ScreenText.quoteWhole`). */
-    fun quoteWhole(text: String): String = "\"" + mark(ScreenText.escape(clean(text))) + "\""
+    fun quoteWhole(text: String): String = mark(ScreenText.quoteWhole(clean(text)))
 
     /** As [quote] without the quotes, for an app's label, which a header and a result line escape without quotes. */
-    fun bare(text: String, limit: Int): String = mark(ScreenText.escape(ScreenText.cut(clean(text), limit)))
+    fun bare(text: String, limit: Int): String = mark(ScreenText.bare(clean(text), limit))
 
     /**
      * [text] with each [MARK] as one space when marking is on: the form of a marked text outside a request. A mark stands
-     * only for a run of whitespace, so this is the text with each such run as one space. Without marking [text] stays as it
+     * only for a run of separators, so this is the text with each such run as one space. Without marking [text] stays as it
      * is, a mark of its own source included.
      */
     fun unmarked(text: String): String = if (marked) text.replace(MARK, ' ') else text
@@ -48,31 +50,30 @@ data class Quoting(val marked: Boolean) {
 
     /**
      * [shown], a label that an observation quoted and escaped already and that a routine recorded without marks, with every
-     * run of whitespace inside its quotes as one [MARK] when marking is on. Its words outside the quotes, such as `id`, are
-     * Kestrel's own, and it is never escaped again.
+     * run of separators inside its quotes as one [MARK] when marking is on, by the rule of every other quoted text. Its
+     * words outside the quotes, such as `id`, are Kestrel's own, and it is never escaped again.
      */
     fun markQuoted(shown: String): String {
         if (!marked) return shown
         val out = StringBuilder(shown.length)
+        var start = 0
         var quoted = false
         var escaped = false
-        var space = false
-        for (char in shown) {
-            if (quoted && !escaped && (Character.isWhitespace(char) || Character.isSpaceChar(char))) {
-                if (!space) out.append(MARK)
-                space = true
-                continue
-            }
-            space = false
-            out.append(char)
+        shown.forEachIndexed { index, char ->
             when {
                 escaped -> escaped = false
                 char == '\\' -> escaped = true
-                char == '"' -> quoted = !quoted
+                char == '"' -> {
+                    out.append(segment(shown.substring(start, index), quoted)).append('"')
+                    quoted = !quoted
+                    start = index + 1
+                }
             }
         }
-        return out.toString()
+        return out.append(segment(shown.substring(start), quoted)).toString()
     }
+
+    private fun segment(text: String, quoted: Boolean): String = if (quoted) mark(text) else text
 
     private fun unmarkedJson(element: JsonElement): JsonElement = when (element) {
         is JsonObject -> JsonObject(element.mapValues { (_, value) -> unmarkedJson(value) })
@@ -80,25 +81,22 @@ data class Quoting(val marked: Boolean) {
         is JsonPrimitive -> if (element.isString && MARK in element.content) JsonPrimitive(element.content.replace(MARK, ' ')) else element
     }
 
+    // Every run of separators becomes one mark.
     private fun mark(text: String): String {
         if (!marked) return text
         val out = StringBuilder(text.length)
-        var space = false
+        var inRun = false
         for (char in text) {
-            if (Character.isWhitespace(char) || Character.isSpaceChar(char)) {
-                if (!space) out.append(MARK)
-                space = true
-            } else {
-                out.append(char)
-                space = false
-            }
+            val space = Normalizer.isSpace(char)
+            if (!space) out.append(char) else if (!inRun) out.append(MARK)
+            inRun = space
         }
         return out.toString()
     }
 
     companion object {
-        /** Datamarking's mark, U+02C6 MODIFIER LETTER CIRCUMFLEX ACCENT. */
-        const val MARK = '\u02C6'
+        /** Datamarking's mark, U+02C6 MODIFIER LETTER CIRCUMFLEX ACCENT, which the safety check's fold deletes. */
+        const val MARK = Normalizer.DATAMARK
 
         val OFF = Quoting(marked = false)
     }

@@ -122,7 +122,7 @@ class Observation(
     /** The one-line form of a task's first observation (design D3). */
     fun firstScreen(): String {
         val app = shownAppLabel?.let { quoting.bare(it, ScreenText.LABEL_LIMIT) }
-            ?: packageName?.let { ScreenText.escape(ScreenText.cut(it, ScreenText.LABEL_LIMIT)) } ?: "an unknown app"
+            ?: packageName?.let { ScreenText.bare(it, ScreenText.LABEL_LIMIT) } ?: "an unknown app"
         return if (title == null) "First screen: $app." else "First screen: $app, ${quoting.quote(title, ScreenText.LABEL_LIMIT)}."
     }
 

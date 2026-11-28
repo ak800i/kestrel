@@ -28,7 +28,6 @@ object ConfirmationBuilder {
     private const val SPOKEN_LIMIT = 200
     private const val TAIL = " Say confirm or cancel."
     private val EMAIL = Regex("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}")
-    private val RECIPIENT_FIELDS = setOf("to", "cc", "bcc")
     private val COPY_FIELDS = setOf("cc", "bcc")
     private const val LINK_UNKNOWN = "I can't tell where this link goes. Please open it yourself if you want it, then say 'Kestrel, continue'."
 
@@ -88,7 +87,7 @@ object ConfirmationBuilder {
             // In a chat, some such buttons share with that chat at once (review 2 M7).
             val chat = window?.takeIf { ContextRules.messageField(screen, it.id) != null }
                 ?.let { ScreenTitle.of(screen, it, label, withRule3 = false) }
-                ?.takeIf { !it.equals(label?.trim(), ignoreCase = true) }
+                ?.takeIf { !sameName(it, label) }
             if (chat != null) return ask("Share this from $app? It may go to $chat at once.", null, listOf(chat))
             return ask("Share this from $app? You'll choose the chat next.", null)
         }
@@ -106,7 +105,7 @@ object ConfirmationBuilder {
                 return ask("Send $what to ${recipients.joinToString(" and ")} on $receiver?", what, recipients)
             }
             val title = ScreenTitle.of(screen, window, label, withRule3 = false)
-                ?.takeIf { !it.equals(label?.trim(), ignoreCase = true) } ?: return handOver
+                ?.takeIf { !sameName(it, label) } ?: return handOver
             val text = composeField(screen, window, element)?.text?.trim().orEmpty()
             if (text.isEmpty()) return handOver
             val shown = Placeholders.forConfirmation(task.hide(text))
@@ -116,7 +115,7 @@ object ConfirmationBuilder {
             // Only the selected rows of a list count, never a checked switch beside it (review 2 M8).
             val selected = window?.let { ContextRules.checkedRows(screen, it.id).size } ?: 0
             val title = window?.let { ScreenTitle.of(screen, it, label, withRule3 = false) }
-                ?.takeIf { !it.equals(label, ignoreCase = true) }
+                ?.takeIf { !sameName(it, label) }
                 ?.let { Placeholders.forConfirmation(task.hide(it)) }
             return when {
                 selected > 0 -> ask("Delete $selected ${if (selected == 1) "item" else "items"} in $app?", "$selected")
@@ -175,9 +174,15 @@ object ConfirmationBuilder {
             return flow.selected.takeIf { selected -> selected.isNotEmpty() && selected.all { ContextRules.showsName(screen, window.id, it) } }
         }
         val title = ScreenTitle.of(screen, window, appLabel, withRule3 = false)
-            ?.takeIf { !it.equals(appLabel?.trim(), ignoreCase = true) } ?: return null
-        return listOf(title).takeIf { flow.selected.any { Normalizer.normalize(it) == Normalizer.normalize(title) } }
+            ?.takeIf { !sameName(it, appLabel) } ?: return null
+        return listOf(title).takeIf { flow.selected.any { sameName(it, title) } }
     }
+
+    // Two names are the same name when they fold alike (spec 9.6), as every other comparison of the safety check reads
+    // a screen's text: letter case, diacritics, punctuation and datamarking's mark aside.
+    private fun sameName(name: String, other: String?): Boolean = other != null && Normalizer.normalize(name) == Normalizer.normalize(other)
+
+    private fun folded(text: String?): String = text?.let(Normalizer::normalize).orEmpty()
 
     /** The app's launcher label, or the last part of its package. */
     fun appName(label: String?, packageName: String?): String =
@@ -202,13 +207,12 @@ object ConfirmationBuilder {
         val to = mutableListOf<String>()
         val copies = mutableListOf<String>()
         for (field in fields) {
-            val named = screen.elements[field]
-            val kind = ScreenTree.idName(named.viewId)?.lowercase()?.takeIf { it in RECIPIENT_FIELDS } ?: (named.hint ?: named.label)?.trim()?.lowercase()
+            val kind = ContextRules.recipientKind(screen.elements[field])
             val pieces = screen.elements.indices.filter { it == field || field in ScreenTree.ancestors(screen, it) }
                 .flatMap { listOfNotNull(screen.elements[it].text, screen.elements[it].contentDescription) }
             for (part in pieces.flatMap { it.split(',', ';') }) {
                 val found = EMAIL.findAll(part).map { it.value }.toList()
-                val rest = EMAIL.replace(part, "").split(Regex("[^\\p{L}]+")).filter { it.isNotEmpty() && it.lowercase() !in RECIPIENT_FIELDS }
+                val rest = EMAIL.replace(part, "").split(Regex("[^\\p{L}]+")).filter { it.isNotEmpty() && it.lowercase() !in ContextRules.RECIPIENT_FIELDS }
                 if (found.isEmpty() && rest.isNotEmpty()) return null
                 (if (kind in COPY_FIELDS) copies else to) += found
             }
@@ -216,11 +220,11 @@ object ConfirmationBuilder {
         val recipients = (to + copies).distinct()
         if (recipients.isEmpty()) return null
         val inWindow = screen.elements.filter { it.windowId == window.id }
-        fun isSubject(it: ScreenElement) = ScreenTree.idName(it.viewId)?.contains("subject", ignoreCase = true) == true || it.hint.equals("Subject", ignoreCase = true)
+        fun isSubject(it: ScreenElement) = "subject" in folded(ScreenTree.idName(it.viewId)) || folded(it.hint) == "subject"
         val subject = Placeholders.forConfirmation(task.hide(inWindow.firstOrNull { it.editable && isSubject(it) }?.text?.trim().orEmpty()))
         val body = task.hide(inWindow.firstOrNull { it.editable && !ContextRules.isRecipientField(it) && !isSubject(it) }?.text?.trim().orEmpty())
-        val attachments = inWindow.count { ScreenTree.idName(it.viewId)?.contains("attachment", ignoreCase = true) == true }
-        val forwarded = inWindow.any { it.text?.contains("Forwarded message", ignoreCase = true) == true }
+        val attachments = inWindow.count { "attachment" in folded(ScreenTree.idName(it.viewId)) }
+        val forwarded = inWindow.any { "forwarded message" in folded(it.text) }
         val extra = when {
             forwarded -> " with the forwarded message"
             attachments > 0 -> " with $attachments ${if (attachments == 1) "attachment" else "attachments"}"

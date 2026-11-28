@@ -186,9 +186,10 @@ internal class LookCloser(private val run: TaskRun) {
         val secret = snapshot.elements.filter { it.password || it.dataSensitive }.map { it.bounds }
         val kept = lines.filter { it.score >= MIN_SCORE && !overlapsText(it, snapshot) }
         val redacted = run.table(snapshot, kept).redactedBounds
-        val texts = lines.map { it.text }
-        val ocr = lines.filterIndexed { index, line ->
-            run.redactor.redact(line.text, texts.filterIndexed { other, _ -> other != index }) != line.text
+        // The redactor reads each line as the observation does: without datamarking's marks (design D13 of sub-project 6).
+        val texts = lines.map { run.quoting.clean(it.text) }
+        val ocr = lines.filterIndexed { index, _ ->
+            run.redactor.redact(texts[index], texts.filterIndexed { other, _ -> other != index }) != texts[index]
         }.map { it.bounds }
         return secret + redacted + ocr
     }

@@ -26,6 +26,9 @@ class QuotingTest {
         assertEquals("\"a\u02C6b\\nc\"", on.quote("a\tb\nc", 80))
         // No-break, narrow no-break, figure and ideographic spaces are spaces too.
         assertEquals("\"a\u02C6b\u02C6c\u02C6d\u02C6e\"", on.quote("a\u00A0b\u202Fc\u2007d\u3000e", 80))
+        // Blanks that show as spaces but are letters or symbols to Unicode separate words too, and marking off keeps them.
+        assertEquals("\"a\u02C6b\u02C6c\u02C6d\u02C6e\u02C6f\"", on.quote("a\u2800b\u3164c\u115Fd\u1160e\uFFA0 f", 80))
+        assertEquals("\"a\u2800b\"", Quoting.OFF.quote("a\u2800b", 80))
         assertEquals("\"Say\u02C6\\\"hi\\\"\"", on.quote("Say \"hi\"", 80))
         assertEquals("Kestrel\u02C6fixtures", on.bare("Kestrel fixtures", 80))
         // The cut comes before the marks, so a marked text is never longer than an unmarked one.
@@ -56,6 +59,7 @@ class QuotingTest {
         // An escaped quote does not close the label, and a run of spaces is one mark.
         assertEquals("\"a\\\"\u02C6b\" (2)", on.markQuoted("\"a\\\"  b\" (2)"))
         assertEquals("id \"Send now\"", Quoting.OFF.markQuoted("id \"Send now\""))
+        assertEquals("\"Send\u02C6now\" id \"x\u02C6y\"", on.markQuoted("\"Send\u2800now\" id \"x \u3164y\""))
         val arguments = buildJsonObject {
             put("text", "I'm\u02C6\u02C6late")
             putJsonArray("notes") { add(buildJsonObject { put("app", "Kestrel\u02C6fixtures") }) }

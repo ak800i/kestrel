@@ -5,9 +5,9 @@ import java.util.Locale
 
 /**
  * Folds every text that Kestrel compares into one form (design spec, section 9.6): spoken words, screen labels, app
- * names and contact names. It lowercases, writes Cyrillic in Latin letters, removes diacritics, deletes apostrophes, and
- * turns every other character that is not a letter or a digit into a space, with single spaces between words. "Okay" and
- * "O.K." become the word "ok".
+ * names and contact names. It lowercases, writes Cyrillic in Latin letters, removes diacritics, deletes apostrophes and
+ * datamarking's [DATAMARK], and turns every [isSpace] blank and every other character that is not a letter or a digit
+ * into a space, with single spaces between words. "Okay" and "O.K." become the word "ok".
  */
 object Normalizer {
     fun normalize(text: String): String = withOffsets(text).text
@@ -28,8 +28,8 @@ object Normalizer {
             var next = text.offsetByCodePoints(index, 1)
             while (next < text.length && isMark(text.codePointAt(next))) next = text.offsetByCodePoints(next, 1)
             for (char in fold(transliterate(text.substring(index, next)))) {
-                if (char in APOSTROPHES) continue
-                if (!char.isLetterOrDigit()) {
+                if (char in APOSTROPHES || char == DATAMARK) continue
+                if (!char.isLetterOrDigit() || isSpace(char)) {
                     space = true
                     continue
                 }
@@ -126,6 +126,23 @@ object Normalizer {
 
     /** The apostrophes that the fold deletes, so that "can't" stays one word; a host's reading of the owner's words shares them. */
     val APOSTROPHES: Set<Char> = setOf('\'', '\u2019', '\u2018', '\u02BC')
+
+    /**
+     * Datamarking's mark, U+02C6 MODIFIER LETTER CIRCUMFLEX ACCENT (design D13 of sub-project 6). The agent writes it in
+     * place of the spaces of untrusted text, and removes it from that text first, so a model reads "S\u02C6end" on a screen as
+     * "Send". The fold deletes it as it deletes an apostrophe, so that every check that compares a text reads it as the model
+     * does.
+     */
+    const val DATAMARK: Char = '\u02C6'
+
+    /**
+     * Whether [char] separates words as a space does: whitespace, a space character, or a blank that Unicode counts as a
+     * letter or a symbol but that shows as an empty space (the Hangul fillers and the Braille blank). The fold reads each
+     * as a space, and datamarking marks each.
+     */
+    fun isSpace(char: Char): Boolean = Character.isWhitespace(char) || Character.isSpaceChar(char) || char in BLANKS
+
+    private val BLANKS = setOf('\u115F', '\u1160', '\u2800', '\u3164', '\uFFA0')
 
     private val EXPLICIT = mapOf('đ' to "dj", 'ł' to "l", 'ø' to "o", 'æ' to "ae", 'œ' to "oe", 'ß' to "ss")
 

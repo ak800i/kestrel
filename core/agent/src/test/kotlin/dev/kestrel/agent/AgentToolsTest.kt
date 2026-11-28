@@ -181,6 +181,25 @@ class AgentToolsTest {
         assertTrue(harness.eyes.encoded.single().first.contains(pin.bounds))
     }
 
+    // Design D13 of sub-project 6: the masks read each OCR line without datamarking's marks, as the observation does, so
+    // that the text and the screenshot are masked alike.
+    @Test
+    fun withDatamarkingTheMasksReadTheOcrLinesWithoutTheMark() = runTest {
+        val screen = ScreenBuilder.screen("com.example.map") { button(null, 900, viewId = "pay", suggestedName = "pay") }
+        val marked = AgentSettings(safety = SafetySettings(testMode = false), datamarking = true)
+        val harness = Harness(screen, listOf(look, look, call("fail", null, null, null, "reason" to "Stop.")), marked, withImages)
+        val part = OcrLine("Pay now", IntRect(40, 900, 600, 1020), 0.95)
+        // A card number only without the mark, read below 0.8, so that only the masks' own reading of every line sees it:
+        // the redactor changes the cleaned line, not the raw one.
+        val card = OcrLine("4111\u02C61111 1111 1111", IntRect(40, 1100, 600, 1200), 0.6)
+        harness.eyes.lines = listOf(part, card)
+        harness.owner.answers += Answer.Text("Yes.")
+
+        harness.run("Pay the bill")
+
+        assertTrue(harness.eyes.encoded.single().first.contains(card.bounds))
+    }
+
     @Test
     fun oneYesCoversTheChatAndTheAppsOwnSendOfOneShare() = runTest {
         val harness = Harness(Screens.app("com.android.launcher3", "Home"), listOf(
