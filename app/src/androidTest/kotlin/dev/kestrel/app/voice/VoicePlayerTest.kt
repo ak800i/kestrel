@@ -13,6 +13,7 @@ import dev.kestrel.voice.VoiceOptions
 import dev.kestrel.voice.models.Engine
 import dev.kestrel.voice.speak.Spoke
 import dev.kestrel.voice.speak.VoicePlayer
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -228,6 +229,37 @@ class VoicePlayerTest {
                 withTimeout(5_000) { closing.join() }
                 assertFalse("The voice is still in use", voice.busy)
                 assertTrue(reply.isCompleted)
+            }
+        }
+    }
+
+    @Test
+    fun aReplyWaitsForAVoiceThatStillLoadsAndAStopWhileItLoadsEndsItAtOnce() {
+        val voice = FakeVoice()
+        val loading = CompletableDeferred<Synthesizer>()
+        // Android 17 lets an app play audio only while it is visible or runs a suitable foreground service (B5).
+        ActivityScenario.launch(MainActivity::class.java).use {
+            val player = VoicePlayer(InstrumentationRegistry.getInstrumentation().targetContext, loading)
+            try {
+                runBlocking {
+                    val stopped = player.speak("Never said.")
+                    delay(300)
+                    val stoppedAt = SystemClock.elapsedRealtime()
+                    player.stop()
+                    assertEquals(Spoke.STOPPED, withTimeout(10_000) { stopped.await() })
+                    val millis = SystemClock.elapsedRealtime() - stoppedAt
+                    assertTrue("Stopping a reply that waited for the voice took $millis ms", millis < 500)
+
+                    val reply = player.speak("Hello.")
+                    delay(300)
+                    assertFalse("The reply did not wait for the voice", reply.isCompleted)
+                    loading.complete(voice)
+
+                    assertEquals(Spoke.FINISHED, withTimeout(10_000) { reply.await() })
+                    assertEquals(listOf("Hello."), voice.said)
+                }
+            } finally {
+                runBlocking { player.close() }
             }
         }
     }

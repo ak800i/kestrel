@@ -8,7 +8,9 @@ import dev.kestrel.voice.SAMPLE_RATE
 import dev.kestrel.voice.SpeechDetector
 import dev.kestrel.voice.Transcript
 import dev.kestrel.voice.Utterance
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
@@ -23,6 +25,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
@@ -611,6 +614,51 @@ class ListeningPipelineTest {
     }
 
     @Test
+    fun utterancesWaitForTheRecognizerThatStillLoadsAndNoneIsDropped() = runTest {
+        val loading = CompletableDeferred<Recognizer>()
+        val pipeline = pipeline(loading = loading)
+
+        detector.next.addLast(listOf(utterance(0f, 1f)))
+        pipeline.feed()
+        detector.next.addLast(listOf(utterance(1f, 0.5f)))
+        pipeline.feed()
+        runCurrent()
+        assertEquals(emptyList<VoiceEvent>(), events)
+
+        loading.complete(recognizer)
+        runCurrent()
+
+        assertEquals(listOf("heard 16000", "heard 8000"), events.map { (it as VoiceEvent.Heard).text })
+    }
+
+    @Test
+    fun aRecognizerThatFailedToLoadFailsTheWaitingUtterances() = runTest {
+        val loading = CompletableDeferred<Recognizer>()
+        val pipeline = pipeline(loading = loading)
+        detector.next.addLast(listOf(utterance(0f, 1f)))
+        pipeline.feed()
+
+        loading.completeExceptionally(IllegalStateException("The model did not load"))
+        runCurrent()
+
+        val failed = events.single() as VoiceEvent.Failed
+        assertEquals("The model did not load", failed.error.message)
+        assertEquals(0, recognizer.calls)
+    }
+
+    @Test
+    fun closeWhileTheRecognizerLoadsReportsNothing() = runTest {
+        val pipeline = pipeline(loading = CompletableDeferred())
+        detector.next.addLast(listOf(utterance(0f, 0.5f)))
+        pipeline.feed()
+
+        pipeline.close()
+
+        assertEquals(emptyList<VoiceEvent>(), events)
+        assertEquals(0, recognizer.calls)
+    }
+
+    @Test
     fun closeTwiceAndFramesAfterCloseDoNoHarm() = runTest {
         val pipeline = pipeline(context = StandardTestDispatcher(testScheduler))
         detector.next.addLast(listOf(utterance(0f, 0.5f)))
@@ -651,12 +699,20 @@ class ListeningPipelineTest {
     private fun TestScope.pipeline(
         boostWords: suspend () -> List<String> = { emptyList() },
         context: CoroutineContext? = null,
+        loading: Deferred<Recognizer>? = null,
     ): ListeningPipeline {
         val unconfined = UnconfinedTestDispatcher(testScheduler)
-        val pipeline = ListeningPipeline(
-            detector, spotter, recognizer, boostWords, { it in ownVoice }, backgroundScope, context ?: unconfined,
-            now = { clock },
-        )
+        val pipeline = if (loading == null) {
+            ListeningPipeline(
+                detector, spotter, recognizer, boostWords, { it in ownVoice }, backgroundScope, context ?: unconfined,
+                now = { clock },
+            )
+        } else {
+            ListeningPipeline(
+                detector, spotter, loading, boostWords, { it in ownVoice }, backgroundScope, context ?: unconfined,
+                now = { clock },
+            )
+        }
         backgroundScope.launch(unconfined) { pipeline.events.collect { events += it } }
         return pipeline
     }

@@ -25,6 +25,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.yield
@@ -65,8 +66,15 @@ enum class Spoke {
  *
  * The player skips every sentence that has no letter and no digit, such as "…", "!?" or an emoji, because there is
  * nothing in it to say, and sherpa-onnx would write such a sentence to the log (design spec, section 13.5).
+ *
+ * A voice session listens before its [voice] has loaded (section 8.5), so a reply waits in its turn until the voice is
+ * there, or until a [stop] or a loss of the focus ends it, which ends it at once; a voice that failed to load ends it
+ * with the load's exception.
  */
-class VoicePlayer(context: Context, private val synthesizer: Synthesizer) {
+class VoicePlayer(context: Context, private val voice: Deferred<Synthesizer>) {
+    /** A player whose voice has loaded already. */
+    constructor(context: Context, synthesizer: Synthesizer) : this(context, CompletableDeferred(synthesizer))
+
     private val attributes = AudioAttributes.Builder()
         .setUsage(AudioAttributes.USAGE_ASSISTANT)
         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
@@ -84,6 +92,10 @@ class VoicePlayer(context: Context, private val synthesizer: Synthesizer) {
     // ended yet; the set is emptied when none is left. Only code that holds [lock] uses them.
     private val interruptedGenerations = mutableSetOf<Int>()
     private var unfinished = 0
+
+    // The end of the current generation, which endGeneration() completes and replaces, so that a reply that waits for the
+    // voice ends at once on a stop or a loss of the focus. Only code that holds [lock] reads or replaces it.
+    private var generationEnded = CompletableDeferred<Unit>()
 
     // The synthesis of the reply that played last. Only the reply that holds the turn reads or sets it.
     private var synthesis: Job? = null
@@ -106,9 +118,9 @@ class VoicePlayer(context: Context, private val synthesizer: Synthesizer) {
         if (!scope.isActive) return CompletableDeferred(Spoke.STOPPED)
         // Undispatched, the caller's thread takes the turn or joins the queue for it, so replies keep the order of the calls.
         return scope.async(start = CoroutineStart.UNDISPATCHED) {
-            val mine = synchronized(lock) {
+            val (mine, ended) = synchronized(lock) {
                 unfinished++
-                generation.get()
+                generation.get() to generationEnded
             }
             // Counted before the reply waits for its turn, so that the focus stays while it waits (section 8.4).
             focus.asked()
@@ -123,11 +135,18 @@ class VoicePlayer(context: Context, private val synthesizer: Synthesizer) {
                     when {
                         generation.get() != mine -> Spoke.STOPPED
                         sentences.isEmpty() -> Spoke.FINISHED
-                        // A loss of the focus can still come between the check above and take(). The reply then asks
-                        // Android for the focus again after lost(), finds its generation ended in play() and plays
-                        // nothing, and finish() gives the focus up again.
-                        !focus.take() -> Spoke.REFUSED
-                        else -> withTrack { output -> play(output, sentences, mine) }
+                        else -> {
+                            // Before the focus: a reply that waits for the voice holds no audio focus (section 8.4).
+                            val synthesizer = awaitVoice(ended)
+                            when {
+                                synthesizer == null || generation.get() != mine -> Spoke.STOPPED
+                                // A loss of the focus can still come between the check above and take(). The reply then
+                                // asks Android for the focus again after lost(), finds its generation ended in play() and
+                                // plays nothing, and finish() gives the focus up again.
+                                !focus.take() -> Spoke.REFUSED
+                                else -> withTrack(synthesizer) { output -> play(output, synthesizer, sentences, mine) }
+                            }
+                        }
                     }
                 }
                 // Section 14.6: a reply that a loss of the focus ended goes to the bar.
@@ -171,6 +190,8 @@ class VoicePlayer(context: Context, private val synthesizer: Synthesizer) {
     // never ends a reply that was asked for after it. The caller holds [lock].
     private fun endGeneration() {
         generation.incrementAndGet()
+        generationEnded.complete(Unit)
+        generationEnded = CompletableDeferred()
         clips?.close()
         track?.run {
             pause()
@@ -191,7 +212,16 @@ class VoicePlayer(context: Context, private val synthesizer: Synthesizer) {
 
     private class Clip(val text: String, val samples: FloatArray)
 
-    private suspend fun withTrack(speak: suspend (AudioTrack) -> Spoke): Spoke {
+    /**
+     * The voice once it has loaded, or null when the generation's end [ended], a stop or a loss of the focus, came first.
+     * Throws the exception of a load that failed.
+     */
+    private suspend fun awaitVoice(ended: Deferred<Unit>): Synthesizer? = select {
+        voice.onAwait { it }
+        ended.onAwait { null }
+    }
+
+    private suspend fun withTrack(synthesizer: Synthesizer, speak: suspend (AudioTrack) -> Spoke): Spoke {
         val rate = synthesizer.sampleRate
         val format = AudioFormat.Builder()
             .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
@@ -220,7 +250,7 @@ class VoicePlayer(context: Context, private val synthesizer: Synthesizer) {
         }
     }
 
-    private suspend fun play(output: AudioTrack, sentences: List<String>, mine: Int): Spoke {
+    private suspend fun play(output: AudioTrack, synthesizer: Synthesizer, sentences: List<String>, mine: Int): Spoke {
         val rate = synthesizer.sampleRate
         // The synthesis job synthesizes the next sentence while one plays, and then waits until the player takes it, so
         // it runs exactly one sentence ahead. stop() closes the channel, so that the reply ends without waiting for the
@@ -259,12 +289,12 @@ class VoicePlayer(context: Context, private val synthesizer: Synthesizer) {
                     forget(SystemClock.elapsedRealtime())
                     history.addLast(spoken)
                 }
-                written += write(output, clip.samples, mine)
+                written += write(output, clip.samples, mine, rate)
             }
             if (generation.get() == mine) {
                 // A stream track starts only when its buffer is full, and holds back its last frames until more come, so a
                 // buffer of silence follows the reply. AudioTrack.stop() would reset playbackHeadPosition to 0 at once.
-                write(output, FloatArray(output.bufferSizeInFrames), mine)
+                write(output, FloatArray(output.bufferSizeInFrames), mine, rate)
                 // The reply has played when Android took its last frame from the track and that frame reached the speaker.
                 val end = playTime(output, written, rate)
                 val deadline = end + DRAIN_MARGIN_MILLIS
@@ -323,11 +353,11 @@ class VoicePlayer(context: Context, private val synthesizer: Synthesizer) {
     }
 
     /**
-     * Writes [samples] in chunks of 0.1 s, so that a stop or a cancellation takes effect quickly, and returns how many it
-     * wrote. Throws [IllegalStateException] when the track reports an error.
+     * Writes [samples], at [rate] Hz, in chunks of 0.1 s, so that a stop or a cancellation takes effect quickly, and
+     * returns how many it wrote. Throws [IllegalStateException] when the track reports an error.
      */
-    private suspend fun write(output: AudioTrack, samples: FloatArray, mine: Int): Int {
-        val chunk = synthesizer.sampleRate / 10
+    private suspend fun write(output: AudioTrack, samples: FloatArray, mine: Int, rate: Int): Int {
+        val chunk = rate / 10
         var offset = 0
         while (offset < samples.size && generation.get() == mine) {
             currentCoroutineContext().ensureActive()

@@ -6,7 +6,9 @@ import dev.kestrel.voice.Recognizer
 import dev.kestrel.voice.SAMPLE_RATE
 import dev.kestrel.voice.SpeechDetector
 import dev.kestrel.voice.Utterance
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
@@ -100,18 +102,33 @@ sealed interface VoiceEvent {
  * of [accept] and [pause], because the engines throw when they are used after they were closed. Call [accept] and
  * [pause] from one thread at a time: from the microphone's thread, or after it has stopped. [now] reads the phone's clock
  * in milliseconds when an utterance is queued, so that its transcript says when its speech ended, for the A71 session's
- * times (plan 2E); the newest frame's last sample counts as the present.
+ * times (plan 2E); the newest frame's last sample counts as the present. A voice session listens before its [recognizer]
+ * has loaded (design spec, section 8.5): the worker waits for it before each transcription, so the utterances that end
+ * meanwhile wait in the queue and none is dropped; when its load failed, each of them gives [VoiceEvent.Failed] with the
+ * load's exception.
  */
 class ListeningPipeline(
     private val detector: SpeechDetector,
     private val spotter: KeywordSpotter,
-    private val recognizer: Recognizer,
+    private val recognizer: Deferred<Recognizer>,
     private val boostWords: suspend () -> List<String>,
     private val isOwnVoice: (Keyword) -> Boolean,
     scope: CoroutineScope,
     recognitionContext: CoroutineContext,
     private val now: (() -> Long)? = null,
 ) {
+    /** A pipeline whose [recognizer] has loaded already. */
+    constructor(
+        detector: SpeechDetector,
+        spotter: KeywordSpotter,
+        recognizer: Recognizer,
+        boostWords: suspend () -> List<String>,
+        isOwnVoice: (Keyword) -> Boolean,
+        scope: CoroutineScope,
+        recognitionContext: CoroutineContext,
+        now: (() -> Long)? = null,
+    ) : this(detector, spotter, CompletableDeferred(recognizer), boostWords, isOwnVoice, scope, recognitionContext, now)
+
     private val output = Channel<VoiceEvent>(Channel.UNLIMITED)
     private val queue = Channel<Queued>(Channel.UNLIMITED)
     private val endpointer = Endpointer()
@@ -276,9 +293,11 @@ class ListeningPipeline(
 
     private suspend fun transcribe(speech: Speech, endedAt: Long, closedAt: Long) {
         val event = try {
+            // A session's first utterances wait here until its recogniser has loaded (design spec, section 8.5).
+            val engine = recognizer.await()
             val words = boostWords()
             val started = System.nanoTime()
-            val transcript = recognizer.transcribe(speech.samples, words)
+            val transcript = engine.transcribe(speech.samples, words)
             val millis = (System.nanoTime() - started) / 1_000_000
             VoiceEvent.Heard(transcript.text, speech.named, speech.seconds, millis, endedAt, closedAt, speech.stopSpotted)
         } catch (e: Exception) {
