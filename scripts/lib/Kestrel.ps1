@@ -650,10 +650,44 @@ function Get-EmulatorWindowWarning([string]$AvdName, [string]$WindowType, [bool]
     return $null
 }
 
-# Starts kestrel-api37 through scripts\start-emulator.ps1, with its window when $Window and from a cold boot when
-# $ColdBoot, and returns the serial that the script prints last. Throws what the script throws.
-function Start-KestrelEmulator([bool]$Window, [switch]$ColdBoot) {
-    "$(& "$PSScriptRoot\..\start-emulator.ps1" -ColdBoot:$ColdBoot -Window:$Window | Select-Object -Last 1)".Trim()
+# How the emulator renders kestrel-api37's screen: the value of its -gpu option, one of $EmulatorGpuModes.
+# scripts\start-emulator.ps1 starts it with $KestrelEmulatorGpu unless its -Gpu asks for another mode, and
+# scripts\cold-boot.ps1 passes its own -Gpu on to it.
+#   - swiftshader: software rendering on the host's CPUs. Plan 1B chose it, because with the computer's graphics card the
+#     emulator slowed down after 1.5 to 2.5 hours of device tests and once crashed the graphics driver, and with
+#     SwiftShader it ran 6 hours without slowing down. Measured again with 6 CPUs (emu-config-report.md): the instant
+#     commands' 108 tests and 3 runs of TouchCommandsTest all passed, each run of TouchCommandsTest took 106 s.
+#   - host: the computer's graphics card. It renders without a window too, but in the same measurement 4 of those tests
+#     failed, because their waits ran out, and the runs of TouchCommandsTest slowed down from 132 s to 222 s within 25
+#     minutes.
+$EmulatorGpuModes = @('swiftshader', 'host')
+$KestrelEmulatorGpu = 'swiftshader'
+
+# Throws when $Gpu is not one of $EmulatorGpuModes.
+function Assert-EmulatorGpuMode([string]$Gpu) {
+    if ($Gpu -cnotin $EmulatorGpuModes) {
+        throw "'$Gpu' is not a GPU mode of kestrel-api37; use one of: $($EmulatorGpuModes -join ', ')."
+    }
+}
+
+# The value of the -gpu option in an emulator's command line, or $null when it has none.
+function ConvertFrom-EmulatorGpuCommandLine([string]$CommandLine) {
+    if ($CommandLine -match '(?:^|\s)-gpu\s+(\S+)') { return $Matches[1] }
+    return $null
+}
+
+# The warning for a running emulator that renders with $RunningGpu (ConvertFrom-EmulatorGpuCommandLine) when
+# scripts\start-emulator.ps1 was asked for $Gpu; $null when it runs as asked. $CloseCommand closes the emulator.
+function Get-EmulatorGpuWarning([string]$AvdName, [string]$RunningGpu, [string]$Gpu, [string]$CloseCommand) {
+    if ($RunningGpu -ceq $Gpu) { return $null }
+    $running = if ($RunningGpu) { "with -gpu $RunningGpu" } else { 'without a -gpu option' }
+    "$AvdName runs $running, not with -gpu $Gpu. Close it with $CloseCommand and run scripts\start-emulator.ps1 -Gpu $Gpu."
+}
+
+# Starts kestrel-api37 through scripts\start-emulator.ps1, with its window when $Window, from a cold boot when $ColdBoot,
+# and with the GPU mode $Gpu, and returns the serial that the script prints last. Throws what the script throws.
+function Start-KestrelEmulator([bool]$Window, [switch]$ColdBoot, [string]$Gpu = $KestrelEmulatorGpu) {
+    "$(& "$PSScriptRoot\..\start-emulator.ps1" -ColdBoot:$ColdBoot -Window:$Window -Gpu $Gpu | Select-Object -Last 1)".Trim()
 }
 
 # Whether the console of the emulator on $Serial answers 'avd name' with exactly kestrel-api37 within 30 s.
@@ -727,13 +761,15 @@ function Stop-KestrelEmulator([string]$Serial) {
 }
 
 # Closes the emulator kestrel-api37 on $Serial (Stop-KestrelEmulator) and starts it again through
-# scripts\start-emulator.ps1, with its window when $Window, and from a cold boot when $ColdBoot. It reads and closes
+# scripts\start-emulator.ps1, with its window when $Window, from a cold boot when $ColdBoot, and with the GPU mode $Gpu
+# ($KestrelEmulatorGpu unless asked otherwise). It reads and closes
 # nothing unless the console names kestrel-api37. A start that is not cold brings Android back from the Quick Boot
 # snapshot that the emulator saves when it closes, so its apps and settings are as they were. When Kestrel's package had
 # its APK before, it must have it after the start too: no script installs Kestrel again by itself, because that is the
 # operator's decision. Returns nothing when kestrel-api37 answers again with the same serial, Kestrel's APK and the asked
 # window type, and otherwise why not.
-function Restart-KestrelEmulator([string]$Serial, [bool]$Window, [switch]$ColdBoot) {
+function Restart-KestrelEmulator([string]$Serial, [bool]$Window, [switch]$ColdBoot, [string]$Gpu = $KestrelEmulatorGpu) {
+    try { Assert-EmulatorGpuMode $Gpu } catch { return "$($_.Exception.Message) kestrel-api37 was not closed" }
     if (-not (Test-KestrelEmulatorConsole -Serial $Serial)) { return "$Serial is not the emulator kestrel-api37, so it was not closed" }
     try {
         $hadApk = Test-KestrelApk -Serial $Serial
@@ -743,7 +779,7 @@ function Restart-KestrelEmulator([string]$Serial, [bool]$Window, [switch]$ColdBo
     $stopped = Stop-KestrelEmulator -Serial $Serial
     if ($stopped) { return $stopped }
     try {
-        $started = Start-KestrelEmulator -Window $Window -ColdBoot:$ColdBoot
+        $started = Start-KestrelEmulator -Window $Window -ColdBoot:$ColdBoot -Gpu $Gpu
     } catch {
         return "the emulator did not start again: $($_.Exception.Message)"
     }

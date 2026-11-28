@@ -638,7 +638,7 @@ Describe 'Invoke-KestrelColdBoot' {
         Mock Assert-TestDevice { $steps.Add("Assert-TestDevice $Serial") }
         Mock Test-KestrelEmulatorDevice { $true }
         Mock Get-OwnerDataState { $steps.Add("Get-OwnerDataState $Serial"); $state }
-        Mock Restart-KestrelEmulator { $steps.Add("Restart-KestrelEmulator $Serial window=$Window cold=$ColdBoot") }
+        Mock Restart-KestrelEmulator { $steps.Add("Restart-KestrelEmulator $Serial window=$Window cold=$ColdBoot gpu=$Gpu") }
         Mock Compare-OwnerData { $steps.Add("Compare-OwnerData $Serial during=$During") }
         Mock Wait-EmulatorHealthy { $steps.Add("Wait-EmulatorHealthy $Serial") }
     }
@@ -649,11 +649,22 @@ Describe 'Invoke-KestrelColdBoot' {
         @($steps) | Should -BeExactly @(
             'Assert-TestDevice emulator-5554'
             'Get-OwnerDataState emulator-5554'
-            'Restart-KestrelEmulator emulator-5554 window=False cold=True'
+            'Restart-KestrelEmulator emulator-5554 window=False cold=True gpu=swiftshader'
             'Compare-OwnerData emulator-5554 during=the cold boot'
             'Wait-EmulatorHealthy emulator-5554'
         )
         Should -Invoke Compare-OwnerData -Times 1 -Exactly -ParameterFilter { $Before -eq $state }
+    }
+
+    It 'starts the emulator again with the GPU mode that it was asked for, and refuses an unknown mode before it reads or closes anything' {
+        Invoke-KestrelColdBoot -Serial emulator-5554 -Gpu host
+
+        @($steps) | Should -Contain 'Restart-KestrelEmulator emulator-5554 window=False cold=True gpu=host'
+
+        $steps.Clear()
+        { Invoke-KestrelColdBoot -Serial emulator-5554 -Gpu angle } |
+            Should -Throw -ExpectedMessage "'angle' is not a GPU mode of kestrel-api37; use one of: swiftshader, host."
+        @($steps) | Should -BeNullOrEmpty
     }
 
     It 'refuses every device other than kestrel-api37 before it reads or closes anything' {

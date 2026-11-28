@@ -12,10 +12,15 @@
 # clip of the tests would also replace the owner's Windows clipboard. -Window starts the emulator with its window, for a
 # plan step in which the owner works in it; close it afterwards and start it again without -Window. When kestrel-api37
 # already runs, the script warns if it runs otherwise than asked: its console tells the window type ('avd windowtype').
-param([switch]$ColdBoot, [switch]$Window)
+# -Gpu sets how the emulator renders, one of the modes of $EmulatorGpuModes in scripts\lib\Kestrel.ps1, by default
+# $KestrelEmulatorGpu there, which says why that mode is the default. When kestrel-api37 already runs, the script warns
+# if it renders otherwise than asked: its qemu process's command line tells the mode.
+param([switch]$ColdBoot, [switch]$Window, [string]$Gpu)
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\lib\Kestrel.ps1"
 Use-KestrelToolchain
+if (-not $Gpu) { $Gpu = $KestrelEmulatorGpu }
+Assert-EmulatorGpuMode $Gpu
 
 $name = 'kestrel-api37'
 $adb = Get-Adb
@@ -29,12 +34,10 @@ if (-not $serial) {
     if ($ColdBoot -and $running) { Write-Warning "$name is still starting or closing, so -ColdBoot does nothing." }
     if (-not $running) {
         $emulator = Join-Path $env:ANDROID_HOME 'emulator\emulator.exe'
-        # Software rendering: with the computer's graphics card, the emulator slowed down after a few hours of tests,
-        # and once the graphics driver crashed (plan 1B).
         # After a crash, the emulator would ask for consent to send a crash report and wait for the answer before it
         # starts Android. Kestrel's tests send nothing to Google, so it neither asks nor sends, and it sends no usage
         # metrics either.
-        $arguments = @('-avd', $name, '-no-boot-anim', '-gpu', 'swiftshader', '-crash-report-mode', 'never', '-no-metrics')
+        $arguments = @('-avd', $name, '-no-boot-anim', '-gpu', $Gpu, '-crash-report-mode', 'never', '-no-metrics')
         if ($ColdBoot) { $arguments += '-no-snapshot-load' }
         if (-not $Window) { $arguments += '-no-window' }
         $started = Start-Process -FilePath $emulator -ArgumentList $arguments -WindowStyle Minimized -PassThru
@@ -54,6 +57,12 @@ if (-not $started) {
     $warning = Get-EmulatorWindowWarning -AvdName $name -WindowType (Get-EmulatorWindowType $serial) -Window $Window.IsPresent `
         -ClipboardSharing (Test-EmulatorClipboardSharing) -CloseCommand "scripts\stop-emulator.ps1 -Serial $serial"
     if ($warning) { Write-Warning $warning }
+    $process = Get-EmulatorProcess $name | Select-Object -First 1
+    if ($process) {
+        $warning = Get-EmulatorGpuWarning -AvdName $name -RunningGpu (ConvertFrom-EmulatorGpuCommandLine $process.CommandLine) `
+            -Gpu $Gpu -CloseCommand "scripts\stop-emulator.ps1 -Serial $serial"
+        if ($warning) { Write-Warning $warning }
+    }
 }
 # Windows PowerShell 5.1 would stop at adb's first error line, such as "device offline" while Android starts.
 $ErrorActionPreference = 'Continue'

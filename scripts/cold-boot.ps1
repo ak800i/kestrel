@@ -7,11 +7,14 @@
 # the default profile keeps its ID and its credential; for an emulator that does not answer, restart it by hand as README
 # says. It ends with an error that names the reason when a step fails, the owner's data changed or the emulator stayed
 # unhealthy.
+# -Gpu sets how the emulator renders after the boot, as scripts\start-emulator.ps1's -Gpu does, by default the mode that
+# start-emulator.ps1 uses ($KestrelEmulatorGpu in scripts\lib\Kestrel.ps1).
 # Example: scripts\cold-boot.ps1 -Serial emulator-5554
-param([Parameter(Mandatory = $true)][string]$Serial)
+param([Parameter(Mandatory = $true)][string]$Serial, [string]$Gpu)
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\lib\Kestrel.ps1"
 . "$PSScriptRoot\lib\Session.ps1"
 . "$PSScriptRoot\lib\DeviceGuard.ps1"
 Use-KestrelToolchain
-Invoke-KestrelColdBoot -Serial $Serial
+if (-not $Gpu) { $Gpu = $KestrelEmulatorGpu }
+Invoke-KestrelColdBoot -Serial $Serial -Gpu $Gpu

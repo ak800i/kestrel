@@ -474,15 +474,18 @@ function Compare-OwnerData([string]$Serial, $Before, [string]$During) {
 #     $EmulatorSensorsCpuLimit = 30 %, is five times the healthy maximum. Under a gate's own test activity the HAL can
 #     pass it briefly, so it holds only for the reading before a gate starts, when no test runs.
 #   - the CPU use of all of Android over the same window, from the 'cpu' line of /proc/stat: the time that its CPUs
-#     were neither idle nor waiting for I/O, in CPUs (4 on kestrel-api37). The debugging of the emulator's load
-#     (debug-emu-load-report.md) measured it: at rest, 0.5 to 1.4 % of the 4 CPUs (0.02 to 0.06 CPUs), both 2 minutes
-#     after a cold boot and minutes after a suite; 86 to 99 % in the boot's first minute, 12 % at 72 s and under 1 %
-#     from about 100 s on; 60 % (2.4 CPUs) during a suite of the :app device tests. The limit,
-#     $EmulatorBusyCpusLimit = 1 CPU, is about 18 times the use at rest and twice the boot's tail at 72 s, so a gate
-#     starts on an emulator that has settled, and well below a running suite's 2.4 CPUs, so a gate does not start on
-#     an emulator that something still keeps busy. The load averages are no measure: the averages over 5 and 15
-#     minutes still hold the cold boot (whose 1-minute average reaches 16) or the last suite for minutes after they
-#     end, so they refuse a healthy emulator after a boot or pass a busy one whose load has only just begun.
+#     were neither idle nor waiting for I/O, in CPUs, so the limit does not depend on the number of CPUs (6 on
+#     kestrel-api37 since emu-config-report.md; 4 before). The debugging of the emulator's load
+#     (debug-emu-load-report.md, 4 CPUs) measured it: at rest 0.02 to 0.06 CPUs, both 2 minutes after a cold boot and
+#     minutes after a suite; 3.4 to 4 CPUs in the boot's first minute, 0.5 CPUs at 72 s and under 0.04 CPUs from about
+#     100 s on; 2.4 CPUs during a suite of the :app device tests. With 6 CPUs (emu-config-report.md) it used 0.02 to
+#     0.04 CPUs at rest, 5.7 CPUs about 1 minute into a cold boot and 0.15 CPUs 30 s later, and 1.7 to 2.0 CPUs during
+#     the instant commands' tests. The limit, $EmulatorBusyCpusLimit = 1 CPU, is about 18 times the use at rest and
+#     twice the boot's tail at 72 s, so a gate starts on an emulator that has settled, and well below a running suite's
+#     use, so a gate does not start on an emulator that something still keeps busy. The load averages are no measure:
+#     the averages over 5 and 15 minutes still hold the cold boot (whose 1-minute average reaches 16) or the last suite
+#     for minutes after they end, so they refuse a healthy emulator after a boot or pass a busy one whose load has only
+#     just begun.
 # The two measures have two jobs: the HAL's limit finds the degradation, which a cold boot cures, and the CPU use of all
 # of Android finds an emulator on which something runs now, whose refusal must not advise a cold boot that would end
 # that job (Get-EmulatorHealthProblem's kinds, and $EmulatorBusySeconds below).
@@ -632,7 +635,7 @@ function Read-EmulatorHealthWithin([string]$Serial, [int]$Seconds, [int]$PauseSe
 # A gate reads a busy kestrel-api37 again, after each pause of $EmulatorBusyPauseSeconds, for $EmulatorBusySeconds. That
 # outlasts the short loads that end by themselves: a cold boot's tail (12 % at 72 s, under 1 % from about 100 s on), an
 # install's tail and the end of the previous task of an evaluation sitting. A job that still keeps Android above its
-# limit after that, such as another agent's suite (60 % of the 4 CPUs for its whole length), is running, and the gate
+# limit after that, such as another agent's suite (about 2 CPUs for its whole length), is running, and the gate
 # refuses with the advice to wait for it or to look at what runs. It never advises a cold boot then, which would end that
 # job: a busy emulator counts as degraded only when the sensors HAL is above its limit too, because that climb is the
 # one sign of the known degradation, and the HAL stays within its healthy range during a suite (5 % in
@@ -689,16 +692,17 @@ function Wait-EmulatorHealthy([string]$Serial) {
 #      as well as when Kestrel answers in another form, as an older build does: AGENTS.md asks that the default
 #      profile keeps its kind, its ID and its stored credential through a run on kestrel-api37, and a check after the
 #      boot alone could not tell the owner's profile from one that replaced it. Refusing changes nothing on the device;
-#   3. Restart-KestrelEmulator -ColdBoot without a window, which closes nothing unless the emulator's console answers
-#      exactly kestrel-api37, closes it through Stop-KestrelEmulator ('sync' in Android, then 'adb emu kill'), starts
-#      it from a cold boot with scripts\start-emulator.ps1 -ColdBoot, checks that Kestrel's package still has its APK
-#      ('pm path dev.kestrel'; it installs nothing when it does not), and checks that it came back headless under the
-#      same serial;
+#   3. Restart-KestrelEmulator -ColdBoot without a window and with the GPU mode $Gpu, which closes nothing unless the
+#      emulator's console answers exactly kestrel-api37, closes it through Stop-KestrelEmulator ('sync' in Android, then
+#      'adb emu kill'), starts it from a cold boot with scripts\start-emulator.ps1 -ColdBoot -Gpu $Gpu, checks that
+#      Kestrel's package still has its APK ('pm path dev.kestrel'; it installs nothing when it does not), and checks
+#      that it came back headless under the same serial;
 #   4. the owner's data after the boot, compared with the data before it (Compare-OwnerData);
 #   5. the wait until the emulator passes the gates' health check (Wait-EmulatorHealthy), so that a gate that starts
 #      after the cold boot accepts it.
 # Throws with the reason when a step fails or the owner's data changed.
-function Invoke-KestrelColdBoot([string]$Serial) {
+function Invoke-KestrelColdBoot([string]$Serial, [string]$Gpu = $KestrelEmulatorGpu) {
+    Assert-EmulatorGpuMode $Gpu
     Assert-TestDevice -Serial $Serial
     if (-not (Test-KestrelEmulatorDevice -Serial $Serial)) { throw "Refusing to cold-boot ${Serial}: only kestrel-api37 is cold-booted." }
     $before = Get-OwnerDataState -Serial $Serial
@@ -707,7 +711,7 @@ function Invoke-KestrelColdBoot([string]$Serial) {
             "so the boot could not check that the default profile keeps its ID and its credential (AGENTS.md). Make Kestrel " +
             'answer scripts\hook.ps1 provider-standin first; for an emulator that does not answer, restart it by hand as README says.')
     }
-    $problem = Restart-KestrelEmulator -Serial $Serial -Window $false -ColdBoot
+    $problem = Restart-KestrelEmulator -Serial $Serial -Window $false -ColdBoot -Gpu $Gpu
     if ($problem) { throw "The cold boot of kestrel-api37 failed: $problem." }
     $changes = @(Compare-OwnerData -Serial $Serial -Before $before -During 'the cold boot')
     if ($changes.Count -gt 0) { throw ($changes -join ' ') }

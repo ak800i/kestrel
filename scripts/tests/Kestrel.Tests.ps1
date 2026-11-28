@@ -861,6 +861,33 @@ Describe 'The emulator''s window and clipboard sharing' {
     }
 }
 
+Describe 'The emulator''s GPU mode' {
+    BeforeAll {
+        . "$PSScriptRoot\..\lib\Kestrel.ps1"
+    }
+
+    It 'reads the -gpu option from an emulator''s command line, and nothing from one without it' {
+        ConvertFrom-EmulatorGpuCommandLine 'qemu-system-x86_64-headless.exe -avd kestrel-api37 -no-boot-anim -gpu host -no-window' | Should -BeExactly 'host'
+        ConvertFrom-EmulatorGpuCommandLine 'qemu-system-x86_64.exe -avd kestrel-api37 -gpu swiftshader' | Should -BeExactly 'swiftshader'
+        ConvertFrom-EmulatorGpuCommandLine 'qemu-system-x86_64.exe -avd kestrel-api37-gpu -no-window' | Should -BeNullOrEmpty
+    }
+
+    It 'warns, with the commands that fix it, only when the emulator renders otherwise than asked' {
+        Get-EmulatorGpuWarning -AvdName kestrel-api37 -RunningGpu swiftshader -Gpu host -CloseCommand 'scripts\stop-emulator.ps1 -Serial emulator-5554' |
+            Should -BeExactly 'kestrel-api37 runs with -gpu swiftshader, not with -gpu host. Close it with scripts\stop-emulator.ps1 -Serial emulator-5554 and run scripts\start-emulator.ps1 -Gpu host.'
+        Get-EmulatorGpuWarning -AvdName kestrel-api37 -RunningGpu $null -Gpu host -CloseCommand 'x' | Should -Match '^kestrel-api37 runs without a -gpu option, not with -gpu host\.'
+        Get-EmulatorGpuWarning -AvdName kestrel-api37 -RunningGpu host -Gpu host -CloseCommand 'x' | Should -BeNullOrEmpty
+    }
+
+    It 'refuses a mode that is not one of the known modes, before it closes the emulator' {
+        Mock Invoke-TimedProcess { }
+
+        Restart-KestrelEmulator -Serial 'emulator-5554' -Window $false -ColdBoot -Gpu 'Host' |
+            Should -BeExactly "'Host' is not a GPU mode of kestrel-api37; use one of: swiftshader, host. kestrel-api37 was not closed"
+        Should -Invoke Invoke-TimedProcess -Times 0 -Exactly
+    }
+}
+
 Describe 'Stopping kestrel-api37 after Android wrote its disk' {
     BeforeAll {
         . "$PSScriptRoot\..\lib\Kestrel.ps1"
@@ -919,6 +946,14 @@ Describe 'Stopping kestrel-api37 after Android wrote its disk' {
 
         @($calls) | Should -BeExactly @('emu avd name', 'shell pm path dev.kestrel; echo kestrel-end', 'emu avd name', 'shell sync', 'emu kill', 'start',
             'shell pm path dev.kestrel; echo kestrel-end')
+    }
+
+    It 'starts the emulator again with the default GPU mode, or with the one that it was asked for' {
+        Restart-KestrelEmulator -Serial 'emulator-5554' -Window $false -ColdBoot | Should -BeNullOrEmpty
+        Restart-KestrelEmulator -Serial 'emulator-5554' -Window $false -ColdBoot -Gpu host | Should -BeNullOrEmpty
+
+        Should -Invoke Start-KestrelEmulator -Times 1 -Exactly -ParameterFilter { $Gpu -ceq $KestrelEmulatorGpu }
+        Should -Invoke Start-KestrelEmulator -Times 1 -Exactly -ParameterFilter { $Gpu -ceq 'host' }
     }
 
     It 'stops with the reason, and installs nothing, when Kestrel''s package lost its APK in the boot' {

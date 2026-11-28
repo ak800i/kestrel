@@ -30,9 +30,10 @@ if (Test-Path $avdDir) {
 } else {
     'no' | & "$tools\avdmanager.bat" create avd --name $name --package $image --device pixel_8 --sdcard 512M
     if ($LASTEXITCODE -ne 0) { throw 'avdmanager failed' }
-    # More memory and storage than the defaults, for the test apps and the speech models of later sub-projects.
+    # More memory and storage than the defaults, for the test apps and the speech models of later sub-projects, and 6
+    # CPUs, the most that the emulator gives an x86_64 AVD (emu-config-report.md).
     $config = Join-Path $avdDir 'config.ini'
-    $settings = [ordered]@{ 'hw.ramSize' = '4096'; 'disk.dataPartition.size' = '16G'; 'hw.keyboard' = 'yes' }
+    $settings = [ordered]@{ 'hw.ramSize' = '4096'; 'disk.dataPartition.size' = '16G'; 'hw.keyboard' = 'yes'; 'hw.cpu.ncore' = '6' }
     $lines = Get-Content $config | Where-Object { $key = ($_ -split '=', 2)[0].Trim(); -not $settings.Contains($key) }
     $lines += $settings.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }
     Set-Content -Path $config -Value $lines -Encoding ascii
