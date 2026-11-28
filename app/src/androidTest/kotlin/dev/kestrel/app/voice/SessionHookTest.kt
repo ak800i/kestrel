@@ -166,7 +166,7 @@ class SessionHookTest {
 
         assertEquals(reply.text, HookReply.OK, reply.code)
         val answer = Regex(
-            "now=\\d+ started=tile@\\d+ opened=\\d+ speechEnded=\\d+ reacted=\\S+ stopped=\\S+ settingsAsked=\\d+ " +
+            "now=\\d+ started=tile@\\d+ opened=\\d+ ready=\\d+ speechEnded=\\d+ reacted=\\S+ stopped=\\S+ settingsAsked=\\d+ " +
                 "settingsResumed=\\d+ settingsInFront=(true|false) segmentClosed=\\d+ transcribed=\\d+ " +
                 "foreground=(true|false|none) demoted=(true|false|none)",
         )

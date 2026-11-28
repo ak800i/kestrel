@@ -8,7 +8,10 @@ import kotlinx.coroutines.flow.StateFlow
  * still decides every word that Kestrel speaks, and runs the answer waits of a question that the voice asks.
  */
 internal interface VoicePath {
-    /** Whether a voice session is open, so that Kestrel can speak and hear. */
+    /**
+     * Whether Kestrel can speak and hear: a voice session is open and its engines have all loaded, the recogniser and the
+     * voice too (design spec, section 8.5).
+     */
     val ready: StateFlow<Boolean>
 
     /**

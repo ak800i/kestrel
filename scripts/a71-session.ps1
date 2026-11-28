@@ -941,7 +941,8 @@ function Invoke-RoleAloneChecks {
         Add-Result assistant "the role alone: ""Kestrel, open settings"" from the speaker: $(if ($null -ne $opened) { "Kestrel's settings came to the front $opened ms after Kestrel asked for them, timed on the phone" } else { 'the settings did not come to the front within 15 s' })"
         Invoke-Checked 'input keyevent KEYCODE_HOME' | Out-Null
     }
-    # Kestrel stores Listening a moment after its voice session opened; a crash before that write would leave Off stored.
+    # Kestrel stores Listening a moment after its voice session's engines have all loaded (session=open); a crash before
+    # that write would leave Off stored.
     Start-Sleep -Seconds 2
     $wait = Get-CrashWait -LastCrash (Read-SessionCrash -Path $stateFile -Serial $Serial) -Now (Get-Date)
     if ($wait -gt 0) {

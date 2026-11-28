@@ -19,7 +19,8 @@
 # notification permission):
 #   voice -Send toggle|pause|resume|off|screen-on|screen-off
 #                                           sends the event to Kestrel's Orchestrator; toggle starts listening when
-#                                           Kestrel is off or paused and pauses it while it listens, and the
+#                                           Kestrel is off or paused and pauses it while it listens (voice-times then
+#                                           names the start's source hook), and the
 #                                           notification's Pause or Resume and Stop actions work while Kestrel is on;
 #                                           off also stops a restore of the stored mode and stores Off, also while
 #                                           Kestrel is off, so that Kestrel does not come back at the next start of
@@ -39,7 +40,8 @@
 #                                           (docs\superpowers\plans\2026-11-20-a71-checks-4d-interfaces.md, section 2)
 #   voice-state [-Number n]                 the Orchestrator's mode, work, speaking, microphone, recognition, screen and
 #                                           "mic busy", the latest instant command's number, kind and outcome, whether
-#                                           the voice session is open, and whether Kestrel's next start uses the clip
+#                                           the voice session is closed, loading (Kestrel listens, and its recogniser or
+#                                           its voice still loads) or open, and whether Kestrel's next start uses the clip
 #                                           microphone (clips=on), and whether the follow-up window is open
 #                                           (followUp=open|closed, plan 7D); never text. With -Number, the number, kind and
 #                                           outcome of that command, if it is one of Kestrel's newest 16 (outcome=none
@@ -121,7 +123,8 @@
 #                                           how Requests read each one (read-name, read-wakeup, read-other, read-empty
 #                                           and so on); never words
 #   voice-times                             the phone's own times (SystemClock.elapsedRealtime, in milliseconds) of
-#                                           Kestrel's latest start and its source, the latest voice session's opening, the
+#                                           Kestrel's latest start and its source, the latest voice session's opening
+#                                           and the end of its engines' loads (ready, 0 while they load), the
 #                                           end of the latest transcribed speech, Kestrel's latest reaction and how long
 #                                           after that speech it came, its latest turn-off and why, the settings asked
 #                                           for and in front, and whether Android runs the listening service in the

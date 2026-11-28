@@ -773,14 +773,15 @@ class AppGraph(context: Context) {
     val kokoroFailed: StateFlow<Boolean> = kokoroFallback.asStateFlow()
 
     /**
-     * Whether the voice session that opened last speaks with Piper because Kokoro is too slow on this phone (plan 2E):
-     * each open sets it, and it counts only while that session is open ([Listening.sessionOpen]), so that "Try it" with
-     * Kokoro loads no second Kokoro beside it, also after a tap on Kokoro forgot the stored measure.
+     * Whether the voice session that loaded its voice last speaks with Piper because Kokoro is too slow on this phone (plan
+     * 2E): each session's voice sets it when it has loaded, and it counts only while that session's engines are loaded
+     * ([Listening.enginesReady]), so that "Try it" with Kokoro loads no second Kokoro beside it, also after a tap on Kokoro
+     * forgot the stored measure.
      */
     private val kokoroSlowSession = MutableStateFlow(false)
 
-    /** Whether a voice session is open that speaks with Piper because Kokoro is too slow on this phone (plan 2E). */
-    internal fun sessionSpeaksPiperForSlowKokoro(): Boolean = listening.sessionOpen.value && kokoroSlowSession.value
+    /** Whether the open voice session speaks with Piper because Kokoro is too slow on this phone (plan 2E). */
+    internal fun sessionSpeaksPiperForSlowKokoro(): Boolean = listening.enginesReady.value && kokoroSlowSession.value
 
     /** Kestrel's notifications about problems (design spec, section 14.6). */
     internal val problems: ProblemNotifications by lazy { ProblemNotifications(appContext) }

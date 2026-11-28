@@ -155,14 +155,15 @@ internal object VoiceTests {
         ConversationTests.close()
         useMicrophone(microphone)
         listening.send(Event.Toggle)
-        // Loading the models takes several seconds. The Orchestrator then reads no open conversation, so no follow-up
-        // window can open.
+        // Loading the models takes several seconds. Kestrel listens before the recogniser and the voice have loaded, and
+        // the tests start once they have. The Orchestrator then reads no open conversation, so no follow-up window can
+        // open.
         check(
             waitUntil(60_000) {
                 val state = listening.state.value
-                listening.sessionOpen.value && state.work == Work.IDLE && !state.conversation.open
+                listening.sessionOpen.value && listening.enginesReady.value && state.work == Work.IDLE && !state.conversation.open
             },
-        ) { "The voice session did not open idle; the state is ${listening.state.value}" }
+        ) { "The voice session did not open idle with every engine; the state is ${listening.state.value}" }
         check(waitUntil(5_000) { microphone.recording }) { "The microphone does not record" }
     }
 

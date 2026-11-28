@@ -36,15 +36,30 @@ class TimelineTest {
     }
 
     @Test
+    fun aNewSessionHasNoReadyTimeUntilItsEnginesHaveLoaded() {
+        timeline.opened()
+        now = 13_000L
+        timeline.ready()
+        now = 20_000L
+
+        timeline.opened()
+
+        assertEquals(20_000L, timeline.opened)
+        assertEquals(0L, timeline.ready)
+    }
+
+    @Test
     fun theHooksAnswerHoldsOnlyTimesAndKinds() {
         assertEquals(
-            "now=10000 started=none opened=0 speechEnded=0 reacted=none stopped=none settingsAsked=0 settingsResumed=0 " +
-                "settingsInFront=false segmentClosed=0 transcribed=0",
+            "now=10000 started=none opened=0 ready=0 speechEnded=0 reacted=none stopped=none settingsAsked=0 " +
+                "settingsResumed=0 settingsInFront=false segmentClosed=0 transcribed=0",
             timeline.describe(),
         )
         timeline.start("tile")
         now = 16_000L
         timeline.opened()
+        now = 16_400L
+        timeline.ready()
         timeline.speechEnded(17_000L)
         now = 17_600L
         timeline.reacted("wait")
@@ -55,7 +70,7 @@ class TimelineTest {
         assertTrue(timeline.settingsInFront)
 
         assertEquals(
-            "now=18000 started=tile@10000 opened=16000 speechEnded=17000 reacted=wait@17600+600 " +
+            "now=18000 started=tile@10000 opened=16000 ready=16400 speechEnded=17000 reacted=wait@17600+600 " +
                 "stopped=BATTERY_RESTRICTED@17600 settingsAsked=17600 settingsResumed=18000 settingsInFront=true " +
                 "segmentClosed=0 transcribed=0",
             timeline.describe(),

@@ -1404,6 +1404,121 @@ class ListeningTest {
     }
 
     @Test
+    fun kestrelListensWhileTheRecogniserLoadsAndStoresListeningOnlyOnceItHasLoaded() = runTest {
+        val engines = CompletableDeferred<Unit>()
+        sessions.engines = engines
+        val listening = listeningWithSession()
+
+        // The speech detector and the keyword spotter have loaded, so Kestrel listens; the recogniser and the voice load.
+        assertEquals(listOf("start", "open", "recognition ALL", "microphone on"), log)
+        assertTrue(listening.sessionOpen.value)
+        assertFalse(listening.enginesReady.value)
+        assertEquals(50_000L, timeline.opened)
+        assertEquals(0L, timeline.ready)
+        // A start whose loads end Kestrel's process must not come back at every start of the process (section 8.5).
+        assertEquals(emptyList<Mode>(), memory.writes)
+
+        elapsed = 53_000L
+        engines.complete(Unit)
+        runCurrent()
+
+        assertTrue(listening.enginesReady.value)
+        assertEquals(53_000L, timeline.ready)
+        assertEquals(listOf(Mode.LISTENING), memory.writes)
+    }
+
+    @Test
+    fun aRecogniserThatFailsToLoadAfterListeningStartedTurnsKestrelOffAndSaysWhy() = runTest {
+        val engines = CompletableDeferred<Unit>()
+        sessions.engines = engines
+        val listening = listeningWithSession()
+
+        engines.completeExceptionally(IllegalStateException("The recogniser could not load"))
+        runCurrent()
+
+        assertEquals(Mode.OFF, listening.state.value.mode)
+        assertEquals(ListeningTexts.ENGINES_FAILED, shown.last())
+        assertEquals(listOf(StopReason.ENGINES_FAILED), notices.shown)
+        assertEquals("Loading the speech engines", reports.single().first)
+        assertFalse(listening.sessionOpen.value)
+        assertFalse(listening.enginesReady.value)
+        // Listening was never stored, so the next start of the process does not try the failed start again.
+        assertEquals(listOf(Mode.OFF), memory.writes)
+    }
+
+    @Test
+    fun aMissingModelFoundAfterListeningStartedSaysThatTheModelsAreMissing() = runTest {
+        val engines = CompletableDeferred<Unit>()
+        sessions.engines = engines
+        val listening = listeningWithSession()
+
+        engines.completeExceptionally(ModelsNotReadyException(Engine.TTS, emptyList()))
+        runCurrent()
+
+        assertEquals(Mode.OFF, listening.state.value.mode)
+        assertEquals(ListeningTexts.MODELS_MISSING, shown.last())
+        assertEquals(listOf(StopReason.MODELS_MISSING), notices.shown)
+    }
+
+    @Test
+    fun aLoadThatFailsAfterKestrelTurnedOffChangesNothing() = runTest {
+        val engines = CompletableDeferred<Unit>()
+        sessions.engines = engines
+        val listening = listeningWithSession()
+        listening.send(Event.TurnOff)
+        runCurrent()
+        shown.clear()
+
+        engines.completeExceptionally(IllegalStateException("The recogniser could not load"))
+        runCurrent()
+
+        assertEquals(Mode.OFF, listening.state.value.mode)
+        assertEquals(emptyList<String>(), shown)
+        assertTrue(reports.isEmpty())
+        assertTrue(notices.shown.isEmpty())
+        assertFalse(listening.enginesReady.value)
+    }
+
+    @Test
+    fun theConversationsVoiceIsReadyOnlyOnceTheEnginesHaveLoaded() = runTest {
+        val engines = CompletableDeferred<Unit>()
+        sessions.engines = engines
+        val listening = listeningWithSession()
+
+        // Kestrel listens, but a question asked now would wait for the voice with recognition off (section 8.5).
+        assertFalse(listening.voicePath.ready.value)
+        engines.complete(Unit)
+        runCurrent()
+        assertTrue(listening.voicePath.ready.value)
+
+        listening.send(Event.TurnOff)
+        runCurrent()
+        assertFalse(listening.voicePath.ready.value)
+    }
+
+    @Test
+    fun aSampleWhileTheEnginesLoadWaitsForThemAndThenUsesTheSessionsVoice() = runTest {
+        val engines = CompletableDeferred<Unit>()
+        sessions.engines = engines
+        val listening = listeningWithSession()
+        val session = sessions.opened.single()
+        val piper = VoiceOptions()
+        session.voice = piper
+
+        val spoken = async { listening.speakWithSessionVoice(piper, "A sample.") }
+        runCurrent()
+        // The session's voice is not known yet, and the page must not load a second voice beside the one that loads.
+        assertTrue(session.said.isEmpty())
+        assertFalse(spoken.isCompleted)
+
+        engines.complete(Unit)
+        runCurrent()
+        assertEquals(listOf("A sample."), session.said)
+        session.replies.single().complete(Spoke.FINISHED)
+        assertEquals(Spoke.FINISHED, spoken.await())
+    }
+
+    @Test
     fun theModeIsStoredWhenItChanges() = runTest {
         val listening = listeningWithSession()
         listening.send(Event.Toggle)
@@ -3096,6 +3211,32 @@ class ListeningTest {
     }
 
     @Test
+    fun anAssistAsksForTheTaskOnlyOnceTheEnginesHaveLoaded() = runTest {
+        val engines = CompletableDeferred<Unit>()
+        sessions.engines = engines
+        val listening = listening()
+
+        listening.assist()
+        runCurrent()
+        listening.onForeground(service)
+        runCurrent()
+        // Kestrel listens, but "Yes?" would wait for the voice while recognition is off, and the owner's task would be lost.
+        assertTrue(sessions.opened.single().said.isEmpty())
+        assertEquals(Work.IDLE, listening.state.value.work)
+        // A second gesture while the engines load asks no sooner.
+        listening.assist()
+        runCurrent()
+        assertTrue(sessions.opened.single().said.isEmpty())
+
+        engines.complete(Unit)
+        runCurrent()
+
+        // One "Yes?" answers both taps.
+        assertEquals(listOf(ListeningTexts.YES), sessions.opened.single().said)
+        assertEquals(Work.AWAITING_TASK, listening.state.value.work)
+    }
+
+    @Test
     fun anAssistWithASessionAsksAtOnceAndOneWhoseStartFailedIsForgotten() = runTest {
         val listening = listeningWithSession()
         listening.send(Event.Pause)
@@ -3323,16 +3464,23 @@ class ListeningTest {
         var opening: CompletableDeferred<Unit>? = null
         var microphoneFailure: Throwable? = null
 
+        // The loads of the recogniser and the voice that the next sessions wait for; null: they had loaded at the open.
+        var engines: CompletableDeferred<Unit>? = null
+
         override suspend fun open(microphone: Microphone, listener: SessionListener): Session {
             log += "open"
             microphones += microphone
             opening?.await()
             failure?.let { throw it }
-            return FakeSession(listener, microphoneFailure).also { opened += it }
+            return FakeSession(listener, microphoneFailure, engines).also { opened += it }
         }
     }
 
-    private inner class FakeSession(val listener: SessionListener, var microphoneFailure: Throwable?) : Session {
+    private inner class FakeSession(
+        val listener: SessionListener,
+        var microphoneFailure: Throwable?,
+        private val engines: CompletableDeferred<Unit>? = null,
+    ) : Session {
         val said = mutableListOf<String>()
         val replies = mutableListOf<CompletableDeferred<Spoke>>()
         var closing: CompletableDeferred<Unit>? = null
@@ -3340,6 +3488,10 @@ class ListeningTest {
         var speakFailure: Throwable? = null
         override var voice: VoiceOptions? = null
         private var current: Recognition? = null
+
+        override suspend fun awaitEngines() {
+            engines?.await()
+        }
 
         // Logged only when it changes, so that the log shows what the pipeline would see.
         override var recognition: Recognition

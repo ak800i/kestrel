@@ -249,8 +249,8 @@ function Get-VoiceState {
     try { ConvertFrom-VoiceState (Invoke-Hook voice-state) } catch { $null }
 }
 
-# Waits until Kestrel is in the mode, with its voice session open, or closed for 'off'. Returns the seconds that it
-# waited, or -1 after the timeout.
+# Waits until Kestrel is in the mode, with its voice session open and its engines all loaded (voice-state's session=open),
+# or closed for 'off'. Returns the seconds that it waited, or -1 after the timeout.
 function Wait-Mode([string]$Mode, [int]$TimeoutSeconds) {
     $session = if ($Mode -eq 'off') { 'closed' } else { 'open' }
     $watch = [Diagnostics.Stopwatch]::StartNew()
@@ -747,8 +747,8 @@ function Invoke-RestartCheck {
     # The accessibility service is on since the shortcut check, so Android lets the hook's start run in the background.
     Invoke-Hook voice -Send toggle | Out-Null
     if ((Wait-Mode listening 60) -lt 0) { return "failed: Kestrel did not start listening before its process ended$modelsHint" }
-    # Kestrel stores Listening once its voice session is open, from a coroutine a moment later; a crash before that write
-    # would leave Off stored.
+    # Kestrel stores Listening once its voice session's engines have all loaded (session=open), from a coroutine a moment
+    # later; a crash before that write would leave Off stored.
     Start-Sleep -Seconds 2
     $recording = Get-KestrelRecording
     $before = Get-KestrelProcess
@@ -803,7 +803,7 @@ function Invoke-RoleRestartCheck {
     if ($on -lt 0) { return "failed: with only the assistant role, Kestrel did not start listening in the background within 60 s$modelsHint" }
     $problem = Get-RecordingProblem $recording
     if ($problem) { return "failed: with only the assistant role, Kestrel listened in the background after $on s, but $problem" }
-    # As in the restart check: Kestrel stores Listening a moment after its voice session opened.
+    # As in the restart check: Kestrel stores Listening a moment after its engines have all loaded.
     Start-Sleep -Seconds 2
     $recording = Get-KestrelRecording
     $before = Get-KestrelProcess
@@ -829,7 +829,7 @@ function Invoke-RebootCheck {
     Stop-Kestrel
     Invoke-Hook voice -Send toggle | Out-Null
     if ((Wait-Mode listening 60) -lt 0) { return "failed: Kestrel did not start listening before the reboot$modelsHint" }
-    # As in the restart check: Kestrel stores Listening a moment after its voice session opened.
+    # As in the restart check: Kestrel stores Listening a moment after its engines have all loaded.
     Start-Sleep -Seconds 2
     $watch = [Diagnostics.Stopwatch]::StartNew()
     if ($isEmulator) {

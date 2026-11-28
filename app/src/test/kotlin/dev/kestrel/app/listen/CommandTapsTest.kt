@@ -88,13 +88,13 @@ class CommandTapsTest {
     }
 
     @Test
-    fun tapsThatWaitedForASessionAskOnceItOpensAndEndWhenItNeverDoes() {
-        taps.awaitSession(1)
-        taps.awaitSession(2)
-        assertEquals(listOf(1L, 2L), taps.opened())
+    fun tapsThatWaitedForTheEnginesAskOnceTheyHaveLoadedAndEndWhenTheyNeverDo() {
+        taps.awaitReady(1)
+        taps.awaitReady(2)
+        assertEquals(listOf(1L, 2L), taps.ready())
         assertNull(taps.closed())
 
-        taps.awaitSession(3)
+        taps.awaitReady(3)
 
         assertEquals(CommandWaitEnd(listOf(3), null), taps.closed())
         assertNull(taps.closed())

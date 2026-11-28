@@ -54,7 +54,11 @@ class VoiceHookTest {
         // Kestrel is in front, so that Android lets the hook's start begin a foreground service of the type microphone.
         ActivityScenario.launch(MainActivity::class.java).use {
             assertEquals("sent toggle", hook("VOICE", "event" to "toggle").text)
-            assertTrue("The voice session did not open", VoiceTests.waitUntil(60_000) { listening.sessionOpen.value })
+            // voice-state answers session=open only once the recogniser and the voice have loaded too.
+            assertTrue(
+                "The voice session did not open with every engine",
+                VoiceTests.waitUntil(60_000) { listening.sessionOpen.value && listening.enginesReady.value },
+            )
 
             // A check of the A71 sessions asks for its own command by its number, also after a newer one started.
             val own = listening.state.value.command + 1
@@ -91,7 +95,11 @@ class VoiceHookTest {
 
         ActivityScenario.launch(MainActivity::class.java).use {
             assertEquals("sent toggle", hook("VOICE", "event" to "toggle").text)
-            assertTrue("The voice session did not open", VoiceTests.waitUntil(60_000) { listening.sessionOpen.value })
+            // The commands' replies wait for the voice, so the test starts once every engine has loaded.
+            assertTrue(
+                "The voice session did not open with every engine",
+                VoiceTests.waitUntil(60_000) { listening.sessionOpen.value && listening.enginesReady.value },
+            )
             val tag = "own-${System.nanoTime()}"
 
             assertEquals("sent heard tag=$tag", hook("VOICE", "event" to "heard", "text" to "Scroll down.", "tag" to tag).text)
@@ -187,7 +195,11 @@ class VoiceHookTest {
                 // Kestrel listens through the silent clip microphone, into which voice-clip says texts in Kestrel's voice.
                 assertTrue(hook("VOICE_CLIP", quiet = true).text.startsWith("quiet: "))
                 assertEquals("sent toggle", hook("VOICE", "event" to "toggle").text)
-                assertTrue("The voice session did not open", VoiceTests.waitUntil(60_000) { listening.sessionOpen.value })
+                // The expectation's 15 s count from its start, so the clips are said once the recogniser is there.
+                assertTrue(
+                    "The voice session did not open with every engine",
+                    VoiceTests.waitUntil(60_000) { listening.sessionOpen.value && listening.enginesReady.value },
+                )
 
                 assertEquals("expecting tag=$tag seconds=15", hook("VOICE_EXPECT", "text" to "Scroll down.", "tag" to tag).text)
                 assertEquals(HookReply.OK, hook("VOICE_CLIP", "text" to "Hello there, how are you today?").code)

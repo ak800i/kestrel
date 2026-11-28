@@ -26,9 +26,14 @@ internal class Timeline(private val now: () -> Long) {
     var started: Mark? = null
         private set
 
-    /** When the latest voice session opened, or 0. */
+    /** When the latest voice session opened, or 0: Kestrel listens from then on (design spec, section 8.5). */
     @Volatile
     var opened = 0L
+        private set
+
+    /** When the latest voice session's engines had all loaded, the recogniser and the voice too, or 0 until then. */
+    @Volatile
+    var ready = 0L
         private set
 
     /** The end of the latest transcribed utterance, as the speech detector found it, or 0. */
@@ -75,6 +80,12 @@ internal class Timeline(private val now: () -> Long) {
 
     fun opened() {
         opened = now()
+        ready = 0L
+    }
+
+    /** The latest voice session's engines have all loaded now. */
+    fun ready() {
+        ready = now()
     }
 
     /** [at] is on the same clock; 0 means that the end is not known, which changes nothing. */
@@ -136,10 +147,10 @@ internal class Timeline(private val now: () -> Long) {
 
     /**
      * The answer of the hook voice-times: each time in milliseconds on the phone's clock, and 0 or none for what has
-     * not happened in this process, such as "now=81234 started=tile@80012 opened=86010 speechEnded=0 reacted=none ...".
+     * not happened in this process, such as "now=81234 started=tile@80012 opened=81050 ready=84250 speechEnded=0 ...".
      */
     fun describe(): String =
-        "now=${now()} started=${text(started)} opened=$opened speechEnded=$speechEnded reacted=${text(reacted)} " +
+        "now=${now()} started=${text(started)} opened=$opened ready=$ready speechEnded=$speechEnded reacted=${text(reacted)} " +
             "stopped=${text(stopped)} settingsAsked=$settingsAsked settingsResumed=${resumes.value} " +
             "settingsInFront=$settingsInFront segmentClosed=$segmentClosed transcribed=$transcribed"
 

@@ -21,23 +21,27 @@ internal data class CommandWaitEnd(val taps: List<Long>, val input: InputIntent?
  * joins the one that runs, and the wait's end then carries the tap, also when the owner's "Kestrel" began a new wait in
  * the same stretch; an Assist that leaves Kestrel without a wait, as during a call, an instant command's countdown, a
  * goal that acts, asks or is paused, or while Kestrel is off, ends its taps at once, and so does a start that the taps
- * waited for and that never opened a voice session. Only listening's thread uses it, as the Orchestrator does.
+ * waited for and whose voice session never had all its engines loaded. Only listening's thread uses it, as the
+ * Orchestrator does.
  */
 internal class CommandTaps {
-    // The taps of the wait that runs, and of the taps that wait for a voice session to open.
+    // The taps of the wait that runs, and of the taps that wait until a voice session's engines have all loaded.
     private var waiting = emptyList<Long>()
-    private val untilOpen = mutableListOf<Long>()
+    private val untilReady = mutableListOf<Long>()
 
-    /** [tap] waits for the voice session that a start opens; [opened] or [closed] decides its fate. */
-    fun awaitSession(tap: Long) {
-        untilOpen += tap
+    /**
+     * [tap] waits until the engines of a voice session have all loaded, so that "Yes?" is spoken at once and the owner's
+     * answer is heard (design spec, section 8.5); [ready] or [closed] decides its fate.
+     */
+    fun awaitReady(tap: Long) {
+        untilReady += tap
     }
 
-    /** The voice session opened: the taps that waited for it, which now need their Assist. */
-    fun opened(): List<Long> = untilOpen.toList().also { untilOpen.clear() }
+    /** The voice session's engines have all loaded: the taps that waited for them, which now need their Assist. */
+    fun ready(): List<Long> = untilReady.toList().also { untilReady.clear() }
 
     /** The start or the session ended: the taps that waited for it end without a wait, or null when none did. */
-    fun closed(): CommandWaitEnd? = ended(opened(), input = null)
+    fun closed(): CommandWaitEnd? = ended(ready(), input = null)
 
     /** The Orchestrator's [step] from [before] for [event]: the end that it brought to taps, or null. */
     fun stepped(event: Event, before: State, step: Step): CommandWaitEnd? {
@@ -53,5 +57,5 @@ internal class CommandTaps {
 
     private fun ended(taps: List<Long>, input: InputIntent?): CommandWaitEnd? = if (taps.isEmpty()) null else CommandWaitEnd(taps, input)
 
-    override fun toString(): String = "CommandTaps(waiting=$waiting, untilOpen=$untilOpen)"
+    override fun toString(): String = "CommandTaps(waiting=$waiting, untilReady=$untilReady)"
 }

@@ -48,7 +48,8 @@ internal class VoiceHooks(private val graph: AppGraph) {
     private suspend fun event(extras: Bundle): String {
         val name = extras.getString(EXTRA_EVENT)
         val event = when (name) {
-            "toggle" -> Event.Toggle
+            // voice-times names this start's source "hook", so that listen-check's start check times it on the phone.
+            "toggle" -> Event.Toggle.also { graph.timeline.start("hook") }
             "pause" -> Event.Pause
             "resume" -> Event.Resume
             "off" -> {
@@ -134,7 +135,13 @@ internal class VoiceHooks(private val graph: AppGraph) {
     // follow-up window is open (design 6.6 and 14.4 of sub-project 7).
     private fun state(extras: Bundle): String {
         val state = graph.listening.state.value
-        val session = if (graph.listening.sessionOpen.value) "open" else "closed"
+        // Kestrel listens before its recogniser and its voice have loaded (design spec, section 8.5); the scripts that
+        // wait for an open session then act on it, so it counts as open only once they have.
+        val session = when {
+            !graph.listening.sessionOpen.value -> "closed"
+            graph.listening.enginesReady.value -> "open"
+            else -> "loading"
+        }
         val clips = if (graph.listening.microphones === clipFactory) "on" else "off"
         val asked = extras.getInt(EXTRA_NUMBER, 0)
         val number = if (asked > 0) asked else state.command
