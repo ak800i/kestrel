@@ -21,6 +21,7 @@ import dev.kestrel.agent.port.DataResult
 import dev.kestrel.agent.port.Gate
 import dev.kestrel.agent.port.OwnerPort
 import dev.kestrel.agent.port.TaskLog
+import dev.kestrel.agent.prompt.SystemPrompt
 import dev.kestrel.agent.testing.FakeOwner
 import dev.kestrel.agent.testing.ScreenBuilder
 import dev.kestrel.agent.testing.ScriptedModel
@@ -28,6 +29,7 @@ import dev.kestrel.conversation.ConversationTexts
 import dev.kestrel.conversation.context.SteeringMessage
 import dev.kestrel.conversation.model.CommandRecord
 import dev.kestrel.conversation.model.ConversationId
+import dev.kestrel.conversation.model.DataNote
 import dev.kestrel.conversation.model.InputChannel
 import dev.kestrel.conversation.model.RecordRef
 import dev.kestrel.conversation.model.RoundEnd
@@ -186,6 +188,35 @@ class GoalRunnerTest {
         assertEquals(setOf(Category.SENDING), listener.allowed)
         assertEquals(1, environment.released)
         assertEquals(RoundPurpose.GOAL, environment.starts.single().purpose)
+    }
+
+    // Plan 6C: a round with datamarking marks its records block by the round's own settings, and the command's record keeps
+    // its data without marks, for a later command, the search and the transcript.
+    @Test
+    fun aRoundWithDatamarkingMarksItsRecordsBlockAndItsRecordKeepsNoMark() = runTest {
+        val environment = environment(listSms, finish(1)).apply { settings = settings.copy(datamarking = true) }
+        val earlier = CommandRecord(
+            1, 0, InputChannel.TEXT, "Who wrote last?", answer = "Mila Petrović wrote.", end = EndReason.FINISHED,
+            data = listOf(DataNote("list_sms", 1, "from: \"Mila Petrović\"", items = 1)),
+        )
+        val current = CommandRecord(2, 60_000, InputChannel.TEXT, "Read my latest SMS")
+        val plan = RoundPlan(
+            current, listOf(earlier), current.request, null, false, null, GoalLimits(), emptyMap(), RecordRef(id, 2), ManualConversationClock.BELGRADE,
+            waiting = 0, stored = {},
+        )
+
+        runner(environment).run(this, RunningGoal(2, 2, emptyMap(), emptyList(), listener), plan, FakeOwner())
+        advanceUntilIdle()
+
+        assertEquals(EndReason.FINISHED, listener.ends.single().report.end)
+        val first = environment.model.requests.first()
+        assertEquals(SystemPrompt.MARKED, first.system)
+        val context = first.context.orEmpty()
+        assertTrue(context, context.contains("  The owner said: \"Who wrote last?\""))
+        assertTrue(context, context.contains("  Kestrel answered: \"Mila\u02C6Petrović\u02C6wrote.\""))
+        assertTrue(context, context.contains("  Data from list_sms at step 1: \"from:\u02C6\\\"Mila\u02C6Petrović\\\"\""))
+        assertTrue(environment.model.requests[1].text().contains("body: \"Ambar\u02C6at\u02C68\""))
+        assertEquals("sms 1 · from: \"Mila\" · body: \"Ambar at 8\"", listener.traces.filterIsInstance<TraceEntry.Data>().single().text)
     }
 
     @Test

@@ -10,6 +10,7 @@ import dev.kestrel.agent.goal.ResumeCause
 import dev.kestrel.agent.goal.ResumeNote
 import dev.kestrel.agent.goal.Steer
 import dev.kestrel.agent.goal.SteerChannel
+import dev.kestrel.agent.observe.Quoting
 import dev.kestrel.conversation.ConversationTexts
 import dev.kestrel.conversation.context.ContextBlock
 import dev.kestrel.conversation.model.CommandRecord
@@ -55,7 +56,7 @@ class GoalRequestsTest {
     fun aFirstCommandHasNoBlockAndNoEarlierWords() {
         val first = CommandRecord(1, 0, InputChannel.TEXT, "Turn on Wi-Fi")
 
-        val request = GoalRequests.request(plan(first, emptyList(), text = "Turn on Wi-Fi"), "task-1-0a1b2c3d", setOf("Ana"), ContextBlock.BUDGET)
+        val request = GoalRequests.request(plan(first, emptyList(), text = "Turn on Wi-Fi"), "task-1-0a1b2c3d", setOf("Ana"), ContextBlock.BUDGET, Quoting.OFF)
 
         assertEquals(TaskRequest("task-1-0a1b2c3d", "Turn on Wi-Fi", setOf("Ana"), limits = limits), request)
     }
@@ -64,7 +65,7 @@ class GoalRequestsTest {
     fun aLaterCommandGetsTheBlockTheOwnersWordsAndTheCarriedAllowance() {
         val second = CommandRecord(2, 0, InputChannel.TEXT, "And to Marko")
 
-        val request = GoalRequests.request(plan(second, listOf(earlier), text = "And to Marko"), "task-2-0a1b2c3d", emptySet(), ContextBlock.BUDGET)
+        val request = GoalRequests.request(plan(second, listOf(earlier), text = "And to Marko"), "task-2-0a1b2c3d", emptySet(), ContextBlock.BUDGET, Quoting.OFF)
 
         assertTrue(request.conversation!!.text.startsWith(TaskRequest.CONVERSATION_HEADER))
         assertEquals(listOf("Send Ana the photo", "Ana Jović", "and Mila too"), request.ownerHistory)
@@ -92,7 +93,7 @@ class GoalRequestsTest {
         )
 
         // The last steer still waits in the goal's inbox, which gives it to the run before its first step.
-        val request = GoalRequests.request(plan(goal, listOf(earlier), resume = ResumeCause.INTERRUPTION, waiting = 1), "task-3-0a1b2c3d", emptySet(), ContextBlock.BUDGET)
+        val request = GoalRequests.request(plan(goal, listOf(earlier), resume = ResumeCause.INTERRUPTION, waiting = 1), "task-3-0a1b2c3d", emptySet(), ContextBlock.BUDGET, Quoting.OFF)
 
         assertEquals("Archive my newsletters", request.text)
         assertEquals(ResumeNote(ResumeCause.INTERRUPTION, listOf("opened Gmail"), listOf(Steer("only the ones from 2025", SteerChannel.TYPED))), request.resume)
@@ -107,7 +108,7 @@ class GoalRequestsTest {
         val second = CommandRecord(2, 0, InputChannel.TEXT, "And to Marko")
         val at = ManualConversationClock.BASE
 
-        val request = GoalRequests.request(plan(second, listOf(earlier), continuedAtWall = at), "task-2-0a1b2c3d", emptySet(), ContextBlock.BUDGET)
+        val request = GoalRequests.request(plan(second, listOf(earlier), continuedAtWall = at), "task-2-0a1b2c3d", emptySet(), ContextBlock.BUDGET, Quoting.OFF)
 
         assertEquals(ConversationTexts.continuedNote(at, ManualConversationClock.BELGRADE, testMode = true), request.conversation!!.text.lines()[1])
         assertEquals("This conversation was continued on Friday, 20 November 2026; test mode is on now.", request.conversation!!.text.lines()[1])

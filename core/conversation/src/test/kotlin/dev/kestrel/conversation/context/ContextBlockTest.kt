@@ -5,6 +5,7 @@ import dev.kestrel.agent.TaskRequest
 import dev.kestrel.agent.goal.Checklist
 import dev.kestrel.agent.goal.ChecklistItem
 import dev.kestrel.agent.goal.ItemState
+import dev.kestrel.agent.observe.Quoting
 import dev.kestrel.agent.observe.ScreenText
 import dev.kestrel.agent.testing.ScriptedModel
 import dev.kestrel.conversation.model.AppUse
@@ -46,19 +47,19 @@ class ContextBlockTest {
     )
 
     private fun text(earlier: List<CommandRecord>, budget: Int = ContextBlock.BUDGET, note: String? = null): String =
-        ContextBlock.build(earlier, budget, zone, note)!!.text
+        ContextBlock.build(earlier, budget, zone, Quoting.OFF, note)!!.text
 
     @Test
     fun aFirstCommandHasNoBlock() {
-        assertNull(ContextBlock.build(emptyList(), ContextBlock.BUDGET, zone))
+        assertNull(ContextBlock.build(emptyList(), ContextBlock.BUDGET, zone, Quoting.OFF))
     }
 
     @Test
     fun aBudgetThatHoldsNoHeadGivesTheLineThatCountsEveryRecordAndASmallerOneGivesNoBlock() {
         val earlier = listOf(record(1))
-        val smallest = (1..ContextBlock.BUDGET).first { ContextBlock.build(earlier, it, zone) != null }
+        val smallest = (1..ContextBlock.BUDGET).first { ContextBlock.build(earlier, it, zone, Quoting.OFF) != null }
 
-        assertNull(ContextBlock.build(earlier, 30, zone))
+        assertNull(ContextBlock.build(earlier, 30, zone, Quoting.OFF))
         assertEquals(
             "${TaskRequest.CONVERSATION_HEADER}\n(1 earlier command of this conversation is left out; search_conversations finds them.)",
             text(earlier, smallest),
@@ -68,7 +69,7 @@ class ContextBlockTest {
     @Test
     fun theOlderRecordsThatDoNotFitAreCountedBeforeTheOnesShown() {
         val earlier = (1..7).map { record(it) }
-        val blocks = (1..ContextBlock.BUDGET).mapNotNull { ContextBlock.build(earlier, it, zone)?.text }
+        val blocks = (1..ContextBlock.BUDGET).mapNotNull { ContextBlock.build(earlier, it, zone, Quoting.OFF)?.text }
 
         val partial = blocks.first { it.contains("Command 6, at") }
         val left = "(5 earlier commands of this conversation are left out; search_conversations finds them.)"
@@ -92,6 +93,46 @@ class ContextBlockTest {
         assertTrue(block.contains("  Apps: \"Viber\""))
     }
 
+    // Plan 6C: with datamarking every quoted text of the block that is not the owner's words is marked, and Kestrel's own
+    // fixed parts and the owner's words are not; the records themselves hold no mark.
+    @Test
+    fun withDatamarkingTheBlocksQuotedDataIsMarkedAndTheOwnersWordsAreNot() {
+        fun marked(line: String) = line.replace('^', Quoting.MARK)
+        val newest = record(
+            2,
+            request = "Send it to Ana",
+            data = listOf(DataNote("list_sms", 1, "SMS 1 · from: \"Ana Test\" · body: \"Running late\"", items = 1)),
+            lines = listOf(RecordLine(LineKind.KESTREL_SAID, "Ana wrote back"), RecordLine(LineKind.OWNER_ANSWERED, "yes please", InputChannel.TEXT)),
+            ledger = listOf("typed into \"Type a message…\""),
+            checklist = Checklist(listOf(ChecklistItem("c1", "Reply to Ana", ItemState.DOING))),
+        )
+
+        val block = ContextBlock.build(listOf(record(1), newest), ContextBlock.BUDGET, zone, quoting = Quoting(marked = true))!!.text
+
+        assertEquals(
+            listOf(
+                TaskRequest.CONVERSATION_HEADER,
+                "Command 1, at 01:01 (typed):",
+                "  The owner said: \"Command 1\"",
+                "  Kestrel answered: \"Answer^1\"",
+                "  It ended: finished.",
+                "  Apps: \"Viber\"",
+                "Command 2, at 01:02 (typed):",
+                "  The owner said: \"Send it to Ana\"",
+                "  Kestrel answered: \"Answer^2\"",
+                "  It ended: finished.",
+                "  Apps: \"Viber\"",
+                "  Checklist: 0 done, 0 skipped, 0 failed; open:",
+                "    c1 [doing] \"Reply^to^Ana\"",
+                "  Data from list_sms at step 1: \"SMS^1^·^from:^\\\"Ana^Test\\\"^·^body:^\\\"Running^late\\\"\"",
+                "  Kestrel said: \"Ana^wrote^back\"",
+                "  The owner said: \"yes please\"",
+                "  Kestrel did: \"typed^into^\\\"Type^a^message…\\\"\"",
+            ).map(::marked),
+            block.lines(),
+        )
+    }
+
     @Test
     fun theChecklistShowsItsOpenItemsAndCountsTheClosedOnes() {
         val closed = (1..13).map { ChecklistItem("c$it", "Step $it", if (it == 13) ItemState.SKIPPED else ItemState.DONE, step = it, why = if (it == 13) "Not needed" else null) }
@@ -100,7 +141,7 @@ class ContextBlockTest {
         val earlier = listOf(record(1, checklist = Checklist(closed + open)))
         val block = text(earlier)
         // The smallest budget that shows the head leaves no room for an item, only for the line that counts them.
-        val tight = (1..ContextBlock.BUDGET).firstNotNullOf { budget -> ContextBlock.build(earlier, budget, zone)?.text?.takeIf { it.contains("Command 1, at") } }
+        val tight = (1..ContextBlock.BUDGET).firstNotNullOf { budget -> ContextBlock.build(earlier, budget, zone, Quoting.OFF)?.text?.takeIf { it.contains("Command 1, at") } }
 
         assertTrue(block.contains("  Checklist: 12 done, 1 skipped, 0 failed; open:\n    c14 [doing] \"Reply to Mila\"\n    c15 [todo] \"Archive the thread\""))
         assertFalse(block.contains("Step 3"))
@@ -161,7 +202,7 @@ class ContextBlockTest {
     private fun assertEveryBudgetOfTheSweep(earlier: List<CommandRecord>, note: String? = null) {
         var blocks = 0
         for (budget in 20..ContextBlock.BUDGET step 9) {
-            val block = ContextBlock.build(earlier, budget, zone, note)?.text
+            val block = ContextBlock.build(earlier, budget, zone, Quoting.OFF, note)?.text
             if (block == null) {
                 assertEquals("no block at $budget after a block at a smaller budget", 0, blocks)
                 continue
@@ -171,7 +212,7 @@ class ContextBlockTest {
             assertTrue(block.startsWith(TaskRequest.CONVERSATION_HEADER))
             assertEverythingShownOrCounted(block, earlier)
         }
-        assertTrue(ContextBlock.build(earlier, ContextBlock.BUDGET, zone, note) != null)
+        assertTrue(ContextBlock.build(earlier, ContextBlock.BUDGET, zone, Quoting.OFF, note) != null)
     }
 
     // Design 8.3: whatever a part of the block leaves out, one line counts it, so the shown and the counted add up to the
@@ -213,7 +254,7 @@ class ContextBlockTest {
         // The conversation is closed, continued, and its next command ends: the earlier records are condensed again.
         val after = RecordCondenser.condense(before + record(3))
         val blockAfter = text(after)
-        val first = RecordCondenser.lines(before[0], zone).joinToString("\n")
+        val first = RecordCondenser.lines(before[0], zone, Quoting.OFF).joinToString("\n")
 
         assertEquals(listOf(true, true, false), after.map { it.condensed })
         assertTrue(blockBefore.contains(first))

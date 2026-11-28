@@ -241,7 +241,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
             system = if (quoting.marked) SystemPrompt.MARKED else SystemPrompt.TEXT,
             tools = Tools.ALL,
             context = TaskText.context(task, settings.safety.testMode, context, redactor),
-            task = TaskText.message(task, request, today(), safety.allowance, routineNote),
+            task = TaskText.message(task, request, today(), safety.allowance, routineNote, quoting),
             first = observation,
             taskId = task.id,
             signedThinking = model.lightweight.signedThinking || model.versatile.signedThinking,

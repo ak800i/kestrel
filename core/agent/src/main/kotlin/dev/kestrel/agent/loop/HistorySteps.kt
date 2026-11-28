@@ -31,7 +31,7 @@ internal class HistorySteps(private val run: TaskRun) {
             HistoryUnavailable.REBUILDING -> return Done(call.tool, Outcome.Failed(REBUILDING), detail = detail)
             HistoryUnavailable.FAILED -> return Done(call.tool, Outcome.Failed(FAILED), detail = detail)
         }
-        val shown = HistoryText.of(result, run.ports.clock.now().zone)
+        val shown = HistoryText.of(result, run.ports.clock.now().zone, run.quoting)
         val outcome = if (shown.count == 0) Outcome.DataEmpty else Outcome.DataOk(shown.count)
         return Done(call.tool, outcome, detail = detail, data = shown.text)
     }

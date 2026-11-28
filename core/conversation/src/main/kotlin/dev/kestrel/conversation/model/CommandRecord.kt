@@ -57,7 +57,8 @@ enum class LineKind(val owners: Boolean) {
 }
 
 /**
- * A data tool's result as the model saw it: quoted and escaped, so it stays marked as data (design 8.2). [step] is the
+ * A data tool's result as the model saw it, quoted and escaped, so that it stays marked as data (design 8.2), and without
+ * datamarking's marks, which each round writes by its own setting (plan 6C of sub-project 6). [step] is the
  * goal's step, counted across its rounds as the bar counts it (design 10.5), or, when [routine], the step of the replayed
  * routine, which runs before the model's first step and numbers its own steps (plan 7A). [items] is how many items the
  * result held, which a condensed record names (design 8.3); the result's note below them is none.

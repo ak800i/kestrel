@@ -9,7 +9,7 @@ import dev.kestrel.agent.goal.ChecklistText
 import dev.kestrel.agent.goal.ResumeNote
 import dev.kestrel.agent.goal.Steer
 import dev.kestrel.agent.memory.MemoryContext
-import dev.kestrel.agent.observe.ScreenText
+import dev.kestrel.agent.observe.Quoting
 import dev.kestrel.safety.Redactor
 import dev.kestrel.safety.TaskAllowance
 
@@ -46,12 +46,13 @@ internal object TaskText {
     /**
      * The task message of [task], whose owner's words are [request], at [date]. His words are on their own line, quoted
      * and escaped and never cut; the [allowance]'s sentence and a routine's [note] are built from parts that were redacted
-     * already. A resumed goal's message starts with Kestrel's own lines instead (design 7.6 of sub-project 7).
+     * already. A resumed goal's message starts with Kestrel's own lines instead (design 7.6 of sub-project 7), whose data
+     * [quoting] marks with datamarking (design D13 of sub-project 6).
      */
-    fun message(task: TaskRequest, request: Redacted, date: String, allowance: TaskAllowance, note: String?): Redacted {
+    fun message(task: TaskRequest, request: Redacted, date: String, allowance: TaskAllowance, note: String?, quoting: Quoting): Redacted {
         val resume = task.resume
         val opening = when {
-            resume != null -> resumed(task.checklist, request, resume)
+            resume != null -> resumed(task.checklist, request, resume, quoting)
             task.conversation == null -> listOf(OwnerLines.task(request.text))
             else -> listOf(OwnerLines.newCommand(request.text))
         }
@@ -62,24 +63,24 @@ internal object TaskText {
     // the owner's steering of its earlier rounds, and a fresh look. The checklist's texts came from the model and the
     // ledger's lines hold labels from the screen and contacts' names, so both are quoted as data, and no line break in
     // them can start a line of Kestrel's own; the goal and the steering are the owner's own words, whole, in their
-    // record's form, which was redacted once already.
-    private fun resumed(checklist: Checklist?, goal: Redacted, resume: ResumeNote): List<String> =
+    // record's form, which was redacted once already. The checklist and the notes are data, which [quoting] marks.
+    private fun resumed(checklist: Checklist?, goal: Redacted, resume: ResumeNote, quoting: Quoting): List<String> =
         listOfNotNull(
             OwnerLines.goal(goal.text),
             "You are continuing this goal after ${resume.after.words}.",
-            checklist?.let(::checklistLine),
-            doneLine(resume.done),
+            checklist?.let { checklistLine(it, quoting) },
+            doneLine(resume.done, quoting),
         ) + resume.steered.map { OwnerLines.added(it.channel, EARLIER_ROUND, it.text) } + "Look at the screen afresh; it may have changed."
 
     // Kestrel's notes of what it did, each quoted whole, because a cut note could name fewer recipients than it reached.
-    private fun doneLine(done: List<String>): String =
+    private fun doneLine(done: List<String>, quoting: Quoting): String =
         if (done.isEmpty()) "What Kestrel did so far: nothing yet."
-        else "What Kestrel did so far, in its own notes: " + done.joinToString(" · ") { ScreenText.quoteWhole(it) }
+        else "What Kestrel did so far, in its own notes: " + done.joinToString(" · ") { quoting.quoteWhole(it) }
 
     // A checklist of more than 20 items names only its open items, at most 20, and counts its closed ones as a records
     // block does; they stay as they are and need no id from the model (design 7.2 and 8.3 of sub-project 7).
-    private fun checklistLine(checklist: Checklist): String {
-        fun named(items: List<ChecklistItem>) = items.joinToString(" · ") { "${it.id} [${it.state.wire}] ${ScreenText.quote(it.text, ChecklistRules.TEXT_LIMIT)}" }
+    private fun checklistLine(checklist: Checklist, quoting: Quoting): String {
+        fun named(items: List<ChecklistItem>) = items.joinToString(" · ") { "${it.id} [${it.state.wire}] ${quoting.quote(it.text, ChecklistRules.TEXT_LIMIT)}" }
         if (checklist.items.size <= ChecklistRules.MAX_ITEMS) return "Its checklist: " + named(checklist.items)
         return "Its checklist: ${ChecklistText.closed(checklist)}; open: " + named(checklist.open).ifEmpty { "none" }
     }

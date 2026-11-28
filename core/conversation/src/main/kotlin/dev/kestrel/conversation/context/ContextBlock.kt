@@ -2,6 +2,7 @@ package dev.kestrel.conversation.context
 
 import dev.kestrel.agent.TaskRequest
 import dev.kestrel.agent.loop.Redacted
+import dev.kestrel.agent.observe.Quoting
 import dev.kestrel.agent.observe.ScreenText
 import dev.kestrel.agent.port.ModelInfo
 import dev.kestrel.conversation.model.CommandRecord
@@ -11,7 +12,9 @@ import java.time.ZoneId
  * The records block of a later command (design 8.3 and 8.4 of sub-project 7), which goes into the request's context after
  * the test-mode note as `TaskRequest.conversation`. It starts with plan 7A's header and a continued conversation's note,
  * and holds the newest earlier record in full, within the caps below, and the older ones condensed. Every text in it was
- * redacted once, when it entered its record, so the block is Kestrel's own text and is never redacted twice.
+ * redacted once, when it entered its record, so the block is Kestrel's own text and is never redacted twice. With
+ * datamarking, every quoted text of a record but the owner's words is marked as the round's [Quoting] says (design D13 of
+ * sub-project 6), so that the round's model reads its records as it reads its own data; a record itself holds no mark.
  *
  * The block never passes its budget, counted as `ScreenText.tokens` counts, and whatever it leaves out, one line counts.
  * Before anything else, it keeps room for the line that each part would need if it left out all it has; each part then
@@ -47,7 +50,7 @@ object ContextBlock {
      * The block of the conversation's [earlier] records, oldest first. Null for a first command without a [note], and
      * when the budget cannot hold the header, the note and the line that counts every record.
      */
-    fun build(earlier: List<CommandRecord>, budget: Int, zone: ZoneId, note: String? = null): Redacted? {
+    fun build(earlier: List<CommandRecord>, budget: Int, zone: ZoneId, quoting: Quoting, note: String? = null): Redacted? {
         if (earlier.isEmpty() && note == null) return null
         val fill = Fill(budget)
         val opening = listOfNotNull(TaskRequest.CONVERSATION_HEADER, note)
@@ -55,20 +58,20 @@ object ContextBlock {
         if (!fill.take(opening, reserve = listOfNotNull(everyRecord))) return null
         val newest = earlier.lastOrNull() ?: return block(opening)
 
-        val items = Part(newest.checklist?.open.orEmpty().map { listOf(RecordLines.item(it)) }, ::openLeftOut)
-        val data = newestFirst(newest.data.map { RecordLines.data(it, DATA_CAP) }, DATA, newest.droppedData) {
+        val items = Part(newest.checklist?.open.orEmpty().map { listOf(RecordLines.item(it, quoting)) }, ::openLeftOut)
+        val data = newestFirst(newest.data.map { RecordLines.data(it, DATA_CAP, quoting) }, DATA, newest.droppedData) {
             RecordLines.leftOut(it, "data note", "data notes")
         }
-        val lines = newestFirst(newest.lines.map { RecordLines.line(it, LINE_CAP) }, LINES, newest.droppedLines) {
+        val lines = newestFirst(newest.lines.map { RecordLines.line(it, LINE_CAP, quoting) }, LINES, newest.droppedLines) {
             RecordLines.leftOut(it, "line", "lines")
         }
-        val ledger = newestFirst(newest.ledger.map { RecordLines.did(it, LEDGER_CAP) }, LEDGER, 0) {
+        val ledger = newestFirst(newest.ledger.map { RecordLines.did(it, LEDGER_CAP, quoting) }, LEDGER, 0) {
             RecordLines.leftOut(it, "ledger line", "ledger lines")
         }
-        val older = Part(earlier.dropLast(1).asReversed().map { RecordCondenser.lines(it, zone) }, ::olderLeftOut)
+        val older = Part(earlier.dropLast(1).asReversed().map { RecordCondenser.lines(it, zone, quoting) }, ::olderLeftOut)
         val parts = listOf(items, data, lines, ledger, older)
 
-        val head = if (fill.hold(parts)) HEAD_CAPS.asSequence().map { head(newest, zone, it) }.firstOrNull { fill.take(it) } else null
+        val head = if (fill.hold(parts)) HEAD_CAPS.asSequence().map { head(newest, zone, it, quoting) }.firstOrNull { fill.take(it) } else null
         if (head == null) return block(opening + listOfNotNull(everyRecord))
         val shownItems = fill.fill(items)
         val shownData = fill.fill(data)
@@ -83,12 +86,12 @@ object ContextBlock {
 
     private fun block(lines: List<String>): Redacted = Redacted.kestrel(lines.joinToString("\n"))
 
-    private fun head(record: CommandRecord, zone: ZoneId, cap: Int): List<String> = listOfNotNull(
+    private fun head(record: CommandRecord, zone: ZoneId, cap: Int, quoting: Quoting): List<String> = listOfNotNull(
         RecordLines.head(record, zone),
         RecordLines.request(record, cap),
-        RecordLines.answer(record, minOf(cap, ANSWER_CAP)),
+        RecordLines.answer(record, minOf(cap, ANSWER_CAP), quoting),
         RecordLines.end(record),
-        RecordLines.apps(record),
+        RecordLines.apps(record, quoting),
         record.checklist?.let(RecordLines::counts),
     )
 

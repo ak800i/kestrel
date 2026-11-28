@@ -4,6 +4,7 @@ import dev.kestrel.agent.OwnerLines
 import dev.kestrel.agent.goal.HistoryMatch
 import dev.kestrel.agent.goal.HistoryPort
 import dev.kestrel.agent.goal.HistoryResult
+import dev.kestrel.agent.observe.Quoting
 import dev.kestrel.agent.observe.ScreenText
 import java.time.Instant
 import java.time.ZoneId
@@ -16,7 +17,8 @@ import java.util.Locale
  * match names its day, its time and its command's number; what the owner said then and what Kestrel answered, in quotes,
  * the owner's words on a line of [OwnerLines.SAID]; the apps that it used; and its data notes as the model saw them then.
  * Every text is cut at its limit and only then escaped in quotes (`ScreenText.quote`), as a records block writes it, so that
- * everything in it stays data and none can start a line of its own (design 12.1).
+ * everything in it stays data and none can start a line of its own (design 12.1), and every such text but the owner's
+ * words is marked as [Quoting] says (design D13 of sub-project 6). The budget counts the marked text, which is never longer.
  * Every text was redacted once, when it entered its run, so nothing is redacted here. A data note that would pass the
  * budget is left out with a line that says so; a note whose line would pass it too, and a match that would pass it, are
  * left out whole, and the result's last line counts them, so that nothing leaves the result without a word.
@@ -37,7 +39,7 @@ internal object HistoryText {
 
     private val FORMAT = DateTimeFormatter.ofPattern("EEEE, d MMMM yyyy, HH:mm", Locale.ENGLISH)
 
-    fun of(result: HistoryResult, zone: ZoneId): Shown {
+    fun of(result: HistoryResult, zone: ZoneId, quoting: Quoting): Shown {
         if (result.matches.isEmpty()) return Shown(Redacted.kestrel(NO_MATCH), 0)
         val offered = result.matches.take(HistoryPort.MAX_MATCHES)
         val more = result.more || result.matches.size > offered.size
@@ -49,10 +51,10 @@ internal object HistoryText {
         // A block is measured with the newline that follows it, so the blocks and the end line together stay within the budget.
         fun fits(block: String) = used + ScreenText.tokens(block + "\n") + reserve <= TOKEN_BUDGET
         for ((index, match) in offered.withIndex()) {
-            var block = head(index + 1, match, zone)
+            var block = head(index + 1, match, zone, quoting)
             if (!fits(block)) break
             for (note in match.data) {
-                val full = "  Data: ${note.tool}: " + ScreenText.quote(note.text, NOTE_LIMIT)
+                val full = "  Data: ${note.tool}: " + quoting.quote(note.text, NOTE_LIMIT)
                 val short = "  Data: ${note.tool}: left out, because the result would be too long."
                 val line = listOf(full, short).firstOrNull { fits(block + "\n" + it) }
                 if (line == null) droppedNotes++ else block += "\n" + line
@@ -69,12 +71,12 @@ internal object HistoryText {
         return Shown(Redacted.kestrel((blocks + end).joinToString("\n")), blocks.size)
     }
 
-    private fun head(number: Int, match: HistoryMatch, zone: ZoneId): String {
+    private fun head(number: Int, match: HistoryMatch, zone: ZoneId, quoting: Quoting): String {
         val time = FORMAT.format(Instant.ofEpochMilli(match.atMillis).atZone(zone))
         val lines = mutableListOf("Match $number · $time · command ${match.command} of that conversation")
         lines += "  " + OwnerLines.said(match.request, ScreenText.VALUE_LIMIT)
-        match.answer?.let { lines += "  Kestrel answered: " + ScreenText.quote(it, ScreenText.VALUE_LIMIT) }
-        if (match.apps.isNotEmpty()) lines += "  Apps: " + match.apps.joinToString(", ") { ScreenText.quote(it, ScreenText.LABEL_LIMIT) }
+        match.answer?.let { lines += "  Kestrel answered: " + quoting.quote(it, ScreenText.VALUE_LIMIT) }
+        if (match.apps.isNotEmpty()) lines += "  Apps: " + match.apps.joinToString(", ") { quoting.quote(it, ScreenText.LABEL_LIMIT) }
         return lines.joinToString("\n")
     }
 

@@ -178,8 +178,9 @@ class GoalRunner(
     private suspend fun act(goal: RunningGoal, plan: RoundPlan, ready: RoundSetup.Ready, reported: (TaskReport) -> Unit) {
         goal.knownNames = ready.knownNames
         if (plan.resume == null) goal.listener.allowed(TaskAllowance.from(plan.text, ready.knownNames).categories)
-        val request = GoalRequests.request(plan, ready.taskId, ready.knownNames, ContextBlock.budget(ready.ports.model.model))
         val settings = ready.settings.copy(safety = ready.settings.safety.copy(testMode = plan.testMode))
+        // The records block is marked as the round's run marks its own data, with or without datamarking (plan 6C).
+        val request = GoalRequests.request(plan, ready.taskId, ready.knownNames, ContextBlock.budget(ready.ports.model.model), settings.quoting)
         coroutineScope {
             val touches = launch { ready.touches.collect { goal.listener.touched() } }
             try {

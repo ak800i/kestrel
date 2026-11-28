@@ -604,6 +604,21 @@ class AgentGoalTest {
         assertTrue(harness.goal.traces.none { it is TraceEntry.Requested })
     }
 
+    // Plan 6C: with datamarking a resumed goal's checklist and Kestrel's notes are marked as data, and the owner's goal is not.
+    @Test
+    fun withDatamarkingAResumedGoalsChecklistAndNotesAreMarkedAndItsGoalIsNot() = runTest {
+        val harness = Harness(Screens.chats(), listOf(fail()), settings = AgentSettings(safety = SafetySettings(testMode = false), datamarking = true))
+        val checklist = Checklist(listOf(ChecklistItem("c1", "Open Viber", ItemState.DONE, step = 2), ChecklistItem("c2", "Reply to Mila", ItemState.DOING)))
+        val done = listOf("opened Viber", "sent the message to Ana")
+
+        harness.run(TaskRequest(Harness.ID, "Reply to Mila on Viber", checklist = checklist, resume = ResumeNote(ResumeCause.INTERRUPTION, done)))
+
+        val lines = firstMessage(harness).lines()
+        assertEquals("The owner's goal: \"Reply to Mila on Viber\"", lines[0])
+        assertEquals("Its checklist: c1 [done] \"Open\u02C6Viber\" · c2 [doing] \"Reply\u02C6to\u02C6Mila\"", lines[2])
+        assertEquals("What Kestrel did so far, in its own notes: \"opened\u02C6Viber\" · \"sent\u02C6the\u02C6message\u02C6to\u02C6Ana\"", lines[3])
+    }
+
     @Test
     fun aResumedGoalReplaysNoRoutineAndKeepsItsDoneItems() = runTest {
         val routine = Routine(name = "Mila", phrasings = listOf("reply to mila"), slots = emptyList(), steps = emptyList())
