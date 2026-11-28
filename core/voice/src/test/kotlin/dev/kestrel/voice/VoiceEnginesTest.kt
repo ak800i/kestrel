@@ -71,6 +71,38 @@ class VoiceEnginesTest {
     }
 
     @Test
+    fun aLoadWithTheStatusesOfTheSessionsCheckDoesNotCheckTheFilesAgain() = runBlocking {
+        val engines = voices()
+        val checked = engines.check()
+        // The voice session checked a moment ago; its loads trust that check and do not read the files again.
+        File(folder.root, "voices/piper/voice.onnx").delete()
+        var created = false
+
+        engines.load(Engine.TTS, checked = checked) {
+            created = true
+            AutoCloseable {}
+        }.close()
+        val unchecked = runCatching { engines.load(Engine.TTS) { AutoCloseable {} } }.exceptionOrNull()
+
+        assertTrue(created)
+        assertTrue("$unchecked", unchecked is ModelsNotReadyException)
+    }
+
+    @Test
+    fun theStatusesOfOneCheckNameOnlyTheEnginesMissingModels() = runBlocking {
+        val statuses = voices().check()
+
+        // Kokoro is optional and absent, so the voice's engine counts as ready unless a load names Kokoro; the manifest
+        // has no recogniser, so nothing of it is missing.
+        requireModelsReady(statuses, Engine.TTS)
+        requireModelsReady(statuses, Engine.ASR)
+        val error = runCatching { requireModelsReady(statuses, Engine.TTS, setOf("tts-kokoro")) }.exceptionOrNull()
+
+        assertTrue("$error", error is ModelsNotReadyException)
+        assertEquals(listOf("tts-kokoro"), (error as ModelsNotReadyException).statuses.map { it.model.id })
+    }
+
+    @Test
     fun anEngineWhoseLoadWasCancelledIsClosed() = runBlocking {
         val engines = engines()
         val loading = CompletableDeferred<Unit>()
