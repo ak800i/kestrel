@@ -285,6 +285,9 @@ internal interface StopNotices {
  * Kestrel's own requests go to the conversation through [converse], and the conversation speaks through [voicePath]. Every command that started gets one report in [commandReports].
  * [timeline] records on the phone's clock when a session opened, when Kestrel reacted to speech and why it turned itself
  * off, and [voiceCounts] counts what the sessions heard, as times and counts only, for the A71 session (plan 2E).
+ * Every start that reached [VoiceSessions.open] ends its engines once, in endEngines, and [enginesClosed] then lets the
+ * native allocator return their memory to the system (section 8.5), before the service stops: after an open that
+ * failed, after a session that opened once Kestrel was off, and after the close of a session at Off.
  */
 class Listening internal constructor(
     private val scope: CoroutineScope,
@@ -306,6 +309,7 @@ class Listening internal constructor(
     options: Flow<ListeningOptions>,
     microphones: () -> Microphone,
     private val timeline: Timeline = Timeline { 0L },
+    private val enginesClosed: suspend () -> Unit = {},
 ) {
     private enum class ServiceState { STOPPED, STARTING, FOREGROUND }
 
@@ -954,20 +958,21 @@ class Listening internal constructor(
                     throw e
                 } catch (e: ModelsNotReadyException) {
                     turnOff("Opening the voice session", e, StopReason.MODELS_MISSING)
-                    return@withLock
+                    null
                 } catch (e: Exception) {
                     turnOff("Opening the voice session", e, StopReason.ENGINES_FAILED)
-                    return@withLock
+                    null
                 } catch (e: Error) {
                     // Kestrel must not look as if it listened, and says why, as for a native library that does not
                     // load. AppGraph's handler still logs the error's classes.
                     stopBecause(StopReason.ENGINES_FAILED)
+                    endEngines(null)
                     throw e
                 }
-                if (serviceState != ServiceState.FOREGROUND) {
-                    // Kestrel was turned off while the session opened.
+                if (opened == null || serviceState != ServiceState.FOREGROUND) {
+                    // The open failed, or Kestrel was turned off while the session opened.
                     events.active = false
-                    closeQuietly(opened)
+                    endEngines(opened)
                     return@withLock
                 }
                 session = opened
@@ -1049,7 +1054,7 @@ class Listening internal constructor(
             lifecycle.withLock {
                 try {
                     // The session first, so that Kestrel plays audio only while the service runs (B5).
-                    if (closing != null) closeQuietly(closing)
+                    if (closing != null) endEngines(closing)
                 } finally {
                     // Also after an Error from close(), so that the service does not run on while the mode is Off.
                     // Decided here, under the lock and after the close: a start may have asked Android for the service
@@ -1070,16 +1075,25 @@ class Listening internal constructor(
         }
     }
 
-    private suspend fun closeQuietly(closing: Session) {
-        try {
-            closing.close()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            report("Closing the voice session", e)
-        } finally {
-            sessionState.value = false
+    /**
+     * Section 8.5: the one end of a start's speech engines, behind [lifecycle] and before the service stops. [closing],
+     * the session that the start opened, closes first when there is one; then [enginesClosed] lets the native allocator
+     * return the memory of every engine that the start loaded, also after an open that failed, whose loaded engines
+     * EngineLoads closed before it threw. Each start that reached [VoiceSessions.open] ends here exactly once.
+     */
+    private suspend fun endEngines(closing: Session?) {
+        if (closing != null) {
+            try {
+                closing.close()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                report("Closing the voice session", e)
+            } finally {
+                sessionState.value = false
+            }
         }
+        enginesClosed()
     }
 
     // Section 8.7: the call state, from now until the session closes. The reports go through the session's listener, so

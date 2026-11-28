@@ -103,7 +103,8 @@ private class PlayerVoice(private val player: VoicePlayer, private val synthesiz
  * does not start: it goes back to the voice channel for the voice session.
  *
  * Each reply plays on [playback] of the loaded voice, which is the voice itself outside the device tests, and its stops go
- * to that voice too.
+ * to that voice too. After each unload that closes the voice, 30 s after its last reply or before it loads a voice with
+ * other options, [voiceClosed] lets the native allocator return its memory to the system (design spec, section 8.5).
  */
 internal class AppOffVoice(
     private val load: suspend (VoiceOptions) -> LoadedVoice,
@@ -113,6 +114,7 @@ internal class AppOffVoice(
     private val report: (String, Throwable) -> Unit,
     private val idleMillis: Long = IDLE_MILLIS,
     private val playback: (LoadedVoice) -> LoadedVoice = { it },
+    private val voiceClosed: suspend () -> Unit = {},
 ) : OffVoice {
     private class Loaded(val options: VoiceOptions, val voice: LoadedVoice)
 
@@ -222,7 +224,10 @@ internal class AppOffVoice(
     private suspend fun unload() {
         val current = loaded ?: return
         loaded = null
-        withContext(NonCancellable) { current.voice.close() }
+        withContext(NonCancellable) {
+            current.voice.close()
+            voiceClosed()
+        }
     }
 
     override fun stop() {

@@ -28,7 +28,7 @@ A newer release installs over an older one and keeps Kestrel's data and models. 
 Kestrel builds on Windows with PowerShell. You need:
 
 - the JDK that comes with Android Studio, in `C:\Program Files\Android\Android Studio\jbr` (if it is not there, set `JAVA_HOME` to a JDK 21);
-- the Android SDK with the `platforms;android-37.0` package, in the folder that `ANDROID_HOME` names (`D:\AndroidVMs\SDK` if the variable is not set).
+- the Android SDK with the packages `platforms;android-37.0`, `ndk;27.1.12297006` and `cmake;3.22.1` (for Kestrel's small native library in `:core:voice`), in the folder that `ANDROID_HOME` names (`D:\AndroidVMs\SDK` if the variable is not set).
 
 ```powershell
 scripts\gradle.ps1 assembleDebug                    # build the app

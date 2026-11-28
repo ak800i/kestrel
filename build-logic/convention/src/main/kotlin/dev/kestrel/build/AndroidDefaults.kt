@@ -18,7 +18,7 @@ internal fun CommonExtension.applyKestrelAndroidDefaults() {
         targetCompatibility = JavaVersion.VERSION_17
     }
     packaging.resources.excludes += setOf("/META-INF/{AL2.0,LGPL2.1}", "/META-INF/LICENSE*", "/META-INF/NOTICE*")
-    // Kestrel has no native code of its own. Libraries from dependencies arrive stripped,
-    // and stripping them again would need an NDK on every machine that builds Kestrel.
+    // Libraries from dependencies arrive stripped, and Kestrel's own, :core:voice's libkestrel_memory.so, has a few
+    // kilobytes, so every library is packaged as it comes, and no strip step depends on the NDK's version.
     packaging.jniLibs.keepDebugSymbols += "**/*.so"
 }

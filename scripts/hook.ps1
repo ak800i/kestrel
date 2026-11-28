@@ -313,6 +313,14 @@
 #   network-allowlist                       the hosts that Kestrel's network gateway may reach: hosts=<a,b> (the provider
 #                                           profiles' hosts and local servers) and modelHosts=<c,d> (the model download's
 #                                           hosts and patterns), or none; :tools:eval's egress check reads it
+# 1.1: the memory after Off
+#   voice-memory [-Purge] [-Auto true|false]
+#                                           Kestrel's PSS, its native heap's PSS, and the native heap's size and
+#                                           allocated part in MB, and auto=on|off; -Auto false turns Kestrel's purge
+#                                           after each close of its speech engines off for the process (a new process
+#                                           purges again), and -Auto true on again; with -Purge after one more purge of
+#                                           the allocator through Kestrel's native library, and purged=all|purge|refused:
+#                                           which purge the allocator took
 # sub-project 7: conversation hooks (plans 7D to 7F; design 14.4 of sub-project 7). No answer holds words:
 #   conversation-state                      the open conversation: open=yes|no, continued=, commands=<n>,
 #                                           goal=<phase>|none, request=running|none (Kestrel's own request: a switch,
@@ -381,7 +389,9 @@ param(
         'network-allowlist',
         # sub-project 7: conversation hook names
         'conversation-state', 'conversation-control', 'conversation-type', 'goal-service-state', 'goal-control', 'voice-restore',
-        'clipboard')][string]$Command,
+        'clipboard',
+        # 1.1: the memory after Off
+        'voice-memory')][string]$Command,
     [string]$Key,
     [int]$Number,
     [int]$X = -1,
@@ -465,6 +475,9 @@ param(
     [ValidateSet('voice', 'text', 'card')][string]$Channel,
     [switch]$HandOver,
     [switch]$Check,
+    # 1.1: the memory after Off
+    [switch]$Purge,
+    [ValidateSet('true', 'false')][string]$Auto,
     [switch]$PrintCall
 )
 $ErrorActionPreference = 'Stop'
@@ -497,6 +510,7 @@ if ($Command -eq 'conversation-type' -and -not $Tag -and ($Model -or $Live -or $
 if ($HandOver -and -not ($Command -eq 'voice-task' -and $Seconds -gt 0 -and $Reply)) { throw '-HandOver needs voice-task -Seconds and -Reply.' }
 if ($Do -and $Command -notin @('conversation-control', 'goal-control')) { throw '-Do needs conversation-control or goal-control.' }
 if ($Channel -and $Command -ne 'agent-answer') { throw '-Channel needs agent-answer.' }
+if (($Purge -or $Auto) -and $Command -ne 'voice-memory') { throw '-Purge and -Auto need voice-memory.' }
 # agent-script's check reads the script that -File names, and installs nothing.
 if ($Check -and -not ($Command -eq 'agent-script' -and $File -and -not $Clear)) { throw '-Check needs agent-script -File, without -Clear.' }
 if ($Command -eq 'clipboard' -and @(@($Save, $Restore, $Clear) | Where-Object { $_ }).Count -ne 1) {
@@ -594,6 +608,9 @@ if ($Limits) { $extras += Format-HookExtra limits s $Limits }
 if ($Channel) { $extras += Format-HookExtra channel s ($Channel.ToLowerInvariant()) }
 if ($HandOver) { $extras += Format-HookExtra handover b true }
 if ($Check) { $extras += Format-HookExtra check b true }
+# 1.1: the memory after Off; ValidateSet accepts any letter case, and the hook only lower case.
+if ($Purge) { $extras += Format-HookExtra purge b true }
+if ($Auto) { $extras += Format-HookExtra auto b ($Auto.ToLowerInvariant()) }
 
 $call = Format-HookCall -Command $Command -Extras $extras
 if ($PrintCall) {

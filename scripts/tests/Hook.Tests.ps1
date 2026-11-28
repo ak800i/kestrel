@@ -205,6 +205,24 @@ Describe 'hook.ps1' {
         $channelElsewhere | Should -BeLike '*-Channel needs agent-answer.*'
     }
 
+    It 'accepts voice-memory -Purge -Auto, prints the content call, and refuses -Purge and -Auto with another command or another value' {
+        $hook = Join-Path $PSScriptRoot '..\hook.ps1'
+        $ErrorActionPreference = 'Continue'
+
+        # -PrintCall ends the hook before its device check, which would start adb's server.
+        $memory = (& pwsh -NoProfile -File $hook -Serial no-such-device voice-memory -Purge -Auto FALSE -PrintCall 2>&1) -join "`n"
+        $memoryExit = $LASTEXITCODE
+        $elsewhere = (& pwsh -NoProfile -File $hook -Serial no-such-device voice-state -Purge 2>&1) -join "`n"
+        $elsewhereExit = $LASTEXITCODE
+        $auto = (& pwsh -NoProfile -File $hook -Serial no-such-device voice-memory -Auto maybe 2>&1) -join "`n"
+
+        $memoryExit | Should -Be 0
+        $memory | Should -BeExactly "content call --uri content://dev.kestrel.hooks --method VOICE_MEMORY --extra 'purge:b:true' --extra 'auto:b:false'"
+        $elsewhereExit | Should -Not -Be 0
+        $elsewhere | Should -BeLike '*-Purge and -Auto need voice-memory.*'
+        $auto | Should -BeLike "*Cannot validate argument on parameter 'Auto'*"
+    }
+
     It 'accepts agent-live, which opens and closes the live session of sitting 2, passes every argument check and prints the content call' {
         $hook = Join-Path $PSScriptRoot '..\hook.ps1'
         $ErrorActionPreference = 'Continue'

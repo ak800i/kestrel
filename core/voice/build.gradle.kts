@@ -7,8 +7,17 @@ plugins {
 
 android {
     namespace = "dev.kestrel.voice"
+    // Kestrel's own native library, which purges the allocator after the speech engines close (design spec, sections 8.5
+    // and 17). The versions are those that CI and the README install.
+    ndkVersion = "27.1.12297006"
     defaultConfig {
         consumerProguardFiles("consumer-rules.pro")
+    }
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
+        }
     }
     testOptions {
         // OkHttp's Android build calls android.util.Log when it starts. On the PC that call would fail and print a stack

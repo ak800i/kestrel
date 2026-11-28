@@ -58,6 +58,7 @@ internal class TestHooks(private val graph: AppGraph, private val context: Conte
         if (command in ScreenHooks.COMMANDS) return ScreenHooks(graph).run(command, extras)
         if (command in EvalHooks.COMMANDS) return EvalHooks(graph, context).run(command, extras)
         if (command in SessionHooks.COMMANDS) return SessionHooks(graph, context).run(command, extras)
+        if (command in MemoryHooks.COMMANDS) return MemoryHooks(graph).run(command, extras)
         if (command in ProviderHooks.COMMANDS) return ProviderHooks(graph).run(command, extras)
         if (command in AgentHooks.COMMANDS) return AgentHooks(graph, context).run(command, extras)
         if (command in GoalServiceHooks.COMMANDS) return GoalServiceHooks(graph, context).run(command, extras)

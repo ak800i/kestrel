@@ -25,6 +25,9 @@ class AppOffVoiceTest {
     private var applying: CompletableDeferred<Unit>? = null
     private val reports = mutableListOf<Pair<String, Throwable>>()
 
+    // The voice's closes that had happened each time that the own voice reported its closed voice.
+    private val released = mutableListOf<Int>()
+
     private fun TestScope.offVoice(playback: (LoadedVoice) -> LoadedVoice = { it }) = AppOffVoice(
         load = {
             loads++
@@ -40,12 +43,26 @@ class AppOffVoiceTest {
         report = { what, error -> reports += what to error },
         idleMillis = IDLE_MILLIS,
         playback = playback,
+        voiceClosed = { released += voice.closes },
     )
 
     // The idle unload runs in the background scope, so the test lets its time pass and runs what is due.
     private fun TestScope.afterIdle() {
         advanceTimeBy(IDLE_MILLIS + 1)
         runCurrent()
+    }
+
+    @Test
+    fun theIdleUnloadReleasesTheVoicesMemoryAfterItsClose() = runTest {
+        val offVoice = offVoice()
+        voice.finishes = true
+        offVoice.speak("Done.", offVoice.mark(offVoice.stops))
+        assertTrue(released.isEmpty())
+
+        afterIdle()
+
+        // Design spec, section 8.5: the closed voice's memory goes back to the system, after the close.
+        assertEquals(listOf(1), released)
     }
 
     @Test

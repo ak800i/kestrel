@@ -66,6 +66,7 @@ import dev.kestrel.app.listen.AndroidExitRecords
 import dev.kestrel.app.listen.AndroidListeningConditions
 import dev.kestrel.app.listen.BoostWordSource
 import dev.kestrel.app.listen.CallActions
+import dev.kestrel.app.listen.EngineMemory
 import dev.kestrel.app.listen.FeedbackBar
 import dev.kestrel.app.listen.OwnedBar
 import dev.kestrel.app.listen.PhoneStateGrant
@@ -134,6 +135,7 @@ import dev.kestrel.safety.AgentFreeChanges
 import dev.kestrel.safety.SafetySettings
 import dev.kestrel.screen.ScreenSession
 import dev.kestrel.screen.act.TouchSource
+import dev.kestrel.voice.NativeMemory
 import dev.kestrel.voice.Synthesizer
 import dev.kestrel.voice.VoiceEngines
 import dev.kestrel.voice.listen.MicCapture
@@ -535,6 +537,7 @@ class AppGraph(context: Context) {
             scope = scope,
             report = reportFailure,
             playback = { voice -> ownVoicePlayback?.invoke(voice) ?: voice },
+            voiceClosed = { engineMemory.enginesClosed() },
         )
     }
 
@@ -921,6 +924,8 @@ class AppGraph(context: Context) {
                 MicCapture(appContext, earbud = { listening.currentOptions.value.earbudMicrophone }).also { latestMicrophone = it }
             },
             timeline = timeline,
+            // Section 8.5: after Off, the closed engines' memory goes back to the system.
+            enginesClosed = { engineMemory.enginesClosed() },
         ).also(::keepScreenFresh).also(::converse)
     }
 
@@ -936,6 +941,14 @@ class AppGraph(context: Context) {
 
     /** The screen's turn (spec 7.3; design 7.1 of sub-project 7): the instant commands, the settings and the goals wait in it. */
     internal val screenTurns: ScreenTurns by lazy { ScreenTurns(reportFailure) }
+
+    /**
+     * The native memory of Kestrel's closed speech engines (design spec, section 8.5): after each end of a voice
+     * session's engines, each unload of Kestrel's own voice and each "Try it" with a voice of the page's own, the
+     * allocator returns their memory to the system through Kestrel's own native library, off the callers' threads. The
+     * debug hook voice-memory reads it and switches its purge after each close for the process.
+     */
+    internal val engineMemory: EngineMemory by lazy { EngineMemory(NativeMemory::purge, Dispatchers.IO, reportFailure) }
 
     /** The microphone of the newest voice session, for the debug hook voice-route (plan 2E). */
     @Volatile

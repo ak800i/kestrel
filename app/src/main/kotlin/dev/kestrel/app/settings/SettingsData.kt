@@ -232,8 +232,8 @@ class StoredSettingsData(private val graph: AppGraph, private val context: Conte
 
     // With the voice that the open voice session speaks with, the session speaks the sample, so that no second copy of
     // the voice, several hundred MB for Kokoro, is loaded beside it. Otherwise a voice and a player of its own, which
-    // are closed afterwards: the voice on the page itself, without the session's fallback to Piper, so that a Kokoro
-    // that does not load shows as a failure.
+    // are closed afterwards, and whose memory then goes back to the system (design spec, section 8.5): the voice on the
+    // page itself, without the session's fallback to Piper, so that a Kokoro that does not load shows as a failure.
     override suspend fun tryVoice(options: VoiceOptionsSetting) {
         val sample = context.getString(R.string.voice_sample)
         val spoke = graph.listening.speakWithSessionVoice(options.options(), sample) ?: run {
@@ -244,15 +244,20 @@ class StoredSettingsData(private val graph: AppGraph, private val context: Conte
             }
             null
         } ?: withContext(Dispatchers.IO) {
-            graph.voice.synthesizer(options.options()).use { voice ->
-                val player = VoicePlayer(context, voice)
-                try {
-                    player.speak(sample).await()
-                } finally {
-                    // As VoiceSession.close does: a cancelled caller still waits until the player no longer uses the
-                    // voice.
-                    withContext(NonCancellable) { player.close() }
+            try {
+                graph.voice.synthesizer(options.options()).use { voice ->
+                    val player = VoicePlayer(context, voice)
+                    try {
+                        player.speak(sample).await()
+                    } finally {
+                        // As VoiceSession.close does: a cancelled caller still waits until the player no longer uses
+                        // the voice.
+                        withContext(NonCancellable) { player.close() }
+                    }
                 }
+            } finally {
+                // Also after a load that failed, and when the owner left the page.
+                withContext(NonCancellable) { graph.engineMemory.enginesClosed() }
             }
         }
         check(spoke != Spoke.REFUSED) { "Android refused the audio" }

@@ -108,6 +108,9 @@ class ListeningTest {
     private var elapsed = 50_000L
     private val timeline = Timeline { elapsed }
 
+    // What the log held each time that Listening reported its closed engines, whose memory Kestrel then purges.
+    private val released = mutableListOf<List<String>>()
+
     @Test
     fun theServiceStartsWhenTheModeLeavesOffAndTheSessionOpensOnlyInTheForeground() = runTest {
         val listening = listening()
@@ -1516,6 +1519,69 @@ class ListeningTest {
         assertEquals(listOf("A sample."), session.said)
         session.replies.single().complete(Spoke.FINISHED)
         assertEquals(Spoke.FINISHED, spoken.await())
+    }
+
+    @Test
+    fun afterOffTheEnginesMemoryIsReleasedOnceTheyAreClosedAndBeforeTheServiceStops() = runTest {
+        val listening = listeningWithSession()
+        assertTrue(released.isEmpty())
+
+        listening.send(Event.TurnOff)
+        runCurrent()
+
+        // Section 8.5: the close has returned, and the service has not been asked to stop yet.
+        val atRelease = released.single()
+        assertTrue("$atRelease", "closed" in atRelease && "stop" !in atRelease)
+        assertTrue("stop" in log)
+    }
+
+    @Test
+    fun aSessionThatOpenedAfterKestrelTurnedOffIsClosedAndReleasedOnce() = runTest {
+        val opening = CompletableDeferred<Unit>()
+        sessions.opening = opening
+        val listening = listening()
+        listening.send(Event.Toggle)
+        runCurrent()
+        listening.onForeground(service)
+        runCurrent()
+
+        listening.send(Event.TurnOff)
+        runCurrent()
+        opening.complete(Unit)
+        runCurrent()
+
+        val atRelease = released.single()
+        assertTrue("$atRelease", "closed" in atRelease && "stop" !in atRelease)
+        assertFalse(listening.sessionOpen.value)
+    }
+
+    @Test
+    fun aStartWhoseEnginesFailedToLoadReleasesTheirMemoryOnceBeforeTheServiceStops() = runTest {
+        // EngineLoads.start has closed what had loaded before it threw, such as the recogniser when the spotter fails.
+        sessions.failure = IllegalStateException("The spotter could not load")
+        val listening = listening()
+        listening.send(Event.Toggle)
+        runCurrent()
+
+        listening.onForeground(service)
+        runCurrent()
+
+        // Section 8.5: one purge after the failed open, before the service stops; the Off that follows closes nothing.
+        assertEquals(Mode.OFF, listening.state.value.mode)
+        assertEquals(listOf(listOf("start", "open")), released)
+        assertEquals(listOf("start", "open", "stop"), log)
+    }
+
+    @Test
+    fun nothingIsReleasedWhenAndroidRefusesTheServiceBeforeAnyOpen() = runTest {
+        services.failure = IllegalStateException("Not allowed in the background")
+        val listening = listening()
+
+        listening.send(Event.Toggle)
+        runCurrent()
+
+        assertEquals(Mode.OFF, listening.state.value.mode)
+        assertTrue(released.isEmpty())
     }
 
     @Test
@@ -3402,6 +3468,7 @@ class ListeningTest {
         options = options,
         microphones = { microphone },
         timeline = timeline,
+        enginesClosed = { released += log.toList() },
     )
 
     // Android gives every start of the service the next start ID, and onStartCommand reports it with the instance.
