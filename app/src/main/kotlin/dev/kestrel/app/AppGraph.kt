@@ -91,7 +91,6 @@ import dev.kestrel.app.listen.VoiceSession
 import dev.kestrel.app.listen.VoiceSessions
 import dev.kestrel.app.listen.loadStoredVoice
 import dev.kestrel.app.listen.measuredTooSlow
-import dev.kestrel.app.listen.openWithBoostWords
 import dev.kestrel.app.listen.realTimeFactor
 import dev.kestrel.app.download.ModelDownloadSetting
 import dev.kestrel.app.download.ModelDownloads
@@ -852,39 +851,41 @@ class AppGraph(context: Context) {
             scope = scope,
             thread = Dispatchers.Default.limitedParallelism(1),
             sessions = object : VoiceSessions {
-                override suspend fun open(microphone: Microphone, listener: SessionListener): Session =
-                    // "Kestrel", the owner's names and the names of the apps that the launcher shows, read once while the
-                    // engines load.
-                    openWithBoostWords(BoostWordSource(LauncherAppLabels(appContext), ownerNames, reportFailure)) { boostWords ->
-                        VoiceSession.open(
-                            appContext,
-                            voice,
-                            microphone,
-                            listener,
-                            boostWords,
-                            // The labels on the screen before each utterance, from the newest snapshot (section 8.3).
-                            screenWords = { screenLabels.words() },
-                            // The owner's voice and speed, read at each start, so that a change counts from the next one.
-                            // The page "Voice and speech" says when Kokoro did not load or was too slow.
-                            // With the session's one check of the models (section 8.10). Kokoro's one-time
-                            // measure of its speed waits for the recogniser's load, so that the two never share the A71's
-                            // two fast cores and a slowed measure never stores "too slow" (section 8.2).
-                            loadVoice = { checked, recognizer ->
-                                loadStoredVoice(
-                                    { settings.get(SettingKeys.VOICE) },
-                                    reportFailure,
-                                    ::kokoroKnownTooSlow,
-                                    { kokoro ->
-                                        recognizer.join()
-                                        kokoroTooSlow(kokoro)
-                                    },
-                                ) { voice.synthesizer(it, checked) }.also {
-                                    kokoroFallback.value = it.fellBack
-                                    kokoroSlowSession.value = it.slow
-                                }
-                            },
-                        )
-                    }
+                override suspend fun open(microphone: Microphone, listener: SessionListener): Session {
+                    // "Kestrel", the owner's names and the names of the apps that the launcher shows, read once in the
+                    // background while the engines load (sections 8.3 and 8.5).
+                    val names = BoostWordSource(LauncherAppLabels(appContext), ownerNames, reportFailure)
+                    return VoiceSession.open(
+                        appContext,
+                        voice,
+                        microphone,
+                        listener,
+                        // words() throws only a cancellation or an Error, so a failed read of the names cannot fail
+                        // the session's loads.
+                        boostWords = names::words,
+                        // The labels on the screen before each utterance, from the newest snapshot (section 8.3).
+                        screenWords = { screenLabels.words() },
+                        // The owner's voice and speed, read at each start, so that a change counts from the next one.
+                        // The page "Voice and speech" says when Kokoro did not load or was too slow.
+                        // With the session's one check of the models (section 8.10). Kokoro's one-time
+                        // measure of its speed waits for the recogniser's load, so that the two never share the A71's
+                        // two fast cores and a slowed measure never stores "too slow" (section 8.2).
+                        loadVoice = { checked, recognizer ->
+                            loadStoredVoice(
+                                { settings.get(SettingKeys.VOICE) },
+                                reportFailure,
+                                ::kokoroKnownTooSlow,
+                                { kokoro ->
+                                    recognizer.join()
+                                    kokoroTooSlow(kokoro)
+                                },
+                            ) { voice.synthesizer(it, checked) }.also {
+                                kokoroFallback.value = it.fellBack
+                                kokoroSlowSession.value = it.slow
+                            }
+                        },
+                    )
+                }
             },
             services = ListeningService.control(appContext),
             bar = feedbackBar,
@@ -1008,8 +1009,8 @@ class AppGraph(context: Context) {
      * synthesizes a short sentence and then one of about 5 s, which takes about 10 s on the A71 with the fp32 model, so
      * that session's voice comes that much later once; the session listens meanwhile, and the measure starts only after
      * the recogniser's load (section 8.5). It reads [installedAt] on Dispatchers.IO and measures on Dispatchers.Default,
-     * because the session opens on Listening's thread, which must stay free for the Orchestrator's events (plan 2E). A
-     * cancellation of the open still reaches loadChosenVoice, which closes Kokoro.
+     * because the measure is CPU work. It runs in the voice's background load, so the session's close cancels it, and
+     * loadChosenVoice then closes Kokoro.
      */
     private suspend fun kokoroTooSlow(kokoro: Synthesizer): Boolean {
         val installed = withContext(Dispatchers.IO) { installedAt }

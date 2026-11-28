@@ -9,7 +9,7 @@ import kotlinx.coroutines.Deferred
 
 /**
  * An open voice session: the speech engines, the microphone, the listening pipeline and the voice player (design spec,
- * sections 7.2 and 8.1–8.4). The listening controller sets [recognition] and calls [startMicrophone], [stopMicrophone]
+ * sections 7.2 and 8.1–8.5). The listening controller sets [recognition] and calls [startMicrophone], [stopMicrophone]
  * and [close] from its own thread, one at a time; [speak] and [stopSpeaking] may be called from any thread.
  */
 internal interface Session {
@@ -47,9 +47,11 @@ internal interface Session {
 
     /**
      * Stops the microphone, then closes the pipeline, the player and the engines, in this order, each step also when an
-     * earlier one failed, and then throws the first failure, with the later ones as suppressed exceptions. The session
-     * cannot be used afterwards, and a later call does nothing. When it returns or throws, nothing more reaches the
-     * listener: it waits for a call of the listener in progress, so the listener must not wait for it.
+     * earlier one failed, and then throws the first failure, with the later ones as suppressed exceptions. The engines'
+     * close first stops the loads that still run and waits for them, which can take a few seconds, because a native load
+     * cannot stop half-way. The session cannot be used afterwards, and a later call does nothing. When it returns or
+     * throws, nothing more reaches the listener: it waits for a call of the listener in progress, so the listener must
+     * not wait for it.
      */
     suspend fun close()
 }
@@ -79,7 +81,9 @@ internal interface VoiceSessions {
      * Opens a session that records with [microphone] and reports to [listener]. It returns once the speech detector and the
      * keyword spotter have loaded, about a second, and the recogniser and the voice go on loading ([Session.awaitEngines]).
      * Throws `ModelsNotReadyException` before any engine loads when a model of the detector, the spotter, the recogniser or
-     * the Piper voice is missing or damaged, and closes the engines that it had loaded when a load fails.
+     * the Piper voice is missing or damaged. When the detector's or the spotter's load fails, or the caller is cancelled,
+     * it closes the engines that it had loaded and throws; a later failure comes from [Session.awaitEngines], and
+     * [Session.close] closes the rest.
      */
     suspend fun open(microphone: Microphone, listener: SessionListener): Session
 }

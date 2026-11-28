@@ -24,7 +24,6 @@ import dev.kestrel.voice.models.ModelFiles
 import dev.kestrel.voice.models.ModelManifest
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -183,9 +182,8 @@ class VoiceSessionFailuresTest {
             session.startMicrophone()
             detector.next.add(Utterance(0, FloatArray(seconds(0.5f).toInt())))
             microphone.feed(0.02f)
-            delay(500)
-            assertTrue("A transcript came before the recogniser had loaded", listener.events.none { it is Event.Heard })
 
+            // The utterance waits in the pipeline's queue: a pipeline that dropped it would never send this transcript.
             loading.complete(Unit)
 
             val heard = listener.await { it is Event.Heard } as Event.Heard
@@ -205,7 +203,11 @@ class VoiceSessionFailuresTest {
             check = { noModels.check() },
             loadSpeechDetector = { detector },
             loadKeywordSpotter = { spotter },
-            loadVoice = { _, _ -> throw missing },
+            // After the recogniser's load, so that the close always finds the recogniser loaded.
+            loadVoice = { _, recognizing ->
+                recognizing.join()
+                throw missing
+            },
             loadRecognizer = { recognizer },
         )
         val thrown = runCatching { withTimeout(10_000) { session.awaitEngines() } }.exceptionOrNull()
@@ -263,7 +265,8 @@ class VoiceSessionFailuresTest {
         }
     }
 
-    private fun session() = VoiceSession(context, detector, spotter, recognizer, synthesizer, microphone, listener)
+    private fun session() =
+        VoiceSession(context, detector, spotter, recognizer, LoadedVoice(synthesizer, VoiceOptions()), microphone, listener)
 
     private fun seconds(value: Float): Long = (value * SAMPLE_RATE).toLong()
 

@@ -17,6 +17,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.CoroutineContext
@@ -83,8 +85,10 @@ internal class EngineLoads private constructor(
          * not optional, Piper and espeak-ng's data; a missing Kokoro lets Piper speak. Then loads as [EngineLoads] says,
          * each loader with that one check, the background loads in [context]. The voice's loader also gets the
          * recogniser's load, so that Kokoro's one-time measure of its speed can wait for it (section 8.2). When the
-         * detector's or the spotter's load fails, or the caller is cancelled, this stops the background loads and closes
-         * every engine that loaded, as [close] does, before the failure goes on with the closes' failures suppressed.
+         * detector's or the spotter's load fails, or the caller is cancelled, also during a native load that cannot stop
+         * half-way and so returns its engine, this stops the background loads and closes every engine that loaded, as
+         * [close] does, before the failure goes on with the closes' failures suppressed: a cancelled caller never gets
+         * the engines.
          */
         suspend fun start(
             check: suspend () -> CheckedModels,
@@ -107,6 +111,8 @@ internal class EngineLoads private constructor(
             try {
                 val detecting = speechDetector(checked).also { detector = it }
                 val spotting = keywordSpotter(checked).also { spotter = it }
+                // A native load cannot stop half-way, so a cancellation during it shows only here.
+                currentCoroutineContext().ensureActive()
                 // After the spotter, so that at most two large models load at once.
                 val loadingVoice = scope.loadInBackground { voice(checked, recognizing.result) }.also { voicing = it }
                 val synthesizer = scope.async { loadingVoice.result.await().synthesizer }

@@ -7,9 +7,6 @@ import android.content.pm.PackageManager
 import dev.kestrel.datatools.contacts.ContactsReader
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 /** An app's name as the launcher shows it, and whether the app came with the phone ([system]). */
@@ -125,31 +122,4 @@ internal class BoostWordSource(
         /** [name] with a capital "Đ" as "Dj", which the speech model can spell; a small "đ" stays, because the model has it. */
         fun spellable(name: String): String = name.replace("Đ", "Dj")
     }
-}
-
-/**
- * Opens a voice session with [open], which gets the boost words of [source]: `VoiceSession.open` reads them in the
- * background while its recogniser loads, so that listening does not wait for them (design spec, sections 8.3 and 8.5).
- * When the coroutine that opens the session is cancelled just as [open] returns, the session is closed before the
- * cancellation goes on, so that no engine stays loaded.
- */
-internal suspend fun openWithBoostWords(
-    source: BoostWordSource,
-    open: suspend (boostWords: suspend () -> List<String>) -> Session,
-): Session {
-    // words() throws only a cancellation or an Error, so a failed read of the names cannot fail the session's loads.
-    val opened = open { source.words() }
-    try {
-        currentCoroutineContext().ensureActive()
-    } catch (e: CancellationException) {
-        withContext(NonCancellable) {
-            try {
-                opened.close()
-            } catch (closing: Exception) {
-                e.addSuppressed(closing)
-            }
-        }
-        throw e
-    }
-    return opened
 }

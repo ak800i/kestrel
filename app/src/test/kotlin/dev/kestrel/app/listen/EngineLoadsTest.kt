@@ -55,8 +55,9 @@ class EngineLoadsTest {
     private var spotterFailure: Exception? = null
     private var voiceFailure: Exception? = null
 
-    // A recogniser's load that cannot stop half-way, as a native load does.
+    // Loads that cannot stop half-way, as native loads do.
     private var recognizerIgnoresCancellation = false
+    private var spotterIgnoresCancellation = false
     private var recognizerCloseFailure: Exception? = null
 
     @Test
@@ -204,6 +205,26 @@ class EngineLoadsTest {
         assertFalse("start voice" in log)
     }
 
+    @Test
+    fun aStartWhoseCallerIsCancelledDuringALoadThatCannotStopClosesEveryEngineAndReturnsNone() = runTest {
+        spotterGate = CompletableDeferred()
+        spotterIgnoresCancellation = true
+
+        val starting = startInBackground(checkOf())
+        runCurrent()
+        // The caller is cancelled while the spotter loads; the load cannot stop, so it returns the spotter.
+        starting.cancel()
+        runCurrent()
+        assertFalse(starting.isCompleted)
+        spotterGate.complete(Unit)
+        runCurrent()
+
+        val error = runCatching { starting.await() }.exceptionOrNull()
+        assertTrue("$error", error is CancellationException)
+        assertEquals(listOf("close recognizer", "close spotter", "close detector"), log.filter { it.startsWith("close") })
+        assertFalse("start voice" in log)
+    }
+
     /**
      * One check of [models], whose files are all missing, by engines of their own. The tests make it before the loads
      * start, so that [EngineLoads.start]'s check returns at once.
@@ -234,7 +255,7 @@ class EngineLoadsTest {
         },
         keywordSpotter = {
             log += "start spotter"
-            spotterGate.await()
+            if (spotterIgnoresCancellation) withContext(NonCancellable) { spotterGate.await() } else spotterGate.await()
             spotterFailure?.let { throw it }
             log += "spotter"
             FakeSpotter()

@@ -2,10 +2,12 @@ package dev.kestrel.app.voice
 
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.kestrel.app.debug.ClipMicrophone
+import dev.kestrel.app.listen.LoadedVoice
 import dev.kestrel.app.listen.SessionListener
 import dev.kestrel.app.listen.VoiceSession
 import dev.kestrel.app.orchestrator.Event
 import dev.kestrel.voice.Keyword
+import dev.kestrel.voice.VoiceOptions
 import dev.kestrel.voice.listen.Recognition
 import dev.kestrel.voice.models.Engine
 import dev.kestrel.voice.speak.Spoke
@@ -66,7 +68,7 @@ class VoiceSessionTest {
             val spotter = voice.keywordSpotter().also { loaded += it }
             val recognizer = voice.recognizer().also { loaded += it }
             val synthesizer = voice.synthesizer().also { loaded += it }
-            val open = VoiceSession(context, detector, spotter, recognizer, synthesizer, clip, listener)
+            val open = VoiceSession(context, detector, spotter, recognizer, LoadedVoice(synthesizer, VoiceOptions()), clip, listener)
             session = open
             open.recognition = Recognition.ALL
             clip.play(VoiceTests.speech("Open the settings."))
