@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.SystemClock
 import dev.kestrel.app.orchestrator.Event
 import dev.kestrel.commands.CommandVocabulary
+import dev.kestrel.voice.CheckedModels
 import dev.kestrel.voice.KeywordSpotter
 import dev.kestrel.voice.Recognizer
 import dev.kestrel.voice.SpeechDetector
@@ -20,6 +21,7 @@ import dev.kestrel.voice.speak.VoicePlayer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
@@ -29,25 +31,48 @@ import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Kestrel's voice session (design spec, sections 7.2 and 8.1–8.4). It owns the speech engines, [microphone], the
+ * Kestrel's voice session (design spec, sections 7.2 and 8.1–8.5). It owns the speech [engines], [microphone], the
  * listening pipeline, the echo filter and the voice player, and turns what the pipeline hears into the Orchestrator's
- * events for [listener]. The microphone's thread feeds the pipeline and reports its errors to [listener];
- * transcription runs one utterance at a time on [Dispatchers.Default], and the events go out from coroutines of the
- * session. [words] are the session's own boost words, "Kestrel" and the app names, and [screenWords] gives the labels on
- * the screen before each utterance; [BoostWordBudget] puts them together with the command vocabulary (section 8.3).
+ * events for [listener]. It listens as soon as the speech detector and the keyword spotter have loaded: the pipeline's
+ * first utterances wait for the recogniser, and the first reply waits for the voice, while they load in the background
+ * ([awaitEngines]). The microphone's thread feeds the pipeline and reports its errors to [listener]; transcription runs
+ * one utterance at a time on [Dispatchers.Default], and the events go out from coroutines of the session. The engines'
+ * boost words, "Kestrel", the owner's names and the app names, and [screenWords], the labels on the screen before each
+ * utterance, go together with the command vocabulary through [BoostWordBudget] (section 8.3). [knowsVoice]: [voice]
+ * reports the loaded voice's options.
  */
-internal class VoiceSession(
+internal class VoiceSession private constructor(
     context: Context,
-    private val detector: SpeechDetector,
-    private val spotter: KeywordSpotter,
-    private val recognizer: Recognizer,
-    private val synthesizer: Synthesizer,
+    private val engines: EngineLoads,
     private val microphone: Microphone,
     private val listener: SessionListener,
-    private val words: List<String> = listOf(BoostWordSource.NAME),
-    override val voice: VoiceOptions? = null,
-    private val screenWords: suspend () -> List<String> = { emptyList() },
+    private val knowsVoice: Boolean,
+    private val screenWords: suspend () -> List<String>,
 ) : Session {
+    /**
+     * A session with engines that have all loaded, as the device tests build it. [words] are its own boost words, and
+     * [voice] the options of [synthesizer], or null when they are not known.
+     */
+    constructor(
+        context: Context,
+        detector: SpeechDetector,
+        spotter: KeywordSpotter,
+        recognizer: Recognizer,
+        synthesizer: Synthesizer,
+        microphone: Microphone,
+        listener: SessionListener,
+        words: List<String> = listOf(BoostWordSource.NAME),
+        voice: VoiceOptions? = null,
+        screenWords: suspend () -> List<String> = { emptyList() },
+    ) : this(
+        context,
+        EngineLoads.loaded(detector, spotter, recognizer, LoadedVoice(synthesizer, voice ?: VoiceOptions()), words),
+        microphone,
+        listener,
+        voice != null,
+        screenWords,
+    )
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val closed = AtomicBoolean(false)
 
@@ -55,17 +80,18 @@ internal class VoiceSession(
     // takes the lock too, so that it never overlaps the pipeline's close. Guarded by [pauseLock].
     private val pauseLock = Any()
     private var pipelineOpen = true
-    private val player = VoicePlayer(context, synthesizer)
+    private val player = VoicePlayer(context, engines.synthesizer)
     private val echo = EchoFilter()
 
     // The collector of the pipeline's events uses it one event at a time; the changes of recognition and the microphone's
     // start drop a start whose utterance ended without an event.
     private val starts = UtteranceStarts(SystemClock::uptimeMillis)
     private val pipeline = ListeningPipeline(
-        detector = detector,
-        spotter = spotter,
-        recognizer = recognizer,
-        boostWords = { BoostWordBudget.combine(words, screenWords(), CommandVocabulary.BOOST) },
+        detector = engines.detector,
+        spotter = engines.spotter,
+        // The first utterances wait in the pipeline's queue until the recogniser has loaded (section 8.5).
+        recognizer = engines.recognizer,
+        boostWords = { BoostWordBudget.combine(engines.words.await(), screenWords(), CommandVocabulary.BOOST) },
         // The keyword spotter hears Kestrel's own voice too; the echo filter knows what Kestrel said and when (8.4).
         isOwnVoice = { keyword -> echo.isOwnVoice(keyword, SystemClock.elapsedRealtime(), player.recent()) },
         scope = scope,
@@ -78,6 +104,12 @@ internal class VoiceSession(
         scope.launch { pipeline.events.collect { forward(it) } }
         scope.launch { microphone.silenced.collect { listener.send(Event.MicBusy(it)) } }
     }
+
+    // Null while the voice loads, so that "Try it" does not take the session's voice for one that it is not yet.
+    override val voice: VoiceOptions?
+        get() = if (knowsVoice) engines.loadedVoice()?.options else null
+
+    override suspend fun awaitEngines() = engines.awaitReady()
 
     override var recognition: Recognition
         get() = pipeline.recognition
@@ -123,14 +155,11 @@ internal class VoiceSession(
             // in progress when they close, and that thread hands on no frame after the stop.
             synchronized(pauseLock) { pipelineOpen = false }
             errors.attempt { pipeline.close() }
+            // The player first, so that a reply that waits for the voice ends as stopped before the voice's load stops.
             errors.attempt { player.close() }
-            // An engine waits for a call in progress when it closes, so the engines close on a thread that may wait.
-            withContext(Dispatchers.IO) {
-                errors.attempt { recognizer.close() }
-                errors.attempt { spotter.close() }
-                errors.attempt { detector.close() }
-                errors.attempt { synthesizer.close() }
-            }
+            // The loads that still run stop first. An engine waits for a call in progress when it closes, so the engines
+            // close on a thread that may wait.
+            withContext(Dispatchers.IO) { errors += engines.close() }
             // Waits for an event that is going out, so that nothing reaches the listener after close() returns.
             scope.coroutineContext.job.cancelAndJoin()
         }
@@ -165,15 +194,16 @@ internal class VoiceSession(
 
     companion object {
         /**
-         * Loads the engines and opens a session (section 8.2): the speech detector, the keyword spotter, the voice that
-         * [loadVoice] loads (AppGraph's loads the owner's choice), and the recogniser last, because it holds about
-         * 700 MB: a missing model of another engine then fails before it loads. Takes several seconds. Throws
-         * `ModelsNotReadyException` when a model is missing or damaged, after closing the engines that it had loaded;
-         * it closes them also when a load fails otherwise or is cancelled. It asks [boostWords] once, after the
-         * recogniser has loaded and inside the same clean-up, so that the caller can read the words while the engines
-         * load, and a cancellation while it waits still closes the engines. The session keeps the words, so that a
-         * change of the installed apps counts from the next time that Kestrel turns on. [screenWords] gives the labels on
-         * the screen before each utterance. The other loaders are parameters only for the tests.
+         * Opens a session (sections 8.2, 8.5 and 8.10): one [check] of every model, then the engines as [EngineLoads]
+         * loads them, each loader with that check. It returns as soon as the speech detector and the keyword
+         * spotter have loaded, about a second; the recogniser, the voice that [loadVoice] loads (AppGraph's loads the
+         * owner's choice) and the session's [boostWords] go on loading, and [Session.awaitEngines] says when they are
+         * there or why they failed. Throws `ModelsNotReadyException` before any engine loads when a model of the detector,
+         * the spotter, the recogniser or the Piper voice is missing or damaged. [loadVoice] also gets the recogniser's
+         * load, for Kokoro's one-time measure of its speed. When the detector's or the spotter's load fails, or the
+         * caller is cancelled, it closes the engines that had loaded. The session keeps the words, so that a change of
+         * the installed apps counts from the next time that Kestrel turns on. [screenWords] gives the labels on the screen
+         * before each utterance. The other loaders are parameters only for the tests.
          */
         suspend fun open(
             context: Context,
@@ -182,32 +212,26 @@ internal class VoiceSession(
             listener: SessionListener,
             boostWords: suspend () -> List<String> = { listOf(BoostWordSource.NAME) },
             screenWords: suspend () -> List<String> = { emptyList() },
-            loadSpeechDetector: suspend () -> SpeechDetector = { engines.speechDetector() },
-            loadKeywordSpotter: suspend () -> KeywordSpotter = { engines.keywordSpotter() },
-            loadVoice: suspend () -> LoadedVoice = { VoiceOptions().let { LoadedVoice(engines.synthesizer(it), it) } },
-            loadRecognizer: suspend () -> Recognizer = { engines.recognizer() },
+            check: suspend () -> CheckedModels = { engines.check() },
+            loadSpeechDetector: suspend (CheckedModels) -> SpeechDetector = { engines.speechDetector(it) },
+            loadKeywordSpotter: suspend (CheckedModels) -> KeywordSpotter = { engines.keywordSpotter(it) },
+            loadVoice: suspend (CheckedModels, Job) -> LoadedVoice = { checked, _ ->
+                VoiceOptions().let { LoadedVoice(engines.synthesizer(it, checked), it) }
+            },
+            loadRecognizer: suspend (CheckedModels) -> Recognizer = { engines.recognizer(it) },
         ): VoiceSession {
-            val loaded = mutableListOf<AutoCloseable>()
+            val loads = EngineLoads.start(
+                check = check,
+                speechDetector = loadSpeechDetector,
+                keywordSpotter = loadKeywordSpotter,
+                voice = loadVoice,
+                recognizer = loadRecognizer,
+                words = boostWords,
+            )
             try {
-                val detector = loadSpeechDetector().also { loaded += it }
-                val spotter = loadKeywordSpotter().also { loaded += it }
-                val chosen = loadVoice().also { loaded += it.synthesizer }
-                val recognizer = loadRecognizer().also { loaded += it }
-                val words = boostWords()
-                return VoiceSession(
-                    context, detector, spotter, recognizer, chosen.synthesizer, microphone, listener, words, chosen.options,
-                    screenWords,
-                )
+                return VoiceSession(context, loads, microphone, listener, true, screenWords)
             } catch (e: Throwable) {
-                withContext(NonCancellable + Dispatchers.IO) {
-                    for (engine in loaded.asReversed()) {
-                        try {
-                            engine.close()
-                        } catch (closing: Exception) {
-                            e.addSuppressed(closing)
-                        }
-                    }
-                }
+                withContext(NonCancellable + Dispatchers.IO) { loads.close().forEach(e::addSuppressed) }
                 throw e
             }
         }

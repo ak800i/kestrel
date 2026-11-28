@@ -866,13 +866,19 @@ class AppGraph(context: Context) {
                             screenWords = { screenLabels.words() },
                             // The owner's voice and speed, read at each start, so that a change counts from the next one.
                             // The page "Voice and speech" says when Kokoro did not load or was too slow.
-                            loadVoice = {
+                            // With the session's one check of the models (section 8.10). Kokoro's one-time
+                            // measure of its speed waits for the recogniser's load, so that the two never share the A71's
+                            // two fast cores and a slowed measure never stores "too slow" (section 8.2).
+                            loadVoice = { checked, recognizer ->
                                 loadStoredVoice(
                                     { settings.get(SettingKeys.VOICE) },
                                     reportFailure,
                                     ::kokoroKnownTooSlow,
-                                    ::kokoroTooSlow,
-                                ) { voice.synthesizer(it) }.also {
+                                    { kokoro ->
+                                        recognizer.join()
+                                        kokoroTooSlow(kokoro)
+                                    },
+                                ) { voice.synthesizer(it, checked) }.also {
                                     kokoroFallback.value = it.fellBack
                                     kokoroSlowSession.value = it.slow
                                 }
@@ -999,8 +1005,9 @@ class AppGraph(context: Context) {
     /**
      * Whether Kokoro speaks more slowly than real time on this phone (design spec, sections 5.3 and 8.2): measured once for
      * each Kokoro model and install of Kestrel, when Kokoro first loads for a voice session, and stored. The measure
-     * synthesizes a short sentence and then one of about 5 s, which takes about 10 s on the A71 with the fp32 model, so it
-     * delays that session's start once. It reads [installedAt] on Dispatchers.IO and measures on Dispatchers.Default,
+     * synthesizes a short sentence and then one of about 5 s, which takes about 10 s on the A71 with the fp32 model, so
+     * that session's voice comes that much later once; the session listens meanwhile, and the measure starts only after
+     * the recogniser's load (section 8.5). It reads [installedAt] on Dispatchers.IO and measures on Dispatchers.Default,
      * because the session opens on Listening's thread, which must stay free for the Orchestrator's events (plan 2E). A
      * cancellation of the open still reaches loadChosenVoice, which closes Kokoro.
      */

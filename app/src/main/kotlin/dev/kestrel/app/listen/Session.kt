@@ -38,6 +38,14 @@ internal interface Session {
     fun stopSpeaking()
 
     /**
+     * Returns once the engines that load after the session opened, the recogniser and the voice, have loaded (design spec,
+     * section 8.5). Throws the failure of their load, such as `ModelsNotReadyException`, and a
+     * [kotlinx.coroutines.CancellationException] once [close] has stopped them. A session whose engines had all loaded when
+     * it opened returns at once.
+     */
+    suspend fun awaitEngines() {}
+
+    /**
      * Stops the microphone, then closes the pipeline, the player and the engines, in this order, each step also when an
      * earlier one failed, and then throws the first failure, with the later ones as suppressed exceptions. The session
      * cannot be used afterwards, and a later call does nothing. When it returns or throws, nothing more reaches the
@@ -68,9 +76,10 @@ internal interface SessionListener {
 /** Opens voice sessions. */
 internal interface VoiceSessions {
     /**
-     * Opens a session that records with [microphone] and reports to [listener]. It loads the speech models, which takes
-     * several seconds. Throws `ModelsNotReadyException` when a model is missing or damaged, after closing the engines
-     * that it had already loaded.
+     * Opens a session that records with [microphone] and reports to [listener]. It returns once the speech detector and the
+     * keyword spotter have loaded, about a second, and the recogniser and the voice go on loading ([Session.awaitEngines]).
+     * Throws `ModelsNotReadyException` before any engine loads when a model of the detector, the spotter, the recogniser or
+     * the Piper voice is missing or damaged, and closes the engines that it had loaded when a load fails.
      */
     suspend fun open(microphone: Microphone, listener: SessionListener): Session
 }

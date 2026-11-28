@@ -15,22 +15,27 @@ import dev.kestrel.voice.SpeechDetector
 import dev.kestrel.voice.Synthesizer
 import dev.kestrel.voice.Transcript
 import dev.kestrel.voice.Utterance
+import dev.kestrel.voice.VoiceEngines
 import dev.kestrel.voice.VoiceOptions
 import dev.kestrel.voice.listen.Microphone
 import dev.kestrel.voice.listen.Recognition
 import dev.kestrel.voice.models.Engine
+import dev.kestrel.voice.models.ModelFiles
+import dev.kestrel.voice.models.ModelManifest
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
@@ -49,6 +54,13 @@ class VoiceSessionFailuresTest {
     private val synthesizer = FakeSynthesizer(closes)
     private val microphone = ManualMicrophone(closes)
     private val listener = RecordingListener()
+
+    // Engines of a manifest without models, whose check the sessions of the fake engines take: only VoiceEngines.check()
+    // makes a CheckedModels, and the fake engines need no model file.
+    private val noModels = File(context.cacheDir, "voice-session-failures").let { dir ->
+        val models = ModelFiles(File(dir, "models"), ModelManifest(format = 1, models = emptyList()), File(dir, "hashes.json"))
+        VoiceEngines(models, File(dir, "work"))
+    }
 
     @Test
     fun droppedAndFailedUtterancesReachTheListenerAsNothingHeard() = runBlocking {
@@ -129,9 +141,11 @@ class VoiceSessionFailuresTest {
             context, VoiceTests.graph.voice, microphone, listener,
             boostWords = { listOf("Kestrel", "Viber") },
             screenWords = { listOf("Send later") },
+            // A check of no model: the fake engines need no model file.
+            check = { noModels.check() },
             loadSpeechDetector = { detector },
             loadKeywordSpotter = { spotter },
-            loadVoice = { LoadedVoice(synthesizer, VoiceOptions()) },
+            loadVoice = { _, _ -> LoadedVoice(synthesizer, VoiceOptions()) },
             loadRecognizer = { recognizer },
         )
         try {
@@ -149,45 +163,57 @@ class VoiceSessionFailuresTest {
     }
 
     @Test
-    fun openAsksForTheBoostWordsAfterTheEnginesHaveLoaded() = runBlocking {
-        val calls = CopyOnWriteArrayList<String>()
+    fun theFirstUtteranceWaitsForTheRecognizerThatStillLoads() = runBlocking {
+        val loading = CompletableDeferred<Unit>()
 
         val session = VoiceSession.open(
             context, VoiceTests.graph.voice, microphone, listener,
-            boostWords = { calls += "words"; listOf("Kestrel") },
-            loadSpeechDetector = { calls += "detector"; detector },
-            loadKeywordSpotter = { calls += "spotter"; spotter },
-            loadVoice = { calls += "synthesizer"; LoadedVoice(synthesizer, VoiceOptions()) },
-            loadRecognizer = { calls += "recognizer"; recognizer },
+            check = { noModels.check() },
+            loadSpeechDetector = { detector },
+            loadKeywordSpotter = { spotter },
+            loadVoice = { _, _ -> LoadedVoice(synthesizer, VoiceOptions()) },
+            loadRecognizer = {
+                loading.await()
+                recognizer
+            },
         )
-        session.close()
+        try {
+            // Kestrel listens with the speech detector and the keyword spotter alone (design spec, section 8.5).
+            session.recognition = Recognition.ALL
+            session.startMicrophone()
+            detector.next.add(Utterance(0, FloatArray(seconds(0.5f).toInt())))
+            microphone.feed(0.02f)
+            delay(500)
+            assertTrue("A transcript came before the recogniser had loaded", listener.events.none { it is Event.Heard })
 
-        // The caller reads the words while the engines load, so open must not wait for them before a load.
-        assertEquals(listOf("detector", "spotter", "synthesizer", "recognizer", "words"), calls.toList())
+            loading.complete(Unit)
+
+            val heard = listener.await { it is Event.Heard } as Event.Heard
+            assertEquals(TEXT, heard.text)
+            withTimeout(10_000) { session.awaitEngines() }
+        } finally {
+            session.close()
+        }
     }
 
     @Test
-    fun openClosesTheLoadedEnginesWhenALaterLoadFails() = runBlocking {
+    fun aVoiceThatFailsToLoadAfterTheOpenFailsAwaitEnginesAndCloseClosesTheOthers() = runBlocking {
         val missing = ModelsNotReadyException(Engine.TTS, emptyList())
-        val closing = FakeFailure()
-        spotter.closeFailure = closing
-        var recognizerLoaded = false
 
-        val thrown = runCatching {
-            VoiceSession.open(
-                context, VoiceTests.graph.voice, microphone, listener,
-                loadSpeechDetector = { detector },
-                loadKeywordSpotter = { spotter },
-                loadVoice = { throw missing },
-                loadRecognizer = { recognizerLoaded = true; recognizer },
-            )
-        }.exceptionOrNull()
+        val session = VoiceSession.open(
+            context, VoiceTests.graph.voice, microphone, listener,
+            check = { noModels.check() },
+            loadSpeechDetector = { detector },
+            loadKeywordSpotter = { spotter },
+            loadVoice = { _, _ -> throw missing },
+            loadRecognizer = { recognizer },
+        )
+        val thrown = runCatching { withTimeout(10_000) { session.awaitEngines() } }.exceptionOrNull()
+        session.close()
 
-        assertSame(missing, thrown)
-        assertEquals(listOf("spotter", "detector"), closes.toList())
-        assertEquals(listOf<Throwable>(closing), missing.suppressed.toList())
-        // The recogniser, with its 700 MB, loads last.
-        assertFalse(recognizerLoaded)
+        assertTrue("$thrown", thrown is ModelsNotReadyException)
+        // close() stops the microphone first, also one that never started; the voice never loaded.
+        assertEquals(listOf("microphone", "recognizer", "spotter", "detector"), closes.toList())
     }
 
     @Test
