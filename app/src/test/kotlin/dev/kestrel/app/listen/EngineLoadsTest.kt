@@ -31,6 +31,8 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -55,6 +57,7 @@ class EngineLoadsTest {
 
     // A recogniser's load that cannot stop half-way, as a native load does.
     private var recognizerIgnoresCancellation = false
+    private var recognizerCloseFailure: Exception? = null
 
     @Test
     fun theRecognizerLoadsBesideTheDetectorAndTheVoiceOnlyAfterTheSpotter() = runTest {
@@ -84,7 +87,9 @@ class EngineLoadsTest {
         runCurrent()
         loads.awaitReady()
         assertEquals(listOf("Kestrel"), loads.words.await())
-        assertTrue(loads.loadedVoice() != null)
+        val voice = loads.loadedVoice()
+        assertNotNull(voice)
+        assertSame(voice?.synthesizer, loads.synthesizer.await())
         loads.close()
     }
 
@@ -140,9 +145,11 @@ class EngineLoadsTest {
         runCurrent()
 
         val error = runCatching { loads.awaitReady() }.exceptionOrNull()
+        val synthesizerError = runCatching { loads.synthesizer.await() }.exceptionOrNull()
         val closing = loads.close()
 
         assertEquals("The voice did not load", error?.message)
+        assertEquals("The voice did not load", synthesizerError?.message)
         assertEquals(emptyList<Exception>(), closing)
         assertEquals(listOf("close recognizer", "close spotter", "close detector"), log.filter { it.startsWith("close") })
     }
@@ -162,9 +169,10 @@ class EngineLoadsTest {
     }
 
     @Test
-    fun anEngineThatEndsItsLoadAfterTheCloseIsClosedToo() = runTest {
+    fun anEngineThatEndsItsLoadAfterTheCloseIsClosedInItsPlaceAndItsFailureReturned() = runTest {
         recognizerGate = CompletableDeferred()
         recognizerIgnoresCancellation = true
+        recognizerCloseFailure = IllegalStateException("The recogniser did not close")
         val loads = start(checkOf())
         runCurrent()
 
@@ -174,9 +182,26 @@ class EngineLoadsTest {
         assertFalse(closing.isCompleted)
         recognizerGate.complete(Unit)
         runCurrent()
-        closing.await()
 
-        assertEquals(listOf("close spotter", "close detector", "close voice", "close recognizer").sorted(), log.filter { it.startsWith("close") }.sorted())
+        assertEquals(listOf(recognizerCloseFailure), closing.await())
+        assertEquals(listOf("close recognizer", "close spotter", "close detector", "close voice"), log.filter { it.startsWith("close") })
+    }
+
+    @Test
+    fun aStartWhoseCallerIsCancelledWhileTheSpotterLoadsClosesTheDetectorAndTheRecognizer() = runTest {
+        spotterGate = CompletableDeferred()
+
+        val starting = startInBackground(checkOf())
+        runCurrent()
+        assertTrue("recognizer" in log)
+        assertTrue("start spotter" in log)
+        starting.cancel()
+        runCurrent()
+
+        val error = runCatching { starting.await() }.exceptionOrNull()
+        assertTrue("$error", error is CancellationException)
+        assertEquals(listOf("close recognizer", "close detector"), log.filter { it.startsWith("close") })
+        assertFalse("start voice" in log)
     }
 
     /**
@@ -256,6 +281,7 @@ class EngineLoadsTest {
 
         override fun close() {
             log += "close recognizer"
+            recognizerCloseFailure?.let { throw it }
         }
     }
 
