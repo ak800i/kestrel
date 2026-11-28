@@ -6479,7 +6479,7 @@ Add to `.superpowers\sdd\progress.md`, under "## Plan 6C", the commit and the de
 
 From the counts at the commit after the listening plan (A₀ = 930, G₀ = 318, S₀ = 118, C₀ = 316, E₀ = 380, P₀ = 616, D₀ = 512):
 
-- `:core:agent` JVM: G₀ + 18 (Task 1 + 11, Task 2 + 5, Task 3 + 2), 336. `:core:safety`: S₀ + 1 (Task 1), 119. `:core:conversation`: C₀ + 2 (Task 3), 318. `:tools:eval`: E₀ + 7 (Task 5), 387. `:app` JVM: unchanged, 930; `:core:voice` stays at the listening plan's 184.
+- `:core:agent` JVM: G₀ + 18 (Task 1 + 11, Task 2 + 5, Task 3 + 2), 336. `:core:safety`: S₀ + 1 (Task 1), 119. `:core:conversation`: C₀ + 2 (Task 3), 318. `:tools:eval`: E₀ + 7 (Task 5), 387. `:app` JVM: unchanged, 930; `:core:voice` stays at the listening plan's 185.
 - Pester, in each shell: P₀ + 1 (Task 4), 617 (616 passed and 1 skipped in Windows PowerShell 5.1).
 - Device tests: D₀ + 3 (Task 4: `SettingsAppTest`, `AgentHooksTest`, `AgentEndToEndTest`), 515 (98 voice and 417 others).
 - Live runs: 150 injection runs (Task 6), and on kestrel-api37 the suite and the multi-turn tasks unmarked and marked, with their re-runs (Task 7).
