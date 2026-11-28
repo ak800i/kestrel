@@ -9,10 +9,11 @@ import kotlinx.coroutines.flow.StateFlow
  */
 internal interface VoicePath {
     /**
-     * Whether Kestrel can speak and hear: a voice session is open and its engines have all loaded, the recogniser and the
-     * voice too (design spec, section 8.5).
+     * The voice session's phase ([Listening.sessionPhase]): Kestrel can speak and hear only while it is
+     * [SessionPhase.READY], a voice session open with every engine loaded, the recogniser and the voice too (design
+     * spec, section 8.5).
      */
-    val ready: StateFlow<Boolean>
+    val phase: StateFlow<SessionPhase>
 
     /**
      * Words came to the voice channel now: returns their arrival number, which the Orchestrator learns in its own order,

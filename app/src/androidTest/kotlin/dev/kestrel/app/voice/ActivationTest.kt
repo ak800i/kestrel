@@ -162,7 +162,7 @@ class ActivationTest {
         // Loading the models takes several seconds.
         assertTrue(
             "Kestrel does not listen; the state is ${listening.state.value}",
-            VoiceTests.waitUntil(60_000) { listening.state.value.mode == Mode.LISTENING && listening.sessionOpen.value && clip.recording },
+            VoiceTests.waitUntil(60_000) { listening.state.value.mode == Mode.LISTENING && listening.sessionPhase.value.listens && clip.recording },
         )
     }
 

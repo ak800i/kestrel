@@ -564,10 +564,10 @@ Describe 'ConvertFrom-VoiceState' {
     }
 
     It 'reads every name and value of the hook''s answer' {
-        $state = ConvertFrom-VoiceState 'mode=listening work=idle speaking=false microphone=true recognition=all screenOn=true micBusy=false session=open clips=off'
+        $state = ConvertFrom-VoiceState 'mode=listening work=idle speaking=false microphone=true recognition=all screenOn=true micBusy=false session=ready clips=off'
 
         $state.mode | Should -BeExactly 'listening'
-        $state.session | Should -BeExactly 'open'
+        $state.session | Should -BeExactly 'ready'
         $state.clips | Should -BeExactly 'off'
         @($state.Keys) | Should -HaveCount 9
     }
@@ -575,6 +575,34 @@ Describe 'ConvertFrom-VoiceState' {
     It 'throws for a text that is not the hook''s answer: ''<_>''' -ForEach @('', 'error: the command failed', 'mode=off work=idle') {
         $text = $_
         { ConvertFrom-VoiceState $text } | Should -Throw -ExpectedMessage "Not an answer of the voice-state hook: '$text'"
+    }
+}
+
+Describe 'Test-VoiceStateSettled' {
+    BeforeAll {
+        . "$PSScriptRoot\..\lib\Kestrel.ps1"
+    }
+
+    It 'is true for <Mode> with the session <Session>' -ForEach @(
+        @{ Mode = 'listening'; Session = 'ready' }
+        @{ Mode = 'paused'; Session = 'ready' }
+        @{ Mode = 'off'; Session = 'closed' }
+    ) {
+        Test-VoiceStateSettled ([ordered]@{ mode = $Mode; session = $Session }) $Mode | Should -BeTrue
+    }
+
+    It 'is false for <Mode> with the session <Session>, which has not settled' -ForEach @(
+        @{ Mode = 'listening'; Session = 'loading' }
+        @{ Mode = 'listening'; Session = 'closed' }
+        @{ Mode = 'off'; Session = 'closing' }
+        @{ Mode = 'off'; Session = 'ready' }
+    ) {
+        Test-VoiceStateSettled ([ordered]@{ mode = $Mode; session = $Session }) $Mode | Should -BeFalse
+    }
+
+    It 'is false for another mode, and without an answer' {
+        Test-VoiceStateSettled ([ordered]@{ mode = 'paused'; session = 'ready' }) listening | Should -BeFalse
+        Test-VoiceStateSettled $null off | Should -BeFalse
     }
 }
 

@@ -25,7 +25,7 @@ Describe 'The check runner' {
         # No call shows, unless a test's fake device starts one.
         Mock Invoke-SettingsCommand { 'mCallState=0' }
         # Kestrel does not speak when an air check starts, unless a test says otherwise ('voice-state' without a tag).
-        Mock Invoke-Hook { 'mode=listening work=idle speaking=false microphone=true recognition=all screenOn=true micBusy=false command=0 kind=none outcome=none session=open clips=off' } -ParameterFilter { $Command -eq 'voice-state' -and -not $With.Tag }
+        Mock Invoke-Hook { 'mode=listening work=idle speaking=false microphone=true recognition=all screenOn=true micBusy=false command=0 kind=none outcome=none session=ready clips=off' } -ParameterFilter { $Command -eq 'voice-state' -and -not $With.Tag }
         $sent = [System.Collections.Generic.List[hashtable]]::new()
     }
 
@@ -113,7 +113,7 @@ Describe 'The check runner' {
         Mock Invoke-Hook {
             $order.Add('state')
             $speaking = if ($device.Speaking -gt 0) { $device.Speaking--; 'true' } else { 'false' }
-            "mode=listening work=idle speaking=$speaking microphone=true recognition=all screenOn=true micBusy=false command=7 kind=Global outcome=done session=open clips=off"
+            "mode=listening work=idle speaking=$speaking microphone=true recognition=all screenOn=true micBusy=false command=7 kind=Global outcome=done session=ready clips=off"
         } -ParameterFilter { $Command -eq 'voice-state' -and -not $With.Tag }
         Mock Invoke-Hook { $order.Add('expect'); 'expecting' } -ParameterFilter { $Command -eq 'voice-expect' -and -not $With.Result }
         Mock Invoke-Hook { "tag=$($With.Tag) matched=true words=2 errors=0 stray=0 split=0 speechEnded=900 closed=1600 transcribed=2100 run=true command=8 kind=Global outcome=done right=-" } -ParameterFilter { $Command -eq 'voice-expect' -and $With.Result }

@@ -9,6 +9,7 @@ import dev.kestrel.app.debug.TestHooks.HookError
 import dev.kestrel.app.listen.BoostWordBudget
 import dev.kestrel.app.listen.BoostWordSource
 import dev.kestrel.app.listen.LauncherAppLabels
+import dev.kestrel.app.listen.SessionPhase
 import dev.kestrel.app.orchestrator.Request
 import dev.kestrel.app.orchestrator.Requests
 import dev.kestrel.commands.CommandVocabulary
@@ -74,7 +75,7 @@ internal class EvalHooks(private val graph: AppGraph, private val context: Conte
 
     // Kestrel's voice session would hold a second recogniser and use the microphone.
     private fun requireOff() {
-        if (graph.listening.sessionOpen.value) throw HookError("turn Kestrel off first, with voice -Send off")
+        if (graph.listening.sessionPhase.value != SessionPhase.CLOSED) throw HookError("turn Kestrel off first, with voice -Send off")
     }
 
     private suspend fun synthesize(extras: Bundle): String {

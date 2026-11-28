@@ -7,6 +7,7 @@ import dev.kestrel.app.AppGraph
 import dev.kestrel.app.KestrelApplication
 import dev.kestrel.app.commands.TextSessions
 import dev.kestrel.app.conversation.ConversationTests
+import dev.kestrel.app.listen.SessionPhase
 import dev.kestrel.app.listen.VoiceSessions
 import dev.kestrel.app.orchestrator.Event
 import dev.kestrel.app.orchestrator.Mode
@@ -39,7 +40,7 @@ internal object AgentTests {
         if (previous == null) previous = listening.sessions
         listening.sessions = TextSessions()
         listening.send(Event.Start())
-        check(VoiceTests.waitUntil(15_000) { listening.sessionOpen.value && listening.state.value.mode == Mode.LISTENING }) {
+        check(VoiceTests.waitUntil(15_000) { listening.sessionPhase.value == SessionPhase.READY && listening.state.value.mode == Mode.LISTENING }) {
             "Listening did not start"
         }
     }
@@ -60,7 +61,7 @@ internal object AgentTests {
     fun turnOff() {
         val listening = graph.listening
         listening.send(Event.TurnOff)
-        check(VoiceTests.waitUntil(30_000) { listening.state.value.mode == Mode.OFF && !listening.sessionOpen.value }) { "Listening did not stop" }
+        check(VoiceTests.waitUntil(30_000) { listening.state.value.mode == Mode.OFF && listening.sessionPhase.value == SessionPhase.CLOSED }) { "Listening did not stop" }
     }
 
     /**

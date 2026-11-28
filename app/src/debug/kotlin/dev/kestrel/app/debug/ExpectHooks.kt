@@ -42,7 +42,7 @@ internal class ExpectHooks(private val graph: AppGraph) {
             CorpusLine(group, labels, extras.getString(EXTRA_CONTACTS)?.let { names(it) } ?: labels)
         }
         val listening = graph.listening
-        if (!listening.sessionOpen.value) throw HookError("Kestrel's voice session is not open")
+        if (!listening.sessionPhase.value.listens) throw HookError("Kestrel's voice session is not open")
         val now = SystemClock.elapsedRealtime()
         synchronized(lock) {
             val current = expectation

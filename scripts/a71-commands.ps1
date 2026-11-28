@@ -335,10 +335,10 @@ function Wait-State([scriptblock]$Condition, [double]$TimeoutSeconds) {
     -1
 }
 
-# Waits until Kestrel is in the mode, with its voice session open, or closed for 'off'.
+# Waits until Kestrel is in the mode, with its voice session ready, every engine loaded, or closed for 'off'
+# (Test-VoiceStateSettled).
 function Wait-Mode([string]$Mode, [double]$TimeoutSeconds) {
-    $session = if ($Mode -eq 'off') { 'closed' } else { 'open' }
-    Wait-State ({ param($State) $State.mode -eq $Mode -and $State.session -eq $session }.GetNewClosure()) $TimeoutSeconds
+    Wait-State ({ param($State) Test-VoiceStateSettled $State $Mode }.GetNewClosure()) $TimeoutSeconds
 }
 
 # Turns Kestrel off, which it also stores, and waits until its voice session has closed.

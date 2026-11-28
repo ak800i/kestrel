@@ -801,7 +801,7 @@ Describe 'The restores and checks of every call of a sitting (the fix round befo
         @($registered) | Should -Be @('Kestrel''s own microphone on the A71', 'Kestrel''s mode Off on the A71')
         $listening.ContainsKey($A71) | Should -BeTrue
 
-        Mock Get-VoiceState { [ordered]@{ mode = 'listening'; session = 'open' } }
+        Mock Get-VoiceState { [ordered]@{ mode = 'listening'; session = 'ready' } }
         Register-ListeningRestore $EmulatorSerial
         @($registered) | Should -Be @('Kestrel''s own microphone on the A71', 'Kestrel''s mode Off on the A71', 'Kestrel''s own microphone on kestrel-api37')
     }

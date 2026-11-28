@@ -15,6 +15,7 @@ import dev.kestrel.app.listen.AndroidListeningConditions
 import dev.kestrel.app.listen.ListeningService
 import dev.kestrel.app.listen.ListeningTexts
 import dev.kestrel.app.listen.ProblemNotifications
+import dev.kestrel.app.listen.SessionPhase
 import dev.kestrel.app.orchestrator.Event
 import dev.kestrel.app.orchestrator.Mode
 import dev.kestrel.app.orchestrator.State
@@ -82,7 +83,7 @@ class ListeningServiceTest {
 
             press(R.string.listening_stop)
             awaitState { it.mode == Mode.OFF }
-            assertTrue("The voice session is still open", VoiceTests.waitUntil(30_000) { !listening.sessionOpen.value })
+            assertTrue("The voice session is still open", VoiceTests.waitUntil(30_000) { listening.sessionPhase.value == SessionPhase.CLOSED })
             assertTrue("ListeningService still runs", VoiceTests.waitUntil(10_000) { !VoiceTests.listeningServiceRuns() })
         }
     }
@@ -107,7 +108,7 @@ class ListeningServiceTest {
 
         press(R.string.listening_stop)
         awaitState { it.mode == Mode.OFF }
-        assertTrue("The voice session is still open", VoiceTests.waitUntil(30_000) { !listening.sessionOpen.value })
+        assertTrue("The voice session is still open", VoiceTests.waitUntil(30_000) { listening.sessionPhase.value == SessionPhase.CLOSED })
         assertTrue("ListeningService still runs", VoiceTests.waitUntil(10_000) { !VoiceTests.listeningServiceRuns() })
     }
 
@@ -152,7 +153,7 @@ class ListeningServiceTest {
         // As when Android ends the service on its own: Kestrel did not ask for it.
         context.stopService(Intent(context, ListeningService::class.java))
         awaitState { it.mode == Mode.OFF }
-        assertTrue("The voice session is still open", VoiceTests.waitUntil(30_000) { !listening.sessionOpen.value })
+        assertTrue("The voice session is still open", VoiceTests.waitUntil(30_000) { listening.sessionPhase.value == SessionPhase.CLOSED })
 
         // Section 14.6: the reason is a notification too, with "Start listening", because the bar may not exist.
         val problem = problemNotification()
@@ -166,7 +167,7 @@ class ListeningServiceTest {
         // In front, as after a tap on the notification, which lets Kestrel start its microphone service (spike S1).
         ActivityScenario.launch(MainActivity::class.java).use {
             ListeningService.startIntent(context).send()
-            assertTrue("The voice session did not open", VoiceTests.waitUntil(60_000) { listening.sessionOpen.value })
+            assertTrue("The voice session did not open", VoiceTests.waitUntil(60_000) { listening.sessionPhase.value.listens })
         }
 
         assertEquals(Mode.LISTENING, listening.state.value.mode)

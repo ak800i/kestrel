@@ -249,14 +249,12 @@ function Get-VoiceState {
     try { ConvertFrom-VoiceState (Invoke-Hook voice-state) } catch { $null }
 }
 
-# Waits until Kestrel is in the mode, with its voice session open and its engines all loaded (voice-state's session=open),
-# or closed for 'off'. Returns the seconds that it waited, or -1 after the timeout.
+# Waits until Kestrel is in the mode, with its voice session ready, every engine loaded, or closed for 'off'
+# (Test-VoiceStateSettled). Returns the seconds that it waited, or -1 after the timeout.
 function Wait-Mode([string]$Mode, [int]$TimeoutSeconds) {
-    $session = if ($Mode -eq 'off') { 'closed' } else { 'open' }
     $watch = [Diagnostics.Stopwatch]::StartNew()
     do {
-        $state = Get-VoiceState
-        if ($state -and $state.mode -eq $Mode -and $state.session -eq $session) { return [math]::Round($watch.Elapsed.TotalSeconds, 1) }
+        if (Test-VoiceStateSettled (Get-VoiceState) $Mode) { return [math]::Round($watch.Elapsed.TotalSeconds, 1) }
         Start-Sleep -Seconds 1
     } while ($watch.Elapsed.TotalSeconds -lt $TimeoutSeconds)
     -1
@@ -747,8 +745,8 @@ function Invoke-RestartCheck {
     # The accessibility service is on since the shortcut check, so Android lets the hook's start run in the background.
     Invoke-Hook voice -Send toggle | Out-Null
     if ((Wait-Mode listening 60) -lt 0) { return "failed: Kestrel did not start listening before its process ended$modelsHint" }
-    # Kestrel stores Listening once its voice session's engines have all loaded (session=open), from a coroutine a moment
-    # later; a crash before that write would leave Off stored.
+    # Kestrel stores Listening once its voice session's engines have all loaded (session=ready), from a coroutine a
+    # moment later; a crash before that write would leave Off stored.
     Start-Sleep -Seconds 2
     $recording = Get-KestrelRecording
     $before = Get-KestrelProcess

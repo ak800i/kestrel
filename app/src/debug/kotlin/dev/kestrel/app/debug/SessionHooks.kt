@@ -18,6 +18,7 @@ import dev.kestrel.app.debug.TestHooks.HookError
 import dev.kestrel.app.listen.AndroidListeningConditions
 import dev.kestrel.app.listen.ListeningService
 import dev.kestrel.app.listen.ProblemNotifications
+import dev.kestrel.app.listen.SessionPhase
 import dev.kestrel.app.listen.StopReason
 import dev.kestrel.voice.KeywordTuning
 import dev.kestrel.voice.ModelsNotReadyException
@@ -270,7 +271,7 @@ internal class SessionHooks(private val graph: AppGraph, private val context: Co
             "kokoro" -> VoiceChoice.KOKORO
             else -> throw HookError("add --es voice with piper or kokoro")
         }
-        if (graph.listening.sessionOpen.value) throw HookError("turn Kestrel off first, so that its microphone is free")
+        if (graph.listening.sessionPhase.value != SessionPhase.CLOSED) throw HookError("turn Kestrel off first, so that its microphone is free")
         synchronized(lock) {
             if (echo === Echo.Playing) throw HookError("an echo check runs; ask for its answer with --ez result true")
             echo = Echo.Playing

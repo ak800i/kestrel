@@ -476,7 +476,7 @@ function Get-TestResultCounts([string]$Folder) {
     return [pscustomobject]$counts
 }
 
-# Reads the answer of the voice-state hook, such as 'mode=listening work=idle ... session=open clips=off', into an ordered
+# Reads the answer of the voice-state hook, such as 'mode=listening work=idle ... session=ready clips=off', into an ordered
 # table of names and values. The answer never contains what Kestrel heard. Throws when the text is not such an answer.
 function ConvertFrom-VoiceState([string]$Text) {
     $state = [ordered]@{}
@@ -487,6 +487,14 @@ function ConvertFrom-VoiceState([string]$Text) {
     }
     if (-not ($state.Contains('mode') -and $state.Contains('session'))) { throw "Not an answer of the voice-state hook: '$Text'" }
     $state
+}
+
+# Whether an answer of the voice-state hook ($State, from ConvertFrom-VoiceState) shows Kestrel settled in the mode: off
+# with its voice session closed, or any other mode with its session ready, every engine loaded (design spec, section
+# 8.5). A session that still loads its recogniser or its voice, or that closes, has not settled.
+function Test-VoiceStateSettled([System.Collections.IDictionary]$State, [string]$Mode) {
+    $phase = if ($Mode -eq 'off') { 'closed' } else { 'ready' }
+    [bool]($State -and $State['mode'] -eq $Mode -and $State['session'] -eq $phase)
 }
 
 # Returns whether the output of 'dumpsys accessibility' names a service of the package as a target of the accessibility

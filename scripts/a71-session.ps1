@@ -264,10 +264,10 @@ function Wait-State([scriptblock]$Condition, [double]$TimeoutSeconds) {
     -1
 }
 
-# Waits until Kestrel is in the mode, with its voice session open, or closed for 'off'.
+# Waits until Kestrel is in the mode, with its voice session ready, every engine loaded, or closed for 'off'
+# (Test-VoiceStateSettled).
 function Wait-Mode([string]$Mode, [double]$TimeoutSeconds) {
-    $session = if ($Mode -eq 'off') { 'closed' } else { 'open' }
-    Wait-State ({ param($State) $State.mode -eq $Mode -and $State.session -eq $session }.GetNewClosure()) $TimeoutSeconds
+    Wait-State ({ param($State) Test-VoiceStateSettled $State $Mode }.GetNewClosure()) $TimeoutSeconds
 }
 
 function Format-Wait([double]$Seconds) { if ($Seconds -lt 0) { 'failed' } else { 'ok' } }
@@ -941,8 +941,8 @@ function Invoke-RoleAloneChecks {
         Add-Result assistant "the role alone: ""Kestrel, open settings"" from the speaker: $(if ($null -ne $opened) { "Kestrel's settings came to the front $opened ms after Kestrel asked for them, timed on the phone" } else { 'the settings did not come to the front within 15 s' })"
         Invoke-Checked 'input keyevent KEYCODE_HOME' | Out-Null
     }
-    # Kestrel stores Listening a moment after its voice session's engines have all loaded (session=open); a crash before
-    # that write would leave Off stored.
+    # Kestrel stores Listening a moment after its voice session's engines have all loaded (session=ready); a crash
+    # before that write would leave Off stored.
     Start-Sleep -Seconds 2
     $wait = Get-CrashWait -LastCrash (Read-SessionCrash -Path $stateFile -Serial $Serial) -Now (Get-Date)
     if ($wait -gt 0) {
@@ -1502,7 +1502,7 @@ function Measure-Starts([string]$Voice) {
             $samples++
             if ($pss -gt $peak) { $peak = $pss }
             $state = Get-VoiceState
-            $open = $state -and $state.mode -eq 'listening' -and $state.session -eq 'open'
+            $open = Test-VoiceStateSettled $state listening
             if (-not $open) { Start-Sleep -Milliseconds 500 }
         } while (-not $open -and $watch.Elapsed.TotalSeconds -lt 120)
         $interval = [math]::Round($watch.Elapsed.TotalSeconds / [math]::Max(1, $samples), 1)

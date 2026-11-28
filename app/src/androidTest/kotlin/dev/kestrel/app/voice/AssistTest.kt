@@ -3,6 +3,7 @@ package dev.kestrel.app.voice
 import android.Manifest
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.kestrel.app.debug.ClipMicrophone
+import dev.kestrel.app.listen.SessionPhase
 import dev.kestrel.app.listen.SettingsOpener
 import dev.kestrel.app.orchestrator.Event
 import dev.kestrel.app.orchestrator.Mode
@@ -186,7 +187,7 @@ class AssistTest {
             "Kestrel does not wait for a task; the state is ${listening.state.value}",
             VoiceTests.waitUntil(60_000) {
                 val state = listening.state.value
-                state.mode == Mode.LISTENING && state.work == Work.AWAITING_TASK && listening.sessionOpen.value && clip.recording
+                state.mode == Mode.LISTENING && state.work == Work.AWAITING_TASK && listening.sessionPhase.value == SessionPhase.READY && clip.recording
             },
         )
     }

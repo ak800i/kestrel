@@ -10,6 +10,7 @@ import dev.kestrel.app.debug.HookReply
 import dev.kestrel.app.debug.TestHooks
 import dev.kestrel.app.debug.VoiceHooks
 import dev.kestrel.app.listen.ListeningSetting
+import dev.kestrel.app.listen.SessionPhase
 import dev.kestrel.app.orchestrator.Mode
 import dev.kestrel.conversation.model.OwnerInput
 import dev.kestrel.voice.models.Engine
@@ -54,10 +55,10 @@ class VoiceHookTest {
         // Kestrel is in front, so that Android lets the hook's start begin a foreground service of the type microphone.
         ActivityScenario.launch(MainActivity::class.java).use {
             assertEquals("sent toggle", hook("VOICE", "event" to "toggle").text)
-            // voice-state answers session=open only once the recogniser and the voice have loaded too.
+            // voice-state answers session=ready only once the recogniser and the voice have loaded too.
             assertTrue(
                 "The voice session did not open with every engine",
-                VoiceTests.waitUntil(60_000) { listening.sessionOpen.value && listening.enginesReady.value },
+                VoiceTests.waitUntil(60_000) { listening.sessionPhase.value == SessionPhase.READY },
             )
 
             // A check of the A71 sessions asks for its own command by its number, also after a newer one started.
@@ -68,7 +69,7 @@ class VoiceHookTest {
             val ended = VoiceTests.waitUntil(10_000) { listening.recentCommand(own + 1)?.outcome != null }
             assertTrue("No end of command ${own + 1}", ended)
             val ownState = hook("VOICE_STATE", number = own).text
-            val ownLine = Regex(".* command=$own kind=Scroll outcome=(done|failed|ignored|cancelled) latest=${own + 1} session=open clips=off")
+            val ownLine = Regex(".* command=$own kind=Scroll outcome=(done|failed|ignored|cancelled) latest=${own + 1} session=ready clips=off")
             assertTrue(ownState, ownLine.matches(ownState))
             // The failed scrolls say so; the pause below expects a Kestrel that is quiet.
             assertTrue("Kestrel still speaks", VoiceTests.waitUntil(20_000) { !listening.state.value.speaking })
@@ -83,7 +84,7 @@ class VoiceHookTest {
             assertTrue("Not listening again", VoiceTests.waitUntil(10_000) { listening.state.value.mode == Mode.LISTENING })
 
             assertEquals("sent off", hook("VOICE", "event" to "off").text)
-            assertTrue("The voice session did not close", VoiceTests.waitUntil(30_000) { !listening.sessionOpen.value })
+            assertTrue("The voice session did not close", VoiceTests.waitUntil(30_000) { listening.sessionPhase.value == SessionPhase.CLOSED })
         }
     }
 
@@ -98,7 +99,7 @@ class VoiceHookTest {
             // The commands' replies wait for the voice, so the test starts once every engine has loaded.
             assertTrue(
                 "The voice session did not open with every engine",
-                VoiceTests.waitUntil(60_000) { listening.sessionOpen.value && listening.enginesReady.value },
+                VoiceTests.waitUntil(60_000) { listening.sessionPhase.value == SessionPhase.READY },
             )
             val tag = "own-${System.nanoTime()}"
 
@@ -140,7 +141,7 @@ class VoiceHookTest {
             }
 
             assertEquals("sent off", hook("VOICE", "event" to "off").text)
-            assertTrue("The voice session did not close", VoiceTests.waitUntil(30_000) { !listening.sessionOpen.value })
+            assertTrue("The voice session did not close", VoiceTests.waitUntil(30_000) { listening.sessionPhase.value == SessionPhase.CLOSED })
         }
     }
 
@@ -198,7 +199,7 @@ class VoiceHookTest {
                 // The expectation's 15 s count from its start, so the clips are said once the recogniser is there.
                 assertTrue(
                     "The voice session did not open with every engine",
-                    VoiceTests.waitUntil(60_000) { listening.sessionOpen.value && listening.enginesReady.value },
+                    VoiceTests.waitUntil(60_000) { listening.sessionPhase.value == SessionPhase.READY },
                 )
 
                 assertEquals("expecting tag=$tag seconds=15", hook("VOICE_EXPECT", "text" to "Scroll down.", "tag" to tag).text)
@@ -223,7 +224,7 @@ class VoiceHookTest {
                 assertTrue(hook("VOICE_STATE", "tag" to tag).text.startsWith("tag=$tag role=command "))
                 assertTrue("Kestrel still speaks", VoiceTests.waitUntil(20_000) { !listening.state.value.speaking })
                 assertEquals("sent off", hook("VOICE", "event" to "off").text)
-                assertTrue("The voice session did not close", VoiceTests.waitUntil(30_000) { !listening.sessionOpen.value })
+                assertTrue("The voice session did not close", VoiceTests.waitUntil(30_000) { listening.sessionPhase.value == SessionPhase.CLOSED })
             }
         } finally {
             hook("VOICE_CLIP", clear = true)

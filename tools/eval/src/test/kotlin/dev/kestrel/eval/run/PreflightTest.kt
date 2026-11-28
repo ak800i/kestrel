@@ -28,7 +28,7 @@ class PreflightTest {
         run.adb.on("^pm list packages dev.kestrel.testapp$") { "package:dev.kestrel.testapp" }
         run.adb.hook("STATE") { "screen=on testMode=$testMode numbers=0" }
         run.adb.hook("TEST_MODE") { extras -> testMode = if (extras["on"] == "true") "on" else "off"; "testMode=$testMode" }
-        run.adb.hook("VOICE_STATE") { "mode=listening work=idle session=open clips=off" }
+        run.adb.hook("VOICE_STATE") { "mode=listening work=idle session=ready clips=off" }
     }
 
     // Every run opens and closes a conversation of Kestrel's (design 14.1 of sub-project 7), which a build from before plan
@@ -115,7 +115,7 @@ class PreflightTest {
         a71.adb.on("^pm list packages dev.kestrel$") { "package:dev.kestrel" }
         a71.adb.on("^pm list packages dev.kestrel.testapp$") { if (testApp) "package:dev.kestrel.testapp" else "" }
         a71.adb.hook("STATE") { "screen=on testMode=on" }
-        a71.adb.hook("VOICE_STATE") { "mode=listening session=open" }
+        a71.adb.hook("VOICE_STATE") { "mode=listening session=ready" }
         val installer = Installer(Paths.get("repo")) { command, _ -> if ("-TestApp" in command) testApp = true; ShellResult(0, "", "") }
 
         var uninstalls = true

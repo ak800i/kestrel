@@ -4,6 +4,7 @@ import android.os.SystemClock
 import androidx.test.core.app.ActivityScenario
 import dev.kestrel.app.MainActivity
 import dev.kestrel.app.debug.ClipMicrophone
+import dev.kestrel.app.listen.SessionPhase
 import dev.kestrel.app.orchestrator.Mode
 import dev.kestrel.app.orchestrator.State
 import dev.kestrel.app.orchestrator.Work
@@ -78,7 +79,7 @@ class ConversationTest {
                     playUntil("the wake-up", wakeUp) { it.mode == Mode.LISTENING },
                     playUntil("the end", off) { it.mode == Mode.OFF },
                 )
-                assertTrue("The voice session did not close", VoiceTests.waitUntil(30_000) { !listening.sessionOpen.value })
+                assertTrue("The voice session did not close", VoiceTests.waitUntil(30_000) { listening.sessionPhase.value == SessionPhase.CLOSED })
                 assertTrue("ListeningService still runs", VoiceTests.waitUntil(10_000) { !VoiceTests.listeningServiceRuns() })
                 VoiceTests.log(
                     "Conversation: ${SystemClock.elapsedRealtime() - started} ms; replies spoke in the background for " +

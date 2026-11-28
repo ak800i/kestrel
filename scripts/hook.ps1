@@ -39,10 +39,11 @@
 #                                           how Requests read it, and the latest command's number; never text
 #                                           (docs\superpowers\plans\2026-11-20-a71-checks-4d-interfaces.md, section 2)
 #   voice-state [-Number n]                 the Orchestrator's mode, work, speaking, microphone, recognition, screen and
-#                                           "mic busy", the latest instant command's number, kind and outcome, whether
-#                                           the voice session is closed, loading (Kestrel listens, and its recogniser or
-#                                           its voice still loads) or open, and whether Kestrel's next start uses the clip
-#                                           microphone (clips=on), and whether the follow-up window is open
+#                                           "mic busy", the latest instant command's number, kind and outcome, the voice
+#                                           session's phase (session=closed; loading: Kestrel listens, and its
+#                                           recogniser or its voice still loads; ready: every engine has loaded;
+#                                           closing: its close has not returned yet), whether Kestrel's next start uses
+#                                           the clip microphone (clips=on), and whether the follow-up window is open
 #                                           (followUp=open|closed, plan 7D); never text. With -Number, the number, kind and
 #                                           outcome of that command, if it is one of Kestrel's newest 16 (outcome=none
 #                                           before it started, unknown when it is older), and latest= the latest

@@ -118,7 +118,7 @@ class ListeningTest {
         listening.send(Event.Toggle)
         runCurrent()
         assertEquals(listOf("start"), log)
-        assertFalse(listening.sessionOpen.value)
+        assertEquals(SessionPhase.CLOSED, listening.sessionPhase.value)
 
         listening.onForeground(service)
         runCurrent()
@@ -126,7 +126,7 @@ class ListeningTest {
         // Recognition is set before the microphone's first frame.
         assertEquals(listOf("start", "open", "recognition ALL", "microphone on"), log)
         assertSame(microphone, sessions.microphones.single())
-        assertTrue(listening.sessionOpen.value)
+        assertTrue(listening.sessionPhase.value.listens)
         // Kestrel listens again, so the notification that said why it stopped goes.
         assertEquals(1, notices.cleared)
     }
@@ -1237,7 +1237,7 @@ class ListeningTest {
 
         // Closing the session stops its microphone first; the service stops only after the close.
         assertEquals(listOf("close", "closed", "stop"), log)
-        assertFalse(listening.sessionOpen.value)
+        assertEquals(SessionPhase.CLOSED, listening.sessionPhase.value)
         assertEquals(Mode.OFF, listening.state.value.mode)
     }
 
@@ -1414,8 +1414,7 @@ class ListeningTest {
 
         // The speech detector and the keyword spotter have loaded, so Kestrel listens; the recogniser and the voice load.
         assertEquals(listOf("start", "open", "recognition ALL", "microphone on"), log)
-        assertTrue(listening.sessionOpen.value)
-        assertFalse(listening.enginesReady.value)
+        assertEquals(SessionPhase.LOADING, listening.sessionPhase.value)
         assertEquals(50_000L, timeline.opened)
         assertEquals(0L, timeline.ready)
         // A start whose loads end Kestrel's process must not come back at every start of the process (section 8.5).
@@ -1425,7 +1424,7 @@ class ListeningTest {
         engines.complete(Unit)
         runCurrent()
 
-        assertTrue(listening.enginesReady.value)
+        assertEquals(SessionPhase.READY, listening.sessionPhase.value)
         assertEquals(53_000L, timeline.ready)
         assertEquals(listOf(Mode.LISTENING), memory.writes)
     }
@@ -1443,8 +1442,7 @@ class ListeningTest {
         assertEquals(ListeningTexts.ENGINES_FAILED, shown.last())
         assertEquals(listOf(StopReason.ENGINES_FAILED), notices.shown)
         assertEquals("Loading the speech engines", reports.single().first)
-        assertFalse(listening.sessionOpen.value)
-        assertFalse(listening.enginesReady.value)
+        assertEquals(SessionPhase.CLOSED, listening.sessionPhase.value)
         // Listening was never stored, so the next start of the process does not try the failed start again.
         assertEquals(listOf(Mode.OFF), memory.writes)
     }
@@ -1464,10 +1462,13 @@ class ListeningTest {
     }
 
     @Test
-    fun aLoadThatFailsAfterKestrelTurnedOffChangesNothing() = runTest {
+    fun aLoadThatFailsWhileTheSessionClosesChangesNothing() = runTest {
         val engines = CompletableDeferred<Unit>()
         sessions.engines = engines
         val listening = listeningWithSession()
+        // The close stops the loads only after the microphone, the pipeline and the player, so a load can fail first.
+        val closing = CompletableDeferred<Unit>()
+        sessions.opened.single().closing = closing
         listening.send(Event.TurnOff)
         runCurrent()
         shown.clear()
@@ -1479,7 +1480,77 @@ class ListeningTest {
         assertEquals(emptyList<String>(), shown)
         assertTrue(reports.isEmpty())
         assertTrue(notices.shown.isEmpty())
-        assertFalse(listening.enginesReady.value)
+        assertEquals(SessionPhase.CLOSING, listening.sessionPhase.value)
+        closing.complete(Unit)
+        runCurrent()
+        assertEquals(SessionPhase.CLOSED, listening.sessionPhase.value)
+    }
+
+    @Test
+    fun theSessionPhaseGoesFromLoadingToReadyAndThroughClosingToClosed() = runTest {
+        val engines = CompletableDeferred<Unit>()
+        sessions.engines = engines
+        val listening = listening()
+        assertEquals(SessionPhase.CLOSED, listening.sessionPhase.value)
+        listening.send(Event.Toggle)
+        runCurrent()
+        listening.onForeground(service)
+        runCurrent()
+        assertEquals(SessionPhase.LOADING, listening.sessionPhase.value)
+
+        engines.complete(Unit)
+        runCurrent()
+        assertEquals(SessionPhase.READY, listening.sessionPhase.value)
+
+        val closing = CompletableDeferred<Unit>()
+        sessions.opened.single().closing = closing
+        listening.send(Event.TurnOff)
+        runCurrent()
+        // Kestrel is off, and its session is not open for it any more, but its close has not returned yet.
+        assertEquals(Mode.OFF, listening.state.value.mode)
+        assertEquals(SessionPhase.CLOSING, listening.sessionPhase.value)
+
+        closing.complete(Unit)
+        runCurrent()
+        assertEquals(SessionPhase.CLOSED, listening.sessionPhase.value)
+    }
+
+    @Test
+    fun anOffWhileTheEnginesLoadStopsTheLoadsAndReportsNothing() = runTest {
+        sessions.engines = CompletableDeferred()
+        val listening = listeningWithSession()
+        shown.clear()
+
+        listening.send(Event.TurnOff)
+        runCurrent()
+
+        // The close cancelled the loads, which watchEngines takes for the end of its session, not for a failure.
+        assertEquals(listOf("close", "closed"), log.filter { it.startsWith("close") })
+        assertEquals(listOf(ListeningTexts.OFF), shown)
+        assertTrue(reports.isEmpty())
+        assertTrue(notices.shown.isEmpty())
+        assertEquals(listOf(Mode.OFF), memory.writes)
+        assertEquals(SessionPhase.CLOSED, listening.sessionPhase.value)
+    }
+
+    @Test
+    fun anErrorFromTheEnginesLoadTurnsKestrelOffAndIsThrownOn() = runTest {
+        val errors = mutableListOf<Throwable>()
+        val engines = CompletableDeferred<Unit>()
+        sessions.engines = engines
+        val listening = listeningWithSession(catching(errors))
+        val error = UnsatisfiedLinkError("The voice's native library did not load")
+
+        engines.completeExceptionally(error)
+        runCurrent()
+
+        assertEquals(Mode.OFF, listening.state.value.mode)
+        assertEquals(ListeningTexts.ENGINES_FAILED, shown.last())
+        assertEquals(listOf(StopReason.ENGINES_FAILED), notices.shown)
+        // The same error, which the coroutines may copy with the stack of its rethrow.
+        assertEquals(error.message, (errors.single() as UnsatisfiedLinkError).message)
+        assertEquals(SessionPhase.CLOSED, listening.sessionPhase.value)
+        assertEquals(listOf(Mode.OFF), memory.writes)
     }
 
     @Test
@@ -1489,14 +1560,14 @@ class ListeningTest {
         val listening = listeningWithSession()
 
         // Kestrel listens, but a question asked now would wait for the voice with recognition off (section 8.5).
-        assertFalse(listening.voicePath.ready.value)
+        assertEquals(SessionPhase.LOADING, listening.voicePath.phase.value)
         engines.complete(Unit)
         runCurrent()
-        assertTrue(listening.voicePath.ready.value)
+        assertEquals(SessionPhase.READY, listening.voicePath.phase.value)
 
         listening.send(Event.TurnOff)
         runCurrent()
-        assertFalse(listening.voicePath.ready.value)
+        assertEquals(SessionPhase.CLOSED, listening.voicePath.phase.value)
     }
 
     @Test
@@ -1519,6 +1590,47 @@ class ListeningTest {
         assertEquals(listOf("A sample."), session.said)
         session.replies.single().complete(Spoke.FINISHED)
         assertEquals(Spoke.FINISHED, spoken.await())
+    }
+
+    @Test
+    fun aSampleWhoseSessionClosesWhileItsEnginesLoadReturnsNullAndSpeaksNothing() = runTest {
+        sessions.engines = CompletableDeferred()
+        val listening = listeningWithSession()
+        val session = sessions.opened.single()
+        val piper = VoiceOptions()
+        session.voice = piper
+
+        val spoken = async { listening.speakWithSessionVoice(piper, "A sample.") }
+        runCurrent()
+        listening.send(Event.TurnOff)
+        runCurrent()
+
+        // The close cancelled the loads, not the page: the page goes on and speaks with a voice of its own.
+        assertNull(spoken.await())
+        assertTrue(session.said.isEmpty())
+    }
+
+    @Test
+    fun aSampleWhosePageIsLeftWhileTheEnginesLoadIsCancelledAndSpeaksNothing() = runTest {
+        val engines = CompletableDeferred<Unit>()
+        sessions.engines = engines
+        val listening = listeningWithSession()
+        val session = sessions.opened.single()
+        val piper = VoiceOptions()
+        session.voice = piper
+
+        val spoken = async { listening.speakWithSessionVoice(piper, "A sample.") }
+        runCurrent()
+        spoken.cancel()
+        runCurrent()
+        engines.complete(Unit)
+        runCurrent()
+
+        assertTrue(spoken.isCancelled)
+        assertTrue(session.said.isEmpty())
+        // Only the sample stopped: the session's engines loaded, and Kestrel listens on.
+        assertEquals(SessionPhase.READY, listening.sessionPhase.value)
+        assertEquals(Mode.LISTENING, listening.state.value.mode)
     }
 
     @Test
@@ -1552,7 +1664,7 @@ class ListeningTest {
 
         val atRelease = released.single()
         assertTrue("$atRelease", "closed" in atRelease && "stop" !in atRelease)
-        assertFalse(listening.sessionOpen.value)
+        assertEquals(SessionPhase.CLOSED, listening.sessionPhase.value)
     }
 
     @Test
@@ -2140,7 +2252,7 @@ class ListeningTest {
         assertEquals(Mode.OFF, listening.state.value.mode)
         assertEquals(listOf("start", "open", "stop"), log)
         assertEquals(listOf(ListeningTexts.LISTENING, ListeningTexts.MODELS_MISSING), shown)
-        assertFalse(listening.sessionOpen.value)
+        assertEquals(SessionPhase.CLOSED, listening.sessionPhase.value)
         assertEquals(listOf(StopReason.MODELS_MISSING), notices.shown)
     }
 
@@ -2167,7 +2279,7 @@ class ListeningTest {
         runCurrent()
         // The close does not stop the service that the new start asked for, and the new session opens after the close.
         assertEquals(listOf("close", "start", "closed", "open", "recognition ALL", "microphone on"), log)
-        assertTrue(listening.sessionOpen.value)
+        assertTrue(listening.sessionPhase.value.listens)
     }
 
     @Test
@@ -2186,7 +2298,7 @@ class ListeningTest {
         runCurrent()
 
         assertEquals(listOf("start", "open", "close", "closed", "stop"), log)
-        assertFalse(listening.sessionOpen.value)
+        assertEquals(SessionPhase.CLOSED, listening.sessionPhase.value)
     }
 
     @Test
@@ -2217,12 +2329,12 @@ class ListeningTest {
         // The Event.Start asks Android for a new service, and no session opens without one.
         assertEquals(Mode.LISTENING, listening.state.value.mode)
         assertEquals(listOf("start"), log)
-        assertFalse(listening.sessionOpen.value)
+        assertEquals(SessionPhase.CLOSED, listening.sessionPhase.value)
 
         listening.onForeground(Any())
         runCurrent()
         assertEquals(listOf("start", "open", "recognition ALL", "microphone on"), log)
-        assertTrue(listening.sessionOpen.value)
+        assertTrue(listening.sessionPhase.value.listens)
     }
 
     @Test
@@ -2577,7 +2689,7 @@ class ListeningTest {
         runCurrent()
 
         assertEquals(listOf("close", "stop"), log)
-        assertFalse(listening.sessionOpen.value)
+        assertEquals(SessionPhase.CLOSED, listening.sessionPhase.value)
         assertTrue(errors.single() is StackOverflowError)
     }
 
@@ -2627,7 +2739,7 @@ class ListeningTest {
         assertEquals(Mode.LISTENING, listening.state.value.mode)
         // Kestrel asks Android for no second start, and it does not stop the service as one that nobody asked for.
         assertEquals(listOf("open", "recognition ALL", "microphone on"), log)
-        assertTrue(listening.sessionOpen.value)
+        assertTrue(listening.sessionPhase.value.listens)
         assertEquals(1, notices.cleared)
     }
 
@@ -2662,7 +2774,7 @@ class ListeningTest {
 
         assertEquals(Mode.OFF, listening.state.value.mode)
         assertEquals(listOf("open", "close", "closed", "stop"), log)
-        assertFalse(listening.sessionOpen.value)
+        assertEquals(SessionPhase.CLOSED, listening.sessionPhase.value)
     }
 
     @Test
@@ -2738,7 +2850,7 @@ class ListeningTest {
     private fun TestScope.assertListeningInTheAdoptedService(listening: Listening) {
         assertEquals(listOf("closed", "stop", "open", "recognition ALL", "microphone on"), log)
         assertEquals(Mode.LISTENING, listening.state.value.mode)
-        assertTrue(listening.sessionOpen.value)
+        assertTrue(listening.sessionPhase.value.listens)
         // Kestrel knows the service as its own, so it turns off and says why when Android ends the service later.
         listening.onServiceDestroyed(service)
         runCurrent()
@@ -2814,7 +2926,7 @@ class ListeningTest {
         assertEquals(listOf("close", "closed", "stop", "start"), log)
         listening.onForeground(Any())
         runCurrent()
-        assertTrue(listening.sessionOpen.value)
+        assertTrue(listening.sessionPhase.value.listens)
     }
 
     @Test
@@ -2837,7 +2949,7 @@ class ListeningTest {
         listening.onForeground(service)
         runCurrent()
         assertEquals(Mode.LISTENING, listening.state.value.mode)
-        assertTrue(listening.sessionOpen.value)
+        assertTrue(listening.sessionPhase.value.listens)
     }
 
     @Test
@@ -2861,7 +2973,7 @@ class ListeningTest {
         runCurrent()
         assertEquals(listOf("close", "start", "closed", "stop"), log)
         assertEquals(Mode.OFF, listening.state.value.mode)
-        assertFalse(listening.sessionOpen.value)
+        assertEquals(SessionPhase.CLOSED, listening.sessionPhase.value)
     }
 
     @Test
@@ -2925,7 +3037,7 @@ class ListeningTest {
 
         assertEquals(listOf("closed", "open", "recognition ALL", "microphone on"), log)
         assertEquals(Mode.LISTENING, listening.state.value.mode)
-        assertTrue(listening.sessionOpen.value)
+        assertTrue(listening.sessionPhase.value.listens)
     }
 
     @Test
@@ -2952,7 +3064,7 @@ class ListeningTest {
         assertEquals(1, sessions.opened.size)
         assertFalse("close" in log)
         assertEquals(Mode.LISTENING, listening.state.value.mode)
-        assertTrue(listening.sessionOpen.value)
+        assertTrue(listening.sessionPhase.value.listens)
     }
 
     @Test
@@ -3157,7 +3269,7 @@ class ListeningTest {
 
         assertEquals("Watching the call state", reports.single().first)
         assertEquals(Mode.LISTENING, listening.state.value.mode)
-        assertTrue(listening.sessionOpen.value)
+        assertTrue(listening.sessionPhase.value.listens)
     }
 
     @Test
@@ -3256,7 +3368,7 @@ class ListeningTest {
 
         assertEquals("Watching the call state", reports.single().first)
         assertEquals(listOf("close", "closed", "stop"), log)
-        assertFalse(listening.sessionOpen.value)
+        assertEquals(SessionPhase.CLOSED, listening.sessionPhase.value)
         assertEquals(Mode.OFF, listening.state.value.mode)
     }
 
@@ -3404,7 +3516,7 @@ class ListeningTest {
         runCurrent()
 
         // Section 8.5: Kestrel records on the lock screen only while a call rings.
-        assertTrue(listening.sessionOpen.value)
+        assertTrue(listening.sessionPhase.value.listens)
         assertFalse(listening.state.value.microphone)
     }
 
@@ -3546,7 +3658,7 @@ class ListeningTest {
     private inner class FakeSession(
         val listener: SessionListener,
         var microphoneFailure: Throwable?,
-        private val engines: CompletableDeferred<Unit>? = null,
+        engines: CompletableDeferred<Unit>? = null,
     ) : Session {
         val said = mutableListOf<String>()
         val replies = mutableListOf<CompletableDeferred<Spoke>>()
@@ -3556,8 +3668,18 @@ class ListeningTest {
         override var voice: VoiceOptions? = null
         private var current: Recognition? = null
 
+        // This session's own loads of the recogniser and the voice: they end as [engines] does, until the close stops
+        // them.
+        private val loads = CompletableDeferred<Unit>().also { own ->
+            if (engines == null) {
+                own.complete(Unit)
+            } else {
+                engines.invokeOnCompletion { cause -> if (cause == null) own.complete(Unit) else own.completeExceptionally(cause) }
+            }
+        }
+
         override suspend fun awaitEngines() {
-            engines?.await()
+            loads.await()
         }
 
         // Logged only when it changes, so that the log shows what the pipeline would see.
@@ -3590,6 +3712,9 @@ class ListeningTest {
         override suspend fun close() {
             log += "close"
             closing?.await()
+            // As VoiceSession.close(): the loads that still run stop after the microphone, the pipeline and the player,
+            // and before the close's failure goes on.
+            loads.cancel()
             closeFailure?.let { throw it }
             log += "closed"
         }

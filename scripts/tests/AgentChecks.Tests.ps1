@@ -141,7 +141,7 @@ Describe 'The agent''s speech checks' {
             $next
         } -ParameterFilter { $Command -eq 'agent-state' }
         Mock Invoke-Hook { 'state=running' } -ParameterFilter { $Command -eq 'agent-task' }
-        Mock Invoke-Hook { $events.Add('voice-state'); 'mode=listening session=open work=idle speaking=false' } -ParameterFilter { $Command -eq 'voice-state' }
+        Mock Invoke-Hook { $events.Add('voice-state'); 'mode=listening session=ready work=idle speaking=false' } -ParameterFilter { $Command -eq 'voice-state' }
         Mock Invoke-Hook { $events.Add("said $($With.Text)"); 'sent heard' } -ParameterFilter { $Command -eq 'voice' }
         Mock Invoke-AutoCheck { [pscustomobject]@{ Context = (& $Before); Waited = (& $Wait 'k9' 60); Line = "$Name [piper]: check=pass" } }
 

@@ -5,6 +5,7 @@ import dev.kestrel.app.AppGraph
 import dev.kestrel.app.KestrelApplication
 import dev.kestrel.app.SettingKeys
 import dev.kestrel.app.conversation.ConversationTests
+import dev.kestrel.app.listen.SessionPhase
 import dev.kestrel.app.listen.VoiceSessions
 import dev.kestrel.app.orchestrator.Event
 import dev.kestrel.app.orchestrator.Mode
@@ -92,7 +93,7 @@ internal object CommandTests {
         check(
             VoiceTests.waitUntil(15_000) {
                 val state = listening.state.value
-                listening.sessionOpen.value && state.mode == Mode.LISTENING && state.work == Work.IDLE && !state.conversation.open
+                listening.sessionPhase.value == SessionPhase.READY && state.mode == Mode.LISTENING && state.work == Work.IDLE && !state.conversation.open
             },
         ) { "Listening did not start idle; the state is ${listening.state.value}" }
     }
@@ -114,7 +115,7 @@ internal object CommandTests {
     private fun turnOff() {
         val listening = graph.listening
         listening.send(Event.TurnOff)
-        check(VoiceTests.waitUntil(30_000) { listening.state.value.mode == Mode.OFF && !listening.sessionOpen.value }) {
+        check(VoiceTests.waitUntil(30_000) { listening.state.value.mode == Mode.OFF && listening.sessionPhase.value == SessionPhase.CLOSED }) {
             "Listening did not stop"
         }
         check(VoiceTests.waitUntil(10_000) { !VoiceTests.listeningServiceRuns() }) { "ListeningService still runs" }

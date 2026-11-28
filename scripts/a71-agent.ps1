@@ -438,13 +438,12 @@ function Get-VoiceState([string]$Device) {
     try { ConvertFrom-VoiceState (Invoke-DeviceHook $Device voice-state) } catch { $null }
 }
 
-# Waits until Kestrel is in the mode, with its voice session open, or closed for 'off'. Returns whether it is.
+# Waits until Kestrel is in the mode, with its voice session ready, every engine loaded, or closed for 'off'
+# (Test-VoiceStateSettled). Returns whether it is.
 function Wait-Mode([string]$Device, [string]$Mode, [double]$Seconds) {
-    $session = if ($Mode -eq 'off') { 'closed' } else { 'open' }
     $watch = [Diagnostics.Stopwatch]::StartNew()
     do {
-        $state = Get-VoiceState $Device
-        if ($state -and $state.mode -eq $Mode -and $state.session -eq $session) { return $true }
+        if (Test-VoiceStateSettled (Get-VoiceState $Device) $Mode) { return $true }
         Start-Sleep -Milliseconds 500
     } while ($watch.Elapsed.TotalSeconds -lt $Seconds)
     $false

@@ -3,6 +3,7 @@ package dev.kestrel.app.conversation
 import dev.kestrel.agent.port.HandOverEnd
 import dev.kestrel.agent.port.OwnerPort
 import dev.kestrel.agent.port.PermissionEnd
+import dev.kestrel.app.listen.SessionPhase
 import dev.kestrel.app.listen.VoicePath
 import dev.kestrel.app.phone.ScreenReading
 import dev.kestrel.app.phone.ScreenStatus
@@ -166,9 +167,9 @@ class VoiceChannelTest {
         assertEquals(listOf(Asked(4, "Which account?", QuestionKind.FREE, voice = true)), voice.asked)
 
         // Kestrel turned off and on again: the question is spoken again once a session is open.
-        voice.ready.value = false
+        voice.phase.value = SessionPhase.CLOSED
         runCurrent()
-        voice.ready.value = true
+        voice.phase.value = SessionPhase.READY
         runCurrent()
         assertEquals(2, voice.asked.size)
         assertFalse(asking.isCompleted)
@@ -428,9 +429,9 @@ class VoiceChannelTest {
         assertEquals(1, support.cards.size)
         assertFalse(asking.isCompleted)
 
-        voice.ready.value = false
+        voice.phase.value = SessionPhase.CLOSED
         runCurrent()
-        voice.ready.value = true
+        voice.phase.value = SessionPhase.READY
         runCurrent()
         val spoken = Asked(5, "Shall I send it to Mila?", QuestionKind.CONFIRM, voice = true)
         assertEquals(listOf(spoken, spoken), voice.asked)
@@ -456,7 +457,7 @@ class VoiceChannelTest {
     private data class Asked(val number: Int, val text: String, val kind: QuestionKind, val voice: Boolean)
 
     private class FakeVoice : VoicePath {
-        override val ready = MutableStateFlow(true)
+        override val phase = MutableStateFlow(SessionPhase.READY)
         val said = mutableListOf<String>()
         val finals = mutableListOf<Boolean>()
         val shown = mutableListOf<String>()

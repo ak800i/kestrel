@@ -110,7 +110,7 @@ class SessionHookTest {
             ActivityScenario.launch(MainActivity::class.java).use {
                 listening.send(Event.Toggle)
                 val opened = VoiceTests.waitUntil(60_000) {
-                    listening.sessionOpen.value && VoiceTests.graph.latestMicrophone != null
+                    listening.sessionPhase.value.listens && VoiceTests.graph.latestMicrophone != null
                 }
                 assertTrue("The voice session did not open", opened)
                 // The recording reports its route a moment after it starts.

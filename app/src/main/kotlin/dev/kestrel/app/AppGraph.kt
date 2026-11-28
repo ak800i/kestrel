@@ -83,6 +83,7 @@ import dev.kestrel.app.listen.ScreenBoostWords
 import dev.kestrel.app.listen.ScreenTurns
 import dev.kestrel.app.listen.Session
 import dev.kestrel.app.listen.SessionListener
+import dev.kestrel.app.listen.SessionPhase
 import dev.kestrel.app.listen.SettingsOpener
 import dev.kestrel.app.listen.StoredMode
 import dev.kestrel.app.listen.Timeline
@@ -778,13 +779,14 @@ class AppGraph(context: Context) {
     /**
      * Whether the voice session that loaded its voice last speaks with Piper because Kokoro is too slow on this phone (plan
      * 2E): each session's voice sets it when it has loaded, and it counts only while that session's engines are loaded
-     * ([Listening.enginesReady]), so that "Try it" with Kokoro loads no second Kokoro beside it, also after a tap on Kokoro
-     * forgot the stored measure.
+     * ([Listening.sessionPhase] is READY), so that "Try it" with Kokoro loads no second Kokoro beside it, also after a
+     * tap on Kokoro forgot the stored measure.
      */
     private val kokoroSlowSession = MutableStateFlow(false)
 
     /** Whether the open voice session speaks with Piper because Kokoro is too slow on this phone (plan 2E). */
-    internal fun sessionSpeaksPiperForSlowKokoro(): Boolean = listening.enginesReady.value && kokoroSlowSession.value
+    internal fun sessionSpeaksPiperForSlowKokoro(): Boolean =
+        listening.sessionPhase.value == SessionPhase.READY && kokoroSlowSession.value
 
     /** Kestrel's notifications about problems (design spec, section 14.6). */
     internal val problems: ProblemNotifications by lazy { ProblemNotifications(appContext) }
@@ -973,8 +975,8 @@ class AppGraph(context: Context) {
      */
     private fun keepScreenFresh(listening: Listening) {
         scope.launch {
-            combine(screens, listening.state, listening.sessionOpen) { session, state, open ->
-                session to (open && state.mode == Mode.LISTENING && state.screenOn)
+            combine(screens, listening.state, listening.sessionPhase) { session, state, phase ->
+                session to (phase.listens && state.mode == Mode.LISTENING && state.screenOn)
             }.collect { (session, fresh) -> session?.keepFresh = fresh }
         }
         scope.launch {

@@ -249,26 +249,24 @@ internal interface StopNotices {
  * a failure within a minute of such a restart turns Kestrel off (section 14.6). Kestrel listens as soon as the voice
  * session's speech detector and keyword spotter have loaded, while its recogniser and its voice go on loading; it asks
  * for a task after the assistant gesture, and the conversation's voice speaks and asks, only once they have loaded too
- * ([enginesReady]), and a load that fails then turns Kestrel off with its reason (section 8.5). It stores the mode in
- * [memory]: listening or paused once the session's engines have all loaded, off at once. When Kestrel's accessibility
- * service connects for the
- * first time in a process in which Kestrel has not been on, it stores Off and turns Kestrel on in the stored mode, so
- * that listening comes back after Android ended Kestrel's process or the phone restarted, while a start that ends the
- * process does not come back at every start. It stays off when [previousExit], the process's one reading of the newest
- * exit record (null without one, also when Android could not give it), says that the owner stopped Kestrel, or that
- * Kestrel crashed less than 2 minutes after the last restore, and when the restored process ended before its voice
- * session opened. A task never comes back (sections 8.5 and 14.4). [clock] gives the wall-clock time in milliseconds,
- * which the exit records also use.
+ * ([sessionPhase] is READY), and a load that fails then turns Kestrel off with its reason (section 8.5). It stores the
+ * mode in [memory]: listening or paused once the session's engines have all loaded, off at once. When Kestrel's
+ * accessibility service connects for the first time in a process in which Kestrel has not been on, it stores Off and
+ * turns Kestrel on in the stored mode, so that listening comes back after Android ended Kestrel's process or the phone
+ * restarted, while a start that ends the process does not come back at every start. It stays off when [previousExit],
+ * the process's one reading of the newest exit record (null without one, also when Android could not give it), says
+ * that the owner stopped Kestrel, or that Kestrel crashed less than 2 minutes after the last restore, and when the
+ * restored process ended before its voice session's engines had all loaded. A task never comes back (sections 8.5 and
+ * 14.4). [clock] gives the wall-clock time in milliseconds, which the exit records also use.
  *
  * Threads: the Orchestrator's loop, its effects, the following of the state, the microphone's start and stop, and the
  * open session's events run on [thread], one at a time. A session opens and closes in a coroutine of [scope] behind
  * one lock, so that a new session opens only after a shutdown has finished: two recognisers would need about 1.4 GB.
  * Android is asked for the service at once, also while a session still closes, because a tap on the tile lets Kestrel
  * start a foreground service from the background only for a few seconds. The public functions may be called from any
- * thread. [report] gets each failure with a fixed description of what failed, and
- * must log no message. When Kestrel turns itself off, the bar shows a [StopReason] in place of "Off" (section 14.6),
- * and [notices] posts it as a notification, which goes once a voice session opens again; [conditions] tells the causes
- * apart.
+ * thread. [report] gets each failure with a fixed description of what failed, and must log no message. When Kestrel
+ * turns itself off, the bar shows a [StopReason] in place of "Off" (section 14.6), and [notices] posts it as a
+ * notification, which goes once a voice session opens again; [conditions] tells the causes apart.
  * [openSettings] opens Kestrel's settings app and says how it went ([SettingsOpening]); it waits until the settings are
  * in front, so a coroutine of [scope] calls it, and it throws when Android refuses the start.
  * [memory] is read in a coroutine on [thread] and written by one coroutine of [scope], so the newest mode is written last,
@@ -277,12 +275,13 @@ internal interface StopNotices {
  * call, but the mode that the call interrupted. [callActions] carries out the call commands in a coroutine of [scope],
  * and the bar shows why one failed. [assist] turns Kestrel on for the assistant gesture and asks for a task once the
  * voice session's engines have all loaded (sections 8.5 and 8.6). [options] are the owner's choices for listening
- * (section 15); Listening collects
- * them on [thread], passes them to the Orchestrator, and keeps the newest in [currentOptions].
+ * (section 15); Listening collects them on [thread], passes them to the Orchestrator, and keeps the newest in
+ * [currentOptions].
  * [commands] runs the instant commands (sections 7.3 and 9.5): one job at a time in [scope]. A cancelled job holds the
  * screen in [turns], and a new command or the settings wait until it has completed, for at most 3 s, as a goal's round
  * does through the same turns, so that two parts of Kestrel never drive the screen at once. Commands, answers, stops and
- * Kestrel's own requests go to the conversation through [converse], and the conversation speaks through [voicePath]. Every command that started gets one report in [commandReports].
+ * Kestrel's own requests go to the conversation through [converse], and the conversation speaks through [voicePath].
+ * Every command that started gets one report in [commandReports].
  * [timeline] records on the phone's clock when a session opened, when Kestrel reacted to speech and why it turned itself
  * off, and [voiceCounts] counts what the sessions heard, as times and counts only, for the A71 session (plan 2E).
  * Every start that reached [VoiceSessions.open] ends its engines once, in endEngines, and [enginesClosed] then lets the
@@ -366,7 +365,10 @@ class Listening internal constructor(
     private var listener: Listener? = null
     private var microphoneOn = false
     private val lifecycle = Mutex()
-    private val sessionState = MutableStateFlow(false)
+
+    // Written on [thread] only: open() and watchEngines() move a session to LOADING and READY, and shutdown() and
+    // endEngines() through CLOSING to CLOSED.
+    private val phaseState = MutableStateFlow(SessionPhase.CLOSED)
 
     // Only [thread] uses these. [lastMode]: the mode that was last noted for storing, null before the first change of
     // mode in this process. [restoreChecked]: the accessibility service has connected, or the assistant service has
@@ -376,9 +378,9 @@ class Listening internal constructor(
     private var restoreChecked = false
     private var wasOn = false
 
-    // Only [thread] uses it, as the Orchestrator does: which assistant taps each wait for a command answers. A tap that came
-    // while no voice session was open waits in it, and the session asks for the task once it opens, so that "Yes?" is
-    // spoken and the wait counts from there (section 8.6).
+    // Only [thread] uses it, as the Orchestrator does: which assistant taps each wait for a command answers. A tap that
+    // came while no voice session's engines had all loaded waits in it, and watchEngines asks for the task once they
+    // have, so that "Yes?" is spoken at once and the wait counts from there (sections 8.5 and 8.6).
     private val commandTaps = CommandTaps()
     private val tapNumbers = AtomicLong()
 
@@ -426,20 +428,12 @@ class Listening internal constructor(
     private val modeToStore = MutableStateFlow<Mode?>(null)
 
     /**
-     * Whether a voice session is open: from the end of its opening, once its speech detector and its keyword spotter have
-     * loaded, until its close has returned.
+     * The voice session's phase (design spec, section 8.5): LOADING from the end of its opening, once its speech
+     * detector and its keyword spotter have loaded; READY once its recogniser and its voice have loaded too, the only
+     * phase in which Kestrel can speak and hear an answer; CLOSING from the moment that Kestrel stops using it until its
+     * close has returned; CLOSED otherwise.
      */
-    internal val sessionOpen: StateFlow<Boolean> = sessionState.asStateFlow()
-
-    // Written on [thread] only.
-    private val enginesState = MutableStateFlow(false)
-
-    /**
-     * Whether the open voice session's engines have all loaded, the recogniser and the voice too (design spec, section
-     * 8.5): false from the open until then, and again from the start of the session's close. Kestrel can be heard and
-     * can hear an answer only while it is true.
-     */
-    internal val enginesReady: StateFlow<Boolean> = enginesState.asStateFlow()
+    internal val sessionPhase: StateFlow<SessionPhase> = phaseState.asStateFlow()
 
     private val spotted = AtomicInteger()
 
@@ -502,9 +496,9 @@ class Listening internal constructor(
 
     /** The voice channel's way to the Orchestrator (design 11 of sub-project 7). Any thread may use it. */
     internal val voicePath: VoicePath = object : VoicePath {
-        // Section 8.5: the voice channel asks its questions when this turns true, which must not be before the voice is
-        // there and recognition can hear the answer.
-        override val ready: StateFlow<Boolean> get() = enginesReady
+        // Section 8.5: the voice channel asks its questions when this turns READY, which must not be before the voice
+        // is there and recognition can hear the answer.
+        override val phase: StateFlow<SessionPhase> get() = sessionPhase
 
         override fun came(): Long = synchronized(arrivalLock) { (++arrivals).also { send(Event.ChannelCame(it)) } }
 
@@ -664,7 +658,7 @@ class Listening internal constructor(
     fun assist(): Long {
         val tap = tapNumbers.incrementAndGet()
         scope.launch(thread) {
-            if (session != null && enginesState.value) {
+            if (phaseState.value == SessionPhase.READY) {
                 send(Event.Assist(listOf(tap)))
             } else {
                 commandTaps.awaitReady(tap)
@@ -847,7 +841,7 @@ class Listening internal constructor(
     private fun remember(mode: Mode) {
         // Section 8.5: a call's mode is never stored, but the mode that the call interrupted, which comes back after it.
         val lasting = if (mode == Mode.RINGING || mode == Mode.IN_CALL) state.value.beforeCall ?: return else mode
-        if (lasting != Mode.OFF && (session == null || !enginesState.value)) return
+        if (lasting != Mode.OFF && phaseState.value != SessionPhase.READY) return
         if (lasting == lastMode) return
         lastMode = lasting
         modeToStore.value = lasting
@@ -977,7 +971,7 @@ class Listening internal constructor(
                 }
                 session = opened
                 listener = events
-                sessionState.value = true
+                phaseState.value = SessionPhase.LOADING
                 timeline.opened()
                 // Kestrel listens again, so the notification that said why it stopped goes (section 14.6). Before the
                 // microphone starts: a microphone that cannot start posts its own reason, which must stay.
@@ -1021,7 +1015,7 @@ class Listening internal constructor(
             if (session !== opened) return@launch
             when (failure) {
                 null -> {
-                    enginesState.value = true
+                    phaseState.value = SessionPhase.READY
                     timeline.ready()
                     remember(state.value.mode)
                     commandTaps.ready().takeIf { it.isNotEmpty() }?.let { send(Event.Assist(it)) }
@@ -1037,7 +1031,8 @@ class Listening internal constructor(
         // From now on, the closing session's events, such as a late transcript, are dropped. See Listener.
         listener?.active = false
         session = null
-        enginesState.value = false
+        // At once, not when the close below takes the lock: from now on Kestrel neither speaks nor asks with it.
+        if (closing != null) phaseState.value = SessionPhase.CLOSING
         listener = null
         // An assist that waited for a session is forgotten with the start that failed or was turned off, and its taps end.
         commandTaps.closed()?.let(waitEnds::tryEmit)
@@ -1079,10 +1074,13 @@ class Listening internal constructor(
      * Section 8.5: the one end of a start's speech engines, behind [lifecycle] and before the service stops. [closing],
      * the session that the start opened, closes first when there is one; then [enginesClosed] lets the native allocator
      * return the memory of every engine that the start loaded, also after an open that failed, whose loaded engines
-     * EngineLoads closed before it threw. Each start that reached [VoiceSessions.open] ends here exactly once.
+     * EngineLoads closed before it threw. Each start that reached [VoiceSessions.open] ends here exactly once. The
+     * phase is CLOSING while [closing] closes, also for a session that opened after Kestrel was turned off, and CLOSED
+     * after.
      */
     private suspend fun endEngines(closing: Session?) {
         if (closing != null) {
+            phaseState.value = SessionPhase.CLOSING
             try {
                 closing.close()
             } catch (e: CancellationException) {
@@ -1090,7 +1088,7 @@ class Listening internal constructor(
             } catch (e: Exception) {
                 report("Closing the voice session", e)
             } finally {
-                sessionState.value = false
+                phaseState.value = SessionPhase.CLOSED
             }
         }
         enginesClosed()

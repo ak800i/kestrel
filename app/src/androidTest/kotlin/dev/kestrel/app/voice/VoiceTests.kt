@@ -14,6 +14,7 @@ import dev.kestrel.app.KestrelApplication
 import dev.kestrel.app.conversation.ConversationTests
 import dev.kestrel.app.debug.ClipMicrophone
 import dev.kestrel.app.listen.ProblemNotifications
+import dev.kestrel.app.listen.SessionPhase
 import dev.kestrel.app.orchestrator.Event
 import dev.kestrel.app.orchestrator.Mode
 import dev.kestrel.app.orchestrator.Work
@@ -161,7 +162,7 @@ internal object VoiceTests {
         check(
             waitUntil(60_000) {
                 val state = listening.state.value
-                listening.sessionOpen.value && listening.enginesReady.value && state.work == Work.IDLE && !state.conversation.open
+                listening.sessionPhase.value == SessionPhase.READY && state.work == Work.IDLE && !state.conversation.open
             },
         ) { "The voice session did not open idle with every engine; the state is ${listening.state.value}" }
         check(waitUntil(5_000) { microphone.recording }) { "The microphone does not record" }
@@ -175,7 +176,7 @@ internal object VoiceTests {
         val listening = graph.listening
         listening.send(Event.TurnOff)
         try {
-            check(waitUntil(30_000) { listening.state.value.mode == Mode.OFF && !listening.sessionOpen.value }) {
+            check(waitUntil(30_000) { listening.state.value.mode == Mode.OFF && listening.sessionPhase.value == SessionPhase.CLOSED }) {
                 "The voice session did not close"
             }
             check(waitUntil(10_000) { !listeningServiceRuns() }) { "ListeningService still runs" }

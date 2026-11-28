@@ -2,6 +2,7 @@ package dev.kestrel.app.conversation
 
 import dev.kestrel.agent.port.HandOverEnd
 import dev.kestrel.agent.port.PermissionEnd
+import dev.kestrel.app.listen.SessionPhase
 import dev.kestrel.app.listen.VoicePath
 import dev.kestrel.conversation.channel.CardAnswer
 import dev.kestrel.conversation.channel.ChannelOutput
@@ -175,12 +176,14 @@ internal class VoiceChannel(
         CardAnswer(checkNotNull(tapped.choice.answer) { "The voice's card has no Reply…" }, tapped.act)
     }
 
-    // Asks the question each time a voice session opens, from now on, until the conversation withdraws it.
+    // Asks the question each time a voice session's engines have all loaded, from now on, until the conversation
+    // withdraws it.
     private suspend fun spoken(question: ChannelQuestion, text: String, voiceAnswers: Boolean): Nothing {
         var asked = false
-        voice.ready.collect { open ->
-            if (open && !asked) voice.ask(question.number, text, question.kind, voiceAnswers)
-            asked = open
+        voice.phase.collect { phase ->
+            val ready = phase == SessionPhase.READY
+            if (ready && !asked) voice.ask(question.number, text, question.kind, voiceAnswers)
+            asked = ready
         }
     }
 
