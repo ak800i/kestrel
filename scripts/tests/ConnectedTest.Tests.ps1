@@ -88,7 +88,8 @@ Describe 'connected-test.ps1' {
         Remove-Item -LiteralPath $arguments, $gradleSerial -ErrorAction SilentlyContinue
         $env:ANDROID_SERIAL = 'caller-serial'
         Mock Get-KestrelProfiles { [pscustomobject]@{ Profile = 'copilot'; Copilot = 1; Id = 'profile-1'; Credential = 'present' } }
-        Mock Read-EmulatorHealth { [pscustomobject]@{ SensorsCpuPercent = 1.2; BusyCpus = 0.05; Cpus = 4; Seconds = 10.0 } }
+        Mock Read-EmulatorSetup { [pscustomobject]@{ Cpus = 6; CpusAnswer = '6'; Process = $true; Gpu = 'swiftshader' } }
+        Mock Read-EmulatorHealth { [pscustomobject]@{ SensorsCpuPercent = 1.2; BusyCpus = 0.05; Cpus = 6; Seconds = 10.0 } }
         Mock Write-Host {}
     }
 
@@ -231,12 +232,24 @@ Describe 'connected-test.ps1' {
         ([IO.File]::ReadAllText($env:KESTREL_FAKE_ADB) | ConvertFrom-Json).calls | Should -BeNullOrEmpty
     }
 
-    It 'reads the emulator''s health on kestrel-api37 only, not on the A71' {
+    It 'stops before Gradle runs, with the advice to set it up, when kestrel-api37 runs with the graphics card' {
+        Mock Read-EmulatorSetup { [pscustomobject]@{ Cpus = 6; CpusAnswer = '6'; Process = $true; Gpu = 'host' } }
+
+        { & $connectedTest -Serial emulator-5554 ':app:connectedDebugAndroidTest' } |
+            Should -Throw -ExpectedMessage 'Refusing to start on emulator-5554: kestrel-api37 is not set up for a run: it runs with -gpu host, not with -gpu swiftshader.*scripts\cold-boot.ps1 -Serial emulator-5554*'
+
+        $arguments | Should -Not -Exist
+        Should -Invoke Read-EmulatorHealth -Times 0 -Exactly
+    }
+
+    It 'reads the emulator''s setup and health on kestrel-api37 only, not on the A71' {
         Invoke-ConnectedTest -Arguments @(':app:connectedDebugAndroidTest') | Out-Null
+        Should -Invoke Read-EmulatorSetup -Times 1 -Exactly -ParameterFilter { $Serial -eq 'emulator-5554' }
         Should -Invoke Read-EmulatorHealth -Times 1 -Exactly -ParameterFilter { $Serial -eq 'emulator-5554' }
 
         Set-FakeDevice -A71
         (Invoke-ConnectedTest -Arguments @(':app:connectedDebugAndroidTest') -Serial R58N66RVD7Z).Code | Should -Be 0
+        Should -Invoke Read-EmulatorSetup -Times 1 -Exactly
         Should -Invoke Read-EmulatorHealth -Times 1 -Exactly
     }
 }

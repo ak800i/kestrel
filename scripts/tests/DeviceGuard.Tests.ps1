@@ -508,6 +508,8 @@ Describe 'The health of kestrel-api37' {
         $clock = [pscustomobject]@{ Now = [datetime]::new(2026, 11, 27, 18, 0, 0) }
         Mock Get-Date { $clock.Now }
         Mock Start-Sleep { $clock.Now = $clock.Now.AddSeconds($Seconds) }
+        # An emulator set up for a run; the Describe below checks its setup.
+        Mock Read-EmulatorSetup { [pscustomobject]@{ Cpus = 6; CpusAnswer = '6'; Process = $true; Gpu = 'swiftshader' } }
     }
 
     AfterAll {
@@ -623,6 +625,92 @@ Describe 'The health of kestrel-api37' {
         { Assert-EmulatorHealthy -Serial R58N66RVD7Z } | Should -Not -Throw
 
         Should -Invoke Invoke-SettingsCommand -Times 0 -Exactly
+    }
+}
+
+Describe 'The setup of kestrel-api37' {
+    BeforeAll {
+        Mock Get-Adb { $fakeAdb }
+        Mock Write-Host {}
+        function New-Setup([object]$Cpus = 6, [string]$Gpu = 'swiftshader', [bool]$Process = $true) {
+            [pscustomobject]@{ Cpus = $(if ("$Cpus" -match '^\d+$') { [int]$Cpus }); CpusAnswer = "$Cpus"; Process = $Process; Gpu = $(if ($Gpu) { $Gpu }) }
+        }
+    }
+
+    BeforeEach {
+        $env:KESTREL_FAKE_ADB = Join-Path $TestDrive 'device.json'
+        Set-FakeDevice
+        $KestrelTestDevices.Clear()
+        Assert-TestDevice -Serial emulator-5554
+        # The health of an emulator that passes; only its setup differs between the tests.
+        Mock Read-EmulatorHealthWithin { }
+    }
+
+    AfterAll {
+        Remove-Item Env:\KESTREL_FAKE_ADB -ErrorAction SilentlyContinue
+    }
+
+    It 'reads the CPUs that Android counts and the -gpu option of the emulator''s qemu process' {
+        Mock Invoke-SettingsCommand { if ($Command -ne 'nproc') { throw "Only nproc, not '$Command'." }; '6' }
+        Mock Get-EmulatorProcess { [pscustomobject]@{ ProcessId = 4711; CommandLine = 'qemu-system-x86_64-headless.exe -avd kestrel-api37 -no-boot-anim -gpu host -no-window' } }
+
+        $setup = Read-EmulatorSetup -Serial emulator-5554
+
+        $setup.Cpus | Should -Be 6
+        $setup.Process | Should -BeTrue
+        $setup.Gpu | Should -BeExactly 'host'
+        Should -Invoke Get-EmulatorProcess -Times 1 -Exactly -ParameterFilter { $AvdName -eq 'kestrel-api37' }
+    }
+
+    It 'reads no number when Android does not answer one, and no process when none runs' {
+        Mock Invoke-SettingsCommand { throw "Could not run 'nproc' on emulator-5554." }
+        Mock Get-EmulatorProcess { }
+
+        $setup = Read-EmulatorSetup -Serial emulator-5554
+
+        $setup.Cpus | Should -BeNullOrEmpty
+        $setup.CpusAnswer | Should -BeExactly "Could not run 'nproc' on emulator-5554."
+        $setup.Process | Should -BeFalse
+    }
+
+    It 'lets kestrel-api37 start with 6 CPUs and -gpu swiftshader, and then reads its health' {
+        Mock Read-EmulatorSetup { New-Setup }
+
+        Get-EmulatorSetupProblem -Setup (New-Setup) -Serial emulator-5554 | Should -BeNullOrEmpty
+        { Assert-EmulatorHealthy -Serial emulator-5554 } | Should -Not -Throw
+
+        Should -Invoke Read-EmulatorHealthWithin -Times 1 -Exactly
+    }
+
+    It 'refuses kestrel-api37 at once, before its health is read, when it runs otherwise: <Name>' -ForEach @(
+        @{ Name = 'with 4 CPUs'; Cpus = 4; Gpu = 'swiftshader'; Process = $true
+            Message = 'Refusing to start on emulator-5554: kestrel-api37 is not set up for a run: it runs with 4 CPUs, not 6. Every run needs 6 CPUs and -gpu swiftshader, because with the graphics card the instant commands'' tests failed (README). Run scripts\create-avd.ps1, which sets hw.cpu.ncore=6 in its config.ini, and then cold-boot it with scripts\cold-boot.ps1 -Serial emulator-5554, which starts it with -gpu swiftshader, and then run this again.' }
+        @{ Name = 'with the graphics card'; Cpus = 6; Gpu = 'host'; Process = $true
+            Message = 'Refusing to start on emulator-5554: kestrel-api37 is not set up for a run: it runs with -gpu host, not with -gpu swiftshader. Every run needs 6 CPUs and -gpu swiftshader, because with the graphics card the instant commands'' tests failed (README). Cold-boot it with scripts\cold-boot.ps1 -Serial emulator-5554, which starts it with -gpu swiftshader, and then run this again.' }
+        @{ Name = 'without a -gpu option and with 8 CPUs'; Cpus = 8; Gpu = ''; Process = $true
+            Message = '*: it runs with 8 CPUs, not 6; it runs without a -gpu option, not with -gpu swiftshader. * Run scripts\create-avd.ps1, *' }
+        @{ Name = 'with CPUs that cannot be read'; Cpus = 'nproc: not found'; Gpu = 'swiftshader'; Process = $true
+            Message = '*: its number of CPUs could not be read (''nproc'' answered ''nproc: not found''). * Cold-boot it with *' }
+        @{ Name = 'without its qemu process'; Cpus = 6; Gpu = ''; Process = $false
+            Message = '*: its qemu process was not found, so its GPU mode is unknown. * Cold-boot it with *' }
+    ) {
+        $setup = New-Setup -Cpus $Cpus -Gpu $Gpu -Process $Process
+        Mock Read-EmulatorSetup { $setup }
+
+        { Assert-EmulatorHealthy -Serial emulator-5554 } | Should -Throw -ExpectedMessage $Message
+
+        Should -Invoke Read-EmulatorHealthWithin -Times 0 -Exactly
+        (Get-EmulatorHealthRefusal -Serial emulator-5554).Kind | Should -BeExactly 'Misconfigured'
+    }
+
+    It 'reads no setup on the A71' {
+        Set-FakeDevice -A71
+        Assert-TestDevice -Serial R58N66RVD7Z
+        Mock Read-EmulatorSetup { throw 'no setup of the A71 is read' }
+
+        { Assert-EmulatorHealthy -Serial R58N66RVD7Z } | Should -Not -Throw
+
+        Should -Invoke Read-EmulatorSetup -Times 0 -Exactly
     }
 }
 

@@ -643,12 +643,63 @@ function Read-EmulatorHealthWithin([string]$Serial, [int]$Seconds, [int]$PauseSe
 $EmulatorBusySeconds = 120
 $EmulatorBusyPauseSeconds = 20
 
-# The refusal of a gate on a device that Assert-TestDevice accepted: on kestrel-api37, when Get-EmulatorHealthProblem
-# finds a problem that stays (a Busy one after $EmulatorBusySeconds of readings), its Kind and its Message; nothing for a
-# healthy kestrel-api37, and nothing on the A71, where it reads nothing. A Degraded refusal advises a cold boot, and a
-# Busy one advises waiting for the job that runs. scripts\eval.ps1 ends with an exit code of its own for each kind.
+# The setup of kestrel-api37 for every run (AGENTS.md, README): $KestrelEmulatorCpus CPUs, from hw.cpu.ncore in its
+# config.ini, which scripts\create-avd.ps1 writes, and software rendering, $KestrelEmulatorGpu, which
+# scripts\start-emulator.ps1 and scripts\cold-boot.ps1 start it with ($KestrelEmulatorGpu in scripts\lib\Kestrel.ps1 says
+# why). A gate refuses an emulator that runs otherwise, rather than warn and run: with the graphics card the instant
+# commands' tests failed and slowed down within 25 minutes (emu-config-report.md), so a run would end in failures that
+# are not Kestrel's, after a long suite, and a warning goes unread in its output; a refusal changes nothing on the
+# device, and its fix, a cold boot after create-avd.ps1, takes minutes.
+
+# Reads how the running kestrel-api37 is set up: the CPUs that Android counts ('nproc'), as Cpus, or $null with
+# CpusAnswer saying what came instead; whether the emulator's qemu process was found (Process); and the -gpu option of
+# its command line (Gpu, $null without one). Assert-TestDevice must have accepted the serial.
+function Read-EmulatorSetup([string]$Serial) {
+    $answer = try { "$(@(Invoke-SettingsCommand -Serial $Serial -Command 'nproc') -join ' ')".Trim() } catch { $_.Exception.Message }
+    $process = Get-EmulatorProcess 'kestrel-api37' | Select-Object -First 1
+    [pscustomobject]@{
+        Cpus = if ($answer -match '^\d+$') { [int]$answer } else { $null }
+        CpusAnswer = $answer
+        Process = [bool]$process
+        Gpu = if ($process) { ConvertFrom-EmulatorGpuCommandLine $process.CommandLine } else { $null }
+    }
+}
+
+# Why kestrel-api37, set up as $Setup says (Read-EmulatorSetup), is not set up for a run, with the fix, or nothing.
+function Get-EmulatorSetupProblem($Setup, [string]$Serial) {
+    $problems = @()
+    if ($null -eq $Setup.Cpus) {
+        $problems += "its number of CPUs could not be read ('nproc' answered '$($Setup.CpusAnswer)')"
+    } elseif ($Setup.Cpus -ne $KestrelEmulatorCpus) {
+        $problems += "it runs with $($Setup.Cpus) CPUs, not $KestrelEmulatorCpus"
+    }
+    if (-not $Setup.Process) {
+        $problems += 'its qemu process was not found, so its GPU mode is unknown'
+    } elseif ($Setup.Gpu -cne $KestrelEmulatorGpu) {
+        $running = if ($Setup.Gpu) { "with -gpu $($Setup.Gpu)" } else { 'without a -gpu option' }
+        $problems += "it runs $running, not with -gpu $KestrelEmulatorGpu"
+    }
+    if ($problems.Count -eq 0) { return }
+    $coldBoot = "scripts\cold-boot.ps1 -Serial $Serial, which starts it with -gpu $KestrelEmulatorGpu"
+    $fix = if ($null -ne $Setup.Cpus -and $Setup.Cpus -ne $KestrelEmulatorCpus) {
+        "Run scripts\create-avd.ps1, which sets hw.cpu.ncore=$KestrelEmulatorCpus in its config.ini, and then cold-boot it with $coldBoot"
+    } else {
+        "Cold-boot it with $coldBoot"
+    }
+    "kestrel-api37 is not set up for a run: $($problems -join '; '). Every run needs $KestrelEmulatorCpus CPUs and -gpu " +
+    "$KestrelEmulatorGpu, because with the graphics card the instant commands' tests failed (README). $fix, and then run this again."
+}
+
+# The refusal of a gate on a device that Assert-TestDevice accepted: on kestrel-api37, when it is not set up for a run
+# (Read-EmulatorSetup and Get-EmulatorSetupProblem), a Misconfigured one at once, before any reading of its health; else when
+# Get-EmulatorHealthProblem finds a problem that stays (a Busy one after $EmulatorBusySeconds of readings), its Kind and
+# its Message; nothing for a healthy kestrel-api37, and nothing on the A71, where it reads nothing. A Misconfigured
+# refusal advises scripts\create-avd.ps1 for the CPUs and a cold boot, a Degraded one a cold boot, and a Busy one waiting
+# for the job that runs. scripts\eval.ps1 ends with an exit code of its own for each kind.
 function Get-EmulatorHealthRefusal([string]$Serial) {
     if (-not (Test-KestrelEmulatorDevice -Serial $Serial)) { return }
+    $setup = Get-EmulatorSetupProblem -Setup (Read-EmulatorSetup -Serial $Serial) -Serial $Serial
+    if ($setup) { return [pscustomobject]@{ Kind = 'Misconfigured'; Message = "Refusing to start on ${Serial}: $setup" } }
     $problem = Read-EmulatorHealthWithin -Serial $Serial -Seconds $EmulatorBusySeconds -PauseSeconds $EmulatorBusyPauseSeconds -RetryKinds 'Busy'
     if (-not $problem) { return }
     $message = if ($problem.Kind -eq 'Busy') {

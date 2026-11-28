@@ -1619,7 +1619,8 @@ function Invoke-EvalTool([string[]]$Arguments) {
 # task there would be refused in the same way, so the sitting stops in the same way, says to cold-boot the emulator with
 # scripts\cold-boot.ps1, and records no task as failed. Exit code 5 is a kestrel-api37 that stayed busy because another job
 # runs on it (Get-EmulatorHealthRefusal): the sitting stops in the same way, says to wait for that job, and never advises a
-# cold boot, which would end it.
+# cold boot, which would end it. Exit code 6 is a kestrel-api37 that does not run with its 6 CPUs and -gpu swiftshader
+# (Get-EmulatorHealthRefusal): the sitting stops in the same way and says how to set it up again.
 function Invoke-Eval([string]$StepName, [string]$Device, [string]$Task, [int]$Runs, [hashtable]$With) {
     $arguments = @('run', '--device', $Device, '--task', $Task, '--runs', "$Runs", '--results', $resultsFile, $(if ($DryRun) { '--dry-run' } else { '--live' }))
     if ($With.Model) { $arguments += @('--model', $With.Model) }
@@ -1635,6 +1636,9 @@ function Invoke-Eval([string]$StepName, [string]$Device, [string]$Task, [int]$Ru
     }
     if ($code -eq 5) {
         throw (New-SittingStop "kestrel-api37 is busy with another job, such as another test run, an install or an evaluation task, so scripts\eval.ps1 did not run $Task there. Wait for that job to end, or check what runs (adb -s $Device shell top -b -n 1), and then call sitting 2 again with -Step prepare,$StepName and the steps after it, which runs the tasks of $StepName again.")
+    }
+    if ($code -eq 6) {
+        throw (New-SittingStop "kestrel-api37 does not run with $KestrelEmulatorCpus CPUs and -gpu $KestrelEmulatorGpu, so scripts\eval.ps1 did not run $Task there. Set it up as scripts\eval.ps1's warning says (scripts\create-avd.ps1 for its CPUs, then scripts\cold-boot.ps1 -Serial $Device), and then call sitting 2 again with -Step prepare,$StepName and the steps after it, which runs the tasks of $StepName again.")
     }
     if (-not @(Get-Content -LiteralPath $resultsFile | Select-Object -Skip $before | Where-Object { ConvertFrom-TaskLine $_ })) {
         throw "scripts\eval.ps1 wrote no run line for $Task on $(Get-DeviceName $Device)."

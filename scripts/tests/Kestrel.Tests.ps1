@@ -889,6 +889,23 @@ Describe 'The emulator''s window and clipboard sharing' {
     }
 }
 
+Describe 'The settings of kestrel-api37''s config.ini' {
+    BeforeAll {
+        . "$PSScriptRoot\..\lib\Kestrel.ps1"
+    }
+
+    It 'sets each value in its own line, drops a second line of the key, adds the missing ones, and leaves a file that has them all as it is' {
+        $settings = Get-KestrelAvdSettings
+        $lines = @('avd.ini.encoding=UTF-8', 'hw.cpu.ncore=4', 'hw.ramSize=2048', 'hw.cpu.ncore = 2', 'disk.dataPartition.size=6G')
+
+        @(Set-AvdConfigLines -Lines $lines -Settings $settings) |
+            Should -Be @('avd.ini.encoding=UTF-8', 'hw.cpu.ncore=6', 'hw.ramSize=4096', 'disk.dataPartition.size=6G', 'hw.keyboard=yes')
+        $set = @('hw.keyboard=yes', 'x=1', 'hw.ramSize=4096', 'hw.cpu.ncore=6')
+        @(Set-AvdConfigLines -Lines $set -Settings $settings) | Should -Be $set
+        (Get-KestrelAvdSettings -New)['disk.dataPartition.size'] | Should -BeExactly '16G'
+    }
+}
+
 Describe 'The emulator''s GPU mode' {
     BeforeAll {
         . "$PSScriptRoot\..\lib\Kestrel.ps1"

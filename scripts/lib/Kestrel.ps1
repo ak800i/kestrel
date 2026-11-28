@@ -671,6 +671,40 @@ function Get-EmulatorWindowWarning([string]$AvdName, [string]$WindowType, [bool]
 $EmulatorGpuModes = @('swiftshader', 'host')
 $KestrelEmulatorGpu = 'swiftshader'
 
+# The CPUs of kestrel-api37 (hw.cpu.ncore in its config.ini, which scripts\create-avd.ps1 writes): the most that the
+# emulator gives an x86_64 AVD. With 6 instead of 4 the instant commands' tests all passed and took 1 to 3 % less time
+# (emu-config-report.md). The gates refuse a kestrel-api37 that runs with another number, or with another GPU mode than
+# $KestrelEmulatorGpu (Get-EmulatorSetupProblem in scripts\lib\DeviceGuard.ps1).
+$KestrelEmulatorCpus = 6
+
+# The settings of kestrel-api37's config.ini that scripts\create-avd.ps1 writes, for an AVD that exists ($New off) or a
+# new one: more memory than the default, for the test apps and the speech models, a hardware keyboard and
+# $KestrelEmulatorCpus CPUs for both, so that kestrel-api37 keeps them however it was made, and more storage only for a
+# new one: the data partition holds the owner's Google account and Kestrel's profile, and a new size would make the
+# emulator resize it at its next start.
+function Get-KestrelAvdSettings([switch]$New) {
+    $settings = [ordered]@{ 'hw.ramSize' = '4096'; 'hw.keyboard' = 'yes'; 'hw.cpu.ncore' = "$KestrelEmulatorCpus" }
+    if ($New) { $settings['disk.dataPartition.size'] = '16G' }
+    $settings
+}
+
+# The lines of an AVD's config.ini ($Lines) with each key of $Settings set to its value: in the line of the key where it
+# has one, which keeps the file as it is when every value is already set, and at the end otherwise, in $Settings' order.
+# A second line of such a key goes, so that the emulator cannot read an old value from it; other lines stay as they are.
+function Set-AvdConfigLines([string[]]$Lines, [System.Collections.Specialized.OrderedDictionary]$Settings) {
+    $set = @{}
+    $updated = foreach ($line in $Lines) {
+        $key = ($line -split '=', 2)[0].Trim()
+        if (-not $Settings.Contains($key)) {
+            $line
+        } elseif (-not $set.ContainsKey($key)) {
+            $set[$key] = $true
+            "$key=$($Settings[$key])"
+        }
+    }
+    @($updated) + @($Settings.Keys | Where-Object { -not $set.ContainsKey($_) } | ForEach-Object { "$_=$($Settings[$_])" })
+}
+
 # Throws when $Gpu is not one of $EmulatorGpuModes.
 function Assert-EmulatorGpuMode([string]$Gpu) {
     if ($Gpu -cnotin $EmulatorGpuModes) {

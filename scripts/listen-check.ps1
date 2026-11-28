@@ -102,9 +102,10 @@
 # Android says clearly that the PIN pad shows, never again after a typing that did not unlock the phone, and never
 # prints it. A phone that starts again but stays locked fails the reboot check with the reason, skips the role check, which
 # needs Kestrel running, and still gets its settings back through adb. It never waits for an Enter.
-# On kestrel-api37 it first checks the emulator's health (Assert-EmulatorHealthy in scripts\lib\DeviceGuard.ps1), and
-# stops before any check, with the advice to cold-boot it when it has degraded, or to wait for the job that runs there
-# when it stays busy.
+# On kestrel-api37 it first checks the emulator's setup and health (Assert-EmulatorHealthy in
+# scripts\lib\DeviceGuard.ps1), and stops before any check, with the advice to set it up when it does not run with its 6
+# CPUs and -gpu swiftshader, to cold-boot it when it has degraded, or to wait for the job that runs there when it stays
+# busy.
 # -Only runs only the checks that it names, such as -Only start,memory, in the script's order; -Reboot adds the reboot
 # check. Each check that needs Kestrel's accessibility service on or off sets it itself.
 # It needs PowerShell 7.3 or newer, as scripts\hook.ps1 does.
@@ -280,6 +281,13 @@ function Wait-Mode([string]$Mode, [int]$TimeoutSeconds) {
         Start-Sleep -Seconds 1
     } while ($watch.Elapsed.TotalSeconds -lt $TimeoutSeconds)
     -1
+}
+
+# What Wait-Mode's seconds for a mode other than Off measure, for a check's line: the time until every engine had loaded
+# (session=ready). Kestrel listens earlier, once its speech detector and its keyword spotter have loaded, which the start
+# check times (design spec, section 8.5), so no line calls this time the time to listening.
+function Format-EnginesLoaded([double]$Seconds, [string]$After) {
+    "every engine loaded $Seconds s after $After"
 }
 
 # Turns Kestrel off, and waits until its voice session has closed. A change to Off is also what Kestrel stores.
@@ -541,8 +549,8 @@ function Invoke-RefusedStartCheck {
         $on = Wait-Mode listening 60
         if ($on -lt 0) { return "failed: no listening within 60 s of a tap on ""Start listening""$modelsHint" }
         $problem = Get-RecordingProblem $before
-        if ($problem) { return "failed: listening $on s after a tap on ""Start listening"", but $problem" }
-        "ok: Android refused a start in the background, and ""Start listening"" in the notification started listening in $on s"
+        if ($problem) { return "failed: a tap on ""Start listening"" started listening ($(Format-EnginesLoaded $on 'the tap')), but $problem" }
+        "ok: Android refused a start in the background, and ""Start listening"" in the notification started listening ($(Format-EnginesLoaded $on 'the tap'))"
     } finally {
         # The later checks run with the shade closed.
         Invoke-Checked 'cmd statusbar collapse' | Out-Null
@@ -591,10 +599,10 @@ function Invoke-TileCheck {
         $on = Wait-Mode listening 60
         if ($on -lt 0) { return "failed: no listening within 60 s of a tap$modelsHint" }
         $problem = Get-RecordingProblem $before
-        if ($problem) { return "failed: listening $on s after a tap, but $problem" }
+        if ($problem) { return "failed: a tap started listening ($(Format-EnginesLoaded $on 'the tap')), but $problem" }
         Invoke-Once "cmd statusbar click-tile $tile"
-        if ((Wait-Mode paused 10) -lt 0) { return "failed: listening $on s after a tap, but a second tap did not pause it" }
-        "ok: listening $on s after a tap, and a second tap paused it"
+        if ((Wait-Mode paused 10) -lt 0) { return "failed: a tap started listening ($(Format-EnginesLoaded $on 'the tap')), but a second tap did not pause it" }
+        "ok: a tap started listening ($(Format-EnginesLoaded $on 'the tap')), and a second tap paused it"
     } finally {
         # The later checks run with the panel closed; the settings check looks for Kestrel's activity in front.
         Invoke-Checked 'cmd statusbar collapse' | Out-Null
@@ -619,10 +627,10 @@ function Invoke-ShortcutCheck {
     $on = Wait-Mode listening 60
     if ($on -lt 0) { return "failed: no listening within 60 s of the shortcut$modelsHint" }
     $problem = Get-RecordingProblem $before
-    if ($problem) { return "failed: listening $on s after the shortcut, but $problem" }
+    if ($problem) { return "failed: the shortcut started listening ($(Format-EnginesLoaded $on 'the shortcut')), but $problem" }
     Invoke-Once 'cmd accessibility call-system-action 13'
-    if ((Wait-Mode paused 10) -lt 0) { return "failed: listening $on s after the shortcut, but a second press did not pause it" }
-    "ok: listening $on s after the shortcut, and a second press paused it"
+    if ((Wait-Mode paused 10) -lt 0) { return "failed: the shortcut started listening ($(Format-EnginesLoaded $on 'the shortcut')), but a second press did not pause it" }
+    "ok: the shortcut started listening ($(Format-EnginesLoaded $on 'the shortcut')), and a second press paused it"
 }
 
 function Invoke-SettingsCheck {
@@ -809,8 +817,9 @@ function Invoke-RestartCheck {
     if ((Wait-Mode listening 120) -lt 0) { return 'failed: Kestrel did not listen again within 120 s of its new start' }
     $again = [math]::Round($watch.Elapsed.TotalSeconds, 1)
     $problem = Get-RecordingProblem $recording
-    if ($problem) { return "failed: listening again $again s after Android ended Kestrel's process, but $problem" }
-    "ok: listening again $again s after Android ended Kestrel's process"
+    $loaded = Format-EnginesLoaded $again "the end of Kestrel's process"
+    if ($problem) { return "failed: Kestrel listened again after Android ended its process ($loaded), but $problem" }
+    "ok: Kestrel listened again after Android ended its process ($loaded)"
 }
 
 function Get-AssistantHolders {
@@ -837,7 +846,7 @@ function Invoke-RoleRestartCheck {
     $on = Wait-Mode listening 60
     if ($on -lt 0) { return "failed: with only the assistant role, Kestrel did not start listening in the background within 60 s$modelsHint" }
     $problem = Get-RecordingProblem $recording
-    if ($problem) { return "failed: with only the assistant role, Kestrel listened in the background after $on s, but $problem" }
+    if ($problem) { return "failed: with only the assistant role, Kestrel listened in the background ($(Format-EnginesLoaded $on 'the start')), but $problem" }
     # As in the restart check: Kestrel stores Listening a moment after its engines have all loaded.
     Start-Sleep -Seconds 2
     $recording = Get-KestrelRecording
@@ -848,8 +857,9 @@ function Invoke-RoleRestartCheck {
     if ((Wait-Mode listening 120) -lt 0) { return 'failed: with only the assistant role, Kestrel did not listen again within 120 s of its new start' }
     $again = [math]::Round($watch.Elapsed.TotalSeconds, 1)
     $problem = Get-RecordingProblem $recording
-    if ($problem) { return "failed: with only the assistant role, listening again $again s after Android ended Kestrel's process, but $problem" }
-    "ok: with only the assistant role, Kestrel started listening in the background after $on s, and listened again $again s after Android ended its process"
+    $loaded = Format-EnginesLoaded $again "the end of Kestrel's process"
+    if ($problem) { return "failed: with only the assistant role, Kestrel listened again after Android ended its process ($loaded), but $problem" }
+    "ok: with only the assistant role, Kestrel started listening in the background ($(Format-EnginesLoaded $on 'the start')), and listened again after Android ended its process ($loaded)"
 }
 
 function Invoke-RebootCheck {
@@ -896,7 +906,8 @@ function Invoke-RebootCheck {
     # switch the start and memory checks set.
     $script:rebooted = $true
     if ((Wait-Mode listening 240) -lt 0) { return 'failed: Kestrel did not listen again within 240 s of the device''s start' }
-    $again = if ($isEmulator) { "$([math]::Round($watch.Elapsed.TotalSeconds, 1)) s after the reboot" } else { Get-RestoreTime }
+    # On an emulator the script's own clock, until every engine had loaded; on a phone the phone's, until Kestrel listened.
+    $again = if ($isEmulator) { "($(Format-EnginesLoaded ([math]::Round($watch.Elapsed.TotalSeconds, 1)) 'the reboot'))" } else { Get-RestoreTime }
     # On a phone, the screen is off or locked after the reboot, and Kestrel records only while it is on and unlocked.
     if (-not $isEmulator) {
         Invoke-Checked 'input keyevent KEYCODE_WAKEUP' | Out-Null

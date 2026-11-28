@@ -9,7 +9,7 @@ BeforeAll {
     $tokens = $null
     $errors = $null
     $tree = [System.Management.Automation.Language.Parser]::ParseFile("$PSScriptRoot\..\listen-check.ps1", [ref]$tokens, [ref]$errors)
-    $helpers = @('Wait-Reboot', 'Invoke-RebootCheck')
+    $helpers = @('Wait-Reboot', 'Invoke-RebootCheck', 'Format-EnginesLoaded')
     $functions = $tree.FindAll({
             param($node)
             $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -in $helpers
@@ -27,6 +27,7 @@ BeforeAll {
     function Test-KeyguardShowing([string[]]$Dump) { }
     function Get-RestoreTime { }
     function Get-RecordingProblem($Before) { }
+    function Restart-Emulator { }
 }
 
 Describe 'The reboot check of listen-check.ps1 on a phone' {
@@ -63,7 +64,7 @@ Describe 'The reboot check of listen-check.ps1 on a phone' {
         Mock Get-RecordingProblem { }
     }
 
-    It 'parses the script, and finds both functions' {
+    It 'parses the script, and finds its functions' {
         $errors | Should -BeNullOrEmpty
         @($functions).Count | Should -Be $helpers.Count
     }
@@ -87,6 +88,26 @@ Describe 'The reboot check of listen-check.ps1 on a phone' {
 
         Invoke-RebootCheck | Should -Be 'ok: listening again 3.2 s after the phone was unlocked, timed on the phone'
         Should -Invoke Unlock-TestPhone -Times 0 -Exactly
+    }
+}
+
+Describe 'The reboot check of listen-check.ps1 on an emulator' {
+    BeforeEach {
+        $Serial = 'emulator-5554'
+        $isEmulator = $true
+        $modelsHint = ''
+        $script:deviceLost = $false
+        Mock Stop-Kestrel { }
+        Mock Invoke-Hook { }
+        Mock Start-Sleep { }
+        Mock Wait-Mode { 1 }
+        Mock Restart-Emulator { }
+        Mock Get-RecordingProblem { }
+    }
+
+    It 'says that its time ran until every engine had loaded, not until Kestrel listened, which comes earlier' {
+        Invoke-RebootCheck | Should -Match '^ok: listening again \(every engine loaded [\d.]+ s after the reboot\)$'
+        $deviceLost | Should -BeFalse
     }
 }
 

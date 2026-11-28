@@ -1,7 +1,9 @@
 # Installs the Android 17 system image and creates the kestrel-api37 emulator (design spec, section 6).
 # The image needs emulator 37.2.11 or newer. The owner approved one update of the shared emulator package
 # (35.3.11 to 37.2.13) on 12 November 2026, so this script installs only what is missing or too old and
-# never upgrades a package that already works. Other AVDs, such as zoran, are never changed.
+# never upgrades a package that already works. Other AVDs, such as zoran, are never changed. It writes kestrel-api37's
+# settings (Get-KestrelAvdSettings in scripts\lib\Kestrel.ps1, such as its 6 CPUs) into its config.ini also when the
+# AVD exists already; a running kestrel-api37 takes them at its next start.
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\lib\Kestrel.ps1"
 Use-KestrelToolchain
@@ -25,18 +27,25 @@ if ($missing) {
 
 $avdHome = Get-AvdHome
 $avdDir = Join-Path $avdHome "$name.avd"
-if (Test-Path $avdDir) {
-    Write-Host "$name already exists in $avdHome"
-} else {
+$config = Join-Path $avdDir 'config.ini'
+$new = -not (Test-Path $avdDir)
+if ($new) {
     'no' | & "$tools\avdmanager.bat" create avd --name $name --package $image --device pixel_8 --sdcard 512M
     if ($LASTEXITCODE -ne 0) { throw 'avdmanager failed' }
-    # More memory and storage than the defaults, for the test apps and the speech models of later sub-projects, and 6
-    # CPUs, the most that the emulator gives an x86_64 AVD (emu-config-report.md).
-    $config = Join-Path $avdDir 'config.ini'
-    $settings = [ordered]@{ 'hw.ramSize' = '4096'; 'disk.dataPartition.size' = '16G'; 'hw.keyboard' = 'yes'; 'hw.cpu.ncore' = '6' }
-    $lines = Get-Content $config | Where-Object { $key = ($_ -split '=', 2)[0].Trim(); -not $settings.Contains($key) }
-    $lines += $settings.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }
-    Set-Content -Path $config -Value $lines -Encoding ascii
+} else {
+    Write-Host "$name already exists in $avdHome"
+}
+$settings = Get-KestrelAvdSettings -New:$new
+$before = @(Get-Content $config)
+$after = @(Set-AvdConfigLines -Lines $before -Settings $settings)
+$described = ($settings.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ', '
+if (($before -join "`n") -cne ($after -join "`n")) {
+    Set-Content -Path $config -Value $after -Encoding ascii
+    Write-Host "Set $described in $config."
+    $serial = Find-EmulatorSerial $name
+    if ($serial) { Write-Warning "$name runs; it takes the settings at its next start. Cold-boot it with scripts\cold-boot.ps1 -Serial $serial." }
+} else {
+    Write-Host "$config already has $described."
 }
 
 $avds = & (Join-Path $env:ANDROID_HOME 'emulator\emulator.exe') -list-avds
