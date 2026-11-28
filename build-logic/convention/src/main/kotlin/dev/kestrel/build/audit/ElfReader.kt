@@ -103,18 +103,37 @@ object NativeLibraryRules {
     /**
      * The reasons why a library of a release build breaks the rule that it carries nothing of the build machine, or none:
      * a section of debug information (`.debug_*`), whose DWARF names the folders of the sources, of the build and of the
-     * NDK's headers, or one of [buildPaths], the build machine's folders, anywhere in its [bytes]. A path counts with
-     * either separator and in any letter case, as DWARF and Windows write it.
+     * NDK's headers, or one of [buildPaths], the build machine's folders, as a whole path in its [bytes]. A path counts with
+     * either separator and in any letter case, as DWARF and Windows write it, and only where it begins a string of the
+     * library and ends at a separator or the string's end, so that a short folder such as `/build` does not match the
+     * same name inside the path of the machine that built a third-party library.
      */
     fun releaseLeaks(library: ElfLibrary, bytes: ByteArray, buildPaths: Collection<String>): List<String> {
         val debugSections = library.sectionNames.filter { it.startsWith(DEBUG_SECTION) }
         val text = String(bytes, Charsets.ISO_8859_1).lowercase()
         val paths = buildPaths.filter { path ->
             val lower = path.lowercase().trimEnd('/', '\\')
-            lower.isNotEmpty() && (text.contains(lower.replace('\\', '/')) || text.contains(lower.replace('/', '\\')))
+            lower.isNotEmpty() && (text.namesPath(lower.replace('\\', '/')) || text.namesPath(lower.replace('/', '\\')))
         }
         return debugSections.map { "carries the debug section $it" } + paths.map { "names the build machine's path $it" }
     }
 
+    private fun String.namesPath(path: String): Boolean {
+        var start = indexOf(path)
+        while (start >= 0) {
+            val end = start + path.length
+            if ((start == 0 || endsString(this[start - 1])) && (end == length || this[end] in SEPARATORS || endsString(this[end]))) {
+                return true
+            }
+            start = indexOf(path, start + 1)
+        }
+        return false
+    }
+
+    // A byte that cannot be part of a path: the NUL that ends a C string, whitespace or a quote.
+    private fun endsString(c: Char) = c == '\u0000' || c.isWhitespace() || c in QUOTES
+
     private const val DEBUG_SECTION = ".debug_"
+    private const val SEPARATORS = "/\\"
+    private const val QUOTES = "\"'`"
 }

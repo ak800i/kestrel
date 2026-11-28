@@ -12,7 +12,8 @@ import kotlin.coroutines.CoroutineContext
  * start ends, Kestrel's own voice's at each unload, the voice of "Try it" and those of the debug hooks, [enginesClosed]
  * asks the allocator through [purge] to return them to the system, on [context]. An owner of engines that loads and closes
  * them within one call, as "Try it" and the debug hooks do, runs that call through [releasing], so that the purge follows
- * it also after a load that failed or a cancelled caller. A failure, also a native library that does not load, or an
+ * it also after a load that failed or a cancelled caller; a debug hook that keeps the engines it loads runs the load
+ * through [loading], which purges only after a load that failed, and closes them later through [releasing]. A failure, also a native library that does not load, or an
  * allocator that refuses the purge ([PurgeRefusedException]), costs only that memory: [report] gets it, and the caller
  * goes on. [purgeAfterClose] is true in every new process; only the debug hook voice-memory sets it, for its process, so
  * that a measurement can compare the memory that the closes keep without the purge with the memory after one purge
@@ -41,13 +42,26 @@ internal class EngineMemory(
     }
 
     /**
-     * Runs [block], which loads speech engines and closes them before it returns, and then [enginesClosed], also when
-     * [block] fails or the caller is cancelled, which does not stop the purge.
+     * Runs [block], which closes speech engines, or loads them and closes them before it returns, and then [enginesClosed],
+     * also when [block] fails or the caller is cancelled, which does not stop the purge. A block never returns an engine
+     * open: a load whose engines stay open runs through [loading].
      */
     suspend fun <T> releasing(block: suspend () -> T): T = try {
         block()
     } finally {
         withContext(NonCancellable) { enginesClosed() }
+    }
+
+    /**
+     * Runs [load], which loads speech engines that the caller keeps open, and which closes those that it loaded when it
+     * fails. Only when [load] fails or the caller is cancelled does [enginesClosed] follow; the engines of a load that
+     * succeeded close later, through [releasing].
+     */
+    suspend fun <T> loading(load: suspend () -> T): T = try {
+        load()
+    } catch (e: Throwable) {
+        withContext(NonCancellable) { enginesClosed() }
+        throw e
     }
 
     /** One purge now, whatever [purgeAfterClose] says, for the debug hook voice-memory: which purge the allocator took. */

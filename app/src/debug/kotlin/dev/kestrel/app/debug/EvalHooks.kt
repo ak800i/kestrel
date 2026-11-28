@@ -87,13 +87,15 @@ internal class EvalHooks(private val graph: AppGraph, private val context: Conte
             else -> throw HookError("add --es voice with piper or kokoro")
         }
         val samples = voiceLock.withLock {
-            // The memory of the voice that closes, or of a load that failed, goes back to the system (section 8.5).
-            val current = voice?.takeIf { voiceChoice == choice } ?: graph.engineMemory.releasing {
-                voice?.close()
-                voice = null
+            val current = voice?.takeIf { voiceChoice == choice } ?: run {
+                // The memory of the voice that closes, or of a load that failed, goes back to the system (section 8.5).
+                voice?.let { old ->
+                    voice = null
+                    graph.engineMemory.releasing { old.close() }
+                }
                 val loaded = try {
                     // Without variation, the voice says a text the same way every time.
-                    graph.voice.synthesizer(VoiceOptions(variation = 0f, voice = choice))
+                    graph.engineMemory.loading { graph.voice.synthesizer(VoiceOptions(variation = 0f, voice = choice)) }
                 } catch (e: ModelsNotReadyException) {
                     throw HookError("the voice's model is missing; run scripts\\push-models.ps1" + if (choice == VoiceChoice.KOKORO) " -Kokoro" else "")
                 }
@@ -238,18 +240,18 @@ internal class EvalHooks(private val graph: AppGraph, private val context: Conte
     // memory of what it loaded and closed goes back to the system (section 8.5).
     private suspend fun loadEngines(): Evaluation.Ready {
         val words = BoostWordSource(LauncherAppLabels(context)) { _, _ -> }.words()
-        var detector: SpeechDetector? = null
-        var recognizer: Recognizer? = null
-        try {
-            detector = graph.voice.speechDetector()
-            recognizer = graph.voice.recognizer()
-            return Evaluation.Ready(recognizer, detector, words, recognizer.keptBoostWords(words))
-        } catch (e: Throwable) {
-            graph.engineMemory.releasing {
+        return graph.engineMemory.loading {
+            var detector: SpeechDetector? = null
+            var recognizer: Recognizer? = null
+            try {
+                detector = graph.voice.speechDetector()
+                recognizer = graph.voice.recognizer()
+                Evaluation.Ready(recognizer, detector, words, recognizer.keptBoostWords(words))
+            } catch (e: Throwable) {
                 recognizer?.close()
                 detector?.close()
+                throw e
             }
-            throw e
         }
     }
 

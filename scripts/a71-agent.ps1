@@ -25,7 +25,8 @@
 # a results file that it lists is gone. A sitting 2 stops when :tools:eval stops because the owner is busy with Kestrel
 # (owner-busy, its exit code 3), because kestrel-api37 has degraded (its exit code 4, with the advice to cold-boot it with
 # scripts\cold-boot.ps1), or because kestrel-api37 stayed busy with another job (its exit code 5, with the advice to wait
-# for that job), and names the call that runs that step's tasks again. Only the step end enables the emulator's Play Store again, turns Gmail's
+# for that job), or because kestrel-api37 is not set up for a run or its setup could not be read (its exit code 6, with
+# the advice to follow scripts\eval.ps1's warning and set it up), and names the call that runs that step's tasks again. Only the step end enables the emulator's Play Store again, turns Gmail's
 # notifications on there again and removes a test account (one whose address is not gmailAddress) and the apps that
 # sitting 1 installed there, never Gmail; -Step end alone ends a sitting 2 that will not go on. A new sitting 2
 # is a call without -Step. Before and after each step the script reads both devices' call state, and ends a call with
@@ -352,8 +353,8 @@ function Invoke-Device([string]$Device, [string]$Command) { Invoke-SettingsComma
 # A stop of the whole sitting, which no item or step catches, so that the sitting runs no further item or step and goes
 # straight to its end, whose finally block still runs the restores registered by then, puts back "Stay awake" and, in
 # sitting 2, closes the live sessions: the owner's q, a restart of kestrel-api37 that failed, that left its window state
-# unknown, or after which the owner's data there differed, or the owner-busy stop of :tools:eval and its refusal of a
-# kestrel-api37 that has degraded (Invoke-Eval).
+# unknown, or after which the owner's data there differed, or the owner-busy stop of :tools:eval and its refusals of a
+# kestrel-api37 that has degraded, that stays busy with another job, or that is not set up for a run (Invoke-Eval).
 # Test-SittingStop tells it from any other error.
 function New-SittingStop([string]$Message) {
     $stop = [System.Exception]::new($Message)
@@ -1619,8 +1620,9 @@ function Invoke-EvalTool([string[]]$Arguments) {
 # task there would be refused in the same way, so the sitting stops in the same way, says to cold-boot the emulator with
 # scripts\cold-boot.ps1, and records no task as failed. Exit code 5 is a kestrel-api37 that stayed busy because another job
 # runs on it (Get-EmulatorHealthRefusal): the sitting stops in the same way, says to wait for that job, and never advises a
-# cold boot, which would end it. Exit code 6 is a kestrel-api37 that does not run with its 6 CPUs and -gpu swiftshader
-# (Get-EmulatorHealthRefusal): the sitting stops in the same way and says how to set it up again.
+# cold boot, which would end it. Exit code 6 is a kestrel-api37 that does not run with its 6 CPUs and -gpu swiftshader,
+# or whose setup could not be read (Get-EmulatorHealthRefusal): the sitting stops in the same way and points to
+# scripts\eval.ps1's warning, which names the cause and how to set it up again.
 function Invoke-Eval([string]$StepName, [string]$Device, [string]$Task, [int]$Runs, [hashtable]$With) {
     $arguments = @('run', '--device', $Device, '--task', $Task, '--runs', "$Runs", '--results', $resultsFile, $(if ($DryRun) { '--dry-run' } else { '--live' }))
     if ($With.Model) { $arguments += @('--model', $With.Model) }
@@ -1638,7 +1640,7 @@ function Invoke-Eval([string]$StepName, [string]$Device, [string]$Task, [int]$Ru
         throw (New-SittingStop "kestrel-api37 is busy with another job, such as another test run, an install or an evaluation task, so scripts\eval.ps1 did not run $Task there. Wait for that job to end, or check what runs (adb -s $Device shell top -b -n 1), and then call sitting 2 again with -Step prepare,$StepName and the steps after it, which runs the tasks of $StepName again.")
     }
     if ($code -eq 6) {
-        throw (New-SittingStop "kestrel-api37 does not run with $KestrelEmulatorCpus CPUs and -gpu $KestrelEmulatorGpu, so scripts\eval.ps1 did not run $Task there. Set it up as scripts\eval.ps1's warning says (scripts\create-avd.ps1 for its CPUs, then scripts\cold-boot.ps1 -Serial $Device), and then call sitting 2 again with -Step prepare,$StepName and the steps after it, which runs the tasks of $StepName again.")
+        throw (New-SittingStop "kestrel-api37 is not set up for a run, or its setup could not be read, so scripts\eval.ps1 did not run $Task there. Follow scripts\eval.ps1's warning above, which names the cause and how to set it up, and then call sitting 2 again with -Step prepare,$StepName and the steps after it, which runs the tasks of $StepName again.")
     }
     if (-not @(Get-Content -LiteralPath $resultsFile | Select-Object -Skip $before | Where-Object { ConvertFrom-TaskLine $_ })) {
         throw "scripts\eval.ps1 wrote no run line for $Task on $(Get-DeviceName $Device)."

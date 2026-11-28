@@ -90,4 +90,21 @@ class ElfReaderTest {
         val leaks = NativeLibraryRules.releaseLeaks(ElfReader.read(bytes), bytes, listOf("C:\\kestrel-fixture"))
         assertEquals(emptyList<String>(), leaks)
     }
+
+    @Test
+    fun aBuildMachinesPathCountsOnlyAsAWholePathThatBeginsAString() {
+        val library = ElfLibrary(emptySet(), listOf(".dynsym", ".text"))
+        // A third-party library names the folders of the machine that built it, in which a short root such as /build recurs.
+        val thirdParty = "\u0000/home/x/project/build/y.cc\u0000/usr/src/z.h\u0000-I/build\u0000".toByteArray(Charsets.ISO_8859_1)
+        assertEquals(emptyList<String>(), NativeLibraryRules.releaseLeaks(library, thirdParty, listOf("/build", "/src")))
+
+        val ours = "\u0000/build/app/x.cc\u0000\"/src\"\u0000/BUILD".toByteArray(Charsets.ISO_8859_1)
+        assertEquals(
+            listOf("names the build machine's path /build", "names the build machine's path /src", "names the build machine's path /Build"),
+            NativeLibraryRules.releaseLeaks(library, ours, listOf("/build", "/src", "/Build")),
+        )
+        // Nor does a folder of the fixture's DWARF that recurs inside its whole path, C:/kestrel-fixture/src/quiet.c.
+        val debug = library("libquiet-debug-arm64.so")
+        assertFalse(NativeLibraryRules.releaseLeaks(ElfReader.read(debug), debug, listOf("/src", "/kestrel-fixture")).any { it.startsWith("names") })
+    }
 }

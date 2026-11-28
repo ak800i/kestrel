@@ -76,4 +76,21 @@ class EngineMemoryTest {
         runCurrent()
         assertEquals(3, purges)
     }
+
+    @Test
+    fun loadingPurgesOnlyAfterALoadThatFailedOrWhoseCallerIsCancelled() = runTest {
+        assertEquals("voice", memory.loading { "voice" })
+        assertEquals(0, purges)
+
+        val failed = runCatching { memory.loading { error("The voice did not load") } }
+        assertTrue(failed.exceptionOrNull() is IllegalStateException)
+        assertEquals(1, purges)
+
+        val loading = CompletableDeferred<Unit>()
+        val caller = launch { memory.loading { loading.await() } }
+        runCurrent()
+        caller.cancel()
+        runCurrent()
+        assertEquals(2, purges)
+    }
 }
