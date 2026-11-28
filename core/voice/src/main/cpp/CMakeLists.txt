@@ -7,3 +7,8 @@ project(kestrel_memory C)
 add_library(kestrel_memory SHARED kestrel_memory.c)
 # Pages of 16 KB, which Android 15 and later may use, as well as 4 KB.
 target_link_options(kestrel_memory PRIVATE "-Wl,-z,max-page-size=16384")
+# A release carries no debug information, because :app packages every library unstripped (AndroidDefaults) and the
+# DWARF of AGP's RelWithDebInfo names absolute paths of the build machine: the source and build folders and the NDK's
+# headers. Mapping them with -ffile-prefix-map would have to name each of those roots and still ship DWARF that nothing
+# in a release reads; the debug variant keeps it for native debugging.
+target_link_options(kestrel_memory PRIVATE "$<$<CONFIG:Release,RelWithDebInfo>:-Wl,--strip-debug>")

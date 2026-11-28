@@ -3079,6 +3079,8 @@ class ListeningTest {
 
         assertEquals(Mode.OFF, listening.state.value.mode)
         assertEquals(listOf("start", "open", "stop"), log)
+        // Section 8.5: the start's engines end once, before the service stops, also after an Error.
+        assertEquals(listOf(listOf("start", "open")), released)
         assertTrue(errors.single() is UnsatisfiedLinkError)
         // Section 14.6: the native library of the engines did not load.
         assertEquals(ListeningTexts.ENGINES_FAILED, shown.last())

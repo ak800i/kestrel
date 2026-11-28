@@ -22,6 +22,7 @@ class AppOffVoiceTest {
     private val voice = FakeVoice()
     private var loads = 0
     private var loading: CompletableDeferred<Unit>? = null
+    private var loadFailure: Exception? = null
     private var applying: CompletableDeferred<Unit>? = null
     private val reports = mutableListOf<Pair<String, Throwable>>()
 
@@ -32,6 +33,7 @@ class AppOffVoiceTest {
         load = {
             loads++
             loading?.await()
+            loadFailure?.let { throw it }
             voice
         },
         options = { VoiceOptions() },
@@ -63,6 +65,34 @@ class AppOffVoiceTest {
 
         // Design spec, section 8.5: the closed voice's memory goes back to the system, after the close.
         assertEquals(listOf(1), released)
+    }
+
+    @Test
+    fun aVoiceWhoseCloseFailsIsReportedAndItsMemoryIsStillReleased() = runTest {
+        val offVoice = offVoice()
+        voice.finishes = true
+        voice.closeFailure = IllegalStateException("The audio track did not release")
+        offVoice.speak("Done.", offVoice.mark(offVoice.stops))
+
+        afterIdle()
+
+        assertEquals(listOf("Closing Kestrel's voice with listening off"), reports.map { it.first })
+        assertTrue(reports.single().second is IllegalStateException)
+        assertEquals(listOf(1), released)
+    }
+
+    @Test
+    fun aVoiceThatFailsToLoadIsReportedAndWhatItFreedIsReleased() = runTest {
+        val offVoice = offVoice()
+        loadFailure = IllegalStateException("Kokoro could not load")
+
+        offVoice.speak("Done.", offVoice.mark(offVoice.stops))
+
+        assertEquals(listOf("Loading Kestrel's voice with listening off"), reports.map { it.first })
+        // Nothing was loaded to close, but the failed load may have freed a part of the voice.
+        assertEquals(listOf(0), released)
+        afterIdle()
+        assertEquals(listOf(0), released)
     }
 
     @Test
@@ -208,6 +238,7 @@ class AppOffVoiceTest {
         var stops = 0
         var closes = 0
         var failure: Exception? = null
+        var closeFailure: Exception? = null
 
         // While false, a reply plays until stop() ends it.
         var finishes = false
@@ -233,6 +264,7 @@ class AppOffVoiceTest {
 
         override suspend fun close() {
             closes++
+            closeFailure?.let { throw it }
         }
     }
 

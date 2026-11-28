@@ -104,7 +104,8 @@ private class PlayerVoice(private val player: VoicePlayer, private val synthesiz
  *
  * Each reply plays on [playback] of the loaded voice, which is the voice itself outside the device tests, and its stops go
  * to that voice too. After each unload that closes the voice, 30 s after its last reply or before it loads a voice with
- * other options, [voiceClosed] lets the native allocator return its memory to the system (design spec, section 8.5).
+ * other options, also when its close fails, and after a load that failed, [voiceClosed] lets the native allocator return
+ * its memory to the system (design spec, section 8.5).
  */
 internal class AppOffVoice(
     private val load: suspend (VoiceOptions) -> LoadedVoice,
@@ -215,8 +216,16 @@ internal class AppOffVoice(
         loaded?.takeIf { it.options == wanted }?.let { return it.voice }
         unload()
         // A voice that loaded is always kept, also when the caller is cancelled meanwhile, so that it closes with the idle
-        // unload and never leaves its native memory behind.
-        val voice = withContext(NonCancellable) { load(wanted) }
+        // unload and never leaves its native memory behind. A load that failed ends its engines too: it may have loaded
+        // a part of the voice and freed it again.
+        val voice = withContext(NonCancellable) {
+            try {
+                load(wanted)
+            } catch (e: Throwable) {
+                endVoice(null)
+                throw e
+            }
+        }
         loaded = Loaded(wanted, voice)
         return voice
     }
@@ -224,10 +233,23 @@ internal class AppOffVoice(
     private suspend fun unload() {
         val current = loaded ?: return
         loaded = null
-        withContext(NonCancellable) {
-            current.voice.close()
-            voiceClosed()
+        endVoice(current.voice)
+    }
+
+    /**
+     * Section 8.5: the one end of a voice's engines, as Listening's endEngines is for the voice session's. [voice] closes
+     * when there is one, and a close that fails is reported by its class; then [voiceClosed] lets the native allocator
+     * return the memory that the voice, or a load that failed, freed. A cancelled caller does not stop it.
+     */
+    private suspend fun endVoice(voice: LoadedVoice?) = withContext(NonCancellable) {
+        if (voice != null) {
+            try {
+                voice.close()
+            } catch (e: Exception) {
+                report("Closing Kestrel's voice with listening off", e)
+            }
         }
+        voiceClosed()
     }
 
     override fun stop() {
