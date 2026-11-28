@@ -27,13 +27,12 @@ import kotlinx.coroutines.withContext
 /**
  * The conversation's voice (design 11 of sub-project 7): it speaks and shows through the Orchestrator ([voice]), which
  * decides every word that Kestrel speaks and runs the answer waits, and it takes Android's parts from [screen], [audio],
- * [handOvers] and [permissions]. A
- * question is spoken whenever a voice session is open, and again when one opens after Kestrel was off; its spoken answer
- * reaches the conversation as an input, so [ask] returns only a card's answer: a confirmation's, which shows while Kestrel
- * speaks, as today (design D14 of sub-project 5). While another app's audio plays, a confirmation of a send or a delete,
- * and the screenshot question, take the voice only after Kestrel paused that audio; when it still plays, only the card's
- * button counts, and when Kestrel paused it, it says [AUDIO_PAUSED] first (D32 item 17). The bar lets a question's or a
- * hand-over's text go once it has ended.
+ * [handOvers] and [permissions]. A question is spoken whenever a voice session's engines have all loaded, and again
+ * once they have after Kestrel was off; its spoken answer reaches the conversation as an input, so [ask] returns only a
+ * card's answer: a confirmation's, which shows while Kestrel speaks, as today (design D14 of sub-project 5). While
+ * another app's audio plays, a confirmation of a send or a delete, and the screenshot question, take the voice only
+ * after Kestrel paused that audio; when it still plays, only the card's button counts, and when Kestrel paused it, it
+ * says [AUDIO_PAUSED] first (D32 item 17). The bar lets a question's or a hand-over's text go once it has ended.
  */
 internal class VoiceChannel(
     private val voice: VoicePath,

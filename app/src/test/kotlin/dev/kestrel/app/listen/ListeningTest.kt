@@ -1704,7 +1704,8 @@ class ListeningTest {
         listening.send(Event.TurnOff)
         runCurrent()
 
-        // Every process starts off, and that Off is not stored. Listening counts once the session is open.
+        // Every process starts off, and that Off is not stored. Listening counts once the session's engines have all
+        // loaded.
         assertEquals(listOf(Mode.LISTENING, Mode.PAUSED, Mode.OFF), memory.writes)
     }
 
@@ -1716,7 +1717,7 @@ class ListeningTest {
         listening.send(Event.Toggle)
         runCurrent()
 
-        // Listening was never stored, because no voice session opened; the Off is a change and is stored.
+        // Listening was never stored, because no voice session's engines loaded; the Off is a change and is stored.
         assertEquals(Mode.OFF, listening.state.value.mode)
         assertEquals(listOf(Mode.OFF), memory.writes)
     }
@@ -1729,7 +1730,7 @@ class ListeningTest {
         listening.send(Event.Toggle)
         runCurrent()
 
-        // Off before the voice session opened.
+        // Off before the voice session's engines had all loaded.
         listening.send(Event.TurnOff)
         runCurrent()
 
@@ -2210,7 +2211,8 @@ class ListeningTest {
         now = 705_000
         listening.onForeground(service)
         runCurrent()
-        // Listening, stored once the session is open, keeps the time of the restore for the rule about crashes.
+        // Listening, stored once the session's engines have all loaded, keeps the time of the restore for the rule
+        // about crashes.
         assertEquals(listOf(Mode.OFF, Mode.LISTENING), memory.writes)
         assertEquals(705_000L, memory.writtenAt)
         assertEquals(700_000L, memory.restoredAt)

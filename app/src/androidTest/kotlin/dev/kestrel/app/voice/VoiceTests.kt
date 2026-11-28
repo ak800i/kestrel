@@ -144,9 +144,9 @@ internal object VoiceTests {
     }
 
     /**
-     * Turns listening on with [microphone] as Kestrel's microphone, and waits until the voice session is open and the
-     * microphone records. Kestrel must be off, and in front, so that Android lets it start a foreground service of the
-     * type microphone.
+     * Turns listening on with [microphone] as Kestrel's microphone, and waits until the voice session's engines have all
+     * loaded and the microphone records. Kestrel must be off, and in front, so that Android lets it start a foreground
+     * service of the type microphone.
      */
     fun startListening(microphone: ClipMicrophone) {
         val listening = graph.listening

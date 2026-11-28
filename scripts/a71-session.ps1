@@ -511,8 +511,9 @@ function Get-VoiceChoice([hashtable]$With = @{}) {
 }
 
 # Before a step times Kestrel's start with Kokoro (the controller's decision after the review of plan 2E's Task 8): the
-# first start with Kokoro after an install or a choice of Kokoro measures Kokoro's speed for about 10 s on the A71 before
-# its session opens, so one untimed start and turn-off comes first while that measure is not stored, and the step
+# first start with Kokoro after an install or a choice of Kokoro measures Kokoro's speed for about 10 s on the A71 in
+# the voice's load, after the recogniser's load and while Kestrel already listens, so that its engines have all loaded
+# only after the measure; so one untimed start and turn-off comes first while that measure is not stored, and the step
 # records voice-choice's kokoroSpeed= after it, which shows that the measure was stored. When Kokoro did not load, no
 # measure is stored and Piper speaks, so the later steps of this run do not try again.
 $kokoroFailedToLoad = $false
@@ -1485,8 +1486,9 @@ function Invoke-BargeInStep {
         "echoDb=$($decision.EchoDb) workingEchoDb=$($decision.WorkingEchoDb) marginDb=$($decision.MarginDb)")
 }
 
-# Three starts and closes from the front with the stored voice: the peak PSS while each session opens, from samples of
-# 'dumpsys meminfo' as fast as adb answers them, with 0.5 s between them, and the memory categories before, while
+# Three starts and closes from the front with the stored voice: the peak PSS while each session opens and its engines
+# load, until they have all loaded (Test-VoiceStateSettled), from samples of 'dumpsys meminfo' as fast as adb answers
+# them, with 0.5 s between them, and the memory categories before, while
 # listening and after the close (analysis, item 9), and whether one process ran them all. A short peak can fall between
 # two samples, so the line gives their number and their mean interval.
 function Measure-Starts([string]$Voice) {
@@ -1512,7 +1514,7 @@ function Measure-Starts([string]$Voice) {
         Invoke-Hook voice @{ Send = 'off' } | Out-Null
         $closed = Wait-Mode off 60
         $after = Get-KestrelMemory
-        Add-Result memory "$Voice, start ${cycle}: the session opened: $(if ($open) { 'ok' } else { 'failed' }); peak PSS while it opened $peak MB, of $samples samples about $interval s apart; before: $idle; while listening: $listening; after the close, which ended $(Format-Wait $closed): $after$fellBack; Kestrel's accessibility service: $(Get-KestrelServiceState)"
+        Add-Result memory "$Voice, start ${cycle}: the session's engines loaded: $(if ($open) { 'ok' } else { 'failed' }); peak PSS while they loaded $peak MB, of $samples samples about $interval s apart; before: $idle; while listening: $listening; after the close, which ended $(Format-Wait $closed): $after$fellBack; Kestrel's accessibility service: $(Get-KestrelServiceState)"
     }
     Add-Result memory "${Voice}: one process ran the three starts: $($process -and (Get-KestrelProcess) -eq $process)"
 }

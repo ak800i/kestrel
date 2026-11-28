@@ -65,8 +65,8 @@ internal object CommandTests {
         assumeTrue("Runs only through scripts\\command-test.ps1", InstrumentationRegistry.getArguments().getString(ARGUMENT) == "true")
 
     /**
-     * Turns listening on with [TextSessions], and waits until the session is open and Kestrel listens. Kestrel's
-     * accessibility service must be on (ScreenServiceRule), so that Android lets it start its listening service.
+     * Turns listening on with [TextSessions], and waits until the session's engines have all loaded and Kestrel listens.
+     * Kestrel's accessibility service must be on (ScreenServiceRule), so that Android lets it start its listening service.
      */
     fun start() {
         assumeCommands()

@@ -166,7 +166,7 @@ class VoiceChannelTest {
         runCurrent()
         assertEquals(listOf(Asked(4, "Which account?", QuestionKind.FREE, voice = true)), voice.asked)
 
-        // Kestrel turned off and on again: the question is spoken again once a session is open.
+        // Kestrel turned off and on again: the question is spoken again once a session's engines have all loaded.
         voice.phase.value = SessionPhase.CLOSED
         runCurrent()
         voice.phase.value = SessionPhase.READY
@@ -417,7 +417,7 @@ class VoiceChannelTest {
     }
 
     // Without a card, as without a screen session, the voice still answers (plan 7F): the question stays spoken, also
-    // when a voice session opens again, and the spoken answer, which withdraws the question, ends it.
+    // when a voice session is ready again, and the spoken answer, which withdraws the question, ends it.
     @Test
     fun aCardThatGivesNoAnswerLeavesTheQuestionToTheVoice() = runTest {
         val channel = channel()

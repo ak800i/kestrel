@@ -1191,8 +1191,8 @@ class RulesTest {
         assertEquals(Work.AWAITING_TASK, step.state.work)
         // While Kestrel listens, it only asks.
         assertEquals(expected.drop(1), Rules.next(listening, Event.Assist(emptyList())).effects)
-        // Listening turns Kestrel on first and sends the Assist once the session is open, so one that comes while
-        // Kestrel is off was queued behind a turn-off, and changes nothing.
+        // Listening turns Kestrel on first and sends the Assist once the session's engines have all loaded, so one that
+        // comes while Kestrel is off was queued behind a turn-off, and changes nothing.
         assertEquals(Step(State()), Rules.next(State(), Event.Assist(emptyList())))
         // Section 8.5: on the lock screen Kestrel does not record, so it only starts listening and asks nothing.
         val locked = paused.copy(screenOn = false)
