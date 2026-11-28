@@ -124,4 +124,22 @@ class ContactToolsTest {
         assertFalse(did, did.contains("482913"))
         assertTrue(did, did.contains("a one-time code"))
     }
+
+    // Plan 6C: with datamarking the ledger names a deleted contact as the model saw it, without the mark that its source held.
+    @Test
+    fun withDatamarkingADeletedContactsNameEntersTheLedgerAsTheModelSawIt() = runTest {
+        val marked = DataResult.Ok(listOf(DataLine("contact 1", listOf(DataField("name", "Ana\u02C6Test"), DataField("phone", "+1 202 555 0143 (mobile)")), ref = "41")))
+        val harness = Harness(
+            Screens.chats(),
+            listOf(call("find_contact", null, null, null, "name" to "Ana"), call("delete_contact", null, null, null, "contact" to 1), finish(2)),
+            settings = AgentSettings(safety = SafetySettings(testMode = false, mode = Mode.FULL_AUTO), datamarking = true),
+        )
+        harness.data.answer("find_contact", marked)
+        harness.data.answer("delete_contact", DataResult.Ok(listOf(DataLine("deleted the contact", emptyList()))))
+
+        val report = harness.run("delete the contact Ana")
+
+        assertTrue(harness.requestText(1), "name: \"AnaTest\"" in harness.requestText(1))
+        assertTrue(report.ledger.toString(), "deleted AnaTest" in report.ledger)
+    }
 }

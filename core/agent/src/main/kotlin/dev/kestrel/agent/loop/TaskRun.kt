@@ -127,8 +127,11 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     val vault = Vault()
     val redactor = Redactor(vault)
 
+    /** How the run quotes untrusted text: with datamarking when "Mark untrusted text" is on (design D13 of sub-project 6). */
+    val quoting = settings.quoting
+
     /** What the run tells the goal around it for the command's record (plan 7A). */
-    val trace = RunTrace(given.goal, given.apps, vault, redactor) { kind, text -> log(kind, text) }
+    val trace = RunTrace(given.goal, given.apps, vault, redactor, quoting) { kind, text -> log(kind, text) }
 
     /** The given ports with the run's own owner port, which traces the dialogue (plan 7A). */
     val ports: AgentPorts = given.withOwner(TracingOwner(given.owner, trace))
@@ -136,7 +139,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     val limits = Limits(ports.clock, ports.model.model.countsCredits, task.limits)
     val progress = Progress()
     val escalation = Escalation(ports.model.model)
-    private val builder = ObservationBuilder(redactor, settings.agentFree)
+    private val builder = ObservationBuilder(redactor, settings.agentFree, quoting)
     private val choices = ToolChoices()
     val launches = Launches(this)
     private val screenSteps = ScreenSteps(this)
@@ -148,7 +151,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
 
     /** What the run says to the owner and asks him, whose questions share one count of interruptions (D2). */
     val talk = OwnerTalk(this)
-    val memory = TaskMemory(ports.memory, ports.apps, ports.clock, redactor) { settings.closed(it) }
+    val memory = TaskMemory(ports.memory, ports.apps, ports.clock, redactor, quoting) { settings.closed(it) }
     private val recorded = mutableListOf<RoutineStep>()
     private var typedSecret = false
     private var routineNote: String? = null
@@ -301,7 +304,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
             else -> null
         }
         val done = execute(reply.call)
-        val first = StepResult(replies, done.tool, done.outcome ?: Outcome.Answered, done.target, observation.appLabel, done.detail)
+        val first = StepResult(replies, done.tool, done.outcome ?: Outcome.Answered, done.target, observation.appLabel, done.detail, quoting)
         val next = done.after?.let { observe(it, done.last ?: first.lastLine(), done.target?.key, done.ocr) }
         // `Changes` leaves another screen's title to the loop, which takes it from the new observation, redacted there.
         val outcome = if (done.outcome is Outcome.AnotherScreen) Outcome.AnotherScreen(next?.title) else done.outcome
@@ -324,7 +327,8 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
             screenshot = done.screenshot,
         ))
         pendingPrompt = listOfNotNull(line, next?.text, data?.text).joinToString("\n")
-        log(TaskLog.Kind.ACTION, "${done.tool}: $line (${ports.clock.elapsedMillis() - started} ms)")
+        // The owner reads the activity log, so its line has no marks; the PROMPT entry keeps what the model got.
+        log(TaskLog.Kind.ACTION, "${done.tool}: ${quoting.unmarked(line)} (${ports.clock.elapsedMillis() - started} ms)")
         done.data?.let { trace.data(done.tool, replies, it, done.items) }
         if (done.outcome is Outcome.DataOk) okDataSteps += replies
         if (done.text == OWNER_DID_IT_RESULT) ownerSteps += replies
@@ -356,8 +360,9 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
             tool = reply.name,
             key = target?.key,
             // As the observation showed it, redacted with its neighbours and the task's vault, which is gone when the
-            // owner saves the routine (D17, D23).
-            label = target?.shownLabel,
+            // owner saves the routine (D17, D23), and without datamarking's marks, which a routine never keeps (design
+            // D13 of sub-project 6).
+            label = target?.shownLabel?.let(quoting::unmarked),
             className = target?.className,
             packageName = target?.packageName,
             category = (arguments?.get("category") as? JsonPrimitive)?.content,
@@ -375,11 +380,11 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
      * before the model's first step, so the record names its data by the routine's own [step] number.
      */
     internal suspend fun replayed(done: Done, started: Long, step: Int) {
-        val first = StepResult(replies, done.tool, done.outcome ?: Outcome.Answered, done.target, observation.appLabel, done.detail)
+        val first = StepResult(replies, done.tool, done.outcome ?: Outcome.Answered, done.target, observation.appLabel, done.detail, quoting)
         val next = done.after?.let { observe(it, done.last ?: first.lastLine(), done.target?.key, done.ocr) }
         val outcome = if (done.outcome is Outcome.AnotherScreen) Outcome.AnotherScreen(next?.title) else done.outcome
         val line = done.text ?: first.copy(outcome = outcome ?: Outcome.Answered).resultLine()
-        log(TaskLog.Kind.ACTION, "routine ${done.tool}: $line (${ports.clock.elapsedMillis() - started} ms)")
+        log(TaskLog.Kind.ACTION, "routine ${done.tool}: ${quoting.unmarked(line)} (${ports.clock.elapsedMillis() - started} ms)")
         done.data?.let { trace.data(done.tool, step, it, done.items) }
         if (done.executed && !done.failed) done.target?.packageName?.let { trace.acted(it) }
         if (done.executed) ledger(done, outcome)
@@ -703,7 +708,9 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     // --- The ledger and the report ---
 
     private suspend fun ledger(done: Done, outcome: Outcome?) {
-        val label = done.target?.shownLabel
+        // The ledger is what Kestrel tells the owner and what the record keeps, so a label that the observation marked loses
+        // its marks here (design D13 of sub-project 6).
+        val label = done.target?.shownLabel?.let(quoting::unmarked)
         val line = when {
             done.tool == Tools.OPEN_APP && outcome !is Outcome.Failed && outcome !is Outcome.Refused && done.detail != null -> "opened ${done.detail}"
             done.tool == Tools.OPEN_URL && done.after != null && outcome !is Outcome.Failed && outcome !is Outcome.Refused -> "opened a web page"

@@ -56,7 +56,7 @@ internal class RoutineReplayer(private val run: TaskRun) {
             run.replayed(done, started, index + 1)
             if (!done.executed) return failed("the task was paused")
             when (val outcome = done.outcome) {
-                is Outcome.Failed, is Outcome.Refused, is Outcome.CheckFailed, Outcome.PermissionRefused -> return failed(outcome.words)
+                is Outcome.Failed, is Outcome.Refused, is Outcome.CheckFailed, Outcome.PermissionRefused -> return failed(outcome.words(run.quoting))
                 else -> Unit
             }
             // A step that brought up no screen (a wait, or a data tool that opened nothing) recorded the screen that the owner

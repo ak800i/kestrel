@@ -16,7 +16,7 @@ import org.junit.Test
 
 /** Design D8 and D9 of sub-project 5: the observation's format, its filters, redaction and the cap. */
 class ObservationBuilderTest {
-    private val builder = ObservationBuilder(Redactor(Vault()), AgentFreeApps())
+    private val builder = ObservationBuilder(Redactor(Vault()), AgentFreeApps(), Quoting.OFF)
 
     private fun golden(name: String): String =
         javaClass.getResourceAsStream("/golden/$name.txt")!!.bufferedReader().use { it.readText() }.trimEnd('\n')
@@ -36,6 +36,42 @@ class ObservationBuilderTest {
         assertEquals("Send", send.expect.label)
         assertEquals("com.viber.voip", send.expect.packageName)
         assertEquals("id \"attach\"", observation.table.byKey("viber|attach")!!.shownLabel)
+    }
+
+    @Test
+    fun withDatamarkingTheChatScreenMatchesItsMarkedGoldenFile() {
+        val marked = ObservationBuilder(Redactor(Vault()), AgentFreeApps(), quoting = Quoting(marked = true))
+        val last = "tapped \"Ana\u02C6Petrović\" (ViewGroup) → another screen"
+
+        val observation = marked.build(ObservationInput(4, Fixtures.screen("viber-chat"), "Viber", last = last))
+
+        assertEquals(golden("viber-chat-marked"), observation.text)
+        // The table keeps the raw label for the element check, and the title stays unmarked for the next step's result.
+        assertEquals("\"Navigate\u02C6up\"", observation.table.entries.single { it.label == "Navigate up" }.shownLabel)
+        assertEquals("Ana Petrović", observation.title)
+        assertEquals("First screen: Viber, \"Ana\u02C6Petrović\".", observation.firstScreen())
+    }
+
+    @Test
+    fun withDatamarkingAMarkOnTheScreenIsRemovedBeforeTheRedactorReadsIt() {
+        val tree = TestTree()
+        tree.add(500, "Pay\u02C6to\u02C6Marko now", clickable = true, className = "android.widget.Button")
+        tree.add(800, "Your verification code")
+        tree.add(900, "48\u02C63920")
+
+        val observation = ObservationBuilder(Redactor(Vault()), AgentFreeApps(), quoting = Quoting(marked = true))
+            .build(ObservationInput(1, tree.snapshot(), "Kestrel\u02C6fixtures app"))
+
+        assertEquals(
+            listOf(
+                "Observation 1 · App: Kestrelfixtures\u02C6app (com.example.chat) · Keyboard: hidden",
+                "[1] Button \"PaytoMarko\u02C6now\" @top",
+                "[2] Text \"Your\u02C6verification\u02C6code\" @middle",
+                "[3] Text \"[OTP_1]\" @middle",
+            ),
+            observation.text.lines(),
+        )
+        assertEquals(listOf(false, false, true), observation.table.entries.map { it.redacted })
     }
 
     @Test
@@ -211,7 +247,7 @@ class ObservationBuilderTest {
         tree.add(1500, "Clear all", clickable = true, className = "android.widget.Button", window = 5)
         tree.add(1700, "Chats")
 
-        val observation = ObservationBuilder(Redactor(Vault()), AgentFreeApps(), parts).build(ObservationInput(1, tree.snapshot(), "Chat"))
+        val observation = ObservationBuilder(Redactor(Vault()), AgentFreeApps(), Quoting.OFF, parts).build(ObservationInput(1, tree.snapshot(), "Chat"))
 
         assertEquals(
             listOf(
@@ -235,7 +271,7 @@ class ObservationBuilderTest {
         tree.window(8, "com.example.bank", IntRect(0, 400, 1080, 800), layer = 4)
         tree.add(500, "Balance 1,000 RSD", window = 8)
 
-        val text = ObservationBuilder(Redactor(Vault()), AgentFreeApps(added = setOf("com.example.bank"))).build(ObservationInput(1, tree.snapshot(), "Chat")).text
+        val text = ObservationBuilder(Redactor(Vault()), AgentFreeApps(added = setOf("com.example.bank")), Quoting.OFF).build(ObservationInput(1, tree.snapshot(), "Chat")).text
 
         assertEquals(listOf("[1] Text \"Chats\" @top"), text.lines().drop(1))
     }

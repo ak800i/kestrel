@@ -28,12 +28,15 @@ import kotlin.math.abs
  * Notifications: hidden (2 showing; use list_notifications)
  * ```
  *
- * Every string from the screen is redacted with its neighbours (design D17), then cut, escaped and quoted. The keyboard,
- * agent-free apps, Play services and SystemUI (except a Quick Settings tile) never appear.
+ * Every string from the screen is redacted with its neighbours (design D17), then cut, escaped and quoted through
+ * [Quoting], which with datamarking removes the mark before the redaction and marks the quoted text (design D13 of
+ * sub-project 6). The keyboard, agent-free apps, Play services and SystemUI (except a Quick Settings tile) never appear.
  */
 class ObservationBuilder(
     private val redactor: Redactor,
     private val agentFree: AgentFreeApps,
+    /** How untrusted text is quoted: the run's setting, with datamarking or without (design D13 of sub-project 6). */
+    private val quoting: Quoting,
     private val parts: SystemUiParts = SystemUiParts.DEFAULT,
 ) {
     private class Line(
@@ -157,22 +160,22 @@ class ObservationBuilder(
         for ((position, ocr) in input.ocr.withIndex()) {
             val neighbours = listOfNotNull(input.ocr.getOrNull(position - 1)?.text, input.ocr.getOrNull(position + 1)?.text)
             lines += Line(null, front?.id ?: -1, ocr.bounds, true, ocr.text, Region.of(ocr.bounds, ocrArea), false, lines.size).apply {
-                val shown = ScreenText.quote(redact(this, ocr.text, neighbours), ScreenText.LABEL_LIMIT)
+                val shown = quoting.quote(redact(this, ocr.text, neighbours), ScreenText.LABEL_LIMIT)
                 body = "OCR $shown"
                 this.shown = shown
                 ocrText = ocr.text
             }
         }
 
-        val title = front?.let { ScreenTitle.of(snapshot, it, input.appLabel) }?.let { redactor.redact(it) }
+        val title = front?.let { ScreenTitle.of(snapshot, it, input.appLabel) }?.let { redactor.redact(quoting.clean(it)) }
         // The launcher label comes from the app, so it is redacted like screen text (review 3 nit 3).
-        val shownApp = input.appLabel?.let { redactor.redact(it) }
+        val shownApp = input.appLabel?.let { redactor.redact(quoting.clean(it)) }
         val header = { numbers: Map<Line, Int> ->
             val focus = lines.firstOrNull { it.element?.focused == true && it.element.editable } ?: lines.firstOrNull { it.element?.focused == true }
             listOfNotNull(
                 "Observation ${input.step}",
                 "App: " + appText(shownApp, front?.packageName),
-                title?.let { "Screen: " + ScreenText.quote(it, ScreenText.LABEL_LIMIT) },
+                title?.let { "Screen: " + quoting.quote(it, ScreenText.LABEL_LIMIT) },
                 "Keyboard: " + if (snapshot.windows.any { it.kind == WindowKind.INPUT_METHOD }) "shown" else "hidden",
                 focus?.let { numbers[it] }?.let { "Focus: [$it]" },
                 "Dialog".takeIf { snapshot.windows.firstOrNull { it.active }?.id in dialogs },
@@ -271,6 +274,7 @@ class ObservationBuilder(
             keys = lineOf.values.mapNotNull { it.element?.key }.toSet(),
             notifications = notifications,
             shownAppLabel = shownApp,
+            quoting = quoting,
         )
     }
 
@@ -281,7 +285,7 @@ class ObservationBuilder(
         if (element.editable) {
             val name = fieldName(element)
             if (name != null) {
-                val quoted = ScreenText.quote(redact(line, name.first, neighbours), ScreenText.LABEL_LIMIT)
+                val quoted = quoting.quote(redact(line, name.first, neighbours), ScreenText.LABEL_LIMIT)
                 words += if (name.second) "hint $quoted" else quoted
                 line.shown = quoted
             }
@@ -289,7 +293,7 @@ class ObservationBuilder(
                 words += "password"
             } else {
                 val value = fieldValue(element).orEmpty()
-                words += "value " + ScreenText.quote(redact(line, value, neighbours + listOfNotNull(name?.first)), ScreenText.VALUE_LIMIT)
+                words += "value " + quoting.quote(redact(line, value, neighbours + listOfNotNull(name?.first)), ScreenText.VALUE_LIMIT)
             }
         } else {
             val all = (listOfNotNull(ownLabel(element)) + pieces).distinct().take(3)
@@ -310,12 +314,12 @@ class ObservationBuilder(
                     val redacted = texts.mapIndexed { position, text ->
                         redact(line, text, neighbours + texts.filterIndexed { other, _ -> other != position })
                     }
-                    line.shown = ScreenText.quote(redacted.take(3).joinToString(" · "), limit)
+                    line.shown = quoting.quote(redacted.take(3).joinToString(" · "), limit)
                     words += line.shown
-                    if (all.size > 1) line.shortShown = ScreenText.quote(redacted.first(), ScreenText.LABEL_LIMIT)
+                    if (all.size > 1) line.shortShown = quoting.quote(redacted.first(), ScreenText.LABEL_LIMIT)
                 }
                 suggested != null -> {
-                    line.shown = "id " + ScreenText.quote(redact(line, suggested, neighbours), ScreenText.LABEL_LIMIT)
+                    line.shown = "id " + quoting.quote(redact(line, suggested, neighbours), ScreenText.LABEL_LIMIT)
                     words += line.shown
                 }
             }
@@ -332,13 +336,19 @@ class ObservationBuilder(
         if (!element.enabled) add("disabled")
         if (element.focused) add("focused")
         if (ElementAction.COLLAPSE in element.actions) add("expanded") else if (ElementAction.EXPAND in element.actions) add("collapsed")
-        element.stateDescription?.trim()?.takeIf { it.isNotEmpty() }?.let { add(ScreenText.quote(redact(line, it, neighbours), ScreenText.LABEL_LIMIT)) }
+        element.stateDescription?.trim()?.takeIf { it.isNotEmpty() }?.let { add(quoting.quote(redact(line, it, neighbours), ScreenText.LABEL_LIMIT)) }
         if (element.scrollable) add(scroll(element))
     }
 
-    /** [text] redacted with its [neighbours]; the [line] remembers when the redactor changed anything, for the masks of D20. */
-    private fun redact(line: Line, text: String, neighbours: List<String>): String =
-        redactor.redact(text, neighbours).also { if (it != text) line.redacted = true }
+    /**
+     * [text] redacted with its [neighbours], both without datamarking's mark when marking is on (design D13 of sub-project
+     * 6); the [line] remembers when the redactor changed anything, for the masks of D20.
+     */
+    private fun redact(line: Line, text: String, neighbours: List<String>): String {
+        val clean = quoting.clean(text)
+        return redactor.redact(clean, neighbours.map(quoting::clean)).also { if (it != clean) line.redacted = true }
+    }
+
     /** The directions in which [element] scrolls, from its actions and its axis; "scroll" alone when they are unknown. */
     private fun scroll(element: ScreenElement): String {
         val actions = element.actions
@@ -373,9 +383,12 @@ class ObservationBuilder(
         return covered * 4 >= area(visible) * 3
     }
 
-    /** The header's app: its label and package, both escaped, because an app chooses both itself (review 3 I1). */
+    /**
+     * The header's app: its label and package, both escaped, because an app chooses both itself (review 3 I1); the label is
+     * marked with datamarking (design D13 of sub-project 6), and a package's name has no spaces.
+     */
     private fun appText(label: String?, packageName: String?): String {
-        val name = label?.trim()?.takeIf { it.isNotEmpty() }?.let { ScreenText.escape(ScreenText.cut(it, ScreenText.LABEL_LIMIT)) }
+        val name = label?.trim()?.takeIf { it.isNotEmpty() }?.let { quoting.bare(it, ScreenText.LABEL_LIMIT) }
         val pkg = packageName?.let { ScreenText.escape(ScreenText.cut(it, ScreenText.LABEL_LIMIT)) }
         return when {
             name != null && pkg != null -> "$name ($pkg)"

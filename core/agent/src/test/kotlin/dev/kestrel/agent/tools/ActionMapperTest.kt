@@ -2,6 +2,7 @@ package dev.kestrel.agent.tools
 
 import dev.kestrel.agent.observe.ObservationBuilder
 import dev.kestrel.agent.observe.ObservationInput
+import dev.kestrel.agent.observe.Quoting
 import dev.kestrel.agent.observe.TestTree
 import dev.kestrel.agent.port.DataPort
 import dev.kestrel.agent.port.DataResult
@@ -33,7 +34,7 @@ import java.time.LocalDateTime
 
 /** Design D10 to D13 and D32 items 27 and 29 of sub-project 5: calls onto proposals, screen actions and data tools. */
 class ActionMapperTest {
-    private val builder = ObservationBuilder(Redactor(Vault()), AgentFreeApps())
+    private val builder = ObservationBuilder(Redactor(Vault()), AgentFreeApps(), Quoting.OFF)
 
     /** [1] a pager that scrolls sideways, [2] a list, [3] its row, [4] a field, [5] Send and [6] an OCR line. */
     private val tree = TestTree().apply {

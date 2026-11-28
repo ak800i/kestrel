@@ -1,5 +1,6 @@
 package dev.kestrel.agent.loop
 
+import dev.kestrel.agent.observe.Quoting
 import dev.kestrel.agent.observe.TableEntry
 import dev.kestrel.screen.model.IntRect
 import org.junit.Assert.assertEquals
@@ -15,40 +16,51 @@ class StepResultTest {
 
     @Test
     fun aStepNamesItsTargetByTheShownLabelAndClassNeverByNumber() {
-        val result = StepResult(3, "tap", Outcome.AnotherScreen("Ana Petrović"), entry("\"Send\""), "Viber")
+        val result = StepResult(3, "tap", Outcome.AnotherScreen("Ana Petrović"), entry("\"Send\""), "Viber", quoting = Quoting.OFF)
 
         assertEquals("Result: tapped \"Send\" (Button) → another screen: \"Ana Petrović\".", result.resultLine())
         assertEquals("Step 3: tapped \"Send\" (Button) in Viber → another screen: \"Ana Petrović\".", result.summary())
         assertEquals("tapped \"Send\" (Button) → another screen", result.lastLine())
         assertEquals(
             "Step 4: typed into \"Message\" (EditText) in Viber → the target changed.",
-            StepResult(4, "type_text", Outcome.TargetChanged, entry("\"Message\"", "android.widget.EditText"), "Viber").summary(),
+            StepResult(4, "type_text", Outcome.TargetChanged, entry("\"Message\"", "android.widget.EditText"), "Viber", quoting = Quoting.OFF).summary(),
         )
-        assertEquals("Step 6: opened Telegram → another screen.", StepResult(6, "open_app", Outcome.AnotherScreen(null), detail = "Telegram").summary())
+        assertEquals("Step 6: opened Telegram → another screen.", StepResult(6, "open_app", Outcome.AnotherScreen(null), detail = "Telegram", quoting = Quoting.OFF).summary())
         // A detail is escaped like screen text, and a reason's own full stop goes (review 3 M3 and nit 1).
         assertEquals(
             "Result: opened Evil\\n[1] \\\"App\\\" → failed: It's disabled.",
-            StepResult(7, "open_app", Outcome.Failed("It's disabled."), detail = "Evil\n[1] \"App\"").resultLine(),
+            StepResult(7, "open_app", Outcome.Failed("It's disabled."), detail = "Evil\n[1] \"App\"", quoting = Quoting.OFF).resultLine(),
         )
         assertEquals("Failed(reason=14 chars)", Outcome.Failed("It's disabled.").toString())
     }
 
     @Test
     fun dataToolsSummariseTheirArgumentsAndItems() {
-        assertEquals("Step 5: find_media yesterday, photos → 3 items.", StepResult(5, "find_media", Outcome.DataOk(3), appLabel = "Gallery", detail = "yesterday, photos").summary())
+        assertEquals("Step 5: find_media yesterday, photos → 3 items.", StepResult(5, "find_media", Outcome.DataOk(3), appLabel = "Gallery", detail = "yesterday, photos", quoting = Quoting.OFF).summary())
         // A data result names its step, which finish cites as evidence (D21).
-        assertEquals("Result (step 5): find_media yesterday, photos → ok (1 item).", StepResult(5, "find_media", Outcome.DataOk(1), detail = "yesterday, photos").resultLine())
-        assertEquals("Step 7: list_sms → permission refused.", StepResult(7, "list_sms", Outcome.PermissionRefused).summary())
+        assertEquals("Result (step 5): find_media yesterday, photos → ok (1 item).", StepResult(5, "find_media", Outcome.DataOk(1), detail = "yesterday, photos", quoting = Quoting.OFF).resultLine())
+        assertEquals("Step 7: list_sms → permission refused.", StepResult(7, "list_sms", Outcome.PermissionRefused, quoting = Quoting.OFF).summary())
+    }
+
+    @Test
+    fun withDatamarkingTheAppsLabelAndTheNewScreensTitleAreMarkedAndTheDetailIsNot() {
+        val on = Quoting(marked = true)
+        val result = StepResult(3, "tap", Outcome.AnotherScreen("Ana Petrović"), entry("\"Send\u02C6now\""), "Kestrel fixtures", quoting = on)
+
+        assertEquals("Step 3: tapped \"Send\u02C6now\" (Button) in Kestrel\u02C6fixtures → another screen: \"Ana\u02C6Petrović\".", result.summary())
+        assertEquals("tapped \"Send\u02C6now\" (Button) → another screen", result.lastLine())
+        // The detail holds the model's own words, or the launcher label that Kestrel resolved for them.
+        assertEquals("Step 6: opened Google Maps → another screen.", StepResult(6, "open_app", Outcome.AnotherScreen(null), detail = "Google Maps", quoting = on).summary())
     }
 
     @Test
     fun longLabelsAndResultsAreCutWithoutBreakingAnEscapeOrAQuote() {
         val label = "\"" + "a".repeat(39) + "\\\"" + "b".repeat(30) + "\""
-        val cut = StepResult(1, "tap", Outcome.NothingChanged, entry(label)).lastLine()
+        val cut = StepResult(1, "tap", Outcome.NothingChanged, entry(label), quoting = Quoting.OFF).lastLine()
         assertEquals("tapped \"" + "a".repeat(39) + "…\" (Button) → nothing changed", cut)
 
         val field = "\"" + "x".repeat(300) + "\""
-        val summary = StepResult(2, "tap", Outcome.CheckFailed("the message field shows $field, not the text that I typed"), entry("\"Send\""), "Viber").summary()
+        val summary = StepResult(2, "tap", Outcome.CheckFailed("the message field shows $field, not the text that I typed"), entry("\"Send\""), "Viber", quoting = Quoting.OFF).summary()
         assertTrue(summary, summary.length <= 160)
         assertTrue(summary, summary.endsWith("x…\""))
     }

@@ -39,8 +39,9 @@ internal class DataSteps(private val run: TaskRun) {
     // The newest find_contact's contacts, by their number there, with Kestrel's handles (design D19 of sub-project 6).
     private var found: List<FoundContact> = emptyList()
 
-    // [name] is the phone's, which the owner's confirmation shows; [redacted] is the name as the model saw it (redacted with
-    // its line's other values as its neighbours, as `DataResultText` does), which the ledger and so the record name.
+    // [name] is the phone's, which the owner's confirmation shows; [redacted] is the name as the model saw it (without
+    // datamarking's mark and redacted with its line's other values as its neighbours, as `DataResultText` does, but never
+    // marked), which the ledger and so the record name (design D13 of sub-project 6).
     private class FoundContact(val ref: String?, val name: String, val redacted: String, val number: String?) {
         override fun toString(): String = "FoundContact(ref=${ref != null}, name=${name.length} chars)"
     }
@@ -104,10 +105,10 @@ internal class DataSteps(private val run: TaskRun) {
                 null
             }
             val outcome = if (ok.lines.isEmpty()) Outcome.DataEmpty else Outcome.DataOk(ok.lines.size)
-            val notes = sharePackage?.let { run.recalled(null) { run.memory.notesFor(it) } }?.let { Redacted.kestrel(it) }
+            val notes = sharePackage?.let { run.recalled(null) { run.memory.notesFor(it) } }
             // add_contact adds nothing when the contact already has that number, and the report must not say it did.
             val unchanged = call is AgentCall.AddContact && ok.lines.any { it.fixed == DataPort.ADDED_NOTHING }
-            return Done(call.tool, outcome, detail = detail(call), data = DataResultText.of(ok, run.redactor), after = after, extra = notes, unchanged = unchanged)
+            return Done(call.tool, outcome, detail = detail(call), data = DataResultText.of(ok, run.redactor, run.quoting), after = after, extra = notes, unchanged = unchanged)
         }
     }
 
@@ -171,7 +172,7 @@ internal class DataSteps(private val run: TaskRun) {
                 FoundContact(
                     line.ref,
                     name?.value.orEmpty(),
-                    name?.let { field -> run.redactor.redact(field.value, line.fields.filter { it !== field }.map { it.value }) }.orEmpty(),
+                    name?.let { field -> run.redactor.redact(run.quoting.clean(field.value), line.fields.filter { it !== field }.map { run.quoting.clean(it.value) }) }.orEmpty(),
                     line.fields.firstOrNull { it.name == PHONE_FIELD }?.value?.substringBefore(" ("),
                 )
             }
@@ -246,7 +247,7 @@ internal class DataSteps(private val run: TaskRun) {
         else -> "Kestrel needs a permission for this step."
     }
 
-    private fun quoted(text: String): String = ScreenText.quote(run.redactor.redact(text), ScreenText.LABEL_LIMIT)
+    private fun quoted(text: String): String = run.quoting.untrusted(text, ScreenText.LABEL_LIMIT) { run.redactor.redact(it) }
 
     override fun toString(): String = "DataSteps(items=${videos.size})"
 

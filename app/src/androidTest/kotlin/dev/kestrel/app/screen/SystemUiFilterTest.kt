@@ -4,6 +4,7 @@ import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.kestrel.agent.observe.ObservationBuilder
 import dev.kestrel.agent.observe.ObservationInput
+import dev.kestrel.agent.observe.Quoting
 import dev.kestrel.agent.observe.SystemUiParts
 import dev.kestrel.app.screen.ScreenServiceRule.Companion.FIXTURES
 import dev.kestrel.safety.AgentFreeApps
@@ -107,7 +108,7 @@ class SystemUiFilterTest {
     private fun observe(snapshot: ScreenSnapshot): String = build(snapshot).text
 
     private fun build(snapshot: ScreenSnapshot) =
-        ObservationBuilder(Redactor(Vault()), AgentFreeApps(), parts).build(ObservationInput(1, snapshot, "System UI"))
+        ObservationBuilder(Redactor(Vault()), AgentFreeApps(), Quoting.OFF, parts).build(ObservationInput(1, snapshot, "System UI"))
 
     private fun shows(element: ScreenElement): Boolean = element.text?.contains(MARKER) == true || element.label?.contains(MARKER) == true
 

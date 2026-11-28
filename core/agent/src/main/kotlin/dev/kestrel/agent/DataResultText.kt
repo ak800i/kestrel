@@ -1,6 +1,7 @@
 package dev.kestrel.agent
 
 import dev.kestrel.agent.loop.Redacted
+import dev.kestrel.agent.observe.Quoting
 import dev.kestrel.agent.observe.ScreenText
 import dev.kestrel.agent.port.DataResult
 import dev.kestrel.safety.Redactor
@@ -10,17 +11,18 @@ import dev.kestrel.safety.Redactor
  * [dev.kestrel.agent.port.DataLine] whose field values are unquoted and unescaped; here each value is redacted with the
  * other values of its line as its neighbours (an SMS's sender and body, a notification's title and messages), and only
  * then quoted and escaped like screen text, so that a line break inside an SMS is still a line break when the redactor
- * reads it. The line's fixed part and the note are Kestrel's own words.
+ * reads it. With datamarking, [Quoting] removes the mark from each value and its neighbours before the redaction and
+ * marks the value after it (design D13 of sub-project 6). The line's fixed part and the note are Kestrel's own words.
  */
 object DataResultText {
     const val NO_ITEMS = "No items."
 
-    fun of(result: DataResult.Ok, redactor: Redactor): Redacted {
+    fun of(result: DataResult.Ok, redactor: Redactor, quoting: Quoting): Redacted {
         val lines = result.lines.map { line ->
             val fields = line.fields.mapIndexed { index, field ->
-                val neighbours = line.fields.filterIndexed { other, _ -> other != index }.map { it.value }
-                val value = redactor.redact(field.value, neighbours)
-                "${field.name}: ${ScreenText.quote(value, ScreenText.VALUE_LIMIT)}"
+                val neighbours = line.fields.filterIndexed { other, _ -> other != index }.map { quoting.clean(it.value) }
+                val value = redactor.redact(quoting.clean(field.value), neighbours)
+                "${field.name}: ${quoting.quote(value, ScreenText.VALUE_LIMIT)}"
             }
             (listOf(line.fixed).filter { it.isNotBlank() } + fields).joinToString(" · ")
         }

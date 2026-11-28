@@ -87,7 +87,8 @@ class ObservationTable(
  * An observation (design D8): its [text] as the model reads it, its numbers, and what the loop needs from it. [title]
  * is the screen's title, already redacted, without quotes; [keys] are the keys of the elements that it showed, for the
  * next observation's stars; [notifications] the number of hidden notifications (design D9); [shownAppLabel] is the
- * launcher label as the header showed it, redacted.
+ * launcher label as the header showed it, redacted; [quoting] is how the observation quoted its untrusted text (design
+ * D13 of sub-project 6), which "First screen:" uses too.
  */
 class Observation(
     val step: Int,
@@ -100,6 +101,7 @@ class Observation(
     val keys: Set<String>,
     val notifications: Int,
     val shownAppLabel: String? = appLabel,
+    val quoting: Quoting,
 ) {
     /**
      * The text once a newer observation exists (design D3): the first line starts "Earlier screen (step N); its numbers
@@ -119,8 +121,9 @@ class Observation(
 
     /** The one-line form of a task's first observation (design D3). */
     fun firstScreen(): String {
-        val app = (shownAppLabel ?: packageName)?.let { ScreenText.escape(ScreenText.cut(it, ScreenText.LABEL_LIMIT)) } ?: "an unknown app"
-        return if (title == null) "First screen: $app." else "First screen: $app, ${ScreenText.quote(title, ScreenText.LABEL_LIMIT)}."
+        val app = shownAppLabel?.let { quoting.bare(it, ScreenText.LABEL_LIMIT) }
+            ?: packageName?.let { ScreenText.escape(ScreenText.cut(it, ScreenText.LABEL_LIMIT)) } ?: "an unknown app"
+        return if (title == null) "First screen: $app." else "First screen: $app, ${quoting.quote(title, ScreenText.LABEL_LIMIT)}."
     }
 
     override fun toString(): String = "Observation(step=$step, length=${text.length}, entries=${table.size}, notifications=$notifications)"

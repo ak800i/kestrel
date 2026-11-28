@@ -35,6 +35,7 @@ import dev.kestrel.agent.memory.Slot
 import dev.kestrel.agent.memory.SlotType
 import dev.kestrel.agent.observe.ObservationBuilder
 import dev.kestrel.agent.observe.ObservationInput
+import dev.kestrel.agent.observe.Quoting
 import dev.kestrel.agent.port.ActionOutcome
 import dev.kestrel.agent.port.Answer
 import dev.kestrel.agent.port.DataField
@@ -71,7 +72,7 @@ class ToStringTest {
     @Test
     fun noTypeOfTheAgentPrintsTheTextThatItCarries() {
         val redactor = Redactor(Vault())
-        val observation = ObservationBuilder(redactor, AgentFreeApps()).build(ObservationInput(1, Screens.app("com.example", marker), marker))
+        val observation = ObservationBuilder(redactor, AgentFreeApps(), Quoting.OFF).build(ObservationInput(1, Screens.app("com.example", marker), marker))
         val reply = ChatMessage.Assistant(listOf(AssistantPart.ToolCall("c", Tools.SAY, buildJsonObject { put("text", marker) })))
         val step = RoutineStep(Tools.TYPE_TEXT, key = marker, label = marker, title = marker, text = marker)
         val routine = Routine(marker, listOf(marker), listOf(Slot("text", SlotType.TEXT)), listOf(step))
@@ -115,7 +116,7 @@ class ToStringTest {
             Answer.Text(marker),
             OcrLine(marker, IntRect(0, 0, 10, 10), 0.9),
             IntentSpec("android.intent.action.VIEW", marker, marker),
-            StepResult(1, Tools.TAP, Outcome.AnotherScreen(marker), observation.table.entries.first(), marker, marker),
+            StepResult(1, Tools.TAP, Outcome.AnotherScreen(marker), observation.table.entries.first(), marker, marker, quoting = Quoting.OFF),
             Outcome.AnotherScreen(marker),
             Outcome.CheckFailed(marker),
             // Plan 7A's types, which carry the owner's words, Kestrel's lines, data and the model's checklist.

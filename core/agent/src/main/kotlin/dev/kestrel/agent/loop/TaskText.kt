@@ -8,6 +8,7 @@ import dev.kestrel.agent.goal.ChecklistRules
 import dev.kestrel.agent.goal.ChecklistText
 import dev.kestrel.agent.goal.ResumeNote
 import dev.kestrel.agent.goal.Steer
+import dev.kestrel.agent.memory.MemoryContext
 import dev.kestrel.agent.observe.ScreenText
 import dev.kestrel.safety.Redactor
 import dev.kestrel.safety.TaskAllowance
@@ -25,11 +26,12 @@ internal object TaskText {
 
     /**
      * The context of [task]: the test-mode note when [testMode] is on, the records block as it came (each of its parts was
-     * redacted once, when it entered its run), and [memory], redacted here; null when there is none. It never names the
-     * owner's agent-free apps (review B M6 of sub-project 5).
+     * redacted once, when it entered its run), and [memory]: its facts, redacted here, and its route notes, which
+     * `TaskMemory` redacted and marked already; null when there is none. It never names the owner's agent-free apps
+     * (review B M6 of sub-project 5).
      */
-    fun context(task: TaskRequest, testMode: Boolean, memory: String?, redactor: Redactor): Redacted? {
-        val parts = listOfNotNull(TEST_MODE_NOTE.takeIf { testMode }, task.conversation?.text, memory?.let(redactor::redact))
+    fun context(task: TaskRequest, testMode: Boolean, memory: MemoryContext?, redactor: Redactor): Redacted? {
+        val parts = listOfNotNull(TEST_MODE_NOTE.takeIf { testMode }, task.conversation?.text, memory?.facts?.let(redactor::redact), memory?.notes?.text)
         return parts.takeIf { it.isNotEmpty() }?.let { Redacted.kestrel(it.joinToString("\n\n")) }
     }
 

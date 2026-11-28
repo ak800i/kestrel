@@ -3,6 +3,7 @@ package dev.kestrel.agent.loop
 import dev.kestrel.agent.goal.Checklist
 import dev.kestrel.agent.goal.GoalPort
 import dev.kestrel.agent.goal.TraceEntry
+import dev.kestrel.agent.observe.Quoting
 import dev.kestrel.agent.observe.ScreenText
 import dev.kestrel.agent.port.AppsPort
 import dev.kestrel.agent.port.TaskLog
@@ -15,13 +16,16 @@ import kotlinx.coroutines.CancellationException
  * (through [TracingOwner]), each data tool's result, each app that a step acted in or opened whenever the run comes to it
  * from another app, and each new ledger line.
  * Every text is in its record's form, redacted once and with each vault value as its kind's words, so that no record holds
- * a placeholder (design 7.1). A failure of the goal's store is logged by its class through [log] and never ends the task.
+ * a placeholder (design 7.1), and without datamarking's marks ([quoting]): a later command marks the record by its own
+ * setting, and the search and the transcript read it (design D13 of sub-project 6). A failure of the goal's store is
+ * logged by its class through [log] and never ends the task.
  */
 internal class RunTrace(
     private val goal: GoalPort,
     private val apps: AppsPort,
     private val vault: Vault,
     private val redactor: Redactor,
+    private val quoting: Quoting,
     private val log: suspend (TaskLog.Kind, String) -> Unit,
 ) {
     // The app that the record names last, and how many of the ledger's lines it holds.
@@ -43,8 +47,9 @@ internal class RunTrace(
     /** The owner's answer: his words, a number, yes or no. */
     suspend fun answered(text: String) = traced(TraceEntry.Answered(recordText(text)))
 
-    /** A data tool's [result] of step [step] with its [items], as the model saw it, already redacted and quoted. */
-    suspend fun data(tool: String, step: Int, result: Redacted, items: Int) = traced(TraceEntry.Data(tool, step, vault.spoken(result.text), items))
+    /** A data tool's [result] of step [step] with its [items], as the model saw it, already redacted and quoted, without marks. */
+    suspend fun data(tool: String, step: Int, result: Redacted, items: Int) =
+        traced(TraceEntry.Data(tool, step, vault.spoken(quoting.unmarked(result.text)), items))
 
     /**
      * An app that an executed step acted in or opened, traced each time that the run comes to it from another app, so that

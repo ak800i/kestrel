@@ -5,6 +5,7 @@ import dev.kestrel.agent.Harness
 import dev.kestrel.agent.Screens
 import dev.kestrel.agent.observe.ObservationBuilder
 import dev.kestrel.agent.observe.ObservationInput
+import dev.kestrel.agent.observe.Quoting
 import dev.kestrel.agent.port.Gate
 import dev.kestrel.agent.port.OcrLine
 import dev.kestrel.agent.testing.ScriptedModel.Companion.call
@@ -21,7 +22,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CompletionCheckTest {
-    private val builder = ObservationBuilder(Redactor(Vault()), AgentFreeApps())
+    private val builder = ObservationBuilder(Redactor(Vault()), AgentFreeApps(), Quoting.OFF)
 
     private fun table(snapshot: ScreenSnapshot) = builder.build(ObservationInput(1, snapshot, "Kestrel fixtures")).table
 

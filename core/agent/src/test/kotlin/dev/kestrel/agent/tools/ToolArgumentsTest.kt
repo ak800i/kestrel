@@ -5,6 +5,7 @@ import dev.kestrel.agent.goal.ItemState
 import dev.kestrel.agent.observe.ObservationBuilder
 import dev.kestrel.agent.observe.ObservationInput
 import dev.kestrel.agent.observe.ObservationTable
+import dev.kestrel.agent.observe.Quoting
 import dev.kestrel.agent.observe.TestTree
 import dev.kestrel.agent.port.OcrLine
 import dev.kestrel.safety.AgentFreeApps
@@ -31,7 +32,7 @@ class ToolArgumentsTest {
         tree.add(200, "Send", clickable = true, className = "android.widget.Button")
         tree.add(1800, hint = "Message", editable = true, className = "android.widget.EditText")
         val ocr = listOf(OcrLine("Pay", IntRect(0, 1000, 200, 1100), 0.9))
-        ObservationBuilder(Redactor(vault), AgentFreeApps()).build(ObservationInput(1, tree.snapshot(), "Chat", ocr = ocr)).table
+        ObservationBuilder(Redactor(vault), AgentFreeApps(), Quoting.OFF).build(ObservationInput(1, tree.snapshot(), "Chat", ocr = ocr)).table
     }
 
     private fun parse(name: String, json: String): ParsedCall = ToolArguments.parse(name, Json.parseToJsonElement(json).jsonObject, table, vault)
@@ -146,7 +147,7 @@ class ToolArgumentsTest {
         val tree = TestTree("com.android.settings")
         tree.add(200, "Done", clickable = true, className = "android.widget.Button")
         tree.add(600, description = "Display brightness", className = "android.widget.SeekBar", slider = true, sliderPercent = 40)
-        val sliders = ObservationBuilder(Redactor(vault), AgentFreeApps()).build(ObservationInput(1, tree.snapshot(), "Settings")).table
+        val sliders = ObservationBuilder(Redactor(vault), AgentFreeApps(), Quoting.OFF).build(ObservationInput(1, tree.snapshot(), "Settings")).table
         fun parse(name: String, json: String) = ToolArguments.parse(name, Json.parseToJsonElement(json).jsonObject, sliders, vault)
 
         assertEquals(

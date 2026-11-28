@@ -1,0 +1,75 @@
+package dev.kestrel.agent.observe
+
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+/** Design D13 of sub-project 6: datamarking's quoting of untrusted text, and today's quoting with marking off. */
+class QuotingTest {
+    private val on = Quoting(marked = true)
+
+    @Test
+    fun withMarkingOffUntrustedTextIsQuotedAsBeforeAndKeepsAMark() {
+        assertEquals(ScreenText.quote("Say \"hi\"\tto Ana", 80), Quoting.OFF.untrusted("Say \"hi\"\tto Ana", 80) { it })
+        assertEquals(ScreenText.quoteWhole("sent \"it\" to Ana"), Quoting.OFF.quoteWhole("sent \"it\" to Ana"))
+        assertEquals("\"a\u02C6b c\"", Quoting.OFF.quote("a\u02C6b c", 80))
+        assertEquals("Kestrel fixtures", Quoting.OFF.bare("Kestrel fixtures", 80))
+        assertEquals("a\u02C6b", Quoting.OFF.unmarked("a\u02C6b"))
+    }
+
+    @Test
+    fun everyRunOfWhitespaceBecomesOneMarkAfterTheEscaping() {
+        assertEquals("\"Send\u02C6to\u02C6Ana\"", on.quote("Send to  Ana", 80))
+        // A tab is a space after the escaping, and a line break the two characters \n, which are no whitespace.
+        assertEquals("\"a\u02C6b\\nc\"", on.quote("a\tb\nc", 80))
+        // No-break, narrow no-break, figure and ideographic spaces are spaces too.
+        assertEquals("\"a\u02C6b\u02C6c\u02C6d\u02C6e\"", on.quote("a\u00A0b\u202Fc\u2007d\u3000e", 80))
+        assertEquals("\"Say\u02C6\\\"hi\\\"\"", on.quote("Say \"hi\"", 80))
+        assertEquals("Kestrel\u02C6fixtures", on.bare("Kestrel fixtures", 80))
+        // The cut comes before the marks, so a marked text is never longer than an unmarked one.
+        assertEquals("\"a\u02C6b…\"", on.quote("a b c d", 3))
+        assertEquals("\"" + "x\u02C6".repeat(99) + "x\"", on.quoteWhole("x ".repeat(99) + "x"))
+    }
+
+    @Test
+    fun aMarkInTheSourceIsRemovedBeforeTheRedactorReadsIt() {
+        val read = mutableListOf<String>()
+
+        val quoted = on.untrusted("Send\u02C6to\u02C6Ana now", 80) { read += it; it }
+
+        assertEquals(listOf("SendtoAna now"), read)
+        assertEquals("\"SendtoAna\u02C6now\"", quoted)
+        assertEquals("\"Send\u02C6to\u02C6Ana now\"", Quoting.OFF.untrusted("Send\u02C6to\u02C6Ana now", 80) { it })
+    }
+
+    @Test
+    fun aMarkedTextLeavesTheRequestWithASpaceForEachMark() {
+        assertEquals("typed into \"Send to Ana\"", on.unmarked("typed into \"Send\u02C6to\u02C6Ana\""))
+        assertEquals(Quoting.OFF.quote("Send to Ana", 80), on.unmarked(on.quote("Send to Ana", 80)))
+    }
+
+    @Test
+    fun aRecordedLabelIsMarkedOnlyInsideItsQuotesAndTheModelsArgumentsLoseTheirMarks() {
+        assertEquals("id \"Send\u02C6now\"", on.markQuoted("id \"Send now\""))
+        // An escaped quote does not close the label, and a run of spaces is one mark.
+        assertEquals("\"a\\\"\u02C6b\" (2)", on.markQuoted("\"a\\\"  b\" (2)"))
+        assertEquals("id \"Send now\"", Quoting.OFF.markQuoted("id \"Send now\""))
+        val arguments = buildJsonObject {
+            put("text", "I'm\u02C6\u02C6late")
+            putJsonArray("notes") { add(buildJsonObject { put("app", "Kestrel\u02C6fixtures") }) }
+            put("target", 3)
+        }
+
+        assertEquals(
+            buildJsonObject {
+                put("text", "I'm  late")
+                putJsonArray("notes") { add(buildJsonObject { put("app", "Kestrel fixtures") }) }
+                put("target", 3)
+            },
+            on.unmarkedArguments(arguments),
+        )
+        assertEquals(arguments, Quoting.OFF.unmarkedArguments(arguments))
+    }
+}

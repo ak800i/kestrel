@@ -249,7 +249,7 @@ internal class ScreenSteps(private val run: TaskRun) {
         val what = if (result.wrongApp) {
             "the share is no longer in the app that it opened"
         } else {
-            "the message field shows ${ScreenText.quote(run.redactor.redact(result.fieldText), ScreenText.VALUE_LIMIT)}, not the text that I typed"
+            "the message field shows ${run.quoting.untrusted(result.fieldText, ScreenText.VALUE_LIMIT) { run.redactor.redact(it) }}, not the text that I typed"
         }
         return Done(tool, Outcome.CheckFailed(what), entry, after = screen)
     }
@@ -356,7 +356,7 @@ internal class ScreenSteps(private val run: TaskRun) {
             done.after?.let { ScreenTree.frontWindow(it)?.packageName } == app.packageName
         if (!opened) return done
         val notes = run.recalled(null) { run.memory.notesFor(app.packageName) } ?: return done
-        return Done(done.tool, done.outcome, detail = done.detail, after = done.after, extra = Redacted.kestrel(notes), text = done.text, summary = done.summary, last = done.last, progress = done.progress)
+        return Done(done.tool, done.outcome, detail = done.detail, after = done.after, extra = notes, text = done.text, summary = done.summary, last = done.last, progress = done.progress)
     }
 
     suspend fun openLink(call: AgentCall): Done {
@@ -549,7 +549,7 @@ internal class ScreenSteps(private val run: TaskRun) {
     private fun pageName(action: String): String =
         action.substringAfterLast('.').removeSuffix("_SETTINGS").lowercase().replace('_', ' ')
 
-    private fun quoted(text: String): String = ScreenText.quote(run.redactor.redact(text), ScreenText.LABEL_LIMIT)
+    private fun quoted(text: String): String = run.quoting.untrusted(text, ScreenText.LABEL_LIMIT) { run.redactor.redact(it) }
 
     override fun toString(): String = "ScreenSteps"
 

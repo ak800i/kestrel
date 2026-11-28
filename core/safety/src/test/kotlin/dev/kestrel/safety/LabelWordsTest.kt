@@ -38,4 +38,12 @@ class LabelWordsTest {
         assertTrue(LabelWords.holdsWord("Prosledi", LabelWords.SHARE_START_WORDS))
         assertFalse(LabelWords.holdsWord("Shared albums", LabelWords.SHARE_START_WORDS))
     }
+
+    @Test
+    fun datamarkingsMarkInsideAWordDoesNotHideIt() {
+        // The model reads "S\u02C6end" as "Send" with datamarking on (design D13 of sub-project 6), so the check does too.
+        assertEquals(Category.SENDING, LabelWords.categoryOf("S\u02C6end"))
+        assertTrue(LabelWords.holds("Pa\u02C6y now", Category.PAYMENTS))
+        assertTrue(LabelWords.holdsWord("Sa\u02C6čuvaj", LabelWords.SAVE_WORDS))
+    }
 }

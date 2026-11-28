@@ -4,6 +4,7 @@ import dev.kestrel.agent.DataResultText
 import dev.kestrel.agent.observe.Observation
 import dev.kestrel.agent.observe.ObservationBuilder
 import dev.kestrel.agent.observe.ObservationInput
+import dev.kestrel.agent.observe.Quoting
 import dev.kestrel.agent.observe.ScreenText
 import dev.kestrel.agent.port.DataField
 import dev.kestrel.agent.port.DataLine
@@ -38,7 +39,7 @@ import org.junit.Test
 class ConversationTest {
     private val vault = Vault()
     private val redactor = Redactor(vault)
-    private val builder = ObservationBuilder(redactor, AgentFreeApps())
+    private val builder = ObservationBuilder(redactor, AgentFreeApps(), Quoting.OFF)
 
     private fun chat(title: String, vararg messages: String): ScreenSnapshot = ScreenBuilder.screen("com.viber.voip") {
         text(title, 100, viewId = "toolbar_title")
@@ -410,7 +411,7 @@ class ConversationTest {
             reply = call,
             results = listOf(ResultText("s", Tools.LIST_SMS, Redacted.kestrel("Result: list_sms → ok (1 items)."))),
             observedCall = "s",
-            data = DataResultText.of(sms, redactor),
+            data = DataResultText.of(sms, redactor, Quoting.OFF),
             summary = Redacted.kestrel("Step 1: list_sms → 1 items."),
         ))
 
@@ -427,7 +428,7 @@ class ConversationTest {
         }
         val first = observe(1, screen)
         val target = first.table.entries.single { it.label == "483920" }
-        val result = StepResult(1, Tools.LONG_PRESS, Outcome.TargetChanged, target = target, appLabel = "Messages")
+        val result = StepResult(1, Tools.LONG_PRESS, Outcome.TargetChanged, target = target, appLabel = "Messages", quoting = Quoting.OFF)
         val conversation = conversation(first)
         val observations = mutableListOf(first)
         for (step in 1..3) {

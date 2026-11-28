@@ -47,7 +47,7 @@ internal class Launches(private val run: TaskRun) {
         is CheckedLaunch.Judgement.LinkRefused -> Launch.Stop(Outcome.Refused(judgement.reason))
     }
 
-    private fun quoted(text: String): String = ScreenText.quote(run.redactor.redact(text), ScreenText.LABEL_LIMIT)
+    private fun quoted(text: String): String = run.quoting.untrusted(text, ScreenText.LABEL_LIMIT) { run.redactor.redact(it) }
 
     override fun toString(): String = "Launches"
 

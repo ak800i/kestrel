@@ -1,5 +1,7 @@
 package dev.kestrel.agent.memory
 
+import dev.kestrel.agent.loop.Redacted
+import dev.kestrel.agent.observe.Quoting
 import dev.kestrel.agent.observe.ScreenText
 import dev.kestrel.agent.port.AgentClock
 import dev.kestrel.agent.port.AppsPort
@@ -22,13 +24,16 @@ import java.util.Locale
  * the request names go into the context (at most 10), and those of an app that a tool opens go into that tool's result;
  * route notes are admitted only after a verified finish, with labels that the task's own steps acted on, and get a
  * strike when a task that saw them ends failed, unverified or stuck. Only facts of the kind `ALIAS` resolve names; the
- * notes of an app that is [closed] to the agent never reach a request. Nothing here is logged (D32 item 42).
+ * notes of an app that is [closed] to the agent never reach a request. A note's app label, step labels and version come
+ * from the screen and the app, so [quoting], the run's setting, marks them as every label of a request (design D13 of
+ * sub-project 6); the facts are the owner's own words and stay unmarked. Nothing here is logged (D32 item 42).
  */
 class TaskMemory(
     private val store: MemoryStore,
     private val apps: AppsPort,
     private val clock: AgentClock,
     private val redactor: Redactor,
+    private val quoting: Quoting,
     private val closed: (String) -> Boolean = { false },
 ) {
     private var facts: List<Fact> = emptyList()
@@ -48,29 +53,33 @@ class TaskMemory(
         launcher = apps.launcherApps().filter { !closed(it.packageName) }
     }
 
-    /** The per-task context (D3): the facts that the request names and the notes of the apps that it names, or null. */
-    suspend fun context(request: String): String? {
+    /**
+     * The per-task context (D3): the facts that the request names, which `TaskText.context` redacts with the context, and
+     * the notes of the apps that it names, redacted and marked here; null when there are neither.
+     */
+    suspend fun context(request: String): MemoryContext? {
         val words = Normalizer.words(request)
         used.clear()
         used += facts.filter { names(words, it.key) }.take(MAX_FACTS)
-        val parts = mutableListOf<String>()
-        if (used.isNotEmpty()) parts += "Facts the owner saved:\n" + used.joinToString("\n") { "- ${ScreenText.quoteWhole(it.key)} = ${ScreenText.quoteWhole(it.value)}" }
+        val saved = used.takeIf { it.isNotEmpty() }
+            ?.joinToString("\n", prefix = "Facts the owner saved:\n") { "- ${ScreenText.quoteWhole(it.key)} = ${ScreenText.quoteWhole(it.value)}" }
         val named = launcher.filter { names(words, it.label) }
         val notes = named.flatMap { app -> activeNotes(app).map { app to it } }.take(MAX_CONTEXT_NOTES)
-        if (notes.isNotEmpty()) {
-            notes.forEach { (_, note) -> shown += note.stored.packageName + "\n" + note.stored.path }
-            parts += NOTES_HEADER + "\n" + notes.joinToString("\n") { (app, note) -> line(app, note) }
-        }
-        return parts.takeIf { it.isNotEmpty() }?.joinToString("\n\n")
+        notes.forEach { (_, note) -> shown += note.stored.packageName + "\n" + note.stored.path }
+        val shownNotes = notes.takeIf { it.isNotEmpty() }?.let { Redacted.kestrel(NOTES_HEADER + "\n" + it.joinToString("\n") { (app, note) -> line(app, note) }) }
+        return if (saved == null && shownNotes == null) null else MemoryContext(saved, shownNotes)
     }
 
-    /** The active notes of [packageName] for a tool's result, when the context did not hold them (D22), or null. */
-    suspend fun notesFor(packageName: String): String? {
+    /**
+     * The active notes of [packageName] for a tool's result, when the context did not hold them (D22), or null; each line
+     * redacted and marked its own parts, so the text is never redacted again.
+     */
+    suspend fun notesFor(packageName: String): Redacted? {
         val app = launcher.firstOrNull { it.packageName == packageName } ?: return null
         val notes = activeNotes(app).filter { (it.stored.packageName + "\n" + it.stored.path) !in shown }.take(MAX_CONTEXT_NOTES)
         if (notes.isEmpty()) return null
         notes.forEach { shown += it.stored.packageName + "\n" + it.stored.path }
-        return redactor.redact(NOTES_HEADER + "\n" + notes.joinToString("\n") { line(app, it) })
+        return Redacted.kestrel(NOTES_HEADER + "\n" + notes.joinToString("\n") { line(app, it) })
     }
 
     /** The value that an alias gives [name], for `find_contact` ("mom = contact Mama" gives "Mama") and `navigate`. */
@@ -141,12 +150,15 @@ class TaskMemory(
         .filter { it.active && it.strikes < MAX_STRIKES }
         .mapNotNull { note -> RouteNote.parse(note.path)?.let { ShownNote(note, it) } }
 
+    // A note's line. Its app label, step labels and version are the screen's and the app's words: each is redacted first,
+    // then quoted, escaped and marked as every label of a request is (design D13 of sub-project 6).
     private fun line(app: LauncherApp, note: ShownNote): String {
-        val version = note.stored.version?.takeIf { it != app.versionName }?.let { " (written for version ${ScreenText.quote(it, ScreenText.LABEL_LIMIT)})" }.orEmpty()
-        // Each label is screen text, quoted and escaped as every label of a request is.
-        val path = note.steps.joinToString(" → ") { step -> step.label?.let { "${step.verb} ${ScreenText.quote(it, ScreenText.LABEL_LIMIT)}" } ?: step.verb }
-        return "- ${ScreenText.quote(app.label, ScreenText.LABEL_LIMIT)}: $path$version"
+        val version = note.stored.version?.takeIf { it != app.versionName }?.let { " (written for version ${quoted(it)})" }.orEmpty()
+        val path = note.steps.joinToString(" → ") { step -> step.label?.let { "${step.verb} ${quoted(it)}" } ?: step.verb }
+        return "- ${quoted(app.label)}: $path$version"
     }
+
+    private fun quoted(text: String): String = quoting.untrusted(text, ScreenText.LABEL_LIMIT) { redactor.redact(it) }
 
     private fun appFor(name: String): LauncherApp? =
         launcher.firstOrNull { it.packageName == name } ?: (NamePick.pick(name, launcher, { it.label }, { false }) as? Pick.One)?.item
@@ -177,4 +189,13 @@ class TaskMemory(
         private fun decide(spoken: String, key: String): Boolean =
             LabelMatcher.decide(spoken, listOf(MatchCandidate("key", listOf(key))), Strictness.STRICT) is MatchDecision.Found
     }
+}
+
+/**
+ * The memory's part of a task's context (design D3 and D22): [facts], the owner's saved facts that the request names, his
+ * own words, which `TaskText.context` redacts; and [notes], the route notes of the apps that it names, which `TaskMemory`
+ * redacted and marked already. toString prints only lengths (D25).
+ */
+class MemoryContext(val facts: String?, val notes: Redacted?) {
+    override fun toString(): String = "MemoryContext(facts=${facts?.length ?: 0} chars, notes=${notes?.text?.length ?: 0} chars)"
 }

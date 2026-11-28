@@ -1,5 +1,6 @@
 package dev.kestrel.agent.loop
 
+import dev.kestrel.agent.observe.Quoting
 import dev.kestrel.agent.observe.ScreenText
 import dev.kestrel.agent.observe.TableEntry
 import dev.kestrel.agent.tools.Tools
@@ -9,42 +10,47 @@ import dev.kestrel.screen.model.ScreenSnapshot
 import dev.kestrel.screen.model.ScreenTitle
 import dev.kestrel.screen.model.ScreenTree
 
-/** What a step did, computed by code (design D6 of sub-project 5); [words] is its form in the result line. */
+/**
+ * What a step did, computed by code (design D6 of sub-project 5); [words] is its form in the result line, whose quoted
+ * text the run's [Quoting] marks with datamarking (design D13 of sub-project 6). The step's [StepResult] holds the one
+ * `Quoting`, so an outcome holds none.
+ */
 sealed interface Outcome {
-    val words: String
+    fun words(quoting: Quoting): String
 
     /** The form in the `Last:` line, which leaves out another screen's title. */
-    val short: String get() = words
+    fun short(quoting: Quoting): String = words(quoting)
 
     /** [title] is the new observation's title, already redacted, which the loop fills in; it is quoted here. */
     data class AnotherScreen(val title: String?) : Outcome {
-        override val words: String get() = "another screen" + (title?.let { ": " + ScreenText.quote(it, StepResult.LABEL_CUT) } ?: "")
-        override val short: String get() = "another screen"
+        override fun words(quoting: Quoting): String = "another screen" + (title?.let { ": " + quoting.quote(it, StepResult.LABEL_CUT) } ?: "")
+
+        override fun short(quoting: Quoting): String = "another screen"
 
         override fun toString(): String = "AnotherScreen(title=${title?.length ?: 0} chars)"
     }
 
     data object TargetChanged : Outcome {
-        override val words: String get() = "the target changed"
+        override fun words(quoting: Quoting): String = "the target changed"
     }
 
     data object ChangedElsewhere : Outcome {
-        override val words: String get() = "the screen changed elsewhere"
+        override fun words(quoting: Quoting): String = "the screen changed elsewhere"
     }
 
     data object NothingChanged : Outcome {
-        override val words: String get() = "nothing changed"
+        override fun words(quoting: Quoting): String = "nothing changed"
     }
 
     /** [reason] is Kestrel's sentence, which may quote the model's app name or an app's label; its own full stop goes. */
     data class Failed(val reason: String) : Outcome {
-        override val words: String get() = "failed: ${reason.trimEnd('.')}"
+        override fun words(quoting: Quoting): String = "failed: ${reason.trimEnd('.')}"
 
         override fun toString(): String = "Failed(reason=${reason.length} chars)"
     }
 
     data object Uncertain : Outcome {
-        override val words: String get() = "uncertain"
+        override fun words(quoting: Quoting): String = "uncertain"
     }
 
     /**
@@ -52,41 +58,41 @@ sealed interface Outcome {
      * sub-project 6): only a slider that moved is progress.
      */
     data class SliderAt(val percent: Int?, val moved: Boolean) : Outcome {
-        override val words: String get() = percent?.let { "it shows $it %" } ?: "it shows no value"
+        override fun words(quoting: Quoting): String = percent?.let { "it shows $it %" } ?: "it shows no value"
     }
 
     /** [reason] is Kestrel's sentence, which may quote the model's app name or an app's label; its own full stop goes. */
     data class Refused(val reason: String) : Outcome {
-        override val words: String get() = "refused: ${reason.trimEnd('.')}"
+        override fun words(quoting: Quoting): String = "refused: ${reason.trimEnd('.')}"
 
         override fun toString(): String = "Refused(reason=${reason.length} chars)"
     }
 
     /** [what] is Kestrel's sentence with the field's text already redacted, quoted and escaped (design D14). */
     data class CheckFailed(val what: String) : Outcome {
-        override val words: String get() = "check failed: $what"
+        override fun words(quoting: Quoting): String = "check failed: $what"
 
         override fun toString(): String = "CheckFailed(what=${what.length} chars)"
     }
 
     data class DataOk(val count: Int) : Outcome {
-        override val words: String get() = "ok (${items(count)})"
+        override fun words(quoting: Quoting): String = "ok (${items(count)})"
     }
 
     data object DataEmpty : Outcome {
-        override val words: String get() = "empty"
+        override fun words(quoting: Quoting): String = "empty"
     }
 
     data object PermissionRefused : Outcome {
-        override val words: String get() = "permission refused"
+        override fun words(quoting: Quoting): String = "permission refused"
     }
 
     data object Answered : Outcome {
-        override val words: String get() = "answered"
+        override fun words(quoting: Quoting): String = "answered"
     }
 
     data object NoAnswer : Outcome {
-        override val words: String get() = "no answer"
+        override fun words(quoting: Quoting): String = "no answer"
     }
 
     companion object {
@@ -161,7 +167,9 @@ object Changes {
  * step later, and the `Last:` line of the next observation. The target is named by the label that the observation
  * showed ([TableEntry.shownLabel], already redacted, quoted and escaped), never by its number; [appLabel] is the front
  * app's launcher label, and [detail] is a data tool's short argument text, what an `open_*` tool opened, or the direction
- * of a `scroll` or `swipe`, already redacted; both are escaped here. The texts depend only on the step's data.
+ * of a `scroll` or `swipe`, already redacted; both are escaped here, and [quoting] marks the app's label with datamarking
+ * (design D13 of sub-project 6). The detail stays unmarked: it holds the model's own words or the launcher label that
+ * Kestrel resolved for them, which the next observation's header shows marked. The texts depend only on the step's data.
  */
 data class StepResult(
     val step: Int,
@@ -170,17 +178,18 @@ data class StepResult(
     val target: TableEntry? = null,
     val appLabel: String? = null,
     val detail: String? = null,
+    val quoting: Quoting,
 ) {
     /**
      * "Result: tapped "Send" (Button) → another screen: "Ana Petrović"."; a data tool's result names its step, which
      * `finish` cites as evidence (D21): "Result (step 5): list_events … → ok (2 items)."
      */
-    fun resultLine(): String = (if (outcome is Outcome.DataOk) "Result (step $step): " else "Result: ") + "${action()} → ${outcome.words}."
+    fun resultLine(): String = (if (outcome is Outcome.DataOk) "Result (step $step): " else "Result: ") + "${action()} → ${outcome.words(quoting)}."
 
     /** "Step 3: tapped "Send" (Button) in Viber → another screen: "Ana Petrović"."; at most 160 characters. */
     fun summary(): String {
-        val app = appLabel?.trim()?.takeIf { it.isNotEmpty() && tool !in DATA_TOOLS }?.let { " in " + ScreenText.escape(ScreenText.cut(it, LABEL_CUT)) }.orEmpty()
-        val result = if (outcome is Outcome.DataOk) Outcome.items(outcome.count) else outcome.words
+        val app = appLabel?.trim()?.takeIf { it.isNotEmpty() && tool !in DATA_TOOLS }?.let { " in " + quoting.bare(it, LABEL_CUT) }.orEmpty()
+        val result = if (outcome is Outcome.DataOk) Outcome.items(outcome.count) else outcome.words(quoting)
         val line = "Step $step: ${action()}$app → $result."
         if (line.length <= SUMMARY_LIMIT) return line
         // A cut inside quoted text closes the quote, so that the next line can never read as screen text.
@@ -189,7 +198,7 @@ data class StepResult(
     }
 
     /** "tapped "Send" (Button) → another screen" */
-    fun lastLine(): String = "${action()} → ${outcome.short}"
+    fun lastLine(): String = "${action()} → ${outcome.short(quoting)}"
 
     private fun action(): String {
         val verb = VERBS[tool] ?: tool

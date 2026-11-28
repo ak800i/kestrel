@@ -1,0 +1,13 @@
+Observation 4 · App: Viber (com.viber.voip) · Screen: "AnaˆPetrović" · Keyboard: shown · Focus: [9]
+Last: tapped "AnaˆPetrović" (ViewGroup) → another screen
+[1] ImageButton "Navigateˆup" @top-left
+[2] ImageButton "Call" @top-right
+[3] Text "AnaˆPetrović" @top
+[4] Text "online" @top
+[5] List "Messages" scroll up (more above) @middle
+[6] ViewGroup "HiˆAna,ˆareˆweˆstillˆonˆforˆtomorrow?ˆ·ˆ10:02" @top
+[7] ViewGroup "YourˆViberˆcode:ˆ[OTP_1]ˆ·ˆ10:05" @middle
+[8] ImageButton id "attach" @bottom-left
+[9] EditText hint "Typeˆaˆmessage…" value "" focused @bottom
+[10] ImageButton "Send" @bottom-right
+Notifications: hidden (1 showing; use list_notifications)
