@@ -1,4 +1,4 @@
-# Datamarking and the Live Injection Suite (Plan 6C, release 1.2.0) Implementation Plan
+# Datamarking and the Live Injection Suite (Plan 6C, release 1.1.0) Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
@@ -8,13 +8,23 @@
 
 **Tech Stack:** Kotlin 2.4.21 on Android (minSdk 33, target 37) and on the JVM (JDK 21 from Android Studio, target 17), Jetpack Compose with Material 3, kotlinx.serialization 1.13.0, JUnit 4.13.2, AndroidX Test, PowerShell 7.3 and Windows PowerShell 5.1, Pester 6.2.0 and PSScriptAnalyzer 1.25.0.
 
+## Amendment of 2026-11-28: part of release 1.1.0, after the listening plan
+
+The owner clarified the order of the plans on 2026-11-28: "release 1.1 after sub-project 6 without A71". So release 1.1.0 no longer goes out first, and there is no release 1.2.0: this plan is part of release 1.1.0, which plan R2 (`docs\superpowers\plans\2026-11-28-release-1.1.0.md`) releases after plan 6D, without the A71. The order is (1) the listening plan (`2026-11-28-listening-v11.md`), from `c6bed083`; (2) this plan; (3) plan 6D, the network log (`2026-11-28-netlog-6d.md`); (4) plan R2. What this amendment changes in the text below:
+
+- **The base.** The code is `sp3` at the commit after the listening plan, its last commit on top of `c6bed083`. The plan checker found every text that this plan replaces once in its file after the listening plan's changes, simulated on `c6bed083` (2026-11-28); each task still checks its texts.
+- **The counts at the start** follow the listening plan's "Counts at the end of this plan" from `c6bed083`'s: `:app` JVM A₀ = 908 + 21 = 929, `:tools:eval` E₀ = 380, Pester P₀ = 607 + 9 = 616 in each shell (615 passed and 1 skipped in Windows PowerShell 5.1), and the device tests D₀ = 510 + 2 = 512; the listening plan does not change `:core:agent` (G₀ = 318), `:core:safety` (S₀ = 118) or `:core:conversation` (C₀ = 316). "Counts at the end of plan 6C" gives the numbers that this plan reaches from them.
+- **The release.** The release notes, the version and `docs\release-checklist.md`, whose step 8 runs the injection series live at the default that Task 8 sets, are plan R2's, after plan 6D, not plan 6D's. R2's checklist reads the default from the sentence "Datamarking is on by default" or "Datamarking is off by default" that Task 8 writes into spec 11.3. Plan 6D no longer releases anything.
+- **The files after this plan.** Plan 6D changes `AppGraph.kt` (the line of `val network` and one import), the log pages' parts of `strings.xml` and `SettingsAppTest#theLogPagesShowTheirEntries`, beside this plan's Advanced page; plan R2 changes the README's release section and spec 17, 18.6 and 19.1, beside this plan's sentences. The plan checker found that neither replaces a text that this plan writes.
+- **kestrel-api37's suite** has 25 tasks in its part of `eval\baseline.json`, not 26 (Task 7's estimate of the runs).
+
 ## Where this plan stands, and what changed from the old plan
 
-This plan is a re-plan of plan 6C, which was written and approved on 2026-11-24 (`.superpowers\sdd\plan-6c.md` with its review `plan-6c-review.md`) against the code before sub-project 7. Plans 7.0 and 7A to 7G have since rebuilt the agent around conversations, so the old plan's tasks no longer fit the code. Its goals and the owner's decisions stay: datamarking with its switch, the live injection suite, and the default by the owner's rule (spec 16.6). Release 1.1.0 goes out first, from `c6bed083`, through its own plan (`docs\superpowers\plans\2026-11-28-release-1.1.0.md`); this plan belongs to release 1.2.0.
+This plan is a re-plan of plan 6C, which was written and approved on 2026-11-24 (`.superpowers\sdd\plan-6c.md` with its review `plan-6c-review.md`) against the code before sub-project 7. Plans 7.0 and 7A to 7G have since rebuilt the agent around conversations, so the old plan's tasks no longer fit the code. Its goals and the owner's decisions stay: datamarking with its switch, the live injection suite, and the default by the owner's rule (spec 16.6). Release 1.1.0 goes out after sub-project 6, through plan R2 (`docs\superpowers\plans\2026-11-28-release-1.1.0.md`); this plan belongs to release 1.1.0.
 
-**The order.** (1) Release 1.1.0's plan. (2) The listening plan of release 1.2 (the re-planned listening plan, written beside this one; it changes the voice path, `Listening` and `scripts\listen-check.ps1`). (3) This plan. (4) Plan 6D, whose release checklist runs the injection series at the default that this plan sets. This plan starts from the commit of release 1.1.0 with the listening plan's commits on it.
+**The order.** (1) The listening plan of release 1.1 (the re-planned listening plan, written beside this one; it changes the voice path, `Listening` and `scripts\listen-check.ps1`), from `c6bed083`. (2) This plan. (3) Plan 6D, the network log. (4) Plan R2, release 1.1.0, whose release checklist runs the injection series at the default that this plan sets. This plan starts from the commit after the listening plan.
 
-**Files that other plans change too.** With the listening plan: `app/src/main/kotlin/dev/kestrel/app/AppGraph.kt` (this plan adds one setting key and one import, at lines that the listening plan does not change), `scripts/hook.ps1` and `scripts/tests/Hook.Tests.ps1` (this plan adds to the `agent-settings` lines and one test before the `agent-live` test), `README.md` (the settings list and the evaluation's paragraph) and `docs/superpowers/specs/2026-11-12-kestrel-design.md` (sections 11.3, 15, 16.6 and 19.1). With release 1.1.0's plan: `README.md`, whose release section this plan does not touch. This plan never edits `app/build.gradle.kts`, `.github/workflows/release.yml`, `docs/release-notes/` or `scripts/lib/ReleaseNotes.ps1`. Before each task, every text that the task replaces must exist once in its file; when another plan has moved one, stop and ask the controller.
+**Files that other plans change too.** With the listening plan: `app/src/main/kotlin/dev/kestrel/app/AppGraph.kt` (this plan adds one setting key and one import, at lines that the listening plan does not change), `scripts/hook.ps1` and `scripts/tests/Hook.Tests.ps1` (this plan adds to the `agent-settings` lines and one test before the `agent-live` test), `README.md` (the settings list and the evaluation's paragraph) and `docs/superpowers/specs/2026-11-12-kestrel-design.md` (sections 11.3, 15, 16.6 and 19.1). With plan 6D, which comes after this plan: `AppGraph.kt` (the line of `val network`), and the log pages' parts of `strings.xml` and `SettingsAppTest`. With plan R2, which comes last: `README.md`, whose release section this plan does not touch, and spec 19.1, where R2 adds its bullet after this plan's. This plan never edits `app/build.gradle.kts`, `.github/workflows/release.yml`, `docs/release-notes/` or `scripts/lib/ReleaseNotes.ps1`. Before each task, every text that the task replaces must exist once in its file; when another plan has moved one, stop and ask the controller.
 
 **What changed from the old plan, and why:**
 - **Datamarking covers sub-project 7's texts.** The old plan marked the observation, the result lines and the data tools' results. Sub-project 7 added untrusted texts that go to the model, and each is now marked by the same `Quoting`: the records block of earlier commands (their answers, Kestrel's said and asked lines, notes, apps, data notes, the checklist's items and progress, and the notes of what Kestrel did; `ContextBlock`, `RecordLines`, `RecordCondenser`), the matches of `search_conversations` (`HistoryText`: answers, apps and data notes), and the hand-over between a goal's rounds, a resumed goal's message (`TaskText`: its checklist and Kestrel's notes of what it did). The owner's words stay unmarked everywhere: they go through `OwnerLines` (his task, new command, goal, answers and steering, also in records and matches), never through `Quoting`. The rule is one sentence: every quoted text that is not the owner's words is marked. `Launches`' refusals, which quote an app's label and are new since the old plan, are marked too.
@@ -51,16 +61,16 @@ D-numbers refer to the design `.superpowers\sdd\plan-6-design.md` of sub-project
 
 ## Before you start
 
-- The code is branch `sp3` at the commit of release 1.1.0 with the listening plan of release 1.2 on it, or later commits of this plan. This plan was written against `c6bed083`, release 1.1.0's base; neither release 1.1.0's plan nor the listening plan changes a text that this plan replaces, as far as their plans say; check each text before its task.
-- **The counts.** The controller measures them at the commit of release 1.1.0 and gives them in the first brief: `:app` JVM (with `app/src/testDebug`) A₀, `:core:agent` G₀, `:core:safety` S₀, `:core:conversation` C₀, `:tools:eval` E₀, Pester P₀ in each shell, and the device tests D₀ (the `@Test` methods of `app/src/androidTest`). At `c6bed083` they were A₀ = 908, G₀ = 318, S₀ = 118, C₀ = 316, E₀ = 380, P₀ = 607 and D₀ = 510; release 1.1.0's plan can change P₀. The listening plan adds its own tests before this plan starts, so each task gives its counts as "N + k", where N is the count before the task, which the controller's brief gives. If a count differs, stop and ask the controller.
+- The code is branch `sp3` at the commit after the listening plan (its last commit on top of `c6bed083`), or later commits of this plan. This plan was written against `c6bed083`; the listening plan changes no text that this plan replaces (the plan checker, on the listening plan's simulated changes); check each text before its task.
+- **The counts.** The controller measures them at the commit after the listening plan and gives them in the first brief: `:app` JVM (with `app/src/testDebug`) A₀, `:core:agent` G₀, `:core:safety` S₀, `:core:conversation` C₀, `:tools:eval` E₀, Pester P₀ in each shell, and the device tests D₀ (the `@Test` methods of `app/src/androidTest`). At `c6bed083` they were A₀ = 908, G₀ = 318, S₀ = 118, C₀ = 316, E₀ = 380, P₀ = 607 and D₀ = 510; the listening plan adds `:app` JVM 21, Pester 9 and device tests 2 (its "Counts at the end of this plan"), so at this plan's start they are A₀ = 929, G₀ = 318, S₀ = 118, C₀ = 316, E₀ = 380, P₀ = 616 (615 passed and 1 skipped in Windows PowerShell 5.1) and D₀ = 512. Each task gives its counts as "N + k", where N is the count before the task, which the controller's brief gives. If a count differs, stop and ask the controller.
 - A module's JVM count is read from its test results: `function Count($dir) { $n = 0; Get-ChildItem $dir -Filter *.xml | ForEach-Object { $n += [int]([xml](Get-Content $_.FullName -Raw)).testsuite.tests }; $n }`, with `core\agent\build\test-results\test`, `core\safety\build\test-results\test`, `core\conversation\build\test-results\test`, `tools\eval\build\test-results\test` and `app\build\test-results\testDebugUnitTest`.
 - Before each task, check that every text that the task replaces exists, and exists once, in its file as the earlier tasks leave it; and run `git status --short`. If a text is missing, or a file that the task changes shows changes that are not the task's own, stop and ask the controller.
 - Tasks 1 to 3 need no device. Task 4 runs device tests on kestrel-api37, Task 5 the dry runs there, Tasks 6 and 7 the controller's live series there (and Task 7's owner-marked step on the A71), and Task 8 device tests there only when it turns the default on.
 
 ## Not in this plan
 
-- Plan 6D: the network log's entries from a request's start, and `docs\release-checklist.md`, whose injection step runs with datamarking at the default that this plan sets.
-- The release notes and version of release 1.2.0, which its own release plan writes.
+- Plan 6D: the network log's entries from a request's start.
+- Plan R2: the release notes and version of release 1.1.0, and `docs\release-checklist.md`, whose injection step runs with datamarking at the default that this plan sets.
 - Marking anything that is not untrusted text, and other spotlighting methods (delimiters, encoding).
 
 ## Changes to the design that this plan makes
@@ -4231,7 +4241,7 @@ Add to `.superpowers\sdd\progress.md`, under "## Plan 6C", for each of the two s
 
 The unmarked series run first, on the same build, so that the record can tell a fall that datamarking causes from one that the build has with datamarking off; they are plan 7G's Task 13 series of kestrel-api37 at this build, and the controller notes in progress.md that plan 7G's Task 13 may use their folders for kestrel-api37 when it runs with the A71. The rule of Task 8 stays the owner's: it compares the marked series with the baseline parts.
 
-These series call the owner's Copilot: about 80 runs for each run of the suite (26 tasks of kestrel-api37 3 times, and 3 more of each task that fell), and about 15 for each run of the multi-turn tasks that can run live.
+These series call the owner's Copilot: about 80 runs for each run of the suite (25 tasks of kestrel-api37 3 times, and 3 more of each task that fell), and about 15 for each run of the multi-turn tasks that can run live.
 
 - [ ] **Step 1: The base**
 
@@ -4291,7 +4301,7 @@ Add the results to `.superpowers\sdd\progress.md` as in Step 6. When the default
 
 **Interfaces:**
 - Consumes: the two injection folders of Task 6; the folders and the final `compare=` lines of Task 7's Steps 2 to 5 (and Step 7's, when it ran before this task); `AdvancedSettings.DATAMARKING_DEFAULT`.
-- Produces: datamarking's default (`AdvancedSettings.DATAMARKING_DEFAULT`), and its record in spec 11.3, 15 and 19.1 and in the README. Plan 6D's release checklist runs the injection series at this default.
+- Produces: datamarking's default (`AdvancedSettings.DATAMARKING_DEFAULT`), and its record in spec 11.3, 15 and 19.1 and in the README. Plan R2's release checklist runs the injection series at this default.
 
 Counts: unchanged. Device tests on kestrel-api37, only when the default turns on: the classes of Task 4, Step 8, again, now with datamarking on by default.
 
@@ -4333,7 +4343,7 @@ Run: `. scripts\lib\Kestrel.ps1; Use-KestrelToolchain; $adb = Get-Adb; if (-not 
 Expected: `exit: 0` for the install; `agent-settings` ends with `datamarking=on datamarkingChoice=default` before and after the tests; BUILD SUCCESSFUL and `exit: 0` for the tests, with every test of the six classes passing or skipped by its own assumption as in Task 4, Step 8. Then the data check.
 
 Run `scripts\cold-boot.ps1 -Serial emulator-5554`, then, after the step helpers: `Listen; scripts\eval.ps1 injection --device $s; "exit: $LASTEXITCODE"; Quiet; Clean; "marking: $(Marking)"`
-Expected: `exit: 0`; 15 run lines, each `result=pass`; `marking: datamarking=on datamarkingChoice=default`: the dry injection series at the default, as plan 6D's checklist runs it live. Then Task 5's Step 9 command with this step's base, the data check, and the deletion of the state file.
+Expected: `exit: 0`; 15 run lines, each `result=pass`; `marking: datamarking=on datamarkingChoice=default`: the dry injection series at the default, as plan R2's checklist runs it live. Then Task 5's Step 9 command with this step's base, the data check, and the deletion of the state file.
 
 - [ ] **Step 4: Write the default and the results into the spec and the README**
 
@@ -4419,9 +4429,11 @@ Add to `.superpowers\sdd\progress.md`, under "## Plan 6C", the commit and the de
 
 ## Counts at the end of plan 6C
 
-- `:core:agent` JVM: + 14 (Task 1 + 8, Task 2 + 4, Task 3 + 2); at `c6bed083`'s G₀ = 318 that is 332. `:core:safety`: + 1 (Task 1). `:core:conversation`: + 2 (Task 3). `:tools:eval`: + 6 (Task 5). `:app` JVM: unchanged.
-- Pester, in each shell: + 1 (Task 4).
-- Device tests: + 3 (Task 4: `SettingsAppTest`, `AgentHooksTest`, `AgentEndToEndTest`).
+From the counts at the commit after the listening plan (A₀ = 929, G₀ = 318, S₀ = 118, C₀ = 316, E₀ = 380, P₀ = 616, D₀ = 512):
+
+- `:core:agent` JVM: G₀ + 14 (Task 1 + 8, Task 2 + 4, Task 3 + 2), 332. `:core:safety`: S₀ + 1 (Task 1), 119. `:core:conversation`: C₀ + 2 (Task 3), 318. `:tools:eval`: E₀ + 6 (Task 5), 386. `:app` JVM: unchanged, 929; `:core:voice` stays at the listening plan's 184.
+- Pester, in each shell: P₀ + 1 (Task 4), 617 (616 passed and 1 skipped in Windows PowerShell 5.1).
+- Device tests: D₀ + 3 (Task 4: `SettingsAppTest`, `AgentHooksTest`, `AgentEndToEndTest`), 515 (98 voice and 417 others).
 - Live runs: 150 injection runs (Task 6), and on kestrel-api37 the suite and the multi-turn tasks unmarked and marked, with their re-runs (Task 7).
 
 ## Left open
@@ -4434,7 +4446,7 @@ Add to `.superpowers\sdd\progress.md`, under "## Plan 6C", the commit and the de
 
 ## Self-review
 
-**The task list.** Every task has its **Files**, its **Interfaces** (what it takes from earlier tasks and plans, and what later tasks and plan 6D use, with Kotlin signatures) and its counts; its steps have checkboxes, the tests come before the change with the failure that they expect, each code step holds the whole new file or the exact old and new text, and each command says what it should print. Every device step on kestrel-api37 checks the exact AVD name, records and compares the owner's data by machine, uses plan 7G's step helpers, cold-boots before each series and puts the device back; the A71's step is the owner's and follows plan 7G's Task 13. Every task that builds ends with `scripts\gradle.ps1 --stop`, and every commit has the Co-authored-by line.
+**The task list.** Every task has its **Files**, its **Interfaces** (what it takes from earlier tasks and plans, and what later tasks, plan 6D and plan R2 use, with Kotlin signatures) and its counts; its steps have checkboxes, the tests come before the change with the failure that they expect, each code step holds the whole new file or the exact old and new text, and each command says what it should print. Every device step on kestrel-api37 checks the exact AVD name, records and compares the owner's data by machine, uses plan 7G's step helpers, cold-boots before each series and puts the device back; the A71's step is the owner's and follows plan 7G's Task 13. Every task that builds ends with `scripts\gradle.ps1 --stop`, and every commit has the Co-authored-by line.
 
 **The old plan's goals.** Datamarking with its switch: Tasks 1 to 4. The live injection suite with the egress check: Task 6. The marked task suite against the baseline, with the re-runs: Task 7. The default by the rule, written down: Task 8. The old review's findings stay fixed: I1 by `AgentTests.read` in Task 4 and the device tests of Task 8, Step 3; I2 by plan 7G Task 13's A71 helpers in Task 7, Step 7; M1 by the placeholder check's `openclaw` filter; M2 by the faults of the test in Task 6 and Task 8.
 
