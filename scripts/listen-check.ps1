@@ -43,22 +43,25 @@
 #   start     three starts through the hook with the accessibility service on, each timed on the device's own clock
 #             (scripts\hook.ps1 voice-times): from the hook's start to listening and to the end of the engines' loads,
 #             with Kestrel's PSS once they have loaded (design spec, section 8.5). Kestrel hears only the silent clip
-#             microphone meanwhile. The check fails when listening did not come before the engines had loaded
+#             microphone meanwhile. Kestrel listens once its speech detector and keyword spotter have loaded, seconds
+#             before its recogniser and its voice, so the check fails when any start listened less than 500 ms before
+#             its engines had all loaded, as a Kestrel that listens only after every engine has loaded does
 #   memory    Kestrel's process ends with 'am crash' while Kestrel is off and starts again for the accessibility
 #             service, which gives the PSS of a new process. Then, with Kestrel's purge of the allocator after Off
 #             turned off for that process (scripts\hook.ps1 voice-memory -Auto false), five starts through the hook,
 #             each turned off again, with Kestrel's PSS and native heap 5 s after each Off; then one purge
 #             (voice-memory -Purge), the same values after it, and the automatic purge on again. The check fails when
-#             the last Off kept more than 150 MB above the new process and the purge left more than 150 MB too (design
-#             spec, sections 5.3 and 8.5). Kestrel hears only the silent clip microphone meanwhile. Android does not
-#             restart an app that crashed twice within 2 minutes, so the check first waits until 2 minutes have passed
-#             since the restart check's crash, and the role check waits again
+#             Kestrel's process changed or its automatic purge was not off after an Off or the purge, when the allocator
+#             refused the purge, and when the last Off kept more than 150 MB above the new process and the purge left
+#             more than 150 MB too (design spec, sections 5.3 and 8.5). Kestrel hears only the silent clip microphone
+#             meanwhile. Android does not restart an app that crashed twice within 2 minutes, so the check first waits
+#             until 2 minutes have passed since the last crash of the run (the restart check's)
 #   role      last, with Kestrel as the holder of the assistant role and its accessibility service off: the role alone
 #             lets the hook start listening with Kestrel in the background, without silencing, and after 'am crash'
 #             listening comes back once the assistant service is ready (design spec, sections 8.5 and 8.6). Without
-#             -Reboot, the check first waits until 2 minutes have passed since the restart check's crash. The holders
-#             of the role and the settings assistant, voice_interaction_service and voice_recognition_service are put
-#             back afterwards.
+#             -Reboot, the check first waits until 2 minutes have passed since the last crash of the run (the restart
+#             or the memory check's). The holders of the role and the settings assistant, voice_interaction_service and
+#             voice_recognition_service are put back afterwards.
 #   reboot    with -Reboot: listening comes back after a reboot. On a phone, the script runs 'adb reboot'. On an
 #             emulator, 'adb reboot' has crashed or frozen this computer's emulator in about half of the runs, also soon
 #             after a cold boot, so the script instead closes it through Stop-KestrelEmulator ('sync' in Android, then
@@ -76,13 +79,16 @@
 # While it runs, it grants Kestrel the microphone and notification permissions, replaces the list of enabled
 # accessibility services, sets the target of the accessibility shortcut, opens the notification shade for the
 # notification check, takes Kestrel off the power-save allowlist during the notification check, puts Kestrel's tile first
-# in Quick Settings and opens the panel for the tile check, and makes
-# Kestrel the assistant for the role check. On an emulator, it also grants Kestrel the permission to read the phone
-# state, takes away its permission to answer calls until the call check needs it, turns on "Commands during a call"
-# during the call, and turns the swipe lock screen on during the call check.
-# Afterwards, also when it fails or is interrupted, it turns Kestrel off, closes the panel and puts back the tiles, the
-# assistant role, "Commands during a call", the accessibility settings, the power-save allowlist, the lock screen and the
-# permissions, deletes the calls that it made from the call log, and deletes the dump of the screen. When Kestrel's
+# in Quick Settings and opens the panel for the tile check, gives Kestrel the silent clip microphone for the start and
+# memory checks, turns Kestrel's purge after Off off for the memory check, and makes Kestrel the assistant for the role
+# check. On an emulator, it also grants Kestrel the permission to read the phone state, takes away its permission to
+# answer calls until the call check needs it, turns on "Commands during a call" during the call, and turns the swipe lock
+# screen on during the call check.
+# Afterwards, also when it fails or is interrupted, it turns Kestrel off, gives Kestrel its own microphone back, turns its
+# purge after Off on again, closes the panel and puts back the tiles, the assistant role, "Commands during a call", the
+# accessibility settings, the power-save allowlist, the lock screen and the permissions, deletes the calls that it made
+# from the call log, and deletes the dump of the screen. The clip microphone and the purge switch hold only for Kestrel's
+# process, so after a reboot, which ended that process, nothing of them is left to put back. When Kestrel's
 # accessibility service was off before the run, Kestrel's notification that the service is off stays afterwards, because
 # the shell cannot remove
 # another app's notification; swipe it away. If it cannot put something back, also because Ctrl+C interrupted it while
@@ -100,8 +106,7 @@
 # stops before any check, with the advice to cold-boot it when it has degraded, or to wait for the job that runs there
 # when it stays busy.
 # -Only runs only the checks that it names, such as -Only start,memory, in the script's order; -Reboot adds the reboot
-# check. Each check that needs Kestrel's accessibility service on or off sets it itself. Afterwards the script also gives
-# Kestrel its own microphone back and turns its purge after Off on again.
+# check. Each check that needs Kestrel's accessibility service on or off sets it itself.
 # It needs PowerShell 7.3 or newer, as scripts\hook.ps1 does.
 # Example: scripts\listen-check.ps1 -Serial emulator-5554 -Reboot
 #Requires -Version 7.3
@@ -304,6 +309,31 @@ function Set-KestrelService([bool]$On) {
 
 # The ID of Kestrel's process, or an empty string when it does not run.
 function Get-KestrelProcess { ((Invoke-Checked 'pidof dev.kestrel || true') -join '').Trim() }
+
+# Android does not restart an app that crashed twice within 2 minutes, and a reboot makes it forget the crash. So this
+# waits until 2 minutes, and 5 s more, have passed since the last crash of the run ($lastCrash, which
+# Restart-KestrelProcess records), unless a reboot came after it, and says which check's crash it waits for.
+function Wait-CrashAllowed {
+    if (-not $lastCrash -or $rebooted) { return }
+    $left = [int][math]::Ceiling(125 - $lastCrash.Watch.Elapsed.TotalSeconds)
+    if ($left -gt 0) {
+        Write-Host "Waiting $left s, so that 2 minutes have passed since the $($lastCrash.Check) check's crash."
+        Start-Sleep -Seconds $left
+    }
+}
+
+# Ends Kestrel's process with 'am crash' for the check that it names, once Android allows the restart
+# (Wait-CrashAllowed), and waits up to 60 s for Android to start a new process. Returns the time since the crash, or
+# $null when no new process came.
+function Restart-KestrelProcess([string]$Check) {
+    Wait-CrashAllowed
+    $before = Get-KestrelProcess
+    Invoke-Once 'am crash dev.kestrel'
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    $script:lastCrash = [pscustomobject]@{ Check = $Check; Watch = $watch }
+    if (-not (Wait-Condition { $next = Get-KestrelProcess; $next -and $next -ne $before } 60)) { return $null }
+    $watch
+}
 
 # Whether Kestrel holds a runtime permission, such as android.permission.RECORD_AUDIO.
 function Test-KestrelPermission([string]$Permission) {
@@ -771,18 +801,8 @@ function Invoke-RestartCheck {
     # moment later; a crash before that write would leave Off stored.
     Start-Sleep -Seconds 2
     $recording = Get-KestrelRecording
-    $before = Get-KestrelProcess
-    $watch = [Diagnostics.Stopwatch]::StartNew()
-    Invoke-Once 'am crash dev.kestrel'
-    # Android does not restart an app that crashed twice within 2 minutes, which the check with the role needs to know.
-    $script:crashWatch = [Diagnostics.Stopwatch]::StartNew()
-    $after = ''
-    while ($watch.Elapsed.TotalSeconds -lt 60) {
-        Start-Sleep -Seconds 1
-        $after = Get-KestrelProcess
-        if ($after -and $after -ne $before) { break }
-    }
-    if (-not $after -or $after -eq $before) {
+    $watch = Restart-KestrelProcess 'restart'
+    if (-not $watch) {
         return ("failed: Kestrel's process did not start again within 60 s of its end; Android does not restart an app that " +
             'crashed twice within 2 minutes, so wait 2 minutes before you run the script again')
     }
@@ -799,20 +819,15 @@ function Get-AssistantHolders {
 
 # With only the assistant role, without Kestrel's accessibility service: the role lets Kestrel start listening in the
 # background (prototype P3), and after Android ended Kestrel's process, the assistant service's onReady restores
-# listening (design spec, section 8.5). A reboot in between, or 2 minutes since the restart check's crash, lets Android
-# restart Kestrel after this crash.
+# listening (design spec, section 8.5). A reboot in between, or 2 minutes since the last crash of the run (the restart or
+# the memory check's), lets Android restart Kestrel after this crash.
 function Invoke-RoleRestartCheck {
     Stop-Kestrel
     Set-KestrelService $false
     Invoke-Checked "cmd role add-role-holder $assistantRole dev.kestrel" | Out-Null
     if (-not (Wait-Condition { (Get-AssistantHolders) -contains 'dev.kestrel' })) { return 'failed: Android did not make Kestrel the assistant' }
-    if ($crashWatch -and -not $rebooted) {
-        $left = 125 - $crashWatch.Elapsed.TotalSeconds
-        if ($left -gt 0) {
-            Write-Host "Waiting $([int][math]::Ceiling($left)) s, so that 2 minutes have passed since the restart check's crash."
-            Start-Sleep -Seconds ([int][math]::Ceiling($left))
-        }
-    }
+    # The wait comes before the screen wakes below, so that the screen stays on until the crash.
+    Wait-CrashAllowed
     Invoke-Checked 'input keyevent KEYCODE_WAKEUP' | Out-Null
     Invoke-Checked 'input keyevent KEYCODE_HOME' | Out-Null
     # Not the exemption of an app that was in front a moment ago (prototype P2).
@@ -826,16 +841,8 @@ function Invoke-RoleRestartCheck {
     # As in the restart check: Kestrel stores Listening a moment after its engines have all loaded.
     Start-Sleep -Seconds 2
     $recording = Get-KestrelRecording
-    $before = Get-KestrelProcess
-    $watch = [Diagnostics.Stopwatch]::StartNew()
-    Invoke-Once 'am crash dev.kestrel'
-    $after = ''
-    while ($watch.Elapsed.TotalSeconds -lt 60) {
-        Start-Sleep -Seconds 1
-        $after = Get-KestrelProcess
-        if ($after -and $after -ne $before) { break }
-    }
-    if (-not $after -or $after -eq $before) {
+    $watch = Restart-KestrelProcess 'role'
+    if (-not $watch) {
         return 'failed: with only the assistant role, Kestrel''s process did not start again within 60 s of its end'
     }
     if ((Wait-Mode listening 120) -lt 0) { return 'failed: with only the assistant role, Kestrel did not listen again within 120 s of its new start' }
@@ -885,7 +892,8 @@ function Invoke-RebootCheck {
             return "failed: $Serial started again but stayed locked; $why"
         }
     }
-    # Android forgets the crash of the restart check with the reboot.
+    # Android forgets the run's crashes with the reboot, and the reboot ended the process whose clip microphone and purge
+    # switch the start and memory checks set.
     $script:rebooted = $true
     if ((Wait-Mode listening 240) -lt 0) { return 'failed: Kestrel did not listen again within 240 s of the device''s start' }
     $again = if ($isEmulator) { "$([math]::Round($watch.Elapsed.TotalSeconds, 1)) s after the reboot" } else { Get-RestoreTime }
@@ -921,14 +929,15 @@ function Test-Wanted([string]$Name) { $wanted -contains $Name }
 
 # The device's times of the newest start through the hook (voice -Send toggle), from the pairs of voice-times
 # (ConvertFrom-HookPairs): how many milliseconds after the start Kestrel listened (opened) and its engines had all loaded
-# (ready), or $null when the start had another source, or a time is missing or older than the start.
+# (ready), or $null when the start had another source, or a time is missing, still 0 or older than the start. It does
+# not judge the order of the two, which Format-StartLine does.
 function Get-StartTimes([System.Collections.IDictionary]$Times) {
     $started = ConvertFrom-TimeMark "$($Times['started'])"
     if (-not $started -or $started.Kind -ne 'hook') { return $null }
-    $opened = [long]"$($Times['opened'])"
-    $ready = [long]"$($Times['ready'])"
-    if ($opened -lt $started.At -or $ready -lt $opened) { return $null }
-    [pscustomobject]@{ Listening = $opened - $started.At; Ready = $ready - $started.At }
+    foreach ($name in 'opened', 'ready') {
+        if ("$($Times[$name])" -notmatch '^\d+$' -or [long]$Times[$name] -lt $started.At) { return $null }
+    }
+    [pscustomobject]@{ Listening = [long]$Times['opened'] - $started.At; Ready = [long]$Times['ready'] - $started.At }
 }
 
 # The middle one of a few numbers, or the mean of the two middle ones, rounded.
@@ -940,15 +949,18 @@ function Get-Median([long[]]$Values) {
 }
 
 # Kestrel's memory in MB from an answer of the hook voice-memory: Pss, NativePss (the Native Heap row's PSS in
-# 'dumpsys meminfo'), NativeAllocated (that row's Heap Alloc) and Purged (the purge that the allocator took, or ''), or
-# $null when a value is missing.
+# 'dumpsys meminfo'), NativeAllocated (that row's Heap Alloc), Auto (whether the process's automatic purge after Off is
+# 'on' or 'off', or $null when the answer names neither) and Purged (the purge that the allocator took, 'refused', or
+# ''), or $null when a value is missing.
 function ConvertFrom-MemoryAnswer([string]$Answer) {
     $pairs = ConvertFrom-HookPairs $Answer
     foreach ($name in 'pss', 'nativePss', 'nativeAllocated') {
         if ("$($pairs[$name])" -notmatch '^\d+$') { return $null }
     }
+    $auto = "$($pairs['auto'])"
     [pscustomobject]@{
         Pss = [long]$pairs['pss']; NativePss = [long]$pairs['nativePss']; NativeAllocated = [long]$pairs['nativeAllocated']
+        Auto = if ($auto -cin 'on', 'off') { $auto } else { $null }
         Purged = "$($pairs['purged'])"
     }
 }
@@ -960,15 +972,23 @@ function Get-KestrelMemory {
 }
 
 # The start check's line, from the milliseconds of each start to listening and to the engines' end, and Kestrel's PSS in
-# MB after each start.
+# MB after each start; the check's one rule. Kestrel listens once its speech detector and keyword spotter have loaded,
+# while its recogniser and its voice go on loading for seconds (design spec, section 8.5; on the A71 about 1 s and 4.3 s
+# after the start), and a Kestrel that listened only once every engine had loaded would mark both within milliseconds.
+# So each start must listen at least 500 ms before its engines had all loaded; the line names every start that did not.
 function Format-StartLine([long[]]$Listening, [long[]]$Ready, [long[]]$Pss) {
-    $heard = Get-Median $Listening
-    $loaded = Get-Median $Ready
+    $leadMs = 500
     $most = ($Pss | Measure-Object -Maximum).Maximum
-    $line = "listening $heard ms ($($Listening -join ', ')) and the engines loaded $loaded ms ($($Ready -join ', ')) after " +
-        "the hook's start, timed on the phone; PSS $most MB at most once the engines had loaded"
-    if ($heard -ge $loaded) { return "failed: $line; listening did not come before the engines had loaded" }
-    "ok: $line"
+    $line = "listening $(Get-Median $Listening) ms ($($Listening -join ', ')) and the engines loaded $(Get-Median $Ready) ms " +
+        "($($Ready -join ', ')) after the hook's start, timed on the phone; PSS $most MB at most once the engines had loaded"
+    $late = @(foreach ($index in 0..($Listening.Count - 1)) {
+            $lead = $Ready[$index] - $Listening[$index]
+            if ($lead -ge $leadMs) { continue }
+            $when = if ($lead -ge 0) { "only $lead ms before" } else { "$(-$lead) ms after" }
+            "start $($index + 1) listened $when its engines had loaded"
+        })
+    if ($late) { return "failed: $line; $($late -join ', '), where listening must come at least $leadMs ms before them" }
+    "ok: $line; each start listened at least $leadMs ms before its engines had all loaded"
 }
 
 # The start check (design spec, section 8.5): three starts through the hook, with Kestrel in the background and its
@@ -1003,10 +1023,11 @@ function Invoke-StartCheck {
 }
 
 # The memory check's line, from Kestrel's PSS in MB in a new process ($Fresh) and while it listened, and its memory
-# (ConvertFrom-MemoryAnswer) 5 s after each Off with the automatic purge off and after one purge then. With 150 MB above
-# the new process as the threshold ("Left open" in the plan of 2026-11-28 for release 1.1): it fails when the last Off
-# kept more and the purge left more too; it passes when the purge took the memory back, and also when the last Off kept
-# no more, which it then says, because the purge's own effect did not show (design spec, sections 5.3 and 8.5).
+# (ConvertFrom-MemoryAnswer) 5 s after each Off with the automatic purge off and after one purge then. It fails when the
+# allocator did not take the purge, because then nothing measured what the purge returns. With 150 MB above the new
+# process as the threshold ("Left open" in the plan of 2026-11-28 for release 1.1): it fails when the last Off kept more
+# and the purge left more too; it passes when the purge took the memory back, and also when the last Off kept no more,
+# which it then says, because the purge's own effect did not show (design spec, sections 5.3 and 8.5).
 function Format-MemoryLine([long]$Fresh, [long[]]$Listening, [object[]]$Off, [object]$Purged) {
     $last = $Off[-1]
     $most = ($Listening | Measure-Object -Maximum).Maximum
@@ -1016,6 +1037,10 @@ function Format-MemoryLine([long]$Fresh, [long[]]$Listening, [object[]]$Off, [ob
         "5 s after each Off (native heap $offNative MB PSS/allocated); one purge ($($Purged.Purged)) then gave " +
         "$($Purged.Pss) MB (native heap $($Purged.NativePss)/$($Purged.NativeAllocated) MB), " +
         "$($last.Pss - $Purged.Pss) MB less than the last Off"
+    if ($Purged.Purged -ceq 'refused') { return "failed: $line; the allocator refused the purge, so the check measured no purge" }
+    if ($Purged.Purged -cnotin 'all', 'purge') {
+        return "failed: $line; voice-memory -Purge named no purge that the allocator took, so the check measured no purge"
+    }
     if ($last.Pss -le $Fresh + 150) {
         return "ok: $line; the last Off kept at most 150 MB above the new process without the purge, so the purge's own effect did not show"
     }
@@ -1023,28 +1048,35 @@ function Format-MemoryLine([long]$Fresh, [long[]]$Listening, [object[]]$Off, [ob
     "ok: $line; the purge returned what the Offs kept"
 }
 
+# Why the memory check cannot count an answer of voice-memory ($Memory, from ConvertFrom-MemoryAnswer) as one of the
+# process that it measures, with that process's automatic purge off: Kestrel's process ID, read after the answer
+# ($Process), is not the one of the measured process ($Measured), or the answer does not say auto=off. $When says where
+# in the check the answer came, such as 'after the Off of start 3'. Returns $null when the answer counts.
+function Get-MeasuredProcessProblem([string]$Measured, [string]$Process, [object]$Memory, [string]$When) {
+    $why = 'so the Offs were not measured in one process with the automatic purge off'
+    if ($Process -ne $Measured) {
+        $now = if ($Process) { "process $Process" } else { 'no process' }
+        return "Kestrel's process changed during the memory check ($When`: $now instead of process $Measured), $why"
+    }
+    if ($Memory.Auto -cne 'off') {
+        $auto = if ($Memory.Auto) { "auto=$($Memory.Auto)" } else { 'no auto=' }
+        return "Kestrel's automatic purge was not off $When ($auto), $why"
+    }
+    $null
+}
+
 # The memory check (design spec, sections 5.3 and 8.5): Kestrel's process ends with 'am crash' while Kestrel is off and
 # starts again for the accessibility service, which gives the memory of a new process. In that one process, with
 # Kestrel's automatic purge turned off through the hook, five starts through the hook, each turned off again, and the
-# memory 5 s after each Off; then one purge through the hook, and the memory after it. A new process returned to its
-# first memory after Off even before the purge (the investigation of 2026-11-23), so only this comparison shows what the
-# purge itself returns. The automatic purge is on again at the end. Kestrel hears only the silent clip microphone
-# meanwhile.
+# memory 5 s after each Off; then one purge through the hook, and the memory after it. Each of these answers must come
+# from the process that turned the purge off, with the purge still off (Get-MeasuredProcessProblem): a new process, such
+# as one that Android started after a low-memory kill, purges after Off again. A new process returned to its first
+# memory after Off even before the purge (the investigation of 2026-11-23), so only this comparison shows what the purge
+# itself returns. The automatic purge is on again at the end. Kestrel hears only the silent clip microphone meanwhile.
 function Invoke-MemoryCheck {
     Stop-Kestrel
     Set-KestrelService $true
-    # Android does not restart an app that crashed twice within 2 minutes.
-    if ($crashWatch -and -not $rebooted) {
-        $left = 125 - $crashWatch.Elapsed.TotalSeconds
-        if ($left -gt 0) {
-            Write-Host "Waiting $([int][math]::Ceiling($left)) s, so that 2 minutes have passed since the restart check's crash."
-            Start-Sleep -Seconds ([int][math]::Ceiling($left))
-        }
-    }
-    $before = Get-KestrelProcess
-    Invoke-Once 'am crash dev.kestrel'
-    $script:crashWatch = [Diagnostics.Stopwatch]::StartNew()
-    if (-not (Wait-Condition { $next = Get-KestrelProcess; $next -and $next -ne $before } 60)) {
+    if (-not (Restart-KestrelProcess 'memory')) {
         return "failed: Kestrel's process did not start again within 60 s of its end; Android does not restart an app that crashed twice within 2 minutes"
     }
     if (-not (Wait-Condition { "$(try { Invoke-Hook state } catch { '' })" -like 'screen=on*' } 60)) {
@@ -1060,7 +1092,12 @@ function Invoke-MemoryCheck {
     $off = @()
     try {
         # Without the automatic purge, what each Off keeps stays in the process until the one purge at the end.
-        Invoke-Hook voice-memory -Auto false | Out-Null
+        $switched = ConvertFrom-MemoryAnswer (Invoke-Hook voice-memory -Auto false)
+        # The process that turned the purge off, which every later answer must come from.
+        $measured = Get-KestrelProcess
+        if (-not $measured -or -not $switched -or $switched.Auto -cne 'off') {
+            return "failed: the hook voice-memory -Auto false did not turn Kestrel's automatic purge off in a running process"
+        }
         foreach ($round in 1..5) {
             Invoke-Hook voice -Send toggle | Out-Null
             if ((Wait-Mode listening 60) -lt 0) { return "failed: start $round did not reach listening with every engine loaded within 60 s$modelsHint" }
@@ -1068,10 +1105,15 @@ function Invoke-MemoryCheck {
             Stop-Kestrel
             # Android counts the pages that the close returned a moment later.
             Start-Sleep -Seconds 5
-            $off += Get-KestrelMemory
+            $memory = Get-KestrelMemory
+            $problem = Get-MeasuredProcessProblem $measured (Get-KestrelProcess) $memory "after the Off of start $round"
+            if ($problem) { return "failed: $problem" }
+            $off += $memory
         }
         $purged = ConvertFrom-MemoryAnswer (Invoke-Hook voice-memory -Purge)
         if (-not $purged) { return "failed: the hook voice-memory -Purge gave no memory of Kestrel's process" }
+        $problem = Get-MeasuredProcessProblem $measured (Get-KestrelProcess) $purged 'at the purge'
+        if ($problem) { return "failed: $problem" }
     } finally {
         Invoke-Hook voice-memory -Auto true | Out-Null
         Invoke-Hook voice-clip -Clear | Out-Null
@@ -1088,6 +1130,25 @@ function Register-Restore([string]$What, [string]$ByHand, [scriptblock]$Action) 
     $restore = [pscustomobject]@{ What = $What; ByHand = $ByHand; Action = $Action; Reason = $stopReason }
     $pending.Add($restore)
     $restore
+}
+
+# The restores of the states that the start and memory checks give Kestrel's process, for the checks of the run
+# (Test-Wanted): the silent clip microphone, which both give, and the purge after Off off, which the memory check gives.
+# The checks put both back themselves; these restores also cover a Ctrl+C in a check. Both states hold only for the
+# process, and the reboot check, which runs after these checks, ends it, so after a reboot nothing of them is left.
+function Register-ProcessRestores {
+    if ((Test-Wanted 'start') -or (Test-Wanted 'memory')) {
+        Register-Restore "Kestrel's own microphone" "Run: scripts\hook.ps1 -Serial $Serial voice-clip -Clear" {
+            if ($rebooted) { return }
+            Invoke-Hook voice-clip -Clear | Out-Null
+        }
+    }
+    if (Test-Wanted 'memory') {
+        Register-Restore "Kestrel's purge after Off" "Run: scripts\hook.ps1 -Serial $Serial voice-memory -Auto true" {
+            if ($rebooted) { return }
+            Invoke-Hook voice-memory -Auto true | Out-Null
+        }
+    }
 }
 
 # Runs the restores in order. A stop, such as Ctrl+C, that comes while a finally block runs ends that block at once, and
@@ -1157,8 +1218,9 @@ $deviceLost = $false
 # Set by the reboot check when the phone answered after the reboot but stayed locked. Kestrel cannot run before the
 # first unlock, so the role check is skipped, but adb puts back every setting.
 $stayedLocked = $false
-# The restart check's crash, and whether a reboot came after it.
-$crashWatch = $null
+# The last crash of the run (Restart-KestrelProcess: the check and the time since its crash), and whether a reboot came
+# after it.
+$lastCrash = $null
 $rebooted = $false
 $restoresAtEnd = @(
     # First, so that Kestrel stores Off and does not come back at the next start of its process.
@@ -1167,17 +1229,7 @@ $restoresAtEnd = @(
         if ($stayedLocked) { throw "$Serial stayed locked after the reboot, so Kestrel could not store Off; unlock it first" }
         Stop-Kestrel
     }
-    # The start and memory checks give Kestrel the silent clip microphone and give its own back; this also covers a Ctrl+C
-    # in between.
-    Register-Restore "Kestrel's own microphone" "Run: scripts\hook.ps1 -Serial $Serial voice-clip -Clear" {
-        if ($stayedLocked) { throw "$Serial stayed locked after the reboot, so Kestrel could not take back its microphone; unlock it first" }
-        Invoke-Hook voice-clip -Clear | Out-Null
-    }
-    # The memory check turns Kestrel's purge after Off off and on again; this also covers a Ctrl+C in between.
-    Register-Restore "Kestrel's purge after Off" "Run: scripts\hook.ps1 -Serial $Serial voice-memory -Auto true" {
-        if ($stayedLocked) { throw "$Serial stayed locked after the reboot, so Kestrel could not turn its purge on again; unlock it first" }
-        Invoke-Hook voice-memory -Auto true | Out-Null
-    }
+    Register-ProcessRestores
     Register-Restore 'the Quick Settings tiles' $tilesByHand {
         # The restores below write to the device directly, so they first check that the serial still names a test device.
         Assert-TestDevice -Serial $Serial
