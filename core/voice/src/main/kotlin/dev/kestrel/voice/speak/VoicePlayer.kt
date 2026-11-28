@@ -68,8 +68,8 @@ enum class Spoke {
  * nothing in it to say, and sherpa-onnx would write such a sentence to the log (design spec, section 13.5).
  *
  * A voice session listens before its [voice] has loaded (section 8.5), so a reply waits in its turn until the voice is
- * there, or until a [stop] or a loss of the focus ends it, which ends it at once; a voice that failed to load ends it
- * with the load's exception.
+ * there or a [stop] ends its generation, which ends it at once; a voice that failed to load ends it with the load's
+ * exception. A reply that waits for the voice holds no audio focus yet, so no loss of the focus can end it.
  */
 class VoicePlayer(context: Context, private val voice: Deferred<Synthesizer>) {
     /** A player whose voice has loaded already. */
@@ -94,7 +94,7 @@ class VoicePlayer(context: Context, private val voice: Deferred<Synthesizer>) {
     private var unfinished = 0
 
     // The end of the current generation, which endGeneration() completes and replaces, so that a reply that waits for the
-    // voice ends at once on a stop or a loss of the focus. Only code that holds [lock] reads or replaces it.
+    // voice ends at once when a [stop] ends its generation. Only code that holds [lock] reads or replaces it.
     private var generationEnded = CompletableDeferred<Unit>()
 
     // The synthesis of the reply that played last. Only the reply that holds the turn reads or sets it.
@@ -108,10 +108,11 @@ class VoicePlayer(context: Context, private val voice: Deferred<Synthesizer>) {
 
     /**
      * Speaks [text] after the replies that came before it, and completes when it has been spoken, stopped, interrupted
-     * or refused, or with the error when synthesis or the audio output fails. A [stop] after this call ends the reply,
-     * also when it has not begun yet. Cancelling the result ends this reply alone, also while it waits for its turn, and
-     * the replies after it play. A reply whose sentences all lack letters and digits plays nothing and completes
-     * with [Spoke.FINISHED]. After [close], the reply completes with [Spoke.STOPPED] at once.
+     * or refused, or with the error when the voice failed to load, or when synthesis or the audio output fails. A [stop]
+     * after this call ends the reply, also when it has not begun yet, and a reply that waits for its voice ends at once.
+     * Cancelling the result ends this reply alone, also while it waits for its turn, and the replies after it play. A
+     * reply whose sentences all lack letters and digits plays nothing and completes with [Spoke.FINISHED]. After
+     * [close], the reply completes with [Spoke.STOPPED] at once.
      */
     fun speak(text: String): Deferred<Spoke> {
         // A cancelled Deferred would throw CancellationException into a caller that is not cancelled itself.

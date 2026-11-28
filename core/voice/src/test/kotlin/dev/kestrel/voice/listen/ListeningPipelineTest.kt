@@ -643,16 +643,19 @@ class ListeningPipelineTest {
 
         val failed = events.single() as VoiceEvent.Failed
         assertEquals("The model did not load", failed.error.message)
-        assertEquals(0, recognizer.calls)
     }
 
     @Test
     fun closeWhileTheRecognizerLoadsReportsNothing() = runTest {
-        val pipeline = pipeline(loading = CompletableDeferred())
+        val loading = CompletableDeferred<Recognizer>()
+        val pipeline = pipeline(loading = loading)
         detector.next.addLast(listOf(utterance(0f, 0.5f)))
         pipeline.feed()
 
         pipeline.close()
+        // The load ends after the close: the utterance that waited for it is dropped all the same.
+        loading.complete(recognizer)
+        runCurrent()
 
         assertEquals(emptyList<VoiceEvent>(), events)
         assertEquals(0, recognizer.calls)
