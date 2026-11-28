@@ -8,7 +8,6 @@ import dev.kestrel.voice.CheckedModels
 import dev.kestrel.voice.KeywordSpotter
 import dev.kestrel.voice.Recognizer
 import dev.kestrel.voice.SpeechDetector
-import dev.kestrel.voice.Synthesizer
 import dev.kestrel.voice.VoiceEngines
 import dev.kestrel.voice.VoiceOptions
 import dev.kestrel.voice.listen.ListeningPipeline
