@@ -16,7 +16,8 @@ import org.gradle.language.base.plugins.LifecycleBasePlugin
 /**
  * Registers `kestrelAudit` and the checks it runs (design spec, section 13.2), for every build variant,
  * and makes `check` run it. Exceptions live in `audit/rules.txt`, each with a written justification.
- * The audit also checks that release builds contain no test hooks (section 16.1).
+ * The audit also checks that release builds contain no test hooks (section 16.1), and that their native libraries carry
+ * no debug information and no path of the build machine (section 17).
  */
 class AuditPlugin : Plugin<Project> {
     override fun apply(project: Project) {
@@ -77,6 +78,9 @@ class AuditPlugin : Plugin<Project> {
                 val native = project.tasks.register("kestrelScanNativeLibs$suffix", ScanNativeLibsTask::class.java) {
                     apkDirectory.set(variant.artifacts.get(SingleArtifact.APK))
                     builtArtifactsLoader.set(variant.artifacts.getBuiltArtifactsLoader())
+                    release.set(variant.buildType == "release")
+                    releaseBuildPaths.add(project.rootDir.absolutePath)
+                    releaseBuildPaths.add(components.sdkComponents.sdkDirectory.map { it.asFile.absolutePath })
                     rulesFile.set(rules)
                     report.set(reports.map { it.file("native-libs-${variant.name}.txt") })
                 }

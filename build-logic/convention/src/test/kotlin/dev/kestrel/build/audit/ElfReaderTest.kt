@@ -11,29 +11,29 @@ class ElfReaderTest {
         javaClass.getResourceAsStream("/elf/$name")!!.use { it.readBytes() }
 
     private fun rejectionOf(bytes: ByteArray): String? =
-        assertThrows(IllegalArgumentException::class.java) { ElfReader.importedSymbols(bytes) }.message
+        assertThrows(IllegalArgumentException::class.java) { ElfReader.read(bytes) }.message
 
     @Test
     fun readsImportsFrom64BitLibrary() {
-        val imports = ElfReader.importedSymbols(library("libnet-arm64.so"))
+        val imports = ElfReader.read(library("libnet-arm64.so")).imports
         assertTrue(imports.containsAll(listOf("socket", "connect", "getaddrinfo")))
     }
 
     @Test
     fun readsImportsFrom32BitLibrary() {
-        val imports = ElfReader.importedSymbols(library("libnet-arm32.so"))
+        val imports = ElfReader.read(library("libnet-arm32.so")).imports
         assertTrue(imports.containsAll(listOf("socket", "connect", "getaddrinfo")))
     }
 
     @Test
     fun doesNotReportExportedFunctions() {
-        assertFalse(ElfReader.importedSymbols(library("libnet-arm64.so")).contains("kestrel_open"))
-        assertFalse(ElfReader.importedSymbols(library("libnet-arm32.so")).contains("kestrel_open"))
+        assertFalse(ElfReader.read(library("libnet-arm64.so")).imports.contains("kestrel_open"))
+        assertFalse(ElfReader.read(library("libnet-arm32.so")).imports.contains("kestrel_open"))
     }
 
     @Test
     fun libraryWithoutNetworkingHasNoNetworkImports() {
-        val imports = ElfReader.importedSymbols(library("libquiet-arm64.so"))
+        val imports = ElfReader.read(library("libquiet-arm64.so")).imports
         assertTrue(imports.contains("strlen"))
         assertEquals(emptySet<String>(), imports.intersect(NativeLibraryRules.NETWORK_SYMBOLS))
     }
@@ -62,5 +62,32 @@ class ElfReaderTest {
     @Test
     fun rejectsTruncatedFiles() {
         assertEquals("Truncated or malformed ELF file", rejectionOf(library("libnet-arm64.so").copyOf(1024)))
+    }
+
+    @Test
+    fun readsTheSectionNames() {
+        val names = ElfReader.read(library("libquiet-debug-arm64.so")).sectionNames
+        assertTrue(names.containsAll(listOf(".dynsym", ".text", ".debug_info")))
+        assertFalse(ElfReader.read(library("libquiet-arm64.so")).sectionNames.any { it.startsWith(".debug_") })
+    }
+
+    @Test
+    fun aReleaseLibraryMayCarryNoDebugInformationAndNoPathOfTheBuildMachine() {
+        val bytes = library("libquiet-debug-arm64.so")
+        // The fixture's DWARF names C:/kestrel-fixture; a Windows path with backslashes and in another case matches it.
+        val paths = listOf("c:\\Kestrel-Fixture\\", "D:\\AndroidVMs\\SDK")
+        val leaks = NativeLibraryRules.releaseLeaks(ElfReader.read(bytes), bytes, paths)
+
+        assertTrue(leaks.contains("carries the debug section .debug_info"))
+        assertTrue(leaks.contains("names the build machine's path c:\\Kestrel-Fixture\\"))
+        assertFalse(leaks.any { it.contains("AndroidVMs") })
+    }
+
+    @Test
+    fun aStrippedLibraryWithoutTheBuildMachinesPathsPasses() {
+        val bytes = library("libquiet-arm64.so")
+
+        val leaks = NativeLibraryRules.releaseLeaks(ElfReader.read(bytes), bytes, listOf("C:\\kestrel-fixture"))
+        assertEquals(emptyList<String>(), leaks)
     }
 }

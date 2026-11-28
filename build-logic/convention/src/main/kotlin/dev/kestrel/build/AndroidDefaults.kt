@@ -20,6 +20,7 @@ internal fun CommonExtension.applyKestrelAndroidDefaults() {
     packaging.resources.excludes += setOf("/META-INF/{AL2.0,LGPL2.1}", "/META-INF/LICENSE*", "/META-INF/NOTICE*")
     // Libraries from dependencies arrive stripped, and Kestrel's own, :core:voice's libkestrel_memory.so, links its
     // release without debug information (its CMakeLists.txt), so every library is packaged as it comes, and no strip
-    // step depends on the NDK's version.
+    // step depends on the NDK's version. The audit's release scan fails a library that carries debug information or a
+    // path of the build machine (NativeLibraryRules.releaseLeaks).
     packaging.jniLibs.keepDebugSymbols += "**/*.so"
 }

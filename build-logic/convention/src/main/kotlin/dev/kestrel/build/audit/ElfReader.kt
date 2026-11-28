@@ -3,14 +3,17 @@ package dev.kestrel.build.audit
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
-/** Reads the dynamic symbols that a little-endian ELF shared library imports. */
+/** What the audit reads from an ELF shared library: the dynamic symbols that it imports, and the names of its sections. */
+data class ElfLibrary(val imports: Set<String>, val sectionNames: List<String>)
+
+/** Reads a little-endian ELF shared library. */
 object ElfReader {
     private const val SHT_DYNSYM = 11
 
-    private data class Section(val type: Int, val offset: Long, val size: Long, val link: Int, val entrySize: Long)
+    private data class Section(val name: Int, val type: Int, val offset: Long, val size: Long, val link: Int, val entrySize: Long)
 
     /** Throws [IllegalArgumentException] for input that is not a readable little-endian ELF library. */
-    fun importedSymbols(bytes: ByteArray): Set<String> {
+    fun read(bytes: ByteArray): ElfLibrary {
         require(
             bytes.size >= 64 && bytes[0] == 0x7F.toByte() && bytes[1] == 'E'.code.toByte() &&
                 bytes[2] == 'L'.code.toByte() && bytes[3] == 'F'.code.toByte(),
@@ -22,21 +25,23 @@ object ElfReader {
         }
         require(bytes[5].toInt() == 1) { "Only little-endian ELF files are supported" }
         return try {
-            readImports(bytes, is64)
+            readLibrary(bytes, is64)
         } catch (e: IndexOutOfBoundsException) {
             throw IllegalArgumentException("Truncated or malformed ELF file", e)
         }
     }
 
-    private fun readImports(bytes: ByteArray, is64: Boolean): Set<String> {
+    private fun readLibrary(bytes: ByteArray, is64: Boolean): ElfLibrary {
         val buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
         val sectionTable = if (is64) buffer.getLong(0x28) else buffer.getInt(0x20).toUInt().toLong()
         val sectionHeaderSize = buffer.getShort(if (is64) 0x3A else 0x2E).toInt() and 0xFFFF
         val sectionCount = buffer.getShort(if (is64) 0x3C else 0x30).toInt() and 0xFFFF
+        val sectionNameTable = buffer.getShort(if (is64) 0x3E else 0x32).toInt() and 0xFFFF
         val sections = (0 until sectionCount).map { index ->
             val base = (sectionTable + index.toLong() * sectionHeaderSize).toInt()
             if (is64) {
                 Section(
+                    name = buffer.getInt(base),
                     type = buffer.getInt(base + 0x04),
                     offset = buffer.getLong(base + 0x18),
                     size = buffer.getLong(base + 0x20),
@@ -45,6 +50,7 @@ object ElfReader {
                 )
             } else {
                 Section(
+                    name = buffer.getInt(base),
                     type = buffer.getInt(base + 0x04),
                     offset = buffer.getInt(base + 0x10).toUInt().toLong(),
                     size = buffer.getInt(base + 0x14).toUInt().toLong(),
@@ -56,6 +62,9 @@ object ElfReader {
         // Without a dynamic symbol table, the imports cannot be checked, so the library must not pass silently.
         val symbols = sections.firstOrNull { it.type == SHT_DYNSYM }
             ?: throw IllegalArgumentException("No dynamic symbol table")
+        // The same for the section names, which tell whether the library carries debug information.
+        val names = sections.getOrNull(sectionNameTable)
+            ?: throw IllegalArgumentException("No table of section names")
         val strings = sections[symbols.link]
         val entrySize = if (symbols.entrySize > 0) symbols.entrySize else if (is64) 24L else 16L
         val imported = linkedSetOf<String>()
@@ -67,7 +76,7 @@ object ElfReader {
                 imported += readString(bytes, (strings.offset + nameOffset).toInt())
             }
         }
-        return imported
+        return ElfLibrary(imported, sections.map { readString(bytes, (names.offset + it.name).toInt()) })
     }
 
     private fun readString(bytes: ByteArray, start: Int): String {
@@ -77,11 +86,12 @@ object ElfReader {
     }
 }
 
-/**
- * Native functions that open network connections, resolve host names or addresses, or send DNS queries:
- * the public lookup and resolver functions of the NDK's libc and libandroid.
- */
+/** The rules of the native libraries in an APK (design spec, sections 13.2 and 17). */
 object NativeLibraryRules {
+    /**
+     * Native functions that open network connections, resolve host names or addresses, or send DNS queries:
+     * the public lookup and resolver functions of the NDK's libc and libandroid.
+     */
     val NETWORK_SYMBOLS = setOf(
         "socket", "connect",
         "getaddrinfo", "getnameinfo", "gethostbyname", "gethostbyname_r", "gethostbyname2", "gethostbyname2_r",
@@ -89,4 +99,22 @@ object NativeLibraryRules {
         "__res_send", "__res_nsend", "__res_nquery", "__res_nsearch", "__res_querydomain", "__res_nquerydomain",
         "android_getaddrinfofornetwork", "android_res_nquery", "android_res_nsend",
     )
+
+    /**
+     * The reasons why a library of a release build breaks the rule that it carries nothing of the build machine, or none:
+     * a section of debug information (`.debug_*`), whose DWARF names the folders of the sources, of the build and of the
+     * NDK's headers, or one of [buildPaths], the build machine's folders, anywhere in its [bytes]. A path counts with
+     * either separator and in any letter case, as DWARF and Windows write it.
+     */
+    fun releaseLeaks(library: ElfLibrary, bytes: ByteArray, buildPaths: Collection<String>): List<String> {
+        val debugSections = library.sectionNames.filter { it.startsWith(DEBUG_SECTION) }
+        val text = String(bytes, Charsets.ISO_8859_1).lowercase()
+        val paths = buildPaths.filter { path ->
+            val lower = path.lowercase().trimEnd('/', '\\')
+            lower.isNotEmpty() && (text.contains(lower.replace('\\', '/')) || text.contains(lower.replace('/', '\\')))
+        }
+        return debugSections.map { "carries the debug section $it" } + paths.map { "names the build machine's path $it" }
+    }
+
+    private const val DEBUG_SECTION = ".debug_"
 }

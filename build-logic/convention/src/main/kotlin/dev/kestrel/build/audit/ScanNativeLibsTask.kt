@@ -5,7 +5,9 @@ import org.gradle.api.DefaultTask
 import org.gradle.api.GradleException
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.provider.ListProperty
 import org.gradle.api.provider.Property
+import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.InputFile
 import org.gradle.api.tasks.InputFiles
 import org.gradle.api.tasks.Internal
@@ -16,7 +18,11 @@ import org.gradle.api.tasks.TaskAction
 import java.io.File
 import java.util.zip.ZipFile
 
-/** Fails when a native library in the APK imports networking functions (design spec, section 13.2). */
+/**
+ * Fails when a native library in the APK imports networking functions (design spec, section 13.2), and, for a release
+ * build, when one carries debug information or names a path of the build machine (section 17,
+ * [NativeLibraryRules.releaseLeaks]).
+ */
 abstract class ScanNativeLibsTask : DefaultTask() {
     @get:InputFiles
     @get:PathSensitive(PathSensitivity.RELATIVE)
@@ -28,6 +34,17 @@ abstract class ScanNativeLibsTask : DefaultTask() {
     @get:InputFile
     @get:PathSensitive(PathSensitivity.NONE)
     abstract val rulesFile: RegularFileProperty
+
+    /** The build machine's folders that a release's library must not name: the repository's and the Android SDK's. */
+    @get:Input
+    abstract val releaseBuildPaths: ListProperty<String>
+
+    /**
+     * Whether the APK is a release, whose libraries must carry no debug information and none of [releaseBuildPaths]. A
+     * debug build keeps its debug information for native debugging, and is checked only for its imports.
+     */
+    @get:Input
+    abstract val release: Property<Boolean>
 
     @get:OutputFile
     abstract val report: RegularFileProperty
@@ -46,25 +63,35 @@ abstract class ScanNativeLibsTask : DefaultTask() {
                     .forEach { entry ->
                         scanned += entry.name
                         val library = entry.name.substringAfterLast('/')
-                        val imports = try {
-                            ElfReader.importedSymbols(zip.getInputStream(entry).use { it.readBytes() })
+                        val bytes = zip.getInputStream(entry).use { it.readBytes() }
+                        val elf = try {
+                            ElfReader.read(bytes)
                         } catch (e: IllegalArgumentException) {
-                            throw GradleException("Cannot read the imports of ${entry.name}: ${e.message}", e)
+                            throw GradleException("Cannot read ${entry.name}: ${e.message}", e)
                         }
-                        imports.filter { it in NativeLibraryRules.NETWORK_SYMBOLS }
+                        elf.imports.filter { it in NativeLibraryRules.NETWORK_SYMBOLS }
                             .filterNot { rules.isNativeSymbolExcepted(library, it) }
                             .forEach { violations += "${entry.name} imports $it" }
+                        if (release.get()) {
+                            NativeLibraryRules.releaseLeaks(elf, bytes, releaseBuildPaths.get())
+                                .forEach { violations += "${entry.name} $it" }
+                        }
                     }
             }
+        }
+        val passed = if (release.get()) {
+            "No networking imports, debug information or build paths found."
+        } else {
+            "No networking imports found."
         }
         val reportFile = report.get().asFile
         reportFile.parentFile.mkdirs()
         reportFile.writeText(
             "Scanned ${scanned.size} native libraries.\n" + scanned.joinToString("\n", postfix = "\n") +
-                if (violations.isEmpty()) "No networking imports found.\n" else violations.joinToString("\n", postfix = "\n"),
+                if (violations.isEmpty()) "$passed\n" else violations.joinToString("\n", postfix = "\n"),
         )
         if (violations.isNotEmpty()) {
-            throw GradleException("Native libraries import networking functions (report: $reportFile):\n" + violations.joinToString("\n"))
+            throw GradleException("Native libraries break the audit's rules (report: $reportFile):\n" + violations.joinToString("\n"))
         }
     }
 }
