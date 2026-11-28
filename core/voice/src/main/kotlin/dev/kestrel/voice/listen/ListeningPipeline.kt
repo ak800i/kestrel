@@ -103,9 +103,10 @@ sealed interface VoiceEvent {
  * [pause] from one thread at a time: from the microphone's thread, or after it has stopped. [now] reads the phone's clock
  * in milliseconds when an utterance is queued, so that its transcript says when its speech ended, for the A71 session's
  * times (plan 2E); the newest frame's last sample counts as the present. A voice session listens before its [recognizer]
- * has loaded (design spec, section 8.5): the worker waits for it before each transcription, so the utterances that end
- * meanwhile wait in the queue and none is dropped; when its load failed, each of them gives [VoiceEvent.Failed] with the
- * load's exception.
+ * has loaded (design spec, section 8.5): the worker waits for it before the first transcription, so the utterances that
+ * end meanwhile wait in the queue and none is dropped. When its load fails, the pipeline drops the waiting utterances and
+ * every later one without an event, as at [close], because the load's failure has one owner: whoever started the load
+ * reports it and ends the session (section 14.6). [VoiceEvent.Failed] is only for a transcription that failed.
  */
 class ListeningPipeline(
     private val detector: SpeechDetector,
@@ -136,7 +137,16 @@ class ListeningPipeline(
     // The worker sets it after each event that it sends; the microphone's thread reads and clears it on the next frame.
     private val sent = AtomicBoolean(false)
     private val worker = scope.launch(recognitionContext) {
-        for (queued in queue) transcribe(queued.speech, queued.endedAt, queued.closedAt)
+        // A session's first utterances wait here until its recogniser has loaded (design spec, section 8.5).
+        val engine = try {
+            recognizer.await()
+        } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
+            // The load failed, which its owner reports; nothing is transcribed from now on.
+            queue.cancel()
+            return@launch
+        }
+        for (queued in queue) transcribe(engine, queued.speech, queued.endedAt, queued.closedAt)
     }
 
     // Only the microphone's thread uses these. Positions count samples since the audio started.
@@ -291,10 +301,8 @@ class ListeningPipeline(
     /** An utterance that waits for the recogniser, with the end of its speech and of its pause on the clock of [now]. */
     private class Queued(val speech: Speech, val endedAt: Long, val closedAt: Long)
 
-    private suspend fun transcribe(speech: Speech, endedAt: Long, closedAt: Long) {
+    private suspend fun transcribe(engine: Recognizer, speech: Speech, endedAt: Long, closedAt: Long) {
         val event = try {
-            // A session's first utterances wait here until its recogniser has loaded (design spec, section 8.5).
-            val engine = recognizer.await()
             val words = boostWords()
             val started = System.nanoTime()
             val transcript = engine.transcribe(speech.samples, words)

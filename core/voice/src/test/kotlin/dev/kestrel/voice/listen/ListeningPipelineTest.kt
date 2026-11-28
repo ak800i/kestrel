@@ -632,17 +632,20 @@ class ListeningPipelineTest {
     }
 
     @Test
-    fun aRecognizerThatFailedToLoadFailsTheWaitingUtterances() = runTest {
+    fun aRecognizerThatFailedToLoadDropsTheWaitingAndTheLaterUtterancesWithoutAnEvent() = runTest {
         val loading = CompletableDeferred<Recognizer>()
         val pipeline = pipeline(loading = loading)
         detector.next.addLast(listOf(utterance(0f, 1f)))
         pipeline.feed()
 
+        // The load's owner reports its failure once; the pipeline adds no transcription failure for it.
         loading.completeExceptionally(IllegalStateException("The model did not load"))
         runCurrent()
+        detector.next.addLast(listOf(utterance(1f, 0.5f)))
+        pipeline.feed()
+        runCurrent()
 
-        val failed = events.single() as VoiceEvent.Failed
-        assertEquals("The model did not load", failed.error.message)
+        assertEquals(emptyList<VoiceEvent>(), events)
     }
 
     @Test
