@@ -21,19 +21,24 @@ import java.nio.file.StandardCopyOption
  * Creates Kestrel's speech engines from the model files that [models] checks (design spec, section 8.2). Loading a model
  * takes up to a few seconds, so the engines are created on [Dispatchers.IO], and the caller closes each engine. A damaged
  * model file could end Kestrel's process inside sherpa-onnx, so each load first makes sure that its engine's models are
- * ready, and throws [ModelsNotReadyException] when they are not: from the statuses `checked` of the voice session's one
- * [check] (section 8.10), or else from a check of its own. [workFolder] is a private folder for files that the engines
+ * ready, and throws [ModelsNotReadyException] when they are not: by the voice session's one [check] (section 8.10), which
+ * it gets as `checked`, or else by a check of its own. [workFolder] is a private folder for files that the engines
  * derive from the models.
  */
 class VoiceEngines(private val models: ModelFiles, private val workFolder: File) {
+    // The newest result of [check], the only one that a load takes.
+    @Volatile
+    private var newestCheck: CheckedModels? = null
+
     /**
-     * One check of every model, whose statuses a voice session gives each of its loads, so that a start checks the files
-     * once and not once for each engine (section 8.10).
+     * One check of every model, which a voice session gives each of its loads, so that a start checks the files once and
+     * not once for each engine (section 8.10). Each check replaces the one before, and a load takes only the newest, so
+     * the result is good for the start that made it alone.
      */
-    suspend fun check(): List<ModelStatus> = models.check()
+    suspend fun check(): CheckedModels = CheckedModels(models.check()).also { newestCheck = it }
 
     /** The voice of [options]: each voice needs only its own models and espeak-ng's data (section 8.2). */
-    suspend fun synthesizer(options: VoiceOptions = VoiceOptions(), checked: List<ModelStatus>? = null): Synthesizer =
+    suspend fun synthesizer(options: VoiceOptions = VoiceOptions(), checked: CheckedModels? = null): Synthesizer =
         when (options.voice) {
             VoiceChoice.PIPER -> load(Engine.TTS, PIPER_MODELS, checked) {
                 SherpaSynthesizer(models.file(TTS_MODEL), models.file(TTS_TOKENS), models.file(ESPEAK_DATA), options)
@@ -79,17 +84,17 @@ class VoiceEngines(private val models: ModelFiles, private val workFolder: File)
         }
     }
 
-    suspend fun speechDetector(checked: List<ModelStatus>? = null): SpeechDetector = load(Engine.VAD, checked = checked) {
+    suspend fun speechDetector(checked: CheckedModels? = null): SpeechDetector = load(Engine.VAD, checked = checked) {
         SherpaSpeechDetector(models.file(VAD_MODEL))
     }
 
-    suspend fun keywordSpotter(checked: List<ModelStatus>? = null): KeywordSpotter = load(Engine.KWS, checked = checked) {
+    suspend fun keywordSpotter(checked: CheckedModels? = null): KeywordSpotter = load(Engine.KWS, checked = checked) {
         // sherpa-onnx reads the keywords from a file.
         val keywords = writeWorkFile("keywords.txt", KeywordLines.text(keywordTuning))
         SherpaKeywordSpotter(models.file(KWS_ENCODER), models.file(KWS_DECODER), models.file(KWS_JOINER), models.file(KWS_TOKENS), keywords)
     }
 
-    suspend fun recognizer(checked: List<ModelStatus>? = null): Recognizer = load(Engine.ASR, checked = checked) {
+    suspend fun recognizer(checked: CheckedModels? = null): Recognizer = load(Engine.ASR, checked = checked) {
         val vocab = writeWorkFile("parakeet-bpe.vocab", BpeVocab.fromTokens(models.file(ASR_TOKENS).readText()))
         SherpaRecognizer(models.file(ASR_ENCODER), models.file(ASR_DECODER), models.file(ASR_JOINER), models.file(ASR_TOKENS), vocab)
     }
@@ -97,19 +102,21 @@ class VoiceEngines(private val models: ModelFiles, private val workFolder: File)
     /**
      * Makes sure that [engine]'s models are ready and creates the engine on [Dispatchers.IO]: the models whose ids are in
      * [ids], or without [ids] every model of the engine that is not optional, as [checked] says, or as a check of their own
-     * says without [checked]. If the caller is cancelled while the engine loads, `withContext` drops the loaded engine, so
-     * this closes it before the cancellation goes on.
+     * says without [checked]. Throws [IllegalArgumentException] when [checked] is not the newest [check] of these engines.
+     * If the caller is cancelled while the engine loads, `withContext` drops the loaded engine, so this closes it before
+     * the cancellation goes on.
      */
     internal suspend fun <T : AutoCloseable> load(
         engine: Engine,
         ids: Set<String>? = null,
-        checked: List<ModelStatus>? = null,
+        checked: CheckedModels? = null,
         create: () -> T,
     ): T {
+        if (checked != null) require(checked === newestCheck) { "A load takes only the newest check of its own engines" }
         var created: T? = null
         try {
             return withContext(Dispatchers.IO) {
-                requireModelsReady(checked ?: models.check(), engine, ids)
+                (checked ?: CheckedModels(models.check())).requireReady(engine, ids)
                 create().also { created = it }
             }
         } catch (e: CancellationException) {
@@ -168,18 +175,6 @@ class VoiceEngines(private val models: ModelFiles, private val workFolder: File)
         const val ASR_JOINER = "asr-parakeet-v3/joiner.int8.onnx"
         const val ASR_TOKENS = "asr-parakeet-v3/tokens.txt"
     }
-}
-
-/**
- * Throws [ModelsNotReadyException] when [statuses], the result of one check of the model files, say that a model of
- * [engine] is missing or damaged: the models whose ids are in [ids], or without [ids] every model of the engine that is
- * not optional (design spec, section 8.10). An engine of which [statuses] name no model counts as ready.
- */
-fun requireModelsReady(statuses: List<ModelStatus>, engine: Engine, ids: Set<String>? = null) {
-    val notReady = statuses.filter { status ->
-        status.model.engine == engine && !status.ready && (ids?.contains(status.model.id) ?: !status.model.optional)
-    }
-    if (notReady.isNotEmpty()) throw ModelsNotReadyException(engine, notReady)
 }
 
 /** The models of [engine] are missing or damaged; [statuses] say which files. */

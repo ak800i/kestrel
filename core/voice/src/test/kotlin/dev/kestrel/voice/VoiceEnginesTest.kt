@@ -71,7 +71,7 @@ class VoiceEnginesTest {
     }
 
     @Test
-    fun aLoadWithTheStatusesOfTheSessionsCheckDoesNotCheckTheFilesAgain() = runBlocking {
+    fun aLoadWithTheSessionsCheckDoesNotCheckTheFilesAgain() = runBlocking {
         val engines = voices()
         val checked = engines.check()
         // The voice session checked a moment ago; its loads trust that check and do not read the files again.
@@ -89,17 +89,27 @@ class VoiceEnginesTest {
     }
 
     @Test
-    fun theStatusesOfOneCheckNameOnlyTheEnginesMissingModels() = runBlocking {
-        val statuses = voices().check()
+    fun anEngineThatTheCheckDoesNotNameCountsAsReady() = runBlocking {
+        val checked = voices().check()
 
-        // Kokoro is optional and absent, so the voice's engine counts as ready unless a load names Kokoro; the manifest
-        // has no recogniser, so nothing of it is missing.
-        requireModelsReady(statuses, Engine.TTS)
-        requireModelsReady(statuses, Engine.ASR)
-        val error = runCatching { requireModelsReady(statuses, Engine.TTS, setOf("tts-kokoro")) }.exceptionOrNull()
+        // The manifest has no recogniser; and the missing Kokoro is a model of the voice, not of the speech detector.
+        checked.requireReady(Engine.ASR)
+        checked.requireReady(Engine.VAD, setOf("tts-kokoro"))
+    }
 
-        assertTrue("$error", error is ModelsNotReadyException)
-        assertEquals(listOf("tts-kokoro"), (error as ModelsNotReadyException).statuses.map { it.model.id })
+    @Test
+    fun aLoadTakesOnlyTheNewestCheckOfItsOwnEngines() = runBlocking {
+        val engines = voices()
+        val older = engines.check()
+        val newest = engines.check()
+        val foreign = engines().check()
+
+        val refused = listOf(older, foreign).map { checked ->
+            runCatching { engines.load(Engine.TTS, checked = checked) { AutoCloseable {} } }.exceptionOrNull()
+        }
+        engines.load(Engine.TTS, checked = newest) { AutoCloseable {} }.close()
+
+        assertTrue("$refused", refused.all { it is IllegalArgumentException })
     }
 
     @Test
