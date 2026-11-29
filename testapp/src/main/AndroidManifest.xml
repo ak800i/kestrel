@@ -48,6 +48,9 @@
             android:name=".ScrollActivity"
             android:exported="true" />
         <activity
+            android:name=".ColumnsActivity"
+            android:exported="true" />
+        <activity
             android:name=".GesturesActivity"
             android:exported="true" />
         <activity

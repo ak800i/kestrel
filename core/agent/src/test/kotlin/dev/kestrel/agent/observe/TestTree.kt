@@ -41,6 +41,7 @@ internal class TestTree(val packageName: String = "com.example.chat", title: Str
         key: String? = null,
         slider: Boolean = false,
         sliderPercent: Int? = null,
+        textBounds: IntRect? = null,
     ): Int {
         val pkg = windows.first { it.id == window }.packageName
         elements += ScreenElement(
@@ -67,6 +68,7 @@ internal class TestTree(val packageName: String = "com.example.chat", title: Str
             scrollAxis = axis,
             slider = slider,
             sliderPercent = sliderPercent,
+            textBounds = textBounds,
         )
         return elements.lastIndex
     }

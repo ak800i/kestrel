@@ -50,6 +50,13 @@ interface NodeData {
 
     /** A slider's value as a whole percent of its range (design D19 of sub-project 6); null for a node that is no slider. */
     val sliderPercent: Int? get() = null
+
+    /**
+     * The box of the node's text in screen coordinates, the union of its characters' boxes, which the app gives through
+     * the character locations of its accessibility extra data; null when the app gives none. Each call is one round trip
+     * to the app, so the snapshot asks only for the texts that need it (`TextBounds.wanted`).
+     */
+    fun textBounds(): IntRect? = null
     val childCount: Int
 
     fun child(index: Int): NodeData?

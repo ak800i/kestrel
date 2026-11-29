@@ -100,6 +100,12 @@ data class ScreenElement(
      * range has no width (design D19 of sub-project 6).
      */
     val sliderPercent: Int? = null,
+    /**
+     * The box of the element's text itself, from the app's character locations, for the redactor's gap rule between
+     * texts (spec 12.6; [ReadingOrder.adjacent]); asked only for a text that [TextBounds.wanted] names, and null when the
+     * text is no such text or the app gives no locations.
+     */
+    val textBounds: IntRect? = null,
 ) {
     /** Counts and lengths only, never screen text (spec 13.5): an element can carry a code or a message. */
     override fun toString(): String =

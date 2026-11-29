@@ -48,6 +48,22 @@ class SnapshotBuilderTest {
         assertFalse(elements.first().copy(enabled = false).isActionable)
     }
 
+    // Re-check of the eleventh safety fix, F1: the snapshot asks the app for the box of a text's characters only for a
+    // group of 3 to 6 digits, which may join a card, and keeps the element's box as it is.
+    @Test
+    fun theTextBoxIsAskedOnlyForAShortGroupOfDigits() {
+        val year = FakeNode(text = "2023", bounds = IntRect(0, 300, 270, 400), characterBounds = IntRect(65, 320, 205, 380))
+        val unsupported = FakeNode(text = "2024", bounds = IntRect(270, 300, 540, 400))
+        val others = listOf("Year", "12", "4111 1111", "1234567", "Total 2025").map { FakeNode(text = it, bounds = IntRect(0, 500, 270, 600)) }
+        val root = FakeNode(className = "android.widget.TableRow", children = listOf(year, unsupported) + others)
+
+        val elements = build(FakeWindow(root)).snapshot.elements
+
+        assertEquals(listOf(IntRect(65, 320, 205, 380), null) + List(others.size) { null }, elements.map { it.textBounds })
+        assertEquals(IntRect(0, 300, 270, 400), elements.first().bounds)
+        assertEquals(listOf(1, 1) + List(others.size) { 0 }, (listOf(year, unsupported) + others).map { it.textBoundsRequests })
+    }
+
     @Test
     fun aSliderKeepsItsValueAndAnElementThatIsNoSliderHasNone() {
         val slider = FakeNode(className = "android.widget.SeekBar", contentDescription = "Display brightness", slider = true, sliderPercent = 80)

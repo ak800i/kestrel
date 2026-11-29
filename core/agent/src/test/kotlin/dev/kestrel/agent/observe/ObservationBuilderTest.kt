@@ -213,6 +213,61 @@ class ObservationBuilderTest {
         assertFalse(observation.text, "1111" in observation.text)
     }
 
+    // Re-check of the eleventh safety fix, F1: the gap rule measures the texts' own boxes, so years in a table's header
+    // row, a weighted row of TextViews or a Compose Row whose cells fill their columns (their views touch) never join
+    // into a card, while a card whose texts stand close in such cells is still one card.
+    @Test
+    fun yearsInCellsThatTouchStayButACardInCloseTextsIsOneCard() {
+        val containers = listOf("android.widget.TableRow", "android.widget.LinearLayout", "androidx.compose.ui.platform.ComposeView")
+        for (container in containers) {
+            fun row(texts: List<String>, textWidth: Int): Pair<TestTree, Redactor> {
+                val tree = TestTree()
+                val row = tree.add(300, className = container, height = 100)
+                texts.forEachIndexed { index, text ->
+                    val margin = (216 - textWidth) / 2
+                    tree.add(300, text, parent = row, left = index * 216, right = index * 216 + 216, textBounds = IntRect(index * 216 + margin, 330, index * 216 + margin + textWidth, 370))
+                }
+                return tree to Redactor(Vault())
+            }
+            val (years, redactor) = row((2023..2026).map(Int::toString), textWidth = 140)
+
+            val text = ObservationBuilder(redactor, AgentFreeApps(), Quoting.OFF).build(ObservationInput(1, years.snapshot(), "Bank")).text
+
+            (2023..2026).forEach { assertTrue("$container $it", "\"$it\"" in text) }
+            assertTrue(container, redactor.vault.isEmpty)
+            val (card, cardRedactor) = row(listOf("4111", "1111", "1111", "1111"), textWidth = 196)
+
+            val entries = ObservationBuilder(cardRedactor, AgentFreeApps(), Quoting.OFF).build(ObservationInput(1, card.snapshot(), "Bank")).table.entries
+
+            assertEquals(container, List(4) { true }, entries.map { it.redacted })
+        }
+    }
+
+    // Re-check of the eleventh safety fix, F2: a clickable container of screen size, which only stops touches, leaves the
+    // texts inside it plain, so a card that close texts split there is one card; a smaller clickable container receives
+    // the click of the texts inside it, also through a scrollable child that owns none of them, so its years never join.
+    @Test
+    fun aScreenSizedClickableRootLeavesItsTextsPlainButASmallerClickableContainerMakesThemInteractive() {
+        val screen = TestTree()
+        val root = screen.add(0, clickable = true, className = "android.widget.FrameLayout", height = 2400)
+        listOf("4111", "1111", "1111", "1111").forEachIndexed { index, group -> screen.add(800, group, parent = root, left = 40 + index * 200, right = 220 + index * 200) }
+
+        val card = builder.build(ObservationInput(1, screen.snapshot(), "Bank"))
+
+        assertEquals(List(4) { true }, card.table.entries.filter { it.label != null }.map { it.redacted })
+        assertFalse(card.text, "1111" in card.text)
+        val redactor = Redactor(Vault())
+        val tree = TestTree()
+        val container = tree.add(500, clickable = true, className = "android.widget.FrameLayout", height = 400)
+        val strip = tree.add(500, parent = container, scrollable = true, className = "android.widget.HorizontalScrollView", height = 400)
+        (2023..2026).forEachIndexed { index, year -> tree.add(600, year.toString(), parent = strip, left = 40 + index * 200, right = 220 + index * 200) }
+
+        val text = ObservationBuilder(redactor, AgentFreeApps(), Quoting.OFF).build(ObservationInput(1, tree.snapshot(), "Bank")).text
+
+        (2023..2026).forEach { assertTrue(text, "\"$it\"" in text) }
+        assertTrue(redactor.vault.isEmpty)
+    }
+
     // Re-check of the eighth safety fix, G2: a known code in fields whose names are a hint "0" or a description "Digit n"
     // is found, because the pass reads the values that the screen shows in order, and the names after them.
     @Test

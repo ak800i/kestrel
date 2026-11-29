@@ -1,7 +1,9 @@
 package dev.kestrel.screen.read
 
 import android.graphics.Rect
+import android.graphics.RectF
 import android.os.Build
+import android.os.Bundle
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction
 import android.view.accessibility.AccessibilityWindowInfo
@@ -11,6 +13,8 @@ import dev.kestrel.screen.model.ElementAction
 import dev.kestrel.screen.model.IntRect
 import dev.kestrel.screen.model.ScrollAxis
 import dev.kestrel.screen.model.WindowKind
+import kotlin.math.ceil
+import kotlin.math.floor
 
 /** Reads a snapshot's data from one of Android's accessibility nodes. */
 internal class AccessibilityNodeData(val info: AccessibilityNodeInfo) : NodeData {
@@ -49,6 +53,27 @@ internal class AccessibilityNodeData(val info: AccessibilityNodeInfo) : NodeData
             ScrollActions.elementAxis(ScrollActions.axis(offered, className, info.collectionInfo?.rowCount, info.collectionInfo?.columnCount))
         }
     override val childCount: Int get() = info.childCount
+
+    // The locations of all the text's characters (the texts asked are a few characters long), in screen coordinates; a
+    // character that is not on the screen has no box.
+    override fun textBounds(): IntRect? {
+        val length = info.text?.length ?: return null
+        if (length == 0 || AccessibilityNodeInfo.EXTRA_DATA_TEXT_CHARACTER_LOCATION_KEY !in info.availableExtraData) return null
+        val arguments = Bundle().apply {
+            putInt(AccessibilityNodeInfo.EXTRA_DATA_TEXT_CHARACTER_LOCATION_ARG_START_INDEX, 0)
+            putInt(AccessibilityNodeInfo.EXTRA_DATA_TEXT_CHARACTER_LOCATION_ARG_LENGTH, length)
+        }
+        if (!info.refreshWithExtraData(AccessibilityNodeInfo.EXTRA_DATA_TEXT_CHARACTER_LOCATION_KEY, arguments)) return null
+        val boxes = try {
+            info.extras.getParcelableArray(AccessibilityNodeInfo.EXTRA_DATA_TEXT_CHARACTER_LOCATION_KEY, RectF::class.java)
+        } catch (e: RuntimeException) {
+            // The extras come from the app, and reading them can fail.
+            null
+        } ?: return null
+        val union = RectF()
+        for (box in boxes) if (box != null && !box.isEmpty) union.union(box)
+        return if (union.isEmpty) null else IntRect(floor(union.left).toInt(), floor(union.top).toInt(), ceil(union.right).toInt(), ceil(union.bottom).toInt())
+    }
 
     override fun child(index: Int): NodeData? = info.getChild(index)?.let(::AccessibilityNodeData)
 

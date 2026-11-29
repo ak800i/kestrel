@@ -50,8 +50,10 @@ object ReadingOrder {
     /**
      * Whether [next] stands right after [previous] on one visual line, as the groups of one number do, also as separate
      * boxes or elements: the horizontal gap between them is at most the smaller one's height, about one line's height.
-     * The labels of a chart's axis, a table's spread headers or widely spaced tabs stand further apart. This is the one
-     * gap rule by which a card that several texts split joins them (spec 12.6).
+     * The boxes are the texts' own boxes: an OCR box, or an element's text box from the app's character locations
+     * ([ScreenElement.textBounds]), and the element's box only when the app gives no locations. So the labels of a chart's
+     * axis, a table's header cells and a weighted row's columns, whose views may touch, stand apart by their texts. This
+     * is the one gap rule by which a card that several texts split joins them (spec 12.6).
      */
     fun adjacent(previous: IntRect, next: IntRect): Boolean = next.left - previous.right <= minOf(previous.height, next.height)
 

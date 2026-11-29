@@ -1,11 +1,17 @@
 package dev.kestrel.app.screen
 
+import android.os.Bundle
+import android.os.SystemClock
+import android.util.Log
+import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.kestrel.app.screen.ScreenServiceRule.Companion.FIXTURES
 import dev.kestrel.screen.model.ElementAction
+import dev.kestrel.screen.model.ReadingOrder
 import dev.kestrel.screen.model.WindowKind
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -84,6 +90,48 @@ class SnapshotTest {
         assertTrue(screen.awaitElement { it.label == "SECRET ACTION" }.clickable)
     }
 
+    // Re-check of the eleventh safety fix, F1: a TextView's text box comes from Android's character locations, so the
+    // columns of a weighted row, whose views touch, stand apart by their texts. It also logs what the text boxes cost: a
+    // snapshot of this screen, which asks for four of them, and one request of a text box on its own.
+    @Test
+    fun aTextViewsTextBoxIsReadFromItsCharacterLocations() = runBlocking {
+        screen.open("ColumnsActivity", "Columns fixture")
+
+        val snapshot = screen.session.snapshots.current().snapshot
+
+        val years = listOf("2023", "2024", "2025", "2026").map { year -> snapshot.elements.single { it.packageName == FIXTURES && it.text == year } }
+        for (year in years) {
+            val text = year.textBounds ?: throw AssertionError("No text box for ${year.text}")
+            // The text's lines may reach a pixel above or below the view, so only its width is compared.
+            val inside = text.left >= year.bounds.left && text.right <= year.bounds.right
+            assertTrue("${year.text}: $text in ${year.bounds}", inside && text.width * 2 < year.bounds.width)
+        }
+        assertTrue(ReadingOrder.adjacent(years[0].bounds, years[1].bounds))
+        assertFalse(ReadingOrder.adjacent(years[0].textBounds!!, years[1].textBounds!!))
+        logCost()
+    }
+
+    // The median time of a snapshot of the screen in front, and of one request of a text box from a node of the fixture.
+    private suspend fun logCost() {
+        val snapshots = List(COST_RUNS) {
+            screen.session.snapshots.invalidate()
+            val started = SystemClock.elapsedRealtimeNanos()
+            screen.session.snapshots.current()
+            SystemClock.elapsedRealtimeNanos() - started
+        }.sorted()
+        val node = screen.automation.rootInActiveWindow.findAccessibilityNodeInfosByText("2023").first()
+        val arguments = Bundle().apply {
+            putInt(AccessibilityNodeInfo.EXTRA_DATA_TEXT_CHARACTER_LOCATION_ARG_START_INDEX, 0)
+            putInt(AccessibilityNodeInfo.EXTRA_DATA_TEXT_CHARACTER_LOCATION_ARG_LENGTH, 4)
+        }
+        val requests = List(COST_RUNS) {
+            val started = SystemClock.elapsedRealtimeNanos()
+            node.refreshWithExtraData(AccessibilityNodeInfo.EXTRA_DATA_TEXT_CHARACTER_LOCATION_KEY, arguments)
+            SystemClock.elapsedRealtimeNanos() - started
+        }.sorted()
+        Log.i(COST_TAG, "snapshot median ${snapshots[COST_RUNS / 2] / 1_000} us, text box median ${requests[COST_RUNS / 2] / 1_000} us")
+    }
+
     @Test
     fun aDialogComesBeforeTheActivityBehindIt() = runBlocking {
         screen.open("ViewsActivity", "Views fixture")
@@ -97,5 +145,10 @@ class SnapshotTest {
         assertTrue(snapshot.elements.any { it.label == "KEEP" && it.windowId == title.windowId })
         screen.shell("input keyevent KEYCODE_BACK")
         Unit
+    }
+
+    private companion object {
+        const val COST_RUNS = 21
+        const val COST_TAG = "TextBoundsCost"
     }
 }

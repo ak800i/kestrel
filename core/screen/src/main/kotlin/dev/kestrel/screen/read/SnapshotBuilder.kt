@@ -3,6 +3,7 @@ package dev.kestrel.screen.read
 import dev.kestrel.screen.model.IntRect
 import dev.kestrel.screen.model.ScreenElement
 import dev.kestrel.screen.model.ScreenSnapshot
+import dev.kestrel.screen.model.TextBounds
 import dev.kestrel.screen.model.WindowSummary
 
 /** Builds a [ScreenSnapshot] from the windows on the screen (design spec, section 9.2). */
@@ -70,7 +71,9 @@ class SnapshotBuilder(private val clock: () -> Long = System::currentTimeMillis)
         val actionable = node.clickable || node.longClickable || node.editable || node.checkable || node.slider
         val described = ownLabel != null || Labels.clean(node.stateDescription) != null
         val index = if (bounds != null && (actionable || node.scrollable || described)) {
-            out += Draft(node, window.id, parent, bounds, text, ownLabel)
+            // The box of a short group of digits, for the redactor's gap rule (spec 12.6): one round trip to the app.
+            val textBounds = text?.takeIf(TextBounds::wanted)?.let { node.textBounds() }
+            out += Draft(node, window.id, parent, bounds, text, ownLabel, textBounds)
             out.lastIndex
         } else {
             null
@@ -95,6 +98,7 @@ class SnapshotBuilder(private val clock: () -> Long = System::currentTimeMillis)
         val bounds: IntRect,
         val text: String?,
         val ownLabel: String?,
+        val textBounds: IntRect?,
     ) {
         var innerLabel: String? = null
         val label: String? get() = ownLabel ?: innerLabel
@@ -130,6 +134,7 @@ class SnapshotBuilder(private val clock: () -> Long = System::currentTimeMillis)
             tooltip = Labels.clean(node.tooltip),
             scrollAxis = node.scrollAxis,
             sliderPercent = if (node.slider) node.sliderPercent else null,
+            textBounds = textBounds,
         )
     }
 

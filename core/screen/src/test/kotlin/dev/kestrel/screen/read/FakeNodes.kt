@@ -33,11 +33,22 @@ class FakeNode(
     override val tooltip: String? = null,
     override val scrollAxis: ScrollAxis? = null,
     override val sliderPercent: Int? = null,
+    /** The box of the node's text that [textBounds] gives, as an app's character locations would. */
+    val characterBounds: IntRect? = null,
     val children: List<FakeNode> = emptyList(),
 ) : NodeData {
+    /** How often the snapshot asked for the text's box, each a round trip to the app on a phone. */
+    var textBoundsRequests = 0
+        private set
+
     override val childCount: Int get() = children.size
 
     override fun child(index: Int): NodeData = children[index]
+
+    override fun textBounds(): IntRect? {
+        textBoundsRequests++
+        return characterBounds
+    }
 }
 
 class FakeWindow(

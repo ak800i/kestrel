@@ -27,8 +27,13 @@ internal class ScreenPass(
     ocr: List<OcrLine>,
     private val rows: Set<Int>,
 ) {
-    /** A line of the pass: an element's line ([element], its index in the snapshot) or an OCR line ([ocr], its index). */
-    class Source(val element: Int?, val ocr: Int?, val bounds: IntRect)
+    /**
+     * A line of the pass: an element's line ([element], its index in the snapshot) or an OCR line ([ocr], its index), with
+     * its [bounds], which give its place in the reading order, and the box of its text ([textBounds]), which the gap rule
+     * measures: an OCR box, or an element's text box ([dev.kestrel.screen.model.ScreenElement.textBounds]), and its own
+     * box when the app gives no text box.
+     */
+    class Source(val element: Int?, val ocr: Int?, val bounds: IntRect, val textBounds: IntRect = bounds)
 
     val sources: List<Source>
 
@@ -41,7 +46,10 @@ internal class ScreenPass(
     init {
         val ocrSources = ocr.mapIndexed { index, line -> Source(null, index, line.bounds) }
         val groups = windowOrders.mapIndexed { window, order ->
-            order.map { Source(it, null, snapshot.elements[it].bounds) } + if (window == front) ocrSources else emptyList()
+            order.map { index ->
+                val element = snapshot.elements[index]
+                Source(index, null, element.bounds, element.textBounds ?: element.bounds)
+            } + if (window == front) ocrSources else emptyList()
         } + listOfNotNull(ocrSources.takeIf { front < 0 })
         val lines = groups.flatMap { group -> ReadingOrder.lines(group) { it.bounds } }
         sources = lines.flatten()
@@ -79,10 +87,13 @@ internal class ScreenPass(
         return source.ocr != null && previous.ocr != null && ReadingOrder.continues(previous.bounds, source.bounds)
     }
 
-    /** Whether the line at [position] stands right after the line before it on the same visual line ([ReadingOrder.adjacent]). */
+    /**
+     * Whether the line at [position] stands right after the line before it on the same visual line, by their texts'
+     * boxes ([ReadingOrder.adjacent]).
+     */
     fun adjacent(position: Int): Boolean {
         val previous = sources.getOrNull(position - 1) ?: return false
-        return visualLines[position - 1] == visualLines[position] && ReadingOrder.adjacent(previous.bounds, sources[position].bounds)
+        return visualLines[position - 1] == visualLines[position] && ReadingOrder.adjacent(previous.textBounds, sources[position].textBounds)
     }
 
     override fun toString(): String = "ScreenPass(lines=${sources.size})"
