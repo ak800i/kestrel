@@ -131,7 +131,10 @@ class ObservationBuilder(
         val ocr = ReadingOrder.of(input.ocr.map { it to true } + input.maskedOcr.map { it to false }) { it.first.bounds }
         val pass = ScreenPass(snapshot, windows.map { orders.getValue(it.id) }, windows.indexOfFirst { it.id == front?.id }, ocr.map { it.first }, pieces.keys)
         // Each element's and OCR line's texts go through the redactor's one pass in the pass's order (spec 12.6), and each
-        // gets its redacted form back by its line's position there.
+        // gets its redacted form back by its line's position there. The copies of OCR lines that `look_closer` read twice
+        // follow, each read on its own visual line as a text that the screen does not show as content, so that a copy
+        // never stands between the boxes of a secret.
+        val copies = input.ocrCopies
         val redaction = redactor.screen(
             pass.sources.mapIndexed { position, source ->
                 if (source.element != null) {
@@ -139,6 +142,8 @@ class ObservationBuilder(
                 } else {
                     ScreenLine(listOf(ScreenLine.Part(quoting.clean(ocr[source.ocr!!].first.text))), pass.visualLine(position), continues = pass.continues(position))
                 }
+            } + copies.mapIndexed { index, copy ->
+                ScreenLine(listOf(ScreenLine.Part(quoting.clean(copy.text), ScreenLine.Role.ASIDE)), pass.visualLineCount + index)
             },
         )
         for (window in windows) {
@@ -186,6 +191,12 @@ class ObservationBuilder(
                 ocrText = ocrLine.text
                 redacted = redaction.changed(position)
             }
+        }
+        // A copy is masked when the pass changed it or an OCR line that it overlaps, since it shows a part of that line.
+        val changedOcr = ocr.indices.filter { redaction.changed(pass.ocrLine(it)) }.map { ocr[it].first.bounds }
+        for ((index, copy) in copies.withIndex()) {
+            val changed = redaction.changed(pass.sources.size + index) || changedOcr.any { it.intersect(copy.bounds) != null }
+            if (changed) maskedBounds += copy.bounds
         }
 
         val title = front?.let { ScreenTitle.of(snapshot, it, input.appLabel) }?.let { redactor.redact(quoting.clean(it)) }
@@ -301,34 +312,44 @@ class ObservationBuilder(
 
     /**
      * The texts of an element's line in the order in which the screen's one redaction pass reads them ([parts]): a field's
-     * name and value (not a password's), or its own label and the texts of its row, or its suggested name, and its state
-     * description. [with] gives the same texts in their redacted form, by position.
+     * name and value (not a password's), or its own label and every text of its row (repeats included, as the screen
+     * shows them), or its suggested name, and its state description. [with] gives the same texts in their redacted form,
+     * by position; only the display leaves out a repeated label ([labels]), after the redaction.
      */
     private class LineTexts(
         val editable: Boolean,
         val name: String?,
         val hint: Boolean,
         val value: String?,
-        val labels: List<String>,
-        val row: Boolean,
+        val own: String?,
+        val control: Boolean,
+        val pieces: List<String>,
         val suggested: String?,
         val state: String?,
     ) {
+        /** The labels that the line shows: its own label and its row's texts, each once. */
+        val labels: List<String> = (listOfNotNull(own) + pieces).distinct()
+
+        val row: Boolean get() = pieces.isNotEmpty()
+
         /**
-         * The line's texts, each [clean]ed, with whether the screen shows it (spec 12.6): a field's value and the labels are
-         * shown; a field's name (its description, or its hint, which an empty field shows but which holds no value), the
-         * suggested name and the state description are not.
+         * The line's texts, each [clean]ed, with its role on the screen (spec 12.6): a field's value; the own label of a
+         * clickable element, a control; the label of an element that is not clickable and the texts of a row, plain text;
+         * a field's name (its description, or its hint, which an empty field shows but which holds no value), the
+         * suggested name and the state description, texts that the screen does not show as content.
          */
         fun parts(clean: (String) -> String): List<ScreenLine.Part> {
-            fun part(text: String?, shown: Boolean) = text?.let { ScreenLine.Part(clean(it), shown) }
-            return listOfNotNull(part(name, shown = false), part(value, shown = true)) + labels.map { ScreenLine.Part(clean(it)) } +
-                listOfNotNull(part(suggested, shown = false), part(state, shown = false))
+            fun part(text: String?, role: ScreenLine.Role) = text?.let { ScreenLine.Part(clean(it), role) }
+            val ownRole = if (control) ScreenLine.Role.CONTROL else ScreenLine.Role.TEXT
+            return listOfNotNull(part(name, ScreenLine.Role.ASIDE), part(value, ScreenLine.Role.VALUE), part(own, ownRole)) +
+                pieces.map { ScreenLine.Part(clean(it), ScreenLine.Role.TEXT) } +
+                listOfNotNull(part(suggested, ScreenLine.Role.ASIDE), part(state, ScreenLine.Role.ASIDE))
         }
 
         fun with(redacted: List<String>): LineTexts {
             val next = redacted.iterator()
             fun take(text: String?) = text?.let { next.next() }
-            return LineTexts(editable, take(name), hint, take(value), labels.map { next.next() }, row, take(suggested), take(state))
+            return LineTexts(editable, take(name), hint, take(value), take(own), control, pieces.map { next.next() }, take(suggested), take(state))
         }
 
         /** The line's raw text: a field's name and value, or the first three of its labels. */
@@ -339,10 +360,12 @@ class ObservationBuilder(
         val state = element.stateDescription?.trim()?.takeIf { it.isNotEmpty() }
         if (element.editable) {
             val name = fieldName(element)
-            return LineTexts(true, name?.first, name?.second == true, fieldValue(element).takeUnless { element.password }, emptyList(), false, null, state)
+            val value = fieldValue(element).takeUnless { element.password }
+            return LineTexts(true, name?.first, name?.second == true, value, null, false, emptyList(), null, state)
         }
-        val labels = (listOfNotNull(ownLabel(element)) + pieces).distinct()
-        return LineTexts(false, null, false, null, labels, pieces.isNotEmpty(), element.suggestedName.takeIf { labels.isEmpty() }, state)
+        val own = ownLabel(element)
+        val suggested = element.suggestedName.takeIf { own == null && pieces.isEmpty() }
+        return LineTexts(false, null, false, null, own, element.clickable || element.longClickable, pieces, suggested, state)
     }
 
     /** Fills the line's text after its number and before its region, and the label that the table keeps, from its redacted [texts]. */

@@ -30,6 +30,9 @@ internal class ScreenPass(
     class Source(val element: Int?, val ocr: Int?, val bounds: IntRect)
 
     val sources: List<Source>
+
+    /** How many visual lines the pass's lines stand on, numbered from 0. */
+    val visualLineCount: Int
     private val visualLines: IntArray
     private val elementLines = HashMap<Int, Int>()
     private val ocrLines = IntArray(ocr.size)
@@ -41,6 +44,7 @@ internal class ScreenPass(
         } + listOfNotNull(ocrSources.takeIf { front < 0 })
         val lines = groups.flatMap { group -> ReadingOrder.lines(group) { it.bounds } }
         sources = lines.flatten()
+        visualLineCount = lines.size
         visualLines = IntArray(sources.size)
         var position = 0
         for ((visualLine, line) in lines.withIndex()) {

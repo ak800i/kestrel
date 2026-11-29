@@ -8,12 +8,16 @@ import org.junit.Test
 class RedactorTest {
     private fun redactor() = Redactor(Vault())
 
-    // A screen of one text per line, each on a visual line of its own unless [visual] gives the lines' visual lines.
-    private fun lines(texts: List<String>, visual: (Int) -> Int = { it }): List<ScreenLine> =
-        texts.mapIndexed { index, text -> ScreenLine(listOf(ScreenLine.Part(text)), visual(index)) }
+    // A screen of one text per line, each on a visual line of its own unless [visual] gives the lines' visual lines, and
+    // each of the role that [roles] gives (plain text unless it says otherwise).
+    private fun lines(texts: List<String>, visual: (Int) -> Int = { it }, roles: (Int) -> ScreenLine.Role = { ScreenLine.Role.TEXT }): List<ScreenLine> =
+        texts.mapIndexed { index, text -> ScreenLine(listOf(ScreenLine.Part(text, roles(index))), visual(index)) }
 
-    private fun Redactor.screened(texts: List<String>, visual: (Int) -> Int = { it }): List<String> =
-        screen(lines(texts, visual)).lines.map { it.single() }
+    private fun Redactor.screened(
+        texts: List<String>,
+        roles: (Int) -> ScreenLine.Role = { ScreenLine.Role.TEXT },
+        visual: (Int) -> Int = { it },
+    ): List<String> = screen(lines(texts, visual, roles)).lines.map { it.single() }
 
     private fun Redactor.screened(vararg texts: String): List<String> = screened(texts.toList())
 
@@ -230,7 +234,7 @@ class RedactorTest {
     @Test
     fun oneScreenPassFindsEverySecretThatSeveralTextsSplit() {
         val texts = listOf("Card number", "4111 1111", "1111", "1111", "Expires 12/27")
-        assertEquals(listOf("Card number", "[CARD_1]", "[CARD_1]", "[CARD_1]", "Expires 12/27"), redactor().screened(texts))
+        assertEquals(listOf("Card number", "[CARD_1]", "[CARD_1]", "[CARD_1]", "Expires 12/27"), redactor().screened(texts) { if (it in 1..3) 1 else it * 2 })
         assertEquals("4111 1111", redactor().redact("4111 1111"))
         // A known code that an OTP widget shows one digit per field.
         val known = redactor()
@@ -247,32 +251,45 @@ class RedactorTest {
     @Test
     fun aMatchMapsBackToItsTextsByPosition() {
         val texts = listOf("4111 1111 0002", "0000", "Visa", "5500 0000", "0000 0004")
-        assertEquals(listOf("[CARD_1]", "[CARD_1]", "Visa", "[CARD_2]", "[CARD_2]"), redactor().screened(texts))
-        assertEquals(listOf("Card [CARD_1]", "[CARD_1]", "Step 1111"), redactor().screened("Card 4111", "1111 1111 1111", "Step 1111"))
+        assertEquals(listOf("[CARD_1]", "[CARD_1]", "Visa", "[CARD_2]", "[CARD_2]"), redactor().screened(texts) { 0 })
+        assertEquals(listOf("Card [CARD_1]", "[CARD_1]", "Step 1111"), redactor().screened(listOf("Card 4111", "1111 1111 1111", "Step 1111")) { 0 })
     }
 
-    // Re-check of the eighth safety fix, G3: a text's digits join the next text's into a card only when each text's part
-    // holds at least 3 digits, so a date picker's days and a time picker's minutes stay readable, while a card that 2 to
-    // 4 texts or OCR boxes split is still one card.
+    // Re-checks of the eighth and ninth safety fixes, G3, H1 and H4: a card joins texts only side by side on one visual
+    // line, among texts that are not interactive, with groups of 3 to 6 digits and a last group of 1 or 2, so a picker's
+    // days, minutes and years and a column of amounts stay readable, while a card that 2 to 4 texts or OCR boxes of one
+    // line split is still one card.
     @Test
-    fun aPickersDaysAndMinutesStayButACardSplitAcrossTextsIsOneCard() {
+    fun aPickersCellsAndAColumnOfAmountsStayButACardSplitAlongALineIsOneCard() {
         val days = (1..31).map(Int::toString)
         assertEquals(days, redactor().screened(days) { it / 7 })
         val minutes = (0..55 step 5).map { "%02d".format(it) }
         assertEquals(minutes, redactor().screened(minutes) { it / 4 })
-        // A 1-digit part never joins, also where the joined digits would pass the Luhn check ("7411111111111111").
-        assertEquals(listOf("Step", "7", "4111 1111 1111 111"), redactor().screened("Step", "7", "4111 1111 1111 111"))
-        assertEquals(List(4) { "[CARD_1]" }, redactor().screened("4111", "1111", "1111", "1111"))
-        assertEquals(List(3) { "[CARD_1]" }, redactor().screened("3782", "822463", "10005"))
-        assertEquals(List(2) { "[CARD_1]" }, redactor().screened("4111 1111 1111", "111 1"))
+        val years = (1900..2100).map(Int::toString)
+        assertEquals(years, redactor().screened(years, { ScreenLine.Role.CONTROL }) { it / 4 })
+        val amounts = listOf("1250", "3400", "780", "12500", "2200", "990", "4150", "1875", "600", "3300")
+        assertEquals(amounts, redactor().screened(amounts))
+        // A 1-digit first part never joins, also where the joined digits would pass the Luhn check ("7411111111111111").
+        assertEquals(listOf("Step", "7", "4111 1111 1111 111"), redactor().screened(listOf("Step", "7", "4111 1111 1111 111")) { 0 })
+        assertEquals(List(4) { "[CARD_1]" }, redactor().screened(listOf("4111", "1111", "1111", "1111")) { 0 })
+        assertEquals(List(3) { "[CARD_1]" }, redactor().screened(listOf("3782", "822463", "10005")) { 0 })
+        assertEquals(List(2) { "[CARD_1]" }, redactor().screened(listOf("4111 1111 1111", "111 1")) { 0 })
+        assertEquals(List(4) { "[CARD_1]" }, redactor().screened(listOf("3056", "9309", "0259", "04")) { 0 })
+        assertEquals(List(4) { "[CARD_1]" }, redactor().screened(listOf("4222", "2222", "2222", "2")) { 0 })
+        // The accepted limit: a card that separate texts split across visual lines is not joined; one text's lines are.
+        assertEquals(listOf("4111 1111", "1111 1111"), redactor().screened("4111 1111", "1111 1111"))
+        assertEquals("[CARD_1]", redactor().redact("4111 1111\n1111 1111"))
+        // A control's or a field's text never joins one.
+        assertEquals(listOf("4111 1111", "1111 1111"), redactor().screened(listOf("4111 1111", "1111 1111"), { ScreenLine.Role.CONTROL }) { 0 })
+        assertEquals(listOf("4111 1111", "1111 1111"), redactor().screened(listOf("4111 1111", "1111 1111"), { ScreenLine.Role.VALUE }) { 0 })
     }
 
-    // Re-check of the eighth safety fix, G2: a JMBG that two texts split is found by the card's rule of 3 digits per text,
+    // Re-checks of the eighth and ninth safety fixes, G2 and H1: a JMBG that two texts of one visual line split is found,
     // while inside one text it is still 13 digits without a gap.
     @Test
     fun aJmbgThatTwoTextsSplitIsFound() {
-        assertEquals(listOf("JMBG", "[JMBG_1]", "[JMBG_1]"), redactor().screened("JMBG", "0101990", "710008"))
-        assertEquals(listOf("JMBG", "0101990", "710009"), redactor().screened("JMBG", "0101990", "710009"))
+        assertEquals(listOf("JMBG", "[JMBG_1]", "[JMBG_1]"), redactor().screened(listOf("JMBG", "0101990", "710008")) { 0 })
+        assertEquals(listOf("JMBG", "0101990", "710009"), redactor().screened(listOf("JMBG", "0101990", "710009")) { 0 })
         assertEquals("JMBG 0101990 710008", redactor().redact("JMBG 0101990 710008"))
     }
 
@@ -322,13 +339,44 @@ class RedactorTest {
         assertEquals(listOf("PIN", "\u2022", "\u2022") + List(4) { "[OTP_1]" }, redactor().screened(masked) { minOf(it, 1) })
         // Each value of a field with a hint "0", which is not shown text, so it neither breaks the row nor adds a digit.
         val fields = listOf(ScreenLine(listOf(ScreenLine.Part("Verification code")), 0)) +
-            "482193".map { ScreenLine(listOf(ScreenLine.Part("0", shown = false), ScreenLine.Part(it.toString())), 1) }
+            "482193".map { ScreenLine(listOf(ScreenLine.Part("0", ScreenLine.Role.ASIDE), ScreenLine.Part(it.toString(), ScreenLine.Role.VALUE)), 1) }
         assertEquals(List(6) { listOf("0", "[OTP_1]") }, redactor().screen(fields).lines.drop(1))
         // Without a keyword, on separate visual lines, or as more than 8 texts, the digits stay.
         assertEquals(code.drop(1), redactor().screened(code.drop(1)) { 0 })
         assertEquals(code, redactor().screened(code))
         val long = listOf("Code") + "4821930".repeat(2).map(Char::toString)
         assertEquals(long, redactor().screened(long) { minOf(it, 1) })
+    }
+
+    // Re-check of the ninth safety fix, H4 and H5: a dash text between the cells keeps the row, while a keypad's keys,
+    // which are controls, are never a code, so the vault keeps no digits of a keypad.
+    @Test
+    fun aDashKeepsACodeRowButAKeypadIsNoCode() {
+        val dashed = listOf("Enter the code", "4", "8", "2", "-", "1", "9", "3")
+        assertEquals(listOf("Enter the code", "[OTP_1]", "[OTP_1]", "[OTP_1]", "-", "[OTP_1]", "[OTP_1]", "[OTP_1]"), redactor().screened(dashed) { minOf(it, 1) })
+        val redactor = redactor()
+        val keypad = listOf("Enter PIN") + "1234567890".map(Char::toString)
+        val roles = { index: Int -> if (index == 0) ScreenLine.Role.TEXT else ScreenLine.Role.CONTROL }
+
+        assertEquals(keypad, redactor.screened(keypad, roles) { (it + 4) / 5 })
+        assertTrue(redactor.vault.isEmpty)
+    }
+
+    // Re-check of the ninth safety fix, H3: a code's keyword counts on the visual lines around the code, whatever items
+    // stand beside the keyword or the code.
+    @Test
+    fun aCodesKeywordCountsOnTheVisualLinesAroundIt() {
+        fun line(text: String, visual: Int, role: ScreenLine.Role = ScreenLine.Role.TEXT) = ScreenLine(listOf(ScreenLine.Part(text, role)), visual)
+        val sheet = listOf(
+            line("Verification code", 0),
+            line("Close", 0, ScreenLine.Role.CONTROL),
+            line("482193", 1),
+            line("Copy", 1, ScreenLine.Role.CONTROL),
+        )
+
+        assertEquals(listOf("[OTP_1]"), redactor().screen(sheet).lines[2])
+        val boxes = listOf(line("Your code", 0), line("Help", 0), line("482193", 1))
+        assertEquals(listOf("[OTP_1]"), redactor().screen(boxes).lines[2])
     }
 
     // Re-check of the seventh safety fix, F2: a known code that a card window covers in part is hidden whole, as the
@@ -359,12 +407,12 @@ class RedactorTest {
         }
         val started = System.nanoTime()
 
-        val screen = redactor.screen(lines(texts) { it / 10 })
+        val screen = redactor.screen(lines(texts, visual = { it / 10 }))
 
         assertEquals(20_000, screen.lines.size)
         assertEquals("[CARD_1]", screen.lines[1].single())
         assertEquals("[OTP_1]", screen.lines[4].single())
-        // The row "5" to "9" ends right before the next keyword's line.
+        // The row "5" to "9" stands on the keyword's visual line.
         assertEquals("[OTP_2]", screen.lines[5].single())
         val seconds = (System.nanoTime() - started) / 1e9
         assertTrue("$seconds s", seconds < 5)

@@ -18,7 +18,8 @@ import dev.kestrel.commands.text.Plain
  *   of gaps ([CARD_GAP_CHARS], which add the dot, slash, brackets, middle dot and bullet), every window from a group's
  *   start to a group's end with 13 to 19 digits that pass the Luhn check, overlapping windows as one card; a JMBG
  *   ([JMBG]) as 13 digits that its control rule proves, which only the texts of a screen may split. A number joins
- *   several texts only when each text's part of it holds at least [JOINED_PART] digits.
+ *   several texts only where the screen's structure lets it ([Joined.joins]: texts that are no control or field, side by
+ *   side on one visual line) and only when its groups have the sizes of the rule's groups ([DigitRule.joinedGroups]).
  * - **A code**, a short group found near a keyword, splits only at one space or dash ([CODE_GAP]), never a line break,
  *   and so does the rule that makes a code part of a longer number ([CODE_CHARS]), because the model reads a code alone
  *   on its line.
@@ -43,35 +44,46 @@ internal object Gaps {
     val CARD_GAP_CHARS: Set<Char> = RUN_CHARS + setOf('.', '/', '(', ')', '\u00B7', '\u2022')
 
     /**
-     * The fewest digits that each text's part of a number must hold when the number joins several texts of a screen: a
-     * card's groups hold 4 to 6 (3 for a short last group), while a date picker's days, a time picker's minutes and other
-     * short numbers in texts of their own hold at most 2, so they never join into a card.
+     * A kind of number that a checksum proves: the [gaps] between its groups, its length in [digits], whether a text may
+     * split it at its own gaps ([gapsInText]), the sizes of its groups in a number that joins several texts
+     * ([joinedGroups]), whether the last of those groups may be shorter, 1 or 2 digits ([shortLast]), and the [check]
+     * that proves it.
      */
-    const val JOINED_PART = 3
+    class DigitRule(
+        val gaps: Set<Char>,
+        val digits: IntRange,
+        val gapsInText: Boolean,
+        val joinedGroups: IntRange,
+        val shortLast: Boolean,
+        val check: (String) -> Boolean,
+    )
 
     /**
-     * A kind of number that a checksum proves: the [gaps] between its groups, its length in [digits], whether a text may
-     * split it at its own gaps ([gapsInText]), and the [check] that proves it.
+     * A card: groups joined by [CARD_GAP_CHARS], 13 to 19 digits that pass the Luhn check. Across texts its groups hold
+     * 3 to 6 digits, and its last group may hold 1 or 2 (4-4-4-2, 4-4-4-1), as no row of a picker's cells or of short
+     * numbers does.
      */
-    class DigitRule(val gaps: Set<Char>, val digits: IntRange, val gapsInText: Boolean, val check: (String) -> Boolean)
+    val CARD = DigitRule(CARD_GAP_CHARS, 13..19, gapsInText = true, joinedGroups = 3..6, shortLast = true, check = Checksums::luhn)
 
-    /** A card: groups joined by [CARD_GAP_CHARS], 13 to 19 digits that pass the Luhn check. */
-    val CARD = DigitRule(CARD_GAP_CHARS, 13..19, gapsInText = true, check = Checksums::luhn)
-
-    /** A JMBG: 13 digits that its control rule proves, without a gap inside a text, which only the texts of a screen split. */
-    val JMBG = DigitRule(RUN_CHARS, 13..13, gapsInText = false, check = Checksums::jmbg)
+    /**
+     * A JMBG: 13 digits that its control rule proves, without a gap inside a text, which only the texts of a screen split,
+     * each into a part of at least 3 digits.
+     */
+    val JMBG = DigitRule(RUN_CHARS, 13..13, gapsInText = false, joinedGroups = 3..10, shortLast = false, check = Checksums::jmbg)
 
     /**
      * The numbers of [rule] in [plain] (a plain form, whose digits are ASCII, of one text or of a screen's texts joined;
      * [textAt] gives the text of a position): in each maximal run of digit groups joined by runs of the rule's gaps, every
      * window from a group's start to a group's end whose digits pass the rule. Inside one text, a window joins groups at
-     * the text's own gaps only when the rule lets it; across texts, only when each text's part of it holds at least
-     * [JOINED_PART] digits. It gives the union of those windows, merged where they overlap: a real card is such a window,
-     * so it is always covered whole, while the run's other numbers, such as phone numbers or dates beside it, stay unless
-     * a window that passes holds them too. It reads the text once, and each group at most once for every one of the
-     * groups that start at most 19 digits before it, so its time grows linearly with the text.
+     * the text's own gaps only when the rule lets it. A window joins two texts only where [joins] lets it (the screen's
+     * structure, [Joined.joins]), and only when each of its groups holds [DigitRule.joinedGroups] digits, but for a last
+     * group of 1 or 2 digits where the rule allows one ([DigitRule.shortLast]). It gives the union of those windows, merged
+     * where they overlap: a real card is such a window, so it is always covered whole, while the run's other numbers,
+     * such as phone numbers or dates beside it, stay unless a window that passes holds them too. It reads the text once,
+     * and each group at most once for every one of the groups that start at most 19 digits before it, so its time grows
+     * linearly with the text.
      */
-    fun checkedRuns(plain: String, textAt: (Int) -> Int, rule: DigitRule): List<IntRange> {
+    fun checkedRuns(plain: String, textAt: (Int) -> Int, joins: (Int, Int) -> Boolean, rule: DigitRule): List<IntRange> {
         val found = mutableListOf<IntRange>()
         var index = 0
         while (index < plain.length) {
@@ -90,7 +102,7 @@ internal object Gaps {
                 if (next == at || next >= plain.length || plain[next] !in '0'..'9') break
                 at = next
             }
-            found += windows(plain, groups, rule)
+            found += windows(plain, groups, joins, rule)
             index = at
         }
         return found
@@ -102,28 +114,34 @@ internal object Gaps {
 
     // The union of the windows of [groups] that pass [rule], merged where they overlap. The windows come in the order of
     // their first group, so one pass merges them.
-    private fun windows(plain: String, groups: List<Group>, rule: DigitRule): List<IntRange> {
+    private fun windows(plain: String, groups: List<Group>, joins: (Int, Int) -> Boolean, rule: DigitRule): List<IntRange> {
         val merged = mutableListOf<IntRange>()
         val digits = StringBuilder(rule.digits.last)
         for (first in groups.indices) {
             digits.setLength(0)
-            // The digits of the window's part in its last text, and whether the window joins several texts.
-            var part = 0
+            // Whether every group so far has a joined group's size, and whether the window joins several texts.
+            var sized = true
             var joinsTexts = false
             var end = -1
             for (last in first until groups.size) {
                 val group = groups[last]
-                if (last > first && group.text == groups[last - 1].text && !rule.gapsInText) break
-                if (last > first && group.text != groups[last - 1].text) {
-                    if (part < JOINED_PART) break
-                    part = 0
-                    joinsTexts = true
+                if (last > first) {
+                    val previous = groups[last - 1]
+                    if (group.text == previous.text && !rule.gapsInText) break
+                    if (group.text != previous.text) {
+                        if (!sized || !joins(previous.text, group.text)) break
+                        joinsTexts = true
+                    }
                 }
+                val fits = group.size in rule.joinedGroups
+                // A short last group closes a window that joins texts; any other group of another size ends it before.
+                val closes = joinsTexts && !fits && rule.shortLast && group.size <= 2
+                if (joinsTexts && !fits && !closes) break
                 if (digits.length + group.size > rule.digits.last) break
                 digits.append(plain, group.range.first, group.range.last + 1)
-                part += group.size
-                val joinedWell = !joinsTexts || part >= JOINED_PART
-                if (digits.length in rule.digits && joinedWell && rule.check(digits.toString())) end = group.range.last
+                if (digits.length in rule.digits && rule.check(digits.toString())) end = group.range.last
+                if (closes) break
+                sized = sized && fits
             }
             if (end < 0) continue
             val previous = merged.lastOrNull()
@@ -170,16 +188,38 @@ internal object Gaps {
  * or an OCR box, given in the screen's one reading order (`ReadingOrder` of `:core:screen-model`). [visualLine] numbers
  * the visual line on which it stands, which the lines of one visual line share; [context] holds the indices of the other
  * lines whose keywords count for its codes, such as the row that holds it; and [continues] says that it goes on from the
- * line before it as the next line of one wrapped paragraph does (`ReadingOrder.continues`).
+ * line before it as the next line of one wrapped paragraph does (`ReadingOrder.continues`). The visual lines are numbered
+ * from 0 in reading order.
  */
 class ScreenLine(val parts: List<Part>, val visualLine: Int, val context: List<Int> = emptyList(), val continues: Boolean = false) {
+    /** A text of the line and its [role] on the screen. */
+    class Part(val text: String, val role: Role = Role.TEXT) {
+        /** Whether the screen shows the text as the line's content. */
+        val shown: Boolean get() = role != Role.ASIDE
+
+        override fun toString(): String = "Part(length=${text.length}, role=$role)"
+    }
+
     /**
-     * A text of the line, and whether the screen shows it as the line's content ([shown]): a label, a field's value and an
-     * OCR box are shown; a field's name (its description, or its hint, which an empty field shows but which holds no value)
-     * and a state description are not.
+     * What a text is on the screen (spec 12.6), from the structure that the screen gives: whether the screen shows it, and
+     * whether it is interactive.
      */
-    class Part(val text: String, val shown: Boolean = true) {
-        override fun toString(): String = "Part(length=${text.length}, shown=$shown)"
+    enum class Role {
+        /** A text that the screen shows and that is not interactive: a label of a text element, a row's texts, an OCR box. */
+        TEXT,
+
+        /** An editable field's value. */
+        VALUE,
+
+        /** The own label of a clickable element that is not a field, such as a key, a button or a picker's cell. */
+        CONTROL,
+
+        /**
+         * A text that the screen does not show as content: a field's name (its description, or its hint, which an empty
+         * field shows but which holds no value), a suggested name, a state description, or a copy of a box that OCR read
+         * twice.
+         */
+        ASIDE,
     }
 
     override fun toString(): String = "ScreenLine(parts=${parts.size}, visualLine=$visualLine)"
@@ -198,10 +238,10 @@ class ScreenLine(val parts: List<Part>, val visualLine: Int, val context: List<I
  * A screen's texts go through one pass ([screen]): every rule reads them joined by line breaks ([Joined]), the texts that
  * the screen shows in their reading order first, so that a secret that several elements or OCR boxes split is found, and
  * each match maps back to the texts by its position. Each rule says which joints between texts it crosses: an exact
- * value and a table IBAN cross any; a card and a JMBG cross one when each text's part holds at least
- * [Gaps.JOINED_PART] digits; a token crosses only the joint of a wrapped paragraph; a code crosses none, but a row of
- * texts that show one character each is read as one code ([codeRows]). There is no second rule for a single text:
- * [redact] is the pass over one line of one text.
+ * value and a table IBAN cross any; a card and a JMBG cross one only between texts that are not interactive, side by
+ * side on one visual line ([Joined.joins]), with groups of a card's sizes; a token crosses only the joint of a wrapped
+ * paragraph; a code crosses none, but a row of fields or texts that show one character each is read as one code
+ * ([codeRows]). There is no second rule for a single text: [redact] is the pass over one line of one text.
  */
 class Redactor(val vault: Vault) {
     // A secret's range in the joined plain form, its kind, and the value that the vault keeps when the rule knows it.
@@ -359,7 +399,7 @@ class Redactor(val vault: Vault) {
 
     /** The numbers of [rule] (cards and JMBGs; [Gaps.checkedRuns]; review B M7, review 2 M3), whole, as [kind]. */
     private fun checked(joined: Joined, rule: Gaps.DigitRule, kind: SecretKind): List<Hit> =
-        Gaps.checkedRuns(joined.plain, joined::textAt, rule).map { Hit(it, kind) }
+        Gaps.checkedRuns(joined.plain, joined::textAt, joined::joins, rule).map { Hit(it, kind) }
 
     /**
      * One-time codes in [masked] (the joined plain form with the other secrets masked): 4 to 8 digits, also in up to three
@@ -370,12 +410,14 @@ class Redactor(val vault: Vault) {
             .map { Hit(it.range, SecretKind.OTP) }.toList()
 
     /**
-     * One-time codes that a screen shows one character per field or box: a row of 4 to 8 adjacent texts that the screen
-     * shows ([ScreenLine.Part.shown]) on one visual line, each of which holds exactly one digit or mask ([CODE_MASKS]), is
-     * one code when it holds 4 to 8 digits and a keyword counts for one of its lines ([KeywordScope.coversLine]). An
-     * empty field shows only its hint, which is not shown text, so it holds no character and ends the row. The digits
-     * joined are the code's value; the cells of a mask keep their mask. A known code across such texts is found by the
-     * exact-value rule already ([known]).
+     * One-time codes that a screen shows one character per field or box: a row of 4 to 8 adjacent texts on one visual
+     * line, each a field's value or a text that is not interactive ([ScreenLine.Role.VALUE], [ScreenLine.Role.TEXT]) and
+     * each holding exactly one digit or mask ([CODE_MASKS]), is one code when it holds 4 to 8 digits and a keyword counts
+     * for it ([KeywordScope.coversRow]). A text that holds only a code's gap, such as a dash between the third and the
+     * fourth digit, keeps the row open and adds no cell. A control, such as a keypad's key, ends the row, so a keypad is
+     * never a code; so does an empty field, which shows only its hint, which is not shown text. The digits joined are the
+     * code's value; the cells of a mask and the dashes keep their characters. A known code across such texts is found by
+     * the exact-value rule already ([known]).
      */
     private fun codeRows(masked: String, joined: Joined, scope: KeywordScope): List<Hit> {
         val hits = mutableListOf<Hit>()
@@ -384,7 +426,7 @@ class Redactor(val vault: Vault) {
         var visualLine = -1
         fun close() {
             val digits = cells.map { masked[it] }.filter { it in '0'..'9' }.joinToString("")
-            if (cells.size in CODE_DIGITS && digits.length in CODE_DIGITS && lines.any(scope::coversLine)) {
+            if (cells.size in CODE_DIGITS && digits.length in CODE_DIGITS && scope.coversRow(lines)) {
                 hits += Hit(cells.first()..cells.last(), SecretKind.OTP, digits)
             }
             cells.clear()
@@ -392,16 +434,28 @@ class Redactor(val vault: Vault) {
         }
         for (text in 0 until joined.shownCount) {
             val line = joined.lineOf(text)
-            val cell = cell(masked, joined.range(text))
-            if (cell < 0 || joined.visualLine(line) != visualLine) close()
-            if (cell < 0) continue
+            if (joined.visualLine(line) != visualLine) close()
+            visualLine = joined.visualLine(line)
+            val range = joined.range(text)
+            if (joined.role(text) == ScreenLine.Role.CONTROL) {
+                close()
+                continue
+            }
+            if (gapOnly(masked, range)) continue
+            val cell = cell(masked, range)
+            if (cell < 0) {
+                close()
+                continue
+            }
             cells += cell
             lines += line
-            visualLine = joined.visualLine(line)
         }
         close()
         return hits
     }
+
+    // Whether [range] of [masked] holds a code's gap and nothing else.
+    private fun gapOnly(masked: String, range: IntRange): Boolean = !range.isEmpty() && range.all { masked[it] in GAPS }
 
     // The position of the one character that [range] of [masked] holds besides spaces, when it is a digit or a mask; else -1.
     private fun cell(masked: String, range: IntRange): Int {
@@ -435,24 +489,28 @@ class Redactor(val vault: Vault) {
     }
 
     /**
-     * Where a code's keyword counts (spec 12.6), the one definition: in the code's own text within [NEAR] characters,
-     * anywhere in the other texts of its line (a row's other texts, a field's name), in the lines right before and after
-     * its line in the screen's reading order, and in its line's [ScreenLine.context] (the row that holds it); for
-     * [redact], also in its neighbours ([nearby]). It finds each keyword's text and line once, and a code's nearest
-     * keywords by a binary search, so that the codes are decided in time linear in the screen's size.
+     * Where a code's keyword counts (spec 12.6), the one definition, in visual lines: in the code's own text within [NEAR]
+     * characters, anywhere in the other texts of its visual line (a row's other texts, a field's name, a text beside it),
+     * on the visual lines right before and after its visual line, and in its line's [ScreenLine.context] (the row that
+     * holds it); for [redact], also in its neighbours ([nearby]). It counts the texts with a keyword on each visual line
+     * once, and finds a code's nearest keywords by a binary search, so that the codes are decided in time linear in the
+     * screen's size.
      */
     private class KeywordScope(private val joined: Joined, private val keywords: List<IntRange>, private val nearby: Boolean) {
         private val keywordText = IntArray(keywords.size) { joined.textAt(keywords[it].first) }
         private val withKeyword = BooleanArray(joined.textCount)
 
-        // How many texts of each line hold a keyword.
-        private val keyedTexts = IntArray(joined.lineCount)
+        // How many texts of each visual line hold a keyword, and which lines hold one.
+        private val keyedTexts = IntArray(joined.visualLineCount)
+        private val keyedLines = BooleanArray(joined.lineCount)
 
         init {
             for (text in keywordText) {
                 if (withKeyword[text]) continue
                 withKeyword[text] = true
-                keyedTexts[joined.lineOf(text)]++
+                val line = joined.lineOf(text)
+                keyedTexts[joined.visualLine(line)]++
+                keyedLines[line] = true
             }
         }
 
@@ -460,15 +518,19 @@ class Redactor(val vault: Vault) {
         fun covers(code: IntRange): Boolean {
             val text = joined.textAt(code.first)
             val line = joined.lineOf(text)
-            return near(code, text) || keyedTexts[line] > (if (withKeyword[text]) 1 else 0) || around(line)
+            val own = if (withKeyword[text]) 1 else 0
+            return near(code, text) || keyedTexts[joined.visualLine(line)] > own || around(line)
         }
 
-        /** Whether a keyword counts for a code whose texts are in [line] and hold no keyword themselves. */
-        fun coversLine(line: Int): Boolean = keyedTexts[line] > 0 || around(line)
+        /** Whether a keyword counts for a row of cells in [lines], whose texts hold no keyword themselves. */
+        fun coversRow(lines: List<Int>): Boolean = lines.any { line -> keyedTexts[joined.visualLine(line)] > 0 || around(line) }
 
-        private fun around(line: Int): Boolean = nearby || keyed(line - 1) || keyed(line + 1) || joined.context(line).any(::keyed)
+        private fun around(line: Int): Boolean {
+            val visual = joined.visualLine(line)
+            return nearby || keyed(visual - 1) || keyed(visual + 1) || joined.context(line).any { keyedLines[it] }
+        }
 
-        private fun keyed(line: Int): Boolean = line in keyedTexts.indices && keyedTexts[line] > 0
+        private fun keyed(visual: Int): Boolean = visual in keyedTexts.indices && keyedTexts[visual] > 0
 
         // The keywords come in their order and never overlap a code, so the nearest one after the code is the first that
         // starts after it, and the nearest one before is the one before that.
@@ -559,6 +621,32 @@ internal class Joined(private val lines: List<ScreenLine>, prepare: (String) -> 
     val textCount: Int get() = slots.size
 
     val lineCount: Int get() = lines.size
+
+    /** How many visual lines the lines stand on. */
+    val visualLineCount: Int = (lines.maxOfOrNull { it.visualLine } ?: -1) + 1
+
+    // For each text, the run of texts that a checksummed number may join it to: the texts that the screen shows, that are
+    // not interactive, side by side on one visual line. Every other text has a run of its own.
+    private val joinRuns = IntArray(slots.size).also { runs ->
+        var next = 0
+        for (text in slots.indices) {
+            val joinable = role(text) == ScreenLine.Role.TEXT
+            val continued = joinable && text > 0 && role(text - 1) == ScreenLine.Role.TEXT &&
+                visualLine(slots[text].line) == visualLine(slots[text - 1].line)
+            runs[text] = if (continued) runs[text - 1] else next++
+        }
+    }
+
+    /** The role of [text] on the screen. */
+    fun role(text: Int): ScreenLine.Role = lines[slots[text].line].parts[slots[text].part].role
+
+    /**
+     * Whether a number that a checksum proves may join the texts [from] and [to] (spec 12.6): both are texts that the
+     * screen shows and that are not interactive (no field's value, no control's label), with only such texts between
+     * them, side by side on one visual line. So a column of numbers, a picker's clickable cells and a field's value never
+     * join into a card, while a card that a row of texts or OCR boxes splits does.
+     */
+    fun joins(from: Int, to: Int): Boolean = joinRuns[from] == joinRuns[to]
 
     /** The index of the text that holds [offset] of [plain] (a line break between two texts belongs to the first). */
     fun textAt(offset: Int): Int {

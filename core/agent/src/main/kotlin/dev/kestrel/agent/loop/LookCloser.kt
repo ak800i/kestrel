@@ -50,17 +50,17 @@ internal class LookCloser(private val run: TaskRun) {
         }
     }
 
-    // Step 1 (D20; r61): OCR on the regions without tree text, never on password or data-sensitive elements; lines that
-    // overlap tree text are dropped, and only lines with a mean score of at least 0.8 are kept, each of them once. The
-    // observation shows the kept lines, and its redaction pass reads every line that OCR read, so that a kept part of a
-    // secret that a dropped line holds the rest of is redacted too (spec 12.6). Null: no OCR files.
+    // Step 1 (D20; r61): OCR on the regions without tree text, never on password or data-sensitive elements. The
+    // observation shows the kept lines ([sorted]), and its redaction pass reads every line that OCR read, so that a kept
+    // part of a secret that a dropped line holds the rest of is redacted too (spec 12.6). Null: no OCR files.
     private suspend fun ocr(call: AgentCall.LookCloser, target: TableEntry?): Done? {
         val snapshot = run.fresh()
         if (!run.frontCheck.capturable(snapshot)) return null
         val lines = withCapture { capture -> read(capture, snapshot, target) } ?: return null
-        val kept = run.ports.eyes.once(lines.filter { it.score >= MIN_SCORE && !overlapsText(it, snapshot) })
+        val sorted = sorted(lines, snapshot)
+        val kept = sorted.kept
         return Done(
-            call.tool, target = target, after = snapshot, ocr = kept, maskedOcr = lines - kept.toSet(), progress = kept.isNotEmpty(),
+            call.tool, target = target, after = snapshot, ocr = kept, maskedOcr = sorted.masked, ocrCopies = sorted.copies, progress = kept.isNotEmpty(),
             text = "Result: look_closer read ${kept.size} lines of text.",
             summary = "Step ${run.replies}: look_closer read ${kept.size} lines.",
             last = "look_closer read ${kept.size} lines",
@@ -186,8 +186,21 @@ internal class LookCloser(private val run: TaskRun) {
     // review B I12, B2-M8; spec 12.6).
     private suspend fun masks(snapshot: ScreenSnapshot, lines: List<OcrLine>): List<IntRect> {
         val secret = snapshot.elements.filter { it.password || it.dataSensitive }.map { it.bounds }
-        val kept = lines.filter { it.score >= MIN_SCORE && !overlapsText(it, snapshot) }
-        return secret + run.table(snapshot, kept, lines - kept.toSet()).redactedBounds
+        val sorted = sorted(lines, snapshot)
+        return secret + run.table(snapshot, sorted.kept, sorted.masked, sorted.copies).redactedBounds
+    }
+
+    /**
+     * The OCR [lines] of [snapshot], sorted once for the observation and for the masks: the [kept] lines that the
+     * observation shows (no overlap with tree text, a mean score of at least 0.8, each given once by the eyes), the
+     * [masked] lines that only the masks cover, and the [copies] that the eyes left out because a kept line holds them.
+     */
+    private class OcrSort(val kept: List<OcrLine>, val masked: List<OcrLine>, val copies: List<OcrLine>)
+
+    private fun sorted(lines: List<OcrLine>, snapshot: ScreenSnapshot): OcrSort {
+        val readable = lines.filter { it.score >= MIN_SCORE && !overlapsText(it, snapshot) }
+        val kept = run.ports.eyes.once(readable)
+        return OcrSort(kept, lines - readable.toSet(), readable - kept.toSet())
     }
 
     private enum class Approval { ALWAYS, ONCE, NO }

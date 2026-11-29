@@ -12,7 +12,9 @@ import dev.kestrel.screen.model.Signature
  * from texts that are already redacted; [previous] is the observation before, for the stars; [lastTargetKey] the key
  * that the last action targeted, which the cap never drops; [ocr] the OCR lines of `look_closer` (design D20), and
  * [maskedOcr] the OCR lines that the observation leaves out but a screenshot shows, which the redactor's one pass reads
- * with the others so that the table's masks cover them (spec 12.6).
+ * with the others so that the table's masks cover them (spec 12.6); [ocrCopies] the lines that `look_closer` read twice
+ * and gave once ([dev.kestrel.agent.port.EyesPort.once]), which the pass reads after the screen and the masks cover with
+ * the lines that they overlap.
  */
 data class ObservationInput(
     val step: Int,
@@ -23,6 +25,7 @@ data class ObservationInput(
     val lastTargetKey: String? = null,
     val ocr: List<OcrLine> = emptyList(),
     val maskedOcr: List<OcrLine> = emptyList(),
+    val ocrCopies: List<OcrLine> = emptyList(),
 ) {
     override fun toString(): String =
         "ObservationInput(step=$step, elements=${snapshot.elements.size}, last=${last?.length ?: 0} chars, previous=${previous?.step}, ocr=${ocr.size})"

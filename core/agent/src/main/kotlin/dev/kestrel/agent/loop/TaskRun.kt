@@ -72,7 +72,8 @@ internal class Ended(
  * What one executed call did (design D6): its [outcome] on its [target] (for `StepResult`), or Kestrel's own result
  * [text] with its [summary] and [last] line; the snapshot [after] it, from which the next observation is built; a data
  * tool's [data] lines; an [extra] text below the result line; a [screenshot]; the [ocr] lines that `look_closer` read and
- * kept, and the [maskedOcr] lines that it read but leaves out, which the observation's redaction pass reads with them;
+ * kept, the [maskedOcr] lines that it read but leaves out, and the [ocrCopies] that it read twice, which the
+ * observation's redaction pass reads with them;
  * whether it made progress when the step decides that itself ([progress]); whether it ran at all ([executed] is
  * false when a pause withdrew it); whether a data tool that worked changed nothing ([unchanged]), so that the ledger names
  * nothing; and whether the step counts for progress at all ([counted]: `update_checklist` neither makes progress nor counts
@@ -92,6 +93,7 @@ internal class Done(
     val screenshot: Part.Image? = null,
     val ocr: List<OcrLine> = emptyList(),
     val maskedOcr: List<OcrLine> = emptyList(),
+    val ocrCopies: List<OcrLine> = emptyList(),
     val progress: Boolean? = null,
     val invalid: Boolean = false,
     val executed: Boolean = true,
@@ -307,7 +309,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         }
         val done = execute(reply.call)
         val first = StepResult(replies, done.tool, done.outcome ?: Outcome.Answered, done.target, observation.appLabel, done.detail, quoting)
-        val next = done.after?.let { observe(it, done.last ?: first.lastLine(), done.target?.key, done.ocr, done.maskedOcr) }
+        val next = done.after?.let { observe(it, done.last ?: first.lastLine(), done.target?.key, done.ocr, done.maskedOcr, done.ocrCopies) }
         // `Changes` leaves another screen's title to the loop, which takes it from the new observation, redacted there.
         val outcome = if (done.outcome is Outcome.AnotherScreen) Outcome.AnotherScreen(next?.title) else done.outcome
         val result = first.copy(outcome = outcome ?: Outcome.Answered)
@@ -384,7 +386,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
      */
     internal suspend fun replayed(done: Done, started: Long, step: Int) {
         val first = StepResult(replies, done.tool, done.outcome ?: Outcome.Answered, done.target, observation.appLabel, done.detail, quoting)
-        val next = done.after?.let { observe(it, done.last ?: first.lastLine(), done.target?.key, done.ocr, done.maskedOcr) }
+        val next = done.after?.let { observe(it, done.last ?: first.lastLine(), done.target?.key, done.ocr, done.maskedOcr, done.ocrCopies) }
         val outcome = if (done.outcome is Outcome.AnotherScreen) Outcome.AnotherScreen(next?.title) else done.outcome
         val line = done.text ?: first.copy(outcome = outcome ?: Outcome.Answered).resultLine()
         log(TaskLog.Kind.ACTION, "routine ${done.tool}: ${quoting.unmarked(line)} (${ports.clock.elapsedMillis() - started} ms)")
@@ -501,11 +503,12 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         targetKey: String?,
         ocr: List<OcrLine> = emptyList(),
         maskedOcr: List<OcrLine> = emptyList(),
+        ocrCopies: List<OcrLine> = emptyList(),
     ): Observation {
         val checked = frontCheck.checked(after)
         val front = ScreenTree.frontWindow(checked)?.packageName
         val previous = if (::observation.isInitialized) observation else null
-        val next = builder.build(ObservationInput(replies + 1, checked, label(front), last, previous, targetKey, ocr, maskedOcr))
+        val next = builder.build(ObservationInput(replies + 1, checked, label(front), last, previous, targetKey, ocr, maskedOcr, ocrCopies))
         snapshot = checked
         observation = next
         resumePending = false
@@ -514,11 +517,11 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
 
     /**
      * The table of an observation of [snapshot] that the model never sees, for `look_closer`'s masks (D20): with the [ocr]
-     * lines that it shows, and the [maskedOcr] lines that only the masks cover.
+     * lines that it shows, the [maskedOcr] lines that only the masks cover, and the [ocrCopies] that OCR read twice.
      */
-    suspend fun table(snapshot: ScreenSnapshot, ocr: List<OcrLine>, maskedOcr: List<OcrLine>): ObservationTable {
+    suspend fun table(snapshot: ScreenSnapshot, ocr: List<OcrLine>, maskedOcr: List<OcrLine>, ocrCopies: List<OcrLine>): ObservationTable {
         val front = ScreenTree.frontWindow(snapshot)?.packageName
-        return builder.build(ObservationInput(replies + 1, snapshot, label(front), ocr = ocr, maskedOcr = maskedOcr)).table
+        return builder.build(ObservationInput(replies + 1, snapshot, label(front), ocr = ocr, maskedOcr = maskedOcr, ocrCopies = ocrCopies)).table
     }
 
     /** After a resume (D2): the agent observes the screen again before it acts, because the owner may have changed it. */

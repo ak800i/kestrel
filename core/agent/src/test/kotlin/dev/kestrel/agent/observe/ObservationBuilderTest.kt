@@ -74,13 +74,13 @@ class ObservationBuilderTest {
         assertEquals(listOf(false, false, true), observation.table.entries.map { it.redacted })
     }
 
-    // Re-check of the sixth safety fix, I3: a card that two elements show is redacted in both, as the model reads them
-    // joined.
+    // Re-checks of the sixth and ninth safety fixes, I3 and H1: a card that two elements side by side on one line show is
+    // redacted in both, as the model reads them joined.
     @Test
     fun aCardThatTwoElementsShowIsRedactedInBoth() {
         val tree = TestTree()
-        tree.add(800, "4111 1111")
-        tree.add(900, "1111 1111")
+        tree.add(800, "4111 1111", left = 40, right = 500)
+        tree.add(800, "1111 1111", left = 520, right = 1000)
 
         val observation = builder.build(ObservationInput(1, tree.snapshot(), "Chat"))
 
@@ -104,15 +104,18 @@ class ObservationBuilderTest {
         assertTrue(observation.table.entries.all { it.redacted })
     }
 
-    // Re-checks of the seventh and eighth safety fixes, F5 and G5: the observation of a large screen takes linear time,
-    // with cards, a known value, codes, keywords and rows of one digit per element in its data.
+    // Re-checks of the seventh to ninth safety fixes, F5, G5 and H5: the observation of a large screen takes linear time,
+    // with cards, a known value, codes far from their keywords, rows of one digit per element and a long run of JWT starts
+    // in its data, so that the observation's own steps are measured.
     @Test
     fun aLargeScreenIsObservedInLinearTime() {
         val redactor = Redactor(Vault())
         redactor.redact("Your code is 482193")
         val tree = TestTree()
         val group = listOf("Your verification code", "4111 1111", "1111 1111", "Total", "482 193", "5", "6", "7", "8", "9")
-        repeat(2_000) { tree.add(100 + it / 10 * 12, group[it % 10], left = it % 10 * 100, right = it % 10 * 100 + 90, height = 10) }
+        repeat(10_000) { tree.add(100 + it / 10 * 12, group[it % 10], left = it % 10 * 100, right = it % 10 * 100 + 90, height = 10) }
+        repeat(10_000) { tree.add(20_000 + it * 12, if (it < 5_000) "Your code" else "Ref 4821", height = 10) }
+        tree.add(200_000, "eyJ".repeat(100_000), height = 10)
         val started = System.nanoTime()
 
         val observation = ObservationBuilder(redactor, AgentFreeApps(), Quoting.OFF).build(ObservationInput(1, tree.snapshot(), "Chat"))
@@ -120,6 +123,67 @@ class ObservationBuilderTest {
         val seconds = (System.nanoTime() - started) / 1e9
         assertTrue("$seconds s", seconds < 5)
         assertFalse(observation.text, "1111 1111" in observation.text || "482 193" in observation.text)
+    }
+
+    // Re-check of the ninth safety fix, H2: the pass reads every text of a row, repeats included, so a code that a
+    // clickable container shows one digit per child is one code; only the display leaves out a repeated label.
+    @Test
+    fun aCodeThatAContainerShowsOneDigitPerChildKeepsItsRepeatedDigits() {
+        val redactor = Redactor(Vault())
+        val tree = TestTree()
+        tree.add(600, "Enter the code")
+        val box = tree.add(800, clickable = true, className = "android.view.ViewGroup", height = 120)
+        "1212".forEachIndexed { index, digit -> tree.add(810, digit.toString(), parent = box, left = index * 150, right = index * 150 + 120) }
+
+        val observation = ObservationBuilder(redactor, AgentFreeApps(), Quoting.OFF).build(ObservationInput(1, tree.snapshot(), "Bank"))
+
+        assertEquals(listOf(false, true), observation.table.entries.map { it.redacted })
+        assertFalse(observation.text, "1 · 2" in observation.text)
+        assertEquals("1212", redactor.vault.valueOf("[OTP_1]"))
+    }
+
+    // Re-check of the ninth safety fix, H3: a code's keyword counts on the visual line before the code, whatever controls
+    // stand beside the keyword and the code.
+    @Test
+    fun aCodesKeywordCountsOnTheVisualLineBeforeItBesideAControl() {
+        val tree = TestTree()
+        tree.add(1500, "Verification code", left = 40, right = 800)
+        tree.add(1500, description = "Close", clickable = true, className = "android.widget.ImageButton", left = 900, right = 1040)
+        tree.add(1650, "482193", left = 40, right = 800)
+        tree.add(1650, "Copy", clickable = true, className = "android.widget.Button", left = 900, right = 1040)
+
+        val observation = builder.build(ObservationInput(1, tree.snapshot(), "Bank"))
+
+        assertFalse(observation.text, "482193" in observation.text)
+        assertEquals(listOf(false, false, true, false), observation.table.entries.map { it.redacted })
+    }
+
+    // Re-check of the ninth safety fix, H1 and H5: a year picker's clickable cells and a column of amounts never join into
+    // a card, and a keypad's keys below "Enter PIN" are no code, so the vault keeps none of their digits.
+    @Test
+    fun aYearPickerAColumnOfAmountsAndAKeypadStayReadable() {
+        val years = TestTree()
+        for ((index, year) in (2014..2037).withIndex()) {
+            years.add(400 + index / 3 * 120, year.toString(), clickable = true, left = index % 3 * 300, right = index % 3 * 300 + 250)
+        }
+        val amounts = listOf("1250", "3400", "780", "12500", "2200", "990", "4150", "1875", "600", "3300")
+        amounts.forEachIndexed { index, amount -> years.add(1500 + index * 120, amount, left = 600, right = 1000) }
+
+        val text = builder.build(ObservationInput(1, years.snapshot(), "Calendar")).text
+
+        assertFalse(text, "[CARD" in text)
+        ((2014..2037).map(Int::toString) + amounts).forEach { assertTrue(it, "\"$it\"" in text) }
+        val redactor = Redactor(Vault())
+        val keypad = TestTree()
+        keypad.add(400, "Enter PIN")
+        "1234567890".forEachIndexed { index, key ->
+            keypad.add(600 + index / 5 * 120, key.toString(), clickable = true, className = "android.widget.Button", left = index % 5 * 200, right = index % 5 * 200 + 180)
+        }
+
+        val pin = ObservationBuilder(redactor, AgentFreeApps(), Quoting.OFF).build(ObservationInput(1, keypad.snapshot(), "Bank")).text
+
+        assertFalse(pin, "[OTP" in pin)
+        assertTrue(redactor.vault.isEmpty)
     }
 
     // Re-check of the eighth safety fix, G2: a known code in fields whose names are a hint "0" or a description "Digit n"

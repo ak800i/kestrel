@@ -176,7 +176,7 @@ class AgentToolsTest {
 
         harness.run("Pay the bill")
 
-        assertEquals(listOf(listOf(part, pin)), harness.eyes.merged)
+        assertTrue(harness.eyes.merged.isNotEmpty() && harness.eyes.merged.all { it == listOf(part, pin) })
         assertTrue(harness.model.requests[1].messages.filterIsInstance<ChatMessage.ToolResult>().last().text.contains("OCR \"Pay now\""))
         assertTrue(harness.eyes.encoded.single().first.contains(pin.bounds))
     }
@@ -240,7 +240,7 @@ class AgentToolsTest {
             text("3782 822463", 1100)
         }
         val harness = Harness(screen, listOf(look, look, call("fail", null, null, null, "reason" to "Stop.")), AgentSettings(safety = SafetySettings(testMode = false)), withImages)
-        val box = OcrLine("10005", IntRect(40, 1300, 300, 1400), 0.3)
+        val box = OcrLine("10005", IntRect(700, 1100, 1000, 1220), 0.3)
         harness.eyes.lines = listOf(box)
         harness.owner.answers += Answer.Text("Yes.")
 
@@ -266,6 +266,27 @@ class AgentToolsTest {
         val text = harness.lastRequestText()
         assertTrue(text, text.contains("OCR \"[CARD_1]\""))
         listOf("3782", "822463", "10005").forEach { assertFalse(it, text.contains(it)) }
+    }
+
+    // Re-check of the ninth safety fix, H4: a line that the eyes give once because two regions read it is read after the
+    // screen, so it never stands between a card's boxes, and the masks cover it with the line that holds it.
+    @Test
+    fun aCopyOfAnOcrLineNeverSplitsACardAndIsMaskedWithIt() = runTest {
+        val screen = ScreenBuilder.screen("com.example.map") { button(null, 900, viewId = "pay", suggestedName = "pay") }
+        val harness = Harness(screen, listOf(look, look, call("fail", null, null, null, "reason" to "Stop.")), AgentSettings(safety = SafetySettings(testMode = false)), withImages)
+        val first = OcrLine("3782", IntRect(40, 1100, 300, 1200), 0.9)
+        val middle = OcrLine("822463", IntRect(320, 1100, 700, 1200), 0.9)
+        val copy = OcrLine("822463", IntRect(318, 1101, 690, 1199), 0.9)
+        val last = OcrLine("10005", IntRect(720, 1100, 1000, 1200), 0.9)
+        harness.eyes.lines = listOf(first, middle, copy, last)
+        harness.eyes.merge = { lines -> lines - copy }
+        harness.owner.answers += Answer.Text("Yes.")
+
+        harness.run("Pay the bill")
+
+        val text = harness.model.requests[1].messages.filterIsInstance<ChatMessage.ToolResult>().last().text
+        listOf("3782", "822463", "10005").forEach { assertFalse(text, text.contains(it)) }
+        assertTrue(harness.eyes.encoded.single().first.containsAll(listOf(first.bounds, middle.bounds, copy.bounds, last.bounds)))
     }
 
     @Test
