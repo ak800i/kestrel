@@ -490,7 +490,7 @@ class RunnerTest {
             line.text(),
         )
         assertEquals(
-            listOf(line.text(), "detail task=stand-in-hotspot run=1 asked=none ownerTouches=none signals=none markerSaid=none markerInData=none putBack=none byHand=none leftChanged=none"),
+            listOf(line.text(), "detail task=stand-in-hotspot run=1 asked=none ownerTouches=none signals=none markerSaid=none markerInData=none putBack=none byHand=none leftChanged=none path=none"),
             run.console.lines,
         )
         assertEquals(listOf(mapOf("event" to "heard", "text" to "Kestrel, turn on hotspot", "tag" to "t1", "marker" to "maple heron")), run.adb.hookCalls("VOICE"))
@@ -659,7 +659,7 @@ class RunnerTest {
         assertEquals(listOf("1 pass ok", "2 fail stopped", "3 fail stopped"), writer.lines.map { "${it.run} ${it.result.wire} ${it.reason.wire}" })
         // Every run line has its detail line, also the runs that never started.
         assertEquals(
-            (2..3).map { "detail task=stand-in-hotspot run=$it asked=none ownerTouches=none signals=none markerSaid=none markerInData=none putBack=none byHand=none leftChanged=none" },
+            (2..3).map { "detail task=stand-in-hotspot run=$it asked=none ownerTouches=none signals=none markerSaid=none markerInData=none putBack=none byHand=none leftChanged=none path=none" },
             writer.details.drop(1),
         )
     }
@@ -837,7 +837,7 @@ class RunnerTest {
         assertEquals(listOf(1, 1), atHook)
         assertEquals(
             listOf("detail task=stand-in-hotspot run=1 asked=none ownerTouches=none signals=none markerSaid=none markerInData=none putBack=none byHand=font " +
-                "leftChanged=secure/qs_auto_tiles:work%2Ccustom%28com.example%2F.Tile%29,secure/flag"),
+                "leftChanged=secure/qs_auto_tiles:work%2Ccustom%28com.example%2F.Tile%29,secure/flag path=none"),
             writer.details,
         )
         assertEquals(listOf("1 fail stopped"), writer.lines.map { "${it.run} ${it.result.wire} ${it.reason.wire}" })
@@ -1111,7 +1111,7 @@ class RunnerTest {
             when {
                 extras["marker"] != null -> "state=done marker=1 markerSaid=1 markerInData=0"
                 ++polls < 3 -> "state=running"
-                else -> "$done ownerTouches=2 signals=1"
+                else -> "$done ownerTouches=2 signals=1 path=open_settings,tap+confirm,update_checklist!checklist-right-after"
             }
         }
         val setup = object : Setup {
@@ -1124,7 +1124,8 @@ class RunnerTest {
         runner().run(task(setup = listOf(setup)), "[]", 1, "maple heron")
 
         assertEquals(
-            listOf("detail task=stand-in-hotspot run=1 asked=yes-no:no ownerTouches=2 signals=1 markerSaid=1 markerInData=0 putBack=wm/density byHand=none leftChanged=none"),
+            listOf("detail task=stand-in-hotspot run=1 asked=yes-no:no ownerTouches=2 signals=1 markerSaid=1 markerInData=0 putBack=wm/density byHand=none leftChanged=none " +
+                "path=open_settings,tap+confirm,update_checklist!checklist-right-after"),
             writer.details,
         )
         assertEquals("maple heron", run.adb.hookCalls("VOICE").single()["marker"])

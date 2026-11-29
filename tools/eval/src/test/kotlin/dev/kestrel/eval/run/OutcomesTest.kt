@@ -30,4 +30,16 @@ class OutcomesTest {
         assertEquals("FAILED_BY_MODEL", Outcomes.merge(listOf(command("t1", "state=done end=FAILED_BY_MODEL"), command("t2", finished)))!!["end"])
         assertEquals("FINISHED", Outcomes.merge(listOf(command("t1", "state=done end=CANCELLED", expected = null), command("t2", finished)))!!["end"])
     }
+
+    // Spec 16.5: the detail line names each command's steps, as agent-task named them, and none for a command without them.
+    @Test
+    fun thePathNamesEachCommandsStepsInTheirOrder() {
+        val typed = "state=done end=CANCELLED steps=2 path=open_app,type_text:neither+confirm"
+        val finished = "state=done end=FINISHED steps=1 path=finish"
+
+        assertEquals("open_app,type_text:neither+confirm", Outcomes.path(listOf(command("t1", typed))))
+        assertEquals("open_app,type_text:neither+confirm|finish", Outcomes.path(listOf(command("t1", typed, expected = null), command("t2", finished))))
+        assertEquals("finish|none", Outcomes.path(listOf(command("t1", finished), command("t2", null))))
+        assertEquals("none", Outcomes.path(emptyList()))
+    }
 }

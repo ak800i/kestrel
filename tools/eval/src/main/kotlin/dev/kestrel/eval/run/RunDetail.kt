@@ -10,8 +10,10 @@ import dev.kestrel.eval.task.LeftChanged
  * held the run's marker (agent-task's answer with the marker, [markers]), and the settings that the restores found changed
  * by the run: put back and in effect again ([applied], `putBack=`), put back but stored only, so that the owner may have
  * to set them again by hand ([stored], `byHand=`), and not put back at all, with their values before the run
- * ([leftChanged], `leftChanged=`; see [LeftChanged]). Kinds, counts, flags, setting names and those old values only,
- * never text; `none` where the hooks did not answer or nothing was there. The line begins with `detail `, so that no
+ * ([leftChanged], `leftChanged=`; see [LeftChanged]), and last the steps of each of the run's commands as agent-task named
+ * them ([path], `path=`, from [Outcomes.path]): each step's tool, where the text that it typed came from, the safety
+ * check's verdict and the rule that an invalid call broke (spec 16.5). Kinds, counts, flags, setting names and those old
+ * values only, never text; `none` where the hooks did not answer or nothing was there. The line begins with `detail `, so that no
  * reader of run lines (`task=<name> run=<i> `, as a71-agent.ps1's `ConvertFrom-TaskLine`) takes it for one.
  */
 data class RunDetail(
@@ -23,17 +25,19 @@ data class RunDetail(
     val applied: List<String>,
     val stored: List<String>,
     val leftChanged: List<LeftChanged>,
+    val path: String = NONE,
 ) {
     fun text(): String {
         fun list(items: List<Any>) = items.joinToString(",").ifEmpty { "none" }
         fun field(answer: HookAnswer?, name: String) = answer?.get(name) ?: "none"
         return "$PREFIX task=$task run=$run asked=${list(asked)} ownerTouches=${field(end, "ownerTouches")} signals=${field(end, "signals")} " +
             "markerSaid=${field(markers, "markerSaid")} markerInData=${field(markers, "markerInData")} putBack=${list(applied)} byHand=${list(stored)} " +
-            "leftChanged=${list(leftChanged)}"
+            "leftChanged=${list(leftChanged)} path=$path"
     }
 
     companion object {
         private const val PREFIX = "detail"
+        private const val NONE = "none"
         private val RUN = Regex("^$PREFIX task=(\\S+) run=(\\d+) ")
 
         /** The detail line of run [run] of [task] when the run never started, or ended before anything was known. */

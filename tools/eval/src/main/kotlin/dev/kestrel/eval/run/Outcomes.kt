@@ -26,6 +26,16 @@ object Outcomes {
     }
 
     /**
+     * The steps of the run's [commands] for the detail line (spec 16.5): each command's `path=` as agent-task answered it,
+     * in the commands' order and joined by `|`, with `none` for a command whose end the run did not read; `none` for a run
+     * without a command.
+     */
+    fun path(commands: List<SentCommand>): String =
+        commands.joinToString("|") { it.answer?.get("path") ?: NONE }.ifEmpty { NONE }
+
+    private const val NONE = "none"
+
+    /**
      * The command whose end the merged answer carries: the first earlier command whose end its turn did not expect, else
      * the last; null while a command's end is not read, or without a command.
      */

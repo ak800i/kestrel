@@ -85,5 +85,6 @@ internal class RunState(private val putBack: PutBack, val commands: MutableList<
     fun cancelled(): List<String> = Outcomes.deciding(commands)?.record?.cancelled().orEmpty()
 
     /** The run's detail line, from what it met and what its restores put back so far. */
-    fun detail(task: String, number: Int) = RunDetail(task, number, asked, answer, markers, putBack.applied, putBack.stored, putBack.leftChanged)
+    fun detail(task: String, number: Int) =
+        RunDetail(task, number, asked, answer, markers, putBack.applied, putBack.stored, putBack.leftChanged, Outcomes.path(commands))
 }
