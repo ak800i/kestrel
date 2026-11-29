@@ -1,6 +1,7 @@
-# The pure parts of scripts\upgrade-test.ps1, the upgrade test of a release (docs\release-checklist.md; plan R2): the
-# disposable AVD's name and ports, the stub model server's answers, an APK's version and signer, and the comparison of
-# the data before and after the update. Dot-source scripts\lib\Kestrel.ps1 first.
+# The parts of scripts\upgrade-test.ps1, the upgrade test of a release (docs\release-checklist.md, step 14; plan R2), that
+# need no device: the disposable AVD's name and files, the stub model server and its record, an APK's version and
+# signer, what the screens show, and the comparison of the data before and after the update. Dot-source
+# scripts\lib\Kestrel.ps1 first.
 
 # The AVD that the test makes from kestrel-api37's system image and deletes afterwards. Release-signed APKs go only
 # there, never onto kestrel-api37, whose debug build holds the owner's data.
@@ -16,6 +17,15 @@ $ReleaseCertificateDigest = 'ad26dda70846e874d1624783c7983b09f209301c00aa92c157d
 # Whether an emulator console's answer to 'avd name' names exactly the test's AVD.
 function Test-UpgradeTestAvdAnswer($Answer) { (ConvertFrom-AvdNameAnswer $Answer) -ceq $UpgradeTestAvd }
 
+# The files of the test's AVD that exist in the AVDs' folder $AvdHome: its folder and the .ini file that names it, which
+# 'avdmanager delete avd' both removes. The test starts only when neither exists, and fails when one is left at its end.
+function Get-UpgradeTestAvdLeft([string]$AvdHome) {
+    foreach ($name in "$UpgradeTestAvd.avd", "$UpgradeTestAvd.ini") {
+        $path = Join-Path $AvdHome $name
+        if (Test-Path -LiteralPath $path) { $path }
+    }
+}
+
 # The stub's answer to one request, from its request line and headers: the model list for GET /v1/models, and 404 for
 # anything else. Authorized says whether the request carried the test key as a bearer token.
 function Get-UpgradeStubAnswer([string[]]$Head) {
@@ -29,6 +39,73 @@ function Get-UpgradeStubAnswer([string[]]$Head) {
         return [pscustomobject]@{ Status = '200 OK'; Body = $body; Path = $path; Authorized = $authorized }
     }
     [pscustomobject]@{ Status = '404 Not Found'; Body = '{"error":"not found"}'; Path = $path; Authorized = $authorized }
+}
+
+# Serves one connection of the stub model server: reads the request's line and headers, answers them as
+# Get-UpgradeStubAnswer says, closes the connection, and returns the line that the stub records, 'request path=<path>
+# authorized=<True|False>', with no header's value. A connection that sends no whole request head within
+# $TimeoutMilliseconds, or ends before it, is recorded as 'request incomplete' and gets no answer, so that no client can
+# hold the stub, and with it the end of the test, without a limit.
+function Invoke-UpgradeStubClient([System.Net.Sockets.TcpClient]$Client, [int]$TimeoutMilliseconds = 5000) {
+    try {
+        $Client.ReceiveTimeout = $TimeoutMilliseconds
+        $Client.SendTimeout = $TimeoutMilliseconds
+        $stream = $Client.GetStream()
+        $reader = New-Object System.IO.StreamReader($stream, [System.Text.Encoding]::ASCII, $false, 1024, $true)
+        $head = @()
+        $complete = $false
+        try {
+            while ($null -ne ($line = $reader.ReadLine())) {
+                if ($line -eq '') { $complete = $true; break }
+                $head += $line
+            }
+        } catch [System.IO.IOException] {
+            $complete = $false
+        }
+        if (-not $complete) { return 'request incomplete' }
+        $answer = Get-UpgradeStubAnswer $head
+        $body = [System.Text.Encoding]::UTF8.GetBytes($answer.Body)
+        $header = [System.Text.Encoding]::ASCII.GetBytes("HTTP/1.1 $($answer.Status)`r`nContent-Type: application/json`r`nContent-Length: $($body.Length)`r`nConnection: close`r`n`r`n")
+        try {
+            $stream.Write($header, 0, $header.Length)
+            $stream.Write($body, 0, $body.Length)
+            $stream.Flush()
+        } catch [System.IO.IOException] {
+            # The client left before the answer; its request still reached the stub.
+            Write-Verbose 'The client closed the connection before the answer.'
+        }
+        "request path=$($answer.Path) authorized=$($answer.Authorized)"
+    } finally {
+        $Client.Close()
+    }
+}
+
+# The stub's record so far, from its lines: Total, the number of connections, whole requests or not, and Authorized, the
+# number of requests for the model list that carried the test key.
+function Measure-UpgradeStubRequest([string[]]$Lines) {
+    $requests = @($Lines | Where-Object { "$_" -match '^request ' })
+    [pscustomobject]@{
+        Total = $requests.Count
+        Authorized = @($requests | Where-Object { "$_" -ceq 'request path=/v1/models authorized=True' }).Count
+    }
+}
+
+# A message for each thing that the stub's records (Measure-UpgradeStubRequest) show wrong about the update: $Before was
+# taken before the update, $Read after the new release's data was read, and $Refresh after the profile's refresh of its
+# models. The network log's entry must be the old release's, so the new release must not reach the stub before its log
+# is read; and the refresh must carry the profile's key, which shows that the credential and its Keystore key survived.
+function Get-UpgradeRequestChange($Before, $Read, $Refresh) {
+    if ($Read.Total -ne $Before.Total) {
+        "network log: the new release reached the stub before its log was read (connections: $($Read.Total - $Before.Total)), so the entry may be its own"
+    }
+    if ($Refresh.Authorized -le $Read.Authorized) { 'key: the refresh after the update did not carry the profile''s key' }
+}
+
+# Test mode as the home page in a 'uiautomator dump' shows it: 'on', 'off', or 'unknown' when it shows neither.
+function Get-UpgradeTestMode([string]$Dump) {
+    if (Get-UiNodeCentre -Dump $Dump -Text 'Test mode is on') { 'on' }
+    elseif (Get-UiNodeCentre -Dump $Dump -Text 'Test mode is off') { 'off' }
+    else { 'unknown' }
 }
 
 # The package, the version code and the version name from the first line of 'aapt2 dump badging'.

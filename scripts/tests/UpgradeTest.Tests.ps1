@@ -54,7 +54,6 @@ Describe 'The upgrade test' {
             Should -Be @('test mode: on before the update, off after it', 'models: shown before the update, not after it')
         @(Get-UpgradeDataChange -Before ([pscustomobject]@{ TestMode = 'unknown'; Profile = $false; Default = $true; Models = $true; Request = $true }) -After $kept) |
             Should -Be @('test mode: unknown before the update', 'profile: not made before the update')
-        Get-UpgradeModelsText | Should -BeExactly 'Lightweight: kestrel-upgrade-model. Versatile: kestrel-upgrade-model.'
     }
 
     It 'finds a whole line of a node''s text, also in a text of several lines' {
@@ -62,8 +61,71 @@ Describe 'The upgrade test' {
             '<node text="vLLM&#10;Lightweight: m. Versatile: m.&#10;This month: 2 requests" bounds="[0,40][100,120]" /></hierarchy>'
 
         Test-UiTextLine -Dump $dump -Line 'Lightweight: m. Versatile: m.' | Should -BeTrue
-        Test-UiTextLine -Dump $dump -Line (Get-UpgradeProfileTitle) | Should -BeTrue
+        Test-UiTextLine -Dump $dump -Line 'vLLM (default)' | Should -BeTrue
         Test-UiTextLine -Dump $dump -Line 'Lightweight: m.' | Should -BeFalse
         Test-UiTextLine -Dump 'not a dump' -Line 'vLLM' | Should -BeFalse
+    }
+
+    It 'reads test mode from the home page' {
+        $page = '<hierarchy><node text="Kestrel" bounds="[0,0][100,40]" /><node text="Test mode is off" bounds="[0,40][100,80]" /></hierarchy>'
+
+        Get-UpgradeTestMode $page | Should -BeExactly 'off'
+        Get-UpgradeTestMode $page.Replace('is off', 'is on') | Should -BeExactly 'on'
+        Get-UpgradeTestMode $page.Replace('Test mode is off', 'Test mode') | Should -BeExactly 'unknown'
+        Get-UpgradeTestMode 'ERROR: could not get idle state.' | Should -BeExactly 'unknown'
+    }
+
+    It 'names the files of its AVD that are left, so that it neither starts over one nor ends with one' {
+        @(Get-UpgradeTestAvdLeft $TestDrive).Count | Should -Be 0
+
+        Set-Content -LiteralPath (Join-Path $TestDrive 'kestrel-release-test.ini') -Value 'path=x'
+        New-Item -ItemType Directory (Join-Path $TestDrive 'kestrel-api37.avd') | Out-Null
+        Get-UpgradeTestAvdLeft $TestDrive | Should -Be @((Join-Path $TestDrive 'kestrel-release-test.ini'))
+
+        New-Item -ItemType Directory (Join-Path $TestDrive 'kestrel-release-test.avd') | Out-Null
+        Get-UpgradeTestAvdLeft $TestDrive | Should -Be @((Join-Path $TestDrive 'kestrel-release-test.avd'), (Join-Path $TestDrive 'kestrel-release-test.ini'))
+    }
+
+    It 'answers a whole request and records it, and records a connection that sends no whole request without waiting for it' {
+        $listener = New-Object System.Net.Sockets.TcpListener([System.Net.IPAddress]::Loopback, 0)
+        $listener.Start()
+        try {
+            $port = $listener.LocalEndpoint.Port
+            $client = New-Object System.Net.Sockets.TcpClient('127.0.0.1', $port)
+            $request = [System.Text.Encoding]::ASCII.GetBytes("GET /v1/models HTTP/1.1`r`nHost: 127.0.0.1`r`nAuthorization: Bearer kestrel-upgrade-test-key`r`n`r`n")
+            $client.GetStream().Write($request, 0, $request.Length)
+            Invoke-UpgradeStubClient $listener.AcceptTcpClient() 2000 | Should -BeExactly 'request path=/v1/models authorized=True'
+            (New-Object System.IO.StreamReader($client.GetStream())).ReadToEnd() | Should -Match '(?s)^HTTP/1\.1 200 OK\r\n.*"id":"kestrel-upgrade-model"'
+            $client.Close()
+
+            $silent = New-Object System.Net.Sockets.TcpClient('127.0.0.1', $port)
+            $partial = [System.Text.Encoding]::ASCII.GetBytes("GET /v1/models HTTP/1.1`r`nAuthorization: Bearer kestrel-upgrade-test-key`r`n")
+            $silent.GetStream().Write($partial, 0, $partial.Length)
+            $watch = [System.Diagnostics.Stopwatch]::StartNew()
+            Invoke-UpgradeStubClient $listener.AcceptTcpClient() 300 | Should -BeExactly 'request incomplete'
+            $watch.ElapsedMilliseconds | Should -BeLessThan 5000
+            $silent.Close()
+
+            $closed = New-Object System.Net.Sockets.TcpClient('127.0.0.1', $port)
+            $closed.Close()
+            Invoke-UpgradeStubClient $listener.AcceptTcpClient() 2000 | Should -BeExactly 'request incomplete'
+        } finally {
+            $listener.Stop()
+        }
+    }
+
+    It 'counts every connection and the requests with the key, and names what the counts show wrong about the update' {
+        $record = Measure-UpgradeStubRequest @('stub: listening', 'request path=/v1/models authorized=True', 'request path=/v1/models authorized=False',
+            'request incomplete', 'request path=/api/tags authorized=True')
+        $record.Total | Should -Be 4
+        $record.Authorized | Should -Be 1
+
+        $before = [pscustomobject]@{ Total = 2; Authorized = 1 }
+        @(Get-UpgradeRequestChange -Before $before -Read $before -Refresh ([pscustomobject]@{ Total = 3; Authorized = 2 })).Count | Should -Be 0
+        @(Get-UpgradeRequestChange -Before $before -Read $before -Refresh ([pscustomobject]@{ Total = 3; Authorized = 1 })) |
+            Should -Be @('key: the refresh after the update did not carry the profile''s key')
+        $read = [pscustomobject]@{ Total = 3; Authorized = 2 }
+        @(Get-UpgradeRequestChange -Before $before -Read $read -Refresh ([pscustomobject]@{ Total = 4; Authorized = 3 })) |
+            Should -Be @('network log: the new release reached the stub before its log was read (connections: 1), so the entry may be its own')
     }
 }

@@ -765,6 +765,42 @@ Describe 'Get-UiNodeCentre' {
     It 'returns $null for an answer that is not XML: ''<_>''' -ForEach @('', 'ERROR: null root node returned by UiTestAutomationBridge.') {
         Get-UiNodeCentre -Dump $_ -Text 'Start listening' | Should -BeNullOrEmpty
     }
+
+    It 'finds a switch by its content description, which is its only name, and tells whether it is on' {
+        $form = '<hierarchy><node text="Make default" content-desc="" checkable="false" checked="false" bounds="[40,1000][600,1060]" />' +
+            '<node text="" content-desc="Make default" checkable="true" checked="false" bounds="[900,1000][1040,1060]" /></hierarchy>'
+
+        $centre = Get-UiNodeCentre -Dump $form -Description 'Make default'
+        $centre.X | Should -Be 970
+        $centre.Y | Should -Be 1030
+        (Get-UiNodeCentre -Dump $form -Text 'Make default').X | Should -Be 320
+        Test-UiNodeChecked -Dump $form -Description 'Make default' | Should -BeFalse
+        Test-UiNodeChecked -Dump $form.Replace('checkable="true" checked="false"', 'checkable="true" checked="true"') -Description 'Make default' | Should -BeTrue
+        Test-UiNodeChecked -Dump $form -Description 'Save' | Should -BeFalse
+        Test-UiNodeChecked -Dump 'not a dump' -Description 'Make default' | Should -BeFalse
+    }
+}
+
+Describe 'Get-ProcessTree' {
+    BeforeAll {
+        . "$PSScriptRoot\..\lib\Kestrel.ps1"
+    }
+
+    It 'returns a process and those that it started, but not a process that only took the ID of an ended parent' {
+        $start = Get-Date '2026-11-30T10:00:00'
+        $table = @(
+            [pscustomobject]@{ ProcessId = 900; ParentProcessId = 4; CreationDate = $start.AddHours(-1) }
+            [pscustomobject]@{ ProcessId = 100; ParentProcessId = 900; CreationDate = $start }
+            [pscustomobject]@{ ProcessId = 200; ParentProcessId = 100; CreationDate = $start.AddSeconds(1) }
+            [pscustomobject]@{ ProcessId = 300; ParentProcessId = 200; CreationDate = $start.AddSeconds(2) }
+            [pscustomobject]@{ ProcessId = 400; ParentProcessId = 100; CreationDate = $start.AddMinutes(-5) }
+            [pscustomobject]@{ ProcessId = 500; ParentProcessId = 999; CreationDate = $start.AddSeconds(3) }
+        )
+
+        @(Get-ProcessTree $table 100 | ForEach-Object { $_.ProcessId }) | Should -Be @(100, 200, 300)
+        @(Get-ProcessTree $table 300 | ForEach-Object { $_.ProcessId }) | Should -Be @(300)
+        @(Get-ProcessTree $table 12345).Count | Should -Be 0
+    }
 }
 
 Describe 'Invoke-TimedProcess' {

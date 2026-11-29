@@ -1,12 +1,16 @@
-# The upgrade test of a release (docs\release-checklist.md, step 13; plan R2). It makes the disposable AVD
+# The upgrade test of a release (docs\release-checklist.md, step 14; plan R2). It makes the disposable AVD
 # kestrel-release-test from kestrel-api37's system image, installs the previous release's APK (-From), makes data in it
 # through Kestrel's own screens, installs the new release's APK (-To) over it, and checks that the data is still there:
-# test mode, switched from its default; a vLLM profile with a key and its two models, checked against a stub model server
-# on this computer, which the AVD reaches at 127.0.0.1 through adb reverse; and the network log's entry of that check.
-# After the update the profile refreshes its models, and the stub must see the key again, which shows that the
-# credential and its Keystore key survived the update. Both APKs must carry Kestrel's release key alone: such an APK
-# never goes onto kestrel-api37, whose debug build holds the owner's data. At the end, whatever happened, the script
-# stops the stub and the emulator and deletes the AVD. It prints versions, kinds and counts only.
+# test mode, switched from its default; a vLLM profile with a key, saved with its switch "Make default" on, and its two
+# models, checked against a stub model server on this computer, which the AVD reaches at 127.0.0.1 through adb reverse;
+# and the network log's entry of that check. The stub records every connection, so the entry after the update is the
+# old release's only when the new release has not reached the stub before its log is read. After the update the profile
+# refreshes its models, and the stub must see the key again, which shows that the credential and its Keystore key
+# survived the update. Both APKs must carry Kestrel's release key alone: such an APK never goes onto kestrel-api37, whose
+# debug build holds the owner's data. Every wait has a limit and ends as soon as its condition holds. At the end, whatever
+# happened, the script stops the stub, the emulator and every process that the emulator started, and deletes the AVD. It
+# ends with 'upgrade: pass' and exit code 0, or with an error for each thing that failed, also in that cleanup, and exit
+# code 1. It prints versions, kinds and counts only.
 # Example: scripts\upgrade-test.ps1 -From release-check\kestrel-1.0.0.apk -To release-check\kestrel-1.1.0-rc.1.apk
 #Requires -Version 7.3
 param(
@@ -17,16 +21,17 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\lib\Kestrel.ps1"
 . "$PSScriptRoot\lib\UpgradeTest.ps1"
 Use-KestrelToolchain
-# The emulator's port, so that the AVD's serial is emulator-5580, its system image, which is kestrel-api37's, and the
-# port of the stub model server on this computer, which the AVD reaches at 127.0.0.1 through adb reverse.
+# The emulator's port, so that the AVD's serial is emulator-5580, and the port of the stub model server on this
+# computer, which the AVD reaches at 127.0.0.1 through adb reverse.
 $UpgradeTestPort = 5580
-$UpgradeTestImage = 'system-images;android-37.0;google_apis_playstore;x86_64'
 $UpgradeTestStubPort = 18080
+# The network log's entry of the profile's check, as the network page of v1.0.0 and of 1.1.0 shows it.
+$UpgradeTestLogEntry = 'GET 127.0.0.1/v1/models'
 $adb = Get-Adb
 $serial = "emulator-$UpgradeTestPort"
 $buildTools = Join-Path $env:ANDROID_HOME 'build-tools\36.0.0'
 $avdManager = Join-Path $env:ANDROID_HOME 'cmdline-tools\latest\bin\avdmanager.bat'
-$avdFolder = Join-Path (Get-AvdHome) "$UpgradeTestAvd.avd"
+$avdHome = Get-AvdHome
 
 $versions = foreach ($apk in $From, $To) {
     if (-not (Test-Path -LiteralPath $apk)) { throw "There is no APK at $apk." }
@@ -39,210 +44,262 @@ $versions = foreach ($apk in $From, $To) {
 "from: $($versions[0].VersionName) ($($versions[0].VersionCode))"
 "to: $($versions[1].VersionName) ($($versions[1].VersionCode))"
 if ($versions[1].VersionCode -le $versions[0].VersionCode) { throw 'The new APK must have a higher version code than the old one.' }
-if (Test-Path -LiteralPath $avdFolder) { throw "An AVD $UpgradeTestAvd exists already. The test makes its own and deletes it: delete that one with avdmanager delete avd --name $UpgradeTestAvd." }
-if (@(& $adb devices) -match "^$serial\s") { throw "A device $serial runs already, and the test needs its port." }
+$existing = @(Get-UpgradeTestAvdLeft $avdHome)
+if ($existing) { throw "The AVD $UpgradeTestAvd exists already ($($existing -join ', ')). The test makes its own and deletes it: delete that one with avdmanager delete avd --name $UpgradeTestAvd." }
+$devices = Invoke-TimedProcess -FilePath $adb -ArgumentList 'devices' -TimeoutSeconds 30
+if (-not $devices.Completed) { throw 'adb devices did not return within 30 s.' }
+if (@($devices.Output -split '\r?\n') -match "^$serial\s") { throw "A device $serial runs already, and the test needs its port." }
 
-# Runs adb on the test's AVD, and stops when adb fails.
-function Invoke-Device([string[]]$Arguments) {
-    $output = & $adb -s $serial @Arguments
-    if ($LASTEXITCODE -ne 0) { throw "adb $($Arguments[0]) failed on $serial." }
-    $output
+# Runs adb on the test's AVD, waits at most $Seconds for it, and returns its output as one text. It stops when adb fails
+# or does not return in time, unless $AllowFailure, as when it reads a screen or cleans up.
+function Invoke-Device([string[]]$Arguments, [int]$Seconds = 60, [switch]$AllowFailure) {
+    $call = Invoke-TimedProcess -FilePath $adb -ArgumentList (@('-s', $serial) + $Arguments) -TimeoutSeconds $Seconds
+    if (-not $AllowFailure) {
+        if (-not $call.Completed) { throw "adb $($Arguments[0]) did not return within $Seconds s on $serial." }
+        if ($call.ExitCode -ne 0) { throw "adb $($Arguments[0]) failed on $serial." }
+    }
+    $call.Output
 }
 
-# The screen's description, which the script only searches.
+# Reads a value with $Read until $Ready holds for it or $Seconds have passed, trying again every $PauseMilliseconds, and
+# returns the last value.
+function Wait-Value([scriptblock]$Read, [scriptblock]$Ready, [int]$Seconds, [int]$PauseMilliseconds = 1000) {
+    $deadline = (Get-Date).AddSeconds($Seconds)
+    while ($true) {
+        $value = & $Read
+        if ((& $Ready $value) -or (Get-Date) -ge $deadline) { return $value }
+        Start-Sleep -Milliseconds $PauseMilliseconds
+    }
+}
+
+# The screen's description, which the script only searches; not XML when uiautomator could not read the screen.
 function Read-Screen {
-    & $adb -s $serial shell uiautomator dump /sdcard/upgrade-test.xml | Out-Null
-    $dump = (& $adb -s $serial shell cat /sdcard/upgrade-test.xml) -join "`n"
-    & $adb -s $serial shell rm -f /sdcard/upgrade-test.xml | Out-Null
-    $dump
+    Invoke-Device @('shell', 'uiautomator dump /sdcard/upgrade-test.xml >/dev/null 2>&1; cat /sdcard/upgrade-test.xml 2>/dev/null; rm -f /sdcard/upgrade-test.xml') -Seconds 30 -AllowFailure
 }
 
-function Test-Shown([string]$Text) { [bool](Get-UiNodeCentre -Dump (Read-Screen) -Text $Text) }
+# Reads the screen until $Ready holds for its description, at most $Seconds, and returns the last description.
+function Read-ScreenUntil([scriptblock]$Ready, [int]$Seconds = 20) { Wait-Value { Read-Screen } $Ready $Seconds }
 
-function Wait-Shown([string]$Text, [int]$Seconds = 30) {
+# The centre of the node whose whole text is $Text, or whose content description is $Description, once it shows at the
+# same place in two descriptions of the screen in a row, so that a tap does not land on a screen that still moves; $null
+# when it has not within $Seconds.
+function Wait-Node([string]$Text, [string]$Description, [int]$Seconds = 20) {
     $deadline = (Get-Date).AddSeconds($Seconds)
-    while ((Get-Date) -lt $deadline) {
-        if (Test-Shown $Text) { return }
-        Start-Sleep -Seconds 2
+    $last = $null
+    while ($true) {
+        $centre = Get-UiNodeCentre -Dump (Read-Screen) -Text $Text -Description $Description
+        if ($centre -and $last -and $centre.X -eq $last.X -and $centre.Y -eq $last.Y) { return $centre }
+        if ((Get-Date) -ge $deadline) { return $null }
+        $last = $centre
+        Start-Sleep -Milliseconds 500
     }
-    throw "'$Text' did not show within $Seconds s."
 }
 
-# Waits until a line of a node's text is $Line, such as the models' line of a profile's summary.
-function Wait-Line([string]$Line, [int]$Seconds = 30) {
-    $deadline = (Get-Date).AddSeconds($Seconds)
-    while ((Get-Date) -lt $deadline) {
-        if (Test-UiTextLine -Dump (Read-Screen) -Line $Line) { return }
-        Start-Sleep -Seconds 2
-    }
-    throw "'$Line' did not show within $Seconds s."
+function Wait-Shown([string]$Text, [int]$Seconds = 20) {
+    if (-not (Wait-Node -Text $Text -Seconds $Seconds)) { throw "'$Text' did not show within $Seconds s." }
 }
 
-# Taps the node whose whole text is $Text, after one scroll when it is not on the screen.
-function Invoke-Tap([string]$Text) {
-    $centre = Get-UiNodeCentre -Dump (Read-Screen) -Text $Text
+# Taps the node whose whole text is $Text, or whose content description is $Description, after one scroll when it does
+# not show.
+function Invoke-Tap([string]$Text, [string]$Description) {
+    $centre = Wait-Node -Text $Text -Description $Description -Seconds 15
     if (-not $centre) {
-        & $adb -s $serial shell input swipe 540 1700 540 900 | Out-Null
-        Start-Sleep -Seconds 1
-        $centre = Get-UiNodeCentre -Dump (Read-Screen) -Text $Text
+        Invoke-Device @('shell', 'input', 'swipe', '540', '1700', '540', '900') | Out-Null
+        $centre = Wait-Node -Text $Text -Description $Description -Seconds 10
     }
-    if (-not $centre) { throw "There is no '$Text' on the screen." }
-    & $adb -s $serial shell input tap $centre.X $centre.Y | Out-Null
-    Start-Sleep -Seconds 2
+    if (-not $centre) { throw "There is no '$(if ($Description) { $Description } else { $Text })' on the screen." }
+    Invoke-Device @('shell', 'input', 'tap', "$($centre.X)", "$($centre.Y)") | Out-Null
 }
 
 # Types $Value into the field labelled $Label, in place of what it held.
 function Set-Field([string]$Label, [string]$Value) {
     Invoke-Tap $Label
-    & $adb -s $serial shell input keyevent KEYCODE_MOVE_END | Out-Null
-    & $adb -s $serial shell input keyevent @(1..80 | ForEach-Object { 'KEYCODE_DEL' }) | Out-Null
-    & $adb -s $serial shell input text $Value | Out-Null
-    Start-Sleep -Seconds 1
+    Invoke-Device @('shell', 'input', 'keyevent', 'KEYCODE_MOVE_END') | Out-Null
+    Invoke-Device (@('shell', 'input', 'keyevent') + @(1..80 | ForEach-Object { 'KEYCODE_DEL' })) | Out-Null
+    Invoke-Device @('shell', 'input', 'text', $Value) | Out-Null
 }
 
+# Opens Kestrel's page $Page; 'am start -W' returns once the activity shows, and each caller waits for its page's content.
 function Open-Page([string]$Page) {
-    & $adb -s $serial shell input keyevent KEYCODE_HOME | Out-Null
-    Invoke-Device @('shell', 'am', 'start', '-n', 'dev.kestrel/dev.kestrel.app.MainActivity', '--es', 'dev.kestrel.app.extra.PAGE', $Page) | Out-Null
-    Start-Sleep -Seconds 4
+    Invoke-Device @('shell', 'input', 'keyevent', 'KEYCODE_HOME') | Out-Null
+    Invoke-Device @('shell', 'am', 'start', '-W', '-n', 'dev.kestrel/dev.kestrel.app.MainActivity', '--es', 'dev.kestrel.app.extra.PAGE', $Page) | Out-Null
 }
 
-function Get-TestMode {
+# Test mode as the home page shows it once it shows 'on' or 'off' other than $Not, or 'unknown' after 20 s.
+function Get-TestMode([string]$Not) {
     Open-Page 'HOME'
-    $dump = Read-Screen
-    if (Get-UiNodeCentre -Dump $dump -Text 'Test mode is on') { 'on' } elseif (Get-UiNodeCentre -Dump $dump -Text 'Test mode is off') { 'off' } else { 'unknown' }
+    $dump = Read-ScreenUntil { param($screen) (Get-UpgradeTestMode $screen) -notin 'unknown', $Not }
+    Get-UpgradeTestMode $dump
 }
 
-# What the installed release shows of the test's data.
+# What the installed release shows of the test's data. Each page is read until it shows the data or 20 s have passed.
 function Read-TestData {
     $testMode = Get-TestMode
     Open-Page 'PROVIDERS'
-    $providers = Read-Screen
+    $providers = Read-ScreenUntil { param($screen) [bool](Get-UiNodeCentre -Dump $screen -Text (Get-UpgradeProfileTitle)) -and (Test-UiTextLine -Dump $screen -Line (Get-UpgradeModelsText)) }
     Open-Page 'NETWORK_LOG'
-    $log = Read-Screen
+    $log = Read-ScreenUntil { param($screen) [bool](Get-UiNodeCentre -Dump $screen -Text $UpgradeTestLogEntry) }
     [pscustomobject]@{
         TestMode = $testMode
         Profile = ([bool](Get-UiNodeCentre -Dump $providers -Text 'vLLM') -or [bool](Get-UiNodeCentre -Dump $providers -Text (Get-UpgradeProfileTitle)))
         Default = [bool](Get-UiNodeCentre -Dump $providers -Text (Get-UpgradeProfileTitle))
         Models = (Test-UiTextLine -Dump $providers -Line (Get-UpgradeModelsText))
-        Request = [bool](Get-UiNodeCentre -Dump $log -Text "GET 127.0.0.1/v1/models")
+        Request = [bool](Get-UiNodeCentre -Dump $log -Text $UpgradeTestLogEntry)
     }
 }
 
 function Format-TestData($Data) { "testMode=$($Data.TestMode) profile=$($Data.Profile) default=$($Data.Default) models=$($Data.Models) request=$($Data.Request)" }
 
-# The stub model server, in a thread of this process: one line per request, with its path and whether it carried the key.
+# The stub model server, in a thread of this process, once it listens: one line per connection (Invoke-UpgradeStubClient).
 function Start-ModelStub {
     $library = Join-Path $PSScriptRoot 'lib\UpgradeTest.ps1'
     $port = $UpgradeTestStubPort
-    Start-ThreadJob -ScriptBlock {
+    $job = Start-ThreadJob -ScriptBlock {
         . $using:library
         $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, $using:port)
         $listener.Start()
+        'stub: listening'
         try {
             while ($true) {
-                if (-not $listener.Pending()) { Start-Sleep -Milliseconds 100; continue }
-                $client = $listener.AcceptTcpClient()
-                try {
-                    $stream = $client.GetStream()
-                    $reader = [System.IO.StreamReader]::new($stream, [System.Text.Encoding]::ASCII, $false, 1024, $true)
-                    $head = @()
-                    while ($null -ne ($line = $reader.ReadLine()) -and $line -ne '') { $head += $line }
-                    $answer = Get-UpgradeStubAnswer $head
-                    "request path=$($answer.Path) authorized=$($answer.Authorized)"
-                    $body = [System.Text.Encoding]::UTF8.GetBytes($answer.Body)
-                    $header = [System.Text.Encoding]::ASCII.GetBytes("HTTP/1.1 $($answer.Status)`r`nContent-Type: application/json`r`nContent-Length: $($body.Length)`r`nConnection: close`r`n`r`n")
-                    $stream.Write($header, 0, $header.Length)
-                    $stream.Write($body, 0, $body.Length)
-                    $stream.Flush()
-                } finally {
-                    $client.Close()
-                }
+                if ($listener.Pending()) { Invoke-UpgradeStubClient $listener.AcceptTcpClient() } else { Start-Sleep -Milliseconds 100 }
             }
         } finally {
             $listener.Stop()
         }
     }
+    $state = Wait-Value { if (@($job.Output) -contains 'stub: listening') { 'listening' } else { "$($job.State)" } } { param($now) $now -in 'listening', 'Failed', 'Stopped', 'Completed' } 15
+    if ($state -ne 'listening') {
+        $reason = $job.ChildJobs[0].JobStateInfo.Reason
+        Remove-Job $job -Force
+        throw "The stub model server did not start on port $UpgradeTestStubPort ($(if ($reason) { $reason.Message } else { $state }))."
+    }
+    $job
 }
 
-function Get-AuthorizedRequestCount($Stub) {
-    @($Stub.Output | Where-Object { "$_" -match '^request path=/v1/models authorized=True$' }).Count
+function Get-StubRecord($Stub) { Measure-UpgradeStubRequest @($Stub.Output | ForEach-Object { "$_" }) }
+
+# Whether the AVD has booted ('booted'), still boots ('booting'), or its emulator has ended ('ended').
+function Get-BootState($Emulator) {
+    if ($Emulator.HasExited) { return 'ended' }
+    if ("$(Invoke-Device @('shell', 'getprop', 'sys.boot_completed') -Seconds 15 -AllowFailure)".Trim() -ne '1') { return 'booting' }
+    if ("$(Invoke-Device @('shell', 'pm', 'path', 'android') -Seconds 15 -AllowFailure)" -notmatch 'package:') { return 'booting' }
+    'booted'
 }
 
 function Get-KestrelCrashCount {
-    @(& $adb -s $serial logcat -d | Select-String 'FATAL EXCEPTION' -Context 0,1 | Where-Object { "$($_.Context.PostContext)" -match 'Process: dev\.kestrel,' }).Count
+    $log = @((Invoke-Device @('logcat', '-d') -Seconds 60) -split '\r?\n')
+    @($log | Select-String 'FATAL EXCEPTION' -Context 0,1 | Where-Object { "$($_.Context.PostContext)" -match 'Process: dev\.kestrel,' }).Count
+}
+
+# The processes of $Processes that still run: the same ID and the same start, because Windows can give an ended
+# process's ID to a new one.
+function Get-RunningProcess($Processes) {
+    $now = @(Get-CimInstance Win32_Process)
+    foreach ($process in @($Processes)) {
+        $now | Where-Object { $_.ProcessId -eq $process.ProcessId -and $_.CreationDate -eq $process.CreationDate }
+    }
+}
+
+# Closes the emulator with 'emu kill' and waits until it, its qemu process and every other process that it started have
+# ended; it stops those that are left after 60 s. Returns the processes that still run after that.
+function Stop-UpgradeTestEmulator($Emulator) {
+    $processes = @(Get-CimInstance Win32_Process)
+    $tree = @(Get-ProcessTree $processes $Emulator.Id) + @(Get-EmulatorProcess $UpgradeTestAvd)
+    $tree = @($tree | Sort-Object ProcessId -Unique)
+    Invoke-Device @('emu', 'kill') -Seconds 30 -AllowFailure | Out-Null
+    $left = Wait-Value { Get-RunningProcess $tree } { param($running) -not $running } 60
+    foreach ($process in @($left | Where-Object { $_ })) { Stop-Process -Id $process.ProcessId -Force -ErrorAction SilentlyContinue }
+    Wait-Value { Get-RunningProcess $tree } { param($running) -not $running } 30 | Where-Object { $_ }
 }
 
 $emulator = $null
 $stub = $null
+$failures = @()
 try {
-    'no' | & $avdManager create avd --name $UpgradeTestAvd --package $UpgradeTestImage --device pixel_8 | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw "avdmanager could not create $UpgradeTestAvd." }
+    New-KestrelImageAvd -Name $UpgradeTestAvd | Out-Null
     $emulator = Start-Process -PassThru -FilePath (Join-Path $env:ANDROID_HOME 'emulator\emulator.exe') -ArgumentList @(
         '-avd', $UpgradeTestAvd, '-port', "$UpgradeTestPort", '-no-window', '-no-snapshot', '-no-boot-anim', '-no-audio',
         '-gpu', 'swiftshader_indirect', '-crash-report-mode', 'never', '-no-metrics')
-    $deadline = (Get-Date).AddMinutes(6)
-    while ("$(& $adb -s $serial shell getprop sys.boot_completed 2>$null)".Trim() -ne '1') {
-        if ((Get-Date) -gt $deadline) { throw "$UpgradeTestAvd did not boot within 6 minutes." }
-        Start-Sleep -Seconds 5
-    }
-    Start-Sleep -Seconds 15
-    if (-not (Test-UpgradeTestAvdAnswer @(& $adb -s $serial emu avd name))) { throw "$serial is not $UpgradeTestAvd." }
+    $boot = Wait-Value { Get-BootState $emulator } { param($state) $state -ne 'booting' } 360 5000
+    if ($boot -eq 'ended') { throw "The emulator ended with exit code $($emulator.ExitCode) before $UpgradeTestAvd booted." }
+    if ($boot -ne 'booted') { throw "$UpgradeTestAvd did not boot within 6 minutes." }
+    if (-not (Test-UpgradeTestAvdAnswer (Invoke-Device @('emu', 'avd', 'name') -Seconds 30))) { throw "$serial is not $UpgradeTestAvd." }
     'avd: booted'
 
     # The old release, and its data.
-    if ("$(Invoke-Device @('install', $From))" -notmatch 'Success') { throw 'The old release did not install.' }
+    if ((Invoke-Device @('install', $From) -Seconds 300) -notmatch 'Success') { throw 'The old release did not install.' }
     Invoke-Device @('shell', 'pm', 'grant', 'dev.kestrel', 'android.permission.POST_NOTIFICATIONS') | Out-Null
     Invoke-Device @('reverse', "tcp:$UpgradeTestStubPort", "tcp:$UpgradeTestStubPort") | Out-Null
     $stub = Start-ModelStub
     $default = Get-TestMode
     "test mode by default: $default"
+    if ($default -eq 'unknown') { throw "The home page shows neither 'Test mode is on' nor 'Test mode is off'." }
     Open-Page 'SAFETY'
     Invoke-Tap 'Test mode'
+    $null = Get-TestMode -Not $default
     Open-Page 'PROVIDERS'
     Invoke-Tap 'Add a profile'
     Set-Field 'Search providers' 'vLL'
     Invoke-Tap 'vLLM'
-    if (-not (Test-Shown 'Server address')) { Invoke-Tap 'vLLM' }
+    if (-not (Wait-Node -Text 'Server address' -Seconds 10)) { Invoke-Tap 'vLLM' }
     Set-Field 'Server address' "http://127.0.0.1:$UpgradeTestStubPort"
     Set-Field 'Key (optional)' $UpgradeTestKey
     Invoke-Tap 'Check'
     Wait-Shown 'Save' 60
-    Invoke-Tap 'Make default'
+    # The switch "Make default" has no text, only its content description (SwitchRow in ProvidersPage.kt at v1.0.0). The
+    # first profile of an install becomes the default also without it (ProviderGraph.save at v1.0.0), so the script
+    # checks that the switch is on before the save, and the default mark on the Providers page after it.
+    Invoke-Tap -Description 'Make default'
+    $switch = Read-ScreenUntil { param($screen) Test-UiNodeChecked -Dump $screen -Description 'Make default' } 10
+    if (-not (Test-UiNodeChecked -Dump $switch -Description 'Make default')) { throw "The switch 'Make default' did not turn on." }
     Invoke-Tap 'Save'
-    Wait-Line (Get-UpgradeModelsText) 30
+    $saved = Read-ScreenUntil { param($screen) Test-UiTextLine -Dump $screen -Line (Get-UpgradeModelsText) } 30
+    if (-not (Test-UiTextLine -Dump $saved -Line (Get-UpgradeModelsText))) { throw "The profile's models did not show within 30 s of the save." }
     $before = Read-TestData
     "before: $(Format-TestData $before)"
     if ($before.TestMode -eq $default) { throw 'Test mode did not change from its default.' }
     $problems = @(Get-UpgradeDataChange -Before $before -After $before)
     if ($problems.Count) { throw "The old release's data is not complete: $($problems -join '; ')" }
-    $keyBefore = Get-AuthorizedRequestCount $stub
-    "requests with the key before the update: $keyBefore"
+    $recordBefore = Get-StubRecord $stub
+    "requests before the update: $($recordBefore.Total), with the key: $($recordBefore.Authorized)"
 
     # The new release over it.
     Invoke-Device @('logcat', '-c') | Out-Null
-    if ("$(Invoke-Device @('install', '-r', $To))" -notmatch 'Success') { throw 'The new release did not install over the old one.' }
+    if ((Invoke-Device @('install', '-r', $To) -Seconds 300) -notmatch 'Success') { throw 'The new release did not install over the old one.' }
     $after = Read-TestData
     "after: $(Format-TestData $after)"
+    $recordRead = Get-StubRecord $stub
+    "requests before the new release's data was read: $($recordRead.Total - $recordBefore.Total)"
     Open-Page 'PROVIDERS'
     Invoke-Tap (Get-UpgradeProfileTitle)
     Invoke-Tap 'Refresh models'
-    Start-Sleep -Seconds 5
-    $keyAfter = Get-AuthorizedRequestCount $stub
-    "requests with the key after the update: $($keyAfter - $keyBefore)"
+    $recordRefresh = Wait-Value { Get-StubRecord $stub } { param($record) $record.Authorized -gt $recordRead.Authorized } 30
+    "requests with the key after the refresh: $($recordRefresh.Authorized - $recordRead.Authorized)"
     $crashes = Get-KestrelCrashCount
     "kestrel crashes after the update: $crashes"
-    $changes = @(Get-UpgradeDataChange -Before $before -After $after)
-    if ($keyAfter -le $keyBefore) { $changes += 'key: the refresh after the update did not carry the profile''s key' }
+    $changes = @(Get-UpgradeDataChange -Before $before -After $after) + @(Get-UpgradeRequestChange -Before $recordBefore -Read $recordRead -Refresh $recordRefresh)
     if ($crashes -gt 0) { $changes += "crashes: $crashes after the update" }
     if ($changes.Count) { throw "The update did not keep the data: $($changes -join '; ')" }
     'upgrade: pass'
+} catch {
+    $failures += $_.Exception.Message
 } finally {
     if ($stub) { Stop-Job $stub; Remove-Job $stub -Force }
-    & $adb -s $serial reverse --remove-all 2>$null | Out-Null
     if ($emulator) {
-        & $adb -s $serial emu kill 2>$null | Out-Null
-        if (-not $emulator.WaitForExit(60000)) { Stop-Process -Id $emulator.Id -Force }
+        Invoke-Device @('reverse', '--remove-all') -Seconds 30 -AllowFailure | Out-Null
+        $running = @(Stop-UpgradeTestEmulator $emulator)
+        "emulator stopped: $($running.Count -eq 0)"
+        if ($running) { $failures += "The emulator's processes $(($running | ForEach-Object { $_.ProcessId }) -join ', ') still run." }
     }
-    & $avdManager delete avd --name $UpgradeTestAvd 2>$null | Out-Null
-    "avd deleted: $(-not (Test-Path -LiteralPath $avdFolder))"
+    $deletion = Invoke-TimedProcess -FilePath $avdManager -ArgumentList 'delete', 'avd', '--name', $UpgradeTestAvd -TimeoutSeconds 120
+    $left = @(Get-UpgradeTestAvdLeft $avdHome)
+    "avd deleted: $($left.Count -eq 0)"
+    if ($left) {
+        $how = if (-not $deletion.Completed) { 'avdmanager did not return within 120 s' } else { "avdmanager ended with exit code $($deletion.ExitCode)" }
+        $failures += "The AVD $UpgradeTestAvd was not deleted ($how): delete $($left -join ' and ') by hand."
+    }
+}
+if ($failures) {
+    foreach ($failure in $failures) { Write-Error $failure -ErrorAction Continue }
+    exit 1
 }

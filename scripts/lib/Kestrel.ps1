@@ -543,15 +543,25 @@ function Get-NewRecordingState([string[]]$Dump, [string]$Package, [string[]]$Bef
     if ($newest.Silenced) { 'silenced' } else { 'not silenced' }
 }
 
-# Returns the centre of the first node of a 'uiautomator dump' whose whole text is the text, in any letter case, because
-# some versions of Android show a notification's buttons in capitals: an object with X and Y. Returns $null when no node
-# has that text, or when the dump is not XML, as when uiautomator could not read the screen. A dump can hold the text of
-# the owner's notifications, so the scripts only search it and never print it.
-function Get-UiNodeCentre([string]$Dump, [string]$Text) {
+# The nodes of a 'uiautomator dump' whose whole text is $Text, or, with $Description, whose whole content description is
+# $Description, in any letter case, because some versions of Android show a notification's buttons in capitals. A
+# Compose switch has no text of its own, only the content description that names it. Nothing when no node matches, or
+# when the dump is not XML, as when uiautomator could not read the screen.
+function Find-UiNode([string]$Dump, [string]$Text, [string]$Description) {
     $xml = New-Object System.Xml.XmlDocument
-    try { $xml.LoadXml($Dump) } catch { return $null }
+    try { $xml.LoadXml($Dump) } catch { return }
+    $attribute, $value = if ($Description) { 'content-desc', $Description } else { 'text', $Text }
     foreach ($node in @($xml.SelectNodes('//node'))) {
-        if ($node.GetAttribute('text') -eq $Text -and $node.GetAttribute('bounds') -match '^\[(\d+),(\d+)\]\[(\d+),(\d+)\]$') {
+        if ($node.GetAttribute($attribute) -eq $value) { $node }
+    }
+}
+
+# Returns the centre of the first node of a 'uiautomator dump' that Find-UiNode finds for $Text or $Description: an
+# object with X and Y. Returns $null when no node matches, or when the dump is not XML. A dump can hold the text of the
+# owner's notifications, so the scripts only search it and never print it.
+function Get-UiNodeCentre([string]$Dump, [string]$Text, [string]$Description) {
+    foreach ($node in @(Find-UiNode -Dump $Dump -Text $Text -Description $Description)) {
+        if ($node.GetAttribute('bounds') -match '^\[(\d+),(\d+)\]\[(\d+),(\d+)\]$') {
             return [pscustomobject]@{
                 X = [int][math]::Floor(([int]$Matches[1] + [int]$Matches[3]) / 2)
                 Y = [int][math]::Floor(([int]$Matches[2] + [int]$Matches[4]) / 2)
@@ -559,6 +569,35 @@ function Get-UiNodeCentre([string]$Dump, [string]$Text) {
         }
     }
     $null
+}
+
+# Whether the first node of a 'uiautomator dump' that Find-UiNode finds for $Text or $Description is checked, as a switch
+# that is on. $false when no node matches, or when the dump is not XML.
+function Test-UiNodeChecked([string]$Dump, [string]$Text, [string]$Description) {
+    $node = @(Find-UiNode -Dump $Dump -Text $Text -Description $Description) | Select-Object -First 1
+    [bool]$node -and $node.GetAttribute('checked') -eq 'true'
+}
+
+# The process $Id and every process that it started, directly or through its children, from a table of processes such
+# as Get-CimInstance Win32_Process gives: objects with ProcessId, ParentProcessId and CreationDate. Windows keeps a
+# process's parent ID after the parent ends and can give that ID to a new process, so a child counts only when it
+# started after its parent; the parents come before their children. Nothing when $Id is not in the table.
+function Get-ProcessTree($Processes, [int]$Id) {
+    $all = @($Processes)
+    $root = $all | Where-Object { $_.ProcessId -eq $Id } | Select-Object -First 1
+    if (-not $root) { return }
+    $tree = [System.Collections.Generic.List[object]]::new()
+    $tree.Add($root)
+    for ($i = 0; $i -lt $tree.Count; $i++) {
+        $parent = $tree[$i]
+        foreach ($child in $all) {
+            if ($child.ParentProcessId -eq $parent.ProcessId -and $child.CreationDate -ge $parent.CreationDate -and
+                -not ($tree | Where-Object { $_.ProcessId -eq $child.ProcessId })) {
+                $tree.Add($child)
+            }
+        }
+    }
+    $tree
 }
 
 # Runs a program, such as adb, and waits at most $TimeoutSeconds for it to end, because an adb call to a frozen emulator
@@ -677,6 +716,25 @@ $KestrelEmulatorGpu = 'swiftshader'
 # $KestrelEmulatorGpu (Get-EmulatorSetupProblem in scripts\lib\DeviceGuard.ps1).
 $KestrelEmulatorCpus = 6
 
+# The system image and the device profile of kestrel-api37, from which scripts\create-avd.ps1 makes kestrel-api37 and
+# scripts\upgrade-test.ps1 its disposable AVD (New-KestrelImageAvd).
+$KestrelAvdImage = 'system-images;android-37.0;google_apis_playstore;x86_64'
+$KestrelAvdDevice = 'pixel_8'
+
+# The folder of the SDK that holds kestrel-api37's system image once sdkmanager has installed it: the package's path,
+# whose parts the package's name separates with semicolons.
+function Get-KestrelAvdImageFolder { Join-Path $env:ANDROID_HOME ($KestrelAvdImage -replace ';', '\') }
+
+# Makes the AVD $Name from kestrel-api37's system image and device profile, with $Extra further options of
+# 'avdmanager create avd', and returns what avdmanager printed. Throws when avdmanager fails. The answer 'no' declines
+# avdmanager's question whether to make a custom hardware profile.
+function New-KestrelImageAvd([string]$Name, [string[]]$Extra = @()) {
+    $avdManager = Join-Path $env:ANDROID_HOME 'cmdline-tools\latest\bin\avdmanager.bat'
+    $output = 'no' | & $avdManager create avd --name $Name --package $KestrelAvdImage --device $KestrelAvdDevice @Extra
+    if ($LASTEXITCODE -ne 0) { throw "avdmanager could not create the AVD $Name." }
+    $output
+}
+
 # The settings of kestrel-api37's config.ini that scripts\create-avd.ps1 writes, for an AVD that exists ($New off) or a
 # new one: more memory than the default, for the test apps and the speech models, a hardware keyboard and
 # $KestrelEmulatorCpus CPUs for both, so that kestrel-api37 keeps them however it was made, and more storage only for a
@@ -716,25 +774,6 @@ function Assert-EmulatorGpuMode([string]$Gpu) {
 function ConvertFrom-EmulatorGpuCommandLine([string]$CommandLine) {
     if ($CommandLine -match '(?:^|\s)-gpu\s+(\S+)') { return $Matches[1] }
     return $null
-# The system image and the device profile of kestrel-api37, from which scripts\create-avd.ps1 makes kestrel-api37 and
-# scripts\upgrade-test.ps1 its disposable AVD (New-KestrelImageAvd).
-$KestrelAvdImage = 'system-images;android-37.0;google_apis_playstore;x86_64'
-$KestrelAvdDevice = 'pixel_8'
-
-# The folder of the SDK that holds kestrel-api37's system image once sdkmanager has installed it: the package's path,
-# whose parts the package's name separates with semicolons.
-function Get-KestrelAvdImageFolder { Join-Path $env:ANDROID_HOME ($KestrelAvdImage -replace ';', '\') }
-
-# Makes the AVD $Name from kestrel-api37's system image and device profile, with $Extra further options of
-# 'avdmanager create avd', and returns what avdmanager printed. Throws when avdmanager fails. The answer 'no' declines
-# avdmanager's question whether to make a custom hardware profile.
-function New-KestrelImageAvd([string]$Name, [string[]]$Extra = @()) {
-    $avdManager = Join-Path $env:ANDROID_HOME 'cmdline-tools\latest\bin\avdmanager.bat'
-    $output = 'no' | & $avdManager create avd --name $Name --package $KestrelAvdImage --device $KestrelAvdDevice @Extra
-    if ($LASTEXITCODE -ne 0) { throw "avdmanager could not create the AVD $Name." }
-    $output
-}
-
 }
 
 # The warning for a running emulator that renders with $RunningGpu (ConvertFrom-EmulatorGpuCommandLine) when
