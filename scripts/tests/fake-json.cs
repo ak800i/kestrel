@@ -1,12 +1,15 @@
-// The JSON of the fake programs' state files (fake-adb.cs, fake-adb-files.cs), which the tests write with ConvertTo-Json
-// and read with ConvertFrom-Json. An object reads as a JsonObject, which keeps the order of its names and finds a name
-// regardless of case, as ConvertFrom-Json's objects do; an array as a List<object>; a number as a long or a double. It is
-// C# 5, because New-FakeProgram compiles it with the .NET Framework's compiler.
+// The JSON of the fake programs' state files (fake-adb.cs, fake-adb-files.cs, fake-git.cs), which the tests write with
+// ConvertTo-Json and read with ConvertFrom-Json. The .NET Framework's JavaScriptSerializer (System.Web.Extensions, which
+// New-FakeProgram references) reads and writes it, as ConvertTo-Json does in Windows PowerShell 5.1. FakeJson gives what
+// it reads in the forms that ConvertFrom-Json gives: an object as a JsonObject, which keeps the order of its names and
+// finds a name regardless of case; an array as a List<object>; a whole number as a long, and any other number as a
+// double. It is C# 5, because New-FakeProgram compiles it with the .NET Framework's compiler.
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Collections.Specialized;
 using System.Globalization;
-using System.Text;
+using System.Web.Script.Serialization;
 
 public class JsonObject : IEnumerable<KeyValuePair<string, object>> {
     private readonly List<string> names = new List<string>();
@@ -39,18 +42,14 @@ public class JsonObject : IEnumerable<KeyValuePair<string, object>> {
 }
 
 public static class FakeJson {
+    private static readonly JavaScriptSerializer Serializer = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
+
     public static object Parse(string text) {
-        int at = 0;
-        object value = ReadValue(text, ref at);
-        SkipSpace(text, ref at);
-        if (at != text.Length) throw new FormatException("Unexpected text after the JSON value at " + at);
-        return value;
+        return Read(Serializer.DeserializeObject(text));
     }
 
     public static string Write(object value) {
-        StringBuilder builder = new StringBuilder();
-        WriteValue(builder, value);
-        return builder.ToString();
+        return Serializer.Serialize(Written(value));
     }
 
     // The value as PowerShell's [string] gives it: '' for null, True or False for a boolean.
@@ -96,141 +95,36 @@ public static class FakeJson {
         return texts;
     }
 
-    private static void SkipSpace(string text, ref int at) {
-        while (at < text.Length && char.IsWhiteSpace(text[at])) at++;
-    }
-
-    private static object ReadValue(string text, ref int at) {
-        SkipSpace(text, ref at);
-        if (at >= text.Length) throw new FormatException("The JSON ends early");
-        char c = text[at];
-        if (c == '{') {
+    // What JavaScriptSerializer read, in ConvertFrom-Json's forms.
+    private static object Read(object value) {
+        IDictionary<string, object> map = value as IDictionary<string, object>;
+        if (map != null) {
             JsonObject result = new JsonObject();
-            at++;
-            SkipSpace(text, ref at);
-            if (text[at] == '}') { at++; return result; }
-            while (true) {
-                SkipSpace(text, ref at);
-                string name = ReadString(text, ref at);
-                SkipSpace(text, ref at);
-                Expect(text, ref at, ':');
-                result[name] = ReadValue(text, ref at);
-                SkipSpace(text, ref at);
-                if (text[at] == ',') { at++; continue; }
-                Expect(text, ref at, '}');
-                return result;
-            }
+            foreach (KeyValuePair<string, object> pair in map) result[pair.Key] = Read(pair.Value);
+            return result;
         }
-        if (c == '[') {
+        object[] array = value as object[];
+        if (array != null) {
             List<object> result = new List<object>();
-            at++;
-            SkipSpace(text, ref at);
-            if (text[at] == ']') { at++; return result; }
-            while (true) {
-                result.Add(ReadValue(text, ref at));
-                SkipSpace(text, ref at);
-                if (text[at] == ',') { at++; continue; }
-                Expect(text, ref at, ']');
-                return result;
-            }
+            foreach (object item in array) result.Add(Read(item));
+            return result;
         }
-        if (c == '"') return ReadString(text, ref at);
-        if (Word(text, ref at, "true")) return true;
-        if (Word(text, ref at, "false")) return false;
-        if (Word(text, ref at, "null")) return null;
-        int start = at;
-        while (at < text.Length && "+-0123456789.eE".IndexOf(text[at]) >= 0) at++;
-        string number = text.Substring(start, at - start);
-        long whole;
-        if (long.TryParse(number, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out whole)) return whole;
-        return double.Parse(number, NumberStyles.Float, CultureInfo.InvariantCulture);
+        if (value is int) return (long)(int)value;
+        if (value is decimal) return (double)(decimal)value;
+        return value;
     }
 
-    private static bool Word(string text, ref int at, string word) {
-        if (string.CompareOrdinal(text, at, word, 0, word.Length) != 0) return false;
-        at += word.Length;
-        return true;
-    }
-
-    private static void Expect(string text, ref int at, char c) {
-        if (at >= text.Length || text[at] != c) throw new FormatException("Expected '" + c + "' at " + at);
-        at++;
-    }
-
-    private static string ReadString(string text, ref int at) {
-        Expect(text, ref at, '"');
-        StringBuilder builder = new StringBuilder();
-        while (text[at] != '"') {
-            char c = text[at++];
-            if (c != '\\') { builder.Append(c); continue; }
-            char escaped = text[at++];
-            switch (escaped) {
-                case 'b': builder.Append('\b'); break;
-                case 'f': builder.Append('\f'); break;
-                case 'n': builder.Append('\n'); break;
-                case 'r': builder.Append('\r'); break;
-                case 't': builder.Append('\t'); break;
-                case 'u':
-                    builder.Append((char)int.Parse(text.Substring(at, 4), NumberStyles.HexNumber, CultureInfo.InvariantCulture));
-                    at += 4;
-                    break;
-                default: builder.Append(escaped); break;
-            }
-        }
-        at++;
-        return builder.ToString();
-    }
-
-    private static void WriteValue(StringBuilder builder, object value) {
-        if (value == null) { builder.Append("null"); return; }
-        if (value is bool) { builder.Append((bool)value ? "true" : "false"); return; }
-        if (value is int || value is long || value is double) { builder.Append(Text(value is int ? (long)(int)value : value)); return; }
-        string text = value as string;
-        if (text != null) { WriteString(builder, text); return; }
+    // [value] for JavaScriptSerializer: a JsonObject as a dictionary that keeps the order of its names.
+    private static object Written(object value) {
         JsonObject obj = value as JsonObject;
         if (obj != null) {
-            builder.Append('{');
-            bool first = true;
-            foreach (KeyValuePair<string, object> pair in obj) {
-                if (!first) builder.Append(',');
-                first = false;
-                WriteString(builder, pair.Key);
-                builder.Append(':');
-                WriteValue(builder, pair.Value);
-            }
-            builder.Append('}');
-            return;
+            OrderedDictionary result = new OrderedDictionary();
+            foreach (KeyValuePair<string, object> pair in obj) result[pair.Key] = Written(pair.Value);
+            return result;
         }
-        IEnumerable items = value as IEnumerable;
-        if (items != null) {
-            builder.Append('[');
-            bool first = true;
-            foreach (object item in items) {
-                if (!first) builder.Append(',');
-                first = false;
-                WriteValue(builder, item);
-            }
-            builder.Append(']');
-            return;
-        }
-        throw new ArgumentException("No JSON for a " + value.GetType().Name);
-    }
-
-    private static void WriteString(StringBuilder builder, string text) {
-        builder.Append('"');
-        foreach (char c in text) {
-            switch (c) {
-                case '"': builder.Append("\\\""); break;
-                case '\\': builder.Append("\\\\"); break;
-                case '\n': builder.Append("\\n"); break;
-                case '\r': builder.Append("\\r"); break;
-                case '\t': builder.Append("\\t"); break;
-                default:
-                    if (c < ' ') builder.Append("\\u").Append(((int)c).ToString("x4", CultureInfo.InvariantCulture));
-                    else builder.Append(c);
-                    break;
-            }
-        }
-        builder.Append('"');
+        if (value is string || !(value is IEnumerable)) return value;
+        List<object> items = new List<object>();
+        foreach (object item in (IEnumerable)value) items.Add(Written(item));
+        return items;
     }
 }
