@@ -245,21 +245,21 @@ class AgentTest {
         for (row in 0..3) button(null, 320 + row * 140, viewId = "note", parent = list, className = "android.view.ViewGroup")
     }
 
-    // OCR's lines of the rows named [titles], each with its own "Delete"; the second row's "Delete" comes first, so that
-    // the script's "Delete" is that one, at (900, 510).
+    // OCR's lines of the rows named [titles], each with its own "Delete". The observation reads them in reading order, so
+    // the script's "Delete" is the first row's, at (900, 370).
     private fun rowLines(vararg titles: String): List<OcrLine> = titles.flatMapIndexed { row, title ->
         val top = 340 + row * 140
         listOf(OcrLine(title, IntRect(80, top, 500, top + 60), 0.95), OcrLine("Delete", IntRect(800, top, 1000, top + 60), 0.95))
-    }.sortedBy { if (it.text == "Delete" && it.bounds.top == 480) 0 else 1 }
+    }
 
     private fun deleteInSharedRows(arrives: Boolean): Harness = Harness(sharedRows(), listOf(
         call("look_closer", null, null, null, "reason" to "the rows have no text"),
         call("tap", "Delete", "OCR", null, "reason" to "delete the note", "category" to "deleting"),
         call("fail", null, null, null, "reason" to "Stop."),
     )).apply {
-        eyes.lines = rowLines("Groceries", "Plans", "Trip", "Gifts")
+        eyes.lines = rowLines("Plans", "Groceries", "Trip", "Gifts")
         owner.confirms += ConfirmEnd.YES
-        if (arrives) owner.onConfirm = { eyes.lines = rowLines("New note", "Groceries", "Plans", "Trip") }
+        if (arrives) owner.onConfirm = { eyes.lines = rowLines("New note", "Plans", "Groceries", "Trip") }
     }
 
     @Test
@@ -274,7 +274,7 @@ class AgentTest {
 
         val still = deleteInSharedRows(arrives = false)
         still.run("Delete the note Plans")
-        assertEquals(listOf(ScreenAction.TapAt(900, 510)), still.screen.actions.filterIsInstance<ScreenAction.TapAt>())
+        assertEquals(listOf(ScreenAction.TapAt(900, 370)), still.screen.actions.filterIsInstance<ScreenAction.TapAt>())
     }
 
     // Rows that share one view ID, each with a clickable "delete" control whose "Delete" only OCR reads, as rows with
@@ -289,7 +289,7 @@ class AgentTest {
         }
     }
 
-    // The script taps the second row's "Delete" at (900, 510) after look_closer; [question] runs while the owner is asked.
+    // The script taps the first row's "Delete" at (900, 370) after look_closer; [question] runs while the owner is asked.
     private fun deleteInRows(lines: List<OcrLine>, screen: ScreenSnapshot = rowsWithControls(), question: Harness.() -> Unit = {}): Harness =
         Harness(screen, listOf(
             call("look_closer", null, null, null, "reason" to "the rows have no text"),
@@ -303,8 +303,8 @@ class AgentTest {
 
     @Test
     fun aTapAtAPointOnARowsControlIsRefusedAfterTheYesWhenARowArrivesAbove() = runTest {
-        val arrived = deleteInRows(rowLines("Groceries", "Plans", "Trip", "Gifts")) {
-            eyes.lines = rowLines("New note", "Groceries", "Plans", "Trip")
+        val arrived = deleteInRows(rowLines("Plans", "Groceries", "Trip", "Gifts")) {
+            eyes.lines = rowLines("New note", "Plans", "Groceries", "Trip")
         }
 
         arrived.run("Delete the note Plans")
@@ -313,9 +313,9 @@ class AgentTest {
         assertTrue(arrived.screen.actions.none { it is ScreenAction.TapAt })
         assertTrue(arrived.lastRequestText().contains(ScreenSteps.CHANGED_AFTER))
 
-        val still = deleteInRows(rowLines("Groceries", "Plans", "Trip", "Gifts"))
+        val still = deleteInRows(rowLines("Plans", "Groceries", "Trip", "Gifts"))
         still.run("Delete the note Plans")
-        assertEquals(listOf(ScreenAction.TapAt(900, 510)), still.screen.actions.filterIsInstance<ScreenAction.TapAt>())
+        assertEquals(listOf(ScreenAction.TapAt(900, 370)), still.screen.actions.filterIsInstance<ScreenAction.TapAt>())
         assertEquals(2, still.eyes.captures)
     }
 
@@ -368,7 +368,7 @@ class AgentTest {
         val autofill = rows.copy(windows = rows.windows + WindowSummary(3, WindowKind.APPLICATION, AgentFreeApps.PLAY_SERVICES, null, IntRect(0, 2000, 1080, 2300), layer = 1))
 
         for ((shown, kind) in listOf(split to HandOverKind.RECIPIENT, autofill to HandOverKind.PLAY_SERVICES)) {
-            val harness = deleteInRows(rowLines("Groceries", "Plans", "Trip", "Gifts")) { screen.current = shown }
+            val harness = deleteInRows(rowLines("Plans", "Groceries", "Trip", "Gifts")) { screen.current = shown }
 
             assertEquals(EndReason.CANCELLED, harness.run("Delete the note Plans").end)
 
@@ -389,7 +389,7 @@ class AgentTest {
             windows = rows.windows + dialog.windows.single().copy(bounds = IntRect(100, 300, 980, 900), layer = 1),
             elements = rows.elements + dialog.elements,
         )
-        val harness = deleteInRows(rowLines("Groceries", "Plans", "Trip", "Gifts")) {
+        val harness = deleteInRows(rowLines("Plans", "Groceries", "Trip", "Gifts")) {
             eyes.onRead = { screen.current = covered }
         }
 

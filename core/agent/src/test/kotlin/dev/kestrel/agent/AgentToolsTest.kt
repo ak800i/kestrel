@@ -216,6 +216,41 @@ class AgentToolsTest {
         assertTrue(harness.eyes.encoded.single().first.containsAll(listOf(first.bounds, second.bounds)))
     }
 
+    // Re-check of the seventh safety fix, F4: OCR boxes of one visual line, whose tops differ by a few pixels, are read
+    // from left to right, so a split Amex is masked; and the masks read the elements and every OCR box in one pass, so a
+    // card that an element and a low-score box split is masked in both.
+    @Test
+    fun aCardSplitAcrossJitteredOcrBoxesOrAnElementAndABoxIsMasked() = runTest {
+        val screen = ScreenBuilder.screen("com.example.map") { button(null, 900, viewId = "pay", suggestedName = "pay") }
+        val harness = Harness(screen, listOf(look, look, call("fail", null, null, null, "reason" to "Stop.")), AgentSettings(safety = SafetySettings(testMode = false)), withImages)
+        val right = OcrLine("822463 10005", IntRect(320, 1100, 700, 1200), 0.6)
+        val left = OcrLine("3782", IntRect(40, 1103, 300, 1203), 0.6)
+        harness.eyes.lines = listOf(right, left)
+        harness.owner.answers += Answer.Text("Yes.")
+
+        harness.run("Pay the bill")
+
+        assertTrue(harness.eyes.encoded.single().first.containsAll(listOf(left.bounds, right.bounds)))
+    }
+
+    @Test
+    fun aCardThatAnElementAndALowScoreOcrBoxSplitIsMaskedInBoth() = runTest {
+        val screen = ScreenBuilder.screen("com.example.map") {
+            button(null, 900, viewId = "pay", suggestedName = "pay")
+            text("3782 822463", 1100)
+        }
+        val harness = Harness(screen, listOf(look, look, call("fail", null, null, null, "reason" to "Stop.")), AgentSettings(safety = SafetySettings(testMode = false)), withImages)
+        val box = OcrLine("10005", IntRect(40, 1300, 300, 1400), 0.3)
+        harness.eyes.lines = listOf(box)
+        harness.owner.answers += Answer.Text("Yes.")
+
+        harness.run("Pay the bill")
+
+        val masks = harness.eyes.encoded.single().first
+        assertTrue(masks.contains(box.bounds))
+        assertTrue(masks.any { it.top == 1100 })
+    }
+
     @Test
     fun oneYesCoversTheChatAndTheAppsOwnSendOfOneShare() = runTest {
         val harness = Harness(Screens.app("com.android.launcher3", "Home"), listOf(

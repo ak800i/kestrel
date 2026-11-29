@@ -504,10 +504,13 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         return next
     }
 
-    /** The table of an observation of [snapshot] that the model never sees, for `look_closer`'s masks (D20). */
-    suspend fun table(snapshot: ScreenSnapshot, ocr: List<OcrLine>): ObservationTable {
+    /**
+     * The table of an observation of [snapshot] that the model never sees, for `look_closer`'s masks (D20): with the [ocr]
+     * lines that it shows, and the [maskedOcr] lines that only the masks cover.
+     */
+    suspend fun table(snapshot: ScreenSnapshot, ocr: List<OcrLine>, maskedOcr: List<OcrLine>): ObservationTable {
         val front = ScreenTree.frontWindow(snapshot)?.packageName
-        return builder.build(ObservationInput(replies + 1, snapshot, label(front), ocr = ocr)).table
+        return builder.build(ObservationInput(replies + 1, snapshot, label(front), ocr = ocr, maskedOcr = maskedOcr)).table
     }
 
     /** After a resume (D2): the agent observes the screen again before it acts, because the owner may have changed it. */

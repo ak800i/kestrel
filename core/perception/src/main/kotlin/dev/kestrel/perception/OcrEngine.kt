@@ -3,6 +3,7 @@ package dev.kestrel.perception
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
 import dev.kestrel.screen.model.IntRect
+import dev.kestrel.screen.model.ReadingOrder
 
 /** A line that OCR read, in the coordinates of the image that it was given, with its mean character score. */
 data class OcrText(val text: String, val bounds: IntRect, val score: Double) {
@@ -23,7 +24,7 @@ class OcrEngine private constructor(
 ) : AutoCloseable {
     /**
      * The lines in [regions] of [image], each region read on its own; a region inside another one is skipped, and the
-     * lines come in reading order. [cyrillicNearby] says that the screen's text holds Cyrillic letters.
+     * lines come in reading order ([ReadingOrder]). [cyrillicNearby] says that the screen's text holds Cyrillic letters.
      */
     fun read(image: OcrImage, regions: List<IntRect>, cyrillicNearby: Boolean = false, limit: Int = Detector.LIMIT): List<OcrText> {
         val whole = IntRect(0, 0, image.width, image.height)
@@ -37,7 +38,7 @@ class OcrEngine private constructor(
                     line.copy(bounds = IntRect(bounds.left + region.left, bounds.top + region.top, bounds.right + region.left, bounds.bottom + region.top))
                 }
             }
-        }.sortedWith(compareBy({ it.bounds.top }, { it.bounds.left }))
+        }.let { lines -> ReadingOrder.of(lines) { it.bounds } }
     }
 
     /** The text boxes of [image] (the device tests time detection on its own). */

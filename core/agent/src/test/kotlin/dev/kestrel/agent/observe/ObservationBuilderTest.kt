@@ -89,6 +89,34 @@ class ObservationBuilderTest {
         assertEquals(listOf(true, true), observation.table.entries.map { it.redacted })
     }
 
+    // Re-check of the seventh safety fix, F1: a known code that an OTP widget shows one digit per field is redacted in
+    // every field, as the screen's one pass reads the fields' values in order.
+    @Test
+    fun aKnownCodeShownOneDigitPerFieldIsRedactedInEveryField() {
+        val redactor = Redactor(Vault())
+        redactor.redact("Your code is 482193")
+        val tree = TestTree()
+        "482193".forEachIndexed { index, digit -> tree.add(800, digit.toString(), left = index * 150, right = index * 150 + 120, editable = true, className = "android.widget.EditText") }
+
+        val observation = ObservationBuilder(redactor, AgentFreeApps(), Quoting.OFF).build(ObservationInput(1, tree.snapshot(), "Bank"))
+
+        assertEquals(6, Regex("value \"\\[OTP_1]\"").findAll(observation.text).count())
+        assertTrue(observation.table.entries.all { it.redacted })
+    }
+
+    // Re-check of the seventh safety fix, F5: the observation of a large screen takes linear time.
+    @Test
+    fun aLargeScreenIsObservedInLinearTime() {
+        val tree = TestTree()
+        repeat(2_000) { tree.add(100 + it * 10, if (it % 3 == 0) "Row $it" else "4111", height = 9) }
+        val started = System.nanoTime()
+
+        builder.build(ObservationInput(1, tree.snapshot(), "Chat"))
+
+        val seconds = (System.nanoTime() - started) / 1e9
+        assertTrue("$seconds s", seconds < 5)
+    }
+
     // Review of plan 6C Task 1, I1: the model reads a card number whole across zero-width spaces, so the redactor does too,
     // with datamarking off and on.
     @Test

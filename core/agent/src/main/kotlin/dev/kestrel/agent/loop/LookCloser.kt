@@ -179,21 +179,14 @@ internal class LookCloser(private val run: TaskRun) {
         element.bounds.contains(centre) || overlap.width.toLong() * overlap.height * 2 > line.bounds.width.toLong() * line.bounds.height
     }
 
-    // Password fields, data-sensitive elements, every line of the screen's observation whose text the redactor changed
-    // (merged rows and the lines that the cap left out included), and OCR boxes whose text it changes with the other boxes as neighbours, whatever their
-    // score (D20; review B I12, B2-M8).
+    // Password fields, data-sensitive elements, and every element and OCR box whose text the redactor's one pass over the
+    // screen changed (merged rows, the lines that the cap left out, and the OCR boxes that the observation leaves out,
+    // whatever their score, included): the masks read the same texts in the same reading order as the observation (D20;
+    // review B I12, B2-M8; spec 12.6).
     private suspend fun masks(snapshot: ScreenSnapshot, lines: List<OcrLine>): List<IntRect> {
         val secret = snapshot.elements.filter { it.password || it.dataSensitive }.map { it.bounds }
         val kept = lines.filter { it.score >= MIN_SCORE && !overlapsText(it, snapshot) }
-        val redacted = run.table(snapshot, kept).redactedBounds
-        // The redactor reads each line as the observation does: without datamarking's marks (design D13 of sub-project 6).
-        val texts = lines.map { run.quoting.clean(it.text) }
-        // A card that several boxes split is masked in all of them (spec 12.6).
-        val cards = run.redactor.screenCards(texts)
-        val ocr = lines.filterIndexed { index, _ ->
-            run.redactor.redact(texts[index], texts.filterIndexed { other, _ -> other != index }, cards) != texts[index]
-        }.map { it.bounds }
-        return secret + redacted + ocr
+        return secret + run.table(snapshot, kept, lines - kept.toSet()).redactedBounds
     }
 
     private enum class Approval { ALWAYS, ONCE, NO }

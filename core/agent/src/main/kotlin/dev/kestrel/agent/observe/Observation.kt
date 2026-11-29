@@ -10,7 +10,9 @@ import dev.kestrel.screen.model.Signature
 /**
  * What [ObservationBuilder] needs for one observation. [last] is the text of the "Last:" line without "Last: ", built
  * from texts that are already redacted; [previous] is the observation before, for the stars; [lastTargetKey] the key
- * that the last action targeted, which the cap never drops; [ocr] the OCR lines of `look_closer` (design D20).
+ * that the last action targeted, which the cap never drops; [ocr] the OCR lines of `look_closer` (design D20), and
+ * [maskedOcr] the OCR lines that the observation leaves out but a screenshot shows, which the redactor's one pass reads
+ * with the others so that the table's masks cover them (spec 12.6).
  */
 data class ObservationInput(
     val step: Int,
@@ -20,6 +22,7 @@ data class ObservationInput(
     val previous: Observation? = null,
     val lastTargetKey: String? = null,
     val ocr: List<OcrLine> = emptyList(),
+    val maskedOcr: List<OcrLine> = emptyList(),
 ) {
     override fun toString(): String =
         "ObservationInput(step=$step, elements=${snapshot.elements.size}, last=${last?.length ?: 0} chars, previous=${previous?.step}, ocr=${ocr.size})"

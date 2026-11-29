@@ -216,17 +216,53 @@ class RedactorTest {
         assertEquals("Card [CARD_1]", redactor.redact("Card 4111 1111 1111 1111"))
     }
 
-    // Re-check of the sixth safety fix, I3: a card that two or more texts of a screen show is found in the texts joined,
-    // and each text's part of it becomes the one placeholder.
+    // Re-checks of the sixth and seventh safety fixes, I3 and F1: one pass over a screen's texts finds every kind of
+    // secret that several texts split, and each text's part of it becomes the one placeholder.
     @Test
-    fun aCardThatSeveralTextsShowIsRedactedInEachOfThem() {
-        val redactor = redactor()
+    fun oneScreenPassFindsEverySecretThatSeveralTextsSplit() {
         val texts = listOf("Card number", "4111 1111", "1111", "1111", "Expires 12/27")
-
-        val cards = redactor.screenCards(texts)
-
-        assertEquals(listOf("Card number", "[CARD_1]", "[CARD_1]", "[CARD_1]", "Expires 12/27"), texts.map { redactor.redact(it, cards = cards) })
+        assertEquals(listOf("Card number", "[CARD_1]", "[CARD_1]", "[CARD_1]", "Expires 12/27"), redactor().screen(texts).texts)
         assertEquals("4111 1111", redactor().redact("4111 1111"))
+        // A known code that an OTP widget shows one digit per field.
+        val known = redactor()
+        assertEquals("Your code is [OTP_1]", known.redact("Your code is 482193"))
+        assertEquals(listOf("Enter the code") + List(6) { "[OTP_1]" }, known.screen(listOf("Enter the code", "4", "8", "2", "1", "9", "3")).texts)
+        // An IBAN that two elements or OCR boxes split.
+        assertEquals(listOf("[IBAN_1]", "[IBAN_1]"), redactor().screen(listOf("RS35 2600 0560", "1001 6113 79")).texts)
+        // A code with its keyword in the text before it.
+        assertEquals(listOf("Your verification code", "[OTP_1]"), redactor().screen(listOf("Your verification code", "4821 93")).texts)
+    }
+
+    // Re-check of the seventh safety fix, F3: a match maps back to the texts by its position, so a part of one card never
+    // replaces digits of another card, and a short part is never replaced where it stands elsewhere on the screen.
+    @Test
+    fun aMatchMapsBackToItsTextsByPosition() {
+        val texts = listOf("4111 1111 0002", "0000", "Visa", "5500 0000", "0000 0004")
+        assertEquals(listOf("[CARD_1]", "[CARD_1]", "Visa", "[CARD_2]", "[CARD_2]"), redactor().screen(texts).texts)
+        assertEquals(listOf("Step 7", "[CARD_1]", "[CARD_1]"), redactor().screen(listOf("Step 7", "7", "4111 1111 1111 111")).texts)
+    }
+
+    // Re-check of the seventh safety fix, F2: a known code that a card window covers in part is hidden whole, as the
+    // overlapping hits are one.
+    @Test
+    fun aKnownCodeThatACardWindowCoversInPartIsHiddenWhole() {
+        val redactor = redactor()
+        assertEquals("Your code is [OTP_1]", redactor.redact("Your code is 1234 0006"))
+
+        assertEquals("[CARD_1]", redactor.redact("1234 0006\n4111 1111 1111 1111"))
+    }
+
+    // Re-check of the seventh safety fix, F5: the screen pass is linear in the screen's size.
+    @Test
+    fun aLargeScreenIsReadInLinearTime() {
+        val texts = List(20_000) { if (it % 7 == 0) "Total" else "4111" }
+        val started = System.nanoTime()
+
+        val screen = redactor().screen(texts)
+
+        assertEquals(20_000, screen.texts.size)
+        val seconds = (System.nanoTime() - started) / 1e9
+        assertTrue("$seconds s", seconds < 5)
     }
 
     // Re-check of the fifth safety fix: the card rule reads a long run of groups in linear time, as each part that it
