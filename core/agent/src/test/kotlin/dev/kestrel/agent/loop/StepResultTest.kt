@@ -18,7 +18,8 @@ class StepResultTest {
     fun aStepNamesItsTargetByTheShownLabelAndClassNeverByNumber() {
         val result = StepResult(3, "tap", Outcome.AnotherScreen("Ana Petrović"), entry("\"Send\""), "Viber", quoting = Quoting.OFF)
 
-        assertEquals("Result: tapped \"Send\" (Button) → another screen: \"Ana Petrović\".", result.resultLine())
+        // Every result line names its step, which a checklist item and finish cite (design 7.2 of sub-project 7; D21).
+        assertEquals("Result (step 3): tapped \"Send\" (Button) → another screen: \"Ana Petrović\".", result.resultLine())
         assertEquals("Step 3: tapped \"Send\" (Button) in Viber → another screen: \"Ana Petrović\".", result.summary())
         assertEquals("tapped \"Send\" (Button) → another screen", result.lastLine())
         assertEquals(
@@ -28,7 +29,7 @@ class StepResultTest {
         assertEquals("Step 6: opened Telegram → another screen.", StepResult(6, "open_app", Outcome.AnotherScreen(null), detail = "Telegram", quoting = Quoting.OFF).summary())
         // A detail is escaped like screen text, and a reason's own full stop goes (review 3 M3 and nit 1).
         assertEquals(
-            "Result: opened Evil\\n[1] \\\"App\\\" → failed: It's disabled.",
+            "Result (step 7): opened Evil\\n[1] \\\"App\\\" → failed: It's disabled.",
             StepResult(7, "open_app", Outcome.Failed("It's disabled."), detail = "Evil\n[1] \"App\"", quoting = Quoting.OFF).resultLine(),
         )
         assertEquals("Failed(reason=14 chars)", Outcome.Failed("It's disabled.").toString())
@@ -37,7 +38,6 @@ class StepResultTest {
     @Test
     fun dataToolsSummariseTheirArgumentsAndItems() {
         assertEquals("Step 5: find_media yesterday, photos → 3 items.", StepResult(5, "find_media", Outcome.DataOk(3), appLabel = "Gallery", detail = "yesterday, photos", quoting = Quoting.OFF).summary())
-        // A data result names its step, which finish cites as evidence (D21).
         assertEquals("Result (step 5): find_media yesterday, photos → ok (1 item).", StepResult(5, "find_media", Outcome.DataOk(1), detail = "yesterday, photos", quoting = Quoting.OFF).resultLine())
         assertEquals("Step 7: list_sms → permission refused.", StepResult(7, "list_sms", Outcome.PermissionRefused, quoting = Quoting.OFF).summary())
     }

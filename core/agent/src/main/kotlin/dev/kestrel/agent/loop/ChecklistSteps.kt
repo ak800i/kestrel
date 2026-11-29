@@ -56,14 +56,14 @@ internal class ChecklistSteps(private val run: TaskRun) {
                 val checklist = check.state.checklist
                 run.trace.checklist(checklist)
                 val saved = "checklist saved, ${checklist.done} of ${checklist.items.size} done (${check.sent.joinToString(", ")})"
-                Done(call.tool, text = "Result: $saved.", summary = "Step ${run.replies}: $saved.", last = saved, counted = false)
+                Done(call.tool, result = "$saved.", summary = "Step ${run.replies}: $saved.", last = saved, counted = false)
             }
         }
     }
 
     private fun refused(call: AgentCall.UpdateChecklist, reason: String, fault: CallFault): Done {
         val what = "update_checklist failed: ${reason.trimEnd('.')}"
-        return Done(call.tool, text = "Result: $what.", summary = "Step ${run.replies}: $what.", last = what, fault = fault)
+        return Done(call.tool, result = "$what.", summary = "Step ${run.replies}: $what.", last = what, fault = fault)
     }
 
     override fun toString(): String = "ChecklistSteps(checklist=$checklist, savedLast=$savedLast)"

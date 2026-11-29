@@ -29,7 +29,7 @@ internal class DialogueSteps(private val run: TaskRun) {
 
     suspend fun say(call: AgentCall.Say): Done {
         run.talk.say(run.spoken(call.text))
-        return Done(call.tool, text = "Result: said.", summary = "Step ${run.replies}: said something to the owner.", last = "said", progress = false)
+        return Done(call.tool, result = "said.", summary = "Step ${run.replies}: said something to the owner.", last = "said", progress = false)
     }
 
     // A store that fails changes nothing (D22).
@@ -44,7 +44,7 @@ internal class DialogueSteps(private val run: TaskRun) {
             stored -> "Kestrel could not store it"
             else -> "the owner said no"
         }
-        return Done(call.tool, text = "Result: $words.", summary = "Step ${run.replies}: remember → $words.", last = "remember → $words", progress = saved)
+        return Done(call.tool, result = "$words.", summary = "Step ${run.replies}: remember → $words.", last = "remember → $words", progress = saved)
     }
 
     suspend fun forget(call: AgentCall.Forget): Done {
@@ -54,7 +54,7 @@ internal class DialogueSteps(private val run: TaskRun) {
             run.talk.yes("Forget ${run.spoken(fact.key)}?") -> if (run.recalled(false) { run.ports.memory.deleteFact(fact.key) }) "deleted" else "no such fact"
             else -> "the owner said no"
         }
-        return Done(call.tool, text = "Result: $words.", summary = "Step ${run.replies}: forget → $words.", last = "forget → $words", progress = words == "deleted")
+        return Done(call.tool, result = "$words.", summary = "Step ${run.replies}: forget → $words.", last = "forget → $words", progress = words == "deleted")
     }
 
     override fun toString(): String = "DialogueSteps"

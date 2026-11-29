@@ -348,7 +348,7 @@ object Tools {
                             "id" to string("The item's id from the last checklist result, such as c3; leave it out for a new item."),
                             "text" to string("One step, in a few words; at most ${ChecklistRules.TEXT_LIMIT} characters."),
                             "state" to string("The step's state: todo, doing, done, skipped or failed.", ItemState.entries.map { it.wire }),
-                            "step" to integer("For done: the number of the step that did it."),
+                            "step" to integer("For done: the number of the step that did it, which its result line names: Result (step 4) is step 4."),
                             "why" to string("For skipped or failed: why; at most ${ChecklistRules.TEXT_LIMIT} characters."),
                         ),
                         listOf("text", "state"),

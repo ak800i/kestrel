@@ -857,7 +857,7 @@ class AgentTest {
         assertEquals(listOf("Remember that gate code is blue?", "Forget gate code?"), harness.owner.asked.map { it.first })
         assertTrue(harness.memory.facts.isEmpty())
         val results = harness.model.requests.last().messages.filterIsInstance<ChatMessage.ToolResult>().map { it.text }
-        assertTrue(results.any { it.startsWith("Step 1: remember → stored") || it.startsWith("Result: stored.") })
+        assertTrue(results.any { it.startsWith("Step 1: remember → stored") || it.startsWith("Result (step 1): stored.") })
         assertTrue(results.any { it.contains("no such fact") })
         assertTrue(results.any { it.contains("deleted") })
     }
@@ -876,7 +876,7 @@ class AgentTest {
         harness.run("Remember the gate code")
 
         assertEquals(5, harness.owner.asked.size)
-        assertTrue(harness.requestText(1).contains("Result: the owner said no."))
+        assertTrue(harness.requestText(1).contains("Result (step 1): the owner said no."))
         assertTrue(harness.requestText(2).contains("The owner said: \"Ana's\""))
     }
 }

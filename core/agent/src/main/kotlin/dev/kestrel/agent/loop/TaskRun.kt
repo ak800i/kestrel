@@ -74,8 +74,8 @@ internal class Ended(
 ) : Exception(null, null, false, false)
 
 /**
- * What one executed call did (design D6): its [outcome] on its [target] (for `StepResult`), or Kestrel's own result
- * [text] with its [summary] and [last] line; the snapshot [after] it, from which the next observation is built; a data
+ * What one executed call did (design D6): its [outcome] on its [target] (for `StepResult`), or Kestrel's own [result],
+ * the words of its result line after `Result (step N): ` ([StepResult.line]), with its [summary] and [last] line; the snapshot [after] it, from which the next observation is built; a data
  * tool's [data] lines; an [extra] text below the result line; a [screenshot]; the [ocr] lines that `look_closer` read and
  * kept, the [maskedOcr] lines that it read but leaves out, and the [ocrCopies] that it read twice, which the
  * observation's redaction pass reads with them;
@@ -93,7 +93,7 @@ internal class Done(
     val after: ScreenSnapshot? = null,
     val data: Redacted? = null,
     val extra: Redacted? = null,
-    val text: String? = null,
+    val result: String? = null,
     val summary: String? = null,
     val last: String? = null,
     val screenshot: Part.Image? = null,
@@ -339,7 +339,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         // `Changes` leaves another screen's title to the loop, which takes it from the new observation, redacted there.
         val outcome = if (done.outcome is Outcome.AnotherScreen) Outcome.AnotherScreen(next?.title) else done.outcome
         val result = first.copy(outcome = outcome ?: Outcome.Answered)
-        var line = done.text ?: result.resultLine()
+        var line = done.result?.let { StepResult.line(replies, it) } ?: result.resultLine()
         // A data tool that opened an app (navigate, share_media) brings both: its lines go with the result line.
         val data = done.data?.takeIf { next == null }
         if (next != null) done.data?.let { line += "\n" + it.text }
@@ -361,7 +361,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         log(TaskLog.Kind.ACTION, "${done.tool}: ${quoting.unmarked(line)} (${ports.clock.elapsedMillis() - started} ms)")
         done.data?.let { trace.data(done.tool, replies, it, done.items) }
         if (done.outcome is Outcome.DataOk) okDataSteps += replies
-        if (done.text == OWNER_DID_IT_RESULT) ownerSteps += replies
+        if (done.result == OWNER_DID_IT_RESULT) ownerSteps += replies
         if (done.executed && !failed && done.tool in Tools.ACTING) actedSteps += replies
         checklists.stepped(done.tool)
         if (done.invalid) {
@@ -424,7 +424,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         val first = StepResult(replies, done.tool, done.outcome ?: Outcome.Answered, done.target, observation.appLabel, done.detail, quoting)
         val next = done.after?.let { observe(it, done.last ?: first.lastLine(), done.target?.key, done.ocr, done.maskedOcr, done.ocrCopies) }
         val outcome = if (done.outcome is Outcome.AnotherScreen) Outcome.AnotherScreen(next?.title) else done.outcome
-        val line = done.text ?: first.copy(outcome = outcome ?: Outcome.Answered).resultLine()
+        val line = done.result?.let { StepResult.line(replies, it) } ?: first.copy(outcome = outcome ?: Outcome.Answered).resultLine()
         log(TaskLog.Kind.ACTION, "routine ${done.tool}: ${quoting.unmarked(line)} (${ports.clock.elapsedMillis() - started} ms)")
         done.data?.let { trace.data(done.tool, step, it, done.items) }
         if (done.executed && !done.failed) done.target?.packageName?.let { trace.acted(it) }
@@ -627,7 +627,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     /** A hand-over (D15): the owner does the step and says "Kestrel, continue", or it ends the task. */
     suspend fun handOver(handOver: HandOver, tool: String): Done {
         handOverOnly(handOver)
-        return Done(tool, text = OWNER_DID_IT_RESULT, summary = "Step $replies: $OWNER_DID_IT.", last = OWNER_DID_IT, after = fresh(), progress = true)
+        return Done(tool, result = OWNER_DID_IT_RESULT, summary = "Step $replies: $OWNER_DID_IT.", last = OWNER_DID_IT, after = fresh(), progress = true)
     }
 
     /** A hand-over without a step of its own, such as a Play services screen in front (D15, D16). */
@@ -746,7 +746,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     // screen that the check read, if it read one.
     private fun finishFailed(call: AgentCall.Finish, reason: String, fault: CallFault, after: ScreenSnapshot?): Done {
         val what = "finish failed: $reason"
-        return Done(call.tool, text = "Result: $what.", summary = "Step $replies: $what.", last = what, after = after, fault = fault)
+        return Done(call.tool, result = "$what.", summary = "Step $replies: $what.", last = what, after = after, fault = fault)
     }
 
     /** The task's steps for "Kestrel, save that as <name>", or null when it typed a vault value or did nothing (D23). */
@@ -865,7 +865,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         const val RESUMED = "The task was paused and has resumed; this is the screen now. Check it before you act."
         const val APP_STOPPED = "The app stopped; Kestrel went back."
         const val OWNER_DID_IT = "the owner did this step by hand"
-        const val OWNER_DID_IT_RESULT = "Result: The owner did this step by hand."
+        const val OWNER_DID_IT_RESULT = "The owner did this step by hand."
         const val CALL_PLACED = "You placed the call."
         private val PRESSING = setOf(ActionKind.TAP, ActionKind.LONG_PRESS, ActionKind.TAP_AT)
         private const val OFFER_AT = 2

@@ -181,10 +181,10 @@ data class StepResult(
     val quoting: Quoting,
 ) {
     /**
-     * "Result: tapped "Send" (Button) → another screen: "Ana Petrović"."; a data tool's result names its step, which
-     * `finish` cites as evidence (D21): "Result (step 5): list_events … → ok (2 items)."
+     * "Result (step 3): tapped "Send" (Button) → another screen: "Ana Petrović"."; it names its step, which a checklist
+     * item done by the step and `finish`'s evidence of a data step cite ([line]).
      */
-    fun resultLine(): String = (if (outcome is Outcome.DataOk) "Result (step $step): " else "Result: ") + "${action()} → ${outcome.words(quoting)}."
+    fun resultLine(): String = line(step, "${action()} → ${outcome.words(quoting)}.")
 
     /** "Step 3: tapped "Send" (Button) in Viber → another screen: "Ana Petrović"."; at most 160 characters. */
     fun summary(): String {
@@ -213,6 +213,13 @@ data class StepResult(
     companion object {
         const val SUMMARY_LIMIT = 160
         const val LABEL_CUT = 40
+
+        /**
+         * Step [step]'s result line with Kestrel's [words]: every step's line names its step, so that the model cites
+         * the number of the step that did a checklist item, never the number of the observation that shows it, which is
+         * the next step's (design 7.2 of sub-project 7; D21).
+         */
+        fun line(step: Int, words: String): String = "Result (step $step): $words"
 
         private val VERBS = mapOf(
             Tools.TAP to "tapped",

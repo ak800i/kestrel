@@ -397,7 +397,7 @@ class AgentGoalTest {
         val planned = Checklist(listOf(ChecklistItem("c1", "Read the SMS", ItemState.DOING), ChecklistItem("c2", "Tell the owner", ItemState.TODO)))
         val saved = Checklist(listOf(ChecklistItem("c1", "Read the SMS", ItemState.DONE, step = 2), ChecklistItem("c2", "Tell the owner", ItemState.TODO)))
         assertEquals(listOf(planned, saved), harness.goal.checklists)
-        assertTrue(harness.requestText(3).contains("Result: checklist saved, 1 of 2 done (c1, c2)."))
+        assertTrue(harness.requestText(3).contains("Result (step 3): checklist saved, 1 of 2 done (c1, c2)."))
         assertEquals(saved, report.checklist)
     }
 
@@ -413,7 +413,7 @@ class AgentGoalTest {
 
         harness.run("Read my newest SMS")
 
-        assertTrue(harness.requestText(2).contains("Result: update_checklist failed: Step 1 cannot mark c1 done: c1 was added at step 2, after it."))
+        assertTrue(harness.requestText(2).contains("Result (step 2): update_checklist failed: Step 1 cannot mark c1 done: c1 was added at step 2, after it."))
         assertEquals(emptyList<Checklist>(), harness.goal.checklists)
     }
 
@@ -435,12 +435,15 @@ class AgentGoalTest {
 
         val report = harness.run("Read Ana's newest message")
 
+        // The tap that worked is step 3, as its result line says, and the item is done by that number.
+        assertTrue(harness.requestText(2).contains("Result (step 2): tapped \"Ana Petrović\""))
+        assertTrue(harness.requestText(3).contains("Result (step 3): tapped \"Ana Petrović\""))
         assertTrue(
             harness.requestText(4).contains(
-                "Result: update_checklist failed: Step 2 cannot mark c1 done: name a step that acted on the screen without failing, a data step with a result or a step that the owner did.",
+                "Result (step 4): update_checklist failed: Step 2 cannot mark c1 done: name a step that acted on the screen without failing, a data step with a result or a step that the owner did.",
             ),
         )
-        assertTrue(harness.requestText(5).contains("Result: checklist saved, 1 of 2 done (c1, c2)."))
+        assertTrue(harness.requestText(5).contains("Result (step 5): checklist saved, 1 of 2 done (c1, c2)."))
         val saved = Checklist(listOf(ChecklistItem("c1", "Open Ana's chat", ItemState.DONE, step = 3), ChecklistItem("c2", "Read her message", ItemState.TODO)))
         assertEquals(saved, report.checklist)
     }
@@ -461,12 +464,12 @@ class AgentGoalTest {
         assertEquals(List(4) { ModelRole.LIGHTWEIGHT } + ModelRole.VERSATILE, harness.model.roles)
         assertTrue(
             harness.requestText(2).contains(
-                "Result: update_checklist failed: Step 1 cannot mark c1 done: name a step that acted on the screen without failing, a data step with a result or a step that the owner did.",
+                "Result (step 2): update_checklist failed: Step 1 cannot mark c1 done: name a step that acted on the screen without failing, a data step with a result or a step that the owner did.",
             ),
         )
         assertTrue(
             harness.requestText(4).contains(
-                "Result: update_checklist failed: it came right after the last update; act on the screen or with another tool before you update the checklist again.",
+                "Result (step 4): update_checklist failed: it came right after the last update; act on the screen or with another tool before you update the checklist again.",
             ),
         )
         assertEquals(1, harness.goal.checklists.size)
@@ -496,7 +499,7 @@ class AgentGoalTest {
 
         assertEquals(EndReason.FAILED_BY_MODEL, harness.run("Read Ana's chat").end)
 
-        assertTrue(harness.requestText(2).contains("Result: finish failed: the checklist has open items c1 and c2; mark them done, skipped or failed."))
+        assertTrue(harness.requestText(2).contains("Result (step 2): finish failed: the checklist has open items c1 and c2; mark them done, skipped or failed."))
     }
 
     // D13 of sub-project 7: a touch interrupts a goal's run; the report carries the touch as its cause and what the run did.
@@ -559,7 +562,7 @@ class AgentGoalTest {
 
         assertEquals(EndReason.FAILED_BY_MODEL, harness.run("What did Mila send?").end)
 
-        assertTrue(harness.requestText(1).contains("Result: searched past conversations for Mila → failed: Kestrel could not read its past conversations."))
+        assertTrue(harness.requestText(1).contains("Result (step 1): searched past conversations for Mila → failed: Kestrel could not read its past conversations."))
         assertTrue(harness.log.texts(TaskLog.Kind.ERROR).contains("history: java.lang.IllegalStateException"))
     }
 
@@ -577,7 +580,7 @@ class AgentGoalTest {
 
             assertEquals(EndReason.FAILED_BY_MODEL, harness.run("What did Mila send?").end)
 
-            assertTrue(harness.requestText(1).contains("Result: searched past conversations for Mila → failed: $sentence"))
+            assertTrue(harness.requestText(1).contains("Result (step 1): searched past conversations for Mila → failed: $sentence"))
             assertTrue(harness.log.texts(TaskLog.Kind.ERROR).none { it.startsWith("history:") })
         }
     }

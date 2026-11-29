@@ -35,7 +35,7 @@ class SliderStepsTest {
 
         assertEquals(EndReason.FINISHED, report.end)
         assertEquals(30, (harness.screen.actions.single() as ScreenAction.SetSlider).percent)
-        assertTrue(harness.requestText(1), harness.requestText(1).contains("Result: set \"Display brightness\" (SeekBar) to 30 % → it shows 30 %."))
+        assertTrue(harness.requestText(1), harness.requestText(1).contains("Result (step 1): set \"Display brightness\" (SeekBar) to 30 % → it shows 30 %."))
     }
 
     @Test
