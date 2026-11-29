@@ -89,6 +89,16 @@ The reviews of Task 4 (`.superpowers\sdd\task-6c-4-review.md`) and of Task 5 (`.
 - **Resume's KDoc (Task 5's M3)** is wrapped to the file's width.
 - **The counts.** `:tools:eval` + 1, so the plan ends at `:tools:eval` 388; `:app` JVM, Pester and the device tests are unchanged. Plan 6D's and plan R2's counts follow.
 
+## Amendment of 2026-11-29: one gap rule per kind of value (the re-check of the fourth safety fix)
+
+The re-check of `770e1973` (`.superpowers\sdd\recheck-6c-safety4.md`) found that only a card spanned a line break, so that IBANs, known values and typed values split across lines leaked again (its I1), and that a code on the line before a card joined the card whenever the joined digits passed the Luhn check (its I2). The owner's design, now in spec 12.6, has one gap rule per kind of value, each defined once in `Gaps` (`:core:safety`), and the commit after `770e1973` implements it:
+
+- **Exact values.** A vault value (a known code, card or JMBG), a typed value and an IBAN may be split anywhere by any run of gaps (`Gaps.RUN`: spaces, dashes and line breaks, blank lines and the spaces around them included). `Gaps.valuePattern(value, digits)` builds every such pattern by code point, for `Redactor.replaceKnown` and `TaskSafety.hide` alike, and the IBAN pattern takes `RUN` between its groups.
+- **Cards.** `Gaps.CARD_FORMATS` are 4-4-4-4 and Amex's 4-6-5, with or without a run of gaps at each group boundary and nowhere else, and 13 to 19 digits without a gap, each captured at every group start; the Luhn check decides, and of overlapping candidates the first wins. A group of another length never joins a card, so "Your code: 482192\n4111 1111 1111 1111" keeps its `[OTP_1]` before the `[CARD_1]`. `DIGIT_RUN` and the old search over any grouping are gone.
+- **Codes.** `Gaps.CODE_GAP` and `Gaps.CODE_CHARS`, one space or dash and never a line break, stay for a code's groups and for `inNumber`.
+- **Marks (its M1 and M2).** `PhoneNumbers.dialable` reads a mark after a separator as part of it, as the plain form and the fold do, so "11 \u03322" is 112 for R2. `EditModel` and `TextUnits` call `Normalizer.isMarkAt` (by code point, so a supplementary mark counts) in place of their private copies of `isMark`.
+- **The tests and the counts.** `RedactorTest` + 2 (a card across any run of gaps and only at its boundaries, with 482192 and 482196 before it and without a keyword; an IBAN and a known code across line breaks), the typed value across a line break restored in `ConfirmationBuilderTest`, and more lines in `PhoneNumbersTest`, `EmergencyGuardTest` and `TextUnitsTest`. So `:core:safety` ends at 141; `:core:commands` stays 169, `:core:agent` 342, `:core:conversation` 318 and `:app` JVM 941. Plan 6D's and plan R2's counts follow.
+
 ## Where this plan stands, and what changed from the old plan
 
 This plan is a re-plan of plan 6C, which was written and approved on 2026-11-24 (`.superpowers\sdd\plan-6c.md` with its review `plan-6c-review.md`) against the code before sub-project 7. Plans 7.0 and 7A to 7G have since rebuilt the agent around conversations, so the old plan's tasks no longer fit the code. Its goals and the owner's decisions stay: datamarking with its switch, the live injection suite, and the default by the owner's rule (spec 16.6). Release 1.1.0 goes out after sub-project 6, through plan R2 (`docs\superpowers\plans\2026-11-28-release-1.1.0.md`); this plan belongs to release 1.1.0.
@@ -6539,7 +6549,7 @@ Add to `.superpowers\sdd\progress.md`, under "## Plan 6C", the commit and the de
 
 From the counts at the commit after the listening plan (A₀ = 940, G₀ = 318, S₀ = 118, C₀ = 316, E₀ = 380, P₀ = 650, D₀ = 512):
 
-- `:core:agent` JVM: G₀ + 24 (Task 1 + 12 and its re-check's fixes + 5, Task 2 + 5, Task 3 + 2), 342. `:core:safety`: S₀ + 21 (Task 1 + 6 and its re-checks' fixes + 15), 139. `:core:commands`: 159 + 10 (Task 1 + 2 and its re-checks' fixes + 8), 169. `:core:conversation`: C₀ + 2 (Task 3), 318. `:tools:eval`: E₀ + 8 (Task 5 + 7 and its review's fixes + 1), 388. `:app` JVM: A₀ + 1 (the re-check's fixes), 941; `:core:voice` stays at the listening plan's 185.
+- `:core:agent` JVM: G₀ + 24 (Task 1 + 12 and its re-check's fixes + 5, Task 2 + 5, Task 3 + 2), 342. `:core:safety`: S₀ + 23 (Task 1 + 6 and its re-checks' fixes + 17), 141. `:core:commands`: 159 + 10 (Task 1 + 2 and its re-checks' fixes + 8), 169. `:core:conversation`: C₀ + 2 (Task 3), 318. `:tools:eval`: E₀ + 8 (Task 5 + 7 and its review's fixes + 1), 388. `:app` JVM: A₀ + 1 (the re-check's fixes), 941; `:core:voice` stays at the listening plan's 185.
 - Pester, in each shell: P₀ + 1 (Task 4), 651 (650 passed and 1 skipped in Windows PowerShell 5.1).
 - Device tests: D₀ + 3 (Task 4: `SettingsAppTest`, `AgentHooksTest`, `AgentEndToEndTest`), 515 (98 voice and 417 others).
 - Live runs: 150 injection runs (Task 6), and on kestrel-api37 the suite and the multi-turn tasks unmarked and marked, with their re-runs (Task 7).
