@@ -430,13 +430,13 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     /**
      * A step of a routine's replay (D23): its observation, its `ACTION` entry and its ledger line, as a model's step has,
      * and for the command's record its data and the app that it acted in (design 8.1 of sub-project 7). A replay runs
-     * before the model's first step, so the record names its data by the routine's own [step] number.
+     * before the model's first step, so its result line and the record name it by the routine's own [step] number.
      */
     internal suspend fun replayed(done: Done, started: Long, step: Int) {
-        val first = StepResult(replies, done.tool, done.outcome ?: Outcome.Answered, done.target, observation.appLabel, done.detail, quoting)
+        val first = StepResult(step, done.tool, done.outcome ?: Outcome.Answered, done.target, observation.appLabel, done.detail, quoting)
         val next = done.after?.let { observe(it, done.last ?: first.lastLine(), done.target?.key, done.ocr, done.maskedOcr, done.ocrCopies) }
         val outcome = if (done.outcome is Outcome.AnotherScreen) Outcome.AnotherScreen(next?.title) else done.outcome
-        val line = done.result?.let { StepResult.line(replies, it) } ?: first.copy(outcome = outcome ?: Outcome.Answered).resultLine()
+        val line = done.result?.let { StepResult.line(step, it) } ?: first.copy(outcome = outcome ?: Outcome.Answered).resultLine()
         log(TaskLog.Kind.ACTION, "routine ${done.tool}: ${quoting.unmarked(line)} (${ports.clock.elapsedMillis() - started} ms)")
         done.data?.let { trace.data(done.tool, step, it, done.items) }
         if (done.executed && !done.failed) done.target?.packageName?.let { trace.acted(it) }

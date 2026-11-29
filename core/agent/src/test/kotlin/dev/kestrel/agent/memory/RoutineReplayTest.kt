@@ -72,6 +72,11 @@ class RoutineReplayTest {
         assertEquals("I'm on my way", harness.screen.actions.filterIsInstance<ScreenAction.SetText>().single().text)
         assertEquals("opened \"John Smith\"", report.ledger.first())
         assertEquals(3, harness.log.entries.count { it.first == TaskLog.Kind.ACTION && it.second.startsWith("routine ") })
+        // Each replayed step's line names the routine's own step, as the activity log shows it.
+        assertEquals(
+            listOf(1, 2, 3).map { "Result (step $it):" },
+            harness.log.entries.filter { it.first == TaskLog.Kind.ACTION && it.second.startsWith("routine ") }.map { Regex("Result \\(step \\d+\\):").find(it.second)?.value },
+        )
     }
 
     // Design 8.1 of sub-project 7: a replayed routine's record names each data result by the routine's own step and each app
