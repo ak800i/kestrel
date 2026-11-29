@@ -18,7 +18,9 @@ import java.util.Locale
  * the owner's words on a line of [OwnerLines.SAID]; the apps that it used; and its data notes as the model saw them then.
  * Every text is cut at its limit and only then escaped in quotes (`ScreenText.quote`), as a records block writes it, so that
  * everything in it stays data and none can start a line of its own (design 12.1), and every such text but the owner's
- * words is marked as [Quoting] says (design D13 of sub-project 6). The budget counts the marked text, which is never longer.
+ * words is marked as [Quoting] says (design D13 of sub-project 6). The budget counts the marked text as the model reads
+ * it, each mark as the token of its own that it costs (`ScreenText.tokens`), so a marked result holds fewer matches or
+ * notes than an unmarked one when the budget is tight.
  * Every text was redacted once, when it entered its run, so nothing is redacted here. A data note that would pass the
  * budget is left out with a line that says so; a note whose line would pass it too, and a match that would pass it, are
  * left out whole, and the result's last line counts them, so that nothing leaves the result without a word.

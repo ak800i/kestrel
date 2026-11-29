@@ -70,10 +70,21 @@ object ScreenText {
      */
     fun quoteWhole(text: String): String = "\"" + escape(text) + "\""
 
-    /** An estimate of the tokens: characters ÷ 3.5, or ÷ 2.5 for Cyrillic characters, rounded up. */
+    /**
+     * An estimate of the tokens that a model's tokenizer makes of [text]: characters ÷ 3.5, or ÷ 2.5 for Cyrillic
+     * characters, which a tokenizer joins less often, plus one token for each of datamarking's marks
+     * ([Normalizer.DATAMARK]), rounded up. A tokenizer joins a space to the word after it, so the space costs only its
+     * share of that word's token; the mark, a modifier letter that no word of its vocabulary starts with, is a token of
+     * its own and leaves the word's token as it was. So each mark costs a whole token more than the space that it stands
+     * for, and the observation's cap, the records block's budget and the search's budget count it (spec 11.3).
+     */
     fun tokens(text: String): Int {
-        val cyrillic = text.count { it in '\u0400'..'\u04FF' }
-        return kotlin.math.ceil((text.length - cyrillic) / 3.5 + cyrillic / 2.5).toInt()
+        var cyrillic = 0
+        var marks = 0
+        for (char in text) {
+            if (char in '\u0400'..'\u04FF') cyrillic++ else if (char == Normalizer.DATAMARK) marks++
+        }
+        return kotlin.math.ceil((text.length - cyrillic) / 3.5 + cyrillic / 2.5 + marks).toInt()
     }
 
     /**

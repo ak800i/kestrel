@@ -626,6 +626,21 @@ class ObservationBuilderTest {
         assertEquals(listOf("[1] Text \"Chats\" @top"), text.lines().drop(1))
     }
 
+    // Plan 6C's whole-plan review, Minor 8: the cap counts what datamarking's marks cost, so a marked observation of a
+    // long screen keeps fewer lines than an unmarked one, and stays within the cap.
+    @Test
+    fun theCapCountsWhatTheMarksCost() {
+        val tree = TestTree()
+        repeat(400) { tree.add(100 + it * 5, "Item $it with a few words in it to fill the line", height = 5) }
+        val input = ObservationInput(1, tree.snapshot(), "Chat")
+
+        val plain = builder.build(input).text
+        val marked = ObservationBuilder(Redactor(Vault()), AgentFreeApps(), Quoting(marked = true)).build(input).text
+
+        assertTrue(ScreenText.tokens(marked).toString(), ScreenText.tokens(marked) <= 2_500)
+        assertTrue("${marked.lines().size} against ${plain.lines().size}", marked.lines().size < plain.lines().size)
+    }
+
     @Test
     fun aLongScreenIsCutToTheCapButKeepsTheFieldTheTargetAndTheLabelWords() {
         val tree = TestTree()

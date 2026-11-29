@@ -49,6 +49,14 @@ class ScreenTextTest {
         assertEquals(0, ScreenText.tokens(""))
     }
 
+    // Plan 6C's whole-plan review, Minor 8: each of datamarking's marks costs a token of its own, beyond the share of the
+    // space that it stands for.
+    @Test
+    fun eachMarkCostsATokenMoreThanItsSpace() {
+        assertEquals(2, ScreenText.tokens("a b c"))
+        assertEquals(4, ScreenText.tokens("a\u02C6b\u02C6c"))
+    }
+
     @Test
     fun classesGetTheirShortNames() {
         assertEquals(
