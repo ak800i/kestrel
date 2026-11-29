@@ -27,6 +27,10 @@ Describe 'The release notes' {
         Get-ReleaseNotesProblem "Kestrel 1.1.0.`n" | Should -BeLike "*no section '## Known gaps'*"
         Get-ReleaseNotesProblem "## Known gaps`n`nNone.`n`n## Installing`n`n- not a gap`n" | Should -BeLike '*names no gap*'
         Get-ReleaseNotesProblem "## Known gaps`n`n- one`n`n## Known gaps`n`n- two`n" | Should -BeLike '*2 sections*'
+        $ticks = '```'
+        Get-ReleaseNotesProblem "## Known gaps`n`n- one`n`n${ticks}markdown`n## Known gaps`n`n- an example`n$ticks`n" | Should -BeNullOrEmpty
+        Get-ReleaseNotesProblem "## Known gaps`n`n~~~`n- only an example`n$ticks`n- still the example`n~~~~`n`nNone.`n" | Should -BeLike '*names no gap*'
+        Get-ReleaseNotesProblem "$ticks`n## Known gaps`n`n- an example`n$ticks`n" | Should -BeLike "*no section '## Known gaps'*"
     }
 
     It 'refuses a release without notes, and every committed release''s notes name their known gaps' {

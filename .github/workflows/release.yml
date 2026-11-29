@@ -1,7 +1,9 @@
 name: Release
 
 # Builds the signed release APK for a pushed tag v<version> and publishes it with its SHA-256 hash as a GitHub release
-# (design spec, section 17; README, "Releasing"). A tag with a hyphen, such as v1.0.0-rc.1, makes a pre-release.
+# whose text is the version's notes, docs/release-notes/<x.y.z>.md, which must name the release's known gaps
+# (scripts/lib/ReleaseNotes.ps1); a tag without such notes fails at its first step (design spec, section 17; README,
+# "Releasing"). A tag with a hyphen, such as v1.0.0-rc.1, makes a pre-release.
 # The job never caches the project's .gradle folder or the build output: the configuration cache there stores the
 # signing passwords.
 on:
@@ -16,11 +18,23 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
-      # The first eight steps are those of ci.yml's job build, so that a release passes the same checks.
+      # The steps up to "Check that generated files are committed" are those of ci.yml's job build, so that a release
+      # passes the same checks, with one more: the check of the release notes, right after the checkout, so that a tag
+      # without valid notes fails before the long build.
       - uses: actions/checkout@v7
         with:
           # The job's write token stays out of .git/config, where the build's plugins could read it.
           persist-credentials: false
+      - name: Check the release notes
+        # Every release's text is its notes, docs/release-notes/<version>.md, which must name its known gaps
+        # (docs/release-checklist.md). The step's output path is the file that the step "Create the GitHub release"
+        # publishes, so that scripts/lib/ReleaseNotes.ps1 alone knows where the notes are.
+        id: notes
+        shell: pwsh
+        run: |
+          . ./scripts/lib/ReleaseNotes.ps1
+          $path = Assert-ReleaseNotes -Tag $env:GITHUB_REF_NAME -Root $env:GITHUB_WORKSPACE
+          "path=$path" >> $env:GITHUB_OUTPUT
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
@@ -66,13 +80,6 @@ jobs:
         run: |
           git status --porcelain
           test -z "$(git status --porcelain)"
-      - name: Check the release notes
-        # Every release's text is its notes, docs/release-notes/<version>.md, which must name its known gaps
-        # (docs/release-checklist.md).
-        shell: pwsh
-        run: |
-          . ./scripts/lib/ReleaseNotes.ps1
-          Assert-ReleaseNotes -Tag $env:GITHUB_REF_NAME -Root $env:GITHUB_WORKSPACE
       - name: Decode the release key
         env:
           KEYSTORE_BASE64: ${{ secrets.KESTREL_KEYSTORE_BASE64 }}
@@ -135,12 +142,13 @@ jobs:
       - name: Create the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
+          NOTES_PATH: ${{ steps.notes.outputs.path }}
         run: |
           version="${GITHUB_REF_NAME#v}"
           notes="$RUNNER_TEMP/notes.md"
           {
             printf '%s\n\n' "Kestrel $version, signed with Kestrel's release key. Compare the SHA-256 hash of kestrel-$version.apk with kestrel-$version.apk.sha256 before you install it. How to install it and set it up: https://github.com/$GITHUB_REPOSITORY#installing-from-a-release"
-            cat "$GITHUB_WORKSPACE/docs/release-notes/${version%%-*}.md"
+            cat "$NOTES_PATH"
           } > "$notes"
           cd "$RUNNER_TEMP/release"
           prerelease=()

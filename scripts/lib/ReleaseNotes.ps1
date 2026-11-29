@@ -10,13 +10,20 @@ function Get-ReleaseNotesPath([string]$Tag, [string]$Root) {
 }
 
 # What is wrong with a release's notes, or $null when nothing is: they need exactly one section '## Known gaps' that
-# holds at least one item. The section ends at the next heading of level 1 or 2.
+# holds at least one item. The section ends at the next heading of level 1 or 2. Lines in a fenced code block, such as an
+# example of a heading or an item, are neither: as in Markdown, the block opens with a line of at least three backticks
+# or tildes and closes with a line of the same character, at least as long, and nothing else.
 function Get-ReleaseNotesProblem([string]$Text) {
     $sections = 0
     $items = 0
     $inGaps = $false
+    $fence = $null
     foreach ($line in "$Text" -split '\r?\n') {
-        if ($line -match '^#{1,2} ') {
+        if ($fence) {
+            if ($line -match '^ {0,3}(`{3,}|~{3,})\s*$' -and $Matches[1][0] -eq $fence[0] -and $Matches[1].Length -ge $fence.Length) { $fence = $null }
+        } elseif ($line -match '^ {0,3}(`{3,}|~{3,})') {
+            $fence = $Matches[1]
+        } elseif ($line -match '^#{1,2} ') {
             $inGaps = $line.TrimEnd() -eq '## Known gaps'
             if ($inGaps) { $sections++ }
         } elseif ($inGaps -and $line -match '^- \S') {
@@ -30,7 +37,8 @@ function Get-ReleaseNotesProblem([string]$Text) {
 }
 
 # Returns the notes file of the tag, or throws when it is missing or names no known gap. The release workflow runs it
-# before it decodes the release key, so that no release goes out without its known gaps.
+# first, right after the checkout, and publishes the file whose path it returns, so that no release goes out without its
+# known gaps.
 function Assert-ReleaseNotes([string]$Tag, [string]$Root) {
     $path = Get-ReleaseNotesPath -Tag $Tag -Root $Root
     if (-not (Test-Path -LiteralPath $path)) { throw "The release $Tag has no notes: write $path with a section '## Known gaps'." }
