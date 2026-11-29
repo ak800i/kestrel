@@ -189,6 +189,7 @@ The workflow builds the pre-release from the release commit with the release key
 ## 15. The tag, and the release's check
 
 ~~~powershell
+. scripts\lib\Kestrel.ps1; Use-KestrelToolchain
 git fetch origin; git tag -a v<version> <the candidate commit of step 14> -m "Kestrel <version>"; git push origin v<version>
 gh run list --repo ak800i/kestrel --workflow release.yml --limit 1
 gh run watch <its run ID> --repo ak800i/kestrel --exit-status
