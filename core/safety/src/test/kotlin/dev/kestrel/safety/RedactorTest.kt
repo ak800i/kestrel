@@ -1,6 +1,7 @@
 package dev.kestrel.safety
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** Spec 16.2's redaction cases (design D17 and D32 items 13 and 14 of sub-project 5). */
@@ -42,7 +43,8 @@ class RedactorTest {
         val redactor = redactor()
 
         assertEquals("Card [CARD_1] exp 12/27", redactor.redact("Card 4111 1111 1111 1111 exp 12/27"))
-        assertEquals("[CARD_2] 2027", redactor.redact("5500-0000-0000-0004 2027"))
+        // A number joined to a card by a gap belongs to the card's run, which is redacted whole.
+        assertEquals("[CARD_2]", redactor.redact("5500-0000-0000-0004 2027"))
         assertEquals("4111 1111 1111 1112", redactor.redact("4111 1111 1111 1112"))
     }
 
@@ -142,26 +144,47 @@ class RedactorTest {
         assertEquals("Code:\r\n[OTP_1]\r\n[OTP_2]", redactor().redact("Code:\r\n702315\r\n2026"))
         assertEquals("Card [CARD_1]", redactor.redact("Card 4111 1111\n1111 1111"))
         assertEquals("Card [CARD_1]", redactor().redact("Card 5500 0000\r\n0000 0004"))
-        // A line break between a code and a card after it: each is its own secret.
-        assertEquals("Your code: [OTP_1]\n[CARD_1]", redactor().redact("Your code: 482193\n4111 1111 1111 1111"))
         // A space or a dash still makes a code part of a phone number.
         assertEquals("Call 064 123 4567 for your code", redactor.redact("Call 064 123 4567 for your code"))
     }
 
-    // Re-check of the fourth safety fix, I2 and M2: a card joins across any run of gaps, line breaks and blank lines
-    // included, but only at its standard group boundaries, so a code on the line before never becomes part of it, also
-    // when the joined digits would pass the Luhn check (482192 and the card's first eight digits do).
+    // Re-check of the fifth safety fix, I1 and I2: a card is a maximal run of digit groups joined by any runs of gaps,
+    // line breaks and blank lines included, which holds 13 to 19 Luhn-valid digits from a group's start to a group's end;
+    // the whole run is redacted, so that no digit of the card stays visible, in any grouping.
     @Test
-    fun aCardSpansAnyRunOfGapsOnlyAtItsGroupBoundaries() {
+    fun aRunOfGroupsThatHoldsACardIsRedactedWhole() {
         for (text in listOf("4111 1111 \n1111 1111", "4111 1111\n\n1111 1111", "4111 1111\r\n\r\n  1111 1111", "4111\n1111\n1111\n1111")) {
             assertEquals(text, "Card: [CARD_1]", redactor().redact("Card: $text"))
         }
-        assertEquals("Amex [CARD_1]", redactor().redact("Amex 3782\n822463 10005"))
-        assertEquals("Your code: [OTP_1]\n[CARD_1]", redactor().redact("Your code: 482192\n4111 1111 1111 1111"))
-        assertEquals("Your code: [OTP_1]\n[CARD_1]", redactor().redact("Your code: 482196\n4111 1111 1111 1111"))
-        assertEquals("Ref 482192\n[CARD_1]", redactor().redact("Ref 482192\n4111 1111 1111 1111"))
-        // A group of another length never joins a card.
-        assertEquals("Ref 411 1111 1111 1111 1", redactor().redact("Ref 411 1111 1111 1111 1"))
+        // Amex 4-6-5, Diners 4-6-4 and 4-4-4-2, a 19-digit 4-4-4-4-3 and a 13-digit 4-4-4-1 card.
+        for (card in listOf("3782\n822463 10005", "3056 930902 5904", "3056 9309 0259 04", "6250 9410 0652 8590 007", "4222 2222 2222 2")) {
+            assertEquals(card, "Card [CARD_1]", redactor().redact("Card $card"))
+        }
+        // A number on the line before a card joins its run, so that the card is never split, whatever Luhn says of a part.
+        assertEquals("Ref [CARD_1]", redactor().redact("Ref 4826\n4111 1111 1111 1111"))
+        assertEquals("Valid until [CARD_1]", redactor().redact("Valid until 2028\n4111 1111 1111 1111"))
+        assertEquals("Ref [CARD_1]", redactor().redact("Ref 48219002\n4111 1111 1111 1111"))
+        assertEquals("Your code: [CARD_1]", redactor().redact("Your code: 482192\n4111 1111 1111 1111"))
+        val whole = redactor()
+        whole.redact("Ref 4826\n4111 1111 1111 1111")
+        assertEquals("48264111111111111111", whole.vault.valueOf("[CARD_1]"))
+        // A run without a card is left to the other rules.
+        assertEquals("Ref 1234 5678 9012 3456", redactor().redact("Ref 1234 5678 9012 3456"))
+        assertEquals("Ref 1234 5678 9012 3457 12", redactor().redact("Ref 1234 5678 9012 3457 12"))
+    }
+
+    // Re-check of the fifth safety fix: the card rule reads a long run of groups in linear time, as each part that it
+    // checks has at most 19 digits.
+    @Test
+    fun aLongRunOfGroupsIsReadInLinearTime() {
+        val run = "1234 ".repeat(50_000).trim()
+        val started = System.nanoTime()
+
+        val redacted = redactor().redact("Ref $run")
+
+        assertEquals("Ref $run", redacted)
+        val seconds = (System.nanoTime() - started) / 1e9
+        assertTrue("$seconds s", seconds < 5)
     }
 
     // Re-check of the fourth safety fix, I1: an exact or a checksummed value, an IBAN or a known code, spans any run of gaps.
@@ -172,6 +195,16 @@ class RedactorTest {
         val redactor = redactor()
         assertEquals("Your code is [OTP_1]", redactor.redact("Your code is 482193"))
         assertEquals("Again [OTP_1] and [OTP_1]", redactor.redact("Again 482\n193 and 48 \n\n 2193"))
+        // Re-check of the fifth safety fix, M1: an IBAN of a country of the table may be split anywhere, as its length
+        // and mod 97 prove it; its letters keep the case of its country code, so that a sentence never fills it.
+        assertEquals("Pay to [IBAN_1]", redactor().redact("Pay to RS35 260 0056010016113 79"))
+        assertEquals("Pay to [IBAN_1] now", redactor().redact("Pay to DE89 37040044\n0532-013000 now"))
+        assertEquals("RS35 is the code of the bank in the form", redactor().redact("RS35 is the code of the bank in the form"))
+        // A known token is found by the exact-value rule too, across a line break.
+        val tokens = redactor()
+        val token = "ghp_" + "a1B2c3D4e5".repeat(3)
+        assertEquals("Key [TOKEN_1]", tokens.redact("Key $token"))
+        assertEquals("Again [TOKEN_1]", tokens.redact("Again ${token.substring(0, 10)}\n${token.substring(10)}"))
     }
 
     // Re-check of the third safety fix, M2: a combining mark belongs to the digit before it, as the model reads it.
@@ -256,7 +289,8 @@ class RedactorTest {
 
     @Test
     fun twoCardsInARunAreBothFoundAndAPhoneNumberNearCodeStays() {
-        assertEquals("[CARD_1] [CARD_2]", redactor().redact("4111 1111 1111 1111 5500 0000 0000 0004"))
+        // Two cards in one run of groups are one run, redacted whole.
+        assertEquals("[CARD_1]", redactor().redact("4111 1111 1111 1111 5500 0000 0000 0004"))
         assertEquals("We sent a code to +381 60 1234567", redactor().redact("We sent a code to +381 60 1234567"))
         assertEquals("Your code is [OTP_1]", redactor().redact("Your code is 4839 20"))
         // A code in three groups (review 2-2 New 3).

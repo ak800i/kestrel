@@ -3,17 +3,18 @@ package dev.kestrel.safety
 import dev.kestrel.commands.text.Normalizer
 
 /**
- * The gaps of a secret (spec 12.6): one rule per kind of value, each defined once here, in the text's plain form
- * ([Normalizer.plain]: without hidden characters, each mark with its character, a line break as "\n", every other
- * separator of [Normalizer.isSpace] as " " and every dash of [Normalizer.isDash] as "-"). The redactor and the questions'
- * hiding of vault values find their patterns there and replace what they find in the text itself, hidden characters and
- * marks inside it included.
+ * The gaps of a secret (spec 12.6), each rule defined once here, in the text's plain form ([Normalizer.plain]: without
+ * hidden characters, each mark with its character, a line break as "\n", every other separator of [Normalizer.isSpace]
+ * as " " and every dash of [Normalizer.isDash] as "-"). The redactor and the questions' hiding of vault values find their
+ * patterns there and replace what they find in the text itself, hidden characters and marks inside it included.
  *
- * - **An exact value** ([valuePattern]: a vault value, a known code, card or JMBG, a typed value) and an IBAN, which its
- *   structure and checksum prove, may be split anywhere by any run of gaps ([RUN]), line breaks, blank lines and the
- *   spaces around them included: an exact or a checksummed match cannot become a false one with a wider gap.
- * - **A card** ([CARD_FORMATS]) may be split by such a run only at its standard group boundaries (4-4-4-4, Amex's 4-6-5)
- *   or not at all, so that a group of another length, such as a code on the line before, never joins it.
+ * - **An exact value** ([valuePattern]: a vault value, such as a known code, card, JMBG, IBAN or token, and a typed
+ *   value) and an IBAN of a country whose length Kestrel knows ([Checksums.IBAN_LENGTHS]), which its length and checksum
+ *   prove (its letters in the case of its country code), may be split anywhere by any run of gaps ([RUN_CHARS]: spaces, dashes and line breaks, blank lines and the
+ *   spaces around them included): an exact or a checksummed match cannot become a false one with a wider gap.
+ * - **A card** ([cardRuns]): a maximal run of digit groups joined by runs of gaps is one card when it, or any part of it
+ *   from a group's start to a group's end, has 13 to 19 digits that pass the Luhn check; the whole run is then redacted,
+ *   so that no part of a card stays visible, in any grouping. A neighbouring number in the run is redacted with it.
  * - **A code**, a short group found near a keyword, splits only at one space or dash ([CODE_GAP]), never a line break,
  *   and so does the rule that makes a code part of a longer number ([CODE_CHARS]), because the model reads a code alone
  *   on its line.
@@ -25,31 +26,73 @@ internal object Gaps {
     /** A gap between a code's groups. */
     val CODE_GAP: String = CODE_CHARS.joinToString("", prefix = "[", postfix = "]")
 
-    /** A run of gaps between the groups of an exact value, an IBAN or a card: spaces, dashes and line breaks. */
-    val RUN: String = (setOf('\n') + CODE_CHARS).joinToString("", prefix = "[", postfix = "]+")
+    /** The gaps of an exact value, an IBAN and a card in the plain form: spaces, dashes and line breaks. */
+    val RUN_CHARS: Set<Char> = setOf('\n') + CODE_CHARS
+
+    /** A run of [RUN_CHARS] in a pattern. */
+    val RUN: String = RUN_CHARS.joinToString("", prefix = "[", postfix = "]+")
+
+    private const val SHORTEST_CARD = 13
+    private const val LONGEST_CARD = 19
 
     /**
-     * A card's standard formats, each a pattern that captures one candidate at every start of a group: 4-4-4-4 and Amex's
-     * 4-6-5, with or without a run of gaps at each of their group boundaries and nowhere else, and 13 to 19 digits without
-     * a gap. The Luhn check then decides.
+     * The card rule: the ranges of [plain] (a plain form) that are each a maximal run of digit groups joined by runs of
+     * [RUN_CHARS] and that hold a card, which the whole run or a part of it from a group's start to a group's end with 13
+     * to 19 digits that pass the Luhn check is. It reads the text once, and each group at most once for every one of the
+     * groups that start at most 19 digits before it, so its time grows linearly with the text.
      */
-    val CARD_FORMATS: List<Regex> = listOf(
-        "[0-9]{4}(?:(?:$RUN)?[0-9]{4}){3}",
-        "[0-9]{4}(?:$RUN)?[0-9]{6}(?:$RUN)?[0-9]{5}",
-        "[0-9]{13,19}",
-    ).map { Regex("(?<![0-9])(?=($it)(?![0-9]))") }
+    fun cardRuns(plain: String): List<IntRange> {
+        val runs = mutableListOf<IntRange>()
+        var index = 0
+        while (index < plain.length) {
+            if (plain[index] !in '0'..'9') {
+                index++
+                continue
+            }
+            val groups = mutableListOf<IntRange>()
+            var at = index
+            while (true) {
+                val start = at
+                while (at < plain.length && plain[at] in '0'..'9') at++
+                groups += start until at
+                var next = at
+                while (next < plain.length && plain[next] in RUN_CHARS) next++
+                if (next == at || next >= plain.length || plain[next] !in '0'..'9') break
+                at = next
+            }
+            if (holdsCard(plain, groups)) runs += groups.first().first..groups.last().last
+            index = at
+        }
+        return runs
+    }
+
+    // Whether [groups] hold 13 to 19 digits from a group's start to a group's end that pass the Luhn check.
+    private fun holdsCard(plain: String, groups: List<IntRange>): Boolean {
+        val digits = StringBuilder(LONGEST_CARD)
+        for (first in groups.indices) {
+            digits.setLength(0)
+            for (last in first until groups.size) {
+                val group = groups[last]
+                if (digits.length + (group.last - group.first + 1) > LONGEST_CARD) break
+                digits.append(plain, group.first, group.last + 1)
+                if (digits.length >= SHORTEST_CARD && Checksums.luhn(digits.toString())) return true
+            }
+        }
+        return false
+    }
 
     /**
      * The pattern that finds the exact [value] in a text's plain form, with or without a run of gaps ([RUN]) between any
-     * two of its code points, and without letter case: the value's own plain form without its gaps, read by code point,
-     * so that a supplementary character, such as an emoji in a password, is never split into its halves. With [digits],
-     * no digit may stand right before or after it. Null for a value without any other character.
+     * two of its code points, and without letter case when [ignoreCase]: the value's own plain form without its gaps, read
+     * by code point, so that a supplementary character, such as an emoji in a password, is never split into its halves.
+     * With [digits], no digit may stand right before or after it. Null for a value without any other character.
      */
-    fun valuePattern(value: String, digits: Boolean = false): Regex? {
-        val points = Normalizer.plain(value).text.codePoints().filter { point -> point != '\n'.code && CODE_CHARS.none { it.code == point } }.toArray()
+    fun valuePattern(value: String, digits: Boolean = false, ignoreCase: Boolean = true): Regex? {
+        val points = Normalizer.plain(value).text.codePoints().filter { point -> RUN_CHARS.none { it.code == point } }.toArray()
         if (points.isEmpty()) return null
         val body = points.joinToString("(?:$RUN)?") { Regex.escape(String(Character.toChars(it))) }
-        return Regex(if (digits) "(?<![0-9])$body(?![0-9])" else body, RegexOption.IGNORE_CASE)
+        val pattern = if (digits) "(?<![0-9])$body(?![0-9])" else body
+        return if (ignoreCase) Regex(pattern, RegexOption.IGNORE_CASE) else Regex(pattern)
     }
 
     /** [text] with each match of [pattern] in its plain form replaced by [with] of the text that the match covers. */
@@ -115,9 +158,10 @@ class Redactor(val vault: Vault) {
             val pattern = when (kind) {
                 SecretKind.OTP, SecretKind.CARD, SecretKind.JMBG -> Gaps.valuePattern(Vault.canonical(kind, value), digits = true)
                 SecretKind.IBAN -> Gaps.valuePattern(Vault.canonical(kind, value))
-                SecretKind.TOKEN -> Regex(Regex.escape(value))
+                SecretKind.TOKEN -> Gaps.valuePattern(value, ignoreCase = false)
             } ?: continue
-            result = Gaps.replace(result, pattern) { vault.placeholderFor(kind, it) }
+            // A match is the known value itself, however the text splits it, so it keeps that value's placeholder.
+            result = Gaps.replace(result, pattern) { vault.placeholderFor(kind, value) }
         }
         return result
     }
@@ -134,48 +178,59 @@ class Redactor(val vault: Vault) {
     }
 
     /**
-     * IBANs: a run that is written without spaces or in groups of four (the last one shorter). A country of the table
-     * takes its own length from the run's start, which must end where a group ends; any other country takes the longest
-     * run of whole groups that passes mod 97, so that a currency code or a year after it does not hide it (review 5A-34
-     * Minor 2). A run in small letters counts only for a country of the table (Minor 3). A run that is no IBAN leaves the
+     * IBANs. For a country of the table ([Checksums.IBAN_LENGTHS]), its length of letters and digits from the country
+     * code, with any run of gaps ([Gaps.RUN_CHARS]) between any two of them, which no letter or digit follows; for any
+     * other country, a run that is written without spaces or in groups of four (the last one shorter), of which the longest
+     * run of whole groups that passes mod 97 counts, so that a currency code or a year after it does not hide it (review
+     * 5A-34 Minor 2); such a run in small letters is none (Minor 3). Mod 97 decides. A start that is no IBAN leaves the
      * search at its next character, so that it never hides an IBAN that starts inside it.
      */
     private fun ibans(text: String): List<Hit> {
         val hits = mutableListOf<Hit>()
         var from = 0
         while (true) {
-            val match = IBAN.find(text, from) ?: return hits
-            val hit = iban(text, match)
+            val start = IBAN_START.find(text, from) ?: return hits
+            val at = start.range.first
+            val length = Checksums.IBAN_LENGTHS[text.substring(at, at + 2).uppercase()]
+            val hit = if (length != null) spannedIban(text, at, length) else IBAN.matchAt(text, at)?.let { grouped(text, it) }
             if (hit != null) hits += hit
-            from = (hit?.range?.last ?: match.range.first) + 1
+            from = (hit?.range?.last ?: at) + 1
         }
     }
 
-    private fun iban(text: String, match: MatchResult): Hit? {
+    // An IBAN of [length] letters and digits from [at], with runs of gaps between them, which no letter or digit follows.
+    // Its letters are in the case of its country code, so that the words of a sentence after "RS35" never fill it.
+    private fun spannedIban(text: String, at: Int, length: Int): Hit? {
+        val letters = if (text[at].isUpperCase()) 'A'..'Z' else 'a'..'z'
+        val positions = ArrayList<Int>(length)
+        var index = at
+        while (positions.size < length && index < text.length) {
+            val char = text[index]
+            when {
+                char in letters || char in '0'..'9' -> positions += index
+                char !in Gaps.RUN_CHARS -> break
+            }
+            index++
+        }
+        if (positions.size < length || text.getOrNull(positions.last() + 1)?.let { it.isLetterOrDigit() } == true) return null
+        val compact = positions.joinToString("") { text[it].uppercaseChar().toString() }
+        return Hit(at..positions.last(), SecretKind.IBAN).takeIf { Checksums.iban(compact) }
+    }
+
+    // An IBAN of a country outside the table: the longest run of whole groups without small letters that passes mod 97.
+    private fun grouped(text: String, match: MatchResult): Hit? {
         val positions = match.value.indices.filter { match.value[it].isLetterOrDigit() }.map { match.range.first + it }
         val compact = positions.joinToString("") { text[it].uppercaseChar().toString() }
-        val length = Checksums.IBAN_LENGTHS[compact.substring(0, 2)]
-        // The lengths at which a group ends, longest first; outside the table, only those without small letters.
         val ends = positions.indices.filter { it == positions.lastIndex || positions[it + 1] != positions[it] + 1 }.map { it + 1 }.reversed()
-        val tries = if (length != null) listOf(length).filter { it in ends } else ends.filter { end -> positions.take(end).none { text[it].isLowerCase() } }
-        val found = tries.firstOrNull { Checksums.iban(compact.substring(0, it)) }
+        val found = ends.filter { end -> positions.take(end).none { text[it].isLowerCase() } }.firstOrNull { Checksums.iban(compact.substring(0, it)) }
         return found?.let { Hit(match.range.first..positions[it - 1], SecretKind.IBAN) }
     }
 
     private fun jmbgs(text: String): List<Hit> =
         THIRTEEN.findAll(text).filter { Checksums.jmbg(it.value) }.map { Hit(it.range, SecretKind.JMBG) }.toList()
 
-    /**
-     * Card numbers: every candidate of a card's standard formats ([Gaps.CARD_FORMATS]) at the start of a group that passes
-     * the Luhn check (review B M7); of overlapping ones the first wins ([replace]), so that two cards in a row are both found
-     * (review 2 M3).
-     */
-    private fun cards(text: String): List<Hit> = Gaps.CARD_FORMATS.flatMap { format ->
-        format.findAll(text).mapNotNull { match ->
-            val candidate = match.groups[1]!!
-            candidate.range.takeIf { Checksums.luhn(candidate.value.filter { it in '0'..'9' }) }?.let { Hit(it, SecretKind.CARD) }
-        }.toList()
-    }
+    /** Card numbers: each run of digit groups that holds a card, whole ([Gaps.cardRuns]; review B M7, review 2 M3). */
+    private fun cards(text: String): List<Hit> = Gaps.cardRuns(text).map { Hit(it, SecretKind.CARD) }
 
     /**
      * One-time codes: 4 to 8 digits, also in up to three groups split by one space or dash ([Gaps.CODE_GAP]), within 40
@@ -218,13 +273,13 @@ class Redactor(val vault: Vault) {
         const val NEAR = 40
 
         val CODE_GAP = Gaps.CODE_GAP
-        val RUN = Gaps.RUN
         val GAPS = Gaps.CODE_CHARS
         val KEYWORDS = setOf("code", "codes", "kod", "kodovi", "sifra", "pin", "otp", "verification", "verifikacioni", "lozinka", "password")
         // Up to three groups ("12 34 56"); a longer number, such as a phone number, has more than 8 digits (review 2-2 New 3).
         val CODE = Regex("(?<![0-9A-Za-z])[0-9]{1,8}(?:$CODE_GAP[0-9]{1,8}){0,2}(?![0-9A-Za-z])")
         val THIRTEEN = Regex("(?<![0-9])[0-9]{13}(?![0-9])")
-        val IBAN = Regex("(?<![A-Za-z0-9])[A-Za-z]{2}[0-9]{2}(?:[A-Za-z0-9]{11,30}|(?:$RUN[A-Za-z0-9]{4}){2,8}(?:$RUN[A-Za-z0-9]{1,3})?)(?![A-Za-z0-9])")
+        val IBAN_START = Regex("(?<![A-Za-z0-9])[A-Za-z]{2}[0-9]{2}")
+        val IBAN = Regex("[A-Za-z]{2}[0-9]{2}(?:[A-Za-z0-9]{11,30}|(?:${Gaps.RUN}[A-Za-z0-9]{4}){2,8}(?:${Gaps.RUN}[A-Za-z0-9]{1,3})?)(?![A-Za-z0-9])")
         val LONG_RUN = Regex("(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{32,}(?![A-Za-z0-9_-])")
         val TOKEN_PATTERNS = listOf(
             Regex("eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+"),
