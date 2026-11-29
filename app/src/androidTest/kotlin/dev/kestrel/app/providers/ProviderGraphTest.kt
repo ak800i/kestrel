@@ -13,6 +13,7 @@ import dev.kestrel.privacy.crypto.AesGcmFieldCipher
 import dev.kestrel.privacy.db.SettingRow
 import dev.kestrel.privacy.db.SettingsDao
 import dev.kestrel.privacy.network.NetworkGateway
+import dev.kestrel.privacy.network.NetworkLogEntry
 import dev.kestrel.privacy.network.NetworkPolicy
 import dev.kestrel.privacy.network.PolicyDecision
 import dev.kestrel.privacy.settings.SettingsStore
@@ -106,7 +107,7 @@ class ProviderGraphTest {
     fun start() {
         server.start()
         val policy = NetworkPolicy().apply { setLocalServers(setOf(server.url("/").host)) }
-        val gateway = NetworkGateway(policy) {}
+        val gateway = NetworkGateway(policy) { NetworkLogEntry {} }
         // Every request goes to the MockWebServer, with its path, as plan 4A's RedirectingCalls does in the JVM tests.
         val calls = object : Call.Factory {
             override fun newCall(request: Request): Call {

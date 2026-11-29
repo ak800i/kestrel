@@ -30,6 +30,9 @@ open class KestrelApplication : Application() {
             { exit -> graph.conversations.restore(processEndOf(exit)) },
         )
         graph.scope.launch { graph.logs.purgeExpired() }
+        // A network entry that is still open from an earlier process is a request that Android ended with that process
+        // (design spec, section 13.5); this process's own requests stay open until they end.
+        graph.scope.launch { graph.logs.closeUnfinished() }
         graph.scope.launch { graph.keepPurgingConversations() }
         // Kestrel creates the folder for its models itself: on Android 17 it can read a folder that adb creates only
         // after a chmod (design spec, section 8.10).

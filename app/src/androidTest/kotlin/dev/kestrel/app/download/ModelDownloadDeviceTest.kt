@@ -8,6 +8,7 @@ import dev.kestrel.privacy.logs.NetworkOutcome
 import dev.kestrel.privacy.network.BlockedRequestException
 import dev.kestrel.privacy.network.ModelDownloadTag
 import dev.kestrel.privacy.network.NetworkGateway
+import dev.kestrel.privacy.network.NetworkLogEntry
 import dev.kestrel.privacy.network.NetworkPolicy
 import dev.kestrel.voice.models.Archive
 import dev.kestrel.voice.models.Engine
@@ -45,7 +46,7 @@ class ModelDownloadDeviceTest {
     private val folder = File(context.getExternalFilesDir(null), "download-check")
     private val events = CopyOnWriteArrayList<NetworkEvent>()
     private val policy = NetworkPolicy()
-    private val gateway = NetworkGateway(policy) { events += it }
+    private val gateway = NetworkGateway(policy) { NetworkLogEntry { events += it } }
 
     @After
     fun deleteTheFolder() {

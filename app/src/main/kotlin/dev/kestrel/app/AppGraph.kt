@@ -121,6 +121,7 @@ import dev.kestrel.privacy.logs.describeWithoutMessagesByCause
 import dev.kestrel.privacy.network.BlockedRequestException
 import dev.kestrel.privacy.network.LogPathTag
 import dev.kestrel.privacy.network.NetworkGateway
+import dev.kestrel.privacy.network.NetworkLogWriter
 import dev.kestrel.privacy.network.NetworkPolicy
 import dev.kestrel.privacy.network.TaskTag
 import dev.kestrel.privacy.settings.SettingKey
@@ -305,8 +306,9 @@ class AppGraph(context: Context) {
     val networkPolicy = NetworkPolicy()
 
     // Built on first use: building the HTTP client on the main thread made Kestrel miss Android's start-up deadline
-    // on a busy emulator just after it booted.
-    val network: NetworkGateway by lazy { NetworkGateway(networkPolicy) { event -> scope.launch { logs.append(event) } } }
+    // on a busy emulator just after it booted. Its log writes each request's entry at the request's start and completes
+    // it at its end, in [scope] (design D14 of sub-project 6).
+    val network: NetworkGateway by lazy { NetworkGateway(networkPolicy, NetworkLogWriter(logs, scope)) }
 
     /**
      * The providers' requests (design spec, sections 7.4 and 13.1): each one goes through the network gateway, carries its

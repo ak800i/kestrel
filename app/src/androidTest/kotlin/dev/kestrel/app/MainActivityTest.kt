@@ -197,7 +197,8 @@ class MainActivityTest {
     fun deleteHistoryWipesBothLogs() {
         runBlocking {
             graph.logs.append(ActivityEvent(ActivityKind.NOTE, "A note from MainActivityTest"))
-            graph.logs.append(NetworkEvent("GET", "example.com", "/", 0, 0, outcome = NetworkOutcome.BLOCKED))
+            val id = graph.logs.startNetwork(NetworkEvent("GET", "example.com", "/", 0, 0, outcome = NetworkOutcome.STARTED))
+            graph.logs.finishNetwork(id, NetworkEvent("GET", "example.com", "/", 0, 0, outcome = NetworkOutcome.BLOCKED))
         }
         compose.onNodeWithText(text(R.string.settings_activity_log)).performClick()
         await(hasText("A note from MainActivityTest"))

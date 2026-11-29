@@ -45,9 +45,10 @@ class AppGraphTest {
 
         assertThrows(BlockedRequestException::class.java) { graph.network.callFactory.newCall(request).execute() }
 
+        // The entry is written when the request starts and completed when it ends (design D14 of sub-project 6).
         val entry = withTimeout(5_000) {
             var entries = graph.logs.network()
-            while (entries.isEmpty()) {
+            while (entries.isEmpty() || entries.single().event.outcome == NetworkOutcome.STARTED) {
                 delay(50)
                 entries = graph.logs.network()
             }
@@ -94,7 +95,7 @@ class AppGraphTest {
             }
             val entry = withTimeout(5_000) {
                 var local = graph.logs.network().firstOrNull { it.event.host == host }
-                while (local == null) {
+                while (local == null || local.event.outcome == NetworkOutcome.STARTED) {
                     delay(50)
                     local = graph.logs.network().firstOrNull { it.event.host == host }
                 }
@@ -208,12 +209,13 @@ class AppGraphTest {
         assertEquals(SafetySettings(testMode = false), graph.settings.get(key))
     }
 
-    // Plan 7C: the install of this build migrated Kestrel's own database to version 3, and the graph's store reads its
-    // table through the archive; a read that failed would throw here. Nothing of a conversation is printed.
+    // Plan 7C: the install of this build migrated Kestrel's own database to version 3, and plan 6D to version 4; the
+    // graph's store reads its table through the archive, and a read that failed would throw here. Nothing of a
+    // conversation is printed.
     @Test
-    fun theGraphsConversationStoreReadsKestrelsDatabaseAtVersion3() = runBlocking {
+    fun theGraphsConversationStoreReadsKestrelsDatabaseAtVersion4() = runBlocking {
         graph.conversationStore.list()
 
-        assertEquals(3, KestrelDatabase.get(InstrumentationRegistry.getInstrumentation().targetContext).openHelper.readableDatabase.version)
+        assertEquals(4, KestrelDatabase.get(InstrumentationRegistry.getInstrumentation().targetContext).openHelper.readableDatabase.version)
     }
 }

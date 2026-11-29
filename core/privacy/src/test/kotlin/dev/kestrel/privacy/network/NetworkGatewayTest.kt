@@ -4,30 +4,41 @@ import dev.kestrel.privacy.logs.NetworkEvent
 import dev.kestrel.privacy.logs.NetworkOutcome
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
+import mockwebserver3.SocketEffect
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType
 import okhttp3.Request
 import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
+import okio.Buffer
 import okio.BufferedSink
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import java.io.IOException
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 
 class NetworkGatewayTest {
     private val server = MockWebServer()
+
+    // The entries that the gateway writes when a request starts, and the events that complete them when it ends.
+    private val starts = CopyOnWriteArrayList<NetworkEvent>()
     private val events = CopyOnWriteArrayList<NetworkEvent>()
     private val policy = NetworkPolicy()
-    private val gateway = NetworkGateway(policy) { events += it }
+    private val gateway = NetworkGateway(policy) { start ->
+        starts += start
+        NetworkLogEntry { events += it }
+    }
 
     @Before
     fun startServer() {
@@ -53,6 +64,11 @@ class NetworkGatewayTest {
 
         assertEquals(200 to "hello", execute(request))
         assertEquals(
+            NetworkEvent("GET", "127.0.0.1", "/v1/models", 0, 0, outcome = NetworkOutcome.STARTED, taskId = "task-1"),
+            starts.single(),
+        )
+        val end = events.single()
+        assertEquals(
             NetworkEvent(
                 method = "GET",
                 host = "127.0.0.1",
@@ -63,8 +79,72 @@ class NetworkGatewayTest {
                 outcome = NetworkOutcome.COMPLETED,
                 taskId = "task-1",
             ),
-            events.single(),
+            end.copy(durationMillis = null),
         )
+        assertTrue(end.durationMillis!! >= 0)
+    }
+
+    @Test
+    fun aStreamingResponseHasItsStartEntryUntilItsLastByte() {
+        policy.setLocalServers(listOf("127.0.0.1"))
+        val stream = "data: {\"delta\":\"Hel\"}\n\ndata: {\"delta\":\"lo\"}\n\n"
+        server.enqueue(
+            MockResponse.Builder().addHeader("Content-Type", "text/event-stream").body(stream).bodyDelay(300, TimeUnit.MILLISECONDS).build(),
+        )
+
+        gateway.callFactory.newCall(Request.Builder().url(serverUrl("/v1/chat")).post("{}".toRequestBody()).build()).execute().use { response ->
+            assertEquals(NetworkOutcome.STARTED, starts.single().outcome)
+            assertTrue(events.isEmpty())
+
+            assertEquals(stream, response.body.string())
+        }
+
+        val end = events.single()
+        assertEquals(NetworkOutcome.COMPLETED, end.outcome)
+        assertEquals(2L to stream.length.toLong(), end.requestBytes to end.responseBytes)
+        assertTrue(end.durationMillis!! >= 300)
+    }
+
+    @Test
+    fun aResponseCutPartWayLogsTheBytesReceivedUntilThen() {
+        policy.setLocalServers(listOf("127.0.0.1"))
+        val body = Buffer().write(ByteArray(BIG) { 'k'.code.toByte() })
+        server.enqueue(MockResponse.Builder().body(body).onResponseBody(SocketEffect.CloseSocket()).build())
+
+        assertThrows(IOException::class.java) { execute(Request.Builder().url(serverUrl("/model.onnx")).build()) }
+
+        val end = events.single()
+        assertEquals(NetworkOutcome.FAILED, end.outcome)
+        assertEquals(200, end.status)
+        assertTrue("received ${end.responseBytes}", end.responseBytes in 1 until BIG)
+    }
+
+    @Test
+    fun aRequestBodyCutPartWayLogsTheBytesSentUntilThen() {
+        policy.setLocalServers(listOf("127.0.0.1"))
+        server.enqueue(MockResponse.Builder().onRequestBody(SocketEffect.CloseSocket()).build())
+        // Half of it reaches the server before the cut, and the other half is more than any socket's buffers hold.
+        val body = object : RequestBody() {
+            override fun contentType(): MediaType? = null
+
+            override fun contentLength(): Long = HUGE
+
+            override fun writeTo(sink: BufferedSink) {
+                val chunk = ByteArray(64 * 1024) { 'k'.code.toByte() }
+                var left = HUGE
+                while (left > 0) {
+                    val part = minOf(left, chunk.size.toLong()).toInt()
+                    sink.write(chunk, 0, part)
+                    left -= part
+                }
+            }
+        }
+
+        assertThrows(IOException::class.java) { execute(Request.Builder().url(serverUrl("/upload")).post(body).build()) }
+
+        val end = events.single()
+        assertEquals(NetworkOutcome.FAILED, end.outcome)
+        assertTrue("sent ${end.requestBytes}", end.requestBytes in 1 until HUGE)
     }
 
     @Test
@@ -84,6 +164,7 @@ class NetworkGatewayTest {
         val error = assertThrows(BlockedRequestException::class.java) { execute(request) }
 
         assertEquals("tracker.example.net is not on the allowlist", error.message)
+        assertEquals(NetworkEvent("GET", "tracker.example.net", "/collect", 0, 0, outcome = NetworkOutcome.STARTED), starts.single())
         val event = events.single()
         assertEquals(NetworkOutcome.BLOCKED, event.outcome)
         assertEquals("tracker.example.net is not on the allowlist", event.detail)
@@ -218,5 +299,13 @@ class NetworkGatewayTest {
             host.close()
             accepting.join()
         }
+    }
+
+    private companion object {
+        // A body far larger than the sockets' buffers, so that it is cut while it is still being received.
+        const val BIG = 8 * 1024 * 1024
+
+        // A request body that the server cuts after half of it, whose other half no socket's buffers hold.
+        const val HUGE = 64L * 1024 * 1024
     }
 }

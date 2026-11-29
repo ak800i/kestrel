@@ -58,9 +58,6 @@ class LogStore(
     suspend fun append(event: ActivityEvent) =
         order.withLock { withContext(dispatcher) { append(ACTIVITY, ActivityEvent.serializer(), event) } }
 
-    suspend fun append(event: NetworkEvent) =
-        order.withLock { withContext(dispatcher) { append(NETWORK, NetworkEvent.serializer(), event) } }
-
     /**
      * Appends [event] in [scope], for a caller that cannot wait: it takes its turn under [order] before this returns,
      * so that it is written in the order of the calls, before a deletion of the history that is asked for later.

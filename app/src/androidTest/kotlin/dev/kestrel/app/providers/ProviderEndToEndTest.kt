@@ -6,6 +6,7 @@ import dev.kestrel.app.KestrelApplication
 import dev.kestrel.privacy.logs.NetworkEvent
 import dev.kestrel.privacy.network.BlockedRequestException
 import dev.kestrel.privacy.network.NetworkGateway
+import dev.kestrel.privacy.network.NetworkLogEntry
 import dev.kestrel.privacy.network.NetworkPolicy
 import dev.kestrel.providers.catalog.AuthMethod
 import dev.kestrel.providers.catalog.LocalServerKind
@@ -60,7 +61,7 @@ class ProviderEndToEndTest {
     private val server = MockWebServer()
     private val events = CopyOnWriteArrayList<NetworkEvent>()
     private val policy = NetworkPolicy()
-    private val gateway = NetworkGateway(policy) { events += it }
+    private val gateway = NetworkGateway(policy) { NetworkLogEntry { events += it } }
     private val http = ProviderHttp(gateway.callFactory, classify = { if (it is BlockedRequestException) ProviderError.NotAllowed else null })
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val spent = CopyOnWriteArrayList<Double>()

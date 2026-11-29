@@ -9,7 +9,12 @@ internal class FakeLogDao : LogDao {
     private var nextId = 1L
     var purges = 0
     var failNextPurge = false
+    var failNextInsert = false
     override suspend fun insert(row: LogEntryRow): Long {
+        if (failNextInsert) {
+            failNextInsert = false
+            throw IllegalStateException("the disk is full")
+        }
         val id = nextId++
         rows += LogEntryRow(id, row.log, row.timestampMillis, row.payload, row.open)
         return id
