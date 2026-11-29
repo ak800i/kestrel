@@ -66,6 +66,13 @@ jobs:
         run: |
           git status --porcelain
           test -z "$(git status --porcelain)"
+      - name: Check the release notes
+        # Every release's text is its notes, docs/release-notes/<version>.md, which must name its known gaps
+        # (docs/release-checklist.md).
+        shell: pwsh
+        run: |
+          . ./scripts/lib/ReleaseNotes.ps1
+          Assert-ReleaseNotes -Tag $env:GITHUB_REF_NAME -Root $env:GITHUB_WORKSPACE
       - name: Decode the release key
         env:
           KEYSTORE_BASE64: ${{ secrets.KESTREL_KEYSTORE_BASE64 }}
@@ -130,12 +137,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           version="${GITHUB_REF_NAME#v}"
+          notes="$RUNNER_TEMP/notes.md"
+          {
+            printf '%s\n\n' "Kestrel $version, signed with Kestrel's release key. Compare the SHA-256 hash of kestrel-$version.apk with kestrel-$version.apk.sha256 before you install it. How to install it and set it up: https://github.com/$GITHUB_REPOSITORY#installing-from-a-release"
+            cat "$GITHUB_WORKSPACE/docs/release-notes/${version%%-*}.md"
+          } > "$notes"
           cd "$RUNNER_TEMP/release"
           prerelease=()
           case "$GITHUB_REF_NAME" in *-*) prerelease=(--prerelease) ;; esac
           gh release create "$GITHUB_REF_NAME" "kestrel-$version.apk" "kestrel-$version.apk.sha256" \
             --repo "$GITHUB_REPOSITORY" --verify-tag --title "Kestrel $version" "${prerelease[@]}" \
-            --notes "Kestrel $version, signed with Kestrel's release key. Compare the SHA-256 hash of kestrel-$version.apk with kestrel-$version.apk.sha256 before you install it. How to install it and set it up: https://github.com/$GITHUB_REPOSITORY#installing-from-a-release"
+            --notes-file "$notes"
       - name: Delete the release key
         if: always()
         run: rm -f "$RUNNER_TEMP/kestrel-release.p12"
