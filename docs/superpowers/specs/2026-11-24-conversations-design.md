@@ -898,6 +898,7 @@ Every line that carries the owner's own words starts with one of five markers, w
 
 ```kotlin
 // :core:privacy, dev.kestrel.privacy.db: KestrelDatabase version 3, AutoMigration(from = 2, to = 3), built with SecureDeletion
+// (version 4, plan 6D of sub-project 6: AutoMigration(from = 3, to = 4) adds the column open of log_entries)
 @Entity(tableName = "conversations", indices = [Index("last_millis")])
 class ConversationRow(
     @PrimaryKey val id: String,
@@ -982,7 +983,7 @@ When it ends, the rebuilt index goes into the archive with the deletion of the r
 
 **Why a table of its own.** The index has the table `conversation_index` rather than reserved rows of `conversations`. A conversation's plain columns mean nothing for a shard, and reserved rows would have to be left out of every query of the table: the stamp, the open row, the purge and the rule that closes the other open rows.
 
-**Version 3 is final.** Since plan 7C's Task 8 it is on kestrel-api37 with the owner's data, and a phone that holds it could not open it with any other schema of version 3. So any change of its tables needs version 4 and its migration: `ReleasedSchemaTest` compares the identity hash, which a phone checks when it opens the database, and the entities of each version that Room exports with its released copy, and fails the build on a difference. A later version 4 may replace the index on `last_millis` with one on (`open`, `last_millis`, `id`), so that the restore, the stamp, `closedIds` and the purge read only the index rather than every row's inline part of the payload; it waits for a measurement of the restore with 3,650 rows on the A71.
+**Versions 3 and 4 are final.** Version 3 has been on kestrel-api37 with the owner's data since plan 7C's Task 8, and version 4, which adds the plain column `open` of `log_entries` for the network log's entries from the start of each request (plan 6D of sub-project 6), since plan 6D's Task 1. A phone that holds a version could not open it with any other schema of that version. So any change of the tables needs version 5 and its migration: `ReleasedSchemaTest` compares the identity hash, which a phone checks when it opens the database, and the entities of each version that Room exports with its released copy, and fails the build on a difference. A later version 5 may replace the index on `last_millis` with one on (`open`, `last_millis`, `id`), so that the restore, the stamp, `closedIds` and the purge read only the index rather than every row's inline part of the payload; it waits for a measurement of the restore with 3,650 rows on the A71.
 
 **A shard of any size reads back.** A shard is at most about 3.7 MB before Deflate (`PastIndex.SHARD_BYTES` of 2 MB, and at most `PastIndexCodec.MOST_CONVERSATION_BYTES` for the conversation that the shard takes last), and Deflate makes data that does not compress hardly larger. The archive reads a shard or a conversation larger than a piece in pieces of 512 KB, so neither bound depends on the cursor window; a conversation has no bound of size.
 
