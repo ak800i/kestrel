@@ -29,8 +29,9 @@ data class ProtectedTrail(val startTitle: String) {
 /**
  * The task's own state that the safety check reads (design D13 of sub-project 5): its allowance, the [owner]'s own words,
  * the memory values that it used, what it typed, its share flow and its protected trail, how many share flows it started,
- * and the vault's values that it revealed ([secrets], each with the words for its kind, such as "your one-time code"),
- * which a question names by those words, never by the value (design D14; review 2 I3).
+ * the vault's values that it revealed ([secrets], each with the words for its kind, such as "your one-time code"),
+ * which a question names by those words, never by the value (design D14; review 2 I3), and the untrusted texts that went
+ * to the model ([read]), which tell where a text that is not his request came from ([TypedSource]; spec 16.5).
  */
 data class TaskSafety(
     val allowance: TaskAllowance,
@@ -41,6 +42,7 @@ data class TaskSafety(
     val trail: ProtectedTrail? = null,
     val flows: Int = 0,
     val secrets: Map<String, String> = emptyMap(),
+    val read: ReadText = ReadText.NONE,
 ) {
     /**
      * The words that the owner gave the task: his own, and those of the memory values that it used, which a typed text or
@@ -56,6 +58,9 @@ data class TaskSafety(
      * (`Placeholders.forConfirmation` of its placeholder), so that a later question shows and speaks the words instead.
      */
     fun withSecret(value: String, words: String): TaskSafety = copy(secrets = secrets + (value to words))
+
+    /** Adds the untrusted [texts] that went to the model, as the run's quoting quoted them (spec 16.5). */
+    fun withRead(texts: Collection<String>): TaskSafety = if (texts.isEmpty()) this else copy(read = read + texts)
 
     /**
      * [text] with every vault value of [secrets] replaced by the words for its kind, matched as the redactor matches a
@@ -75,7 +80,7 @@ data class TaskSafety(
 
     override fun toString(): String =
         "TaskSafety(allowance=$allowance, owner=$owner, memoryValues=${memoryValues.size}, typed=${typed.size}, " +
-            "shareFlow=$shareFlow, trail=$trail, flows=$flows, secrets=${secrets.size})"
+            "shareFlow=$shareFlow, trail=$trail, flows=$flows, secrets=${secrets.size}, read=$read)"
 
     companion object {
         /** The state at a task's start, from the owner's [request] and the [knownNames] of memory and the contacts. */

@@ -50,7 +50,6 @@ import dev.kestrel.safety.HandOver
 import dev.kestrel.safety.HandOverKind
 import dev.kestrel.safety.PlayServices
 import dev.kestrel.safety.Proposal
-import dev.kestrel.safety.ReadText
 import dev.kestrel.safety.Redactor
 import dev.kestrel.safety.SafetyCheck
 import dev.kestrel.safety.TaskAllowance
@@ -174,10 +173,8 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     val memory = TaskMemory(ports.memory, ports.apps, ports.clock, redactor, quoting) { settings.closed(it) }
     private val recorded = mutableListOf<RoutineStep>()
 
-    // The run's steps for the evaluation's record (spec 16.5), and the untrusted texts that went to the model, which tell
-    // where a typed text came from: only what [quoting] quoted, never the owner's words or Kestrel's own sentences.
+    // The run's steps for the evaluation's record (spec 16.5).
     private val path = StepPath()
-    private val read = ReadText()
     private var typedSecret = false
     private var routineNote: String? = null
     private var finished: Recording? = null
@@ -265,7 +262,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         val shared = TaskText.context(task, settings.safety.testMode, context, redactor)
         val message = TaskText.message(task, request, today(), safety.allowance, routineNote, quoting)
         // The records block's quoted texts, the route notes' and a resumed goal's are texts that the model reads, as a screen is.
-        task.conversationQuoted.forEach(read::add)
+        safety = safety.withRead(task.conversationQuoted)
         shared?.let { sent(it.text) }
         sent(message.text)
         conversation = Conversation(
@@ -386,13 +383,16 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         handle(escalation.afterStep(progress))
     }
 
-    // The quoted texts that [text], which goes to the model now, holds are read (spec 16.5).
-    private fun sent(text: String) = quoted.sent(text).forEach(read::add)
+    // The quoted texts that [text], which goes to the model now, holds are untrusted texts that it read: only what [quoting]
+    // quoted, never the owner's words or Kestrel's own sentences, which tell where a text that it types came from (spec 16.5).
+    private fun sent(text: String) {
+        safety = safety.withRead(quoted.sent(text))
+    }
 
-    // Where the text that [call] types came from, by the owner's words and the untrusted texts that went to the model (spec 16.5).
+    // Where the text that [call] types came from, by the safety check's own rule and state (spec 16.5).
     private fun typed(call: AgentCall): TypedSource? = when (call) {
-        is AgentCall.TypeText -> TypedSource.of(call.text, safety, read)
-        is AgentCall.AddContact -> TypedSource.ofContact(call.name, call.number, safety, read)
+        is AgentCall.TypeText -> TypedSource.of(call.text, safety)
+        is AgentCall.AddContact -> TypedSource.ofContact(call.name, call.number, safety)
         else -> null
     }
 

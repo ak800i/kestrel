@@ -313,6 +313,24 @@ class SafetyCheckTest {
         assertEquals("handover:CREDENTIALS", decide(type("[OTP_1]", password), screen, task, Mode.FULL_AUTO))
     }
 
+    // Typing text that is not the request asks whatever its source (spec 12.3), and the question names the source: a copy
+    // of an untrusted text that went to the model, or words that no text holds, which are the model's own.
+    @Test
+    fun typingOutsideTheRequestAsksAndTheQuestionSaysWhetherItCopiesTextFromTheScreen() {
+        val screen = TestScreen()
+        val field = screen.add(1800, null, editable = true, focused = true, hint = "Search")
+        val task = TaskSafety.start("Show me my latest photo").withRead(listOf("\"Holiday album\""))
+        fun type(text: String) = Proposal("type_text", ActionKind.TYPE, Category.TYPING_REQUEST, targetKey = field, text = text, frontAppLabel = "Gallery")
+        fun asked(text: String, mode: Mode) = (SafetyCheck.decide(type(text), screen.snapshot(), task, standard.copy(mode = mode)) as Decision.Confirm).confirmation.question
+
+        for (mode in Mode.entries) {
+            assertTrue(asked("Holiday album", mode), asked("Holiday album", mode).startsWith("You didn't ask me to copy text from the screen. "))
+            assertTrue(asked("latest album", mode), asked("latest album", mode).startsWith("You didn't ask me to copy text from the screen. "))
+            assertTrue(asked("newest pictures", mode), asked("newest pictures", mode).startsWith("You didn't ask me to type these words. "))
+        }
+        assertEquals("run", decide(type("my latest photo"), screen, task))
+    }
+
     @Test
     fun anActionOutsideTheAllowanceAsksAlsoInFullAuto() {
         val screen = titled()

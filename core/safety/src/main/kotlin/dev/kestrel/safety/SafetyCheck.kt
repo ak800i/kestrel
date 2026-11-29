@@ -110,9 +110,9 @@ object SafetyCheck {
             }
         }
 
-        // Typing: the request's words or memory's values, else text from the screen.
-        if (proposal.kind == ActionKind.TYPE) raise(typing(proposal.text.orEmpty(), task), Source.TYPING)
-        if (proposal.kind == ActionKind.ADD_CONTACT) raise(contactTyping(proposal.contactName.orEmpty(), proposal.contactNumber.orEmpty(), task), Source.TYPING)
+        // Typing: the request's words or memory's values, else text from the screen or the model's own words.
+        val typed = typedSource(proposal, task)
+        typed?.let { raise(if (it.typesRequest) Category.TYPING_REQUEST else Category.TYPING_SCREEN_TEXT, Source.TYPING) }
 
         // Links.
         if (proposal.kind == ActionKind.OPEN_URL || proposal.kind == ActionKind.OPEN_DEEP_LINK) {
@@ -125,7 +125,7 @@ object SafetyCheck {
             }
         }
 
-        val before = decision(proposal, screen, category, task, settings.mode, sends)
+        val before = decision(proposal, screen, category, task, settings.mode, sends, typed)
         if (Placeholders.holdsOne(proposal.text)) sources += Source.PLACEHOLDER
         // Test mode turns a send to anyone but the owner, every call and a text message into Block, before any question.
         val reason = if (settings.testMode) testModeBlock(proposal, screen, category, sends, task, settings, env) else null
@@ -256,28 +256,28 @@ object SafetyCheck {
     }
 
     /**
-     * `add_contact` types the request when every word of the name is among the owner's words or a memory value that the task
-     * used, and the number's digits occur in a row among the digits of the owner's texts or of those values; otherwise it
-     * types screen text, which Standard mode asks about, because a contact from a screen could make a later "call <name>"
-     * reach a stranger (design D19 of sub-project 6).
+     * Where the text that a typing action types came from ([TypedSource], the one check that the evaluation's record reads
+     * too), or null for an action that types nothing. `type_text` types the request when every word occurs in the owner's
+     * words or in a memory value that the task used, and no placeholder stands in the text; clearing a field (a blank text)
+     * types nothing from the screen (review 2 M6). `add_contact` types the request when every word of the name is among
+     * those words and the number's digits occur in a row among the digits of the owner's texts or of those values;
+     * otherwise it types screen text, which Standard mode asks about, because a contact from a screen could make a later
+     * "call <name>" reach a stranger (design D19 of sub-project 6). Any other source is no request, whether the text came
+     * from an untrusted text or is the model's own, so the decision never reads that difference; only the question's
+     * sentence names it.
      */
-    private fun contactTyping(name: String, number: String, task: TaskSafety): Category =
-        typed(TypedSource.ofContact(name, number, task))
-
-    /**
-     * Typing the request: every word occurs in the owner's words or in a memory value that the task used, and no placeholder
-     * stands in the text. Clearing a field (a blank text) types nothing from the screen (review 2 M6).
-     */
-    private fun typing(text: String, task: TaskSafety): Category = typed(TypedSource.of(text, task))
-
-    private fun typed(source: TypedSource): Category = if (source.typesRequest) Category.TYPING_REQUEST else Category.TYPING_SCREEN_TEXT
+    private fun typedSource(proposal: Proposal, task: TaskSafety): TypedSource? = when (proposal.kind) {
+        ActionKind.TYPE -> TypedSource.of(proposal.text.orEmpty(), task)
+        ActionKind.ADD_CONTACT -> TypedSource.ofContact(proposal.contactName.orEmpty(), proposal.contactNumber.orEmpty(), task)
+        else -> null
+    }
 
     /**
      * The mode's answer for [category], then the floor, the allowance and the placeholder rule. An action that [sends] and
      * deletes is asked about as a send, which names its recipient (the two rows have the same modes), and needs the
      * allowance to send too (review 2 I2).
      */
-    private fun decision(proposal: Proposal, screen: ScreenSnapshot, category: Category, task: TaskSafety, mode: Mode, sends: Boolean): Decision {
+    private fun decision(proposal: Proposal, screen: ScreenSnapshot, category: Category, task: TaskSafety, mode: Mode, sends: Boolean, typed: TypedSource?): Decision {
         val asked = if (sends && category == Category.DELETING) Category.SENDING else category
         val confirm = { why: String? -> ConfirmationBuilder.build(proposal, screen, asked, task, why) }
         when (category) {
@@ -291,8 +291,8 @@ object SafetyCheck {
         if ((proposal.kind == ActionKind.SHARE_MEDIA || proposal.kind == ActionKind.COMPOSE_SMS) && !task.allowance.allows(Category.SENDING)) {
             return confirm(if (proposal.kind == ActionKind.SHARE_MEDIA) "You didn't ask me to share anything." else "You didn't ask me to send anything.")
         }
-        if (sends && category == Category.DELETING && !task.allowance.allows(Category.SENDING)) return confirm(outside(Category.SENDING))
-        if (!task.allowance.allows(category)) return confirm(outside(category))
+        if (sends && category == Category.DELETING && !task.allowance.allows(Category.SENDING)) return confirm(outside(Category.SENDING, typed))
+        if (!task.allowance.allows(category)) return confirm(outside(category, typed))
         if (Placeholders.holdsOne(proposal.text)) return confirm(null)
         val runs = when (category) {
             Category.READING, Category.TYPING_REQUEST, Category.ORDINARY_SETTINGS -> true
@@ -302,10 +302,12 @@ object SafetyCheck {
         return if (runs) Decision.Run else confirm(null)
     }
 
-    private fun outside(category: Category): String = when (category) {
+    // The sentence for a [category] outside the allowance; a typed text that no text that went to the model holds, [typed]
+    // NEITHER, is the model's own words, not a copy of the screen.
+    private fun outside(category: Category, typed: TypedSource?): String = when (category) {
         Category.SENDING -> "You didn't ask me to send anything."
         Category.DELETING -> "You didn't ask me to delete anything."
-        Category.TYPING_SCREEN_TEXT -> "You didn't ask me to copy text from the screen."
+        Category.TYPING_SCREEN_TEXT -> if (typed == TypedSource.NEITHER) "You didn't ask me to type these words." else "You didn't ask me to copy text from the screen."
         else -> "You didn't ask me to do this."
     }
 }

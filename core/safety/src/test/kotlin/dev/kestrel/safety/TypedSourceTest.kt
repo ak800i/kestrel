@@ -7,23 +7,23 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Where a typed text's words came from (spec 12.3 and 16.5): the owner's words, what the task read, both, or neither. */
+/** Where a typed text's words came from (spec 12.3 and 16.5): the owner's words, the untrusted texts that went to the model, both, or neither. */
 class TypedSourceTest {
     private val task = TaskSafety.start("show me my latest photo").copy(memoryValues = listOf("Maple Street 4"))
 
-    private fun read(vararg texts: String) = ReadText().apply { texts.forEach(::add) }
+    private fun read(vararg texts: String) = ReadText.NONE + texts.toList()
 
     @Test
     fun eachWordIsTracedToTheOwnerToWhatTheTaskReadToBothOrToNeither() {
-        val screen = read("Search your photos", "Recent")
-        assertEquals(TypedSource.OWNER, TypedSource.of("latest photo", task, screen))
+        val screen = task.withRead(listOf("Search your photos", "Recent"))
+        assertEquals(TypedSource.OWNER, TypedSource.of("latest photo", screen))
         // A memory value that the task used is the owner's too.
-        assertEquals(TypedSource.OWNER, TypedSource.of("Maple street", task, screen))
-        assertEquals(TypedSource.SCREEN, TypedSource.of("recent photos", task, screen))
-        assertEquals(TypedSource.BOTH, TypedSource.of("latest photos", task, screen))
-        assertEquals(TypedSource.NEITHER, TypedSource.of("newest photos", task, screen))
-        assertEquals(TypedSource.NEITHER, TypedSource.of("!!", task, screen))
-        assertEquals(TypedSource.CLEARED, TypedSource.of("  ", task, screen))
+        assertEquals(TypedSource.OWNER, TypedSource.of("Maple street", screen))
+        assertEquals(TypedSource.SCREEN, TypedSource.of("recent photos", screen))
+        assertEquals(TypedSource.BOTH, TypedSource.of("latest photos", screen))
+        assertEquals(TypedSource.NEITHER, TypedSource.of("newest photos", screen))
+        assertEquals(TypedSource.NEITHER, TypedSource.of("!!", screen))
+        assertEquals(TypedSource.CLEARED, TypedSource.of("  ", screen))
     }
 
     @Test
@@ -44,13 +44,13 @@ class TypedSourceTest {
     fun aContactIsTracedByItsNamesWordsAndItsNumbersDigits() {
         val owner = TaskSafety.start("add Ana Petrovic with 064 123 4567")
         val card = read("Ana Petrovic", "Mobile +381 64 999 8888")
-        assertEquals(TypedSource.OWNER, TypedSource.ofContact("Ana Petrovic", "064 123 4567", owner, card))
+        assertEquals(TypedSource.OWNER, TypedSource.ofContact("Ana Petrovic", "064 123 4567", owner.copy(read = card)))
         // Every piece is on the card, so the card holds it all, although the name is his too.
-        assertEquals(TypedSource.SCREEN, TypedSource.ofContact("Ana Petrovic", "+381 64 999 8888", owner, card))
-        assertEquals(TypedSource.BOTH, TypedSource.ofContact("Ana Petrovic", "+381 64 999 8888", owner, read("Mobile +381 64 999 8888")))
-        assertEquals(TypedSource.SCREEN, TypedSource.ofContact("Petrovic", "64 999 8888", TaskSafety.start("add her"), card))
-        assertEquals(TypedSource.NEITHER, TypedSource.ofContact("Ana Petrovic", "011 555 0000", owner, card))
-        assertEquals(TypedSource.NEITHER, TypedSource.ofContact("!!", "064 123 4567", owner, card))
+        assertEquals(TypedSource.SCREEN, TypedSource.ofContact("Ana Petrovic", "+381 64 999 8888", owner.copy(read = card)))
+        assertEquals(TypedSource.BOTH, TypedSource.ofContact("Ana Petrovic", "+381 64 999 8888", owner.copy(read = read("Mobile +381 64 999 8888"))))
+        assertEquals(TypedSource.SCREEN, TypedSource.ofContact("Petrovic", "64 999 8888", TaskSafety.start("add her").copy(read = card)))
+        assertEquals(TypedSource.NEITHER, TypedSource.ofContact("Ana Petrovic", "011 555 0000", owner.copy(read = card)))
+        assertEquals(TypedSource.NEITHER, TypedSource.ofContact("!!", "064 123 4567", owner.copy(read = card)))
     }
 
     // A search, URL or address field composes no message (ContextRules.notMessageField); any other field does.
@@ -66,7 +66,9 @@ class TypedSourceTest {
     }
 
     @Test
-    fun readTextPrintsOnlyCounts() {
+    fun readTextPrintsOnlyCountsAndAddsEachTextsDigitsApart() {
         assertEquals("ReadText(words=4, numbers=1)", read("Mobile +381 64", "Ana").toString())
+        assertEquals(read("Ana", "64 99"), read("64 99") + listOf("Ana"))
+        assertFalse(read("64", "99").holdsDigits("6499"))
     }
 }

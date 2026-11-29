@@ -239,7 +239,7 @@ class AgentGoalTest {
     // D16 of sub-project 7: only sending, calls and deleting carry, so a carried typing_screen_text is no allowance.
     @Test
     fun aCarriedCategoryThatDoesNotCarryIsIgnored() = runTest {
-        val harness = Harness(Screens.chat("Mila Ilić", "Hi"), listOf(
+        val harness = Harness(Screens.chat("Mila Ilić", "See you at five"), listOf(
             call("type_text", "Type a message…", null, null, "text" to "See you at five", "reason" to "copy it", "category" to "typing_screen_text"),
             fail(),
         ), settings = AgentSettings(safety = SafetySettings(mode = Mode.RELAXED), datamarking = false))
