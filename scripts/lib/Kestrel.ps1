@@ -716,6 +716,25 @@ function Assert-EmulatorGpuMode([string]$Gpu) {
 function ConvertFrom-EmulatorGpuCommandLine([string]$CommandLine) {
     if ($CommandLine -match '(?:^|\s)-gpu\s+(\S+)') { return $Matches[1] }
     return $null
+# The system image and the device profile of kestrel-api37, from which scripts\create-avd.ps1 makes kestrel-api37 and
+# scripts\upgrade-test.ps1 its disposable AVD (New-KestrelImageAvd).
+$KestrelAvdImage = 'system-images;android-37.0;google_apis_playstore;x86_64'
+$KestrelAvdDevice = 'pixel_8'
+
+# The folder of the SDK that holds kestrel-api37's system image once sdkmanager has installed it: the package's path,
+# whose parts the package's name separates with semicolons.
+function Get-KestrelAvdImageFolder { Join-Path $env:ANDROID_HOME ($KestrelAvdImage -replace ';', '\') }
+
+# Makes the AVD $Name from kestrel-api37's system image and device profile, with $Extra further options of
+# 'avdmanager create avd', and returns what avdmanager printed. Throws when avdmanager fails. The answer 'no' declines
+# avdmanager's question whether to make a custom hardware profile.
+function New-KestrelImageAvd([string]$Name, [string[]]$Extra = @()) {
+    $avdManager = Join-Path $env:ANDROID_HOME 'cmdline-tools\latest\bin\avdmanager.bat'
+    $output = 'no' | & $avdManager create avd --name $Name --package $KestrelAvdImage --device $KestrelAvdDevice @Extra
+    if ($LASTEXITCODE -ne 0) { throw "avdmanager could not create the AVD $Name." }
+    $output
+}
+
 }
 
 # The warning for a running emulator that renders with $RunningGpu (ConvertFrom-EmulatorGpuCommandLine) when

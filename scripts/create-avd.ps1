@@ -9,11 +9,10 @@ $ErrorActionPreference = 'Stop'
 Use-KestrelToolchain
 
 $name = 'kestrel-api37'
-$image = 'system-images;android-37.0;google_apis_playstore;x86_64'
 $tools = Join-Path $env:ANDROID_HOME 'cmdline-tools\latest\bin'
 
 $missing = @()
-if (-not (Test-Path (Join-Path $env:ANDROID_HOME 'system-images\android-37.0\google_apis_playstore\x86_64'))) { $missing += $image }
+if (-not (Test-Path (Get-KestrelAvdImageFolder))) { $missing += $KestrelAvdImage }
 if (-not (Test-Path (Join-Path $env:ANDROID_HOME 'platforms\android-37.0'))) { $missing += 'platforms;android-37.0' }
 $emulatorProperties = Join-Path $env:ANDROID_HOME 'emulator\source.properties'
 $emulatorRevision = if (Test-Path $emulatorProperties) { Select-String -Path $emulatorProperties -Pattern '^Pkg\.Revision=(.+)$' }
@@ -30,8 +29,7 @@ $avdDir = Join-Path $avdHome "$name.avd"
 $config = Join-Path $avdDir 'config.ini'
 $new = -not (Test-Path $avdDir)
 if ($new) {
-    'no' | & "$tools\avdmanager.bat" create avd --name $name --package $image --device pixel_8 --sdcard 512M
-    if ($LASTEXITCODE -ne 0) { throw 'avdmanager failed' }
+    New-KestrelImageAvd -Name $name -Extra '--sdcard', '512M'
 } else {
     Write-Host "$name already exists in $avdHome"
 }
