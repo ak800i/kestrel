@@ -40,7 +40,7 @@ function Test-TaggedSettled($State) {
 # $Report.State to each state that it reads, $Report.TimedOut to whether the time ran out before $Until was true, and
 # $Report.Countdown to $true once it reads a countdown to a call.
 function Wait-TaggedState([string]$Tag, [scriptblock]$Until = { param($State) Test-TaggedSettled $State }, [double]$TimeoutSeconds = 15, [hashtable]$Report = $null) {
-$deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
     if ($Report) { $Report.TimedOut = $false }
     while ($true) {
         $state = ConvertFrom-TaggedState (Invoke-Hook voice-state @{ Tag = $Tag }) -Tag $Tag
@@ -50,7 +50,7 @@ $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
         }
         $recorded = -not ($state['phase'] -eq 'ended' -and $state['outcome'] -eq 'running')
         if ((& $Until $state) -and $recorded) { return $state }
-    if ((Get-Date) -ge $deadline) {
+        if ((Get-Date) -ge $deadline) {
             if ($Report) { $Report.TimedOut = $true }
             return $state
         }
