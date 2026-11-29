@@ -38,10 +38,11 @@ class CompletionCheckTest {
         shown: ScreenSnapshot,
         fresh: ScreenSnapshot = shown,
         dataSteps: Set<Int> = emptySet(),
+        actedSteps: Set<Int> = emptySet(),
         sends: List<ConfirmedSend> = emptyList(),
         lastChecked: Map<String, Boolean> = emptyMap(),
         lastSlider: Map<String, Int> = emptyMap(),
-    ) = CompletionCheck.check(finish, table(shown), fresh, "Kestrel fixtures", dataSteps, sends, lastChecked, lastSlider)
+    ) = CompletionCheck.check(finish, table(shown), fresh, "Kestrel fixtures", dataSteps, actedSteps, sends, lastChecked, lastSlider)
 
     @Test
     fun aSliderMustShowThePercentOfItsEvidenceOrOfTheTasksLastSetSliderWithin2Points() {
@@ -79,10 +80,15 @@ class CompletionCheckTest {
     }
 
     @Test
-    fun aCitedStepMustBeADataStepWithAResult() {
+    fun aCitedStepMustBeADataStepWithAResultAndAScreenStepIsRefusedWithWhatToCite() {
         val chat = Screens.chat("Ana Petrović", "See you")
 
-        assertEquals(Verdict.Missing("step 3 is not a data step of this task with a result", CallRule.FINISH_STEP, step = 3), check(finish(Evidence(null, 3, null)), chat, dataSteps = setOf(2)))
+        assertEquals(Verdict.Missing("step 3 is not a data step of this task with a result or a step that the owner did", CallRule.FINISH_STEP, step = 3), check(finish(Evidence(null, 3, null)), chat, dataSteps = setOf(2)))
+        // A step that acted on the screen is refused with what to cite instead, as the system prompt says.
+        assertEquals(
+            Verdict.Missing("step 4 acted on the screen, which is no evidence; cite the element of the newest observation that shows its result", CallRule.FINISH_STEP, step = 4),
+            check(finish(Evidence(null, 4, null)), chat, dataSteps = setOf(2), actedSteps = setOf(4)),
+        )
         assertEquals(Verdict.Passed, check(finish(Evidence(null, 2, null)), chat, dataSteps = setOf(2)))
     }
 
@@ -122,7 +128,7 @@ class CompletionCheckTest {
         val withOcr = builder.build(ObservationInput(1, chat, "Kestrel fixtures", ocr = listOf(OcrLine("Paid", IntRect(40, 1500, 1040, 1600), 0.95)))).table
         val ocr = withOcr.entries.first { it.ocr }.number
 
-        assertEquals(Verdict.Unverifiable, CompletionCheck.check(finish(Evidence(ocr, null, null)), withOcr, chat, "Kestrel fixtures", emptySet(), emptyList(), emptyMap()))
+        assertEquals(Verdict.Unverifiable, CompletionCheck.check(finish(Evidence(ocr, null, null)), withOcr, chat, "Kestrel fixtures", emptySet(), emptySet(), emptyList(), emptyMap()))
     }
 
     @Test

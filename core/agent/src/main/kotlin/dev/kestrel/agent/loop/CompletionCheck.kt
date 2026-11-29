@@ -31,7 +31,8 @@ sealed interface Verdict {
  * label, or an element with the same label and class in the same app; a cited checkable element must show the state that
  * its evidence names, or else the state that the task's own last action on it produced ([lastChecked]), and one of the two
  * must exist; a cited step must be one of [steps]: the task's data steps whose result was `ok` and the steps that the
- * owner did by hand after a hand-over. OCR lines cannot be checked; evidence made only of them is [Verdict.Unverifiable].
+ * owner did by hand after a hand-over. A step of [actedSteps], which acted on the screen, is no evidence, because a fresh
+ * screen cannot show what a past action did, and its refusal tells the model to cite the element that shows the result. OCR lines cannot be checked; evidence made only of them is [Verdict.Unverifiable].
  * Every confirmed send needs its own evidence, also after a hand-over: a cited element that holds the sent text outside
  * an input field, or after a share, a screen whose title is the confirmed recipient with a cited element of the shared
  * items (review B M14).
@@ -43,6 +44,7 @@ internal object CompletionCheck {
         fresh: ScreenSnapshot,
         appLabel: String?,
         steps: Set<Int>,
+        actedSteps: Set<Int>,
         sends: List<ConfirmedSend>,
         lastChecked: Map<String, Boolean>,
         lastSlider: Map<String, Int> = emptyMap(),
@@ -58,7 +60,8 @@ internal object CompletionCheck {
             val step = evidence.step
             val target = evidence.target
             if (step != null) {
-                if (step !in steps) return Verdict.Missing("step $step is not a data step of this task with a result", CallRule.FINISH_STEP, step)
+                if (step in actedSteps) return Verdict.Missing("step $step acted on the screen, which is no evidence; cite the element of the newest observation that shows its result", CallRule.FINISH_STEP, step)
+                if (step !in steps) return Verdict.Missing("step $step is not a data step of this task with a result or a step that the owner did", CallRule.FINISH_STEP, step)
                 checkable = true
             }
             if (target == null) continue
