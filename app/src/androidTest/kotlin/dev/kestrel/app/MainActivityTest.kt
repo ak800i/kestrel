@@ -20,12 +20,16 @@ import dev.kestrel.app.commands.CommandOptions
 import dev.kestrel.app.settings.SettingsPage
 import dev.kestrel.privacy.logs.ActivityEvent
 import dev.kestrel.privacy.logs.ActivityKind
-import dev.kestrel.privacy.logs.NetworkEvent
 import dev.kestrel.privacy.logs.NetworkOutcome
+import dev.kestrel.privacy.network.BlockedRequestException
 import dev.kestrel.safety.SafetySettings
 import dev.kestrel.screen.overlay.NumbersMode
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import okhttp3.Request
 import org.junit.After
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -195,10 +199,15 @@ class MainActivityTest {
 
     @Test
     fun deleteHistoryWipesBothLogs() {
+        // A request that the allowlist refuses writes its network entry through the gateway, as every request does.
+        assertThrows(BlockedRequestException::class.java) {
+            graph.network.callFactory.newCall(Request.Builder().url("https://tracker.example.net/collect").build()).execute()
+        }
         runBlocking {
             graph.logs.append(ActivityEvent(ActivityKind.NOTE, "A note from MainActivityTest"))
-            val id = graph.logs.startNetwork(NetworkEvent("GET", "example.com", "/", 0, 0, outcome = NetworkOutcome.STARTED))
-            graph.logs.finishNetwork(id, NetworkEvent("GET", "example.com", "/", 0, 0, outcome = NetworkOutcome.BLOCKED))
+            withTimeout(5_000) {
+                while (graph.logs.network().none { it.event.outcome == NetworkOutcome.BLOCKED }) delay(50)
+            }
         }
         compose.onNodeWithText(text(R.string.settings_activity_log)).performClick()
         await(hasText("A note from MainActivityTest"))

@@ -3,18 +3,23 @@ package dev.kestrel.privacy.logs
 import dev.kestrel.privacy.crypto.AesGcmFieldCipher
 import dev.kestrel.privacy.db.LogEntryRow
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -230,6 +235,21 @@ class LogStoreTest {
         }
     }
 
+    // A post takes its turn on the caller's thread, but its encryption runs on the store's dispatcher, also when the
+    // scope's dispatcher is the same.
+    @Test
+    fun aPostEncryptsOffTheThreadOfItsCaller() = runBlocking {
+        val threads = CopyOnWriteArrayList<Thread>()
+        val cipher = AesGcmFieldCipher { key.also { threads += Thread.currentThread() } }
+        Executors.newSingleThreadExecutor().asCoroutineDispatcher().use { dispatcher ->
+            val store = LogStore(dao, cipher, clock = { now }, dispatcher = dispatcher)
+
+            store.post(ActivityEvent(ActivityKind.NOTE, "note"), CoroutineScope(dispatcher)).join()
+
+            assertEquals(setOf(withContext(dispatcher) { Thread.currentThread() }), threads.toSet())
+        }
+    }
+
     @Test
     fun deletesEntriesThatCanNeverBeReadAndSaysSo() = runTest {
         store.append(ActivityEvent(ActivityKind.NOTE, "good"))
@@ -291,7 +311,7 @@ class LogStoreTest {
         val start = now
         val id = store.startNetwork(started("api.example.com"))
 
-        assertEquals(listOf(NetworkOutcome.STARTED), store.network().map { it.event.outcome })
+        assertEquals(listOf(NetworkOutcome.RUNNING), store.network().map { it.event.outcome })
         assertEquals(listOf(true), dao.rows.map { it.open })
 
         now += 2_500
@@ -319,7 +339,7 @@ class LogStoreTest {
             mapOf(
                 "ended.example.com" to NetworkOutcome.COMPLETED,
                 "cut.example.com" to NetworkOutcome.UNFINISHED,
-                "running.example.com" to NetworkOutcome.STARTED,
+                "running.example.com" to NetworkOutcome.RUNNING,
             ),
             store.network().associate { it.event.host to it.event.outcome },
         )
@@ -375,6 +395,55 @@ class LogStoreTest {
         )
     }
 
+    // Design D14 of sub-project 6: a request's sizes are measured when it ends, so the export says null, never 0, for a
+    // request that runs and for one that an ended process cut off.
+    @Test
+    fun theExportWritesNullSizesForARunningRequestAndAnUnfinishedOne() = runTest {
+        val earlier = LogStore(dao, AesGcmFieldCipher { key }, clock = { now }, dispatcher = Dispatchers.Unconfined)
+        earlier.startNetwork(started("cut.example.com"))
+        store.closeUnfinished()
+        now += 1_000
+        store.startNetwork(started("running.example.com"))
+
+        val output = ByteArrayOutputStream()
+        store.export(output)
+        val network = Json.parseToJsonElement(output.toByteArray().decodeToString()).jsonObject.getValue("network").jsonArray
+
+        assertEquals(
+            listOf(
+                listOf("cut.example.com", "UNFINISHED", "null", "null"),
+                listOf("running.example.com", "RUNNING", "null", "null"),
+            ),
+            network.map { entry ->
+                val event = entry.jsonObject.getValue("event").jsonObject
+                listOf("host", "outcome", "requestBytes", "responseBytes").map { event.getValue(it).toString().trim('"') }
+            },
+        )
+    }
+
+    @Test
+    fun everyChangeOfTheLogsGrowsTheirChangesAndAReadDoesNot() = runTest {
+        suspend fun grows(change: suspend () -> Unit): Boolean {
+            val before = store.changes.value
+            change()
+            return store.changes.value > before
+        }
+        var id = 0L
+
+        assertTrue(grows { store.append(ActivityEvent(ActivityKind.NOTE, "note")) })
+        assertTrue(grows { id = store.startNetwork(started("api.example.com")) })
+        assertTrue(grows { store.finishNetwork(id, networkEvent("api.example.com")) })
+        LogStore(dao, AesGcmFieldCipher { key }, clock = { now }, dispatcher = Dispatchers.Unconfined).startNetwork(started("cut.example.com"))
+        assertTrue(grows { store.closeUnfinished() })
+        assertTrue(grows { store.inOrder { dao.deleteAll() } })
+        store.append(ActivityEvent(ActivityKind.NOTE, "old"))
+        assertTrue(grows { store.deleteHistory() })
+        store.append(ActivityEvent(ActivityKind.NOTE, "old"))
+        now += LogStore.RETENTION_MILLIS + 1
+        assertTrue(grows { store.purgeExpired() })
+        assertFalse(grows { store.activity() + store.network() })
+    }
+
     /** A request's two writes, as the network gateway makes them. */
     private suspend fun logRequest(end: NetworkEvent) {
         store.finishNetwork(store.startNetwork(started(end.host)), end)
@@ -384,9 +453,9 @@ class LogStoreTest {
         method = "GET",
         host = host,
         path = "/",
-        requestBytes = 0,
-        responseBytes = 0,
-        outcome = NetworkOutcome.STARTED,
+        requestBytes = null,
+        responseBytes = null,
+        outcome = NetworkOutcome.RUNNING,
     )
 
     private fun networkEvent(host: String) = NetworkEvent(

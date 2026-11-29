@@ -12,12 +12,18 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.job
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executors
 import javax.crypto.KeyGenerator
 
 /** The network log's writer, which orders a request's two writes in the logs' one order (design D14 of sub-project 6). */
@@ -75,7 +81,25 @@ class NetworkLogWriterTest {
         assertEquals(0, dao.rows.size)
     }
 
-    private fun started(host: String) = NetworkEvent("GET", host, "/", 0, 0, outcome = NetworkOutcome.STARTED)
+    // LogStore's promise: its encryption runs on its own dispatcher, also when the writer's scope has the same dispatcher,
+    // so that a request started on the main thread never waits there for the Keystore.
+    @Test
+    fun aStartEncryptsOffTheThreadOfItsCaller() = runBlocking {
+        val threads = CopyOnWriteArrayList<Thread>()
+        val cipher = AesGcmFieldCipher { key.also { threads += Thread.currentThread() } }
+        Executors.newSingleThreadExecutor().asCoroutineDispatcher().use { io ->
+            val store = LogStore(dao, cipher, clock = { 1_000_000_000_000L }, dispatcher = io)
+            val scope = CoroutineScope(SupervisorJob() + io)
+
+            NetworkLogWriter(store, scope).started(started("api.example.com"))
+            scope.coroutineContext.job.children.toList().joinAll()
+
+            assertEquals(setOf(withContext(io) { Thread.currentThread() }), threads.toSet())
+            assertEquals(1, dao.rows.size)
+        }
+    }
+
+    private fun started(host: String) = NetworkEvent("GET", host, "/", null, null, outcome = NetworkOutcome.RUNNING)
 
     private fun ended(host: String) = NetworkEvent("GET", host, "/", 0, 10, 200, NetworkOutcome.COMPLETED, durationMillis = 5)
 }

@@ -85,9 +85,9 @@ private class AllowlistInterceptor(private val policy: NetworkPolicy) : Intercep
 }
 
 /**
- * One call's entry: written when the call starts, with no bytes and no status, and completed when it ends with the
- * outcome, the status, the duration and the bytes. OkHttp's body events give the bytes of a body that it read or wrote to
- * its end; ByteCounting's count gives those of a body that failed part-way.
+ * One call's entry: written when the call starts, with no sizes, no status and no duration, and completed when it ends
+ * with the outcome, the status, the duration and the bytes. OkHttp's body events give the bytes of a body that it read or
+ * wrote to its end; ByteCounting's count gives those of a body that failed part-way.
  */
 private class NetworkLogListener(
     private val log: NetworkLogSink,
@@ -102,7 +102,7 @@ private class NetworkLogListener(
     override fun callStart(call: Call) {
         startNanos = System.nanoTime()
         counts[call] = ByteCount()
-        entry = log.started(event(call, NetworkOutcome.STARTED, detail = null, durationMillis = null))
+        entry = log.started(event(call, NetworkOutcome.RUNNING))
     }
 
     override fun requestBodyEnd(call: Call, byteCount: Long) {
@@ -136,10 +136,19 @@ private class NetworkLogListener(
         val durationMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos)
         val ended = entry ?: return
         entry = null
-        ended.finished(event(call, outcome, detail, durationMillis))
+        ended.finished(
+            event(call, outcome).copy(
+                requestBytes = requestBytes,
+                responseBytes = responseBytes,
+                status = status,
+                detail = detail,
+                durationMillis = durationMillis,
+            ),
+        )
     }
 
-    private fun event(call: Call, outcome: NetworkOutcome, detail: String?, durationMillis: Long?): NetworkEvent {
+    /** The call's entry with what is known when it starts; the sizes, the status and the duration come at its end. */
+    private fun event(call: Call, outcome: NetworkOutcome): NetworkEvent {
         val request = call.request()
         return NetworkEvent(
             method = request.method,
@@ -149,13 +158,10 @@ private class NetworkLogListener(
             } else {
                 request.tag(LogPathTag::class.java)?.path?.substringBefore('?') ?: request.url.encodedPath
             },
-            requestBytes = requestBytes,
-            responseBytes = responseBytes,
-            status = status,
+            requestBytes = null,
+            responseBytes = null,
             outcome = outcome,
             taskId = request.tag(TaskTag::class.java)?.taskId,
-            detail = detail,
-            durationMillis = durationMillis,
         )
     }
 }

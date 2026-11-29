@@ -48,7 +48,7 @@ class AppGraphTest {
         // The entry is written when the request starts and completed when it ends (design D14 of sub-project 6).
         val entry = withTimeout(5_000) {
             var entries = graph.logs.network()
-            while (entries.isEmpty() || entries.single().event.outcome == NetworkOutcome.STARTED) {
+            while (entries.isEmpty() || entries.single().event.outcome == NetworkOutcome.RUNNING) {
                 delay(50)
                 entries = graph.logs.network()
             }
@@ -95,7 +95,7 @@ class AppGraphTest {
             }
             val entry = withTimeout(5_000) {
                 var local = graph.logs.network().firstOrNull { it.event.host == host }
-                while (local == null || local.event.outcome == NetworkOutcome.STARTED) {
+                while (local == null || local.event.outcome == NetworkOutcome.RUNNING) {
                     delay(50)
                     local = graph.logs.network().firstOrNull { it.event.host == host }
                 }

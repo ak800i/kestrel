@@ -87,6 +87,9 @@ interface SettingsData {
 
     suspend fun networkLog(): List<LogEntry<NetworkEvent>>
 
+    /** Changes with each write or deletion of the logs, so that a log page reads them again (design D14 of sub-project 6). */
+    val logChanges: Flow<Long>
+
     /**
      * Deletes the history after the page's own question (design spec, section 13.5; design 9.7 of sub-project 7): both
      * logs, every past conversation with the archive's key, and the open conversation, through the conversation, which
@@ -405,6 +408,8 @@ class StoredSettingsData(private val graph: AppGraph, private val context: Conte
     override suspend fun activityLog() = graph.logs.activity()
 
     override suspend fun networkLog() = graph.logs.network()
+
+    override val logChanges: Flow<Long> = graph.logs.changes
 
     override suspend fun deleteHistory(): HistoryDeletion = graph.conversations.deleteHistory()
 

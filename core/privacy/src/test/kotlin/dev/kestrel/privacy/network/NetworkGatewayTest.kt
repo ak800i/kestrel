@@ -13,6 +13,8 @@ import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okio.Buffer
 import okio.BufferedSink
+import okio.GzipSink
+import okio.buffer
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -64,7 +66,7 @@ class NetworkGatewayTest {
 
         assertEquals(200 to "hello", execute(request))
         assertEquals(
-            NetworkEvent("GET", "127.0.0.1", "/v1/models", 0, 0, outcome = NetworkOutcome.STARTED, taskId = "task-1"),
+            NetworkEvent("GET", "127.0.0.1", "/v1/models", null, null, outcome = NetworkOutcome.RUNNING, taskId = "task-1"),
             starts.single(),
         )
         val end = events.single()
@@ -93,7 +95,7 @@ class NetworkGatewayTest {
         )
 
         gateway.callFactory.newCall(Request.Builder().url(serverUrl("/v1/chat")).post("{}".toRequestBody()).build()).execute().use { response ->
-            assertEquals(NetworkOutcome.STARTED, starts.single().outcome)
+            assertEquals(NetworkOutcome.RUNNING, starts.single().outcome)
             assertTrue(events.isEmpty())
 
             assertEquals(stream, response.body.string())
@@ -116,7 +118,7 @@ class NetworkGatewayTest {
         val end = events.single()
         assertEquals(NetworkOutcome.FAILED, end.outcome)
         assertEquals(200, end.status)
-        assertTrue("received ${end.responseBytes}", end.responseBytes in 1 until BIG)
+        assertTrue("received ${end.responseBytes}", end.responseBytes!! in 1 until BIG)
     }
 
     @Test
@@ -144,7 +146,7 @@ class NetworkGatewayTest {
 
         val end = events.single()
         assertEquals(NetworkOutcome.FAILED, end.outcome)
-        assertTrue("sent ${end.requestBytes}", end.requestBytes in 1 until HUGE)
+        assertTrue("sent ${end.requestBytes}", end.requestBytes!! in 1 until HUGE)
     }
 
     @Test
@@ -157,6 +159,21 @@ class NetworkGatewayTest {
         assertEquals(5L, events.single().requestBytes)
     }
 
+    // The bytes that came over the network, before OkHttp unzipped them for the caller.
+    @Test
+    fun aGzippedResponseCountsItsCompressedBytes() {
+        policy.setLocalServers(listOf("127.0.0.1"))
+        val text = "kestrel ".repeat(1_000)
+        val zipped = Buffer().also { buffer -> GzipSink(buffer).buffer().use { it.writeUtf8(text) } }
+        val zippedSize = zipped.size
+        server.enqueue(MockResponse.Builder().addHeader("Content-Encoding", "gzip").body(zipped).build())
+
+        assertEquals(200 to text, execute(Request.Builder().url(serverUrl("/v1/models")).build()))
+
+        assertEquals(zippedSize, events.single().responseBytes)
+        assertTrue(zippedSize < text.length)
+    }
+
     @Test
     fun blocksHostsOutsideTheAllowlistBeforeConnecting() {
         val request = Request.Builder().url("https://tracker.example.net/collect".toHttpUrl()).build()
@@ -164,7 +181,7 @@ class NetworkGatewayTest {
         val error = assertThrows(BlockedRequestException::class.java) { execute(request) }
 
         assertEquals("tracker.example.net is not on the allowlist", error.message)
-        assertEquals(NetworkEvent("GET", "tracker.example.net", "/collect", 0, 0, outcome = NetworkOutcome.STARTED), starts.single())
+        assertEquals(NetworkEvent("GET", "tracker.example.net", "/collect", null, null, outcome = NetworkOutcome.RUNNING), starts.single())
         val event = events.single()
         assertEquals(NetworkOutcome.BLOCKED, event.outcome)
         assertEquals("tracker.example.net is not on the allowlist", event.detail)

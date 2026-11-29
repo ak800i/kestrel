@@ -10,6 +10,10 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -37,7 +41,10 @@ data class LogEntry<T>(val id: Long, val timestampMillis: Long, val event: T)
  *
  * A request's network entry is written when the request starts ([startNetwork]), marked open, and completed when it
  * ends ([finishNetwork]); [closeUnfinished] marks the entries that an earlier process left open as unfinished (design D14
- * of sub-project 6; plan 6D). All three take their turns under [order] too.
+ * of sub-project 6; plan 6D). All three take their turns under [order] too. Only [dev.kestrel.privacy.network.NetworkLogWriter]
+ * starts and finishes entries, because a start's ID must reach its end even when the request's caller is cancelled.
+ *
+ * [changes] counts the changes of the logs, so that a page that shows them can read them again.
  */
 class LogStore(
     private val dao: LogDao,
@@ -55,26 +62,33 @@ class LogStore(
     // that holds [order] reads or changes it, so that a start's insert and its ID are one step for closeUnfinished.
     private val startedHere = mutableSetOf<Long>()
 
-    suspend fun append(event: ActivityEvent) =
-        order.withLock { withContext(dispatcher) { append(ACTIVITY, ActivityEvent.serializer(), event) } }
+    private val changeCount = MutableStateFlow(0L)
+
+    /** Grows after each write or deletion of the logs through this store, "delete history" included. */
+    val changes: StateFlow<Long> = changeCount.asStateFlow()
+
+    suspend fun append(event: ActivityEvent) {
+        order.withLock { withContext(dispatcher) { insert(ACTIVITY, ActivityEvent.serializer(), event) } }
+    }
 
     /**
      * Appends [event] in [scope], for a caller that cannot wait: it takes its turn under [order] before this returns,
      * so that it is written in the order of the calls, before a deletion of the history that is asked for later.
      */
-    fun post(event: ActivityEvent, scope: CoroutineScope): Job = scope.launch(start = CoroutineStart.UNDISPATCHED) { append(event) }
+    fun post(event: ActivityEvent, scope: CoroutineScope): Job = scope.launch(TURN_ON_CALLER, CoroutineStart.UNDISPATCHED) { append(event) }
 
     /**
      * Runs [block] in its turn under [order], as "delete history" does (design 9.7 of sub-project 7): after every
-     * append that asked before it, and before every append that asks while it runs.
+     * append that asked before it, and before every append that asks while it runs. [changes] grows after it, because
+     * the block may change the logs.
      */
-    suspend fun <T> inOrder(block: suspend () -> T): T = order.withLock { block() }
+    suspend fun <T> inOrder(block: suspend () -> T): T = order.withLock { block() }.also { changed() }
 
     /**
      * Writes a request's network entry when the request starts, at the start's time and marked open, in its turn under
      * [order], and returns its ID for [finishNetwork].
      */
-    suspend fun startNetwork(event: NetworkEvent): Long =
+    internal suspend fun startNetwork(event: NetworkEvent): Long =
         order.withLock {
             withContext(dispatcher) { insert(NETWORK, NetworkEvent.serializer(), event, open = true).also { startedHere += it } }
         }
@@ -83,10 +97,10 @@ class LogStore(
      * Completes the network entry [id] with the request's end, which keeps the start's time. An entry that is gone, because
      * "delete history" or the purge removed it while the request ran, stays gone.
      */
-    suspend fun finishNetwork(id: Long, event: NetworkEvent): Unit =
+    internal suspend fun finishNetwork(id: Long, event: NetworkEvent): Unit =
         order.withLock {
             withContext(dispatcher) {
-                dao.replace(id, seal(NETWORK, NetworkEvent.serializer(), event), open = false)
+                if (dao.replace(id, seal(NETWORK, NetworkEvent.serializer(), event), open = false) > 0) changed()
                 startedHere -= id
             }
         }
@@ -117,6 +131,7 @@ class LogStore(
                 closed to unreadable
             }
         }
+        if (closed + unreadable > 0) changed()
         withContext(dispatcher) { noteUnreadable(NETWORK, unreadable) }
         return closed
     }
@@ -135,6 +150,7 @@ class LogStore(
         val now = clock()
         lastPurgeMillis = now
         dao.deleteOutside(oldestMillis = now - RETENTION_MILLIS, newestMillis = now + FUTURE_TOLERANCE_MILLIS)
+            .also { if (it > 0) changed() }
     }
 
     /**
@@ -230,19 +246,20 @@ class LogStore(
     private fun isoTime(millis: Long) = Instant.ofEpochMilli(millis).toString()
 
     /** "Delete history" wipes both logs (design spec, section 13.5), in its turn under [order]. */
-    suspend fun deleteHistory(): Int = order.withLock { withContext(dispatcher) { dao.deleteAll() } }
-
-    private suspend fun <T> append(log: String, serializer: KSerializer<T>, event: T) {
-        insert(log, serializer, event, open = false)
-    }
+    suspend fun deleteHistory(): Int = order.withLock { withContext(dispatcher) { dao.deleteAll() } }.also { changed() }
 
     /** Writes [event] at the clock's time, purging first once an hour, and returns the entry's ID. */
-    private suspend fun <T> insert(log: String, serializer: KSerializer<T>, event: T, open: Boolean): Long {
+    private suspend fun <T> insert(log: String, serializer: KSerializer<T>, event: T, open: Boolean = false): Long {
         val now = clock()
         val lastPurge = lastPurgeMillis
         // After the clock went back, the interval check alone would wait until the clock caught up again.
         if (lastPurge == null || now < lastPurge || now - lastPurge >= PURGE_INTERVAL_MILLIS) purgeExpired()
         return dao.insert(LogEntryRow(log = log, timestampMillis = now, payload = seal(log, serializer, event), open = open))
+            .also { changed() }
+    }
+
+    private fun changed() {
+        changeCount.update { it + 1 }
     }
 
     private fun <T> seal(log: String, serializer: KSerializer<T>, event: T): ByteArray =
@@ -272,7 +289,7 @@ class LogStore(
     /** The activity log says how many unreadable entries of [log] were deleted. */
     private suspend fun noteUnreadable(log: String, unreadable: Int) {
         if (unreadable > 0) {
-            order.withLock { append(ACTIVITY, ActivityEvent.serializer(), ActivityEvent(ActivityKind.ERROR, "Deleted $unreadable unreadable $log log entries")) }
+            order.withLock { insert(ACTIVITY, ActivityEvent.serializer(), ActivityEvent(ActivityKind.ERROR, "Deleted $unreadable unreadable $log log entries")) }
         }
     }
 
@@ -304,5 +321,12 @@ class LogStore(
         const val EXPORT_PAGE = 100
         private const val ACTIVITY = "activity"
         private const val NETWORK = "network"
+
+        /**
+         * The dispatcher of a write that takes its turn on its caller's thread ([post], and the network log's writer):
+         * it is never the store's, so that the write's work always moves to the store's dispatcher, also from a scope
+         * that has the same dispatcher, where a coroutine's [withContext] would stay on the caller's thread.
+         */
+        internal val TURN_ON_CALLER: CoroutineDispatcher = Dispatchers.Unconfined
     }
 }

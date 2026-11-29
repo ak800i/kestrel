@@ -212,8 +212,8 @@ class SettingsAppTest {
         )
         data.network = listOf(
             LogEntry(5, 5_000, NetworkEvent("POST", "api.example.com", "/v1/chat", 2_048, 512, 200, NetworkOutcome.COMPLETED, durationMillis = 350)),
-            LogEntry(4, 4_000, NetworkEvent("POST", "api.example.com", "/v1/stream", 0, 0, outcome = NetworkOutcome.STARTED)),
-            LogEntry(3, 3_000, NetworkEvent("GET", "api.example.com", "/v1/models", 0, 0, outcome = NetworkOutcome.UNFINISHED)),
+            LogEntry(4, 4_000, NetworkEvent("POST", "api.example.com", "/v1/stream", null, null, outcome = NetworkOutcome.RUNNING)),
+            LogEntry(3, 3_000, NetworkEvent("GET", "api.example.com", "/v1/models", null, null, outcome = NetworkOutcome.UNFINISHED)),
         )
         show(NOTHING_SET_UP)
 
@@ -234,11 +234,39 @@ class SettingsAppTest {
             text(R.string.log_network_millis, 350L),
         )
         compose.onNodeWithText(sizes).assertIsDisplayed()
-        compose.onNodeWithText(text(R.string.log_outcome_started)).assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.log_outcome_running)).assertIsDisplayed()
         compose.onNodeWithText(text(R.string.log_outcome_unfinished)).assertIsDisplayed()
+        // The running and the unfinished request were not measured, so only the completed one says what it sent.
+        compose.onAllNodesWithText(sentPrefix(), substring = true).assertCountEquals(1)
         compose.onNodeWithText(text(R.string.logs_export)).performClick()
         assertEquals(1, exports)
     }
+
+    // Design D14 of sub-project 6: the page reads the log again when it changes, so a request's card follows it to its end.
+    @Test
+    fun theNetworkPageFollowsARequestToItsEnd() {
+        val running = NetworkEvent("POST", "api.example.com", "/v1/chat", null, null, outcome = NetworkOutcome.RUNNING)
+        data.network = listOf(LogEntry(1, 1_000, running))
+        show(NOTHING_SET_UP)
+        openFromHome(R.string.settings_network_log)
+        compose.onNodeWithText(text(R.string.log_outcome_running)).assertIsDisplayed()
+
+        data.network = listOf(LogEntry(1, 1_000, running.copy(requestBytes = 2_048, responseBytes = 512, status = 200, outcome = NetworkOutcome.COMPLETED, durationMillis = 12_345)))
+        data.logChanges.value++
+
+        compose.waitUntil(5_000) { compose.onAllNodesWithText(text(R.string.log_outcome_completed)).fetchSemanticsNodes().isNotEmpty() }
+        compose.onAllNodesWithText(text(R.string.log_outcome_running)).assertCountEquals(0)
+        val sizes = text(
+            R.string.log_network_sizes_in,
+            Formatter.formatShortFileSize(compose.activity, 2_048),
+            Formatter.formatShortFileSize(compose.activity, 512),
+            text(R.string.log_network_seconds, 12L),
+        )
+        compose.onNodeWithText(sizes).assertIsDisplayed()
+    }
+
+    /** The start of the sizes line, before its first size. */
+    private fun sentPrefix(): String = text(R.string.log_network_sizes, "\u0000", "").substringBefore("\u0000")
 
     @Test
     fun deleteHistoryAsksFirst() {
@@ -1030,11 +1058,14 @@ class SettingsAppTest {
 
         override suspend fun networkLog() = network
 
+        override val logChanges = MutableStateFlow(0L)
+
         override suspend fun deleteHistory(): HistoryDeletion {
             deletions++
             if (deletion == HistoryDeletion.DELETED) {
                 activity = emptyList()
                 network = emptyList()
+                logChanges.value++
             }
             return deletion
         }

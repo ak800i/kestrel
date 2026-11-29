@@ -71,7 +71,7 @@
     <string name="log_outcome_completed">Completed</string>
     <string name="log_outcome_failed">Failed</string>
     <string name="log_outcome_blocked">Blocked</string>
-    <string name="log_outcome_started">Running</string>
+    <string name="log_outcome_running">Running</string>
     <string name="log_outcome_unfinished">Unfinished: Kestrel\'s process ended during the request</string>
     <string name="log_task">Task %1$s</string>
     <string name="log_network_sizes">Sent %1$s, received %2$s</string>
