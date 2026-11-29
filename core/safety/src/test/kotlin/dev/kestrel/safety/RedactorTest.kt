@@ -9,15 +9,26 @@ class RedactorTest {
     private fun redactor() = Redactor(Vault())
 
     // A screen of one text per line, each on a visual line of its own unless [visual] gives the lines' visual lines, and
-    // each of the role that [roles] gives (plain text unless it says otherwise).
-    private fun lines(texts: List<String>, visual: (Int) -> Int = { it }, roles: (Int) -> ScreenLine.Role = { ScreenLine.Role.TEXT }): List<ScreenLine> =
-        texts.mapIndexed { index, text -> ScreenLine(listOf(ScreenLine.Part(text, roles(index))), visual(index)) }
+    // each of the role that [roles] gives (plain text unless it says otherwise). The lines are [interactive] or not, and
+    // a line stands right after the line before it on its visual line when [adjacent] says so.
+    private fun lines(
+        texts: List<String>,
+        visual: (Int) -> Int = { it },
+        roles: (Int) -> ScreenLine.Role = { ScreenLine.Role.TEXT },
+        interactive: Boolean = false,
+        adjacent: Boolean = true,
+    ): List<ScreenLine> = texts.mapIndexed { index, text ->
+        val next = adjacent && index > 0 && visual(index - 1) == visual(index)
+        ScreenLine(listOf(ScreenLine.Part(text, roles(index))), visual(index), interactive = interactive, adjacent = next)
+    }
 
     private fun Redactor.screened(
         texts: List<String>,
         roles: (Int) -> ScreenLine.Role = { ScreenLine.Role.TEXT },
+        interactive: Boolean = false,
+        adjacent: Boolean = true,
         visual: (Int) -> Int = { it },
-    ): List<String> = screen(lines(texts, visual, roles)).lines.map { it.single() }
+    ): List<String> = screen(lines(texts, visual, roles, interactive, adjacent)).lines.map { it.single() }
 
     private fun Redactor.screened(vararg texts: String): List<String> = screened(texts.toList())
 
@@ -266,7 +277,15 @@ class RedactorTest {
         val minutes = (0..55 step 5).map { "%02d".format(it) }
         assertEquals(minutes, redactor().screened(minutes) { it / 4 })
         val years = (1900..2100).map(Int::toString)
-        assertEquals(years, redactor().screened(years, { ScreenLine.Role.CONTROL }) { it / 4 })
+        // Rows of four cells, 2023 to 2026 among them, whose 16 digits pass the Luhn check.
+        assertEquals(years, redactor().screened(years, { ScreenLine.Role.CONTROL }, interactive = true) { (it + 1) / 4 })
+        // Re-check of the tenth safety fix, R1: year tabs whose texts are a clickable layout's children, and a chart's
+        // axis labels far apart, never join, while a clickable row's own four texts are one card.
+        val tabs = (2023..2026).map(Int::toString)
+        assertEquals(tabs, redactor().screened(tabs, interactive = true) { 0 })
+        assertEquals(tabs, redactor().screened(tabs, adjacent = false) { 0 })
+        val row = ScreenLine(listOf("4111", "1111", "1111", "1111").map { ScreenLine.Part(it) }, 0, interactive = true)
+        assertEquals(List(4) { "[CARD_1]" }, redactor().screen(listOf(row)).lines.single())
         val amounts = listOf("1250", "3400", "780", "12500", "2200", "990", "4150", "1875", "600", "3300")
         assertEquals(amounts, redactor().screened(amounts))
         // A 1-digit first part never joins, also where the joined digits would pass the Luhn check ("7411111111111111").

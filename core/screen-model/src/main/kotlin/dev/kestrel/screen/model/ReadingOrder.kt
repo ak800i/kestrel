@@ -47,6 +47,14 @@ object ReadingOrder {
             maxOf(previous.height, next.height) * 2 <= height * 3 && abs(next.left - previous.left) <= height
     }
 
+    /**
+     * Whether [next] stands right after [previous] on one visual line, as the groups of one number do, also as separate
+     * boxes or elements: the horizontal gap between them is at most the smaller one's height, about one line's height.
+     * The labels of a chart's axis, a table's spread headers or widely spaced tabs stand further apart. This is the one
+     * gap rule by which a card that several texts split joins them (spec 12.6).
+     */
+    fun adjacent(previous: IntRect, next: IntRect): Boolean = next.left - previous.right <= minOf(previous.height, next.height)
+
     // The centres compared at twice their size, so that no division rounds them.
     private fun joins(box: IntRect, bandTop: Int, bandBottom: Int): Boolean =
         box.top + box.bottom in bandTop * 2..bandBottom * 2 && bandTop + bandBottom in box.top * 2..box.bottom * 2

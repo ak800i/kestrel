@@ -158,13 +158,14 @@ class ObservationBuilderTest {
         assertEquals(listOf(false, false, true, false), observation.table.entries.map { it.redacted })
     }
 
-    // Re-check of the ninth safety fix, H1 and H5: a year picker's clickable cells and a column of amounts never join into
-    // a card, and a keypad's keys below "Enter PIN" are no code, so the vault keeps none of their digits.
+    // Re-checks of the ninth and tenth safety fixes, H1, H5 and R1: a year picker's clickable cells, in rows whose 16
+    // digits pass the Luhn check, and a column of amounts never join into a card, and a keypad's keys below "Enter PIN"
+    // are no code, so the vault keeps none of their digits.
     @Test
     fun aYearPickerAColumnOfAmountsAndAKeypadStayReadable() {
         val years = TestTree()
-        for ((index, year) in (2014..2037).withIndex()) {
-            years.add(400 + index / 3 * 120, year.toString(), clickable = true, left = index % 3 * 300, right = index % 3 * 300 + 250)
+        for ((index, year) in (2015..2038).withIndex()) {
+            years.add(400 + index / 4 * 120, year.toString(), clickable = true, left = index % 4 * 260, right = index % 4 * 260 + 250)
         }
         val amounts = listOf("1250", "3400", "780", "12500", "2200", "990", "4150", "1875", "600", "3300")
         amounts.forEachIndexed { index, amount -> years.add(1500 + index * 120, amount, left = 600, right = 1000) }
@@ -172,7 +173,7 @@ class ObservationBuilderTest {
         val text = builder.build(ObservationInput(1, years.snapshot(), "Calendar")).text
 
         assertFalse(text, "[CARD" in text)
-        ((2014..2037).map(Int::toString) + amounts).forEach { assertTrue(it, "\"$it\"" in text) }
+        ((2015..2038).map(Int::toString) + amounts).forEach { assertTrue(it, "\"$it\"" in text) }
         val redactor = Redactor(Vault())
         val keypad = TestTree()
         keypad.add(400, "Enter PIN")
@@ -184,6 +185,32 @@ class ObservationBuilderTest {
 
         assertFalse(pin, "[OTP" in pin)
         assertTrue(redactor.vault.isEmpty)
+    }
+
+    // Re-check of the tenth safety fix, R1: year tabs that are clickable layouts with a text inside, and a chart's axis
+    // labels that OCR reads far apart, never join into a card (2023 to 2026 pass the Luhn check), while a card that four
+    // texts close to each other split is still one card.
+    @Test
+    fun yearTabsAndAxisLabelsStayButACardSplitIntoCloseTextsIsOneCard() {
+        val redactor = Redactor(Vault())
+        val tabs = TestTree()
+        for ((index, year) in (2023..2026).withIndex()) {
+            val tab = tabs.add(300, clickable = true, className = "android.widget.LinearLayout", left = index * 270, right = index * 270 + 260, height = 120)
+            tabs.add(330, year.toString(), parent = tab, left = index * 270 + 60, right = index * 270 + 200, height = 60)
+        }
+        val axis = (2023..2026).mapIndexed { index, year -> OcrLine(year.toString(), IntRect(100 + index * 250, 1800, 180 + index * 250, 1830), 0.9) }
+
+        val text = ObservationBuilder(redactor, AgentFreeApps(), Quoting.OFF).build(ObservationInput(1, tabs.snapshot(), "Bank", ocr = axis)).text
+
+        (2023..2026).forEach { year -> assertEquals(text, 2, Regex("\"$year\"").findAll(text).count()) }
+        assertTrue(redactor.vault.isEmpty)
+        val card = TestTree()
+        listOf("4111", "1111", "1111", "1111").forEachIndexed { index, group -> card.add(800, group, left = 40 + index * 200, right = 40 + index * 200 + 180) }
+
+        val observation = builder.build(ObservationInput(1, card.snapshot(), "Bank"))
+
+        assertEquals(List(4) { true }, observation.table.entries.map { it.redacted })
+        assertFalse(observation.text, "1111" in observation.text)
     }
 
     // Re-check of the eighth safety fix, G2: a known code in fields whose names are a hint "0" or a description "Digit n"

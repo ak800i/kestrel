@@ -138,9 +138,15 @@ class ObservationBuilder(
         val redaction = redactor.screen(
             pass.sources.mapIndexed { position, source ->
                 if (source.element != null) {
-                    ScreenLine(lineTexts.getValue(source.element).parts(quoting::clean), pass.visualLine(position), pass.context(position))
+                    ScreenLine(
+                        lineTexts.getValue(source.element).parts(quoting::clean), pass.visualLine(position), pass.context(position),
+                        interactive = interactive(snapshot, source.element), adjacent = pass.adjacent(position),
+                    )
                 } else {
-                    ScreenLine(listOf(ScreenLine.Part(quoting.clean(ocr[source.ocr!!].first.text))), pass.visualLine(position), continues = pass.continues(position))
+                    ScreenLine(
+                        listOf(ScreenLine.Part(quoting.clean(ocr[source.ocr!!].first.text))), pass.visualLine(position),
+                        continues = pass.continues(position), adjacent = pass.adjacent(position),
+                    )
                 }
             } + copies.mapIndexed { index, copy ->
                 ScreenLine(listOf(ScreenLine.Part(quoting.clean(copy.text), ScreenLine.Role.ASIDE)), pass.visualLineCount + index)
@@ -442,6 +448,20 @@ class ObservationBuilder(
     private fun hidden(packageName: String?): Boolean = agentFree.isAgentFree(packageName) || packageName == AgentFreeApps.PLAY_SERVICES
 
     private fun isSystemUi(window: WindowSummary): Boolean = window.packageName == SystemUiParts.SYSTEM_UI
+
+    /**
+     * Whether the element at [index] is interactive for the redactor (spec 12.6): it is clickable, long-clickable or
+     * editable, or an ancestor receives its click, as a tab's or a chip's clickable layout does for the text inside it.
+     * A clickable container of screen size receives no click of its own (it only stops touches), so it does not count.
+     */
+    private fun interactive(snapshot: ScreenSnapshot, index: Int): Boolean {
+        val element = snapshot.elements[index]
+        if (element.clickable || element.longClickable || element.editable) return true
+        return ScreenTree.ancestors(snapshot, index).any { ancestor ->
+            val parent = snapshot.elements[ancestor]
+            (parent.clickable || parent.longClickable) && !screenSized(snapshot, parent)
+        }
+    }
 
     /** Whether [element] covers at least three quarters of its window's visible area, as a screen's root or a fragment's does. */
     private fun screenSized(snapshot: ScreenSnapshot, element: ScreenElement): Boolean {

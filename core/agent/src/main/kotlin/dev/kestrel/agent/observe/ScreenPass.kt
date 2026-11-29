@@ -16,8 +16,9 @@ import dev.kestrel.screen.model.ScreenTree
  * so they are read in one sequence, whatever order the observation shows them in.
  *
  * For each line of the pass it gives its visual line, the row that holds an element's line ([rows]: the clickable elements
- * that took their descendants' texts), which is its context for the codes' keywords, and whether an OCR line continues the
- * line before it as the next line of a wrapped paragraph ([ReadingOrder.continues]).
+ * that took their descendants' texts), which is its context for the codes' keywords, whether an OCR line continues the
+ * line before it as the next line of a wrapped paragraph ([ReadingOrder.continues]), and whether a line stands right
+ * after the line before it on the same visual line ([ReadingOrder.adjacent]).
  */
 internal class ScreenPass(
     private val snapshot: ScreenSnapshot,
@@ -76,6 +77,12 @@ internal class ScreenPass(
         val source = sources[position]
         val previous = sources.getOrNull(position - 1) ?: return false
         return source.ocr != null && previous.ocr != null && ReadingOrder.continues(previous.bounds, source.bounds)
+    }
+
+    /** Whether the line at [position] stands right after the line before it on the same visual line ([ReadingOrder.adjacent]). */
+    fun adjacent(position: Int): Boolean {
+        val previous = sources.getOrNull(position - 1) ?: return false
+        return visualLines[position - 1] == visualLines[position] && ReadingOrder.adjacent(previous.bounds, sources[position].bounds)
     }
 
     override fun toString(): String = "ScreenPass(lines=${sources.size})"

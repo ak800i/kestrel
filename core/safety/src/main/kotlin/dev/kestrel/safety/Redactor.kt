@@ -18,8 +18,9 @@ import dev.kestrel.commands.text.Plain
  *   of gaps ([CARD_GAP_CHARS], which add the dot, slash, brackets, middle dot and bullet), every window from a group's
  *   start to a group's end with 13 to 19 digits that pass the Luhn check, overlapping windows as one card; a JMBG
  *   ([JMBG]) as 13 digits that its control rule proves, which only the texts of a screen may split. A number joins
- *   several texts only where the screen's structure lets it ([Joined.joins]: texts that are no control or field, side by
- *   side on one visual line) and only when its groups have the sizes of the rule's groups ([DigitRule.joinedGroups]).
+ *   several texts only where the screen's structure lets it ([Joined.joins]: plain texts inside one line, or on lines
+ *   that stand right after one another and are not interactive) and only when its groups have the sizes of the rule's
+ *   groups ([DigitRule.joinedGroups]).
  * - **A code**, a short group found near a keyword, splits only at one space or dash ([CODE_GAP]), never a line break,
  *   and so does the rule that makes a code part of a longer number ([CODE_CHARS]), because the model reads a code alone
  *   on its line.
@@ -187,11 +188,20 @@ internal object Gaps {
  * One line of a screen for the redactor's one pass ([Redactor.screen]; spec 12.6): an element's line of the observation
  * or an OCR box, given in the screen's one reading order (`ReadingOrder` of `:core:screen-model`). [visualLine] numbers
  * the visual line on which it stands, which the lines of one visual line share; [context] holds the indices of the other
- * lines whose keywords count for its codes, such as the row that holds it; and [continues] says that it goes on from the
- * line before it as the next line of one wrapped paragraph does (`ReadingOrder.continues`). The visual lines are numbered
- * from 0 in reading order.
+ * lines whose keywords count for its codes, such as the row that holds it; [continues] says that it goes on from the
+ * line before it as the next line of one wrapped paragraph does (`ReadingOrder.continues`); [interactive] says that its
+ * element, or an ancestor that receives its click, is clickable or editable; and [adjacent] says that it stands right
+ * after the line before it on the same visual line (`ReadingOrder.adjacent`). The visual lines are numbered from 0 in
+ * reading order.
  */
-class ScreenLine(val parts: List<Part>, val visualLine: Int, val context: List<Int> = emptyList(), val continues: Boolean = false) {
+class ScreenLine(
+    val parts: List<Part>,
+    val visualLine: Int,
+    val context: List<Int> = emptyList(),
+    val continues: Boolean = false,
+    val interactive: Boolean = false,
+    val adjacent: Boolean = false,
+) {
     /** A text of the line and its [role] on the screen. */
     class Part(val text: String, val role: Role = Role.TEXT) {
         /** Whether the screen shows the text as the line's content. */
@@ -205,7 +215,10 @@ class ScreenLine(val parts: List<Part>, val visualLine: Int, val context: List<I
      * whether it is interactive.
      */
     enum class Role {
-        /** A text that the screen shows and that is not interactive: a label of a text element, a row's texts, an OCR box. */
+        /**
+         * A text that the screen shows and that is no control's own label or field's value: the label of a text element,
+         * a row's texts (also a clickable row's, whose line is [ScreenLine.interactive]), an OCR box.
+         */
         TEXT,
 
         /** An editable field's value. */
@@ -238,8 +251,9 @@ class ScreenLine(val parts: List<Part>, val visualLine: Int, val context: List<I
  * A screen's texts go through one pass ([screen]): every rule reads them joined by line breaks ([Joined]), the texts that
  * the screen shows in their reading order first, so that a secret that several elements or OCR boxes split is found, and
  * each match maps back to the texts by its position. Each rule says which joints between texts it crosses: an exact
- * value and a table IBAN cross any; a card and a JMBG cross one only between texts that are not interactive, side by
- * side on one visual line ([Joined.joins]), with groups of a card's sizes; a token crosses only the joint of a wrapped
+ * value and a table IBAN cross any; a card and a JMBG cross one only between plain texts inside one line, or on lines
+ * that stand right after one another on a visual line and are not interactive ([Joined.joins]), with groups of a card's
+ * sizes; a token crosses only the joint of a wrapped
  * paragraph; a code crosses none, but a row of fields or texts that show one character each is read as one code
  * ([codeRows]). There is no second rule for a single text: [redact] is the pass over one line of one text.
  */
@@ -625,26 +639,32 @@ internal class Joined(private val lines: List<ScreenLine>, prepare: (String) -> 
     /** How many visual lines the lines stand on. */
     val visualLineCount: Int = (lines.maxOfOrNull { it.visualLine } ?: -1) + 1
 
-    // For each text, the run of texts that a checksummed number may join it to: the texts that the screen shows, that are
-    // not interactive, side by side on one visual line. Every other text has a run of its own.
+    // For each text, the run of texts that a checksummed number may join it to: the plain texts of one line, and those of
+    // lines that stand right after one another on a visual line when no such line is interactive. Every other text has a
+    // run of its own.
     private val joinRuns = IntArray(slots.size).also { runs ->
         var next = 0
         for (text in slots.indices) {
-            val joinable = role(text) == ScreenLine.Role.TEXT
-            val continued = joinable && text > 0 && role(text - 1) == ScreenLine.Role.TEXT &&
-                visualLine(slots[text].line) == visualLine(slots[text - 1].line)
+            val continued = text > 0 && role(text) == ScreenLine.Role.TEXT && role(text - 1) == ScreenLine.Role.TEXT &&
+                joinable(slots[text - 1].line, slots[text].line)
             runs[text] = if (continued) runs[text - 1] else next++
         }
     }
+
+    // Whether texts of the lines [before] and [after], one right after the other, may join: inside one line, or from a
+    // line that is not interactive to the next one, which stands right after it and is not interactive either.
+    private fun joinable(before: Int, after: Int): Boolean =
+        before == after || (after == before + 1 && lines[after].adjacent && !lines[after].interactive && !lines[before].interactive)
 
     /** The role of [text] on the screen. */
     fun role(text: Int): ScreenLine.Role = lines[slots[text].line].parts[slots[text].part].role
 
     /**
-     * Whether a number that a checksum proves may join the texts [from] and [to] (spec 12.6): both are texts that the
-     * screen shows and that are not interactive (no field's value, no control's label), with only such texts between
-     * them, side by side on one visual line. So a column of numbers, a picker's clickable cells and a field's value never
-     * join into a card, while a card that a row of texts or OCR boxes splits does.
+     * Whether a number that a checksum proves may join the texts [from] and [to] (spec 12.6): both are plain texts that
+     * the screen shows, with only such texts between them, either inside one line (such as a clickable row's texts) or on
+     * lines that stand right after one another on one visual line ([ScreenLine.adjacent]) and are not interactive. So a
+     * column of numbers, a row of tabs or picker cells, a chart's spread axis labels and a field's value never join into
+     * a card, while a card that a row's texts or a row of close texts or OCR boxes splits does.
      */
     fun joins(from: Int, to: Int): Boolean = joinRuns[from] == joinRuns[to]
 
