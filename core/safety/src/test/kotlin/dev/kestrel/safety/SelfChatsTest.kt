@@ -401,6 +401,10 @@ class SelfChatsTest {
         assertFalse(recognise(mail("to" to "x!owner@example.com"), active = gmail))
         assertFalse(recognise(mail("to" to "x\u200Bowner@example.com"), active = gmail))
         assertTrue(recognise(mail("to" to "Owner <owner@example.com>"), active = gmail))
-        assertTrue(recognise(mail("to" to "owner\u200B@example.com;\u2002owner@example.com"), active = gmail))
+        // Re-check of the second safety fix, M3: an address with a hidden character is not the address that the owner
+        // set, so the send is no self-send, and the owner is asked.
+        assertFalse(recognise(mail("to" to "owner\u200B@example.com;\u2002owner@example.com"), active = gmail))
+        assertFalse(recognise(mail("to" to "owner@example.com\uFE0F"), active = gmail))
+        assertTrue(recognise(mail("to" to "owner@example.com;\u2002<owner@example.com>"), active = gmail))
     }
 }

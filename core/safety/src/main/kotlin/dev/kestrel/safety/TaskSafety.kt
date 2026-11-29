@@ -59,13 +59,14 @@ data class TaskSafety(
 
     /**
      * [text] with every vault value of [secrets] replaced by the words for its kind, matched as the redactor matches a
-     * known value, with or without a space of any width or a dash between its characters (design D14; review 2 I3). A
+     * known value, in [text]'s plain form: with or without a space of any width, a line break or a dash between its
+     * characters, and with hidden characters among them, which the model never sees (design D14; review 2 I3). A
      * question and the completion check compare texts in this form, so neither ever holds the value itself.
      */
     fun hide(text: String): String {
         var result = text
         for ((value, words) in secrets.entries.sortedByDescending { it.key.length }) {
-            val compact = value.filterNot(Gaps::isGap)
+            val compact = Normalizer.visible(value).filterNot(Gaps::isGap)
             if (compact.isEmpty()) continue
             val pattern = Regex(compact.map { Regex.escape(it.toString()) }.joinToString("${Gaps.GAP}?"), RegexOption.IGNORE_CASE)
             result = Gaps.replace(result, pattern) { words }

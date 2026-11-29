@@ -194,17 +194,20 @@ object SelfChats {
     }
 
     private fun toOwner(path: String, parameters: List<Pair<String, String>>, mine: Set<String>): Boolean {
-        val recipients = path.split(',').toMutableList()
+        val recipients = mutableListOf(path)
         for ((encodedName, encodedValue) in parameters) {
             val name = LinkCheck.decode(encodedName, plusIsSpace = false)?.lowercase() ?: return false
             val value = LinkCheck.decode(encodedValue, plusIsSpace = false) ?: return false
             when {
-                RecipientField.named(name) != null -> recipients += value.split(',')
+                RecipientField.named(name) != null -> recipients += value
                 name == "subject" || name == "body" -> Unit
                 else -> return false
             }
         }
-        val addresses = recipients.map { it.trim() }.filter { it.isNotEmpty() }
-        return addresses.isNotEmpty() && addresses.all { EmailRecipients.EMAIL.matches(it) && it.lowercase() in mine }
+        // The one address rule of the recipient fields; a link names no one by a name, so a part with a name fails.
+        val parts = recipients.flatMap { EmailRecipients.parts(it) ?: return false }
+        if (parts.any { it.named }) return false
+        val addresses = parts.flatMap { it.addresses }
+        return addresses.isNotEmpty() && addresses.all { it.lowercase() in mine }
     }
 }

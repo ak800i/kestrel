@@ -65,11 +65,14 @@ object EmergencyGuard {
 
     /**
      * Whether the number field [element] shows [text] as a number: the field with the view ID `digits` with any text,
-     * and another text field only with a digit, `*` or `#`, so that a name in the phone app's search box counts as none.
+     * and another text field only with a digit of any script ([Normalizer.asciiDigit]), `*` or `#` (also full-width), as
+     * [PhoneNumbers.dialable] reads them, so that a name in the phone app's search box counts as none.
      */
     fun showsNumber(element: ScreenElement, text: String?): Boolean {
         if (text.isNullOrBlank() || !isNumberField(element)) return false
-        return element.viewId?.endsWith(DIGITS) == true || text.any { it.isDigit() || it == '*' || it == '#' }
+        return element.viewId?.endsWith(DIGITS) == true || text.codePoints().anyMatch { point ->
+            Normalizer.asciiDigit(point) != null || Normalizer.halfWidth(point).let { it == '*'.code || it == '#'.code }
+        }
     }
 
     /**

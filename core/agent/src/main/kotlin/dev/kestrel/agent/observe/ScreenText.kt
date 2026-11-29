@@ -25,10 +25,11 @@ object ScreenText {
     )
 
     /**
-     * `\` becomes `\\`, `"` becomes `\"`, every line break (LF, CR, CR LF, U+2028, U+2029) becomes `\n` and a tab a
-     * space; every other hidden character ([Normalizer.isHidden]: control characters, format characters such as the
-     * zero-width characters, the bidirectional controls and the Unicode tags, private-use characters and datamarking's
-     * mark) is removed, as the fold removes it.
+     * `\` becomes `\\`, `"` becomes `\"`, every line break ([Normalizer.isLineBreak]: LF, CR, CR LF, U+2028, U+2029)
+     * becomes `\n` and a tab a space; every other hidden character ([Normalizer.isHidden]: control characters, format
+     * characters such as the zero-width characters, the bidirectional controls and the Unicode tags, the other
+     * default-ignorable code points such as the variation selectors, private-use characters and datamarking's mark) is
+     * removed, as the fold removes it.
      */
     fun escape(text: String): String {
         val out = StringBuilder(text.length + 8)
@@ -43,7 +44,7 @@ object ScreenText {
                     out.append("\\n")
                     if (text.getOrNull(index + 1) == '\n') index++
                 }
-                point == '\n'.code || point == 0x2028 || point == 0x2029 -> out.append("\\n")
+                Normalizer.isLineBreak(point) -> out.append("\\n")
                 point == '\t'.code -> out.append(' ')
                 Normalizer.isHidden(point) -> Unit
                 else -> out.appendCodePoint(point)

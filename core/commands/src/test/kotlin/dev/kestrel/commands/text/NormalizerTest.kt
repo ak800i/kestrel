@@ -157,13 +157,36 @@ class NormalizerTest {
         assertEquals("Emergency", Normalizer.visible("Em\u200Ber\uDB40\uDC41g\u02C6en\u202Ecy"))
     }
 
-    // Review of plan 6C Task 1, M2: one set of separators, which the redactor reads too.
+    // Re-check of the second safety fix, M1: every default-ignorable code point renders as nothing, so it is hidden, but
+    // the Hangul fillers, which show as blanks, are separators.
     @Test
-    fun everySeparatorBecomesAPlainSpaceInPlace() {
+    fun everyDefaultIgnorableCodePointIsHiddenButTheBlanks() {
+        val ignorable = listOf(0x034F, 0x17B4, 0x17B5, 0x180B, 0x180D, 0x180F, 0x2065, 0xFE00, 0xFE0F, 0xFFF0, 0xFFF8, 0xE0001, 0xE0100, 0xE01EF, 0xE0FFF)
+        for (point in ignorable) {
+            assertTrue(Integer.toHexString(point), Normalizer.isHidden(point))
+            assertEquals(Integer.toHexString(point), listOf("4111"), Normalizer.words("41${String(Character.toChars(point))}11"))
+        }
+        for (blank in listOf('\u115F', '\u1160', '\u3164', '\uFFA0')) {
+            assertFalse("$blank", Normalizer.isHidden(blank.code))
+            assertTrue("$blank", Normalizer.isSpace(blank))
+        }
+    }
+
+    // Review of plan 6C Task 1, M2, and the re-check of its fix, I1 and M4: one set of separators and one set of dashes,
+    // which the redactor reads in the plain form, where a line break stays a line break.
+    @Test
+    fun thePlainFormHasOneSpaceOneLineBreakAndOneDashAndMapsBackToTheSource() {
         val separators = "\u00A0\u2002\u2003\u2007\u2009\u202F\u205F\u3000\u2800\u3164\u115F\u1160\uFFA0\t"
         assertTrue(separators.all(Normalizer::isSpace))
-        assertEquals("a" + " ".repeat(separators.length) + "b", Normalizer.withPlainSpaces("a${separators}b"))
-        assertEquals("a\u200Bb", Normalizer.withPlainSpaces("a\u200Bb"))
+        assertEquals("a" + " ".repeat(separators.length) + "b", Normalizer.plain("a${separators}b").text)
+        assertEquals("a\nb\nc\nd\ne", Normalizer.plain("a\nb\rc\u2028d\u2029e").text)
+        assertEquals("1-2-3-4-5-6", Normalizer.plain("1-2\u20113\u20134\u22125\u20146").text)
+        val source = "Card 41\u200B11\uFE0F 22"
+        val plain = Normalizer.plain(source)
+        assertEquals("Card 4111 22", plain.text)
+        assertEquals("41\u200B11", source.substring(plain.source(5..8)))
+        assertTrue(listOf('\n', '\r', '\u2028', '\u2029').all { Normalizer.isLineBreak(it.code) && Normalizer.isSpace(it) })
+        assertFalse(Normalizer.isLineBreak(' '.code))
     }
 
     @Test

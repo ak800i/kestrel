@@ -267,8 +267,8 @@ class ConfirmationBuilderTest {
         )
     }
 
-    // Review of plan 6C Task 1, M1: an address inside a longer token is no address, so the question hands over, and a
-    // hidden character inside an address is read as the model reads it.
+    // Review of plan 6C Task 1, M1, and the re-check of its fix, M3: an address inside a longer token, or with a hidden
+    // character inside it, is no address, so the question hands over.
     @Test
     fun anAddressInsideALongerTokenIsNoRecipient() {
         fun compose(to: String): Pair<TestScreen, String> {
@@ -276,13 +276,24 @@ class ConfirmationBuilderTest {
             screen.add(200, null, id = "to", editable = true, text = to)
             return screen to screen.add(80, "Send", left = 850)
         }
-        for (to in listOf("x!ana@example.com", "Ana<ana@example.com>", "ana@example.com!")) {
+        for (to in listOf("x!ana@example.com", "Ana<ana@example.com>", "ana@example.com!", "x\u02C6ana@example.com", "ana\u200B@example.com")) {
             val (screen, button) = compose(to)
 
             assertEquals(to, Decision.HandOver(HandOver.of(HandOverKind.RECIPIENT)), ConfirmationBuilder.build(send(button, "Gmail"), screen.snapshot(), Category.SENDING, task))
         }
-        val (marked, button) = compose("x\u02C6ana@example.com")
-        assertEquals(listOf("xana@example.com"), confirmation(ConfirmationBuilder.build(send(button, "Gmail"), marked.snapshot(), Category.SENDING, task)).recipients)
+    }
+
+    // Re-check of the second safety fix, M2: a typed secret with a hidden character inside it is still named by its kind.
+    @Test
+    fun aTypedSecretWithAHiddenCharacterInsideIsNamedByItsKind() {
+        val typed = task.withSecret("483920", "your one-time code")
+        for (shown in listOf("Code 483\u2060920", "Code 483\u2011920", "Code 48\uFE0F39\n20")) {
+            val (screen, button) = chat("Ana", shown)
+
+            val asked = confirmation(ConfirmationBuilder.build(send(button), screen.snapshot(), Category.SENDING, typed))
+
+            assertEquals(shown, "Send to Ana on Telegram: 'Code your one-time code'? Say confirm or cancel.", asked.question)
+        }
     }
 
     // Review of plan 6C Task 1, M3: a chat's title names the selected contact as the fold reads both.

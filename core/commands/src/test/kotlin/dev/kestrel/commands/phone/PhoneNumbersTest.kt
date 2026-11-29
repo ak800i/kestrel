@@ -100,4 +100,10 @@ class PhoneNumbersTest {
         for (text in listOf("08:15", "17 Nov", "Ana 112", "11a2", "1\u00B2", "+1+2")) assertNull(text, PhoneNumbers.dialable(text))
         assertTrue(PhoneNumbers.dialable("\u0661\u0660\u0661\u0661\u0661\u0662\u0663")!!.all { it in '0'..'9' })
     }
+
+    // Re-check of the second safety fix, M1: a default-ignorable mark renders as nothing, so Telecom dials 112.
+    @Test
+    fun aDefaultIgnorableMarkBetweenTheDigitsIsNoCharacterOfTheNumber() {
+        for (text in listOf("11\u034F2", "112\uFE0F", "1\uFE001\u180B2", "11\uDB40\uDD002")) assertEquals(text, "112", PhoneNumbers.dialable(text))
+    }
 }

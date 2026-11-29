@@ -34,11 +34,12 @@ enum class RecipientField(val word: String) {
 }
 
 /**
- * The addresses and names in the text of an e-mail's recipient fields (design D14 of sub-project 5), as the model reads
- * the text, without its hidden characters ([Normalizer.visible]). The self-chat rule and the e-mail's question read the
- * fields by this one rule. The text splits into parts at commas and semicolons, and each part into tokens at separators
- * ([Normalizer.isSpace]). A token with "@" is an address only as a whole, also inside "<" and ">", so that
- * "x\u02C6me@d.org" or "x!me@d.org" never yields "me@d.org"; any other token holds a name when it has letters other than
+ * The addresses and names in the text of an e-mail's recipient fields and of a `mailto:` link's recipients (design D14 of
+ * sub-project 5): the one address rule, which the self-chat rule, the `mailto:` rule and the e-mail's question read. The
+ * text splits into parts at commas and semicolons, and each part into tokens at separators ([Normalizer.isSpace]). A
+ * token with "@" is an address only as a whole ([address]), so that "x\u02C6me@d.org" or "x!me@d.org" never yields
+ * "me@d.org", and an address with a hidden character in it is none, because a mail server reads the address that the
+ * field holds, not the one that a reader sees. Any other token holds a name when its visible text has letters other than
  * the fields' words To, Cc and Bcc.
  */
 internal object EmailRecipients {
@@ -48,19 +49,26 @@ internal object EmailRecipients {
     /** A part between commas or semicolons: its whole [addresses], and whether it holds a name ([named]). */
     class Part(val addresses: List<String>, val named: Boolean)
 
-    /** The parts of [text], or null when a token with "@" is no whole address. */
-    fun parts(text: String): List<Part>? = Normalizer.visible(text).split(',', ';').map { part ->
+    /** The parts of [text], or null when a token with "@" is no [address]. */
+    fun parts(text: String): List<Part>? = text.split(',', ';').map { part ->
         val addresses = mutableListOf<String>()
         var named = false
         for (token in tokens(part)) {
             if ('@' in token) {
-                addresses += token.removeSurrounding("<", ">").takeIf { EMAIL.matches(it) } ?: return null
-            } else if (token.split(NOT_LETTERS).any { it.isNotEmpty() && RecipientField.named(it.lowercase()) == null }) {
+                addresses += address(token) ?: return null
+            } else if (Normalizer.visible(token).split(NOT_LETTERS).any { it.isNotEmpty() && RecipientField.named(it.lowercase()) == null }) {
                 named = true
             }
         }
         Part(addresses, named)
     }
+
+    /**
+     * [token] as an address: the whole token, also inside "<" and ">", when it matches [EMAIL] and holds no hidden
+     * character ([Normalizer.isHidden]); null otherwise.
+     */
+    fun address(token: String): String? =
+        token.removeSurrounding("<", ">").takeIf { EMAIL.matches(it) && Normalizer.visible(it) == it }
 
     private fun tokens(part: String): List<String> = buildList {
         val token = StringBuilder()

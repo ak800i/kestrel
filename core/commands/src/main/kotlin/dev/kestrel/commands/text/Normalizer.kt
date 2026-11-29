@@ -32,9 +32,10 @@ object Normalizer {
                 continue
             }
             // A letter folds together with the combining marks after it, so that its range covers them and a decomposed
-            // (NFD) letter folds as its composed form.
+            // (NFD) letter folds as its composed form. A hidden mark, such as a variation selector, is no part of it: the
+            // check above deletes it as a whole code point.
             var next = text.offsetByCodePoints(index, 1)
-            while (next < text.length && isMark(text.codePointAt(next))) next = text.offsetByCodePoints(next, 1)
+            while (next < text.length && isMark(text.codePointAt(next)) && !isHidden(text.codePointAt(next))) next = text.offsetByCodePoints(next, 1)
             for (char in fold(transliterate(text.substring(index, next)))) {
                 if (char in APOSTROPHES) continue
                 if (!char.isLetterOrDigit() || isSpace(char)) {
@@ -143,18 +144,47 @@ object Normalizer {
     const val DATAMARK: Char = '\u02C6'
 
     /**
-     * Whether [codePoint] is a hidden character, which never reaches a model (spec 9.6 and 11.3): a control character
-     * other than the tab and the line breaks, a format character (Unicode's Cf: the zero-width characters U+200B to
-     * U+200D, U+2060 and U+FEFF, the bidirectional controls U+061C, U+200E, U+200F, U+202A to U+202E and U+2066 to
-     * U+2069, the soft hyphen, the Unicode tags), a private-use character, and datamarking's [DATAMARK]. This is the one
-     * set: the quoting deletes these characters from untrusted text before the redactor reads it, the escaping of screen
-     * text deletes them, and the fold deletes them, so that every rule that compares a text, and the redactor, read it as
-     * the model does. A hidden character is never [isSpace].
+     * Whether [codePoint] is a hidden character, which renders as nothing and never reaches a model (spec 9.6 and 11.3):
+     * a control character other than the tab and the [isLineBreak] characters; a format character (Unicode's Cf: the
+     * zero-width characters, the bidirectional controls, the soft hyphen, the tags); every other default-ignorable code
+     * point of Unicode ([DEFAULT_IGNORABLE]: the combining grapheme joiner, the variation selectors and the others), but
+     * the Hangul fillers, which show as blanks ([isSpace]); a private-use character; and datamarking's [DATAMARK]. This
+     * is the one set: the quoting deletes these characters from untrusted text before the redactor reads it, the escaping
+     * of screen text deletes them, and the fold deletes them, so that every rule that compares a text, and the redactor,
+     * read it as the model does. A hidden character is never [isSpace].
      */
     fun isHidden(codePoint: Int): Boolean =
-        codePoint < 0x20 && codePoint != '\t'.code && codePoint != '\n'.code && codePoint != '\r'.code ||
-            codePoint in 0x7F..0x9F || Character.getType(codePoint) == Character.FORMAT.toInt() ||
-            codePoint in 0xE0000..0xE007F || codePoint in 0xE000..0xF8FF || codePoint >= 0xF0000 || codePoint == DATAMARK.code
+        codePoint < 0x20 && codePoint != '\t'.code && !isLineBreak(codePoint) || codePoint in 0x7F..0x9F ||
+            Character.getType(codePoint) == Character.FORMAT.toInt() || DEFAULT_IGNORABLE.any { codePoint in it } ||
+            codePoint in 0xE000..0xF8FF || codePoint >= 0xF0000 || codePoint == DATAMARK.code
+
+    /**
+     * Unicode's Default_Ignorable_Code_Point ranges (DerivedCoreProperties.txt) that are not format characters (Cf) and
+     * not the Hangul fillers U+115F, U+1160, U+3164 and U+FFA0: the combining grapheme joiner, the Khmer inherent vowels,
+     * the Mongolian variation selectors and vowel separator, U+2065, the variation selectors, U+FFF0 to U+FFF8, and the
+     * tags' block with the supplementary variation selectors.
+     */
+    private val DEFAULT_IGNORABLE = listOf(
+        0x034F..0x034F, 0x17B4..0x17B5, 0x180B..0x180F, 0x2065..0x2065, 0xFE00..0xFE0F, 0xFFF0..0xFFF8, 0xE0000..0xE0FFF,
+    )
+
+    /**
+     * Whether [codePoint] breaks a line: LF, CR, U+2028 and U+2029, which the escaping of screen text writes as `\n`, so
+     * that the model reads two lines. A line break is [isSpace] for words, but never a gap inside a number ([plain]).
+     */
+    fun isLineBreak(codePoint: Int): Boolean =
+        codePoint == '\n'.code || codePoint == '\r'.code || codePoint == 0x2028 || codePoint == 0x2029
+
+    /**
+     * Whether [codePoint] is a dash: Unicode's dash punctuation (Pd, such as "-", the non-breaking hyphen U+2011 and the
+     * en dash U+2013) or the minus sign U+2212. This is the one set of dashes, which a phone number and a secret's groups
+     * both read.
+     */
+    fun isDash(codePoint: Int): Boolean =
+        Character.getType(codePoint) == Character.DASH_PUNCTUATION.toInt() || codePoint == 0x2212
+
+    /** The ASCII character of a full-width form (U+FF01 to U+FF5E, such as "＊" and "１"); any other code point as it is. */
+    fun halfWidth(codePoint: Int): Int = if (codePoint in 0xFF01..0xFF5E) codePoint - 0xFEE0 else codePoint
 
     /** [text] without its [isHidden] characters: the text as a model reads it. */
     fun visible(text: String): String {
@@ -170,17 +200,41 @@ object Normalizer {
     }
 
     /**
-     * Whether [char] separates words as a space does: whitespace, a space character, or a blank that Unicode counts as a
-     * letter or a symbol but that shows as an empty space (the Hangul fillers and the Braille blank), and never an
-     * [isHidden] character. This is the one set of separators: the fold reads each as a space, datamarking marks each,
-     * and the redactor reads each as a space between a secret's groups ([withPlainSpaces]).
+     * Whether [char] separates words as a space does: whitespace (also a line break), a space character, or a blank that
+     * Unicode counts as a letter or a symbol but that shows as an empty space (the Hangul fillers and the Braille blank),
+     * and never an [isHidden] character. This is the one set of separators: the fold reads each as a space, datamarking
+     * marks each, and the redactor reads each as a gap between a secret's groups ([plain]).
      */
     fun isSpace(char: Char): Boolean =
         !isHidden(char.code) && (Character.isWhitespace(char) || Character.isSpaceChar(char) || char in BLANKS)
 
-    /** [text] with every [isSpace] separator as a plain space, which keeps every index of [text]. */
-    fun withPlainSpaces(text: String): String = buildString(text.length) {
-        for (char in text) append(if (isSpace(char)) ' ' else char)
+    /**
+     * [text] as the redactor's patterns read it: without its [isHidden] characters, every [isLineBreak] as "\n", every
+     * other [isSpace] separator as " ", and every [isDash] as "-". [Plain.source] maps a range of it back to [text].
+     */
+    fun plain(text: String): Plain {
+        val out = StringBuilder(text.length)
+        val starts = ArrayList<Int>(text.length)
+        val ends = ArrayList<Int>(text.length)
+        var index = 0
+        while (index < text.length) {
+            val point = text.codePointAt(index)
+            val next = index + Character.charCount(point)
+            if (!isHidden(point)) {
+                when {
+                    isLineBreak(point) -> out.append('\n')
+                    point <= 0xFFFF && isSpace(point.toChar()) -> out.append(' ')
+                    isDash(point) -> out.append('-')
+                    else -> out.appendCodePoint(point)
+                }
+                while (starts.size < out.length) {
+                    starts += index
+                    ends += next
+                }
+            }
+            index = next
+        }
+        return Plain(out.toString(), starts.toIntArray(), ends.toIntArray())
     }
 
     /**
@@ -204,6 +258,17 @@ object Normalizer {
         'й' to "j", 'ё' to "e", 'э' to "e", 'ю' to "ju", 'я' to "ja", 'ы' to "y", 'щ' to "šč", 'ъ' to "", 'ь' to "",
         'є' to "je", 'ї' to "ji", 'і' to "i", 'ґ' to "g",
     )
+}
+
+/**
+ * A text in the redactor's form ([Normalizer.plain]). Its character `i` came from the original characters `starts[i]
+ * until ends[i]`.
+ */
+class Plain(val text: String, private val starts: IntArray, private val ends: IntArray) {
+    /** The range of the original text that made the characters [range] of [text], hidden characters inside it included. */
+    fun source(range: IntRange): IntRange = starts[range.first] until ends[range.last]
+
+    override fun toString() = "Plain(${text.length} characters)"
 }
 
 /**

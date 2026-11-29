@@ -124,6 +124,31 @@ class RedactorTest {
         assertEquals("Again [OTP_1]", redactor.redact("Again 482\u3164913"))
     }
 
+    // Re-check of the second safety fix, I1: a line break joins a secret's groups, but a code on its own line is never
+    // part of the number on the next line, because the model reads two lines.
+    @Test
+    fun aCodeOnItsOwnLineIsRedactedAndACardAcrossLinesToo() {
+        val redactor = redactor()
+
+        assertEquals("Your code: [OTP_1]\n0641234567", redactor.redact("Your code: 482193\n0641234567"))
+        assertEquals("Call 0641234567\n[OTP_2] is your code", redactor.redact("Call 0641234567\n4821 is your code"))
+        assertEquals("Call 0641234567\u2028[OTP_3] is your code", redactor.redact("Call 0641234567\u20287731 is your code"))
+        assertEquals("Card [CARD_1]", redactor.redact("Card 4111 1111\n1111 1111"))
+        // A space or a dash still makes a code part of a phone number.
+        assertEquals("Call 064 123 4567 for your code", redactor.redact("Call 064 123 4567 for your code"))
+    }
+
+    // Re-check of the second safety fix, M1 and M4: a default-ignorable mark renders as nothing, and every dash is a gap.
+    @Test
+    fun aVariationSelectorOrAnyDashBetweenGroupsHidesNothing() {
+        val redactor = redactor()
+
+        assertEquals("Card [CARD_1]", redactor.redact("Card 4111\u034F1111\uFE0F1111\u034F1111"))
+        assertEquals("Card [CARD_2]", redactor.redact("Card 5500\u20110000\u20110000\u20110004"))
+        assertEquals("Code: [OTP_1]", redactor.redact("Code: 482\u2013913"))
+        assertEquals("Code: [OTP_2]", redactor.redact("Code: 77\uFE0F31"))
+    }
+
     // Review of plan 6C Task 1, I1: the model never sees a hidden character, so it hides no secret from the redactor.
     @Test
     fun aHiddenCharacterInsideASecretHidesNothing() {

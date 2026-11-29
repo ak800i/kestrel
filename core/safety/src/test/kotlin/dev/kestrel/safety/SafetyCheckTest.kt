@@ -617,6 +617,10 @@ class SafetyCheckTest {
             // android.net.MailTo.parse decodes the whole query before it splits it, and reads these as a Cc and a To.
             "mailto:owner@example.com?body=hi%26cc%3Dana%40example.com",
             "mailto:owner@example.com?subject=a%20reminder&body=x%26to%3Dana@example.com",
+            // Re-check of the second safety fix, M3: the one address rule; a hidden character makes no owner's address.
+            "mailto:owner%E2%80%8B@example.com?subject=a%20reminder",
+            "mailto:owner@example.com?cc=owner@example.com%EF%B8%8F",
+            "mailto:%3Cowner@example.com%3E%20x?subject=a%20reminder",
         )) {
             assertEquals(link, "Test mode: Kestrel only sends to your own chats.", (SafetyCheck.decide(mail(link), home.snapshot(), everything, testMode) as Decision.Block).reason)
         }

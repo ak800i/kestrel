@@ -33,6 +33,10 @@ class EmergencyGuardTest {
         assertTrue(EmergencyGuard.showsNumber(snapshot.elements[0], "112"))
         assertFalse(EmergencyGuard.showsNumber(snapshot.elements[1], "Ana"))
         assertTrue(EmergencyGuard.isDeleteKey(snapshot.elements[2]))
+        // Re-check of the second safety fix, M5: the digits that the number reading knows, by code point, and full-width signs.
+        assertTrue(EmergencyGuard.showsNumber(snapshot.elements[1], "\uD835\uDFCF\uD835\uDFCF\uD835\uDFD0"))
+        assertTrue(EmergencyGuard.showsNumber(snapshot.elements[1], "\uFF0A\uFF03"))
+        assertTrue(EmergencyGuard.showsNumber(snapshot.elements[1], "\u0661\u0661\u0662"))
         assertTrue(EmergencyGuard.showsEmergencyNumber(snapshot.elements[0]) { it == "112" })
     }
 

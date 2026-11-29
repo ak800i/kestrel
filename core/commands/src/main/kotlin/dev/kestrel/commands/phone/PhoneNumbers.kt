@@ -39,7 +39,6 @@ object PhoneNumbers {
     private val EXTENSION = setOf("extension", "ext", "x", "p")
     private val WAIT = setOf("w")
     private const val SEPARATORS = "./()"
-    private const val MINUS = 0x2212
 
     /** Numbers shorter than this are emergency and short codes, which Kestrel never calls itself. */
     const val SHORTEST_AUTO_DIAL = 5
@@ -106,7 +105,7 @@ object PhoneNumbers {
         val number = StringBuilder()
         var index = 0
         while (index < stored.length) {
-            val point = halfWidth(stored.codePointAt(index))
+            val point = Normalizer.halfWidth(stored.codePointAt(index))
             val size = Character.charCount(stored.codePointAt(index))
             val digit = Normalizer.asciiDigit(point)
             when {
@@ -115,8 +114,8 @@ object PhoneNumbers {
                 Character.isLetter(point) -> {
                     val word = StringBuilder()
                     var end = index
-                    while (end < stored.length && isWordLetter(halfWidth(stored.codePointAt(end)))) {
-                        word.appendCodePoint(halfWidth(stored.codePointAt(end)))
+                    while (end < stored.length && isWordLetter(Normalizer.halfWidth(stored.codePointAt(end)))) {
+                        word.appendCodePoint(Normalizer.halfWidth(stored.codePointAt(end)))
                         end = stored.offsetByCodePoints(end, 1)
                     }
                     when (word.toString().lowercase(Locale.ROOT)) {
@@ -138,17 +137,13 @@ object PhoneNumbers {
         return number.toString().takeIf { text -> text.any { it in '0'..'9' } }
     }
 
-    // A full-width form of an ASCII character (U+FF01 to U+FF5E) as that character; any other code point as it is.
-    private fun halfWidth(point: Int): Int = if (point in 0xFF01..0xFF5E) point - 0xFEE0 else point
-
     // A letter of a word in a stored number: a letter that is neither hidden nor a blank, such as a Hangul filler.
     private fun isWordLetter(point: Int): Boolean =
         Character.isLetter(point) && !Normalizer.isHidden(point) && !(point <= 0xFFFF && Normalizer.isSpace(point.toChar()))
 
-    // A separator in a number: a space, a dash of any kind, the minus sign, or one of ". / ( )".
+    // A separator in a number: a space, a dash ([Normalizer.isDash]), or one of ". / ( )".
     private fun isSeparator(point: Int): Boolean =
-        point <= 0xFFFF && (Normalizer.isSpace(point.toChar()) || point.toChar() in SEPARATORS) ||
-            Character.getType(point) == Character.DASH_PUNCTUATION.toInt() || point == MINUS
+        point <= 0xFFFF && (Normalizer.isSpace(point.toChar()) || point.toChar() in SEPARATORS) || Normalizer.isDash(point)
 
     /** The number that the phone app dials first: [digits] before a pause or a wait. */
     fun mainNumber(digits: String): String = digits.substringBefore(',').substringBefore(';')
