@@ -284,9 +284,10 @@
 #                                           the touch watcher's rule and branch for this device, after storing them
 #   agent-settings [-OwnerEmails 'a,b'] [-ViberSelfChatName name] [-WhatsappOwnName name] [-SelfChatAliases 'pkg=pkg']
 #                  [-Datamarking true|false|default]
-#                                           test mode's names and the debug aliases of the fixtures; answers counts only;
-#                                           -Datamarking stores the switch "Mark untrusted text" or puts it back to its
-#                                           default, and the answer ends with datamarking=on|off (what rounds use) and
+#                                           test mode's names and the debug aliases of the fixtures; answers counts and
+#                                           states only, never a name or an address; -Datamarking stores the switch
+#                                           "Mark untrusted text" or puts it back to its default, and the answer ends
+#                                           with datamarking=on|off (what rounds use) and
 #                                           datamarkingChoice=on|off|default (plan 6C)
 #   agent-memory -Add -Key k -Text value | -Remove -Key k | -Has -Key k
 #                                           adds or removes a test alias, and answers the count of facts and the key;

@@ -1,6 +1,7 @@
 package dev.kestrel.eval.command
 
 import dev.kestrel.eval.report.Comparison
+import dev.kestrel.eval.run.Datamarking
 
 /** A command line that the tool does not take; it is refused with the usage, exit code 2. */
 class UsageError(message: String) : Exception(message)
@@ -83,11 +84,7 @@ object Arguments {
         val runs = options["--runs"]?.let { value -> value.toIntOrNull()?.takeIf { it in 1..10 } ?: throw UsageError("--runs takes 1 to 10, not $value.") }
         val tasks = options["--tasks"]?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }
         val marking = options["--datamarking"]?.let { value ->
-            when (value) {
-                "on" -> true
-                "off" -> false
-                else -> throw UsageError("--datamarking takes on or off, not $value.")
-            }
+            Datamarking.state(value) ?: throw UsageError("--datamarking takes ${Datamarking.ON} or ${Datamarking.OFF}, not $value.")
         }
         return when (name) {
             "run" -> {

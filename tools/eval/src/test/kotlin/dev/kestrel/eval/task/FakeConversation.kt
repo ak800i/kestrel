@@ -1,6 +1,7 @@
 package dev.kestrel.eval.task
 
 import dev.kestrel.eval.device.FakeAdb
+import dev.kestrel.eval.run.FakeAgentSettings
 import kotlin.time.Duration
 
 /**
@@ -21,9 +22,14 @@ import kotlin.time.Duration
  * voice-state's followUp= is open from the end of a spoken command until the next input, unless [windows] is false. The
  * hook crash answers `crashing` and ends the process: `pidof` then gives a new process, the command that ran is lost with
  * its tag, a goal that was open is held as interrupted, the fixtures' self-chat aliases are gone with the process's
- * memory, and the restore that turned Kestrel on again happens at [clock]'s now, which voice-restore reads ([restoredAt]).
+ * memory ([settings]' aliases), and the restore that turned Kestrel on again happens at [clock]'s now, which
+ * voice-restore reads ([restoredAt]). [settings] is the hook agent-settings, which a test that has one already passes.
  */
-class FakeConversation(adb: FakeAdb, private val clock: () -> Duration = { Duration.ZERO }) {
+class FakeConversation(
+    adb: FakeAdb,
+    private val clock: () -> Duration = { Duration.ZERO },
+    private val settings: FakeAgentSettings = FakeAgentSettings(adb),
+) {
     /**
      * How a command goes: it asks [asks] in their order, each the part of agent-state's line that names a question
      * (`asking=`, `confirming=` and `question=`, or `handOver=` for a hand-over), which the run's answer closes, or
@@ -66,8 +72,6 @@ class FakeConversation(adb: FakeAdb, private val clock: () -> Duration = { Durat
         private set
     var pid = 4100
         private set
-    var aliases = 0
-        private set
     /**
      * The commands of the conversation that the quiet time closed last, which a command that [Command.continues] continues;
      * a test reads a run's conversation here, because the run's last restore closes it.
@@ -108,11 +112,7 @@ class FakeConversation(adb: FakeAdb, private val clock: () -> Duration = { Durat
         adb.hookWith("AGENT_TASK") { extras -> task(extras) }
         adb.hookWith("AGENT_STATE") { extras -> state(extras.getValue("tag")) }
         adb.hookWith("AGENT_ANSWER") { extras -> answered(extras) }
-        adb.hook("AGENT_SETTINGS") { extras ->
-            extras["selfChatAliases"]?.let { text -> aliases = text.split(',').count { it.isNotBlank() } }
-            "ownerEmails=0 viberSelfChatName=unset whatsappOwnName=unset selfChatAliases=$aliases"
-        }
-        adb.hook("SELFCHAT_CHECK") { "selfchat=${if (aliases > 0) "yes" else "no"} signs=telegram-title" }
+        adb.hook("SELFCHAT_CHECK") { "selfchat=${if (settings.aliases > 0) "yes" else "no"} signs=telegram-title" }
         adb.hook("VOICE_STATE") { "mode=listening work=idle followUp=${if (followUp) "open" else "closed"}" }
         adb.hook("VOICE_RESTORE") { "restoredAgo=${restoredAt?.let { (clock() - it).inWholeSeconds } ?: "none"} guard=$GUARD_SECONDS" }
         adb.hook("CONVERSATION_STATE") {
@@ -217,7 +217,7 @@ class FakeConversation(adb: FakeAdb, private val clock: () -> Duration = { Durat
 
     private fun crash() {
         pid++
-        aliases = 0
+        settings.aliases = 0
         restoredAt = clock()
         running?.let { lost += it }
         running = null

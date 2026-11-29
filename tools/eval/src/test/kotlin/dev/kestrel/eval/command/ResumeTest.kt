@@ -277,7 +277,7 @@ class ResumeTest {
         // A baseline is the Kestrel without datamarking (plan 6C): the series set the switch off and put the choice back.
         assertEquals(false, part.datamarking)
         assertEquals(listOf(mapOf("datamarking" to "false"), mapOf("datamarking" to "default")), fake.adb.hookCalls("AGENT_SETTINGS").filter { it.isNotEmpty() })
-        assertEquals("default", fake.datamarking)
+        assertEquals(null, fake.agentSettings.choice)
         assertTrue(fake.output.contains("eval\\baseline.json now holds the part of kestrel-api37"))
         assertTrue(fake.output.contains("The egress check of the recorded runs failed (connections=0 failures=0 unknown=1); see egress.txt in $folder."))
     }
@@ -336,6 +336,15 @@ class ResumeTest {
         assertTrue(fake.output.contains("give --datamarking on as that call did"))
         assertEquals(Cli.EXIT_REFUSED, fake.cli("suite", "--device", "emulator-5554", "--datamarking", "off", "--resume", halfDone().toString()))
         assertTrue(fake.output.contains("give no --datamarking"))
+        // A baseline is the Kestrel without datamarking, so it goes on only from a folder that ran with it off.
+        val ownSetting = folder(
+            "kestrel-api37-20261124-080000",
+            SuiteCall("kestrel-api37", live = true, runs = 3, tasks = pair, commit = commit),
+            "2026-11-24 08:00:00\tsuite\tstand-in-hotspot on kestrel-api37, 3 runs", line("stand-in-hotspot", 1),
+        )
+        assertEquals(Cli.EXIT_REFUSED, fake.cli("suite", "--device", "emulator-5554", "--live", "--record-baseline", "--resume", ownSetting.toString()))
+        assertTrue(fake.output.contains("did not run with datamarking off, and --record-baseline records Kestrel without datamarking"))
         assertEquals(before, runLines().size)
+        assertEquals(emptyList<Map<String, String>>(), fake.adb.hookCalls("AGENT_SETTINGS"))
     }
 }

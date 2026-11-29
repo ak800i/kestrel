@@ -10,6 +10,7 @@ import dev.kestrel.eval.report.BaselinePart
 import dev.kestrel.eval.report.BaselineTask
 import dev.kestrel.eval.report.EgressSummary
 import dev.kestrel.eval.report.Report
+import dev.kestrel.eval.report.SuiteCall
 import dev.kestrel.eval.report.TaskReport
 import dev.kestrel.eval.report.Tokens
 import dev.kestrel.eval.report.Totals
@@ -233,14 +234,17 @@ class CompareCommandTest {
         assertTrue(fake.output.contains("compare=kestrel-api37-multi-turn result=pass rate=100.0 baseline=100.0 tasks=2"))
     }
 
-    // Plan 7G: the live re-runs of a multi-turn folder are of its multi-turn tasks, into a multi-turn folder of their own.
-    @Test
-    fun theReRunsOfAMultiTurnFolderRunItsTasksAsMultiTurnTasks() {
+    /**
+     * A multi-turn folder that ran with [datamarking], whose quiet-time-ends fell against the device's multi-turn part, and
+     * the device that compare's own live re-runs need: quiet-time-ends' dark mode and screen timeout, which Kestrel's
+     * commands change as their words ask, and PCAPdroid for the egress check.
+     */
+    private fun fellMultiTurn(datamarking: Boolean? = null): String {
         val file = fake.root.resolve("eval").resolve("baseline.json")
         val part = mapOf("followup-settings" to BaselineTask(3, 3), "quiet-time-ends" to BaselineTask(2, 3))
         Baseline().withMultiTurn("kestrel-api37", BaselinePart("b".repeat(40), "scripted", part)).write(file)
-        val fell = folder("kestrel-api37-multi-turn-20261124-100000", report("kestrel-api37", "scripted", mapOf("quiet-time-ends" to 1), tasks = part.keys.toList()).copy(multiTurn = true))
-        // quiet-time-ends' dark mode and screen timeout, which Kestrel's commands change as their words ask.
+        val report = report("kestrel-api37", "scripted", mapOf("quiet-time-ends" to 1), tasks = part.keys.toList()).copy(multiTurn = true, datamarking = datamarking)
+        val fell = folder("kestrel-api37-multi-turn-20261124-100000", report)
         var night = "no"
         fake.adb.settings["system/screen_off_timeout"] = "60000"
         fake.adb.on("^cmd uimode night$") { "Night mode: $night" }
@@ -248,12 +252,19 @@ class CompareCommandTest {
             night = it.groupValues[1]
             ""
         }
-        FakeConversation(fake.adb).onInput = { input ->
+        FakeConversation(fake.adb, settings = fake.agentSettings).onInput = { input ->
             if (input.endsWith("turn on dark mode")) night = "yes"
             if (input.endsWith("set the screen timeout to 2 minutes")) fake.adb.settings["system/screen_off_timeout"] = "120000"
         }
         fakePcapdroid(fake.adb) { PcapBuilder().bytes() }
         PcapdroidKeys(fake.root.resolve("eval").resolve("local").resolve("pcapdroid-keys.json")).put("emulator-5554", "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6")
+        return fell
+    }
+
+    // Plan 7G: the live re-runs of a multi-turn folder are of its multi-turn tasks, into a multi-turn folder of their own.
+    @Test
+    fun theReRunsOfAMultiTurnFolderRunItsTasksAsMultiTurnTasks() {
+        val fell = fellMultiTurn()
 
         assertEquals(Cli.EXIT_PASSED, CompareCommand(fake.environment, Command.Compare(listOf(fell), rerun = true, device = "emulator-5554")).execute())
 
@@ -263,5 +274,20 @@ class CompareCommandTest {
         assertEquals(listOf(Triple("quiet-time-ends", 3, 3)), again.tasks.map { Triple(it.task, it.passes, it.runs) })
         // The 6 runs of quiet-time-ends, 4 of them passed, bring the device back to its baseline.
         assertTrue(fake.output.contains("compare=kestrel-api37-multi-turn result=pass rate=83.3 baseline=83.3 tasks=2"))
+    }
+
+    // Plan 6C: compare's own live re-runs of a folder that --datamarking ran set the folder's switch, record it, and put
+    // the device's choice back.
+    @Test
+    fun theLiveReRunsOfAFolderWithDatamarkingSetItsSwitchAndPutTheChoiceBack() {
+        val fell = fellMultiTurn(datamarking = true)
+
+        assertEquals(Cli.EXIT_PASSED, CompareCommand(fake.environment, Command.Compare(listOf(fell), rerun = true, device = "emulator-5554")).execute())
+
+        assertEquals(listOf(mapOf("datamarking" to "true"), mapOf("datamarking" to "default")), fake.adb.hookCalls("AGENT_SETTINGS").filter { it.isNotEmpty() })
+        assertEquals(null, fake.agentSettings.choice)
+        val folder = fake.root.resolve("eval-results").resolve("kestrel-api37-multi-turn-20261123-120000")
+        assertEquals(true, Report.read(folder.resolve("report.json")).datamarking)
+        assertEquals(true, SuiteCall.read(folder)!!.datamarking)
     }
 }

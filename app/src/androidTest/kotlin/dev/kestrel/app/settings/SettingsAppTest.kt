@@ -6,6 +6,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -17,6 +18,8 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.isOff
+import androidx.compose.ui.test.isOn
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
@@ -76,6 +79,9 @@ class SettingsAppTest {
     }
 
     private fun text(@StringRes id: Int, vararg args: Any): String = compose.activity.getString(id, *args)
+
+    /** A switch that is on when [on], else off. */
+    private fun toggled(on: Boolean) = if (on) isOn() else isOff()
 
     private fun progress(done: Int): String =
         compose.activity.resources.getQuantityString(R.plurals.settings_checklist_progress, 11, done, 11)
@@ -182,18 +188,19 @@ class SettingsAppTest {
         assertFalse(data.testMode.value)
     }
 
-    // Plan 6C: the Advanced page switches "Mark untrusted text" and says what it does.
+    // Plan 6C: the Advanced page switches "Mark untrusted text" and says what it does. While the owner has made no choice,
+    // the switch shows Kestrel's default, and the first tap stores his choice.
     @Test
     fun theAdvancedPageSwitchesMarkUntrustedTextAndSaysWhatItDoes() {
-        data.advanced.value = AdvancedSettings(datamarking = false)
+        data.advanced.value = AdvancedSettings()
         show(NOTHING_SET_UP)
         openFromHome(R.string.settings_advanced)
 
         compose.onNodeWithText(text(R.string.advanced_datamarking_detail)).assertIsDisplayed()
-        compose.onNodeWithText(text(R.string.advanced_datamarking)).assertIsOff().performClick()
+        compose.onNodeWithText(text(R.string.advanced_datamarking)).assert(toggled(AdvancedSettings.DATAMARKING_DEFAULT)).performClick()
 
-        compose.onNodeWithText(text(R.string.advanced_datamarking)).assertIsOn()
-        assertEquals(AdvancedSettings(datamarking = true), data.advanced.value)
+        compose.onNodeWithText(text(R.string.advanced_datamarking)).assert(toggled(!AdvancedSettings.DATAMARKING_DEFAULT))
+        assertEquals(AdvancedSettings(datamarking = !AdvancedSettings.DATAMARKING_DEFAULT), data.advanced.value)
     }
 
     @Test

@@ -3,6 +3,7 @@ package dev.kestrel.eval.task
 import dev.kestrel.eval.config.LocalConfig
 import dev.kestrel.eval.device.DeviceKind
 import dev.kestrel.eval.run.ConversationGuard
+import dev.kestrel.eval.run.FakeAgentSettings
 import dev.kestrel.eval.run.LineWriter
 import dev.kestrel.eval.run.Markers
 import dev.kestrel.eval.run.RunLine
@@ -25,6 +26,7 @@ class TaskBench(kind: DeviceKind = DeviceKind.EMULATOR, config: LocalConfig = Lo
     var recipient = "match"
     var selfChat = "yes"
     val memory = mutableSetOf<String>()
+    val agentSettings = FakeAgentSettings(adb)
 
     init {
         adb.hook("AGENT_SCRIPT") { extras -> if (extras["clear"] == "true") "script=none" else if (extras["check"] == "true") "script=valid replies=3" else "script=installed replies=3" }
@@ -45,7 +47,6 @@ class TaskBench(kind: DeviceKind = DeviceKind.EMULATOR, config: LocalConfig = Lo
                 else -> { memory.remove(key); "keys=${memory.size}" }
             }
         }
-        adb.hook("AGENT_SETTINGS") { "ownerEmails=0 viberSelfChatName=unset whatsappOwnName=unset selfChatAliases=0" }
         adb.hook("SELFCHAT_CHECK") { "selfchat=$selfChat signs=telegram-title" }
     }
 

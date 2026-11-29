@@ -5,6 +5,7 @@ import dev.kestrel.eval.report.Baseline
 import dev.kestrel.eval.report.Comparison
 import dev.kestrel.eval.report.Rate
 import dev.kestrel.eval.report.Report
+import dev.kestrel.eval.run.Datamarking
 import dev.kestrel.eval.task.Catalogue
 import java.util.Locale
 
@@ -40,14 +41,9 @@ class CompareCommand(
             refuseOtherModel(report, part.model)
             // Plan 6C: a series with datamarking is judged against a part without it, and this line says so.
             if (report.datamarking != null || part.datamarking != null) {
-                val series = when (report.datamarking) {
-                    true -> "on"
-                    false -> "off"
-                    null -> "default"
-                }
                 // A part from before plan 6C ran a Kestrel that had no datamarking.
-                val recorded = if (part.datamarking == true) "on" else "off"
-                environment.out.println("compare=$label datamarking=$series baselineDatamarking=$recorded")
+                val recorded = Datamarking.word(part.datamarking == true)
+                environment.out.println("compare=$label datamarking=${Datamarking.choiceWord(report.datamarking)} baselineDatamarking=$recorded")
             }
             val other = report.tasks.firstOrNull { it.task !in GAPS && it.runs + it.skipped.values.sum() != Comparison.RUNS }
             if (other != null) {

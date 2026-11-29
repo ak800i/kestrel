@@ -10,32 +10,22 @@ import org.junit.Test
 /** The switch "Mark untrusted text" of a series and its restore (design D12, D13 and D17 of sub-project 6). */
 class DatamarkingTest {
     private val run = FakeRun()
-    private var choice = "default"
-
-    private fun answer() =
-        "ownerEmails=0 viberSelfChatName=unset whatsappOwnName=unset selfChatAliases=0 datamarking=${if (choice == "on") "on" else "off"} datamarkingChoice=$choice"
-
-    init {
-        run.adb.hook("AGENT_SETTINGS") { extras ->
-            extras["datamarking"]?.let { choice = mapOf("true" to "on", "false" to "off", "default" to "default").getValue(it) }
-            answer()
-        }
-    }
+    private val settings = FakeAgentSettings(run.adb)
 
     @Test
     fun theSwitchIsSetAfterItsRestoreAndTheRestorePutsBackTheChoiceThatItRead() {
         Datamarking(run.hooks, run.restores, run.device.serial).set(true)
 
-        assertEquals("on", choice)
+        assertEquals(true, settings.choice)
         assertEquals(listOf(emptyMap(), mapOf("datamarking" to "true")), run.adb.hookCalls("AGENT_SETTINGS"))
         assertTrue(run.restores.runAll().isEmpty())
-        assertEquals("default", choice)
+        assertEquals(null, settings.choice)
 
-        choice = "on"
+        settings.choice = true
         Datamarking(run.hooks, run.restores, run.device.serial).set(false)
-        assertEquals("off", choice)
+        assertEquals(false, settings.choice)
         run.restores.runAll()
-        assertEquals("on", choice)
+        assertEquals(true, settings.choice)
     }
 
     @Test
@@ -44,7 +34,7 @@ class DatamarkingTest {
 
         Datamarking(run.hooks, run.restores, run.device.serial).set(true)
 
-        assertEquals("on", choice)
+        assertEquals(true, settings.choice)
         assertEquals(listOf(emptyMap(), mapOf("datamarking" to "true"), emptyMap()), run.adb.hookCalls("AGENT_SETTINGS"))
     }
 

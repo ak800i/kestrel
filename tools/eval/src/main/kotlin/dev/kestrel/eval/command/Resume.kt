@@ -6,17 +6,18 @@ import dev.kestrel.eval.report.Comparison
 import dev.kestrel.eval.report.Reflog
 import dev.kestrel.eval.report.SuiteCall
 import dev.kestrel.eval.report.SuiteFolder
+import dev.kestrel.eval.run.Datamarking
 import dev.kestrel.eval.task.Task
 import kotlin.time.Duration.Companion.seconds
 
 /**
  * The folder that `suite --resume` continues, once it passed the checks: the same device and the same `--live` as this
- * call, the same `--multi-turn` (plan 7G) and `--datamarking` (plan 6C), one model in its runs, and a commit that differs from HEAD at most in paths
- * that change no run of Kestrel
- * ([KESTREL_PATHS]), because the baseline names one commit for the whole folder, HEAD's. [call] is the folder's suite with
- * HEAD's commit; a folder from before `suite.json` counts as the whole suite of its device, with the commit that git's
- * reflog shows for HEAD at the time of its name. [commit] is the commit that the folder's runs ran at; when it is not
- * HEAD's ([sameCommit] false), the task that was cut short runs whole again, and the kept tasks are named on the console.
+ * call, the same `--multi-turn` (plan 7G) and `--datamarking` (plan 6C), one model in its runs, and a commit that
+ * differs from HEAD at most in paths that change no run of Kestrel ([KESTREL_PATHS]), because the baseline names one
+ * commit for the whole folder, HEAD's. [call] is the folder's suite with HEAD's commit; a folder from before
+ * `suite.json` counts as the whole suite of its device, with the commit that git's reflog shows for HEAD at the time of
+ * its name. [commit] is the commit that the folder's runs ran at; when it is not HEAD's ([sameCommit] false), the task
+ * that was cut short runs whole again, and the kept tasks are named on the console.
  */
 class Resume private constructor(val folder: SuiteFolder, val call: SuiteCall, val commit: String) {
     val sameCommit: Boolean get() = commit == call.commit
@@ -57,7 +58,7 @@ class Resume private constructor(val folder: SuiteFolder, val call: SuiteCall, v
                     when {
                         recordBaseline -> "${folder.path}'s suite did not run with datamarking off, and --record-baseline records Kestrel without datamarking; run a new suite."
                         marking == null -> "${folder.path}'s suite ran with Kestrel's own datamarking; give no --datamarking."
-                        else -> "${folder.path}'s suite ran with --datamarking ${if (marking) "on" else "off"}; give --datamarking ${if (marking) "on" else "off"} as that call did."
+                        else -> "${folder.path}'s suite ran with --datamarking ${Datamarking.word(marking)}; give --datamarking ${Datamarking.word(marking)} as that call did."
                     },
                 )
             }
