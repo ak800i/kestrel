@@ -43,8 +43,11 @@ class ChecklistRulesTest {
         assertEquals(CallRule.CHECKLIST_DOING, rule(check(listOf(draft("A", DOING), draft("B", DOING)))))
         assertEquals(CallRule.CHECKLIST_NO_IDS, rule(ChecklistRules.check(listOf(draft("Reply to Mila", TODO)), last, emptySet(), step = 2)))
         assertEquals(CallRule.CHECKLIST_DONE_TEXT, rule(check(listOf(draft("Open Telegram", DONE, "c1"), draft("Reply", TODO, "c2")), current)))
-        assertEquals(CallRule.CHECKLIST_DONE_STEP, rule(check(listOf(draft("Reply", DONE, "c2", step = 4)), current, setOf(2), step = 6)))
-        assertEquals(CallRule.CHECKLIST_DONE_EARLY, rule(ChecklistRules.check(listOf(draft("Reply", DONE, "c1", step = 3)), atFive, setOf(3), step = 6)))
+        // A refusal of a named step names it too, so that the record shows which step the call named.
+        val doneStep = check(listOf(draft("Reply", DONE, "c2", step = 4)), current, setOf(2), step = 6) as ChecklistCheck.Refused
+        assertEquals(CallRule.CHECKLIST_DONE_STEP to 4, doneStep.rule to doneStep.step)
+        val early = ChecklistRules.check(listOf(draft("Reply", DONE, "c1", step = 3)), atFive, setOf(3), step = 6) as ChecklistCheck.Refused
+        assertEquals(CallRule.CHECKLIST_DONE_EARLY to 3, early.rule to early.step)
         assertEquals(CallRule.CHECKLIST_DONE_NO_STEP, rule(check(listOf(draft("Reply", DONE, "c2")), current)))
         assertEquals(CallRule.CHECKLIST_NO_WHY, rule(check(listOf(draft("Archive it", SKIPPED)))))
     }

@@ -1,6 +1,7 @@
 package dev.kestrel.safety
 
 import dev.kestrel.commands.text.Normalizer
+import dev.kestrel.screen.model.ScreenElement
 
 /**
  * Where the text that an action types came from (spec 12.3), word by word: the owner's own words with the memory values
@@ -64,6 +65,20 @@ enum class TypedSource(val wire: String) {
 
     // One word, placeholder or number of a typed text, and the sources that hold it.
     private class Piece(val owner: Boolean, val read: Boolean)
+}
+
+/**
+ * The kind of field that an action types into, for the evaluation's record (spec 16.5): a search, URL or address field,
+ * which composes no message ([ContextRules.notMessageField], the rule that a compose screen reads), or any other field.
+ */
+enum class FieldKind(val wire: String) {
+    SEARCH("search"),
+    MESSAGE("message"),
+    ;
+
+    companion object {
+        fun of(element: ScreenElement): FieldKind = if (ContextRules.notMessageField(element)) SEARCH else MESSAGE
+    }
 }
 
 /**

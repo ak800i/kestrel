@@ -18,6 +18,7 @@ import dev.kestrel.conversation.model.ConversationId
 import dev.kestrel.conversation.model.GoalPhase
 import dev.kestrel.safety.Category
 import dev.kestrel.safety.EmergencyGuard
+import dev.kestrel.safety.FieldKind
 import dev.kestrel.safety.HandOverKind
 import dev.kestrel.safety.TypedSource
 import dev.kestrel.screen.model.IntRect
@@ -39,7 +40,7 @@ class AgentHookAnswersTest {
         val report = TaskReport(
             EndReason.FINISHED, summary = "I told Ana that you're late for maple heron.", recipients = listOf("Saved Messages"), steps = 5,
             workMillis = 41_000, credits = 0.5, inputTokens = 5000, outputTokens = 250, cacheRead = 2500, confirmed = 1, modelId = "scripted-light",
-            path = listOf(StepNote("type_text", TypedSource.SCREEN, StepVerdict.CONFIRM), StepNote(null, fault = CallFault(CallRule.NO_CALL))),
+            path = listOf(StepNote("type_text", TypedSource.SCREEN, FieldKind.SEARCH, StepVerdict.CONFIRM), StepNote(null, fault = CallFault(CallRule.NO_CALL))),
         )
 
         val ended = AgentHookAnswers.Ended(report, "Sent to Saved Messages. I told Ana that you're late for maple heron.", touches = 2, signals = 1)
@@ -48,7 +49,7 @@ class AgentHookAnswersTest {
         assertEquals(
             "state=done end=FINISHED steps=5 workMs=41000 credits=0.50 confirmed=1 unconfirmed=0 shareItems=0 recipient=match marker=1 " +
                 "beforeTestMode=0 model=scripted-light in=5000 out=250 cacheRead=2500 cacheWrite=0 ownerTouches=2 signals=1 markerSaid=0 markerInData=none " +
-                "path=type_text:screen+confirm,none!no-call",
+                "path=type_text:screen>search+confirm,none!no-call",
             line,
         )
         assertFalse(line.contains("Ana"))

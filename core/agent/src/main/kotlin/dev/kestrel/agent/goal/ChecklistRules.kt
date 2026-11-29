@@ -37,8 +37,11 @@ sealed interface ChecklistCheck {
     /** [sent] is the id of each item of the call, in the call's order, which the call's result names. */
     data class Saved(val state: ChecklistState, val sent: List<String>) : ChecklistCheck
 
-    /** [reason] is one of Kestrel's fixed sentences with item ids and step numbers, never the model's text; [rule] is the rule. */
-    data class Refused(val reason: String, val rule: CallRule) : ChecklistCheck
+    /**
+     * [reason] is one of Kestrel's fixed sentences with item ids and step numbers, never the model's text; [rule] is the
+     * rule, and [step] the step that the call named when the rule refused that step.
+     */
+    data class Refused(val reason: String, val rule: CallRule, val step: Int? = null) : ChecklistCheck
 }
 
 /**
@@ -95,11 +98,12 @@ object ChecklistRules {
                         return ChecklistCheck.Refused(
                             "Step $doneBy cannot mark $id done: name a step that acted on the screen without failing, a data step with a result or a step that the owner did.",
                             CallRule.CHECKLIST_DONE_STEP,
+                            doneBy,
                         )
                     }
                     val since = if (before == null) step else state?.added?.get(id)
                     if (doneBy != null && since != null && doneBy < since) {
-                        return ChecklistCheck.Refused("Step $doneBy cannot mark $id done: $id was added at step $since, after it.", CallRule.CHECKLIST_DONE_EARLY)
+                        return ChecklistCheck.Refused("Step $doneBy cannot mark $id done: $id was added at step $since, after it.", CallRule.CHECKLIST_DONE_EARLY, doneBy)
                     }
                     if (doneBy == null && before?.state != ItemState.DONE) return ChecklistCheck.Refused("$id is done, so it needs the step that did it.", CallRule.CHECKLIST_DONE_NO_STEP)
                     ChecklistItem(id, draft.text, ItemState.DONE, step = doneBy ?: before?.step)

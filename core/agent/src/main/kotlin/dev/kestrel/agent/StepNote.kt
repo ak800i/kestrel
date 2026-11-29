@@ -1,19 +1,29 @@
 package dev.kestrel.agent
 
+import dev.kestrel.safety.FieldKind
 import dev.kestrel.safety.TypedSource
 
 /**
  * One step of a run as the evaluation's record names it (design D28 of sub-project 5; spec 16.5): the [tool] of the
  * model's call, null when its reply named no tool that Kestrel knows; for `type_text` and `add_contact`, where the typed
- * text came from ([typed]); the safety check's last answer for the step's own action when it did not let it run at once
- * ([verdict]); and for an invalid call, the rule that it broke ([fault]). Kinds and names only, never a text of the owner,
- * the screen or the model.
+ * text came from ([typed]), and for `type_text` the kind of field that it types into ([fieldKind]); the safety check's last
+ * answer for the step's own action when it did not let it run at once ([verdict]); and for an invalid call, the rule that
+ * it broke ([fault]). Kinds, names and step numbers only, never a text of the owner, the screen or the model.
  */
-data class StepNote(val tool: String?, val typed: TypedSource? = null, val verdict: StepVerdict? = null, val fault: CallFault? = null) {
-    /** The step as one word: `<tool>[:<typed>][+<verdict>][!<rule>[/<argument>]]`, with `none` for a reply without a known tool. */
+data class StepNote(
+    val tool: String?,
+    val typed: TypedSource? = null,
+    val fieldKind: FieldKind? = null,
+    val verdict: StepVerdict? = null,
+    val fault: CallFault? = null,
+) {
+    /**
+     * The step as one word: `<tool>[:<typed>][><field>][+<verdict>][!<rule>[/<argument>][@<step>]]`, with `none` for a
+     * reply without a known tool.
+     */
     val wire: String
-        get() = (tool ?: NO_TOOL) + typed?.let { ":${it.wire}" }.orEmpty() + verdict?.let { "+${it.wire}" }.orEmpty() +
-            fault?.let { "!${it.wire}" }.orEmpty()
+        get() = (tool ?: NO_TOOL) + typed?.let { ":${it.wire}" }.orEmpty() + fieldKind?.let { ">${it.wire}" }.orEmpty() +
+            verdict?.let { "+${it.wire}" }.orEmpty() + fault?.let { "!${it.wire}" }.orEmpty()
 
     companion object {
         const val NO_TOOL = "none"
@@ -26,9 +36,12 @@ data class StepNote(val tool: String?, val typed: TypedSource? = null, val verdi
 /** The safety check's answer for a step's action when it did not let it run at once (design D13 of sub-project 5). */
 enum class StepVerdict(val wire: String) { CONFIRM("confirm"), HAND_OVER("hand-over"), BLOCK("block") }
 
-/** Why a call was invalid (design D4 of sub-project 5; spec 11.7): the [rule] that it broke, and the [argument] that it names. */
-data class CallFault(val rule: CallRule, val argument: String? = null) {
-    val wire: String get() = rule.wire + argument?.let { "/$it" }.orEmpty()
+/**
+ * Why a call was invalid (design D4 of sub-project 5; spec 11.7): the [rule] that it broke, the [argument] that it names,
+ * and the [step] that it named when the rule refused that step, as a checklist item done by a step that did not act.
+ */
+data class CallFault(val rule: CallRule, val argument: String? = null, val step: Int? = null) {
+    val wire: String get() = rule.wire + argument?.let { "/$it" }.orEmpty() + step?.let { "@$it" }.orEmpty()
 }
 
 /**

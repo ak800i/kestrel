@@ -4,6 +4,7 @@ import dev.kestrel.agent.CallFault
 import dev.kestrel.agent.StepNote
 import dev.kestrel.agent.StepVerdict
 import dev.kestrel.safety.Decision
+import dev.kestrel.safety.FieldKind
 import dev.kestrel.safety.TypedSource
 
 /**
@@ -27,9 +28,9 @@ internal class StepPath {
         open = false
     }
 
-    /** A step of [tool] starts; [typed] is where the text that it types came from. */
-    fun started(tool: String, typed: TypedSource?) {
-        steps += StepNote(tool, typed)
+    /** A step of [tool] starts; [typed] is where the text that it types came from, and [field] the field that it types into. */
+    fun started(tool: String, typed: TypedSource?, field: FieldKind?) {
+        steps += StepNote(tool, typed, field)
         open = true
     }
 

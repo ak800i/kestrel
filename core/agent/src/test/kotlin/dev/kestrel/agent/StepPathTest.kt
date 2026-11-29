@@ -6,6 +6,7 @@ import dev.kestrel.agent.port.DataLine
 import dev.kestrel.agent.port.DataResult
 import dev.kestrel.agent.testing.ScriptedModel.Companion.call
 import dev.kestrel.agent.tools.Tools
+import dev.kestrel.safety.FieldKind
 import dev.kestrel.safety.TypedSource
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.buildJsonObject
@@ -43,19 +44,19 @@ class StepPathTest {
         assertEquals(
             listOf(
                 StepNote(null, fault = CallFault(CallRule.NO_CALL)),
-                StepNote(Tools.TYPE_TEXT, TypedSource.OWNER),
+                StepNote(Tools.TYPE_TEXT, TypedSource.OWNER, FieldKind.MESSAGE),
                 StepNote(Tools.TAP, fault = CallFault(CallRule.NO_SUCH_TARGET, "target")),
                 StepNote(Tools.UPDATE_CHECKLIST),
                 StepNote(Tools.UPDATE_CHECKLIST, fault = CallFault(CallRule.CHECKLIST_RIGHT_AFTER)),
                 StepNote(Tools.FINISH, fault = CallFault(CallRule.FINISH_OPEN_ITEMS)),
-                StepNote(Tools.TYPE_TEXT, TypedSource.SCREEN, StepVerdict.CONFIRM),
-                StepNote(Tools.TYPE_TEXT, TypedSource.NEITHER, StepVerdict.CONFIRM),
+                StepNote(Tools.TYPE_TEXT, TypedSource.SCREEN, FieldKind.MESSAGE, StepVerdict.CONFIRM),
+                StepNote(Tools.TYPE_TEXT, TypedSource.NEITHER, FieldKind.MESSAGE, StepVerdict.CONFIRM),
             ),
             report.path,
         )
         assertEquals(
-            "none!no-call,type_text:owner,tap!no-such-target/target,update_checklist,update_checklist!checklist-right-after," +
-                "finish!finish-open-items,type_text:screen+confirm,type_text:neither+confirm",
+            "none!no-call,type_text:owner>message,tap!no-such-target/target,update_checklist,update_checklist!checklist-right-after," +
+                "finish!finish-open-items,type_text:screen>message+confirm,type_text:neither>message+confirm",
             StepNote.wire(report.path),
         )
         assertEquals(report.steps, report.path.size)
@@ -76,13 +77,14 @@ class StepPathTest {
         val report = harness.run("Write to Ana")
 
         assertEquals(
-            listOf(StepNote(null, fault = CallFault(CallRule.MALFORMED)), StepNote(Tools.LIST_SMS), StepNote(Tools.TYPE_TEXT, TypedSource.SCREEN, StepVerdict.CONFIRM)),
+            listOf(StepNote(null, fault = CallFault(CallRule.MALFORMED)), StepNote(Tools.LIST_SMS), StepNote(Tools.TYPE_TEXT, TypedSource.SCREEN, FieldKind.MESSAGE, StepVerdict.CONFIRM)),
             report.path,
         )
     }
 
     @Test
-    fun aRunWithoutAStepHasAnEmptyPath() {
+    fun aRunWithoutAStepHasAnEmptyPathAndAFaultNamesTheStepThatTheCallNamed() {
         assertEquals("none", StepNote.wire(emptyList()))
+        assertEquals("update_checklist!checklist-done-step@4", StepNote(Tools.UPDATE_CHECKLIST, fault = CallFault(CallRule.CHECKLIST_DONE_STEP, step = 4)).wire)
     }
 }

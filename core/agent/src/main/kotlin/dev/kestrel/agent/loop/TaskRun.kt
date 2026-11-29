@@ -44,6 +44,7 @@ import dev.kestrel.safety.Assessment
 import dev.kestrel.safety.Category
 import dev.kestrel.safety.Confirmation
 import dev.kestrel.safety.Decision
+import dev.kestrel.safety.FieldKind
 import dev.kestrel.safety.HandOver
 import dev.kestrel.safety.HandOverKind
 import dev.kestrel.safety.PlayServices
@@ -329,7 +330,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
             is AgentCall.SetSlider -> observation.table.entry(call.target)
             else -> null
         }
-        path.started(reply.name, typed(reply.call))
+        path.started(reply.name, typed(reply.call), (reply.call as? AgentCall.TypeText)?.let { field(target) })
         val done = execute(reply.call)
         done.fault?.let(path::broke)
         path.ended()
@@ -382,6 +383,9 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         is AgentCall.AddContact -> TypedSource.ofContact(call.name, call.number, safety, read)
         else -> null
     }
+
+    // The kind of field that a `type_text` types into: the element of [target] on the screen that the model saw.
+    private fun field(target: TableEntry?): FieldKind? = target?.key?.let(snapshot::element)?.let(FieldKind::of)
 
     // The task's record for routines (D23), the labels that its steps acted on, for route notes (D22), and the apps that
     // they acted in, for the command's record (design 8.1 of sub-project 7).
@@ -710,7 +714,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     private suspend fun finish(call: AgentCall.Finish): Done {
         // An open item of the checklist refuses the finish before anything else, so that a pause cannot end the run as
         // unverified while an item is open (design 7.2 of sub-project 7).
-        checklists.finishRefusal()?.let { return finishFailed(call, it, CallRule.FINISH_OPEN_ITEMS, after = null) }
+        checklists.finishRefusal()?.let { return finishFailed(call, it, CallFault(CallRule.FINISH_OPEN_ITEMS), after = null) }
         // A lock or a call while the model answered: the check cannot run on the screen that the model saw (D21).
         if (gate()) {
             // The pause says nothing about the route notes, so it gives them no strike (D22).
@@ -727,7 +731,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         when (val verdict = CompletionCheck.check(call, observation.table, fresh, label(front), okDataSteps + ownerSteps, sends.confirmed, lastChecked, lastSlider, safety::hide)) {
             Verdict.Passed -> Unit
             Verdict.Unverifiable -> throw Ended(EndReason.UNVERIFIED, summary = spoken(call.summary))
-            is Verdict.Missing -> return finishFailed(call, verdict.what, verdict.rule, after = fresh)
+            is Verdict.Missing -> return finishFailed(call, verdict.what, CallFault(verdict.rule, step = verdict.step), after = fresh)
         }
         remembering { memory.admit(call.notes) }
         val signature = call.signature
@@ -738,11 +742,11 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         throw Ended(EndReason.FINISHED, summary = spoken(call.summary))
     }
 
-    // A finish that the run refuses is an invalid call that broke [rule], whose result says what is missing; [after] is the
+    // A finish that the run refuses is an invalid call with [fault], whose result says what is missing; [after] is the
     // screen that the check read, if it read one.
-    private fun finishFailed(call: AgentCall.Finish, reason: String, rule: CallRule, after: ScreenSnapshot?): Done {
+    private fun finishFailed(call: AgentCall.Finish, reason: String, fault: CallFault, after: ScreenSnapshot?): Done {
         val what = "finish failed: $reason"
-        return Done(call.tool, text = "Result: $what.", summary = "Step $replies: $what.", last = what, after = after, fault = CallFault(rule))
+        return Done(call.tool, text = "Result: $what.", summary = "Step $replies: $what.", last = what, after = after, fault = fault)
     }
 
     /** The task's steps for "Kestrel, save that as <name>", or null when it typed a vault value or did nothing (D23). */

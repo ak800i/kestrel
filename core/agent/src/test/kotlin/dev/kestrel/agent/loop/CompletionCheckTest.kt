@@ -82,7 +82,7 @@ class CompletionCheckTest {
     fun aCitedStepMustBeADataStepWithAResult() {
         val chat = Screens.chat("Ana Petrović", "See you")
 
-        assertEquals(CallRule.FINISH_STEP, rule(check(finish(Evidence(null, 3, null)), chat, dataSteps = setOf(2))))
+        assertEquals(Verdict.Missing("step 3 is not a data step of this task with a result", CallRule.FINISH_STEP, step = 3), check(finish(Evidence(null, 3, null)), chat, dataSteps = setOf(2)))
         assertEquals(Verdict.Passed, check(finish(Evidence(null, 2, null)), chat, dataSteps = setOf(2)))
     }
 

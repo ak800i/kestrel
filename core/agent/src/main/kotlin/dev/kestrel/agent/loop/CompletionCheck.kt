@@ -19,8 +19,9 @@ sealed interface Verdict {
 
     data object Unverifiable : Verdict
 
-    data class Missing(val what: String, val rule: CallRule) : Verdict {
-        override fun toString(): String = "Missing(length=${what.length}, rule=$rule)"
+    /** [step] is the step that the evidence named when the rule refused that step. */
+    data class Missing(val what: String, val rule: CallRule, val step: Int? = null) : Verdict {
+        override fun toString(): String = "Missing(length=${what.length}, rule=$rule, step=$step)"
     }
 }
 
@@ -57,7 +58,7 @@ internal object CompletionCheck {
             val step = evidence.step
             val target = evidence.target
             if (step != null) {
-                if (step !in steps) return Verdict.Missing("step $step is not a data step of this task with a result", CallRule.FINISH_STEP)
+                if (step !in steps) return Verdict.Missing("step $step is not a data step of this task with a result", CallRule.FINISH_STEP, step)
                 checkable = true
             }
             if (target == null) continue

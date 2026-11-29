@@ -1,5 +1,7 @@
 package dev.kestrel.safety
 
+import dev.kestrel.screen.model.IntRect
+import dev.kestrel.screen.model.ScreenElement
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -49,6 +51,18 @@ class TypedSourceTest {
         assertEquals(TypedSource.SCREEN, TypedSource.ofContact("Petrovic", "64 999 8888", TaskSafety.start("add her"), card))
         assertEquals(TypedSource.NEITHER, TypedSource.ofContact("Ana Petrovic", "011 555 0000", owner, card))
         assertEquals(TypedSource.NEITHER, TypedSource.ofContact("!!", "064 123 4567", owner, card))
+    }
+
+    // A search, URL or address field composes no message (ContextRules.notMessageField); any other field does.
+    @Test
+    fun aFieldIsASearchFieldByItsWordsAndElseAMessageField() {
+        fun field(hint: String? = null, viewId: String? = null) =
+            ScreenElement("k", 1, hint = hint, label = hint, viewId = viewId, bounds = IntRect(0, 0, 100, 50), editable = true)
+
+        assertEquals(FieldKind.SEARCH, FieldKind.of(field(hint = "Search your photos")))
+        assertEquals(FieldKind.SEARCH, FieldKind.of(field(viewId = "org.mozilla.firefox:id/url_bar_title")))
+        assertEquals(FieldKind.MESSAGE, FieldKind.of(field(hint = "Message")))
+        assertEquals(FieldKind.MESSAGE, FieldKind.of(field()))
     }
 
     @Test
