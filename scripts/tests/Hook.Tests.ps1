@@ -223,6 +223,27 @@ Describe 'hook.ps1' {
         $auto | Should -BeLike "*Cannot validate argument on parameter 'Auto'*"
     }
 
+    # Plan 6C: the switch "Mark untrusted text", which only agent-settings takes.
+    It 'accepts agent-settings -Datamarking true, false or default, prints the content call, and refuses another value or another command' {
+        $hook = Join-Path $PSScriptRoot '..\hook.ps1'
+        $ErrorActionPreference = 'Continue'
+
+        # -PrintCall ends the hook before its device check, which would start adb's server.
+        $accepted = (& pwsh -NoProfile -File $hook -Serial no-such-device agent-settings -Datamarking Default -PrintCall 2>&1) -join "`n"
+        $acceptedExit = $LASTEXITCODE
+        $refused = (& pwsh -NoProfile -File $hook -Serial no-such-device agent-settings -Datamarking maybe -PrintCall 2>&1) -join "`n"
+        $refusedExit = $LASTEXITCODE
+        $elsewhere = (& pwsh -NoProfile -File $hook -Serial no-such-device agent-state -Tag t1 -Datamarking true -PrintCall 2>&1) -join "`n"
+        $elsewhereExit = $LASTEXITCODE
+
+        $acceptedExit | Should -Be 0
+        $accepted | Should -BeExactly "content call --uri content://dev.kestrel.hooks --method AGENT_SETTINGS --extra 'datamarking:s:default'"
+        $refusedExit | Should -Not -Be 0
+        $refused | Should -BeLike "*Cannot validate argument on parameter 'Datamarking'*"
+        $elsewhereExit | Should -Not -Be 0
+        $elsewhere | Should -BeLike '*-Datamarking needs agent-settings.*'
+    }
+
     It 'accepts agent-live, which opens and closes the live session of sitting 2, passes every argument check and prints the content call' {
         $hook = Join-Path $PSScriptRoot '..\hook.ps1'
         $ErrorActionPreference = 'Continue'

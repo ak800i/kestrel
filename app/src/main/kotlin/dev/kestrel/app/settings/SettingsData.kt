@@ -202,6 +202,14 @@ interface SettingsData {
 
     /** "Delete all past conversations" as it stands, which the page shows also after the owner left it (review B-M4). */
     val allPastDeletion: Flow<AllPastDeletion> get() = flowOf(AllPastDeletion.Idle)
+
+    // sub-project 6C: the Advanced page
+
+    /** The Advanced page's settings: the owner's choice for "Mark untrusted text" (design D13 of sub-project 6). */
+    val advanced: Flow<AdvancedSettings> get() = flowOf(AdvancedSettings())
+
+    /** Stores the Advanced settings that [change] makes of the stored ones. */
+    suspend fun setAdvanced(change: (AdvancedSettings) -> AdvancedSettings) {}
 }
 
 /**
@@ -413,6 +421,14 @@ class StoredSettingsData(private val graph: AppGraph, private val context: Conte
     override suspend fun deleteAllPast(): PastDeletion = graph.conversations.deleteAllPast()
 
     override val allPastDeletion: Flow<AllPastDeletion> = graph.conversations.allPastDeletion
+
+    // sub-project 6C: the stored Advanced settings
+
+    override val advanced: Flow<AdvancedSettings> = graph.settings.observe(SettingKeys.ADVANCED)
+
+    override suspend fun setAdvanced(change: (AdvancedSettings) -> AdvancedSettings) = write {
+        graph.settings.set(SettingKeys.ADVANCED, change(graph.settings.get(SettingKeys.ADVANCED)))
+    }
 
     override val version: String by lazy {
         val info = context.packageManager.getPackageInfo(context.packageName, 0)

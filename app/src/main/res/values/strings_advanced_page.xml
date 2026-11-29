@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The settings page "Advanced" (design D13 of sub-project 6; plan 6C). -->
+<resources>
+    <string name="settings_advanced">Advanced</string>
+    <string name="settings_advanced_summary">How Kestrel shows untrusted text to the AI model</string>
+    <string name="advanced_datamarking">Mark untrusted text</string>
+    <string name="advanced_datamarking_detail">Kestrel marks the text that it reads from the screen, notifications, messages, e-mails and earlier conversations, so that the AI model can tell it from your own words. It uses a few more tokens.</string>
+</resources>

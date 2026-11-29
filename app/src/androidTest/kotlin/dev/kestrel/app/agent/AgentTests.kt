@@ -1,6 +1,7 @@
 package dev.kestrel.app.agent
 
 import androidx.test.platform.app.InstrumentationRegistry
+import dev.kestrel.agent.observe.Quoting
 import dev.kestrel.agent.port.ModelPort
 import dev.kestrel.agent.testing.ScriptedModel
 import dev.kestrel.app.AppGraph
@@ -108,6 +109,12 @@ internal object AgentTests {
             }
         }).joinToString("\n")
     }
+
+    /**
+     * [texts] as a model reads them, with datamarking's marks as spaces (design D13 of sub-project 6), for a test that looks
+     * for a text of the screen or of a data tool, which holds whether "Mark untrusted text" is on or off.
+     */
+    fun read(model: ScriptedModel): String = texts(model).replace(Quoting.MARK, ' ')
 
     /** What Kestrel said through [TextSessions] since listening started, in order. */
     fun spoken(): List<String> = (graph.listening.sessions as TextSessions).spoken

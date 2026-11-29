@@ -11,6 +11,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.kestrel.agent.EndReason
 import dev.kestrel.agent.Interruption
+import dev.kestrel.agent.prompt.SystemPrompt
 import dev.kestrel.agent.testing.ScriptedModel
 import dev.kestrel.agent.testing.ScriptedModel.Companion.call
 import dev.kestrel.screen.overlay.CARD_TITLE
@@ -18,6 +19,7 @@ import dev.kestrel.app.SettingKeys
 import dev.kestrel.app.screen.ScreenServiceRule
 import dev.kestrel.app.screen.ScreenServiceRule.Companion.FIXTURES
 import dev.kestrel.app.screen.ScreenServiceRule.Companion.KESTREL
+import dev.kestrel.app.settings.AdvancedSettings
 import dev.kestrel.app.voice.VoiceTests
 import dev.kestrel.conversation.ConversationTexts
 import dev.kestrel.conversation.channel.QuestionKind
@@ -206,7 +208,7 @@ class AgentEndToEndTest {
         AgentTests.awaitAsking(task, QuestionKind.CONFIRM)
         // kestrel-api37's contacts sync to the owner's Google account: the test answers only when find_contact found the
         // test contact alone, so that the question names it and a yes can delete nothing else.
-        val found = AgentTests.texts(delete).lines().filter { FOUND_LINE.containsMatchIn(it) }
+        val found = AgentTests.read(delete).lines().filter { FOUND_LINE.containsMatchIn(it) }
         check(found.size == 1 && "name: \"$CONTACT\"" in found.single()) { "find_contact found ${found.size} contacts, not the test contact alone" }
         AgentTests.say(answer)
         return AgentTests.ended(task) to writerContacts()
@@ -238,6 +240,28 @@ class AgentEndToEndTest {
             assertEquals(1, left)
         } finally {
             removeWriterContacts()
+        }
+    }
+
+    // Design D13 of sub-project 6: the Advanced page's switch reaches the round: the marked prompt and marked labels.
+    @Test
+    fun withMarkUntrustedTextOnARoundsRequestsAreMarked() = runBlocking {
+        val graph = AgentTests.graph
+        val advanced = graph.settings.get(SettingKeys.ADVANCED)
+        try {
+            graph.settings.set(SettingKeys.ADVANCED, AdvancedSettings(datamarking = true))
+            screen.open("MessengerActivity", "Ana Petrović", "--es chat ana")
+            val model = ScriptedModel(listOf(fail))
+
+            val ended = AgentTests.ended(AgentTests.run("read my newest message from Ana", model))
+
+            assertEquals(EndReason.FAILED_BY_MODEL, ended.report.end)
+            assertEquals(SystemPrompt.MARKED, model.requests.single().system)
+            val texts = AgentTests.texts(model)
+            assertTrue(texts, "\"Ana\u02C6Petrović\"" in texts)
+            assertTrue(texts, "\"Ana Petrović\"" !in texts)
+        } finally {
+            graph.settings.set(SettingKeys.ADVANCED, advanced)
         }
     }
 

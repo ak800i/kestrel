@@ -14,6 +14,7 @@ import dev.kestrel.app.agent.RoundEvidences
 import dev.kestrel.app.conversation.CardChoice
 import dev.kestrel.app.debug.TestHooks.HookError
 import dev.kestrel.app.orchestrator.Event
+import dev.kestrel.app.settings.AdvancedSettings
 import dev.kestrel.conversation.channel.QuestionKind
 import dev.kestrel.conversation.model.GoalPhase
 import dev.kestrel.datatools.AndroidDataPort
@@ -210,15 +211,25 @@ internal class AgentTaskHooks(private val graph: AppGraph, private val context: 
     }
 
     // agent-settings [--es ownerEmails a,b] [--es viberSelfChatName t] [--es whatsappOwnName t] [--es selfChatAliases pkg=pkg]
+    // [--es datamarking true|false|default]: the switch "Mark untrusted text", or back to its default, answered as
+    // datamarking=on|off (what rounds use) and datamarkingChoice=on|off|default (design D17 of sub-project 6).
     suspend fun settings(extras: Bundle): String {
         // Only its named keys; another key is refused by its name, never with its value (design D18; review B3 nit 3).
         extras.keySet().firstOrNull { it !in SETTINGS_KEYS }?.let { throw HookError("agent-settings has no key $it") }
-        // The aliases are read first, so that an invalid one leaves every setting as it was.
+        // The aliases and datamarking are read first, so that an invalid one leaves every setting as it was.
         val aliases = extras.getString(KEY_ALIASES)?.let { text ->
             try {
                 AgentHookAnswers.aliases(text)
             } catch (e: IllegalArgumentException) {
                 throw HookError("add --es selfChatAliases as pkg=pkg,pkg=pkg")
+            }
+        }
+        val datamarking = extras.getString(KEY_DATAMARKING)?.let { text ->
+            when (text) {
+                "true" -> AdvancedSettings(datamarking = true)
+                "false" -> AdvancedSettings(datamarking = false)
+                "default" -> AdvancedSettings()
+                else -> throw HookError("add --es datamarking true, false or default")
             }
         }
         var safety = graph.settings.get(SettingKeys.SAFETY)
@@ -227,8 +238,12 @@ internal class AgentTaskHooks(private val graph: AppGraph, private val context: 
         extras.getString(KEY_WHATSAPP)?.let { safety = safety.copy(whatsappOwnName = it.trim().ifEmpty { null }) }
         graph.settings.set(SettingKeys.SAFETY, safety)
         aliases?.let { graph.goalEnvironment.selfChatAliases = it }
+        datamarking?.let { graph.settings.set(SettingKeys.ADVANCED, it) }
+        val advanced = graph.settings.get(SettingKeys.ADVANCED)
+        fun word(on: Boolean) = if (on) "on" else "off"
         return "ownerEmails=${safety.ownerEmails.size} viberSelfChatName=${if (safety.viberSelfChatName != VIBER_DEFAULT) "set" else "unset"} " +
-            "whatsappOwnName=${if (safety.whatsappOwnName != null) "set" else "unset"} selfChatAliases=${graph.goalEnvironment.selfChatAliases.size}"
+            "whatsappOwnName=${if (safety.whatsappOwnName != null) "set" else "unset"} selfChatAliases=${graph.goalEnvironment.selfChatAliases.size} " +
+            "datamarking=${word(advanced.marking)} datamarkingChoice=${advanced.datamarking?.let(::word) ?: "default"}"
     }
 
     // agent-memory --ez add true --es key k --es text v | --ez remove true --es key k | --ez has true --es key k: a test alias,
@@ -431,6 +446,7 @@ internal class AgentTaskHooks(private val graph: AppGraph, private val context: 
         private const val KEY_VIBER = "viberSelfChatName"
         private const val KEY_WHATSAPP = "whatsappOwnName"
         private const val KEY_ALIASES = "selfChatAliases"
-        private val SETTINGS_KEYS = setOf(KEY_EMAILS, KEY_VIBER, KEY_WHATSAPP, KEY_ALIASES)
+        private const val KEY_DATAMARKING = "datamarking"
+        private val SETTINGS_KEYS = setOf(KEY_EMAILS, KEY_VIBER, KEY_WHATSAPP, KEY_ALIASES, KEY_DATAMARKING)
     }
 }

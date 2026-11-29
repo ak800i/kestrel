@@ -109,6 +109,7 @@ import dev.kestrel.app.phone.AndroidScreenSource
 import dev.kestrel.app.phone.PhoneSignals
 import dev.kestrel.app.providers.ProviderAllowlist
 import dev.kestrel.app.providers.StoredCredentials
+import dev.kestrel.app.settings.AdvancedSettings
 import dev.kestrel.conversation.model.ConversationSettings
 import dev.kestrel.conversation.store.ArchiveNote
 import dev.kestrel.conversation.store.ArchivedConversationStore
@@ -244,6 +245,11 @@ object SettingKeys {
 
     /** The voice and the network that the owner chose for the download of the models (release plan). */
     val MODEL_DOWNLOAD = SettingKey("model-download", ModelDownloadSetting.serializer(), ModelDownloadSetting())
+
+    // sub-project 6C: keys
+
+    /** The Advanced page's settings: the owner's choice for "Mark untrusted text" (design D13 of sub-project 6). */
+    val ADVANCED = SettingKey("advanced", AdvancedSettings.serializer(), AdvancedSettings())
 
     // sub-project 7: keys
 

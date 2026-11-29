@@ -7,6 +7,7 @@ import dev.kestrel.app.SettingKeys
 import dev.kestrel.app.screen.ScreenServiceRule
 import dev.kestrel.app.screen.ScreenServiceRule.Companion.FIXTURES
 import dev.kestrel.app.screen.ScreenServiceRule.Companion.KESTREL
+import dev.kestrel.app.settings.AdvancedSettings
 import dev.kestrel.safety.SelfChats
 import dev.kestrel.screen.act.TouchBranch
 import dev.kestrel.screen.act.TouchRule
@@ -42,12 +43,34 @@ class AgentHooksTest {
 
             val reply = answer(hook("AGENT_SETTINGS", "ownerEmails" to "owner@example.com", "whatsappOwnName" to "Test", "selfChatAliases" to "$FIXTURES=${SelfChats.TELEGRAM}"))
 
-            assertEquals("ownerEmails=1 viberSelfChatName=unset whatsappOwnName=set selfChatAliases=1", reply)
+            assertEquals("ownerEmails=1 viberSelfChatName=unset whatsappOwnName=set selfChatAliases=1", reply.substringBefore(" datamarking="))
             assertEquals(listOf("owner@example.com"), graph.settings.get(SettingKeys.SAFETY).ownerEmails)
             assertEquals(mapOf(FIXTURES to SelfChats.TELEGRAM), graph.goalEnvironment.selfChatAliases)
         } finally {
             graph.settings.set(SettingKeys.SAFETY, safety)
             graph.goalEnvironment.selfChatAliases = aliases
+        }
+    }
+
+    // Plan 6C: agent-settings stores the switch "Mark untrusted text", puts it back to its default, and refuses another value.
+    @Test
+    fun agentSettingsSwitchesDatamarkingAndPutsItBackToItsDefault() = runBlocking {
+        val advanced = graph.settings.get(SettingKeys.ADVANCED)
+        try {
+            val on = answer(hook("AGENT_SETTINGS", "datamarking" to "true"))
+
+            assertTrue(on, on.endsWith(" datamarking=on datamarkingChoice=on"))
+            assertEquals(AdvancedSettings(datamarking = true), graph.settings.get(SettingKeys.ADVANCED))
+
+            val back = answer(hook("AGENT_SETTINGS", "datamarking" to "default"))
+
+            val default = if (AdvancedSettings.DATAMARKING_DEFAULT) "on" else "off"
+            assertTrue(back, back.endsWith(" datamarking=$default datamarkingChoice=default"))
+            assertEquals(AdvancedSettings(), graph.settings.get(SettingKeys.ADVANCED))
+            assertEquals("error: add --es datamarking true, false or default", failure(hook("AGENT_SETTINGS", "datamarking" to "maybe")))
+            assertEquals(AdvancedSettings(), graph.settings.get(SettingKeys.ADVANCED))
+        } finally {
+            graph.settings.set(SettingKeys.ADVANCED, advanced)
         }
     }
 

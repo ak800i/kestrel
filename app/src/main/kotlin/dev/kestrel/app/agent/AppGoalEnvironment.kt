@@ -177,6 +177,7 @@ internal class AppGoalEnvironment(
             emergency = EmergencyNumbers { digits -> AndroidDialer.emergency(telephony, digits) },
             phonePackages = EmergencyGuard.PHONE_PACKAGES + listOfNotNull(phoneApp),
             selfChatAliases = selfChatAliases,
+            datamarking = settings.get(SettingKeys.ADVANCED).marking,
         )
     }
 

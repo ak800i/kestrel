@@ -283,7 +283,11 @@
 #   agent-touch-source [-Rule NONE|FIELD|CREDITS] [-Branch A|B]
 #                                           the touch watcher's rule and branch for this device, after storing them
 #   agent-settings [-OwnerEmails 'a,b'] [-ViberSelfChatName name] [-WhatsappOwnName name] [-SelfChatAliases 'pkg=pkg']
-#                                           test mode's names and the debug aliases of the fixtures; answers counts only
+#                  [-Datamarking true|false|default]
+#                                           test mode's names and the debug aliases of the fixtures; answers counts only;
+#                                           -Datamarking stores the switch "Mark untrusted text" or puts it back to its
+#                                           default, and the answer ends with datamarking=on|off (what rounds use) and
+#                                           datamarkingChoice=on|off|default (plan 6C)
 #   agent-memory -Add -Key k -Text value | -Remove -Key k | -Has -Key k
 #                                           adds or removes a test alias, and answers the count of facts and the key;
 #                                           -Has answers has=yes or has=no: whether a fact with the key exists, never its
@@ -462,6 +466,8 @@ param(
     [string]$ViberSelfChatName,
     [string]$WhatsappOwnName,
     [string]$SelfChatAliases,
+    # plan 6C: the switch "Mark untrusted text"
+    [ValidateSet('true', 'false', 'default')][string]$Datamarking,
     [switch]$Add,
     [switch]$Remove,
     [switch]$Has,
@@ -511,6 +517,7 @@ if ($Command -eq 'conversation-type' -and -not $Tag -and ($Model -or $Live -or $
 if ($HandOver -and -not ($Command -eq 'voice-task' -and $Seconds -gt 0 -and $Reply)) { throw '-HandOver needs voice-task -Seconds and -Reply.' }
 if ($Do -and $Command -notin @('conversation-control', 'goal-control')) { throw '-Do needs conversation-control or goal-control.' }
 if ($Channel -and $Command -ne 'agent-answer') { throw '-Channel needs agent-answer.' }
+if ($Datamarking -and $Command -ne 'agent-settings') { throw '-Datamarking needs agent-settings.' }
 if (($Purge -or $Auto) -and $Command -ne 'voice-memory') { throw '-Purge and -Auto need voice-memory.' }
 # agent-script's check reads the script that -File names, and installs nothing.
 if ($Check -and -not ($Command -eq 'agent-script' -and $File -and -not $Clear)) { throw '-Check needs agent-script -File, without -Clear.' }
@@ -597,6 +604,8 @@ if ($PSBoundParameters.ContainsKey('OwnerEmails')) { $extras += Format-HookExtra
 if ($PSBoundParameters.ContainsKey('ViberSelfChatName')) { $extras += Format-HookExtra viberSelfChatName s $ViberSelfChatName }
 if ($PSBoundParameters.ContainsKey('WhatsappOwnName')) { $extras += Format-HookExtra whatsappOwnName s $WhatsappOwnName }
 if ($PSBoundParameters.ContainsKey('SelfChatAliases')) { $extras += Format-HookExtra selfChatAliases s $SelfChatAliases }
+# ValidateSet accepts any letter case, and the hook only lower case.
+if ($Datamarking) { $extras += Format-HookExtra datamarking s ($Datamarking.ToLowerInvariant()) }
 if ($Add) { $extras += Format-HookExtra add b true }
 if ($Remove) { $extras += Format-HookExtra remove b true }
 if ($Has) { $extras += Format-HookExtra has b true }

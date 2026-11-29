@@ -182,6 +182,20 @@ class SettingsAppTest {
         assertFalse(data.testMode.value)
     }
 
+    // Plan 6C: the Advanced page switches "Mark untrusted text" and says what it does.
+    @Test
+    fun theAdvancedPageSwitchesMarkUntrustedTextAndSaysWhatItDoes() {
+        data.advanced.value = AdvancedSettings(datamarking = false)
+        show(NOTHING_SET_UP)
+        openFromHome(R.string.settings_advanced)
+
+        compose.onNodeWithText(text(R.string.advanced_datamarking_detail)).assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.advanced_datamarking)).assertIsOff().performClick()
+
+        compose.onNodeWithText(text(R.string.advanced_datamarking)).assertIsOn()
+        assertEquals(AdvancedSettings(datamarking = true), data.advanced.value)
+    }
+
     @Test
     fun theLogPagesShowTheirEntries() {
         data.activity = listOf(
@@ -904,6 +918,13 @@ class SettingsAppTest {
 
         override suspend fun revokeScreenshots(row: dev.kestrel.app.agent.eyes.ScreenshotApprovalRow) {
             approvals.value = approvals.value - row
+        }
+
+        // sub-project 6C: the fake Advanced settings
+        override val advanced = MutableStateFlow(AdvancedSettings())
+
+        override suspend fun setAdvanced(change: (AdvancedSettings) -> AdvancedSettings) {
+            advanced.value = change(advanced.value)
         }
 
         // Sub-project 7: the fake Conversations page

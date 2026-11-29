@@ -110,7 +110,7 @@ class NotificationListenerTest {
         val ended = AgentTests.ended(task)
 
         assertEquals(EndReason.FAILED_BY_MODEL, ended.report.end)
-        assertTrue(AgentTests.texts(model).contains(FIXTURE_TITLE))
+        assertTrue(AgentTests.read(model).contains(FIXTURE_TITLE))
         assertEquals(emptyList<String>(), AgentTests.presses(screen))
     }
 
