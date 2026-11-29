@@ -1,0 +1,332 @@
+// A stand-in for adb in the tests of scripts\lib\Kestrel.ps1, scripts\lib\DeviceGuard.ps1, scripts\connected-test.ps1 and
+// scripts\a71-providers.ps1. New-FakeProgram (FakeProgram.ps1) compiles it into a console program, which runs in a process
+// of its own, as adb does, so that its error lines reach the scripts as a native program's error output, which Windows
+// PowerShell 5.1 and PowerShell 7 handle differently. A compiled program starts in a fraction of the time that a
+// PowerShell process needs, and the tests start it about a thousand times in each shell.
+// It understands 'adb -s <serial> get-state', 'adb -s <serial> shell getprop <property>' for the properties that
+// Assert-TestDevice reads, and 'adb -s <serial> shell "<command>"' for the settings commands, the 'cmd statusbar
+// set-tiles', the package commands ('pm list packages', 'dumpsys package', 'pm uninstall', 'pm grant', 'pm revoke' and
+// 'am force-stop') and 'dumpsys account' that the helpers send, also inside the check of Format-TestDeviceCommand. It
+// keeps the device's state in the JSON file whose path is in the environment variable KESTREL_FAKE_ADB:
+//   avd         the device's ro.boot.qemu.avd_name, empty for a phone
+//   model       the device's ro.product.model
+//   settings    names and values of the secure settings; a missing name is an unset setting
+//   keepsTiles  whether SystemUI keeps the list of Quick Settings tiles itself, as on Android 17 (observed): set-tiles
+//               writes the list to sysui_qs_tiles, and SystemUI writes its own list back over a 'settings put' of that
+//               setting. Otherwise SystemUI follows the setting, and set-tiles changes nothing.
+//   packages    the installed packages, each with its first-install time, which 'dumpsys package' shows for user 0
+//   granted     each package's granted install permissions, such as :testapp's DUMP after 'pm grant', which 'dumpsys package'
+//               shows as its install permissions and 'pm grant' and 'pm revoke' change
+//   accounts    how many Google accounts 'dumpsys account' lists
+//   sdk         the device's ro.build.version.sdk; 37 when it is missing
+//   accessibility  Android's accessibility manager, as AOSP's AccessibilityManagerService keeps it: the components that it
+//               has bound ('bound'), is binding ('binding') or holds as crashed ('crashed'), those that it never
+//               finishes binding ('neverBinds'), and those that request the accessibility button ('requestsButton'). A
+//               write of enabled_accessibility_services that changes the set of services (Android reads the list as a
+//               set, so a change of order alone is none) drops every component that the set no longer holds from the
+//               crashed set, and from the binding set from API 34 on; it unbinds such a component, and clears the
+//               shortcut and button targets of one that requests the button; and it binds each listed component that is
+//               in none of the sets, while one that never binds stays binding. With 'unbindsLate', the unbind and the
+//               clearing of the targets come only at the next 'dumpsys accessibility' ('pendingUnbind'), as Android
+//               unbinds a moment after the write. 'dumpsys accessibility' and 'dumpsys activity services <component>'
+//               show the state.
+//   failures    how many of the next settings commands fail, as a busy device fails them: 'Bad arguments' and no marker
+//   calls       every settings command that it received and did not refuse, in order, without the check
+//   refused     every settings command that the check kept from running, in order
+// The serial 'missing' stands for a device that adb cannot find. Error lines go to standard error, as adb's do. Names and
+// commands compare regardless of case, and components with their case, as in PowerShell.
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Text.RegularExpressions;
+
+public static class FakeAdb {
+    private static readonly string[] AccessibilitySets = { "bound", "binding", "crashed", "neverBinds", "requestsButton", "pendingUnbind" };
+    private static readonly string[] ShortcutTargets = {
+        "accessibility_shortcut_target_service", "accessibility_button_targets", "accessibility_qs_targets", "accessibility_gesture_targets"
+    };
+
+    private static string statePath;
+    private static string avd;
+    private static string model;
+    private static int sdk;
+    private static JsonObject settings;
+    private static JsonObject packages;
+    private static JsonObject granted;
+    private static int accounts;
+    private static Dictionary<string, List<string>> accessibility;
+    private static bool unbindsLate;
+    private static bool keepsTiles;
+    private static int failures;
+    private static List<string> calls;
+    private static List<string> refused;
+
+    public static int Main(string[] args) {
+        statePath = Environment.GetEnvironmentVariable("KESTREL_FAKE_ADB");
+        if (string.IsNullOrEmpty(statePath) || !File.Exists(statePath)) {
+            Console.Error.WriteLine("fake adb: KESTREL_FAKE_ADB must name an existing state file");
+            return 1;
+        }
+        bool getState = args.Length == 3 && Same(args[0], "-s") && Same(args[2], "get-state");
+        if (!getState && (args.Length < 4 || !Same(args[0], "-s") || !Same(args[2], "shell"))) {
+            Console.Error.WriteLine("fake adb: unsupported arguments: " + string.Join(" ", args));
+            return 1;
+        }
+        string serial = args[1];
+        if (Same(serial, "missing")) {
+            Console.Error.WriteLine("adb.exe: device '" + serial + "' not found");
+            return 1;
+        }
+        if (getState) {
+            Console.Out.WriteLine("device");
+            return 0;
+        }
+        // adb joins the words after 'shell' into one command line for the device's shell.
+        string command = string.Join(" ", args.Skip(3));
+
+        JsonObject state = (JsonObject)FakeJson.Parse(File.ReadAllText(statePath));
+        avd = FakeJson.Text(state["avd"]);
+        model = FakeJson.Text(state["model"]);
+        sdk = FakeJson.Truthy(state["sdk"]) ? FakeJson.Number(state["sdk"]) : 37;
+        Dictionary<string, string> properties = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) {
+            { "ro.boot.qemu.avd_name", avd }, { "ro.product.model", model }, { "ro.build.version.sdk", sdk.ToString(CultureInfo.InvariantCulture) }
+        };
+        Match match = Regex.Match(command, @"^getprop (\S+)$", RegexOptions.IgnoreCase);
+        if (match.Success) {
+            Console.Out.WriteLine(Property(properties, match.Groups[1].Value));
+            return 0;
+        }
+        settings = new JsonObject();
+        JsonObject savedSettings = state["settings"] as JsonObject;
+        if (savedSettings != null) foreach (KeyValuePair<string, object> pair in savedSettings) settings[pair.Key] = FakeJson.Text(pair.Value);
+        packages = new JsonObject();
+        JsonObject savedPackages = state["packages"] as JsonObject;
+        if (savedPackages != null) foreach (KeyValuePair<string, object> pair in savedPackages) packages[pair.Key] = FakeJson.Text(pair.Value);
+        granted = new JsonObject();
+        JsonObject savedGranted = state["granted"] as JsonObject;
+        if (savedGranted != null) foreach (KeyValuePair<string, object> pair in savedGranted) granted[pair.Key] = FakeJson.Texts(pair.Value, true);
+        accounts = FakeJson.Number(state["accounts"]);
+        JsonObject savedAccessibility = state["accessibility"] as JsonObject ?? new JsonObject();
+        accessibility = new Dictionary<string, List<string>>();
+        foreach (string set in AccessibilitySets) accessibility[set] = FakeJson.Texts(savedAccessibility[set], true);
+        unbindsLate = FakeJson.Truthy(savedAccessibility["unbindsLate"]);
+        keepsTiles = FakeJson.Truthy(state["keepsTiles"]);
+        failures = FakeJson.Number(state["failures"]);
+        calls = FakeJson.Texts(state["calls"], false);
+        refused = FakeJson.Texts(state["refused"], false);
+
+        // The check that Format-TestDeviceCommand puts around a command. The commands in the warnings, which the owner
+        // pastes, have none.
+        bool accepted = true;
+        match = Regex.Match(command, @"^case \$\(getprop (\S+)\) in (\S+)\) (.*);; \*\) echo kestrel-refused;; esac$", RegexOptions.IgnoreCase);
+        if (match.Success) {
+            command = match.Groups[3].Value;
+            // As the device's shell matches a 'case' pattern, in which '*' stands for any text.
+            accepted = Like(Property(properties, match.Groups[1].Value), match.Groups[2].Value);
+        }
+        if (failures > 0) {
+            failures--;
+            calls.Add(command);
+            SaveState();
+            Console.Error.WriteLine("Bad arguments");
+            return 255;
+        }
+        if (!accepted) {
+            refused.Add(command);
+            SaveState();
+            Console.Out.WriteLine("kestrel-refused");
+            return 0;
+        }
+        calls.Add(command);
+        // The helpers end every command with this marker; the commands in their warnings, which the owner pastes, have none.
+        const string marker = " && echo && echo kestrel-end";
+        bool withMarker = command.EndsWith(marker, StringComparison.Ordinal);
+        string deviceCommand = withMarker ? command.Substring(0, command.Length - marker.Length) : command;
+        List<string> lines = new List<string>();
+        // 'printf %s <text>' prints the text without a final line break, as One UI's 'dumpsys accessibility' ends its answer.
+        string partial = null;
+        if ((match = Matches(deviceCommand, @"^getprop (\S+)$")).Success) {
+            lines.Add(Property(properties, match.Groups[1].Value));
+        } else if ((match = Matches(deviceCommand, @"^printf %s (\S+)$")).Success) {
+            partial = match.Groups[1].Value;
+        } else if ((match = Matches(deviceCommand, @"^settings get secure (\S+)$")).Success) {
+            string name = match.Groups[1].Value;
+            lines.Add(settings.Contains(name) ? (string)settings[name] : "null");
+        } else if (Matches(deviceCommand, @"^settings put secure (\S+) '").Success) {
+            // As in the device's shell, a single quote ends the quoted value, so a quote inside the value must be written '\''.
+            match = Matches(deviceCommand, @"^settings put secure (\S+) '((?:[^']|'\\'')*)'$");
+            if (!match.Success) return Fail("/system/bin/sh: no closing quote", 1);
+            string name = match.Groups[1].Value;
+            List<string> before = EnabledServices();
+            // A SystemUI that keeps the list of tiles writes its own list back over the setting.
+            if (!(keepsTiles && Same(name, "sysui_qs_tiles"))) settings[name] = match.Groups[2].Value.Replace("'\\''", "'");
+            if (Same(name, "enabled_accessibility_services")) UpdateAccessibility(before);
+        } else if (Matches(deviceCommand, @"^cmd statusbar set-tiles '").Success) {
+            match = Matches(deviceCommand, @"^cmd statusbar set-tiles '((?:[^']|'\\'')*)'$");
+            if (!match.Success) return Fail("/system/bin/sh: no closing quote", 1);
+            if (keepsTiles) settings["sysui_qs_tiles"] = match.Groups[1].Value.Replace("'\\''", "'");
+        } else if ((match = Matches(deviceCommand, @"^settings delete secure (\S+)$")).Success) {
+            string name = match.Groups[1].Value;
+            lines.Add("Deleted " + (settings.Contains(name) ? 1 : 0) + " rows");
+            List<string> before = EnabledServices();
+            settings.Remove(name);
+            if (Same(name, "enabled_accessibility_services")) UpdateAccessibility(before);
+        } else if ((match = Matches(deviceCommand, @"^pm list packages (\S+)$")).Success) {
+            // As on the device, every package whose name contains the text.
+            string text = match.Groups[1].Value;
+            lines.AddRange(packages.Names.Where(p => p.Contains(text)).OrderBy(p => p, StringComparer.CurrentCultureIgnoreCase).Select(p => "package:" + p));
+        } else if ((match = Matches(deviceCommand, @"^dumpsys package (\S+)$")).Success) {
+            string package = match.Groups[1].Value;
+            if (packages.Contains(package)) {
+                lines.AddRange(new[] {
+                    "Packages:", "  Package [" + package + "] (1a2b3c):", "    versionCode=1 minSdk=31 targetSdk=37",
+                    "    User 0: ceDataInode=4242 installed=true hidden=false suspended=false stopped=false", "      installReason=0",
+                    "      firstInstallTime=" + packages[package], "      uninstallReason=0", "    install permissions:"
+                });
+                lines.AddRange(Granted(package).Select(permission => "      " + permission + ": granted=true"));
+            }
+        } else if ((match = Matches(deviceCommand, @"^pm (grant|revoke) (\S+) (\S+)$")).Success) {
+            string verb = match.Groups[1].Value, package = match.Groups[2].Value, permission = match.Groups[3].Value;
+            if (!packages.Contains(package)) {
+                SaveState();
+                Console.Error.WriteLine("Exception occurred while executing '" + verb + "':");
+                Console.Error.WriteLine("java.lang.IllegalArgumentException: Unknown package: " + package);
+                return 255;
+            }
+            List<string> held = Granted(package).Where(p => !Same(p, permission)).ToList();
+            if (Same(verb, "grant")) held.Add(permission);
+            granted[package] = held;
+        } else if ((match = Matches(deviceCommand, @"^pm uninstall (\S+)$")).Success) {
+            string package = match.Groups[1].Value;
+            if (!packages.Contains(package)) {
+                // The device's shell then skips the marker.
+                SaveState();
+                Console.Out.WriteLine("Failure [DELETE_FAILED_INTERNAL_ERROR]");
+                return 1;
+            }
+            packages.Remove(package);
+            lines.Add("Success");
+        } else if (Matches(deviceCommand, @"^am force-stop \S+$").Success) {
+            // It changes nothing that the fake keeps.
+        } else if (Same(deviceCommand, "dumpsys account")) {
+            lines.Add("Accounts: " + accounts);
+            for (int number = 1; number <= accounts; number++) lines.Add("  Account {name=account" + number + "@example.com, type=com.google}");
+        } else if (Same(deviceCommand, "dumpsys accessibility")) {
+            CompleteUnbind(accessibility["pendingUnbind"]);
+            accessibility["pendingUnbind"] = new List<string>();
+            string labels = string.Join(", ", accessibility["bound"].Select(c => "Service[label=" + Regex.Split(c, "[/.]").Last() + ", feedbackType[FEEDBACK_GENERIC]]"));
+            lines.AddRange(new[] {
+                "ACCESSIBILITY MANAGER (dumpsys accessibility)", "currentUserId=0", "User state[",
+                "     attributes:{id=0, touchExplorationEnabled=false}", "     Bound services:{" + labels + "}",
+                "     Enabled services:" + ServiceSet(EnabledServices()), "     Binding services:" + ServiceSet(accessibility["binding"]),
+                "     Crashed services:" + ServiceSet(accessibility["crashed"]), "User state[", "     attributes:{id=10, touchExplorationEnabled=false}",
+                "     Bound services:{}", "     Enabled services:{}", "     Binding services:{}", "     Crashed services:{}", "}]"
+            });
+        } else if ((match = Matches(deviceCommand, @"^dumpsys activity services (\S+)$")).Success) {
+            string component = match.Groups[1].Value;
+            lines.Add("ACTIVITY MANAGER SERVICES (dumpsys activity services)");
+            if (accessibility["bound"].Contains(component)) {
+                lines.Add("  * ServiceRecord{1a2b u0 " + component + "}");
+                lines.Add("    app=ProcessRecord{3c4d 4242:dev.kestrel/u0a353}");
+            } else {
+                lines.Add("  (nothing)");
+            }
+        } else if (Same(deviceCommand, "settings list secure")) {
+            lines.AddRange(settings.Names.Select(name => name + "=" + settings[name]));
+        } else {
+            return Fail("fake adb: unsupported shell command: " + deviceCommand, 1);
+        }
+        SaveState();
+        foreach (string line in lines) Console.Out.WriteLine(line);
+        if (partial != null) Console.Out.Write(partial);
+        // As on the device, the first echo ends a last line that has no line break, or else prints an empty line.
+        if (withMarker) {
+            Console.Out.WriteLine("");
+            Console.Out.WriteLine("kestrel-end");
+        }
+        return 0;
+    }
+
+    private static bool Same(string a, string b) { return string.Equals(a, b, StringComparison.OrdinalIgnoreCase); }
+
+    private static Match Matches(string text, string pattern) { return Regex.Match(text, pattern, RegexOptions.IgnoreCase); }
+
+    private static string Property(Dictionary<string, string> properties, string name) {
+        string value;
+        return properties.TryGetValue(name, out value) ? value : "";
+    }
+
+    // Whether the text matches the pattern, in which '*' stands for any text and '?' for any character.
+    private static bool Like(string text, string pattern) {
+        string regex = "^" + Regex.Escape(pattern).Replace(@"\*", ".*").Replace(@"\?", ".") + "$";
+        return Regex.IsMatch(text, regex, RegexOptions.IgnoreCase | RegexOptions.Singleline);
+    }
+
+    private static int Fail(string message, int code) {
+        SaveState();
+        Console.Error.WriteLine(message);
+        return code;
+    }
+
+    private static List<string> Granted(string package) {
+        List<string> held = granted[package] as List<string>;
+        return held != null ? new List<string>(held) : new List<string>();
+    }
+
+    private static void SaveState() {
+        JsonObject access = new JsonObject();
+        foreach (string set in AccessibilitySets) access[set] = accessibility[set];
+        access["unbindsLate"] = unbindsLate;
+        JsonObject state = new JsonObject();
+        state["avd"] = avd;
+        state["model"] = model;
+        state["sdk"] = sdk;
+        state["settings"] = settings;
+        state["packages"] = packages;
+        state["granted"] = granted;
+        state["accounts"] = accounts;
+        state["accessibility"] = access;
+        state["keepsTiles"] = keepsTiles;
+        state["failures"] = failures;
+        state["calls"] = calls;
+        state["refused"] = refused;
+        File.WriteAllText(statePath, FakeJson.Write(state));
+    }
+
+    private static List<string> EnabledServices() {
+        return FakeJson.Text(settings["enabled_accessibility_services"]).Split(':').Where(s => s.Length > 0).ToList();
+    }
+
+    // Unbinds the components, and clears the shortcut and button targets of each one that requests the button.
+    private static void CompleteUnbind(List<string> components) {
+        foreach (string component in components.Where(c => accessibility["requestsButton"].Contains(c)).ToList()) {
+            foreach (string target in ShortcutTargets) {
+                if (settings.Contains(target)) {
+                    settings[target] = string.Join(":", ((string)settings[target]).Split(':').Where(t => t.Length > 0 && t != component));
+                }
+            }
+        }
+        accessibility["bound"] = accessibility["bound"].Where(c => !components.Contains(c)).ToList();
+    }
+
+    // What the accessibility manager's settings observer does after a write of enabled_accessibility_services.
+    private static void UpdateAccessibility(List<string> before) {
+        List<string> enabled = EnabledServices();
+        if (new HashSet<string>(before, StringComparer.Ordinal).SetEquals(enabled)) return;
+        string[] sets = sdk >= 34 ? new[] { "binding", "crashed" } : new[] { "crashed" };
+        List<string> leaving = accessibility["bound"].Where(c => !enabled.Contains(c)).ToList();
+        if (unbindsLate) accessibility["pendingUnbind"].AddRange(leaving); else CompleteUnbind(leaving);
+        foreach (string set in sets) accessibility[set] = accessibility[set].Where(c => enabled.Contains(c)).ToList();
+        foreach (string component in enabled) {
+            if (accessibility["bound"].Contains(component) || accessibility["binding"].Contains(component) || accessibility["crashed"].Contains(component)) continue;
+            string set = accessibility["neverBinds"].Contains(component) ? "binding" : "bound";
+            accessibility[set].Add(component);
+        }
+    }
+
+    private static string ServiceSet(IEnumerable<string> components) {
+        return "{" + string.Join(", ", components.Select(c => "{" + c + "}")) + "}";
+    }
+}

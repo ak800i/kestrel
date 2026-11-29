@@ -304,12 +304,12 @@ $OffEndsBindingSdk = 34
 # Reads the accessibility service's state once a second until $Until accepts it or $TimeoutSeconds have passed, and
 # returns the last state with whether $Until accepted it.
 function Wait-AccessibilityServiceState([string]$Serial, [string]$Component, [scriptblock]$Until, [int]$TimeoutSeconds) {
-    $watch = [Diagnostics.Stopwatch]::StartNew()
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
     do {
         $state = Get-AccessibilityServiceState -Serial $Serial -Component $Component
         if (& $Until $state) { return [pscustomobject]@{ Reached = $true; State = $state } }
         Start-Sleep -Seconds 1
-    } while ($watch.Elapsed.TotalSeconds -lt $TimeoutSeconds)
+    } while ((Get-Date) -lt $deadline)
     [pscustomobject]@{ Reached = $false; State = $state }
 }
 

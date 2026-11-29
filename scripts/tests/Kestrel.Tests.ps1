@@ -1,7 +1,7 @@
-# Tests of the helpers in scripts\lib\Kestrel.ps1. The settings helpers run with fake-adb.cmd instead of a device. The
-# fake adb runs in a process of its own, as adb does, so its error lines reach the helpers as a native program's error
-# output, which Windows PowerShell 5.1 and PowerShell 7 handle differently. scripts\test-scripts.ps1 runs these tests in
-# both shells.
+# Tests of the helpers in scripts\lib\Kestrel.ps1. The settings helpers run with the fake adb (fake-adb.cs) instead of a
+# device. The fake adb runs in a process of its own, as adb does, so its error lines reach the helpers as a native
+# program's error output, which Windows PowerShell 5.1 and PowerShell 7 handle differently. scripts\test-scripts.ps1 runs
+# these tests in both shells.
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingInvokeExpression', '',
     Justification = 'A test runs the command that a warning asks the owner to paste.')]
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseDeclaredVarsMoreThanAssignments', '',
@@ -14,15 +14,19 @@ Describe 'The settings helpers' {
         # helpers protect themselves, so the tests run with it too.
         $ErrorActionPreference = 'Stop'
         . "$PSScriptRoot\..\lib\Kestrel.ps1"
-        $fakeAdb = Join-Path $PSScriptRoot 'fake-adb.cmd'
+        . "$PSScriptRoot\FakeProgram.ps1"
+        $fakeAdb = New-FakeProgram -Name fake-adb -Folder $TestDrive
         Mock Get-Adb { $fakeAdb }
-        Mock Start-Sleep {}
+        # A clock that only the pauses move, so that a wait's time-out passes without real time.
+        $clock = [pscustomobject]@{ Now = [datetime]::new(2026, 11, 28, 18, 0, 0) }
+        Mock Get-Date { $clock.Now }
+        Mock Start-Sleep { $clock.Now = $clock.Now.AddSeconds($Seconds).AddMilliseconds($Milliseconds) }
 
         # Gives the fake device these secure settings and makes its next commands fail as often as -Failures says. It is
         # kestrel-api37 unless -Avd and -Model say otherwise. With -KeepsTiles, its SystemUI keeps the list of Quick
         # Settings tiles itself, as on Android 17 (observed). -Accessibility gives its accessibility manager the
         # components that it has bound, is binding, holds as crashed, never binds and that request the accessibility
-        # button, and -Sdk its API level (fake-adb.ps1).
+        # button, and -Sdk its API level (fake-adb.cs).
         function Set-FakeDevice([System.Collections.IDictionary]$Settings = @{}, [int]$Failures = 0, [string]$Avd = 'kestrel-api37',
             [string]$Model = 'sdk_gphone64_x86_64', [switch]$KeepsTiles, [System.Collections.IDictionary]$Accessibility = @{}, [int]$Sdk = 37) {
             $state = [ordered]@{
@@ -781,7 +785,7 @@ Describe 'Invoke-TimedProcess' {
 
     It 'stops a program that has not ended in time, and says so' {
         $watch = [Diagnostics.Stopwatch]::StartNew()
-        $result = Invoke-TimedProcess -FilePath $shell -ArgumentList '-NoProfile', '-Command', 'Start-Sleep -Seconds 60' -TimeoutSeconds 3
+        $result = Invoke-TimedProcess -FilePath $shell -ArgumentList '-NoProfile', '-Command', 'Start-Sleep -Seconds 60' -TimeoutSeconds 1
 
         $result.Completed | Should -BeFalse
         $result.ExitCode | Should -BeNullOrEmpty

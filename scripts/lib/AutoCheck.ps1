@@ -40,7 +40,7 @@ function Test-TaggedSettled($State) {
 # $Report.State to each state that it reads, $Report.TimedOut to whether the time ran out before $Until was true, and
 # $Report.Countdown to $true once it reads a countdown to a call.
 function Wait-TaggedState([string]$Tag, [scriptblock]$Until = { param($State) Test-TaggedSettled $State }, [double]$TimeoutSeconds = 15, [hashtable]$Report = $null) {
-    $watch = [Diagnostics.Stopwatch]::StartNew()
+$deadline = (Get-Date).AddSeconds($TimeoutSeconds)
     if ($Report) { $Report.TimedOut = $false }
     while ($true) {
         $state = ConvertFrom-TaggedState (Invoke-Hook voice-state @{ Tag = $Tag }) -Tag $Tag
@@ -50,7 +50,7 @@ function Wait-TaggedState([string]$Tag, [scriptblock]$Until = { param($State) Te
         }
         $recorded = -not ($state['phase'] -eq 'ended' -and $state['outcome'] -eq 'running')
         if ((& $Until $state) -and $recorded) { return $state }
-        if ($watch.Elapsed.TotalSeconds -ge $TimeoutSeconds) {
+    if ((Get-Date) -ge $deadline) {
             if ($Report) { $Report.TimedOut = $true }
             return $state
         }
@@ -77,9 +77,9 @@ function Stop-StartedCall {
 # cuts the part of an utterance that began during its reply, so a clip that plays then is lost. Returns whether Kestrel
 # stopped speaking in time.
 function Wait-NotSpeaking([double]$TimeoutSeconds = 15) {
-    $watch = [Diagnostics.Stopwatch]::StartNew()
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
     while ((ConvertFrom-VoiceState (Invoke-Hook voice-state))['speaking'] -ne 'false') {
-        if ($watch.Elapsed.TotalSeconds -ge $TimeoutSeconds) { return $false }
+        if ((Get-Date) -ge $deadline) { return $false }
         Start-Sleep -Milliseconds 250
     }
     Start-Sleep -Milliseconds 300
@@ -89,11 +89,11 @@ function Wait-NotSpeaking([double]$TimeoutSeconds = 15) {
 # Reads 'voice-expect -Result -Tag' until the expectation has ended, at most $TimeoutSeconds, and returns its answer as
 # an ordered table, or $null while it still waits.
 function Wait-ExpectResult([string]$Tag, [double]$TimeoutSeconds = 30) {
-    $watch = [Diagnostics.Stopwatch]::StartNew()
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
     while ($true) {
         $text = "$(Invoke-Hook voice-expect @{ Result = $true; Tag = $Tag })".Trim()
         if ($text -notlike 'waiting*') { return ConvertFrom-HookPairs $text }
-        if ($watch.Elapsed.TotalSeconds -ge $TimeoutSeconds) { return $null }
+        if ((Get-Date) -ge $deadline) { return $null }
         Start-Sleep -Milliseconds 250
     }
 }

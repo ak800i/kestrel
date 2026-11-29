@@ -21,7 +21,10 @@ BeforeAll {
 
 Describe 'The check runner' {
     BeforeEach {
-        Mock Start-Sleep { }
+        # A clock that only the pauses move, so that a wait's time-out passes without real time.
+        $clock = [pscustomobject]@{ Now = [datetime]::new(2026, 11, 28, 18, 0, 0) }
+        Mock Get-Date { $clock.Now }
+        Mock Start-Sleep { $clock.Now = $clock.Now.AddSeconds($Seconds).AddMilliseconds($Milliseconds) }
         # No call shows, unless a test's fake device starts one.
         Mock Invoke-SettingsCommand { 'mCallState=0' }
         # Kestrel does not speak when an air check starts, unless a test says otherwise ('voice-state' without a tag).

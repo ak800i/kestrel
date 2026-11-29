@@ -1,6 +1,6 @@
 # Tests of scripts\lib\DeviceGuard.ps1, which keeps Kestrel's data and the owner's data on the test devices. The helpers
-# that read or change a device run with fake-adb.cmd instead of a device. scripts\test-scripts.ps1 runs these tests in
-# Windows PowerShell 5.1 and in PowerShell 7.
+# that read or change a device run with the fake adb (fake-adb.cs) instead of a device. scripts\test-scripts.ps1 runs
+# these tests in Windows PowerShell 5.1 and in PowerShell 7.
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseDeclaredVarsMoreThanAssignments', '',
     Justification = 'Pester shares the variables of BeforeAll with the It blocks.')]
 param()
@@ -11,7 +11,8 @@ BeforeAll {
     . "$PSScriptRoot\..\lib\Kestrel.ps1"
     . "$PSScriptRoot\..\lib\Session.ps1"
     . "$PSScriptRoot\..\lib\DeviceGuard.ps1"
-    $fakeAdb = Join-Path $PSScriptRoot 'fake-adb.cmd'
+    . "$PSScriptRoot\FakeProgram.ps1"
+    $fakeAdb = New-FakeProgram -Name fake-adb -Folder $TestDrive
 
     # Gives the fake device these packages, each with its first-install time, their granted install permissions
     # (-Granted), and this number of Google accounts, and makes its next commands fail as often as -Failures says. It is

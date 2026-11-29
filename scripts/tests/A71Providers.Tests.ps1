@@ -106,8 +106,8 @@ Describe 'The helpers of the owner''s session of sub-project 4' {
 }
 
 # The session as a whole, in a dry run on a fake kestrel-api37: it runs from a copy of the scripts folder in the test
-# drive, adb is fake-adb.cmd, and Kestrel's profiles come from a mock. The script needs PowerShell 7.3, so this test runs
-# only in the pass of PowerShell 7.
+# drive, adb is the fake adb (fake-adb.cs), and Kestrel's profiles come from a mock. The script needs PowerShell 7.3, so
+# this test runs only in the pass of PowerShell 7.
 Describe 'a71-providers.ps1' {
     BeforeAll {
         $root = Join-Path $TestDrive 'repository'
@@ -117,7 +117,8 @@ Describe 'a71-providers.ps1' {
             Copy-Item -LiteralPath (Join-Path $PSScriptRoot "..\lib\$library") -Destination (Join-Path $root 'scripts\lib')
         }
         $session = Join-Path $root 'scripts\a71-providers.ps1'
-        $fakeAdb = Join-Path $PSScriptRoot 'fake-adb.cmd'
+        . "$PSScriptRoot\FakeProgram.ps1"
+        $fakeAdb = New-FakeProgram -Name fake-adb -Folder $TestDrive
         $saved = @{}
         foreach ($name in 'JAVA_HOME', 'ANDROID_HOME', 'ANDROID_AVD_HOME', 'KESTREL_FAKE_ADB') { $saved[$name] = [Environment]::GetEnvironmentVariable($name) }
         # Use-KestrelToolchain needs a JDK and an Android SDK folder, which the fakes do not use.

@@ -1,5 +1,6 @@
-# Tests of scripts\sync-catalog.ps1. git is fake-git.cmd and Gradle is a fake script in the test's folder, so the tests
-# need no network and no build. scripts\test-scripts.ps1 runs them in Windows PowerShell 5.1 and in PowerShell 7.
+# Tests of scripts\sync-catalog.ps1. git is the fake git of fake-git.cs and Gradle is a fake script in the test's folder,
+# so the tests need no network and no build. scripts\test-scripts.ps1 runs them in Windows PowerShell 5.1 and in
+# PowerShell 7.
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseDeclaredVarsMoreThanAssignments', '',
     Justification = 'Pester shares the variables of BeforeAll with the It blocks.')]
 param()
@@ -7,7 +8,8 @@ param()
 Describe 'sync-catalog.ps1' {
     BeforeAll {
         $sync = Join-Path $PSScriptRoot '..\sync-catalog.ps1'
-        $fakeGit = Join-Path $PSScriptRoot 'fake-git.cmd'
+        . "$PSScriptRoot\FakeProgram.ps1"
+        $fakeGit = New-FakeProgram -Name fake-git -Folder $TestDrive
         $commit = 'e6113549fe8800b4c736c5e8a131b47f2e015143'
         $repository = 'https://github.com/openclaw/openclaw.git'
 

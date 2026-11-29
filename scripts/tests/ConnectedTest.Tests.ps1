@@ -1,8 +1,8 @@
 # Tests of scripts\connected-test.ps1 as a whole. The script runs in the test's PowerShell from a copy of the scripts
 # folder in the test drive, next to a fake gradlew.bat, which writes down its arguments and ANDROID_SERIAL and changes
-# the fake device as a run of the tests could. adb is fake-adb.cmd, and Kestrel's profiles, which the script reads through
-# scripts\hook.ps1, come from a mock, so the tests need no build and no device. scripts\test-scripts.ps1 runs these tests
-# in Windows PowerShell 5.1 and in PowerShell 7.
+# the fake device as a run of the tests could. adb is the fake adb (fake-adb.cs), and Kestrel's profiles, which the script
+# reads through scripts\hook.ps1, come from a mock, so the tests need no build and no device. scripts\test-scripts.ps1 runs
+# these tests in Windows PowerShell 5.1 and in PowerShell 7.
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseDeclaredVarsMoreThanAssignments', '',
     Justification = 'Pester shares the variables of BeforeAll with the It blocks.')]
 param()
@@ -42,7 +42,8 @@ Describe 'connected-test.ps1' {
             '[IO.File]::WriteAllText($env:KESTREL_FAKE_ADB, (ConvertTo-Json -Depth 3 -InputObject $state))'
             'exit 0'
         )
-        $fakeAdb = Join-Path $PSScriptRoot 'fake-adb.cmd'
+        . "$PSScriptRoot\FakeProgram.ps1"
+        $fakeAdb = New-FakeProgram -Name fake-adb -Folder $TestDrive
         $keep = @(
             '-Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true'
             '-Pandroid.experimental.testOptions.uninstallIncompatibleApks=false'

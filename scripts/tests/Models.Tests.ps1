@@ -1,6 +1,6 @@
 # Tests of scripts\lib\Models.ps1, which scripts\push-models.ps1 uses. The downloads come from fixture files instead of
-# the internet, and the device is fake-adb-files.cmd, which keeps the fake device's files in a folder of the test drive.
-# scripts\test-scripts.ps1 runs these tests in Windows PowerShell 5.1 and in PowerShell 7.
+# the internet, and the device is the fake adb of fake-adb-files.cs, which keeps the fake device's files in a folder of the
+# test drive. scripts\test-scripts.ps1 runs these tests in Windows PowerShell 5.1 and in PowerShell 7.
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseDeclaredVarsMoreThanAssignments', '',
     Justification = 'Pester shares the variables of BeforeAll and BeforeEach with the It blocks.')]
 param()
@@ -201,7 +201,8 @@ Describe 'Push-ModelFiles' {
         . "$PSScriptRoot\..\lib\Models.ps1"
         # As Assert-TestDevice remembers kestrel-api37, which the fake device is, so that the helpers run their commands.
         $KestrelTestDevices['fake'] = @{ Property = 'ro.boot.qemu.avd_name'; Pattern = 'kestrel-api37' }
-        $fakeAdb = Join-Path $PSScriptRoot 'fake-adb-files.cmd'
+        . "$PSScriptRoot\FakeProgram.ps1"
+        $fakeAdb = New-FakeProgram -Name fake-adb-files -Folder $TestDrive
         Mock Get-Adb { $fakeAdb }
         Mock Start-Sleep {}
         Mock Write-Host {}
