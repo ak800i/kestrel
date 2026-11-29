@@ -16,8 +16,10 @@ import kotlinx.serialization.json.JsonPrimitive
  * [ScreenText]'s quoting of the raw text, and it shows only where a hidden character stood. With [marked] on
  * (datamarking), after the redaction, the cut and the escaping, every run of separators ([Normalizer.isSpace]:
  * whitespace and the blanks that show as spaces) becomes one [MARK]. The owner's own words never go through it
- * (`OwnerLines` quotes them). Marks exist only in what goes to the model: a marked text that leaves a request for the
- * owner, the activity log, a record or memory goes through [unmarked].
+ * (`OwnerLines` quotes them). Two texts of the model's own stay unmarked and do not go through it, as spec 11.3 says:
+ * `StepResult`'s detail, which is not quoted, and a recorded routine step's typed text and arguments in the routine
+ * maker's request, which the reply's value must match as the model wrote them. Marks exist only in what goes to the
+ * model: a marked text that leaves a request for the owner, the activity log, a record or memory goes through [unmarked].
  */
 data class Quoting(val marked: Boolean) {
     /** [text] as the redactor and the model read it: without any hidden character, in both modes. */
