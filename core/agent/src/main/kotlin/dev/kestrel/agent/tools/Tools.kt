@@ -280,7 +280,10 @@ object Tools {
                     objectOf(
                         listOf(
                             "target" to integer("The number of an element in the newest observation."),
-                            "step" to integer("The step of a data tool's result, which its result line names: Result (step 5) is step 5."),
+                            "step" to integer(
+                                "The step of a data tool's result or of a step that the owner did, which its result line names: Result (step 5) is " +
+                                    "step 5. A step that acted on the screen is no evidence: cite its element instead.",
+                            ),
                             "checked" to boolean("For a checkable element: whether it should be checked."),
                             "percent" to integer("For a slider: the percent that it should now show."),
                         ),
