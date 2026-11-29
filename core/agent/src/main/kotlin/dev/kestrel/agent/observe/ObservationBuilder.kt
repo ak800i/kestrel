@@ -3,6 +3,7 @@ package dev.kestrel.agent.observe
 import dev.kestrel.safety.AgentFreeApps
 import dev.kestrel.safety.LabelWords
 import dev.kestrel.safety.Redactor
+import dev.kestrel.safety.ScreenLine
 import dev.kestrel.screen.model.ElementAction
 import dev.kestrel.screen.model.IntRect
 import dev.kestrel.screen.model.ReadingOrder
@@ -107,7 +108,7 @@ class ObservationBuilder(
             }
         }
         val pieces = HashMap<Int, MutableList<String>>()
-        for (index in readingOrder(elements.indices.filter { owner[it] >= 0 }, elements)) {
+        for (index in ReadingOrder.of(elements.indices.filter { owner[it] >= 0 }) { elements[it].bounds }) {
             pieces.getOrPut(owner[index]) { mutableListOf() } += ownLabel(elements[index])!!
         }
 
@@ -119,22 +120,27 @@ class ObservationBuilder(
         val lines = mutableListOf<Line>()
         val lineOf = HashMap<Int, Line>()
         val orders = windows.associate { window ->
-            window.id to readingOrder(
+            window.id to ReadingOrder.of(
                 elements.indices.filter {
                     visible[it] && elements[it].windowId == window.id && owner[it] < 0 && (actionable(elements[it]) || ownLabel(elements[it]) != null)
                 },
-                elements,
-            )
+            ) { elements[it].bounds }
         }
-        // The screen's texts go through the redactor's one pass in the observation's reading order, the elements' and then
-        // every OCR line's, also those that the observation leaves out but a screenshot shows, so that a secret that several
-        // of them split is found in all of them (spec 12.6); each text gets its redacted form back by its position.
         val ordered = windows.flatMap { orders.getValue(it.id) }
         val lineTexts = ordered.associateWith { texts(elements[it], pieces[it].orEmpty()) }
         val ocr = ReadingOrder.of(input.ocr.map { it to true } + input.maskedOcr.map { it to false }) { it.first.bounds }
-        val screen = (ordered.flatMap { lineTexts.getValue(it).parts } + ocr.map { it.first.text }).map(quoting::clean)
-        val redaction = redactor.screen(screen)
-        var cursor = 0
+        val pass = ScreenPass(snapshot, windows.map { orders.getValue(it.id) }, windows.indexOfFirst { it.id == front?.id }, ocr.map { it.first }, pieces.keys)
+        // Each element's and OCR line's texts go through the redactor's one pass in the pass's order (spec 12.6), and each
+        // gets its redacted form back by its line's position there.
+        val redaction = redactor.screen(
+            pass.sources.mapIndexed { position, source ->
+                if (source.element != null) {
+                    ScreenLine(lineTexts.getValue(source.element).parts(quoting::clean), pass.visualLine(position), pass.context(position))
+                } else {
+                    ScreenLine(listOf(ScreenLine.Part(quoting.clean(ocr[source.ocr!!].first.text))), pass.visualLine(position), continues = pass.continues(position))
+                }
+            },
+        )
         for (window in windows) {
             // Regions above the keyboard, so that the keyboard never moves the app's bottom bar to another cell (review 3 I3).
             val area = ScreenTree.visibleArea(snapshot, window)
@@ -152,10 +158,9 @@ class ObservationBuilder(
                     star = stars && element.key !in previous.keys,
                     order = lines.size,
                 )
-                val count = texts.parts.size
-                line.redacted = (cursor until cursor + count).any(redaction::changed)
-                describe(line, element, texts.with(redaction.texts.subList(cursor, cursor + count)))
-                cursor += count
+                val position = pass.elementLine(index)
+                line.redacted = redaction.changed(position)
+                describe(line, element, texts.with(redaction.lines[position]))
                 line.isProtected = element.focused || element.editable || window.id in dialogs || element.key == input.lastTargetKey ||
                     LabelWords.categoryOf(raw) != null
                 line.decoration = !line.actionable && (ScreenText.shortClass(element.className) == "Image" || (raw?.trim()?.length ?: 0) <= 1)
@@ -167,14 +172,15 @@ class ObservationBuilder(
         val ocrArea = front?.let { ScreenTree.visibleArea(snapshot, it) } ?: snapshot.windows.firstOrNull()?.bounds ?: IntRect(0, 0, 1, 1)
         // The bounds of the OCR lines that the observation leaves out but whose text the pass changed, for the masks (D20).
         val maskedBounds = mutableListOf<IntRect>()
-        for ((ocrLine, shown) in ocr) {
-            val position = cursor++
+        for ((ocrIndex, ocrEntry) in ocr.withIndex()) {
+            val (ocrLine, shown) = ocrEntry
+            val position = pass.ocrLine(ocrIndex)
             if (!shown) {
                 if (redaction.changed(position)) maskedBounds += ocrLine.bounds
                 continue
             }
             lines += Line(null, front?.id ?: -1, ocrLine.bounds, true, ocrLine.text, Region.of(ocrLine.bounds, ocrArea), false, lines.size).apply {
-                val quoted = quoting.quote(redaction.texts[position], ScreenText.LABEL_LIMIT)
+                val quoted = quoting.quote(redaction.lines[position].single(), ScreenText.LABEL_LIMIT)
                 body = "OCR $quoted"
                 this.shown = quoted
                 ocrText = ocrLine.text
@@ -308,7 +314,16 @@ class ObservationBuilder(
         val suggested: String?,
         val state: String?,
     ) {
-        val parts: List<String> = listOfNotNull(name, value) + labels + listOfNotNull(suggested, state)
+        /**
+         * The line's texts, each [clean]ed, with whether the screen shows it (spec 12.6): a field's value and the labels are
+         * shown; a field's name (its description, or its hint, which an empty field shows but which holds no value), the
+         * suggested name and the state description are not.
+         */
+        fun parts(clean: (String) -> String): List<ScreenLine.Part> {
+            fun part(text: String?, shown: Boolean) = text?.let { ScreenLine.Part(clean(it), shown) }
+            return listOfNotNull(part(name, shown = false), part(value, shown = true)) + labels.map { ScreenLine.Part(clean(it)) } +
+                listOfNotNull(part(suggested, shown = false), part(state, shown = false))
+        }
 
         fun with(redacted: List<String>): LineTexts {
             val next = redacted.iterator()
@@ -454,9 +469,6 @@ class ObservationBuilder(
             val hint = element.hint?.trim()
             return if (hint != null && text.trim() == hint) "" else text
         }
-
-        fun readingOrder(indices: List<Int>, elements: List<ScreenElement>): List<Int> =
-            indices.sortedWith(compareBy({ elements[it].bounds.top }, { elements[it].bounds.left }))
 
         fun area(bounds: IntRect): Long = bounds.width.toLong() * bounds.height
 

@@ -251,6 +251,23 @@ class AgentToolsTest {
         assertTrue(masks.any { it.top == 1100 })
     }
 
+    // Re-check of the eighth safety fix, G2: look_closer's observation runs the one pass over every OCR line, the dropped
+    // ones included, so the kept part of a card that a dropped line splits reaches the model only as its placeholder.
+    @Test
+    fun theKeptPartOfACardThatADroppedOcrLineSplitsIsRedactedInTheObservation() = runTest {
+        val screen = ScreenBuilder.screen("com.example.map") { button(null, 900, viewId = "pay", suggestedName = "pay") }
+        val harness = Harness(screen, listOf(look, call("fail", null, null, null, "reason" to "Stop.")), AgentSettings(safety = SafetySettings(testMode = false)))
+        val kept = OcrLine("3782 822463", IntRect(40, 1100, 600, 1200), 0.9)
+        val dropped = OcrLine("10005", IntRect(700, 1101, 1000, 1201), 0.7)
+        harness.eyes.lines = listOf(kept, dropped)
+
+        harness.run("Pay the bill")
+
+        val text = harness.lastRequestText()
+        assertTrue(text, text.contains("OCR \"[CARD_1]\""))
+        listOf("3782", "822463", "10005").forEach { assertFalse(it, text.contains(it)) }
+    }
+
     @Test
     fun oneYesCoversTheChatAndTheAppsOwnSendOfOneShare() = runTest {
         val harness = Harness(Screens.app("com.android.launcher3", "Home"), listOf(

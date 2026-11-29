@@ -104,17 +104,141 @@ class ObservationBuilderTest {
         assertTrue(observation.table.entries.all { it.redacted })
     }
 
-    // Re-check of the seventh safety fix, F5: the observation of a large screen takes linear time.
+    // Re-checks of the seventh and eighth safety fixes, F5 and G5: the observation of a large screen takes linear time,
+    // with cards, a known value, codes, keywords and rows of one digit per element in its data.
     @Test
     fun aLargeScreenIsObservedInLinearTime() {
+        val redactor = Redactor(Vault())
+        redactor.redact("Your code is 482193")
         val tree = TestTree()
-        repeat(2_000) { tree.add(100 + it * 10, if (it % 3 == 0) "Row $it" else "4111", height = 9) }
+        val group = listOf("Your verification code", "4111 1111", "1111 1111", "Total", "482 193", "5", "6", "7", "8", "9")
+        repeat(2_000) { tree.add(100 + it / 10 * 12, group[it % 10], left = it % 10 * 100, right = it % 10 * 100 + 90, height = 10) }
         val started = System.nanoTime()
 
-        builder.build(ObservationInput(1, tree.snapshot(), "Chat"))
+        val observation = ObservationBuilder(redactor, AgentFreeApps(), Quoting.OFF).build(ObservationInput(1, tree.snapshot(), "Chat"))
 
         val seconds = (System.nanoTime() - started) / 1e9
         assertTrue("$seconds s", seconds < 5)
+        assertFalse(observation.text, "1111 1111" in observation.text || "482 193" in observation.text)
+    }
+
+    // Re-check of the eighth safety fix, G2: a known code in fields whose names are a hint "0" or a description "Digit n"
+    // is found, because the pass reads the values that the screen shows in order, and the names after them.
+    @Test
+    fun aKnownCodeInFieldsWithAHintOrADescriptionIsRedactedInEveryValue() {
+        val redactor = Redactor(Vault())
+        redactor.redact("Your code is 482193")
+        val tree = TestTree()
+        "482193".forEachIndexed { index, digit ->
+            tree.add(800, digit.toString(), hint = "0", left = index * 150, right = index * 150 + 120, editable = true, className = "android.widget.EditText")
+        }
+        "482193".forEachIndexed { index, digit ->
+            tree.add(1200, digit.toString(), description = "Digit ${index + 1}", left = index * 150, right = index * 150 + 120, editable = true, className = "android.widget.EditText")
+        }
+
+        val observation = ObservationBuilder(redactor, AgentFreeApps(), Quoting.OFF).build(ObservationInput(1, tree.snapshot(), "Bank"))
+
+        assertEquals(observation.text, 12, Regex("value \"\\[OTP_1]\"").findAll(observation.text).count())
+    }
+
+    // The controller's rule for codes across texts: fields on one line that show one digit each, below their keyword, are
+    // one code, with or without a hint in each field; empty fields show only their hint, which holds no digit.
+    @Test
+    fun aCodeShownOneDigitPerFieldBelowItsKeywordIsRedactedWithOrWithoutHints() {
+        for (hint in listOf(null, "0")) {
+            val tree = TestTree()
+            tree.add(600, "Enter the verification code")
+            "482193".forEachIndexed { index, digit ->
+                tree.add(800, digit.toString(), hint = hint, left = index * 150, right = index * 150 + 120, editable = true, className = "android.widget.EditText")
+            }
+
+            val observation = builder.build(ObservationInput(1, tree.snapshot(), "Bank"))
+
+            assertEquals(observation.text, 6, Regex("value \"\\[OTP_1]\"").findAll(observation.text).count())
+            assertEquals(listOf(false) + List(6) { true }, observation.table.entries.map { it.redacted })
+        }
+        val empty = TestTree()
+        empty.add(600, "Enter the verification code")
+        repeat(6) { index -> empty.add(800, "0", hint = "0", left = index * 150, right = index * 150 + 120, editable = true, className = "android.widget.EditText") }
+
+        val text = builder.build(ObservationInput(1, empty.snapshot(), "Bank")).text
+
+        assertFalse(text, "[OTP" in text)
+    }
+
+    // Re-check of the eighth safety fix, G1: a code's keyword counts anywhere in its row and in the line before it.
+    @Test
+    fun aCodesKeywordCountsAnywhereInItsRowAndInTheLineBeforeIt() {
+        val tree = TestTree()
+        val row = tree.add(300, clickable = true, className = "android.view.ViewGroup", height = 200)
+        tree.add(310, "One-time password", parent = row, height = 40)
+        tree.add(360, "Valid for 5 minutes. Never share it with anyone.", parent = row, height = 40)
+        tree.add(410, "482193", parent = row, height = 40)
+        val sent = tree.add(700, clickable = true, className = "android.view.ViewGroup", height = 100)
+        tree.add(710, "Verification code", parent = sent, height = 40)
+        tree.add(760, "Sent to +381 64 123 4567 at 10:20 by Example Bank", parent = sent, height = 40)
+        tree.add(900, "771204")
+
+        val observation = builder.build(ObservationInput(1, tree.snapshot(), "Mail"))
+
+        assertFalse(observation.text, "482193" in observation.text || "771204" in observation.text)
+        assertEquals(listOf(true, false, true), observation.table.entries.map { it.redacted })
+    }
+
+    // Re-check of the eighth safety fix, G3: a date picker's days and a time picker's minutes, each a clickable element,
+    // never join into a card, so the agent can still find the 15th or 7:30.
+    @Test
+    fun aDatePickersDaysAndATimePickersMinutesStayReadable() {
+        val tree = TestTree()
+        for (day in 1..30) {
+            val cell = day - 1
+            tree.add(400 + cell / 7 * 120, day.toString(), clickable = true, left = cell % 7 * 150, right = cell % 7 * 150 + 120)
+        }
+        for ((index, minute) in (0..55 step 5).withIndex()) {
+            tree.add(1100 + index / 4 * 120, "%02d".format(minute), clickable = true, left = index % 4 * 250, right = index % 4 * 250 + 200)
+        }
+
+        val observation = builder.build(ObservationInput(1, tree.snapshot(), "Calendar"))
+
+        assertFalse(observation.text, "[CARD" in observation.text)
+        assertTrue(observation.table.entries.none { it.redacted })
+        listOf("\"15\"", "\"29\"", "\"30\"").forEach { assertTrue(it, it in observation.text) }
+    }
+
+    // Re-check of the eighth safety fix, G4: elements and OCR boxes follow one reading order, so a card that two jittered
+    // elements split, or an element and an OCR box on its line with other elements after them, is redacted in all of them.
+    @Test
+    fun aCardThatJitteredElementsOrAnElementAndAnOcrBoxSplitIsRedactedInAll() {
+        val jittered = TestTree()
+        jittered.add(1100, "822463 10005", left = 320, right = 900)
+        jittered.add(1103, "3782", left = 40, right = 300)
+
+        val elements = builder.build(ObservationInput(1, jittered.snapshot(), "Bank"))
+
+        assertEquals(listOf(true, true), elements.table.entries.map { it.redacted })
+        val tree = TestTree()
+        tree.add(1100, "3782 822463", left = 40, right = 600)
+        tree.add(1400, "Pay", clickable = true)
+        tree.add(1600, "Cancel", clickable = true)
+        val box = OcrLine("10005", IntRect(700, 1102, 1000, 1202), 0.6)
+
+        val observation = builder.build(ObservationInput(1, tree.snapshot(), "Bank", maskedOcr = listOf(box)))
+
+        assertFalse(observation.text, "822463" in observation.text)
+        assertTrue(observation.table.redactedBounds.containsAll(listOf(IntRect(40, 1100, 600, 1200), box.bounds)))
+    }
+
+    // Re-check of the eighth safety fix, G2: a token that OCR wraps into two boxes of one paragraph is redacted in both.
+    @Test
+    fun aTokenThatOcrWrapsIntoTwoBoxesIsRedactedInBoth() {
+        val tree = TestTree()
+        tree.add(200, "Settings", clickable = true)
+        val first = OcrLine("ghp_AbCdEfGhIjKlMnOpQrSt", IntRect(40, 1100, 1000, 1150), 0.9)
+        val second = OcrLine("UvWxYz0123456789", IntRect(40, 1160, 700, 1210), 0.9)
+
+        val observation = builder.build(ObservationInput(1, tree.snapshot(), "GitHub", ocr = listOf(first, second)))
+
+        assertEquals(listOf("OCR \"[TOKEN_1]\"", "OCR \"[TOKEN_1]\""), observation.text.lines().drop(2).map { it.substringAfter("] ").substringBefore(" @") })
     }
 
     // Review of plan 6C Task 1, I1: the model reads a card number whole across zero-width spaces, so the redactor does too,

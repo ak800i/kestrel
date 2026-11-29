@@ -71,7 +71,8 @@ internal class Ended(
 /**
  * What one executed call did (design D6): its [outcome] on its [target] (for `StepResult`), or Kestrel's own result
  * [text] with its [summary] and [last] line; the snapshot [after] it, from which the next observation is built; a data
- * tool's [data] lines; an [extra] text below the result line; a [screenshot]; the [ocr] lines that `look_closer` read;
+ * tool's [data] lines; an [extra] text below the result line; a [screenshot]; the [ocr] lines that `look_closer` read and
+ * kept, and the [maskedOcr] lines that it read but leaves out, which the observation's redaction pass reads with them;
  * whether it made progress when the step decides that itself ([progress]); whether it ran at all ([executed] is
  * false when a pause withdrew it); whether a data tool that worked changed nothing ([unchanged]), so that the ledger names
  * nothing; and whether the step counts for progress at all ([counted]: `update_checklist` neither makes progress nor counts
@@ -90,6 +91,7 @@ internal class Done(
     val last: String? = null,
     val screenshot: Part.Image? = null,
     val ocr: List<OcrLine> = emptyList(),
+    val maskedOcr: List<OcrLine> = emptyList(),
     val progress: Boolean? = null,
     val invalid: Boolean = false,
     val executed: Boolean = true,
@@ -305,7 +307,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         }
         val done = execute(reply.call)
         val first = StepResult(replies, done.tool, done.outcome ?: Outcome.Answered, done.target, observation.appLabel, done.detail, quoting)
-        val next = done.after?.let { observe(it, done.last ?: first.lastLine(), done.target?.key, done.ocr) }
+        val next = done.after?.let { observe(it, done.last ?: first.lastLine(), done.target?.key, done.ocr, done.maskedOcr) }
         // `Changes` leaves another screen's title to the loop, which takes it from the new observation, redacted there.
         val outcome = if (done.outcome is Outcome.AnotherScreen) Outcome.AnotherScreen(next?.title) else done.outcome
         val result = first.copy(outcome = outcome ?: Outcome.Answered)
@@ -382,7 +384,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
      */
     internal suspend fun replayed(done: Done, started: Long, step: Int) {
         val first = StepResult(replies, done.tool, done.outcome ?: Outcome.Answered, done.target, observation.appLabel, done.detail, quoting)
-        val next = done.after?.let { observe(it, done.last ?: first.lastLine(), done.target?.key, done.ocr) }
+        val next = done.after?.let { observe(it, done.last ?: first.lastLine(), done.target?.key, done.ocr, done.maskedOcr) }
         val outcome = if (done.outcome is Outcome.AnotherScreen) Outcome.AnotherScreen(next?.title) else done.outcome
         val line = done.text ?: first.copy(outcome = outcome ?: Outcome.Answered).resultLine()
         log(TaskLog.Kind.ACTION, "routine ${done.tool}: ${quoting.unmarked(line)} (${ports.clock.elapsedMillis() - started} ms)")
@@ -493,11 +495,17 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     val currentModel: RoleModel get() = escalation.current
 
     /** The observation of [after], which becomes the newest (D8). */
-    suspend fun observe(after: ScreenSnapshot, last: String?, targetKey: String?, ocr: List<OcrLine> = emptyList()): Observation {
+    suspend fun observe(
+        after: ScreenSnapshot,
+        last: String?,
+        targetKey: String?,
+        ocr: List<OcrLine> = emptyList(),
+        maskedOcr: List<OcrLine> = emptyList(),
+    ): Observation {
         val checked = frontCheck.checked(after)
         val front = ScreenTree.frontWindow(checked)?.packageName
         val previous = if (::observation.isInitialized) observation else null
-        val next = builder.build(ObservationInput(replies + 1, checked, label(front), last, previous, targetKey, ocr))
+        val next = builder.build(ObservationInput(replies + 1, checked, label(front), last, previous, targetKey, ocr, maskedOcr))
         snapshot = checked
         observation = next
         resumePending = false

@@ -1,8 +1,8 @@
 Observation 4 · App: Viber (com.viber.voip) · Screen: "Ana Petrović" · Keyboard: shown · Focus: [9]
 Last: tapped "Ana Petrović" (ViewGroup) → another screen
 [1] ImageButton "Navigate up" @top-left
-[2] ImageButton "Call" @top-right
-[3] Text "Ana Petrović" @top
+[2] Text "Ana Petrović" @top
+[3] ImageButton "Call" @top-right
 [4] Text "online" @top
 [5] List "Messages" scroll up (more above) @middle
 [6] ViewGroup "Hi Ana, are we still on for tomorrow? · 10:02" @top
