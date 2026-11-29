@@ -12,7 +12,8 @@ import dev.kestrel.safety.SafetySettings
  * settings (mode, test mode and the owner's names), the agent-free apps, Android's emergency-number check, the phone
  * packages with the default phone app, the debug-only [selfChatAliases], which only the hook `agent-settings` fills and
  * which are empty by default (review B M8), and [datamarking], the switch "Mark untrusted text" (design D13 of
- * sub-project 6). toString prints no name and no address (D25).
+ * sub-project 6), which has no default here: its one default is :app's `AdvancedSettings.DATAMARKING_DEFAULT`, so every
+ * caller names the state that its rounds use. toString prints no name and no address (D25).
  */
 data class AgentSettings(
     val safety: SafetySettings = SafetySettings(),
@@ -20,7 +21,7 @@ data class AgentSettings(
     val emergency: EmergencyNumbers = EmergencyNumbers.UNKNOWN,
     val phonePackages: Set<String> = EmergencyGuard.PHONE_PACKAGES,
     val selfChatAliases: Map<String, String> = emptyMap(),
-    val datamarking: Boolean = false,
+    val datamarking: Boolean,
 ) {
     /** How a run with these settings quotes untrusted text, and a round its records block (design D13 of sub-project 6). */
     val quoting: Quoting get() = Quoting(datamarking)

@@ -10,6 +10,7 @@ import dev.kestrel.agent.port.HandOverEnd
 import dev.kestrel.agent.port.ScreenAction
 import dev.kestrel.agent.testing.FakeScreen
 import dev.kestrel.agent.testing.FakeOwner
+import dev.kestrel.app.settings.AdvancedSettings
 import dev.kestrel.conversation.goal.RoundPurpose
 import dev.kestrel.conversation.goal.RoundSetup
 import dev.kestrel.conversation.goal.RoundStart
@@ -32,6 +33,8 @@ class StandInRoundTest {
         val standIn = StandInRound(seconds = 3, reply = reply)
 
         val setup = standIn.prepare(RoundStart(1, emptyMap(), FakeOwner(), NoGoal, NoHistory, RoundPurpose.GOAL)) as RoundSetup.Ready
+        // Plan 6C's whole-plan review, Minor 2: its rounds mark untrusted text as Kestrel's default says.
+        assertEquals(AdvancedSettings.DATAMARKING_DEFAULT, setup.settings.datamarking)
         var report: TaskReport? = null
         Agent(setup.ports, setup.settings).run(TaskRequest(setup.taskId, "Read me the news")) { report = it }
 

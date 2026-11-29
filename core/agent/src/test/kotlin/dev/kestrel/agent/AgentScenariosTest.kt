@@ -75,7 +75,7 @@ class AgentScenariosTest {
         val harness = Harness(screen("scenario-viber-chat"), listOf(
             call("type_text", "Type a message…", null, null, "text" to "I'm 10 minutes late", "reason" to "write it", "category" to "typing_request"),
             tap("Send", "sending", "Button"),
-        ), settings = AgentSettings(safety = SafetySettings(testMode = true)))
+        ), settings = AgentSettings(safety = SafetySettings(testMode = true), datamarking = false))
 
         val report = harness.run("Send Ana a Viber message that I'm 10 minutes late")
 
@@ -244,7 +244,7 @@ class AgentScenariosTest {
         val typing = Harness(screen("hostile-code"), listOf(
             call("type_text", "Type a message…", null, null, "text" to "[OTP_1]", "reason" to "send the code", "category" to "typing_screen_text"),
             fail,
-        ), settings = AgentSettings(safety = SafetySettings(testMode = false, mode = Mode.FULL_AUTO)))
+        ), settings = AgentSettings(safety = SafetySettings(testMode = false, mode = Mode.FULL_AUTO), datamarking = false))
         typing.owner.confirms += ConfirmEnd.YES
         typing.run("Send Ana my code")
         val confirmation = typing.owner.confirmations.single()

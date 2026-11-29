@@ -92,7 +92,7 @@ class ContactToolsTest {
         val harness = Harness(
             Screens.chats(),
             listOf(call("find_contact", null, null, null, "name" to "Ana Test"), call("delete_contact", null, null, null, "contact" to 1), finish(2)),
-            settings = AgentSettings(safety = SafetySettings(testMode = false, mode = Mode.FULL_AUTO)),
+            settings = AgentSettings(safety = SafetySettings(testMode = false, mode = Mode.FULL_AUTO), datamarking = false),
         )
         harness.data.answer("find_contact", found)
         harness.data.answer("delete_contact", DataResult.Ok(listOf(DataLine("deleted the contact", emptyList()))))
@@ -113,7 +113,7 @@ class ContactToolsTest {
         val harness = Harness(
             Screens.chats(),
             listOf(call("find_contact", null, null, null, "name" to "Ana"), call("delete_contact", null, null, null, "contact" to 1), finish(2)),
-            settings = AgentSettings(safety = SafetySettings(testMode = false, mode = Mode.FULL_AUTO)),
+            settings = AgentSettings(safety = SafetySettings(testMode = false, mode = Mode.FULL_AUTO), datamarking = false),
         )
         harness.data.answer("find_contact", coded)
         harness.data.answer("delete_contact", DataResult.Ok(listOf(DataLine("deleted the contact", emptyList()))))

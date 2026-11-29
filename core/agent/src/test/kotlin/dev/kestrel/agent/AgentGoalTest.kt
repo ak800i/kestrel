@@ -191,7 +191,7 @@ class AgentGoalTest {
 
     @Test
     fun theContextHoldsTheTestModeNoteThenTheConversationThenTheMemory() = runTest {
-        val harness = Harness(Screens.chats(), listOf(fail()), settings = AgentSettings(safety = SafetySettings(testMode = true)))
+        val harness = Harness(Screens.chats(), listOf(fail()), settings = AgentSettings(safety = SafetySettings(testMode = true), datamarking = false))
         harness.memory.facts += Fact("gate code", "blue")
         val records = Redacted.kestrel("This conversation so far:\nCommand 1: The owner said: \"Turn on Wi-Fi\"")
 
@@ -242,7 +242,7 @@ class AgentGoalTest {
         val harness = Harness(Screens.chat("Mila Ilić", "Hi"), listOf(
             call("type_text", "Type a message…", null, null, "text" to "See you at five", "reason" to "copy it", "category" to "typing_screen_text"),
             fail(),
-        ), settings = AgentSettings(safety = SafetySettings(mode = Mode.RELAXED)))
+        ), settings = AgentSettings(safety = SafetySettings(mode = Mode.RELAXED), datamarking = false))
 
         harness.run(TaskRequest(Harness.ID, "And to Mila too", carried = setOf(Category.TYPING_SCREEN_TEXT)))
 

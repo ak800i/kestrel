@@ -101,7 +101,7 @@ class LookCloserTest {
         val ports = AgentPorts(SessionScreen(session), eyes, FakeData(), owner, model, FakeApps(), FakeMemory(), FakeLog(), FakeClock(), NoGoal, NoHistory)
         var report: TaskReport? = null
 
-        Agent(ports, AgentSettings()).run(TaskRequest("task-1-0c0ffee0", "Show the details on the test canvas")) { report = it }
+        Agent(ports, AgentSettings(datamarking = false)).run(TaskRequest("task-1-0c0ffee0", "Show the details on the test canvas")) { report = it }
 
         assertEquals(EndReason.FAILED_BY_MODEL, report?.end)
         // Step 1: OCR's lines are in the observation.

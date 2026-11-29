@@ -16,6 +16,7 @@ import dev.kestrel.agent.testing.ScreenBuilder
 import dev.kestrel.agent.testing.ScriptedModel
 import dev.kestrel.agent.tools.Tools
 import dev.kestrel.app.agent.AgentTexts
+import dev.kestrel.app.settings.AdvancedSettings
 import dev.kestrel.conversation.goal.GoalEnvironment
 import dev.kestrel.conversation.goal.RoundSetup
 import dev.kestrel.conversation.goal.RoundStart
@@ -37,6 +38,8 @@ import kotlinx.coroutines.flow.emptyFlow
  * safety check hands over to the owner (`HandOverKind.PAYMENT`, a hand-over that opens no page and ends only by the owner's
  * Continue or Cancel, or its 3 minutes), so that a check can answer a hand-over's card (plan 7F's Task 14, Step 8a); the
  * tap itself never runs, and after the owner's Continue the round finishes as without it.
+ *
+ * Its rounds use Kestrel's defaults, datamarking's ([AdvancedSettings.DATAMARKING_DEFAULT]) included.
  */
 internal class StandInRound(private val seconds: Int, private val reply: String, private val handOver: Boolean = false) : GoalEnvironment {
     override suspend fun prepare(start: RoundStart): RoundSetup {
@@ -61,7 +64,8 @@ internal class StandInRound(private val seconds: Int, private val reply: String,
             start.goal,
             start.history,
         )
-        return RoundSetup.Ready(ports, AgentSettings(), "task-${start.command}-standin", emptySet(), emptyFlow(), offersRoutines = false) {}
+        val settings = AgentSettings(datamarking = AdvancedSettings.DATAMARKING_DEFAULT)
+        return RoundSetup.Ready(ports, settings, "task-${start.command}-standin", emptySet(), emptyFlow(), offersRoutines = false) {}
     }
 
     // A finished round, checked or not, answers with the reply.

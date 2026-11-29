@@ -36,7 +36,7 @@ import kotlinx.serialization.json.JsonObject
 class FakeGoalEnvironment(
     replies: List<JsonObject>,
     first: ScreenSnapshot? = HOME,
-    var settings: AgentSettings = AgentSettings(safety = SafetySettings(testMode = false)),
+    var settings: AgentSettings = AgentSettings(safety = SafetySettings(testMode = false), datamarking = false),
 ) : GoalEnvironment {
     val screen = FakeScreen(first).apply { installed = FakeApps.DEFAULT.mapTo(mutableSetOf()) { it.packageName } }
     val data = FakeData()

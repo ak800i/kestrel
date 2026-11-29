@@ -81,7 +81,7 @@ class ToStringTest {
         val values = listOf(
             TaskRequest(marker, marker, setOf(marker)),
             TaskReport(EndReason.FINISHED, detail = marker, summary = marker, ledger = listOf(marker), sends = listOf(marker), recipients = listOf(marker)),
-            AgentSettings(SafetySettings(ownerEmails = listOf(marker), whatsappOwnName = marker), selfChatAliases = mapOf(marker to marker)),
+            AgentSettings(SafetySettings(ownerEmails = listOf(marker), whatsappOwnName = marker), selfChatAliases = mapOf(marker to marker), datamarking = false),
             Ledger().apply { add(marker) },
             Redacted.kestrel(marker),
             ResultText("c", Tools.SAY, Redacted.kestrel(marker)),

@@ -705,7 +705,7 @@ class AgentTest {
     fun testModeBlocksASendToAnotherPersonAndEndsTheTaskWithoutAQuestion() = runTest {
         val harness = Harness(Screens.chat("Ana Petrović", "Hi", typed = "I'm late"), listOf(
             call("tap", "Send", "Button", null, "reason" to "send it", "category" to "sending"),
-        ), settings = AgentSettings(safety = SafetySettings(testMode = true)))
+        ), settings = AgentSettings(safety = SafetySettings(testMode = true), datamarking = false))
 
         val report = harness.run("Send Ana a message that I'm late")
 
@@ -734,7 +734,7 @@ class AgentTest {
         val harness = Harness(saved, listOf(
             call("tap", "Send", "Button", null, "reason" to "send it", "category" to "sending"),
             call("fail", null, null, null, "reason" to "Stop."),
-        ), settings = AgentSettings(safety = SafetySettings(testMode = true)))
+        ), settings = AgentSettings(safety = SafetySettings(testMode = true), datamarking = false))
         harness.owner.confirms += ConfirmEnd.YES
 
         harness.run("Send a message to my Saved Messages that I'm late")
@@ -770,7 +770,7 @@ class AgentTest {
         assertTrue(kestrel.requestText(0).contains("Ana Petrović"))
 
         val bank = Harness(Screens.app("com.example.bank", "Balance"), emptyList(),
-            settings = AgentSettings(safety = SafetySettings(testMode = false), agentFree = AgentFreeApps(added = setOf("com.example.bank"))))
+            settings = AgentSettings(safety = SafetySettings(testMode = false), agentFree = AgentFreeApps(added = setOf("com.example.bank")), datamarking = false))
         assertEquals(EndReason.AGENT_FREE, bank.run("Check my balance").end)
         assertTrue(bank.model.requests.isEmpty())
     }

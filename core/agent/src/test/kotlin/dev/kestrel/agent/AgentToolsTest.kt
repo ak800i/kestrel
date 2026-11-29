@@ -205,7 +205,7 @@ class AgentToolsTest {
     @Test
     fun aCardThatTwoOcrBoxesSplitIsMaskedInBoth() = runTest {
         val screen = ScreenBuilder.screen("com.example.map") { button(null, 900, viewId = "pay", suggestedName = "pay") }
-        val harness = Harness(screen, listOf(look, look, call("fail", null, null, null, "reason" to "Stop.")), AgentSettings(safety = SafetySettings(testMode = false)), withImages)
+        val harness = Harness(screen, listOf(look, look, call("fail", null, null, null, "reason" to "Stop.")), AgentSettings(safety = SafetySettings(testMode = false), datamarking = false), withImages)
         val first = OcrLine("4111 1111", IntRect(40, 1100, 300, 1200), 0.6)
         val second = OcrLine("1111 1111", IntRect(320, 1100, 600, 1200), 0.6)
         harness.eyes.lines = listOf(first, second)
@@ -222,7 +222,7 @@ class AgentToolsTest {
     @Test
     fun aCardSplitAcrossJitteredOcrBoxesOrAnElementAndABoxIsMasked() = runTest {
         val screen = ScreenBuilder.screen("com.example.map") { button(null, 900, viewId = "pay", suggestedName = "pay") }
-        val harness = Harness(screen, listOf(look, look, call("fail", null, null, null, "reason" to "Stop.")), AgentSettings(safety = SafetySettings(testMode = false)), withImages)
+        val harness = Harness(screen, listOf(look, look, call("fail", null, null, null, "reason" to "Stop.")), AgentSettings(safety = SafetySettings(testMode = false), datamarking = false), withImages)
         val right = OcrLine("822463 10005", IntRect(320, 1100, 700, 1200), 0.6)
         val left = OcrLine("3782", IntRect(40, 1103, 300, 1203), 0.6)
         harness.eyes.lines = listOf(right, left)
@@ -239,7 +239,7 @@ class AgentToolsTest {
             button(null, 900, viewId = "pay", suggestedName = "pay")
             text("3782 822463", 1100)
         }
-        val harness = Harness(screen, listOf(look, look, call("fail", null, null, null, "reason" to "Stop.")), AgentSettings(safety = SafetySettings(testMode = false)), withImages)
+        val harness = Harness(screen, listOf(look, look, call("fail", null, null, null, "reason" to "Stop.")), AgentSettings(safety = SafetySettings(testMode = false), datamarking = false), withImages)
         val box = OcrLine("10005", IntRect(700, 1100, 1000, 1220), 0.3)
         harness.eyes.lines = listOf(box)
         harness.owner.answers += Answer.Text("Yes.")
@@ -256,7 +256,7 @@ class AgentToolsTest {
     @Test
     fun theKeptPartOfACardThatADroppedOcrLineSplitsIsRedactedInTheObservation() = runTest {
         val screen = ScreenBuilder.screen("com.example.map") { button(null, 900, viewId = "pay", suggestedName = "pay") }
-        val harness = Harness(screen, listOf(look, call("fail", null, null, null, "reason" to "Stop.")), AgentSettings(safety = SafetySettings(testMode = false)))
+        val harness = Harness(screen, listOf(look, call("fail", null, null, null, "reason" to "Stop.")), AgentSettings(safety = SafetySettings(testMode = false), datamarking = false))
         val kept = OcrLine("3782 822463", IntRect(40, 1100, 600, 1200), 0.9)
         val dropped = OcrLine("10005", IntRect(700, 1101, 1000, 1201), 0.7)
         harness.eyes.lines = listOf(kept, dropped)
@@ -273,7 +273,7 @@ class AgentToolsTest {
     @Test
     fun aCopyOfAnOcrLineNeverSplitsACardAndIsMaskedWithIt() = runTest {
         val screen = ScreenBuilder.screen("com.example.map") { button(null, 900, viewId = "pay", suggestedName = "pay") }
-        val harness = Harness(screen, listOf(look, look, call("fail", null, null, null, "reason" to "Stop.")), AgentSettings(safety = SafetySettings(testMode = false)), withImages)
+        val harness = Harness(screen, listOf(look, look, call("fail", null, null, null, "reason" to "Stop.")), AgentSettings(safety = SafetySettings(testMode = false), datamarking = false), withImages)
         val first = OcrLine("3782", IntRect(40, 1100, 300, 1200), 0.9)
         val middle = OcrLine("822463", IntRect(320, 1100, 700, 1200), 0.9)
         val copy = OcrLine("822463", IntRect(318, 1101, 690, 1199), 0.9)
@@ -845,7 +845,7 @@ class AgentToolsTest {
         Harness(
             Screens.app("com.android.launcher3", "Home"),
             listOf(step, stop),
-            settings = AgentSettings(safety = SafetySettings(testMode = false), agentFree = AgentFreeApps(added = agentFree)),
+            settings = AgentSettings(safety = SafetySettings(testMode = false), agentFree = AgentFreeApps(added = agentFree), datamarking = false),
         ).apply {
             data.answer(tool, DataResult.Opens(intent, "Kestrel opened it."))
             owner.confirms += List(3) { ConfirmEnd.YES }
@@ -994,7 +994,7 @@ class AgentToolsTest {
         val screen = ScreenBuilder.screen("com.example.map") { button(null, 900, viewId = "pay", suggestedName = "pay") }
         val bank = Screens.app("com.example.bank", "Balance")
         val harness = Harness(screen, listOf(look, call("fail", null, null, null, "reason" to "Stop.")), model = withImages,
-            settings = AgentSettings(safety = SafetySettings(testMode = false), agentFree = AgentFreeApps(added = setOf("com.example.bank"))))
+            settings = AgentSettings(safety = SafetySettings(testMode = false), agentFree = AgentFreeApps(added = setOf("com.example.bank")), datamarking = false))
         harness.eyes.lines = null
         harness.owner.answers += listOf(Answer.Text("Yes."), Answer.Silence)
         harness.owner.onAsk = { question -> if (question.startsWith("May I send a screenshot")) harness.screen.current = bank }

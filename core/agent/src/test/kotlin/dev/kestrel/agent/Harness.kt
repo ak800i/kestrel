@@ -26,7 +26,7 @@ import kotlinx.serialization.json.JsonObject
 class Harness(
     first: ScreenSnapshot?,
     replies: List<JsonObject>,
-    var settings: AgentSettings = AgentSettings(safety = SafetySettings(testMode = false)),
+    var settings: AgentSettings = AgentSettings(safety = SafetySettings(testMode = false), datamarking = false),
     model: ModelInfo = ScriptedModel.INFO,
     launcher: List<LauncherApp> = FakeApps.DEFAULT,
 ) {
