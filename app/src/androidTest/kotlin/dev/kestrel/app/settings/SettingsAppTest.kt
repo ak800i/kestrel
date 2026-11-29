@@ -1,5 +1,6 @@
 package dev.kestrel.app.settings
 
+import android.text.format.Formatter
 import androidx.activity.ComponentActivity
 import androidx.annotation.StringRes
 import androidx.compose.material3.MaterialTheme
@@ -210,7 +211,9 @@ class SettingsAppTest {
             LogEntry(1, 1_000, ActivityEvent(ActivityKind.NOTE, "Started")),
         )
         data.network = listOf(
-            LogEntry(3, 3_000, NetworkEvent("POST", "api.example.com", "/v1/chat", 2_048, 512, 200, NetworkOutcome.COMPLETED)),
+            LogEntry(5, 5_000, NetworkEvent("POST", "api.example.com", "/v1/chat", 2_048, 512, 200, NetworkOutcome.COMPLETED, durationMillis = 350)),
+            LogEntry(4, 4_000, NetworkEvent("POST", "api.example.com", "/v1/stream", 0, 0, outcome = NetworkOutcome.STARTED)),
+            LogEntry(3, 3_000, NetworkEvent("GET", "api.example.com", "/v1/models", 0, 0, outcome = NetworkOutcome.UNFINISHED)),
         )
         show(NOTHING_SET_UP)
 
@@ -224,6 +227,15 @@ class SettingsAppTest {
         compose.onNodeWithText("POST api.example.com/v1/chat").assertIsDisplayed()
         compose.onNodeWithText(text(R.string.log_network_status, 200)).assertIsDisplayed()
         compose.onNodeWithText(text(R.string.log_outcome_completed)).assertIsDisplayed()
+        val sizes = text(
+            R.string.log_network_sizes_in,
+            Formatter.formatShortFileSize(compose.activity, 2_048),
+            Formatter.formatShortFileSize(compose.activity, 512),
+            text(R.string.log_network_millis, 350L),
+        )
+        compose.onNodeWithText(sizes).assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.log_outcome_started)).assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.log_outcome_unfinished)).assertIsDisplayed()
         compose.onNodeWithText(text(R.string.logs_export)).performClick()
         assertEquals(1, exports)
     }

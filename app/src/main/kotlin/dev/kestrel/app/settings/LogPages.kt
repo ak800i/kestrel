@@ -54,22 +54,24 @@ internal fun ActivityLogPage(data: SettingsData, onExport: () -> Unit, onBack: (
     }
 }
 
-/** The network log, newest entry first (design spec, section 13.5). */
+/**
+ * The network log, newest entry first (design spec, section 13.5): each request at its start's time, "Running" while it
+ * runs, and with its duration beside the sizes once it ended (design D14 of sub-project 6).
+ */
 @Composable
 internal fun NetworkLogPage(data: SettingsData, onExport: () -> Unit, onBack: () -> Unit) {
     val context = LocalContext.current
     LogPage(R.string.settings_network_log, data::networkLog, data, onExport, onBack) { entry ->
         val event = entry.event
+        val sent = Formatter.formatShortFileSize(context, event.requestBytes)
+        val received = Formatter.formatShortFileSize(context, event.responseBytes)
         EntryCard(
             heading = stringResource(outcomeLabel(event.outcome)),
             timeMillis = entry.timestampMillis,
             lines = listOfNotNull(
                 "${event.method} ${event.host}${event.path}",
-                stringResource(
-                    R.string.log_network_sizes,
-                    Formatter.formatShortFileSize(context, event.requestBytes),
-                    Formatter.formatShortFileSize(context, event.responseBytes),
-                ),
+                event.durationMillis?.let { stringResource(R.string.log_network_sizes_in, sent, received, durationText(it)) }
+                    ?: stringResource(R.string.log_network_sizes, sent, received),
                 event.status?.let { stringResource(R.string.log_network_status, it) },
                 event.detail,
                 event.taskId?.let { stringResource(R.string.log_task, it) },
@@ -169,4 +171,11 @@ private fun outcomeLabel(outcome: NetworkOutcome): Int = when (outcome) {
     NetworkOutcome.COMPLETED -> R.string.log_outcome_completed
     NetworkOutcome.FAILED -> R.string.log_outcome_failed
     NetworkOutcome.BLOCKED -> R.string.log_outcome_blocked
+    NetworkOutcome.STARTED -> R.string.log_outcome_started
+    NetworkOutcome.UNFINISHED -> R.string.log_outcome_unfinished
 }
+
+/** A request's duration: in milliseconds below 10 s, else in whole seconds. */
+@Composable
+private fun durationText(millis: Long): String =
+    if (millis < 10_000) stringResource(R.string.log_network_millis, millis) else stringResource(R.string.log_network_seconds, millis / 1_000)

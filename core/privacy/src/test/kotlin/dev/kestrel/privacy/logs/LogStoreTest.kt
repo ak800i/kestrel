@@ -60,7 +60,7 @@ class LogStoreTest {
     @Test
     fun keepsTheTwoLogsApart() = runTest {
         store.append(ActivityEvent(ActivityKind.NOTE, "note"))
-        store.append(networkEvent("api.example.com"))
+        logRequest(networkEvent("api.example.com"))
 
         assertEquals(listOf("note"), store.activity().map { it.event.text })
         assertEquals(listOf("api.example.com"), store.network().map { it.event.host })
@@ -111,7 +111,7 @@ class LogStoreTest {
     @Test
     fun deleteHistoryWipesBothLogs() = runTest {
         store.append(ActivityEvent(ActivityKind.NOTE, "note"))
-        store.append(networkEvent("api.example.com"))
+        logRequest(networkEvent("api.example.com"))
 
         store.deleteHistory()
 
@@ -141,7 +141,7 @@ class LogStoreTest {
     fun exportWritesBothLogsOldestFirstWithTimesInUtc() = runTest {
         store.append(ActivityEvent(ActivityKind.NOTE, "first"))
         now += 1_000
-        store.append(networkEvent("api.example.com"))
+        logRequest(networkEvent("api.example.com"))
         now += 1_000
         store.append(ActivityEvent(ActivityKind.ACTION, "second", taskId = "task-1"))
 
@@ -285,6 +285,109 @@ class LogStoreTest {
         assertEquals(1, failures.size)
         job.cancel()
     }
+
+    @Test
+    fun aRequestsEntryIsWrittenAtItsStartAndCompletedAtItsEnd() = runTest {
+        val start = now
+        val id = store.startNetwork(started("api.example.com"))
+
+        assertEquals(listOf(NetworkOutcome.STARTED), store.network().map { it.event.outcome })
+        assertEquals(listOf(true), dao.rows.map { it.open })
+
+        now += 2_500
+        store.finishNetwork(id, networkEvent("api.example.com").copy(durationMillis = 2_500))
+
+        val entry = store.network().single()
+        assertEquals(networkEvent("api.example.com").copy(durationMillis = 2_500), entry.event)
+        assertEquals(start, entry.timestampMillis)
+        assertEquals(listOf(false), dao.rows.map { it.open })
+    }
+
+    @Test
+    fun closeUnfinishedMarksOnlyTheOpenEntriesOfAnEarlierProcess() = runTest {
+        // The store of the process that Android ended: one request had ended, one was still running.
+        val earlier = LogStore(dao, AesGcmFieldCipher { key }, clock = { now }, dispatcher = Dispatchers.Unconfined)
+        earlier.finishNetwork(earlier.startNetwork(started("ended.example.com")), networkEvent("ended.example.com"))
+        earlier.startNetwork(started("cut.example.com"))
+        now += 1_000
+        // This process's own request, which is still running.
+        store.startNetwork(started("running.example.com"))
+
+        assertEquals(1, store.closeUnfinished())
+
+        assertEquals(
+            mapOf(
+                "ended.example.com" to NetworkOutcome.COMPLETED,
+                "cut.example.com" to NetworkOutcome.UNFINISHED,
+                "running.example.com" to NetworkOutcome.STARTED,
+            ),
+            store.network().associate { it.event.host to it.event.outcome },
+        )
+        assertEquals(1, dao.rows.count { it.open })
+        assertEquals(0, store.closeUnfinished())
+    }
+
+    @Test
+    fun closeUnfinishedDeletesAnOpenEntryThatCanNeverBeReadAndSaysSo() = runTest {
+        dao.rows += LogEntryRow(id = 100L, log = "network", timestampMillis = now, payload = byteArrayOf(1, 2, 3), open = true)
+
+        assertEquals(0, store.closeUnfinished())
+
+        assertEquals(emptyList<LogEntryRow>(), dao.rows.filter { it.log == "network" })
+        assertEquals(listOf("Deleted 1 unreadable network log entries"), store.activity().map { it.event.text })
+    }
+
+    @Test
+    fun anOpenEntryIsPurgedAfterSevenDaysLikeAnyOther() = runTest {
+        store.startNetwork(started("api.example.com"))
+        now += LogStore.RETENTION_MILLIS + 1
+
+        assertEquals(emptyList<NetworkEvent>(), store.network().map { it.event })
+        assertEquals(0, dao.rows.size)
+    }
+
+    @Test
+    fun theEndOfARequestWhoseEntryWasDeletedWritesNothing() = runTest {
+        val id = store.startNetwork(started("api.example.com"))
+        store.deleteHistory()
+
+        store.finishNetwork(id, networkEvent("api.example.com"))
+
+        assertEquals(0, dao.rows.size)
+    }
+
+    @Test
+    fun theExportWritesARequestAtItsStartTimeWithItsDurationAndOldEntriesStillRead() = runTest {
+        val place = "log_entries/network".encodeToByteArray()
+        val old = """{"method":"GET","host":"old.example.com","path":"/","requestBytes":1,"responseBytes":2,"status":200,"outcome":"COMPLETED"}"""
+        dao.rows += LogEntryRow(id = 100L, log = "network", timestampMillis = now, payload = AesGcmFieldCipher { key }.encrypt(old.encodeToByteArray(), place))
+        now += 1_000
+        val id = store.startNetwork(started("api.example.com"))
+        now += 1_500
+        store.finishNetwork(id, networkEvent("api.example.com").copy(durationMillis = 1_500))
+
+        assertEquals(
+            listOf(
+                LogExport.Entry("2001-09-09T01:46:40Z", NetworkEvent("GET", "old.example.com", "/", 1, 2, 200, NetworkOutcome.COMPLETED)),
+                LogExport.Entry("2001-09-09T01:46:41Z", networkEvent("api.example.com").copy(durationMillis = 1_500)),
+            ),
+            exported().network,
+        )
+    }
+
+    /** A request's two writes, as the network gateway makes them. */
+    private suspend fun logRequest(end: NetworkEvent) {
+        store.finishNetwork(store.startNetwork(started(end.host)), end)
+    }
+
+    private fun started(host: String) = NetworkEvent(
+        method = "GET",
+        host = host,
+        path = "/",
+        requestBytes = 0,
+        responseBytes = 0,
+        outcome = NetworkOutcome.STARTED,
+    )
 
     private fun networkEvent(host: String) = NetworkEvent(
         method = "GET",

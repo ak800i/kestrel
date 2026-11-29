@@ -34,6 +34,10 @@ data class LogEntry<T>(val id: Long, val timestampMillis: Long, val event: T)
  * (design 9.7 of sub-project 7): an entry whose append asked before "delete history" is deleted with the history, and
  * one that asked after it stays. [order] is the database's ([dev.kestrel.privacy.db.KestrelDatabase.historyOrder]), so
  * every store of the logs on it shares it.
+ *
+ * A request's network entry is written when the request starts ([startNetwork]), marked open, and completed when it
+ * ends ([finishNetwork]); [closeUnfinished] marks the entries that an earlier process left open as unfinished (design D14
+ * of sub-project 6; plan 6D). All three take their turns under [order] too.
  */
 class LogStore(
     private val dao: LogDao,
@@ -46,6 +50,10 @@ class LogStore(
 
     @Volatile
     private var lastPurgeMillis: Long? = null
+
+    // The network entries that this store started and has not finished, which closeUnfinished leaves open. Only code
+    // that holds [order] reads or changes it, so that a start's insert and its ID are one step for closeUnfinished.
+    private val startedHere = mutableSetOf<Long>()
 
     suspend fun append(event: ActivityEvent) =
         order.withLock { withContext(dispatcher) { append(ACTIVITY, ActivityEvent.serializer(), event) } }
@@ -64,6 +72,57 @@ class LogStore(
      * append that asked before it, and before every append that asks while it runs.
      */
     suspend fun <T> inOrder(block: suspend () -> T): T = order.withLock { block() }
+
+    /**
+     * Writes a request's network entry when the request starts, at the start's time and marked open, in its turn under
+     * [order], and returns its ID for [finishNetwork].
+     */
+    suspend fun startNetwork(event: NetworkEvent): Long =
+        order.withLock {
+            withContext(dispatcher) { insert(NETWORK, NetworkEvent.serializer(), event, open = true).also { startedHere += it } }
+        }
+
+    /**
+     * Completes the network entry [id] with the request's end, which keeps the start's time. An entry that is gone, because
+     * "delete history" or the purge removed it while the request ran, stays gone.
+     */
+    suspend fun finishNetwork(id: Long, event: NetworkEvent): Unit =
+        order.withLock {
+            withContext(dispatcher) {
+                dao.replace(id, seal(NETWORK, NetworkEvent.serializer(), event), open = false)
+                startedHere -= id
+            }
+        }
+
+    /**
+     * Marks every open network entry that this store did not start as [NetworkOutcome.UNFINISHED], because its request was
+     * still running when Android ended Kestrel's process, and returns how many it marked (design spec, section 13.5). An
+     * entry that can never be read is deleted, and the activity log says how many were, after the turn under [order],
+     * because that note is an append, which takes its own turn.
+     */
+    suspend fun closeUnfinished(): Int {
+        val (closed, unreadable) = order.withLock {
+            withContext(dispatcher) {
+                var closed = 0
+                var unreadable = 0
+                for (row in dao.openEntries(NETWORK)) {
+                    if (row.id in startedHere) continue
+                    val event = decodeOrNull(NETWORK, NetworkEvent.serializer(), row)
+                    if (event == null) {
+                        dao.delete(row.id)
+                        unreadable++
+                    } else {
+                        val unfinished = event.copy(outcome = NetworkOutcome.UNFINISHED)
+                        dao.replace(row.id, seal(NETWORK, NetworkEvent.serializer(), unfinished), open = false)
+                        closed++
+                    }
+                }
+                closed to unreadable
+            }
+        }
+        withContext(dispatcher) { noteUnreadable(NETWORK, unreadable) }
+        return closed
+    }
 
     suspend fun activity(limit: Int = DEFAULT_LIMIT): List<LogEntry<ActivityEvent>> =
         withContext(dispatcher) { read(ACTIVITY, ActivityEvent.serializer(), limit) }
@@ -177,13 +236,20 @@ class LogStore(
     suspend fun deleteHistory(): Int = order.withLock { withContext(dispatcher) { dao.deleteAll() } }
 
     private suspend fun <T> append(log: String, serializer: KSerializer<T>, event: T) {
+        insert(log, serializer, event, open = false)
+    }
+
+    /** Writes [event] at the clock's time, purging first once an hour, and returns the entry's ID. */
+    private suspend fun <T> insert(log: String, serializer: KSerializer<T>, event: T, open: Boolean): Long {
         val now = clock()
         val lastPurge = lastPurgeMillis
         // After the clock went back, the interval check alone would wait until the clock caught up again.
         if (lastPurge == null || now < lastPurge || now - lastPurge >= PURGE_INTERVAL_MILLIS) purgeExpired()
-        val plaintext = json.encodeToString(serializer, event).encodeToByteArray()
-        dao.insert(LogEntryRow(log = log, timestampMillis = now, payload = cipher.encrypt(plaintext, associatedData(log))))
+        return dao.insert(LogEntryRow(log = log, timestampMillis = now, payload = seal(log, serializer, event), open = open))
     }
+
+    private fun <T> seal(log: String, serializer: KSerializer<T>, event: T): ByteArray =
+        cipher.encrypt(json.encodeToString(serializer, event).encodeToByteArray(), associatedData(log))
 
     /**
      * Returns the newest entries. An entry that can never be read is deleted, so that it cannot block the

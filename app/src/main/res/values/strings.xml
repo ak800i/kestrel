@@ -71,9 +71,14 @@
     <string name="log_outcome_completed">Completed</string>
     <string name="log_outcome_failed">Failed</string>
     <string name="log_outcome_blocked">Blocked</string>
+    <string name="log_outcome_started">Running</string>
+    <string name="log_outcome_unfinished">Unfinished: Kestrel\'s process ended during the request</string>
     <string name="log_task">Task %1$s</string>
     <string name="log_network_sizes">Sent %1$s, received %2$s</string>
     <string name="log_network_status">Status %1$d</string>
+    <string name="log_network_sizes_in">Sent %1$s, received %2$s in %3$s</string>
+    <string name="log_network_millis" tools:ignore="PluralsCandidate">%1$d ms</string>
+    <string name="log_network_seconds" tools:ignore="PluralsCandidate">%1$d s</string>
 
     <string name="setup_state_done">Done</string>
     <string name="setup_state_to_do">To do</string>

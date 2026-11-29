@@ -17,10 +17,17 @@ data class ActivityEvent(
     val taskId: String? = null,
 )
 
+/**
+ * How a request in the network log ended (design spec, section 13.5). A request's entry is [STARTED] while it runs, and
+ * [UNFINISHED] when Kestrel's process ended before the request did (design D14 of sub-project 6).
+ */
 @Serializable
-enum class NetworkOutcome { COMPLETED, FAILED, BLOCKED }
+enum class NetworkOutcome { COMPLETED, FAILED, BLOCKED, STARTED, UNFINISHED }
 
-/** One request in the network log. It never contains the query string, headers or bodies. */
+/**
+ * One request in the network log. It never contains the query string, headers or bodies. [durationMillis] is the time
+ * from the request's start to its end, null while it runs; entries written before it existed read it as null.
+ */
 @Serializable
 data class NetworkEvent(
     val method: String,
@@ -32,4 +39,5 @@ data class NetworkEvent(
     val outcome: NetworkOutcome,
     val taskId: String? = null,
     val detail: String? = null,
+    val durationMillis: Long? = null,
 )
