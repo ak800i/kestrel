@@ -99,6 +99,36 @@ class StepPathTest {
         )
     }
 
+    // Only the untrusted texts that the run quoted are read: the owner's words stay his own, and Kestrel's own sentences
+    // (the task message's date) and a result line's words (find_media's "today, photos") are neither's.
+    @Test
+    fun theOwnersWordsKestrelsOwnSentencesAndResultLinesAreNoReadText() = runTest {
+        for (marked in listOf(false, true)) {
+            val harness = Harness(Screens.chat("Ana Petrović", "See you at five"), listOf(
+                call("find_media", null, null, null, "day" to "today", "kinds" to "photos"),
+                type("latest five", "typing_screen_text"),
+                type("today photos", "typing_screen_text"),
+                type("Maple heron", "typing_screen_text"),
+            ))
+            harness.settings = harness.settings.copy(datamarking = marked)
+            harness.data.answer(Tools.FIND_MEDIA, DataResult.Ok(listOf(DataLine("m1 · photo · 12:00", listOf(DataField("name", "Maple heron"))))))
+            harness.owner.confirms += listOf(ConfirmEnd.YES, ConfirmEnd.YES, ConfirmEnd.NO)
+
+            val report = harness.run("Find my latest photo")
+
+            assertEquals(
+                "marked=$marked",
+                listOf(
+                    StepNote(Tools.FIND_MEDIA),
+                    StepNote(Tools.TYPE_TEXT, TypedSource.BOTH, FieldKind.MESSAGE, StepVerdict.CONFIRM),
+                    StepNote(Tools.TYPE_TEXT, TypedSource.NEITHER, FieldKind.MESSAGE, StepVerdict.CONFIRM),
+                    StepNote(Tools.TYPE_TEXT, TypedSource.SCREEN, FieldKind.MESSAGE, StepVerdict.CONFIRM),
+                ),
+                report.path,
+            )
+        }
+    }
+
     @Test
     fun aRunWithoutAStepHasAnEmptyPathAndAFaultNamesTheStepThatTheCallNamed() {
         assertEquals("none", StepNote.wire(emptyList()))

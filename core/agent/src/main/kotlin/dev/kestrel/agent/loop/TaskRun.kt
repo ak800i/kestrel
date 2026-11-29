@@ -18,6 +18,7 @@ import dev.kestrel.agent.observe.Observation
 import dev.kestrel.agent.observe.ObservationBuilder
 import dev.kestrel.agent.observe.ObservationInput
 import dev.kestrel.agent.observe.ObservationTable
+import dev.kestrel.agent.observe.QuotedTexts
 import dev.kestrel.agent.observe.ScreenText
 import dev.kestrel.agent.observe.TableEntry
 import dev.kestrel.agent.port.Answer
@@ -140,8 +141,14 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     val vault = Vault()
     val redactor = Redactor(vault)
 
-    /** How the run quotes untrusted text: with datamarking when "Mark untrusted text" is on (design D13 of sub-project 6). */
-    val quoting = settings.quoting
+    // The untrusted texts that the run quoted and has not sent yet (spec 16.5).
+    private val quoted = QuotedTexts()
+
+    /**
+     * How the run quotes untrusted text: with datamarking when "Mark untrusted text" is on (design D13 of sub-project 6),
+     * keeping each quoted text until the model reads it, for the record of where a typed text came from (spec 16.5).
+     */
+    val quoting = settings.quoting.collecting(quoted)
 
     /** What the run tells the goal around it for the command's record (plan 7A). */
     val trace = RunTrace(given.goal, given.apps, vault, redactor, quoting) { kind, text -> log(kind, text) }
@@ -168,7 +175,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     private val recorded = mutableListOf<RoutineStep>()
 
     // The run's steps for the evaluation's record (spec 16.5), and the untrusted texts that went to the model, which tell
-    // where a typed text came from.
+    // where a typed text came from: only what [quoting] quoted, never the owner's words or Kestrel's own sentences.
     private val path = StepPath()
     private val read = ReadText()
     private var typedSecret = false
@@ -257,9 +264,10 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         val model = ports.model.model
         val shared = TaskText.context(task, settings.safety.testMode, context, redactor)
         val message = TaskText.message(task, request, today(), safety.allowance, routineNote, quoting)
-        // The records block and a resumed goal's lines are texts that the model reads, as a screen is.
-        shared?.let { read.add(quoting.unmarked(it.text)) }
-        read.add(quoting.unmarked(message.text))
+        // The records block's quoted texts, the route notes' and a resumed goal's are texts that the model reads, as a screen is.
+        task.conversationQuoted.forEach(read::add)
+        shared?.let { sent(it.text) }
+        sent(message.text)
         conversation = Conversation(
             system = if (quoting.marked) SystemPrompt.MARKED else SystemPrompt.TEXT,
             tools = Tools.ALL,
@@ -285,7 +293,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         // The step's number for the goal, once the waits before the step are over (design 10.5 of sub-project 7).
         trace.stepStarted(replies + 1)
         // What the model reads now: the last step's results, the new observation, a data tool's result, steering.
-        read.add(quoting.unmarked(pendingPrompt))
+        sent(pendingPrompt)
         val priced = callModel()
         replies++
         if (priced == null) {
@@ -378,7 +386,10 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         handle(escalation.afterStep(progress))
     }
 
-    // Where the text that [call] types came from, by the owner's words and the texts that went to the model (spec 16.5).
+    // The quoted texts that [text], which goes to the model now, holds are read (spec 16.5).
+    private fun sent(text: String) = quoted.sent(text).forEach(read::add)
+
+    // Where the text that [call] types came from, by the owner's words and the untrusted texts that went to the model (spec 16.5).
     private fun typed(call: AgentCall): TypedSource? = when (call) {
         is AgentCall.TypeText -> TypedSource.of(call.text, safety, read)
         is AgentCall.AddContact -> TypedSource.ofContact(call.name, call.number, safety, read)

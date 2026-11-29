@@ -74,6 +74,20 @@ class GoalRequestsTest {
         assertNull(request.resume)
     }
 
+    // The block's untrusted texts, without marks, go with the request for the record of a run (spec 16.5); its owner's
+    // words never do.
+    @Test
+    fun aLaterCommandCarriesTheBlocksUntrustedTextsButNotTheOwnersWords() {
+        val second = CommandRecord(2, 0, InputChannel.TEXT, "And to Marko")
+        for (quoting in listOf(Quoting.OFF, Quoting(marked = true))) {
+            val request = GoalRequests.request(plan(second, listOf(earlier), text = "And to Marko"), "task-2-0a1b2c3d", emptySet(), ContextBlock.BUDGET, quoting)
+
+            val quoted = request.conversationQuoted.joinToString("\n")
+            assertTrue(quoted, "Which Ana?" in quoted && "Sent." in quoted)
+            assertTrue(quoted, listOf("Send Ana the photo", "Ana Jović", "and Mila too", Quoting.MARK.toString()).none { it in quoted })
+        }
+    }
+
     @Test
     fun aResumedRoundCarriesTheChecklistTheLedgerAndTheGoalsOwnInputs() {
         val checklist = Checklist(listOf(ChecklistItem("c1", "Open Gmail", ItemState.DONE, step = 2), ChecklistItem("c2", "Archive the newsletters", ItemState.DOING)))

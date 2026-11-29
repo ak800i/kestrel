@@ -5,10 +5,11 @@ import dev.kestrel.screen.model.ScreenElement
 
 /**
  * Where the text that an action types came from (spec 12.3), word by word: the owner's own words with the memory values
- * that the task used ([TaskSafety.knownWords]), and the untrusted texts that the task read ([ReadText]: its screens, the
- * lines that OCR read and the data tools' results). A placeholder stands for a vault value, which Kestrel took from such a
- * text and never from the owner. The safety check reads only [typesRequest], whether the text is his request (design D13
- * of sub-project 5); the evaluation's record of a run names the whole source (spec 16.5), never the text.
+ * that the task used ([TaskSafety.knownWords]), and the untrusted texts that went to the model ([ReadText]). Kestrel's own
+ * sentences, such as the task message's date or a result line's words, are neither. A placeholder stands for a vault value,
+ * which Kestrel took from an untrusted text and never from the owner. The safety check reads only [typesRequest], whether
+ * the text is his request (design D13 of sub-project 5), so a text from any other source asks in standard mode; the
+ * evaluation's record of a run names the whole source (spec 16.5), never the text.
  */
 enum class TypedSource(val wire: String) {
     /** A blank text, which clears the field and types nothing from anywhere (review 2 M6). */
@@ -17,13 +18,13 @@ enum class TypedSource(val wire: String) {
     /** Every word is the owner's or a used memory value's: typing his request. */
     OWNER("owner"),
 
-    /** Every word is in a text that the task read, and at least one is not the owner's. */
+    /** Every word is in an untrusted text that went to the model, and at least one is not the owner's. */
     SCREEN("screen"),
 
-    /** Every word is the owner's or read, and neither source holds all of them. */
+    /** Every word is the owner's or in an untrusted text, and neither source holds all of them. */
     BOTH("both"),
 
-    /** At least one word is neither the owner's nor in a text that the task read: the model's own words. */
+    /** At least one word is neither the owner's nor in an untrusted text: the model's own, which may repeat Kestrel's. */
     NEITHER("neither"),
     ;
 
@@ -31,7 +32,7 @@ enum class TypedSource(val wire: String) {
     val typesRequest: Boolean get() = this == CLEARED || this == OWNER
 
     companion object {
-        /** The source of `type_text`'s [text] in [task], which has read [read]. */
+        /** The source of `type_text`'s [text] in [task], whose untrusted texts are [read]. */
         fun of(text: String, task: TaskSafety, read: ReadText = ReadText()): TypedSource {
             if (text.isBlank()) return CLEARED
             val known = task.knownWords
@@ -43,7 +44,7 @@ enum class TypedSource(val wire: String) {
         /**
          * The source of `add_contact`'s [name] and [number] (design D19 of sub-project 6): each word of the name, and the
          * number's digits, which are his when they occur in a row among the digits of one of his texts or of the memory
-         * values that the task used, and read when they occur in a row among those of one text that the task read.
+         * values that the task used, and read when they occur in a row among those of one of its untrusted texts.
          */
         fun ofContact(name: String, number: String, task: TaskSafety, read: ReadText = ReadText()): TypedSource {
             val known = task.knownWords
@@ -82,9 +83,11 @@ enum class FieldKind(val wire: String) {
 }
 
 /**
- * The untrusted texts that a task read, as the folded words and the digits that [TypedSource] compares: each screen that
- * it observed, the lines that OCR read and each data tool's result. It stays in memory for the task only, and toString
- * prints only counts.
+ * The untrusted texts that went to the model in a task's requests, as the folded words and the digits that [TypedSource]
+ * compares: each text that the run's quoting quoted into them (spec 11.3), which are the screens' labels, values and
+ * titles, the lines that OCR read, the data tools' fields, and the quoted data of the records block, of a resumed goal's
+ * message and of the route notes. The owner's words, Kestrel's own sentences and a result line's own words are never
+ * among them. It stays in memory for the task only, and toString prints only counts.
  */
 class ReadText {
     private val words = HashSet<String>()
@@ -92,16 +95,16 @@ class ReadText {
     // The digits of each text that holds any, in their order.
     private val numbers = LinkedHashSet<String>()
 
-    /** The task read [text]. */
+    /** The untrusted [text] went to the model. */
     fun add(text: String) {
         words += Normalizer.words(text)
         TaskSafety.digitsOf(text).takeIf { it.isNotEmpty() }?.let(numbers::add)
     }
 
-    /** Whether a text that the task read holds the folded [word]. */
+    /** Whether an untrusted text holds the folded [word]. */
     fun holds(word: String): Boolean = word in words
 
-    /** Whether [digits] occur in a row among the digits of one text that the task read. */
+    /** Whether [digits] occur in a row among the digits of one untrusted text. */
     fun holdsDigits(digits: String): Boolean = numbers.any { digits in it }
 
     override fun toString(): String = "ReadText(words=${words.size}, numbers=${numbers.size})"

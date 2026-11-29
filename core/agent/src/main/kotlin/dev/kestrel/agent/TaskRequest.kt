@@ -15,10 +15,12 @@ import dev.kestrel.safety.Category
  * text is among them.
  *
  * Within a conversation (sub-project 7): [conversation] is the records block of its earlier commands, which goes into the
- * context after the test-mode note (design 8.4); [ownerHistory] are the owner's words of its earlier commands, answers
- * and steering, which count as his own text (D8); [carried] is the allowance of its earlier commands, of which only the
- * categories of `TaskAllowance.CARRIES` count (D16); [checklist] and [resume] are set when a goal resumes in a new run
- * (design 7.6); and [limits] are one round's limits (D7). toString prints only lengths and counts (D25).
+ * context after the test-mode note (design 8.4), and [conversationQuoted] are the untrusted texts that the block quotes,
+ * without marks, which the evaluation's record reads as texts that the model read (spec 16.5); [ownerHistory] are the
+ * owner's words of its earlier commands, answers and steering, which count as his own text (D8); [carried] is the
+ * allowance of its earlier commands, of which only the categories of `TaskAllowance.CARRIES` count (D16); [checklist] and
+ * [resume] are set when a goal resumes in a new run (design 7.6); and [limits] are one round's limits (D7). toString
+ * prints only lengths and counts (D25).
  */
 data class TaskRequest(
     val id: String,
@@ -30,11 +32,12 @@ data class TaskRequest(
     val checklist: Checklist? = null,
     val resume: ResumeNote? = null,
     val limits: GoalLimits = GoalLimits(),
+    val conversationQuoted: List<String> = emptyList(),
 ) {
     override fun toString(): String =
         "TaskRequest(idLength=${id.length}, textLength=${text.length}, knownNames=${knownNames.size}, " +
             "conversation=${conversation?.text?.length}, ownerHistory=${ownerHistory.size}, carried=${carried.sorted()}, " +
-            "checklist=$checklist, resume=$resume, limits=$limits)"
+            "checklist=$checklist, resume=$resume, limits=$limits, conversationQuoted=${conversationQuoted.size})"
 
     companion object {
         /** The first line of every [conversation] block, which the system prompt names (design 8.4 of sub-project 7). */

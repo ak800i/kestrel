@@ -93,4 +93,21 @@ class QuotingTest {
         )
         assertEquals(arguments, Quoting.OFF.unmarkedArguments(arguments))
     }
+
+    // A quoted text is read only once a text that goes to the model holds it, as it stands there (spec 16.5).
+    @Test
+    fun aCollectingQuotingKeepsEachQuotedTextUntilASentTextHoldsIt() {
+        for (mode in listOf(Quoting.OFF, on)) {
+            val quoted = QuotedTexts()
+            val quoting = mode.collecting(quoted)
+            val label = quoting.quote("Send  now", 80)
+            quoting.quote("left out", 80)
+            val app = quoting.bare("Kestrel fixtures", 80)
+            val recorded = quoting.markQuoted("id \"Open it\"")
+
+            assertEquals(listOf("\"Send  now\"", "Kestrel fixtures"), quoted.sent("The owner said: \"x\"\n[1] $label in $app"))
+            assertEquals(listOf("Open it"), quoted.sent("Recorded: $recorded"))
+            assertEquals(emptyList<String>(), quoted.sent("[1] $label"))
+        }
+    }
 }

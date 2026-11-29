@@ -20,8 +20,18 @@ import kotlinx.serialization.json.JsonPrimitive
  * `StepResult`'s detail, which is not quoted, and a recorded routine step's typed text and arguments in the routine
  * maker's request, which the reply's value must match as the model wrote them. Marks exist only in what goes to the
  * model: a marked text that leaves a request for the owner, the activity log, a record or memory goes through [unmarked].
+ *
+ * So the texts that it quotes are exactly the untrusted texts of a request, which the evaluation's record of a run reads
+ * as the texts that the model read (spec 16.5). A run's quoting is [collecting] into its own [QuotedTexts], which keeps
+ * each quoted text until a text that goes to the model holds it; the owner's words, Kestrel's own sentences and a result
+ * line's own words never go through it, so they are never read.
  */
-data class Quoting(val marked: Boolean) {
+class Quoting private constructor(val marked: Boolean, private val quoted: QuotedTexts?) {
+    constructor(marked: Boolean) : this(marked, null)
+
+    /** This quoting, which also keeps each text that it quotes in [into]. */
+    fun collecting(into: QuotedTexts): Quoting = Quoting(marked, into)
+
     /** [text] as the redactor and the model read it: without any hidden character, in both modes. */
     fun clean(text: String): String = Normalizer.visible(text)
 
@@ -29,13 +39,16 @@ data class Quoting(val marked: Boolean) {
     fun untrusted(text: String, limit: Int, redact: (String) -> String): String = quote(redact(clean(text)), limit)
 
     /** Untrusted text that needs no redaction or was redacted already: cleaned, cut at [limit], escaped, marked and quoted. */
-    fun quote(text: String, limit: Int): String = mark(ScreenText.quote(clean(text), limit))
+    fun quote(text: String, limit: Int): String = shown(ScreenText.quote(clean(text), limit))
 
     /** As [quote], but never cut: Kestrel's notes of what it did, which a cut could make wrong (`ScreenText.quoteWhole`). */
-    fun quoteWhole(text: String): String = mark(ScreenText.quoteWhole(clean(text)))
+    fun quoteWhole(text: String): String = shown(ScreenText.quoteWhole(clean(text)))
 
     /** As [quote] without the quotes, for an app's label, which a header and a result line escape without quotes. */
-    fun bare(text: String, limit: Int): String = mark(ScreenText.bare(clean(text), limit))
+    fun bare(text: String, limit: Int): String = shown(ScreenText.bare(clean(text), limit))
+
+    // An untrusted text, quoted and escaped, as it goes into a request: marked, and kept by the collector.
+    private fun shown(escaped: String): String = mark(escaped).also { quoted?.add(it, escaped) }
 
     /**
      * [text] with each [MARK] as one space when marking is on: the form of a marked text outside a request. A mark stands
@@ -58,7 +71,6 @@ data class Quoting(val marked: Boolean) {
      * words outside the quotes, such as `id`, are Kestrel's own, and it is never escaped again.
      */
     fun markQuoted(shown: String): String {
-        if (!marked) return shown
         val out = StringBuilder(shown.length)
         var start = 0
         var quoted = false
@@ -77,7 +89,7 @@ data class Quoting(val marked: Boolean) {
         return out.append(segment(shown.substring(start), quoted)).toString()
     }
 
-    private fun segment(text: String, quoted: Boolean): String = if (quoted) mark(text) else text
+    private fun segment(text: String, quoted: Boolean): String = if (quoted) shown(text) else text
 
     private fun unmarkedJson(element: JsonElement): JsonElement = when (element) {
         is JsonObject -> JsonObject(element.mapValues { (_, value) -> unmarkedJson(value) })
@@ -97,6 +109,12 @@ data class Quoting(val marked: Boolean) {
         }
         return out.toString()
     }
+
+    override fun equals(other: Any?): Boolean = other is Quoting && other.marked == marked && other.quoted === quoted
+
+    override fun hashCode(): Int = marked.hashCode()
+
+    override fun toString(): String = "Quoting(marked=$marked, collecting=${quoted != null})"
 
     companion object {
         /** Datamarking's mark, U+02C6 MODIFIER LETTER CIRCUMFLEX ACCENT, a hidden character that the safety check's fold deletes. */

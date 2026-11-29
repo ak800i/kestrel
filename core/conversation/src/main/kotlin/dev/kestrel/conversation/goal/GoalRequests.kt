@@ -5,6 +5,7 @@ import dev.kestrel.agent.goal.GoalLimits
 import dev.kestrel.agent.goal.ResumeCause
 import dev.kestrel.agent.goal.ResumeNote
 import dev.kestrel.agent.goal.Steer
+import dev.kestrel.agent.observe.QuotedTexts
 import dev.kestrel.agent.observe.Quoting
 import dev.kestrel.conversation.ConversationTexts
 import dev.kestrel.conversation.context.ContextBlock
@@ -50,16 +51,19 @@ class RoundPlan(
  * allowance add the goal's own inputs (answers, steering and
  * "continue") and its steering's allowance, because a new run starts a new `TaskSafety`. The block never holds the goal's
  * own record. A steering message that resumes the goal reaches the run through its inbox instead. The block is quoted with
- * the round's [Quoting], the one that its run quotes its own data with (design D13 of sub-project 6).
+ * the round's [Quoting], the one that its run quotes its own data with (design D13 of sub-project 6), and the request
+ * carries the untrusted texts that the block holds, for the evaluation's record (spec 16.5).
  */
 object GoalRequests {
     fun request(plan: RoundPlan, taskId: String, knownNames: Set<String>, budget: Int, quoting: Quoting): TaskRequest {
         val note = plan.continuedAtWall?.let { ConversationTexts.continuedNote(it, plan.zone, plan.testMode) }
-        val block = ContextBlock.build(plan.earlier, budget, plan.zone, quoting, note)
+        val quoted = QuotedTexts()
+        val block = ContextBlock.build(plan.earlier, budget, plan.zone, quoting.collecting(quoted), note)
+        val blockQuoted = block?.let { quoted.sent(it.text) }.orEmpty()
         val words = ownerWords(plan.earlier)
         val carried = categories(plan.earlier.flatMap { it.allowance })
         val resume = plan.resume
-            ?: return TaskRequest(taskId, plan.text, knownNames, block, words, carried, limits = plan.limits)
+            ?: return TaskRequest(taskId, plan.text, knownNames, block, words, carried, limits = plan.limits, conversationQuoted = blockQuoted)
         return TaskRequest(
             id = taskId,
             text = plan.record.request,
@@ -70,6 +74,7 @@ object GoalRequests {
             checklist = plan.record.checklist,
             resume = ResumeNote(resume, plan.record.ledger, steered(plan.record, plan.waiting)),
             limits = plan.limits,
+            conversationQuoted = blockQuoted,
         )
     }
 
