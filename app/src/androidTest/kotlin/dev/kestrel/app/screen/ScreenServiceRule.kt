@@ -122,13 +122,15 @@ class ScreenServiceRule : ExternalResource() {
     fun showsWindow(title: String): Boolean = shell("dumpsys window windows").contains("$title}")
 
     /**
-     * Waits until Android's input dispatcher knows the window with [title], such as "Kestrel touch watcher". A new
-     * window gets touches only from then on, a moment after it was added.
+     * Waits until Android's input dispatcher can give input to a window with [title], such as "Kestrel touch watcher"
+     * ([InputWindow.takesInput]). A new window gets touches only from then on, a moment after it was added, and a window
+     * that was just removed, as when the watcher stops before it starts again, is still listed for a moment without its
+     * input channel, so its line alone does not count.
      */
     suspend fun awaitInputWindow(title: String) {
         withTimeoutOrNull(5_000) {
-            while (shell("dumpsys input").lineSequence().none { title in it && "displayId=" in it }) delay(50)
-        } ?: throw AssertionError("Android's input dispatcher did not list the window $title within 5 s")
+            while (!InputWindow.takesInput(shell("dumpsys input"), title)) delay(50)
+        } ?: throw AssertionError("Android's input dispatcher could not give input to a window $title within 5 s")
     }
 
     /**

@@ -38,6 +38,21 @@ internal data class InputWindow(
         // NOT_TOUCHABLE, alpha=0.666504, frame=[0,0][1080,2400], ..., ownerUid=10199, ...". The lists of monitors name no frame.
         private val LINE = Regex("""^\s*(\d+): name=(.*?), id=\d+, displayId=(-?\d+), inputConfig=([^,]*), alpha=([\d.]+), frame=\[(-?\d+),(-?\d+)]\[(-?\d+),(-?\d+)].*\bownerUid=(\d+)""")
 
+        // A live input channel's line among the dispatcher's connections, such as "662: channelName='9a9f4c Kestrel touch
+        // watcher', status=NORMAL, isFocusMonitor=false, responsive=true".
+        private val CONNECTION = Regex("""^\s*\d+: channelName='(.*)', status=""")
+
+        /**
+         * Whether the input dispatcher in [dump], the output of `dumpsys input`, can give input to a window with [title]:
+         * it lists the window as visible, and the window's input channel is among its connections. A window that was just
+         * added is listed as NOT_VISIBLE, with an empty frame, until its first frame is drawn; a window that was just
+         * removed stays listed as before for a moment after the dispatcher has closed its channel. Neither gets a touch.
+         */
+        fun takesInput(dump: String, title: String): Boolean {
+            val connected = dump.lineSequence().mapNotNull { CONNECTION.find(it)?.groupValues?.get(1) }.toSet()
+            return lists(dump).flatten().any { it.name.endsWith(" $title") && NOT_VISIBLE !in it.config && it.name in connected }
+        }
+
         /** Android's lists of input windows in [dump], the output of `dumpsys input`, each top first. */
         fun lists(dump: String): List<List<InputWindow>> {
             val lists = mutableListOf<MutableList<InputWindow>>()
