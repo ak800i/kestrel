@@ -200,6 +200,22 @@ class AgentToolsTest {
         assertTrue(harness.eyes.encoded.single().first.contains(card.bounds))
     }
 
+    // Re-check of the sixth safety fix, I3: a card that two OCR boxes split is masked in both of them, as the masks read
+    // the boxes joined in their order.
+    @Test
+    fun aCardThatTwoOcrBoxesSplitIsMaskedInBoth() = runTest {
+        val screen = ScreenBuilder.screen("com.example.map") { button(null, 900, viewId = "pay", suggestedName = "pay") }
+        val harness = Harness(screen, listOf(look, look, call("fail", null, null, null, "reason" to "Stop.")), AgentSettings(safety = SafetySettings(testMode = false)), withImages)
+        val first = OcrLine("4111 1111", IntRect(40, 1100, 300, 1200), 0.6)
+        val second = OcrLine("1111 1111", IntRect(320, 1100, 600, 1200), 0.6)
+        harness.eyes.lines = listOf(first, second)
+        harness.owner.answers += Answer.Text("Yes.")
+
+        harness.run("Pay the bill")
+
+        assertTrue(harness.eyes.encoded.single().first.containsAll(listOf(first.bounds, second.bounds)))
+    }
+
     @Test
     fun oneYesCoversTheChatAndTheAppsOwnSendOfOneShare() = runTest {
         val harness = Harness(Screens.app("com.android.launcher3", "Home"), listOf(

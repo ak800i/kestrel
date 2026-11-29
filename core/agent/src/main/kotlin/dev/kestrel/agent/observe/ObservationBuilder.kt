@@ -3,6 +3,7 @@ package dev.kestrel.agent.observe
 import dev.kestrel.safety.AgentFreeApps
 import dev.kestrel.safety.LabelWords
 import dev.kestrel.safety.Redactor
+import dev.kestrel.safety.ScreenCards
 import dev.kestrel.screen.model.ElementAction
 import dev.kestrel.screen.model.IntRect
 import dev.kestrel.screen.model.Region
@@ -117,13 +118,22 @@ class ObservationBuilder(
         val lines = mutableListOf<Line>()
         val rowText = HashMap<Int, String>()
         val lineOf = HashMap<Int, Line>()
+        val orders = windows.associate { window ->
+            window.id to readingOrder(
+                elements.indices.filter {
+                    visible[it] && elements[it].windowId == window.id && owner[it] < 0 && (actionable(elements[it]) || ownLabel(elements[it]) != null)
+                },
+                elements,
+            )
+        }
+        // A card that the screen shows across several elements or OCR boxes is found in all its texts, in reading order
+        // (spec 12.6).
+        val screenTexts = windows.flatMap { orders.getValue(it.id) }.flatMap { texts(elements[it], pieces[it].orEmpty()) } + input.ocr.map { it.text }
+        val cards = redactor.screenCards(screenTexts.map(quoting::clean))
         for (window in windows) {
-            val candidates = elements.indices.filter {
-                visible[it] && elements[it].windowId == window.id && owner[it] < 0 && (actionable(elements[it]) || ownLabel(elements[it]) != null)
-            }
             // Regions above the keyboard, so that the keyboard never moves the app's bottom bar to another cell (review 3 I3).
             val area = ScreenTree.visibleArea(snapshot, window)
-            val ordered = readingOrder(candidates, elements)
+            val ordered = orders.getValue(window.id)
             val raws = ordered.map { index ->
                 val element = elements[index]
                 val all = (listOfNotNull(ownLabel(element).takeUnless { element.editable }) + pieces[index].orEmpty()).distinct().take(3)
@@ -147,7 +157,7 @@ class ObservationBuilder(
                     star = stars && element.key !in previous.keys,
                     order = lines.size,
                 )
-                describe(line, element, pieces[index].orEmpty(), neighbours)
+                describe(line, element, pieces[index].orEmpty(), neighbours, cards)
                 line.isProtected = element.focused || element.editable || window.id in dialogs || element.key == input.lastTargetKey ||
                     LabelWords.categoryOf(raws[position]) != null
                 line.decoration = !line.actionable && (ScreenText.shortClass(element.className) == "Image" || (raws[position]?.trim()?.length ?: 0) <= 1)
@@ -160,7 +170,7 @@ class ObservationBuilder(
         for ((position, ocr) in input.ocr.withIndex()) {
             val neighbours = listOfNotNull(input.ocr.getOrNull(position - 1)?.text, input.ocr.getOrNull(position + 1)?.text)
             lines += Line(null, front?.id ?: -1, ocr.bounds, true, ocr.text, Region.of(ocr.bounds, ocrArea), false, lines.size).apply {
-                val shown = quoting.quote(redact(this, ocr.text, neighbours), ScreenText.LABEL_LIMIT)
+                val shown = quoting.quote(redact(this, ocr.text, neighbours, cards), ScreenText.LABEL_LIMIT)
                 body = "OCR $shown"
                 this.shown = shown
                 ocrText = ocr.text
@@ -278,14 +288,27 @@ class ObservationBuilder(
         )
     }
 
+    /**
+     * The texts of [element] that its line shows, in their order, which [describe] and [states] redact: a field's name and
+     * value, or its own label and [pieces], and its state description.
+     */
+    private fun texts(element: ScreenElement, pieces: List<String>): List<String> {
+        val own = if (element.editable) {
+            listOfNotNull(fieldName(element)?.first, fieldValue(element).takeUnless { element.password })
+        } else {
+            (listOfNotNull(ownLabel(element)) + pieces).distinct().ifEmpty { listOfNotNull(element.suggestedName) }
+        }
+        return own + listOfNotNull(element.stateDescription?.trim()?.takeIf { it.isNotEmpty() })
+    }
+
     /** Fills the line's text after its number and before its region, and the label that the table keeps. */
-    private fun describe(line: Line, element: ScreenElement, pieces: List<String>, neighbours: List<String>) {
+    private fun describe(line: Line, element: ScreenElement, pieces: List<String>, neighbours: List<String>, cards: ScreenCards) {
         val kind = ScreenText.shortClass(element.className)
         val words = mutableListOf(kind)
         if (element.editable) {
             val name = fieldName(element)
             if (name != null) {
-                val quoted = quoting.quote(redact(line, name.first, neighbours), ScreenText.LABEL_LIMIT)
+                val quoted = quoting.quote(redact(line, name.first, neighbours, cards), ScreenText.LABEL_LIMIT)
                 words += if (name.second) "hint $quoted" else quoted
                 line.shown = quoted
             }
@@ -293,7 +316,7 @@ class ObservationBuilder(
                 words += "password"
             } else {
                 val value = fieldValue(element).orEmpty()
-                words += "value " + quoting.quote(redact(line, value, neighbours + listOfNotNull(name?.first)), ScreenText.VALUE_LIMIT)
+                words += "value " + quoting.quote(redact(line, value, neighbours + listOfNotNull(name?.first), cards), ScreenText.VALUE_LIMIT)
             }
         } else {
             val all = (listOfNotNull(ownLabel(element)) + pieces).distinct().take(3)
@@ -312,41 +335,41 @@ class ObservationBuilder(
                     // (design D20).
                     val texts = (listOfNotNull(ownLabel(element)) + pieces).distinct()
                     val redacted = texts.mapIndexed { position, text ->
-                        redact(line, text, neighbours + texts.filterIndexed { other, _ -> other != position })
+                        redact(line, text, neighbours + texts.filterIndexed { other, _ -> other != position }, cards)
                     }
                     line.shown = quoting.quote(redacted.take(3).joinToString(" · "), limit)
                     words += line.shown
                     if (all.size > 1) line.shortShown = quoting.quote(redacted.first(), ScreenText.LABEL_LIMIT)
                 }
                 suggested != null -> {
-                    line.shown = "id " + quoting.quote(redact(line, suggested, neighbours), ScreenText.LABEL_LIMIT)
+                    line.shown = "id " + quoting.quote(redact(line, suggested, neighbours, cards), ScreenText.LABEL_LIMIT)
                     words += line.shown
                 }
             }
         }
-        val states = states(line, element, neighbours)
+        val states = states(line, element, neighbours, cards)
         line.body = (words + states).joinToString(" ")
         line.shortShown?.let { line.shortBody = (listOf(kind, it) + states).joinToString(" ") }
     }
 
-    private fun states(line: Line, element: ScreenElement, neighbours: List<String>): List<String> = buildList {
+    private fun states(line: Line, element: ScreenElement, neighbours: List<String>, cards: ScreenCards): List<String> = buildList {
         if (element.slider) element.sliderPercent?.let { add("value $it%") }
         if (element.checkable) add(if (element.checked) "checked" else "unchecked")
         if (element.selected) add("selected")
         if (!element.enabled) add("disabled")
         if (element.focused) add("focused")
         if (ElementAction.COLLAPSE in element.actions) add("expanded") else if (ElementAction.EXPAND in element.actions) add("collapsed")
-        element.stateDescription?.trim()?.takeIf { it.isNotEmpty() }?.let { add(quoting.quote(redact(line, it, neighbours), ScreenText.LABEL_LIMIT)) }
+        element.stateDescription?.trim()?.takeIf { it.isNotEmpty() }?.let { add(quoting.quote(redact(line, it, neighbours, cards), ScreenText.LABEL_LIMIT)) }
         if (element.scrollable) add(scroll(element))
     }
 
     /**
-     * [text] redacted with its [neighbours], both without datamarking's mark when marking is on (design D13 of sub-project
-     * 6); the [line] remembers when the redactor changed anything, for the masks of D20.
+     * [text] redacted with its [neighbours] and the screen's [cards], without datamarking's mark when marking is on (design
+     * D13 of sub-project 6); the [line] remembers when the redactor changed anything, for the masks of D20.
      */
-    private fun redact(line: Line, text: String, neighbours: List<String>): String {
+    private fun redact(line: Line, text: String, neighbours: List<String>, cards: ScreenCards): String {
         val clean = quoting.clean(text)
-        return redactor.redact(clean, neighbours.map(quoting::clean)).also { if (it != clean) line.redacted = true }
+        return redactor.redact(clean, neighbours.map(quoting::clean), cards).also { if (it != clean) line.redacted = true }
     }
 
     /** The directions in which [element] scrolls, from its actions and its axis; "scroll" alone when they are unknown. */

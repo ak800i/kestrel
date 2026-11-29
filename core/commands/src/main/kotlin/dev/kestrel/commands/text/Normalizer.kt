@@ -236,8 +236,9 @@ object Normalizer {
 
     /**
      * [text] as the redactor's patterns read it: without its [isHidden] characters, every line break ([lineBreakAt], CR LF
-     * as one) as "\n", every other [isSpace] separator as " ", every [isDash] as "-", and every [isMark] as a part of the
-     * character before it, which adds no character of its own. [Plain.source] maps a range of it back to [text]: a
+     * as one) as "\n", every other [isSpace] separator as " ", every [isDash] as "-", every decimal digit of any script as
+     * its ASCII digit ([asciiDigit], once for every secret rule), every full-width form as its ASCII character
+     * ([halfWidth]), and every [isMark] as a part of the character before it, which adds no character of its own. [Plain.source] maps a range of it back to [text]: a
      * character's range covers its marks, and a supplementary character's two halves share one range.
      */
     fun plain(text: String): Plain {
@@ -260,7 +261,7 @@ object Normalizer {
                         lineBreak > 0 -> out.append('\n')
                         point <= 0xFFFF && isSpace(point.toChar()) -> out.append(' ')
                         isDash(point) -> out.append('-')
-                        else -> out.appendCodePoint(point)
+                        else -> asciiDigit(point)?.let { out.append(it) } ?: out.appendCodePoint(halfWidth(point))
                     }
                     while (starts.size < out.length) {
                         starts += index

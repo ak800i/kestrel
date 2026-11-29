@@ -188,8 +188,10 @@ internal class LookCloser(private val run: TaskRun) {
         val redacted = run.table(snapshot, kept).redactedBounds
         // The redactor reads each line as the observation does: without datamarking's marks (design D13 of sub-project 6).
         val texts = lines.map { run.quoting.clean(it.text) }
+        // A card that several boxes split is masked in all of them (spec 12.6).
+        val cards = run.redactor.screenCards(texts)
         val ocr = lines.filterIndexed { index, _ ->
-            run.redactor.redact(texts[index], texts.filterIndexed { other, _ -> other != index }) != texts[index]
+            run.redactor.redact(texts[index], texts.filterIndexed { other, _ -> other != index }, cards) != texts[index]
         }.map { it.bounds }
         return secret + redacted + ocr
     }

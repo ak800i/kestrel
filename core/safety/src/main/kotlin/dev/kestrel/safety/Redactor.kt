@@ -10,11 +10,12 @@ import dev.kestrel.commands.text.Normalizer
  *
  * - **An exact value** ([valuePattern]: a vault value, such as a known code, card, JMBG, IBAN or token, and a typed
  *   value) and an IBAN of a country whose length Kestrel knows ([Checksums.IBAN_LENGTHS]), which its length and checksum
- *   prove (its letters in the case of its country code), may be split anywhere by any run of gaps ([RUN_CHARS]: spaces, dashes and line breaks, blank lines and the
+ *   prove (its letters after the country code in capitals, or all in small letters), may be split anywhere by any run of gaps ([RUN_CHARS]: spaces, dashes and line breaks, blank lines and the
  *   spaces around them included): an exact or a checksummed match cannot become a false one with a wider gap.
- * - **A card** ([cardRuns]): a maximal run of digit groups joined by runs of gaps is one card when it, or any part of it
- *   from a group's start to a group's end, has 13 to 19 digits that pass the Luhn check; the whole run is then redacted,
- *   so that no part of a card stays visible, in any grouping. A neighbouring number in the run is redacted with it.
+ * - **A card** ([cardRuns]): in a maximal run of digit groups joined by runs of gaps ([CARD_GAP_CHARS], which add the
+ *   dot, slash, brackets, middle dot and bullet), every window from a group's start to a group's end with 13 to 19 digits
+ *   that pass the Luhn check is redacted, and overlapping windows are one card, so that no part of a card stays visible,
+ *   in any grouping. A card that a screen shows across several texts is found in the texts joined ([ScreenCards]).
  * - **A code**, a short group found near a keyword, splits only at one space or dash ([CODE_GAP]), never a line break,
  *   and so does the rule that makes a code part of a longer number ([CODE_CHARS]), because the model reads a code alone
  *   on its line.
@@ -36,13 +37,21 @@ internal object Gaps {
     private const val LONGEST_CARD = 19
 
     /**
-     * The card rule: the ranges of [plain] (a plain form) that are each a maximal run of digit groups joined by runs of
-     * [RUN_CHARS] and that hold a card, which the whole run or a part of it from a group's start to a group's end with 13
-     * to 19 digits that pass the Luhn check is. It reads the text once, and each group at most once for every one of the
-     * groups that start at most 19 digits before it, so its time grows linearly with the text.
+     * The gaps between a card's groups in the plain form: [RUN_CHARS], and the separators that a card is also printed or
+     * read with: ".", "/", "(", ")", the middle dot "·" and the bullet "•", alone or mixed with the others.
+     */
+    val CARD_GAP_CHARS: Set<Char> = RUN_CHARS + setOf('.', '/', '(', ')', '\u00B7', '\u2022')
+
+    /**
+     * The card rule: in [plain] (a plain form, whose digits are ASCII), each maximal run of digit groups joined by runs of
+     * [CARD_GAP_CHARS], and in it every window from a group's start to a group's end with 13 to 19 digits that pass the
+     * Luhn check. It gives the union of those windows, merged where they overlap: a real card is such a window, so it is
+     * always covered whole, while the run's other numbers, such as phone numbers or dates beside it, stay unless a window
+     * that passes holds them too. It reads the text once, and each group at most once for every one of the groups that
+     * start at most 19 digits before it, so its time grows linearly with the text.
      */
     fun cardRuns(plain: String): List<IntRange> {
-        val runs = mutableListOf<IntRange>()
+        val cards = mutableListOf<IntRange>()
         var index = 0
         while (index < plain.length) {
             if (plain[index] !in '0'..'9') {
@@ -56,29 +65,39 @@ internal object Gaps {
                 while (at < plain.length && plain[at] in '0'..'9') at++
                 groups += start until at
                 var next = at
-                while (next < plain.length && plain[next] in RUN_CHARS) next++
+                while (next < plain.length && plain[next] in CARD_GAP_CHARS) next++
                 if (next == at || next >= plain.length || plain[next] !in '0'..'9') break
                 at = next
             }
-            if (holdsCard(plain, groups)) runs += groups.first().first..groups.last().last
+            cards += luhnWindows(plain, groups)
             index = at
         }
-        return runs
+        return cards
     }
 
-    // Whether [groups] hold 13 to 19 digits from a group's start to a group's end that pass the Luhn check.
-    private fun holdsCard(plain: String, groups: List<IntRange>): Boolean {
+    // The union of the windows of [groups] with 13 to 19 digits that pass the Luhn check, merged where they overlap. The
+    // windows come in the order of their first group, so one pass merges them.
+    private fun luhnWindows(plain: String, groups: List<IntRange>): List<IntRange> {
+        val merged = mutableListOf<IntRange>()
         val digits = StringBuilder(LONGEST_CARD)
         for (first in groups.indices) {
             digits.setLength(0)
+            var end = -1
             for (last in first until groups.size) {
                 val group = groups[last]
                 if (digits.length + (group.last - group.first + 1) > LONGEST_CARD) break
                 digits.append(plain, group.first, group.last + 1)
-                if (digits.length >= SHORTEST_CARD && Checksums.luhn(digits.toString())) return true
+                if (digits.length >= SHORTEST_CARD && Checksums.luhn(digits.toString())) end = group.last
+            }
+            if (end < 0) continue
+            val previous = merged.lastOrNull()
+            if (previous != null && groups[first].first <= previous.last) {
+                merged[merged.lastIndex] = previous.first..maxOf(previous.last, end)
+            } else {
+                merged += groups[first].first..end
             }
         }
-        return false
+        return merged
     }
 
     /**
@@ -124,12 +143,49 @@ internal object Gaps {
 class Redactor(val vault: Vault) {
     private class Hit(val range: IntRange, val kind: SecretKind)
 
-    fun redact(text: String, neighbours: List<String> = emptyList()): String {
-        var result = Placeholders.PATTERN.replace(Normalizer.visible(text)) { "(${it.value.substring(1, it.value.length - 1)})" }
-        result = replaceKnown(result)
+    /**
+     * [text] redacted, with [neighbours], the texts beside it on the screen or in the same data line, for the codes'
+     * keywords, and [cards], the cards that the screen shows across several texts ([screenCards]). The vault's known
+     * values with letters (IBANs and tokens), which no card can hold, are replaced first; the finders run before the
+     * known numbers (codes, cards and JMBGs), so that a known code that equals a card's group never cuts the card's run
+     * (spec 12.6).
+     */
+    fun redact(text: String, neighbours: List<String> = emptyList(), cards: ScreenCards = ScreenCards.NONE): String {
+        var result = replaceKnown(cards.apply(prepared(text)), LETTERED)
         for (finder in listOf(::tokens, ::ibans, ::jmbgs, ::cards)) result = replace(result, found(result, finder))
+        result = replaceKnown(result, NUMBERS)
         return replace(result, found(result) { codes(it, neighbours) })
     }
+
+    /**
+     * The cards that a screen shows across several of its [texts] (spec 12.6), such as a card number that two elements or
+     * two OCR boxes split: the card rule reads the texts joined by line breaks in their reading order, as the model reads
+     * the observation, and each card that spans more than one text gets one placeholder, which [redact] writes, through
+     * [ScreenCards.apply], in place of each text's part of it. A card inside one text is left to that text's own rule.
+     */
+    fun screenCards(texts: List<String>): ScreenCards {
+        val shown = texts.map(::prepared)
+        val starts = shown.runningFold(0) { at, text -> at + text.length + 1 }
+        val joined = shown.joinToString("\n")
+        val plain = Normalizer.plain(joined)
+        val parts = mutableListOf<Pair<Regex, String>>()
+        for (card in Gaps.cardRuns(plain.text).map(plain::source)) {
+            val covered = shown.indices.filter { starts[it] <= card.last && card.first < starts[it] + shown[it].length }
+            if (covered.size < 2) continue
+            val placeholder = vault.placeholderFor(SecretKind.CARD, joined.substring(card))
+            for (index in covered) {
+                val part = joined.substring(maxOf(card.first, starts[index]), minOf(card.last + 1, starts[index] + shown[index].length))
+                if (part.none(Char::isDigit)) continue
+                parts += Regex("(?<!\\p{Nd})" + Regex.escape(part) + "(?!\\p{Nd})") to placeholder
+            }
+        }
+        return ScreenCards(parts)
+    }
+
+    // [text] as every rule reads it: without hidden characters, and with a literal placeholder of the screen in brackets,
+    // so that only Kestrel's own placeholders reach the vault.
+    private fun prepared(text: String): String =
+        Placeholders.PATTERN.replace(Normalizer.visible(text)) { "(${it.value.substring(1, it.value.length - 1)})" }
 
     // The hits of [finder] in [text]'s plain form, as ranges of [text].
     private fun found(text: String, finder: (String) -> List<Hit>): List<Hit> {
@@ -151,10 +207,14 @@ class Redactor(val vault: Vault) {
         return builder.toString()
     }
 
-    /** Every value that the vault holds, where its characters appear again, with or without separators between them. */
-    private fun replaceKnown(text: String): String {
+    /**
+     * Every value of [kinds] that the vault holds, where its characters appear again, with or without separators between
+     * them.
+     */
+    private fun replaceKnown(text: String, kinds: Set<SecretKind>): String {
         var result = text
         for ((kind, value) in vault.known()) {
+            if (kind !in kinds) continue
             val pattern = when (kind) {
                 SecretKind.OTP, SecretKind.CARD, SecretKind.JMBG -> Gaps.valuePattern(Vault.canonical(kind, value), digits = true)
                 SecretKind.IBAN -> Gaps.valuePattern(Vault.canonical(kind, value))
@@ -199,11 +259,12 @@ class Redactor(val vault: Vault) {
     }
 
     // An IBAN of [length] letters and digits from [at], with runs of gaps between them, which no letter or digit follows.
-    // Its letters are in the case of its country code, so that the words of a sentence after "RS35" never fill it.
+    // Its letters after the country code are capitals, or small letters when the country code is in small letters, so
+    // that the words of a sentence after "RS35" never fill it.
     private fun spannedIban(text: String, at: Int, length: Int): Hit? {
-        val letters = if (text[at].isUpperCase()) 'A'..'Z' else 'a'..'z'
-        val positions = ArrayList<Int>(length)
-        var index = at
+        val letters = if (text[at].isLowerCase() && text[at + 1].isLowerCase()) 'a'..'z' else 'A'..'Z'
+        val positions = arrayListOf(at, at + 1)
+        var index = at + 2
         while (positions.size < length && index < text.length) {
             val char = text[index]
             when {
@@ -271,6 +332,8 @@ class Redactor(val vault: Vault) {
 
     private companion object {
         const val NEAR = 40
+        val LETTERED = setOf(SecretKind.IBAN, SecretKind.TOKEN)
+        val NUMBERS = setOf(SecretKind.OTP, SecretKind.CARD, SecretKind.JMBG)
 
         val CODE_GAP = Gaps.CODE_GAP
         val GAPS = Gaps.CODE_CHARS
@@ -291,5 +354,21 @@ class Redactor(val vault: Vault) {
             Regex("(?<![A-Za-z0-9])AKIA[A-Z0-9]{16}(?![A-Za-z0-9])"),
             Regex("(?<![A-Za-z0-9])AIza[A-Za-z0-9_-]{35}(?![A-Za-z0-9_-])"),
         )
+    }
+}
+
+/**
+ * The parts of the cards that a screen shows across several texts ([Redactor.screenCards]), each with its card's
+ * placeholder. [apply] replaces each part where a text shows it, not next to another digit; a part that another text
+ * also shows is replaced there too, which only hides more.
+ */
+class ScreenCards internal constructor(private val parts: List<Pair<Regex, String>>) {
+    /** [text], prepared as the redactor reads it, with every part of a card replaced by its card's placeholder. */
+    internal fun apply(text: String): String = parts.fold(text) { result, (part, placeholder) -> part.replace(result) { placeholder } }
+
+    override fun toString(): String = "ScreenCards(parts=${parts.size})"
+
+    companion object {
+        val NONE = ScreenCards(emptyList())
     }
 }

@@ -74,6 +74,21 @@ class ObservationBuilderTest {
         assertEquals(listOf(false, false, true), observation.table.entries.map { it.redacted })
     }
 
+    // Re-check of the sixth safety fix, I3: a card that two elements show is redacted in both, as the model reads them
+    // joined.
+    @Test
+    fun aCardThatTwoElementsShowIsRedactedInBoth() {
+        val tree = TestTree()
+        tree.add(800, "4111 1111")
+        tree.add(900, "1111 1111")
+
+        val observation = builder.build(ObservationInput(1, tree.snapshot(), "Chat"))
+
+        assertFalse(observation.text, "1111" in observation.text)
+        assertEquals(2, Regex("\\[CARD_1]").findAll(observation.text).count())
+        assertEquals(listOf(true, true), observation.table.entries.map { it.redacted })
+    }
+
     // Review of plan 6C Task 1, I1: the model reads a card number whole across zero-width spaces, so the redactor does too,
     // with datamarking off and on.
     @Test

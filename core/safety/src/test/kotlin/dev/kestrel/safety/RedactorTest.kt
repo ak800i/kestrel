@@ -43,8 +43,7 @@ class RedactorTest {
         val redactor = redactor()
 
         assertEquals("Card [CARD_1] exp 12/27", redactor.redact("Card 4111 1111 1111 1111 exp 12/27"))
-        // A number joined to a card by a gap belongs to the card's run, which is redacted whole.
-        assertEquals("[CARD_2]", redactor.redact("5500-0000-0000-0004 2027"))
+        assertEquals("[CARD_2] 2027", redactor.redact("5500-0000-0000-0004 2027"))
         assertEquals("4111 1111 1111 1112", redactor.redact("4111 1111 1111 1112"))
     }
 
@@ -173,6 +172,63 @@ class RedactorTest {
         assertEquals("Ref 1234 5678 9012 3457 12", redactor().redact("Ref 1234 5678 9012 3457 12"))
     }
 
+    // Re-check of the sixth safety fix, I5: only the windows that pass the Luhn check are redacted, merged where they
+    // overlap, so a real card is always covered whole, while numbers beside it that no passing window holds stay.
+    @Test
+    fun onlyTheLuhnValidWindowsOfARunAreRedacted() {
+        assertEquals("Ref 4827\n[CARD_1]", redactor().redact("Ref 4827\n4111 1111 1111 1111"))
+        // Three local phone numbers and three ISO dates on consecutive lines, no window of which passes, stay.
+        assertEquals("061 374 9548\n060 931 8313\n063 038 1408", redactor().redact("061 374 9548\n060 931 8313\n063 038 1408"))
+        assertEquals("2026-12-15\n2026-05-24\n2026-04-19", redactor().redact("2026-12-15\n2026-05-24\n2026-04-19"))
+        // Where one window passes, only it is hidden, and the other numbers stay.
+        assertEquals("063 096 7993\n060 914 [CARD_1]", redactor().redact("063 096 7993\n060 914 6386\n066 622 0034"))
+        assertEquals("2026-11-[CARD_1]-12-01", redactor().redact("2026-11-29\n2026-11-30\n2026-12-01"))
+    }
+
+    // Re-check of the sixth safety fix, I1 and I2: a digit of any script is its digit for every secret rule, and a card's
+    // groups may also be joined by a dot, a slash, brackets, a middle dot or a bullet.
+    @Test
+    fun aCardInAnotherScriptsDigitsOrWithOtherSeparatorsIsRedacted() {
+        for (card in listOf(
+            "\uFF14\uFF11\uFF11\uFF11 \uFF11\uFF11\uFF11\uFF11 \uFF11\uFF11\uFF11\uFF11 \uFF11\uFF11\uFF11\uFF11",
+            "\u0664\u0661\u0661\u0661 \u0661\u0661\u0661\u0661 \u0661\u0661\u0661\u0661 \u0661\u0661\u0661\u0661",
+            "4111 \uFF11\uFF11\uFF11\uFF11 1111 1111",
+            "4111.1111.1111.1111", "4111/1111/1111/1111", "4111\u00B71111\u00B71111\u00B71111", "4111\u20221111\u20221111\u20221111",
+            "4111 1111. 1111 1111",
+        )) {
+            assertEquals(card, "Card [CARD_1]", redactor().redact("Card $card"))
+        }
+        assertEquals("Card ([CARD_1]", redactor().redact("Card (4111) 1111 1111 1111"))
+        assertEquals("Paid 1.234,56 on 29.11.2026.", redactor().redact("Paid 1.234,56 on 29.11.2026."))
+        val redactor = redactor()
+        assertEquals("Your code is [OTP_1]", redactor.redact("Your code is \uFF14\uFF18\uFF12\uFF11\uFF19\uFF13"))
+        assertEquals("Again [OTP_1]", redactor.redact("Again 482193"))
+        assertEquals("482193", redactor.vault.valueOf("[OTP_1]"))
+    }
+
+    // Re-check of the sixth safety fix, I4: the cards are found before the known values, so a known code that equals a
+    // card's group never cuts the card's run.
+    @Test
+    fun aKnownCodeThatEqualsACardsGroupNeverCutsTheCard() {
+        val redactor = redactor()
+        assertEquals("Your code is [OTP_1]", redactor.redact("Your code is 1111"))
+
+        assertEquals("Card [CARD_1]", redactor.redact("Card 4111 1111 1111 1111"))
+    }
+
+    // Re-check of the sixth safety fix, I3: a card that two or more texts of a screen show is found in the texts joined,
+    // and each text's part of it becomes the one placeholder.
+    @Test
+    fun aCardThatSeveralTextsShowIsRedactedInEachOfThem() {
+        val redactor = redactor()
+        val texts = listOf("Card number", "4111 1111", "1111", "1111", "Expires 12/27")
+
+        val cards = redactor.screenCards(texts)
+
+        assertEquals(listOf("Card number", "[CARD_1]", "[CARD_1]", "[CARD_1]", "Expires 12/27"), texts.map { redactor.redact(it, cards = cards) })
+        assertEquals("4111 1111", redactor().redact("4111 1111"))
+    }
+
     // Re-check of the fifth safety fix: the card rule reads a long run of groups in linear time, as each part that it
     // checks has at most 19 digits.
     @Test
@@ -289,8 +345,8 @@ class RedactorTest {
 
     @Test
     fun twoCardsInARunAreBothFoundAndAPhoneNumberNearCodeStays() {
-        // Two cards in one run of groups are one run, redacted whole.
-        assertEquals("[CARD_1]", redactor().redact("4111 1111 1111 1111 5500 0000 0000 0004"))
+        // Re-check of the sixth safety fix, I5: two cards in one run are two windows, so two placeholders.
+        assertEquals("[CARD_1] [CARD_2]", redactor().redact("4111 1111 1111 1111 5500 0000 0000 0004"))
         assertEquals("We sent a code to +381 60 1234567", redactor().redact("We sent a code to +381 60 1234567"))
         assertEquals("Your code is [OTP_1]", redactor().redact("Your code is 4839 20"))
         // A code in three groups (review 2-2 New 3).

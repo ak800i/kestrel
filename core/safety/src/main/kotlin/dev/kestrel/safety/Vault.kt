@@ -1,5 +1,7 @@
 package dev.kestrel.safety
 
+import dev.kestrel.commands.text.Normalizer
+
 /** The kinds of values that redaction replaces, with the words that Kestrel speaks for each (design D17 and D24). */
 enum class SecretKind(val tag: String, val spoken: String) {
     OTP("OTP", "a one-time code"),
@@ -67,10 +69,13 @@ class Vault {
         /** Kestrel's placeholders; the same pattern as [Placeholders.PATTERN]. */
         val PLACEHOLDER: Regex = Placeholders.PATTERN
 
-        /** The form in which two values count as the same and are revealed: digits only, or an IBAN without spaces in capitals. */
+        /**
+         * The form in which two values count as the same and are revealed: ASCII digits only, also from digits of another
+         * script, or an IBAN without spaces in ASCII capitals, as the redactor's plain form reads them ([Normalizer.plain]).
+         */
         internal fun canonical(kind: SecretKind, value: String): String = when (kind) {
-            SecretKind.OTP, SecretKind.CARD, SecretKind.JMBG -> value.filter(Char::isDigit)
-            SecretKind.IBAN -> value.filter(Char::isLetterOrDigit).uppercase()
+            SecretKind.OTP, SecretKind.CARD, SecretKind.JMBG -> Normalizer.plain(value).text.filter { it in '0'..'9' }
+            SecretKind.IBAN -> Normalizer.plain(value).text.filter { it in '0'..'9' || it in 'A'..'Z' || it in 'a'..'z' }.uppercase()
             SecretKind.TOKEN -> value
         }
     }

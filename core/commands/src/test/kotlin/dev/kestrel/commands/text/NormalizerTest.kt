@@ -205,6 +205,10 @@ class NormalizerTest {
         assertEquals(listOf("112"), Normalizer.words("1\uFE0F\u20E31\uFE0F\u20E32\uFE0F\u20E3"))
         assertEquals(listOf("112"), Normalizer.words("1\u03321\u03322\u0332"))
         assertTrue(listOf(0x20E3, 0x0332, 0x0301, 0x0903).all(Normalizer::isMark))
+        // Re-check of the sixth safety fix, I1: every script's digit is its ASCII digit, and a full-width form its ASCII form.
+        val digits = Normalizer.plain("\u0664\u0661 \uFF11\uFF12 \uD835\uDFD1 \uFF21\uFF22")
+        assertEquals("41 12 3 AB", digits.text)
+        assertEquals(6 until 8, digits.source(6..6))
     }
 
     @Test
