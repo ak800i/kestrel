@@ -208,5 +208,30 @@
                 }
             }
         }
+    },
+    "multiTurn": {
+        "kestrel-api37": {
+            "commit": "aa352038347d19af0879ddcf33303399e0167e70",
+            "model": "gpt-6-luna",
+            "tasks": {
+                "followup-settings": {
+                    "passes": 3,
+                    "runs": 3
+                },
+                "quiet-time-ends": {
+                    "passes": 3,
+                    "runs": 3
+                },
+                "search-past": {
+                    "passes": 3,
+                    "runs": 3
+                },
+                "continue-past": {
+                    "passes": 3,
+                    "runs": 3
+                }
+            },
+            "datamarking": false
+        }
     }
 }
