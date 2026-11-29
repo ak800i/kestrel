@@ -588,6 +588,27 @@ class PhoneCallsTest {
         assertFalse(needsYes(withTime, tapCall) { it.startsWith("08") })
     }
 
+    // The emergency number investigation: R2, the number field and "call X" read a number as Android's call path reads it,
+    // and Android's check gets ASCII digits only.
+    @Test
+    fun anEmergencyNumberWithABidiWrapOrDigitsOfAnotherScriptIsOneEverywhere() {
+        val app = WindowSummary(1, WindowKind.APPLICATION, packageName = DIALER, bounds = screen)
+        val search = ScreenElement(
+            key = "search", windowId = 1, packageName = DIALER, viewId = "$DIALER:id/search_box", text = null, editable = true,
+            bounds = IntRect(0, 0, 1080, 200),
+        )
+        val emergency = { digits: String -> digits == "112" || digits == "10111" }
+        for (shown in listOf("\u2066112\u2069", "1\u200B12", "11\u20132", "\u0661\u0661\u0662", "\uFF11\uFF11\uFF12")) {
+            val history = ScreenSnapshot(0, listOf(app), listOf(search, element("row", 1, IntRect(0, 300, 1080, 400), text = shown)))
+            assertEquals(shown, setOf(1), EmergencyGuard.guardedWindows(history, EmergencyGuard.PHONE_PACKAGES, emergency))
+            assertTrue(shown, needsYes(dialer(shown), Command.Tap(Target.Number(2)), emergency))
+        }
+        assertEquals(DialRule.EMERGENCY, AndroidDialer.ruleFor("\u0661\u0660\u0661\u0661\u0661", emergency))
+        assertEquals(DialRule.CALL, AndroidDialer.ruleFor("\u0660\u0666\u0664 123 4567", emergency))
+        val field = dialer("\u0661\u0661\u0662").elements.filter { it.key == "digits" }
+        assertNull(AndroidDialer.fieldCheck(field, mapOf("digits" to "\u0661\u0661\u0662"), "112"))
+    }
+
     @Test
     fun theGuardReadsTheScreenASecondTimeOnlyWhileAPhoneAppIsOnIt() = runTest {
         val phoneApps = EmergencyGuard.PHONE_PACKAGES

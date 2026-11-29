@@ -74,6 +74,22 @@ class ObservationBuilderTest {
         assertEquals(listOf(false, false, true), observation.table.entries.map { it.redacted })
     }
 
+    // Review of plan 6C Task 1, I1: the model reads a card number whole across zero-width spaces, so the redactor does too,
+    // with datamarking off and on.
+    @Test
+    fun aCardNumberWithZeroWidthSpacesBetweenItsGroupsIsRedactedInBothModes() {
+        val tree = TestTree()
+        tree.add(800, "Card 4111\u200B1111\u20601111\u200B1111")
+
+        for (quoting in listOf(Quoting.OFF, Quoting(marked = true))) {
+            val observation = ObservationBuilder(Redactor(Vault()), AgentFreeApps(), quoting = quoting).build(ObservationInput(1, tree.snapshot(), "Chat"))
+
+            val card = if (quoting.marked) "\"Card\u02C6[CARD_1]\"" else "\"Card [CARD_1]\""
+            assertEquals("$quoting", "[1] Text $card @middle", observation.text.lines()[1])
+            assertFalse(observation.text, "1111" in observation.text)
+        }
+    }
+
     @Test
     fun aRowTakesItsChildrenTextAndAFieldShowsItsNameApartFromItsValue() {
         val tree = TestTree()

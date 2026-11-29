@@ -11,10 +11,12 @@ class QuotingTest {
     private val on = Quoting(marked = true)
 
     @Test
-    fun withMarkingOffUntrustedTextIsQuotedAsBeforeAndKeepsAMark() {
+    fun withMarkingOffUntrustedTextIsQuotedAsBeforeWithoutItsHiddenCharacters() {
         assertEquals(ScreenText.quote("Say \"hi\"\tto Ana", 80), Quoting.OFF.untrusted("Say \"hi\"\tto Ana", 80) { it })
         assertEquals(ScreenText.quoteWhole("sent \"it\" to Ana"), Quoting.OFF.quoteWhole("sent \"it\" to Ana"))
-        assertEquals("\"a\u02C6b c\"", Quoting.OFF.quote("a\u02C6b c", 80))
+        assertEquals("\"ab c\"", Quoting.OFF.quote("a\u02C6b c", 80))
+        // The hidden characters go before the cut, so that they take no place in it.
+        assertEquals("\"abc…\"", Quoting.OFF.quote("a\u200Bb\u2066cd", 3))
         assertEquals("Kestrel fixtures", Quoting.OFF.bare("Kestrel fixtures", 80))
         assertEquals("a\u02C6b", Quoting.OFF.unmarked("a\u02C6b"))
     }
@@ -37,6 +39,21 @@ class QuotingTest {
     }
 
     @Test
+    fun everyHiddenCharacterIsRemovedBeforeTheRedactorReadsTheTextInBothModes() {
+        val hidden = listOf("\u02C6", "\u200B", "\u200C", "\u200D", "\u200E", "\u200F", "\u2060", "\uFEFF", "\u202A", "\u202E", "\u2066", "\u2069", "\u0007", "\u000B", "\u001F", "\u0085", "\uE000", "\uDB40\uDC41", "\uDB80\uDC00")
+        for (mode in listOf(Quoting.OFF, on)) {
+            for (character in hidden) {
+                val read = mutableListOf<String>()
+
+                val quoted = mode.untrusted("Send${character}to${character}Ana", 80) { read += it; it }
+
+                assertEquals(character, listOf("SendtoAna"), read)
+                assertEquals(character, "\"SendtoAna\"", quoted)
+            }
+        }
+    }
+
+    @Test
     fun aMarkInTheSourceIsRemovedBeforeTheRedactorReadsIt() {
         val read = mutableListOf<String>()
 
@@ -44,7 +61,7 @@ class QuotingTest {
 
         assertEquals(listOf("SendtoAna now"), read)
         assertEquals("\"SendtoAna\u02C6now\"", quoted)
-        assertEquals("\"Send\u02C6to\u02C6Ana now\"", Quoting.OFF.untrusted("Send\u02C6to\u02C6Ana now", 80) { it })
+        assertEquals("\"SendtoAna now\"", Quoting.OFF.untrusted("Send\u02C6to\u02C6Ana now", 80) { it })
     }
 
     @Test

@@ -5,7 +5,11 @@ import dev.kestrel.commands.text.Normalizer
 import dev.kestrel.screen.model.ScreenElement
 import dev.kestrel.screen.model.ScreenSnapshot
 
-/** Android's emergency-number check, which `:app` passes in: null when Android cannot tell (design D13 of sub-project 5). */
+/**
+ * Android's emergency-number check, which `:app` passes in: null when Android cannot tell (design D13 of sub-project 5).
+ * It is given only ASCII digits, "+", "*" and "#" ([EmergencyGuard.emergencyNumber]), because Android's
+ * `TelephonyManager.isEmergencyNumber` drops a digit of another script instead of reading it.
+ */
 fun interface EmergencyNumbers {
     fun isEmergency(digits: String): Boolean?
 
@@ -79,28 +83,42 @@ object EmergencyGuard {
     }
 
     /**
-     * Whether [element]'s own text or content description, trimmed, is as a whole a number that a phone app dials and
-     * that Android reports as an emergency number, or cannot check ([emergency] not false).
+     * R2's whole-number rule: whether [element]'s own text or content description is as a whole a number that Android
+     * reports as an emergency number, or cannot check ([emergencyNumber]), such as a call-history row or a search result
+     * "112", also with a bidirectional mark, a zero-width or narrow space, a Unicode dash or digits of another script. A
+     * text with other characters is none: a time such as "08:15", which Android counts as the emergency number 08 without a
+     * SIM card, a date with a word, such as "17 Nov", or a name with a number in it. A date of digits alone whose digits
+     * make an emergency number, such as "9/11", counts, which only asks more.
      */
     fun showsEmergencyNumber(element: ScreenElement, emergency: (String) -> Boolean?): Boolean =
-        listOfNotNull(element.text, element.contentDescription).any { text ->
-            val digits = PhoneNumbers.dialable(text.trim()) ?: return@any false
-            emergency(PhoneNumbers.mainNumber(digits)) != false
-        }
+        listOfNotNull(element.text, element.contentDescription).any { emergencyNumber(it, emergency) }
 
     /**
-     * Whether Kestrel may call [digits] itself (design D11 of sub-project 3): a long number without "*" or "#" that
-     * Android reports as no emergency number; when Kestrel cannot tell ([emergency] null), it may not.
+     * The one emergency question of the safety rules (spec 8.7), which R2's whole-number rule, R2's number field, "call
+     * X" and a `tel:` link all ask: whether [number], read as Android's call path reads it ([PhoneNumbers.dialable]), is a
+     * number whose main number Android reports as an emergency number, or cannot check ([emergency] not false). Android's
+     * check, [EmergencyNumbers], gets only ASCII digits, "+", "*" and "#". A text that is no number is none; a rule that
+     * must fail closed on it asks [mayCall].
      */
-    fun mayCall(digits: String, emergency: Boolean?): Boolean = PhoneNumbers.mayAutoDial(digits) && emergency == false
-
-    /**
-     * Whether a `tel:` link may open the dial screen with [number] (design D11 and D32 item 12 of sub-project 5): never
-     * an emergency number, one that Android cannot check, one with fewer than 5 digits, or one with `*` or `#`.
-     */
-    fun telAllowed(number: String, emergency: EmergencyNumbers): Boolean {
+    fun emergencyNumber(number: String, emergency: (String) -> Boolean?): Boolean {
         val digits = PhoneNumbers.dialable(number) ?: return false
-        if (digits.any { it == '*' || it == '#' }) return false
-        return mayCall(digits, emergency.isEmergency(PhoneNumbers.mainNumber(digits)))
+        return emergency(PhoneNumbers.mainNumber(digits)) != false
     }
+
+    /**
+     * Whether Kestrel may call [number] itself (design D11 of sub-project 3): a number ([PhoneNumbers.dialable]) with at
+     * least 5 digits and without "*" or "#" ([PhoneNumbers.mayAutoDial]) that Android reports as no emergency number
+     * ([emergencyNumber]); when Kestrel cannot tell ([emergency] null), or [number] is no number, it may not.
+     */
+    fun mayCall(number: String, emergency: (String) -> Boolean?): Boolean {
+        val digits = PhoneNumbers.dialable(number) ?: return false
+        return PhoneNumbers.mayAutoDial(digits) && !emergencyNumber(digits, emergency)
+    }
+
+    /**
+     * Whether a `tel:` link may open the dial screen with [number] (design D11 and D32 item 12 of sub-project 5): only a
+     * number that Kestrel may call itself ([mayCall]), never an emergency number, one that Android cannot check, one with
+     * fewer than 5 digits, or one with `*` or `#`.
+     */
+    fun telAllowed(number: String, emergency: EmergencyNumbers): Boolean = mayCall(number, emergency::isEmergency)
 }

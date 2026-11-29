@@ -32,7 +32,6 @@ object SelfChats {
     /** The top part of a chat's window that holds its toolbar's title and subtitle. */
     private const val HEADER = 0.12
     private const val SAVED_MESSAGES = "Saved Messages"
-    private val EMAIL = Regex("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}")
 
     /**
      * Whether the action on [targetKey] sends to the owner's own chat: the chat on screen, the picker's row that it taps,
@@ -150,8 +149,9 @@ object SelfChats {
     }
 
     /**
-     * Gmail's compose screen: every address in the full texts and descriptions of the To, Cc and Bcc fields is one of the
-     * owner's, a part with letters but no address (a name that has not become an address) fails, and there is at least one.
+     * Gmail's compose screen: every address in the full texts and descriptions of the To, Cc and Bcc fields
+     * ([EmailRecipients]) is one of the owner's, as a whole address, never one inside a longer token; a part with letters
+     * but no address (a name that has not become an address) fails, and there is at least one.
      */
     private fun email(snapshot: ScreenSnapshot, window: WindowSummary, owner: List<String>): Boolean {
         val fields = snapshot.elements.indices.filter { index ->
@@ -162,11 +162,10 @@ object SelfChats {
         val pieces = snapshot.elements.indices
             .filter { index -> fields.any { field -> index == field || field in ScreenTree.ancestors(snapshot, index) } }
             .flatMap { listOfNotNull(snapshot.elements[it].text, snapshot.elements[it].contentDescription) }
-        val addresses = pieces.flatMap { piece -> EMAIL.findAll(piece).map { it.value.lowercase() }.toList() }
+        val parts = pieces.flatMap { piece -> EmailRecipients.parts(piece) ?: return false }
+        val addresses = parts.flatMap { part -> part.addresses.map { it.lowercase() } }
         // Each part between commas or semicolons must hold an address, or no letters beyond "To", "Cc" and "Bcc".
-        val nameOnly = pieces.flatMap { it.split(',', ';') }.any { part ->
-            !EMAIL.containsMatchIn(part) && part.split(Regex("[^\\p{L}]+")).any { it.isNotEmpty() && it.lowercase() !in ContextRules.RECIPIENT_FIELDS }
-        }
+        val nameOnly = parts.any { it.addresses.isEmpty() && it.named }
         val mine = owner.map { it.trim().lowercase() }.toSet()
         return addresses.isNotEmpty() && !nameOnly && addresses.all { it in mine }
     }
@@ -199,13 +198,13 @@ object SelfChats {
         for ((encodedName, encodedValue) in parameters) {
             val name = LinkCheck.decode(encodedName, plusIsSpace = false)?.lowercase() ?: return false
             val value = LinkCheck.decode(encodedValue, plusIsSpace = false) ?: return false
-            when (name) {
-                in ContextRules.RECIPIENT_FIELDS -> recipients += value.split(',')
-                "subject", "body" -> Unit
+            when {
+                RecipientField.named(name) != null -> recipients += value.split(',')
+                name == "subject" || name == "body" -> Unit
                 else -> return false
             }
         }
         val addresses = recipients.map { it.trim() }.filter { it.isNotEmpty() }
-        return addresses.isNotEmpty() && addresses.all { EMAIL.matches(it) && it.lowercase() in mine }
+        return addresses.isNotEmpty() && addresses.all { EmailRecipients.EMAIL.matches(it) && it.lowercase() in mine }
     }
 }

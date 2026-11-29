@@ -65,10 +65,10 @@ data class TaskSafety(
     fun hide(text: String): String {
         var result = text
         for ((value, words) in secrets.entries.sortedByDescending { it.key.length }) {
-            val compact = value.filter { it !in Gaps.CHARS }
+            val compact = value.filterNot(Gaps::isGap)
             if (compact.isEmpty()) continue
             val pattern = Regex(compact.map { Regex.escape(it.toString()) }.joinToString("${Gaps.GAP}?"), RegexOption.IGNORE_CASE)
-            result = pattern.replace(result) { words }
+            result = Gaps.replace(result, pattern) { words }
         }
         return result
     }

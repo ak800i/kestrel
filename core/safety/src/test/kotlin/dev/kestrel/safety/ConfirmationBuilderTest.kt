@@ -245,6 +245,57 @@ class ConfirmationBuilderTest {
         assertEquals(Decision.HandOver(HandOver.of(HandOverKind.RECIPIENT)), ConfirmationBuilder.build(send(button, "Gmail"), unread.snapshot(), Category.SENDING, task))
     }
 
+    // Review of plan 6C Task 1, M3: the e-mail's fields are read folded, as a model reads them.
+    @Test
+    fun anEmailsFieldsAreFoundByTheirFoldedHintsAndIds() {
+        val screen = TestScreen(SelfChats.GMAIL)
+        screen.add(200, null, editable = true, hint = "T\u02C6o", text = "ana@example.com")
+        screen.add(300, null, editable = true, hint = "C\u200Bc", text = "marko@example.com")
+        screen.add(400, null, editable = true, hint = "Sub\u02C6ject", text = "Plan")
+        screen.add(500, null, editable = true, hint = "Compose email", text = "See you.")
+        screen.add(700, null, id = "attach\u02C6ment_chip", clickable = false)
+        val sendKey = screen.add(80, "Send", left = 850)
+
+        assertEquals(
+            "Send an e-mail to ana@example.com and, as a copy, marko@example.com, subject 'Plan' with 1 attachment: 'See you.'? Say confirm or cancel.",
+            confirmation(ConfirmationBuilder.build(send(sendKey, "Gmail"), screen.snapshot(), Category.SENDING, task)).question,
+        )
+        screen.add(800, "Fwd: For\u02C6warded message", clickable = false)
+        assertEquals(
+            "Send an e-mail to ana@example.com and, as a copy, marko@example.com, subject 'Plan' with the forwarded message: 'See you.'? Say confirm or cancel.",
+            confirmation(ConfirmationBuilder.build(send(sendKey, "Gmail"), screen.snapshot(), Category.SENDING, task)).question,
+        )
+    }
+
+    // Review of plan 6C Task 1, M1: an address inside a longer token is no address, so the question hands over, and a
+    // hidden character inside an address is read as the model reads it.
+    @Test
+    fun anAddressInsideALongerTokenIsNoRecipient() {
+        fun compose(to: String): Pair<TestScreen, String> {
+            val screen = TestScreen(SelfChats.GMAIL)
+            screen.add(200, null, id = "to", editable = true, text = to)
+            return screen to screen.add(80, "Send", left = 850)
+        }
+        for (to in listOf("x!ana@example.com", "Ana<ana@example.com>", "ana@example.com!")) {
+            val (screen, button) = compose(to)
+
+            assertEquals(to, Decision.HandOver(HandOver.of(HandOverKind.RECIPIENT)), ConfirmationBuilder.build(send(button, "Gmail"), screen.snapshot(), Category.SENDING, task))
+        }
+        val (marked, button) = compose("x\u02C6ana@example.com")
+        assertEquals(listOf("xana@example.com"), confirmation(ConfirmationBuilder.build(send(button, "Gmail"), marked.snapshot(), Category.SENDING, task)).recipients)
+    }
+
+    // Review of plan 6C Task 1, M3: a chat's title names the selected contact as the fold reads both.
+    @Test
+    fun aChatTitleWithAMarkNamesTheSelectedContact() {
+        val (screen, button) = chat("Ana Pe\u02C6trović", "Hi")
+        val selected = task.copy(shareFlow = ShareFlow(SelfChats.TELEGRAM, listOf("Ana Petrović"), ShareCount(3, 0), serial = 1))
+
+        val asked = confirmation(ConfirmationBuilder.build(send(button), screen.snapshot(), Category.SENDING, selected))
+
+        assertEquals("Send 3 photos to Ana Pe\u02C6trović on Telegram? Say confirm or cancel.", asked.question)
+    }
+
     @Test
     fun aLongTextIsCutOnTheVoiceAndShownWholeOnTheCard() {
         val text = "word ".repeat(60).trim()

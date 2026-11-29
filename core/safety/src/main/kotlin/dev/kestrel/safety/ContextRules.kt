@@ -43,8 +43,6 @@ internal object ContextRules {
     private val PICKER_WORDS = setOf("search", "pretraga", "trazi", "back", "close", "nazad", "zatvori", "navigate up")
     private val CLEAR_COMPANIONS = setOf("text", "search", "query")
     private val TAB_CLASSES = listOf("TabLayout", "TabWidget", "TabRow", "TabView", "Tab")
-    /** The names of an e-mail's recipient fields, folded; [SelfChats] and [ConfirmationBuilder] read a field's words by them too. */
-    internal val RECIPIENT_FIELDS = setOf("to", "cc", "bcc")
 
     /** A page's heading by the title's rules 1 to 3, never the window's title (design D13). */
     fun heading(snapshot: ScreenSnapshot, window: WindowSummary): String? = ScreenTitle.of(snapshot, window, appLabel = null)
@@ -98,17 +96,7 @@ internal object ContextRules {
     fun recipientFields(snapshot: ScreenSnapshot, windowId: Int): List<Int> =
         snapshot.elements.indices.filter { snapshot.elements[it].windowId == windowId && isRecipientField(snapshot.elements[it]) }
 
-    fun isRecipientField(element: ScreenElement): Boolean = recipientKind(element) != null
-
-    /**
-     * The recipient field that [element] is, `to`, `cc` or `bcc`: an editable field whose view ID or else whose hint (or
-     * label) folds to one of them; null for any other element.
-     */
-    fun recipientKind(element: ScreenElement): String? {
-        if (!element.editable) return null
-        return listOf(ScreenTree.idName(element.viewId), element.hint ?: element.label)
-            .firstNotNullOfOrNull { name -> name?.let(Normalizer::normalize)?.takeIf { it in RECIPIENT_FIELDS } }
-    }
+    fun isRecipientField(element: ScreenElement): Boolean = RecipientField.of(element) != null
 
     /**
      * Whether window [windowId] shows [name] as whole words in a text outside every list of rows, so that a message in a

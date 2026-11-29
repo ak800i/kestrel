@@ -2,6 +2,7 @@ package dev.kestrel.commands.text
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NormalizerTest {
@@ -132,5 +133,45 @@ class NormalizerTest {
         }
         assertEquals(listOf("nebo"), Normalizer.words("Нѐбо"))
         assertEquals(listOf("gorgi", "ke"), Normalizer.words("Ѓорѓи ќе"))
+    }
+
+    // Review of plan 6C Task 1, I1: the fold deletes every hidden character, as the model never sees one, and a tag or a
+    // supplementary private-use character goes as one code point; the offsets still cover the source.
+    @Test
+    fun theFoldDeletesEveryHiddenCharacterAsAWholeCodePoint() {
+        val hidden = listOf(
+            "\u02C6", "\u200B", "\u200C", "\u200D", "\u200E", "\u200F", "\u2060", "\uFEFF", "\u00AD", "\u061C", "\u202A",
+            "\u202E", "\u2066", "\u2069", "\u0000", "\u0007", "\u000B", "\u000C", "\u001F", "\u007F", "\u0085", "\uE000",
+            "\uF8FF", "\uDB40\uDC41", "\uDB40\uDC7F", "\uDB80\uDC00", "\uDBFF\uDFFD",
+        )
+        for (character in hidden) {
+            val original = "Emer${character}gency call"
+            val folded = Normalizer.withOffsets(original)
+
+            assertEquals(character, listOf("emergency", "call"), Normalizer.words(original))
+            assertEquals(character, original.substring(0, original.indexOf(" call")), original.substring(folded.span(0, 1)))
+            assertTrue(character, Normalizer.isHidden(character.codePointAt(0)))
+            assertFalse(character, character.length == 1 && Normalizer.isSpace(character[0]))
+        }
+        for (shown in listOf(' ', '\t', '\n', '\r', '\u2028', 'a', '1', '\u0300')) assertFalse("$shown", Normalizer.isHidden(shown.code))
+        assertEquals("Emergency", Normalizer.visible("Em\u200Ber\uDB40\uDC41g\u02C6en\u202Ecy"))
+    }
+
+    // Review of plan 6C Task 1, M2: one set of separators, which the redactor reads too.
+    @Test
+    fun everySeparatorBecomesAPlainSpaceInPlace() {
+        val separators = "\u00A0\u2002\u2003\u2007\u2009\u202F\u205F\u3000\u2800\u3164\u115F\u1160\uFFA0\t"
+        assertTrue(separators.all(Normalizer::isSpace))
+        assertEquals("a" + " ".repeat(separators.length) + "b", Normalizer.withPlainSpaces("a${separators}b"))
+        assertEquals("a\u200Bb", Normalizer.withPlainSpaces("a\u200Bb"))
+    }
+
+    @Test
+    fun aDecimalDigitOfAnyScriptIsItsAsciiDigit() {
+        val ones = listOf(0x31, 0x661, 0x6F1, 0x967, 0xFF11, 0x1D7CF)
+        for (one in ones) assertEquals(Integer.toHexString(one), '1', Normalizer.asciiDigit(one))
+        assertEquals('9', Normalizer.asciiDigit(0x669))
+        assertEquals(null, Normalizer.asciiDigit('\u00B2'.code))
+        assertEquals(null, Normalizer.asciiDigit('a'.code))
     }
 }

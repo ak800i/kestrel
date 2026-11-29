@@ -1,10 +1,13 @@
 package dev.kestrel.commands.phone
 
+import dev.kestrel.commands.text.Normalizer
+import java.util.Locale
+
 /**
  * Phone numbers in speech and on the screen (design spec, section 13.6). Nothing here keeps or prints a number.
  */
 object PhoneNumbers {
-    private val TOKEN = Regex("""[+*#]|\p{L}+|\d+""")
+    private val TOKEN = Regex("""[+*#]|\p{L}+|[0-9]+""")
     private val DIGIT_WORDS = mapOf(
         "zero" to '0', "oh" to '0', "one" to '1', "two" to '2', "three" to '3', "four" to '4', "five" to '5', "six" to '6',
         "seven" to '7', "eight" to '8', "nine" to '9',
@@ -32,11 +35,11 @@ object PhoneNumbers {
     private val DECIMAL = Regex("""\d{1,3}\.\d{4,}""")
     private val COMMA_AFTER = Regex(""",\d""")
 
-    // The parts of a stored number: an extension's word, digits, words, or one other character.
-    private val STORED = Regex("""extension|ext\.?|\d+|\p{L}+|[^\p{L}\d]""")
-    private val EXTENSION = setOf("extension", "ext", "ext.", "x", "p")
+    // The words of a stored number that make a pause or a wait.
+    private val EXTENSION = setOf("extension", "ext", "x", "p")
     private val WAIT = setOf("w")
-    private const val SEPARATORS = " \u00A0-./()"
+    private const val SEPARATORS = "./()"
+    private const val MINUS = 0x2212
 
     /** Numbers shorter than this are emergency and short codes, which Kestrel never calls itself. */
     const val SHORTEST_AUTO_DIAL = 5
@@ -89,27 +92,63 @@ object PhoneNumbers {
             range.first >= 2 && text[range.first - 1] == ',' && text[range.first - 2].isDigit()
 
     /**
-     * A contact's stored number as the phone app takes it in a `tel:` link: digits, a leading "+", "*" and "#", and a pause
-     * (",") or a wait (";") before the digits that the phone app sends after the call has started. An extension ("ext.",
-     * "x") and the letter "p" become a pause, and "w" a wait, so that the phone app dials the main number and sends the
-     * rest itself; spaces, dashes, dots, slashes and brackets go. Null for anything else, such as letters of a word, which
-     * Kestrel never turns into another number.
+     * A number as Android's call path reads it (spec 8.7), in ASCII only: digits, a leading "+", "*" and "#", and a pause
+     * (",") or a wait (";") before the digits that the phone app sends after the call has started. This is the one reading
+     * of a number that Kestrel dials or checks, a contact's stored number and a number that the screen shows alike. A
+     * decimal digit of any script becomes its ASCII digit ([Normalizer.asciiDigit]), and a full-width "＋", "＊" or "＃" its
+     * ASCII sign; spaces ([Normalizer.isSpace]), hidden characters ([Normalizer.isHidden], such as bidirectional marks and
+     * zero-width spaces), dashes of any kind, the minus sign, dots, slashes and brackets are separators and go. An
+     * extension ("ext.", "x") and the letter "p" become a pause, and "w" a wait, so that the phone app dials the main number
+     * and sends the rest itself. Null for anything else, such as the letters of a word, a ":" or another sign, so that
+     * "08:15", "17 Nov" and "Ana 112" are no number, and Kestrel never turns them into one.
      */
     fun dialable(stored: String): String? {
         val number = StringBuilder()
-        for (token in STORED.findAll(stored.lowercase()).map { it.value }) {
+        var index = 0
+        while (index < stored.length) {
+            val point = halfWidth(stored.codePointAt(index))
+            val size = Character.charCount(stored.codePointAt(index))
+            val digit = Normalizer.asciiDigit(point)
             when {
-                token[0].isDigit() -> number.append(token)
-                token == "+" -> if (number.isEmpty()) number.append('+') else return null
-                token == "*" || token == "#" -> number.append(token)
-                token == "," || token in EXTENSION -> if (number.isNotEmpty()) number.append(',') else return null
-                token == ";" || token in WAIT -> if (number.isNotEmpty()) number.append(';') else return null
-                token in SEPARATORS -> Unit
+                Normalizer.isHidden(point) || isSeparator(point) -> Unit
+                digit != null -> number.append(digit)
+                Character.isLetter(point) -> {
+                    val word = StringBuilder()
+                    var end = index
+                    while (end < stored.length && isWordLetter(halfWidth(stored.codePointAt(end)))) {
+                        word.appendCodePoint(halfWidth(stored.codePointAt(end)))
+                        end = stored.offsetByCodePoints(end, 1)
+                    }
+                    when (word.toString().lowercase(Locale.ROOT)) {
+                        in EXTENSION -> if (number.isNotEmpty()) number.append(',') else return null
+                        in WAIT -> if (number.isNotEmpty()) number.append(';') else return null
+                        else -> return null
+                    }
+                    index = end
+                    continue
+                }
+                point == '+'.code -> if (number.isEmpty()) number.append('+') else return null
+                point == '*'.code || point == '#'.code -> number.appendCodePoint(point)
+                point == ','.code -> if (number.isNotEmpty()) number.append(',') else return null
+                point == ';'.code -> if (number.isNotEmpty()) number.append(';') else return null
                 else -> return null
             }
+            index += size
         }
-        return number.toString().takeIf { it.any(Char::isDigit) }
+        return number.toString().takeIf { text -> text.any { it in '0'..'9' } }
     }
+
+    // A full-width form of an ASCII character (U+FF01 to U+FF5E) as that character; any other code point as it is.
+    private fun halfWidth(point: Int): Int = if (point in 0xFF01..0xFF5E) point - 0xFEE0 else point
+
+    // A letter of a word in a stored number: a letter that is neither hidden nor a blank, such as a Hangul filler.
+    private fun isWordLetter(point: Int): Boolean =
+        Character.isLetter(point) && !Normalizer.isHidden(point) && !(point <= 0xFFFF && Normalizer.isSpace(point.toChar()))
+
+    // A separator in a number: a space, a dash of any kind, the minus sign, or one of ". / ( )".
+    private fun isSeparator(point: Int): Boolean =
+        point <= 0xFFFF && (Normalizer.isSpace(point.toChar()) || point.toChar() in SEPARATORS) ||
+            Character.getType(point) == Character.DASH_PUNCTUATION.toInt() || point == MINUS
 
     /** The number that the phone app dials first: [digits] before a pause or a wait. */
     fun mainNumber(digits: String): String = digits.substringBefore(',').substringBefore(';')
@@ -121,5 +160,6 @@ object PhoneNumbers {
      * number.
      */
     fun mayAutoDial(digits: String): Boolean =
-        digits.all { it.isDigit() || it == '+' || it == ',' || it == ';' } && mainNumber(digits).count(Char::isDigit) >= SHORTEST_AUTO_DIAL
+        digits.all { it in '0'..'9' || it == '+' || it == ',' || it == ';' } &&
+            mainNumber(digits).count { it in '0'..'9' } >= SHORTEST_AUTO_DIAL
 }

@@ -505,21 +505,19 @@ internal class AndroidDialer(private val context: Context, private val screen: (
         }
 
         /**
-         * Whether Kestrel may press Call for [digits] itself (design D11): a long number without "*" or "#" that Android
-         * reports as no emergency number; when Kestrel cannot tell ([emergency] null), it does not.
+         * What "call X" does with [number], a contact's stored number; [emergency] is Android's check, null when it cannot
+         * tell. A number that Kestrel cannot read ([PhoneNumbers.dialable]: one with letters of a word) or a code with `*`
+         * or `#`, never; an emergency number ([SafetyGuard.emergencyNumber]), also when Android cannot tell, after "yes,
+         * call"; a number with fewer than 5 digits never; any other after the countdown.
          */
-        fun mayCall(digits: String, emergency: Boolean?): Boolean = SafetyGuard.mayCall(digits, emergency)
-
-        /**
-         * What "call X" does with [digits]; [emergency] is Android's check of the main number, null when it cannot tell.
-         * A code with `*` or `#`, or a stored number with letters, never; an emergency number, also when Android cannot
-         * tell, after "yes, call"; a number with fewer than 5 digits never; any other after the countdown.
-         */
-        fun ruleFor(digits: String, emergency: (String) -> Boolean?): DialRule = when {
-            !digits.all { it.isDigit() || it == '+' || it == ',' || it == ';' } -> DialRule.TAP_YOURSELF
-            emergency(PhoneNumbers.mainNumber(digits)) != false -> DialRule.EMERGENCY
-            !PhoneNumbers.mayAutoDial(digits) -> DialRule.TAP_YOURSELF
-            else -> DialRule.CALL
+        fun ruleFor(number: String, emergency: (String) -> Boolean?): DialRule {
+            val digits = PhoneNumbers.dialable(number)
+            return when {
+                digits == null || '*' in digits || '#' in digits -> DialRule.TAP_YOURSELF
+                SafetyGuard.emergencyNumber(digits, emergency) -> DialRule.EMERGENCY
+                !PhoneNumbers.mayAutoDial(digits) -> DialRule.TAP_YOURSELF
+                else -> DialRule.CALL
+            }
         }
 
         private fun namesOf(snapshot: ScreenSnapshot, element: ScreenElement): List<String> =
@@ -807,9 +805,10 @@ internal class EmergencyGuard(
         /**
          * R2: the IDs of the windows of the phone packages, among [phoneApps], that show an element or a title that R1
          * names (an emergency dialer, also one whose number field Kestrel cannot read), a number field with a number that
-         * Kestrel would not call itself, a number field whose key is among [unreadable], because Kestrel could not read it
-         * again, or an element that shows an emergency number as a whole ([showsEmergencyNumber]), such as a call-history
-         * row or a search result "112"; every window of such a package counts, so that its menus and dialogs count too.
+         * Kestrel would not call itself ([SafetyGuard.mayCall]), a number field whose key is among [unreadable], because
+         * Kestrel could not read it again, or an element that shows an emergency number as a whole
+         * ([SafetyGuard.showsEmergencyNumber]), such as a call-history row or a search result "112"; every window of such a
+         * package counts, so that its menus and dialogs count too.
          */
         fun guardedWindows(
             snapshot: ScreenSnapshot,
@@ -819,13 +818,11 @@ internal class EmergencyGuard(
         ): Set<Int> {
             val fields = snapshot.elements.filter { it.packageName in phoneApps }.filter { field ->
                 if (field.key in unreadable) return@filter true
-                if (!AndroidDialer.showsNumber(field, field.text)) return@filter false
-                val shown = PhoneNumbers.dialable(field.text!!) ?: return@filter true
-                !AndroidDialer.mayCall(shown, emergency(PhoneNumbers.mainNumber(shown)))
+                AndroidDialer.showsNumber(field, field.text) && !SafetyGuard.mayCall(field.text!!, emergency)
             }
             val named = snapshot.elements.indices.filter { snapshot.elements[it].packageName in phoneApps && emergencyNamed(snapshot, it) }
                 .map { snapshot.elements[it] }
-            val shown = snapshot.elements.filter { it.packageName in phoneApps && showsEmergencyNumber(it, emergency) }
+            val shown = snapshot.elements.filter { it.packageName in phoneApps && SafetyGuard.showsEmergencyNumber(it, emergency) }
             val packages = (fields + named + shown).mapNotNullTo(HashSet()) { it.packageName }
             // A window's title, such as an emergency dialer's "Emergency call", names it too.
             snapshot.windows
@@ -834,16 +831,6 @@ internal class EmergencyGuard(
             return snapshot.elements.filter { it.packageName in packages }.mapTo(HashSet()) { it.windowId } +
                 snapshot.windows.filter { it.packageName in packages }.map { it.id }
         }
-
-        /**
-         * Whether [element]'s own text or content description, trimmed, is as a whole a number that a phone app dials
-         * ([PhoneNumbers.dialable], as for the number field) and that Android reports as an emergency number, or cannot
-         * check ([emergency] not false). A text with other characters is none: a time such as "08:15", which Android
-         * counts as the emergency number 08 without a SIM card, a date with a word, such as "17 Nov", or a name with a number
-         * in it. A date of digits alone whose digits make an emergency number, such as "9/11", counts, which only asks more.
-         */
-        fun showsEmergencyNumber(element: ScreenElement, emergency: (String) -> Boolean?): Boolean =
-            SafetyGuard.showsEmergencyNumber(element, emergency)
 
         /**
          * The IDs of the windows of [phoneApps] in which Kestrel finds no number field to read (the controller's decision on

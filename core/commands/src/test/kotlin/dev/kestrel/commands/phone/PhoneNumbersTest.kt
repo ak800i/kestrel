@@ -82,4 +82,22 @@ class PhoneNumbersTest {
         assertFalse(PhoneNumbers.mayAutoDial("112,5"))
         assertFalse(PhoneNumbers.mayAutoDial("1-800-FLOWERS"))
     }
+
+    // The emergency number investigation: a number is read as Android's call path reads it, in ASCII digits only, so the
+    // JVM's ASCII `\d` and Android's Unicode `\d` cannot give two readings.
+    @Test
+    fun aNumberIsReadAsAndroidsCallPathReadsItInAsciiDigits() {
+        val shown = listOf(
+            "\u202A112\u202C", "\u2066112\u2069", "112\u200E", "1\u200B12", "\uFEFF112", "1\u00AD12", "1\u02C612",
+            "1\u20111\u20122", "11\u20132", "11\u22122", "11\u202F2", "11\u20092", "11\u20072", "11\u20022", "11\u30002",
+            "11\u28002", "\u0661\u0661\u0662", "\u06F1\u06F1\u06F2", "\uFF11\uFF11\uFF12", "\u0967\u0967\u0968",
+            "\uD835\uDFCF\uD835\uDFCF\uD835\uDFD0",
+        )
+        for (text in shown) assertEquals(text, "112", PhoneNumbers.dialable(text))
+        assertEquals("+381641234567", PhoneNumbers.dialable("\uFF0B381 64 123 4567"))
+        assertEquals("*#06#", PhoneNumbers.dialable("\uFF0A\uFF0306\uFF03"))
+        assertEquals("0641234567,12", PhoneNumbers.dialable("\u0660\u0666\u0664 123 4567 \uFF58\u0661\u0662"))
+        for (text in listOf("08:15", "17 Nov", "Ana 112", "11a2", "1\u00B2", "+1+2")) assertNull(text, PhoneNumbers.dialable(text))
+        assertTrue(PhoneNumbers.dialable("\u0661\u0660\u0661\u0661\u0661\u0662\u0663")!!.all { it in '0'..'9' })
+    }
 }

@@ -110,6 +110,30 @@ class RedactorTest {
         assertEquals("We sent a code to +381\u00A060\u00A01234567", redactor.redact("We sent a code to +381\u00A060\u00A01234567"))
     }
 
+    // Review of plan 6C Task 1, M2: every separator of the fold and of datamarking splits groups, and the text around a
+    // secret keeps its own separators.
+    @Test
+    fun everySeparatorOfTheOneSetSplitsGroupsLikeASpace() {
+        val redactor = redactor()
+
+        assertEquals("Card\u2002[CARD_1]", redactor.redact("Card\u20024111\u20021111\u20021111\u20021111"))
+        assertEquals("Card [CARD_2]", redactor.redact("Card 5500\u28000000\u28000000\u28000004"))
+        assertEquals("Code:\u3000[OTP_1]", redactor.redact("Code:\u3000482\u3000913"))
+        assertEquals("Pay to [IBAN_1]", redactor.redact("Pay to RS35\u20032600\u20030560\u20031001\u20036113\u200379"))
+        // A known value is found again across them too.
+        assertEquals("Again [OTP_1]", redactor.redact("Again 482\u3164913"))
+    }
+
+    // Review of plan 6C Task 1, I1: the model never sees a hidden character, so it hides no secret from the redactor.
+    @Test
+    fun aHiddenCharacterInsideASecretHidesNothing() {
+        val redactor = redactor()
+        for (hidden in listOf("\u200B", "\u2060", "\u202E", "\u00AD", "\uDB40\uDC41", "\u02C6")) {
+            assertEquals(hidden, "Card [CARD_1]", redactor.redact("Card 4111${hidden}1111${hidden}1111${hidden}1111"))
+        }
+        assertEquals("Your verification code is [OTP_1]", redactor.redact("Your verification code is 48\u200B39\u206020"))
+    }
+
     @Test
     fun aRevealedCodeOrCardHasNoSeparators() {
         val redactor = redactor()

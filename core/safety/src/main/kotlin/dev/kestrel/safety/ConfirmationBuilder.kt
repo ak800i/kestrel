@@ -27,8 +27,6 @@ import java.net.URISyntaxException
 object ConfirmationBuilder {
     private const val SPOKEN_LIMIT = 200
     private const val TAIL = " Say confirm or cancel."
-    private val EMAIL = Regex("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}")
-    private val COPY_FIELDS = setOf("cc", "bcc")
     private const val LINK_UNKNOWN = "I can't tell where this link goes. Please open it yourself if you want it, then say 'Kestrel, continue'."
 
     fun build(proposal: Proposal, screen: ScreenSnapshot, category: Category, task: TaskSafety, why: String? = null): Decision {
@@ -190,8 +188,8 @@ object ConfirmationBuilder {
 
     /**
      * An e-mail's question: every address and name in the full texts and descriptions of To, Cc and Bcc, also text that
-     * has not become a chip yet; the subject; the body; attachments or a forwarded message. Null when a part of a
-     * recipient field cannot be read as an address.
+     * has not become a chip yet, read by [EmailRecipients]; the subject; the body; attachments or a forwarded message. Null
+     * when a part of a recipient field cannot be read as an address.
      */
     private fun email(
         screen: ScreenSnapshot,
@@ -207,14 +205,12 @@ object ConfirmationBuilder {
         val to = mutableListOf<String>()
         val copies = mutableListOf<String>()
         for (field in fields) {
-            val kind = ContextRules.recipientKind(screen.elements[field])
+            val kind = RecipientField.of(screen.elements[field])
             val pieces = screen.elements.indices.filter { it == field || field in ScreenTree.ancestors(screen, it) }
                 .flatMap { listOfNotNull(screen.elements[it].text, screen.elements[it].contentDescription) }
-            for (part in pieces.flatMap { it.split(',', ';') }) {
-                val found = EMAIL.findAll(part).map { it.value }.toList()
-                val rest = EMAIL.replace(part, "").split(Regex("[^\\p{L}]+")).filter { it.isNotEmpty() && it.lowercase() !in ContextRules.RECIPIENT_FIELDS }
-                if (found.isEmpty() && rest.isNotEmpty()) return null
-                (if (kind in COPY_FIELDS) copies else to) += found
+            for (part in pieces.flatMap { EmailRecipients.parts(it) ?: return null }) {
+                if (part.addresses.isEmpty() && part.named) return null
+                (if (kind?.isCopy == true) copies else to) += part.addresses
             }
         }
         val recipients = (to + copies).distinct()

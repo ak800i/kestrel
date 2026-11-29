@@ -1,5 +1,7 @@
 package dev.kestrel.agent.observe
 
+import dev.kestrel.commands.text.Normalizer
+
 /**
  * How screen text goes into a request (design D8 of sub-project 5; spec 11.3): in double quotes, escaped so that it can
  * never close its quote or start a line of its own, and cut with "…".
@@ -24,8 +26,9 @@ object ScreenText {
 
     /**
      * `\` becomes `\\`, `"` becomes `\"`, every line break (LF, CR, CR LF, U+2028, U+2029) becomes `\n` and a tab a
-     * space; other control characters, zero-width characters, bidirectional controls, Unicode tags and private-use
-     * characters are removed.
+     * space; every other hidden character ([Normalizer.isHidden]: control characters, format characters such as the
+     * zero-width characters, the bidirectional controls and the Unicode tags, private-use characters and datamarking's
+     * mark) is removed, as the fold removes it.
      */
     fun escape(text: String): String {
         val out = StringBuilder(text.length + 8)
@@ -42,19 +45,13 @@ object ScreenText {
                 }
                 point == '\n'.code || point == 0x2028 || point == 0x2029 -> out.append("\\n")
                 point == '\t'.code -> out.append(' ')
-                removed(point) -> Unit
+                Normalizer.isHidden(point) -> Unit
                 else -> out.appendCodePoint(point)
             }
             index += size
         }
         return out.toString()
     }
-
-    private fun removed(point: Int): Boolean =
-        point < 0x20 || point in 0x7F..0x9F ||
-            point in 0x200B..0x200F || point == 0x2060 || point == 0xFEFF ||
-            point in 0x202A..0x202E || point in 0x2066..0x2069 ||
-            point in 0xE0000..0xE007F || point in 0xE000..0xF8FF || point >= 0xF0000
 
     /** [text] cut at [limit] characters with "…", never inside a surrogate pair. */
     fun cut(text: String, limit: Int): String {

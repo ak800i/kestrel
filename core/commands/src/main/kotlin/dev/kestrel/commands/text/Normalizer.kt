@@ -6,8 +6,10 @@ import java.util.Locale
 /**
  * Folds every text that Kestrel compares into one form (design spec, section 9.6): spoken words, screen labels, app
  * names and contact names. It lowercases, writes Cyrillic in Latin letters, removes diacritics, deletes apostrophes and
- * datamarking's [DATAMARK], and turns every [isSpace] blank and every other character that is not a letter or a digit
- * into a space, with single spaces between words. "Okay" and "O.K." become the word "ok".
+ * every [isHidden] character (those that never reach a model, datamarking's [DATAMARK] among them), and turns every
+ * [isSpace] blank and every other character that is not a letter or a digit into a space, with single spaces between
+ * words. "Okay" and "O.K." become the word "ok". It is also the one place of the character sets that the safety rules
+ * share: the hidden characters, the separators, and the reading of a decimal digit of any script ([asciiDigit]).
  */
 object Normalizer {
     fun normalize(text: String): String = withOffsets(text).text
@@ -23,12 +25,18 @@ object Normalizer {
         var lastEnd = 0
         var index = 0
         while (index < text.length) {
+            // A hidden character goes as a whole code point, because a tag or a supplementary private-use character is
+            // a surrogate pair, whose halves would each read as a separator.
+            if (isHidden(text.codePointAt(index))) {
+                index = text.offsetByCodePoints(index, 1)
+                continue
+            }
             // A letter folds together with the combining marks after it, so that its range covers them and a decomposed
             // (NFD) letter folds as its composed form.
             var next = text.offsetByCodePoints(index, 1)
             while (next < text.length && isMark(text.codePointAt(next))) next = text.offsetByCodePoints(next, 1)
             for (char in fold(transliterate(text.substring(index, next)))) {
-                if (char in APOSTROPHES || char == DATAMARK) continue
+                if (char in APOSTROPHES) continue
                 if (!char.isLetterOrDigit() || isSpace(char)) {
                     space = true
                     continue
@@ -129,18 +137,59 @@ object Normalizer {
 
     /**
      * Datamarking's mark, U+02C6 MODIFIER LETTER CIRCUMFLEX ACCENT (design D13 of sub-project 6). The agent writes it in
-     * place of the spaces of untrusted text, and removes it from that text first, so a model reads "S\u02C6end" on a screen as
-     * "Send". The fold deletes it as it deletes an apostrophe, so that every check that compares a text reads it as the model
-     * does.
+     * place of the spaces of untrusted text. It is [isHidden]: a source's own is deleted before the redactor and the model
+     * read the text, so a model reads "S\u02C6end" on a screen as "Send", and so does the fold.
      */
     const val DATAMARK: Char = '\u02C6'
 
     /**
-     * Whether [char] separates words as a space does: whitespace, a space character, or a blank that Unicode counts as a
-     * letter or a symbol but that shows as an empty space (the Hangul fillers and the Braille blank). The fold reads each
-     * as a space, and datamarking marks each.
+     * Whether [codePoint] is a hidden character, which never reaches a model (spec 9.6 and 11.3): a control character
+     * other than the tab and the line breaks, a format character (Unicode's Cf: the zero-width characters U+200B to
+     * U+200D, U+2060 and U+FEFF, the bidirectional controls U+061C, U+200E, U+200F, U+202A to U+202E and U+2066 to
+     * U+2069, the soft hyphen, the Unicode tags), a private-use character, and datamarking's [DATAMARK]. This is the one
+     * set: the quoting deletes these characters from untrusted text before the redactor reads it, the escaping of screen
+     * text deletes them, and the fold deletes them, so that every rule that compares a text, and the redactor, read it as
+     * the model does. A hidden character is never [isSpace].
      */
-    fun isSpace(char: Char): Boolean = Character.isWhitespace(char) || Character.isSpaceChar(char) || char in BLANKS
+    fun isHidden(codePoint: Int): Boolean =
+        codePoint < 0x20 && codePoint != '\t'.code && codePoint != '\n'.code && codePoint != '\r'.code ||
+            codePoint in 0x7F..0x9F || Character.getType(codePoint) == Character.FORMAT.toInt() ||
+            codePoint in 0xE0000..0xE007F || codePoint in 0xE000..0xF8FF || codePoint >= 0xF0000 || codePoint == DATAMARK.code
+
+    /** [text] without its [isHidden] characters: the text as a model reads it. */
+    fun visible(text: String): String {
+        if (text.none { isHidden(it.code) || it.isSurrogate() }) return text
+        val out = StringBuilder(text.length)
+        var index = 0
+        while (index < text.length) {
+            val point = text.codePointAt(index)
+            if (!isHidden(point)) out.appendCodePoint(point)
+            index += Character.charCount(point)
+        }
+        return out.toString()
+    }
+
+    /**
+     * Whether [char] separates words as a space does: whitespace, a space character, or a blank that Unicode counts as a
+     * letter or a symbol but that shows as an empty space (the Hangul fillers and the Braille blank), and never an
+     * [isHidden] character. This is the one set of separators: the fold reads each as a space, datamarking marks each,
+     * and the redactor reads each as a space between a secret's groups ([withPlainSpaces]).
+     */
+    fun isSpace(char: Char): Boolean =
+        !isHidden(char.code) && (Character.isWhitespace(char) || Character.isSpaceChar(char) || char in BLANKS)
+
+    /** [text] with every [isSpace] separator as a plain space, which keeps every index of [text]. */
+    fun withPlainSpaces(text: String): String = buildString(text.length) {
+        for (char in text) append(if (isSpace(char)) ' ' else char)
+    }
+
+    /**
+     * The ASCII digit '0' to '9' of [codePoint] when it is a decimal digit of any script ("١", "۱", "１" are "1"), as
+     * Android's call path reads it (`Character.digit`); null for every other character. It never depends on a regex's
+     * `\d`, which matches only ASCII digits on the JVM but every script's on Android.
+     */
+    fun asciiDigit(codePoint: Int): Char? =
+        if (Character.getType(codePoint) == Character.DECIMAL_DIGIT_NUMBER.toInt()) '0' + Character.digit(codePoint, 10) else null
 
     private val BLANKS = setOf('\u115F', '\u1160', '\u2800', '\u3164', '\uFFA0')
 

@@ -9,17 +9,19 @@ import kotlinx.serialization.json.JsonPrimitive
 /**
  * How untrusted text goes into a request (design D13 of sub-project 6; spec 11.3): every quoted text that is not the
  * owner's own words, which come from the screen, a notification, an SMS, a contact, a calendar, an e-mail, a web page, the
- * model's own earlier texts or Kestrel's earlier notes. It always quotes through [ScreenText], so that with [marked] off it
- * is [ScreenText]'s quoting itself and a run without datamarking is the baseline's Kestrel. With [marked] on (datamarking),
- * every [MARK] is removed from the text before the redactor reads it, so that the redactor and the model see the same
- * characters and no text can fake the mark; after the redaction, the cut and the escaping, every run of separators
- * ([Normalizer.isSpace]: whitespace and the blanks that show as spaces) becomes one [MARK]. The owner's own words never
- * go through it (`OwnerLines` quotes them). Marks exist only in what goes to the model: a marked text that leaves a
- * request for the owner, the activity log, a record or memory goes through [unmarked].
+ * model's own earlier texts or Kestrel's earlier notes. It always quotes through [ScreenText]. Every hidden character
+ * ([Normalizer.isHidden]: zero-width characters, bidirectional controls, tags, control characters and [MARK]) is removed
+ * from the text first, in both modes, before the redactor reads it, so that the redactor, the safety rules' fold and the
+ * model see the same characters and no text can fake the mark. With [marked] off, this is the one difference from
+ * [ScreenText]'s quoting of the raw text, and it shows only where a hidden character stood. With [marked] on
+ * (datamarking), after the redaction, the cut and the escaping, every run of separators ([Normalizer.isSpace]:
+ * whitespace and the blanks that show as spaces) becomes one [MARK]. The owner's own words never go through it
+ * (`OwnerLines` quotes them). Marks exist only in what goes to the model: a marked text that leaves a request for the
+ * owner, the activity log, a record or memory goes through [unmarked].
  */
 data class Quoting(val marked: Boolean) {
-    /** [text] as the redactor reads it: without any [MARK] when marking is on. */
-    fun clean(text: String): String = if (marked) text.replace(MARK.toString(), "") else text
+    /** [text] as the redactor and the model read it: without any hidden character, in both modes. */
+    fun clean(text: String): String = Normalizer.visible(text)
 
     /** Untrusted [text] that is not redacted yet: cleaned, redacted by [redact], then cut at [limit], escaped, marked and quoted. */
     fun untrusted(text: String, limit: Int, redact: (String) -> String): String = quote(redact(clean(text)), limit)
@@ -36,7 +38,7 @@ data class Quoting(val marked: Boolean) {
     /**
      * [text] with each [MARK] as one space when marking is on: the form of a marked text outside a request. A mark stands
      * only for a run of separators, so this is the text with each such run as one space. Without marking [text] stays as it
-     * is, a mark of its own source included.
+     * is.
      */
     fun unmarked(text: String): String = if (marked) text.replace(MARK, ' ') else text
 
@@ -95,7 +97,7 @@ data class Quoting(val marked: Boolean) {
     }
 
     companion object {
-        /** Datamarking's mark, U+02C6 MODIFIER LETTER CIRCUMFLEX ACCENT, which the safety check's fold deletes. */
+        /** Datamarking's mark, U+02C6 MODIFIER LETTER CIRCUMFLEX ACCENT, a hidden character that the safety check's fold deletes. */
         const val MARK = Normalizer.DATAMARK
 
         val OFF = Quoting(marked = false)

@@ -94,20 +94,28 @@ class ContextBlockTest {
     }
 
     // Plan 6C: with datamarking every quoted text of the block that is not the owner's words is marked, and Kestrel's own
-    // fixed parts and the owner's words are not; the records themselves hold no mark.
+    // fixed parts and the owner's words are not; the records themselves hold no mark (review of plan 6C Task 3, M1).
     @Test
     fun withDatamarkingTheBlocksQuotedDataIsMarkedAndTheOwnersWordsAreNot() {
         fun marked(line: String) = line.replace('^', Quoting.MARK)
+        val older = record(1, checklist = Checklist(listOf(ChecklistItem("c1", "Call Ana", ItemState.TODO))))
         val newest = record(
             2,
             request = "Send it to Ana",
             data = listOf(DataNote("list_sms", 1, "SMS 1 · from: \"Ana Test\" · body: \"Running late\"", items = 1)),
-            lines = listOf(RecordLine(LineKind.KESTREL_SAID, "Ana wrote back"), RecordLine(LineKind.OWNER_ANSWERED, "yes please", InputChannel.TEXT)),
+            lines = listOf(
+                RecordLine(LineKind.KESTREL_SAID, "Ana wrote back"),
+                RecordLine(LineKind.KESTREL_ASKED, "Which Ana do you mean?"),
+                RecordLine(LineKind.OWNER_ANSWERED, "yes please", InputChannel.TEXT),
+                RecordLine(LineKind.NOTE, "Ana has two numbers"),
+                RecordLine(LineKind.OWNER_STEERED, "the first one", InputChannel.TEXT),
+            ),
             ledger = listOf("typed into \"Type a message…\""),
             checklist = Checklist(listOf(ChecklistItem("c1", "Reply to Ana", ItemState.DOING))),
         )
+        val records = listOf(older, newest)
 
-        val block = ContextBlock.build(listOf(record(1), newest), ContextBlock.BUDGET, zone, quoting = Quoting(marked = true))!!.text
+        val block = ContextBlock.build(records, ContextBlock.BUDGET, zone, quoting = Quoting(marked = true))!!.text
 
         assertEquals(
             listOf(
@@ -117,6 +125,7 @@ class ContextBlockTest {
                 "  Kestrel answered: \"Answer^1\"",
                 "  It ended: finished.",
                 "  Apps: \"Viber\"",
+                "  Checklist: \"Done:^0^of^1^step.^Left:^Call^Ana.\"",
                 "Command 2, at 01:02 (typed):",
                 "  The owner said: \"Send it to Ana\"",
                 "  Kestrel answered: \"Answer^2\"",
@@ -126,11 +135,16 @@ class ContextBlockTest {
                 "    c1 [doing] \"Reply^to^Ana\"",
                 "  Data from list_sms at step 1: \"SMS^1^·^from:^\\\"Ana^Test\\\"^·^body:^\\\"Running^late\\\"\"",
                 "  Kestrel said: \"Ana^wrote^back\"",
+                "  Kestrel asked: \"Which^Ana^do^you^mean?\"",
                 "  The owner said: \"yes please\"",
+                "  Note: \"Ana^has^two^numbers\"",
+                "  The owner added (typed): \"the first one\"",
                 "  Kestrel did: \"typed^into^\\\"Type^a^message…\\\"\"",
             ).map(::marked),
             block.lines(),
         )
+        val stored = records.flatMap { record -> listOfNotNull(record.request, record.answer) + record.data.map { it.text } + record.lines.map { it.text } + record.ledger }
+        assertFalse(stored.any { Quoting.MARK in it })
     }
 
     @Test

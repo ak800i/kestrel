@@ -3,13 +3,32 @@ package dev.kestrel.safety
 import dev.kestrel.commands.text.Normalizer
 
 /**
- * What may stand between the digits or letters of a secret's groups: Android writes them with a no-break, figure, narrow
- * no-break or thin space too (review 5A-4 Minor 2). The redactor and the questions' hiding of vault values share them.
+ * What may stand between the digits or letters of a secret's groups: a separator of [Normalizer.isSpace], the one set of
+ * the fold and of datamarking (a space of any width, such as Android's no-break, narrow or thin space, review 5A-4 Minor
+ * 2, and the blanks), or a dash. The redactor and the questions' hiding of vault values find their patterns in the text's
+ * [plain] form, with every separator as a plain space, and replace what they find in the text itself.
  */
 internal object Gaps {
-    const val SPACE = "[ \u00A0\u2007\u202F\u2009]"
-    const val GAP = "[ \u00A0\u2007\u202F\u2009-]"
-    val CHARS = setOf(' ', '\u00A0', '\u2007', '\u202F', '\u2009', '-')
+    const val SPACE = " "
+    const val GAP = "[ -]"
+
+    fun isGap(char: Char): Boolean = Normalizer.isSpace(char) || char == '-'
+
+    /** [text] with every separator as a plain space, which keeps every index of [text]. */
+    fun plain(text: String): String = Normalizer.withPlainSpaces(text)
+
+    /** [text] with each match of [pattern] in its [plain] form replaced by [with] of the text that the match covers. */
+    fun replace(text: String, pattern: Regex, with: (String) -> String): String {
+        val matches = pattern.findAll(plain(text)).toList()
+        if (matches.isEmpty()) return text
+        val out = StringBuilder(text.length)
+        var last = 0
+        for (match in matches) {
+            out.append(text, last, match.range.first).append(with(text.substring(match.range)))
+            last = match.range.last + 1
+        }
+        return out.append(text, last, text.length).toString()
+    }
 }
 
 /**
@@ -18,16 +37,19 @@ internal object Gaps {
  * the Luhn check, IBANs with a valid checksum, JMBG numbers and access tokens. Phone numbers and e-mail addresses stay.
  * Each text is redacted exactly once, when it enters the conversation, before it is quoted; a value that the [vault]
  * already holds is replaced wherever it appears later, with or without a keyword. A literal placeholder in untrusted
- * text becomes `(KIND_n)` first, so that only Kestrel's own placeholders reach the vault.
+ * text becomes `(KIND_n)` first, so that only Kestrel's own placeholders reach the vault. It reads a text, and gives it
+ * back, without its hidden characters ([Normalizer.visible]), which the model never sees, so that a zero-width space
+ * between a card number's groups hides nothing; the quoting deletes them before it already (`Quoting.clean`). Its
+ * patterns read the text with every separator as a plain space ([Gaps]).
  */
 class Redactor(val vault: Vault) {
     private class Hit(val range: IntRange, val kind: SecretKind)
 
     fun redact(text: String, neighbours: List<String> = emptyList()): String {
-        var result = Placeholders.PATTERN.replace(text) { "(${it.value.substring(1, it.value.length - 1)})" }
+        var result = Placeholders.PATTERN.replace(Normalizer.visible(text)) { "(${it.value.substring(1, it.value.length - 1)})" }
         result = replaceKnown(result)
-        for (finder in listOf(::tokens, ::ibans, ::jmbgs, ::cards)) result = replace(result, finder(result))
-        return replace(result, codes(result, neighbours))
+        for (finder in listOf(::tokens, ::ibans, ::jmbgs, ::cards)) result = replace(result, finder(Gaps.plain(result)))
+        return replace(result, codes(Gaps.plain(result), neighbours))
     }
 
     private fun replace(text: String, hits: List<Hit>): String {
@@ -54,7 +76,7 @@ class Redactor(val vault: Vault) {
                 SecretKind.IBAN -> Regex(Vault.canonical(kind, value).toCharArray().joinToString("$SPACE?") { Regex.escape(it.toString()) }, RegexOption.IGNORE_CASE)
                 SecretKind.TOKEN -> Regex(Regex.escape(value))
             }
-            result = pattern.replace(result) { vault.placeholderFor(kind, it.value) }
+            result = Gaps.replace(result, pattern) { vault.placeholderFor(kind, it) }
         }
         return result
     }
@@ -130,8 +152,8 @@ class Redactor(val vault: Vault) {
     }.toList()
 
     /**
-     * One-time codes: 4 to 8 digits, also in up to three groups split by a space (also a no-break, narrow or thin one) or
-     * a dash, within 40 characters of a keyword or beside one.
+     * One-time codes: 4 to 8 digits, also in up to three groups split by a separator ([Gaps]) or a dash, within 40
+     * characters of a keyword or beside one.
      */
     private fun codes(text: String, neighbours: List<String>): List<Hit> {
         val candidates = CODE.findAll(text).filter { it.value.count(Char::isDigit) in 4..8 && !inNumber(text, it.range) }.toList()
@@ -171,7 +193,7 @@ class Redactor(val vault: Vault) {
 
         const val SPACE = Gaps.SPACE
         const val GAP = Gaps.GAP
-        val GAPS = Gaps.CHARS
+        val GAPS = setOf(' ', '-')
         val KEYWORDS = setOf("code", "codes", "kod", "kodovi", "sifra", "pin", "otp", "verification", "verifikacioni", "lozinka", "password")
         // Up to three groups ("12 34 56"); a longer number, such as a phone number, has more than 8 digits (review 2-2 New 3).
         val CODE = Regex("(?<![0-9A-Za-z])[0-9]{1,8}(?:$GAP[0-9]{1,8}){0,2}(?![0-9A-Za-z])")

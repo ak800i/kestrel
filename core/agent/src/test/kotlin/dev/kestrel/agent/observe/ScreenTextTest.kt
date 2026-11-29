@@ -1,5 +1,6 @@
 package dev.kestrel.agent.observe
 
+import dev.kestrel.commands.text.Normalizer
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -13,6 +14,22 @@ class ScreenTextTest {
             String(Character.toChars(0x10FFFD))
         assertEquals("ok", ScreenText.escape("o${removed}k"))
         assertEquals("Ђорђе 😀 č", ScreenText.escape("Ђорђе 😀 č"))
+    }
+
+    // Review of plan 6C Task 1, I1: the escaping deletes exactly the fold's hidden characters, datamarking's mark and the
+    // other format characters among them, so a rule that compares a text reads it as the model does.
+    @Test
+    fun theEscapingDeletesExactlyTheCharactersThatTheFoldDeletes() {
+        val kept = setOf('\\'.code, '"'.code, '\t'.code, '\n'.code, '\r'.code, 0x2028, 0x2029)
+        for (point in (0..0x10FFFF).filter { it !in Character.MIN_SURROGATE.code..Character.MAX_SURROGATE.code && it !in kept }) {
+            val character = String(Character.toChars(point))
+            assertEquals(Integer.toHexString(point), Normalizer.isHidden(point), ScreenText.escape(character).isEmpty())
+        }
+        assertEquals("ab", ScreenText.escape("a\u02C6\u00AD\u061Cb"))
+        for (point in (0..0x10FFFF).filter(Normalizer::isHidden).filter { it < 0x10000 || it in 0xE0000..0xE007F || it % 4096 == 0 }) {
+            val character = String(Character.toChars(point))
+            assertEquals(Integer.toHexString(point), listOf("emergency"), Normalizer.words("Emer${character}gency"))
+        }
     }
 
     @Test

@@ -396,5 +396,11 @@ class SelfChatsTest {
         assertFalse(recognise(mail("to" to "owner@example.com, Ana"), active = gmail))
         assertFalse(recognise(mail("to" to ""), active = gmail))
         assertFalse(recognise(mail("to" to "owner@example.com"), active = gmail, owner = settings.copy(ownerEmails = emptyList())))
+        // Review of plan 6C Task 1, M1: the owner's address counts only as a whole address, as the model reads it.
+        assertFalse(recognise(mail("to" to "x\u02C6owner@example.com"), active = gmail))
+        assertFalse(recognise(mail("to" to "x!owner@example.com"), active = gmail))
+        assertFalse(recognise(mail("to" to "x\u200Bowner@example.com"), active = gmail))
+        assertTrue(recognise(mail("to" to "Owner <owner@example.com>"), active = gmail))
+        assertTrue(recognise(mail("to" to "owner\u200B@example.com;\u2002owner@example.com"), active = gmail))
     }
 }
