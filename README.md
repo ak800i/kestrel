@@ -58,13 +58,7 @@ Each version's notes are `docs/release-notes/<version>.md`, which its pre-releas
 
 The release key is in the repository's four secrets: `KESTREL_KEYSTORE_BASE64` (the PKCS12 keystore in base64), `KESTREL_KEYSTORE_PASSWORD`, `KESTREL_KEY_ALIAS` and `KESTREL_KEY_PASSWORD`. Outside GitHub, it is only in `%LOCALAPPDATA%\Kestrel\release-key` on the owner's computer, with its password protected for his Windows account, and in his own backup; it is never committed. Without the same key, a later release cannot install over an earlier one.
 
-The release checklist:
-
-1. CI passes on `main`.
-2. On `kestrel-api37`, `scripts\install.ps1 -Serial $serial -Release` installs the release build, signed with this computer's debug key. Open the setup checklist, check that step 2 is done, and put the debug build back with `scripts\install.ps1 -Serial $serial`.
-3. For a new version, raise `versionCode` and `versionName` in `app/build.gradle.kts`, and commit.
-4. Tag and push, such as `git tag -a v1.0.0 -m "Kestrel 1.0.0"` and `git push origin v1.0.0`, and follow the workflow with `gh run watch`.
-5. Check the release: `gh release download v1.0.0 --repo ak800i/kestrel --dir <folder>`, compare the APK's SHA-256 with the `.sha256` file as above, and check with the SDK's `apksigner verify --print-certs` that it has one signer, whose certificate's SHA-256 digest is `ad26dda70846e874d1624783c7983b09f209301c00aa92c157d46571c16003f5`, the digest that `release.yml` checks too.
+Before a tag, follow the release checklist, [docs/release-checklist.md](docs/release-checklist.md) (design spec, section 18.6). It names the command of each step and what "passes" means: the version first; CI on `main`; the release candidate on the test devices; the device tests, listening's start and memory checks and the dry suites on `kestrel-api37`; the task suite with `--compare` against its baseline and the multi-turn tasks live, on `kestrel-api37` and on the Galaxy A71 while it is connected; the injection suite; the egress lists; the voice evaluation; the release build on `kestrel-api37`; the devices put back; the release notes and their known gaps; the pre-release and the update from the previous release on a disposable AVD; and the tag with the check of the published release, its hash and its signer's digest.
 
 ## Testing on a device
 

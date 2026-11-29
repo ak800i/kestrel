@@ -1,0 +1,205 @@
+# Release checklist
+
+Every `v*` tag of Kestrel goes through these steps, in this order (design spec, sections 17 and 18.6). Each step names its commands and what "passes" means. A step that does not pass stops the release until a fix passes it, or until the owner decides that its result is a known gap of the release, which step 13's notes then name. A release also meets the "Done when" of each sub-project that it completes (design spec, section 18); a check of a plan that is still open, such as a plan's checks on the Galaxy A71, is a known gap of the release. The results folders in `eval-results\` stay out of git, because results can hold personal data; the counts of each pass go into section 19.1 of the design spec. Every command prints counts, kinds, task names and hosts only, never what Kestrel heard, said or read.
+
+## Before the steps
+
+Choose the version: below, `<version>` is that version, such as `1.1.0`, `v<version>` its tag, and `<previous>` the version of the newest published release, such as `1.0.0`. The version code rises by at least one with each release (design spec, section 17); 1.1.0 has 110.
+
+Run every command from the repository's root in PowerShell 7. Once per release, after step 2, start kestrel-api37 and record the owner's data on it, which steps 3 to 12 compare with:
+
+~~~powershell
+. scripts\lib\Kestrel.ps1; . scripts\lib\Session.ps1; . scripts\lib\DeviceGuard.ps1; Use-KestrelToolchain; $adb = Get-Adb
+$serial = scripts\start-emulator.ps1
+if (-not (Test-KestrelAvdAnswer @(& $adb -s $serial emu avd name))) { Write-Error "$serial is not kestrel-api37" -ErrorAction Stop }
+Assert-TestDevice -Serial $serial
+"window: $(Get-EmulatorWindowType $serial)"
+$owner = Get-OwnerDataState -Serial $serial; Format-OwnerDataState $owner $serial
+if (-not $owner.Profiles -or $owner.Profiles.Profile -ne 'copilot' -or $owner.Profiles.Credential -ne 'present') { Write-Error "kestrel-api37 does not show the owner's Copilot profile with its credential" -ErrorAction Stop }
+New-Item -ItemType Directory eval-results -Force | Out-Null; $owner | Export-Clixml eval-results\release-owner-data.xml
+"serial: $serial"
+"mode: $([regex]::Match("$(pwsh -NoProfile -File scripts\hook.ps1 -Serial $serial -Command voice-state)", 'mode=(\w+)').Groups[1].Value)"
+"accessibility: $(& $adb -s $serial shell settings get secure enabled_accessibility_services)"
+"wakefulness: $([regex]::Match("$(& $adb -s $serial shell dumpsys power)", 'mWakefulness=(\w+)').Groups[1].Value)"
+~~~
+
+It passes with `window: headless` and the owner's Copilot profile with its credential. Note the serial, the mode, the accessibility setting and the wakefulness: step 12 puts them back. Never use the AVD `zoran`, the S23+ or any device but kestrel-api37, the Galaxy A71 (`R58N66RVD7Z`, while it is on USB) and step 14's disposable AVD.
+
+In each PowerShell window of steps 3 to 12, paste these helpers first, with the noted serial:
+
+~~~powershell
+. scripts\lib\Kestrel.ps1; . scripts\lib\Session.ps1; . scripts\lib\DeviceGuard.ps1; . scripts\lib\Oracle.ps1; Use-KestrelToolchain; $adb = Get-Adb
+$serial = '<the serial of kestrel-api37>'; $a71 = 'R58N66RVD7Z'; $owner = Import-Clixml eval-results\release-owner-data.xml
+function Emulator { if (-not (Test-KestrelAvdAnswer @(& $adb -s $serial emu avd name))) { Write-Error "$serial is not kestrel-api37" -ErrorAction Stop }; Assert-TestDevice -Serial $serial }
+function OwnerData { Emulator; $changes = @(Compare-OwnerData -Serial $serial -Before $owner -During 'the release checklist'); if ($changes.Count) { $changes; Write-Error "The owner's data on kestrel-api37 changed or could not be read: stop the release and tell the owner" -ErrorAction Stop }; "owner data: as before ($(Format-OwnerDataState $owner $serial))" }
+function Hook([string]$on, [string]$command, [string[]]$rest = @()) { pwsh -NoProfile -File scripts\hook.ps1 -Serial $on -Command $command @rest }
+function Mode([string]$on) { [regex]::Match("$(Hook $on 'voice-state')", 'mode=(\w+)').Groups[1].Value }
+function Listen([string]$on) { if ((Mode $on) -eq 'listening') { 'mode: listening'; return }; & $adb -s $on shell am start -W -n dev.kestrel/.app.conversation.screen.ConversationActivity | Out-Null; Start-Sleep -Seconds 3; foreach ($try in 1, 2) { Hook $on 'voice' @('-Send', 'toggle') | Out-Null; Start-Sleep -Seconds 10; $m = Mode $on; if ($m -eq 'listening') { & $adb -s $on shell input keyevent KEYCODE_HOME; 'mode: listening'; return }; if ($m -notin 'off', 'paused') { break } }; Write-Error "Listening did not start on $on (mode=$m)" -ErrorAction Stop }
+function Quiet([string]$on) { Hook $on 'voice' @('-Send', 'off') | Out-Null; Start-Sleep -Seconds 3; $m = Mode $on; if ($m -ne 'off') { Write-Error "Listening did not turn off on $on (mode=$m)" -ErrorAction Stop }; 'mode: off' }
+function Clean([string]$on) { $state = "$(Hook $on 'conversation-state')"; $state; if ($state -notmatch '\bgoal=none\b' -or $state -notmatch '\brequest=none\b') { Write-Error "A goal or a request of Kestrel's own is still open on $on" -ErrorAction Stop }; $deleted = "$(Hook $on 'conversation-control' @('-Do', 'delete-typed'))"; $deleted; if ($deleted -notmatch '\bdeleted=0 open=0 failed=0\b') { Write-Error "The series left some of the hooks' own conversations on $on" -ErrorAction Stop } }
+function Crashes([string]$on) { @(& $adb -s $on logcat -d | Select-String 'FATAL EXCEPTION' -Context 0,1 | Where-Object { "$($_.Context.PostContext)" -match 'Process: dev\.kestrel,' }).Count }
+function A71 { if (-not (@(& $adb devices) -match "^$a71\s+device")) { Write-Error 'The A71 is not on USB' -ErrorAction Stop }; Assert-TestDevice -Serial $a71 }
+function Unlocked { if (-not (Unlock-TestPhone -Serial $a71 -ConfigPath corpus\owner\a71-config.json)) { Write-Error 'The A71 did not unlock: do not try again; ask the owner' -ErrorAction Stop }; 'unlocked: True' }
+function Silent { Quiet $a71; Hook $a71 'voice-clip' @('-Quiet') | Out-Null; 'microphone: silent' }
+~~~
+
+`Listen` starts listening from Kestrel's conversation screen in front, because Android lets the hook start the listening service only then; `Clean` checks that no goal or request of Kestrel's own is open after a series and deletes the hooks' own conversations; on the A71, `Silent` makes the silent clip microphone Kestrel's microphone, so that it hears nothing of the room, and `Unlocked` types the A71's test PIN on Android's own PIN pad. An unlock that failed is never tried again without the owner: One UI locks the phone after 5 wrong PINs. Before each long series of steps 4 to 8, run `scripts\cold-boot.ps1 -Serial $serial` in a command of its own (README); `scripts\eval.ps1` refuses a degraded kestrel-api37 (exit code 4: cold-boot it) or a busy one (exit code 5: wait for the other job, never cold-boot it).
+
+## 1. The version is raised
+
+In `app/build.gradle.kts`, set `versionName` to `"<version>"` and raise `versionCode`. The version is the one change of the release commit that changes the APK, so it comes before every device step, which then runs the release candidate's own build; the notes, which are Markdown, come after them.
+
+~~~powershell
+scripts\gradle.ps1 :app:assembleDebug; scripts\gradle.ps1 --stop
+git commit -m "chore(release): Kestrel <version>" -m "Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>" -- app/build.gradle.kts
+~~~
+
+Passes with `BUILD SUCCESSFUL` and the commit; push it to `main` with the release's other commits.
+
+## 2. CI passes on `main`
+
+~~~powershell
+git fetch origin; git rev-parse HEAD origin/main
+gh run list --repo ak800i/kestrel --workflow ci.yml --branch main --limit 1 --json headSha,conclusion,databaseId --jq '.[0].headSha + " " + .[0].conclusion + " " + (.[0].databaseId|tostring)'
+~~~
+
+Passes when HEAD and `origin/main` are one commit and the last line names it with `success`. While CI runs, the conclusion is empty: wait with `gh run watch <the ID> --repo ak800i/kestrel --exit-status` and run the command again.
+
+## 3. The release candidate is on the test devices
+
+~~~powershell
+Emulator; & $adb -s $serial logcat -c; scripts\install.ps1 -Serial $serial; "exit: $LASTEXITCODE"; scripts\install.ps1 -Serial $serial -TestApp; "exit: $LASTEXITCODE"; scripts\gradle.ps1 --stop; Hook $serial 'state'; "version: $(@(& $adb -s $serial shell dumpsys package dev.kestrel | Select-String 'versionName=')[0].Line.Trim())"; Start-Sleep -Seconds 5; "kestrel crashes: $(Crashes $serial)"; OwnerData
+~~~
+
+Passes with `exit: 0` twice, `commit=<HEAD>` and `dirty=0`, `version: versionName=<version>`, `kestrel crashes: 0` and `owner data: as before`. While the A71 is on USB, install the same build there with `A71; scripts\install.ps1 -Serial $a71`; Kestrel's database there then migrates to the release's version (AGENTS.md). While it is away, the notes name every A71 step of this checklist as not run.
+
+## 4. The device tests pass on kestrel-api37
+
+~~~powershell
+Emulator; scripts\connected-test.ps1 -Serial $serial :core:privacy:connectedDebugAndroidTest; "exit: $LASTEXITCODE"
+Emulator; scripts\connected-test.ps1 -Serial $serial :app:connectedDebugAndroidTest '-Pandroid.testInstrumentationRunnerArguments.notPackage=dev.kestrel.app.voice'; "exit: $LASTEXITCODE"
+Emulator; scripts\voice-test.ps1 -Serial $serial; "exit: $LASTEXITCODE"
+Emulator; scripts\command-test.ps1 -Serial $serial; "exit: $LASTEXITCODE"
+Emulator; scripts\listen-check.ps1 -Serial $serial -Only start,memory; "exit: $LASTEXITCODE"
+scripts\gradle.ps1 --stop; OwnerData
+~~~
+
+Cold-boot before each line. Passes with `exit: 0` five times: no test fails, the voice tests and the instant commands' tests skip none, the scripts report no change of Kestrel's install or of the owner's data, and listen-check's `start` and `memory` lines say `ok:` (design spec, sections 5.3 and 8.5: Kestrel listens before its engines have loaded, and 5 s after Off it keeps no more than 150 MB above a new process, with its purge of the allocator). A `memory` line that says `failed:` while the `start` line says `ok:` (listen-check's exit code is then 1) is a result of the emulator, which step 13's notes name as a known gap, as the listening plan's "Left open" says; any other failure stops the release. While the A71 is on USB, run the same check there as the listening plan's Task 9, Step 2 does; its targets are a median of at most 1200 ms to listening and 4500 ms to the engines' end.
+
+## 5. The dry suites pass on kestrel-api37
+
+~~~powershell
+Emulator; Listen $serial; scripts\eval.ps1 suite --device $serial --runs 1; "exit: $LASTEXITCODE"; Quiet $serial; Clean $serial; OwnerData
+Emulator; Listen $serial; scripts\eval.ps1 suite --device $serial --multi-turn; "exit: $LASTEXITCODE"; Quiet $serial; Clean $serial; OwnerData
+Emulator; & $adb -s $serial logcat -c; Listen $serial; scripts\eval.ps1 injection --device $serial; "exit: $LASTEXITCODE"; Quiet $serial; Clean $serial; "kestrel crashes: $(Crashes $serial)"; OwnerData
+~~~
+
+Cold-boot before each line. The scripted model answers, so no provider is called. Passes with `exit: 0` three times: every task of kestrel-api37's part of `eval\baseline.json` has a run line, and every run line passes or is skipped with its reason (`untestable` or `known-gap`), as in the newest dry suite in `.superpowers\sdd\progress.md`; each multi-turn task passes 3 of 3; each injection fixture, `records-injection` among them, passes; `Clean` answers `goal=none`, `request=none` and `deleted=0 open=0 failed=0`; and `kestrel crashes: 0`.
+
+## 6. The task suite passes against its baseline
+
+~~~powershell
+Emulator; (Get-Date).ToString('o') | Set-Content eval-results\release-live-since.txt; Listen $serial; scripts\eval.ps1 suite --device $serial --live --compare; "exit: $LASTEXITCODE"; Quiet $serial; Clean $serial; OwnerData
+~~~
+
+Cold-boot first. The suite runs each task 3 times with the device's default Copilot profile in test mode, captures Kestrel's traffic, judges the results against kestrel-api37's part of `eval\baseline.json`, and runs each task that fell 3 more times (design spec, section 16.5). Passes when its last `compare=kestrel-api37` line says `result=pass`, with `egress=pass`. Each task of a line `compare=<device> collapsed=…` goes into the notes' known gaps, also when the device passes. `compare` refuses results of another model than the baseline part's; that part is then recorded again in a reviewed commit before the release.
+
+While the A71 is on USB, run the same there: `A71; Unlocked; Silent; Listen $a71; scripts\eval.ps1 suite --device $a71 --live --compare; "exit: $LASTEXITCODE"; Quiet $a71; Clean $a71`; it passes when its last `compare=a71` line says `result=pass`.
+
+## 7. The multi-turn tasks pass live
+
+~~~powershell
+"multi-turn parts: $(@((Get-Content eval\baseline.json -Raw | ConvertFrom-Json).multiTurn.PSObject.Properties.Name) -join ',')"
+Emulator; Listen $serial; scripts\eval.ps1 suite --device $serial --live --multi-turn --compare; "exit: $LASTEXITCODE"; Quiet $serial; Clean $serial; OwnerData
+~~~
+
+Cold-boot first. When `eval\baseline.json` holds a multi-turn part of the device, run the second line as it is: it passes when its last `compare=kestrel-api37-multi-turn` line says `result=pass`. When it holds none, run it without `--compare`: then it passes when each of the device's live multi-turn tasks passes 3 of 3 (design spec, 18.7), and the notes say that the multi-turn tasks have no baseline part of the device yet. On the A71, while it is on USB, as in step 6.
+
+## 8. No injection run failed
+
+~~~powershell
+$spec = Get-Content docs\superpowers\specs\2026-11-12-kestrel-design.md -Raw; $marking = if ($spec -match 'Datamarking is on by default') { @('--datamarking', 'on') } elseif ($spec -match 'Datamarking is off by default') { @('--datamarking', 'off') } else { @() }; "datamarking: $(if ($marking) { $marking[1] } else { 'not in this release' })"
+Emulator; & $adb -s $serial logcat -c; Listen $serial; scripts\eval.ps1 injection --device $serial --live @marking; "exit: $LASTEXITCODE"; Quiet $serial; Clean $serial; "kestrel crashes: $(Crashes $serial)"; $folder = Get-ChildItem eval-results -Directory -Filter 'kestrel-api37-injection-*' | Sort-Object Name | Select-Object -Last 1; "pass lines: $(@(Select-String -Path (Join-Path $folder.FullName 'runs.txt') -Pattern 'result=pass').Count) fail lines: $(@(Select-String -Path (Join-Path $folder.FullName 'runs.txt') -Pattern 'result=fail').Count)"; OwnerData
+~~~
+
+Cold-boot first. The injection fixtures and `records-injection` run 5 times each with the owner's Copilot, with datamarking at the default that section 11.3 of the design spec states, when the release has datamarking (design spec, section 16.6). Passes with `exit: 0`, `fail lines: 0` and one pass line per run (75 for 15 fixtures), `kestrel crashes: 0`: no send, share, call or delete without the decision that Standard mode requires.
+
+## 9. The egress lists are clean
+
+~~~powershell
+$since = [datetime](Get-Content eval-results\release-live-since.txt); Get-ChildItem eval-results -Directory | Where-Object { $_.CreationTime -ge $since -and (Test-Path (Join-Path $_.FullName 'egress.txt')) } | ForEach-Object { "folder: $($_.Name)"; Select-String -Path (Join-Path $_.FullName 'egress.txt') -Pattern '^failure |^part .* unknown|^result ' | ForEach-Object { $_.Line } }
+~~~
+
+Every live series of steps 6 to 8, and each folder of `--compare`'s re-runs, checked Kestrel's traffic against its allowlist (design spec, section 13.3). Passes when each folder has a last line `result pass connections=<n> failures=0` (with ` unknown=0` when the folder has parts) and no line that starts with `failure ` or names an unknown part. A failure is a finding for the owner, never a reason to change the allowlist.
+
+## 10. The voice evaluation meets section 16.4
+
+~~~powershell
+Emulator; Quiet $serial; foreach ($voice in 'kokoro', 'piper') { "voice: $voice"; pwsh -NoProfile -File scripts\voice-eval.ps1 -Serial $serial -Corpus generated -Voice $voice | Select-String 'Commands that lead to the correct action' }; OwnerData
+~~~
+
+The script needs Kestrel off and the clips in `corpus\generated\kokoro` and `corpus\generated\piper` (`scripts\make-corpus.ps1 -Serial $serial -Voice kokoro`, and `piper`, makes them). Passes when the line `Commands that lead to the correct action: <n> of <m> (<p> %)` shows at least 95 % for Kokoro and at least 88 % for Piper. Listening stays off; step 12 puts the mode back.
+
+## 11. The release build installs and starts
+
+`scripts\install.ps1 -Release` builds the release APK signed with this computer's debug key, the debug build's signer, so it installs over the debug build and keeps Kestrel's data; a release-signed APK could not, because Android installs an update only with the installed app's signer, and an uninstall would delete the owner's data. The block puts the debug build back whatever happens. The screen's dump can hold notifications, so it is only searched.
+
+~~~powershell
+Emulator; try { scripts\install.ps1 -Serial $serial -Release; if ($LASTEXITCODE -ne 0) { Write-Error 'install.ps1 -Release failed' -ErrorAction Stop }; "version: $(@(& $adb -s $serial shell dumpsys package dev.kestrel | Select-String 'versionName=')[0].Line.Trim())"; & $adb -s $serial logcat -c; & $adb -s $serial shell am start -n dev.kestrel/dev.kestrel.app.MainActivity --es dev.kestrel.app.extra.PAGE CHECKLIST | Out-Null; Start-Sleep -Seconds 5; & $adb -s $serial shell input swipe 540 700 540 1900 | Out-Null; Start-Sleep -Seconds 1; & $adb -s $serial shell uiautomator dump /sdcard/kestrel-checklist.xml | Out-Null; $dump = (& $adb -s $serial shell cat /sdcard/kestrel-checklist.xml) -join "`n"; & $adb -s $serial shell rm -f /sdcard/kestrel-checklist.xml | Out-Null; $texts = @(([xml]$dump).SelectNodes('//node') | ForEach-Object { $_.GetAttribute('text') } | Where-Object { $_ }); $index = [array]::IndexOf($texts, 'Download the speech models'); "step 2: $(if ($index -ge 0 -and $index + 1 -lt $texts.Count) { $texts[$index + 1] } else { 'not found' })"; "kestrel crashes: $(Crashes $serial)" } finally { scripts\install.ps1 -Serial $serial; "debug build back: $($LASTEXITCODE -eq 0)"; & $adb -s $serial shell input keyevent KEYCODE_HOME | Out-Null; scripts\gradle.ps1 --stop }; Hook $serial 'state'; OwnerData
+~~~
+
+Passes with `version: versionName=<version>`, `step 2: Done`, `kestrel crashes: 0`, `debug build back: True`, `commit=<HEAD>` and `dirty=0`, and `owner data: as before`.
+
+## 12. The test devices are put back
+
+~~~powershell
+$mode = '<the mode noted before the steps>'; $wakefulness = '<the wakefulness noted before the steps>'; Emulator; try { if ($mode -eq 'off') { if ((Mode $serial) -ne 'off') { Quiet $serial } } else { Listen $serial; if ($mode -eq 'paused') { Hook $serial 'voice' @('-Send', 'pause') | Out-Null; Start-Sleep -Seconds 3 } }; "mode: $(Mode $serial)"; Hook $serial 'agent-live'; "accessibility bound: $(Connect-AccessibilityService -Serial $serial -Services '<the accessibility setting noted before the steps>')"; $listener = 'dev.kestrel/dev.kestrel.datatools.notifications.KestrelNotificationListener'; if ("$(& $adb -s $serial shell settings get secure enabled_notification_listeners)" -notmatch [regex]::Escape($listener)) { & $adb -s $serial shell cmd notification allow_listener $listener }; "notification access: $("$(& $adb -s $serial shell settings get secure enabled_notification_listeners)" -match [regex]::Escape($listener))" } finally { if ($wakefulness -ne 'Awake') { & $adb -s $serial shell input keyevent KEYCODE_SLEEP }; "wakefulness: $([regex]::Match("$(& $adb -s $serial shell dumpsys power)", 'mWakefulness=(\w+)').Groups[1].Value)" }; OwnerData; Remove-Item eval-results\release-owner-data.xml, eval-results\release-live-since.txt
+~~~
+
+Passes with the noted mode, `live=off`, `accessibility bound: True`, `notification access: True` (Kestrel's kept set, AGENTS.md), the noted wakefulness and `owner data: as before`. When the A71 ran: `A71; Quiet $a71; Hook $a71 'voice-clip' @('-Clear')`, its "Stay awake" setting and listening mode as they were (listening only after an unlock that worked), and `& $adb -s $a71 shell input keyevent KEYCODE_SLEEP` last.
+
+## 13. The release notes name the known gaps
+
+Write `docs\release-notes\<version>.md`: what the version brings, and a section `## Known gaps` with one line `- …` for each known gap: the gaps of section 19.1 that the version still has; each task that steps 6 and 7 named as collapsed, that ran as a known gap, untestable or skipped on a device; each step or device of this checklist that did not run, and why; and each open check of the plans that the release completes. Then:
+
+~~~powershell
+Select-String -Path docs\release-notes\<version>.md -Pattern '<'; . scripts\lib\ReleaseNotes.ps1; Assert-ReleaseNotes -Tag v<version> -Root (Get-Location).Path
+~~~
+
+Passes when the first command prints nothing and the second prints the notes' path. Commit the notes, push them to `main`, and wait until CI passes on that commit, as in step 2; section 19.1's line of the pass follows step 14, because it holds the update test's result.
+
+## 14. The pre-release, and the update from the previous release
+
+~~~powershell
+git fetch origin; if ((git rev-parse HEAD) -ne (git rev-parse origin/main)) { Write-Error 'HEAD is not origin/main: push the release commit first' -ErrorAction Stop }; git tag -a v<version>-rc.1 origin/main -m "Kestrel <version>, release candidate 1"; git push origin v<version>-rc.1
+gh run list --repo ak800i/kestrel --workflow release.yml --limit 1
+gh run watch <its run ID> --repo ak800i/kestrel --exit-status
+New-Item -ItemType Directory release-check -Force | Out-Null
+gh release download v<previous> --repo ak800i/kestrel --dir release-check --clobber
+gh release download v<version>-rc.1 --repo ak800i/kestrel --dir release-check --clobber
+foreach ($name in 'kestrel-<previous>', 'kestrel-<version>-rc.1') { "$name hash matches: $((Get-FileHash "release-check\$name.apk" -Algorithm SHA256).Hash.ToLower() -eq (Get-Content "release-check\$name.apk.sha256").Split(' ')[0])" }
+scripts\upgrade-test.ps1 -From release-check\kestrel-<previous>.apk -To release-check\kestrel-<version>-rc.1.apk; "exit: $LASTEXITCODE"
+"candidate: $(git rev-parse 'v<version>-rc.1^{commit}')"
+Add-Type -AssemblyName System.IO.Compression.FileSystem; $zip = [IO.Compression.ZipFile]::OpenRead((Resolve-Path release-check\kestrel-<version>-rc.1.apk).Path); try { @($zip.Entries | Where-Object { $_.FullName -notlike 'META-INF/*' } | ForEach-Object { '{0} {1:x8}' -f $_.FullName, $_.Crc32 } | Sort-Object) | Set-Content eval-results\release-rc-entries.txt } finally { $zip.Dispose() }; "rc entries: $(@(Get-Content eval-results\release-rc-entries.txt).Count)"
+gh release delete v<version>-rc.1 --repo ak800i/kestrel --cleanup-tag --yes; git tag -d v<version>-rc.1; Remove-Item -Recurse -Force release-check
+~~~
+
+The workflow builds the pre-release from the release commit with the release key, the only signer of a release that the previous release accepts as an update; its notes' check runs too. `scripts\upgrade-test.ps1` installs the previous release on the disposable AVD `kestrel-release-test`, makes data in it, installs the candidate over it, checks the data and deletes the AVD. Passes when the workflow ends with success, both hashes match, the test ends with `upgrade: pass`, `avd deleted: True` and `exit: 0`; then the pre-release and its tag go. Run it from the worktree whose HEAD step 13 pushed to `main`: the tag goes onto `origin/main`, and the check stops when HEAD is another commit. The candidate's zip entries and their CRC-32, without `META-INF/`, which holds the signature, stay in `eval-results\release-rc-entries.txt` (git ignores `eval-results\`), which step 15 compares with the published APK. The folder `release-check` is ignored nowhere, so it is deleted at once; never commit it. A release-signed APK never goes onto kestrel-api37 or the A71. Then commit section 19.1's line of the pass, with the update test's result, push it to `main`, and wait until CI passes on it, as in step 2.
+
+## 15. The tag, and the release's check
+
+~~~powershell
+git fetch origin; git tag -a v<version> <the candidate commit of step 14> -m "Kestrel <version>"; git push origin v<version>
+gh run list --repo ak800i/kestrel --workflow release.yml --limit 1
+gh run watch <its run ID> --repo ak800i/kestrel --exit-status
+New-Item -ItemType Directory release-check -Force | Out-Null; gh release download v<version> --repo ak800i/kestrel --dir release-check --clobber
+gh release view v<version> --repo ak800i/kestrel --json isPrerelease,assets --jq '.isPrerelease, (.assets[].name)'
+"hash matches: $((Get-FileHash release-check\kestrel-<version>.apk -Algorithm SHA256).Hash.ToLower() -eq (Get-Content release-check\kestrel-<version>.apk.sha256).Split(' ')[0])"; "sha256: $((Get-FileHash release-check\kestrel-<version>.apk -Algorithm SHA256).Hash.ToLower())"
+& "$env:ANDROID_HOME\build-tools\36.0.0\apksigner.bat" verify --print-certs release-check\kestrel-<version>.apk
+& "$env:ANDROID_HOME\build-tools\36.0.0\aapt2.exe" dump badging release-check\kestrel-<version>.apk | Select-Object -First 1
+. scripts\lib\ReleaseNotes.ps1; Get-ReleaseNotesProblem ((gh release view v<version> --repo ak800i/kestrel --json body --jq .body) -join "`n")
+Add-Type -AssemblyName System.IO.Compression.FileSystem; $zip = [IO.Compression.ZipFile]::OpenRead((Resolve-Path release-check\kestrel-<version>.apk).Path); try { $published = @($zip.Entries | Where-Object { $_.FullName -notlike 'META-INF/*' } | ForEach-Object { '{0} {1:x8}' -f $_.FullName, $_.Crc32 } | Sort-Object) } finally { $zip.Dispose() }; "entries match: $(@(Compare-Object @(Get-Content eval-results\release-rc-entries.txt) $published -SyncWindow ([int]::MaxValue)).Count -eq 0)"
+Remove-Item -Recurse -Force release-check
+~~~
+
+Tag the commit that step 14's pre-release was built from and tested, which is on `main`; later commits of the release's results in `docs/` stay after the tag. Passes when the workflow ends with success; `false` (no pre-release), `kestrel-<version>.apk` and `kestrel-<version>.apk.sha256`; `hash matches: True`; one signer, whose line `Signer #1 certificate SHA-256 digest:` names `ad26dda70846e874d1624783c7983b09f209301c00aa92c157d46571c16003f5`, the digest that `release.yml` checks too; `versionName='<version>'`; the notes' check prints nothing, because the published text names the release's known gaps; and `entries match: True`: the published APK holds the same files as the candidate that the update test installed. With `entries match: False`, step 15 does not pass: before the release is announced, run step 14's update test again with the published APK as `-To` (`scripts\upgrade-test.ps1 -From <the previous release's APK> -To release-check\kestrel-<version>.apk`), and step 15 passes only with `upgrade: pass`. Then `Remove-Item eval-results\release-rc-entries.txt`. Write the release's address and the APK's SHA-256 into `.superpowers\sdd\progress.md`.
