@@ -54,6 +54,8 @@ A release is a tag `v<version>`, such as `v1.0.0`, whose version equals the app'
 
 Each version's notes are `docs/release-notes/<version>.md`, which its pre-releases share: what the version brings, and a section `## Known gaps` with one line `- …` for each known gap of the release, or `- None known.`. Before it decodes the release key, the workflow refuses a tag whose notes are missing or name no gap (`scripts\lib\ReleaseNotes.ps1`), and `scripts\test-scripts.ps1` checks every notes file in that folder.
 
+`scripts\upgrade-test.ps1 -From <the previous release's APK> -To <the new release's APK>` checks that an update keeps Kestrel's data: it makes the disposable AVD `kestrel-release-test` from kestrel-api37's system image, installs the old release-signed APK, makes data through Kestrel's screens (test mode switched, and a vLLM profile with a key against a stub model server on this computer, reached through `adb reverse`), installs the new APK over it, checks the data, and deletes the AVD whatever happened. Release-signed APKs go only there: kestrel-api37's debug build holds the owner's data, and Android installs an update only with the installed app's signer.
+
 The release key is in the repository's four secrets: `KESTREL_KEYSTORE_BASE64` (the PKCS12 keystore in base64), `KESTREL_KEYSTORE_PASSWORD`, `KESTREL_KEY_ALIAS` and `KESTREL_KEY_PASSWORD`. Outside GitHub, it is only in `%LOCALAPPDATA%\Kestrel\release-key` on the owner's computer, with its password protected for his Windows account, and in his own backup; it is never committed. Without the same key, a later release cannot install over an earlier one.
 
 The release checklist:
