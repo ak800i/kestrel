@@ -261,26 +261,16 @@ object SafetyCheck {
      * types screen text, which Standard mode asks about, because a contact from a screen could make a later "call <name>"
      * reach a stranger (design D19 of sub-project 6).
      */
-    private fun contactTyping(name: String, number: String, task: TaskSafety): Category {
-        val words = Normalizer.words(name)
-        val known = task.knownWords
-        val digits = TaskSafety.digitsOf(number)
-        val sources = task.owner.digits + task.memoryValues.map(TaskSafety::digitsOf)
-        val named = words.isNotEmpty() && words.all { it in known }
-        val numbered = digits.isNotEmpty() && sources.any { digits in it }
-        return if (named && numbered) Category.TYPING_REQUEST else Category.TYPING_SCREEN_TEXT
-    }
+    private fun contactTyping(name: String, number: String, task: TaskSafety): Category =
+        typed(TypedSource.ofContact(name, number, task))
 
     /**
-     * Typing the request: every word occurs in the owner's words or in a memory value that the task used. Clearing a field
-     * (a blank text) types nothing from the screen (review 2 M6).
+     * Typing the request: every word occurs in the owner's words or in a memory value that the task used, and no placeholder
+     * stands in the text. Clearing a field (a blank text) types nothing from the screen (review 2 M6).
      */
-    private fun typing(text: String, task: TaskSafety): Category {
-        if (text.isBlank()) return Category.TYPING_REQUEST
-        val words = Normalizer.words(text)
-        val known = task.knownWords
-        return if (words.isNotEmpty() && words.all { it in known } && !Placeholders.holdsOne(text)) Category.TYPING_REQUEST else Category.TYPING_SCREEN_TEXT
-    }
+    private fun typing(text: String, task: TaskSafety): Category = typed(TypedSource.of(text, task))
+
+    private fun typed(source: TypedSource): Category = if (source.typesRequest) Category.TYPING_REQUEST else Category.TYPING_SCREEN_TEXT
 
     /**
      * The mode's answer for [category], then the floor, the allowance and the placeholder rule. An action that [sends] and
