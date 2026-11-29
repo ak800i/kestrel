@@ -64,6 +64,24 @@ class KestrelDatabaseTest {
     }
 
     @Test
+    fun replaceChangesAnEntrysPayloadAndOpenMarkAndOpenEntriesFindsTheOpenEntriesOfOneLog() = runBlocking {
+        val dao = db.logDao()
+        val running = dao.insert(LogEntryRow(log = "network", timestampMillis = 1, payload = byteArrayOf(1), open = true))
+        val ended = dao.insert(LogEntryRow(log = "network", timestampMillis = 2, payload = byteArrayOf(2), open = true))
+        dao.insert(LogEntryRow(log = "activity", timestampMillis = 3, payload = byteArrayOf(3), open = true))
+        dao.insert(LogEntryRow(log = "network", timestampMillis = 4, payload = byteArrayOf(4)))
+
+        assertEquals(1, dao.replace(ended, byteArrayOf(5), open = false))
+        assertEquals(0, dao.replace(999, byteArrayOf(6), open = false))
+
+        assertEquals(listOf(running), dao.openEntries("network").map { it.id })
+        val replaced = dao.newest("network", 10).single { it.id == ended }
+        assertArrayEquals(byteArrayOf(5), replaced.payload)
+        assertFalse(replaced.open)
+        assertEquals(2L, replaced.timestampMillis)
+    }
+
+    @Test
     fun settingsUpsertReplacesTheValue() = runBlocking {
         val dao = db.settingsDao()
         assertNull(dao.observe("volume").first())

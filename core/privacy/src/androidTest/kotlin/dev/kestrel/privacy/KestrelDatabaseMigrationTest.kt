@@ -64,6 +64,55 @@ class KestrelDatabaseMigrationTest {
         assertEquals(0, migrated.count("conversation_index"))
     }
 
+    @Test
+    fun version3MigratesToVersion4WithItsRowsAndEveryLogEntryClosed() {
+        migrations.createDatabase(MIGRATED, 3).apply {
+            execSQL("INSERT INTO log_entries (id, log, timestamp_millis, payload) VALUES (7, 'network', 1000, X'0102')")
+            execSQL(
+                "INSERT INTO conversations (id, opened_millis, last_millis, open, commands, payload) " +
+                    "VALUES ('test-conversation', 1, 2, 1, 3, X'0A')",
+            )
+            execSQL("INSERT INTO conversation_index (name, payload) VALUES ('test-shard', X'0B')")
+            close()
+        }
+
+        // Validation compares the migrated tables, their columns and their indices with the schema 4.json.
+        val migrated = migrations.runMigrationsAndValidate(MIGRATED, 4, true)
+
+        assertArrayEquals(byteArrayOf(1, 2), migrated.blob("SELECT payload FROM log_entries WHERE id = 7"))
+        assertEquals(1000L, migrated.number("SELECT timestamp_millis FROM log_entries WHERE id = 7"))
+        assertEquals(0L, migrated.number("SELECT open FROM log_entries WHERE id = 7"))
+        assertArrayEquals(byteArrayOf(10), migrated.blob("SELECT payload FROM conversations WHERE id = 'test-conversation'"))
+        assertEquals(1L, migrated.number("SELECT open FROM conversations WHERE id = 'test-conversation'"))
+        assertArrayEquals(byteArrayOf(11), migrated.blob("SELECT payload FROM conversation_index WHERE name = 'test-shard'"))
+    }
+
+    // The A71's Kestrel is a build before plan 7C, so its database goes from version 2 through 3 to 4 at one install.
+    @Test
+    fun version2MigratesThroughVersion3ToVersion4WithItsRows() {
+        migrations.createDatabase(MIGRATED, 2).apply {
+            execSQL("INSERT INTO settings (name, payload) VALUES ('test-volume', X'07')")
+            execSQL("INSERT INTO credentials (id, payload) VALUES ('test-credential', X'08')")
+            execSQL("INSERT INTO log_entries (log, timestamp_millis, payload) VALUES ('network', 5, X'09')")
+            close()
+        }
+
+        val migrated = migrations.runMigrationsAndValidate(MIGRATED, 4, true)
+
+        assertArrayEquals(byteArrayOf(7), migrated.blob("SELECT payload FROM settings WHERE name = 'test-volume'"))
+        assertArrayEquals(byteArrayOf(8), migrated.blob("SELECT payload FROM credentials WHERE id = 'test-credential'"))
+        assertArrayEquals(byteArrayOf(9), migrated.blob("SELECT payload FROM log_entries WHERE log = 'network'"))
+        assertEquals(0L, migrated.number("SELECT open FROM log_entries WHERE log = 'network'"))
+        assertEquals(0, migrated.count("conversations"))
+        assertEquals(0, migrated.count("conversation_index"))
+    }
+
+    private fun SupportSQLiteDatabase.number(sql: String): Long =
+        query(sql).use { rows ->
+            rows.moveToFirst()
+            rows.getLong(0)
+        }
+
     private fun SupportSQLiteDatabase.blob(sql: String): ByteArray =
         query(sql).use { rows ->
             rows.moveToFirst()

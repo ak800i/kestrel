@@ -8,7 +8,12 @@ import androidx.room.Insert
 import androidx.room.PrimaryKey
 import androidx.room.Query
 
-/** One entry of the activity log or the network log. Only the payload is sensitive, and it is encrypted. */
+/**
+ * One entry of the activity log or the network log. Only the payload is sensitive, and it is encrypted. [open] marks a
+ * network entry whose request has not ended yet, so that Kestrel finds such entries without decrypting the log (design
+ * D14 of sub-project 6; version 4 of the database, plan 6D). It is the last column, after the payload, as SQLite's
+ * `ALTER TABLE … ADD COLUMN` of the migration from version 3 puts it.
+ */
 @Entity(
     tableName = "log_entries",
     indices = [Index(value = ["log", "timestamp_millis"]), Index(value = ["timestamp_millis"])],
@@ -18,6 +23,7 @@ class LogEntryRow(
     val log: String,
     @ColumnInfo(name = "timestamp_millis") val timestampMillis: Long,
     val payload: ByteArray,
+    @ColumnInfo(name = "open", defaultValue = "0") val open: Boolean = false,
 )
 
 @Dao
@@ -38,6 +44,14 @@ interface LogDao {
     /** Deletes the entries dated before [oldestMillis] or after [newestMillis]. */
     @Query("DELETE FROM log_entries WHERE timestamp_millis < :oldestMillis OR timestamp_millis > :newestMillis")
     suspend fun deleteOutside(oldestMillis: Long, newestMillis: Long): Int
+
+    /** Replaces the payload of the entry [id] and its [LogEntryRow.open] mark; returns 0 when the entry no longer exists. */
+    @Query("UPDATE log_entries SET payload = :payload, open = :open WHERE id = :id")
+    suspend fun replace(id: Long, payload: ByteArray, open: Boolean): Int
+
+    /** The entries of [log] that are marked open: the network entries whose request has not ended. */
+    @Query("SELECT * FROM log_entries WHERE log = :log AND open = 1")
+    suspend fun openEntries(log: String): List<LogEntryRow>
 
     @Query("DELETE FROM log_entries WHERE id = :id")
     suspend fun delete(id: Long): Int

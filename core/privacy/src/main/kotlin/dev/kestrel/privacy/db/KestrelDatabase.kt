@@ -9,16 +9,17 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.sync.Mutex
 
 /**
- * Version 2 adds the table `credentials` (sub-project 4), and version 3 the tables `conversations` and
- * `conversation_index` (plan 7C of sub-project 7). Room migrates each earlier version by itself. A released version
- * never changes, because a phone that holds it could not open it any more: a change of an entity needs a new version
- * and its migration (`ReleasedSchemaTest` checks this against the released schemas).
+ * Version 2 adds the table `credentials` (sub-project 4), version 3 the tables `conversations` and `conversation_index`
+ * (plan 7C of sub-project 7), and version 4 the column `open` of `log_entries`, which marks a network entry whose request
+ * has not ended (plan 6D of sub-project 6). Room migrates each earlier version by itself. A released version never
+ * changes, because a phone that holds it could not open it any more: a change of an entity needs a new version and its
+ * migration (`ReleasedSchemaTest` checks this against the released schemas).
  */
 @Database(
     entities = [LogEntryRow::class, SettingRow::class, CredentialRow::class, ConversationRow::class, ConversationIndexRow::class],
-    version = 3,
+    version = 4,
     exportSchema = true,
-    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3)],
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4)],
 )
 abstract class KestrelDatabase : RoomDatabase() {
     abstract fun logDao(): LogDao
