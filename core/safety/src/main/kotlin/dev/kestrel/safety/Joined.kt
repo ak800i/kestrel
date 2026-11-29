@@ -37,32 +37,41 @@ internal class Joined(private val lines: List<ScreenLine>, prepare: (String) -> 
     /** How many visual lines the lines stand on. */
     val visualLineCount: Int = (lines.maxOfOrNull { it.visualLine } ?: -1) + 1
 
-    // For each text, the run of texts that a checksummed number may join it to: the plain texts of one line, and those of
-    // lines that stand right after one another on a visual line when no such line is interactive. Every other text has a
-    // run of its own.
+    // For each text, the run of texts that a checksummed number may join it to ([joins]). Every other text has a run of its
+    // own.
     private val joinRuns = IntArray(slots.size).also { runs ->
         var next = 0
         for (text in slots.indices) {
-            val continued = text > 0 && role(text) == ScreenLine.Role.TEXT && role(text - 1) == ScreenLine.Role.TEXT &&
-                joinable(slots[text - 1].line, slots[text].line)
-            runs[text] = if (continued) runs[text - 1] else next++
+            runs[text] = if (text > 0 && joinable(text - 1, text)) runs[text - 1] else next++
         }
     }
 
-    // Whether texts of the lines [before] and [after], one right after the other, may join: inside one line, or from a
-    // line that is not interactive to the next one, which stands right after it and is not interactive either.
-    private fun joinable(before: Int, after: Int): Boolean =
-        before == after || (after == before + 1 && lines[after].adjacent && !lines[after].interactive && !lines[before].interactive)
+    // Whether the texts [before] and [after], one right after the other in the joined form, may be joined (spec 12.6): two
+    // plain texts inside one line, or on lines that stand right after one another on a visual line when neither is
+    // interactive; or two fields' values on lines that stand right after one another on a visual line.
+    private fun joinable(before: Int, after: Int): Boolean {
+        val from = slots[before].line
+        val to = slots[after].line
+        val next = to == from + 1 && lines[to].adjacent
+        return when {
+            role(before) == ScreenLine.Role.TEXT && role(after) == ScreenLine.Role.TEXT ->
+                from == to || (next && !lines[from].interactive && !lines[to].interactive)
+            role(before) == ScreenLine.Role.VALUE && role(after) == ScreenLine.Role.VALUE -> next
+            else -> false
+        }
+    }
 
     /** The role of [text] on the screen. */
     fun role(text: Int): ScreenLine.Role = lines[slots[text].line].parts[slots[text].part].role
 
     /**
-     * Whether a number that a checksum proves may join the texts [from] and [to] (spec 12.6): both are plain texts that
-     * the screen shows, with only such texts between them, either inside one line (such as a clickable row's texts) or on
-     * lines that stand right after one another on one visual line ([ScreenLine.adjacent]) and are not interactive. So a
-     * column of numbers, a row of tabs or picker cells, a chart's spread axis labels and a field's value never join into
-     * a card, while a card that a row's texts or a row of close texts or OCR boxes splits does.
+     * Whether a number that a checksum proves may join the texts [from] and [to] (spec 12.6), the screen's structure for
+     * it, with only such texts between them: plain texts that the screen shows, inside one line (such as a clickable
+     * row's texts) or on lines that stand right after one another on one visual line ([ScreenLine.adjacent]) and are not
+     * interactive; or fields' values on lines that stand right after one another on one visual line, as a payment form's
+     * fields that each take one group of a card do. So a column of numbers, a row of tabs or picker cells, a chart's
+     * spread axis labels and a field beside a text never join into a card, while a card that a row's texts, a row of
+     * close texts or OCR boxes, or a row of fields splits does.
      */
     fun joins(from: Int, to: Int): Boolean = joinRuns[from] == joinRuns[to]
 

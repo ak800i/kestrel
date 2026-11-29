@@ -104,6 +104,27 @@ class ObservationBuilderTest {
         assertTrue(observation.table.entries.all { it.redacted })
     }
 
+    // Plan 6C's whole-plan review, Minor 1: a card that the owner types into four fields side by side, one group per field
+    // with a hint each, is redacted in every field, and so is American Express's 4-6-5; the fields' gaps are measured by
+    // the fields' own boxes, as the snapshot never asks a field for its text's box.
+    @Test
+    fun aCardTypedIntoFieldsSideBySideIsRedactedInEveryField() {
+        fun observed(vararg groups: String): Observation {
+            val tree = TestTree()
+            tree.add(600, "Card number")
+            groups.forEachIndexed { index, group ->
+                tree.add(800, group, hint = "0000", left = index * 260, right = index * 260 + 240, editable = true, className = "android.widget.EditText")
+            }
+            return ObservationBuilder(Redactor(Vault()), AgentFreeApps(), Quoting.OFF).build(ObservationInput(1, tree.snapshot(), "Shop"))
+        }
+
+        val card = observed("4111", "1111", "1111", "1111")
+        assertEquals(card.text, 4, Regex("value \"\\[CARD_1]\"").findAll(card.text).count())
+        assertEquals(listOf(false, true, true, true, true), card.table.entries.map { it.redacted })
+        val amex = observed("3782", "822463", "10005")
+        assertEquals(amex.text, 3, Regex("value \"\\[CARD_1]\"").findAll(amex.text).count())
+    }
+
     // Re-checks of the seventh to ninth safety fixes, F5, G5 and H5: the observation of a large screen takes linear time,
     // with cards, a known value, codes far from their keywords, rows of one digit per element and a long run of JWT starts
     // in its data, so that the observation's own steps are measured.

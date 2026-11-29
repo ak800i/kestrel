@@ -298,9 +298,33 @@ class RedactorTest {
         // The accepted limit: a card that separate texts split across visual lines is not joined; one text's lines are.
         assertEquals(listOf("4111 1111", "1111 1111"), redactor().screened("4111 1111", "1111 1111"))
         assertEquals("[CARD_1]", redactor().redact("4111 1111\n1111 1111"))
-        // A control's or a field's text never joins one.
+        // A control's text never joins one.
         assertEquals(listOf("4111 1111", "1111 1111"), redactor().screened(listOf("4111 1111", "1111 1111"), { ScreenLine.Role.CONTROL }) { 0 })
-        assertEquals(listOf("4111 1111", "1111 1111"), redactor().screened(listOf("4111 1111", "1111 1111"), { ScreenLine.Role.VALUE }) { 0 })
+    }
+
+    // Plan 6C's whole-plan review, Minor 1: a card that the owner types into fields side by side on one visual line, one
+    // group per field, is one card in every field, while a row of fields of one digit each stays a code, and fields that
+    // stand apart, on other visual lines, or beside a plain text never join.
+    @Test
+    fun aCardTypedIntoFieldsSideBySideIsOneCard() {
+        // Each field's hint "0000" is not shown text, so it never stands between two groups.
+        fun fields(vararg values: String, visual: (Int) -> Int = { 0 }, adjacent: Boolean = true) = values.mapIndexed { index, value ->
+            val parts = listOf(ScreenLine.Part("0000", ScreenLine.Role.ASIDE), ScreenLine.Part(value, ScreenLine.Role.VALUE))
+            ScreenLine(parts, visual(index), interactive = true, adjacent = adjacent && index > 0 && visual(index - 1) == visual(index))
+        }
+        fun shown(lines: List<ScreenLine>) = redactor().screen(lines).lines.map { it.last() }
+
+        assertEquals(List(4) { "[CARD_1]" }, shown(fields("4111", "1111", "1111", "1111")))
+        assertEquals(List(3) { "[CARD_1]" }, shown(fields("3782", "822463", "10005")))
+        assertEquals(List(4) { "[CARD_1]" }, shown(fields("4222", "2222", "2222", "2")))
+        val redactor = redactor()
+        val code = redactor.screen(listOf(ScreenLine(listOf(ScreenLine.Part("Enter the code")), 0)) + fields("4", "8", "2", "1", "9", "3", visual = { 1 }))
+        assertEquals(List(6) { "[OTP_1]" }, code.lines.drop(1).map { it.last() })
+        assertEquals("482193", redactor.vault.valueOf("[OTP_1]"))
+        assertEquals(listOf("4111", "1111", "1111", "1111"), shown(fields("4111", "1111", "1111", "1111", adjacent = false)))
+        assertEquals(listOf("4111", "1111", "1111", "1111"), shown(fields("4111", "1111", "1111", "1111", visual = { it })))
+        val beside = listOf(ScreenLine(listOf(ScreenLine.Part("4111 1111")), 0)) + fields("1111 1111").map { ScreenLine(it.parts, 0, interactive = true, adjacent = true) }
+        assertEquals(listOf("4111 1111", "1111 1111"), redactor().screen(beside).lines.map { it.last() })
     }
 
     // Re-checks of the eighth and ninth safety fixes, G2 and H1: a JMBG that two texts of one visual line split is found,

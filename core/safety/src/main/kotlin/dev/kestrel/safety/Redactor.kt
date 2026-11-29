@@ -16,10 +16,11 @@ import dev.kestrel.commands.text.Normalizer
  * the screen shows in their reading order first, so that a secret that several elements or OCR boxes split is found, and
  * each match maps back to the texts by its position. Each rule says which joints between texts it crosses: an exact
  * value and a table IBAN cross any; a card and a JMBG cross one only between plain texts inside one line, or on lines
- * that stand right after one another on a visual line and are not interactive ([Joined.joins]), with groups of a card's
- * sizes; a token crosses only the joint of a wrapped
- * paragraph; a code crosses none, but a row of fields or texts that show one character each is read as one code
- * ([codeRows]). There is no second rule for a single text: [redact] is the pass over one line of one text.
+ * that stand right after one another on a visual line and are not interactive, or between fields' values on lines that
+ * stand right after one another on a visual line ([Joined.joins]), with groups of a card's sizes; a token crosses only
+ * the joint of a wrapped paragraph; a code crosses none, but a row of fields or texts that show one character each is
+ * read as one code ([codeRows]). There is no second rule for a single text: [redact] is the pass over one line of one
+ * text.
  */
 class Redactor(val vault: Vault) {
     // A secret's range in the joined plain form, its kind, and the value that the vault keeps when the rule knows it.

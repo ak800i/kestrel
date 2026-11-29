@@ -18,8 +18,8 @@ import dev.kestrel.commands.text.Normalizer
  *   start to a group's end with 13 to 19 digits that pass the Luhn check, overlapping windows as one card; a JMBG
  *   ([JMBG]) as 13 digits that its control rule proves, which only the texts of a screen may split. A number joins
  *   several texts only where the screen's structure lets it ([Joined.joins]: plain texts inside one line, or on lines
- *   that stand right after one another and are not interactive) and only when its groups have the sizes of the rule's
- *   groups ([DigitRule.joinedGroups]).
+ *   that stand right after one another and are not interactive; fields' values on lines that stand right after one
+ *   another) and only when its groups have the sizes of the rule's groups ([DigitRule.joinedGroups]).
  * - **A code**, a short group found near a keyword, splits only at one space or dash ([CODE_GAP]), never a line break,
  *   and so does the rule that makes a code part of a longer number ([CODE_CHARS]), because the model reads a code alone
  *   on its line.

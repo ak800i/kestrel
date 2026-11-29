@@ -23,14 +23,16 @@ object TextBounds {
     }
 
     /**
-     * The indices of the [elements] whose text box could change the gap rule's answer: a [wanted] text whose view stands
-     * on one visual line ([ReadingOrder.lines], by the views' boxes) next to the view of another [wanted] text of the same
-     * window, adjacent by [ReadingOrder.adjacent]. A text's box lies inside its view's box and is no taller, so it can
-     * turn an adjacent pair into one that is not, never the other way round: for every other text, its box would change
-     * nothing. A feed's counts, beside icons and words, are no candidates. The candidates come in reading order.
+     * The indices of the [elements] whose text box could change the gap rule's answer: a [wanted] text of an element that
+     * is no field, whose view stands on one visual line ([ReadingOrder.lines], by the views' boxes) next to the view of
+     * another such text of the same window, adjacent by [ReadingOrder.adjacent]. A text's box lies inside its view's box
+     * and is no taller, so it can turn an adjacent pair into one that is not, never the other way round: for every other
+     * text, its box would change nothing. A feed's counts, beside icons and words, are no candidates. A field's gap is
+     * measured by the field's own box, because fields side by side that each take one group of a number are one input
+     * (spec 12.6), while the typed characters fill only the start of each field. The candidates come in reading order.
      */
     fun candidates(elements: List<ScreenElement>): List<Int> {
-        val groups = elements.indices.filter { elements[it].text?.let(::wanted) == true }
+        val groups = elements.indices.filter { !elements[it].editable && elements[it].text?.let(::wanted) == true }
         val found = LinkedHashSet<Int>()
         for (window in groups.groupBy { elements[it].windowId }.values) {
             for (line in ReadingOrder.lines(window) { elements[it].bounds }) {

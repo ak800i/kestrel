@@ -31,7 +31,7 @@ internal class ScreenPass(
      * A line of the pass: an element's line ([element], its index in the snapshot) or an OCR line ([ocr], its index), with
      * its [bounds], which give its place in the reading order, and the box of its text ([textBounds]), which the gap rule
      * measures: an OCR box, or an element's text box ([dev.kestrel.screen.model.ScreenElement.textBounds]), and its own
-     * box when the app gives no text box.
+     * box when the app gives no text box and for a field, which the snapshot never asks for one.
      */
     class Source(val element: Int?, val ocr: Int?, val bounds: IntRect, val textBounds: IntRect = bounds)
 
