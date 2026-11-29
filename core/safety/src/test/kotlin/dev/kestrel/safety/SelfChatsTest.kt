@@ -407,4 +407,16 @@ class SelfChatsTest {
         assertFalse(recognise(mail("to" to "owner@example.com\uFE0F"), active = gmail))
         assertTrue(recognise(mail("to" to "owner@example.com;\u2002<owner@example.com>"), active = gmail))
     }
+
+    // Re-check of the third safety fix, M4: a mailto: link reads its recipients by the one address rule of the recipient
+    // fields: "<…>", ";" and spaces split as there, and a part with a name or another address is no send to the owner.
+    @Test
+    fun aMailtoLinkReadsItsRecipientsByTheOneAddressRule() {
+        assertTrue(SelfChats.mailtoToOwner("mailto:%3Cowner@example.com%3E", settings))
+        assertTrue(SelfChats.mailtoToOwner("mailto:owner@example.com;owner@example.com", settings))
+        assertTrue(SelfChats.mailtoToOwner("mailto:owner@example.com%20owner@example.com?subject=a", settings))
+        assertFalse(SelfChats.mailtoToOwner("mailto:Owner%20%3Cowner@example.com%3E", settings))
+        assertFalse(SelfChats.mailtoToOwner("mailto:owner@example.com;ana@example.com", settings))
+        assertFalse(SelfChats.mailtoToOwner("mailto:owner%E2%80%8B@example.com", settings))
+    }
 }

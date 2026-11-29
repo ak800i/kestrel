@@ -127,7 +127,13 @@ object Normalizer {
         }
     }
 
-    private fun isMark(codePoint: Int): Boolean {
+    /**
+     * Whether [codePoint] is a combining mark (Unicode's Mn, Mc and Me, such as an accent, the underline U+0332 or the
+     * keycap U+20E3 of "4\uFE0F\u20E3"). This is the one rule for a mark: it belongs to the character before it, so the
+     * fold folds it with that character, the plain form ([plain]) adds it to that character, and a number reads a digit
+     * with its marks as the digit ([dev.kestrel.commands.phone.PhoneNumbers.dialable]), as Telecom does.
+     */
+    fun isMark(codePoint: Int): Boolean {
         val type = Character.getType(codePoint)
         return type == Character.NON_SPACING_MARK.toInt() || type == Character.ENCLOSING_MARK.toInt() ||
             type == Character.COMBINING_SPACING_MARK.toInt()
@@ -176,6 +182,17 @@ object Normalizer {
         codePoint == '\n'.code || codePoint == '\r'.code || codePoint == 0x2028 || codePoint == 0x2029
 
     /**
+     * How many characters of [text] the line break that starts at [index] takes: 2 for CR LF, which is one line break,
+     * 1 for any other [isLineBreak] character, and 0 when none starts there. The escaping of screen text and the plain
+     * form read line breaks by it, so that both read CR LF as one.
+     */
+    fun lineBreakAt(text: CharSequence, index: Int): Int = when {
+        index >= text.length || !isLineBreak(text[index].code) -> 0
+        text[index] == '\r' && text.getOrNull(index + 1) == '\n' -> 2
+        else -> 1
+    }
+
+    /**
      * Whether [codePoint] is a dash: Unicode's dash punctuation (Pd, such as "-", the non-breaking hyphen U+2011 and the
      * en dash U+2013) or the minus sign U+2212. This is the one set of dashes, which a phone number and a secret's groups
      * both read.
@@ -209,27 +226,37 @@ object Normalizer {
         !isHidden(char.code) && (Character.isWhitespace(char) || Character.isSpaceChar(char) || char in BLANKS)
 
     /**
-     * [text] as the redactor's patterns read it: without its [isHidden] characters, every [isLineBreak] as "\n", every
-     * other [isSpace] separator as " ", and every [isDash] as "-". [Plain.source] maps a range of it back to [text].
+     * [text] as the redactor's patterns read it: without its [isHidden] characters, every line break ([lineBreakAt], CR LF
+     * as one) as "\n", every other [isSpace] separator as " ", every [isDash] as "-", and every [isMark] as a part of the
+     * character before it, which adds no character of its own. [Plain.source] maps a range of it back to [text]: a
+     * character's range covers its marks, and a supplementary character's two halves share one range.
      */
     fun plain(text: String): Plain {
         val out = StringBuilder(text.length)
         val starts = ArrayList<Int>(text.length)
         val ends = ArrayList<Int>(text.length)
+        // The first plain character of the last code point that was written, whose range a mark after it extends.
+        var last = -1
         var index = 0
         while (index < text.length) {
             val point = text.codePointAt(index)
-            val next = index + Character.charCount(point)
-            if (!isHidden(point)) {
-                when {
-                    isLineBreak(point) -> out.append('\n')
-                    point <= 0xFFFF && isSpace(point.toChar()) -> out.append(' ')
-                    isDash(point) -> out.append('-')
-                    else -> out.appendCodePoint(point)
-                }
-                while (starts.size < out.length) {
-                    starts += index
-                    ends += next
+            val lineBreak = lineBreakAt(text, index)
+            val next = index + if (lineBreak > 0) lineBreak else Character.charCount(point)
+            when {
+                isHidden(point) -> Unit
+                isMark(point) && last >= 0 -> for (at in last until ends.size) ends[at] = next
+                else -> {
+                    last = out.length
+                    when {
+                        lineBreak > 0 -> out.append('\n')
+                        point <= 0xFFFF && isSpace(point.toChar()) -> out.append(' ')
+                        isDash(point) -> out.append('-')
+                        else -> out.appendCodePoint(point)
+                    }
+                    while (starts.size < out.length) {
+                        starts += index
+                        ends += next
+                    }
                 }
             }
             index = next

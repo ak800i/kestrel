@@ -25,8 +25,8 @@ object ScreenText {
     )
 
     /**
-     * `\` becomes `\\`, `"` becomes `\"`, every line break ([Normalizer.isLineBreak]: LF, CR, CR LF, U+2028, U+2029)
-     * becomes `\n` and a tab a space; every other hidden character ([Normalizer.isHidden]: control characters, format
+     * `\` becomes `\\`, `"` becomes `\"`, every line break ([Normalizer.lineBreakAt]: LF, CR, U+2028, U+2029, and CR LF
+     * as one) becomes `\n` and a tab a space; every other hidden character ([Normalizer.isHidden]: control characters, format
      * characters such as the zero-width characters, the bidirectional controls and the Unicode tags, the other
      * default-ignorable code points such as the variation selectors, private-use characters and datamarking's mark) is
      * removed, as the fold removes it.
@@ -36,20 +36,16 @@ object ScreenText {
         var index = 0
         while (index < text.length) {
             val point = text.codePointAt(index)
-            val size = Character.charCount(point)
+            val lineBreak = Normalizer.lineBreakAt(text, index)
             when {
+                lineBreak > 0 -> out.append("\\n")
                 point == '\\'.code -> out.append("\\\\")
                 point == '"'.code -> out.append("\\\"")
-                point == '\r'.code -> {
-                    out.append("\\n")
-                    if (text.getOrNull(index + 1) == '\n') index++
-                }
-                Normalizer.isLineBreak(point) -> out.append("\\n")
                 point == '\t'.code -> out.append(' ')
                 Normalizer.isHidden(point) -> Unit
                 else -> out.appendCodePoint(point)
             }
-            index += size
+            index += if (lineBreak > 0) lineBreak else Character.charCount(point)
         }
         return out.toString()
     }

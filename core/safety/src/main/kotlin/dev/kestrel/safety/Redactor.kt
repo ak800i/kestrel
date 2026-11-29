@@ -3,22 +3,35 @@ package dev.kestrel.safety
 import dev.kestrel.commands.text.Normalizer
 
 /**
- * What may stand between the digits or letters of a secret's groups: a separator of [Normalizer.isSpace], the one set of
- * the fold and of datamarking (a space of any width, such as Android's no-break, narrow or thin space, review 5A-4 Minor
- * 2, the blanks and a line break), or a dash of [Normalizer.isDash], the one set of dashes (such as the non-breaking
- * hyphen U+2011). The redactor and the questions' hiding of vault values find their patterns in the text's plain form
- * ([Normalizer.plain]: without hidden characters, a line break as "\n", every other separator as " " and every dash as
- * "-") and replace what they find in the text itself, hidden characters inside it included. A line break joins a
- * secret's groups, but never makes a code part of a longer number ([NUMBER_GAPS]), because the model reads two lines.
+ * The one gap rule of a number (review of plan 6C, re-checks 2 and 3): what may stand between the digits or letters of a
+ * secret's groups, and between a code and a digit beside it that makes the code part of a longer number. It is a space
+ * of any width ([Normalizer.isSpace], such as Android's no-break, narrow or thin space, review 5A-4 Minor 2, and the
+ * blanks) or a dash ([Normalizer.isDash], such as the non-breaking hyphen U+2011), and never a line break, because the
+ * model reads two lines. The redactor and the questions' hiding of vault values find their patterns in the text's plain
+ * form ([Normalizer.plain]: without hidden characters, each mark with its character, a line break as "\n", every other
+ * separator as " " and every dash as "-") and replace what they find in the text itself, hidden characters and marks
+ * inside it included.
  */
 internal object Gaps {
-    const val SPACE = "[ \n]"
-    const val GAP = "[ \n-]"
+    /** The gaps of the plain form. */
+    val CHARS: Set<Char> = setOf(' ', '-')
 
-    /** What may stand between a code and a digit beside it, so that the code is part of a longer number: never a line break. */
-    val NUMBER_GAPS = setOf(' ', '-')
+    /** A gap in a pattern. */
+    val GAP: String = CHARS.joinToString("", prefix = "[", postfix = "]")
 
-    fun isGap(char: Char): Boolean = Normalizer.isSpace(char) || Normalizer.isDash(char.code)
+    /** The gap between an IBAN's groups, which a dash never splits. */
+    const val SPACE = " "
+
+    /**
+     * The pattern that finds [value] in a text's plain form, with or without a gap between its code points, and without
+     * letter case: the value's own plain form without its gaps, read by code point, so that a supplementary character,
+     * such as an emoji in a password, is never split into its halves. Null for a value without any other character.
+     */
+    fun valuePattern(value: String): Regex? {
+        val points = Normalizer.plain(value).text.codePoints().filter { point -> point != '\n'.code && CHARS.none { it.code == point } }.toArray()
+        if (points.isEmpty()) return null
+        return Regex(points.joinToString("$GAP?") { Regex.escape(String(Character.toChars(it))) }, RegexOption.IGNORE_CASE)
+    }
 
     /** [text] with each match of [pattern] in its plain form replaced by [with] of the text that the match covers. */
     fun replace(text: String, pattern: Regex, with: (String) -> String): String {
@@ -180,7 +193,7 @@ class Redactor(val vault: Vault) {
 
     /**
      * Whether the digits at [range] are part of a longer number, such as a phone number: a "+" before them, or another
-     * digit across one space or dash on either side (review 2 M4), never across a line break ([Gaps.NUMBER_GAPS]).
+     * digit across one gap on either side (review 2 M4), by the one gap rule of [Gaps], which a code's groups use too.
      */
     private fun inNumber(text: String, range: IntRange): Boolean {
         fun at(index: Int) = text.getOrNull(index)
@@ -202,8 +215,8 @@ class Redactor(val vault: Vault) {
         const val NEAR = 40
 
         const val SPACE = Gaps.SPACE
-        const val GAP = Gaps.GAP
-        val GAPS = Gaps.NUMBER_GAPS
+        val GAP = Gaps.GAP
+        val GAPS = Gaps.CHARS
         val KEYWORDS = setOf("code", "codes", "kod", "kodovi", "sifra", "pin", "otp", "verification", "verifikacioni", "lozinka", "password")
         // Up to three groups ("12 34 56"); a longer number, such as a phone number, has more than 8 digits (review 2-2 New 3).
         val CODE = Regex("(?<![0-9A-Za-z])[0-9]{1,8}(?:$GAP[0-9]{1,8}){0,2}(?![0-9A-Za-z])")

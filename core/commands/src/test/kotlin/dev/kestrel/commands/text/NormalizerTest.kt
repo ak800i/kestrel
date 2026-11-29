@@ -189,6 +189,24 @@ class NormalizerTest {
         assertFalse(Normalizer.isLineBreak(' '.code))
     }
 
+    // Re-check of the third safety fix, M1 and M2: CR LF is one line break, as the escaping writes it, and a combining mark
+    // belongs to the character before it, in the plain form and in the fold alike.
+    @Test
+    fun crLfIsOneLineBreakAndAMarkBelongsToItsCharacter() {
+        val crLf = Normalizer.plain("a\r\nb\rc")
+        assertEquals("a\nb\nc", crLf.text)
+        assertEquals(1 until 3, crLf.source(1..1))
+        assertEquals(listOf(2, 1, 0), listOf(Normalizer.lineBreakAt("\r\n", 0), Normalizer.lineBreakAt("\n", 0), Normalizer.lineBreakAt("a", 0)))
+        val keycaps = "4\uFE0F\u20E38\u0332"
+        val plain = Normalizer.plain(keycaps)
+        assertEquals("48", plain.text)
+        assertEquals(0 until 3, plain.source(0..0))
+        assertEquals(keycaps, keycaps.substring(plain.source(0..1)))
+        assertEquals(listOf("112"), Normalizer.words("1\uFE0F\u20E31\uFE0F\u20E32\uFE0F\u20E3"))
+        assertEquals(listOf("112"), Normalizer.words("1\u03321\u03322\u0332"))
+        assertTrue(listOf(0x20E3, 0x0332, 0x0301, 0x0903).all(Normalizer::isMark))
+    }
+
     @Test
     fun aDecimalDigitOfAnyScriptIsItsAsciiDigit() {
         val ones = listOf(0x31, 0x661, 0x6F1, 0x967, 0xFF11, 0x1D7CF)

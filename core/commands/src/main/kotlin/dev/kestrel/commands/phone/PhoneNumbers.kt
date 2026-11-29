@@ -96,20 +96,27 @@ object PhoneNumbers {
      * of a number that Kestrel dials or checks, a contact's stored number and a number that the screen shows alike. A
      * decimal digit of any script becomes its ASCII digit ([Normalizer.asciiDigit]), and a full-width "＋", "＊" or "＃" its
      * ASCII sign; spaces ([Normalizer.isSpace]), hidden characters ([Normalizer.isHidden], such as bidirectional marks and
-     * zero-width spaces), dashes of any kind, the minus sign, dots, slashes and brackets are separators and go. An
+     * zero-width spaces), dashes of any kind, the minus sign, dots, slashes and brackets are separators and go, and a
+     * combining mark ([Normalizer.isMark], such as the keycap of "1\uFE0F\u20E3" or the underline U+0332) after a digit or
+     * a sign belongs to it, as Telecom reads it, while a mark anywhere else makes no number. An
      * extension ("ext.", "x") and the letter "p" become a pause, and "w" a wait, so that the phone app dials the main number
      * and sends the rest itself. Null for anything else, such as the letters of a word, a ":" or another sign, so that
      * "08:15", "17 Nov" and "Ana 112" are no number, and Kestrel never turns them into one.
      */
     fun dialable(stored: String): String? {
         val number = StringBuilder()
+        // Whether the last character that was read is a digit or a sign, whose marks belong to it.
+        var marked = false
         var index = 0
         while (index < stored.length) {
             val point = Normalizer.halfWidth(stored.codePointAt(index))
             val size = Character.charCount(stored.codePointAt(index))
             val digit = Normalizer.asciiDigit(point)
+            val sign = point == '+'.code || point == '*'.code || point == '#'.code
             when {
-                Normalizer.isHidden(point) || isSeparator(point) -> Unit
+                Normalizer.isHidden(point) -> Unit
+                Normalizer.isMark(point) -> if (!marked) return null
+                isSeparator(point) -> Unit
                 digit != null -> number.append(digit)
                 Character.isLetter(point) -> {
                     val word = StringBuilder()
@@ -124,6 +131,7 @@ object PhoneNumbers {
                         else -> return null
                     }
                     index = end
+                    marked = false
                     continue
                 }
                 point == '+'.code -> if (number.isEmpty()) number.append('+') else return null
@@ -132,6 +140,7 @@ object PhoneNumbers {
                 point == ';'.code -> if (number.isNotEmpty()) number.append(';') else return null
                 else -> return null
             }
+            if (!Normalizer.isHidden(point) && !Normalizer.isMark(point)) marked = digit != null || sign
             index += size
         }
         return number.toString().takeIf { text -> text.any { it in '0'..'9' } }

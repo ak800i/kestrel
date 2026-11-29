@@ -124,18 +124,34 @@ class RedactorTest {
         assertEquals("Again [OTP_1]", redactor.redact("Again 482\u3164913"))
     }
 
-    // Re-check of the second safety fix, I1: a line break joins a secret's groups, but a code on its own line is never
-    // part of the number on the next line, because the model reads two lines.
+    // Re-checks of the second and third safety fixes, I1: one gap rule for a number, which a code's groups and the gap to
+    // a neighbouring number share, and a line break is never a gap, because the model reads two lines.
     @Test
-    fun aCodeOnItsOwnLineIsRedactedAndACardAcrossLinesToo() {
+    fun aLineBreakIsNeverAGapSoACodeOnItsOwnLineIsRedacted() {
         val redactor = redactor()
 
         assertEquals("Your code: [OTP_1]\n0641234567", redactor.redact("Your code: 482193\n0641234567"))
         assertEquals("Call 0641234567\n[OTP_2] is your code", redactor.redact("Call 0641234567\n4821 is your code"))
         assertEquals("Call 0641234567\u2028[OTP_3] is your code", redactor.redact("Call 0641234567\u20287731 is your code"))
-        assertEquals("Card [CARD_1]", redactor.redact("Card 4111 1111\n1111 1111"))
-        // A space or a dash still makes a code part of a phone number.
+        // The code is its own placeholder, never joined to the line after it; a short number there near the keyword is a
+        // code of its own, as before.
+        assertEquals("Your code:\n[OTP_1]\n[OTP_2] Bank", redactor().redact("Your code:\n551903\n2026 Bank"))
+        assertEquals("Code [OTP_1]\n[OTP_2] ref", redactor().redact("Code 9024\n1234567 ref"))
+        assertEquals("Kod: [OTP_1]\n30.11.[OTP_2]", redactor().redact("Kod: 613822\n30.11.2026"))
+        assertEquals("Code:\r\n[OTP_1]\r\n[OTP_2]", redactor().redact("Code:\r\n702315\r\n2026"))
+        // A line break ends a card's groups too; a space or a dash still makes a code part of a phone number.
+        assertEquals("Card 4111 1111\n1111 1111", redactor.redact("Card 4111 1111\n1111 1111"))
         assertEquals("Call 064 123 4567 for your code", redactor.redact("Call 064 123 4567 for your code"))
+    }
+
+    // Re-check of the third safety fix, M2: a combining mark belongs to the digit before it, as the model reads it.
+    @Test
+    fun aKeycapOrAnUnderlineOnEachDigitHidesNothing() {
+        val redactor = redactor()
+
+        assertEquals("Your code: [OTP_1]", redactor.redact("Your code: 4\uFE0F\u20E38\uFE0F\u20E32\uFE0F\u20E31\uFE0F\u20E3"))
+        assertEquals("Code [OTP_2]", redactor.redact("Code 7\u03327\u03323\u03321\u0332"))
+        assertEquals("Card [CARD_1]", redactor.redact("Card 4\u20E3111 1111 1111 1111\u0332"))
     }
 
     // Re-check of the second safety fix, M1 and M4: a default-ignorable mark renders as nothing, and every dash is a gap.
