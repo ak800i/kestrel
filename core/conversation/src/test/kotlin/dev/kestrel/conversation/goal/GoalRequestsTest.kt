@@ -13,7 +13,9 @@ import dev.kestrel.agent.goal.SteerChannel
 import dev.kestrel.agent.observe.Quoting
 import dev.kestrel.conversation.ConversationTexts
 import dev.kestrel.conversation.context.ContextBlock
+import dev.kestrel.conversation.model.AppUse
 import dev.kestrel.conversation.model.CommandRecord
+import dev.kestrel.conversation.model.DataNote
 import dev.kestrel.conversation.model.ConversationId
 import dev.kestrel.conversation.model.InputChannel
 import dev.kestrel.conversation.model.LineKind
@@ -74,17 +76,22 @@ class GoalRequestsTest {
         assertNull(request.resume)
     }
 
-    // The block's untrusted texts, without marks, go with the request for the record of a run (spec 16.5); its owner's
-    // words never do.
+    // Only the untrusted texts that the block quotes go with the request, without marks or escapes, for the record of a
+    // run (spec 16.5): a data note's values, a ledger line's quoted labels and the apps; never the owner's words, Kestrel's
+    // own sentences or the model's earlier words, such as its question and its answer.
     @Test
-    fun aLaterCommandCarriesTheBlocksUntrustedTextsButNotTheOwnersWords() {
+    fun aLaterCommandCarriesOnlyTheUntrustedTextsThatTheBlockQuotes() {
         val second = CommandRecord(2, 0, InputChannel.TEXT, "And to Marko")
+        val record = earlier.copy(
+            data = listOf(DataNote("list_sms", 2, "from: \"Mila \\\"M\\\" Jović\" · body: \"Gate\\n4410\"", items = 1)),
+            apps = listOf(AppUse("Viber", "com.viber.voip")),
+            ledger = listOf("turned on \"Wi-Fi hotspot\"", "sent the message to Ana"),
+            lines = earlier.lines + RecordLine(LineKind.KESTREL_SAID, "The code is \"7\""),
+        )
         for (quoting in listOf(Quoting.OFF, Quoting(marked = true))) {
-            val request = GoalRequests.request(plan(second, listOf(earlier), text = "And to Marko"), "task-2-0a1b2c3d", emptySet(), ContextBlock.BUDGET, quoting)
+            val request = GoalRequests.request(plan(second, listOf(record), text = "And to Marko"), "task-2-0a1b2c3d", emptySet(), ContextBlock.BUDGET, quoting)
 
-            val quoted = request.conversationQuoted.joinToString("\n")
-            assertTrue(quoted, "Which Ana?" in quoted && "Sent." in quoted)
-            assertTrue(quoted, listOf("Send Ana the photo", "Ana Jović", "and Mila too", Quoting.MARK.toString()).none { it in quoted })
+            assertEquals(setOf("Mila \"M\" Jović", "Gate\n4410", "Viber", "Wi-Fi hotspot"), request.conversationQuoted.toSet())
         }
     }
 

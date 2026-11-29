@@ -21,12 +21,15 @@ import kotlinx.serialization.json.JsonPrimitive
  * maker's request, which the reply's value must match as the model wrote them. Marks exist only in what goes to the
  * model: a marked text that leaves a request for the owner, the activity log, a record or memory goes through [unmarked].
  *
- * So the texts that it quotes are exactly the untrusted texts of a request, which the evaluation's record of a run reads
- * as the texts that the model read (spec 16.5). A run's quoting is [collecting] into its own [QuotedTexts], which keeps
- * each quoted text until a text that goes to the model holds it; the owner's words, Kestrel's own sentences and a result
- * line's own words never go through it, so they are never read.
+ * It also tells the evaluation's record of a run which texts the model read as untrusted (spec 16.5). A run's quoting is
+ * [collecting] into its own [QuotedTexts], which keeps each untrusted text that it quotes until a text that goes to the
+ * model holds it as a whole unit. [quote], [quoteWhole], [bare] and [untrusted] quote untrusted texts. A line that
+ * Kestrel or the model wrote, such as a record's ledger line, its answer or a checklist's item, is data too and goes
+ * through [quoteWritten], which quotes and marks it in the same way but keeps only the untrusted texts that Kestrel's own
+ * line quotes inside it. The owner's words, Kestrel's own sentences and a result line's own words never go through it,
+ * so none of them is ever read.
  */
-class Quoting private constructor(val marked: Boolean, private val quoted: QuotedTexts?) {
+class Quoting private constructor(val marked: Boolean, private val collector: QuotedTexts?) {
     constructor(marked: Boolean) : this(marked, null)
 
     /** This quoting, which also keeps each text that it quotes in [into]. */
@@ -39,16 +42,32 @@ class Quoting private constructor(val marked: Boolean, private val quoted: Quote
     fun untrusted(text: String, limit: Int, redact: (String) -> String): String = quote(redact(clean(text)), limit)
 
     /** Untrusted text that needs no redaction or was redacted already: cleaned, cut at [limit], escaped, marked and quoted. */
-    fun quote(text: String, limit: Int): String = shown(ScreenText.quote(clean(text), limit))
+    fun quote(text: String, limit: Int): String = "\"" + untrustedUnit(ScreenText.cut(clean(text), limit), quoted = true) + "\""
 
-    /** As [quote], but never cut: Kestrel's notes of what it did, which a cut could make wrong (`ScreenText.quoteWhole`). */
-    fun quoteWhole(text: String): String = shown(ScreenText.quoteWhole(clean(text)))
+    /** As [quote], but never cut: an untrusted text that a cut could make wrong, such as a screen's title in a routine. */
+    fun quoteWhole(text: String): String = "\"" + untrustedUnit(clean(text), quoted = true) + "\""
 
     /** As [quote] without the quotes, for an app's label, which a header and a result line escape without quotes. */
-    fun bare(text: String, limit: Int): String = shown(ScreenText.bare(clean(text), limit))
+    fun bare(text: String, limit: Int): String = untrustedUnit(ScreenText.cut(clean(text), limit), quoted = false)
 
-    // An untrusted text, quoted and escaped, as it goes into a request: marked, and kept by the collector.
-    private fun shown(escaped: String): String = mark(escaped).also { quoted?.add(it, escaped) }
+    /**
+     * A line that [by] wrote, quoted as data exactly as [quote] quotes it when [limit] is set and as [quoteWhole] does when
+     * it is null: cleaned, cut, escaped, marked and quoted. Kestrel's line puts each untrusted text that it holds in quotes,
+     * so only those texts are kept as untrusted; nothing of a line of the model's is (spec 16.5).
+     */
+    fun quoteWritten(text: String, limit: Int?, by: WrittenBy): String {
+        val cut = clean(text).let { if (limit == null) it else ScreenText.cut(it, limit) }
+        val inner = mark(ScreenText.escape(cut))
+        if (by == WrittenBy.KESTREL) {
+            collector?.add(inner, quoted = true, texts = Quotes.parts(cut).filter { it.quoted }.map { ScreenText.unescape(it.text) })
+        }
+        return "\"" + inner + "\""
+    }
+
+    // An untrusted text that is cut already, as it goes into a request: escaped and marked, and kept by the collector as the
+    // text that Kestrel quoted, before the escaping, inside quotes when it is [quoted].
+    private fun untrustedUnit(cut: String, quoted: Boolean): String =
+        mark(ScreenText.escape(cut)).also { collector?.add(it, quoted, listOf(cut)) }
 
     /**
      * [text] with each [MARK] as one space when marking is on: the form of a marked text outside a request. A mark stands
@@ -70,26 +89,10 @@ class Quoting private constructor(val marked: Boolean, private val quoted: Quote
      * run of separators inside its quotes as one [MARK] when marking is on, by the rule of every other quoted text. Its
      * words outside the quotes, such as `id`, are Kestrel's own, and it is never escaped again.
      */
-    fun markQuoted(shown: String): String {
-        val out = StringBuilder(shown.length)
-        var start = 0
-        var quoted = false
-        var escaped = false
-        shown.forEachIndexed { index, char ->
-            when {
-                escaped -> escaped = false
-                char == '\\' -> escaped = true
-                char == '"' -> {
-                    out.append(segment(shown.substring(start, index), quoted)).append('"')
-                    quoted = !quoted
-                    start = index + 1
-                }
-            }
-        }
-        return out.append(segment(shown.substring(start), quoted)).toString()
+    fun markQuoted(shown: String): String = Quotes.parts(shown).joinToString("") { part ->
+        if (!part.quoted) part.text
+        else "\"" + mark(part.text).also { collector?.add(it, quoted = true, texts = listOf(ScreenText.unescape(part.text))) } + if (part.closed) "\"" else ""
     }
-
-    private fun segment(text: String, quoted: Boolean): String = if (quoted) shown(text) else text
 
     private fun unmarkedJson(element: JsonElement): JsonElement = when (element) {
         is JsonObject -> JsonObject(element.mapValues { (_, value) -> unmarkedJson(value) })
@@ -110,11 +113,11 @@ class Quoting private constructor(val marked: Boolean, private val quoted: Quote
         return out.toString()
     }
 
-    override fun equals(other: Any?): Boolean = other is Quoting && other.marked == marked && other.quoted === quoted
+    override fun equals(other: Any?): Boolean = other is Quoting && other.marked == marked && other.collector === collector
 
     override fun hashCode(): Int = marked.hashCode()
 
-    override fun toString(): String = "Quoting(marked=$marked, collecting=${quoted != null})"
+    override fun toString(): String = "Quoting(marked=$marked, collecting=${collector != null})"
 
     companion object {
         /** Datamarking's mark, U+02C6 MODIFIER LETTER CIRCUMFLEX ACCENT, a hidden character that the safety check's fold deletes. */

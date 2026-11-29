@@ -10,6 +10,7 @@ import dev.kestrel.agent.goal.ResumeNote
 import dev.kestrel.agent.goal.Steer
 import dev.kestrel.agent.memory.MemoryContext
 import dev.kestrel.agent.observe.Quoting
+import dev.kestrel.agent.observe.WrittenBy
 import dev.kestrel.safety.Redactor
 import dev.kestrel.safety.TaskAllowance
 
@@ -75,12 +76,12 @@ internal object TaskText {
     // Kestrel's notes of what it did, each quoted whole, because a cut note could name fewer recipients than it reached.
     private fun doneLine(done: List<String>, quoting: Quoting): String =
         if (done.isEmpty()) "What Kestrel did so far: nothing yet."
-        else "What Kestrel did so far, in its own notes: " + done.joinToString(" · ") { quoting.quoteWhole(it) }
+        else "What Kestrel did so far, in its own notes: " + done.joinToString(" · ") { quoting.quoteWritten(it, null, WrittenBy.KESTREL) }
 
     // A checklist of more than 20 items names only its open items, at most 20, and counts its closed ones as a records
     // block does; they stay as they are and need no id from the model (design 7.2 and 8.3 of sub-project 7).
     private fun checklistLine(checklist: Checklist, quoting: Quoting): String {
-        fun named(items: List<ChecklistItem>) = items.joinToString(" · ") { "${it.id} [${it.state.wire}] ${quoting.quote(it.text, ChecklistRules.TEXT_LIMIT)}" }
+        fun named(items: List<ChecklistItem>) = items.joinToString(" · ") { "${it.id} [${it.state.wire}] ${quoting.quoteWritten(it.text, ChecklistRules.TEXT_LIMIT, WrittenBy.MODEL)}" }
         if (checklist.items.size <= ChecklistRules.MAX_ITEMS) return "Its checklist: " + named(checklist.items)
         return "Its checklist: ${ChecklistText.closed(checklist)}; open: " + named(checklist.open).ifEmpty { "none" }
     }

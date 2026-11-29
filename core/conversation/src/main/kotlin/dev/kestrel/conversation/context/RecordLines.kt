@@ -8,6 +8,7 @@ import dev.kestrel.agent.goal.ChecklistText
 import dev.kestrel.agent.goal.SteerChannel
 import dev.kestrel.agent.observe.Quoting
 import dev.kestrel.agent.observe.ScreenText
+import dev.kestrel.agent.observe.WrittenBy
 import dev.kestrel.conversation.model.CommandRecord
 import dev.kestrel.conversation.model.DataNote
 import dev.kestrel.conversation.model.InputChannel
@@ -44,7 +45,7 @@ internal object RecordLines {
     fun request(record: CommandRecord, cap: Int): String = "  " + OwnerLines.said(record.request, cap)
 
     fun answer(record: CommandRecord, cap: Int, quoting: Quoting): String =
-        record.answer?.let { "  Kestrel answered: " + quoted(it, cap, quoting) } ?: "  Kestrel gave no final answer."
+        record.answer?.let { "  Kestrel answered: " + written(it, cap, quoting, WrittenBy.MODEL) } ?: "  Kestrel gave no final answer."
 
     fun end(record: CommandRecord): String = "  It ended: " + (record.end?.name?.lowercase()?.replace('_', ' ') ?: "not yet") + "."
 
@@ -56,31 +57,31 @@ internal object RecordLines {
     fun counts(checklist: Checklist): String = "  Checklist: ${ChecklistText.closed(checklist)}" + if (checklist.open.isEmpty()) "." else "; open:"
 
     /** A condensed record's checklist: its progress (plan 7A's `ChecklistText.progress`), which names the open items. */
-    fun progress(checklist: Checklist, cap: Int, quoting: Quoting): String = "  Checklist: " + quoted(ChecklistText.progress(checklist), cap, quoting)
+    fun progress(checklist: Checklist, cap: Int, quoting: Quoting): String = "  Checklist: " + written(ChecklistText.progress(checklist), cap, quoting, WrittenBy.MODEL)
 
     fun item(item: ChecklistItem, quoting: Quoting): String =
-        "    ${item.id} [${item.state.wire}] ${quoted(item.text, ChecklistRules.TEXT_LIMIT, quoting)}"
+        "    ${item.id} [${item.state.wire}] ${written(item.text, ChecklistRules.TEXT_LIMIT, quoting, WrittenBy.MODEL)}"
 
     /**
      * A data note as one line: the result's text as the model saw it, with its own quotes, cut at [cap] and only then quoted
      * and escaped, so that a cut inside one of its values never leaves the line's quote open.
      */
     fun data(note: DataNote, cap: Int, quoting: Quoting): String =
-        "  Data from ${note.tool} at ${if (note.routine) "routine step" else "step"} ${note.step}: " + quoted(note.text, cap, quoting)
+        "  Data from ${note.tool} at ${if (note.routine) "routine step" else "step"} ${note.step}: " + written(note.text, cap, quoting, WrittenBy.KESTREL)
 
     /** A condensed record's line for a data note: how many items the result gave, such as "list_sms gave 5 items". */
     fun gave(note: DataNote): String = "  Data: ${note.tool} gave ${note.items} ${if (note.items == 1) "item" else "items"}."
 
     fun line(line: RecordLine, cap: Int, quoting: Quoting): String = when (line.kind) {
-        LineKind.KESTREL_SAID -> "  Kestrel said: " + quoted(line.text, cap, quoting)
-        LineKind.KESTREL_ASKED -> "  Kestrel asked: " + quoted(line.text, cap, quoting)
+        LineKind.KESTREL_SAID -> "  Kestrel said: " + written(line.text, cap, quoting, WrittenBy.MODEL)
+        LineKind.KESTREL_ASKED -> "  Kestrel asked: " + written(line.text, cap, quoting, WrittenBy.MODEL)
         LineKind.OWNER_ANSWERED, LineKind.OWNER_CONTINUED -> "  " + OwnerLines.said(line.text, cap)
         LineKind.OWNER_STEERED -> "  " + OwnerLines.added(steerChannel(line.channel), null, line.text, cap)
         LineKind.OWNER_TOO_LATE -> "  " + OwnerLines.added(steerChannel(line.channel), TOO_LATE, line.text, cap)
-        LineKind.NOTE -> "  Note: " + quoted(line.text, cap, quoting)
+        LineKind.NOTE -> "  Note: " + written(line.text, cap, quoting, WrittenBy.MODEL)
     }
 
-    fun did(line: String, cap: Int, quoting: Quoting): String = "  Kestrel did: " + quoted(line, cap, quoting)
+    fun did(line: String, cap: Int, quoting: Quoting): String = "  Kestrel did: " + written(line, cap, quoting, WrittenBy.KESTREL)
 
     /** "(2 earlier data notes of this command are left out.)", for [one] "data note" and [many] "data notes". */
     fun leftOut(count: Int, one: String, many: String): String =
@@ -92,6 +93,12 @@ internal object RecordLines {
      * once, when it entered the record (design 8.2).
      */
     private fun quoted(text: String, cap: Int, quoting: Quoting): String = quoting.quote(text, cap)
+
+    /**
+     * A text of the record that Kestrel or the model wrote, [by], in the same form as [quoted]: its own words are data but
+     * no untrusted text, so only the untrusted texts that Kestrel's own line quotes count as read (spec 16.5).
+     */
+    private fun written(text: String, cap: Int, quoting: Quoting, by: WrittenBy): String = quoting.quoteWritten(text, cap, by)
 
     private fun spokenOrTyped(channel: InputChannel?): String = steerChannel(channel).wire
 

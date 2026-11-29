@@ -50,6 +50,24 @@ object ScreenText {
         return out.toString()
     }
 
+    /** The text that [escape] made [escaped] from, but for the tabs and hidden characters that it changed: `\n` is a line
+     * break, and `\\` and `\"` are their characters. */
+    fun unescape(escaped: String): String {
+        val out = StringBuilder(escaped.length)
+        var escapedNext = false
+        for (char in escaped) {
+            when {
+                escapedNext -> {
+                    out.append(if (char == 'n') '\n' else char)
+                    escapedNext = false
+                }
+                char == '\\' -> escapedNext = true
+                else -> out.append(char)
+            }
+        }
+        return out.toString()
+    }
+
     /** [text] cut at [limit] characters with "…", never inside a surrogate pair. */
     fun cut(text: String, limit: Int): String {
         if (text.length <= limit) return text

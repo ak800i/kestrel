@@ -1,6 +1,15 @@
 package dev.kestrel.agent
 
+import dev.kestrel.agent.goal.Checklist
+import dev.kestrel.agent.goal.ChecklistItem
+import dev.kestrel.agent.goal.ItemState
+import dev.kestrel.agent.goal.ResumeCause
+import dev.kestrel.agent.goal.ResumeNote
 import dev.kestrel.agent.loop.Outcome
+import dev.kestrel.agent.loop.Redacted
+import dev.kestrel.agent.observe.QuotedTexts
+import dev.kestrel.agent.observe.Quoting
+import dev.kestrel.agent.observe.WrittenBy
 import dev.kestrel.agent.port.ActionOutcome
 import dev.kestrel.agent.port.ConfirmEnd
 import dev.kestrel.agent.port.DataField
@@ -126,6 +135,45 @@ class StepPathTest {
                 ),
                 report.path,
             )
+        }
+    }
+
+    // A resumed goal's and a later command's lines of Kestrel's own and of the model's are data but no untrusted text: only
+    // the labels that Kestrel's ledger quotes and the untrusted texts of the records block are read (spec 16.5).
+    @Test
+    fun aResumedGoalAndALaterCommandReadOnlyTheUntrustedTextsThatTheirLinesQuote() = runTest {
+        val ledger = listOf("turned on \"Wi-Fi hotspot\"", "sent the message to Ana")
+        val checklist = Checklist(listOf(ChecklistItem("c1", "Find the gate code", ItemState.DOING)))
+        for (marked in listOf(false, true)) {
+            // A records block as GoalRequests quotes one: Kestrel's ledger line and the model's answer.
+            val quoted = QuotedTexts()
+            val quoting = Quoting(marked).collecting(quoted)
+            val block = listOf(
+                TaskRequest.CONVERSATION_HEADER,
+                "  Kestrel did: " + quoting.quoteWritten(ledger[0], 200, WrittenBy.KESTREL),
+                "  Kestrel did: " + quoting.quoteWritten(ledger[1], 200, WrittenBy.KESTREL),
+                "  Kestrel answered: " + quoting.quoteWritten("Sent the gate code.", 400, WrittenBy.MODEL),
+            ).joinToString("\n")
+            val later = TaskRequest(Harness.ID, "And tell Mila", conversation = Redacted.kestrel(block), conversationQuoted = quoted.sent(block))
+            val resumed = TaskRequest(Harness.ID, "Tell Ana", checklist = checklist, resume = ResumeNote(ResumeCause.INTERRUPTION, ledger))
+
+            for (request in listOf(later, resumed)) {
+                val harness = Harness(Screens.chat("Ana Petrović", "See you at five"), listOf(
+                    type("sent the message", "typing_screen_text"),
+                    type("Wi-Fi hotspot", "typing_screen_text"),
+                    type("gate code", "typing_screen_text"),
+                ))
+                harness.settings = harness.settings.copy(datamarking = marked)
+                harness.owner.confirms += listOf(ConfirmEnd.YES, ConfirmEnd.YES, ConfirmEnd.NO)
+
+                val report = harness.run(request)
+
+                assertEquals(
+                    "marked=$marked resumed=${request.resume != null}",
+                    listOf(TypedSource.NEITHER, TypedSource.SCREEN, TypedSource.NEITHER),
+                    report.path.map { it.typed },
+                )
+            }
         }
     }
 

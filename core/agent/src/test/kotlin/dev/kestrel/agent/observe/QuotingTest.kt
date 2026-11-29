@@ -94,20 +94,42 @@ class QuotingTest {
         assertEquals(arguments, Quoting.OFF.unmarkedArguments(arguments))
     }
 
-    // A quoted text is read only once a text that goes to the model holds it, as it stands there (spec 16.5).
+    // A quoted text is read only once a text that goes to the model holds it as one whole unit, as the marks see it: a
+    // quoted text as a whole quote, an app's label outside every quote, never inside the owner's quoted words. What is read
+    // is the text as Kestrel quoted it, before the escaping, so that no escape joins two words (spec 16.5).
     @Test
-    fun aCollectingQuotingKeepsEachQuotedTextUntilASentTextHoldsIt() {
+    fun aCollectingQuotingKeepsEachQuotedTextUntilASentTextHoldsItAsAWholeUnit() {
         for (mode in listOf(Quoting.OFF, on)) {
             val quoted = QuotedTexts()
             val quoting = mode.collecting(quoted)
-            val label = quoting.quote("Send  now", 80)
+            val label = quoting.quote("Say \"hi\"\nto  Ana", 80)
             quoting.quote("left out", 80)
-            val app = quoting.bare("Kestrel fixtures", 80)
+            val app = quoting.bare("Photos", 80)
             val recorded = quoting.markQuoted("id \"Open it\"")
 
-            assertEquals(listOf("\"Send  now\"", "Kestrel fixtures"), quoted.sent("The owner said: \"x\"\n[1] $label in $app"))
+            assertEquals(emptyList<String>(), quoted.sent("The owner said: \"show my Photos\"\nThe owner said: \"left\""))
+            assertEquals(listOf("Say \"hi\"\nto  Ana", "Photos"), quoted.sent("The owner said: \"x\"\n[1] $label in $app"))
             assertEquals(listOf("Open it"), quoted.sent("Recorded: $recorded"))
             assertEquals(emptyList<String>(), quoted.sent("[1] $label"))
+        }
+    }
+
+    // A line that Kestrel or the model wrote is quoted as data, as an untrusted text is, but only the untrusted texts that
+    // Kestrel's own line quotes inside it are read, and nothing of the model's words (spec 16.5).
+    @Test
+    fun aWrittenLineIsQuotedAsDataButOnlyTheUntrustedTextsThatKestrelQuotesInItAreRead() {
+        for (mode in listOf(Quoting.OFF, on)) {
+            val quoted = QuotedTexts()
+            val quoting = mode.collecting(quoted)
+            val did = "turned on \"Wi-Fi \\\"5G\\\" hotspot\" and sent the message to Ana"
+            val kestrel = quoting.quoteWritten(did, 200, WrittenBy.KESTREL)
+            val model = quoting.quoteWritten("I will open \"Settings\" now", 200, WrittenBy.MODEL)
+            val whole = quoting.quoteWritten(did, null, WrittenBy.KESTREL)
+
+            assertEquals(mode.quote(did, 200), kestrel)
+            assertEquals(mode.quoteWhole(did), whole)
+            assertEquals(mode.quote("I will open \"Settings\" now", 200), model)
+            assertEquals(listOf("Wi-Fi \"5G\" hotspot"), quoted.sent("Kestrel did: $kestrel\nKestrel said: $model"))
         }
     }
 }

@@ -6,6 +6,7 @@ import dev.kestrel.agent.goal.HistoryPort
 import dev.kestrel.agent.goal.HistoryResult
 import dev.kestrel.agent.observe.Quoting
 import dev.kestrel.agent.observe.ScreenText
+import dev.kestrel.agent.observe.WrittenBy
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -56,7 +57,7 @@ internal object HistoryText {
             var block = head(index + 1, match, zone, quoting)
             if (!fits(block)) break
             for (note in match.data) {
-                val full = "  Data: ${note.tool}: " + quoting.quote(note.text, NOTE_LIMIT)
+                val full = "  Data: ${note.tool}: " + quoting.quoteWritten(note.text, NOTE_LIMIT, WrittenBy.KESTREL)
                 val short = "  Data: ${note.tool}: left out, because the result would be too long."
                 val line = listOf(full, short).firstOrNull { fits(block + "\n" + it) }
                 if (line == null) droppedNotes++ else block += "\n" + line
@@ -77,7 +78,7 @@ internal object HistoryText {
         val time = FORMAT.format(Instant.ofEpochMilli(match.atMillis).atZone(zone))
         val lines = mutableListOf("Match $number · $time · command ${match.command} of that conversation")
         lines += "  " + OwnerLines.said(match.request, ScreenText.VALUE_LIMIT)
-        match.answer?.let { lines += "  Kestrel answered: " + quoting.quote(it, ScreenText.VALUE_LIMIT) }
+        match.answer?.let { lines += "  Kestrel answered: " + quoting.quoteWritten(it, ScreenText.VALUE_LIMIT, WrittenBy.MODEL) }
         if (match.apps.isNotEmpty()) lines += "  Apps: " + match.apps.joinToString(", ") { quoting.quote(it, ScreenText.LABEL_LIMIT) }
         return lines.joinToString("\n")
     }

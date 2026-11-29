@@ -6,7 +6,8 @@ import dev.kestrel.screen.model.ScreenElement
 /**
  * Where the text that an action types came from (spec 12.3), word by word: the owner's own words with the memory values
  * that the task used ([TaskSafety.knownWords]), and the untrusted texts that went to the model ([ReadText]). Kestrel's own
- * sentences, such as the task message's date or a result line's words, are neither. A placeholder stands for a vault value,
+ * sentences, such as the task message's date, a result line's words or a record's ledger line, and the model's earlier
+ * words, such as a record's answer, are neither. A placeholder stands for a vault value,
  * which Kestrel took from an untrusted text and never from the owner. The safety check reads only [typesRequest], whether
  * the text is his request (design D13 of sub-project 5), so a text from any other source asks in standard mode; the
  * evaluation's record of a run names the whole source (spec 16.5), never the text.
@@ -86,10 +87,12 @@ enum class FieldKind(val wire: String) {
 
 /**
  * The untrusted texts that went to the model in a task's requests, as the folded words and the digits that [TypedSource]
- * compares: each text that the run's quoting quoted into them (spec 11.3), which are the screens' labels, values and
- * titles, the lines that OCR read, the data tools' fields, and the quoted data of the records block, of a resumed goal's
- * message and of the route notes. The owner's words, Kestrel's own sentences and a result line's own words are never
- * among them. It stays in memory for the task only ([TaskSafety.read]), and toString prints only counts.
+ * compares: each untrusted text that the run's quoting quoted into them (spec 11.3 and 16.5), which are the screens'
+ * labels, values and titles, the lines that OCR read, the data tools' fields, the apps' labels, the route notes' labels,
+ * and inside the records block and a resumed goal's message the texts that Kestrel's own lines quote, such as a data
+ * note's values and a ledger line's labels. The owner's words, Kestrel's own sentences, the model's earlier words (its
+ * answers, its questions, its checklist's items) and a result line's own words are never among them. It stays in memory
+ * for the task only ([TaskSafety.read]), and toString prints only counts.
  */
 class ReadText private constructor(
     private val words: Set<String>,
