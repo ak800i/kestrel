@@ -86,7 +86,7 @@ class EmergencyGuardTest {
             "112", "\u202A112\u202C", "\u2066112\u2069", "112\u200E", "1\u200B12", "\uFEFF112", "1\u206012", "1\u00AD12",
             "1\u20111\u20122", "11\u20132", "11\u22122", "11\u202F2", "11\u20092", "11\u20072", "11\u30002", "11\u20022",
             "\u0661\u0661\u0662", "\u06F1\u06F1\u06F2", "\uFF11\uFF11\uFF12", "\u0967\u0967\u0968", "1\u02C612",
-            "1\uFE0F\u20E31\uFE0F\u20E32\uFE0F\u20E3", "1\u03321\u03322\u0332",
+            "1\uFE0F\u20E31\uFE0F\u20E32\uFE0F\u20E3", "1\u03321\u03322\u0332", "11 \u03322",
         )
         for (text in shown) {
             val screen = TestScreen("com.google.android.dialer")

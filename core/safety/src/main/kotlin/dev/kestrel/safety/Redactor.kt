@@ -3,38 +3,53 @@ package dev.kestrel.safety
 import dev.kestrel.commands.text.Normalizer
 
 /**
- * The gaps of a secret's groups (review of plan 6C, re-checks 2 to 4): two concerns, two rules. A gap is a space of any
- * width ([Normalizer.isSpace], such as Android's no-break, narrow or thin space, review 5A-4 Minor 2, and the blanks) or
- * a dash ([Normalizer.isDash], such as the non-breaking hyphen U+2011). A card, which its length and the Luhn check
- * recognise, may also span a line break between its groups ([CARD_GAP]), because the model can join the halves. A code,
- * a short group near a keyword, never spans one ([CODE_GAP]), and neither does the rule that makes a code part of a
- * longer number ([CODE_CHARS]), because the model reads a code alone on its line. The redactor and the questions' hiding
- * of vault values find their patterns in the text's plain form ([Normalizer.plain]: without hidden characters, each mark
- * with its character, a line break as "\n", every other separator as " " and every dash as "-") and replace what they find
- * in the text itself, hidden characters and marks inside it included.
+ * The gaps of a secret (spec 12.6): one rule per kind of value, each defined once here, in the text's plain form
+ * ([Normalizer.plain]: without hidden characters, each mark with its character, a line break as "\n", every other
+ * separator of [Normalizer.isSpace] as " " and every dash of [Normalizer.isDash] as "-"). The redactor and the questions'
+ * hiding of vault values find their patterns there and replace what they find in the text itself, hidden characters and
+ * marks inside it included.
+ *
+ * - **An exact value** ([valuePattern]: a vault value, a known code, card or JMBG, a typed value) and an IBAN, which its
+ *   structure and checksum prove, may be split anywhere by any run of gaps ([RUN]), line breaks, blank lines and the
+ *   spaces around them included: an exact or a checksummed match cannot become a false one with a wider gap.
+ * - **A card** ([CARD_FORMATS]) may be split by such a run only at its standard group boundaries (4-4-4-4, Amex's 4-6-5)
+ *   or not at all, so that a group of another length, such as a code on the line before, never joins it.
+ * - **A code**, a short group found near a keyword, splits only at one space or dash ([CODE_GAP]), never a line break,
+ *   and so does the rule that makes a code part of a longer number ([CODE_CHARS]), because the model reads a code alone
+ *   on its line.
  */
 internal object Gaps {
-    /** The gaps of a code in the plain form: never a line break. */
+    /** The gaps of a code in the plain form: one space or dash, never a line break. */
     val CODE_CHARS: Set<Char> = setOf(' ', '-')
 
-    /** A gap between a code's groups, or any secret's but a card's. */
+    /** A gap between a code's groups. */
     val CODE_GAP: String = CODE_CHARS.joinToString("", prefix = "[", postfix = "]")
 
-    /** A gap between a card's groups: a code's, or a line break. */
-    val CARD_GAP: String = (setOf('\n') + CODE_CHARS).joinToString("", prefix = "[", postfix = "]")
-
-    /** The gap between an IBAN's groups, which a dash never splits. */
-    const val SPACE = " "
+    /** A run of gaps between the groups of an exact value, an IBAN or a card: spaces, dashes and line breaks. */
+    val RUN: String = (setOf('\n') + CODE_CHARS).joinToString("", prefix = "[", postfix = "]+")
 
     /**
-     * The pattern that finds [value] in a text's plain form, with or without a gap between its code points, and without
-     * letter case: the value's own plain form without its gaps, read by code point, so that a supplementary character,
-     * such as an emoji in a password, is never split into its halves. Null for a value without any other character.
+     * A card's standard formats, each a pattern that captures one candidate at every start of a group: 4-4-4-4 and Amex's
+     * 4-6-5, with or without a run of gaps at each of their group boundaries and nowhere else, and 13 to 19 digits without
+     * a gap. The Luhn check then decides.
      */
-    fun valuePattern(value: String): Regex? {
+    val CARD_FORMATS: List<Regex> = listOf(
+        "[0-9]{4}(?:(?:$RUN)?[0-9]{4}){3}",
+        "[0-9]{4}(?:$RUN)?[0-9]{6}(?:$RUN)?[0-9]{5}",
+        "[0-9]{13,19}",
+    ).map { Regex("(?<![0-9])(?=($it)(?![0-9]))") }
+
+    /**
+     * The pattern that finds the exact [value] in a text's plain form, with or without a run of gaps ([RUN]) between any
+     * two of its code points, and without letter case: the value's own plain form without its gaps, read by code point,
+     * so that a supplementary character, such as an emoji in a password, is never split into its halves. With [digits],
+     * no digit may stand right before or after it. Null for a value without any other character.
+     */
+    fun valuePattern(value: String, digits: Boolean = false): Regex? {
         val points = Normalizer.plain(value).text.codePoints().filter { point -> point != '\n'.code && CODE_CHARS.none { it.code == point } }.toArray()
         if (points.isEmpty()) return null
-        return Regex(points.joinToString("$CODE_GAP?") { Regex.escape(String(Character.toChars(it))) }, RegexOption.IGNORE_CASE)
+        val body = points.joinToString("(?:$RUN)?") { Regex.escape(String(Character.toChars(it))) }
+        return Regex(if (digits) "(?<![0-9])$body(?![0-9])" else body, RegexOption.IGNORE_CASE)
     }
 
     /** [text] with each match of [pattern] in its plain form replaced by [with] of the text that the match covers. */
@@ -98,13 +113,10 @@ class Redactor(val vault: Vault) {
         var result = text
         for ((kind, value) in vault.known()) {
             val pattern = when (kind) {
-                SecretKind.OTP, SecretKind.CARD, SecretKind.JMBG -> {
-                    val gap = if (kind == SecretKind.CARD) CARD_GAP else CODE_GAP
-                    Regex("(?<![0-9])" + Vault.canonical(kind, value).toCharArray().joinToString("$gap?") + "(?![0-9])")
-                }
-                SecretKind.IBAN -> Regex(Vault.canonical(kind, value).toCharArray().joinToString("$SPACE?") { Regex.escape(it.toString()) }, RegexOption.IGNORE_CASE)
+                SecretKind.OTP, SecretKind.CARD, SecretKind.JMBG -> Gaps.valuePattern(Vault.canonical(kind, value), digits = true)
+                SecretKind.IBAN -> Gaps.valuePattern(Vault.canonical(kind, value))
                 SecretKind.TOKEN -> Regex(Regex.escape(value))
-            }
+            } ?: continue
             result = Gaps.replace(result, pattern) { vault.placeholderFor(kind, it) }
         }
         return result
@@ -154,34 +166,19 @@ class Redactor(val vault: Vault) {
         THIRTEEN.findAll(text).filter { Checksums.jmbg(it.value) }.map { Hit(it.range, SecretKind.JMBG) }.toList()
 
     /**
-     * Card numbers: at each start of a run of digits, every length from 13 to 19 that passes the Luhn check (review B M7);
-     * after a hit, the search goes on after it, so that a second card in the same run is found too (review 2 M3).
+     * Card numbers: every candidate of a card's standard formats ([Gaps.CARD_FORMATS]) at the start of a group that passes
+     * the Luhn check (review B M7); of overlapping ones the first wins ([replace]), so that two cards in a row are both found
+     * (review 2 M3).
      */
-    private fun cards(text: String): List<Hit> = DIGIT_RUN.findAll(text).flatMap { match ->
-        val positions = match.value.indices.filter { match.value[it].isDigit() }.map { match.range.first + it }
-        val digits = positions.joinToString("") { text[it].toString() }
-        // A group ends after a digit that a separator follows.
-        val ends = positions.indices.filter { it == positions.lastIndex || positions[it + 1] != positions[it] + 1 }.map { it + 1 }.toSet()
-        val starts = setOf(0) + ends
-        val found = mutableListOf<Hit>()
-        var start = 0
-        while (start < positions.size) {
-            val length = (19 downTo 13).firstOrNull { length ->
-                val end = start + length
-                end <= digits.length && ((start in starts && end in ends) || ends.size == 1) && Checksums.luhn(digits.substring(start, end))
-            }
-            if (length == null) {
-                start++
-            } else {
-                found += Hit(positions[start]..positions[start + length - 1], SecretKind.CARD)
-                start += length
-            }
-        }
-        found.asSequence()
-    }.toList()
+    private fun cards(text: String): List<Hit> = Gaps.CARD_FORMATS.flatMap { format ->
+        format.findAll(text).mapNotNull { match ->
+            val candidate = match.groups[1]!!
+            candidate.range.takeIf { Checksums.luhn(candidate.value.filter { it in '0'..'9' }) }?.let { Hit(it, SecretKind.CARD) }
+        }.toList()
+    }
 
     /**
-     * One-time codes: 4 to 8 digits, also in up to three groups split by a separator ([Gaps]) or a dash, within 40
+     * One-time codes: 4 to 8 digits, also in up to three groups split by one space or dash ([Gaps.CODE_GAP]), within 40
      * characters of a keyword or beside one.
      */
     private fun codes(text: String, neighbours: List<String>): List<Hit> {
@@ -220,16 +217,14 @@ class Redactor(val vault: Vault) {
     private companion object {
         const val NEAR = 40
 
-        const val SPACE = Gaps.SPACE
         val CODE_GAP = Gaps.CODE_GAP
-        val CARD_GAP = Gaps.CARD_GAP
+        val RUN = Gaps.RUN
         val GAPS = Gaps.CODE_CHARS
         val KEYWORDS = setOf("code", "codes", "kod", "kodovi", "sifra", "pin", "otp", "verification", "verifikacioni", "lozinka", "password")
         // Up to three groups ("12 34 56"); a longer number, such as a phone number, has more than 8 digits (review 2-2 New 3).
         val CODE = Regex("(?<![0-9A-Za-z])[0-9]{1,8}(?:$CODE_GAP[0-9]{1,8}){0,2}(?![0-9A-Za-z])")
-        val DIGIT_RUN = Regex("[0-9](?:$CARD_GAP?[0-9]){12,}")
         val THIRTEEN = Regex("(?<![0-9])[0-9]{13}(?![0-9])")
-        val IBAN = Regex("(?<![A-Za-z0-9])[A-Za-z]{2}[0-9]{2}(?:[A-Za-z0-9]{11,30}|(?:$SPACE[A-Za-z0-9]{4}){2,8}(?:$SPACE[A-Za-z0-9]{1,3})?)(?![A-Za-z0-9])")
+        val IBAN = Regex("(?<![A-Za-z0-9])[A-Za-z]{2}[0-9]{2}(?:[A-Za-z0-9]{11,30}|(?:$RUN[A-Za-z0-9]{4}){2,8}(?:$RUN[A-Za-z0-9]{1,3})?)(?![A-Za-z0-9])")
         val LONG_RUN = Regex("(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{32,}(?![A-Za-z0-9_-])")
         val TOKEN_PATTERNS = listOf(
             Regex("eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+"),

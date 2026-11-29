@@ -97,15 +97,17 @@ object PhoneNumbers {
      * decimal digit of any script becomes its ASCII digit ([Normalizer.asciiDigit]), and a full-width "＋", "＊" or "＃" its
      * ASCII sign; spaces ([Normalizer.isSpace]), hidden characters ([Normalizer.isHidden], such as bidirectional marks and
      * zero-width spaces), dashes of any kind, the minus sign, dots, slashes and brackets are separators and go, and a
-     * combining mark ([Normalizer.isMark], such as the keycap of "1\uFE0F\u20E3" or the underline U+0332) after a digit or
-     * a sign belongs to it, as Telecom reads it, while a mark anywhere else makes no number. An
+     * combining mark ([Normalizer.isMark], such as the keycap of "1\uFE0F\u20E3" or the underline U+0332) after a digit, a
+     * sign or a separator belongs to it, as Telecom reads it, while a mark at the start or after a letter, "," or ";" makes
+     * no number. An
      * extension ("ext.", "x") and the letter "p" become a pause, and "w" a wait, so that the phone app dials the main number
      * and sends the rest itself. Null for anything else, such as the letters of a word, a ":" or another sign, so that
      * "08:15", "17 Nov" and "Ana 112" are no number, and Kestrel never turns them into one.
      */
     fun dialable(stored: String): String? {
         val number = StringBuilder()
-        // Whether the last character that was read is a digit or a sign, whose marks belong to it.
+        // Whether the last character that was read is a digit, a sign or a separator, whose marks belong to it (the one rule
+        // of Normalizer.isMark, as the plain form and the fold read a mark).
         var marked = false
         var index = 0
         while (index < stored.length) {
@@ -140,7 +142,7 @@ object PhoneNumbers {
                 point == ';'.code -> if (number.isNotEmpty()) number.append(';') else return null
                 else -> return null
             }
-            if (!Normalizer.isHidden(point) && !Normalizer.isMark(point)) marked = digit != null || sign
+            if (!Normalizer.isHidden(point) && !Normalizer.isMark(point)) marked = digit != null || sign || isSeparator(point)
             index += size
         }
         return number.toString().takeIf { text -> text.any { it in '0'..'9' } }

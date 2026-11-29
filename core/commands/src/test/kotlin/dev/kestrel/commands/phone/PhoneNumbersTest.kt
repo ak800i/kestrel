@@ -107,14 +107,15 @@ class PhoneNumbersTest {
         for (text in listOf("11\u034F2", "112\uFE0F", "1\uFE001\u180B2", "11\uDB40\uDD002")) assertEquals(text, "112", PhoneNumbers.dialable(text))
     }
 
-    // Re-check of the third safety fix, M2: a mark after a digit or a sign belongs to it, as Telecom reads it; a mark
-    // anywhere else makes no number.
+    // Re-checks of the third and fourth safety fixes, M2 and M1: a mark after a digit, a sign or a separator belongs to
+    // it, as the plain form and the fold read it and as Telecom dials it; a mark at the start or after a letter makes no
+    // number.
     @Test
     fun aKeycapOrAnUnderlineOnADigitIsTheDigit() {
-        for (text in listOf("1\u20E31\u20E32\u20E3", "1\uFE0F\u20E31\uFE0F\u20E32\uFE0F\u20E3", "1\u03321\u03322\u0332", "1\u0332\u0301 12")) {
+        for (text in listOf("1\u20E31\u20E32\u20E3", "1\uFE0F\u20E31\uFE0F\u20E32\uFE0F\u20E3", "1\u03321\u03322\u0332", "1\u0332\u0301 12", "11 \u03322", "1-\u20E312")) {
             assertEquals(text, "112", PhoneNumbers.dialable(text))
         }
         assertEquals("*#06#", PhoneNumbers.dialable("*\u20E3#\u20E306#"))
-        for (text in listOf("\u20E3112", "11 \u03322", "x\u0332112")) assertNull(text, PhoneNumbers.dialable(text))
+        for (text in listOf("\u20E3112", "x\u0332112", "112,\u0332")) assertNull(text, PhoneNumbers.dialable(text))
     }
 }

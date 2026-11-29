@@ -1,6 +1,7 @@
 package dev.kestrel.commands.edit
 
 import dev.kestrel.commands.TextUnit
+import dev.kestrel.commands.text.Normalizer
 import java.text.BreakIterator
 
 /**
@@ -71,20 +72,14 @@ object TextUnits {
         val char = text[index]
         if (char.isLetterOrDigit()) return true
         // A combining mark belongs to the letter before it, as in a decomposed "é".
-        if (isMark(char)) {
+        if (Normalizer.isMarkAt(text, index)) {
             var base = index - 1
-            while (base >= 0 && isMark(text[base])) base--
+            while (base >= 0 && Normalizer.isMarkAt(text, base)) base--
             return base >= 0 && isWordChar(text, base)
         }
         // An apostrophe inside a word, as in "don't".
         return char in APOSTROPHES && index > 0 && index < text.length - 1 &&
-            (text[index - 1].isLetterOrDigit() || isMark(text[index - 1])) && text[index + 1].isLetterOrDigit()
-    }
-
-    private fun isMark(char: Char): Boolean {
-        val type = Character.getType(char)
-        return type == Character.NON_SPACING_MARK.toInt() || type == Character.ENCLOSING_MARK.toInt() ||
-            type == Character.COMBINING_SPACING_MARK.toInt()
+            (text[index - 1].isLetterOrDigit() || Normalizer.isMarkAt(text, index - 1)) && text[index + 1].isLetterOrDigit()
     }
 
     private fun words(text: String): List<IntRange> = buildList {

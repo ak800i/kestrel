@@ -139,6 +139,15 @@ object Normalizer {
             type == Character.COMBINING_SPACING_MARK.toInt()
     }
 
+    /**
+     * Whether the character at [index] of [text] is part of a combining mark ([isMark]), also either half of a
+     * supplementary one, such as U+1D165, for the rules that walk a text by `Char` (the editing commands' words).
+     */
+    fun isMarkAt(text: CharSequence, index: Int): Boolean {
+        val pair = Character.isLowSurrogate(text[index]) && index > 0 && Character.isHighSurrogate(text[index - 1])
+        return isMark(Character.codePointAt(text, if (pair) index - 1 else index))
+    }
+
     /** The apostrophes that the fold deletes, so that "can't" stays one word; a host's reading of the owner's words shares them. */
     val APOSTROPHES: Set<Char> = setOf('\'', '\u2019', '\u2018', '\u02BC')
 

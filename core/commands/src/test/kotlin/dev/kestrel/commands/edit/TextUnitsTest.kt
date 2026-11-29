@@ -45,6 +45,8 @@ class TextUnitsTest {
         assertEquals(3, TextUnits.move(decomposed, 5, 1, TextUnit.CHARACTER, forward = false))
         assertEquals(listOf(0..4, 6..7), TextUnits.segments(decomposed, TextUnit.WORD))
         assertEquals(5, TextUnits.move(decomposed, 0, 1, TextUnit.WORD, forward = true))
+        // Re-check of the fourth safety fix, M2: a supplementary mark (U+1D165) belongs to its word too (Normalizer.isMark).
+        assertEquals(listOf(0..4, 6..7), TextUnits.segments("ab\uD834\uDD65c ok", TextUnit.WORD))
     }
 
     @Test

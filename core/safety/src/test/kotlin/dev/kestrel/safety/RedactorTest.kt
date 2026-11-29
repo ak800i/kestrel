@@ -148,6 +148,32 @@ class RedactorTest {
         assertEquals("Call 064 123 4567 for your code", redactor.redact("Call 064 123 4567 for your code"))
     }
 
+    // Re-check of the fourth safety fix, I2 and M2: a card joins across any run of gaps, line breaks and blank lines
+    // included, but only at its standard group boundaries, so a code on the line before never becomes part of it, also
+    // when the joined digits would pass the Luhn check (482192 and the card's first eight digits do).
+    @Test
+    fun aCardSpansAnyRunOfGapsOnlyAtItsGroupBoundaries() {
+        for (text in listOf("4111 1111 \n1111 1111", "4111 1111\n\n1111 1111", "4111 1111\r\n\r\n  1111 1111", "4111\n1111\n1111\n1111")) {
+            assertEquals(text, "Card: [CARD_1]", redactor().redact("Card: $text"))
+        }
+        assertEquals("Amex [CARD_1]", redactor().redact("Amex 3782\n822463 10005"))
+        assertEquals("Your code: [OTP_1]\n[CARD_1]", redactor().redact("Your code: 482192\n4111 1111 1111 1111"))
+        assertEquals("Your code: [OTP_1]\n[CARD_1]", redactor().redact("Your code: 482196\n4111 1111 1111 1111"))
+        assertEquals("Ref 482192\n[CARD_1]", redactor().redact("Ref 482192\n4111 1111 1111 1111"))
+        // A group of another length never joins a card.
+        assertEquals("Ref 411 1111 1111 1111 1", redactor().redact("Ref 411 1111 1111 1111 1"))
+    }
+
+    // Re-check of the fourth safety fix, I1: an exact or a checksummed value, an IBAN or a known code, spans any run of gaps.
+    @Test
+    fun anIbanOrAKnownCodeSpansALineBreak() {
+        assertEquals("Pay to [IBAN_1]", redactor().redact("Pay to RS35 2600 0560\n1001 6113 79"))
+        assertEquals("Pay to [IBAN_1]", redactor().redact("Pay to RS35 2600\r\n\r\n0560 1001 6113 79"))
+        val redactor = redactor()
+        assertEquals("Your code is [OTP_1]", redactor.redact("Your code is 482193"))
+        assertEquals("Again [OTP_1] and [OTP_1]", redactor.redact("Again 482\n193 and 48 \n\n 2193"))
+    }
+
     // Re-check of the third safety fix, M2: a combining mark belongs to the digit before it, as the model reads it.
     @Test
     fun aKeycapOrAnUnderlineOnEachDigitHidesNothing() {

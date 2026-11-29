@@ -287,7 +287,7 @@ class ConfirmationBuilderTest {
     @Test
     fun aTypedSecretWithAHiddenCharacterInsideIsNamedByItsKind() {
         val typed = task.withSecret("483920", "your one-time code")
-        for (shown in listOf("Code 483\u2060920", "Code 483\u2011920", "Code 48\uFE0F39 20", "Code 4\u20E383\u0332920")) {
+        for (shown in listOf("Code 483\u2060920", "Code 483\u2011920", "Code 48\uFE0F39 20", "Code 48\uFE0F39\n20", "Code 483\n\n920", "Code 4\u20E383\u0332920")) {
             val (screen, button) = chat("Ana", shown)
 
             val asked = confirmation(ConfirmationBuilder.build(send(button), screen.snapshot(), Category.SENDING, typed))

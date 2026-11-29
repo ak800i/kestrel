@@ -59,9 +59,9 @@ data class TaskSafety(
 
     /**
      * [text] with every vault value of [secrets] replaced by the words for its kind, matched as the redactor matches a
-     * known value, in [text]'s plain form ([Gaps.valuePattern]): with or without a space of any width or a dash between
-     * its characters, and with hidden characters and marks among them, which the model never sees (design D14; review 2
-     * I3). A
+     * known value, in [text]'s plain form ([Gaps.valuePattern]): with or without any run of spaces, dashes and line
+     * breaks between its characters, and with hidden characters and marks among them, which the model never sees (design
+     * D14; review 2 I3). A
      * question and the completion check compare texts in this form, so neither ever holds the value itself.
      */
     fun hide(text: String): String {

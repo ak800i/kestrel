@@ -5,6 +5,7 @@ import dev.kestrel.commands.TextCase
 import dev.kestrel.commands.TextCommand
 import dev.kestrel.commands.TextScope
 import dev.kestrel.commands.TextUnit
+import dev.kestrel.commands.text.Normalizer
 import java.util.Locale
 
 /**
@@ -224,14 +225,8 @@ object EditModel {
     /** Whether the character at [index] is a letter or a digit, or a combining mark after one. */
     private fun wordAt(text: String, index: Int): Boolean {
         var at = index
-        while (at >= 0 && isMark(text[at])) at--
+        while (at >= 0 && Normalizer.isMarkAt(text, at)) at--
         return at >= 0 && text[at].isLetterOrDigit()
-    }
-
-    private fun isMark(char: Char): Boolean {
-        val type = Character.getType(char)
-        return type == Character.NON_SPACING_MARK.toInt() || type == Character.ENCLOSING_MARK.toInt() ||
-            type == Character.COMBINING_SPACING_MARK.toInt()
     }
 
     private fun removal(start: Int, end: Int) = EditStep.Change(start, end, "", start, start)
