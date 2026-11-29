@@ -61,12 +61,19 @@ class Hooks(private val client: HookClient) {
     /** agent-memory -Has: whether a fact with [key] exists, never its value. */
     fun agentMemoryHas(key: String): Boolean = read("agent-memory", Extra.Flag("has", true), Extra.Text("key", key))["has"] == "yes"
 
-    /** agent-settings: test mode's owner addresses and the fixtures' self-chat aliases; it answers counts only, and only reads without both. */
-    fun agentSettings(ownerEmails: String? = null, selfChatAliases: String? = null): HookAnswer =
-        if (ownerEmails == null && selfChatAliases == null) {
+    /**
+     * agent-settings: test mode's owner addresses, the fixtures' self-chat aliases and, with [datamarking] (`true`, `false`
+     * or `default`; design D17 of sub-project 6), the switch "Mark untrusted text"; it answers counts and datamarking's
+     * state only, and only reads without all three.
+     */
+    fun agentSettings(ownerEmails: String? = null, selfChatAliases: String? = null, datamarking: String? = null): HookAnswer =
+        if (ownerEmails == null && selfChatAliases == null && datamarking == null) {
             read("agent-settings")
         } else {
-            act("agent-settings", ownerEmails?.let { Extra.Text("ownerEmails", it) }, selfChatAliases?.let { Extra.Text("selfChatAliases", it) })
+            act(
+                "agent-settings", ownerEmails?.let { Extra.Text("ownerEmails", it) }, selfChatAliases?.let { Extra.Text("selfChatAliases", it) },
+                datamarking?.let { Extra.Text("datamarking", it) },
+            )
         }
 
     /** agent-live: the device's live session; reads it without [on], opens or closes it with [on]. */

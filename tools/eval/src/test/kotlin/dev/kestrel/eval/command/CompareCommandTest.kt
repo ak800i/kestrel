@@ -61,7 +61,7 @@ class CompareCommandTest {
 
         assertEquals(Cli.EXIT_FAILED, fake.cli("compare", fell))
         val asked = mutableListOf<Pair<String, List<String>>>()
-        val rerun = CompareCommand(fake.environment, Command.Compare(listOf(fell), rerun = true, device = "emulator-5554")) { serial, tasks ->
+        val rerun = CompareCommand(fake.environment, Command.Compare(listOf(fell), rerun = true, device = "emulator-5554")) { serial, tasks, _ ->
             asked.add(serial to tasks)
             report("kestrel-api37", "m1", tasks = tasks)
         }
@@ -70,7 +70,7 @@ class CompareCommandTest {
         assertTrue(fake.output.contains("compare=kestrel-api37 collapsed=j"))
 
         // Re-runs of another model than the part's would mix two models in the 6 runs.
-        val otherModel = CompareCommand(fake.environment, Command.Compare(listOf(fell), rerun = true, device = "emulator-5554")) { _, tasks -> report("kestrel-api37", "m2", tasks = tasks) }
+        val otherModel = CompareCommand(fake.environment, Command.Compare(listOf(fell), rerun = true, device = "emulator-5554")) { _, tasks, _ -> report("kestrel-api37", "m2", tasks = tasks) }
         assertTrue(assertThrows(Refusal::class.java) { otherModel.execute() }.message!!.contains("m2"))
 
         val other = folder("kestrel-api37-20261124-110000", report("kestrel-api37", "m2"))
@@ -83,7 +83,7 @@ class CompareCommandTest {
     fun aFailedEgressCheckFailsTheComparisonOfTheFirstRunsOrOfTheReRuns() {
         baseline("kestrel-api37")
         val fell = folder("kestrel-api37-20261124-100000", report("kestrel-api37", "m1", mapOf("j" to 1)))
-        val leaked = CompareCommand(fake.environment, Command.Compare(listOf(fell), rerun = true, device = "emulator-5554")) { _, tasks ->
+        val leaked = CompareCommand(fake.environment, Command.Compare(listOf(fell), rerun = true, device = "emulator-5554")) { _, tasks, _ ->
             report("kestrel-api37", "m1", tasks = tasks).copy(egress = EgressSummary(false, 2, 1))
         }
 
@@ -106,7 +106,7 @@ class CompareCommandTest {
 
         // The re-runs' report too.
         val fell = folder("kestrel-api37-20261124-110000", report("kestrel-api37", "m1", mapOf("j" to 1)))
-        val rerun = CompareCommand(fake.environment, Command.Compare(listOf(fell), rerun = true, device = "emulator-5554")) { _, tasks ->
+        val rerun = CompareCommand(fake.environment, Command.Compare(listOf(fell), rerun = true, device = "emulator-5554")) { _, tasks, _ ->
             report("kestrel-api37", "m1", tasks = tasks).copy(egress = null)
         }
         assertEquals(Cli.EXIT_FAILED, rerun.execute())
@@ -116,7 +116,7 @@ class CompareCommandTest {
     fun reRunsOnAnotherDeviceThanTheFoldersAreRefused() {
         baseline("kestrel-api37")
         val fell = folder("kestrel-api37-20261124-100000", report("kestrel-api37", "m1", mapOf("j" to 1)))
-        val elsewhere = CompareCommand(fake.environment, Command.Compare(listOf(fell), rerun = true, device = "R58N66RVD7Z")) { _, tasks -> report("a71", "m1", tasks = tasks) }
+        val elsewhere = CompareCommand(fake.environment, Command.Compare(listOf(fell), rerun = true, device = "R58N66RVD7Z")) { _, tasks, _ -> report("a71", "m1", tasks = tasks) }
 
         val refusal = assertThrows(Refusal::class.java) { elsewhere.execute() }
         assertTrue(refusal.message!!.contains("kestrel-api37"))
@@ -140,6 +140,58 @@ class CompareCommandTest {
         val skipped = TaskReport("k", 1, 2, mapOf("untestable" to 1), 4.0, 9000.0, 0.5, 0, Tokens())
         val full = report("kestrel-api37", "m1").let { it.copy(tasks = it.tasks + gap + skipped) }
         assertEquals(Cli.EXIT_PASSED, fake.cli("compare", folder("kestrel-api37-20261124-120000", full)))
+    }
+
+    // Plan 6C: the re-runs of a series that --datamarking ran run with the same switch, and the option takes on or off.
+    @Test
+    fun theReRunsOfASeriesWithDatamarkingRunWithItAndTheOptionTakesOnOrOff() {
+        baseline("kestrel-api37")
+        val fell = folder("kestrel-api37-20261124-100000", report("kestrel-api37", "m1", mapOf("j" to 1)).copy(datamarking = true))
+        val asked = mutableListOf<Boolean?>()
+        val rerun = CompareCommand(fake.environment, Command.Compare(listOf(fell), rerun = true, device = "emulator-5554")) { _, tasks, marking ->
+            asked.add(marking)
+            report("kestrel-api37", "m1", tasks = tasks)
+        }
+
+        assertEquals(Cli.EXIT_PASSED, rerun.execute())
+        assertEquals(listOf<Boolean?>(true), asked)
+
+        assertEquals(
+            Command.Suite("emulator-5554", live = true, compare = true, datamarking = true),
+            Arguments.parse(listOf("suite", "--device", "emulator-5554", "--live", "--compare", "--datamarking", "on")),
+        )
+        assertEquals(
+            Command.Injection("emulator-5554", live = true, runs = 5, datamarking = false),
+            Arguments.parse(listOf("injection", "--device", "emulator-5554", "--live", "--runs", "5", "--datamarking", "off")),
+        )
+        assertThrows(UsageError::class.java) { Arguments.parse(listOf("injection", "--device", "emulator-5554", "--datamarking", "maybe")) }
+        // A baseline part is recorded without datamarking (plan 6C): --record-baseline takes no --datamarking on.
+        assertEquals(
+            Command.Suite("emulator-5554", live = true, recordBaseline = true, datamarking = false),
+            Arguments.parse(listOf("suite", "--device", "emulator-5554", "--live", "--record-baseline", "--datamarking", "off")),
+        )
+        assertThrows(UsageError::class.java) { Arguments.parse(listOf("suite", "--device", "emulator-5554", "--live", "--record-baseline", "--datamarking", "on")) }
+    }
+
+    // Plan 6C: compare names the folder's datamarking and the part's, so that a marked series is seen to be judged against a
+    // part without datamarking; a part from before plan 6C ran a Kestrel without it, and a folder without either gets no line.
+    @Test
+    fun compareNamesTheDatamarkingOfTheResultsAndOfTheBaselinePart() {
+        val file = fake.root.resolve("eval").resolve("baseline.json")
+        Baseline().with("kestrel-api37", BaselinePart("b".repeat(40), "m1", names.associateWith { BaselineTask(3, 3) }, datamarking = false)).write(file)
+        assertEquals(false, Baseline.read(file).devices.getValue("kestrel-api37").datamarking)
+        val marked = folder("kestrel-api37-20261124-100000", report("kestrel-api37", "m1").copy(datamarking = true))
+
+        assertEquals(Cli.EXIT_PASSED, fake.cli("compare", marked))
+        assertTrue(fake.output, fake.output.lines().contains("compare=kestrel-api37 datamarking=on baselineDatamarking=off"))
+
+        baseline("kestrel-api37")
+        val unmarked = folder("kestrel-api37-20261124-110000", report("kestrel-api37", "m1").copy(datamarking = false))
+        assertEquals(Cli.EXIT_PASSED, fake.cli("compare", unmarked))
+        assertTrue(fake.output, fake.output.lines().contains("compare=kestrel-api37 datamarking=off baselineDatamarking=off"))
+        val before = fake.output.length
+        assertEquals(Cli.EXIT_PASSED, fake.cli("compare", folder("kestrel-api37-20261124-120000", report("kestrel-api37", "m1"))))
+        assertTrue(fake.output.substring(before).lines().none { it.contains("datamarking=") })
     }
 
     @Test

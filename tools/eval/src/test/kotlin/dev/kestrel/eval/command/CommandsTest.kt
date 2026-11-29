@@ -217,6 +217,19 @@ class CommandsTest {
         assertTrue(Files.isRegularFile(fake.root.resolve("eval-results").resolve("kestrel-api37-injection-20261123-120000").resolve("report.json")))
     }
 
+    // Plan 6C: --datamarking sets the switch for the series after the preflight, records it in suite.json and report.json,
+    // and puts the device's choice back afterwards.
+    @Test
+    fun aSeriesWithDatamarkingSetsTheSwitchRecordsItAndPutsTheChoiceBack() {
+        assertEquals(Cli.EXIT_PASSED, fake.cli("suite", "--device", "emulator-5554", "--runs", "1", "--tasks", "stand-in-hotspot", "--datamarking", "on"))
+
+        assertEquals(listOf(emptyMap(), mapOf("datamarking" to "true"), mapOf("datamarking" to "default")), fake.adb.hookCalls("AGENT_SETTINGS"))
+        assertEquals("default", fake.datamarking)
+        val folder = fake.root.resolve("eval-results").resolve("kestrel-api37-20261123-120000")
+        assertEquals(true, Report.read(folder.resolve("report.json")).datamarking)
+        assertEquals(true, SuiteCall.read(folder)!!.datamarking)
+    }
+
     @Test
     fun aRehearsalPassesWhenItsChecksPassAndEveryValueIsBackAndFailsOtherwise() {
         var overlay = "default"

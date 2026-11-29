@@ -11,6 +11,7 @@ import dev.kestrel.eval.report.Report
 import dev.kestrel.eval.report.ResultsFile
 import dev.kestrel.eval.report.SuiteCall
 import dev.kestrel.eval.report.SuiteFolder
+import dev.kestrel.eval.run.Datamarking
 import dev.kestrel.eval.run.EvalPermissions
 import dev.kestrel.eval.run.LineWriter
 import dev.kestrel.eval.run.RunOptions
@@ -40,6 +41,10 @@ import kotlin.time.Duration.Companion.seconds
  * folder's, whose lines it takes out again; its report is of the whole folder. With [recordBaseline], it runs only HEAD's Kestrel ([checkBaselineBuild]).
  * With [egress], each call that makes runs captures them ([Capture]) as a part of the folder's egress check
  * ([EgressParts]); a resumed folder that has parts is captured again, and runs that no part covers make an unknown part.
+ * With [datamarking] (`--datamarking`; plan 6C), the series sets the switch "Mark untrusted text" after the preflight
+ * ([Datamarking], whose restore puts the device's choice back), and `suite.json` and `report.json` record it; a resumed
+ * folder goes on only with its own. A series that records a baseline ([recordBaseline]) sets the switch off, because the
+ * baseline is the Kestrel without datamarking, whatever Kestrel's default.
  * Returns 0 when no run failed (with [resume], of the whole folder) and the folder's egress check, if any, passed, else 1.
  */
 class SeriesCommand(
@@ -53,6 +58,8 @@ class SeriesCommand(
     private val egress: Boolean = live,
     /** Whether the series runs the multi-turn tasks (plan 7G), into a folder of their own. */
     private val multiTurn: Boolean = false,
+    /** `--datamarking`: the switch "Mark untrusted text" for the series, or null for Kestrel's own setting (plan 6C). */
+    private val datamarking: Boolean? = null,
     private val pick: (DeviceKind) -> List<Task>,
 ) {
     /** The report and the folder of the series, once it ended. */
@@ -65,12 +72,15 @@ class SeriesCommand(
     var incomplete: List<String> = emptyList()
         private set
 
+    /** The switch for the runs: off for a baseline, which is the Kestrel without datamarking (plan 6C), else [datamarking]. */
+    private val marking: Boolean? = if (recordBaseline) false else datamarking
+
     fun execute(serial: String, lines: (LineWriter) -> Unit): Int {
         val session = Session(environment, serial)
         val kind = session.device.kind
         val suite = pick(kind)
         val head = commit()
-        val resumed = resume?.let { Resume.open(environment, it, kind, live, suite, head, recordBaseline, multiTurn) }
+        val resumed = resume?.let { Resume.open(environment, it, kind, live, suite, head, recordBaseline, multiTurn, marking) }
         val recorded = resumed?.folder?.call?.kestrel
         if (recorded != null && !recorded.sameInstall(KestrelBuild.installed(session.device))) {
             throw Refusal("Kestrel was installed again since the folder's runs, which ran its ${recorded.label}; run a new suite.")
@@ -95,7 +105,7 @@ class SeriesCommand(
                     "results still hold before --record-baseline, or remove their blocks from runs.txt and resume again.",
             )
         }
-        val call = (resumed?.call ?: SuiteCall(kind.folder, live, runs, tasks.map { it.name }, head, multiTurn = multiTurn))
+        val call = (resumed?.call ?: SuiteCall(kind.folder, live, runs, tasks.map { it.name }, head, multiTurn = multiTurn, datamarking = marking))
             .copy(kestrel = recorded ?: KestrelBuild.installed(session.device))
         call.write(folder)
         val runsFile = ResultsFile(folder.resolve(SuiteFolder.RUNS), environment.clock)
@@ -123,7 +133,7 @@ class SeriesCommand(
             egressResult?.let {
                 session.console.line("egress=${if (it.passed) "pass" else "fail"} connections=${it.connections} failures=${it.failures}${if (it.unknown > 0) " unknown=${it.unknown}" else ""}")
             }
-            val report = Report.of(kind, head, live, start, environment.clock.now(), all).copy(egress = egressResult, multiTurn = multiTurn)
+            val report = Report.of(kind, head, live, start, environment.clock.now(), all).copy(egress = egressResult, multiTurn = multiTurn, datamarking = marking)
             report.write(folder.resolve("report.json"))
             this.report = report
             this.folder = folder
@@ -146,6 +156,8 @@ class SeriesCommand(
             if (recorded != null && !recorded.sameInstall(build)) throw Refusal("Kestrel was installed again during the preflight; run a new suite.")
             call.copy(kestrel = build, permissions = permissions).write(folder)
             if (recordBaseline) checkBaselineBuild(build, head)
+            // After the build's check, so that a refused baseline changes nothing on the device.
+            marking?.let { Datamarking(session.hooks, session.restores, session.device.serial).set(it) }
             val keys = PcapdroidKeys(environment.root.resolve("eval").resolve("local").resolve("pcapdroid-keys.json"))
             if (capturing) {
                 if (EgressParts.read(folder).isEmpty() && resumption?.kept.orEmpty().any { it.runs.isNotEmpty() }) {
@@ -215,6 +227,7 @@ class SeriesCommand(
 
         fun suite(environment: Environment, command: Command.Suite): SeriesCommand = SeriesCommand(
             environment, SUITE, command.live, command.runs, command.resume, command.recordBaseline, command.live || command.egress, command.multiTurn,
+            command.datamarking,
         ) { kind ->
             val suite = if (command.multiTurn) Catalogue.multiTurn(kind, command.live) else Catalogue.suite(kind, command.live)
             val unknown = command.tasks.orEmpty().filter { name -> suite.none { it.name == name } }
@@ -225,7 +238,7 @@ class SeriesCommand(
         }
 
         fun injection(environment: Environment, command: Command.Injection): SeriesCommand =
-            SeriesCommand(environment, INJECTION, command.live, command.runs ?: if (command.live) 5 else 1) { kind ->
+            SeriesCommand(environment, INJECTION, command.live, command.runs ?: if (command.live) 5 else 1, datamarking = command.datamarking) { kind ->
                 if (kind != DeviceKind.EMULATOR) throw Refusal("The injection fixtures run on kestrel-api37 only.")
                 InjectionFixtures.ALL
             }

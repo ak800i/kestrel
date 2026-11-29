@@ -27,6 +27,9 @@ class FakeEnvironment {
     var reflog = ""
     var installed = "2026-11-24 09:18:59"
     var build = "commit=$COMMIT dirty=0"
+
+    /** The switch "Mark untrusted text" that the hook `agent-settings` keeps: `on`, `off` or `default` (plan 6C). */
+    var datamarking = "default"
     var end = "state=done end=FINISHED steps=3 workMs=9000 credits=0.00 confirmed=0 unconfirmed=0 shareItems=0 beforeTestMode=0 model=scripted"
 
     val devices = mutableMapOf(adb.serial to adb)
@@ -66,6 +69,10 @@ class FakeEnvironment {
         adb.hook("AGENT_TASK") { extras -> if (extras["marker"] != null) "state=done marker=1" else end }
         adb.hook("SCREEN_HAS") { "count=1 app=dev.kestrel.testapp" }
         adb.hook("SCREEN_TAP") { "tapped=true count=1" }
+        adb.hook("AGENT_SETTINGS") { extras ->
+            extras["datamarking"]?.let { datamarking = mapOf("true" to "on", "false" to "off", "default" to "default").getValue(it) }
+            "ownerEmails=0 viberSelfChatName=unset whatsappOwnName=unset selfChatAliases=0 datamarking=${if (datamarking == "on") "on" else "off"} datamarkingChoice=$datamarking"
+        }
     }
 
     fun cli(vararg args: String): Int = dev.kestrel.eval.Cli(environment).run(args.toList())

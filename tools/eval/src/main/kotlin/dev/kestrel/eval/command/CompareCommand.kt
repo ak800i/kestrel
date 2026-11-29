@@ -17,12 +17,15 @@ import java.util.Locale
  * folder's, or of another model than the device's part, are refused. Results of another model than the device's part
  * are refused, with the way to record a new part. A report whose egress check failed or was not judged, the first or the
  * re-runs', fails its device too, and so does one without an egress result, because every live series captures, so
- * such a report comes from a series that was never captured. Returns 0 when every device passed, else 1.
+ * such a report comes from a series that was never captured. The re-runs of a series that `--datamarking` ran run with
+ * the same switch, and a line names the series' datamarking and the part's (plan 6C). Returns 0 when every device passed,
+ * else 1.
  */
 class CompareCommand(
     private val environment: Environment,
     private val command: Command.Compare,
-    private val rerun: ((String, List<String>) -> Report)? = null,
+    /** The re-runs for the tests: the device's serial, the tasks, and the folder's datamarking. */
+    private val rerun: ((String, List<String>, Boolean?) -> Report)? = null,
 ) {
     fun execute(): Int {
         val baseline = Baseline.read(environment.root.resolve("eval").resolve("baseline.json"))
@@ -35,6 +38,17 @@ class CompareCommand(
             val part = parts[report.device] ?: throw Refusal("eval\\baseline.json has no ${partName(report)} for ${report.device}; record one with ${record(report)}.")
             val label = if (report.multiTurn) "${report.device}-multi-turn" else report.device
             refuseOtherModel(report, part.model)
+            // Plan 6C: a series with datamarking is judged against a part without it, and this line says so.
+            if (report.datamarking != null || part.datamarking != null) {
+                val series = when (report.datamarking) {
+                    true -> "on"
+                    false -> "off"
+                    null -> "default"
+                }
+                // A part from before plan 6C ran a Kestrel that had no datamarking.
+                val recorded = if (part.datamarking == true) "on" else "off"
+                environment.out.println("compare=$label datamarking=$series baselineDatamarking=$recorded")
+            }
             val other = report.tasks.firstOrNull { it.task !in GAPS && it.runs + it.skipped.values.sum() != Comparison.RUNS }
             if (other != null) {
                 throw Refusal(
@@ -50,7 +64,8 @@ class CompareCommand(
                 // Shown before the re-runs, so that a refusal or Ctrl+C during them still leaves the first judgement.
                 judgement.lines().forEach { environment.out.println(it) }
                 environment.out.println("compare=$label rerun=${judgement.fell.joinToString(",")} runs=${Comparison.RUNS}")
-                val again = rerun?.invoke(device, judgement.fell) ?: liveRerun(device, report.device, judgement.fell, report.multiTurn)
+                val again = rerun?.invoke(device, judgement.fell, report.datamarking)
+                    ?: liveRerun(device, report.device, judgement.fell, report.multiTurn, report.datamarking)
                 if (again.device != report.device) throw refusedDevice(again.device, report.device)
                 refuseOtherModel(again, part.model)
                 if (egressFailed(again)) failed = true
@@ -69,10 +84,11 @@ class CompareCommand(
 
     /**
      * The re-runs: [tasks] 3 more times live on [serial], into a new results folder, of the suite's or of the multi-turn
-     * tasks ([multiTurn]). A device of another kind than [folder]'s is refused before any run.
+     * tasks ([multiTurn]), with the first runs' [datamarking]. A device of another kind than [folder]'s is refused before
+     * any run.
      */
-    private fun liveRerun(serial: String, folder: String, tasks: List<String>, multiTurn: Boolean): Report {
-        val series = SeriesCommand(environment, SeriesCommand.SUITE, live = true, runs = 3, multiTurn = multiTurn) { kind ->
+    private fun liveRerun(serial: String, folder: String, tasks: List<String>, multiTurn: Boolean, datamarking: Boolean?): Report {
+        val series = SeriesCommand(environment, SeriesCommand.SUITE, live = true, runs = 3, multiTurn = multiTurn, datamarking = datamarking) { kind ->
             if (kind.folder != folder) throw refusedDevice(kind.folder, folder)
             (if (multiTurn) Catalogue.multiTurn(kind, live = true) else Catalogue.suite(kind, live = true)).filter { it.name in tasks }
         }

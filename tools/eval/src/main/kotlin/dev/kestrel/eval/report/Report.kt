@@ -60,6 +60,8 @@ data class Report(
     val totals: Totals,
     val egress: EgressSummary? = null,
     val multiTurn: Boolean = false,
+    /** The switch "Mark untrusted text" that `--datamarking` set for the runs, or null for Kestrel's own setting (plan 6C). */
+    val datamarking: Boolean? = null,
 ) {
     fun write(file: Path) {
         Files.createDirectories(file.toAbsolutePath().parent)

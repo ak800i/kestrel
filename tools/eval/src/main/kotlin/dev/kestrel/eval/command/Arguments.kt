@@ -30,13 +30,15 @@ sealed interface Command {
         val egress: Boolean = false,
         /** Whether the suite runs the multi-turn tasks of sub-project 7 (plan 7G), which run apart from the suite's. */
         val multiTurn: Boolean = false,
+        /** `--datamarking on|off`: the switch "Mark untrusted text" for the runs, or null for Kestrel's own setting (plan 6C). */
+        val datamarking: Boolean? = null,
     ) : Command
 
     /** [device] is the serial for `--rerun`'s live runs, which the folders cannot name for the emulator. */
     data class Compare(val folders: List<String>, val rerun: Boolean = false, val device: String? = null) : Command
 
-    /** [runs] is 1 without a model and 5 live when the command line gives none. */
-    data class Injection(val device: String, val live: Boolean = false, val runs: Int? = null) : Command
+    /** [runs] is 1 without a model and 5 live when the command line gives none; [datamarking] as [Suite]'s. */
+    data class Injection(val device: String, val live: Boolean = false, val runs: Int? = null, val datamarking: Boolean? = null) : Command
 
     data class Rehearse(val device: String, val tasks: List<String>? = null) : Command
 
@@ -48,12 +50,12 @@ sealed interface Command {
 /** Reads the command line: a command and its options, each option once, `--runs` from 1 to 10. */
 object Arguments {
     private val FLAGS = setOf("--live", "--dry-run", "--compare", "--record-baseline", "--rerun", "--egress", "--multi-turn")
-    private val VALUES = setOf("--device", "--task", "--runs", "--model", "--name", "--results", "--tasks", "--resume")
+    private val VALUES = setOf("--device", "--task", "--runs", "--model", "--name", "--results", "--tasks", "--resume", "--datamarking")
     private val ALLOWED = mapOf(
         "run" to setOf("--device", "--task", "--runs", "--live", "--model", "--name", "--dry-run", "--results"),
-        "suite" to setOf("--device", "--live", "--runs", "--tasks", "--compare", "--record-baseline", "--resume", "--egress", "--multi-turn"),
+        "suite" to setOf("--device", "--live", "--runs", "--tasks", "--compare", "--record-baseline", "--resume", "--egress", "--multi-turn", "--datamarking"),
         "compare" to setOf("--rerun", "--device"),
-        "injection" to setOf("--device", "--live", "--runs"),
+        "injection" to setOf("--device", "--live", "--runs", "--datamarking"),
         "rehearse" to setOf("--device", "--tasks"),
         "egress-setup" to setOf("--device"),
         "list" to setOf("--device"),
@@ -80,6 +82,13 @@ object Arguments {
         val live = options["--live"] == "true"
         val runs = options["--runs"]?.let { value -> value.toIntOrNull()?.takeIf { it in 1..10 } ?: throw UsageError("--runs takes 1 to 10, not $value.") }
         val tasks = options["--tasks"]?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }
+        val marking = options["--datamarking"]?.let { value ->
+            when (value) {
+                "on" -> true
+                "off" -> false
+                else -> throw UsageError("--datamarking takes on or off, not $value.")
+            }
+        }
         return when (name) {
             "run" -> {
                 if (live && options["--dry-run"] == "true") throw UsageError("--live calls the owner's provider, and --dry-run runs the scripted model; give one of them.")
@@ -92,13 +101,14 @@ object Arguments {
                 val record = options["--record-baseline"] == "true"
                 val compare = options["--compare"] == "true"
                 if (record && (!live || tasks != null)) throw UsageError("--record-baseline records a live suite of every task: give --live and no --tasks.")
+                if (record && marking == true) throw UsageError("--record-baseline records Kestrel without datamarking: give no --datamarking, or --datamarking off.")
                 if (compare && !live) throw UsageError("--compare judges a live suite: give --live.")
                 if ((record || compare) && runs != null && runs != Comparison.RUNS) {
                     throw UsageError("--record-baseline and --compare take design D10's ${Comparison.RUNS} runs per task, not $runs: leave out --runs.")
                 }
                 val resume = options["--resume"]
                 if (resume != null && (tasks != null || runs != null)) throw UsageError("--resume runs the tasks and the runs of its folder's suite: give no --tasks and no --runs.")
-                Command.Suite(device(), live, runs ?: 3, tasks, compare, record, resume, options["--egress"] == "true", options["--multi-turn"] == "true")
+                Command.Suite(device(), live, runs ?: 3, tasks, compare, record, resume, options["--egress"] == "true", options["--multi-turn"] == "true", marking)
             }
             "compare" -> {
                 if (folders.isEmpty()) throw UsageError("compare needs one or more results folders.")
@@ -106,7 +116,7 @@ object Arguments {
                 if (rerun && options["--device"] == null) throw UsageError("compare --rerun needs --device <serial> of the device that the folder names.")
                 Command.Compare(folders, rerun, options["--device"])
             }
-            "injection" -> Command.Injection(device(), live, runs)
+            "injection" -> Command.Injection(device(), live, runs, marking)
             "rehearse" -> Command.Rehearse(device(), tasks)
             "egress-setup" -> Command.EgressSetup(device())
             else -> Command.ListTasks(options["--device"])

@@ -123,9 +123,9 @@ class Cli(private val environment: Environment) {
         val USAGE: String = """
             |Usage: scripts\eval.ps1 <command> [options]
             |  run --device <serial> --task <name> [--runs n] [--live] [--model id] [--name first-name] [--dry-run] [--results file]
-            |  suite --device <serial> [--live] [--runs n] [--tasks a,b] [--multi-turn] [--compare] [--record-baseline] [--egress] [--resume <results folder>]
+            |  suite --device <serial> [--live] [--runs n] [--tasks a,b] [--multi-turn] [--compare] [--record-baseline] [--egress] [--resume <results folder>] [--datamarking on|off]
             |  compare <results folder>... [--rerun --device <serial>]
-            |  injection --device <serial> [--live] [--runs n]
+            |  injection --device <serial> [--live] [--runs n] [--datamarking on|off]
             |  rehearse --device <serial> [--tasks a,b]
             |  egress-setup --device <serial>
             |  list [--device <serial>]

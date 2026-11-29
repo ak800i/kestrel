@@ -253,9 +253,9 @@ class ResumeTest {
             lines.add("2026-11-24 10:00:00\tsuite\t${task.name} on kestrel-api37, $runs runs")
             for (run in 1..runs) lines.add(line(task.name, run, "m1"))
         }
-        val folder = folder("kestrel-api37-20261124-100000", SuiteCall("kestrel-api37", live = true, runs = 3, tasks = suite.map { it.name }, commit = commit), *lines.toTypedArray())
+        val folder = folder("kestrel-api37-20261124-100000", SuiteCall("kestrel-api37", live = true, runs = 3, tasks = suite.map { it.name }, commit = commit, datamarking = false), *lines.toTypedArray())
         fake.end = fake.end.replace("model=scripted", "model=m1")
-        val few = folder("kestrel-api37-20261124-090000", SuiteCall("kestrel-api37", live = true, runs = 3, tasks = listOf("dark-mode"), commit = commit), lines[0], lines[1])
+        val few = folder("kestrel-api37-20261124-090000", SuiteCall("kestrel-api37", live = true, runs = 3, tasks = listOf("dark-mode"), commit = commit, datamarking = false), lines[0], lines[1])
         assertEquals(Cli.EXIT_REFUSED, fake.cli("suite", "--device", "emulator-5554", "--live", "--record-baseline", "--resume", few.toString()))
         assertTrue(fake.output.contains("--record-baseline records a suite of every task"))
 
@@ -274,6 +274,10 @@ class ResumeTest {
         assertTrue(part.tasks.keys.containsAll(listOf("dark-mode", "read-email")))
         assertEquals(commit, part.commit)
         assertEquals("m1", part.model)
+        // A baseline is the Kestrel without datamarking (plan 6C): the series set the switch off and put the choice back.
+        assertEquals(false, part.datamarking)
+        assertEquals(listOf(mapOf("datamarking" to "false"), mapOf("datamarking" to "default")), fake.adb.hookCalls("AGENT_SETTINGS").filter { it.isNotEmpty() })
+        assertEquals("default", fake.datamarking)
         assertTrue(fake.output.contains("eval\\baseline.json now holds the part of kestrel-api37"))
         assertTrue(fake.output.contains("The egress check of the recorded runs failed (connections=0 failures=0 unknown=1); see egress.txt in $folder."))
     }
@@ -286,7 +290,7 @@ class ResumeTest {
         Baseline().with("kestrel-api37", suitePart).write(file)
         val tasks = Catalogue.multiTurn(DeviceKind.EMULATOR, live = true)
         val lines = tasks.flatMap { task -> listOf("2026-11-24 10:00:00\tsuite\t${task.name} on kestrel-api37, 3 runs") + (1..3).map { line(task.name, it, "m1") } }
-        val call = SuiteCall("kestrel-api37", live = true, runs = 3, tasks = tasks.map { it.name }, commit = commit, kestrel = build, multiTurn = true)
+        val call = SuiteCall("kestrel-api37", live = true, runs = 3, tasks = tasks.map { it.name }, commit = commit, kestrel = build, multiTurn = true, datamarking = false)
         val folder = folder("kestrel-api37-multi-turn-20261124-100000", call, *lines.toTypedArray())
 
         // The folder's runs were not captured, so its egress check fails; the baseline is recorded all the same.
@@ -297,6 +301,7 @@ class ResumeTest {
         val part = baseline.multiTurn.getValue("kestrel-api37")
         assertEquals(tasks.associate { it.name to BaselineTask(3, 3) }, part.tasks)
         assertEquals("m1", part.model)
+        assertEquals(false, part.datamarking)
         assertTrue(fake.output.contains("eval\\baseline.json now holds the multi-turn part of kestrel-api37, commit $commit, model m1."))
     }
 
@@ -314,6 +319,23 @@ class ResumeTest {
         assertTrue(fake.output.contains("give --multi-turn as that call did"))
         assertEquals(Cli.EXIT_REFUSED, fake.cli("suite", "--device", "emulator-5554", "--multi-turn", "--resume", halfDone().toString()))
         assertTrue(fake.output.contains("give no --multi-turn"))
+        assertEquals(before, runLines().size)
+    }
+
+    // Plan 6C: a folder goes on only with the --datamarking of its own call, which suite.json records.
+    @Test
+    fun aResumeIsRefusedWhenItsDatamarkingDiffersFromTheFolders() {
+        val marked = folder(
+            "kestrel-api37-20261124-090000",
+            SuiteCall("kestrel-api37", live = false, runs = 2, tasks = pair, commit = commit, datamarking = true),
+            "2026-11-24 09:00:00\tsuite\tstand-in-hotspot on kestrel-api37, 2 runs", line("stand-in-hotspot", 1),
+        )
+        val before = runLines().size
+
+        assertEquals(Cli.EXIT_REFUSED, fake.cli("suite", "--device", "emulator-5554", "--resume", marked.toString()))
+        assertTrue(fake.output.contains("give --datamarking on as that call did"))
+        assertEquals(Cli.EXIT_REFUSED, fake.cli("suite", "--device", "emulator-5554", "--datamarking", "off", "--resume", halfDone().toString()))
+        assertTrue(fake.output.contains("give no --datamarking"))
         assertEquals(before, runLines().size)
     }
 }

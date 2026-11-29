@@ -28,6 +28,8 @@ data class SuiteCall(
     val permissions: Map<String, Boolean>? = null,
     /** Whether the folder holds the multi-turn tasks (`suite --multi-turn`, plan 7G); false for a folder from before them. */
     val multiTurn: Boolean = false,
+    /** The switch "Mark untrusted text" that `--datamarking` set for the runs, or null for Kestrel's own setting (plan 6C). */
+    val datamarking: Boolean? = null,
 ) {
     fun write(folder: Path) {
         Files.createDirectories(folder)
