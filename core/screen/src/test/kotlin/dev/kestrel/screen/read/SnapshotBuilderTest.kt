@@ -2,6 +2,7 @@ package dev.kestrel.screen.read
 
 import dev.kestrel.screen.model.IntRect
 import dev.kestrel.screen.model.ScreenJson
+import dev.kestrel.screen.model.TextBounds
 import dev.kestrel.screen.model.WindowKind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -48,20 +49,69 @@ class SnapshotBuilderTest {
         assertFalse(elements.first().copy(enabled = false).isActionable)
     }
 
-    // Re-check of the eleventh safety fix, F1: the snapshot asks the app for the box of a text's characters only for a
-    // group of 3 to 6 digits, which may join a card, and keeps the element's box as it is.
+    // Re-checks of the eleventh and twelfth safety fixes, F1: the snapshot asks the app for the box of a text's characters
+    // only for a group of digits whose view stands next to another one's on its visual line, after the walk, and keeps
+    // the element's box as it is.
     @Test
-    fun theTextBoxIsAskedOnlyForAShortGroupOfDigits() {
-        val year = FakeNode(text = "2023", bounds = IntRect(0, 300, 270, 400), characterBounds = IntRect(65, 320, 205, 380))
-        val unsupported = FakeNode(text = "2024", bounds = IntRect(270, 300, 540, 400))
-        val others = listOf("Year", "12", "4111 1111", "1234567", "Total 2025").map { FakeNode(text = it, bounds = IntRect(0, 500, 270, 600)) }
-        val root = FakeNode(className = "android.widget.TableRow", children = listOf(year, unsupported) + others)
+    fun theTextBoxIsAskedOnlyForDigitGroupsWhoseViewsStandNextToEachOther() {
+        val years = (0..3).map { FakeNode(text = "${2023 + it}", bounds = IntRect(it * 270, 300, it * 270 + 270, 400), characterBounds = IntRect(it * 270 + 65, 320, it * 270 + 205, 380)) }
+        val alone = FakeNode(text = "2027", bounds = IntRect(0, 600, 270, 700), characterBounds = IntRect(65, 620, 205, 680))
+        val others = listOf("Year", "12", "4111 1111", "1234567").mapIndexed { index, text -> FakeNode(text = text, bounds = IntRect(index * 270, 800, index * 270 + 270, 900)) }
+        val root = FakeNode(className = "android.widget.TableLayout", children = years + alone + others)
 
-        val elements = build(FakeWindow(root)).snapshot.elements
+        val result = build(FakeWindow(root))
 
-        assertEquals(listOf(IntRect(65, 320, 205, 380), null) + List(others.size) { null }, elements.map { it.textBounds })
-        assertEquals(IntRect(0, 300, 270, 400), elements.first().bounds)
-        assertEquals(listOf(1, 1) + List(others.size) { 0 }, (listOf(year, unsupported) + others).map { it.textBoundsRequests })
+        assertEquals((0..3).map { IntRect(it * 270 + 65, 320, it * 270 + 205, 380) } + List(5) { null }, result.snapshot.elements.map { it.textBounds })
+        assertEquals(IntRect(0, 300, 270, 400), result.snapshot.elements.first().bounds)
+        assertEquals(List(4) { 1 } + List(5) { 0 }, (years + alone + others).map { it.textBoundsRequests })
+        assertEquals(4, result.textBoxes.requests)
+    }
+
+    // Re-check of the twelfth safety fix, F1: a feed's counts, each beside a word, ask for no text box.
+    @Test
+    fun aFeedOfCountsAsksForNoTextBox() {
+        val counts = (0 until 60).map { FakeNode(text = "${100 + it}", bounds = IntRect(200, it * 120, 320, it * 120 + 100)) }
+        val rows = counts.mapIndexed { index, count ->
+            FakeNode(className = "android.widget.LinearLayout", children = listOf(FakeNode(text = "Likes", bounds = IntRect(0, index * 120, 180, index * 120 + 100)), count))
+        }
+
+        val result = build(FakeWindow(FakeNode(className = "android.widget.ListView", children = rows)))
+
+        assertEquals(0, counts.sumOf { it.textBoundsRequests })
+        assertEquals(0, result.textBoxes.requests)
+    }
+
+    // Re-check of the twelfth safety fix, F1: a table of 40 years in touching cells asks for at most the cap, in reading
+    // order, and the other cells keep their view's box.
+    @Test
+    fun aTableOfTouchingYearsStaysWithinTheCap() {
+        val cells = (0 until 40).map { index ->
+            val left = index % 4 * 270
+            val top = index / 4 * 120
+            FakeNode(text = "${2000 + index}", bounds = IntRect(left, top, left + 270, top + 100), characterBounds = IntRect(left + 65, top + 20, left + 205, top + 80))
+        }
+
+        val result = build(FakeWindow(FakeNode(className = "android.widget.TableLayout", children = cells)))
+
+        assertEquals(TextBounds.MAX_REQUESTS, result.textBoxes.requests)
+        assertEquals(TextBounds.MAX_REQUESTS, cells.sumOf { it.textBoundsRequests })
+        assertEquals(List(TextBounds.MAX_REQUESTS) { true } + List(40 - TextBounds.MAX_REQUESTS) { false }, result.snapshot.elements.map { it.textBounds != null })
+    }
+
+    // Re-check of the twelfth safety fix, F1: an app whose UI thread is stalled is asked no further once the budget is
+    // spent; the request under way ends first.
+    @Test
+    fun aStalledAppIsCutByTheTimeBudget() {
+        val delay = TextBounds.BUDGET_MILLIS * 4 / 5
+        val cells = (0..7).map { index ->
+            FakeNode(text = "${2023 + index}", bounds = IntRect(index * 130, 300, index * 130 + 130, 400), characterBounds = IntRect(index * 130 + 30, 320, index * 130 + 100, 380), textBoundsDelayMillis = delay)
+        }
+
+        val result = build(FakeWindow(FakeNode(className = "android.widget.LinearLayout", children = cells)))
+
+        assertTrue("${result.textBoxes}", result.textBoxes.requests in 1..2)
+        assertEquals(result.textBoxes.requests, cells.sumOf { it.textBoundsRequests })
+        assertTrue("${result.textBoxes}", result.textBoxes.millis < TextBounds.BUDGET_MILLIS + delay + 30)
     }
 
     @Test

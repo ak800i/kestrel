@@ -111,14 +111,20 @@ class SnapshotTest {
         logCost()
     }
 
-    // The median time of a snapshot of the screen in front, and of one request of a text box from a node of the fixture.
+    // The median time of a snapshot of the screen in front, the text boxes that each snapshot asked for and how long they
+    // took in all, and the median time of one request of a text box from a node of the fixture.
     private suspend fun logCost() {
+        val session = screen.session
+        val boxesBefore = session.snapshotTextBoxes
+        val boxMillisBefore = session.snapshotTextBoxMillis
         val snapshots = List(COST_RUNS) {
-            screen.session.snapshots.invalidate()
+            session.snapshots.invalidate()
             val started = SystemClock.elapsedRealtimeNanos()
-            screen.session.snapshots.current()
+            session.snapshots.current()
             SystemClock.elapsedRealtimeNanos() - started
         }.sorted()
+        val boxes = (session.snapshotTextBoxes - boxesBefore).toDouble() / COST_RUNS
+        val boxMillis = (session.snapshotTextBoxMillis - boxMillisBefore).toDouble() / COST_RUNS
         val node = screen.automation.rootInActiveWindow.findAccessibilityNodeInfosByText("2023").first()
         val arguments = Bundle().apply {
             putInt(AccessibilityNodeInfo.EXTRA_DATA_TEXT_CHARACTER_LOCATION_ARG_START_INDEX, 0)
@@ -129,7 +135,11 @@ class SnapshotTest {
             node.refreshWithExtraData(AccessibilityNodeInfo.EXTRA_DATA_TEXT_CHARACTER_LOCATION_KEY, arguments)
             SystemClock.elapsedRealtimeNanos() - started
         }.sorted()
-        Log.i(COST_TAG, "snapshot median ${snapshots[COST_RUNS / 2] / 1_000} us, text box median ${requests[COST_RUNS / 2] / 1_000} us")
+        Log.i(
+            COST_TAG,
+            "snapshot median ${snapshots[COST_RUNS / 2] / 1_000} us, text boxes per snapshot $boxes in $boxMillis ms, " +
+                "text box median ${requests[COST_RUNS / 2] / 1_000} us",
+        )
     }
 
     @Test

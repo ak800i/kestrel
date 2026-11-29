@@ -7,12 +7,25 @@ import dev.kestrel.screen.model.TextBounds
 import dev.kestrel.screen.model.WindowSummary
 
 /** Builds a [ScreenSnapshot] from the windows on the screen (design spec, section 9.2). */
-class SnapshotBuilder(private val clock: () -> Long = System::currentTimeMillis) {
+class SnapshotBuilder(
+    private val clock: () -> Long = System::currentTimeMillis,
+    /** The monotonic clock of the text boxes' budget, in nanoseconds. */
+    private val elapsedNanos: () -> Long = System::nanoTime,
+) {
     /**
-     * A snapshot, together with the node behind each element, so that actions can use the live nodes, and each window's
-     * [anchors].
+     * A snapshot, together with the node behind each element, so that actions can use the live nodes, each window's
+     * [anchors], and what its [textBoxes] cost.
      */
-    class Result(val snapshot: ScreenSnapshot, val nodes: Map<String, NodeData>, val anchors: Map<Int, List<Anchor>>)
+    class Result(val snapshot: ScreenSnapshot, val nodes: Map<String, NodeData>, val anchors: Map<Int, List<Anchor>>, val textBoxes: TextBoxCost)
+
+    /** How many text boxes a snapshot asked the apps for, and how long that took in all. */
+    class TextBoxCost(val requests: Int, val millis: Long) {
+        override fun toString(): String = "TextBoxCost(requests=$requests, millis=$millis)"
+
+        companion object {
+            val NONE = TextBoxCost(0, 0)
+        }
+    }
 
     /**
      * One of the first three visible children of a window's root, with its bounds in the window when the snapshot was
@@ -43,9 +56,34 @@ class SnapshotBuilder(private val clock: () -> Long = System::currentTimeMillis)
             }
         }
         val keys = Keys()
-        val elements = drafts.map { it.toElement(keys.next(it)) }
+        val read = drafts.map { it.toElement(keys.next(it)) }
+        val (elements, cost) = withTextBounds(read, drafts)
         val nodes = elements.indices.associate { elements[it].key to drafts[it].node }
-        return Result(ScreenSnapshot(clock(), summaries, elements), nodes, anchors)
+        return Result(ScreenSnapshot(clock(), summaries, elements), nodes, anchors, cost)
+    }
+
+    /**
+     * [elements] with the text boxes of the candidates ([TextBounds.candidates]), asked after the walk, in reading order,
+     * until [TextBounds.MAX_REQUESTS] requests or [TextBounds.BUDGET_MILLIS] have passed (spec 12.6). Each request is one
+     * round trip to the app's UI thread, which Android itself waits for up to its own timeout, so a request under way at
+     * the budget's end still ends first; no further one starts. An element without a text box keeps its view's box for
+     * the gap rule, which can only join more. A box of one side of an adjacent pair alone is sound too: it can only widen
+     * the measured gap towards the real one.
+     */
+    private fun withTextBounds(elements: List<ScreenElement>, drafts: List<Draft>): Pair<List<ScreenElement>, TextBoxCost> {
+        val candidates = TextBounds.candidates(elements)
+        if (candidates.isEmpty()) return elements to TextBoxCost.NONE
+        val started = elapsedNanos()
+        val budget = TextBounds.BUDGET_MILLIS * NANOS_PER_MILLI
+        val boxes = HashMap<Int, IntRect>()
+        var requests = 0
+        for (index in candidates) {
+            if (requests >= TextBounds.MAX_REQUESTS || elapsedNanos() - started >= budget) break
+            requests++
+            drafts[index].node.textBounds()?.let { boxes[index] = it }
+        }
+        val measured = elements.mapIndexed { index, element -> boxes[index]?.let { element.copy(textBounds = it) } ?: element }
+        return measured to TextBoxCost(requests, (elapsedNanos() - started) / NANOS_PER_MILLI)
     }
 
     /**
@@ -71,9 +109,7 @@ class SnapshotBuilder(private val clock: () -> Long = System::currentTimeMillis)
         val actionable = node.clickable || node.longClickable || node.editable || node.checkable || node.slider
         val described = ownLabel != null || Labels.clean(node.stateDescription) != null
         val index = if (bounds != null && (actionable || node.scrollable || described)) {
-            // The box of a short group of digits, for the redactor's gap rule (spec 12.6): one round trip to the app.
-            val textBounds = text?.takeIf(TextBounds::wanted)?.let { node.textBounds() }
-            out += Draft(node, window.id, parent, bounds, text, ownLabel, textBounds)
+            out += Draft(node, window.id, parent, bounds, text, ownLabel)
             out.lastIndex
         } else {
             null
@@ -98,7 +134,6 @@ class SnapshotBuilder(private val clock: () -> Long = System::currentTimeMillis)
         val bounds: IntRect,
         val text: String?,
         val ownLabel: String?,
-        val textBounds: IntRect?,
     ) {
         var innerLabel: String? = null
         val label: String? get() = ownLabel ?: innerLabel
@@ -134,7 +169,6 @@ class SnapshotBuilder(private val clock: () -> Long = System::currentTimeMillis)
             tooltip = Labels.clean(node.tooltip),
             scrollAxis = node.scrollAxis,
             sliderPercent = if (node.slider) node.sliderPercent else null,
-            textBounds = textBounds,
         )
     }
 
@@ -177,5 +211,6 @@ class SnapshotBuilder(private val clock: () -> Long = System::currentTimeMillis)
         const val MAX_LABEL_PIECES = 3
         const val KEY_LABEL_LENGTH = 40
         const val MAX_ANCHORS = 3
+        const val NANOS_PER_MILLI = 1_000_000L
     }
 }

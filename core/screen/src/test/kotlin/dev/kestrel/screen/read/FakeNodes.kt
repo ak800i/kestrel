@@ -35,6 +35,8 @@ class FakeNode(
     override val sliderPercent: Int? = null,
     /** The box of the node's text that [textBounds] gives, as an app's character locations would. */
     val characterBounds: IntRect? = null,
+    /** How long [textBounds] takes, as an app whose UI thread is stalled answers late. */
+    val textBoundsDelayMillis: Long = 0,
     val children: List<FakeNode> = emptyList(),
 ) : NodeData {
     /** How often the snapshot asked for the text's box, each a round trip to the app on a phone. */
@@ -47,6 +49,7 @@ class FakeNode(
 
     override fun textBounds(): IntRect? {
         textBoundsRequests++
+        if (textBoundsDelayMillis > 0) Thread.sleep(textBoundsDelayMillis)
         return characterBounds
     }
 }

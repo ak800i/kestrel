@@ -78,6 +78,8 @@ class ScreenSession(service: AccessibilityService, private val errors: Coroutine
 
     private val builds = AtomicInteger()
     private val buildMillis = AtomicLong()
+    private val textBoxRequests = AtomicLong()
+    private val textBoxMillis = AtomicLong()
 
     /**
      * The current snapshot. A new one is built only after the screen has changed, and after an event of another app's
@@ -96,6 +98,8 @@ class ScreenSession(service: AccessibilityService, private val errors: Coroutine
         withContext(Dispatchers.IO) { reader.read() }.also {
             builds.incrementAndGet()
             buildMillis.addAndGet(SystemClock.elapsedRealtime() - started)
+            textBoxRequests.addAndGet(it.textBoxes.requests.toLong())
+            textBoxMillis.addAndGet(it.textBoxes.millis)
         }
     }
 
@@ -105,6 +109,10 @@ class ScreenSession(service: AccessibilityService, private val errors: Coroutine
      */
     val snapshotBuilds: Int get() = builds.get()
     val snapshotMillis: Long get() = buildMillis.get()
+
+    /** How many text boxes the builds asked the apps for, and how long that took in all (spec 12.6), within [snapshotMillis]. */
+    val snapshotTextBoxes: Long get() = textBoxRequests.get()
+    val snapshotTextBoxMillis: Long get() = textBoxMillis.get()
 
     val actions = ScreenActions(service, snapshots, gestures, tracker, ownActions) { cardCover() }
 

@@ -173,7 +173,8 @@
 # The A71 session of the instant commands (scripts\a71-commands.ps1 runs these):
 #   profiles                                the profiles that the launcher API lists: each one's serial number, number
 #                                           of apps and, from Android 15, type; never a name
-#   snapshots                               how many snapshots the screen layer has built and how long they took in all
+#   snapshots                               how many snapshots the screen layer has built and how long they took in all,
+#                                           and how many text boxes they asked the apps for and how long those took
 # The live tests of sub-project 4 (scripts\provider-check.ps1 and scripts\a71-providers.ps1 run these):
 #   provider-live -Case text|tool|image|json -Model 'name' [-Headers 'name=value;name=value'] [-MessagesPath path]
 #                                           starts the case with the Copilot model of that name and the default

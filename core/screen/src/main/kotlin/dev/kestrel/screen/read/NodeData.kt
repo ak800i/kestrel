@@ -54,7 +54,7 @@ interface NodeData {
     /**
      * The box of the node's text in screen coordinates, the union of its characters' boxes, which the app gives through
      * the character locations of its accessibility extra data; null when the app gives none. Each call is one round trip
-     * to the app, so the snapshot asks only for the texts that need it (`TextBounds.wanted`).
+     * to the app, so the snapshot asks only for the texts whose box could change an answer (`TextBounds.candidates`), within a cap.
      */
     fun textBounds(): IntRect? = null
     val childCount: Int

@@ -102,8 +102,8 @@ data class ScreenElement(
     val sliderPercent: Int? = null,
     /**
      * The box of the element's text itself, from the app's character locations, for the redactor's gap rule between
-     * texts (spec 12.6; [ReadingOrder.adjacent]); asked only for a text that [TextBounds.wanted] names, and null when the
-     * text is no such text or the app gives no locations.
+     * texts (spec 12.6; [ReadingOrder.adjacent]); asked only for a text that [TextBounds.candidates] names, within its cap,
+     * and null for any other text, past the cap, or when the app gives no locations.
      */
     val textBounds: IntRect? = null,
 ) {

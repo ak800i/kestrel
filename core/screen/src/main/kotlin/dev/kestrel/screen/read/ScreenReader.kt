@@ -6,11 +6,15 @@ import android.view.accessibility.AccessibilityNodeInfo
 import dev.kestrel.screen.model.IntRect
 import dev.kestrel.screen.model.ScreenSnapshot
 
-/** A snapshot whose elements still lead to their live accessibility nodes, which actions need. */
+/**
+ * A snapshot whose elements still lead to their live accessibility nodes, which actions need, with what its text boxes
+ * cost ([textBoxes]).
+ */
 class LiveSnapshot internal constructor(
     val snapshot: ScreenSnapshot,
     private val nodes: Map<String, NodeData>,
     private val anchors: Map<Int, List<SnapshotBuilder.Anchor>> = emptyMap(),
+    val textBoxes: SnapshotBuilder.TextBoxCost = SnapshotBuilder.TextBoxCost.NONE,
 ) {
     /** The live node of the element with [key], or null when this snapshot has no such element. */
     fun node(key: String): AccessibilityNodeInfo? = (nodes[key] as? AccessibilityNodeData)?.info
@@ -43,7 +47,7 @@ class LiveSnapshot internal constructor(
 class ScreenReader(private val service: AccessibilityService, private val builder: SnapshotBuilder = SnapshotBuilder()) {
     fun read(): LiveSnapshot {
         val result = builder.build(service.windows.map(::AccessibilityWindowData))
-        return LiveSnapshot(result.snapshot, result.nodes, result.anchors)
+        return LiveSnapshot(result.snapshot, result.nodes, result.anchors, result.textBoxes)
     }
 
     /**
