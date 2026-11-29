@@ -13,7 +13,7 @@ data class AdvancedSettings(val datamarking: Boolean? = null) {
     val marking: Boolean get() = datamarking ?: DATAMARKING_DEFAULT
 
     companion object {
-        /** Datamarking's default, which plan 6C sets by design D13's rule of sub-project 6. */
-        const val DATAMARKING_DEFAULT = false
+        /** Datamarking's default, which plan 6C set by design D13's rule of sub-project 6: on. */
+        const val DATAMARKING_DEFAULT = true
     }
 }
