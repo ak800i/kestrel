@@ -1,5 +1,6 @@
 package dev.kestrel.safety
 
+import dev.kestrel.safety.testing.Growth
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -433,63 +434,59 @@ class RedactorTest {
     }
 
     // Re-checks of the seventh and eighth safety fixes, F5 and G5: the screen pass is linear in the screen's size, with
-    // cards, known values, codes, keywords and rows of one digit per text in its data.
+    // cards, known values, codes, keywords and rows of one digit per text in its data. These tests measure how the work
+    // grows with the size, never a time limit (plan 6C's whole-plan review, Minor 5).
     @Test
     fun aLargeScreenIsReadInLinearTime() {
-        val redactor = redactor()
-        redactor.redact("Your code is 482193")
-        val texts = List(20_000) {
-            when (it % 10) {
-                0 -> "Your verification code"
-                1 -> "4111 1111"
-                2 -> "1111 1111"
-                3 -> "Total"
-                4 -> "482 193"
-                else -> "${it % 10}"
+        Growth.assertLinear(2_000, 16_000) { size ->
+            val redactor = redactor()
+            redactor.redact("Your code is 482193")
+            val texts = List(size) {
+                when (it % 10) {
+                    0 -> "Your verification code"
+                    1 -> "4111 1111"
+                    2 -> "1111 1111"
+                    3 -> "Total"
+                    4 -> "482 193"
+                    else -> "${it % 10}"
+                }
             }
+
+            val screen = redactor.screen(lines(texts, visual = { it / 10 }))
+
+            assertEquals(size, screen.lines.size)
+            assertEquals("[CARD_1]", screen.lines[1].single())
+            assertEquals("[OTP_1]", screen.lines[4].single())
+            // The row "5" to "9" stands on the keyword's visual line.
+            assertEquals("[OTP_2]", screen.lines[5].single())
         }
-        val started = System.nanoTime()
-
-        val screen = redactor.screen(lines(texts, visual = { it / 10 }))
-
-        assertEquals(20_000, screen.lines.size)
-        assertEquals("[CARD_1]", screen.lines[1].single())
-        assertEquals("[OTP_1]", screen.lines[4].single())
-        // The row "5" to "9" stands on the keyword's visual line.
-        assertEquals("[OTP_2]", screen.lines[5].single())
-        val seconds = (System.nanoTime() - started) / 1e9
-        assertTrue("$seconds s", seconds < 5)
     }
 
     // Re-check of the eighth safety fix, G5: each code is decided in logarithmic time, however many keywords the screen
     // holds, and a JWT starts only where a run of its characters starts.
     @Test
     fun manyCodesFarFromManyKeywordsAndALongRunOfJwtStartsAreReadInLinearTime() {
-        val texts = List(100_000) { "code" } + "4821" + "Other" + List(100_000) { "4821" }
-        val started = System.nanoTime()
+        Growth.assertLinear(12_500, 100_000) { size ->
+            val texts = List(size) { "code" } + "4821" + "Other" + List(size) { "4821" }
 
-        val screen = redactor().screened(texts)
+            val screen = redactor().screened(texts)
 
-        assertEquals("[OTP_1]", screen[100_000])
-        assertTrue(screen.drop(100_002).all { it == "4821" })
-        val run = "eyJ".repeat(100_000)
-        assertEquals(run, redactor().redact(run))
-        val seconds = (System.nanoTime() - started) / 1e9
-        assertTrue("$seconds s", seconds < 5)
+            assertEquals("[OTP_1]", screen[size])
+            assertTrue(screen.drop(size + 2).all { it == "4821" })
+            val run = "eyJ".repeat(size)
+            assertEquals(run, redactor().redact(run))
+        }
     }
 
     // Re-check of the fifth safety fix: the card rule reads a long run of groups in linear time, as each part that it
     // checks has at most 19 digits.
     @Test
     fun aLongRunOfGroupsIsReadInLinearTime() {
-        val run = "1234 ".repeat(50_000).trim()
-        val started = System.nanoTime()
+        Growth.assertLinear(6_250, 50_000) { size ->
+            val run = "1234 ".repeat(size).trim()
 
-        val redacted = redactor().redact("Ref $run")
-
-        assertEquals("Ref $run", redacted)
-        val seconds = (System.nanoTime() - started) / 1e9
-        assertTrue("$seconds s", seconds < 5)
+            assertEquals("Ref $run", redactor().redact("Ref $run"))
+        }
     }
 
     // Re-check of the fourth safety fix, I1: an exact or a checksummed value, an IBAN or a known code, spans any run of gaps.

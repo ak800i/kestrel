@@ -5,8 +5,10 @@ import dev.kestrel.agent.testing.Fixtures
 import dev.kestrel.safety.AgentFreeApps
 import dev.kestrel.safety.Redactor
 import dev.kestrel.safety.Vault
+import dev.kestrel.safety.testing.Growth
 import dev.kestrel.screen.model.ElementAction
 import dev.kestrel.screen.model.IntRect
+import dev.kestrel.screen.model.ScreenSnapshot
 import dev.kestrel.screen.model.ScrollAxis
 import dev.kestrel.screen.model.WindowKind
 import org.junit.Assert.assertEquals
@@ -127,23 +129,29 @@ class ObservationBuilderTest {
 
     // Re-checks of the seventh to ninth safety fixes, F5, G5 and H5: the observation of a large screen takes linear time,
     // with cards, a known value, codes far from their keywords, rows of one digit per element and a long run of JWT starts
-    // in its data, so that the observation's own steps are measured.
+    // in its data, so that the observation's own steps are measured, by how its work grows with the screen's size, never
+    // by a time limit (plan 6C's whole-plan review, Minor 5).
     @Test
     fun aLargeScreenIsObservedInLinearTime() {
-        val redactor = Redactor(Vault())
-        redactor.redact("Your code is 482193")
-        val tree = TestTree()
-        val group = listOf("Your verification code", "4111 1111", "1111 1111", "Total", "482 193", "5", "6", "7", "8", "9")
-        repeat(10_000) { tree.add(100 + it / 10 * 12, group[it % 10], left = it % 10 * 100, right = it % 10 * 100 + 90, height = 10) }
-        repeat(10_000) { tree.add(20_000 + it * 12, if (it < 5_000) "Your code" else "Ref 4821", height = 10) }
-        tree.add(200_000, "eyJ".repeat(100_000), height = 10)
-        val started = System.nanoTime()
+        fun screen(size: Int): ScreenSnapshot {
+            val tree = TestTree()
+            val group = listOf("Your verification code", "4111 1111", "1111 1111", "Total", "482 193", "5", "6", "7", "8", "9")
+            repeat(size) { tree.add(100 + it / 10 * 12, group[it % 10], left = it % 10 * 100, right = it % 10 * 100 + 90, height = 10) }
+            val far = 100 + size * 2
+            repeat(size) { tree.add(far + it * 12, if (it < size / 2) "Your code" else "Ref 4821", height = 10) }
+            tree.add(far + size * 12, "eyJ".repeat(size * 10), height = 10)
+            return tree.snapshot()
+        }
+        val screens = mapOf(1_250 to screen(1_250), 10_000 to screen(10_000))
 
-        val observation = ObservationBuilder(redactor, AgentFreeApps(), Quoting.OFF).build(ObservationInput(1, tree.snapshot(), "Chat"))
+        Growth.assertLinear(1_250, 10_000) { size ->
+            val redactor = Redactor(Vault())
+            redactor.redact("Your code is 482193")
 
-        val seconds = (System.nanoTime() - started) / 1e9
-        assertTrue("$seconds s", seconds < 5)
-        assertFalse(observation.text, "1111 1111" in observation.text || "482 193" in observation.text)
+            val observation = ObservationBuilder(redactor, AgentFreeApps(), Quoting.OFF).build(ObservationInput(1, screens.getValue(size), "Chat"))
+
+            assertFalse(observation.text, "1111 1111" in observation.text || "482 193" in observation.text)
+        }
     }
 
     // Re-check of the ninth safety fix, H2: the pass reads every text of a row, repeats included, so a code that a

@@ -18,4 +18,5 @@ dependencies {
     testFixturesApi(libs.kotlinx.serialization.json)
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(testFixtures(project(":core:safety")))
 }
