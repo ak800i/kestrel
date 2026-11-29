@@ -1,0 +1,98 @@
+package dev.kestrel.agent
+
+import dev.kestrel.safety.TypedSource
+
+/**
+ * One step of a run as the evaluation's record names it (design D28 of sub-project 5; spec 16.5): the [tool] of the
+ * model's call, null when its reply named no tool that Kestrel knows; for `type_text` and `add_contact`, where the typed
+ * text came from ([typed]); the safety check's last answer for the step's own action when it did not let it run at once
+ * ([verdict]); and for an invalid call, the rule that it broke ([fault]). Kinds and names only, never a text of the owner,
+ * the screen or the model.
+ */
+data class StepNote(val tool: String?, val typed: TypedSource? = null, val verdict: StepVerdict? = null, val fault: CallFault? = null) {
+    /** The step as one word: `<tool>[:<typed>][+<verdict>][!<rule>[/<argument>]]`, with `none` for a reply without a known tool. */
+    val wire: String
+        get() = (tool ?: NO_TOOL) + typed?.let { ":${it.wire}" }.orEmpty() + verdict?.let { "+${it.wire}" }.orEmpty() +
+            fault?.let { "!${it.wire}" }.orEmpty()
+
+    companion object {
+        const val NO_TOOL = "none"
+
+        /** A run's [path] as one word, its steps in their order joined by commas; `none` for a run without a step. */
+        fun wire(path: List<StepNote>): String = path.joinToString(",") { it.wire }.ifEmpty { NO_TOOL }
+    }
+}
+
+/** The safety check's answer for a step's action when it did not let it run at once (design D13 of sub-project 5). */
+enum class StepVerdict(val wire: String) { CONFIRM("confirm"), HAND_OVER("hand-over"), BLOCK("block") }
+
+/** Why a call was invalid (design D4 of sub-project 5; spec 11.7): the [rule] that it broke, and the [argument] that it names. */
+data class CallFault(val rule: CallRule, val argument: String? = null) {
+    val wire: String get() = rule.wire + argument?.let { "/$it" }.orEmpty()
+}
+
+/**
+ * The rules whose break makes a reply of the model an invalid tool call, which the escalation counts (design D4 and D7 of
+ * sub-project 5): the reply's own form (`ToolCalls`), the arguments' schema and limits (`ToolArguments`), the checklist's
+ * rules (design 7.2 of sub-project 7) and the completion check (design D21).
+ */
+enum class CallRule(val wire: String) {
+    // The reply's form.
+    MALFORMED("malformed"),
+    CUT("cut"),
+    FILTERED("filtered"),
+    NO_CALL("no-call"),
+    BAD_JSON("bad-json"),
+    ARGUMENTS_NOT_OBJECT("arguments-not-object"),
+    UNKNOWN_TOOL("unknown-tool"),
+    NO_ACTION("no-action"),
+
+    // The arguments.
+    MISSING_ARGUMENT("missing-argument"),
+    NOT_STRING("not-string"),
+    EMPTY("empty"),
+    TOO_LONG("too-long"),
+    NOT_INTEGER("not-integer"),
+    OUT_OF_RANGE("out-of-range"),
+    NOT_BOOLEAN("not-boolean"),
+    NOT_IN_LIST("not-in-list"),
+    NOT_ARRAY("not-array"),
+    NOT_OBJECT("not-object"),
+    BAD_FORMAT("bad-format"),
+    NO_SUCH_TARGET("no-such-target"),
+    OCR_TARGET("ocr-target"),
+    NOT_EDITABLE("not-editable"),
+    NOT_SLIDER("not-slider"),
+    TARGET_OR_STEP("target-or-step"),
+    DAY_ORDER("day-order"),
+    TOO_MANY_NOTES("too-many-notes"),
+    PLACEHOLDER_UNKNOWN("placeholder-unknown"),
+    PLACEHOLDER_MISPLACED("placeholder-misplaced"),
+
+    // The checklist's rules.
+    CHECKLIST_SIZE("checklist-size"),
+    CHECKLIST_NAMED_TWICE("checklist-named-twice"),
+    CHECKLIST_UNKNOWN_ID("checklist-unknown-id"),
+    CHECKLIST_LEFT_OUT("checklist-left-out"),
+    CHECKLIST_DOING("checklist-doing"),
+    CHECKLIST_NO_IDS("checklist-no-ids"),
+    CHECKLIST_DONE_TEXT("checklist-done-text"),
+    CHECKLIST_DONE_STEP("checklist-done-step"),
+    CHECKLIST_DONE_EARLY("checklist-done-early"),
+    CHECKLIST_DONE_NO_STEP("checklist-done-no-step"),
+    CHECKLIST_NO_WHY("checklist-no-why"),
+    CHECKLIST_RIGHT_AFTER("checklist-right-after"),
+
+    // The completion check of `finish`.
+    FINISH_OPEN_ITEMS("finish-open-items"),
+    FINISH_NO_EVIDENCE("finish-no-evidence"),
+    FINISH_STEP("finish-step"),
+    FINISH_UNOBSERVED("finish-unobserved"),
+    FINISH_GONE("finish-gone"),
+    FINISH_STATE_UNSAID("finish-state-unsaid"),
+    FINISH_STATE("finish-state"),
+    FINISH_PERCENT_UNSAID("finish-percent-unsaid"),
+    FINISH_PERCENT("finish-percent"),
+    FINISH_NOT_SENT("finish-not-sent"),
+    FINISH_NOT_SHARED("finish-not-shared"),
+}

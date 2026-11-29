@@ -1,5 +1,7 @@
 package dev.kestrel.agent.loop
 
+import dev.kestrel.agent.CallFault
+import dev.kestrel.agent.CallRule
 import dev.kestrel.agent.goal.Checklist
 import dev.kestrel.agent.goal.ChecklistCheck
 import dev.kestrel.agent.goal.ChecklistRules
@@ -44,10 +46,10 @@ internal class ChecklistSteps(private val run: TaskRun) {
 
     /** Checks [call], the run's current step, against the rules, with [steps] the steps of this run that an item may be done by. */
     suspend fun update(call: AgentCall.UpdateChecklist, steps: Set<Int>): Done {
-        if (savedLast) return refused(call, TWICE)
+        if (savedLast) return refused(call, TWICE, CallRule.CHECKLIST_RIGHT_AFTER)
         val drafts = call.items.map { it.copy(text = run.vault.spoken(it.text), why = it.why?.let(run.vault::spoken)) }
         return when (val check = ChecklistRules.check(drafts, state, steps, run.replies)) {
-            is ChecklistCheck.Refused -> refused(call, check.reason)
+            is ChecklistCheck.Refused -> refused(call, check.reason, check.rule)
             is ChecklistCheck.Saved -> {
                 state = check.state
                 savedLast = true
@@ -59,9 +61,9 @@ internal class ChecklistSteps(private val run: TaskRun) {
         }
     }
 
-    private fun refused(call: AgentCall.UpdateChecklist, reason: String): Done {
+    private fun refused(call: AgentCall.UpdateChecklist, reason: String, rule: CallRule): Done {
         val what = "update_checklist failed: ${reason.trimEnd('.')}"
-        return Done(call.tool, text = "Result: $what.", summary = "Step ${run.replies}: $what.", last = what, invalid = true)
+        return Done(call.tool, text = "Result: $what.", summary = "Step ${run.replies}: $what.", last = what, fault = CallFault(rule))
     }
 
     override fun toString(): String = "ChecklistSteps(checklist=$checklist, savedLast=$savedLast)"

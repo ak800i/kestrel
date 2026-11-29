@@ -1,5 +1,6 @@
 package dev.kestrel.agent.loop
 
+import dev.kestrel.agent.CallRule
 import dev.kestrel.agent.observe.ObservationTable
 import dev.kestrel.agent.tools.AgentCall
 import dev.kestrel.commands.text.Normalizer
@@ -9,7 +10,8 @@ import dev.kestrel.screen.model.ScreenTree
 import kotlin.math.abs
 
 /**
- * The result of [CompletionCheck.check]: passed; what was missing, which the model gets as "finish failed: …"; or
+ * The result of [CompletionCheck.check]: passed; what was missing, which the model gets as "finish failed: …", with the
+ * rule that the finish broke; or
  * evidence that Kestrel cannot check (only OCR lines), which ends the task as unverified (D21).
  */
 sealed interface Verdict {
@@ -17,8 +19,8 @@ sealed interface Verdict {
 
     data object Unverifiable : Verdict
 
-    data class Missing(val what: String) : Verdict {
-        override fun toString(): String = "Missing(length=${what.length})"
+    data class Missing(val what: String, val rule: CallRule) : Verdict {
+        override fun toString(): String = "Missing(length=${what.length}, rule=$rule)"
     }
 }
 
@@ -45,7 +47,7 @@ internal object CompletionCheck {
         lastSlider: Map<String, Int> = emptyMap(),
         hide: (String) -> String = { it },
     ): Verdict {
-        if (finish.evidence.isEmpty()) return Verdict.Missing("no evidence was cited")
+        if (finish.evidence.isEmpty()) return Verdict.Missing("no evidence was cited", CallRule.FINISH_NO_EVIDENCE)
         val cited = mutableListOf<String>()
         // The fresh elements that the evidence cites, by index.
         val shown = mutableListOf<Int>()
@@ -55,26 +57,26 @@ internal object CompletionCheck {
             val step = evidence.step
             val target = evidence.target
             if (step != null) {
-                if (step !in steps) return Verdict.Missing("step $step is not a data step of this task with a result")
+                if (step !in steps) return Verdict.Missing("step $step is not a data step of this task with a result", CallRule.FINISH_STEP)
                 checkable = true
             }
             if (target == null) continue
-            val entry = table.entry(target) ?: return Verdict.Missing("($target) is not in the newest observation")
+            val entry = table.entry(target) ?: return Verdict.Missing("($target) is not in the newest observation", CallRule.FINISH_UNOBSERVED)
             val key = entry.key
             if (entry.ocr || key == null) continue
             checkable = true
             val element = fresh.element(key)?.takeIf { it.label == entry.label && it.className == entry.className }
                 ?: fresh.elements.firstOrNull { it.label == entry.label && it.className == entry.className && it.packageName == entry.packageName }
-                ?: return Verdict.Missing("($target) is no longer on the screen")
+                ?: return Verdict.Missing("($target) is no longer on the screen", CallRule.FINISH_GONE)
             if (element.checkable) {
-                val wanted = evidence.checked ?: lastChecked[key] ?: return Verdict.Missing("say which state ($target) should show")
-                if (element.checked != wanted) return Verdict.Missing("($target) is ${if (element.checked) "checked" else "not checked"}")
+                val wanted = evidence.checked ?: lastChecked[key] ?: return Verdict.Missing("say which state ($target) should show", CallRule.FINISH_STATE_UNSAID)
+                if (element.checked != wanted) return Verdict.Missing("($target) is ${if (element.checked) "checked" else "not checked"}", CallRule.FINISH_STATE)
             }
             // A cited slider shows the percent of its evidence or of the task's last set_slider (design D19 of sub-project 6).
             val shownPercent = element.sliderPercent
             if (element.slider && shownPercent != null) {
-                val wantedPercent = evidence.percent ?: lastSlider[key] ?: return Verdict.Missing("say which percent ($target) should show")
-                if (abs(shownPercent - wantedPercent) > SLIDER_POINTS) return Verdict.Missing("($target) shows $shownPercent %")
+                val wantedPercent = evidence.percent ?: lastSlider[key] ?: return Verdict.Missing("say which percent ($target) should show", CallRule.FINISH_PERCENT_UNSAID)
+                if (abs(shownPercent - wantedPercent) > SLIDER_POINTS) return Verdict.Missing("($target) shows $shownPercent %", CallRule.FINISH_PERCENT)
             }
             val text = listOfNotNull(element.label, element.text, element.contentDescription).joinToString(" ")
             cited += text
@@ -91,7 +93,13 @@ internal object CompletionCheck {
                 val content = Normalizer.normalize(send.content)
                 shown.any { holdsSent(fresh, it, content, hide) }
             }
-            if (!shown) return Verdict.Missing(if (send.share) "the chat it was shared to, with the shared items, is not on the screen" else "no cited element shows the sent message")
+            if (!shown) {
+                return if (send.share) {
+                    Verdict.Missing("the chat it was shared to, with the shared items, is not on the screen", CallRule.FINISH_NOT_SHARED)
+                } else {
+                    Verdict.Missing("no cited element shows the sent message", CallRule.FINISH_NOT_SENT)
+                }
+            }
         }
         return Verdict.Passed
     }

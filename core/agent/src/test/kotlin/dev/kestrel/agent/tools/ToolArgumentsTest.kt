@@ -1,5 +1,7 @@
 package dev.kestrel.agent.tools
 
+import dev.kestrel.agent.CallFault
+import dev.kestrel.agent.CallRule
 import dev.kestrel.agent.goal.ChecklistDraft
 import dev.kestrel.agent.goal.ItemState
 import dev.kestrel.agent.observe.ObservationBuilder
@@ -40,6 +42,39 @@ class ToolArgumentsTest {
     private fun valid(name: String, json: String): AgentCall = (parse(name, json) as ParsedCall.Valid).call
 
     private fun invalid(name: String, json: String): String = (parse(name, json) as ParsedCall.Invalid).reason
+
+    private fun fault(name: String, json: String): CallFault = (parse(name, json) as ParsedCall.Invalid).fault
+
+    // The evaluation's record names the rule that an invalid call broke and the argument that it names, never a text (spec 16.5).
+    @Test
+    fun everyInvalidCallNamesTheRuleThatItBrokeAndItsArgument() {
+        assertEquals(CallFault(CallRule.UNKNOWN_TOOL), fault("drag", "{}"))
+        assertEquals(CallFault(CallRule.MISSING_ARGUMENT, "reason"), fault("tap", """{"target": 1, "category": "reading"}"""))
+        assertEquals(CallFault(CallRule.NOT_INTEGER, "target"), fault("tap", """{"target": "1", "reason": "r", "category": "reading"}"""))
+        assertEquals(CallFault(CallRule.NOT_IN_LIST, "category"), fault("tap", """{"target": 1, "reason": "r", "category": "harmless"}"""))
+        assertEquals(CallFault(CallRule.NOT_STRING, "text"), fault("type_text", """{"target": 2, "text": 5, "reason": "r", "category": "typing_request"}"""))
+        assertEquals(CallFault(CallRule.EMPTY, "question"), fault("ask_user", """{"question": " "}"""))
+        assertEquals(CallFault(CallRule.TOO_LONG, "reason"), fault("back", """{"reason": "${"x".repeat(121)}"}"""))
+        assertEquals(CallFault(CallRule.OUT_OF_RANGE, "seconds"), fault("wait", """{"seconds": 11, "reason": "r"}"""))
+        assertEquals(CallFault(CallRule.NOT_BOOLEAN, "evidence.checked"), fault("finish", """{"summary": "Done.", "evidence": [{"target": 1, "checked": "yes"}]}"""))
+        assertEquals(CallFault(CallRule.NOT_ARRAY, "evidence"), fault("finish", """{"summary": "Done.", "evidence": "all"}"""))
+        assertEquals(CallFault(CallRule.NOT_OBJECT, "notes"), fault("finish", """{"summary": "Done.", "evidence": [{"target": 1}], "notes": ["Viber"]}"""))
+        assertEquals(CallFault(CallRule.BAD_FORMAT, "day"), fault("find_media", """{"day": "last week"}"""))
+        assertEquals(CallFault(CallRule.BAD_FORMAT, "number"), fault("add_contact", """{"name": "Ana", "number": "call me"}"""))
+        assertEquals(CallFault(CallRule.BAD_FORMAT, "items.id"), fault("update_checklist", """{"items": [{"id": "x1", "text": "Open", "state": "todo"}]}"""))
+        assertEquals(CallFault(CallRule.NOT_IN_LIST, "days"), fault("set_alarm", """{"hour": 7, "minute": 0, "days": ["someday"]}"""))
+        assertEquals(CallFault(CallRule.NO_SUCH_TARGET, "target"), fault("tap", """{"target": 9, "reason": "r", "category": "reading"}"""))
+        assertEquals(CallFault(CallRule.NO_SUCH_TARGET, "evidence.target"), fault("finish", """{"summary": "Done.", "evidence": [{"target": 9}]}"""))
+        assertEquals(CallFault(CallRule.NOT_EDITABLE, "target"), fault("type_text", """{"target": 1, "text": "Hi", "reason": "r", "category": "typing_request"}"""))
+        assertEquals(CallFault(CallRule.OCR_TARGET, "target"), fault("long_press", """{"target": 3, "reason": "r", "category": "reading"}"""))
+        assertEquals(CallFault(CallRule.TARGET_OR_STEP, "evidence"), fault("finish", """{"summary": "Done.", "evidence": [{"checked": true}]}"""))
+        assertEquals(CallFault(CallRule.DAY_ORDER, "to"), fault("search_conversations", """{"query": "dentist", "from": "2026-11-20", "to": "2026-11-19"}"""))
+        val notes = (1..4).joinToString(", ") { """{"app": "Viber", "note": "Note $it"}""" }
+        assertEquals(CallFault(CallRule.TOO_MANY_NOTES, "notes"), fault("finish", """{"summary": "Done.", "evidence": [{"target": 1}], "notes": [$notes]}"""))
+        assertEquals(CallFault(CallRule.PLACEHOLDER_UNKNOWN, "text"), fault("type_text", """{"target": 2, "text": "[CARD_1]", "reason": "pay", "category": "typing_screen_text"}"""))
+        Redactor(vault).redact("Your code is 483920")
+        assertEquals(CallFault(CallRule.PLACEHOLDER_MISPLACED, "reason"), fault("tap", """{"target": 1, "reason": "copy [OTP_1]", "category": "reading"}"""))
+    }
 
     @Test
     fun aValidCallBecomesItsAgentCall() {
@@ -154,9 +189,9 @@ class ToolArgumentsTest {
             ParsedCall.Valid(AgentCall.SetSlider(2, 30, "dim it", Category.ORDINARY_SETTINGS)),
             parse("set_slider", """{"target": 2, "percent": 30, "reason": "dim it", "category": "ordinary_settings"}"""),
         )
-        assertEquals(ParsedCall.Invalid("[1] is not a slider."), parse("set_slider", """{"target": 1, "percent": 30, "reason": "r", "category": "reading"}"""))
+        assertEquals(ParsedCall.Invalid("[1] is not a slider.", CallFault(CallRule.NOT_SLIDER, "target")), parse("set_slider", """{"target": 1, "percent": 30, "reason": "r", "category": "reading"}"""))
         assertEquals(
-            ParsedCall.Invalid("The argument percent must be from 0 to 100."),
+            ParsedCall.Invalid("The argument percent must be from 0 to 100.", CallFault(CallRule.OUT_OF_RANGE, "percent")),
             parse("set_slider", """{"target": 2, "percent": 101, "reason": "r", "category": "reading"}"""),
         )
         assertEquals(

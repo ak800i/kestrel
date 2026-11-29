@@ -1,5 +1,6 @@
 package dev.kestrel.agent.tools
 
+import dev.kestrel.agent.CallFault
 import dev.kestrel.agent.goal.ChecklistDraft
 import dev.kestrel.agent.port.Direction
 import dev.kestrel.agent.port.MediaAction
@@ -256,9 +257,12 @@ data class NoteDraft(val app: String, val note: String) {
     override fun toString(): String = "NoteDraft(app=${app.length} chars, note=${note.length} chars)"
 }
 
-/** A tool call after its check: [Invalid.reason] is one of Kestrel's fixed sentences, never the model's text. */
+/**
+ * A tool call after its check: [Invalid.reason] is one of Kestrel's fixed sentences, never the model's text, and
+ * [Invalid.fault] the rule that the call broke.
+ */
 sealed interface ParsedCall {
     data class Valid(val call: AgentCall) : ParsedCall
 
-    data class Invalid(val reason: String) : ParsedCall
+    data class Invalid(val reason: String, val fault: CallFault) : ParsedCall
 }

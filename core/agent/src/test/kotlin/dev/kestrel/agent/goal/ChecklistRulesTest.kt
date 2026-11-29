@@ -1,5 +1,6 @@
 package dev.kestrel.agent.goal
 
+import dev.kestrel.agent.CallRule
 import dev.kestrel.agent.goal.ItemState.DOING
 import dev.kestrel.agent.goal.ItemState.DONE
 import dev.kestrel.agent.goal.ItemState.FAILED
@@ -24,6 +25,29 @@ class ChecklistRulesTest {
     private fun saved(check: ChecklistCheck) = check as ChecklistCheck.Saved
 
     private fun refusal(check: ChecklistCheck) = (check as ChecklistCheck.Refused).reason
+
+    private fun rule(check: ChecklistCheck) = (check as ChecklistCheck.Refused).rule
+
+    // The evaluation's record names the rule that a refused call broke (spec 16.5), never its text.
+    @Test
+    fun everyRefusalNamesTheRuleThatTheCallBroke() {
+        val current = Checklist(listOf(ChecklistItem("c1", "Open Viber", DONE, step = 2), ChecklistItem("c2", "Reply", DOING)))
+        val last = ChecklistState.atStart(Checklist(listOf(ChecklistItem("c2147483646", "Open Viber", DONE, step = 1))))
+        val atFive = saved(check(listOf(draft("Reply", TODO)), step = 5)).state
+
+        assertEquals(CallRule.CHECKLIST_SIZE, rule(check(emptyList())))
+        assertEquals(CallRule.CHECKLIST_SIZE, rule(check(List(21) { draft("Step $it", TODO) })))
+        assertEquals(CallRule.CHECKLIST_NAMED_TWICE, rule(check(listOf(draft("Reply", TODO, "c2"), draft("Reply", TODO, "c2")), current)))
+        assertEquals(CallRule.CHECKLIST_UNKNOWN_ID, rule(check(listOf(draft("Reply", TODO, "c9")), current)))
+        assertEquals(CallRule.CHECKLIST_LEFT_OUT, rule(check(listOf(draft("Open Viber", DONE, "c1")), current)))
+        assertEquals(CallRule.CHECKLIST_DOING, rule(check(listOf(draft("A", DOING), draft("B", DOING)))))
+        assertEquals(CallRule.CHECKLIST_NO_IDS, rule(ChecklistRules.check(listOf(draft("Reply to Mila", TODO)), last, emptySet(), step = 2)))
+        assertEquals(CallRule.CHECKLIST_DONE_TEXT, rule(check(listOf(draft("Open Telegram", DONE, "c1"), draft("Reply", TODO, "c2")), current)))
+        assertEquals(CallRule.CHECKLIST_DONE_STEP, rule(check(listOf(draft("Reply", DONE, "c2", step = 4)), current, setOf(2), step = 6)))
+        assertEquals(CallRule.CHECKLIST_DONE_EARLY, rule(ChecklistRules.check(listOf(draft("Reply", DONE, "c1", step = 3)), atFive, setOf(3), step = 6)))
+        assertEquals(CallRule.CHECKLIST_DONE_NO_STEP, rule(check(listOf(draft("Reply", DONE, "c2")), current)))
+        assertEquals(CallRule.CHECKLIST_NO_WHY, rule(check(listOf(draft("Archive it", SKIPPED)))))
+    }
 
     @Test
     fun aNewItemGetsTheNextIdAndAnItemWithAnIdKeepsIt() {

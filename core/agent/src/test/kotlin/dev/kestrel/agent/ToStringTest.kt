@@ -88,7 +88,7 @@ class ToStringTest {
             Step(1, reply, listOf(ResultText("c", Tools.SAY, Redacted.kestrel(marker)))),
             Conversation(marker, Tools.ALL, Redacted.kestrel(marker), Redacted.kestrel(marker), observation, marker),
             ConfirmedSend(listOf(marker), marker, share = false),
-            Verdict.Missing(marker),
+            Verdict.Missing(marker, CallRule.FINISH_GONE),
             Reply.Act("c", Tools.SAY, AgentCall.Say(marker), emptyList(), buildJsonObject { put("text", marker) }),
             Fact(marker, marker),
             RouteNote(marker, marker, marker, marker),

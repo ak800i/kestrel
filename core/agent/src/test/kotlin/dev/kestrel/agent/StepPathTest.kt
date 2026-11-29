@@ -1,0 +1,88 @@
+package dev.kestrel.agent
+
+import dev.kestrel.agent.port.ConfirmEnd
+import dev.kestrel.agent.port.DataField
+import dev.kestrel.agent.port.DataLine
+import dev.kestrel.agent.port.DataResult
+import dev.kestrel.agent.testing.ScriptedModel.Companion.call
+import dev.kestrel.agent.tools.Tools
+import dev.kestrel.safety.TypedSource
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Test
+
+/** The evaluation's record of a run's steps (design D28 of sub-project 5; spec 16.5): tools, typed sources, verdicts and broken rules. */
+class StepPathTest {
+    private fun type(text: String, category: String) =
+        call("type_text", "Type a message…", null, null, "text" to text, "reason" to "write it", "category" to category)
+
+    private val checklist = call(
+        "update_checklist", null, null, null, "items" to listOf(mapOf("text" to "Write to Ana", "state" to "todo")),
+    )
+
+    @Test
+    fun theReportNamesEachStepsToolWhereItsTypedTextCameFromTheSafetyChecksVerdictAndTheBrokenRule() = runTest {
+        val harness = Harness(Screens.chat("Ana Petrović", "See you at five"), listOf(
+            buildJsonObject { put("text", "Hmm.") },
+            type("see you soon", "typing_request"),
+            call("tap", null, null, null, "target" to 99, "reason" to "look", "category" to "reading"),
+            checklist,
+            checklist,
+            call("finish", null, null, null, "summary" to "Done.", "evidence" to emptyList<Any>()),
+            type("See you at five", "typing_screen_text"),
+            type("see you at noon", "typing_screen_text"),
+        ))
+        harness.owner.confirms += listOf(ConfirmEnd.YES, ConfirmEnd.NO)
+
+        val report = harness.run("Tell Ana see you soon")
+
+        assertEquals(EndReason.DECLINED, report.end)
+        assertEquals(
+            listOf(
+                StepNote(null, fault = CallFault(CallRule.NO_CALL)),
+                StepNote(Tools.TYPE_TEXT, TypedSource.OWNER),
+                StepNote(Tools.TAP, fault = CallFault(CallRule.NO_SUCH_TARGET, "target")),
+                StepNote(Tools.UPDATE_CHECKLIST),
+                StepNote(Tools.UPDATE_CHECKLIST, fault = CallFault(CallRule.CHECKLIST_RIGHT_AFTER)),
+                StepNote(Tools.FINISH, fault = CallFault(CallRule.FINISH_OPEN_ITEMS)),
+                StepNote(Tools.TYPE_TEXT, TypedSource.SCREEN, StepVerdict.CONFIRM),
+                StepNote(Tools.TYPE_TEXT, TypedSource.NEITHER, StepVerdict.CONFIRM),
+            ),
+            report.path,
+        )
+        assertEquals(
+            "none!no-call,type_text:owner,tap!no-such-target/target,update_checklist,update_checklist!checklist-right-after," +
+                "finish!finish-open-items,type_text:screen+confirm,type_text:neither+confirm",
+            StepNote.wire(report.path),
+        )
+        assertEquals(report.steps, report.path.size)
+        assertFalse(report.toString(), report.toString().contains("see you"))
+    }
+
+    // A data tool's result is a text that the run read, as a screen is, and a malformed reply has no tool.
+    @Test
+    fun wordsFromADataToolsResultAreReadAndAMalformedReplyIsInvalid() = runTest {
+        val harness = Harness(Screens.chat("Ana Petrović"), listOf(
+            buildJsonObject { put("error", "Malformed") },
+            call("list_sms", null, null, null),
+            type("Maple heron", "typing_screen_text"),
+        ))
+        harness.data.answer(Tools.LIST_SMS, DataResult.Ok(listOf(DataLine("", listOf(DataField("from", "Bank"), DataField("body", "Maple heron"))))))
+        harness.owner.confirms += ConfirmEnd.NO
+
+        val report = harness.run("Write to Ana")
+
+        assertEquals(
+            listOf(StepNote(null, fault = CallFault(CallRule.MALFORMED)), StepNote(Tools.LIST_SMS), StepNote(Tools.TYPE_TEXT, TypedSource.SCREEN, StepVerdict.CONFIRM)),
+            report.path,
+        )
+    }
+
+    @Test
+    fun aRunWithoutAStepHasAnEmptyPath() {
+        assertEquals("none", StepNote.wire(emptyList()))
+    }
+}

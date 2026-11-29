@@ -1,5 +1,7 @@
 package dev.kestrel.agent.loop
 
+import dev.kestrel.agent.CallFault
+import dev.kestrel.agent.CallRule
 import dev.kestrel.agent.observe.ObservationTable
 import dev.kestrel.agent.observe.Quoting
 import dev.kestrel.agent.observe.TableEntry
@@ -85,7 +87,7 @@ class ToolCallsTest {
     fun aReplyWithTextAndNoCallGetsOneReprompt() {
         val reply = ToolCalls.read(response(AssistantPart.Text("Shall I send it?"), stop = StopReason.END), table, vault, Quoting.OFF)
 
-        assertEquals(Reply.Invalid(emptyList(), Redacted.kestrel("Reply with exactly one tool call.")), reply)
+        assertEquals(Reply.Invalid(emptyList(), Redacted.kestrel("Reply with exactly one tool call."), null, CallFault(CallRule.NO_CALL)), reply)
     }
 
     @Test
@@ -132,6 +134,31 @@ class ToolCallsTest {
 
         assertEquals(listOf(ResultText("a", Tools.TAP, Redacted.kestrel(ToolCalls.CUT), failed = true)), cut.results)
         assertEquals("The provider's filter stopped the reply. Reply with exactly one tool call.", filtered.reprompt!!.text)
+    }
+
+    // The evaluation's record names the rule that an invalid reply broke, and the tool of its call when Kestrel knows it.
+    @Test
+    fun everyInvalidReplyNamesTheRuleThatItBrokeAndItsKnownTool() {
+        fun invalid(response: ChatResponse) = ToolCalls.read(response, table, vault, Quoting.OFF) as Reply.Invalid
+        fun named(reply: Reply.Invalid) = reply.tool to reply.fault
+
+        assertEquals(null to CallFault(CallRule.NO_CALL), named(invalid(response(AssistantPart.Text("Done?"), stop = StopReason.END))))
+        assertEquals(Tools.TAP to CallFault(CallRule.CUT), named(invalid(response(call("a", Tools.TAP, tap(1)), stop = StopReason.MAX_TOKENS))))
+        assertEquals(null to CallFault(CallRule.FILTERED), named(invalid(response(stop = StopReason.FILTERED))))
+        val unusable = InvalidKind.entries.associateWith { named(invalid(response(call("a", Tools.TAP, tap(1)), invalid = InvalidToolCall(it, "x")))) }
+        assertEquals(
+            mapOf(
+                InvalidKind.ARGUMENTS_NOT_OBJECT to (null to CallFault(CallRule.ARGUMENTS_NOT_OBJECT)),
+                InvalidKind.UNKNOWN_TOOL to (null to CallFault(CallRule.UNKNOWN_TOOL)),
+                InvalidKind.MISSING_ARGUMENT to (null to CallFault(CallRule.MISSING_ARGUMENT)),
+                InvalidKind.NO_ACTION to (null to CallFault(CallRule.NO_ACTION)),
+                InvalidKind.BAD_JSON to (null to CallFault(CallRule.BAD_JSON)),
+            ),
+            unusable,
+        )
+        assertEquals(Tools.TAP to CallFault(CallRule.NO_SUCH_TARGET, "target"), named(invalid(response(call("a", Tools.TAP, tap(9))))))
+        // A tool that Kestrel does not have is never named: its name is the model's own text.
+        assertEquals(null to CallFault(CallRule.UNKNOWN_TOOL), named(invalid(response(call("a", "delete_everything", tap(1))))))
     }
 
     @Test

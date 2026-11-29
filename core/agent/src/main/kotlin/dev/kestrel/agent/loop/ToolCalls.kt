@@ -1,10 +1,13 @@
 package dev.kestrel.agent.loop
 
+import dev.kestrel.agent.CallFault
+import dev.kestrel.agent.CallRule
 import dev.kestrel.agent.observe.ObservationTable
 import dev.kestrel.agent.observe.Quoting
 import dev.kestrel.agent.tools.AgentCall
 import dev.kestrel.agent.tools.ParsedCall
 import dev.kestrel.agent.tools.ToolArguments
+import dev.kestrel.agent.tools.Tools
 import dev.kestrel.providers.chat.ChatResponse
 import dev.kestrel.providers.chat.InvalidKind
 import dev.kestrel.providers.chat.ReasoningLevel
@@ -29,9 +32,11 @@ sealed interface Reply {
      * No call that Kestrel can use: [results] answer every call of the reply, the first (or each, beside a call that the
      * adapter could not use) with what was wrong, and [reprompt]
      * follows when the reply had no call to answer (D32 item 7). It counts as one invalid tool call (spec 11.7, 14.2).
+     * [fault] is the rule that the reply broke, and [tool] the call's tool when Kestrel has that tool, for the evaluation's
+     * record (spec 16.5); a tool that Kestrel does not have is never named, because its name is the model's own text.
      */
-    data class Invalid(val results: List<ResultText>, val reprompt: Redacted?) : Reply {
-        override fun toString(): String = "Invalid(results=${results.size}, reprompt=${reprompt != null})"
+    data class Invalid(val results: List<ResultText>, val reprompt: Redacted?, val tool: String?, val fault: CallFault) : Reply {
+        override fun toString(): String = "Invalid(results=${results.size}, reprompt=${reprompt != null}, tool=$tool, fault=$fault)"
     }
 }
 
@@ -53,17 +58,19 @@ object ToolCalls {
     /** [quoting] is the run's: with datamarking the call's arguments lose their marks first (design D13 of sub-project 6). */
     fun read(response: ChatResponse, table: ObservationTable, vault: Vault, quoting: Quoting): Reply {
         val calls = response.message.toolCalls
-        val stopped = when (response.stop) {
-            StopReason.MAX_TOKENS -> CUT
-            StopReason.FILTERED -> FILTERED
-            else -> null
+        val known = calls.firstOrNull()?.name?.takeIf { Tools.spec(it) != null }
+        when (response.stop) {
+            StopReason.MAX_TOKENS -> return invalid(response, CUT, known, CallFault(CallRule.CUT))
+            StopReason.FILTERED -> return invalid(response, FILTERED, known, CallFault(CallRule.FILTERED))
+            else -> Unit
         }
-        if (stopped != null) return invalid(response, stopped)
         // The adapter leaves an unusable call out of the message and keeps the others, so a usable call beside it may be the
-        // model's second one: no call of such a reply runs.
-        val unusable = response.invalidToolCall?.let { sentence(it.kind) }
-        if (unusable != null) return invalid(response, if (calls.isEmpty()) unusable else "$OTHER_UNUSABLE $unusable")
-        val first = calls.firstOrNull() ?: return invalid(response, null)
+        // model's second one: no call of such a reply runs. The unusable call's tool is unknown.
+        response.invalidToolCall?.let { unusable ->
+            val what = sentence(unusable.kind)
+            return invalid(response, if (calls.isEmpty()) what else "$OTHER_UNUSABLE $what", null, CallFault(rule(unusable.kind)))
+        }
+        val first = calls.firstOrNull() ?: return invalid(response, null, null, CallFault(CallRule.NO_CALL))
         val notRun = calls.drop(1).map { ResultText(it.id, it.name, Redacted.kestrel(NOT_RUN), failed = true) }
         // The model sometimes copies marked text, so with datamarking every mark is a space before anything reads the
         // arguments, and Kestrel never types, speaks, compares or stores one (design D13 of sub-project 6).
@@ -71,15 +78,24 @@ object ToolCalls {
         return when (val parsed = ToolArguments.parse(first.name, arguments, table, vault)) {
             is ParsedCall.Valid -> Reply.Act(first.id, first.name, parsed.call, notRun, arguments)
             is ParsedCall.Invalid ->
-                Reply.Invalid(listOf(ResultText(first.id, first.name, Redacted.kestrel(parsed.reason), failed = true)) + notRun, null)
+                Reply.Invalid(listOf(ResultText(first.id, first.name, Redacted.kestrel(parsed.reason), failed = true)) + notRun, null, known, parsed.fault)
         }
     }
 
     // Every call gets [what] as its failed result; a reply without calls gets [what] and the re-prompt as a user message.
-    private fun invalid(response: ChatResponse, what: String?): Reply.Invalid {
+    private fun invalid(response: ChatResponse, what: String?, tool: String?, fault: CallFault): Reply.Invalid {
         val calls = response.message.toolCalls
-        if (calls.isEmpty()) return Reply.Invalid(emptyList(), Redacted.kestrel(listOfNotNull(what, REPROMPT).joinToString(" ")))
-        return Reply.Invalid(calls.map { ResultText(it.id, it.name, Redacted.kestrel(what ?: REPROMPT), failed = true) }, null)
+        if (calls.isEmpty()) return Reply.Invalid(emptyList(), Redacted.kestrel(listOfNotNull(what, REPROMPT).joinToString(" ")), tool, fault)
+        return Reply.Invalid(calls.map { ResultText(it.id, it.name, Redacted.kestrel(what ?: REPROMPT), failed = true) }, null, tool, fault)
+    }
+
+    /** The rule that a call which the adapter could not use broke. */
+    private fun rule(kind: InvalidKind): CallRule = when (kind) {
+        InvalidKind.ARGUMENTS_NOT_OBJECT -> CallRule.ARGUMENTS_NOT_OBJECT
+        InvalidKind.UNKNOWN_TOOL -> CallRule.UNKNOWN_TOOL
+        InvalidKind.MISSING_ARGUMENT -> CallRule.MISSING_ARGUMENT
+        InvalidKind.NO_ACTION -> CallRule.NO_ACTION
+        InvalidKind.BAD_JSON -> CallRule.BAD_JSON
     }
 
     /** Kestrel's sentence for a call that the adapter could not use; the model's own text is never repeated. */

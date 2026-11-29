@@ -2,6 +2,8 @@ package dev.kestrel.agent.loop
 
 import dev.kestrel.agent.AgentPorts
 import dev.kestrel.agent.AgentSettings
+import dev.kestrel.agent.CallFault
+import dev.kestrel.agent.CallRule
 import dev.kestrel.agent.EndReason
 import dev.kestrel.agent.Interruption
 import dev.kestrel.agent.Ledger
@@ -46,10 +48,12 @@ import dev.kestrel.safety.HandOver
 import dev.kestrel.safety.HandOverKind
 import dev.kestrel.safety.PlayServices
 import dev.kestrel.safety.Proposal
+import dev.kestrel.safety.ReadText
 import dev.kestrel.safety.Redactor
 import dev.kestrel.safety.SafetyCheck
 import dev.kestrel.safety.TaskAllowance
 import dev.kestrel.safety.TaskSafety
+import dev.kestrel.safety.TypedSource
 import dev.kestrel.safety.Vault
 import dev.kestrel.screen.model.ScreenSnapshot
 import dev.kestrel.screen.model.ScreenTree
@@ -74,7 +78,8 @@ internal class Ended(
  * tool's [data] lines; an [extra] text below the result line; a [screenshot]; the [ocr] lines that `look_closer` read and
  * kept, the [maskedOcr] lines that it read but leaves out, and the [ocrCopies] that it read twice, which the
  * observation's redaction pass reads with them;
- * whether it made progress when the step decides that itself ([progress]); whether it ran at all ([executed] is
+ * whether it made progress when the step decides that itself ([progress]); the rule that its call broke when the run
+ * refused the call after all ([fault], which makes it an invalid tool call); whether it ran at all ([executed] is
  * false when a pause withdrew it); whether a data tool that worked changed nothing ([unchanged]), so that the ledger names
  * nothing; and whether the step counts for progress at all ([counted]: `update_checklist` neither makes progress nor counts
  * as a step without progress, design 7.2 of sub-project 7).
@@ -95,13 +100,16 @@ internal class Done(
     val maskedOcr: List<OcrLine> = emptyList(),
     val ocrCopies: List<OcrLine> = emptyList(),
     val progress: Boolean? = null,
-    val invalid: Boolean = false,
+    val fault: CallFault? = null,
     val executed: Boolean = true,
     val unchanged: Boolean = false,
     val counted: Boolean = true,
 ) {
     /** Whether the step failed: its action failed, was refused or failed its check, or its call was not valid. */
     val failed: Boolean get() = outcome is Outcome.Failed || outcome is Outcome.Refused || outcome is Outcome.CheckFailed || invalid
+
+    /** Whether its call was not valid after all, which counts as an invalid tool call. */
+    val invalid: Boolean get() = fault != null
 
     /** How many items the [data] held, as its outcome counted them; the data's note is none. */
     val items: Int get() = (outcome as? Outcome.DataOk)?.count ?: 0
@@ -157,6 +165,11 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     val talk = OwnerTalk(this)
     val memory = TaskMemory(ports.memory, ports.apps, ports.clock, redactor, quoting) { settings.closed(it) }
     private val recorded = mutableListOf<RoutineStep>()
+
+    // The run's steps for the evaluation's record (spec 16.5), and the untrusted texts that went to the model, which tell
+    // where a typed text came from.
+    private val path = StepPath()
+    private val read = ReadText()
     private var typedSecret = false
     private var routineNote: String? = null
     private var finished: Recording? = null
@@ -241,11 +254,16 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         }
         ports.model.model.lightweight.unusable?.let { throw Ended(EndReason.MODEL_UNUSABLE, it) }
         val model = ports.model.model
+        val shared = TaskText.context(task, settings.safety.testMode, context, redactor)
+        val message = TaskText.message(task, request, today(), safety.allowance, routineNote, quoting)
+        // The records block and a resumed goal's lines are texts that the model reads, as a screen is.
+        shared?.let { read.add(quoting.unmarked(it.text)) }
+        read.add(quoting.unmarked(message.text))
         conversation = Conversation(
             system = if (quoting.marked) SystemPrompt.MARKED else SystemPrompt.TEXT,
             tools = Tools.ALL,
-            context = TaskText.context(task, settings.safety.testMode, context, redactor),
-            task = TaskText.message(task, request, today(), safety.allowance, routineNote, quoting),
+            context = shared,
+            task = message,
             first = observation,
             taskId = task.id,
             signedThinking = model.lightweight.signedThinking || model.versatile.signedThinking,
@@ -265,9 +283,12 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         steer()
         // The step's number for the goal, once the waits before the step are over (design 10.5 of sub-project 7).
         trace.stepStarted(replies + 1)
+        // What the model reads now: the last step's results, the new observation, a data tool's result, steering.
+        read.add(quoting.unmarked(pendingPrompt))
         val priced = callModel()
         replies++
         if (priced == null) {
+            path.invalid(null, CallFault(CallRule.MALFORMED))
             handle(escalation.invalid(progress))
             return
         }
@@ -275,6 +296,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         val message = priced.response.message
         when (val reply = ToolCalls.read(priced.response, observation.table, vault, quoting)) {
             is Reply.Invalid -> {
+                path.invalid(reply.tool, reply.fault)
                 conversation.add(Step(replies, message, reply.results, reprompt = reply.reprompt))
                 pendingPrompt = (reply.results.map { it.text.text } + listOfNotNull(reply.reprompt?.text)).joinToString("\n")
                 handle(escalation.invalid(progress))
@@ -307,7 +329,10 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
             is AgentCall.SetSlider -> observation.table.entry(call.target)
             else -> null
         }
+        path.started(reply.name, typed(reply.call))
         val done = execute(reply.call)
+        done.fault?.let(path::broke)
+        path.ended()
         val first = StepResult(replies, done.tool, done.outcome ?: Outcome.Answered, done.target, observation.appLabel, done.detail, quoting)
         val next = done.after?.let { observe(it, done.last ?: first.lastLine(), done.target?.key, done.ocr, done.maskedOcr, done.ocrCopies) }
         // `Changes` leaves another screen's title to the loop, which takes it from the new observation, redacted there.
@@ -349,6 +374,13 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         ledger(done, outcome)
         trace.ledger(ledger.lines)
         handle(escalation.afterStep(progress))
+    }
+
+    // Where the text that [call] types came from, by the owner's words and the texts that went to the model (spec 16.5).
+    private fun typed(call: AgentCall): TypedSource? = when (call) {
+        is AgentCall.TypeText -> TypedSource.of(call.text, safety, read)
+        is AgentCall.AddContact -> TypedSource.ofContact(call.name, call.number, safety, read)
+        else -> null
     }
 
     // The task's record for routines (D23), the labels that its steps acted on, for route notes (D22), and the apps that
@@ -627,6 +659,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     /** The safety check and its question or hand-over; a confirmation that the owner declines ends the task (D13, D14). */
     suspend fun decide(proposal: Proposal, screen: ScreenSnapshot, tool: String, target: TableEntry?): Clearance {
         val assessment = assess(proposal, screen)
+        path.decided(assessment.decision)
         return when (val decision = assessment.decision) {
             Decision.Run -> Clearance.Go(assessment.category, null)
             is Decision.Block -> Clearance.Stop(blocked(assessment, decision.reason, tool, target, screen))
@@ -677,7 +710,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     private suspend fun finish(call: AgentCall.Finish): Done {
         // An open item of the checklist refuses the finish before anything else, so that a pause cannot end the run as
         // unverified while an item is open (design 7.2 of sub-project 7).
-        checklists.finishRefusal()?.let { return finishFailed(call, it, after = null) }
+        checklists.finishRefusal()?.let { return finishFailed(call, it, CallRule.FINISH_OPEN_ITEMS, after = null) }
         // A lock or a call while the model answered: the check cannot run on the screen that the model saw (D21).
         if (gate()) {
             // The pause says nothing about the route notes, so it gives them no strike (D22).
@@ -694,7 +727,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         when (val verdict = CompletionCheck.check(call, observation.table, fresh, label(front), okDataSteps + ownerSteps, sends.confirmed, lastChecked, lastSlider, safety::hide)) {
             Verdict.Passed -> Unit
             Verdict.Unverifiable -> throw Ended(EndReason.UNVERIFIED, summary = spoken(call.summary))
-            is Verdict.Missing -> return finishFailed(call, verdict.what, after = fresh)
+            is Verdict.Missing -> return finishFailed(call, verdict.what, verdict.rule, after = fresh)
         }
         remembering { memory.admit(call.notes) }
         val signature = call.signature
@@ -705,11 +738,11 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         throw Ended(EndReason.FINISHED, summary = spoken(call.summary))
     }
 
-    // A finish that the run refuses is an invalid call, whose result says what is missing; [after] is the screen that the
-    // check read, if it read one.
-    private fun finishFailed(call: AgentCall.Finish, reason: String, after: ScreenSnapshot?): Done {
+    // A finish that the run refuses is an invalid call that broke [rule], whose result says what is missing; [after] is the
+    // screen that the check read, if it read one.
+    private fun finishFailed(call: AgentCall.Finish, reason: String, rule: CallRule, after: ScreenSnapshot?): Done {
         val what = "finish failed: $reason"
-        return Done(call.tool, text = "Result: $what.", summary = "Step $replies: $what.", last = what, after = after, invalid = true)
+        return Done(call.tool, text = "Result: $what.", summary = "Step $replies: $what.", last = what, after = after, fault = CallFault(rule))
     }
 
     /** The task's steps for "Kestrel, save that as <name>", or null when it typed a vault value or did nothing (D23). */
@@ -769,6 +802,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         recording = finished.takeIf { reason == EndReason.FINISHED },
         offerRoutine = offerRoutine && reason == EndReason.FINISHED,
         checklist = checklists.checklist,
+        path = path.notes,
     )
 
     /** Writes [text] to the activity log; a failure of the log never ends the task. */

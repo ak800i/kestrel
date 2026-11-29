@@ -84,7 +84,8 @@ enum class Interruption {
  * true after the second `FINISHED` run with the same `finish` signature, and then `:app` asks `RoutineMaker.offer` after
  * it has spoken the report (never for a tagged test task). [checklist] is the run's checklist at its end, which the
  * report of a round's limit names (plan 7A; design 7.4 of sub-project 7). [interruption] is what interrupted an
- * [EndReason.INTERRUPTED] run, and null for every other end. toString prints only kinds and counts (D25).
+ * [EndReason.INTERRUPTED] run, and null for every other end. [path] names each of the run's steps for the evaluation's
+ * record ([StepNote]; spec 16.5), which `agent-task -Result` answers. toString prints only kinds and counts (D25).
  */
 data class TaskReport(
     val end: EndReason,
@@ -110,6 +111,7 @@ data class TaskReport(
     val offerRoutine: Boolean = false,
     val checklist: Checklist? = null,
     val interruption: Interruption? = null,
+    val path: List<StepNote> = emptyList(),
 ) {
     init {
         require((end == EndReason.INTERRUPTED) == (interruption != null)) { "An interruption has a cause, and only it has one." }
@@ -120,5 +122,5 @@ data class TaskReport(
             "sends=${sends.size}, recipients=${recipients.size}, steps=$steps, workMillis=$workMillis, credits=$credits, " +
             "tokens=${inputTokens + outputTokens}, cacheRead=$cacheRead, confirmed=$confirmed, unconfirmed=$unconfirmed, " +
             "beforeTestMode=$beforeTestMode, shareItems=$shareItems, recording=${recording != null}, offerRoutine=$offerRoutine, " +
-            "checklist=$checklist, interruption=$interruption)"
+            "checklist=$checklist, interruption=$interruption, path=${path.size})"
 }

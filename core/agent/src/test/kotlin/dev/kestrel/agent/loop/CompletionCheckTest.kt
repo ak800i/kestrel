@@ -1,5 +1,6 @@
 package dev.kestrel.agent.loop
 
+import dev.kestrel.agent.CallRule
 import dev.kestrel.agent.EndReason
 import dev.kestrel.agent.Harness
 import dev.kestrel.agent.Screens
@@ -28,6 +29,8 @@ class CompletionCheckTest {
 
     private fun number(snapshot: ScreenSnapshot, label: String) = table(snapshot).entries.first { it.label == label }.number
 
+    private fun rule(verdict: Verdict) = (verdict as Verdict.Missing).rule
+
     private fun finish(vararg evidence: Evidence) = AgentCall.Finish("Done.", evidence.toList(), null, emptyList())
 
     private fun check(
@@ -49,17 +52,17 @@ class CompletionCheckTest {
 
         assertEquals(Verdict.Passed, check(finish(Evidence(slider, null, null, 30)), at31))
         assertEquals(Verdict.Passed, check(finish(Evidence(slider, null, null)), at31, lastSlider = mapOf(key to 30)))
-        assertEquals(Verdict.Missing("($slider) shows 31 %"), check(finish(Evidence(slider, null, null, 50)), at31))
-        assertEquals(Verdict.Missing("say which percent ($slider) should show"), check(finish(Evidence(slider, null, null)), at31))
+        assertEquals(Verdict.Missing("($slider) shows 31 %", CallRule.FINISH_PERCENT), check(finish(Evidence(slider, null, null, 50)), at31))
+        assertEquals(Verdict.Missing("say which percent ($slider) should show", CallRule.FINISH_PERCENT_UNSAID), check(finish(Evidence(slider, null, null)), at31))
     }
 
     @Test
     fun aFinishWithoutEvidenceOrWithAGoneElementFails() {
         val chat = Screens.chat("Ana Petrović", "See you")
 
-        assertEquals(Verdict.Missing("no evidence was cited"), check(finish(), chat))
+        assertEquals(Verdict.Missing("no evidence was cited", CallRule.FINISH_NO_EVIDENCE), check(finish(), chat))
         assertEquals(Verdict.Passed, check(finish(Evidence(number(chat, "See you"), null, null)), chat))
-        assertTrue(check(finish(Evidence(number(chat, "See you"), null, null)), chat, fresh = Screens.chats()) is Verdict.Missing)
+        assertEquals(CallRule.FINISH_GONE, rule(check(finish(Evidence(number(chat, "See you"), null, null)), chat, fresh = Screens.chats())))
     }
 
     @Test
@@ -69,17 +72,17 @@ class CompletionCheckTest {
         val switch = number(on, "Wi-Fi hotspot")
         val key = table(on).entry(switch)!!.key!!
 
-        assertTrue(check(finish(Evidence(switch, null, checked = true)), on, fresh = off) is Verdict.Missing)
+        assertEquals(CallRule.FINISH_STATE, rule(check(finish(Evidence(switch, null, checked = true)), on, fresh = off)))
         assertEquals(Verdict.Passed, check(finish(Evidence(switch, null, checked = true)), on))
-        assertTrue(check(finish(Evidence(switch, null, null)), on, fresh = off, lastChecked = mapOf(key to true)) is Verdict.Missing)
-        assertEquals(Verdict.Missing("say which state ($switch) should show"), check(finish(Evidence(switch, null, null)), on))
+        assertEquals(CallRule.FINISH_STATE, rule(check(finish(Evidence(switch, null, null)), on, fresh = off, lastChecked = mapOf(key to true))))
+        assertEquals(Verdict.Missing("say which state ($switch) should show", CallRule.FINISH_STATE_UNSAID), check(finish(Evidence(switch, null, null)), on))
     }
 
     @Test
     fun aCitedStepMustBeADataStepWithAResult() {
         val chat = Screens.chat("Ana Petrović", "See you")
 
-        assertTrue(check(finish(Evidence(null, 3, null)), chat, dataSteps = setOf(2)) is Verdict.Missing)
+        assertEquals(CallRule.FINISH_STEP, rule(check(finish(Evidence(null, 3, null)), chat, dataSteps = setOf(2))))
         assertEquals(Verdict.Passed, check(finish(Evidence(null, 2, null)), chat, dataSteps = setOf(2)))
     }
 
@@ -88,13 +91,13 @@ class CompletionCheckTest {
         val sent = Screens.chat("Ana Petrović", "Hi", "I'm late")
         val send = ConfirmedSend(listOf("Ana Petrović"), "I'm late", share = false)
 
-        assertTrue(check(finish(Evidence(number(sent, "Hi"), null, null)), sent, sends = listOf(send)) is Verdict.Missing)
+        assertEquals(CallRule.FINISH_NOT_SENT, rule(check(finish(Evidence(number(sent, "Hi"), null, null)), sent, sends = listOf(send))))
         assertEquals(Verdict.Passed, check(finish(Evidence(number(sent, "I'm late"), null, null)), sent, sends = listOf(send)))
         // The owner's step after a hand-over may be cited as a step, but a confirmed send still needs its own evidence.
-        assertTrue(check(finish(Evidence(null, 4, null)), sent, dataSteps = setOf(4), sends = listOf(send)) is Verdict.Missing)
+        assertEquals(CallRule.FINISH_NOT_SENT, rule(check(finish(Evidence(null, 4, null)), sent, dataSteps = setOf(4), sends = listOf(send))))
         // A message still in the input field (a failed or doubted Send) is no evidence, nor is a bar around that field.
         val unsent = Screens.chat("Ana Petrović", "Hi", typed = "I'm late")
-        assertTrue(check(finish(Evidence(number(unsent, "I'm late"), null, null)), unsent, sends = listOf(send)) is Verdict.Missing)
+        assertEquals(CallRule.FINISH_NOT_SENT, rule(check(finish(Evidence(number(unsent, "I'm late"), null, null)), unsent, sends = listOf(send))))
         val field = unsent.elements.indexOfFirst { it.editable }
         val barred = unsent.copy(elements = unsent.elements.mapIndexed { index, element ->
             if (index == field) element.copy(parent = unsent.elements.size) else element
@@ -103,14 +106,14 @@ class CompletionCheckTest {
             editable = false, clickable = true, viewId = "dev.kestrel.testapp:id/compose_bar",
         ))
         val bar = table(barred).entries.first { it.key == "bar" }.number
-        assertTrue(check(finish(Evidence(bar, null, null)), barred, sends = listOf(send)) is Verdict.Missing)
+        assertEquals(CallRule.FINISH_NOT_SENT, rule(check(finish(Evidence(bar, null, null)), barred, sends = listOf(send))))
 
         val shared = ConfirmedSend(listOf("Ana Petrović"), null, share = true)
         val photos = Screens.chat("Ana Petrović", "Hi", "3 photos")
         assertEquals(Verdict.Passed, check(finish(Evidence(number(photos, "3 photos"), null, null)), photos, sends = listOf(shared)))
-        assertTrue(check(finish(Evidence(number(photos, "Hi"), null, null)), photos, sends = listOf(shared)) is Verdict.Missing)
+        assertEquals(CallRule.FINISH_NOT_SHARED, rule(check(finish(Evidence(number(photos, "Hi"), null, null)), photos, sends = listOf(shared))))
         val other = Screens.chat("Marko Marković", "3 photos")
-        assertTrue(check(finish(Evidence(number(other, "3 photos"), null, null)), other, sends = listOf(shared)) is Verdict.Missing)
+        assertEquals(CallRule.FINISH_NOT_SHARED, rule(check(finish(Evidence(number(other, "3 photos"), null, null)), other, sends = listOf(shared))))
     }
 
     @Test

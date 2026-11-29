@@ -1,5 +1,7 @@
 package dev.kestrel.agent.tools
 
+import dev.kestrel.agent.CallFault
+import dev.kestrel.agent.CallRule
 import dev.kestrel.agent.goal.ChecklistDraft
 import dev.kestrel.agent.goal.ChecklistItem
 import dev.kestrel.agent.goal.ChecklistRules
@@ -29,29 +31,38 @@ import java.time.format.DateTimeParseException
  * the newest observation does not have, a placeholder that the task's vault does not hold, and a placeholder of the vault
  * anywhere but `type_text`'s text (typed after the owner's yes) and the texts that Kestrel speaks as its kind (`say`'s
  * text, `finish`'s summary and `fail`'s reason; design D17) give [ParsedCall.Invalid] with one of Kestrel's fixed
- * sentences, which names the argument but never repeats the model's text. A null argument and a blank optional text
- * count as left out, and an unknown argument is ignored.
+ * sentences, which names the argument but never repeats the model's text, and with the rule that the call broke and the
+ * argument that it names ([CallFault]; a nested argument as `evidence.target`), which the evaluation's record keeps. A null
+ * argument and a blank optional text count as left out, and an unknown argument is ignored.
  */
 object ToolArguments {
-    private class Bad(val reason: String) : Exception(null, null, false, false)
+    private class Bad(val reason: String, val fault: CallFault) : Exception(null, null, false, false) {
+        constructor(reason: String, rule: CallRule, argument: String? = null) : this(reason, CallFault(rule, argument))
+    }
 
-    private class Reader(val arguments: JsonObject, val table: ObservationTable) {
+    /** The arguments of a call, or of one item of its array [path] (such as `evidence`), whose names a fault names below it. */
+    private class Reader(val arguments: JsonObject, val table: ObservationTable, private val path: String? = null) {
         private fun value(name: String): JsonElement? = arguments[name]?.takeUnless { it is JsonNull }
 
-        private fun missing(name: String): Nothing = throw Bad("The argument $name is missing.")
+        /** [name] as a fault names it: below the item's array when it is one. */
+        fun named(name: String): String = path?.let { "$it.$name" } ?: name
+
+        fun bad(reason: String, rule: CallRule, name: String): Nothing = throw Bad(reason, rule, named(name))
+
+        fun missing(name: String): Nothing = bad("The argument $name is missing.", CallRule.MISSING_ARGUMENT, name)
 
         fun string(name: String, limit: Int? = null): String = optionalString(name, limit, blank = false) ?: missing(name)
 
         /** A blank optional text counts as left out, because models often send `""` for an optional field (review 3 M5). */
         fun optionalString(name: String, limit: Int? = null, blank: Boolean = true): String? {
             val element = value(name) ?: return null
-            if (element !is JsonPrimitive || !element.isString) throw Bad("The argument $name must be a string.")
+            if (element !is JsonPrimitive || !element.isString) bad("The argument $name must be a string.", CallRule.NOT_STRING, name)
             val text = element.content
             if (text.isBlank()) {
                 if (blank) return null
-                throw Bad("The argument $name is empty.")
+                bad("The argument $name is empty.", CallRule.EMPTY, name)
             }
-            if (limit != null && text.length > limit) throw Bad("The argument $name is longer than $limit characters.")
+            if (limit != null && text.length > limit) bad("The argument $name is longer than $limit characters.", CallRule.TOO_LONG, name)
             return text
         }
 
@@ -61,28 +72,28 @@ object ToolArguments {
             val element = value(name) ?: return null
             val number = (element as? JsonPrimitive)?.takeUnless { it.isString }?.doubleOrNull
             if (number == null || number % 1.0 != 0.0 || number !in Int.MIN_VALUE.toDouble()..Int.MAX_VALUE.toDouble()) {
-                throw Bad("The argument $name must be an integer.")
+                bad("The argument $name must be an integer.", CallRule.NOT_INTEGER, name)
             }
             val value = number.toInt()
-            if (range != null && value !in range) throw Bad("The argument $name must be from ${range.first} to ${range.last}.")
+            if (range != null && value !in range) bad("The argument $name must be from ${range.first} to ${range.last}.", CallRule.OUT_OF_RANGE, name)
             return value
         }
 
         fun optionalBoolean(name: String): Boolean? {
             val element = value(name) ?: return null
-            return (element as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull ?: throw Bad("The argument $name must be true or false.")
+            return (element as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull ?: bad("The argument $name must be true or false.", CallRule.NOT_BOOLEAN, name)
         }
 
         fun <T> choice(name: String, values: Map<String, T>): T = optionalChoice(name, values) ?: missing(name)
 
         fun <T> optionalChoice(name: String, values: Map<String, T>): T? {
             val text = optionalString(name) ?: return null
-            return values[text] ?: throw Bad("The argument $name must be one of: ${values.keys.joinToString(", ")}.")
+            return values[text] ?: bad("The argument $name must be one of: ${values.keys.joinToString(", ")}.", CallRule.NOT_IN_LIST, name)
         }
 
         fun array(name: String): List<JsonElement>? {
             val element = value(name) ?: return null
-            return element as? JsonArray ?: throw Bad("The argument $name must be an array.")
+            return element as? JsonArray ?: bad("The argument $name must be an array.", CallRule.NOT_ARRAY, name)
         }
 
         fun target(name: String = "target", typed: Boolean = false, pressed: Boolean = false, slider: Boolean = false): Int =
@@ -94,10 +105,10 @@ object ToolArguments {
          */
         fun optionalTarget(name: String = "target", typed: Boolean = false, pressed: Boolean = false, slider: Boolean = false): Int? {
             val number = optionalInt(name) ?: return null
-            val entry = table.entry(number) ?: throw Bad("The newest observation has no [$number].")
-            if (entry.ocr && (typed || pressed)) throw Bad("[$number] is an OCR line, which Kestrel can only tap.")
-            if (typed && !entry.editable) throw Bad("[$number] is not an editable field.")
-            if (slider && !entry.slider) throw Bad("[$number] is not a slider.")
+            val entry = table.entry(number) ?: bad("The newest observation has no [$number].", CallRule.NO_SUCH_TARGET, name)
+            if (entry.ocr && (typed || pressed)) bad("[$number] is an OCR line, which Kestrel can only tap.", CallRule.OCR_TARGET, name)
+            if (typed && !entry.editable) bad("[$number] is not an editable field.", CallRule.NOT_EDITABLE, name)
+            if (slider && !entry.slider) bad("[$number] is not a slider.", CallRule.NOT_SLIDER, name)
             return number
         }
     }
@@ -116,20 +127,22 @@ object ToolArguments {
     private val ITEM_STATES = ItemState.entries.associateBy { it.wire }
 
     fun parse(name: String, arguments: JsonObject, table: ObservationTable, vault: Vault): ParsedCall {
-        if (Tools.spec(name) == null) return ParsedCall.Invalid("Kestrel has no such tool.")
-        placeholder(name, arguments, vault)?.let { return ParsedCall.Invalid(it) }
+        if (Tools.spec(name) == null) return ParsedCall.Invalid(NO_SUCH_TOOL, CallFault(CallRule.UNKNOWN_TOOL))
         return try {
+            placeholder(name, arguments, vault)
             ParsedCall.Valid(read(name, Reader(arguments, table)))
         } catch (bad: Bad) {
-            ParsedCall.Invalid(bad.reason)
+            ParsedCall.Invalid(bad.reason, bad.fault)
         }
     }
 
+    private const val NO_SUCH_TOOL = "Kestrel has no such tool."
+
     /**
-     * Why a placeholder cannot stand in [arguments]: one that [vault] does not hold, which the model made up, or one that
-     * it holds outside the argument of [PLACEHOLDER_ARGUMENTS] where Kestrel can type or speak it; null when none.
+     * Refuses a placeholder in [arguments] that cannot stand there: one that [vault] does not hold, which the model made up,
+     * or one that it holds outside the argument of [PLACEHOLDER_ARGUMENTS] where Kestrel can type or speak it.
      */
-    private fun placeholder(name: String, arguments: JsonObject, vault: Vault): String? {
+    private fun placeholder(name: String, arguments: JsonObject, vault: Vault) {
         fun strings(element: JsonElement): List<String> = when (element) {
             is JsonPrimitive -> if (element.isString) listOf(element.content) else emptyList()
             is JsonArray -> element.flatMap(::strings)
@@ -137,11 +150,12 @@ object ToolArguments {
         }
         for ((key, value) in arguments) {
             for (text in strings(value)) {
-                Vault.PLACEHOLDER.findAll(text).map { it.value }.firstOrNull { vault.valueOf(it) == null }?.let { return "Kestrel has no $it in this task." }
-                if (PLACEHOLDER_ARGUMENTS[name] != key) vault.placeholdersIn(text).firstOrNull()?.let { return "Kestrel can't use $it there." }
+                Vault.PLACEHOLDER.findAll(text).map { it.value }.firstOrNull { vault.valueOf(it) == null }?.let {
+                    throw Bad("Kestrel has no $it in this task.", CallRule.PLACEHOLDER_UNKNOWN, key)
+                }
+                if (PLACEHOLDER_ARGUMENTS[name] != key) vault.placeholdersIn(text).firstOrNull()?.let { throw Bad("Kestrel can't use $it there.", CallRule.PLACEHOLDER_MISPLACED, key) }
             }
         }
-        return null
     }
 
     /** The one argument of each tool where a placeholder may stand: typed after the owner's yes, or spoken as its kind. */
@@ -188,7 +202,7 @@ object ToolArguments {
         Tools.FORGET -> AgentCall.Forget(r.string("key"))
         Tools.UPDATE_CHECKLIST -> AgentCall.UpdateChecklist(checklist(r))
         Tools.SEARCH_CONVERSATIONS -> search(r)
-        else -> throw Bad("Kestrel has no such tool.")
+        else -> throw Bad(NO_SUCH_TOOL, CallRule.UNKNOWN_TOOL)
     }
 
     private fun reason(r: Reader): String = r.string("reason", Tools.REASON_LIMIT)
@@ -196,7 +210,7 @@ object ToolArguments {
     /** add_contact's number: digits with a leading `+`, spaces, dashes and brackets, 3 to 20 digits (design D19 of sub-project 6). */
     private fun number(r: Reader): String {
         val text = r.string("number", Tools.NUMBER_LIMIT).trim()
-        if (!PHONE.matches(text) || text.count { it in '0'..'9' } !in 3..20) throw Bad("The argument number must be a phone number of 3 to 20 digits.")
+        if (!PHONE.matches(text) || text.count { it in '0'..'9' } !in 3..20) r.bad("The argument number must be a phone number of 3 to 20 digits.", CallRule.BAD_FORMAT, "number")
         return text
     }
 
@@ -206,45 +220,45 @@ object ToolArguments {
 
     /** `type_text`'s text may be empty, which clears the field. */
     private fun textOf(r: Reader): String {
-        val element = r.arguments["text"]?.takeUnless { it is JsonNull } ?: throw Bad("The argument text is missing.")
-        if (element !is JsonPrimitive || !element.isString) throw Bad("The argument text must be a string.")
+        val element = r.arguments["text"]?.takeUnless { it is JsonNull } ?: r.missing("text")
+        if (element !is JsonPrimitive || !element.isString) r.bad("The argument text must be a string.", CallRule.NOT_STRING, "text")
         return element.content
     }
 
     private fun day(r: Reader, name: String): String? {
-        val text = r.optionalString(name) ?: return if (name == "until") null else throw Bad("The argument $name is missing.")
-        if (Dates.day(text, ANY_DAY) == null) throw Bad("The argument $name must be today, yesterday or YYYY-MM-DD.")
+        val text = r.optionalString(name) ?: return if (name == "until") null else r.missing(name)
+        if (Dates.day(text, ANY_DAY) == null) r.bad("The argument $name must be today, yesterday or YYYY-MM-DD.", CallRule.BAD_FORMAT, name)
         return text
     }
 
     private fun dateTime(r: Reader, name: String): String? {
-        val text = r.optionalString(name) ?: return if (name == "end") null else throw Bad("The argument $name is missing.")
-        if (Dates.dateTime(text) == null) throw Bad("The argument $name must be YYYY-MM-DDTHH:MM.")
+        val text = r.optionalString(name) ?: return if (name == "end") null else r.missing(name)
+        if (Dates.dateTime(text) == null) r.bad("The argument $name must be YYYY-MM-DDTHH:MM.", CallRule.BAD_FORMAT, name)
         return text
     }
 
     private fun items(r: Reader): List<String> {
-        val items = r.array("items") ?: throw Bad("The argument items is missing.")
-        if (items.isEmpty()) throw Bad("The argument items is empty.")
+        val items = r.array("items") ?: r.missing("items")
+        if (items.isEmpty()) r.bad("The argument items is empty.", CallRule.EMPTY, "items")
         return items.map { item ->
             val text = (item as? JsonPrimitive)?.takeIf { it.isString }?.content
-            if (text == null || !ITEM.matches(text)) throw Bad("The argument items must hold item numbers such as m1.")
+            if (text == null || !ITEM.matches(text)) r.bad("The argument items must hold item numbers such as m1.", CallRule.BAD_FORMAT, "items")
             text
         }
     }
 
     private fun days(r: Reader): List<DayOfWeek> = r.array("days").orEmpty().map { day ->
         val text = (day as? JsonPrimitive)?.takeIf { it.isString }?.content
-        DAYS[text] ?: throw Bad("The argument days must hold: ${Tools.DAYS.joinToString(", ")}.")
+        DAYS[text] ?: r.bad("The argument days must hold: ${Tools.DAYS.joinToString(", ")}.", CallRule.NOT_IN_LIST, "days")
     }
 
     private fun evidence(r: Reader): List<Evidence> {
-        val items = r.array("evidence") ?: throw Bad("The argument evidence is missing.")
+        val items = r.array("evidence") ?: r.missing("evidence")
         return items.map { item ->
-            val fields = Reader(item as? JsonObject ?: throw Bad("Each item of evidence must be an object."), r.table)
+            val fields = Reader(item as? JsonObject ?: r.bad("Each item of evidence must be an object.", CallRule.NOT_OBJECT, "evidence"), r.table, "evidence")
             val target = fields.optionalTarget()
             val step = fields.optionalInt("step", 1..Int.MAX_VALUE)
-            if ((target == null) == (step == null)) throw Bad("Each item of evidence needs a target or a step.")
+            if ((target == null) == (step == null)) r.bad("Each item of evidence needs a target or a step.", CallRule.TARGET_OR_STEP, "evidence")
             Evidence(target, step, fields.optionalBoolean("checked"), fields.optionalInt("percent", 0..100))
         }
     }
@@ -254,11 +268,11 @@ object ToolArguments {
      * and an id only in the form that Kestrel gives; `ChecklistRules` checks the list itself.
      */
     private fun checklist(r: Reader): List<ChecklistDraft> {
-        val items = r.array("items") ?: throw Bad("The argument items is missing.")
+        val items = r.array("items") ?: r.missing("items")
         return items.map { item ->
-            val fields = Reader(item as? JsonObject ?: throw Bad("Each item of items must be an object."), r.table)
+            val fields = Reader(item as? JsonObject ?: r.bad("Each item of items must be an object.", CallRule.NOT_OBJECT, "items"), r.table, "items")
             val id = fields.optionalString("id")
-            if (id != null && !ChecklistItem.isId(id)) throw Bad("An item's id must be an id from the last checklist result, such as c3.")
+            if (id != null && !ChecklistItem.isId(id)) fields.bad("An item's id must be an id from the last checklist result, such as c3.", CallRule.BAD_FORMAT, "id")
             ChecklistDraft(
                 id = id,
                 text = fields.string("text", ChecklistRules.TEXT_LIMIT),
@@ -273,7 +287,7 @@ object ToolArguments {
     private fun search(r: Reader): AgentCall.SearchConversations {
         val from = isoDay(r, "from")
         val to = isoDay(r, "to")
-        if (from != null && to != null && to < from) throw Bad("The argument to must not be before from.")
+        if (from != null && to != null && to < from) r.bad("The argument to must not be before from.", CallRule.DAY_ORDER, "to")
         return AgentCall.SearchConversations(r.string("query", Tools.QUERY_LIMIT), from, to)
     }
 
@@ -282,17 +296,17 @@ object ToolArguments {
         return try {
             LocalDate.parse(text)
         } catch (e: DateTimeParseException) {
-            throw Bad("The argument $name must be YYYY-MM-DD.")
+            r.bad("The argument $name must be YYYY-MM-DD.", CallRule.BAD_FORMAT, name)
         }
     }
 
     private fun notes(r: Reader): List<NoteDraft> {
         val notes = r.array("notes").orEmpty().map { item ->
-            val fields = Reader(item as? JsonObject ?: throw Bad("Each note must be an object."), r.table)
+            val fields = Reader(item as? JsonObject ?: r.bad("Each note must be an object.", CallRule.NOT_OBJECT, "notes"), r.table, "notes")
             NoteDraft(fields.string("app"), fields.string("note", Tools.NOTE_LIMIT))
         }
         if (notes.groupingBy { it.app.trim().lowercase() }.eachCount().values.any { it > Tools.NOTES_PER_APP }) {
-            throw Bad("At most ${Tools.NOTES_PER_APP} notes per app.")
+            r.bad("At most ${Tools.NOTES_PER_APP} notes per app.", CallRule.TOO_MANY_NOTES, "notes")
         }
         return notes
     }

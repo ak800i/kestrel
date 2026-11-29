@@ -1,5 +1,6 @@
 package dev.kestrel.agent.goal
 
+import dev.kestrel.agent.CallRule
 import dev.kestrel.agent.SpokenList
 
 /**
@@ -36,8 +37,8 @@ sealed interface ChecklistCheck {
     /** [sent] is the id of each item of the call, in the call's order, which the call's result names. */
     data class Saved(val state: ChecklistState, val sent: List<String>) : ChecklistCheck
 
-    /** [reason] is one of Kestrel's fixed sentences with item ids and step numbers, never the model's text. */
-    data class Refused(val reason: String) : ChecklistCheck
+    /** [reason] is one of Kestrel's fixed sentences with item ids and step numbers, never the model's text; [rule] is the rule. */
+    data class Refused(val reason: String, val rule: CallRule) : ChecklistCheck
 }
 
 /**
@@ -62,47 +63,49 @@ object ChecklistRules {
 
     /** Checks [drafts] against the run's [state], null before its first checklist; [step] is the number of the call's step. */
     fun check(drafts: List<ChecklistDraft>, state: ChecklistState?, steps: Set<Int>, step: Int): ChecklistCheck {
-        if (drafts.isEmpty()) return ChecklistCheck.Refused("A call holds 1 to $MAX_ITEMS items.")
+        if (drafts.isEmpty()) return ChecklistCheck.Refused("A call holds 1 to $MAX_ITEMS items.", CallRule.CHECKLIST_SIZE)
         // Only the open items must be sent, so a long goal's call stays within the bound by leaving out the closed ones.
-        if (drafts.size > MAX_ITEMS) return ChecklistCheck.Refused("A call holds 1 to $MAX_ITEMS items; leave out items that are done, skipped or failed.")
+        if (drafts.size > MAX_ITEMS) return ChecklistCheck.Refused("A call holds 1 to $MAX_ITEMS items; leave out items that are done, skipped or failed.", CallRule.CHECKLIST_SIZE)
         val named = drafts.mapNotNull { it.id }
-        named.groupingBy { it }.eachCount().entries.firstOrNull { it.value > 1 }?.let { return ChecklistCheck.Refused("The call names ${it.key} twice.") }
+        named.groupingBy { it }.eachCount().entries.firstOrNull { it.value > 1 }?.let { return ChecklistCheck.Refused("The call names ${it.key} twice.", CallRule.CHECKLIST_NAMED_TWICE) }
         val known = state?.checklist?.items.orEmpty().associateBy { it.id }
-        named.firstOrNull { it !in known }?.let { return ChecklistCheck.Refused("$it is not in the checklist; leave id out for a new item.") }
+        named.firstOrNull { it !in known }?.let { return ChecklistCheck.Refused("$it is not in the checklist; leave id out for a new item.", CallRule.CHECKLIST_UNKNOWN_ID) }
         val missing = state?.checklist?.open.orEmpty().map { it.id }.filter { it !in named }
         if (missing.isNotEmpty()) {
             val still = if (missing.size == 1) "is" else "are"
             return ChecklistCheck.Refused(
                 "The call leaves out ${listed(missing)}, which $still still open; send every open item, and mark one that is no longer needed skipped with why.",
+                CallRule.CHECKLIST_LEFT_OUT,
             )
         }
-        if (drafts.count { it.state == ItemState.DOING } > 1) return ChecklistCheck.Refused("At most one item may be doing.")
+        if (drafts.count { it.state == ItemState.DOING } > 1) return ChecklistCheck.Refused("At most one item may be doing.", CallRule.CHECKLIST_DOING)
         var next = state?.nextId ?: 1
         // The new items' ids must stay within ChecklistItem.MAX_NUMBER, so that the state's next id fits an Int.
         if (drafts.count { it.id == null } > ChecklistItem.MAX_NUMBER - next + 1) {
-            return ChecklistCheck.Refused("The checklist has no ids left for a new item; send only the items that it holds.")
+            return ChecklistCheck.Refused("The checklist has no ids left for a new item; send only the items that it holds.", CallRule.CHECKLIST_NO_IDS)
         }
         val sent = drafts.map { draft ->
             val before = draft.id?.let(known::get)
             val id = draft.id ?: ChecklistItem.id(next++)
-            if (before?.state == ItemState.DONE && draft.text != before.text) return ChecklistCheck.Refused("$id is done, so its text cannot change.")
+            if (before?.state == ItemState.DONE && draft.text != before.text) return ChecklistCheck.Refused("$id is done, so its text cannot change.", CallRule.CHECKLIST_DONE_TEXT)
             when (draft.state) {
                 ItemState.DONE -> {
                     val doneBy = draft.step
                     if (doneBy != null && doneBy !in steps) {
                         return ChecklistCheck.Refused(
                             "Step $doneBy cannot mark $id done: name a step that acted on the screen without failing, a data step with a result or a step that the owner did.",
+                            CallRule.CHECKLIST_DONE_STEP,
                         )
                     }
                     val since = if (before == null) step else state?.added?.get(id)
                     if (doneBy != null && since != null && doneBy < since) {
-                        return ChecklistCheck.Refused("Step $doneBy cannot mark $id done: $id was added at step $since, after it.")
+                        return ChecklistCheck.Refused("Step $doneBy cannot mark $id done: $id was added at step $since, after it.", CallRule.CHECKLIST_DONE_EARLY)
                     }
-                    if (doneBy == null && before?.state != ItemState.DONE) return ChecklistCheck.Refused("$id is done, so it needs the step that did it.")
+                    if (doneBy == null && before?.state != ItemState.DONE) return ChecklistCheck.Refused("$id is done, so it needs the step that did it.", CallRule.CHECKLIST_DONE_NO_STEP)
                     ChecklistItem(id, draft.text, ItemState.DONE, step = doneBy ?: before?.step)
                 }
                 ItemState.SKIPPED, ItemState.FAILED -> {
-                    val why = draft.why ?: return ChecklistCheck.Refused("$id is ${draft.state.wire}, so it needs why.")
+                    val why = draft.why ?: return ChecklistCheck.Refused("$id is ${draft.state.wire}, so it needs why.", CallRule.CHECKLIST_NO_WHY)
                     ChecklistItem(id, draft.text, draft.state, why = why)
                 }
                 ItemState.TODO, ItemState.DOING -> ChecklistItem(id, draft.text, draft.state)
