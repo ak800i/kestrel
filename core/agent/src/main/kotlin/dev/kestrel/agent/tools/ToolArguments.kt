@@ -32,7 +32,8 @@ import java.time.format.DateTimeParseException
  * anywhere but `type_text`'s text (typed after the owner's yes) and the texts that Kestrel speaks as its kind (`say`'s
  * text, `finish`'s summary and `fail`'s reason; design D17) give [ParsedCall.Invalid] with one of Kestrel's fixed
  * sentences, which names the argument but never repeats the model's text, and with the rule that the call broke and the
- * argument that it names ([CallFault]; a nested argument as `evidence.target`), which the evaluation's record keeps. A null
+ * argument that it names ([CallFault]; a nested argument as `evidence.target`, and an argument that the schema does not
+ * have as `other`), which the evaluation's record keeps. A null
  * argument and a blank optional text count as left out, and an unknown argument is ignored.
  */
 object ToolArguments {
@@ -132,7 +133,8 @@ object ToolArguments {
             placeholder(name, arguments, vault)
             ParsedCall.Valid(read(name, Reader(arguments, table)))
         } catch (bad: Bad) {
-            ParsedCall.Invalid(bad.reason, bad.fault)
+            // A key that the schema does not have is the model's own text, which no fault names (spec 16.5).
+            ParsedCall.Invalid(bad.reason, bad.fault.within(Tools.argumentNames(name)))
         }
     }
 

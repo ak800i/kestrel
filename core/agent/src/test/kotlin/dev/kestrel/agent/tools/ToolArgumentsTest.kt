@@ -2,6 +2,7 @@ package dev.kestrel.agent.tools
 
 import dev.kestrel.agent.CallFault
 import dev.kestrel.agent.CallRule
+import dev.kestrel.agent.StepNote
 import dev.kestrel.agent.goal.ChecklistDraft
 import dev.kestrel.agent.goal.ItemState
 import dev.kestrel.agent.observe.ObservationBuilder
@@ -74,6 +75,17 @@ class ToolArgumentsTest {
         assertEquals(CallFault(CallRule.PLACEHOLDER_UNKNOWN, "text"), fault("type_text", """{"target": 2, "text": "[CARD_1]", "reason": "pay", "category": "typing_screen_text"}"""))
         Redactor(vault).redact("Your code is 483920")
         assertEquals(CallFault(CallRule.PLACEHOLDER_MISPLACED, "reason"), fault("tap", """{"target": 1, "reason": "copy [OTP_1]", "category": "reading"}"""))
+    }
+
+    // An argument that the tool's schema does not have is the model's own text, so a fault names it only as `other`.
+    @Test
+    fun aFaultNamesAnArgumentThatTheSchemaDoesNotHaveAsOther() {
+        Redactor(vault).redact("Your code is 483920")
+        val other = CallFault(CallRule.PLACEHOLDER_UNKNOWN, CallFault.OTHER_ARGUMENT)
+        assertEquals(other, fault("tap", """{"target": 1, "reason": "r", "category": "reading", "Ana, call me at 5": "[CARD_7]"}"""))
+        assertEquals(other.copy(rule = CallRule.PLACEHOLDER_MISPLACED), fault("tap", """{"target": 1, "reason": "r", "category": "reading", "x|y": "[OTP_1]"}"""))
+        assertEquals("tap!placeholder-unknown/other", StepNote(Tools.TAP, fault = other).wire)
+        assertEquals(CallFault(CallRule.PLACEHOLDER_MISPLACED, "evidence"), fault("finish", """{"summary": "Done.", "evidence": [{"target": 1, "note": "[OTP_1]"}]}"""))
     }
 
     @Test

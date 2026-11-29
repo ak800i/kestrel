@@ -377,4 +377,17 @@ object Tools {
     private val byName = ALL.associateBy { it.name }
 
     fun spec(name: String): ToolSpec? = byName[name]
+
+    private val argumentNames: Map<String, Set<String>> = ALL.associate { it.name to namesOf(it.parameters) }
+
+    /**
+     * The argument names of the tool [name]'s schema as a fault names them (spec 16.5): each property, and each property of
+     * an array's items below the array's name, such as `evidence.target`; empty for a tool that Kestrel does not have.
+     */
+    fun argumentNames(name: String): Set<String> = argumentNames[name].orEmpty()
+
+    private fun namesOf(schema: JsonObject): Set<String> = (schema["properties"] as? JsonObject).orEmpty().flatMap { (name, property) ->
+        val items = (property as? JsonObject)?.get("items") as? JsonObject
+        listOf(name) + (items?.get("properties") as? JsonObject).orEmpty().keys.map { "$name.$it" }
+    }.toSet()
 }

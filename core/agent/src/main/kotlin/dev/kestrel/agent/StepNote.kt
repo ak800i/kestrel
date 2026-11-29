@@ -60,10 +60,19 @@ enum class StepVerdict(val wire: String) { CONFIRM("confirm"), HAND_OVER("hand-o
 
 /**
  * Why a call was invalid (design D4 of sub-project 5; spec 11.7): the [rule] that it broke, the [argument] that it names,
- * and the [step] that it named when the rule refused that step, as a checklist item done by a step that did not act.
+ * and the [step] that it named when the rule refused that step, as a checklist item done by a step that did not act. The
+ * argument is always one that the tool's schema has, or [OTHER_ARGUMENT] for one of the model's own, whose name is its text.
  */
 data class CallFault(val rule: CallRule, val argument: String? = null, val step: Int? = null) {
     val wire: String get() = rule.wire + argument?.let { "/$it" }.orEmpty() + step?.let { "@$it" }.orEmpty()
+
+    /** This fault, whose argument is one of [names], the argument names of its tool's schema, or else [OTHER_ARGUMENT]. */
+    fun within(names: Set<String>): CallFault = if (argument == null || argument in names) this else copy(argument = OTHER_ARGUMENT)
+
+    companion object {
+        /** The fixed word for an argument that the tool's schema does not have. */
+        const val OTHER_ARGUMENT = "other"
+    }
 }
 
 /**
