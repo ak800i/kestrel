@@ -209,13 +209,16 @@ class AppGraphTest {
         assertEquals(SafetySettings(testMode = false), graph.settings.get(key))
     }
 
-    // Plan 7C: the install of this build migrated Kestrel's own database to version 3, and plan 6D to version 4; the
-    // graph's store reads its table through the archive, and a read that failed would throw here. Nothing of a
-    // conversation is printed.
+    // Plan 7C: the install of this build migrates Kestrel's own database to the build's version (version 3 from plan 7C,
+    // version 4 from plan 6D); the graph's store reads its table through the archive, and a read that failed would throw
+    // here. Nothing of a conversation is printed.
     @Test
-    fun theGraphsConversationStoreReadsKestrelsDatabaseAtVersion4() = runBlocking {
+    fun theGraphsConversationStoreReadsKestrelsDatabaseAtItsCurrentVersion() = runBlocking {
         graph.conversationStore.list()
 
-        assertEquals(4, KestrelDatabase.get(InstrumentationRegistry.getInstrumentation().targetContext).openHelper.readableDatabase.version)
+        assertEquals(
+            KestrelDatabase.VERSION,
+            KestrelDatabase.get(InstrumentationRegistry.getInstrumentation().targetContext).openHelper.readableDatabase.version,
+        )
     }
 }

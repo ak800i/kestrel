@@ -17,7 +17,7 @@ import kotlinx.coroutines.sync.Mutex
  */
 @Database(
     entities = [LogEntryRow::class, SettingRow::class, CredentialRow::class, ConversationRow::class, ConversationIndexRow::class],
-    version = 4,
+    version = KestrelDatabase.VERSION,
     exportSchema = true,
     autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4)],
 )
@@ -39,6 +39,9 @@ abstract class KestrelDatabase : RoomDatabase() {
 
     companion object {
         const val FILE_NAME = "kestrel.db"
+
+        /** The current version, which a phone's database reaches when this build opens it. */
+        const val VERSION = 4
 
         @Volatile
         private var instance: KestrelDatabase? = null

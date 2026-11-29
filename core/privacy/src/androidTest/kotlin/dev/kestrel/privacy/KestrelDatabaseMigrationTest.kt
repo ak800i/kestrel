@@ -68,6 +68,7 @@ class KestrelDatabaseMigrationTest {
     fun version3MigratesToVersion4WithItsRowsAndEveryLogEntryClosed() {
         migrations.createDatabase(MIGRATED, 3).apply {
             execSQL("INSERT INTO log_entries (id, log, timestamp_millis, payload) VALUES (7, 'network', 1000, X'0102')")
+            execSQL("INSERT INTO log_entries (id, log, timestamp_millis, payload) VALUES (8, 'activity', 1001, X'03')")
             execSQL(
                 "INSERT INTO conversations (id, opened_millis, last_millis, open, commands, payload) " +
                     "VALUES ('test-conversation', 1, 2, 1, 3, X'0A')",
@@ -81,7 +82,8 @@ class KestrelDatabaseMigrationTest {
 
         assertArrayEquals(byteArrayOf(1, 2), migrated.blob("SELECT payload FROM log_entries WHERE id = 7"))
         assertEquals(1000L, migrated.number("SELECT timestamp_millis FROM log_entries WHERE id = 7"))
-        assertEquals(0L, migrated.number("SELECT open FROM log_entries WHERE id = 7"))
+        assertEquals(2, migrated.count("log_entries"))
+        assertEquals(0L, migrated.number("SELECT COUNT(*) FROM log_entries WHERE open <> 0"))
         assertArrayEquals(byteArrayOf(10), migrated.blob("SELECT payload FROM conversations WHERE id = 'test-conversation'"))
         assertEquals(1L, migrated.number("SELECT open FROM conversations WHERE id = 'test-conversation'"))
         assertArrayEquals(byteArrayOf(11), migrated.blob("SELECT payload FROM conversation_index WHERE name = 'test-shard'"))
