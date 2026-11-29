@@ -251,7 +251,10 @@
 #                                           B's, a cancelled gesture). The marker and the digits count in the spoken
 #                                           reply and in what the task said with say; with -Marker also markerSaid=1
 #                                           when a say text held it, and markerInData=1 when a data tool's result held
-#                                           the marker that voice -Marker gave the task (none when it gave none)
+#                                           the marker that voice -Marker gave the task (none when it gave none); last
+#                                           path=, each step's tool, where its typed text came from (:owner, :screen,
+#                                           :both, :neither, :cleared), the safety check's verdict (+confirm,
+#                                           +hand-over, +block) and an invalid call's rule (!<rule>/<argument>)
 #   agent-answer -Tag k -Answer yes|no|confirm|cancel|continue|<number>|text:<words> [-Confirming category] [-Channel voice|text|card]
 #                                           answers the open question of that task as the owner's voice would, and ends its
 #                                           hand-over with continue or cancel; refused when that task asks nothing. With

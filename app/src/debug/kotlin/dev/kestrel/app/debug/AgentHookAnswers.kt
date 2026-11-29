@@ -1,5 +1,6 @@
 package dev.kestrel.app.debug
 
+import dev.kestrel.agent.StepNote
 import dev.kestrel.agent.TaskReport
 import dev.kestrel.app.agent.TaskEvidence
 import dev.kestrel.app.conversation.CardChoice
@@ -47,8 +48,10 @@ internal object AgentHookAnswers {
      * Kestrel said at the end or one of its `say` texts holds [marker]'s words in order, because the owner hears both
      * (design D29); the owner's touches that the watcher reported (`ownerTouches=`) and the signals among them
      * (`signals=`); with [marker] also `markerSaid=1|0`, whether a `say` text held it, and `markerInData=1|0|none`, whether
-     * a data tool's result held the run's marker (none when the task had none); and with [digits] (agent-task -Digits),
-     * `digits=1|0` at its end, for the end's sentence and the `say` texts alike (plan 6B-basefix).
+     * a data tool's result held the run's marker (none when the task had none); with [digits] (agent-task -Digits),
+     * `digits=1|0` at its end, for the end's sentence and the `say` texts alike (plan 6B-basefix); and last `path=`, each
+     * step's tool, where its typed text came from, the safety check's verdict and the rule that an invalid call broke
+     * ([StepNote.wire]; spec 16.5), kinds and names only.
      */
     fun result(ended: Ended, marker: String?, recipient: String?, digits: String? = null): String {
         val report = ended.report
@@ -62,7 +65,8 @@ internal object AgentHookAnswers {
             "in=${report.inputTokens} out=${report.outputTokens} cacheRead=${report.cacheRead} cacheWrite=${report.cacheWrite} " +
             "ownerTouches=${ended.touches} signals=${ended.signals}" +
             (marker?.let { wanted -> " markerSaid=${anyOf(said) { marker(it, wanted) }} markerInData=$inData" } ?: "") +
-            (digits?.let { wanted -> " digits=${anyOf(texts) { digits(it, wanted) }}" } ?: "")
+            (digits?.let { wanted -> " digits=${anyOf(texts) { digits(it, wanted) }}" } ?: "") +
+            " path=${StepNote.wire(report.path)}"
     }
 
     // 1 when one of [texts] gives 1, else 0; each text is compared alone, so that no match spans two of them.
