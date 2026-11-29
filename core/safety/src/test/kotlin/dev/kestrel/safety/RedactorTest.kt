@@ -124,10 +124,11 @@ class RedactorTest {
         assertEquals("Again [OTP_1]", redactor.redact("Again 482\u3164913"))
     }
 
-    // Re-checks of the second and third safety fixes, I1: one gap rule for a number, which a code's groups and the gap to
-    // a neighbouring number share, and a line break is never a gap, because the model reads two lines.
+    // Re-checks of the second to fourth safety fixes: a code's groups and the gap to a neighbouring number never span a
+    // line break, because the model reads a code alone on its line, while a card's groups may, because the model can join
+    // the halves.
     @Test
-    fun aLineBreakIsNeverAGapSoACodeOnItsOwnLineIsRedacted() {
+    fun aCodeNeverSpansALineBreakButACardDoes() {
         val redactor = redactor()
 
         assertEquals("Your code: [OTP_1]\n0641234567", redactor.redact("Your code: 482193\n0641234567"))
@@ -139,8 +140,11 @@ class RedactorTest {
         assertEquals("Code [OTP_1]\n[OTP_2] ref", redactor().redact("Code 9024\n1234567 ref"))
         assertEquals("Kod: [OTP_1]\n30.11.[OTP_2]", redactor().redact("Kod: 613822\n30.11.2026"))
         assertEquals("Code:\r\n[OTP_1]\r\n[OTP_2]", redactor().redact("Code:\r\n702315\r\n2026"))
-        // A line break ends a card's groups too; a space or a dash still makes a code part of a phone number.
-        assertEquals("Card 4111 1111\n1111 1111", redactor.redact("Card 4111 1111\n1111 1111"))
+        assertEquals("Card [CARD_1]", redactor.redact("Card 4111 1111\n1111 1111"))
+        assertEquals("Card [CARD_1]", redactor().redact("Card 5500 0000\r\n0000 0004"))
+        // A line break between a code and a card after it: each is its own secret.
+        assertEquals("Your code: [OTP_1]\n[CARD_1]", redactor().redact("Your code: 482193\n4111 1111 1111 1111"))
+        // A space or a dash still makes a code part of a phone number.
         assertEquals("Call 064 123 4567 for your code", redactor.redact("Call 064 123 4567 for your code"))
     }
 

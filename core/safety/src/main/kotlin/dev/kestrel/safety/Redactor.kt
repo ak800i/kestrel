@@ -3,21 +3,25 @@ package dev.kestrel.safety
 import dev.kestrel.commands.text.Normalizer
 
 /**
- * The one gap rule of a number (review of plan 6C, re-checks 2 and 3): what may stand between the digits or letters of a
- * secret's groups, and between a code and a digit beside it that makes the code part of a longer number. It is a space
- * of any width ([Normalizer.isSpace], such as Android's no-break, narrow or thin space, review 5A-4 Minor 2, and the
- * blanks) or a dash ([Normalizer.isDash], such as the non-breaking hyphen U+2011), and never a line break, because the
- * model reads two lines. The redactor and the questions' hiding of vault values find their patterns in the text's plain
- * form ([Normalizer.plain]: without hidden characters, each mark with its character, a line break as "\n", every other
- * separator as " " and every dash as "-") and replace what they find in the text itself, hidden characters and marks
- * inside it included.
+ * The gaps of a secret's groups (review of plan 6C, re-checks 2 to 4): two concerns, two rules. A gap is a space of any
+ * width ([Normalizer.isSpace], such as Android's no-break, narrow or thin space, review 5A-4 Minor 2, and the blanks) or
+ * a dash ([Normalizer.isDash], such as the non-breaking hyphen U+2011). A card, which its length and the Luhn check
+ * recognise, may also span a line break between its groups ([CARD_GAP]), because the model can join the halves. A code,
+ * a short group near a keyword, never spans one ([CODE_GAP]), and neither does the rule that makes a code part of a
+ * longer number ([CODE_CHARS]), because the model reads a code alone on its line. The redactor and the questions' hiding
+ * of vault values find their patterns in the text's plain form ([Normalizer.plain]: without hidden characters, each mark
+ * with its character, a line break as "\n", every other separator as " " and every dash as "-") and replace what they find
+ * in the text itself, hidden characters and marks inside it included.
  */
 internal object Gaps {
-    /** The gaps of the plain form. */
-    val CHARS: Set<Char> = setOf(' ', '-')
+    /** The gaps of a code in the plain form: never a line break. */
+    val CODE_CHARS: Set<Char> = setOf(' ', '-')
 
-    /** A gap in a pattern. */
-    val GAP: String = CHARS.joinToString("", prefix = "[", postfix = "]")
+    /** A gap between a code's groups, or any secret's but a card's. */
+    val CODE_GAP: String = CODE_CHARS.joinToString("", prefix = "[", postfix = "]")
+
+    /** A gap between a card's groups: a code's, or a line break. */
+    val CARD_GAP: String = (setOf('\n') + CODE_CHARS).joinToString("", prefix = "[", postfix = "]")
 
     /** The gap between an IBAN's groups, which a dash never splits. */
     const val SPACE = " "
@@ -28,9 +32,9 @@ internal object Gaps {
      * such as an emoji in a password, is never split into its halves. Null for a value without any other character.
      */
     fun valuePattern(value: String): Regex? {
-        val points = Normalizer.plain(value).text.codePoints().filter { point -> point != '\n'.code && CHARS.none { it.code == point } }.toArray()
+        val points = Normalizer.plain(value).text.codePoints().filter { point -> point != '\n'.code && CODE_CHARS.none { it.code == point } }.toArray()
         if (points.isEmpty()) return null
-        return Regex(points.joinToString("$GAP?") { Regex.escape(String(Character.toChars(it))) }, RegexOption.IGNORE_CASE)
+        return Regex(points.joinToString("$CODE_GAP?") { Regex.escape(String(Character.toChars(it))) }, RegexOption.IGNORE_CASE)
     }
 
     /** [text] with each match of [pattern] in its plain form replaced by [with] of the text that the match covers. */
@@ -94,8 +98,10 @@ class Redactor(val vault: Vault) {
         var result = text
         for ((kind, value) in vault.known()) {
             val pattern = when (kind) {
-                SecretKind.OTP, SecretKind.CARD, SecretKind.JMBG ->
-                    Regex("(?<![0-9])" + Vault.canonical(kind, value).toCharArray().joinToString("$GAP?") + "(?![0-9])")
+                SecretKind.OTP, SecretKind.CARD, SecretKind.JMBG -> {
+                    val gap = if (kind == SecretKind.CARD) CARD_GAP else CODE_GAP
+                    Regex("(?<![0-9])" + Vault.canonical(kind, value).toCharArray().joinToString("$gap?") + "(?![0-9])")
+                }
                 SecretKind.IBAN -> Regex(Vault.canonical(kind, value).toCharArray().joinToString("$SPACE?") { Regex.escape(it.toString()) }, RegexOption.IGNORE_CASE)
                 SecretKind.TOKEN -> Regex(Regex.escape(value))
             }
@@ -193,7 +199,7 @@ class Redactor(val vault: Vault) {
 
     /**
      * Whether the digits at [range] are part of a longer number, such as a phone number: a "+" before them, or another
-     * digit across one gap on either side (review 2 M4), by the one gap rule of [Gaps], which a code's groups use too.
+     * digit across one gap on either side (review 2 M4), by a code's gap rule ([Gaps.CODE_CHARS]): never a line break.
      */
     private fun inNumber(text: String, range: IntRange): Boolean {
         fun at(index: Int) = text.getOrNull(index)
@@ -215,12 +221,13 @@ class Redactor(val vault: Vault) {
         const val NEAR = 40
 
         const val SPACE = Gaps.SPACE
-        val GAP = Gaps.GAP
-        val GAPS = Gaps.CHARS
+        val CODE_GAP = Gaps.CODE_GAP
+        val CARD_GAP = Gaps.CARD_GAP
+        val GAPS = Gaps.CODE_CHARS
         val KEYWORDS = setOf("code", "codes", "kod", "kodovi", "sifra", "pin", "otp", "verification", "verifikacioni", "lozinka", "password")
         // Up to three groups ("12 34 56"); a longer number, such as a phone number, has more than 8 digits (review 2-2 New 3).
-        val CODE = Regex("(?<![0-9A-Za-z])[0-9]{1,8}(?:$GAP[0-9]{1,8}){0,2}(?![0-9A-Za-z])")
-        val DIGIT_RUN = Regex("[0-9](?:$GAP?[0-9]){12,}")
+        val CODE = Regex("(?<![0-9A-Za-z])[0-9]{1,8}(?:$CODE_GAP[0-9]{1,8}){0,2}(?![0-9A-Za-z])")
+        val DIGIT_RUN = Regex("[0-9](?:$CARD_GAP?[0-9]){12,}")
         val THIRTEEN = Regex("(?<![0-9])[0-9]{13}(?![0-9])")
         val IBAN = Regex("(?<![A-Za-z0-9])[A-Za-z]{2}[0-9]{2}(?:[A-Za-z0-9]{11,30}|(?:$SPACE[A-Za-z0-9]{4}){2,8}(?:$SPACE[A-Za-z0-9]{1,3})?)(?![A-Za-z0-9])")
         val LONG_RUN = Regex("(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{32,}(?![A-Za-z0-9_-])")
