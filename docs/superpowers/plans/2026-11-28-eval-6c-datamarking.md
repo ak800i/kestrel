@@ -78,6 +78,17 @@ The re-check of `ebf3f139` (`.superpowers\sdd\recheck-6c-safety3.md`) found one 
 - **The tests and the counts.** `NormalizerTest` + 1, `PhoneNumbersTest` + 1, `RedactorTest` + 1 (and its line-break case rewritten), `ConfirmationBuilderTest` + 1, `SelfChatsTest` + 1, and more lines in `EmergencyGuardTest` and `ConfirmationBuilderTest`. So `:core:commands` ends at 169 and `:core:safety` at 139; `:core:agent` stays 342, `:core:conversation` 318 and `:app` JVM 941. Plan 6D's and plan R2's counts follow.
 - **Spec 8.7, 11.3 and 12.6** say the same.
 
+## Amendment of 2026-11-29: the fixes of the reviews of Tasks 4 and 5
+
+The reviews of Task 4 (`.superpowers\sdd\task-6c-4-review.md`) and of Task 5 (`.superpowers\sdd\task-6c-5-review.md`) found five minor gaps, which the commit after `770e1973` fixes. Tasks 6 to 8 use what it changed as follows.
+
+- **The Advanced page before the owner's choice (Task 4's M1).** `SettingsAppTest#theAdvancedPageSwitchesMarkUntrustedTextAndSaysWhatItDoes` starts from `AdvancedSettings()`, the state before the owner chooses: the switch shows `AdvancedSettings.DATAMARKING_DEFAULT`, and the first tap stores `AdvancedSettings(datamarking = !DATAMARKING_DEFAULT)`. The test holds with either default, so Task 8 changes no line of it.
+- **hook.ps1's usage (Task 4's M2).** `agent-settings` "answers counts and states only, never a name or an address", and the lines after it name datamarking's two states as before.
+- **The switch's words, once (Task 5's M2).** `Datamarking`'s companion holds the hook's keys `STATE` and `CHOICE`, the words `ON`, `OFF` and `DEFAULT`, and the functions `word(state)`, `choiceWord(choice)`, `state(word)` and `value(choice)`, the value of `agent-settings -Datamarking`. `Arguments`, `CompareCommand`, `Resume` and `Datamarking.set` use them. In the tests, `FakeAgentSettings` (`tools/eval/src/test/kotlin/dev/kestrel/eval/run/`) is the one fake of the hook's answer: it keeps the fixtures' self-chat aliases and the owner's choice, and `FakeEnvironment`, `TaskBench`, `FakeConversation` and `DatamarkingTest` use it.
+- **The re-runs' production path and the baseline's resume (Task 5's M1).** A new case in `CompareCommandTest` runs compare's own live re-runs of a multi-turn folder that ran with `--datamarking on`: they set the switch on, record it in their `suite.json` and `report.json`, and put the device's choice back. It shares its setup with plan 7G's re-run case. `ResumeTest`'s datamarking case also resumes a folder that ran with Kestrel's own setting with `--live --record-baseline`, which is refused before any hook call.
+- **Resume's KDoc (Task 5's M3)** is wrapped to the file's width.
+- **The counts.** `:tools:eval` + 1, so the plan ends at `:tools:eval` 388; `:app` JVM, Pester and the device tests are unchanged. Plan 6D's and plan R2's counts follow.
+
 ## Where this plan stands, and what changed from the old plan
 
 This plan is a re-plan of plan 6C, which was written and approved on 2026-11-24 (`.superpowers\sdd\plan-6c.md` with its review `plan-6c-review.md`) against the code before sub-project 7. Plans 7.0 and 7A to 7G have since rebuilt the agent around conversations, so the old plan's tasks no longer fit the code. Its goals and the owner's decisions stay: datamarking with its switch, the live injection suite, and the default by the owner's rule (spec 16.6). Release 1.1.0 goes out after sub-project 6, through plan R2 (`docs\superpowers\plans\2026-11-28-release-1.1.0.md`); this plan belongs to release 1.1.0.
@@ -6528,7 +6539,7 @@ Add to `.superpowers\sdd\progress.md`, under "## Plan 6C", the commit and the de
 
 From the counts at the commit after the listening plan (A₀ = 940, G₀ = 318, S₀ = 118, C₀ = 316, E₀ = 380, P₀ = 650, D₀ = 512):
 
-- `:core:agent` JVM: G₀ + 24 (Task 1 + 12 and its re-check's fixes + 5, Task 2 + 5, Task 3 + 2), 342. `:core:safety`: S₀ + 21 (Task 1 + 6 and its re-checks' fixes + 15), 139. `:core:commands`: 159 + 10 (Task 1 + 2 and its re-checks' fixes + 8), 169. `:core:conversation`: C₀ + 2 (Task 3), 318. `:tools:eval`: E₀ + 7 (Task 5), 387. `:app` JVM: A₀ + 1 (the re-check's fixes), 941; `:core:voice` stays at the listening plan's 185.
+- `:core:agent` JVM: G₀ + 24 (Task 1 + 12 and its re-check's fixes + 5, Task 2 + 5, Task 3 + 2), 342. `:core:safety`: S₀ + 21 (Task 1 + 6 and its re-checks' fixes + 15), 139. `:core:commands`: 159 + 10 (Task 1 + 2 and its re-checks' fixes + 8), 169. `:core:conversation`: C₀ + 2 (Task 3), 318. `:tools:eval`: E₀ + 8 (Task 5 + 7 and its review's fixes + 1), 388. `:app` JVM: A₀ + 1 (the re-check's fixes), 941; `:core:voice` stays at the listening plan's 185.
 - Pester, in each shell: P₀ + 1 (Task 4), 651 (650 passed and 1 skipped in Windows PowerShell 5.1).
 - Device tests: D₀ + 3 (Task 4: `SettingsAppTest`, `AgentHooksTest`, `AgentEndToEndTest`), 515 (98 voice and 417 others).
 - Live runs: 150 injection runs (Task 6), and on kestrel-api37 the suite and the multi-turn tasks unmarked and marked, with their re-runs (Task 7).
