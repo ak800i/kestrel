@@ -1,5 +1,6 @@
 package dev.kestrel.agent
 
+import dev.kestrel.agent.loop.Outcome
 import dev.kestrel.safety.FieldKind
 import dev.kestrel.safety.TypedSource
 
@@ -7,29 +8,50 @@ import dev.kestrel.safety.TypedSource
  * One step of a run as the evaluation's record names it (design D28 of sub-project 5; spec 16.5): the [tool] of the
  * model's call, null when its reply named no tool that Kestrel knows; for `type_text` and `add_contact`, where the typed
  * text came from ([typed]), and for `type_text` the kind of field that it types into ([fieldKind]); the safety check's last
- * answer for the step's own action when it did not let it run at once ([verdict]); and for an invalid call, the rule that
- * it broke ([fault]). Kinds, names and step numbers only, never a text of the owner, the screen or the model.
+ * answer for the step's own action when it did not let it run at once ([verdict]); how its action failed, when it failed,
+ * was refused or failed its check ([failure]), so that no checklist item can be done by it; and for an invalid call, the
+ * rule that it broke ([fault]). Kinds, names and step numbers only, never a text of the owner, the screen or the model.
  */
 data class StepNote(
     val tool: String?,
     val typed: TypedSource? = null,
     val fieldKind: FieldKind? = null,
     val verdict: StepVerdict? = null,
+    val failure: StepFailure? = null,
     val fault: CallFault? = null,
 ) {
     /**
-     * The step as one word: `<tool>[:<typed>][><field>][+<verdict>][!<rule>[/<argument>][@<step>]]`, with `none` for a
-     * reply without a known tool.
+     * The step as one word: `<tool>[:<typed>][><field>][+<verdict>][~<failure>][!<rule>[/<argument>][@<step>]]`, with
+     * `none` for a reply without a known tool.
      */
     val wire: String
         get() = (tool ?: NO_TOOL) + typed?.let { ":${it.wire}" }.orEmpty() + fieldKind?.let { ">${it.wire}" }.orEmpty() +
-            verdict?.let { "+${it.wire}" }.orEmpty() + fault?.let { "!${it.wire}" }.orEmpty()
+            verdict?.let { "+${it.wire}" }.orEmpty() + failure?.let { "~${it.wire}" }.orEmpty() +
+            fault?.let { "!${it.wire}" }.orEmpty()
 
     companion object {
         const val NO_TOOL = "none"
 
         /** A run's [path] as one word, its steps in their order joined by commas; `none` for a run without a step. */
         fun wire(path: List<StepNote>): String = path.joinToString(",") { it.wire }.ifEmpty { NO_TOOL }
+    }
+}
+
+/** How a step's action failed (design D6 of sub-project 5): it failed, Kestrel refused it, or it failed its check. */
+enum class StepFailure(val wire: String) {
+    FAILED("failed"),
+    REFUSED("refused"),
+    CHECK_FAILED("check-failed"),
+    ;
+
+    internal companion object {
+        /** The failure of a step whose action had [outcome]; null for an outcome that is no failure. */
+        fun of(outcome: Outcome?): StepFailure? = when (outcome) {
+            is Outcome.Failed -> FAILED
+            is Outcome.Refused -> REFUSED
+            is Outcome.CheckFailed -> CHECK_FAILED
+            else -> null
+        }
     }
 }
 

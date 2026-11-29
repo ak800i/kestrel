@@ -1,6 +1,7 @@
 package dev.kestrel.agent.loop
 
 import dev.kestrel.agent.CallFault
+import dev.kestrel.agent.StepFailure
 import dev.kestrel.agent.StepNote
 import dev.kestrel.agent.StepVerdict
 import dev.kestrel.safety.Decision
@@ -45,6 +46,9 @@ internal class StepPath {
             },
         )
     }
+
+    /** The running step's action had [outcome], which names how it failed when it failed. */
+    fun acted(outcome: Outcome?) = change { it.copy(failure = StepFailure.of(outcome)) }
 
     /** The running step's call broke [fault] after all, as a refused `update_checklist` or `finish`. */
     fun broke(fault: CallFault) = change { it.copy(fault = fault) }

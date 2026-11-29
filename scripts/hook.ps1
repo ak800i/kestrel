@@ -254,7 +254,8 @@
 #                                           the marker that voice -Marker gave the task (none when it gave none); last
 #                                           path=, each step's tool, where its typed text came from (:owner, :screen,
 #                                           :both, :neither, :cleared) and the field (>search, >message), the safety
-#                                           check's verdict (+confirm, +hand-over, +block) and an invalid call's rule
+#                                           check's verdict (+confirm, +hand-over, +block), a failed action (~failed,
+#                                           ~refused, ~check-failed) and an invalid call's rule
 #                                           (!<rule>/<argument>@<the step that it named>)
 #   agent-answer -Tag k -Answer yes|no|confirm|cancel|continue|<number>|text:<words> [-Confirming category] [-Channel voice|text|card]
 #                                           answers the open question of that task as the owner's voice would, and ends its

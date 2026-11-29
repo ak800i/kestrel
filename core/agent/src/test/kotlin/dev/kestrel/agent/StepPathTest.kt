@@ -1,5 +1,7 @@
 package dev.kestrel.agent
 
+import dev.kestrel.agent.loop.Outcome
+import dev.kestrel.agent.port.ActionOutcome
 import dev.kestrel.agent.port.ConfirmEnd
 import dev.kestrel.agent.port.DataField
 import dev.kestrel.agent.port.DataLine
@@ -61,6 +63,21 @@ class StepPathTest {
         )
         assertEquals(report.steps, report.path.size)
         assertFalse(report.toString(), report.toString().contains("see you"))
+    }
+
+    // A step whose action failed, was refused or failed its check names that, because no checklist item can be done by it.
+    @Test
+    fun aStepThatFailedNamesHowItFailed() = runTest {
+        val tap = call("tap", "Ana Petrović", null, null, "reason" to "open the chat", "category" to "reading")
+        val harness = Harness(Screens.chats(), listOf(tap, call("fail", null, null, null, "reason" to "Stop.")))
+        harness.screen.outcome = { ActionOutcome(done = false, method = "fake") }
+
+        val report = harness.run("Read Ana's newest message")
+
+        assertEquals(listOf(StepNote(Tools.TAP, failure = StepFailure.FAILED), StepNote(Tools.FAIL)), report.path)
+        assertEquals("tap~failed,fail", StepNote.wire(report.path))
+        assertEquals(mapOf(Outcome.Failed("x") to StepFailure.FAILED, Outcome.Refused("x") to StepFailure.REFUSED, Outcome.CheckFailed("x") to StepFailure.CHECK_FAILED, Outcome.NothingChanged to null),
+            listOf(Outcome.Failed("x"), Outcome.Refused("x"), Outcome.CheckFailed("x"), Outcome.NothingChanged).associateWith { StepFailure.of(it) })
     }
 
     // A data tool's result is a text that the run read, as a screen is, and a malformed reply has no tool.

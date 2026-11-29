@@ -332,6 +332,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         }
         path.started(reply.name, typed(reply.call), (reply.call as? AgentCall.TypeText)?.let { field(target) })
         val done = execute(reply.call)
+        path.acted(done.outcome)
         done.fault?.let(path::broke)
         path.ended()
         val first = StepResult(replies, done.tool, done.outcome ?: Outcome.Answered, done.target, observation.appLabel, done.detail, quoting)
