@@ -3,7 +3,8 @@
 # the phone matches each one to its text (hook voice-expect). scripts\make-corpus.ps1 -List checks says each line in one
 # of Kestrel's voices into corpus\generated\<voice>, next to the clips of commands.txt, so the ids start with k. No line
 # is marked for the owner, and none is private. k024 to k033 are the agent's phrases (plan 5C), which the speech checks of
-# scripts\lib\AgentChecks.ps1 play in the sittings of scripts\a71-agent.ps1.
+# scripts\lib\AgentChecks.ps1 play in the sittings of scripts\a71-agent.ps1. There is no k031: its "Yes." is
+# commands.txt's c322 since plan 8G, so that each phrase has one clip.
 k001 | appendix | idle | 0 | Other | 0 | Tap 3.
 k002 | appendix | idle | 0 | Other | 0 | Tap Display.
 k003 | appendix | idle | 0 | Other | 0 | Display.
@@ -34,6 +35,5 @@ k027 | task | idle | 1 | Task | 0 | Kestrel, open en.wikipedia.org in Firefox an
 k028 | task | idle | 1 | Task | 0 | Kestrel, send yesterday's photos to John on Telegram.
 k029 | task | idle | 1 | Task | 0 | Kestrel, read my latest email back to me.
 k030 | own | idle | 0 | - | 0 | Confirm.
-k031 | own | idle | 0 | - | 0 | Yes.
 k032 | own | idle | 1 | - | 0 | Kestrel, remember that the gate code is blue.
 k033 | own | idle | 1 | - | 0 | Kestrel, save that as test routine.

@@ -4,8 +4,9 @@
 #   id        a plain name, which is also the name of the utterance's clips
 #   group     appendix (Appendix A's instant commands, and bare labels and numbers), own (Kestrel's own phrases),
 #             answer (answers to "Yes?"), task (tasks with Kestrel's name), confusable (phrases near Kestrel's words),
-#             call (the call commands), conversation (speech that is no command, which Kestrel must ignore) or
-#             dictation (dictated text with spoken punctuation, typed into a field)
+#             call (the call commands), conversation (speech that is no command, which Kestrel must ignore),
+#             dictation (dictated text with spoken punctuation, typed into a field), offer (unnamed "open" phrases that
+#             get the "Ask Kestrel?" offer, design spec section 22.7.2) or offer-answer (the answers in an offer)
 #   context   idle, or answer for an answer to "Yes?"
 #   spotted   1 when the keyword spotter hears "Kestrel" at the start of the utterance, otherwise 0
 #   expected  what Requests should read: Name, WakeUp, Stop, StopNamed, PauseListening, TurnOff, OpenSettings, Task or
@@ -18,7 +19,8 @@
 # mind", "forget it" and "nothing" end the wait. For the groups appendix, conversation and dictation, the evaluation also
 # checks the instant command (design spec, section 16.4): the transcript must lead to the action that the text leads to,
 # with the labels that corpus\scenes.txt gives the line; a conversation line must stay bare speech, and a dictation line
-# must type the same words and punctuation as its text.
+# must type the same words and punctuation as its text. An offer line must stay a task phrase of its text's kind, with its
+# scene's labels as the launcher's apps, and an offer-answer line must be the same answer to the offer (section 22.7.2).
 c001 | appendix | idle | 0 | Other | 1 | Open Chrome.
 c002 | appendix | idle | 0 | Other | 1 | Open apps.
 c003 | appendix | idle | 0 | Other | 1 | Go back.
@@ -334,3 +336,11 @@ c312 | dictation | idle | 0 | Other | 0 | see you at five period
 c313 | dictation | idle | 0 | Other | 0 | the meeting is on Monday exclamation mark
 c314 | dictation | idle | 0 | Other | 1 | capital p one two three
 c315 | dictation | idle | 0 | Other | 0 | open quote hello close quote she said
+c316 | offer | idle | 0 | Other | 0 | Open Gmail and find emails from Turkish Airlines.
+c317 | offer | idle | 0 | Other | 0 | Open Chrome and search for the weather in Novi Sad.
+c318 | offer | idle | 0 | Other | 0 | Open the email from Turkish Airlines.
+c319 | offer | idle | 0 | Other | 0 | Launch the app that plays my podcasts.
+c320 | offer-answer | idle | 1 | Task | 0 | Kestrel, yes.
+c321 | offer-answer | idle | 1 | Task | 0 | Kestrel, ask.
+c322 | offer-answer | idle | 0 | Other | 0 | Yes.
+c323 | offer-answer | idle | 0 | Other | 0 | No thanks.

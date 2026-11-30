@@ -19,13 +19,15 @@ Describe 'Read-Corpus' {
     It 'reads the repository''s corpus' {
         $rows = @(Read-Corpus -Path "$PSScriptRoot\..\..\corpus\commands.txt")
 
-        $rows.Count | Should -Be 315
+        $rows.Count | Should -Be 323
         @($rows | Where-Object { $_.Owner }).Count | Should -Be 160
-        @($rows | Select-Object -ExpandProperty Id -Unique).Count | Should -Be 315
+        @($rows | Select-Object -ExpandProperty Id -Unique).Count | Should -Be 323
         $rows[0].Text | Should -BeExactly 'Open Chrome.'
         @($rows | Where-Object { $_.Context -eq 'answer' }).Count | Should -Be 12
         @($rows | Where-Object { $_.Group -eq 'conversation' }).Count | Should -Be 20
         @($rows | Where-Object { $_.Group -eq 'dictation' }).Count | Should -Be 5
+        @($rows | Where-Object { $_.Group -eq 'offer' }).Count | Should -Be 4
+        @($rows | Where-Object { $_.Group -eq 'offer-answer' }).Count | Should -Be 4
     }
 
     It 'reads the columns, and skips comments and empty lines' {
@@ -114,7 +116,7 @@ Describe 'Read-CorpusScenes' {
         $ids = @(Read-Corpus -Path "$PSScriptRoot\..\..\corpus\commands.txt" | Select-Object -ExpandProperty Id)
         $lines = Read-CorpusScenes -Path "$PSScriptRoot\..\..\corpus\scenes.txt"
 
-        $lines.Count | Should -Be 21
+        $lines.Count | Should -Be 25
         @($lines.Keys | Where-Object { $_ -notin $ids }) | Should -BeNullOrEmpty
         $lines['c020'] | Should -Contain 'Send'
         @(Read-CorpusContacts -Path "$PSScriptRoot\..\..\corpus\scenes.txt") | Should -Be @("Ana Petrovi$([char]0x0107)", 'Mom')
@@ -175,6 +177,18 @@ Describe 'The evaluation''s answers and totals' {
         (Format-EvalSummary $totals)[2] | Should -BeExactly 'Commands that lead to the correct action: 2 of 3 (66.7 %)'
     }
 
+    It 'counts the offer''s lines apart from the instant commands' {
+        $totals = New-EvalTotals
+        foreach ($offer in '1', '0', '1', '1') {
+            Add-EvalResult -Totals $totals -Answer (ConvertFrom-HookAnswer "words=6 substitutions=0 deletions=0 insertions=0 request=ok read=Other millis=200 seconds=2.0 pss=900 parts=1 twice=0 command=- offer=$offer")
+        }
+        Add-EvalResult -Totals $totals -Answer (ConvertFrom-HookAnswer 'words=2 substitutions=0 deletions=0 insertions=0 request=ok read=Other millis=200 seconds=1.0 pss=900 parts=1 twice=0 command=1')
+
+        $summary = Format-EvalSummary $totals
+        $summary[2] | Should -BeExactly 'Commands that lead to the correct action: 1 of 1 (100.0 %)'
+        $summary[3] | Should -BeExactly 'Offer lines read as intended: 3 of 4 (75.0 %)'
+    }
+
     It 'prints the word error rate of a group of lines' {
         $totals = New-EvalTotals
         Add-EvalResult -Totals $totals -Answer (ConvertFrom-HookAnswer 'words=8 substitutions=1 deletions=0 insertions=0 request=ok read=Other millis=200 seconds=2.0 pss=900 twice=0')
@@ -193,7 +207,7 @@ Describe 'The corpora of the A71 sessions'' automatic checks' {
         $commands = @(Read-Corpus -Path "$root\commands.txt")
         $checks = @(Read-Corpus -Path "$root\checks.txt")
 
-        $checks.Count | Should -Be 33
+        $checks.Count | Should -Be 32
         @($checks | Where-Object { $_.Id -notmatch '^k\d{3}$' }).Count | Should -Be 0
         @($checks | Where-Object { $_.Owner }).Count | Should -Be 0
         $known = @($commands | ForEach-Object { $_.Text.ToLowerInvariant() })

@@ -72,7 +72,7 @@ function Wait-AgentState([string]$Tag, [scriptblock]$Until, [double]$Seconds = 6
 }
 
 # The speech checks, in the order in which they run: the six task phrases of design D3 (corpus\checks.txt k024 to k029),
-# the answers to a task's confirmation and "stop" (k030, k031 and corpus\commands.txt's c071, c046 and c045), and
+# the answers to a task's confirmation and "stop" (k030 and corpus\commands.txt's c322, c071, c046 and c045), and
 # Kestrel's own phrases (c090, c087, k032 and k033). Kind 'task' starts a task that the scripted model ends at once; 'answer'
 # first starts a task by text whose scripted model asks to confirm ($Asking 'confirm') or only waits ('running'), and
 # then expects the task's end ($End) and its count of confirmed actions ($Confirmed); 'phrase' expects Kestrel's reading
@@ -90,7 +90,7 @@ function Get-AgentSpeechChecks {
         & $task 'yesterday''s photos' 'k028'
         & $task 'the latest e-mail' 'k029'
         & $answer 'confirm' 'k030' 'confirm' 'confirm' 'FAILED_BY_MODEL' '1'
-        & $answer 'yes' 'k031' 'confirm' 'confirm' 'FAILED_BY_MODEL' '1'
+        & $answer 'yes' 'c322' 'confirm' 'confirm' 'FAILED_BY_MODEL' '1'
         & $answer 'no' 'c071' 'confirm' 'confirm' 'DECLINED' '0'
         & $answer 'cancel' 'c046' 'confirm' 'confirm' 'CANCELLED' '0'
         & $answer 'stop' 'c045' 'wait' 'running' 'CANCELLED' '0'

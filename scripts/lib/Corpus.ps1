@@ -148,6 +148,8 @@ function New-EvalTotals {
         Pss = 0
         Commands = 0
         RightCommands = 0
+        Offers = 0
+        RightOffers = 0
         Millis = [System.Collections.Generic.List[double]]::new()
         PerSecond = [System.Collections.Generic.List[double]]::new()
     }
@@ -171,6 +173,12 @@ function Add-EvalResult($Totals, $Answer) {
         $Totals.Commands++
         if ($Answer.command -eq '1') { $Totals.RightCommands++ }
     }
+    # The answer of a line of the "Ask Kestrel?" offer (design spec, section 22.7.2) says whether it reads as intended,
+    # apart from the instant commands.
+    if ($Answer.Contains('offer')) {
+        $Totals.Offers++
+        if ($Answer.offer -eq '1') { $Totals.RightOffers++ }
+    }
     $millis = [double]::Parse([string]$Answer.millis, $invariant)
     $seconds = [double]::Parse([string]$Answer.seconds, $invariant)
     $Totals.Millis.Add($millis)
@@ -184,7 +192,8 @@ function Format-Percent($Part, $Whole) {
     if ($Whole -gt 0) { [string]::Format([Globalization.CultureInfo]::InvariantCulture, '{0:0.0}', 100.0 * $Part / $Whole) } else { '-' }
 }
 
-# The lines that sum up an evaluation: the word error rate, the requests read as intended, the transcription times
+# The lines that sum up an evaluation: the word error rate, the requests read as intended, the instant commands and the
+# offer's lines that read as intended, the transcription times
 # (median, 90th percentile, longest, and the longest per second of audio), the second decodings and the memory.
 function Format-EvalSummary($Totals) {
     $sorted = @($Totals.Millis | Sort-Object)
@@ -203,6 +212,9 @@ function Format-EvalSummary($Totals) {
     "Requests read as intended: $($Totals.Intended) of $($Totals.Checked) ($(Format-Percent $Totals.Intended $Totals.Checked) %)"
     if ($Totals.Commands -gt 0) {
         "Commands that lead to the correct action: $($Totals.RightCommands) of $($Totals.Commands) ($(Format-Percent $Totals.RightCommands $Totals.Commands) %)"
+    }
+    if ($Totals.Offers -gt 0) {
+        "Offer lines read as intended: $($Totals.RightOffers) of $($Totals.Offers) ($(Format-Percent $Totals.RightOffers $Totals.Offers) %)"
     }
     "Transcription: median $median ms, 90th percentile $ninetieth ms, longest $longest ms; at most $perSecond ms per second of audio"
     "Decoded a second time without boost words: $($Totals.Twice) of $($Totals.Clips) clips"

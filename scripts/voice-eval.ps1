@@ -1,7 +1,8 @@
 # Measures Kestrel's recognition on a voice corpus on a test device (design spec, sections 5.3 and 16.4): the word error
 # rate, the share of utterances that Kestrel's Requests reads as intended, the share of instant-command lines that lead
-# to the correct action, the word error rates of the dictation and the task lines, how long each transcription takes, how
-# often the recogniser decodes a clip a second time without boost words, and the memory that Kestrel uses (PSS). -Corpus
+# to the correct action, apart from them the share of the "Ask Kestrel?" offer's lines read as intended, the word error
+# rates of the dictation and the task lines, how long each transcription takes, how often the recogniser decodes a clip
+# a second time without boost words, and the memory that Kestrel uses (PSS). -Corpus
 # generated uses the clips that scripts\make-corpus.ps1 made in corpus\generated\<voice>; -Corpus owner uses the owner's
 # recordings in corpus\owner\clips, which the A71 session makes and git ignores. For each clip, the script copies the clip
 # into Kestrel's folder Android/data/dev.kestrel/files/eval, and the hook voice-eval transcribes it with the boost words
@@ -56,6 +57,7 @@ $groups = [ordered]@{ dictation = New-EvalTotals; task = New-EvalTotals }
 $misheard = [System.Collections.Generic.List[string]]::new()
 # A line's id and text are public; what Kestrel heard stays on the device.
 $wrongCommands = [System.Collections.Generic.List[string]]::new()
+$wrongOffers = [System.Collections.Generic.List[string]]::new()
 try {
     # Loading takes longer than a hook may run, so the hook loads in the background, and the script asks again.
     $state = Invoke-Hook voice-eval @{ Load = $true }
@@ -83,8 +85,9 @@ try {
         Add-EvalResult -Totals $totals -Answer $answer
         if ($groups.Contains($row.Group)) { Add-EvalResult -Totals $groups[$row.Group] -Answer $answer }
         if ($answer.command -eq '0') { $wrongCommands.Add($row.Id) }
+        if ($answer.offer -eq '0') { $wrongOffers.Add($row.Id) }
         $errors = [int]$answer.substitutions + [int]$answer.deletions + [int]$answer.insertions
-        if ($Show -and ($errors -gt 0 -or $answer.request -eq 'wrong' -or $answer.command -eq '0')) {
+        if ($Show -and ($errors -gt 0 -or $answer.request -eq 'wrong' -or $answer.command -eq '0' -or $answer.offer -eq '0')) {
             $misheard.Add("$($row.Id): '$($row.Text)' was heard as '$($answer.heard)', read as $($answer.read), command=$($answer.command)")
         }
     }
@@ -105,4 +108,5 @@ Format-EvalSummary $totals | ForEach-Object { Write-Host $_ }
 Write-Host (Format-GroupErrors -Name 'Dictation lines' -Totals $groups.dictation)
 Write-Host (Format-GroupErrors -Name 'Task lines' -Totals $groups.task)
 if ($wrongCommands.Count -gt 0) { Write-Host "Lines that did not lead to the correct action: $($wrongCommands -join ', ')" }
+if ($wrongOffers.Count -gt 0) { Write-Host "Offer lines that did not read as intended: $($wrongOffers -join ', ')" }
 $misheard | ForEach-Object { Write-Host $_ }

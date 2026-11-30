@@ -40,3 +40,10 @@ line c182 | commands
 line c184 | shade
 line c187 | chats
 line c200 | editor
+# The launcher's apps of the offer lines (design spec, section 22.7.2): the evaluation hook judges each line's route with
+# these as the installed apps.
+scene offer-apps | Gmail; Chrome; Clock; Calendar; Google Maps
+line c316 | offer-apps
+line c317 | offer-apps
+line c318 | offer-apps
+line c319 | offer-apps

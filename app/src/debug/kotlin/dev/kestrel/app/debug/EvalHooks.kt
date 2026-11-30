@@ -353,7 +353,8 @@ internal class EvalHooks(private val graph: AppGraph, private val context: Conte
         val answer = "words=${errors.words} substitutions=${errors.substitutions} deletions=${errors.deletions} " +
             "insertions=${errors.insertions} request=$request read=$read millis=$millis seconds=${seconds(speech.size)} " +
             "pss=${Debug.getPss() / 1024} parts=${parts.size} twice=$twice" +
-            group?.let { " command=${CorpusVerdict.command(it, expected, heard, labels, contacts)}" }.orEmpty()
+            group?.let { " command=${CorpusVerdict.command(it, expected, heard, labels, contacts)}" }.orEmpty() +
+            group?.let { CorpusVerdict.offer(it, expected, heard, labels) }?.let { " offer=$it" }.orEmpty()
         return if (reveal) "$answer heard=$heard" else answer
     }
 

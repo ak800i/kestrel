@@ -34,6 +34,26 @@ class CorpusTest {
         assertEquals(25, speech.size)
     }
 
+    // Design spec, sections 16.4 and 22.7.2: each line of the group offer is a task phrase of its kind with the apps of
+    // its scene, and the group offer-answer holds the four answers.
+    @Test
+    fun everyOfferLineIsATaskPhraseOfItsKindWithItsScenesApps() {
+        val scene = File("../../corpus/scenes.txt").readLines(Charsets.UTF_8).single { it.startsWith("scene offer-apps |") }
+        val apps = InstalledApps(scene.substringAfter('|').split(';').map { App(it.trim()) }, WorkProfile.ABSENT)
+        val kinds = lines.filter { it[1] == "offer" }.associate { it[0] to (InstantRouting.route(it[6], apps, dictating = false) as? TaskPhrase)?.kind }
+
+        assertEquals(
+            mapOf(
+                "c316" to TaskPhrase.Kind.APP_AND_TASK, "c317" to TaskPhrase.Kind.APP_AND_TASK,
+                "c318" to TaskPhrase.Kind.NO_APP, "c319" to TaskPhrase.Kind.NO_APP,
+            ),
+            kinds,
+        )
+        assertEquals(4, lines.count { it[1] == "offer-answer" })
+    }
+
+    private data class App(override val label: String, override val work: Boolean = false) : InstalledApp
+
     @Test
     fun kokorosTranscriptsOfTheCallLinesCallTheContactThatTheLinesName() {
         // The recogniser wrote these for Kokoro's clips of the three call lines; the contacts of corpus\scenes.txt find
