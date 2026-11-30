@@ -33,18 +33,24 @@
 - **The route is a type of its own.** `InstantRouting.route` returns `Route?`: `Route.Instant(command)` for an instant command or bare speech (`Command.Bare`), and `TaskPhrase(command, kind)` for an "open" phrase that is clearly a task. Both carry the `Command` that the executor runs (`Route.command`), so the executor never sees a `TaskPhrase` and the frozen command model (`Command.kt`) does not change. `TaskPhrase` is not a `Command`: it is bare speech with a classification, which only the Orchestrator reads.
 - **The two kinds, by the open command's own rule.** "An app and a task" is `OpenApps`' existing rule (X's leading words are exactly an app's name and more words follow, unless a longer app's name fits), exposed as `OpenApps.namesAnAppAndATask(command, installed)` over the same apps that `find` looks among. "No app" is `find` without `exact` returning `AppFind.None`, not "an app and a task", with at least three words in X once `OpenApps`' own ending rule dropped polite words and "app" (`OpenApps.nameWords`). The classification never reads `exact`: dictation is an exclusion, not a part of the kind. `AppFind.Unknown` (the work profile's apps unknown) is never a task phrase, because X may name an app.
 - **The offer comes after the bare speech has run.** A `TaskPhrase` runs as bare speech exactly as today: dictation types it, a password field spells it, and otherwise it acts only as a strict bare label (sections 9.6 and 9.7). Only when that run ended `IGNORED` with nothing to say or show, so that the phrase acted as nothing, does the offer show. This is the exclusion "the phrase acted as a strict bare label", read from the executor's own result rather than guessed in the rules, and it gives the three checks of section 22.7.2 three distinct moments in the rules: when the phrase is routed (`startCommand`), right before the offer shows (`commandEnded`), and when the owner accepts it (`accept`).
-- **One read of the focus per event, `InputFocus`.** The rules already read the text part's dictation rule through a function per event (`dictates`, plan of the "open" fix, round 4). The offer needs more of the same snapshot: whether a sensitive field has the focus, whether dictation is on (also in a phone number field, where `dictates` is false for words that are no number), whether a text field has the focus while the keyboard shows, and the app in front. So `InputReading` bundles the existing `dictates` with a new `focus: () -> InputFocus`, and every function of the rules that carried `dictates` carries `input: InputReading`. `FocusReading.of` computes `InputFocus` as a pure function of a snapshot and the text part's `EditingState`, so that JVM tests check it, and `TextCommands.focus()` gives it from the newest snapshot without a binder call, as `privateInput` and `dictates` did.
+- **One read of the focus per event, `InputFocus`.** The rules already read the text part's dictation rule through a function per event (`dictates`, plan of the "open" fix, round 4). The offer needs more of the same snapshot: whether a sensitive field has the focus, whether dictation is on (also in a phone number field, where `dictates` is false for words that are no number), whether a text field has the focus while the keyboard shows, and the app in front. So `EventReading` bundles the existing `dictates` with a new `focus: () -> InputFocus`, and every function of the rules that carried `dictates` carries `reading: EventReading`. `FocusReading.of` computes `InputFocus` as a pure function of a snapshot and the text part's `EditingState`, so that JVM tests check it, and `TextCommands.focus()` gives it from the newest snapshot without a binder call, as `privateInput` and `dictates` did.
 - **`privateInput` names three categories.** `SensitiveInput` (`:core:safety`) classifies an element as a password field, a field of the credentials category of section 12.2 by its names (code, PIN, password, card number, CVV, CVC and their Serbian words), or an element that marks itself as data-sensitive. `ContextRules.isCredential` reads the first two from it, so the safety check and `privateInput` share one definition. `InputFocus.privateInput` is the kind, or null; the bar keeps "Typing in a password field." for a password and says "Typing in a private field." for the other two, and the offer is excluded for any of them.
-- **The rules hold only what they already hold, plus the offer's own state.** Section 22.7.3: the exclusions are read from the state that the rules hold (mode, screen, call, microphone, goal, work, question, Kestrel's own request), the last offer's end (`offerPause`), the switch (`offerToAsk`), the agent-free packages (`agentFree`, from the settings) and the focus. Other apps' audio (`otherAudio`) only decides what accepts the offer. The new state values arrive as events (`Event.Options`, `Event.AgentFree`, `Event.OtherAudio`), as the follow-up window's length and the apps do.
+- **The rules hold only what they already hold, plus the offer's own state.** Section 22.7.3: the exclusions are read from the state that the rules hold (mode, screen, call, microphone, goal, work, question, Kestrel's own request), the last offer's end (`offerPause`), the switch (`offerToAsk`), the agent-free list (`agentFree`, the settings' `AgentFreeApps` value itself, whose one rule `isAgentFree` the exclusion calls, Kestrel's own app included) and the focus. `AgentFreeApps` becomes a data class, so that two states with the same list are equal. Other apps' audio (`otherAudio`) only decides what accepts the offer. The new state values arrive as events (`Event.Options`, `Event.AgentFree`, `Event.OtherAudio`), as the follow-up window's length and the apps do.
 - **A change ends the offer through one post-step check.** `OfferRules.endIfExcluded` runs after every step, as `endFollowUp` does for the follow-up window: when an offer stands and its activity is no longer `OFFERING` (the assistant gesture took it, Kestrel turned off) or an exclusion became true (a goal started, a question asks, the mode, the screen, a call, the microphone, the switch, or the focus at a `ScreenSettled`), it ends with `OfferNote.ENDED`. A settled screen reaches the rules as `Event.ScreenSettled`, which `AppGraph` sends only while an offer stands, from a new `ScreenSession.settled`, so that nothing changes for the screen layer otherwise.
 - **The 10 s pause follows every end but an acceptance.** The exclusion names an offer that was "dismissed or timed out", and the ends name "another qualifying phrase gets its own offer after the 10 s pause"; so every end without acceptance starts the pause, also an end by another utterance or an exclusion. An acceptance starts none. Kestrel turning off clears the pause, because a TV's flicker is no longer at stake once Kestrel is off.
-- **An utterance that started before the 8 s may finish.** `Event.Speaking` while an offer stands restarts the offer's timer with the answer's time (`answerMillis`, as for every answer wait); `Event.NothingHeard` restarts it with the offer's 8 s. Its transcript then answers or ends the offer.
-- **The answers.** `OfferAnswers` reads a transcript as section 22.7.2 lists the answers: after the name, "yes" or "ask" with polite words accepts; "no", "dismiss", "cancel" or "stop", with or without the name, dismisses; an unnamed "yes", "ask", "do it" or "go ahead" asks for the name and leaves the offer standing; anything else is another utterance, which ends the offer and is routed as it would be without it. While another app's audio plays, the named acceptance only says on the bar that the button is needed. "The name" is `Requests`' reading of section 8.3: a `Request.Task` carries the words after it.
+- **One deadline, 8 s after the offer showed.** Section 22.7.2 fixes the offer's time ("8 s from the moment that the offer shows, as a fixed constant") and 22.7.3 gives the rules "the phrase and its deadline". So `Offer.deadline` is the moment of its show plus `OfferRules.MILLIS`, on the clock that `EventReading.now` reads (the Orchestrator's monotonic `SystemClock.uptimeMillis`, through Listening; the JVM tests give their own), and every timer and every second on the bar comes from it:
+  - the show arms `Effect.TimeOffer(deadline)`;
+  - an utterance that starts while the offer stands (`Event.Speaking`) may finish: `TimeOffer(deadline, answering = true)` lets the Orchestrator wait until the later of the deadline and the start plus `answerMillis`;
+  - every transcript that keeps the offer (an unnamed "yes", or a named one while another app's audio plays) and every `Event.NothingHeard` arm the timer to the deadline again, and end the offer at once as timed out when the deadline has passed; nothing else moves the deadline;
+  - `Feedback.Offer` carries the milliseconds left to the deadline, which Listening's countdown starts from, so that the bar and the rules agree.
+- **The answers, by the same rule as the conversation's.** `OfferAnswers` reads a transcript as section 22.7.2 lists the answers: after the name, "yes" or "ask" with polite words accepts; "no", "dismiss", "cancel" or "stop", with or without the name, dismisses; an unnamed "yes", "ask", "do it" or "go ahead" asks for the name and leaves the offer standing; anything else is another utterance, which ends the offer and is routed as it would be without it. While another app's audio plays, the named acceptance only says on the bar that the button is needed. "The name" is `Requests`' reading of section 8.3: a `Request.Task` carries the words after it. The words are compared after the one rule that drops the fillers and the name, `AnswerWords.phrase`, which `VoiceAnswers` reads too (section 22.7.3: "read by the same rule").
+- **"Kestrel" on its own, and then "yes", does not accept.** An acceptance is one utterance that holds the name and the yes, so that the yes is tied to the offer that the owner sees at that moment. "Kestrel" alone is "any other utterance" of section 22.7.2: it ends the offer, which is then forgotten, and Kestrel answers "Yes?" as section 8.3 says; the "yes" after it is the command "yes" for the conversation, as it is without an offer. `OfferRulesTest#kestrelAloneEndsTheOfferAndTheYesAfterItIsACommandOfItsOwn` holds this, and `docs/instant-commands.md` tells the owner to say "Kestrel, yes" in one go.
+- **Existing device tests that now raise an offer.** `AppCommandsTest#anUnnamedOpenWithATaskAfterTheAppsNameIsBareSpeech` says "open Clock and set an alarm for seven" and then "open Clock and reply" without the name on the commands fixture: the first now gets an offer (Clock is installed: an app and a task), and the second, another utterance, ends it, while the 10 s pause keeps its own back. The test still passes as it is; Task 9 makes it check exactly that, so that the gate expects the note, the card and their end. `TextCommandsTest#anOpenSentenceThatNamesNoAppIsDictatedAndStartsNoGoal` and `#inAPhoneNumberFieldANearMissOfAnAppsNameOpensTheApp` dictate (no offer); `AppCommandsTest#anUnnamedOpenThatNamesNoAppIsBareSpeech` says two words (no task phrase); the named, typed and follow-up phrases of the other suites and the eval's tasks never reach the routing of unnamed speech.
 - **A touch elsewhere, through the card itself.** The instant commands and the goals share the screen session's one touch watcher, which a command's question starts and stops. A second user of it, whose stop could come after a command's start, would race with them. So the offer's card watches for a touch outside itself: `CardQuestion.outsideTouch` adds `FLAG_WATCH_OUTSIDE_TOUCH` to the card's window, and an `ACTION_OUTSIDE` ends the card with `CardEnd.TouchedOutside`, which the card desk delivers as `CardChoice.Elsewhere` to a card that `endsOnTouchElsewhere`: the same path as its other answers (section 22.7.3).
 - **Kestrel's own cards share one key counter.** A hand-over's card and an offer's card have no question number; `OwnCardKeys` gives both negative keys from one counter, so that they never meet each other or a question's number.
-- **The bar.** `Feedback.Offer` carries the offer, its seconds and what the bar says (`OfferBar`); Listening counts the seconds down as it does for the follow-up window, under its own `BarOwner.Offer`, and stops and lets the bar go whenever `privateInput` is true at a tick (section 13.5). Kestrel does not speak the offer.
-- **The corpus.** Group `offer` holds phrases that get the offer, with the scene `offer-apps` as the launcher's apps; group `offer-answer` holds "Kestrel, yes", "Kestrel, ask", "yes" and "no thanks". Their expected readings are `Requests`' as they are; `CorpusVerdict` judges the first group by the route's kind and the second by `OfferAnswers`, so that `scripts\voice-eval.ps1` measures them with the other lines.
-- **Sections 8.3, 9.5 and 12.1 and the conversation screen's menu.** Plan 8.0 already wrote the offer into sections 8.3, 9.5, 12.1, 8.9, 15 and Appendix A, so Task 10 only checks them. Section 18.8 lists "the conversation screen's menu" in 8G's row; section 22.7.1 says that the menu gains "Customizations", whose screen arrives with plan 8C (section 22.3.7). 8G must not depend on 8C, so it adds no menu entry: the conversation screen stays the launcher, unchanged, which is what 22.7.1's "What stays" asks of this plan.
+- **The bar.** `Feedback.Offer` carries the offer, the milliseconds left to its deadline and what the bar says (`OfferBar`); Listening counts the seconds down from them as it does for the follow-up window, under its own `BarOwner.Offer`, and stops and lets the bar go whenever `privateInput` is true at a tick (section 13.5). Kestrel does not speak the offer.
+- **The corpus.** Group `offer` holds phrases that get the offer, with the scene `offer-apps` as the launcher's apps; group `offer-answer` holds "Kestrel, yes", "Kestrel, ask", "yes" and "no thanks". Their expected readings are `Requests`' as they are; `CorpusVerdict.offer` judges the first group by the route's kind and the second by `OfferAnswers`. The hook answers them as `offer=`, never as `command=`, and `scripts\voice-eval.ps1` prints them as a total of their own ("Offer lines read as intended"), so that "Commands that lead to the correct action", whose targets of section 8.3 (95 % Kokoro, 88 % Piper) were set over the instant-command lines, keeps its meaning.
+- **Sections 8.3, 9.5 and 12.1 and the conversation screen's menu.** Plan 8.0 already wrote the offer into sections 8.3, 9.5, 12.1, 8.9, 15 and Appendix A, so Task 10 only checks them. Section 18.8 lists "the conversation screen's menu" in 8G's row; section 22.7.1 says that the menu gains "Customizations", whose screen arrives with plan 8C (section 22.3.7). 8G must not depend on 8C, so it adds no menu entry: the conversation screen stays the launcher, unchanged. So that the entry is not lost, Task 10 moves it in section 18.8 from 8G's row to 8C's, and section 22.7.1 names plan 8C for it.
 
 ## Not in this plan
 
@@ -62,14 +68,16 @@
 | `core/commands/src/test/kotlin/dev/kestrel/commands/CorpusTest.kt` | +1 (Task 8) |
 | `core/safety/src/main/kotlin/dev/kestrel/safety/SensitiveInput.kt` | new: `SensitiveKind`, `SensitiveInput` (Task 2) |
 | `core/safety/src/main/kotlin/dev/kestrel/safety/ContextRules.kt` | `isCredential` reads `SensitiveInput` (Task 2) |
-| `core/safety/src/main/kotlin/dev/kestrel/safety/AgentFreeApps.kt` | `packages` (Task 4) |
+| `core/safety/src/main/kotlin/dev/kestrel/safety/AgentFreeApps.kt` | a data class, which the rules' state holds (Task 4) |
 | `core/safety/src/test/kotlin/dev/kestrel/safety/SensitiveInputTest.kt` | new, 2 (Task 2) |
 | `core/screen/src/main/kotlin/dev/kestrel/screen/overlay/CardQuestion.kt`, `QuestionCard.kt` | `outsideTouch`, `CardEnd.TouchedOutside` (Task 5) |
 | `core/screen/src/main/kotlin/dev/kestrel/screen/ScreenSession.kt` | `settled` (Task 6) |
-| `app/src/main/kotlin/dev/kestrel/app/orchestrator/InputFocus.kt` | new: `InputFocus`, `InputReading` (Task 3) |
+| `app/src/main/kotlin/dev/kestrel/app/orchestrator/InputFocus.kt` | new: `InputFocus`, `EventReading` (Task 3); `EventReading.now` (Task 4) |
 | `app/src/main/kotlin/dev/kestrel/app/orchestrator/OfferRules.kt` | new: `Offer`, `OfferNote`, `OfferBar`, `OfferExclusion`, `OfferRules` (Task 4) |
 | `app/src/main/kotlin/dev/kestrel/app/orchestrator/OfferAnswers.kt` | new (Task 4) |
-| `app/src/main/kotlin/dev/kestrel/app/orchestrator/Rules.kt`, `Orchestrator.kt` | `input`, the offer (Tasks 1, 3, 4) |
+| `app/src/main/kotlin/dev/kestrel/app/orchestrator/AnswerWords.kt` | new: the answers' shared words without fillers and the name (Task 4) |
+| `app/src/main/kotlin/dev/kestrel/app/orchestrator/VoiceAnswers.kt` | reads `AnswerWords` (Task 4) |
+| `app/src/main/kotlin/dev/kestrel/app/orchestrator/Rules.kt`, `Orchestrator.kt` | `reading`, the offer (Tasks 1, 3, 4) |
 | `app/src/main/kotlin/dev/kestrel/app/commands/FocusReading.kt` | new (Task 3) |
 | `app/src/main/kotlin/dev/kestrel/app/commands/CommandRunner.kt`, `InstantCommands.kt`, `TextCommands.kt` | `focus()` in place of `privateInput()` (Task 3) |
 | `app/src/main/kotlin/dev/kestrel/app/listen/Listening.kt`, `ListeningOptions.kt`, `OwnedBar.kt` | the focus, the offer's effects and bar, the switch (Tasks 3, 4) |
@@ -79,14 +87,15 @@
 | `app/src/main/kotlin/dev/kestrel/app/conversation/OwnCardKeys.kt`, `CardOffers.kt` | new (Task 5) |
 | `app/src/main/kotlin/dev/kestrel/app/AppGraph.kt` | wiring (Tasks 5, 6) |
 | `app/src/main/kotlin/dev/kestrel/app/settings/ListeningPage.kt`, `app/src/main/res/values/strings.xml`, `strings_card.xml` | the switch, the card's words (Tasks 5, 7) |
-| `app/src/debug/kotlin/dev/kestrel/app/debug/CorpusVerdict.kt` | the two groups (Task 8) |
+| `app/src/debug/kotlin/dev/kestrel/app/debug/CorpusVerdict.kt`, `EvalHooks.kt` | the two groups' verdict `offer`, the hook's `offer=` (Task 8) |
+| `scripts/lib/Corpus.ps1`, `scripts/voice-eval.ps1` | the offer's lines counted and printed apart from the instant commands (Task 8) |
 | `app/src/test/kotlin/dev/kestrel/app/orchestrator/OfferRulesTest.kt`, `OfferAnswersTest.kt`, `app/src/test/kotlin/dev/kestrel/app/commands/FocusReadingTest.kt`, `app/src/test/kotlin/dev/kestrel/app/conversation/CardOffersTest.kt`, `app/src/test/kotlin/dev/kestrel/app/listen/OtherAudioUsagesTest.kt` | new |
 | `app/src/test/kotlin/dev/kestrel/app/orchestrator/OpenRoutingTest.kt`, `OrchestratorTest.kt`, `app/src/test/kotlin/dev/kestrel/app/listen/ListeningTest.kt`, `app/src/test/kotlin/dev/kestrel/app/conversation/OwnerCardTest.kt`, `CardDeskTest.kt`, `app/src/testDebug/kotlin/dev/kestrel/app/debug/CorpusVerdictTest.kt` | changed |
 | `app/src/androidTest/kotlin/dev/kestrel/app/commands/OfferCommandsTest.kt`, `app/src/androidTest/kotlin/dev/kestrel/app/voice/OfferTest.kt` | new (Task 9) |
-| `app/src/androidTest/kotlin/dev/kestrel/app/commands/TextCommandsTest.kt`, `app/src/androidTest/kotlin/dev/kestrel/app/settings/SettingsAppTest.kt` | changed (Tasks 3, 7) |
+| `app/src/androidTest/kotlin/dev/kestrel/app/commands/TextCommandsTest.kt`, `app/src/androidTest/kotlin/dev/kestrel/app/settings/SettingsAppTest.kt`, `app/src/androidTest/kotlin/dev/kestrel/app/commands/AppCommandsTest.kt` | changed (Tasks 3, 7, 9) |
 | `testapp/src/main/kotlin/dev/kestrel/testapp/SensitiveActivity.kt`, `testapp/src/main/AndroidManifest.xml`, `testapp/src/main/res/values/ids_text.xml` | the sensitive fixture (Task 9) |
-| `corpus/commands.txt`, `corpus/scenes.txt`, `scripts/tests/Corpus.Tests.ps1` | the lines (Task 8) |
-| `docs/superpowers/specs/2026-11-12-kestrel-design.md`, `docs/instant-commands.md`, `docs/testing.md` | Task 10 |
+| `corpus/commands.txt`, `corpus/scenes.txt`, `scripts/tests/Corpus.Tests.ps1` | the lines, and a Pester case of the offer's share (Task 8) |
+| `docs/superpowers/specs/2026-11-12-kestrel-design.md`, `docs/instant-commands.md`, `docs/testing.md` | Task 10, with 18.8's rows of 8C and 8G and 22.7.1 |
 
 ---
 
@@ -250,17 +259,22 @@ object InstantRouting {
         if (command !is PhoneCommand.OpenApp || installed == null) return Route.Instant(command)
         val bare = Command.Bare.of(text.trim())
         // While dictating, words that name no known app are typed, also while the work profile's apps are unknown.
-        return when (OpenApps.find(command, installed, exact = dictating)) {
-            AppFind.None -> taskKind(command, installed)?.let { TaskPhrase(bare, it) } ?: Route.Instant(bare)
+        return when (val found = OpenApps.find(command, installed, exact = dictating)) {
+            AppFind.None -> {
+                // While dictating, find() read only exact names; the kind reads the open command's normal rule.
+                val named = if (dictating) OpenApps.find(command, installed) else found
+                taskKind(command, installed, named)?.let { TaskPhrase(bare, it) } ?: Route.Instant(bare)
+            }
             AppFind.Unknown -> Route.Instant(if (dictating) bare else command)
             else -> Route.Instant(command)
         }
     }
 
-    // The kind of a phrase that names no app by the open command's own rule; a near miss of an app's name is none.
-    private fun taskKind(command: PhoneCommand.OpenApp, installed: InstalledApps<InstalledApp>): TaskPhrase.Kind? = when {
+    // The kind of a phrase that names no app by the open command's own rule, whose result is [found]; a near miss of an
+    // app's name, which [found] names, is none.
+    private fun taskKind(command: PhoneCommand.OpenApp, installed: InstalledApps<InstalledApp>, found: AppFind<InstalledApp>): TaskPhrase.Kind? = when {
         OpenApps.namesAnAppAndATask(command, installed) -> TaskPhrase.Kind.APP_AND_TASK
-        OpenApps.find(command, installed) == AppFind.None && OpenApps.nameWords(command) >= NO_APP_WORDS -> TaskPhrase.Kind.NO_APP
+        found == AppFind.None && OpenApps.nameWords(command) >= NO_APP_WORDS -> TaskPhrase.Kind.NO_APP
         else -> null
     }
 }
@@ -528,7 +542,7 @@ git commit -m "safety: one definition of private input, a password, a credential
 
 **Interfaces:**
 - Consumes: `SensitiveInput`, `SensitiveKind` (Task 2).
-- Produces: `data class InputFocus(privateInput: SensitiveKind?, dictating: Boolean, typing: Boolean, front: String?)` with `InputFocus.NONE`; `class InputReading(dictates: (String) -> Boolean, focus: () -> InputFocus)` with `InputReading.NONE`; `Rules.next(state, event, input: InputReading = InputReading.NONE)`; `Orchestrator(…, input: InputReading = InputReading.NONE)`; `CommandRunner.focus(): InputFocus` in place of `privateInput()`; `FocusReading.of(snapshot, editing, typingPassword)`; `ListeningTexts.PRIVATE_FIELD`. Task 4 reads them.
+- Produces: `data class InputFocus(privateInput: SensitiveKind?, dictating: Boolean, typing: Boolean, front: String?)` with `InputFocus.NONE`; `class EventReading(dictates: (String) -> Boolean, focus: () -> InputFocus)` with `EventReading.NONE`; `Rules.next(state, event, reading: EventReading = EventReading.NONE)`; `Orchestrator(…, reading: EventReading = EventReading.NONE)`; `CommandRunner.focus(): InputFocus` in place of `privateInput()`; `FocusReading.of(snapshot, editing, typingPassword)`; `ListeningTexts.PRIVATE_FIELD`. Task 4 reads them.
 
 Counts: `:app` JVM A₀ + 4 (FocusReadingTest 3, ListeningTest + 1).
 
@@ -656,7 +670,7 @@ and:
             Rules.next(listening, heard("Open Gmail")) { true }.effects.last(),
 ```
 
-with the same lines whose `{ true }` is `, InputReading(dictates = { true }))` inside the call: `Rules.next(listening, heard("Open G mail"), InputReading(dictates = { true })).effects.last(),` and `Rules.next(listening, heard("Open Gmail"), InputReading(dictates = { true })).effects.last(),`.
+with the same lines whose `{ true }` is `, EventReading(dictates = { true }))` inside the call: `Rules.next(listening, heard("Open G mail"), EventReading(dictates = { true })).effects.last(),` and `Rules.next(listening, heard("Open Gmail"), EventReading(dictates = { true })).effects.last(),`.
 
 In `app/src/androidTest/kotlin/dev/kestrel/app/commands/TextCommandsTest.kt`, replace each of the three:
 
@@ -673,9 +687,9 @@ CommandTests.graph.commands.focus().privateInput != null
 - [ ] **Step 2: Run them, and see them fail**
 
 Run: `scripts\gradle.ps1 :app:testDebugUnitTest --tests dev.kestrel.app.commands.FocusReadingTest --tests dev.kestrel.app.listen.ListeningTest --tests dev.kestrel.app.orchestrator.OpenRoutingTest; scripts\gradle.ps1 --stop`
-Expected: the compilation fails with `Unresolved reference 'InputFocus'`, `'FocusReading'`, `'InputReading'` and `'PRIVATE_FIELD'`.
+Expected: the compilation fails with `Unresolved reference 'InputFocus'`, `'FocusReading'`, `'EventReading'` and `'PRIVATE_FIELD'`.
 
-- [ ] **Step 3: Write `InputFocus` and `InputReading`**
+- [ ] **Step 3: Write `InputFocus` and `EventReading`**
 
 Create `app/src/main/kotlin/dev/kestrel/app/orchestrator/InputFocus.kt`:
 
@@ -705,22 +719,22 @@ data class InputFocus(
 }
 
 /**
- * What the Rules read of the owner's input as they handle an event, from the newest snapshot and without a binder call,
- * so that they keep no copy of the executor's state (design spec, sections 9.5 and 22.7.2): whether dictation would type
- * the words that it gets into the focused field ([dictates], the routing's rule of section 9.5), and what has the focus
- * ([focus]). Each is read only where a rule needs it.
+ * What the Rules read as the Orchestrator handles an event, without a binder call and without keeping a copy of the
+ * executor's state (design spec, sections 9.5 and 22.7.2): whether dictation would type the words that it gets into the
+ * focused field ([dictates], the routing's rule of section 9.5), and what has the focus ([focus]), both from the newest
+ * snapshot. Each is read only where a rule needs it.
  */
-class InputReading(
+class EventReading(
     val dictates: (String) -> Boolean = { false },
     val focus: () -> InputFocus = { InputFocus.NONE },
 ) {
     companion object {
-        val NONE = InputReading()
+        val NONE = EventReading()
     }
 }
 ```
 
-- [ ] **Step 4: Thread `input` through the rules**
+- [ ] **Step 4: Thread `reading` through the rules**
 
 In `Rules.kt`, replace:
 
@@ -742,15 +756,15 @@ with:
 
 ```kotlin
     /**
-     * The step for [event] in [state]. [input] reads, as the Orchestrator handles [event], whether dictation would type the
+     * The step for [event] in [state]. [reading] reads, as the Orchestrator handles [event], whether dictation would type the
      * words that it gets into the focused field, by the rule by which the instant commands' text part types, and what has
      * the focus, both from the newest snapshot; the routing of a transcript reads the first (section 9.5), so that the
      * Rules keep no copy of the executor's state.
      */
-    fun next(state: State, event: Event, input: InputReading = InputReading.NONE): Step =
+    fun next(state: State, event: Event, reading: EventReading = EventReading.NONE): Step =
         countStops(
             event,
-            switchVoices(state, silenceTimer(state, event, endLateAnswers(endFollowUp(state, withoutFollowUp(state, react(state, event, input)))))),
+            switchVoices(state, silenceTimer(state, event, endLateAnswers(endFollowUp(state, withoutFollowUp(state, react(state, event, reading)))))),
         )
 ```
 
@@ -758,11 +772,11 @@ Then, in the rest of `Rules.kt`, make these replacements, each in every place wh
 
 | Text | Replacement | Occurrences |
 |---|---|---|
-| `dictates: (String) -> Boolean` (a parameter of a private function) | `input: InputReading` | 11 |
-| `, dictates)` and `, dictates,` (an argument) | `, input)` and `, input,` | 25 |
-| `command(state, event.text.trim(), dictates(event.text.trim()), shown, spokeAt)` | `command(state, event.text.trim(), input, shown, spokeAt)` | 1 |
-| `is Request.Other -> command(state, request.text, dictates(request.text), shown, spokeAt)` | `is Request.Other -> command(state, request.text, input, shown, spokeAt)` | 1 |
-| `return busy(counted, request.text, dictates(request.text), shown)` | `return busy(counted, request.text, input, shown)` | 1 |
+| `dictates: (String) -> Boolean` (a parameter of a private function) | `reading: EventReading` | 11 |
+| `, dictates)` and `, dictates,` (an argument) | `, reading)` and `, reading,` | 25 |
+| `command(state, event.text.trim(), dictates(event.text.trim()), shown, spokeAt)` | `command(state, event.text.trim(), reading, shown, spokeAt)` | 1 |
+| `is Request.Other -> command(state, request.text, dictates(request.text), shown, spokeAt)` | `is Request.Other -> command(state, request.text, reading, shown, spokeAt)` | 1 |
+| `return busy(counted, request.text, dictates(request.text), shown)` | `return busy(counted, request.text, reading, shown)` | 1 |
 
 and replace the three functions `command`, `startCommand` and `busy` as follows. Replace:
 
@@ -773,10 +787,10 @@ and replace the three functions `command`, `startCommand` and `busy` as follows.
 with:
 
 ```kotlin
-    private fun command(state: State, text: String, input: InputReading, shown: Effect, spokeAt: Long?): Step {
+    private fun command(state: State, text: String, reading: EventReading, shown: Effect, spokeAt: Long?): Step {
 ```
 
-and its last line `return startCommand(fresh, text, dictating, shown, spokeAt)` with `return startCommand(fresh, text, input, shown, spokeAt)`; replace:
+and its last line `return startCommand(fresh, text, dictating, shown, spokeAt)` with `return startCommand(fresh, text, reading, shown, spokeAt)`; replace:
 
 ```kotlin
     private fun startCommand(state: State, text: String, dictating: Boolean, shown: Effect, spokeAt: Long?): Step {
@@ -786,8 +800,8 @@ and its last line `return startCommand(fresh, text, dictating, shown, spokeAt)` 
 with:
 
 ```kotlin
-    private fun startCommand(state: State, text: String, input: InputReading, shown: Effect, spokeAt: Long?): Step {
-        val parsed = InstantRouting.route(text, state.apps, input.dictates(text))?.command ?: return Step(state, listOf(shown))
+    private fun startCommand(state: State, text: String, reading: EventReading, shown: Effect, spokeAt: Long?): Step {
+        val parsed = InstantRouting.route(text, state.apps, reading.dictates(text))?.command ?: return Step(state, listOf(shown))
 ```
 
 and replace:
@@ -800,11 +814,11 @@ and replace:
 with:
 
 ```kotlin
-    private fun busy(state: State, text: String, input: InputReading, shown: Effect): Step {
-        val parsed = InstantRouting.route(text, state.apps, input.dictates(text))?.command
+    private fun busy(state: State, text: String, reading: EventReading, shown: Effect): Step {
+        val parsed = InstantRouting.route(text, state.apps, reading.dictates(text))?.command
 ```
 
-Check: `Select-String app\src\main\kotlin\dev\kestrel\app\orchestrator\Rules.kt -Pattern '\bdictates\b|dictatingNow|dictating: Boolean'` finds only `input.dictates(` twice and the comment `the owner dictates` of the `recognition` property.
+Check: `Select-String app\src\main\kotlin\dev\kestrel\app\orchestrator\Rules.kt -Pattern '\bdictates\b|dictatingNow|dictating: Boolean'` finds only `reading.dictates(` twice and the comment `the owner dictates` of the `recognition` property.
 
 - [ ] **Step 5: The Orchestrator takes the reading**
 
@@ -819,13 +833,13 @@ In `Orchestrator.kt`, replace:
 with:
 
 ```kotlin
- * step's effects run; the debug hooks of plan 4D read it, and a failure in it goes to [onError]. [input] reads, as an
+ * step's effects run; the debug hooks of plan 4D read it, and a failure in it goes to [onError]. [reading] reads, as an
  * event is handled, whether dictation would type the words that it gets into the focused field, which the routing of a
  * transcript reads (section 9.5), and what has the focus (section 22.7.2); it runs on the Orchestrator's coroutine, so it
  * must return quickly and must not throw.
 ```
 
-replace `    private val dictates: (String) -> Boolean = { false },` with `    private val input: InputReading = InputReading.NONE,`, and replace `        val step = Rules.next(before, event, dictates)` with `        val step = Rules.next(before, event, input)`.
+replace `    private val dictates: (String) -> Boolean = { false },` with `    private val reading: EventReading = EventReading.NONE,`, and replace `        val step = Rules.next(before, event, dictates)` with `        val step = Rules.next(before, event, reading)`.
 
 - [ ] **Step 6: `FocusReading`, and `focus()` in place of `privateInput()`**
 
@@ -969,7 +983,7 @@ In `Listening.kt`, in `ListeningTexts`, after `    const val PRIVATE_INPUT = "Ty
     const val PRIVATE_FIELD = "Typing in a private field."
 ```
 
-replace `        dictates = ::dictates,` (in the Orchestrator's construction) with `        input = InputReading(::dictates, ::focus),`, and after the function `dictates` (which ends with `        false\n    }` after `report("Checking for dictation", e)`) add:
+replace `        dictates = ::dictates,` (in the Orchestrator's construction) with `        reading = EventReading(::dictates, ::focus),`, and after the function `dictates` (which ends with `        false\n    }` after `report("Checking for dictation", e)`) add:
 
 ```kotlin
 
@@ -1018,7 +1032,7 @@ with:
     private fun privateInput(): SensitiveKind? = focus().privateInput
 ```
 
-Add the imports `dev.kestrel.app.orchestrator.InputFocus`, `dev.kestrel.app.orchestrator.InputReading` and `dev.kestrel.safety.SensitiveKind` to `Listening.kt` in their sorted places.
+Add the imports `dev.kestrel.app.orchestrator.InputFocus`, `dev.kestrel.app.orchestrator.EventReading` and `dev.kestrel.safety.SensitiveKind` to `Listening.kt` in their sorted places.
 
 - [ ] **Step 8: Run `:app`'s JVM tests and build the device tests**
 
@@ -1037,15 +1051,15 @@ git commit -m "app: the Orchestrator reads what has the focus once per event, an
 ### Task 4: The offer in the Orchestrator's rules, and Listening's part of it
 
 **Files:**
-- Create: `app/src/main/kotlin/dev/kestrel/app/orchestrator/OfferRules.kt`, `app/src/main/kotlin/dev/kestrel/app/orchestrator/OfferAnswers.kt`, `app/src/main/kotlin/dev/kestrel/app/listen/OfferCards.kt`
-- Modify: `app/src/main/kotlin/dev/kestrel/app/orchestrator/Rules.kt`, `app/src/main/kotlin/dev/kestrel/app/orchestrator/Orchestrator.kt`, `app/src/main/kotlin/dev/kestrel/app/listen/Listening.kt`, `app/src/main/kotlin/dev/kestrel/app/listen/ListeningOptions.kt`, `app/src/main/kotlin/dev/kestrel/app/listen/OwnedBar.kt`, `core/safety/src/main/kotlin/dev/kestrel/safety/AgentFreeApps.kt`
+- Create: `app/src/main/kotlin/dev/kestrel/app/orchestrator/OfferRules.kt`, `app/src/main/kotlin/dev/kestrel/app/orchestrator/OfferAnswers.kt`, `app/src/main/kotlin/dev/kestrel/app/orchestrator/AnswerWords.kt`, `app/src/main/kotlin/dev/kestrel/app/listen/OfferCards.kt`
+- Modify: `app/src/main/kotlin/dev/kestrel/app/orchestrator/Rules.kt`, `app/src/main/kotlin/dev/kestrel/app/orchestrator/Orchestrator.kt`, `app/src/main/kotlin/dev/kestrel/app/orchestrator/InputFocus.kt`, `app/src/main/kotlin/dev/kestrel/app/orchestrator/VoiceAnswers.kt`, `app/src/main/kotlin/dev/kestrel/app/listen/Listening.kt`, `app/src/main/kotlin/dev/kestrel/app/listen/ListeningOptions.kt`, `app/src/main/kotlin/dev/kestrel/app/listen/OwnedBar.kt`, `core/safety/src/main/kotlin/dev/kestrel/safety/AgentFreeApps.kt`
 - Test: `app/src/test/kotlin/dev/kestrel/app/orchestrator/OfferRulesTest.kt` (new), `app/src/test/kotlin/dev/kestrel/app/orchestrator/OfferAnswersTest.kt` (new), `app/src/test/kotlin/dev/kestrel/app/orchestrator/OrchestratorTest.kt`, `app/src/test/kotlin/dev/kestrel/app/listen/ListeningTest.kt`
 
 **Interfaces:**
-- Consumes: `Route`, `TaskPhrase` (Task 1); `InputFocus`, `InputReading`, `SensitiveKind` (Tasks 2 and 3).
-- Produces: `Work.OFFERING`; `State.offerToAsk`, `agentFree`, `otherAudio`, `offers`, `offer`, `candidate`, `offerPause`; `Offer`, `OfferNote`, `OfferBar`, `OfferExclusion`; `Event.OfferTimedOut`, `OfferAnswered`, `OfferTouched`, `OfferPauseEnded`, `ScreenSettled`, `OtherAudio`, `AgentFree`, and `Event.Options.offerToAsk`; `Feedback.Offer`; `Effect.ShowOffer`, `EndOffer`, `NoteOffer`, `TimeOffer`, `TimeOfferPause`; `OfferRules.MILLIS` and `PAUSE_MILLIS`; the port `OfferCards` with `OfferCards.NONE`; `Listening(…, offers, noteOffer)`; `ListeningOptions.offerToAsk`; `BarOwner.Offer`; `ListeningTexts.offer`; `AgentFreeApps.packages`. Tasks 5 to 9 read them.
+- Consumes: `Route`, `TaskPhrase` (Task 1); `InputFocus`, `EventReading`, `SensitiveKind` (Tasks 2 and 3).
+- Produces: `Work.OFFERING`; `State.offerToAsk`, `agentFree` (an `AgentFreeApps`), `otherAudio`, `offers`, `offer`, `candidate`, `offerPause`; `Offer` with its `deadline`, `OfferNote`, `OfferBar`, `OfferExclusion`; `Event.OfferTimedOut`, `OfferAnswered`, `OfferTouched`, `OfferPauseEnded`, `ScreenSettled`, `OtherAudio`, `AgentFree`, and `Event.Options.offerToAsk`; `Feedback.Offer` with the milliseconds left; `Effect.ShowOffer`, `EndOffer`, `NoteOffer`, `TimeOffer(deadline, answering)`, `TimeOfferPause`; `OfferRules.MILLIS` and `PAUSE_MILLIS`; `EventReading.now`; `AnswerWords.phrase`; `OfferAnswers.read(text, named, request)`; the port `OfferCards` with `OfferCards.NONE`; `Listening(…, offers, noteOffer, uptime)`; `ListeningOptions.offerToAsk`; `BarOwner.Offer`; `ListeningTexts.offer`; `AgentFreeApps` as a data class. Tasks 5 to 9 read them.
 
-Counts: `:app` JVM A₀ + 4 + 22 (OfferRulesTest 17, OfferAnswersTest 2, OrchestratorTest + 1, ListeningTest + 2).
+Counts: `:app` JVM A₀ + 4 + 24 (OfferRulesTest 19, OfferAnswersTest 2, OrchestratorTest + 1, ListeningTest + 2).
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -1060,14 +1074,15 @@ import org.junit.Test
 
 /** The answers to the "Ask Kestrel?" offer (design spec, section 22.7.2), with the name as section 8.3 reads it. */
 class OfferAnswersTest {
-    private fun read(text: String) = OfferAnswers.read(text, checkNotNull(Requests.read(text, spotted = false)))
+    private fun read(text: String) = OfferAnswers.read(text, named = false, checkNotNull(Requests.read(text, spotted = false)))
 
     @Test
     fun theNameAcceptsAndAnUnnamedYesOnlyAsksForIt() {
         for (said in listOf("Kestrel, yes.", "Kestrel, ask.", "Kestrel, yes please", "Kestral, ask")) {
             assertEquals(said, OfferAnswer.ACCEPT, read(said))
         }
-        for (said in listOf("Yes.", "Ask.", "Yes please.", "Do it.", "Go ahead.", "OK, yes")) {
+        // A name that does not start the utterance is no name (section 8.3): "Yes, Kestrel." is an unnamed yes.
+        for (said in listOf("Yes.", "Ask.", "Yes please.", "Do it.", "Go ahead.", "OK, yes", "Yes, Kestrel.")) {
             assertEquals(said, OfferAnswer.NEEDS_NAME, read(said))
         }
     }
@@ -1077,7 +1092,7 @@ class OfferAnswersTest {
         for (said in listOf("No.", "No thanks.", "No, thank you.", "Dismiss.", "Cancel.", "Stop.", "Kestrel, no.", "Kestrel, stop.")) {
             assertEquals(said, OfferAnswer.DISMISS, read(said))
         }
-        for (said in listOf("Kestrel, go ahead.", "Kestrel.", "Yes, Kestrel.", "Open the weather.", "Kestrel, open the weather.")) {
+        for (said in listOf("Kestrel, go ahead.", "Kestrel.", "Open the weather.", "Kestrel, open the weather.")) {
             assertNull(said, read(said))
         }
     }
@@ -1099,6 +1114,7 @@ import dev.kestrel.commands.WorkProfile
 import dev.kestrel.conversation.channel.QuestionKind
 import dev.kestrel.conversation.model.GoalPhase
 import dev.kestrel.conversation.model.InputIntent
+import dev.kestrel.safety.AgentFreeApps
 import dev.kestrel.safety.SensitiveKind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -1116,19 +1132,21 @@ class OfferRulesTest {
 
     private val listening = State(mode = Mode.LISTENING, apps = InstalledApps(listOf(App("Gmail"), App("Clock")), WorkProfile.ABSENT))
     private val phrase = "Open Gmail and find emails from Turkish Airlines"
-    private val offer = Offer(1, TaskPhrase(Command.Bare.of(phrase), TaskPhrase.Kind.APP_AND_TASK))
+
+    // Shown at 0 on the rules' clock, so its deadline is 8 s later.
+    private val offer = Offer(1, TaskPhrase(Command.Bare.of(phrase), TaskPhrase.Kind.APP_AND_TASK), deadline = 8_000)
 
     private fun heard(text: String, named: Boolean = false) = Event.Heard(text, named = named)
 
-    private fun next(state: State, event: Event, focus: InputFocus = InputFocus.NONE) =
-        Rules.next(state, event, InputReading(focus = { focus }))
+    private fun next(state: State, event: Event, focus: InputFocus = InputFocus.NONE, now: Long = 0) =
+        Rules.next(state, event, EventReading(focus = { focus }, now = { now }))
 
     private fun ignored(command: Int) = Event.CommandEnded(command, CommandResult(Outcome.IGNORED))
 
-    // The phrase, routed and run as bare speech that acted on nothing: the offer stands, unless an exclusion holds.
-    private fun offered(state: State = listening, text: String = phrase, focus: InputFocus = InputFocus.NONE): Step {
-        val routed = next(state, heard(text), focus)
-        return next(routed.state, ignored(routed.state.command), focus)
+    // The phrase, routed and run as bare speech that acted on nothing at [now]: the offer stands, unless an exclusion holds.
+    private fun offered(state: State = listening, text: String = phrase, focus: InputFocus = InputFocus.NONE, now: Long = 0): Step {
+        val routed = next(state, heard(text), focus, now)
+        return next(routed.state, ignored(routed.state.command), focus, now)
     }
 
     private val standing: State get() = offered().state
@@ -1152,7 +1170,7 @@ class OfferRulesTest {
         assertEquals(offer, step.state.offer)
         assertNull(step.state.candidate)
         assertEquals(
-            listOf(Effect.ShowOffer(offer), Effect.Show(Feedback.Offer(offer, 8, OfferBar.ASK)), Effect.TimeOffer(), Effect.NoteOffer(OfferNote.SHOWN)),
+            listOf(Effect.ShowOffer(offer), Effect.Show(Feedback.Offer(offer, 8_000, OfferBar.ASK)), Effect.TimeOffer(8_000), Effect.NoteOffer(OfferNote.SHOWN)),
             step.effects,
         )
         assertEquals(TaskPhrase.Kind.NO_APP, offered(text = "Open the email from Turkish Airlines").state.offer?.phrase?.kind)
@@ -1182,7 +1200,7 @@ class OfferRulesTest {
             "a data-sensitive element" to (listening to InputFocus(privateInput = SensitiveKind.DATA_SENSITIVE)),
             "dictation" to (listening to InputFocus(dictating = true)),
             "a text field with the keyboard" to (listening to InputFocus(typing = true)),
-            "an agent-free app" to (listening.copy(agentFree = setOf("com.example.bank")) to InputFocus(front = "com.example.bank")),
+            "an agent-free app" to (listening.copy(agentFree = AgentFreeApps(added = setOf("com.example.bank"))) to InputFocus(front = "com.example.bank")),
             "Kestrel's own screen" to (listening to InputFocus(front = "dev.kestrel")),
             "the 10 s pause" to (listening.copy(offerPause = 7) to InputFocus.NONE),
             "Kestrel's own request" to (listening.copy(conversation = VoiceView(open = true, ownRequest = true)) to InputFocus.NONE),
@@ -1241,7 +1259,7 @@ class OfferRulesTest {
 
             assertEquals(said, Work.OFFERING, step.state.work)
             assertEquals(said, offer, step.state.offer)
-            assertEquals(said, listOf(Effect.Show(Feedback.Offer(offer, 8, OfferBar.NEEDS_NAME))), step.effects)
+            assertEquals(said, listOf(Effect.Show(Feedback.Offer(offer, 8_000, OfferBar.NEEDS_NAME)), Effect.TimeOffer(8_000)), step.effects)
         }
     }
 
@@ -1260,7 +1278,7 @@ class OfferRulesTest {
         val named = next(playing, heard("Kestrel, yes", named = true))
 
         assertEquals(offer, named.state.offer)
-        assertEquals(listOf(Effect.Show(Feedback.Offer(offer, 8, OfferBar.BUTTON_ONLY))), named.effects)
+        assertEquals(listOf(Effect.Show(Feedback.Offer(offer, 8_000, OfferBar.BUTTON_ONLY)), Effect.TimeOffer(8_000)), named.effects)
         assertEquals(Effect.Converse(InputIntent.Command(phrase), null), next(named.state, Event.OfferAnswered(1, ask = true)).effects.last())
     }
 
@@ -1337,29 +1355,68 @@ class OfferRulesTest {
         assertEquals(2, offered(again).state.offer?.number)
     }
 
+    // Section 22.7.2: the deadline is the moment that the offer showed plus 8 s, and the bar starts from it.
     @Test
-    fun anAnswerThatStartedInTimeMayFinish() {
-        assertEquals(listOf(Effect.TimeOffer(answering = true)), next(standing, Event.Speaking).effects)
-        val nothing = next(standing, Event.NothingHeard)
-        assertEquals(listOf(Effect.TimeOffer()), nothing.effects)
+    fun theOfferHasOneDeadlineEightSecondsAfterItShowed() {
+        val step = offered(now = 1_000)
+        val shown = checkNotNull(step.state.offer)
+
+        assertEquals(9_000, shown.deadline)
+        assertTrue(Effect.TimeOffer(9_000) in step.effects)
+        assertTrue(Effect.Show(Feedback.Offer(shown, 8_000, OfferBar.ASK)) in step.effects)
+    }
+
+    // An utterance that starts before the deadline may finish, but nothing moves the deadline: no utterance without words,
+    // and no transcript that keeps the offer, which ends at once as timed out when the deadline has passed.
+    @Test
+    fun anAnswerThatStartedInTimeMayFinishAndNothingMovesTheDeadline() {
+        assertEquals(listOf(Effect.TimeOffer(8_000, answering = true)), next(standing, Event.Speaking, now = 7_000).effects)
+        val nothing = next(standing, Event.NothingHeard, now = 5_000)
+        assertEquals(listOf(Effect.TimeOffer(8_000)), nothing.effects)
         assertEquals(offer, nothing.state.offer)
+        assertEnded("nothing heard after the deadline", next(standing, Event.NothingHeard, now = 8_500), OfferNote.TIMED_OUT)
+
+        val early = next(standing, heard("yes"), now = 5_000)
+        assertEquals(listOf(Effect.Show(Feedback.Offer(offer, 3_000, OfferBar.NEEDS_NAME)), Effect.TimeOffer(8_000)), early.effects)
+        assertEnded("an unnamed yes after the deadline", next(standing, heard("yes"), now = 9_000), OfferNote.TIMED_OUT)
+        val playing = standing.copy(otherAudio = true)
+        assertEnded("a named yes during audio after the deadline", next(playing, heard("Kestrel, yes", named = true), now = 9_000), OfferNote.TIMED_OUT)
+    }
+
+    // "Kestrel" on its own is another utterance: it ends the offer and waits for a command, and the "yes" after it is the
+    // command "yes", as without an offer, never an acceptance (the plan's decision).
+    @Test
+    fun kestrelAloneEndsTheOfferAndTheYesAfterItIsACommandOfItsOwn() {
+        val name = next(standing, heard("Kestrel", named = true))
+        assertNull(name.state.offer)
+        assertTrue(Effect.NoteOffer(OfferNote.ENDED) in name.effects)
+        assertEquals(Work.AWAITING_TASK, name.state.work)
+        assertTrue(Effect.Say(Reply.Yes) in name.effects)
+
+        val yes = heard("yes")
+        val step = next(name.state, yes)
+
+        assertEquals(Effect.Converse(InputIntent.Command("yes"), yes), step.effects.last())
+        assertFalse(Effect.NoteOffer(OfferNote.ACCEPTED) in step.effects)
     }
 
     @Test
     fun noTextFormShowsTheWords() {
         val routed = next(listening, heard(phrase)).state
-        for (printed in listOf(standing.toString(), routed.toString(), offer.toString(), Effect.ShowOffer(offer).toString(), Feedback.Offer(offer, 8, OfferBar.ASK).toString())) {
+        for (printed in listOf(standing.toString(), routed.toString(), offer.toString(), Effect.ShowOffer(offer).toString(), Feedback.Offer(offer, 8_000, OfferBar.ASK).toString())) {
             assertFalse(printed, "Turkish" in printed)
         }
     }
 
     @Test
     fun theSwitchTheAgentFreeAppsAndTheOtherAudioReachTheState() {
+        val bank = AgentFreeApps(added = setOf("com.example.bank"))
+
         assertFalse(next(listening, Event.Options(WakeUpMode.RESUME, pauseAfterSilence = false, callCommands = false, offerToAsk = false)).state.offerToAsk)
-        assertEquals(setOf("com.example.bank"), next(listening, Event.AgentFree(setOf("com.example.bank"))).state.agentFree)
+        assertEquals(bank, next(listening, Event.AgentFree(bank)).state.agentFree)
         assertTrue(next(listening, Event.OtherAudio(playing = true)).state.otherAudio)
-        assertFalse("bank" in Event.AgentFree(setOf("com.example.bank")).toString())
-        assertTrue("dev.kestrel" in State().agentFree)
+        assertFalse("bank" in Event.AgentFree(bank).toString())
+        assertTrue(State().agentFree.isAgentFree("dev.kestrel"))
     }
 }
 ```
@@ -1369,10 +1426,14 @@ In `OrchestratorTest.kt`, add the imports `dev.kestrel.commands.CommandResult`, 
 ```kotlin
     private data class App(override val label: String, override val work: Boolean = false) : InstalledApp
 
-    // Design spec, section 22.7.2: the offer stands for 8 s, and the pause after its end lasts 10 s.
+    // Design spec, section 22.7.2: the offer ends 8 s after it showed, even when an utterance started in its time finishes
+    // as an unnamed "yes"; the pause after its end lasts 10 s.
     @Test
-    fun anOfferEndsAfterItsEightSecondsAndItsPauseTenSecondsLater() = runTest {
-        val orchestrator = Orchestrator(backgroundScope, { performed += it }, { errors += it })
+    fun anOfferEndsEightSecondsAfterItShowedWhateverIsHeardAndItsPauseTenSecondsLater() = runTest {
+        val orchestrator = Orchestrator(
+            backgroundScope, { performed += it }, { errors += it },
+            reading = EventReading(now = { testScheduler.currentTime }),
+        )
         orchestrator.send(Event.Toggle)
         orchestrator.send(Event.Apps(InstalledApps(listOf(App("Gmail")), WorkProfile.ABSENT)))
         orchestrator.send(Event.Heard("Open Gmail and find emails from Turkish Airlines", named = false))
@@ -1381,12 +1442,27 @@ In `OrchestratorTest.kt`, add the imports `dev.kestrel.commands.CommandResult`, 
         runCurrent()
         assertEquals(Work.OFFERING, orchestrator.state.value.work)
 
-        advanceTimeBy(7_999)
+        advanceTimeBy(3_000)
+        orchestrator.send(Event.Speaking)
+        runCurrent()
+        advanceTimeBy(1_000)
+        orchestrator.send(Event.Heard("yes", named = false))
+        runCurrent()
+        assertTrue(Effect.Show(Feedback.Offer(checkNotNull(orchestrator.state.value.offer), 4_000, OfferBar.NEEDS_NAME)) in performed)
+
+        advanceTimeBy(3_998)
         runCurrent()
         assertEquals(Work.OFFERING, orchestrator.state.value.work)
-        advanceTimeBy(2)
+        advanceTimeBy(3)
         runCurrent()
         assertEquals(Work.IDLE, orchestrator.state.value.work)
+        assertTrue(Effect.NoteOffer(OfferNote.TIMED_OUT) in performed)
+        assertEquals(1, orchestrator.state.value.offerPause)
+
+        advanceTimeBy(10_001)
+        runCurrent()
+        assertNull(orchestrator.state.value.offerPause)
+    }
         assertTrue(Effect.NoteOffer(OfferNote.TIMED_OUT) in performed)
         assertEquals(1, orchestrator.state.value.offerPause)
 
@@ -1426,13 +1502,15 @@ in the helper `TestScope.listening(…)`, replace `        enginesClosed = { rel
         enginesClosed = { released += log.toList() },
         offers = offerCards,
         noteOffer = { notes += it },
+        uptime = { testScheduler.currentTime },
 ```
 
 and add these two tests after `whileACredentialsOrDataSensitiveFieldHasTheFocusTheBarSaysThatItIsPrivate`:
 
 ```kotlin
-    // Design spec, section 22.7.2: the offer shows its card and its seconds, and "Kestrel, yes" gives the phrase to the
-    // conversation as a spoken command.
+    // Design spec, section 22.7.2: the offer shows its card and the seconds left to its one deadline, an unnamed "yes"
+    // asks for the name with the seconds that are still left, and "Kestrel, yes" gives the phrase to the conversation as a
+    // spoken command.
     @Test
     fun anOfferShowsItsCardAndItsSecondsAndKestrelYesGivesItsPhraseToTheConversation() = runTest {
         val listening = listeningWithSession()
@@ -1449,6 +1527,13 @@ and add these two tests after `whileACredentialsOrDataSensitiveFieldHasTheFocusT
         advanceTimeBy(1_000)
         runCurrent()
         assertEquals(ListeningTexts.offer(OfferBar.ASK, phrase, 7), shown.last())
+        advanceTimeBy(2_000)
+        listening.send(Event.Heard("yes", named = false))
+        runCurrent()
+        assertEquals(ListeningTexts.offer(OfferBar.NEEDS_NAME, phrase, 5), shown.last())
+        advanceTimeBy(1_000)
+        runCurrent()
+        assertEquals(ListeningTexts.offer(OfferBar.NEEDS_NAME, phrase, 4), shown.last())
 
         listening.send(Event.Heard("Kestrel, yes", named = true))
         runCurrent()
@@ -1474,7 +1559,7 @@ Add the imports `dev.kestrel.app.orchestrator.OfferBar` and `dev.kestrel.app.orc
 - [ ] **Step 2: Run them, and see them fail**
 
 Run: `scripts\gradle.ps1 :app:testDebugUnitTest --tests 'dev.kestrel.app.orchestrator.*' --tests dev.kestrel.app.listen.ListeningTest; scripts\gradle.ps1 --stop`
-Expected: the compilation fails with `Unresolved reference` for `Offer`, `OfferNote`, `OfferBar`, `OfferAnswers`, `OfferCards`, `Work.OFFERING` and the new events, effects and state fields.
+Expected: the compilation fails with `Unresolved reference` for `Offer`, `OfferNote`, `OfferBar`, `OfferAnswers`, `OfferCards`, `Work.OFFERING`, `AnswerWords`, `EventReading`'s `now` and the new events, effects and state fields.
 
 - [ ] **Step 3: Write `OfferRules` and `OfferAnswers`**
 
@@ -1487,10 +1572,12 @@ import dev.kestrel.commands.TaskPhrase
 
 /**
  * A standing "Ask Kestrel?" offer (design spec, section 22.7.2): its [number], which its card, its timer and the answers
- * name, and the [phrase] that the agent would get. Its text form shows no words.
+ * name; the [phrase] that the agent would get; and its [deadline], the moment on [EventReading.now]'s clock at which it
+ * times out, [OfferRules.MILLIS] after it showed. The deadline is the one time that both the timer and the bar's seconds
+ * read, and nothing moves it. Its text form shows no words.
  */
-data class Offer(val number: Int, val phrase: TaskPhrase) {
-    override fun toString() = "Offer($number, ${phrase.kind}, ${phrase.text.length} characters)"
+data class Offer(val number: Int, val phrase: TaskPhrase, val deadline: Long) {
+    override fun toString() = "Offer($number, ${phrase.kind}, ${phrase.text.length} characters, deadline=$deadline)"
 }
 
 /** That an offer showed, or how it ended, as the activity log counts it, without words (section 22.7.4). */
@@ -1537,7 +1624,8 @@ internal object OfferRules {
     /** How long an offer that ended without an acceptance holds the next one back (section 22.7.2). */
     const val PAUSE_MILLIS = 10_000L
 
-    private const val SECONDS = (MILLIS / 1_000).toInt()
+    /** The whole seconds that the bar shows for [millisLeft] to the deadline: a part of a second counts as a second. */
+    fun secondsLeft(millisLeft: Long): Int = ((millisLeft + 999) / 1_000).toInt()
 
     /**
      * The first exclusion that holds in [state] with [focus], or null when an offer may stand. A standing offer
@@ -1556,23 +1644,54 @@ internal object OfferRules {
         focus.privateInput != null -> OfferExclusion.SENSITIVE_FIELD
         focus.dictating -> OfferExclusion.DICTATING
         focus.typing -> OfferExclusion.TYPING
-        focus.front != null && focus.front in state.agentFree -> OfferExclusion.AGENT_FREE
+        focus.front != null && state.agentFree.isAgentFree(focus.front) -> OfferExclusion.AGENT_FREE
         else -> null
     }
 
-    /** Shows the offer of [phrase]: its card, its words on the bar with its seconds, its timer and its note. */
-    fun show(state: State, phrase: TaskPhrase): Step {
-        val offer = Offer(state.offers + 1, phrase)
+    /**
+     * Shows the offer of [phrase] at [now]: its deadline is [now] + [MILLIS]; its card, its words on the bar with the whole
+     * time left, its timer to the deadline and its note.
+     */
+    fun show(state: State, phrase: TaskPhrase, now: Long): Step {
+        val offer = Offer(state.offers + 1, phrase, deadline = now + MILLIS)
         return Step(
             state.copy(work = Work.OFFERING, offers = offer.number, offer = offer),
-            listOf(Effect.ShowOffer(offer), Effect.Show(Feedback.Offer(offer, SECONDS, OfferBar.ASK)), Effect.TimeOffer(), Effect.NoteOffer(OfferNote.SHOWN)),
+            listOf(
+                Effect.ShowOffer(offer),
+                Effect.Show(Feedback.Offer(offer, MILLIS, OfferBar.ASK)),
+                Effect.TimeOffer(offer.deadline),
+                Effect.NoteOffer(OfferNote.SHOWN),
+            ),
         )
     }
 
-    /** The standing offer stays, and the bar says [bar]; its seconds go on. */
-    fun keep(state: State, bar: OfferBar): Step {
+    /**
+     * The standing offer stays at [now], and the bar says [bar] with the time left to the same deadline; the timer runs
+     * to that deadline again. Past the deadline, the offer ends as timed out instead: nothing keeps it longer.
+     */
+    fun keep(state: State, bar: OfferBar, now: Long): Step {
         val offer = state.offer ?: return Step(state)
-        return Step(state, listOf(Effect.Show(Feedback.Offer(offer, SECONDS, bar))))
+        if (now >= offer.deadline) return end(state, OfferNote.TIMED_OUT)
+        return Step(state, listOf(Effect.Show(Feedback.Offer(offer, offer.deadline - now, bar)), Effect.TimeOffer(offer.deadline)))
+    }
+
+    /**
+     * An utterance started while the offer stands ([Event.Speaking]): its timer waits until the deadline, or, when the
+     * deadline comes first, until the answer has had its time to finish (section 22.7.2). The deadline stays.
+     */
+    fun answering(state: State): Step {
+        val offer = state.offer ?: return Step(state)
+        return Step(state, listOf(Effect.TimeOffer(offer.deadline, answering = true)))
+    }
+
+    /**
+     * The utterance that started ended without words ([Event.NothingHeard]) at [now]: the timer runs to the deadline again,
+     * or the offer ends as timed out when the deadline has passed.
+     */
+    fun rearm(state: State, now: Long): Step {
+        val offer = state.offer ?: return Step(state)
+        if (now >= offer.deadline) return end(state, OfferNote.TIMED_OUT)
+        return Step(state, listOf(Effect.TimeOffer(offer.deadline)))
     }
 
     /**
@@ -1606,12 +1725,40 @@ internal object OfferRules {
 }
 ```
 
-Create `app/src/main/kotlin/dev/kestrel/app/orchestrator/OfferAnswers.kt`:
+Create `app/src/main/kotlin/dev/kestrel/app/orchestrator/AnswerWords.kt`, the reading that the conversation's spoken
+answers and the offer's answers share:
 
 ```kotlin
 package dev.kestrel.app.orchestrator
 
 import dev.kestrel.commands.text.Normalizer
+
+/**
+ * The words of a spoken answer as the answers' readers compare them (design D2 of sub-project 5; design spec, section
+ * 22.7.2): Normalizer's words without the polite words and without the name, so that "Confirm." counts like "confirm",
+ * "Kestrel, yes please" like "yes" and "Yes, Kestrel." like "yes". Whether the name started the utterance, which only an
+ * acceptance of the offer needs, is the caller's to say.
+ */
+internal object AnswerWords {
+    private val FILLERS = setOf("please", "now", "ok", "okay", "thanks", "thank", "you", "oh", "well")
+
+    /** The words of [text] that count for an answer; [named] says whether Kestrel heard the name, as [Requests.read] takes it. */
+    fun phrase(text: String, named: Boolean): String =
+        Normalizer.words(text).filter { it !in FILLERS && Requests.read(it, named) != Request.Name }.joinToString(" ")
+}
+```
+
+In `app/src/main/kotlin/dev/kestrel/app/orchestrator/VoiceAnswers.kt`, delete the line
+`    private val FILLERS = setOf("please", "now", "ok", "okay", "thanks", "thank", "you", "oh", "well")`, delete the private
+function `phrase` with the blank line after it, replace `    private fun yesOrNo(text: String, named: Boolean, yes: Set<String>): ChannelAnswer? = when (phrase(text, named)) {`
+with `    private fun yesOrNo(text: String, named: Boolean, yes: Set<String>): ChannelAnswer? = when (AnswerWords.phrase(text, named)) {`,
+and delete the import `dev.kestrel.commands.text.Normalizer`, which it no longer uses. Its behaviour stays as it is, and
+`VoiceAnswersTest` checks that.
+
+Create `app/src/main/kotlin/dev/kestrel/app/orchestrator/OfferAnswers.kt`:
+
+```kotlin
+package dev.kestrel.app.orchestrator
 
 /** What a transcript says to a standing "Ask Kestrel?" offer (design spec, section 22.7.2). */
 internal enum class OfferAnswer {
@@ -1626,39 +1773,39 @@ internal enum class OfferAnswer {
 }
 
 /**
- * Reads the answers to the "Ask Kestrel?" offer (design spec, section 22.7.2) on Normalizer's words, without polite
- * words, as [VoiceAnswers] reads the conversation's. The name counts as section 8.3 says, which [Requests] decided already:
- * a [Request.Task] holds the words after it. Anything else is no answer, and the offer ends for it.
+ * Reads the answers to the "Ask Kestrel?" offer (design spec, section 22.7.2) on [AnswerWords], as [VoiceAnswers] reads
+ * the conversation's. Only the name that starts the utterance accepts (section 8.3), which [Requests] decided already: a
+ * [Request.Task] holds the words after it. A name elsewhere, as in "Yes, Kestrel.", is no name, and "Kestrel" alone is no
+ * answer: it waits for a command, and the "yes" after it is that command. Anything else is no answer, and the offer ends
+ * for it.
  */
 internal object OfferAnswers {
-    private val FILLERS = setOf("please", "now", "ok", "okay", "thanks", "thank", "you", "oh", "well")
     private val ACCEPT = setOf("yes", "ask")
     private val UNNAMED_YES = setOf("yes", "ask", "do it", "go ahead")
     private val DISMISS = setOf("no", "dismiss", "cancel", "stop")
 
-    /** The answer in the transcript [text], which Requests read as [request], or null for none. */
-    fun read(text: String, request: Request): OfferAnswer? {
+    /**
+     * The answer in the transcript [text], which Requests read as [request] after Kestrel heard the name or not
+     * ([named]), or null for none.
+     */
+    fun read(text: String, named: Boolean, request: Request): OfferAnswer? {
         if (request is Request.Stop) return OfferAnswer.DISMISS
-        val named = request is Request.Task
-        val words = if (request is Request.Task) request.text else text
-        val said = Normalizer.words(words).filter { it !in FILLERS }.joinToString(" ")
+        val accepting = request is Request.Task
+        val said = AnswerWords.phrase(if (request is Request.Task) request.text else text, named)
         return when {
             said in DISMISS -> OfferAnswer.DISMISS
-            named && said in ACCEPT -> OfferAnswer.ACCEPT
-            !named && said in UNNAMED_YES -> OfferAnswer.NEEDS_NAME
+            accepting && said in ACCEPT -> OfferAnswer.ACCEPT
+            !accepting && said in UNNAMED_YES -> OfferAnswer.NEEDS_NAME
             else -> null
         }
     }
 }
 ```
 
-In `core/safety/src/main/kotlin/dev/kestrel/safety/AgentFreeApps.kt`, after the line `    val effective: Set<String> = SHIPPED - removed + added` add:
-
-```kotlin
-
-    /** Every agent-free package, Kestrel's own app included, as [isAgentFree] reads them (design spec, section 12.5). */
-    val packages: Set<String> = effective + KESTREL
-```
+`AgentFreeApps` becomes a value that the state holds and compares: in
+`core/safety/src/main/kotlin/dev/kestrel/safety/AgentFreeApps.kt`, replace `class AgentFreeApps(` with
+`data class AgentFreeApps(`. Its `isAgentFree`, which already counts Kestrel's own app, stays the one reading of the
+list, so that the offer's exclusion and every other caller read it alike.
 
 - [ ] **Step 4: The offer's state, events, feedback and effects in `Rules.kt`**
 
@@ -1695,8 +1842,8 @@ with:
 ```kotlin
  * apps that "open X" chooses from, as Listening read them last ([Event.Apps]), or null before the first read: the routing
  * of section 9.5 reads them ([InstantRouting]). The "Ask Kestrel?" offer (section 22.7.2): [offerToAsk] is the switch of
- * the page "Listening and activation"; [agentFree] are the agent-free packages, Kestrel's own included, as the settings
- * hold them; [otherAudio]: another app plays media or game audio, so that only the card's button accepts an offer;
+ * the page "Listening and activation"; [agentFree] is the list of agent-free apps as the settings hold it, whose
+ * [AgentFreeApps.isAgentFree] counts Kestrel's own app too; [otherAudio]: another app plays media or game audio, so that only the card's button accepts an offer;
  * [offers] numbers the offers; [offer] is the one that stands, while [work] is [Work.OFFERING]; [candidate] is the task
  * phrase whose bare speech runs now and may end in an offer; [offerPause] is the offer whose end without an acceptance
  * holds the next one back for 10 s.
@@ -1707,7 +1854,7 @@ after the field `    val apps: InstalledApps<InstalledApp>? = null,` add:
 
 ```kotlin
     val offerToAsk: Boolean = true,
-    val agentFree: Set<String> = AgentFreeApps().packages,
+    val agentFree: AgentFreeApps = AgentFreeApps(),
     val otherAudio: Boolean = false,
     val offers: Int = 0,
     val offer: Offer? = null,
@@ -1718,7 +1865,7 @@ after the field `    val apps: InstalledApps<InstalledApp>? = null,` add:
 and in `State.toString`, replace `            "apps=$apps)"` with:
 
 ```kotlin
-            "apps=$apps, offerToAsk=$offerToAsk, agentFree=${agentFree.size}, otherAudio=$otherAudio, offers=$offers, " +
+            "apps=$apps, offerToAsk=$offerToAsk, agentFree=$agentFree, otherAudio=$otherAudio, offers=$offers, " +
             "offer=$offer, candidate=$candidate, offerPause=$offerPause)"
 ```
 
@@ -1770,10 +1917,8 @@ add:
     /** Another app's audio of a media or game usage started ([playing]) or stopped (section 22.7.2). */
     data class OtherAudio(val playing: Boolean) : Event
 
-    /** The agent-free packages, Kestrel's own included, as the settings hold them (sections 12.5 and 22.7.2). */
-    data class AgentFree(val packages: Set<String>) : Event {
-        override fun toString() = "AgentFree(${packages.size} packages)"
-    }
+    /** The list of agent-free apps as the settings hold it (sections 12.5 and 22.7.2); its text form names no app. */
+    data class AgentFree(val apps: AgentFreeApps) : Event
 ```
 
 In `sealed interface Feedback`, after:
@@ -1787,11 +1932,11 @@ add:
 ```kotlin
 
     /**
-     * The "Ask Kestrel?" offer [offer] for [seconds], which the bar counts down, saying [bar] (section 22.7.2). A newer
-     * text of the same offer changes the words and keeps the seconds that are left.
+     * The "Ask Kestrel?" offer [offer] with [millisLeft] to its deadline, which the bar counts down from, saying [bar]
+     * (section 22.7.2). The rules compute [millisLeft] from the one deadline, so that the bar and the timer agree.
      */
-    data class Offer(val offer: dev.kestrel.app.orchestrator.Offer, val seconds: Int, val bar: OfferBar) : Feedback {
-        override fun toString() = "Offer(${offer.number}, $seconds, $bar)"
+    data class Offer(val offer: dev.kestrel.app.orchestrator.Offer, val millisLeft: Long, val bar: OfferBar) : Feedback {
+        override fun toString() = "Offer(${offer.number}, $millisLeft, $bar)"
     }
 ```
 
@@ -1814,11 +1959,11 @@ In `sealed interface Effect`, after the effect `TimeFollowUp` (the line `    dat
     data class NoteOffer(val note: OfferNote) : Effect
 
     /**
-     * Starts the timer that ends the standing offer ([Event.OfferTimedOut]), in place of the one that runs: 8 s, or, with
-     * [answering], once the owner has started an utterance, the time to finish and transcribe it. The Orchestrator runs it
-     * itself.
+     * Starts the timer that ends the standing offer ([Event.OfferTimedOut]), in place of the one that runs: until
+     * [deadline] on [EventReading.now]'s clock, or, with [answering], once the owner has started an utterance before it,
+     * until the later of [deadline] and the time to finish and transcribe that utterance. The Orchestrator runs it itself.
      */
-    data class TimeOffer(val answering: Boolean = false) : Effect
+    data class TimeOffer(val deadline: Long, val answering: Boolean = false) : Effect
 
     /** Starts the timer of the 10 s pause after an offer's end ([Event.OfferPauseEnded]). The Orchestrator runs it itself. */
     data object TimeOfferPause : Effect
@@ -1829,7 +1974,7 @@ In `sealed interface Effect`, after the effect `TimeFollowUp` (the line `    dat
 Replace the body of `next`:
 
 ```kotlin
-            switchVoices(state, silenceTimer(state, event, endLateAnswers(endFollowUp(state, withoutFollowUp(state, react(state, event, input)))))),
+            switchVoices(state, silenceTimer(state, event, endLateAnswers(endFollowUp(state, withoutFollowUp(state, react(state, event, reading)))))),
 ```
 
 with:
@@ -1837,21 +1982,21 @@ with:
 ```kotlin
             switchVoices(
                 state,
-                silenceTimer(state, event, endLateAnswers(endFollowUp(state, withoutFollowUp(state, OfferRules.endIfExcluded(react(state, event, input), input.focus))))),
+                silenceTimer(state, event, endLateAnswers(endFollowUp(state, withoutFollowUp(state, OfferRules.endIfExcluded(react(state, event, reading), reading.focus))))),
             ),
 ```
 
 In `withoutCommand`, in the branch `Event.Speaking -> when {`, after the line `            state.work == Work.FOLLOWING_UP -> Step(state, listOf(Effect.TimeFollowUp(answering = true)))` add:
 
 ```kotlin
-            // Section 22.7.2: an answer that the owner started before the offer's 8 s ran out may finish.
-            state.work == Work.OFFERING -> Step(state, listOf(Effect.TimeOffer(answering = true)))
+            // Section 22.7.2: an answer that the owner started before the offer's deadline may finish; the deadline stays.
+            state.work == Work.OFFERING -> OfferRules.answering(state)
 ```
 
 in the branch `Event.NothingHeard -> when {`, after the line `            state.work == Work.FOLLOWING_UP -> Step(state.copy(work = Work.IDLE))` add:
 
 ```kotlin
-            state.work == Work.OFFERING -> Step(state, listOf(Effect.TimeOffer()))
+            state.work == Work.OFFERING -> OfferRules.rearm(state, reading.now())
 ```
 
 replace:
@@ -1878,7 +2023,7 @@ with:
 and after `        is Event.Apps -> Step(state.copy(apps = event.installed))` add:
 
 ```kotlin
-        is Event.AgentFree -> Step(state.copy(agentFree = event.packages))
+        is Event.AgentFree -> Step(state.copy(agentFree = event.apps))
         is Event.OtherAudio -> Step(state.copy(otherAudio = event.playing))
         // OfferRules.endIfExcluded reads the focus again after this step.
         Event.ScreenSettled -> Step(state)
@@ -1886,7 +2031,7 @@ and after `        is Event.Apps -> Step(state.copy(apps = event.installed))` ad
         is Event.OfferTouched -> if (state.offer?.number == event.offer) OfferRules.end(state, OfferNote.ENDED) else Step(state)
         is Event.OfferAnswered -> when {
             state.offer?.number != event.offer -> Step(state)
-            event.ask -> accept(state, input, heard = null)
+            event.ask -> accept(state, reading, heard = null)
             else -> OfferRules.end(state, OfferNote.DISMISSED)
         }
         is Event.OfferPauseEnded -> if (state.offerPause == event.offer) Step(state.copy(offerPause = null)) else Step(state)
@@ -1895,14 +2040,14 @@ and after `        is Event.Apps -> Step(state.copy(apps = event.installed))` ad
 In `heard`, replace:
 
 ```kotlin
-            Work.IDLE -> idle(counted, request, event, input, shown, event.spokeAt)
+            Work.IDLE -> idle(counted, request, event, reading, shown, event.spokeAt)
 ```
 
 with:
 
 ```kotlin
-            Work.IDLE -> idle(counted, request, event, input, shown, event.spokeAt)
-            Work.OFFERING -> whileOffering(counted, request, event, input, shown)
+            Work.IDLE -> idle(counted, request, event, reading, shown, event.spokeAt)
+            Work.OFFERING -> whileOffering(counted, request, event, reading, shown)
 ```
 
 After the function `whileAwaitingTask` add:
@@ -1912,21 +2057,22 @@ After the function `whileAwaitingTask` add:
     // the third check, unless another app's audio plays, when only the card's button does; an unnamed "yes" leaves it and
     // asks for the name; "no", "dismiss", "cancel" or "stop" end it; any other utterance ends it and is routed as it would
     // be without it.
-    private fun whileOffering(state: State, request: Request, event: Event.Heard, input: InputReading, shown: Effect): Step =
-        when (OfferAnswers.read(event.text, request)) {
-            OfferAnswer.ACCEPT -> if (state.otherAudio) OfferRules.keep(state, OfferBar.BUTTON_ONLY) else accept(state, input, event, shown)
-            OfferAnswer.NEEDS_NAME -> OfferRules.keep(state, OfferBar.NEEDS_NAME)
+    private fun whileOffering(state: State, request: Request, event: Event.Heard, reading: EventReading, shown: Effect): Step =
+        when (OfferAnswers.read(event.text, event.named, request)) {
+            OfferAnswer.ACCEPT ->
+                if (state.otherAudio) OfferRules.keep(state, OfferBar.BUTTON_ONLY, reading.now()) else accept(state, reading, event, shown)
+            OfferAnswer.NEEDS_NAME -> OfferRules.keep(state, OfferBar.NEEDS_NAME, reading.now())
             OfferAnswer.DISMISS -> OfferRules.end(state, OfferNote.DISMISSED).let { Step(it.state, listOf(shown) + it.effects) }
-            null -> OfferRules.end(state, OfferNote.ENDED).then { idle(it, request, event, input, shown, event.spokeAt) }
+            null -> OfferRules.end(state, OfferNote.ENDED).then { idle(it, request, event, reading, shown, event.spokeAt) }
         }
 
     // Section 22.7.2: the owner accepted the offer with his name or the card's Ask. After the third check of the
     // exclusions, the phrase goes to the conversation as a spoken command, exactly as if he had said "Kestrel" before it:
     // its record's request is the phrase as the card showed it. [heard] is the acceptance's transcript, or null for the
     // card.
-    private fun accept(state: State, input: InputReading, heard: Event.Heard?, vararg first: Effect): Step {
+    private fun accept(state: State, reading: EventReading, heard: Event.Heard?, vararg first: Effect): Step {
         val offer = state.offer ?: return Step(state)
-        if (OfferRules.exclusion(state, input.focus()) != null) return OfferRules.end(state, OfferNote.ENDED)
+        if (OfferRules.exclusion(state, reading.focus()) != null) return OfferRules.end(state, OfferNote.ENDED)
         return OfferRules.end(state, OfferNote.ACCEPTED).then { converse(it, InputIntent.Command(offer.phrase.text), heard, *first) }
     }
 ```
@@ -1934,21 +2080,21 @@ After the function `whileAwaitingTask` add:
 Replace the function `startCommand`'s first two lines:
 
 ```kotlin
-    private fun startCommand(state: State, text: String, input: InputReading, shown: Effect, spokeAt: Long?): Step {
-        val parsed = InstantRouting.route(text, state.apps, input.dictates(text))?.command ?: return Step(state, listOf(shown))
+    private fun startCommand(state: State, text: String, reading: EventReading, shown: Effect, spokeAt: Long?): Step {
+        val parsed = InstantRouting.route(text, state.apps, reading.dictates(text))?.command ?: return Step(state, listOf(shown))
         if (parsed != Command.Again) return runCommand(state, parsed, text, spokeAt, shown)
 ```
 
 with:
 
 ```kotlin
-    private fun startCommand(state: State, text: String, input: InputReading, shown: Effect, spokeAt: Long?): Step {
-        val route = InstantRouting.route(text, state.apps, input.dictates(text)) ?: return Step(state, listOf(shown))
+    private fun startCommand(state: State, text: String, reading: EventReading, shown: Effect, spokeAt: Long?): Step {
+        val route = InstantRouting.route(text, state.apps, reading.dictates(text)) ?: return Step(state, listOf(shown))
         val parsed = route.command
         if (parsed != Command.Again) {
             // Section 22.7.2: a task phrase runs as the bare speech that it is. When no exclusion holds as it is routed, the
             // first of the offer's three checks, its run may end in an offer.
-            val candidate = (route as? TaskPhrase)?.takeIf { OfferRules.exclusion(state, input.focus()) == null }
+            val candidate = (route as? TaskPhrase)?.takeIf { OfferRules.exclusion(state, reading.focus()) == null }
             return runCommand(state.copy(candidate = candidate), parsed, text, spokeAt, shown)
         }
 ```
@@ -1990,7 +2136,7 @@ and replace:
 ```kotlin
         if (said != null) step = step.then { say(it, Reply.Text(said)) }
         if (passOn == null) return step
-        return step.then { heard(it, Event.Heard(passOn, named = false), input) }
+        return step.then { heard(it, Event.Heard(passOn, named = false), reading) }
 ```
 
 with:
@@ -2001,12 +2147,12 @@ with:
         // when no exclusion holds right before it shows, the second of the three checks.
         val phrase = state.candidate
         if (phrase != null && result.outcome == Outcome.IGNORED && show == null && said == null && passOn == null &&
-            OfferRules.exclusion(ended, input.focus()) == null
+            OfferRules.exclusion(ended, reading.focus()) == null
         ) {
-            return step.then { OfferRules.show(it, phrase) }
+            return step.then { OfferRules.show(it, phrase, reading.now()) }
         }
         if (passOn == null) return step
-        return step.then { heard(it, Event.Heard(passOn, named = false), input) }
+        return step.then { heard(it, Event.Heard(passOn, named = false), reading) }
 ```
 
 In `duringCommand`'s branch `is Event.ScreenHeld`, replace `            Step(state.copy(work = Work.IDLE, running = null, heard = null, asking = false, counting = false), listOf(Effect.Show(Feedback.GoalBusy)))` with `            Step(state.copy(work = Work.IDLE, running = null, heard = null, asking = false, counting = false, candidate = null), listOf(Effect.Show(Feedback.GoalBusy)))`; in `leaveCommand`, replace `        state.copy(work = Work.IDLE, running = null, heard = null, asking = false, counting = false),` with `        state.copy(work = Work.IDLE, running = null, heard = null, asking = false, counting = false, candidate = null),`.
@@ -2019,12 +2165,46 @@ In `turnOff`, after the line `            finalReply = null,` add:
             candidate = null,
 ```
 
-- [ ] **Step 6: The Orchestrator runs the offer's two timers**
+- [ ] **Step 6: One clock for the offer's deadline, and the Orchestrator runs the offer's two timers**
 
-In `Orchestrator.kt`, add to the class KDoc, after `an utterance in it (design 6.6 of sub-project 7).`, the sentence ` An "Ask Kestrel?" offer stands for [offerMillis], or [answerMillis] once the owner has started an utterance while it stands, and the pause after its end lasts [offerPauseMillis] (section 22.7.2).`; after the parameter `    private val lateMillis: Long = LATE_MILLIS,` add:
+The offer has one deadline, the moment that it showed plus `OfferRules.MILLIS` (section 22.7.2). The rules set it and
+compute the bar's time left from it, and the Orchestrator's timer waits for it, so all three read the same clock: the
+`now` of `EventReading`. In `app/src/main/kotlin/dev/kestrel/app/orchestrator/InputFocus.kt`, replace the KDoc and the
+class `EventReading`:
 
 ```kotlin
-    private val offerMillis: Long = OfferRules.MILLIS,
+/**
+ * What the Rules read as the Orchestrator handles an event, without a binder call and without keeping a copy of the
+ * executor's state (design spec, sections 9.5 and 22.7.2): whether dictation would type the words that it gets into the
+ * focused field ([dictates], the routing's rule of section 9.5), and what has the focus ([focus]), both from the newest
+ * snapshot. Each is read only where a rule needs it.
+ */
+class EventReading(
+    val dictates: (String) -> Boolean = { false },
+    val focus: () -> InputFocus = { InputFocus.NONE },
+) {
+```
+
+with:
+
+```kotlin
+/**
+ * What the Rules read as the Orchestrator handles an event, without a binder call and without keeping a copy of the
+ * executor's state (design spec, sections 9.5 and 22.7.2): whether dictation would type the words that it gets into the
+ * focused field ([dictates], the routing's rule of section 9.5), and what has the focus ([focus]), both from the newest
+ * snapshot; and the time in milliseconds on a monotonic clock ([now]), which the offer's deadline and its timer share.
+ * Each is read only where a rule needs it.
+ */
+class EventReading(
+    val dictates: (String) -> Boolean = { false },
+    val focus: () -> InputFocus = { InputFocus.NONE },
+    val now: () -> Long = { 0L },
+) {
+```
+
+In `Orchestrator.kt`, add to the class KDoc, after `an utterance in it (design 6.6 of sub-project 7).`, the sentence ` An "Ask Kestrel?" offer's timer runs to the offer's one deadline on [EventReading.now]'s clock, or, once the owner has started an utterance before it, to the later of that deadline and [answerMillis] from the start, and the pause after its end lasts [offerPauseMillis] (section 22.7.2).`; after the parameter `    private val lateMillis: Long = LATE_MILLIS,` add:
+
+```kotlin
     private val offerPauseMillis: Long = OfferRules.PAUSE_MILLIS,
 ```
 
@@ -2069,7 +2249,8 @@ with:
             } else if (effect is Effect.TimeOffer) {
                 val number = step.state.offer?.number
                 if (number != null) {
-                    val millis = if (effect.answering) answerMillis else offerMillis
+                    val left = effect.deadline - reading.now()
+                    val millis = if (effect.answering) maxOf(left, answerMillis) else maxOf(left, 0L)
                     offer?.cancel()
                     offer = scope.launch {
                         delay(millis)
@@ -2159,13 +2340,13 @@ add:
 
 - [ ] **Step 8: Listening performs the offer's effects and counts its seconds down**
 
-In `Listening.kt`, add the imports `dev.kestrel.app.orchestrator.OfferBar` and `dev.kestrel.app.orchestrator.OfferNote` in their sorted places.
+In `Listening.kt`, add the imports `dev.kestrel.app.orchestrator.OfferBar`, `dev.kestrel.app.orchestrator.OfferNote` and `dev.kestrel.app.orchestrator.OfferRules` in their sorted places.
 
 In `ListeningTexts`, after `    fun goOn(seconds: Int): String = "Go on… $seconds"` add:
 
 ```kotlin
 
-    /** The "Ask Kestrel?" offer's bar with the seconds left (section 22.7.2). */
+    /** The "Ask Kestrel?" offer's bar with the whole seconds left to its deadline (section 22.7.2). */
     fun offer(bar: OfferBar, phrase: String, seconds: Int): String = when (bar) {
         OfferBar.ASK -> "Ask Kestrel: \"$phrase\"? Tap Ask or say 'Kestrel, yes'. $seconds"
         OfferBar.NEEDS_NAME -> "Say 'Kestrel, yes' or tap Ask. $seconds"
@@ -2173,7 +2354,7 @@ In `ListeningTexts`, after `    fun goOn(seconds: Int): String = "Go on… $seco
     }
 ```
 
-Add to `Listening`'s class KDoc, after the sentence that ends `failed, after a session that opened once Kestrel was off, and after the close of a session at Off.`, the sentence: ` The "Ask Kestrel?" offer (section 22.7.2) shows its card through [offers] and counts its seconds down on the bar, which shows no heard words while privateInput is true, and [noteOffer] writes each offer's notes to the activity log, without words.` Replace the constructor's last parameter:
+Add to `Listening`'s class KDoc, after the sentence that ends `failed, after a session that opened once Kestrel was off, and after the close of a session at Off.`, the sentence: ` The "Ask Kestrel?" offer (section 22.7.2) shows its card through [offers] and counts its seconds down on the bar from the time left to its deadline, which the rules compute on [uptime]'s clock; the bar shows no heard words while privateInput is true, and [noteOffer] writes each offer's notes to the activity log, without words.` Add the import `android.os.SystemClock` in its sorted place, and replace the constructor's last parameter:
 
 ```kotlin
     private val enginesClosed: suspend () -> Unit = {},
@@ -2186,17 +2367,19 @@ with:
     private val enginesClosed: suspend () -> Unit = {},
     private val offers: OfferCards = OfferCards.NONE,
     private val noteOffer: (OfferNote) -> Unit = {},
+    private val uptime: () -> Long = SystemClock::uptimeMillis,
 ) {
 ```
+
+replace `        reading = EventReading(::dictates, ::focus),` (Task 3's line in the Orchestrator's construction) with `        reading = EventReading(::dictates, ::focus, uptime),`,
 
 replace `                    send(Event.Options(chosen.onWakeUp, chosen.pauseAfterSilence, chosen.callCommands))` with `                    send(Event.Options(chosen.onWakeUp, chosen.pauseAfterSilence, chosen.callCommands, chosen.offerToAsk))`, and after `    private var followUpTicker: Job? = null` add:
 
 ```kotlin
 
-    // Only [thread] uses these: the standing offer's words on the bar, their countdown and the seconds left (section 22.7.2).
+    // Only [thread] uses these: the standing offer's words on the bar and their countdown (section 22.7.2).
     private var offerShown: Feedback.Offer? = null
     private var offerTicker: Job? = null
-    private var offerLeft = 0
 ```
 
 In `performUnguarded`, after:
@@ -2238,36 +2421,34 @@ and after `            is Effect.CallCommand -> carryOut(effect.command)` add:
             is Effect.NoteOffer -> noteOffer(effect.note)
 ```
 
-In `text(feedback)`, after `        is Feedback.FollowUp -> ListeningTexts.goOn(feedback.seconds)` add `        is Feedback.Offer -> ListeningTexts.offer(feedback.bar, feedback.offer.phrase.text, feedback.seconds)`; in `owner(feedback)`, after `        is Feedback.ConversationText -> feedback.finalReply?.let { BarOwner.FinalReply(it) } ?: BarOwner.Other` add `        is Feedback.Offer -> BarOwner.Offer(feedback.offer.number)`.
+In `text(feedback)`, after `        is Feedback.FollowUp -> ListeningTexts.goOn(feedback.seconds)` add `        is Feedback.Offer -> ListeningTexts.offer(feedback.bar, feedback.offer.phrase.text, OfferRules.secondsLeft(feedback.millisLeft))`; in `owner(feedback)`, after `        is Feedback.ConversationText -> feedback.finalReply?.let { BarOwner.FinalReply(it) } ?: BarOwner.Other` add `        is Feedback.Offer -> BarOwner.Offer(feedback.offer.number)`.
 
 After the function `endCountDown` add:
 
 ```kotlin
 
-    // Section 22.7.2: the offer with its seconds left, until it ends. A newer text of the same offer, the name that an
-    // unnamed "yes" lacked or the button that another app's audio leaves, shows at once and keeps the seconds. While
-    // privateInput is true the bar shows no heard words (section 13.5): the countdown lets the bar go, and the Rules end the
-    // offer. A text that someone else showed since stops it for good.
+    // Section 22.7.2: the offer with the seconds left to its one deadline, until it ends. Every text of the offer, the
+    // first, the name that an unnamed "yes" lacked or the button that another app's audio leaves, carries the time left
+    // that the rules computed from the deadline, and the countdown starts again from it, so that the bar never shows more
+    // time than the timer has. While privateInput is true the bar shows no heard words (section 13.5): the countdown lets
+    // the bar go, and the Rules end the offer. A text that someone else showed since stops it for good.
     private fun countDownOffer(shown: Feedback.Offer) {
         val owner = BarOwner.Offer(shown.offer.number)
-        val same = offerShown?.offer?.number == shown.offer.number
         offerShown = shown
-        if (same) {
-            if (privateInput() == null) bar.show(ListeningTexts.offer(shown.bar, shown.offer.phrase.text, offerLeft), keep = true, owner = owner)
-            return
-        }
         offerTicker?.cancel()
         offerTicker = scope.launch(thread) {
-            for (left in shown.seconds downTo 1) {
-                val now = offerShown?.takeIf { it.offer.number == shown.offer.number } ?: return@launch
+            val first = OfferRules.secondsLeft(shown.millisLeft)
+            // The part of a second that is left first, then whole seconds, so that each number shows while it is true.
+            var wait = shown.millisLeft - (first - 1) * COUNT_DOWN_MILLIS
+            for (left in first downTo 1) {
                 if (privateInput() != null) {
                     bar.release(owner)
                     return@launch
                 }
-                offerLeft = left
-                val text = ListeningTexts.offer(now.bar, now.offer.phrase.text, left)
-                if (left == shown.seconds) bar.show(text, keep = true, owner = owner) else if (!bar.takeOver(text, owner, over = owner)) return@launch
-                delay(COUNT_DOWN_MILLIS)
+                val text = ListeningTexts.offer(shown.bar, shown.offer.phrase.text, left)
+                if (left == first) bar.show(text, keep = true, owner = owner) else if (!bar.takeOver(text, owner, over = owner)) return@launch
+                delay(wait)
+                wait = COUNT_DOWN_MILLIS
             }
         }
     }
@@ -2285,12 +2466,12 @@ After the function `endCountDown` add:
 - [ ] **Step 9: Run `:app`'s and `:core:safety`'s JVM tests**
 
 Run: `scripts\gradle.ps1 :core:safety:test :app:testDebugUnitTest; scripts\gradle.ps1 --stop`
-Expected: `BUILD SUCCESSFUL`; `:core:safety` S₀ + 2; `:app` A₀ + 4 + 22 tests, all passing, among them the 17 of `OfferRulesTest`, the 2 of `OfferAnswersTest`, `OrchestratorTest#anOfferEndsAfterItsEightSecondsAndItsPauseTenSecondsLater` and `ListeningTest`'s two new tests. A test from before this plan that now fails is a finding: stop and report it with its name.
+Expected: `BUILD SUCCESSFUL`; `:core:safety` S₀ + 2; `:app` A₀ + 4 + 24 tests, all passing, among them the 19 of `OfferRulesTest`, the 2 of `OfferAnswersTest`, `OrchestratorTest#anOfferEndsEightSecondsAfterItShowedWhateverIsHeardAndItsPauseTenSecondsLater`, `ListeningTest`'s two new tests and the unchanged `VoiceAnswersTest`, which now reads its words through `AnswerWords`. A test from before this plan that now fails is a finding: stop and report it with its name.
 
 - [ ] **Step 10: Commit**
 
 ```powershell
-git add app/src/main/kotlin/dev/kestrel/app/orchestrator/OfferRules.kt app/src/main/kotlin/dev/kestrel/app/orchestrator/OfferAnswers.kt app/src/main/kotlin/dev/kestrel/app/listen/OfferCards.kt app/src/main/kotlin/dev/kestrel/app/orchestrator/Rules.kt app/src/main/kotlin/dev/kestrel/app/orchestrator/Orchestrator.kt app/src/main/kotlin/dev/kestrel/app/listen/Listening.kt app/src/main/kotlin/dev/kestrel/app/listen/ListeningOptions.kt app/src/main/kotlin/dev/kestrel/app/listen/OwnedBar.kt core/safety/src/main/kotlin/dev/kestrel/safety/AgentFreeApps.kt app/src/test/kotlin/dev/kestrel/app/orchestrator/OfferRulesTest.kt app/src/test/kotlin/dev/kestrel/app/orchestrator/OfferAnswersTest.kt app/src/test/kotlin/dev/kestrel/app/orchestrator/OrchestratorTest.kt app/src/test/kotlin/dev/kestrel/app/listen/ListeningTest.kt
+git add app/src/main/kotlin/dev/kestrel/app/orchestrator/OfferRules.kt app/src/main/kotlin/dev/kestrel/app/orchestrator/OfferAnswers.kt app/src/main/kotlin/dev/kestrel/app/orchestrator/AnswerWords.kt app/src/main/kotlin/dev/kestrel/app/orchestrator/VoiceAnswers.kt app/src/main/kotlin/dev/kestrel/app/orchestrator/InputFocus.kt app/src/main/kotlin/dev/kestrel/app/listen/OfferCards.kt app/src/main/kotlin/dev/kestrel/app/orchestrator/Rules.kt app/src/main/kotlin/dev/kestrel/app/orchestrator/Orchestrator.kt app/src/main/kotlin/dev/kestrel/app/listen/Listening.kt app/src/main/kotlin/dev/kestrel/app/listen/ListeningOptions.kt app/src/main/kotlin/dev/kestrel/app/listen/OwnedBar.kt core/safety/src/main/kotlin/dev/kestrel/safety/AgentFreeApps.kt app/src/test/kotlin/dev/kestrel/app/orchestrator/OfferRulesTest.kt app/src/test/kotlin/dev/kestrel/app/orchestrator/OfferAnswersTest.kt app/src/test/kotlin/dev/kestrel/app/orchestrator/OrchestratorTest.kt app/src/test/kotlin/dev/kestrel/app/listen/ListeningTest.kt
 git commit -m "app: the Orchestrator's rules offer to ask Kestrel for an unnamed task phrase, with every exclusion checked when routed, shown and accepted, and accept it only with the name or the card (plan 8G)" -m "Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>"
 ```
 
@@ -2307,7 +2488,7 @@ git commit -m "app: the Orchestrator's rules offer to ask Kestrel for an unnamed
 - Consumes: `OfferCards`, `OfferNote`, `Event.OfferAnswered`, `Event.OfferTouched`, `Listening(…, offers, noteOffer)` (Task 4).
 - Produces: `CardQuestion.outsideTouch`; `CardEnd.TouchedOutside`; `CardChoice.Ask`, `Dismiss`, `Elsewhere`; `OwnerCard.endsOnTouchElsewhere` and `OwnerCard.offer(key, phrase)`; `OwnCardKeys.next()`; `CardOffers`. Task 9's device tests press the card through `CardPresser` with `CardChoice.Ask` and `Dismiss`.
 
-Counts: `:app` JVM A₀ + 30 (OwnerCardTest + 1, CardDeskTest + 1, CardOffersTest 2).
+Counts: `:app` JVM A₀ + 32 (OwnerCardTest + 1, CardDeskTest + 1, CardOffersTest 2).
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -2799,7 +2980,7 @@ with:
 - [ ] **Step 6: Run the JVM tests and build**
 
 Run: `scripts\gradle.ps1 :core:screen:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug; scripts\gradle.ps1 --stop`
-Expected: `BUILD SUCCESSFUL`; `:core:screen` R₀; `:app` A₀ + 30, all passing, among them `OwnerCardTest#theOffersCardHasDismissAndAskAndEndsOnATouchElsewhere`, `CardDeskTest#aTouchElsewhereAnswersACardThatEndsOnItAndNoOther` and `CardOffersTest`'s two; `TextChannelTest`'s hand-over cases as before.
+Expected: `BUILD SUCCESSFUL`; `:core:screen` R₀; `:app` A₀ + 32, all passing, among them `OwnerCardTest#theOffersCardHasDismissAndAskAndEndsOnATouchElsewhere`, `CardDeskTest#aTouchElsewhereAnswersACardThatEndsOnItAndNoOther` and `CardOffersTest`'s two; `TextChannelTest`'s hand-over cases as before.
 
 - [ ] **Step 7: Commit**
 
@@ -2818,10 +2999,10 @@ git commit -m "app: the offer's card with Ask and Dismiss goes through the card 
 - Test: `app/src/test/kotlin/dev/kestrel/app/listen/OtherAudioUsagesTest.kt` (new)
 
 **Interfaces:**
-- Consumes: `Event.ScreenSettled`, `Event.AgentFree`, `Event.OtherAudio`, `State.offer`, `AgentFreeApps.packages` (Task 4).
+- Consumes: `Event.ScreenSettled`, `Event.AgentFree`, `Event.OtherAudio`, `State.offer`, `State.agentFree` as an `AgentFreeApps` (Task 4).
 - Produces: `ScreenSession.settled: SharedFlow<Unit>`; `OtherAudioUsages.playing(usages)`; `OtherAudioWatch(audio, changed).watch(on)`. Task 9's device tests rely on the three events arriving.
 
-Counts: `:app` JVM A₀ + 31 (OtherAudioUsagesTest 1).
+Counts: `:app` JVM A₀ + 33 (OtherAudioUsagesTest 1).
 
 - [ ] **Step 1: Write the failing test**
 
@@ -2985,7 +3166,7 @@ In `AppGraph.kt`, add the imports `android.media.AudioManager`, `dev.kestrel.app
         scope.launch {
             settings.observe(SettingKeys.AGENT_FREE_APPS)
                 .catch { error -> if (error is Exception) reportFailure("Reading the agent-free apps", error) else throw error }
-                .collect { changes -> listening.send(Event.AgentFree(AgentFreeApps.from(changes).packages)) }
+                .collect { changes -> listening.send(Event.AgentFree(AgentFreeApps.from(changes))) }
         }
         scope.launch { listening.kestrelOn.collect { on -> otherAudio.watch(on) } }
     }
@@ -2994,7 +3175,7 @@ In `AppGraph.kt`, add the imports `android.media.AudioManager`, `dev.kestrel.app
 - [ ] **Step 6: Run the JVM tests and build**
 
 Run: `scripts\gradle.ps1 :core:screen:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug; scripts\gradle.ps1 --stop`
-Expected: `BUILD SUCCESSFUL`; `:core:screen` R₀; `:app` A₀ + 31, all passing.
+Expected: `BUILD SUCCESSFUL`; `:core:screen` R₀; `:app` A₀ + 33, all passing.
 
 - [ ] **Step 7: Commit**
 
@@ -3104,7 +3285,7 @@ with:
 - [ ] **Step 4: Build, lint and run the JVM tests**
 
 Run: `scripts\gradle.ps1 :app:testDebugUnitTest :app:lintDebug :app:assembleDebugAndroidTest; scripts\gradle.ps1 --stop`
-Expected: `BUILD SUCCESSFUL`; `:app` A₀ + 31; no new lint finding. The device test runs in Task 11.
+Expected: `BUILD SUCCESSFUL`; `:app` A₀ + 33; no new lint finding. The device test runs in Task 11.
 
 - [ ] **Step 5: Commit**
 
@@ -3118,14 +3299,14 @@ git commit -m "app: the page 'Listening and activation' has the switch 'Offer to
 ### Task 8: The corpus's lines for the offer, and their verdicts
 
 **Files:**
-- Modify: `corpus/commands.txt`, `corpus/scenes.txt`, `app/src/debug/kotlin/dev/kestrel/app/debug/CorpusVerdict.kt`, `scripts/tests/Corpus.Tests.ps1`
-- Test: `core/commands/src/test/kotlin/dev/kestrel/commands/CorpusTest.kt`, `app/src/testDebug/kotlin/dev/kestrel/app/debug/CorpusVerdictTest.kt`
+- Modify: `corpus/commands.txt`, `corpus/scenes.txt`, `app/src/debug/kotlin/dev/kestrel/app/debug/CorpusVerdict.kt`, `app/src/debug/kotlin/dev/kestrel/app/debug/EvalHooks.kt`, `scripts/lib/Corpus.ps1`, `scripts/voice-eval.ps1`
+- Test: `core/commands/src/test/kotlin/dev/kestrel/commands/CorpusTest.kt`, `app/src/testDebug/kotlin/dev/kestrel/app/debug/CorpusVerdictTest.kt`, `scripts/tests/Corpus.Tests.ps1`
 
 **Interfaces:**
 - Consumes: `InstantRouting.route`, `TaskPhrase` (Task 1); `OfferAnswers`, `Requests` (Task 4).
-- Produces: the lines `c316` to `c323` in the groups `offer` and `offer-answer`, the scene `offer-apps`, and `CorpusVerdict.OFFER` and `OFFER_ANSWER`, which `scripts\voice-eval.ps1` measures with the other lines (plan R3 runs it).
+- Produces: the lines `c316` to `c323` in the groups `offer` and `offer-answer`, the scene `offer-apps`; `CorpusVerdict.OFFER`, `OFFER_ANSWER` and `CorpusVerdict.offer`; the hook voice-eval's `offer=` field; the totals' `Offers` and `RightOffers`, and the summary's line "Offer lines read as intended", which `scripts\voice-eval.ps1` prints apart from the instant commands' share (plan R3 runs it). The offer lines are no instant commands: `CorpusVerdict.command` gives them `-`, so that they change neither "Commands that lead to the correct action" nor the A71's comparison of the commands through the air (`ExpectHooks`, which reads `command` only).
 
-Counts: `:core:commands` C₀ + 5 (CorpusTest + 1); `:app` JVM A₀ + 32 (CorpusVerdictTest + 1); Pester P₀ (its expectations change, not its count).
+Counts: `:core:commands` C₀ + 5 (CorpusTest + 1); `:app` JVM A₀ + 34 (CorpusVerdictTest + 1); Pester P₀ + 1 (one new case in `Corpus.Tests.ps1`; the other cases' expectations change, not their count).
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -3157,24 +3338,29 @@ In `CorpusVerdictTest.kt`, add this test at the end of the class body:
 
 ```kotlin
     // Design spec, sections 16.4 and 22.7.2: a phrase that gets the offer stays a task phrase of its kind, and an answer in
-    // an offer is the same answer.
+    // an offer is the same answer. Both are judged apart from the instant commands, which they are not.
     @Test
     fun anOfferLineStaysATaskPhraseOfItsKindAndAnAnswerInAnOfferIsTheSameAnswer() {
         val apps = listOf("Gmail", "Chrome", "Clock")
 
-        assertEquals("1", CorpusVerdict.command("offer", "Open Gmail and find emails from Turkish Airlines.", "Open Gmail and find emails from Turkish airlines", apps, emptyList()))
-        assertEquals("0", CorpusVerdict.command("offer", "Open Gmail and find emails from Turkish Airlines.", "Open Gmail.", apps, emptyList()))
-        assertEquals("1", CorpusVerdict.command("offer", "Open the email from Turkish Airlines.", "Open the e-mail from Turkish Airlines.", apps, emptyList()))
-        assertEquals("1", CorpusVerdict.command("offer-answer", "Kestrel, yes.", "Kestral, yes", emptyList(), emptyList()))
-        assertEquals("0", CorpusVerdict.command("offer-answer", "Kestrel, yes.", "Yes.", emptyList(), emptyList()))
-        assertEquals("1", CorpusVerdict.command("offer-answer", "No thanks.", "No, thanks.", emptyList(), emptyList()))
+        assertEquals("1", CorpusVerdict.offer("offer", "Open Gmail and find emails from Turkish Airlines.", "Open Gmail and find emails from Turkish airlines", apps))
+        assertEquals("0", CorpusVerdict.offer("offer", "Open Gmail and find emails from Turkish Airlines.", "Open Gmail.", apps))
+        assertEquals("1", CorpusVerdict.offer("offer", "Open the email from Turkish Airlines.", "Open the e-mail from Turkish Airlines.", apps))
+        assertEquals("1", CorpusVerdict.offer("offer-answer", "Kestrel, yes.", "Kestral, yes", emptyList()))
+        assertEquals("0", CorpusVerdict.offer("offer-answer", "Kestrel, yes.", "Yes.", emptyList()))
+        assertEquals("1", CorpusVerdict.offer("offer-answer", "No thanks.", "No, thanks.", emptyList()))
+        assertNull(CorpusVerdict.offer("appendix", "Go back.", "Go back.", emptyList()))
+        assertEquals("-", CorpusVerdict.command("offer", "Open Gmail and find emails from Turkish Airlines.", "Open Gmail and find emails from Turkish airlines", apps, emptyList()))
+        assertEquals("-", CorpusVerdict.command("offer-answer", "Kestrel, yes.", "Kestrel, yes.", emptyList(), emptyList()))
     }
+
+(Add the import `org.junit.Assert.assertNull` to `CorpusVerdictTest.kt` if it lacks it.)
 ```
 
 - [ ] **Step 2: Run them, and see them fail**
 
 Run: `scripts\gradle.ps1 :core:commands:test --tests dev.kestrel.commands.CorpusTest :app:testDebugUnitTest --tests dev.kestrel.app.debug.CorpusVerdictTest; scripts\gradle.ps1 --stop`
-Expected: `CorpusTest#everyOfferLineIsATaskPhraseOfItsKindWithItsScenesApps` fails (no scene `offer-apps`), and `CorpusVerdictTest`'s new test fails (`-` in place of `1`).
+Expected: `CorpusTest#everyOfferLineIsATaskPhraseOfItsKindWithItsScenesApps` fails (no scene `offer-apps`), and `:app`'s compilation fails with `Unresolved reference 'offer'` for `CorpusVerdict.offer`.
 
 - [ ] **Step 3: The lines and the scene**
 
@@ -3241,7 +3427,11 @@ line c318 | offer-apps
 line c319 | offer-apps
 ```
 
-- [ ] **Step 4: The verdicts of the two groups**
+- [ ] **Step 4: The verdicts of the two groups, apart from the instant commands**
+
+The offer's lines are no instant commands, so their verdict is its own field and its own line of the summary: the share
+of instant commands that lead to the correct action stays the share of section 16.4's commands, and the offer's share
+is measured next to it.
 
 In `CorpusVerdict.kt`, replace the whole file with:
 
@@ -3265,9 +3455,10 @@ import dev.kestrel.commands.WorkProfile
  * hooks voice-eval and voice-expect, so that the A71's lines through the air count as the emulator's do (plan 4E): 1 or
  * 0, and - for a group without instant commands. A conversation line must stay bare speech, which acts on nothing; a
  * dictation line must stay bare and type the same words and punctuation as the text; an appendix line must be the same
- * command, with the same of the scene's [labels] and the same of the [contacts]. An offer line must stay a task phrase of
- * the text's kind, with the scene's [labels] as the launcher's apps, and an offer-answer line must be the same answer to
- * the "Ask Kestrel?" offer (section 22.7.2).
+ * command, with the same of the scene's [labels] and the same of the [contacts]. The lines of the "Ask Kestrel?" offer
+ * (section 22.7.2) are no instant commands, and [offer] judges them apart: an offer line must stay a task phrase of the
+ * text's kind, with the scene's labels as the launcher's apps, and an offer-answer line must be the same answer to the
+ * offer.
  */
 internal object CorpusVerdict {
     /** The groups of corpus\commands.txt whose lines are instant commands, speech that must stay bare, and dictation. */
@@ -3288,19 +3479,28 @@ internal object CorpusVerdict {
                 val wanted = CommandParser.parse(expected)
                 wanted != null && said != null && Commands.sameAction(wanted, said, labels, contacts)
             }
+            else -> return "-"
+        }
+        return if (right) "1" else "0"
+    }
+
+    /** 1 or 0 for a line of the groups [OFFER] and [OFFER_ANSWER], or null for a line of any other group. */
+    fun offer(group: String, expected: String, heard: String, labels: List<String>): String? {
+        val right = when (group) {
             OFFER -> {
                 val apps = InstalledApps(labels.map(::LauncherApp), WorkProfile.ABSENT)
                 val wanted = InstantRouting.route(expected, apps, dictating = false) as? TaskPhrase
                 wanted != null && (InstantRouting.route(heard, apps, dictating = false) as? TaskPhrase)?.kind == wanted.kind
             }
             OFFER_ANSWER -> answer(expected).let { it != null && answer(heard) == it }
-            else -> return "-"
+            else -> return null
         }
         return if (right) "1" else "0"
     }
 
-    // The answer to the offer in [text], by the name's rule of section 8.3.
-    private fun answer(text: String): OfferAnswer? = Requests.read(text, spotted = false)?.let { OfferAnswers.read(text, it) }
+    // The answer to the offer in [text], with the name only where it starts the utterance (section 8.3).
+    private fun answer(text: String): OfferAnswer? =
+        Requests.read(text, spotted = false)?.let { OfferAnswers.read(text, named = false, it) }
 
     // An app of a scene, as the launcher shows it.
     private data class LauncherApp(override val label: String) : InstalledApp {
@@ -3309,27 +3509,110 @@ internal object CorpusVerdict {
 }
 ```
 
-- [ ] **Step 5: The scripts' corpus test expects the new lines**
+In `EvalHooks.kt`, replace:
 
-In `scripts/tests/Corpus.Tests.ps1`, replace `        $rows.Count | Should -Be 315` with `        $rows.Count | Should -Be 323`, replace `        @($rows | Select-Object -ExpandProperty Id -Unique).Count | Should -Be 315` with `        @($rows | Select-Object -ExpandProperty Id -Unique).Count | Should -Be 323`, and after the line `        @($rows | Where-Object { $_.Group -eq 'dictation' }).Count | Should -Be 5` add:
+```kotlin
+            group?.let { " command=${CorpusVerdict.command(it, expected, heard, labels, contacts)}" }.orEmpty()
+```
+
+with:
+
+```kotlin
+            group?.let { " command=${CorpusVerdict.command(it, expected, heard, labels, contacts)}" }.orEmpty() +
+            group?.let { CorpusVerdict.offer(it, expected, heard, labels) }?.let { " offer=$it" }.orEmpty()
+```
+
+In `scripts/lib/Corpus.ps1`, in `New-EvalTotals`, after `        RightCommands = 0` add:
+
+```powershell
+        Offers = 0
+        RightOffers = 0
+```
+
+in `Add-EvalResult`, after the block that counts `command`:
+
+```powershell
+    if ($Answer.Contains('command') -and $Answer.command -ne '-') {
+        $Totals.Commands++
+        if ($Answer.command -eq '1') { $Totals.RightCommands++ }
+    }
+```
+
+add:
+
+```powershell
+    # The answer of a line of the "Ask Kestrel?" offer (design spec, section 22.7.2) says whether it reads as intended,
+    # apart from the instant commands.
+    if ($Answer.Contains('offer')) {
+        $Totals.Offers++
+        if ($Answer.offer -eq '1') { $Totals.RightOffers++ }
+    }
+```
+
+in `Format-EvalSummary`, after the block:
+
+```powershell
+    if ($Totals.Commands -gt 0) {
+        "Commands that lead to the correct action: $($Totals.RightCommands) of $($Totals.Commands) ($(Format-Percent $Totals.RightCommands $Totals.Commands) %)"
+    }
+```
+
+add:
+
+```powershell
+    if ($Totals.Offers -gt 0) {
+        "Offer lines read as intended: $($Totals.RightOffers) of $($Totals.Offers) ($(Format-Percent $Totals.RightOffers $Totals.Offers) %)"
+    }
+```
+
+and in the comment above `Format-EvalSummary`, replace `# The lines that sum up an evaluation: the word error rate, the requests read as intended, the transcription times` with
+`# The lines that sum up an evaluation: the word error rate, the requests read as intended, the instant commands and the
+# offer's lines that read as intended, the transcription times`.
+
+In `scripts/voice-eval.ps1`, in the header comment, replace `# to the correct action, the word error rates of the dictation and the task lines,` with `# to the correct action, apart from them the share of the "Ask Kestrel?" offer's lines read as intended, the word error
+# rates of the dictation and the task lines,` (and rewrap the comment's next line so that no line passes 120
+characters); after `$wrongCommands = [System.Collections.Generic.List[string]]::new()` add
+`$wrongOffers = [System.Collections.Generic.List[string]]::new()`; after
+`        if ($answer.command -eq '0') { $wrongCommands.Add($row.Id) }` add
+`        if ($answer.offer -eq '0') { $wrongOffers.Add($row.Id) }`; replace `        if ($Show -and ($errors -gt 0 -or $answer.request -eq 'wrong' -or $answer.command -eq '0')) {` with
+`        if ($Show -and ($errors -gt 0 -or $answer.request -eq 'wrong' -or $answer.command -eq '0' -or $answer.offer -eq '0')) {`; and after the line
+`if ($wrongCommands.Count -gt 0) { Write-Host "Lines that did not lead to the correct action: $($wrongCommands -join ', ')" }` add
+`if ($wrongOffers.Count -gt 0) { Write-Host "Offer lines that did not read as intended: $($wrongOffers -join ', ')" }`.
+
+- [ ] **Step 5: The scripts' corpus tests expect the new lines and the offer's share**
+
+In `scripts/tests/Corpus.Tests.ps1`, replace `        $rows.Count | Should -Be 315` with `        $rows.Count | Should -Be 323`, replace `        @($rows | Select-Object -ExpandProperty Id -Unique).Count | Should -Be 315` with `        @($rows | Select-Object -ExpandProperty Id -Unique).Count | Should -Be 323`, replace `        $lines.Count | Should -Be 21` (the scene lines of the repository's `scenes.txt`) with `        $lines.Count | Should -Be 25`, and after the line `        @($rows | Where-Object { $_.Group -eq 'dictation' }).Count | Should -Be 5` add:
 
 ```powershell
         @($rows | Where-Object { $_.Group -eq 'offer' }).Count | Should -Be 4
         @($rows | Where-Object { $_.Group -eq 'offer-answer' }).Count | Should -Be 4
 ```
 
-(The 160 lines for the owner stay 160: the new lines are not marked for him.)
+(The 160 lines for the owner stay 160: the new lines are not marked for him.) After the case `It 'counts the commands that lead to the correct action, and leaves out the other lines'` add:
 
+```powershell
+    It 'counts the offer''s lines apart from the instant commands' {
+        $totals = New-EvalTotals
+        foreach ($offer in '1', '0', '1', '1') {
+            Add-EvalResult -Totals $totals -Answer (ConvertFrom-HookAnswer "words=6 substitutions=0 deletions=0 insertions=0 request=ok read=Other millis=200 seconds=2.0 pss=900 parts=1 twice=0 command=- offer=$offer")
+        }
+        Add-EvalResult -Totals $totals -Answer (ConvertFrom-HookAnswer 'words=2 substitutions=0 deletions=0 insertions=0 request=ok read=Other millis=200 seconds=1.0 pss=900 parts=1 twice=0 command=1')
+
+        $summary = Format-EvalSummary $totals
+        $summary[2] | Should -BeExactly 'Commands that lead to the correct action: 1 of 1 (100.0 %)'
+        $summary[3] | Should -BeExactly 'Offer lines read as intended: 3 of 4 (75.0 %)'
+    }
+```
 - [ ] **Step 6: Run the tests and the scripts' tests**
 
 Run: `scripts\gradle.ps1 :core:commands:test :app:testDebugUnitTest; scripts\gradle.ps1 --stop; scripts\test-scripts.ps1`
-Expected: `BUILD SUCCESSFUL`; `:core:commands` C₀ + 5; `:app` A₀ + 32; `CorpusTest`'s and `CorpusVerdictTest`'s new tests pass; Pester P₀ cases, all passing, and no PSScriptAnalyzer finding.
+Expected: `BUILD SUCCESSFUL`; `:core:commands` C₀ + 5; `:app` A₀ + 34; `CorpusTest`'s and `CorpusVerdictTest`'s new tests pass; Pester P₀ + 1 cases, all passing, among them `counts the offer's lines apart from the instant commands`, and no PSScriptAnalyzer finding.
 
 - [ ] **Step 7: Commit**
 
 ```powershell
-git add corpus/commands.txt corpus/scenes.txt app/src/debug/kotlin/dev/kestrel/app/debug/CorpusVerdict.kt scripts/tests/Corpus.Tests.ps1 core/commands/src/test/kotlin/dev/kestrel/commands/CorpusTest.kt app/src/testDebug/kotlin/dev/kestrel/app/debug/CorpusVerdictTest.kt
-git commit -m "corpus: the phrases that get the 'Ask Kestrel?' offer and the answers in it, with their verdicts (plan 8G)" -m "Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>"
+git add corpus/commands.txt corpus/scenes.txt app/src/debug/kotlin/dev/kestrel/app/debug/CorpusVerdict.kt app/src/debug/kotlin/dev/kestrel/app/debug/EvalHooks.kt scripts/lib/Corpus.ps1 scripts/voice-eval.ps1 scripts/tests/Corpus.Tests.ps1 core/commands/src/test/kotlin/dev/kestrel/commands/CorpusTest.kt app/src/testDebug/kotlin/dev/kestrel/app/debug/CorpusVerdictTest.kt
+git commit -m "corpus: the phrases that get the 'Ask Kestrel?' offer and the answers in it, with their verdicts measured apart from the instant commands (plan 8G)" -m "Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>"
 ```
 
 ---
@@ -3338,11 +3621,11 @@ git commit -m "corpus: the phrases that get the 'Ask Kestrel?' offer and the ans
 
 **Files:**
 - Create: `testapp/src/main/kotlin/dev/kestrel/testapp/SensitiveActivity.kt`, `app/src/androidTest/kotlin/dev/kestrel/app/commands/OfferCommandsTest.kt`, `app/src/androidTest/kotlin/dev/kestrel/app/voice/OfferTest.kt`
-- Modify: `testapp/src/main/AndroidManifest.xml`, `testapp/src/main/res/values/ids_text.xml`
+- Modify: `testapp/src/main/AndroidManifest.xml`, `testapp/src/main/res/values/ids_text.xml`, `app/src/androidTest/kotlin/dev/kestrel/app/commands/AppCommandsTest.kt`
 
 **Interfaces:**
 - Consumes: everything of Tasks 1 to 8; `CommandTests`, `ScreenServiceRule`, `TextFieldTests`, `TestFinger`, `AgentTests`, `ConversationTests`, `VoiceTests` and `ClipMicrophone` (device-test helpers); `CardPresser` (debug); `ScriptedModel` and `graph.roundModels.modelOverride`.
-- Produces: `OfferCommandsTest` (9 tests in `dev.kestrel.app.commands`, which `scripts\command-test.ps1` runs) and `OfferTest` (2 tests in `dev.kestrel.app.voice`, which `scripts\voice-test.ps1` runs). Task 11 runs them.
+- Produces: `OfferCommandsTest` (9 tests in `dev.kestrel.app.commands`, which `scripts\command-test.ps1` runs), `OfferTest` (2 tests in `dev.kestrel.app.voice`, which `scripts\voice-test.ps1` runs), and `AppCommandsTest#anUnnamedOpenWithATaskAfterTheAppsNameIsBareSpeech`, which now expects the offer that its first phrase gets and the end of it that its second phrase brings. Task 11 runs them.
 
 Counts: `:app` device tests 524 + 11 (commands 112 + 9, voice 98 + 2). They run in Task 11; this task compiles them.
 
@@ -3475,6 +3758,7 @@ Create `app/src/androidTest/kotlin/dev/kestrel/app/commands/OfferCommandsTest.kt
 ```kotlin
 package dev.kestrel.app.commands
 
+import android.os.SystemClock
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.kestrel.agent.EndReason
@@ -3490,6 +3774,7 @@ import dev.kestrel.app.conversation.InputIds
 import dev.kestrel.app.debug.CardPress
 import dev.kestrel.app.debug.CardPresser
 import dev.kestrel.app.orchestrator.OfferNote
+import dev.kestrel.app.orchestrator.OfferRules
 import dev.kestrel.app.screen.ScreenServiceRule
 import dev.kestrel.app.screen.TestFinger
 import dev.kestrel.app.voice.VoiceTests
@@ -3581,19 +3866,24 @@ class OfferCommandsTest {
     }
 
     // The ambient case: the phrase and then an unnamed "yes", as a TV says them, give no request, no conversation, no
-    // record and so no allowance, and the offer times out.
+    // record and so no allowance, and the offer times out at its one deadline, 8 s after it showed: the "yes", late in
+    // its time, does not give it more.
     @Test
     fun anAmbientPhraseAndAnUnnamedYesStartNothingAndTheOfferTimesOut() {
         val before = graph.conversations.view.value.command
         offer()
+        val seen = SystemClock.uptimeMillis()
+        Thread.sleep(5_000)
 
         CommandTests.send("yes")
 
-        check(VoiceTests.waitUntil(3_000) { screen.session.feedbackText?.startsWith("Say 'Kestrel, yes' or tap Ask.") == true }) {
+        check(VoiceTests.waitUntil(2_000) { screen.session.feedbackText?.startsWith("Say 'Kestrel, yes' or tap Ask.") == true }) {
             "The bar did not ask for the name"
         }
         assertNotNull("The unnamed yes ended the offer", graph.listening.state.value.offer)
         check(VoiceTests.waitUntil(12_000) { graph.listening.state.value.offer == null }) { "The offer did not time out" }
+        val stood = SystemClock.uptimeMillis() - seen
+        assertTrue("The offer stood $stood ms after it was seen, past its deadline", stood <= OfferRules.MILLIS + DEADLINE_SLACK_MILLIS)
         val view = graph.conversations.view.value
         assertNull("A conversation opened", view.id)
         assertEquals("A command started", before, view.command)
@@ -3700,7 +3990,7 @@ class OfferCommandsTest {
             screen.shell("am start -W -a android.settings.SETTINGS")
             check(VoiceTests.waitUntil(5_000) { graph.commands.focus().front == SETTINGS }) { "Settings did not come to the front" }
             runBlocking { graph.settings.set(SettingKeys.AGENT_FREE_APPS, stored.copy(added = stored.added + ScreenServiceRule.FIXTURES)) }
-            check(VoiceTests.waitUntil(5_000) { ScreenServiceRule.FIXTURES in graph.listening.state.value.agentFree }) { "The list did not reach the rules" }
+            check(VoiceTests.waitUntil(5_000) { graph.listening.state.value.agentFree.isAgentFree(ScreenServiceRule.FIXTURES) }) { "The list did not reach the rules" }
             offer(stage = false)
 
             screen.open("CommandsActivity", "Commands fixture")
@@ -3792,22 +4082,63 @@ class OfferCommandsTest {
     private companion object {
         const val PHRASE = "Open Gmail and find emails from Turkish Airlines"
         const val SETTINGS = "com.android.settings"
+
+        // How much later than its deadline the test may see an offer end: the polls of waitUntil and the step to the state.
+        const val DEADLINE_SLACK_MILLIS = 1_500L
     }
 }
 ```
 
-- [ ] **Step 3: The offer with Kestrel's real engines**
+- [ ] **Step 3: The existing test whose phrase now gets an offer**
+
+`AppCommandsTest#anUnnamedOpenWithATaskAfterTheAppsNameIsBareSpeech` says "open Clock and set an alarm for seven" and
+then "open Clock and reply" without the name. Clock is installed, so the first is an app and a task: its bare speech
+acts on nothing on the commands fixture, and it gets the offer. The second is another utterance, which ends that offer
+(`OfferNote.ENDED`) and is routed as without it: bare speech again, whose own offer the 10 s pause keeps back. The test
+still passed without a change, but it would no longer say what happens, so it now checks exactly that. In
+`AppCommandsTest.kt`, add the import `org.junit.Assert.assertNull` in its sorted place, and replace:
+
+```kotlin
+    @Test
+    fun anUnnamedOpenWithATaskAfterTheAppsNameIsBareSpeech() {
+        assertBareSpeech("open Clock and set an alarm for seven")
+        assertBareSpeech("open Clock and reply")
+    }
+```
+
+with:
+
+```kotlin
+    // Without the name, an "open" of an installed app with a task after it is bare speech, which acts on nothing here, so
+    // it gets the "Ask Kestrel?" offer (design spec, section 22.7.2). The next phrase, another utterance, ends that offer
+    // and is bare speech too, whose own offer the 10 s pause keeps back.
+    @Test
+    fun anUnnamedOpenWithATaskAfterTheAppsNameIsBareSpeech() {
+        val state = CommandTests.graph.listening.state
+        assertBareSpeech("open Clock and set an alarm for seven")
+        check(VoiceTests.waitUntil(5_000) { state.value.offer != null }) { "The phrase got no offer" }
+        val first = checkNotNull(state.value.offer).number
+
+        assertBareSpeech("open Clock and reply")
+
+        assertNull("The second phrase got an offer", state.value.offer)
+        assertEquals("The second phrase did not end the first offer", first, state.value.offerPause)
+    }
+```
+- [ ] **Step 4: The offer with Kestrel's real engines**
 
 Create `app/src/androidTest/kotlin/dev/kestrel/app/voice/OfferTest.kt`:
 
 ```kotlin
 package dev.kestrel.app.voice
 
+import android.os.SystemClock
 import androidx.test.core.app.ActivityScenario
 import dev.kestrel.app.MainActivity
 import dev.kestrel.app.conversation.ConversationTests
 import dev.kestrel.app.debug.ClipMicrophone
 import dev.kestrel.app.orchestrator.OfferNote
+import dev.kestrel.app.orchestrator.OfferRules
 import dev.kestrel.conversation.model.InputChannel
 import dev.kestrel.voice.SAMPLE_RATE
 import dev.kestrel.voice.models.Engine
@@ -3815,13 +4146,14 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 
 /**
  * The "Ask Kestrel?" offer with the real engines, on Kestrel's own voice played through a stand-in microphone (design
- * spec, sections 22.7.2 and 22.7.4): an unnamed phrase and an unnamed "yes", as from a TV, start nothing, and "Kestrel,
- * yes" gives the phrase to the conversation as a spoken command. A test build runs no task without a test script, so the
+ * spec, sections 22.7.2 and 22.7.4): an unnamed phrase and an unnamed "yes", as from a TV, start nothing, and the offer
+ * ends at its one deadline, however long the recogniser takes for the "yes"; "Kestrel, yes" gives the phrase to the conversation as a spoken command. A test build runs no task without a test script, so the
  * command ends at once with a spoken sentence that says so (design D28 of sub-project 5).
  */
 class OfferTest {
@@ -3851,9 +4183,12 @@ class OfferTest {
         start()
 
         offer(phrase)
+        val seen = SystemClock.uptimeMillis()
         clip.play(yes)
 
         check(VoiceTests.waitUntil(30_000) { listening.state.value.offer == null }) { "The offer did not end" }
+        val stood = SystemClock.uptimeMillis() - seen
+        assertTrue("The offer stood $stood ms after it was seen, past its deadline", stood <= OfferRules.MILLIS + DEADLINE_SLACK_MILLIS)
         assertEquals(before, graph.conversations.view.value.command)
         assertNull(graph.conversations.view.value.id)
         assertEquals(0, runBlocking { graph.logs.network() }.count { it.timestampMillis >= started })
@@ -3907,19 +4242,22 @@ class OfferTest {
 
     private companion object {
         const val PLAYS = 3
+
+        // How much later than its deadline the test may see an offer end: the polls of waitUntil and the step to the state.
+        const val DEADLINE_SLACK_MILLIS = 1_500L
     }
 }
 ```
 
-- [ ] **Step 4: Build the APKs**
+- [ ] **Step 5: Build the APKs**
 
 Run: `scripts\gradle.ps1 :app:assembleDebug :app:assembleDebugAndroidTest :testapp:assembleDebug :app:lintDebug; scripts\gradle.ps1 --stop`
 Expected: `BUILD SUCCESSFUL` and no new lint finding; `git grep -c -E "^\s*@Test\b" -- app/src/androidTest` sums to 535 (commands 121, voice 100).
 
-- [ ] **Step 5: Commit**
+- [ ] **Step 6: Commit**
 
 ```powershell
-git add testapp/src/main/kotlin/dev/kestrel/testapp/SensitiveActivity.kt testapp/src/main/AndroidManifest.xml testapp/src/main/res/values/ids_text.xml app/src/androidTest/kotlin/dev/kestrel/app/commands/OfferCommandsTest.kt app/src/androidTest/kotlin/dev/kestrel/app/voice/OfferTest.kt
+git add testapp/src/main/kotlin/dev/kestrel/testapp/SensitiveActivity.kt testapp/src/main/AndroidManifest.xml testapp/src/main/res/values/ids_text.xml app/src/androidTest/kotlin/dev/kestrel/app/commands/OfferCommandsTest.kt app/src/androidTest/kotlin/dev/kestrel/app/voice/OfferTest.kt app/src/androidTest/kotlin/dev/kestrel/app/commands/AppCommandsTest.kt
 git commit -m "test(app): the 'Ask Kestrel?' offer on the device, the ambient case and the sensitive fields included, and with the real engines (plan 8G)" -m "Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>"
 ```
 
@@ -3928,7 +4266,7 @@ git commit -m "test(app): the 'Ask Kestrel?' offer on the device, the ambient ca
 ### Task 10: The spec and the docs
 
 **Files:**
-- Modify: `docs/superpowers/specs/2026-11-12-kestrel-design.md` (9.7, 16.4, 22.7.3, Appendix A's test map), `docs/instant-commands.md`, `docs/testing.md`
+- Modify: `docs/superpowers/specs/2026-11-12-kestrel-design.md` (9.7, 16.4, 18.8's rows of 8C and 8G, 22.7.1, 22.7.3, Appendix A's test map), `docs/instant-commands.md`, `docs/testing.md`
 
 **Interfaces:**
 - Consumes: the names of Tasks 1 to 9.
@@ -3938,7 +4276,7 @@ Counts: none.
 - [ ] **Step 1: Check what plan 8.0 wrote already**
 
 Run: `foreach ($p in 'after the owner accepts an "Ask Kestrel?" offer with his name or the card''s button', 'gets the "Ask Kestrel?" offer (section 22.7.2)', 'the other is an "Ask Kestrel?" offer', 'while an "Ask Kestrel?" offer stands', '"Offer to ask Kestrel" (on by default, section 22.7.2)', 'An unnamed "open" phrase that is clearly a task gets the "Ask Kestrel?" offer') { "$((Select-String -Path docs\superpowers\specs\2026-11-12-kestrel-design.md -SimpleMatch -Pattern $p).Count) $p" }`
-Expected: each line starts with `1` (sections 9.5, 8.3, 12.1, 8.9, 15 and Appendix A carry the offer since plan 8.0). A `0`: stop and ask the controller.
+Expected: the first five lines start with `1` (sections 9.5, 8.3, 12.1, 8.9 and 15 carry the offer since plan 8.0), and the last with `2` (Appendix A's row of "Open [app]" and its paragraph after the table). Any other number: stop and ask the controller.
 
 - [ ] **Step 2: Section 9.7, the private field**
 
@@ -3977,10 +4315,34 @@ speech that is no command must stay bare speech, and dictation must type the sam
 with:
 
 ```markdown
-speech that is no command must stay bare speech, and dictation must type the same words and punctuation marks; a line of the group `offer` must stay a `TaskPhrase` of its text's kind, with its scene's labels as the launcher's apps, and a line of the group `offer-answer` must give the offer the same answer.
+speech that is no command must stay bare speech, and dictation must type the same words and punctuation marks; a line of the group `offer` must stay a `TaskPhrase` of its text's kind, with its scene's labels as the launcher's apps, and a line of the group `offer-answer` must give the offer the same answer. The offer's lines are no instant commands: the evaluation reports their share as its own line ("Offer lines read as intended"), apart from the share of commands that lead to the correct action.
 ```
 
-- [ ] **Step 4: Section 22.7.3, the names that the code uses**
+- [ ] **Step 4: The conversation screen's menu belongs to 8C (18.8 and 22.7.1)**
+
+18.8 gives plan 8G "the conversation screen's menu", but the menu's one new entry is "Customizations" (22.7.1), which
+opens the Customizations screen that plan 8C builds; 8G adds nothing to the menu, and 8G may run before 8C, so the entry
+cannot be 8G's. In `docs/superpowers/specs/2026-11-12-kestrel-design.md`, in 18.8's row of 8G, replace
+`the corpus's new lines; the spec's text of 8.3, 9.5 and 12.1; the conversation screen's menu |` with
+`the corpus's new lines; the spec's text of 8.3, 9.5 and 12.1 |`; in the row of 8C, replace
+``the Customizations screen with Instructions and Review (its window with `FLAG_SECURE`);`` with
+``the Customizations screen with Instructions and Review (its window with `FLAG_SECURE`), and the conversation screen's menu entry "Customizations" that opens it (22.7.1);``;
+and in 22.7.1, replace:
+
+```markdown
+- **The conversation screen** stays the launcher. Its menu gains "Customizations", its top bar the model picker (22.2.6), its text field the `/` list (22.6.3), and its transcript the steps (22.2).
+```
+
+with:
+
+```markdown
+- **The conversation screen** stays the launcher. Its menu gains "Customizations" (with the screen, plan 8C), its top bar the model picker (22.2.6), its text field the `/` list (22.6.3), and its transcript the steps (22.2).
+```
+
+Run: `foreach ($p in 'the spec''s text of 8.3, 9.5 and 12.1; the conversation screen''s menu', 'the conversation screen''s menu entry "Customizations" that opens it (22.7.1)', 'Its menu gains "Customizations" (with the screen, plan 8C)') { "$((Select-String -Path docs\superpowers\specs\2026-11-12-kestrel-design.md -SimpleMatch -Pattern $p).Count) $p" }`
+Expected: the counts `0`, `1` and `1`.
+
+- [ ] **Step 5: Section 22.7.3, the names that the code uses**
 
 Replace:
 
@@ -3995,7 +4357,7 @@ with:
 - In the code (plan 8G): `InstantRouting.route` returns a `Route`, an instant command or a `TaskPhrase`; the offer's state, exclusions, ends and pause are `OfferRules` beside `Rules`, the answers `OfferAnswers`, and the rules read what has the focus once per event as `InputFocus`, whose `privateInput` comes from `SensitiveInput` in `:core:safety`, the definition that the credentials rule of section 12.2 reads too. A settled screen while an offer stands, the agent-free list and other apps' audio reach the rules as events. The activity log's entries are "Ask Kestrel offer: shown", "accepted", "dismissed", "ended" and "timed out".
 ```
 
-- [ ] **Step 5: Appendix A's map of the device tests**
+- [ ] **Step 6: Appendix A's map of the device tests**
 
 Replace:
 
@@ -4009,7 +4371,7 @@ with:
 | General | Open [app]; Open apps; Open work [app] | `AppCommandsTest`; `SystemCommandsTest#openAppsShowsTheListOfAllApps`; `TextCommandsTest#anOpenSentenceThatNamesNoAppIsDictatedAndStartsNoGoal` and `#inAPhoneNumberFieldANearMissOfAnAppsNameOpensTheApp`; the "Ask Kestrel?" offer: `OfferCommandsTest`, and `OfferTest` with the real engines; `InstantRoutingTest`, `OpenAppsTest`, `OpenRoutingTest`, `OfferRulesTest`, `OfferAnswersTest`, `AppCatalogTest` and `TextFieldsTest` (JVM) |
 ```
 
-- [ ] **Step 6: The owner's docs**
+- [ ] **Step 7: The owner's docs**
 
 In `docs/instant-commands.md`, replace:
 
@@ -4020,7 +4382,7 @@ Kestrel ignores other speech without a word, because it may be meant for someone
 with:
 
 ```markdown
-Kestrel ignores other speech without a word, because it may be meant for someone else; this includes an "open" phrase that names no installed app. When such a phrase is clearly a task, such as "Open Gmail and find emails from Turkish Airlines" or "Open the email from Turkish Airlines", Kestrel shows "Ask Kestrel?" with your words on the feedback bar and a card for 8 seconds: tap **Ask** or say "Kestrel, yes" (or "Kestrel, ask") to give the task to Kestrel's agent, as if you had said "Kestrel" first; say "no" or tap **Dismiss** to drop it. A "yes" without the name never asks, so that a TV or another person cannot start a task, and while another app plays audio only **Ask** counts. Nothing leaves the phone before you accept. No offer comes while you dictate, while a text field has the keyboard up, while a password, card or other private field has the focus, while a goal runs, or in an agent-free app, and after an offer that you did not accept the next one waits 10 seconds. The switch "Offer to ask Kestrel" on the settings page "Listening and activation" turns it off.
+Kestrel ignores other speech without a word, because it may be meant for someone else; this includes an "open" phrase that names no installed app. When such a phrase is clearly a task, such as "Open Gmail and find emails from Turkish Airlines" or "Open the email from Turkish Airlines", Kestrel shows "Ask Kestrel?" with your words on the feedback bar and a card for 8 seconds: tap **Ask** or say "Kestrel, yes" (or "Kestrel, ask") in one go to give the task to Kestrel's agent, as if you had said "Kestrel" first; say "no" or tap **Dismiss** to drop it. A "yes" without the name never asks, so that a TV or another person cannot start a task, and while another app plays audio only **Ask** counts. Nothing leaves the phone before you accept. No offer comes while you dictate, while a text field has the keyboard up, while a password, card or other private field has the focus, while a goal runs, or in an agent-free app, and after an offer that you did not accept the next one waits 10 seconds. The switch "Offer to ask Kestrel" on the settings page "Listening and activation" turns it off.
 ```
 
 In `docs/testing.md`, replace:
@@ -4035,11 +4397,11 @@ with:
 about 323 English utterances, none of them private, among them the instant commands, speech that must stay bare, dictation, and the phrases that get the "Ask Kestrel?" offer with the answers in it,
 ```
 
-- [ ] **Step 7: Commit**
+- [ ] **Step 8: Commit**
 
 ```powershell
 git add docs/superpowers/specs/2026-11-12-kestrel-design.md docs/instant-commands.md docs/testing.md
-git commit -m "docs: the 'Ask Kestrel?' offer in the spec's 9.7, 16.4, 22.7.3 and Appendix A, and in the owner's docs (plan 8G)" -m "Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>"
+git commit -m "docs: the 'Ask Kestrel?' offer in the spec's 9.7, 16.4, 22.7.3 and Appendix A, the menu's entry with 8C in 18.8 and 22.7.1, and the owner's docs (plan 8G)" -m "Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>"
 ```
 
 ---
@@ -4054,7 +4416,7 @@ This task runs on kestrel-api37 only, and calls no provider. It runs every suite
 **Interfaces:**
 - Consumes: everything of Tasks 1 to 10; `scripts\cold-boot.ps1`, `scripts\install.ps1`, `scripts\command-test.ps1`, `scripts\voice-test.ps1`, `scripts\connected-test.ps1`, `scripts\eval.ps1` (never with `--live`), `scripts\hook.ps1`; `scripts\lib\Kestrel.ps1`'s `Assert-TestDevice`, `Test-KestrelAvdAnswer`, `Get-EmulatorWindowType` and `Connect-AccessibilityService`, and `scripts\lib\DeviceGuard.ps1`'s `Get-OwnerDataState`, `Compare-OwnerData` and `Format-OwnerDataState`.
 
-Counts: none new; this task runs everything: `:core:commands` C₀ + 5, `:core:safety` S₀ + 2, `:core:screen` R₀, `:app` JVM A₀ + 32, Pester P₀, `:app`'s device tests 535 (commands 121, voice 100, others 314).
+Counts: none new; this task runs everything: `:core:commands` C₀ + 5, `:core:safety` S₀ + 2, `:core:screen` R₀, `:app` JVM A₀ + 34, Pester P₀ + 1, `:app`'s device tests 535 (commands 121, voice 100, others 314).
 
 **How the task runs.** kestrel-api37 holds the owner's own Google account and Kestrel's Copilot profile, which cannot be made again without the owner. The agent follows these rules and the steps exactly:
 - Only kestrel-api37: every command names `-s emulator-5554` (or the serial that `scripts\start-emulator.ps1` printed, when the controller's brief gives another) and starts with the emulator's exact check. No command goes to any other device.
@@ -4068,7 +4430,7 @@ Counts: none new; this task runs everything: `:core:commands` C₀ + 5, `:core:s
 - [ ] **Step 1: Every JVM test, lint, the audit, the APKs and the scripts' tests**
 
 Run: `scripts\gradle.ps1 :build-logic:convention:check :repositories:check check kestrelAudit :app:assembleDebugAndroidTest :testapp:assembleDebug; scripts\gradle.ps1 --stop; scripts\test-scripts.ps1`
-Expected: `BUILD SUCCESSFUL` with `:core:commands` C₀ + 5, `:core:safety` S₀ + 2, `:core:screen` R₀ and `:app` A₀ + 32 tests, all passing, and the other modules as at the start; then Pester P₀ in PowerShell 7 and no PSScriptAnalyzer finding.
+Expected: `BUILD SUCCESSFUL` with `:core:commands` C₀ + 5, `:core:safety` S₀ + 2, `:core:screen` R₀ and `:app` A₀ + 34 tests, all passing, and the other modules as at the start; then Pester P₀ + 1 in PowerShell 7 and no PSScriptAnalyzer finding.
 
 - [ ] **Step 2: The base**
 
@@ -4083,7 +4445,7 @@ Expected: a `Success` line of `adb install` and `exit: 0` twice; `commit=<the HE
 - [ ] **Step 4: The instant commands, the offer's tests among them**
 
 Run, after the cold boot: `. scripts\lib\Kestrel.ps1; Use-KestrelToolchain; if (-not (Test-KestrelAvdAnswer @(& (Get-Adb) -s emulator-5554 emu avd name))) { Write-Error 'emulator-5554 is not kestrel-api37' -ErrorAction Stop }; scripts\command-test.ps1 -Serial emulator-5554; "exit: $LASTEXITCODE"; scripts\gradle.ps1 --stop`
-Expected: `exit: 0`; 121 run, 0 failed, 0 skipped, among them the nine of `OfferCommandsTest`: the owner's phrase with the bar, the card, no network entry and "Kestrel, yes"; Ask; the ambient case; the four ends; dictation, the password field and the open goal; the sensitive fields with the keyboard hidden; the field that turns sensitive; the agent-free app; and the media fixture. The agent-free test puts the list back itself; command-test.ps1 puts back the device's state. Then the data check.
+Expected: `exit: 0`; 121 run, 0 failed, 0 skipped, among them `AppCommandsTest#anUnnamedOpenWithATaskAfterTheAppsNameIsBareSpeech` with its offer and its end, and the nine of `OfferCommandsTest`: the owner's phrase with the bar, the card, no network entry and "Kestrel, yes"; Ask; the ambient case, which ends at its deadline; the four ends; dictation, the password field and the open goal; the sensitive fields with the keyboard hidden; the field that turns sensitive; the agent-free app; and the media fixture. The agent-free test puts the list back itself; command-test.ps1 puts back the device's state. Then the data check.
 
 - [ ] **Step 5: The voice tests, the offer's among them**
 
@@ -4113,7 +4475,7 @@ Write into the report, under "## Ledger lines": the commit of the run; the JVM c
 
 ## Counts at the end of this plan
 
-From the counts measured at the start (C₀, S₀, R₀, A₀, P₀; at `586ef583` the sources hold 187, 165, 116 and 960 `@Test` annotations): `:core:commands` C₀ + 5 (192 annotations: `InstantRoutingTest` 3, `OpenAppsTest` 1, `CorpusTest` 1); `:core:safety` S₀ + 2 (167: `SensitiveInputTest` 2); `:core:screen` R₀ (116); `:app` JVM A₀ + 32 (992: `FocusReadingTest` 3, `ListeningTest` 3, `OfferRulesTest` 17, `OfferAnswersTest` 2, `OrchestratorTest` 1, `OwnerCardTest` 1, `CardDeskTest` 1, `CardOffersTest` 2, `OtherAudioUsagesTest` 1, `CorpusVerdictTest` 1); Pester P₀ (the same cases, with the corpus's new counts); `:app`'s device tests 524 + 11 = 535 (`OfferCommandsTest` 9 in `dev.kestrel.app.commands`, which then has 121; `OfferTest` 2 in `dev.kestrel.app.voice`, which then has 100).
+From the counts measured at the start (C₀, S₀, R₀, A₀, P₀; at `586ef583` the sources hold 187, 165, 116 and 960 `@Test` annotations): `:core:commands` C₀ + 5 (192 annotations: `InstantRoutingTest` 3, `OpenAppsTest` 1, `CorpusTest` 1); `:core:safety` S₀ + 2 (167: `SensitiveInputTest` 2); `:core:screen` R₀ (116); `:app` JVM A₀ + 34 (994: `FocusReadingTest` 3, `ListeningTest` 3, `OfferRulesTest` 19, `OfferAnswersTest` 2, `OrchestratorTest` 1, `OwnerCardTest` 1, `CardDeskTest` 1, `CardOffersTest` 2, `OtherAudioUsagesTest` 1, `CorpusVerdictTest` 1); Pester P₀ + 1 (`Corpus.Tests.ps1`'s case of the offer's share; the other cases with the corpus's new counts); `:app`'s device tests 524 + 11 = 535 (`OfferCommandsTest` 9 in `dev.kestrel.app.commands`, which then has 121; `OfferTest` 2 in `dev.kestrel.app.voice`, which then has 100; `AppCommandsTest`'s changed test keeps its count).
 
 ## Self-review
 
@@ -4122,13 +4484,13 @@ From the counts measured at the start (C₀, S₀, R₀, A₀, P₀; at `586ef58
   - The exclusions: a sensitive field of the three categories with or without the keyboard and dictation (`privateInput` widened, Tasks 2 and 3), dictation also in a phone number field (`InputFocus.dictating`), a text field with the keyboard, the strict bare label (the bare speech's own result, Task 4), a goal in any phase, an instant command or a question of Kestrel's or its own request, paused, a call, the screen off or locked, a blocked microphone, an agent-free app and Kestrel's own screen, the 10 s pause, and the switch: `OfferRules.exclusion` (Task 4), with `OfferRulesTest#everyExclusionAtTheRouteLeavesThePhraseBareSpeechWithoutAnOffer`.
   - The three checks: `startCommand`, `commandEnded` and `accept` (Task 4), with a test for each; the end at a change: `OfferRules.endIfExcluded` after every step and `Event.ScreenSettled`, `Event.AgentFree` and the mode, screen, call, microphone, goal, question and switch events (Tasks 4 and 6).
   - What the owner sees: the bar's text with its seconds and the card with Ask and Dismiss through `CardDesk`, with `filterTouchesWhenObscured` as every card has it; the private-input rule on both (Listening's countdown and `ShowOffer`); no speech (Tasks 4 and 5).
-  - 8 s as a fixed constant, and an answer that started may finish (Task 4).
-  - What accepts it: Ask, or "Kestrel, yes" or "Kestrel, ask" with polite words; never an unnamed "yes", which says "Say 'Kestrel, yes' or tap Ask."; only the button while media or game audio plays (Tasks 4, 5 and 6).
+  - 8 s as a fixed constant from the moment that the offer showed: one deadline (`Offer.deadline`, on `EventReading.now`'s clock) that the timer, the bar's seconds and every answer read, which nothing moves; an answer that started before it may finish, and a transcript or a silence after it ends the offer as timed out (Task 4: `theOfferHasOneDeadlineEightSecondsAfterItShowed`, `anAnswerThatStartedInTimeMayFinishAndNothingMovesTheDeadline`, the Orchestrator's and Listening's tests; Task 9: the ambient command test and `OfferTest` assert the end within the deadline).
+  - What accepts it: Ask, or "Kestrel, yes" or "Kestrel, ask" with polite words, the name read by the same `AnswerWords` as the conversation's answers; never an unnamed "yes", which says "Say 'Kestrel, yes' or tap Ask.", nor "Yes, Kestrel.", nor "Kestrel" and then "yes" (`kestrelAloneEndsTheOfferAndTheYesAfterItIsACommandOfItsOwn`); only the button while media or game audio plays (Tasks 4, 5 and 6).
   - What ends it: no, dismiss, cancel, stop; Dismiss; the timeout; a touch elsewhere (the card's own outside touch); an exclusion; another utterance, routed as without the offer; the screen off, a call, a blocked microphone (Tasks 4 and 5).
   - The acceptance as a spoken command whose request is the phrase, on the voice channel, so that the allowance, the spoken replies and the follow-up window are those of any spoken command (Task 4).
   - Nothing kept or sent before the acceptance, and the activity log's five notes without words (Tasks 4 and 5; `noTextFormShowsTheWords`, and the network log's check in Task 9).
-  - The switch on "Listening and activation" (Task 7); the corpus's lines and their verdicts (Task 8); the JVM, device and voice tests of section 22.7.4 (Tasks 1, 4, 8 and 9); the spec's sections 8.3, 9.5 and 12.1, checked (Task 10).
+  - The switch on "Listening and activation" (Task 7); the corpus's lines and their verdicts, reported apart from the instant commands' share (Task 8); the JVM, device and voice tests of section 22.7.4 (Tasks 1, 4, 8 and 9), and the existing device test whose phrase now gets an offer (`AppCommandsTest`, Task 9); the spec's sections 8.3, 9.5 and 12.1, checked, and 18.8's rows with the menu's entry moved to 8C (Task 10).
 - **The device tests that the brief names:** the ambient phrase and "yes" with no request, conversation, record or allowance (`anAmbientPhraseAndAnUnnamedYesStartNothingAndTheOfferTimesOut`, and `OfferTest#anUnnamedPhraseAndAnUnnamedYesStartNothing` with the real engines); the password field with the focus and the keyboard hidden (`aSensitiveFieldWithTheFocusAndTheKeyboardHiddenGivesNoOffer`, also the card and data-sensitive fields); a field that turns sensitive while an offer waits (`aFieldThatBecomesAPasswordFieldOrGetsTheFocusEndsTheOfferAndItsWordsGo`); the network log empty before the yes (`theOwnersPhraseShowsTheBarAndTheCardWithoutARequestAndKestrelYesStartsAGoalWithIt`).
-- **8G stands alone:** it needs plan 8.0 only, adds no database version, touches none of 8A to 8F's files but `CardDesk`'s card types and the listening page, and ends green on kestrel-api37 with the dry suite unchanged (Task 11). The conversation screen's menu is left to plan 8C (Decisions).
-- **Names are consistent:** `Route`, `Route.Instant`, `TaskPhrase` with `Kind.APP_AND_TASK` and `Kind.NO_APP`; `InputFocus`, `InputReading`; `SensitiveInput`, `SensitiveKind`; `Offer`, `OfferNote`, `OfferBar`, `OfferExclusion`, `OfferRules`, `OfferAnswers`, `OfferAnswer`; `Work.OFFERING`; `Event.OfferTimedOut`, `OfferAnswered`, `OfferTouched`, `OfferPauseEnded`, `ScreenSettled`, `OtherAudio`, `AgentFree`; `Effect.ShowOffer`, `EndOffer`, `NoteOffer`, `TimeOffer`, `TimeOfferPause`; `Feedback.Offer`; `BarOwner.Offer`; `OfferCards`, `CardOffers`, `OwnCardKeys`; `CardChoice.Ask`, `Dismiss`, `Elsewhere`; `CardQuestion.outsideTouch`, `CardEnd.TouchedOutside`; `ScreenSession.settled`; `OtherAudioUsages`, `OtherAudioWatch`; `ListeningOptions.offerToAsk`; `FocusReading`.
+- **8G stands alone:** it needs plan 8.0 only, adds no database version, touches none of 8A to 8F's files but `CardDesk`'s card types and the listening page, and ends green on kestrel-api37 with the dry suite unchanged (Task 11). The conversation screen's menu is left to plan 8C, and Task 10 says so in 18.8's rows of 8C and 8G and in 22.7.1.
+- **Names are consistent:** `Route`, `Route.Instant`, `TaskPhrase` with `Kind.APP_AND_TASK` and `Kind.NO_APP`; `InputFocus`, `EventReading`; `SensitiveInput`, `SensitiveKind`; `Offer`, `OfferNote`, `OfferBar`, `OfferExclusion`, `OfferRules`, `OfferAnswers`, `OfferAnswer`, `AnswerWords`; `Offer.deadline`, `EventReading.now`, `Feedback.Offer.millisLeft`, `OfferRules.secondsLeft`; `Work.OFFERING`; `Event.OfferTimedOut`, `OfferAnswered`, `OfferTouched`, `OfferPauseEnded`, `ScreenSettled`, `OtherAudio`, `AgentFree`; `Effect.ShowOffer`, `EndOffer`, `NoteOffer`, `TimeOffer`, `TimeOfferPause`; `Feedback.Offer`; `BarOwner.Offer`; `OfferCards`, `CardOffers`, `OwnCardKeys`; `CardChoice.Ask`, `Dismiss`, `Elsewhere`; `CardQuestion.outsideTouch`, `CardEnd.TouchedOutside`; `ScreenSession.settled`; `OtherAudioUsages`, `OtherAudioWatch`; `ListeningOptions.offerToAsk`; `FocusReading`.
 - **No placeholder** is left but the values that only a run gives (the counts measured at the start, the mode and the accessibility setting of Task 11's Step 2), each named where it is read.
