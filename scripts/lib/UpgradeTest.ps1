@@ -1,6 +1,6 @@
 # The parts of scripts\upgrade-test.ps1, the upgrade test of a release (docs\release-checklist.md, step 14; plan R2), that
 # need no device: the disposable AVD's name and files, the stub model server and its record, an APK's version and
-# signer, what the screens show, and the comparison of the data before and after the update. Dot-source
+# signer, what the screens show, among them the add flow's pages and fields, and the comparison of the data before and after the update. Dot-source
 # scripts\lib\Kestrel.ps1 first.
 
 # The AVD that the test makes from kestrel-api37's system image and deletes afterwards. Release-signed APKs go only
@@ -135,6 +135,60 @@ function Get-UpgradeModelsText { "Lightweight: $UpgradeTestModel. Versatile: $Up
 # The test profile's title on the Providers page: its name, which is the provider's label, and the default mark, as
 # ProvidersPage writes the title of the default profile in v1.0.0 and in 1.1.0.
 function Get-UpgradeProfileTitle { 'vLLM (default)' }
+
+# The texts of the add flow's pages for the test profile, as AddProfile in ProvidersPage.kt shows them in v1.0.0 and in
+# 1.1.0: the search field of the provider list (ChooseProvider), the question of the sign-in method page (ChooseMethod),
+# whose one card for vLLM is 'Server address', and the labels of the two fields of the address form (EnterAndCheck).
+# The text 'Server address' alone tells no page: it is the method card's text, and on the form both the heading above
+# the address field and that field's label.
+$UpgradeTestSearchLabel = 'Search providers'
+$UpgradeTestMethodQuestion = 'How do you want to sign in to vLLM?'
+$UpgradeTestMethodCard = 'Server address'
+$UpgradeTestAddressLabel = 'Server address'
+$UpgradeTestKeyLabel = 'Key (optional)'
+
+# The editable field of a 'uiautomator dump' that $Label names: a node of the class android.widget.EditText, as which
+# uiautomator shows Compose's OutlinedTextField, whose own hint is $Label or that holds a node whose whole text is $Label,
+# its label. A text outside such a node, as a heading or a card, names no field. Returns the field's centre (X and Y),
+# whether it has the focus (Focused) and the text that it holds (Text); $null when no field has that label, or when the
+# dump is not XML. A dump can hold the owner's notifications, so this only searches it and never prints it.
+function Find-UpgradeField([string]$Dump, [string]$Label) {
+    $xml = New-Object System.Xml.XmlDocument
+    try { $xml.LoadXml($Dump) } catch { return $null }
+    foreach ($field in @($xml.SelectNodes("//node[@class='android.widget.EditText']"))) {
+        $labelled = $field.GetAttribute('hint') -ceq $Label -or
+            @($field.SelectNodes('.//node') | Where-Object { $_.GetAttribute('text') -ceq $Label }).Count -gt 0
+        if ($labelled -and $field.GetAttribute('bounds') -match '^\[(\d+),(\d+)\]\[(\d+),(\d+)\]$') {
+            return [pscustomobject]@{
+                X = [int][math]::Floor(([int]$Matches[1] + [int]$Matches[3]) / 2)
+                Y = [int][math]::Floor(([int]$Matches[2] + [int]$Matches[4]) / 2)
+                Focused = $field.GetAttribute('focused') -eq 'true'
+                Text = $field.GetAttribute('text')
+            }
+        }
+    }
+    $null
+}
+
+# The page of the add flow that a 'uiautomator dump' shows: 'form', the address form, by its two fields; 'method', the
+# sign-in method page, by its question and its card 'Server address'; 'provider', the provider list, by its search
+# field; or 'unknown'.
+function Get-UpgradeAddPage([string]$Dump) {
+    if ((Find-UpgradeField $Dump $UpgradeTestAddressLabel) -and (Find-UpgradeField $Dump $UpgradeTestKeyLabel)) { 'form' }
+    elseif ((Find-UiNode -Dump $Dump -Text $UpgradeTestMethodQuestion) -and (Find-UiNode -Dump $Dump -Text $UpgradeTestMethodCard)) { 'method' }
+    elseif (Find-UpgradeField $Dump $UpgradeTestSearchLabel) { 'provider' }
+    else { 'unknown' }
+}
+
+# What a stop says that the add flow's page $Page (Get-UpgradeAddPage) did not show.
+function Get-UpgradeAddPageName([string]$Page) {
+    switch ($Page) {
+        'form' { "the address form with the fields '$UpgradeTestAddressLabel' and '$UpgradeTestKeyLabel'" }
+        'method' { "'$UpgradeTestMethodQuestion'" }
+        'provider' { "the provider list with the field '$UpgradeTestSearchLabel'" }
+        default { "the page '$Page'" }
+    }
+}
 
 # Whether a node of a 'uiautomator dump' has a text with a line that is exactly $Line, because Get-UiNodeCentre matches
 # only a node's whole text. $false when the dump is not XML. A dump can hold the owner's notifications, so this only

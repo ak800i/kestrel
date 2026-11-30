@@ -88,19 +88,24 @@ function Read-Screen {
 # Reads the screen until $Ready holds for its description, at most $Seconds, and returns the last description.
 function Read-ScreenUntil([scriptblock]$Ready, [int]$Seconds = 20) { Wait-Value { Read-Screen } $Ready $Seconds }
 
-# The centre of the node whose whole text is $Text, or whose content description is $Description, once it shows at the
-# same place in two descriptions of the screen in a row, so that a tap does not land on a screen that still moves; $null
-# when it has not within $Seconds.
-function Wait-Node([string]$Text, [string]$Description, [int]$Seconds = 20) {
+# The place (X and Y) that $Locate finds in the screen's description, once it is the same in two descriptions in a row,
+# so that a tap does not land on a screen that still moves; $null when it has not within $Seconds.
+function Wait-StablePlace([scriptblock]$Locate, [int]$Seconds) {
     $deadline = (Get-Date).AddSeconds($Seconds)
     $last = $null
     while ($true) {
-        $centre = Get-UiNodeCentre -Dump (Read-Screen) -Text $Text -Description $Description
-        if ($centre -and $last -and $centre.X -eq $last.X -and $centre.Y -eq $last.Y) { return $centre }
+        $place = & $Locate (Read-Screen)
+        if ($place -and $last -and $place.X -eq $last.X -and $place.Y -eq $last.Y) { return $place }
         if ((Get-Date) -ge $deadline) { return $null }
-        $last = $centre
+        $last = $place
         Start-Sleep -Milliseconds 500
     }
+}
+
+# The centre of the node whose whole text is $Text, or whose content description is $Description, once it holds still
+# (Wait-StablePlace); $null when it has not within $Seconds.
+function Wait-Node([string]$Text, [string]$Description, [int]$Seconds = 20) {
+    Wait-StablePlace { param($screen) Get-UiNodeCentre -Dump $screen -Text $Text -Description $Description } $Seconds
 }
 
 function Wait-Shown([string]$Text, [int]$Seconds = 20) {
@@ -119,12 +124,30 @@ function Invoke-Tap([string]$Text, [string]$Description) {
     Invoke-Device @('shell', 'input', 'tap', "$($centre.X)", "$($centre.Y)") | Out-Null
 }
 
-# Types $Value into the field labelled $Label, in place of what it held.
-function Set-Field([string]$Label, [string]$Value) {
-    Invoke-Tap $Label
+# Waits until the add flow shows its page $Page (Get-UpgradeAddPage), at most $Seconds, and stops when it does not.
+function Wait-AddPage([string]$Page, [int]$Seconds = 20) {
+    $dump = Read-ScreenUntil { param($screen) (Get-UpgradeAddPage $screen) -eq $Page } $Seconds
+    if ((Get-UpgradeAddPage $dump) -ne $Page) { throw "$(Get-UpgradeAddPageName $Page) did not show within $Seconds s." }
+}
+
+# Types $Value into the editable field that $Label names (Find-UpgradeField), in place of what it held: it taps the field
+# once it holds still, waits until it has the focus, deletes the text that it held and types $Value. Then it waits until
+# the field holds exactly $Value, unless $Secret: a key's field shows dots in place of its text, so the stub's record of
+# the profile's check shows whether the key reached it.
+function Set-Field([string]$Label, [string]$Value, [switch]$Secret) {
+    $place = Wait-StablePlace { param($screen) Find-UpgradeField $screen $Label } 15
+    if (-not $place) { throw "There is no field '$Label' on the screen." }
+    Invoke-Device @('shell', 'input', 'tap', "$($place.X)", "$($place.Y)") | Out-Null
+    $field = Wait-Value { Find-UpgradeField (Read-Screen) $Label } { param($now) $now -and $now.Focused } 10
+    if (-not ($field -and $field.Focused)) { throw "The field '$Label' did not take the focus." }
     Invoke-Device @('shell', 'input', 'keyevent', 'KEYCODE_MOVE_END') | Out-Null
-    Invoke-Device (@('shell', 'input', 'keyevent') + @(1..80 | ForEach-Object { 'KEYCODE_DEL' })) | Out-Null
+    if ($field.Text.Length -gt 0) {
+        Invoke-Device (@('shell', 'input', 'keyevent') + @(1..$field.Text.Length | ForEach-Object { 'KEYCODE_DEL' })) | Out-Null
+    }
     Invoke-Device @('shell', 'input', 'text', $Value) | Out-Null
+    if ($Secret) { return }
+    $held = Wait-Value { Find-UpgradeField (Read-Screen) $Label } { param($now) $now -and $now.Text -ceq $Value } 10
+    if (-not ($held -and $held.Text -ceq $Value)) { throw "The field '$Label' does not hold '$Value'." }
 }
 
 # Opens Kestrel's page $Page; 'am start -W' returns once the activity shows, and each caller waits for its page's content.
@@ -253,13 +276,17 @@ try {
     $null = Get-TestMode -Not $default
     Open-Page 'PROVIDERS'
     Invoke-Tap 'Add a profile'
-    Set-Field 'Search providers' 'vLL'
+    Wait-AddPage 'provider'
+    Set-Field $UpgradeTestSearchLabel 'vLL'
     Invoke-Tap 'vLLM'
-    if (-not (Wait-Node -Text 'Server address' -Seconds 10)) { Invoke-Tap 'vLLM' }
-    Set-Field 'Server address' "http://127.0.0.1:$UpgradeTestStubPort"
-    Set-Field 'Key (optional)' $UpgradeTestKey
+    Wait-AddPage 'method'
+    Invoke-Tap $UpgradeTestMethodCard
+    Wait-AddPage 'form'
+    Set-Field $UpgradeTestAddressLabel "http://127.0.0.1:$UpgradeTestStubPort"
+    Set-Field $UpgradeTestKeyLabel $UpgradeTestKey -Secret
     Invoke-Tap 'Check'
     Wait-Shown 'Save' 60
+    if ((Get-StubRecord $stub).Authorized -lt 1) { throw "The profile's check did not carry the key that the script typed into '$UpgradeTestKeyLabel'." }
     # The switch "Make default" has no text, only its content description (SwitchRow in ProvidersPage.kt at v1.0.0). The
     # first profile of an install becomes the default also without it (ProviderGraph.save at v1.0.0), so the script
     # checks that the switch is on before the save, and the default mark on the Providers page after it.

@@ -75,6 +75,43 @@ Describe 'The upgrade test' {
         Get-UpgradeTestMode 'ERROR: could not get idle state.' | Should -BeExactly 'unknown'
     }
 
+    It 'finds an editable field by its label, and not by a heading or a card with the same text' {
+        $form = '<hierarchy><node text="Server address" class="android.widget.TextView" bounds="[0,300][500,340]" />' +
+            '<node text="http://127.0.0.1:8000/v1" class="android.widget.EditText" focused="false" bounds="[40,360][1040,480]">' +
+            '<node text="Server address" class="android.widget.TextView" bounds="[60,350][300,380]" /></node>' +
+            '<node text="" class="android.widget.EditText" focused="true" hint="Key (optional)" bounds="[40,600][1040,720]" /></hierarchy>'
+
+        $address = Find-UpgradeField $form 'Server address'
+        $address.X | Should -Be 540
+        $address.Y | Should -Be 420
+        $address.Focused | Should -BeFalse
+        $address.Text | Should -BeExactly 'http://127.0.0.1:8000/v1'
+        (Find-UpgradeField $form 'Key (optional)').Focused | Should -BeTrue
+        Find-UpgradeField $form.Replace('android.widget.EditText', 'android.view.View') 'Server address' | Should -BeNullOrEmpty
+        Find-UpgradeField '<hierarchy><node text="Server address" class="android.view.View" bounds="[0,0][9,9]" /></hierarchy>' 'Server address' |
+            Should -BeNullOrEmpty
+        Find-UpgradeField 'ERROR: null root node returned by UiTestAutomationBridge.' 'Server address' | Should -BeNullOrEmpty
+    }
+
+    It 'tells the add flow''s pages apart, also the method page whose card has the address field''s label' {
+        $field = { param($label, $value) "<node text=""$value"" class=""android.widget.EditText"" focused=""false"" bounds=""[40,360][1040,480]"">" +
+            "<node text=""$label"" class=""android.widget.TextView"" bounds=""[60,350][300,380]"" /></node>" }
+        $provider = '<hierarchy><node text="Add a profile" bounds="[0,0][9,9]" />' + (& $field 'Search providers' 'vLL') +
+            '<node text="vLLM" bounds="[0,500][9,540]" /></hierarchy>'
+        $method = '<hierarchy><node text="Add a profile" bounds="[0,0][9,9]" /><node text="How do you want to sign in to vLLM?" bounds="[0,40][9,80]" />' +
+            '<node class="android.view.View" clickable="true" bounds="[40,100][1040,200]"><node text="Server address" bounds="[60,120][300,160]" /></node></hierarchy>'
+        $form = '<hierarchy><node text="Server address" bounds="[0,300][500,340]" />' + (& $field 'Server address' 'http://127.0.0.1:8000/v1') +
+            (& $field 'Key (optional)' '') + '<node text="Check" bounds="[0,800][9,840]" /></hierarchy>'
+
+        Get-UpgradeAddPage $provider | Should -BeExactly 'provider'
+        Get-UpgradeAddPage $method | Should -BeExactly 'method'
+        Get-UpgradeAddPage $method.Replace('<node text="Server address" bounds="[60,120][300,160]" />', '') | Should -BeExactly 'unknown'
+        Get-UpgradeAddPage $form | Should -BeExactly 'form'
+        Get-UpgradeAddPage ($form -replace '<node text="" class="android.widget.EditText".*?</node>', '') | Should -BeExactly 'unknown'
+        Get-UpgradeAddPage 'not a dump' | Should -BeExactly 'unknown'
+        Get-UpgradeAddPageName 'method' | Should -BeExactly "'How do you want to sign in to vLLM?'"
+    }
+
     It 'names the files of its AVD that are left, so that it neither starts over one nor ends with one' {
         @(Get-UpgradeTestAvdLeft $TestDrive).Count | Should -Be 0
 
