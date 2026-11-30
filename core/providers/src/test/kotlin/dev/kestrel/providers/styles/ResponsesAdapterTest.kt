@@ -267,6 +267,30 @@ class ResponsesAdapterTest {
         assertEquals(ProviderError.QuotaOrPolicy(403, "subscription_sharing_user_not_eligible"), errorOf(adapter, request(user("Hi")), plan))
     }
 
+    // Spec 22.2.1: the reasoning summary is plain text beside the encrypted item; the stream sends it twice, and it is read
+    // once, from its deltas, or else from its item (plan 8A).
+    @Test
+    fun theReasoningSummaryIsReadOnceFromItsDeltasOrElseFromItsItem() = runBlocking {
+        val message = """{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Hello, owner."}]}"""
+        val item = """{"type":"response.output_item.done","output_index":0,"item":{"type":"reasoning","summary":[{"type":"summary_text","text":"Greet the owner."}],"encrypted_content":"x"}}"""
+        val completed = """{"type":"response.completed","response":{"status":"completed","output":[]}}"""
+        bench.status(
+            200,
+            sse(
+                """{"type":"response.reasoning_summary_text.delta","delta":"Greet "}""",
+                """{"type":"response.reasoning_summary_text.delta","delta":"the owner."}""",
+                item,
+                """{"type":"response.output_item.done","output_index":1,"item":$message}""",
+                completed,
+            ),
+            "Content-Type" to "text/event-stream",
+        )
+        bench.status(200, sse(item, """{"type":"response.output_item.done","output_index":1,"item":$message}""", completed), "Content-Type" to "text/event-stream")
+
+        assertEquals("Greet the owner.", adapter.complete(request(user("Hi")), openAi).reasoningSummary)
+        assertEquals("Greet the owner.", adapter.complete(request(user("Hi")), openAi).reasoningSummary)
+    }
+
     @Test
     fun theEstimateCountsTheReasoningOnceAndAlsoWithoutEncryptedContent() = runBlocking {
         val summary = "a".repeat(400)

@@ -61,6 +61,17 @@ class AnthropicAdapterTest {
         bench.assertBody("anthropic/text.request.json", recorded)
     }
 
+    // Spec 22.2.1: signed thinking is never shown or stored, only that it existed, so it is no summary (plan 8A).
+    @Test
+    fun signedThinkingIsNoReasoningSummary() = runBlocking {
+        bench.reply("anthropic/thinking-tool-call.sse")
+
+        val response = adapter.complete(request(user("Open the camera.")) { copy(reasoning = ReasoningLevel.LOW) }, anthropic)
+
+        assertTrue(response.message.parts.any { it is AssistantPart.Reasoning })
+        assertNull(response.reasoningSummary)
+    }
+
     @Test
     fun thinkingBlocksGoBackUnchangedAndInOrderBeforeTheToolUse() = runBlocking {
         bench.reply("anthropic/thinking-tool-call.sse")

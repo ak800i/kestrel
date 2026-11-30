@@ -182,7 +182,7 @@ internal class GeminiAdapter(private val http: ProviderHttp) : ChatAdapter {
     private class Gather(private val request: ChatRequest, private val target: ModelTarget) {
         private val raw = mutableListOf<MutableMap<String, JsonElement>>()
         private val text = StringBuilder()
-        private var thoughtChars = 0
+        private val thoughts = StringBuilder()
         private val calls = mutableListOf<JsonObject>()
         private var usage: JsonObject? = null
         private var modelId: String? = null
@@ -213,7 +213,7 @@ internal class GeminiAdapter(private val http: ProviderHttp) : ChatAdapter {
                     piece != null -> {
                         limit.add(piece.length)
                         val thought = part.bool("thought") == true
-                        if (thought) thoughtChars += piece.length else text.append(piece)
+                        if (thought) thoughts.append(piece) else text.append(piece)
                         val last = raw.lastOrNull()
                         val lastThought = (last?.get("thought") as? JsonPrimitive)?.content == "true"
                         if (last != null && last["text"] is JsonPrimitive && last["thoughtSignature"] == null && lastThought == thought) {
@@ -241,6 +241,8 @@ internal class GeminiAdapter(private val http: ProviderHttp) : ChatAdapter {
                 }))
             }
             reply.text(text.toString())
+            // Gemini's thought summaries are plain text; their signatures stay in the raw parts (spec 22.2.1; plan 8A).
+            reply.summary(thoughts.toString())
             val first = Wire.nextSyntheticNumber(request, SYNTHETIC_ID)
             calls.forEachIndexed { index, call ->
                 reply.call(call.str("id") ?: "$SYNTHETIC_ID${first + index}", call.str("name").orEmpty(), call["args"])
@@ -255,7 +257,7 @@ internal class GeminiAdapter(private val http: ProviderHttp) : ChatAdapter {
                 }
                 else -> StopReason.OTHER
             }
-            val counted = usage?.let(::usageOf) ?: Wire.estimate(request, reply.replyChars, thoughtChars, target.model.reasoning)
+            val counted = usage?.let(::usageOf) ?: Wire.estimate(request, reply.replyChars, thoughts.length, target.model.reasoning)
             return reply.response(stop, counted, modelId ?: target.sentModelId)
         }
 

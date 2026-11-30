@@ -419,6 +419,16 @@ class ChatCompletionsAdapterTest {
         assertEquals(ProviderError.Malformed, errorOf(adapter, request(user("Hi")), gptOss))
     }
 
+    // Spec 22.2.1: a plain reasoning text is the response's reasoning summary, beside the state that goes back (plan 8A).
+    @Test
+    fun aPlainReasoningTextIsTheResponsesReasoningSummary() = runBlocking {
+        bench.reply("chat-completions/deepseek-tool-call.sse")
+
+        val response = adapter.complete(request(user("Open the camera.")) { copy(reasoning = ReasoningLevel.LOW) }, deepSeek("deepseek-v4-flash"))
+
+        assertEquals("The owner wants the camera.", response.reasoningSummary)
+    }
+
     @Test
     fun openRoutersReasoningTextGoesBackAsReasoning() = runBlocking {
         bench.reply("chat-completions/text.sse")

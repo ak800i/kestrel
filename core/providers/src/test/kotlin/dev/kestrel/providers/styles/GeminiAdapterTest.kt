@@ -246,6 +246,19 @@ class GeminiAdapterTest {
         assertEquals(StopReason.FILTERED, adapter.complete(request(user("Hi")), google).stop)
     }
 
+    // Spec 22.2.1: Gemini's thought summaries are plain text, and never part of the answer's text (plan 8A).
+    @Test
+    fun theThoughtPartsAreTheReasoningSummaryAndNotTheAnswer() = runBlocking {
+        val chunk = """{"candidates":[{"content":{"role":"model","parts":[{"text":"Plan the greeting.","thought":true},{"text":"Hello, owner."}]},""" +
+            """"finishReason":"STOP","index":0}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":3,"thoughtsTokenCount":4}}"""
+        bench.status(200, "data: $chunk\n\n", "Content-Type" to "text/event-stream")
+
+        val response = adapter.complete(request(user("Hi")), google)
+
+        assertEquals(listOf(AssistantPart.Text("Hello, owner.")), response.message.parts)
+        assertEquals("Plan the greeting.", response.reasoningSummary)
+    }
+
     @Test
     fun theThinkingSettingsFollowOpenClawsRulesPerGeneration() {
         assertEquals(obj("""{"thinkingBudget":32768}"""), GeminiAdapter.thinking("high", "gemini-2.5-pro"))

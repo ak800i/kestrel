@@ -397,6 +397,7 @@ internal class ChatCompletionsAdapter(private val http: ProviderHttp) : ChatAdap
                     put("text", reasoning.toString())
                 }))
             }
+            reply.summary(reasoning.toString())
             reply.text(text.toString())
             val signatures = linkedMapOf<String, String>()
             for (call in calls.values) {

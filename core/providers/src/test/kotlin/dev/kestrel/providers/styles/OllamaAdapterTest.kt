@@ -41,6 +41,14 @@ class OllamaAdapterTest {
     @After
     fun close() = bench.close()
 
+    // Spec 22.2.1: Ollama's thinking is plain text (plan 8A).
+    @Test
+    fun theThinkingIsTheReasoningSummary() = runBlocking {
+        bench.reply("ollama/text.json")
+
+        assertEquals("Greet the owner.", adapter.complete(request(user("Hi")), ollama).reasoningSummary)
+    }
+
     @Test
     fun aTextAnswerWithAnImageGoesToTheServersOriginWithoutStreaming() = runBlocking {
         // The request asks for a context of at most 32,768 tokens and, on a local server, for no truncation.

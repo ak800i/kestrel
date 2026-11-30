@@ -162,6 +162,8 @@ internal class OllamaAdapter(private val http: ProviderHttp) : ChatAdapter {
         val message = body.obj("message") ?: throw ProviderException(ProviderError.Malformed)
         val reply = ReplyBuilder(request)
         reply.text(message.str("content").orEmpty())
+        // Ollama's thinking is plain text (spec 22.2.1; plan 8A).
+        message.str("thinking")?.let(reply::summary)
         val first = Wire.nextSyntheticNumber(request, SYNTHETIC_ID)
         message.arr("tool_calls").objects().forEachIndexed { index, call ->
             val function = call.obj("function")

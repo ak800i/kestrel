@@ -342,6 +342,19 @@ internal class ReplyBuilder(request: ChatRequest) {
         parts += AssistantPart.Reasoning(state)
     }
 
+    // The reasoning that the provider returned as plain text, in its order.
+    private val summary = StringBuilder()
+
+    /**
+     * The model's reasoning in plain text (spec 22.2.1; plan 8A), which only an adapter that knows the text to be plain
+     * gives: never signed or encrypted thinking. A blank text adds nothing; two texts stand on lines of their own.
+     */
+    fun summary(text: String) {
+        if (text.isBlank()) return
+        if (summary.isNotEmpty()) summary.append('\n')
+        summary.append(text)
+    }
+
     /**
      * A call whose arguments came as text, as in Chat Completions and Responses; a blank text means no arguments. Returns
      * the call's final ID, or null when the call is left out.
@@ -394,6 +407,7 @@ internal class ReplyBuilder(request: ChatRequest) {
             usage = usage,
             modelId = modelId,
             invalidToolCall = invalid,
+            reasoningSummary = summary.toString().takeIf { it.isNotEmpty() },
         )
 }
 
