@@ -26,11 +26,13 @@ data class InputFocus(
  * What the Rules read as the Orchestrator handles an event, without a binder call and without keeping a copy of the
  * executor's state (design spec, sections 9.5 and 22.7.2): whether dictation would type the words that it gets into the
  * focused field ([dictates], the routing's rule of section 9.5), and what has the focus ([focus]), both from the newest
- * snapshot. Each is read only where a rule needs it.
+ * snapshot; and the time in milliseconds on a monotonic clock ([now]), which the offer's deadline and its timer share.
+ * Each is read only where a rule needs it.
  */
 class EventReading(
     val dictates: (String) -> Boolean = { false },
     val focus: () -> InputFocus = { InputFocus.NONE },
+    val now: () -> Long = { 0L },
 ) {
     companion object {
         val NONE = EventReading()

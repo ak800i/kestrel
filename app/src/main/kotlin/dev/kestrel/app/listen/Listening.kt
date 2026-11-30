@@ -1,5 +1,6 @@
 package dev.kestrel.app.listen
 
+import android.os.SystemClock
 import dev.kestrel.app.commands.CommandConversation
 import dev.kestrel.app.commands.CommandReport
 import dev.kestrel.app.commands.CommandRunner
@@ -10,6 +11,9 @@ import dev.kestrel.app.orchestrator.EventReading
 import dev.kestrel.app.orchestrator.Feedback
 import dev.kestrel.app.orchestrator.InputFocus
 import dev.kestrel.app.orchestrator.Mode
+import dev.kestrel.app.orchestrator.OfferBar
+import dev.kestrel.app.orchestrator.OfferNote
+import dev.kestrel.app.orchestrator.OfferRules
 import dev.kestrel.app.orchestrator.Orchestrator
 import dev.kestrel.app.orchestrator.Reply
 import dev.kestrel.app.orchestrator.Request
@@ -141,6 +145,14 @@ internal object ListeningTexts {
 
     /** The follow-up window's bar with the seconds left (design 6.6 of sub-project 7). */
     fun goOn(seconds: Int): String = "Go on… $seconds"
+
+    /** The "Ask Kestrel?" offer's bar with the whole seconds left to its deadline (section 22.7.2). */
+    fun offer(bar: OfferBar, phrase: String, seconds: Int): String = when (bar) {
+        OfferBar.ASK -> "Ask Kestrel: \"$phrase\"? Tap Ask or say 'Kestrel, yes'. $seconds"
+        OfferBar.NEEDS_NAME -> "Say 'Kestrel, yes' or tap Ask. $seconds"
+        OfferBar.BUTTON_ONLY -> "Another app plays audio, so tap Ask. $seconds"
+    }
+
     const val LISTENING = "Listening"
     const val PAUSED = "Paused"
     const val OFF = "Off"
@@ -292,7 +304,10 @@ internal interface StopNotices {
  * off, and [voiceCounts] counts what the sessions heard, as times and counts only, for the A71 session (plan 2E).
  * Every start that reached [VoiceSessions.open] ends its engines once, in endEngines, and [enginesClosed] then lets the
  * native allocator return their memory to the system (section 8.5), before the service stops: after an open that
- * failed, after a session that opened once Kestrel was off, and after the close of a session at Off.
+ * failed, after a session that opened once Kestrel was off, and after the close of a session at Off. The "Ask Kestrel?"
+ * offer (section 22.7.2) shows its card through [offers] and counts its seconds down on the bar from the time left to its
+ * deadline, which the rules compute on [uptime]'s clock; the bar shows no heard words while privateInput is true, and
+ * [noteOffer] writes each offer's notes to the activity log, without words.
  */
 class Listening internal constructor(
     private val scope: CoroutineScope,
@@ -315,6 +330,9 @@ class Listening internal constructor(
     microphones: () -> Microphone,
     private val timeline: Timeline = Timeline { 0L },
     private val enginesClosed: suspend () -> Unit = {},
+    private val offers: OfferCards = OfferCards.NONE,
+    private val noteOffer: (OfferNote) -> Unit = {},
+    private val uptime: () -> Long = SystemClock::uptimeMillis,
 ) {
     private enum class ServiceState { STOPPED, STARTING, FOREGROUND }
 
@@ -470,6 +488,10 @@ class Listening internal constructor(
     // Only [thread] uses it: the follow-up window's countdown on the bar (design 6.6 of sub-project 7).
     private var followUpTicker: Job? = null
 
+    // Only [thread] uses these: the standing offer's words on the bar and their countdown (section 22.7.2).
+    private var offerShown: Feedback.Offer? = null
+    private var offerTicker: Job? = null
+
     // The conversation's replies that wait for their speech's end, by their numbers (design 11 of sub-project 7).
     private val replies = ConcurrentHashMap<Int, CompletableDeferred<Unit>>()
     private val replyNumbers = AtomicInteger()
@@ -563,7 +585,7 @@ class Listening internal constructor(
         perform = ::perform,
         onError = { report("An effect", it) },
         commandFailed = ListeningTexts.COMMAND_FAILED,
-        reading = EventReading(::dictates, ::focus),
+        reading = EventReading(::dictates, ::focus, uptime),
         onStep = { event, before, step ->
             kestrelOnNow.value = step.state.mode != Mode.OFF
             commandTaps.stepped(event, before, step)?.let(waitEnds::tryEmit)
@@ -586,7 +608,7 @@ class Listening internal constructor(
                 .collect { chosen ->
                     val earbudChanged = chosen.earbudMicrophone != chosenOptions.value.earbudMicrophone
                     chosenOptions.value = chosen
-                    send(Event.Options(chosen.onWakeUp, chosen.pauseAfterSilence, chosen.callCommands))
+                    send(Event.Options(chosen.onWakeUp, chosen.pauseAfterSilence, chosen.callCommands, chosen.offerToAsk))
                     // Section 8.8: the microphone asks for the earbuds, or gives them up, only when it starts, so a change
                     // restarts a recording. Only one of the two recordings asks for the earbuds, so no late report of
                     // Android's about the first one can withdraw the second one's request.
@@ -1273,6 +1295,10 @@ class Listening internal constructor(
                     countDown(it)
                     return
                 }
+                (effect.feedback as? Feedback.Offer)?.let {
+                    countDownOffer(it)
+                    return
+                }
                 if (effect.feedback == Feedback.MicBusy && demotedByBattery()) {
                     // Section 14.6: the microphone stays silenced, and Android may never stop the service: Android 13
                     // did not on the A71 (A71 session of sub-project 2, item 2). Only the first MicBusy asks: when
@@ -1287,12 +1313,22 @@ class Listening internal constructor(
                 }
             }
             // The Orchestrator runs the timers itself.
-            is Effect.WaitForTask, Effect.TimeSilence, is Effect.WaitForAnswer, Effect.TimeLateAnswers, is Effect.TimeFollowUp -> Unit
+            is Effect.WaitForTask, Effect.TimeSilence, is Effect.WaitForAnswer, Effect.TimeLateAnswers, is Effect.TimeFollowUp,
+            is Effect.TimeOffer, Effect.TimeOfferPause,
+            -> Unit
             Effect.StopService -> shutdown()
             // While a goal's round holds the screen, Kestrel's settings do not come to its front (design 6.5 of sub-project 7).
             Effect.OpenSettings -> if (turns.roundHolds()) send(Event.ScreenHeld(null)) else afterStopping { openSettingsOrSayWhy() }
             // Plan 2D's call commands (Effect.CallCommand) still run at once: a ringing call must not wait 3 s.
             is Effect.CallCommand -> carryOut(effect.command)
+            // Section 22.7.2: the offer's card, never while privateInput is true (section 13.5); its answers come back as
+            // events.
+            is Effect.ShowOffer -> if (privateInput() == null) offers.show(effect.offer.number, effect.offer.phrase.text)
+            is Effect.EndOffer -> {
+                offers.end(effect.offer)
+                endOfferCountDown(effect.offer)
+            }
+            is Effect.NoteOffer -> noteOffer(effect.note)
         }
     }
 
@@ -1436,6 +1472,7 @@ class Listening internal constructor(
         Feedback.SettingsFailed -> ListeningTexts.CANNOT_OPEN_SETTINGS
         is Feedback.ConversationText -> feedback.text
         is Feedback.FollowUp -> ListeningTexts.goOn(feedback.seconds)
+        is Feedback.Offer -> ListeningTexts.offer(feedback.bar, feedback.offer.phrase.text, OfferRules.secondsLeft(feedback.millisLeft))
     }
 
     // Whose text the bar shows for [feedback]: a command releases its own, and a final reply's follow-up window counts down
@@ -1443,6 +1480,7 @@ class Listening internal constructor(
     private fun owner(feedback: Feedback): BarOwner = when (feedback) {
         is Feedback.CommandText -> BarOwner.Commands
         is Feedback.ConversationText -> feedback.finalReply?.let { BarOwner.FinalReply(it) } ?: BarOwner.Other
+        is Feedback.Offer -> BarOwner.Offer(feedback.offer.number)
         else -> BarOwner.Other
     }
 
@@ -1466,6 +1504,41 @@ class Listening internal constructor(
         followUpTicker = null
         ticker.cancel()
         bar.release(BarOwner.FollowUp)
+    }
+
+    // Section 22.7.2: the offer with the seconds left to its one deadline, until it ends. Every text of the offer, the
+    // first, the name that an unnamed "yes" lacked or the button that another app's audio leaves, carries the time left
+    // that the rules computed from the deadline, and the countdown starts again from it, so that the bar never shows more
+    // time than the timer has. While privateInput is true the bar shows no heard words (section 13.5): the countdown lets
+    // the bar go, and the Rules end the offer. A text that someone else showed since stops it for good.
+    private fun countDownOffer(shown: Feedback.Offer) {
+        val owner = BarOwner.Offer(shown.offer.number)
+        offerShown = shown
+        offerTicker?.cancel()
+        offerTicker = scope.launch(thread) {
+            val first = OfferRules.secondsLeft(shown.millisLeft)
+            // The part of a second that is left first, then whole seconds, so that each number shows while it is true.
+            var wait = shown.millisLeft - (first - 1) * COUNT_DOWN_MILLIS
+            for (left in first downTo 1) {
+                if (privateInput() != null) {
+                    bar.release(owner)
+                    return@launch
+                }
+                val text = ListeningTexts.offer(shown.bar, shown.offer.phrase.text, left)
+                if (left == first) bar.show(text, keep = true, owner = owner) else if (!bar.takeOver(text, owner, over = owner)) return@launch
+                delay(wait)
+                wait = COUNT_DOWN_MILLIS
+            }
+        }
+    }
+
+    // The offer ended: its countdown stops, and its words leave the bar; a text that someone else showed since stays.
+    private fun endOfferCountDown(offer: Int) {
+        if (offerShown?.offer?.number != offer) return
+        offerShown = null
+        offerTicker?.cancel()
+        offerTicker = null
+        bar.release(BarOwner.Offer(offer))
     }
 
     // Kestrel's one check of private input (sections 13.5 and 22.7.2), from what has the focus.

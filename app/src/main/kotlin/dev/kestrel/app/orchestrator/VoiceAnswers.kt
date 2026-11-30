@@ -1,7 +1,6 @@
 package dev.kestrel.app.orchestrator
 
 import dev.kestrel.commands.SpokenNumbers
-import dev.kestrel.commands.text.Normalizer
 import dev.kestrel.conversation.channel.QuestionKind
 import dev.kestrel.conversation.model.ChannelAnswer
 
@@ -15,7 +14,6 @@ import dev.kestrel.conversation.model.ChannelAnswer
  * Anything else is no answer, and the question goes on.
  */
 internal object VoiceAnswers {
-    private val FILLERS = setOf("please", "now", "ok", "okay", "thanks", "thank", "you", "oh", "well")
     private val CONFIRM = setOf("confirm", "yes", "send it")
     private val GO_ON = setOf("yes", "continue", "go on")
     private val YES = setOf("yes")
@@ -33,10 +31,7 @@ internal object VoiceAnswers {
         }.takeIf { it.isNotEmpty() }?.let { ChannelAnswer.Text(it) }
     }
 
-    private fun phrase(text: String, named: Boolean): String =
-        Normalizer.words(text).filter { it !in FILLERS && Requests.read(it, named) != Request.Name }.joinToString(" ")
-
-    private fun yesOrNo(text: String, named: Boolean, yes: Set<String>): ChannelAnswer? = when (phrase(text, named)) {
+    private fun yesOrNo(text: String, named: Boolean, yes: Set<String>): ChannelAnswer? = when (AnswerWords.phrase(text, named)) {
         in yes -> ChannelAnswer.Yes
         "no" -> ChannelAnswer.No
         else -> null

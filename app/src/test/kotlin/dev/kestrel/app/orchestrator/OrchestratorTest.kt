@@ -1,5 +1,10 @@
 package dev.kestrel.app.orchestrator
 
+import dev.kestrel.commands.CommandResult
+import dev.kestrel.commands.InstalledApp
+import dev.kestrel.commands.InstalledApps
+import dev.kestrel.commands.Outcome
+import dev.kestrel.commands.WorkProfile
 import dev.kestrel.conversation.channel.QuestionKind
 import dev.kestrel.conversation.model.ChannelAnswer
 import dev.kestrel.conversation.model.InputIntent
@@ -11,6 +16,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -386,5 +392,45 @@ class OrchestratorTest {
         runCurrent()
         assertEquals(Work.IDLE, orchestrator.state.value.work)
         assertEquals(emptyList<Exception>(), errors)
+    }
+
+    private data class App(override val label: String, override val work: Boolean = false) : InstalledApp
+
+    // Design spec, section 22.7.2: the offer ends 8 s after it showed, even when an utterance started in its time finishes
+    // as an unnamed "yes"; the pause after its end lasts 10 s.
+    @Test
+    fun anOfferEndsEightSecondsAfterItShowedWhateverIsHeardAndItsPauseTenSecondsLater() = runTest {
+        val orchestrator = Orchestrator(
+            backgroundScope, { performed += it }, { errors += it },
+            reading = EventReading(now = { testScheduler.currentTime }),
+        )
+        orchestrator.send(Event.Toggle)
+        orchestrator.send(Event.Apps(InstalledApps(listOf(App("Gmail")), WorkProfile.ABSENT)))
+        orchestrator.send(Event.Heard("Open Gmail and find emails from Turkish Airlines", named = false))
+        runCurrent()
+        orchestrator.send(Event.CommandEnded(orchestrator.state.value.command, CommandResult(Outcome.IGNORED)))
+        runCurrent()
+        assertEquals(Work.OFFERING, orchestrator.state.value.work)
+
+        advanceTimeBy(3_000)
+        orchestrator.send(Event.Speaking)
+        runCurrent()
+        advanceTimeBy(1_000)
+        orchestrator.send(Event.Heard("yes", named = false))
+        runCurrent()
+        assertTrue(Effect.Show(Feedback.Offer(checkNotNull(orchestrator.state.value.offer), 4_000, OfferBar.NEEDS_NAME)) in performed)
+
+        advanceTimeBy(3_998)
+        runCurrent()
+        assertEquals(Work.OFFERING, orchestrator.state.value.work)
+        advanceTimeBy(3)
+        runCurrent()
+        assertEquals(Work.IDLE, orchestrator.state.value.work)
+        assertTrue(Effect.NoteOffer(OfferNote.TIMED_OUT) in performed)
+        assertEquals(1, orchestrator.state.value.offerPause)
+
+        advanceTimeBy(10_001)
+        runCurrent()
+        assertNull(orchestrator.state.value.offerPause)
     }
 }

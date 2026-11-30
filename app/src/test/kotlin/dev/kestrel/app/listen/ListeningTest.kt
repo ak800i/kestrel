@@ -8,6 +8,8 @@ import dev.kestrel.app.orchestrator.CallState
 import dev.kestrel.app.orchestrator.Event
 import dev.kestrel.app.orchestrator.InputFocus
 import dev.kestrel.app.orchestrator.Mode
+import dev.kestrel.app.orchestrator.OfferBar
+import dev.kestrel.app.orchestrator.OfferNote
 import dev.kestrel.app.orchestrator.Request
 import dev.kestrel.app.orchestrator.WakeUpMode
 import dev.kestrel.app.orchestrator.VoiceView
@@ -87,6 +89,8 @@ class ListeningTest {
     private val calls = FakeCallMonitor()
     private val callActions = FakeCallControl()
     private val storedOptions = MutableStateFlow(ListeningOptions())
+    private val offerCards = RecordingOffers()
+    private val notes = mutableListOf<OfferNote>()
 
     // The texts that the bar keeps until they are released, and how often a kept text was released.
     private val kept = mutableListOf<String>()
@@ -1194,6 +1198,51 @@ class ListeningTest {
         runCurrent()
 
         assertEquals(listOf(ListeningTexts.LISTENING, ListeningTexts.PRIVATE_FIELD, ListeningTexts.PRIVATE_FIELD), shown)
+    }
+
+    // Design spec, section 22.7.2: the offer shows its card and the seconds left to its one deadline, an unnamed "yes"
+    // asks for the name with the seconds that are still left, and "Kestrel, yes" gives the phrase to the conversation as a
+    // spoken command.
+    @Test
+    fun anOfferShowsItsCardAndItsSecondsAndKestrelYesGivesItsPhraseToTheConversation() = runTest {
+        val listening = listeningWithSession()
+        val inputs = mutableListOf<OwnerInput>()
+        listening.converse = { inputs += it }
+        listening.send(Event.Apps(InstalledApps(listOf(Named("Gmail")), WorkProfile.ABSENT)))
+        runner.action = { CommandResult(Outcome.IGNORED) }
+        val phrase = "Open Gmail and find emails from Turkish Airlines"
+
+        listening.send(Event.Heard(phrase, named = false))
+        runCurrent()
+        assertEquals(listOf(1 to phrase), offerCards.shown)
+        assertEquals(ListeningTexts.offer(OfferBar.ASK, phrase, 8), shown.last())
+        advanceTimeBy(1_000)
+        runCurrent()
+        assertEquals(ListeningTexts.offer(OfferBar.ASK, phrase, 7), shown.last())
+        advanceTimeBy(2_000)
+        listening.send(Event.Heard("yes", named = false))
+        runCurrent()
+        assertEquals(ListeningTexts.offer(OfferBar.NEEDS_NAME, phrase, 5), shown.last())
+        advanceTimeBy(1_000)
+        runCurrent()
+        assertEquals(ListeningTexts.offer(OfferBar.NEEDS_NAME, phrase, 4), shown.last())
+
+        listening.send(Event.Heard("Kestrel, yes", named = true))
+        runCurrent()
+
+        assertEquals(listOf(1), offerCards.ended)
+        assertEquals(listOf(OfferNote.SHOWN, OfferNote.ACCEPTED), notes)
+        assertEquals(InputIntent.Command(phrase), inputs.single().intent)
+    }
+
+    @Test
+    fun theOfferToAskSwitchReachesTheRules() = runTest {
+        val listening = listeningWithSession()
+
+        storedOptions.value = ListeningOptions(offerToAsk = false)
+        runCurrent()
+
+        assertFalse(listening.state.value.offerToAsk)
     }
 
     // Design spec, section 9.5: the routing of each transcript reads the text part's dictation state, so that a near miss
@@ -3625,6 +3674,9 @@ class ListeningTest {
         microphones = { microphone },
         timeline = timeline,
         enginesClosed = { released += log.toList() },
+        offers = offerCards,
+        noteOffer = { notes += it },
+        uptime = { testScheduler.currentTime },
     )
 
     // Android gives every start of the service the next start ID, and onStartCommand reports it with the instance.
@@ -3681,6 +3733,19 @@ class ListeningTest {
         override fun focus() = focus
 
         override fun dictates(spoken: String) = dictating
+    }
+
+    private class RecordingOffers : OfferCards {
+        val shown = mutableListOf<Pair<Int, String>>()
+        val ended = mutableListOf<Int>()
+
+        override fun show(offer: Int, phrase: String) {
+            shown += offer to phrase
+        }
+
+        override fun end(offer: Int) {
+            ended += offer
+        }
     }
 
     private inner class FakeSessions : VoiceSessions {

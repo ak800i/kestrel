@@ -10,6 +10,7 @@ import dev.kestrel.commands.InstantRouting
 import dev.kestrel.commands.Outcome
 import dev.kestrel.commands.PhoneCommand
 import dev.kestrel.commands.SpokenNumbers
+import dev.kestrel.commands.TaskPhrase
 import dev.kestrel.commands.TextCommand
 import dev.kestrel.commands.text.Normalizer
 import dev.kestrel.conversation.channel.QuestionKind
@@ -17,6 +18,7 @@ import dev.kestrel.conversation.model.ChannelAnswer
 import dev.kestrel.conversation.model.ConversationSettings
 import dev.kestrel.conversation.model.GoalPhase
 import dev.kestrel.conversation.model.InputIntent
+import dev.kestrel.safety.AgentFreeApps
 import dev.kestrel.voice.Keyword
 import dev.kestrel.voice.listen.Recognition
 
@@ -50,6 +52,12 @@ enum class Work {
 
     /** An instant command runs (section 7.3): it may ask a question or count down, and "stop" or "cancel" cancel it. */
     RUNNING_COMMAND,
+
+    /**
+     * An "Ask Kestrel?" offer stands (design spec, section 22.7.2): the next utterance answers it, and its card, its timer
+     * and any exclusion that becomes true may end it.
+     */
+    OFFERING,
 }
 
 /**
@@ -99,7 +107,12 @@ data class FinalReply(val reply: Int, val spoken: Boolean = false)
  * speech came after: each step that stops it, and each of the owner's Stops ([Event.StopSpeaking]), also while Kestrel does
  * not speak. Those words, and all before them, are never spoken ([Event.ChannelSays.arrival]; plan 7F). [apps] are the
  * apps that "open X" chooses from, as Listening read them last ([Event.Apps]), or null before the first read: the routing
- * of section 9.5 reads them ([InstantRouting]).
+ * of section 9.5 reads them ([InstantRouting]). The "Ask Kestrel?" offer (section 22.7.2): [offerToAsk] is the switch of
+ * the page "Listening and activation"; [agentFree] is the list of agent-free apps as the settings hold it, whose
+ * [AgentFreeApps.isAgentFree] counts Kestrel's own app too; [otherAudio]: another app plays media or game audio, so that
+ * only the card's button accepts an offer; [offers] numbers the offers; [offer] is the one that stands, while [work] is
+ * [Work.OFFERING]; [candidate] is the task phrase whose bare speech runs now and may end in an offer; [offerPause] is the
+ * offer whose end without an acceptance holds the next one back for 10 s.
  */
 data class State(
     val mode: Mode = Mode.OFF,
@@ -136,6 +149,13 @@ data class State(
     val arrived: Long = 0,
     val stoppedThrough: Long = 0,
     val apps: InstalledApps<InstalledApp>? = null,
+    val offerToAsk: Boolean = true,
+    val agentFree: AgentFreeApps = AgentFreeApps(),
+    val otherAudio: Boolean = false,
+    val offers: Int = 0,
+    val offer: Offer? = null,
+    val candidate: TaskPhrase? = null,
+    val offerPause: Int? = null,
 ) {
     val speaking: Boolean get() = speeches > 0
 
@@ -170,7 +190,8 @@ data class State(
             "lastHeard=${lastHeard?.length}, spottedStop=$spottedStop, questionEnded=$questionEnded, conversation=$conversation, " +
             "voiceQuestion=$voiceQuestion, voiceAnswers=$voiceAnswers, answered=$answered, offAfterGoal=$offAfterGoal, " +
             "followUpMillis=$followUpMillis, followUp=$followUp, finalReply=$finalReply, arrived=$arrived, stoppedThrough=$stoppedThrough, " +
-            "apps=$apps)"
+            "apps=$apps, offerToAsk=$offerToAsk, agentFree=$agentFree, otherAudio=$otherAudio, offers=$offers, " +
+            "offer=$offer, candidate=$candidate, offerPause=$offerPause)"
 
     /** Whether a call rings or is active (section 8.7). */
     val inCall: Boolean get() = mode == Mode.RINGING || mode == Mode.IN_CALL
@@ -330,8 +351,11 @@ sealed interface Event {
      */
     data object StopSpeaking : Event
 
-    /** The owner's choices for listening, as Listening read them at its start or after a change (section 15). */
-    data class Options(val onWakeUp: WakeUpMode, val pauseAfterSilence: Boolean, val callCommands: Boolean) : Event
+    /**
+     * The owner's choices for listening, as Listening read them at its start or after a change (section 15), with the
+     * switch "Offer to ask Kestrel" ([offerToAsk], section 22.7.2).
+     */
+    data class Options(val onWakeUp: WakeUpMode, val pauseAfterSilence: Boolean, val callCommands: Boolean, val offerToAsk: Boolean = true) : Event
 
     /** Timer number [silence] of the pause after 30 s without speech has run out (section 8.5). */
     data class Silent(val silence: Int) : Event
@@ -395,6 +419,30 @@ sealed interface Event {
      * an unnamed "open" phrase is an instant command or bare speech. Their text form shows no name.
      */
     data class Apps(val installed: InstalledApps<InstalledApp>) : Event
+
+    /** Offer number [offer] has stood for its 8 s (section 22.7.2). */
+    data class OfferTimedOut(val offer: Int) : Event
+
+    /** The owner tapped Ask ([ask]) or Dismiss on offer number [offer]'s card (section 22.7.2). */
+    data class OfferAnswered(val offer: Int, val ask: Boolean) : Event
+
+    /** The owner touched the screen outside offer number [offer]'s card (sections 14.1 and 22.7.2). */
+    data class OfferTouched(val offer: Int) : Event
+
+    /** The 10 s after offer number [offer] ended without an acceptance have passed (section 22.7.2). */
+    data class OfferPauseEnded(val offer: Int) : Event
+
+    /**
+     * The screen layer built a snapshot after a settled change of the screen (section 9.2): what has the focus, or the app
+     * in front, may have changed. AppGraph sends it only while an offer stands, whose exclusions the rules then read again.
+     */
+    data object ScreenSettled : Event
+
+    /** Another app's audio of a media or game usage started ([playing]) or stopped (section 22.7.2). */
+    data class OtherAudio(val playing: Boolean) : Event
+
+    /** The list of agent-free apps as the settings hold it (sections 12.5 and 22.7.2); its text form names no app. */
+    data class AgentFree(val apps: AgentFreeApps) : Event
 
     /** Follow-up window number [followUp] has lasted its length (design 6.6 of sub-project 7). */
     data class FollowUpEnded(val followUp: Int) : Event
@@ -504,6 +552,14 @@ sealed interface Feedback {
      * counts them down over the reply's text.
      */
     data class FollowUp(val seconds: Int, val reply: Int) : Feedback
+
+    /**
+     * The "Ask Kestrel?" offer [offer] with [millisLeft] to its deadline, which the bar counts down from, saying [bar]
+     * (section 22.7.2). The rules compute [millisLeft] from the one deadline, so that the bar and the timer agree.
+     */
+    data class Offer(val offer: dev.kestrel.app.orchestrator.Offer, val millisLeft: Long, val bar: OfferBar) : Feedback {
+        override fun toString() = "Offer(${offer.number}, $millisLeft, $bar)"
+    }
 
     /** What an instant command shows. With [keep], the text stays until the command ends or the next text. */
     data class CommandText(val text: String, val keep: Boolean = false) : Feedback {
@@ -650,6 +706,30 @@ sealed interface Effect {
      * transcribe it. The Orchestrator runs it itself.
      */
     data class TimeFollowUp(val answering: Boolean = false) : Effect
+
+    /**
+     * Shows [offer]'s card with Ask and Dismiss, which a touch outside it also ends (section 22.7.2). Its answers come back
+     * as [Event.OfferAnswered] and [Event.OfferTouched].
+     */
+    data class ShowOffer(val offer: Offer) : Effect {
+        override fun toString() = "ShowOffer(${offer.number})"
+    }
+
+    /** Offer number [offer] ended: its card goes, and its words leave the bar. */
+    data class EndOffer(val offer: Int) : Effect
+
+    /** Writes [note] to the activity log, without words (section 22.7.4). */
+    data class NoteOffer(val note: OfferNote) : Effect
+
+    /**
+     * Starts the timer that ends the standing offer ([Event.OfferTimedOut]), in place of the one that runs: until
+     * [deadline] on [EventReading.now]'s clock, or, with [answering], once the owner has started an utterance before it,
+     * until the later of [deadline] and the time to finish and transcribe that utterance. The Orchestrator runs it itself.
+     */
+    data class TimeOffer(val deadline: Long, val answering: Boolean = false) : Effect
+
+    /** Starts the timer of the 10 s pause after an offer's end ([Event.OfferPauseEnded]). The Orchestrator runs it itself. */
+    data object TimeOfferPause : Effect
 }
 
 /** A transition: the new state, and what to do, in order. */
@@ -666,7 +746,10 @@ object Rules {
     fun next(state: State, event: Event, reading: EventReading = EventReading.NONE): Step =
         countStops(
             event,
-            switchVoices(state, silenceTimer(state, event, endLateAnswers(endFollowUp(state, withoutFollowUp(state, react(state, event, reading)))))),
+            switchVoices(
+                state,
+                silenceTimer(state, event, endLateAnswers(endFollowUp(state, withoutFollowUp(state, OfferRules.endIfExcluded(react(state, event, reading), reading.focus))))),
+            ),
         )
 
     // Plan 7F: turning Kestrel on or off is a switch of voice, never the owner's Stop. Turning off ends the session's speech
@@ -728,6 +811,8 @@ object Rules {
             state.speaking -> Step(state)
             state.work == Work.AWAITING_TASK -> waitForTask(state, answering = true)
             state.work == Work.FOLLOWING_UP -> Step(state, listOf(Effect.TimeFollowUp(answering = true)))
+            // Section 22.7.2: an answer that the owner started before the offer's deadline may finish; the deadline stays.
+            state.work == Work.OFFERING -> OfferRules.answering(state)
             state.voiceQuestion != null -> waitForAnswer(state, answering = true)
             else -> Step(state)
         }
@@ -748,6 +833,7 @@ object Rules {
         Event.NothingHeard -> when {
             state.mode != Mode.OFF && state.work == Work.AWAITING_TASK -> waitForTask(state)
             state.work == Work.FOLLOWING_UP -> Step(state.copy(work = Work.IDLE))
+            state.work == Work.OFFERING -> OfferRules.rearm(state, reading.now())
             state.mode != Mode.OFF && state.voiceQuestion != null -> waitForAnswer(state)
             else -> Step(state)
         }
@@ -755,7 +841,12 @@ object Rules {
         is Event.Assist -> assist(state)
         Event.StopSpeaking -> Step(state, listOfNotNull(Effect.StopSaying.takeIf { state.speaking }))
         is Event.Options -> Step(
-            state.copy(onWakeUp = event.onWakeUp, pauseAfterSilence = event.pauseAfterSilence, callCommands = event.callCommands),
+            state.copy(
+                onWakeUp = event.onWakeUp,
+                pauseAfterSilence = event.pauseAfterSilence,
+                callCommands = event.callCommands,
+                offerToAsk = event.offerToAsk,
+            ),
         )
         is Event.Silent -> silent(state, event.silence)
         is Event.LateAnswersEnded ->
@@ -763,6 +854,18 @@ object Rules {
         is Event.ConversationChanged -> conversationChanged(state, event.view)
         is Event.FollowUpLength -> Step(state.copy(followUpMillis = event.millis))
         is Event.Apps -> Step(state.copy(apps = event.installed))
+        is Event.AgentFree -> Step(state.copy(agentFree = event.apps))
+        is Event.OtherAudio -> Step(state.copy(otherAudio = event.playing))
+        // OfferRules.endIfExcluded reads the focus again after this step.
+        Event.ScreenSettled -> Step(state)
+        is Event.OfferTimedOut -> if (state.offer?.number == event.offer) OfferRules.end(state, OfferNote.TIMED_OUT) else Step(state)
+        is Event.OfferTouched -> if (state.offer?.number == event.offer) OfferRules.end(state, OfferNote.ENDED) else Step(state)
+        is Event.OfferAnswered -> when {
+            state.offer?.number != event.offer -> Step(state)
+            event.ask -> accept(state, reading, heard = null)
+            else -> OfferRules.end(state, OfferNote.DISMISSED)
+        }
+        is Event.OfferPauseEnded -> if (state.offerPause == event.offer) Step(state.copy(offerPause = null)) else Step(state)
         is Event.FollowUpEnded ->
             if (state.work == Work.FOLLOWING_UP && event.followUp == state.followUp) Step(state.copy(work = Work.IDLE)) else Step(state)
         is Event.ChannelSays -> channelSays(state, event)
@@ -814,6 +917,7 @@ object Rules {
             // instant commands' parser is not asked (design 6.6 of sub-project 7).
             Work.AWAITING_TASK, Work.FOLLOWING_UP -> whileAwaitingTask(counted, request, event, shown)
             Work.IDLE -> idle(counted, request, event, reading, shown, event.spokeAt)
+            Work.OFFERING -> whileOffering(counted, request, event, reading, shown)
             // duringCommand() reads the transcripts of a running command.
             Work.RUNNING_COMMAND -> Step(counted)
         }
@@ -938,6 +1042,29 @@ object Rules {
         }
     }
 
+    // Section 22.7.2: a transcript while the "Ask Kestrel?" offer stands. "Kestrel, yes" or "Kestrel, ask" accepts it after
+    // the third check, unless another app's audio plays, when only the card's button does; an unnamed "yes" leaves it and
+    // asks for the name; "no", "dismiss", "cancel" or "stop" end it; any other utterance ends it and is routed as it would
+    // be without it.
+    private fun whileOffering(state: State, request: Request, event: Event.Heard, reading: EventReading, shown: Effect): Step =
+        when (OfferAnswers.read(event.text, event.named, request)) {
+            OfferAnswer.ACCEPT ->
+                if (state.otherAudio) OfferRules.keep(state, OfferBar.BUTTON_ONLY, reading.now()) else accept(state, reading, event, shown)
+            OfferAnswer.NEEDS_NAME -> OfferRules.keep(state, OfferBar.NEEDS_NAME, reading.now())
+            OfferAnswer.DISMISS -> OfferRules.end(state, OfferNote.DISMISSED).let { Step(it.state, listOf(shown) + it.effects) }
+            null -> OfferRules.end(state, OfferNote.ENDED).then { idle(it, request, event, reading, shown, event.spokeAt) }
+        }
+
+    // Section 22.7.2: the owner accepted the offer with his name or the card's Ask. After the third check of the
+    // exclusions, the phrase goes to the conversation as a spoken command, exactly as if he had said "Kestrel" before it:
+    // its record's request is the phrase as the card showed it. [heard] is the acceptance's transcript, or null for the
+    // card.
+    private fun accept(state: State, reading: EventReading, heard: Event.Heard?, vararg first: Effect): Step {
+        val offer = state.offer ?: return Step(state)
+        if (OfferRules.exclusion(state, reading.focus()) != null) return OfferRules.end(state, OfferNote.ENDED)
+        return OfferRules.end(state, OfferNote.ACCEPTED).then { converse(it, InputIntent.Command(offer.phrase.text), heard, *first) }
+    }
+
     // A transcript while Kestrel is idle: the conversation's question takes its answer first, a goal that works takes
     // only what stops it or reaches it after the name, and "stop" and "cancel" stop whatever else is stoppable: a goal
     // that waits for the owner's hand or return, or Kestrel's own request that runs; then the instant commands work
@@ -996,10 +1123,17 @@ object Rules {
     private fun namesNumber(text: String): Boolean = SpokenNumbers.answer(text) != null || SpokenNumbers.namesNumber(CommandParser.parse(text))
 
     // Section 9.5: the routing reads the transcript, so that an "open" phrase that names no installed app is bare speech,
-    // decided before any command runs or Kestrel says anything.
+    // decided before any command runs or Kestrel says anything; such a phrase that is clearly a task is a task phrase
+    // (section 22.7.2).
     private fun startCommand(state: State, text: String, reading: EventReading, shown: Effect, spokeAt: Long?): Step {
-        val parsed = InstantRouting.route(text, state.apps, reading.dictates(text))?.command ?: return Step(state, listOf(shown))
-        if (parsed != Command.Again) return runCommand(state, parsed, text, spokeAt, shown)
+        val route = InstantRouting.route(text, state.apps, reading.dictates(text)) ?: return Step(state, listOf(shown))
+        val parsed = route.command
+        if (parsed != Command.Again) {
+            // Section 22.7.2: a task phrase runs as the bare speech that it is. When no exclusion holds as it is routed, the
+            // first of the offer's three checks, its run may end in an offer.
+            val candidate = (route as? TaskPhrase)?.takeIf { OfferRules.exclusion(state, reading.focus()) == null }
+            return runCommand(state.copy(candidate = candidate), parsed, text, spokeAt, shown)
+        }
         val last = state.lastCommand
         val lastHeard = state.lastHeard
         if (last == null || lastHeard == null) return Step(state, listOf(shown, Effect.Show(Feedback.NothingToRepeat)))
@@ -1035,7 +1169,7 @@ object Rules {
         // A goal's round held the screen, so the command never started: it ends at once, as any command does while the
         // goal acts (design 6.5 of sub-project 7), and the bar says that Kestrel is busy with the goal.
         is Event.ScreenHeld -> if (event.command == state.command) {
-            Step(state.copy(work = Work.IDLE, running = null, heard = null, asking = false, counting = false), listOf(Effect.Show(Feedback.GoalBusy)))
+            Step(state.copy(work = Work.IDLE, running = null, heard = null, asking = false, counting = false, candidate = null), listOf(Effect.Show(Feedback.GoalBusy)))
         } else {
             keepOrLeave(state, event, reading)
         }
@@ -1087,7 +1221,7 @@ object Rules {
 
     // Cancels the running command's job, and stops a question or an announcement in progress.
     private fun leaveCommand(state: State, vararg first: Effect): Step = Step(
-        state.copy(work = Work.IDLE, running = null, heard = null, asking = false, counting = false),
+        state.copy(work = Work.IDLE, running = null, heard = null, asking = false, counting = false, candidate = null),
         first.toList() + Effect.CancelCommand + listOfNotNull(Effect.StopSaying.takeIf { state.speaking }),
     )
 
@@ -1110,6 +1244,7 @@ object Rules {
             counting = false,
             lastCommand = if (repeat) result.acted ?: state.running else state.lastCommand,
             lastHeard = if (repeat) state.heard else state.lastHeard,
+            candidate = null,
         )
         // Copied, because a property of another module allows no smart cast.
         val show = result.show
@@ -1123,6 +1258,14 @@ object Rules {
         // A touch that cancelled a question also stops it while Kestrel still says it (section 14.1).
         var step = Step(ended, listOfNotNull(shown, Effect.StopSaying.takeIf { cancelled && state.speaking }))
         if (said != null) step = step.then { say(it, Reply.Text(said)) }
+        // Section 22.7.2: a task phrase whose bare speech acted on nothing, and said and showed nothing, gets the offer,
+        // when no exclusion holds right before it shows, the second of the three checks.
+        val phrase = state.candidate
+        if (phrase != null && result.outcome == Outcome.IGNORED && show == null && said == null && passOn == null &&
+            OfferRules.exclusion(ended, reading.focus()) == null
+        ) {
+            return step.then { OfferRules.show(it, phrase, reading.now()) }
+        }
         if (passOn == null) return step
         return step.then { heard(it, Event.Heard(passOn, named = false), reading) }
     }
@@ -1433,6 +1576,9 @@ object Rules {
             answered = null,
             offAfterGoal = false,
             finalReply = null,
+            // The pause against a TV's flicker of offers is moot once Kestrel is off; OfferRules ends a standing offer.
+            offerPause = null,
+            candidate = null,
         ),
         first.toList() + listOfNotNull(
             Effect.StopSaying.takeIf { state.speaking },

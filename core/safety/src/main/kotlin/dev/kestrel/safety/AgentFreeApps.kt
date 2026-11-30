@@ -18,7 +18,7 @@ data class AgentFreeChanges(val added: List<String> = emptyList(), val removed: 
  * Names are matched whole, never by prefix, because Serbian banks share vendor prefixes with other countries' banks.
  * Kestrel itself is always agent-free. Google Play services is not on the list: [PlayServices] has its own rule.
  */
-class AgentFreeApps(val added: Set<String> = emptySet(), val removed: Set<String> = emptySet()) {
+data class AgentFreeApps(val added: Set<String> = emptySet(), val removed: Set<String> = emptySet()) {
     val effective: Set<String> = SHIPPED - removed + added
 
     fun isAgentFree(packageName: String?): Boolean = packageName == KESTREL || packageName in effective

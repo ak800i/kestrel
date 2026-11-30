@@ -23,6 +23,9 @@ internal sealed interface BarOwner {
     /** The follow-up window's countdown, "Go on…" with the seconds left. */
     data object FollowUp : BarOwner
 
+    /** The "Ask Kestrel?" offer number [offer] with its seconds left (section 22.7.2). */
+    data class Offer(val offer: Int) : BarOwner
+
     /**
      * A goal's progress, design 10.5's "Step 12 · 3 of 7 · …" or "On hold", which only ever replaces progress (plan
      * 7F).

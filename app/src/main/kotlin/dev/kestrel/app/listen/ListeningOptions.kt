@@ -8,8 +8,9 @@ import kotlinx.serialization.Serializable
  * 8.8 and 15). [onWakeUp]: what Kestrel does after an unlock. [pauseAfterSilence]: 30 s without speech pause listening.
  * [callCommands]: during a call, Kestrel listens for "Kestrel, hang up", "Kestrel, mute" and "Kestrel, speaker"; the
  * name must come first, because the caller's voice can come through the speaker. [earbudMicrophone]: Kestrel records
- * with a connected Bluetooth headset's microphone. A fresh install, and a value that this version cannot read, give the
- * defaults.
+ * with a connected Bluetooth headset's microphone. [offerToAsk]: an unnamed "open" phrase that is clearly a task gets the
+ * "Ask Kestrel?" offer (section 22.7.2). A fresh install, a value that this version cannot read, and a value stored before
+ * a choice existed give the defaults.
  */
 @Serializable
 data class ListeningOptions(
@@ -17,4 +18,5 @@ data class ListeningOptions(
     val pauseAfterSilence: Boolean = false,
     val callCommands: Boolean = false,
     val earbudMicrophone: Boolean = false,
+    val offerToAsk: Boolean = true,
 )
