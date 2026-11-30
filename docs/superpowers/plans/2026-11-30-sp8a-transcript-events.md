@@ -20,6 +20,14 @@ Task 2 was fixed after its review (`c507f606`; `:core:agent` 390 after it). Its 
 
 The texts of Tasks 2 and 3 below are as they were written; their commits are the truth.
 
+## Amendment of 2026-11-30, during Task 5
+
+Two faults of Task 5's text were found when its Step 5 ran; the controller decided the fixes, and Task 5's commit is the truth:
+
+- **The end of a batch never saves the conversation.** As written, Step 4's `Message.BatchEnded` called `persist()`, which saved at once whenever `SaveFailed` had set `dirty`; while the store's saves kept failing, the save, its held batch and the end of that batch followed each other without end, so `aFailedSaveKeepsItsEventsForTheNextSaveInTheirOrder` never ended. The engine's `persist(step: Boolean = true)` now saves only at a step of the loop; the end of a batch calls `persist(step = false)`, which only sends the next waiting batch. A conversation whose save failed keeps its events waiting, with no try counted, until its next save, which the next step or the run's end triggers as usual. That test now scripts `finish(2)`, checks that the run ended `FINISHED` while its events waited, and that nothing more is tried before the next step.
+- **`finish(2)` after `say`.** In `aBatchThatCouldNotBeStoredGoesAgainBeforeTheNewerEventsAndTheGoalGoesOn`, `say` is step 1 and the SMS step 2, so the script's `finish` names step 2 (it named step 1, which ended the run `FAILED_BY_MODEL`).
+- Smaller corrections: `AppGraph.kt` imports `RoomTranscriptArchive`, and `AppGraphTest`'s new test stands before the comment of plan 7C's test, not between it and its test.
+
 ## The order of the plans, and the files that they share
 
 Plan 8.0 (`376c845e`) wrote sub-project 8 into the main spec. Plan 8A comes first; plan 8G (agent-first routing) may run beside it, and plan 8C may start beside it but merges its database task (version 6) only after this plan's Task 3 (main spec 18.8). What each touches that this plan touches too:
