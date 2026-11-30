@@ -515,11 +515,14 @@ class SettingsAppTest {
         compose.onNodeWithText(text(R.string.listening_pause_after_silence)).performScrollTo().assertIsOff().performClick()
         compose.onNodeWithText(text(R.string.listening_call_commands)).performScrollTo().performClick()
         compose.onNodeWithText(text(R.string.listening_earbud_microphone)).performScrollTo().performClick()
+        // Design spec, section 22.7.2: the offer is on by default.
+        compose.onNodeWithText(text(R.string.listening_offer_to_ask)).performScrollTo().assertIsOn().performClick()
 
         compose.onNodeWithText(text(R.string.listening_earbud_microphone)).assertIsOn()
+        compose.onNodeWithText(text(R.string.listening_offer_to_ask)).assertIsOff()
         compose.onNodeWithText(text(R.string.listening_wake_up_stay_off)).assertIsSelected()
         assertEquals(
-            ListeningOptions(WakeUpMode.STAY_OFF, pauseAfterSilence = true, callCommands = true, earbudMicrophone = true),
+            ListeningOptions(WakeUpMode.STAY_OFF, pauseAfterSilence = true, callCommands = true, earbudMicrophone = true, offerToAsk = false),
             data.listening.value,
         )
     }

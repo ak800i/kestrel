@@ -30,8 +30,9 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 
 /**
- * The page "Listening and activation" (design spec, sections 8.5 to 8.8 and 15): what Kestrel does after an unlock, the
- * pause after 30 s without speech, the commands during a call and the earbud microphone, which all count at once, and
+ * The page "Listening and activation" (design spec, sections 8.5 to 8.8, 15 and 22.7.2): what Kestrel does after an
+ * unlock, the pause after 30 s without speech, the commands during a call, the earbud microphone and the offer to ask
+ * Kestrel, which all count at once, and
  * how the ways to start Kestrel stand, from [status]. Its button opens Android's default apps through [onAction].
  */
 @Composable
@@ -83,6 +84,9 @@ internal fun ListeningPage(data: SettingsData, status: SetupStatus, onAction: (S
         R.string.listening_earbud_microphone_detail,
         options?.earbudMicrophone,
     ) { on -> change { it.copy(earbudMicrophone = on) } }
+    OptionSwitch(R.string.listening_offer_to_ask, R.string.listening_offer_to_ask_detail, options?.offerToAsk) { on ->
+        change { it.copy(offerToAsk = on) }
+    }
     Text(stringResource(R.string.listening_activation), Modifier.padding(top = 24.dp), style = MaterialTheme.typography.titleMedium)
     Line(if (status.serviceOn) R.string.listening_service_on else R.string.listening_service_off)
     Line(if (status.shortcutTarget) R.string.listening_shortcut_set else R.string.listening_shortcut_not_set)
