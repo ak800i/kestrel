@@ -58,7 +58,7 @@ jobs:
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;36.0.0" "ndk;27.1.12297006" "cmake;3.22.1" > /dev/null
       - name: Unit tests, lint and the privacy audit
-        run: ./gradlew :build-logic:convention:check check kestrelAudit --console=plain
+        run: ./gradlew :build-logic:convention:check :repositories:check check kestrelAudit --console=plain
       - name: Check that generated files are committed
         run: |
           git status --porcelain

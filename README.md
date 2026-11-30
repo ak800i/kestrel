@@ -34,6 +34,7 @@ Kestrel builds on Windows with PowerShell. You need:
 scripts\gradle.ps1 assembleDebug                    # build the app
 scripts\gradle.ps1 check                            # unit tests, lint and the privacy audit
 scripts\gradle.ps1 :build-logic:convention:check    # tests of the audit itself
+scripts\gradle.ps1 :repositories:check              # tests of the repositories plugin (build-logic\repositories)
 ```
 
 `check` runs the privacy audit (`kestrelAudit`) for every build variant, so the debug build that the scripts install is audited too.

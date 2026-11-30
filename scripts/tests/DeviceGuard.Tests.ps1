@@ -55,7 +55,7 @@ Describe 'Get-GradleTaskKind' {
     It 'counts a task that cannot reach a device as a build: <_>' -ForEach @(
         'check', 'assembleDebug', 'kestrelAudit', ':app:assembleDebugAndroidTest', 'testDebugUnitTest', 'lint', 'clean',
         'compileDebugKotlin', 'dependencies', 'init', 'help', 'wrapper', ':build-logic:convention:check', ':tools:eval:installDist',
-        ':tools:catalog-sync:syncCatalog'
+        ':tools:catalog-sync:syncCatalog', ':repositories:check'
     ) {
         Get-GradleTaskKind $_ | Should -BeExactly 'Build'
     }
