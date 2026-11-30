@@ -8,7 +8,10 @@
 # refreshes its models, and the stub must see the key again, which shows that the credential and its Keystore key
 # survived the update. Both APKs must carry Kestrel's release key alone: such an APK never goes onto kestrel-api37, whose
 # debug build holds the owner's data. Every wait has a limit and ends as soon as its condition holds. At the end, whatever
-# happened, the script stops the stub, the emulator and every process that the emulator started, and deletes the AVD. It
+# happened, the script stops the stub, the emulator and every process that the emulator started, and deletes the AVD.
+# The emulator starts outside the process tree of the shell that runs the script (Start-EmulatorProcess in
+# scripts\lib\Kestrel.ps1), as every emulator does, so when that shell is stopped before this cleanup, the emulator of
+# kestrel-release-test keeps running: close it with 'adb -s emulator-5580 emu kill' and delete the AVD by hand. It
 # ends with 'upgrade: pass' and exit code 0, or with an error for each thing that failed, also in that cleanup, and exit
 # code 1. It prints versions, kinds and counts only.
 # Example: scripts\upgrade-test.ps1 -From release-check\kestrel-1.0.0.apk -To release-check\kestrel-1.1.0-rc.1.apk
@@ -228,7 +231,7 @@ $stub = $null
 $failures = [System.Collections.Generic.List[string]]::new()
 try {
     New-KestrelImageAvd -Name $UpgradeTestAvd | Out-Null
-    $emulator = Start-Process -PassThru -FilePath (Join-Path $env:ANDROID_HOME 'emulator\emulator.exe') -ArgumentList @(
+    $emulator = Start-EmulatorProcess -ArgumentList @(
         '-avd', $UpgradeTestAvd, '-port', "$UpgradeTestPort", '-no-window', '-no-snapshot', '-no-boot-anim', '-no-audio',
         '-gpu', 'swiftshader_indirect', '-crash-report-mode', 'never', '-no-metrics')
     $boot = Wait-Value { Get-BootState $emulator } { param($state) $state -ne 'booting' } 360 5000

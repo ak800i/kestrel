@@ -1,5 +1,7 @@
 # Starts kestrel-api37 if it is not running, waits until Android has booted and prints its adb serial.
-# The emulator keeps running after this script ends.
+# The emulator keeps running after this script ends: it starts outside the process tree and job of the shell that runs
+# the script (Start-EmulatorProcess in scripts\lib\Kestrel.ps1), so that stopping a hung command, or that shell, never
+# closes it without the sync of scripts\stop-emulator.ps1.
 # -ColdBoot starts Android afresh instead of from the emulator's Quick Boot snapshot. Use it after closing a slow
 # emulator, because the snapshot would bring the slow state back. scripts\cold-boot.ps1 does both for a running
 # kestrel-api37, with the owner's data checked around the boot. Close kestrel-api37 with scripts\stop-emulator.ps1, which
@@ -33,15 +35,13 @@ if (-not $serial) {
     $running = Get-EmulatorProcess $name
     if ($ColdBoot -and $running) { Write-Warning "$name is still starting or closing, so -ColdBoot does nothing." }
     if (-not $running) {
-        $emulator = Join-Path $env:ANDROID_HOME 'emulator\emulator.exe'
         # After a crash, the emulator would ask for consent to send a crash report and wait for the answer before it
         # starts Android. Kestrel's tests send nothing to Google, so it neither asks nor sends, and it sends no usage
         # metrics either.
         $arguments = @('-avd', $name, '-no-boot-anim', '-gpu', $Gpu, '-crash-report-mode', 'never', '-no-metrics')
         if ($ColdBoot) { $arguments += '-no-snapshot-load' }
         if (-not $Window) { $arguments += '-no-window' }
-        $started = Start-Process -FilePath $emulator -ArgumentList $arguments -WindowStyle Minimized -PassThru
-        $null = $started.Handle  # Keeps the exit code readable after the process ends.
+        $started = Start-EmulatorProcess -ArgumentList $arguments
     }
     do {
         Start-Sleep -Seconds 5

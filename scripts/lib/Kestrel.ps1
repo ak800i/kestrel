@@ -619,19 +619,68 @@ function Get-ProcessTree($Processes, [int]$Id) {
     $tree
 }
 
+# The Windows command line of $Words, in which each word reaches the program as one argument: Windows splits a command
+# line into words at spaces outside double quotes, and a backslash before a quote escapes it.
+function ConvertTo-CommandLine([string[]]$Words) {
+    $quoted = foreach ($word in $Words) {
+        if ($word -and $word -notmatch '[\s"]') { $word } else { '"' + (($word -replace '(\\*)"', '$1$1\"') -replace '(\\+)$', '$1$1') + '"' }
+    }
+    @($quoted) -join ' '
+}
+
+# The return codes of Win32_Process's method Create, as its documentation names them.
+$ProcessCreateFailures = @{ 2 = 'access denied'; 3 = 'insufficient privilege'; 8 = 'unknown failure'; 9 = 'path not found'; 21 = 'invalid parameter' }
+
+# Starts the program $FilePath with $ArgumentList, each argument as one word, as a process outside the caller's process
+# tree and job, and returns its System.Diagnostics.Process, whose HasExited and ExitCode stay readable after it ends.
+# Windows' WMI service starts it (Win32_Process's method Create), so its parent is the service's process: stopping the
+# command, the shell or the agent that called this, with its whole process tree or job, does not end it. An emulator
+# that a hung command's shell had started ended so with that shell, without the sync that Stop-KestrelEmulator runs
+# first (plan R2's fifth amendment). The program starts as a program that & starts would: in PowerShell's location, with
+# this process's environment (Use-KestrelToolchain's variables among it), which WMI would otherwise replace with the
+# user's; it gets a console of its own, as Start-Process gives it, shown as $WindowStyle. Throws when Windows does not
+# start it, or when it ended before its process could be opened, as a program that fails at once can.
+function Start-DetachedProcess([string]$FilePath, [string[]]$ArgumentList = @(),
+    [ValidateSet('Normal', 'Minimized', 'Hidden')][string]$WindowStyle = 'Normal') {
+    $showWindow = @{ Hidden = 0; Normal = 1; Minimized = 2 }[$WindowStyle]
+    $environment = [string[]]@([Environment]::GetEnvironmentVariables().GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" })
+    # 0x10 is CREATE_NEW_CONSOLE.
+    $startup = New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property @{
+        ShowWindow = [uint16]$showWindow; CreateFlags = [uint32]0x10; EnvironmentVariables = $environment
+    }
+    $created = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{
+        CommandLine = ConvertTo-CommandLine (@($FilePath) + @($ArgumentList))
+        CurrentDirectory = (Get-Location -PSProvider FileSystem).ProviderPath
+        ProcessStartupInformation = $startup
+    }
+    $code = [int]$created.ReturnValue
+    if ($code -ne 0) {
+        $reason = if ($ProcessCreateFailures.ContainsKey($code)) { $ProcessCreateFailures[$code] } else { 'an undocumented code' }
+        throw "Windows did not start $FilePath`: Win32_Process.Create returned $code ($reason)."
+    }
+    $process = Get-Process -Id ([int]$created.ProcessId) -ErrorAction SilentlyContinue
+    if (-not $process) { throw "$FilePath (process $($created.ProcessId)) ended at once, before its exit code could be read." }
+    # The handle keeps the exit code readable after the process ends.
+    $null = $process.Handle
+    $process
+}
+
+# Starts Android's emulator with $ArgumentList, outside the caller's process tree and job (Start-DetachedProcess), in a
+# minimized console that shows its output, and returns its process. Every script starts an emulator only through this
+# function, so that ending a hung command never closes an emulator without the sync (Stop-KestrelEmulator).
+function Start-EmulatorProcess([string[]]$ArgumentList) {
+    Start-DetachedProcess -FilePath (Join-Path $env:ANDROID_HOME 'emulator\emulator.exe') -ArgumentList $ArgumentList -WindowStyle Minimized
+}
+
 # Runs a program, such as adb, and waits at most $TimeoutSeconds for it to end, because an adb call to a frozen emulator
 # can wait without a limit. Each argument reaches the program as one word. Returns an object: Completed, whether the
 # program ended in time; ExitCode, null when it did not; Output, its standard output as one text; and Id, the ID of its
 # process. A program that has not ended in time is stopped. Its error output is dropped, as adb's complaints while a
 # device starts. The program runs in PowerShell's current folder of the file system.
 function Invoke-TimedProcess([string]$FilePath, [string[]]$ArgumentList = @(), [int]$TimeoutSeconds) {
-    # Windows splits a command line into words at spaces outside double quotes; a backslash before a quote escapes it.
-    $words = foreach ($argument in $ArgumentList) {
-        if ($argument -and $argument -notmatch '[\s"]') { $argument } else { '"' + (($argument -replace '(\\*)"', '$1$1\"') -replace '(\\+)$', '$1$1') + '"' }
-    }
     $info = New-Object System.Diagnostics.ProcessStartInfo
     $info.FileName = $FilePath
-    $info.Arguments = @($words) -join ' '
+    $info.Arguments = ConvertTo-CommandLine $ArgumentList
     # The program starts in PowerShell's location, as it would with &, so that a relative path among its arguments names
     # the same file as for PowerShell; the process's own folder, which Set-Location does not change, can be another.
     $info.WorkingDirectory = (Get-Location -PSProvider FileSystem).ProviderPath

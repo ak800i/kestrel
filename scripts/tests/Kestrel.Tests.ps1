@@ -902,6 +902,71 @@ Describe 'Invoke-TimedProcess' {
     }
 }
 
+Describe 'Start-DetachedProcess' {
+    BeforeAll {
+        . "$PSScriptRoot\..\lib\Kestrel.ps1"
+        # The shell that runs the tests, Windows PowerShell 5.1 or PowerShell 7, stands in for the emulator.
+        $shell = (Get-Process -Id $PID).Path
+    }
+
+    It 'starts the program outside the caller''s process tree, in PowerShell''s location, with the caller''s environment and each argument as one word, and keeps its exit code' {
+        $folder = Join-Path $TestDrive 'detached location'
+        New-Item -ItemType Directory $folder | Out-Null
+        $program = Join-Path $TestDrive 'record.ps1'
+        Set-Content -LiteralPath $program -Value @(
+            'param([string]$Word)'
+            'Set-Content -LiteralPath (Join-Path (Get-Location).Path ''record.txt'') -Value @($Word, $env:KESTREL_DETACHED_TEST)'
+            'Start-Sleep -Seconds 3'
+            'exit 3'
+        )
+        $env:KESTREL_DETACHED_TEST = 'set by the caller only'
+        Push-Location $folder
+        try {
+            $process = Start-DetachedProcess -FilePath $shell -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $program, 'two words' -WindowStyle Hidden
+            $tree = @(Get-ProcessTree (Get-CimInstance Win32_Process) $PID | ForEach-Object { $_.ProcessId })
+        } finally {
+            Pop-Location
+            Remove-Item Env:\KESTREL_DETACHED_TEST
+        }
+
+        $tree | Should -Not -Contain $process.Id
+        $process.WaitForExit(60000) | Should -BeTrue
+        $process.ExitCode | Should -Be 3
+        @(Get-Content -LiteralPath (Join-Path $folder 'record.txt')) | Should -Be @('two words', 'set by the caller only')
+    }
+
+    It 'leaves the program running when the caller''s whole process tree is stopped' {
+        $record = Join-Path $TestDrive 'detached.txt'
+        $caller = Join-Path $TestDrive 'caller.ps1'
+        Set-Content -LiteralPath $caller -Value @(
+            ". '$PSScriptRoot\..\lib\Kestrel.ps1'"
+            "`$process = Start-DetachedProcess -FilePath '$shell' -ArgumentList '-NoProfile', '-Command', 'Start-Sleep -Seconds 120' -WindowStyle Hidden"
+            "Set-Content -LiteralPath '$record' -Value `$process.Id"
+            'Start-Sleep -Seconds 120'
+        )
+        $started = Start-Process -FilePath $shell -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$caller`"" -WindowStyle Hidden -PassThru
+        $detached = $null
+        try {
+            $deadline = (Get-Date).AddSeconds(60)
+            while (-not (Test-Path -LiteralPath $record) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 200 }
+            $detached = [int](Get-Content -LiteralPath $record)
+            foreach ($member in @(Get-ProcessTree (Get-CimInstance Win32_Process) $started.Id)) { Stop-Process -Id $member.ProcessId -Force -ErrorAction SilentlyContinue }
+            $started.WaitForExit(30000) | Should -BeTrue
+            Start-Sleep -Seconds 1
+
+            Get-Process -Id $detached -ErrorAction SilentlyContinue | Should -Not -BeNullOrEmpty
+        } finally {
+            if ($detached) { Stop-Process -Id $detached -Force -ErrorAction SilentlyContinue }
+            Stop-Process -Id $started.Id -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    It 'throws with Windows'' reason when it cannot start the program' {
+        { Start-DetachedProcess -FilePath (Join-Path $TestDrive 'missing.exe') } |
+            Should -Throw -ExpectedMessage 'Windows did not start *missing.exe: Win32_Process.Create returned 9 (path not found).'
+    }
+}
+
 Describe 'Get-EmulatorProcess' {
     BeforeAll {
         . "$PSScriptRoot\..\lib\Kestrel.ps1"
