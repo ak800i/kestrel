@@ -4,6 +4,7 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.os.Build
 import android.os.Bundle
+import android.text.InputType
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction
 import android.view.accessibility.AccessibilityWindowInfo
@@ -38,6 +39,7 @@ internal class AccessibilityNodeData(val info: AccessibilityNodeInfo) : NodeData
     override val focused: Boolean get() = info.isFocused
     override val selected: Boolean get() = info.isSelected
     override val password: Boolean get() = info.isPassword
+    override val phone: Boolean get() = info.inputType and InputType.TYPE_MASK_CLASS == InputType.TYPE_CLASS_PHONE
     override val dataSensitive: Boolean get() = Build.VERSION.SDK_INT >= 34 && info.isAccessibilityDataSensitive
     override val slider: Boolean
         get() = info.isEnabled && info.rangeInfo != null && info.actionList.any { it.id in SLIDER_ACTIONS }

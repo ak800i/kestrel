@@ -211,11 +211,20 @@ class TextEditor(
      * that "show password" shows loses the node's flag but keeps its input type. It reads only what Kestrel's input
      * method holds, without a binder call, so the controller's thread may ask it before it shows a transcript.
      */
-    fun typingPassword(packageName: String?): Boolean {
-        val inputMethod = service.inputMethod ?: return false
-        if (!inputMethod.currentInputStarted) return false
-        val editor = inputMethod.currentInputEditorInfo ?: return false
-        return editor.packageName == packageName && isPassword(editor)
+    fun typingPassword(packageName: String?): Boolean = startedInput(packageName)?.let(::isPassword) ?: false
+
+    /**
+     * Whether the input that the app started last, for a field of [packageName], takes a phone number by its type, as a
+     * dialpad's does. As [typingPassword], it reads only what Kestrel's input method holds, without a binder call.
+     */
+    fun typingPhone(packageName: String?): Boolean =
+        startedInput(packageName)?.let { it.inputType and InputType.TYPE_MASK_CLASS == InputType.TYPE_CLASS_PHONE } ?: false
+
+    // The input that the app of [packageName] started last with Kestrel's input method, or null.
+    private fun startedInput(packageName: String?): EditorInfo? {
+        val inputMethod = service.inputMethod ?: return null
+        if (!inputMethod.currentInputStarted) return null
+        return inputMethod.currentInputEditorInfo?.takeIf { it.packageName == packageName }
     }
 
     /**

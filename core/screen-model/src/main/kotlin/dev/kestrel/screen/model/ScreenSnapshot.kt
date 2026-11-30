@@ -88,6 +88,8 @@ data class ScreenElement(
     val focused: Boolean = false,
     val selected: Boolean = false,
     val password: Boolean = false,
+    /** A field that takes a phone number, as a dialpad's does: its input type has the phone class. */
+    val phone: Boolean = false,
     val dataSensitive: Boolean = false,
     /** A slider, which "increment" and "decrement" move (see `NodeData.slider`). */
     val slider: Boolean = false,

@@ -137,6 +137,16 @@ class SnapshotBuilderTest {
     }
 
     @Test
+    fun aFieldThatTakesAPhoneNumberSaysSo() {
+        val dialpad = FakeNode(hint = "Phone", editable = true, phone = true)
+        val notes = FakeNode(hint = "Notes", editable = true)
+
+        val elements = build(FakeWindow(FakeNode(children = listOf(dialpad, notes)))).snapshot.elements
+
+        assertEquals(listOf(true, false), elements.filter { it.editable }.map { it.phone })
+    }
+
+    @Test
     fun aTextFieldKeepsItsNameAndItsKeyWhileTheOwnerTypes() {
         fun field(text: String?) = FakeNode(text = text, hint = "Message", className = "android.widget.EditText", editable = true)
 

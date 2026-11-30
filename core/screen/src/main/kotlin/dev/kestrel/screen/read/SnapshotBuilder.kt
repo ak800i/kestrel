@@ -164,6 +164,7 @@ class SnapshotBuilder(
             focused = node.focused,
             selected = node.selected,
             password = node.password,
+            phone = node.phone,
             dataSensitive = node.dataSensitive,
             slider = node.slider,
             tooltip = Labels.clean(node.tooltip),

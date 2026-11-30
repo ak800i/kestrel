@@ -32,6 +32,9 @@ interface NodeData {
     val focused: Boolean
     val selected: Boolean
     val password: Boolean
+
+    /** Whether the node is a field that takes a phone number: its input type has the phone class. */
+    val phone: Boolean
     val dataSensitive: Boolean
 
     /**
