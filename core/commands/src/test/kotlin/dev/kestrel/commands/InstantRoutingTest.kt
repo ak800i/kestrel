@@ -96,6 +96,12 @@ class InstantRoutingTest {
     @Test
     fun beforeTheAppsAreReadAnOpenStaysAnInstantCommand() {
         assertEquals(PhoneCommand.OpenApp("Quorbex", work = false), route("Open Quorbex", installed = null))
+        // While the work profile's apps are unknown, an "open" that may name one stays a command, which says so.
+        val unreadable = InstalledApps(listOf(gmail), WorkProfile.UNREADABLE)
+        assertEquals(PhoneCommand.OpenApp("Gmail", work = true), route("Open work Gmail.", unreadable))
+        assertEquals(PhoneCommand.OpenApp("Quorbex", work = false), route("Open Quorbex", unreadable))
+        // While dictating, the words are typed.
+        assertEquals(bare("Open Quorbex"), route("Open Quorbex", unreadable, dictating = true))
     }
 
     @Test

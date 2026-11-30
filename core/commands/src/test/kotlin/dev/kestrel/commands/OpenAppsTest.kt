@@ -89,4 +89,15 @@ class OpenAppsTest {
         assertEquals(AppFind.None, OpenApps.find(open("the mail"), installed, exact = true))
         assertEquals(AppFind.NoWorkProfile(WorkProfile.ABSENT), OpenApps.find(open("Clock", work = true), installed, exact = true))
     }
+
+    @Test
+    fun aWorkProfileWhoseAppsAreUnknownNeverStandsForNoApps() {
+        val installed = InstalledApps(listOf(clock), WorkProfile.UNREADABLE)
+
+        assertEquals(AppFind.Unknown, OpenApps.find(open("Clock", work = true), installed))
+        assertEquals(AppFind.One(clock), OpenApps.find(open("Clock"), installed))
+        // An app of the owner's is found, and an app with a task is none; any other name may be the work profile's.
+        assertEquals(AppFind.Unknown, OpenApps.find(open("Quorbex"), installed))
+        assertEquals(AppFind.None, OpenApps.find(open("Clock and set an alarm"), installed))
+    }
 }

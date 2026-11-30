@@ -18,8 +18,12 @@ object InstantRouting {
      */
     fun route(text: String, installed: InstalledApps<InstalledApp>?, dictating: Boolean): Command? {
         val command = CommandParser.parse(text) ?: return null
-        val namesNoApp = command is PhoneCommand.OpenApp && installed != null &&
-            OpenApps.find(command, installed, exact = dictating) == AppFind.None
-        return if (namesNoApp) Command.Bare.of(text.trim()) else command
+        if (command !is PhoneCommand.OpenApp || installed == null) return command
+        // While dictating, words that name no known app are typed, also while the work profile's apps are unknown.
+        return when (OpenApps.find(command, installed, exact = dictating)) {
+            AppFind.None -> Command.Bare.of(text.trim())
+            AppFind.Unknown -> if (dictating) Command.Bare.of(text.trim()) else command
+            else -> command
+        }
     }
 }

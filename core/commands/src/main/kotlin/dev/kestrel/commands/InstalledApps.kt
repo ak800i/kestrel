@@ -13,15 +13,16 @@ interface InstalledApp {
 }
 
 /**
- * Whether "open work X" can reach a work profile (design spec, Appendix A): one is [PRESENT]; there is none ([ABSENT]); or
- * Android is older than 15, where Kestrel cannot tell a work profile from Secure Folder or a clone profile
- * ([UNSUPPORTED]).
+ * Whether "open work X" can reach a work profile (design spec, Appendix A): one is [PRESENT]; one is there, but Android did
+ * not list its apps, so they are unknown ([UNREADABLE]); there is none ([ABSENT]); or Android is older than 15, where
+ * Kestrel cannot tell a work profile from Secure Folder or a clone profile ([UNSUPPORTED]).
  */
-enum class WorkProfile { PRESENT, ABSENT, UNSUPPORTED }
+enum class WorkProfile { PRESENT, UNREADABLE, ABSENT, UNSUPPORTED }
 
 /**
  * The apps that "open X" chooses from (design spec, section 9.5): the launcher's apps of the owner's profile and, while
- * [workProfile] is [WorkProfile.PRESENT], those of the work profile. Its text form never shows a name, because the apps
+ * [workProfile] is [WorkProfile.PRESENT], those of the work profile; while it is [WorkProfile.UNREADABLE], the work
+ * profile's apps are unknown, never none. Its text form never shows a name, because the apps
  * say what the owner uses (section 13.5).
  */
 data class InstalledApps<out A : InstalledApp>(val apps: List<A>, val workProfile: WorkProfile) {
@@ -38,8 +39,11 @@ sealed interface AppFind<out A> {
     /** "Open work X" names an app of the owner's, and [workProfile] says why no work profile can open it. */
     data class NoWorkProfile(val workProfile: WorkProfile) : AppFind<Nothing>
 
-    /** X names no installed app. */
+    /** X names no installed app, or an app and a task. */
     data object None : AppFind<Nothing>
+
+    /** X names no app that Kestrel knows, and it may name one of the work profile's apps, which are unknown. */
+    data object Unknown : AppFind<Nothing>
 }
 
 /**
@@ -68,10 +72,13 @@ object OpenApps {
             else -> installed.apps.filter { !it.work }
         }
         val name = withoutEnding(command.name)
+        // "Open work X" without the work profile's apps, or "open X" that names none of the owner's.
+        val unknown = installed.workProfile == WorkProfile.UNREADABLE
+        if (unknown && command.work) return AppFind.Unknown
         val apps = if (exact) among.filter { sameWords(name, it.label) } else among
         if (namesAnAppAndATask(name, apps)) return AppFind.None
         return when (val picked = NamePick.pick(name, apps, { it.label }, { !it.work })) {
-            Pick.None -> AppFind.None
+            Pick.None -> if (unknown) AppFind.Unknown else AppFind.None
             is Pick.One -> if (reachable) AppFind.One(picked.item) else AppFind.NoWorkProfile(installed.workProfile)
             is Pick.Several -> if (reachable) AppFind.Several(picked.items) else AppFind.NoWorkProfile(installed.workProfile)
         }
