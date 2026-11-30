@@ -1,64 +1,42 @@
 package dev.kestrel.app.commands
 
-import android.content.ComponentName
-import android.content.pm.LauncherApps
-import android.os.Build
-import android.os.Process
-import android.os.UserHandle
 import android.os.UserManager
-import androidx.annotation.RequiresApi
+import dev.kestrel.commands.AppFind
 import dev.kestrel.commands.CommandResult
+import dev.kestrel.commands.OpenApps
 import dev.kestrel.commands.Outcome
 import dev.kestrel.commands.PhoneCommand
 import dev.kestrel.commands.SpokenNumbers
+import dev.kestrel.commands.WorkProfile
 import dev.kestrel.commands.text.LabelMatcher
 import dev.kestrel.commands.text.MatchCandidate
 import dev.kestrel.commands.text.MatchDecision
-import dev.kestrel.commands.text.NamePick
-import dev.kestrel.commands.text.Pick
 import dev.kestrel.commands.text.Strictness
 import dev.kestrel.screen.ScreenSession
 import dev.kestrel.screen.act.ActionResult
 
-/** An app that the launcher shows, in the owner's profile or the work profile. Its text form never shows its name. */
-internal data class LaunchableApp(val label: String, val component: ComponentName, val user: UserHandle, val work: Boolean) {
-    override fun toString() = "LaunchableApp(label of ${label.length} characters, work=$work)"
-}
-
 /**
- * "Open X" and "open work X" (design spec, Appendix A; research r21). Kestrel matches X against the launcher's apps of
- * the owner's profile and, on Android 15 and later, of a work profile, and starts the match through the launcher API. On
- * Android 13 and 14 it cannot tell a work profile from Secure Folder or a clone profile, so it uses only the owner's
- * profile there.
+ * "Open X" and "open work X" (design spec, section 9.5, and Appendix A; research r21). Kestrel matches X against the
+ * launcher's apps that [LauncherCatalog] read, by the rule that routed the phrase here ([OpenApps]), and starts the match
+ * through the launcher API.
  */
 internal class AppCommands(environment: CommandEnvironment) {
-    private val launcher: LauncherApps? = environment.context.getSystemService(LauncherApps::class.java)
+    private val catalog = environment.apps
     private val users: UserManager? = environment.context.getSystemService(UserManager::class.java)
-    private val report = environment.report
 
     suspend fun open(screen: ScreenSession, command: PhoneCommand.OpenApp, conversation: CommandConversation): CommandResult {
-        val launcher = launcher ?: return CommandResult(Outcome.FAILED, say = PhoneCommandTexts.cantFindApp(command.name))
-        val owner = Process.myUserHandle()
-        val work = if (Build.VERSION.SDK_INT >= WORK_PROFILE_API) workProfile(launcher, owner) else null
-        if (command.work && Build.VERSION.SDK_INT < WORK_PROFILE_API) {
-            return CommandResult(Outcome.FAILED, say = PhoneCommandTexts.WORK_APPS_TOO_OLD)
-        }
-        if (command.work && work == null) return CommandResult(Outcome.FAILED, say = PhoneCommandTexts.NO_WORK_PROFILE)
-        val apps = when {
-            command.work -> apps(launcher, checkNotNull(work), isWork = true)
-            work == null -> apps(launcher, owner, isWork = false)
-            else -> apps(launcher, owner, isWork = false) + apps(launcher, work, isWork = true)
-        }
-        val app = when (val picked = NamePick.pick(command.name, apps, { it.label }, { !it.work })) {
-            is Pick.One -> picked.item
-            is Pick.Several -> {
-                val names = picked.items.map { it.label }
+        val app = when (val found = OpenApps.find(command, catalog.current())) {
+            is AppFind.One -> found.app
+            is AppFind.Several -> {
+                val names = found.apps.map { it.label }
                 when (val answer = askAmong(conversation, PhoneCommandTexts.whichOne(names), names)) {
-                    is Answer.Chosen -> picked.items[answer.index]
+                    is Answer.Chosen -> found.apps[answer.index]
                     is Answer.Ends -> return answer.result
                 }
             }
-            Pick.None -> return CommandResult(Outcome.FAILED, say = PhoneCommandTexts.cantFindApp(command.name))
+            is AppFind.NoWorkProfile -> return CommandResult(Outcome.FAILED, say = noWorkProfile(found.workProfile))
+            // The routing sends a name of no app to the agent; the apps changed since, or "again" repeats an older command.
+            AppFind.None -> return CommandResult(Outcome.FAILED, say = PhoneCommandTexts.cantFindApp(command.name))
         }
         // Android shows its own dialog to turn paused work apps on.
         val paused = app.work && users?.isQuietModeEnabled(app.user) == true
@@ -68,31 +46,8 @@ internal class AppCommands(environment: CommandEnvironment) {
         }
     }
 
-    private fun apps(launcher: LauncherApps, user: UserHandle, isWork: Boolean): List<LaunchableApp> = try {
-        launcher.getActivityList(null, user).map { LaunchableApp(it.label.toString(), it.componentName, user, isWork) }
-    } catch (e: SecurityException) {
-        // Only the class, never a message (section 13.5).
-        report("Listing the apps of a profile", e)
-        emptyList()
-    }
-
-    // A profile whose type is the managed profile; never Secure Folder, a clone profile or the private space. A profile
-    // that Android refuses to describe counts as no work profile.
-    @RequiresApi(WORK_PROFILE_API)
-    private fun workProfile(launcher: LauncherApps, owner: UserHandle): UserHandle? = launcher.profiles.firstOrNull { user ->
-        user != owner && try {
-            launcher.getLauncherUserInfo(user)?.userType == MANAGED_PROFILE
-        } catch (e: SecurityException) {
-            report("Reading a profile's type", e)
-            false
-        }
-    }
-
-    private companion object {
-        // LauncherApps.getLauncherUserInfo and its user types arrived with Android 15.
-        const val WORK_PROFILE_API = 35
-        const val MANAGED_PROFILE = "android.os.usertype.profile.MANAGED"
-    }
+    private fun noWorkProfile(workProfile: WorkProfile): String =
+        if (workProfile == WorkProfile.UNSUPPORTED) PhoneCommandTexts.WORK_APPS_TOO_OLD else PhoneCommandTexts.NO_WORK_PROFILE
 }
 
 /** How the answer to a spoken "Which one?" ended: with the index of the chosen name, or with the command's result. */

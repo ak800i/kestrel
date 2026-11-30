@@ -4,8 +4,12 @@ import dev.kestrel.commands.Command
 import dev.kestrel.commands.CommandParser
 import dev.kestrel.commands.CommandResult
 import dev.kestrel.commands.GlobalCommand
+import dev.kestrel.commands.InstalledApp
+import dev.kestrel.commands.InstalledApps
+import dev.kestrel.commands.InstantRouting
 import dev.kestrel.commands.Outcome
 import dev.kestrel.commands.PhoneCommand
+import dev.kestrel.commands.Route
 import dev.kestrel.commands.SpokenNumbers
 import dev.kestrel.commands.TextCommand
 import dev.kestrel.commands.text.Normalizer
@@ -94,7 +98,9 @@ data class FinalReply(val reply: Int, val spoken: Boolean = false)
  * window once Kestrel has finished speaking (design 6.6 of sub-project 7). [arrived] is the number of the voice channel's latest
  * words that the Rules know of ([Event.ChannelCame]), and [stoppedThrough] the latest of them that a stop of Kestrel's
  * speech came after: each step that stops it, and each of the owner's Stops ([Event.StopSpeaking]), also while Kestrel does
- * not speak. Those words, and all before them, are never spoken ([Event.ChannelSays.arrival]; plan 7F).
+ * not speak. Those words, and all before them, are never spoken ([Event.ChannelSays.arrival]; plan 7F). [apps] are the
+ * apps that "open X" chooses from, as Listening read them last ([Event.Apps]), or null before the first read: the routing
+ * of section 9.5 reads them ([InstantRouting]).
  */
 data class State(
     val mode: Mode = Mode.OFF,
@@ -130,6 +136,7 @@ data class State(
     val finalReply: FinalReply? = null,
     val arrived: Long = 0,
     val stoppedThrough: Long = 0,
+    val apps: InstalledApps<InstalledApp>? = null,
 ) {
     val speaking: Boolean get() = speeches > 0
 
@@ -163,7 +170,8 @@ data class State(
             "asking=$asking, counting=$counting, lastCommand=${lastCommand?.javaClass?.simpleName}, " +
             "lastHeard=${lastHeard?.length}, spottedStop=$spottedStop, questionEnded=$questionEnded, conversation=$conversation, " +
             "voiceQuestion=$voiceQuestion, voiceAnswers=$voiceAnswers, answered=$answered, offAfterGoal=$offAfterGoal, " +
-            "followUpMillis=$followUpMillis, followUp=$followUp, finalReply=$finalReply, arrived=$arrived, stoppedThrough=$stoppedThrough)"
+            "followUpMillis=$followUpMillis, followUp=$followUp, finalReply=$finalReply, arrived=$arrived, stoppedThrough=$stoppedThrough, " +
+            "apps=$apps)"
 
     /** Whether a call rings or is active (section 8.7). */
     val inCall: Boolean get() = mode == Mode.RINGING || mode == Mode.IN_CALL
@@ -382,6 +390,12 @@ sealed interface Event {
 
     /** The follow-up window's length from the Conversations page (design 6.6 and 13 of sub-project 7); 0 is off. */
     data class FollowUpLength(val millis: Long) : Event
+
+    /**
+     * The apps that "open X" chooses from, as Kestrel read them last (section 9.5): the routing decides with them whether
+     * an "open" phrase is an instant command or a command for the agent. Their text form shows no name.
+     */
+    data class Apps(val installed: InstalledApps<InstalledApp>) : Event
 
     /** Follow-up window number [followUp] has lasted its length (design 6.6 of sub-project 7). */
     data class FollowUpEnded(val followUp: Int) : Event
@@ -743,6 +757,7 @@ object Rules {
             if (event.command == state.command && state.questionEnded) Step(state.copy(questionEnded = false)) else Step(state)
         is Event.ConversationChanged -> conversationChanged(state, event.view)
         is Event.FollowUpLength -> Step(state.copy(followUpMillis = event.millis))
+        is Event.Apps -> Step(state.copy(apps = event.installed))
         is Event.FollowUpEnded ->
             if (state.work == Work.FOLLOWING_UP && event.followUp == state.followUp) Step(state.copy(work = Work.IDLE)) else Step(state)
         is Event.ChannelSays -> channelSays(state, event)
@@ -948,9 +963,9 @@ object Rules {
             // a button.
             Step(state, listOfNotNull(shown, Effect.StopSaying.takeIf { state.speaking }))
         } else {
-            command(state, event.text.trim(), shown, spokeAt)
+            command(state, event, event.text.trim(), shown, spokeAt)
         }
-        is Request.Other -> command(state, request.text, shown, spokeAt)
+        is Request.Other -> command(state, event, request.text, shown, spokeAt)
         // Requests.read never returns a call command; only readCall does.
         is Request.Call -> Step(state)
         else -> Requests.intent(request)?.let { converse(state, it, event, shown) } ?: Step(state)
@@ -959,7 +974,7 @@ object Rules {
     // Instant commands work only while Kestrel listens (sections 8.5 and 9.5), and only with the screen on and the phone
     // unlocked. "Again" runs the last repeatable command again, with its transcript. During a goal's hand-over they work
     // in the paused mode too, so that a step handed over can be finished by voice (design D2 of sub-project 5).
-    private fun command(state: State, text: String, shown: Effect, spokeAt: Long?): Step {
+    private fun command(state: State, event: Event.Heard, text: String, shown: Effect, spokeAt: Long?): Step {
         val spotted = state.spottedStop
         val late = state.questionEnded
         val fresh = if (spotted || late) state.copy(spottedStop = false, questionEnded = false) else state
@@ -970,13 +985,19 @@ object Rules {
         // An answer that the owner began just before the question's wait ran out arrives after the command has ended. Its
         // number would name an element of "show numbers" or a square of the grid by now (section 9.4).
         if (late && namesNumber(text)) return Step(fresh, listOf(shown, Effect.Show(Feedback.QuestionEnded)))
-        return startCommand(fresh, text, shown, spokeAt)
+        return startCommand(fresh, event, text, shown, spokeAt)
     }
 
     private fun namesNumber(text: String): Boolean = SpokenNumbers.answer(text) != null || SpokenNumbers.namesNumber(CommandParser.parse(text))
 
-    private fun startCommand(state: State, text: String, shown: Effect, spokeAt: Long?): Step {
-        val parsed = CommandParser.parse(text) ?: return Step(state, listOf(shown))
+    // Section 9.5: the routing decides first, so that an "open" phrase that names no installed app reaches the
+    // conversation whole, as a command after the name does, before any command runs or Kestrel says anything.
+    private fun startCommand(state: State, event: Event.Heard, text: String, shown: Effect, spokeAt: Long?): Step {
+        val parsed = when (val route = InstantRouting.route(text, state.apps)) {
+            null -> return Step(state, listOf(shown))
+            Route.Agent -> return converse(state, InputIntent.Command(text), event, shown)
+            is Route.Instant -> route.command
+        }
         if (parsed != Command.Again) return runCommand(state, parsed, text, spokeAt, shown)
         val last = state.lastCommand
         val lastHeard = state.lastHeard

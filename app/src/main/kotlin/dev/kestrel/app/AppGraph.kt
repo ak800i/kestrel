@@ -56,6 +56,7 @@ import dev.kestrel.app.commands.CommandEnvironment
 import dev.kestrel.app.commands.CommandOptions
 import dev.kestrel.app.commands.CommandRunner
 import dev.kestrel.app.commands.InstantCommands
+import dev.kestrel.app.commands.LauncherCatalog
 import dev.kestrel.app.commands.ScreenTargets
 import dev.kestrel.app.conversation.AndroidConversationClock
 import dev.kestrel.app.conversation.RoomRecordArchive
@@ -158,6 +159,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -824,6 +826,7 @@ class AppGraph(context: Context) {
                 screen = { screen.value },
                 options = commandOptions,
                 targets = ScreenTargets { screen.value },
+                apps = launcherCatalog,
                 scope = scope,
                 // From the accessibility service, which Android lets start activities from the background (prototype P1),
                 // with an intent that reaches the settings app also when something covers it in Kestrel's task.
@@ -936,7 +939,20 @@ class AppGraph(context: Context) {
             timeline = timeline,
             // Section 8.5: after Off, the closed engines' memory goes back to the system.
             enginesClosed = { engineMemory.enginesClosed() },
-        ).also(::keepScreenFresh).also(::converse)
+        ).also(::keepScreenFresh).also(::converse).also(::followApps)
+    }
+
+    /**
+     * The launcher's apps that "open X" chooses from (design spec, section 9.5): one list for the routing of the instant
+     * commands, which Listening's Orchestrator reads, and for the command itself, read again after each change of the
+     * packages or the work profile.
+     */
+    internal val launcherCatalog: LauncherCatalog by lazy { LauncherCatalog(appContext, scope, reportFailure) }
+
+    // The Orchestrator decides with the newest list whether an "open" phrase is an instant command (section 9.5).
+    private fun followApps(listening: Listening) {
+        launcherCatalog.start()
+        scope.launch { launcherCatalog.installed.filterNotNull().collect { listening.send(Event.Apps(it)) } }
     }
 
     /**

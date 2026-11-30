@@ -68,7 +68,8 @@ internal interface CommandPart {
 
 /**
  * What every part of the executor needs (design spec, section 9.5). [screen] is null while Kestrel's accessibility
- * service is off. [options] are the owner's options for the instant commands, read at each command. [openSettings] opens
+ * service is off. [options] are the owner's options for the instant commands, read at each command. [apps] are the
+ * launcher's apps that "open X" chooses from, the same that the routing reads. [openSettings] opens
  * Kestrel's settings app, on [SettingsPage] when one is given, and asks for the permission when one is given. [report]
  * logs a failure by its classes only.
  */
@@ -77,6 +78,7 @@ internal class CommandEnvironment(
     val screen: () -> ScreenSession?,
     val options: StateFlow<CommandOptions>,
     val targets: ScreenTargets,
+    val apps: LauncherCatalog,
     val scope: CoroutineScope,
     val openSettings: (page: SettingsPage?, permission: String?) -> Unit,
     val report: (String, Throwable) -> Unit,
