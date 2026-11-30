@@ -13,7 +13,8 @@
 # scripts\lib\Kestrel.ps1), as every emulator does, so when that shell is stopped before this cleanup, the emulator of
 # kestrel-release-test keeps running: close it with 'adb -s emulator-5580 emu kill' and delete the AVD by hand. It
 # ends with 'upgrade: pass' and exit code 0, or with an error for each thing that failed, also in that cleanup, and exit
-# code 1. It prints versions, kinds and counts only.
+# code 1. It prints versions, kinds and counts only; when it stops, it writes the last screen description that it read,
+# the disposable AVD's, to eval-results\upgrade-test-screen.xml and prints that path.
 # Example: scripts\upgrade-test.ps1 -From release-check\kestrel-1.0.0.apk -To release-check\kestrel-1.1.0-rc.1.apk
 #Requires -Version 7.3
 param(
@@ -30,6 +31,10 @@ $UpgradeTestPort = 5580
 $UpgradeTestStubPort = 18080
 # The network log's entry of the profile's check, as the network page of v1.0.0 and of 1.1.0 shows it.
 $UpgradeTestLogEntry = 'GET 127.0.0.1/v1/models'
+# Where a stopped test leaves the last screen description that it read (Save-LastScreen); a run deletes the last run's.
+$LastScreenFile = Join-Path (Split-Path $PSScriptRoot) 'eval-results\upgrade-test-screen.xml'
+$lastScreen = $null
+Remove-Item -LiteralPath $LastScreenFile -Force -ErrorAction SilentlyContinue
 $adb = Get-Adb
 $serial = "emulator-$UpgradeTestPort"
 $buildTools = Join-Path $env:ANDROID_HOME 'build-tools\36.0.0'
@@ -80,9 +85,22 @@ function Wait-Value([scriptblock]$Read, [scriptblock]$Ready, [int]$Seconds, [int
     }
 }
 
-# The screen's description, which the script only searches; not XML when uiautomator could not read the screen.
+# The screen's description, which the script only searches; not XML when uiautomator could not read the screen. The last
+# description that is XML stays in $script:lastScreen for Save-LastScreen.
 function Read-Screen {
-    Invoke-Device @('shell', 'uiautomator dump /sdcard/upgrade-test.xml >/dev/null 2>&1; cat /sdcard/upgrade-test.xml 2>/dev/null; rm -f /sdcard/upgrade-test.xml') -Seconds 30 -AllowFailure
+    $dump = "$(Invoke-Device @('shell', 'uiautomator dump /sdcard/upgrade-test.xml >/dev/null 2>&1; cat /sdcard/upgrade-test.xml 2>/dev/null; rm -f /sdcard/upgrade-test.xml') -Seconds 30 -AllowFailure)"
+    if ($dump.TrimStart().StartsWith('<')) { $script:lastScreen = $dump }
+    $dump
+}
+
+# Writes the last screen description that the test read to $LastScreenFile, so that a stop at a screen can be compared
+# with what the screen showed without a second reader of the screen during the run, and returns the line that names the
+# file. The screen is the disposable AVD's, which holds no data of the owner, and git ignores eval-results\.
+function Save-LastScreen {
+    if (-not $script:lastScreen) { return }
+    New-Item -ItemType Directory -Path (Split-Path $LastScreenFile) -Force | Out-Null
+    Set-Content -LiteralPath $LastScreenFile -Value $script:lastScreen -Encoding utf8
+    "last screen: $LastScreenFile"
 }
 
 # Reads the screen until $Ready holds for its description, at most $Seconds, and returns the last description.
@@ -336,6 +354,7 @@ try {
     'upgrade: pass'
 } catch {
     $failures.Add($_.Exception.Message)
+    Save-LastScreen
 } finally {
     # Each step of the cleanup runs also when another one failed (Invoke-CleanupStep).
     if ($stub) { Invoke-CleanupStep $failures 'stop the stub' { Stop-Job $stub; Remove-Job $stub -Force } }
