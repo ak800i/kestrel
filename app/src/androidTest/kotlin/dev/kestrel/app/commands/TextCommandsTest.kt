@@ -52,6 +52,16 @@ class TextCommandsTest {
         screen.awaitFocus("text_notes")
     }
 
+    /**
+     * Waits until Kestrel reads the focus as a password field. The focus is unknown until the screen session has a
+     * snapshot of the field, so the test waits for a known focus, and a failure says whether the focus stayed unknown.
+     */
+    private fun awaitPasswordFocus() {
+        if (VoiceTests.waitUntil(5_000) { CommandTests.graph.commands.focus()?.privateInput != null }) return
+        checkNotNull(CommandTests.graph.commands.focus()) { "Kestrel could not read what has the focus" }
+        error("Kestrel did not see the password field")
+    }
+
     /** Whether the web page's field with the HTML ID [id] is in the snapshot: the page loads after its window shows. */
     private fun webFieldShown(id: String): Boolean = runBlocking { screen.session.snapshots.current() }.snapshot.elements.any {
         it.editable && it.packageName == ScreenServiceRule.FIXTURES && it.viewId?.substringAfter(":id/") == id
@@ -147,7 +157,7 @@ class TextCommandsTest {
         screen.open("EditActivity", "Edit fixture")
         done("start editing Password")
         screen.awaitFocus("text_password")
-        check(VoiceTests.waitUntil(5_000) { CommandTests.graph.commands.focus().privateInput != null }) { "Kestrel did not see the password field" }
+        awaitPasswordFocus()
 
         CommandTests.send("capital a bee three")
 
@@ -190,7 +200,7 @@ class TextCommandsTest {
         screen.awaitLine("Notes: \"Open the attachment and check it open the clocks\" 48-48")
         done("start editing Password")
         screen.awaitFocus("text_password")
-        check(VoiceTests.waitUntil(5_000) { CommandTests.graph.commands.focus().privateInput != null }) { "Kestrel did not see the password field" }
+        awaitPasswordFocus()
         val password = CommandTests.say("open sesame")
         assertEquals(Outcome.DONE, password.outcome)
         assertEquals("Bare", password.kind)
@@ -454,7 +464,7 @@ class TextCommandsTest {
         done("start editing Password")
         screen.awaitFocus("text_password")
 
-        check(VoiceTests.waitUntil(5_000) { CommandTests.graph.commands.focus().privateInput != null }) { "Kestrel did not see the password field" }
+        awaitPasswordFocus()
         CommandTests.send("a b")
         screen.awaitBar(ListeningTexts.PRIVATE_INPUT)
         assertEquals(Outcome.DONE, CommandTests.next().outcome)
