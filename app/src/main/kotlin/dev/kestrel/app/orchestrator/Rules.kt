@@ -9,7 +9,6 @@ import dev.kestrel.commands.InstalledApps
 import dev.kestrel.commands.InstantRouting
 import dev.kestrel.commands.Outcome
 import dev.kestrel.commands.PhoneCommand
-import dev.kestrel.commands.Route
 import dev.kestrel.commands.SpokenNumbers
 import dev.kestrel.commands.TextCommand
 import dev.kestrel.commands.text.Normalizer
@@ -393,7 +392,7 @@ sealed interface Event {
 
     /**
      * The apps that "open X" chooses from, as Kestrel read them last (section 9.5): the routing decides with them whether
-     * an "open" phrase is an instant command or a command for the agent. Their text form shows no name.
+     * an unnamed "open" phrase is an instant command or bare speech. Their text form shows no name.
      */
     data class Apps(val installed: InstalledApps<InstalledApp>) : Event
 
@@ -963,9 +962,9 @@ object Rules {
             // a button.
             Step(state, listOfNotNull(shown, Effect.StopSaying.takeIf { state.speaking }))
         } else {
-            command(state, event, event.text.trim(), shown, spokeAt)
+            command(state, event.text.trim(), shown, spokeAt)
         }
-        is Request.Other -> command(state, event, request.text, shown, spokeAt)
+        is Request.Other -> command(state, request.text, shown, spokeAt)
         // Requests.read never returns a call command; only readCall does.
         is Request.Call -> Step(state)
         else -> Requests.intent(request)?.let { converse(state, it, event, shown) } ?: Step(state)
@@ -974,7 +973,7 @@ object Rules {
     // Instant commands work only while Kestrel listens (sections 8.5 and 9.5), and only with the screen on and the phone
     // unlocked. "Again" runs the last repeatable command again, with its transcript. During a goal's hand-over they work
     // in the paused mode too, so that a step handed over can be finished by voice (design D2 of sub-project 5).
-    private fun command(state: State, event: Event.Heard, text: String, shown: Effect, spokeAt: Long?): Step {
+    private fun command(state: State, text: String, shown: Effect, spokeAt: Long?): Step {
         val spotted = state.spottedStop
         val late = state.questionEnded
         val fresh = if (spotted || late) state.copy(spottedStop = false, questionEnded = false) else state
@@ -985,19 +984,15 @@ object Rules {
         // An answer that the owner began just before the question's wait ran out arrives after the command has ended. Its
         // number would name an element of "show numbers" or a square of the grid by now (section 9.4).
         if (late && namesNumber(text)) return Step(fresh, listOf(shown, Effect.Show(Feedback.QuestionEnded)))
-        return startCommand(fresh, event, text, shown, spokeAt)
+        return startCommand(fresh, text, shown, spokeAt)
     }
 
     private fun namesNumber(text: String): Boolean = SpokenNumbers.answer(text) != null || SpokenNumbers.namesNumber(CommandParser.parse(text))
 
-    // Section 9.5: the routing decides first, so that an "open" phrase that names no installed app reaches the
-    // conversation whole, as a command after the name does, before any command runs or Kestrel says anything.
-    private fun startCommand(state: State, event: Event.Heard, text: String, shown: Effect, spokeAt: Long?): Step {
-        val parsed = when (val route = InstantRouting.route(text, state.apps)) {
-            null -> return Step(state, listOf(shown))
-            Route.Agent -> return converse(state, InputIntent.Command(text), event, shown)
-            is Route.Instant -> route.command
-        }
+    // Section 9.5: the routing reads the transcript, so that an "open" phrase that names no installed app is bare speech,
+    // decided before any command runs or Kestrel says anything.
+    private fun startCommand(state: State, text: String, shown: Effect, spokeAt: Long?): Step {
+        val parsed = InstantRouting.route(text, state.apps) ?: return Step(state, listOf(shown))
         if (parsed != Command.Again) return runCommand(state, parsed, text, spokeAt, shown)
         val last = state.lastCommand
         val lastHeard = state.lastHeard
@@ -1195,7 +1190,7 @@ object Rules {
     // Decision 3 of sub-project 3: a command that arrives while another runs is dropped. A recognised one says so on the
     // bar; bare speech may be conversation, so the bar says so only while dictation may run (a text or a bare command).
     private fun busy(state: State, text: String, shown: Effect): Step {
-        val parsed = CommandParser.parse(text)
+        val parsed = InstantRouting.route(text, state.apps)
         val dictating = state.running is TextCommand || state.running is Command.Bare
         return if (parsed != null && (parsed !is Command.Bare || dictating)) {
             Step(state, listOf(shown, Effect.Show(Feedback.CommandBusy)))
