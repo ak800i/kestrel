@@ -410,6 +410,7 @@ On Android 14 and later, Kestrel's screenshot for `look_closer` (section 11.6) c
 ### 9.5 Command grammar
 
 - A deterministic parser reads the normalised transcript. Appendix A lists every supported command, based on Google's published Voice Access command list.
+- **Routing between the instant commands and the agent.** One step decides, before any command runs and before Kestrel says anything, where a transcript that reaches the instant commands goes: the Orchestrator's step that reads it, through `InstantRouting` in `:core:commands`. Every phrase stays as the parser reads it, except "open X" and "launch X" (with "work" or "in the work profile" too): such a phrase is an instant command only when X, all of it, names an app that the launcher shows, by the open command's own matching (`OpenApps`: the matcher of section 9.6 with the normal limits, where a near miss still names the app and gets "Which one?"). "Open work X" looks among the work profile's apps; without a work profile that Kestrel can use, an app of the owner's named X keeps the command, which then says why it cannot open the work app. Anything else, such as "Open Gmail and find emails from Turkish Airlines" or a name of no app, goes to the conversation with the owner's whole, unchanged words, as a command after the name does, so the agent runs it; Kestrel never says "I can't find an app called …" for it. When the agent cannot run, the conversation answers as for every command, for example "No provider profile is set up. Open Kestrel to add one." The spoken punctuation of dictation ("open quote", "open parenthesis") and every other instant command stay as they are. The apps are read once and again after each change of the packages or the work profile, off the main thread (`LauncherCatalog`), and the command opens from the same list by the same rule, so the routing and the command never disagree; until the first read, "open X" stays an instant command. Typed words never reach the instant commands (section 12.2), so a typed "open …" already goes to the conversation whole. Unnamed speech that no rule reads stays a bare label (section 9.6).
 - A "require verbs" setting, off by default as in Voice Access, stops bare labels such as "Save" from tapping. With it on, only "tap Save" works.
 - "Again" (also "repeat that" and "do it again") repeats the last instant command that acted, on the current screen. A call, help, an edit of a password field, and a command that failed or was cancelled are not repeated.
 - "Stop" or "cancel", with or without Kestrel's name, cancels the running instant command, such as a "Which one?" question, a drag or a call's countdown, and ends a running or held goal with its report (sections 11.10 and 14.4). While no instant command runs and no goal is open, "stop" and "cancel" alone are bare labels, which may tap a button with that name.
@@ -1207,7 +1208,7 @@ This table follows Google's published Voice Access command list (B1). "Yes" mean
 
 | Group | Voice Access commands | Kestrel |
 |---|---|---|
-| General | Open [app]; Open apps; Open work [app] | Yes. Apps open through Android's launcher API. Work apps open only from a profile that Android names a work profile, which Kestrel can tell from Android 15 on; on Android 13 and 14 it cannot tell a work profile from Secure Folder or a clone profile, so it opens only the owner's apps there. |
+| General | Open [app]; Open apps; Open work [app] | Yes. Apps open through Android's launcher API. Work apps open only from a profile that Android names a work profile, which Kestrel can tell from Android 15 on; on Android 13 and 14 it cannot tell a work profile from Secure Folder or a clone profile, so it opens only the owner's apps there. "Open X" is an instant command only when X names an installed app; any other "open" phrase goes to the agent whole (section 9.5). |
 | General | Go back; Go home; Show notifications; Show Quick Settings; Show recent apps; Show previous app | Yes |
 | General | Lock screen; Turn off device (power menu); Take screenshot | Yes |
 | General | Again; Cancel | Yes |
@@ -1273,7 +1274,7 @@ Each "Yes" row of the first table and the device tests that check it on kestrel-
 
 | Group | Commands | Device tests |
 |---|---|---|
-| General | Open [app]; Open apps; Open work [app] | `AppCommandsTest`; `SystemCommandsTest#openAppsShowsTheListOfAllApps` |
+| General | Open [app]; Open apps; Open work [app] | `AppCommandsTest`; `SystemCommandsTest#openAppsShowsTheListOfAllApps`; `InstantRoutingTest`, `OpenAppsTest` and `OpenRoutingTest` (JVM) |
 | General | Go back; Go home; Show notifications; Show Quick Settings; Show recent apps; Show previous app | `SystemCommandsTest` |
 | General | Lock screen; Turn off device; Take screenshot | `SystemCommandsTest` |
 | General | Again; Cancel | `TouchCommandsTest#deleteInADialogAndAgainTapItsOnlyDeleteButtonTwice` and `#stopEndsWhichOneAndRemovesItsNumbers`; `CallCommandsTest#cancelDuringTheCountdownLeavesTheNumberInThePhoneApp` |
