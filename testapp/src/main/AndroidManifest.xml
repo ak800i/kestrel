@@ -77,6 +77,9 @@
             android:name=".EditActivity"
             android:exported="true" />
         <activity
+            android:name=".SensitiveActivity"
+            android:exported="true" />
+        <activity
             android:name=".ComposeEditActivity"
             android:exported="true" />
         <activity

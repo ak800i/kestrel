@@ -23,4 +23,9 @@
     <item name="text_mail_search" type="id" />
     <item name="text_address" type="id" />
     <item name="text_address_state" type="id" />
+    <!-- SensitiveActivity's fields, for the "Ask Kestrel?" offer's tests (design spec, section 22.7.2). -->
+    <item name="sensitive_name" type="id" />
+    <item name="sensitive_card" type="id" />
+    <item name="sensitive_secret" type="id" />
+    <item name="sensitive_password" type="id" />
 </resources>
