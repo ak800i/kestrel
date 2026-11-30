@@ -4,7 +4,7 @@
 
 **Goal:** Every task run tells the conversation what happened, as ordered events with run, request and call ids, so that the transcript of section 22.2 of the main spec can be shown and explained from the store alone: each run's start and exact input (`RunInput`), each request and response with its usage counted once, each safety decision, each result as it was sent, Kestrel's own messages to the model, and each run's end. The model's own fields are redacted before an event leaves the run. The conversation stores each event encrypted in the new table `turn_events` of database version 5, numbered by one sequence per conversation, within bounds per event and per conversation, and deletes the events with their conversation. Plan 8A ends with the data stored and tested on the JVM and on kestrel-api37; the screen that shows it is plan 8B's.
 
-**Architecture:** `:core:providers` gives each response its plain reasoning summary (`ChatResponse.reasoningSummary`). `:core:agent` owns the run's events (`TurnEvent` and its parts in the new package `dev.kestrel.agent.transcript`), the redaction of the model's fields (`ModelOutput`), and the class that emits them from the loop (`RunEvents`, beside `RunTrace`); `GoalPort` gains `event`. `:core:conversation` wraps each run event or record line as a `TranscriptEvent`, encodes it into a small summary and Deflate-compressed details within the bounds (`TranscriptCodec`), and stores it through the port `TranscriptArchive` (`TranscriptStore`); the engine queues the events of the open conversation and its writer stores them after the save that holds their records. `:core:privacy` adds `turn_events` with a foreign key to `conversations` that deletes a conversation's events in the same statement (`ON DELETE CASCADE`), its DAO, which numbers the events and keeps each conversation's details under 32 MB in one transaction, and `TurnEventArchiveStore`, which encrypts `summary` and `details` under the key `kestrel.conversations`. `:app` adapts the port (`RoomTranscriptArchive`), wires the store into the engine, and adds the debug hook `conversation-control do=transcript-check`, which `:tools:eval`'s `resume-after-death` reads after a real restart.
+**Architecture:** `:core:providers` gives each response its plain reasoning summary (`ChatResponse.reasoningSummary`). `:core:agent` owns the run's events (`TurnEvent` and its parts in the new package `dev.kestrel.agent.transcript`), the redaction of the model's fields (`ModelOutput`), and the class that emits them from the loop (`RunEvents`, beside `RunTrace`); `GoalPort` gains `event` and `lastEvents`. `:core:conversation` wraps each run event or record line as a `TranscriptEvent`, encodes it into a small summary and Deflate-compressed details within the bounds (`TranscriptCodec`), and stores it through the port `TranscriptArchive` (`TranscriptStore`); the engine queues the events of the open conversation in their order, and its writer appends them one batch at a time, only after a save of their conversation succeeded. `:core:privacy` adds `turn_events` with a foreign key to `conversations` that deletes a conversation's events in the same statement (`ON DELETE CASCADE`), its DAO, which numbers the events and keeps each conversation's details under 32 MB in one transaction, and `TurnEventArchiveStore`, which encrypts `summary` and `details` under the key `kestrel.conversations`. `:app` adapts the port (`RoomTranscriptArchive`), wires the store into the engine, and adds the debug hook `conversation-control do=transcript-check`, which `:tools:eval`'s `resume-after-death` reads after a real restart.
 
 **Tech Stack:** Kotlin 2.4.21 on Android (minSdk 33, target 37), Room 2.8.5 with KSP 2.3.13, kotlinx.serialization 1.13.0, kotlinx.coroutines 1.11.0 with `kotlinx-coroutines-test`, `java.util.zip` (Deflate), JUnit 4.13.2 and AndroidX Test (`MigrationTestHelper`), Jetpack Compose's test rule, PowerShell 7.3, Pester 6.2.0.
 
@@ -12,9 +12,14 @@
 
 Plan 8.0 (`376c845e`) wrote sub-project 8 into the main spec. Plan 8A comes first; plan 8G (agent-first routing) may run beside it, and plan 8C may start beside it but merges its database task (version 6) only after this plan's Task 3 (main spec 18.8). What each touches that this plan touches too:
 
-- **Plan 8G** works in `:core:commands`, the Orchestrator, `CardDesk` and the listening page. It shares no source file with this plan. The worktree may hold its uncommitted files (`git status --short` showed changes in `:core:commands`, `:core:screen`, the Orchestrator and the listening code at `376c845e`): never stage them, and add every file of this plan by its path.
+- **Plan 8G** (`c854c9cb`) works in `:core:commands`, the Orchestrator, `CardDesk`, the listening page and the voice evaluation. It shares two files with this plan, and no other:
+  - `app/src/main/kotlin/dev/kestrel/app/AppGraph.kt`: this plan's Task 5 adds the lazy property `conversationTranscript` before `conversationRetention`, the engine's argument `transcript =` and one import; 8G's Task 5 changes the construction of `Listening` (`offers`, `noteOffer`) and its imports, and its Task 6 adds `.also(::followOffers)`, `otherAudio`, `followOffers` and imports.
+  - `docs/superpowers/specs/2026-11-12-kestrel-design.md`: this plan changes 22.2.2 (Task 2), 22.2.3 (Task 4) and the bullet before `## 20. Risks and open questions` (Task 7); 8G changes 9.7, 16.4, 22.7.3 and Appendix A's map of tests, and adds no bullet to 19.1.
+
+  The hunks lie apart, so either order applies, but `git add <path>` stages a whole file. So the two plans never hold uncommitted changes to a shared file at the same time: the plan that changes it first commits it, and the other plan, before it changes the file, reads every text that it replaces there again (the check of "Before you start"). A task whose shared file shows changes that are not its own stops and asks the controller.
 - **Plan 8C** adds the store of customizations in version 6, `GuidancePort`, `GuidanceArrived` and `RunInput`'s references and standing block (see "Not in this plan"). Its migration is 5 → 6, so it rebases its database task onto this plan's Task 3, and its `6.json` is frozen beside this plan's `5.json`.
-- **Documents.** This plan changes the main spec's sections 22.2.2 (Task 2), 22.2.3 (Task 4) and 19.1 (Task 7), sub-project 7's design 9.2 (Task 5) and AGENTS.md's database bullet (Task 5). Plan 8G changes sections 8.3, 9.5 and 12.1; each plan adds its own bullet to 19.1 before `## 20. Risks and open questions`.
+- **Documents.** This plan changes the main spec's sections 22.2.2 (Task 2), 22.2.3 (Task 4) and 19.1 (Task 7), sub-project 7's design 9.2 (Task 5) and AGENTS.md's database bullet (Task 5).
+- **kestrel-api37 between Task 3, Step 3 and Task 5, Step 10.** From the moment that Task 3, Step 3 sets `VERSION = 5` until Task 5, Step 10 has installed Kestrel with the owner-data checks, no agent installs any build on kestrel-api37: not this plan's (its device steps in that window run only `:core:privacy`'s library tests, which never install Kestrel), and not 8G's (`scripts\install.ps1`, `scripts\command-test.ps1`, `scripts\voice-test.ps1`, an `:app` connected test or `scripts\eval.ps1`), which run before Task 3, Step 3 or after Task 5, Step 10. A build installed in that window would move the owner's database to version 5 without the checks, or, before Task 3, Step 6 froze `5.json`, to a schema that could still change, which no later build could open. The controller tells 8G's controller the same before Task 3 starts. After Task 5, Step 10, 8G's builds must contain this plan's Task 3: on the same branch they do; in another worktree, 8G merges it first (Task 5, Step 9).
 
 ## The A71
 
@@ -40,13 +45,14 @@ Code comments name this plan "plan 8A" and the sections of the main spec "spec 2
 
 ## Before you start
 
-- **The base.** `sp3` at `376c845e` (plan 8.0) or a later commit that holds no change of this plan's files; the worktree is `H:\Code\kestrel-sp3`. Before each task, check that every text that the task replaces exists, and exists once, in its file as the earlier tasks left it, and run `git status --short`. The worktree may hold other agents' uncommitted files: if a file that the task changes shows changes that are not the task's own, stop and ask the controller.
-- **The counts at `376c845e`**, by the `@Test` annotations of each source set at the commit (`git show 376c845e:<file>`, so that another agent's uncommitted tests do not count), and Pester's discovery in PowerShell 7 (`Invoke-Pester` with `Run.SkipRun`):
+- **The base.** `sp3` at `586ef583` (the last commit of code before plan 8G's and this plan's documents) or a later commit that holds no change of this plan's files; the worktree is `H:\Code\kestrel-sp3`. Before each task, check that every text that the task replaces exists, and exists once, in its file as the earlier tasks left it, and run `git status --short`. The worktree may hold other agents' uncommitted files: if a file that the task changes shows changes that are not the task's own, stop and ask the controller (for the files shared with plan 8G, see "The order of the plans").
+- **kestrel-api37's window.** From Task 3, Step 3 until Task 5, Step 10, no build is installed on kestrel-api37 by any agent; Task 5, Step 10 needs a worktree without uncommitted files (see "The order of the plans").
+- **The counts at `586ef583`**, by the `@Test` annotations of each source set at the commit (`git show 586ef583:<file>`, so that another agent's uncommitted tests do not count), and Pester's discovery in PowerShell 7 (`Invoke-Pester` with `Run.SkipRun`). `978008d3..586ef583` added `:core:commands` 1, `:core:screen` 1, `:app` JVM 7 and `:app` device 1 to the counts at `376c845e`; plan 8G's commits beside this plan may add more:
 
-| Source set | Count at `376c845e` | Named below |
+| Source set | Count at `586ef583` | Named below |
 |---|---|---|
-| `:app` JVM (`app/src/test` 832 + `app/src/testDebug` 121) | 953 | A₀ |
-| `:app` device (`app/src/androidTest`) | 523 | AD₀ |
+| `:app` JVM (`app/src/test` 839 + `app/src/testDebug` 121) | 960 | A₀ |
+| `:app` device (`app/src/androidTest`) | 524 | AD₀ |
 | `:core:agent` | 377 | G₀ |
 | `:core:conversation` | 319 | C₀ |
 | `:core:privacy` JVM | 112 | P₀ |
@@ -54,11 +60,11 @@ Code comments name this plan "plan 8A" and the sections of the main spec "spec 2
 | `:core:providers` | 456 | R₀ |
 | `:tools:eval` | 389 | E₀ |
 | Pester (`scripts\tests`, PowerShell 7) | 680 | T₀ |
-| Unchanged by this plan | `:core:commands` 186, `:core:datatools` 35 (device 8), `:core:perception` 13, `:core:safety` 165, `:core:screen` 115, `:core:screen-model` 28, `:core:voice` 185 (device 1), `:tools:catalog-sync` 9, `build-logic:convention` 55 | |
+| Unchanged by this plan | `:core:commands` 187, `:core:datatools` 35 (device 8), `:core:perception` 13, `:core:safety` 165, `:core:screen` 116, `:core:screen-model` 28, `:core:voice` 185 (device 1), `:tools:catalog-sync` 9, `build-logic:convention` 55 | |
 
-  The test classes that this plan extends have these counts at `376c845e`: `ChatResponseTest` 2, `ChatCompletionsAdapterTest` 23, `ResponsesAdapterTest` 25, `GeminiAdapterTest` 14, `OllamaAdapterTest` 10, `AnthropicAdapterTest` 20; `RoutineReplayTest` 10; `ConversationEngineTest` 63, `GoalRunnerTest` 30; `ConversationArchiveStoreTest` 25, `ReleasedSchemaTest` 2; `KestrelDatabaseTest` 14, `KestrelDatabaseMigrationTest` 4, `PrivacyStoreTest` 6; `AppGraphTest` 7, `ConversationHooksTest` 4; `ConversationHookAnswersTest` 3; `ConversationStepsTest` 10 and `ConversationTasksTest` 7. The `:app` device packages that Task 7 runs hold `dev.kestrel.app.conversation` 46 and `dev.kestrel.app.agent` 24 tests at `376c845e`.
+  The test classes that this plan extends have these counts at `586ef583` (as at `376c845e`): `ConversationTest` 19; `ChatResponseTest` 2, `ChatCompletionsAdapterTest` 23, `ResponsesAdapterTest` 25, `GeminiAdapterTest` 14, `OllamaAdapterTest` 10, `AnthropicAdapterTest` 20; `RoutineReplayTest` 10; `ConversationEngineTest` 63, `GoalRunnerTest` 30; `ConversationArchiveStoreTest` 25, `ReleasedSchemaTest` 2; `KestrelDatabaseTest` 14, `KestrelDatabaseMigrationTest` 4, `PrivacyStoreTest` 6; `AppGraphTest` 7, `ConversationHooksTest` 4; `ConversationHookAnswersTest` 3; `ConversationStepsTest` 10 and `ConversationTasksTest` 7. The `:app` device packages that Task 7 runs hold `dev.kestrel.app.conversation` 46 and `dev.kestrel.app.agent` 24 tests at `586ef583`.
 
-  The controller measures A₀, G₀, C₀, P₀, R₀ and E₀ again with Gradle at the start of Task 1 and gives them in each brief: `scripts\gradle.ps1 :core:providers:test :core:agent:test :core:conversation:test :core:privacy:testDebugUnitTest :app:testDebugUnitTest :tools:eval:test`, then `foreach ($dir in 'core\providers\build\test-results\test', 'core\agent\build\test-results\test', 'core\conversation\build\test-results\test', 'core\privacy\build\test-results\testDebugUnitTest', 'app\build\test-results\testDebugUnitTest', 'tools\eval\build\test-results\test') { $n = 0; Get-ChildItem $dir -Filter *.xml | ForEach-Object { $n += [int]([xml](Get-Content $_.FullName -Raw)).testsuite.tests }; "$dir $n" }`, then `scripts\gradle.ps1 --stop` and `scripts\test-scripts.ps1` (T₀ in PowerShell 7; Windows PowerShell 5.1 reports its own skips). Each task gives its counts as "N + k", where N is the count before the task. If a count differs, stop and ask the controller.
+  The controller measures A₀, G₀, C₀, P₀, R₀ and E₀ again with Gradle at the start of Task 1 and gives them in each brief: `scripts\gradle.ps1 :core:providers:test :core:agent:test :core:conversation:test :core:privacy:testDebugUnitTest :app:testDebugUnitTest :tools:eval:test`, then `foreach ($dir in 'core\providers\build\test-results\test', 'core\agent\build\test-results\test', 'core\conversation\build\test-results\test', 'core\privacy\build\test-results\testDebugUnitTest', 'app\build\test-results\testDebugUnitTest', 'tools\eval\build\test-results\test') { $n = 0; Get-ChildItem $dir -Filter *.xml | ForEach-Object { $n += [int]([xml](Get-Content $_.FullName -Raw)).testsuite.tests }; "$dir $n" }`, then `scripts\gradle.ps1 --stop` and `scripts\test-scripts.ps1` (T₀ in PowerShell 7; Windows PowerShell 5.1 reports its own skips). Each task gives its counts as "N + k", where N is the count before the task. Plan 8G commits beside this plan, so the controller's measurement at each task's start is that task's N, whatever 8G added; only a difference that neither plan explains is a cause to stop and ask the controller.
 - Tasks 3, 5 and 7 use kestrel-api37; Task 5 installs Kestrel there, which moves the owner's database to version 5. The steps marked "the controller's step" are the controller's own.
 - In PowerShell, quote a Gradle property, as in `'-Pandroid.testInstrumentationRunnerArguments.class=dev.kestrel.privacy.KestrelDatabaseTest'`: unquoted, PowerShell splits it at the dots.
 
@@ -72,15 +78,19 @@ Code comments name this plan "plan 8A" and the sections of the main spec "spec 2
 ## Changes to the design that this plan makes
 
 - **The record's lines are the conversation's events, not the agent's (main spec 22.2.2, 22.10).** The spec lists `OwnerLine` and `KestrelLine` among `TurnEvent`'s kinds in `:core:agent`. The agent never makes them: the conversation does, from its records, whose line kinds (`LineKind`) are `:core:conversation`'s. So `TurnEvent` (`:core:agent`) holds what a run emits, and `:core:conversation`'s `TranscriptEvent` is the stored union: a run's `TurnEvent`, an `OwnerLine` or a `KestrelLine`. The engine makes the lines from each change of a record (`RecordEvents`), so that every line that a record gains, from a run, a local request or the conversation itself, has its event, and the agent learns nothing of the conversation's kinds.
-- **Two events that the spec's list lacks (main spec 22.2.2).** `MessageSent` is each message that Kestrel itself adds to the run's history without a call: the owner's steering as the model gets it, the screen after a pause (`TaskRun.RESUMED`), and the re-prompt after a reply without a usable call; without it, what the model got could not be explained from the transcript. `RequestFailed` closes a request that got no response: a provider's error, a reply that could not be read (`Malformed`), or a run that ended while it waited (`Cancelled`); without it, a step row would wait for ever.
+- **Two events that the spec's list lacks (main spec 22.2.2).** `MessageSent` is each message that Kestrel itself adds to the run's history without a call: the owner's steering as the model gets it, the screen after a pause (`TaskRun.RESUMED`), and the re-prompt after a reply without a usable call; without it, what the model got could not be explained from the transcript. `RequestFailed` closes a request that got no response: a provider's error, a reply that could not be read (`malformed`), or a run that ended while it waited (`cancelled`); without it, a step row would wait for ever.
 - **A routine's run has no `RunInput` (main spec 22.2.2).** The spec says that every run has one. A routine sends no request, so its `RunStarted` names the routine instead, and every agent's run has its `RunInput`, the resumed run and the run after a routine's failure included.
 - **A run starts when Kestrel commits to it.** A routine's run starts when its routine matched; the agent's run starts when its first request is built, and its `RunInput` follows at once. A task that ends before either (no screen, an unusable model) shows no run; its end is in the record's answer, as today.
 - **The sequence is assigned in the store's transaction.** The spec says that the conversation gives each event the next number when it stores it. The conversation's store does so inside the database's transaction (`TurnEventDao.append`), from the conversation's highest number, so that the numbers stay one sequence across a restart without any number in memory, and the pair (conversation, `seq`) is unique by the table's index.
 - **The deletions follow the conversation by the table's own key (main spec 22.2.3).** `turn_events.conversation_id` is a foreign key to `conversations.id` with `ON DELETE CASCADE`. Every statement that deletes a conversation (one conversation, "Delete all past conversations", the retention's purge and "Delete history") deletes its events in the same statement, so in the same transaction and before "Delete history" erases the key; no deletion path can forget them, and an event can never outlive its conversation or be stored for one that does not exist.
 - **Each encrypted column has its own associated data (main spec 22.2.3).** The spec binds both to the row's id. `summary` is bound to `turn_events/<id>/summary` and `details` to `turn_events/<id>/details`, so that neither can be moved to the other column or to another row.
 - **Details that the bound removed are `NULL`.** A cleared event keeps its summary, and its `details` column is `NULL`, which the store reads as "removed to keep this conversation under 32 MB" without decrypting anything.
-- **An event larger than its own bound is cut, not dropped (main spec 22.2.3).** When an event's details would pass 256 KB or their Deflate form 64 KB, Kestrel halves its longest text until both fit and counts the characters that it left out; the expanded row says "Kestrel left out N characters of this step to keep it under 256 KB." In practice no event comes near the bound (an observation is about 10 KB).
+- **An event larger than its own bound is cut, not dropped (main spec 22.2.3).** When an event's details would pass 256 KB or their Deflate form 64 KB, Kestrel halves its longest text until both fit and counts the characters that it left out; the expanded row says "Kestrel left out N characters of this step to keep it under 256 KB." In practice no event comes near the bound (an observation is about 10 KB). An event that still does not fit when no text of at least 64 characters is left to halve keeps its summary, and its details say only that they were too large ("The details of this step were too large to keep."), so that one odd event never costs the events of its batch.
 - **The argument values that are numbers are redacted too (main spec 22.2.2).** The spec redacts each string value of the arguments; `ModelOutput` also redacts each number, as its digits, because a model may write a card number as a JSON number.
+- **A conversation's events are stored only after a save of it succeeded.** The conversation's row must exist before its events (the foreign key). The engine's writer keeps the conversations whose latest save failed; a batch's events of such a conversation are not tried, go back to the engine untried, and travel with that conversation's next save, which the failed save has already asked for; only a failure of the append itself counts as one of a batch's 3 tries. One batch is in the writer at a time, and the engine keeps the waiting events in the order in which they came, so that a batch that goes again always comes before the newer events.
+- **A request names the steps that it carried shrunk (main spec 22.2.1).** "For a later step, the screen shows the observation as it was first sent, and says when it was shrunk." The order of the events gives that only while no step is left out and the history is not frozen (`Conversation.growOnly`, D32 items 9 and 10). So `RequestSent` names the steps whose observation the request carried as its one-line summary (`shrunk`, where 0 is the run's first observation) and how many earlier steps it left out (`leftOut`), as the request really was.
+- **The run's closing events do not wait for the store.** Each event waits until it is stored, so that a run cut by the end of Kestrel's process keeps every event before the cut. Nothing acts after a run's end, so its closing events (the closed call, the request that waited, `RunEnded`) are queued without waiting (`GoalPort.lastEvents`): "stop" or a touch ends the goal as fast as before, and the inbox's order still puts them before the round's end and the answer's line.
+- **Failures are named by fixed words.** `RequestFailed` names a provider's error by a fixed word per kind of `ProviderError` (`timeout`, `bad-request`, `malformed`, …, and `cancelled`), as `RunKind` and `RunCause` have their wire names, never by a class name, which a rename would change.
 
 ## File structure
 
@@ -103,7 +113,7 @@ Code comments name this plan "plan 8A" and the sections of the main spec "spec 2
 - Test: `core/providers/src/test/kotlin/dev/kestrel/providers/chat/ChatResponseTest.kt`, `styles/ChatCompletionsAdapterTest.kt`, `styles/ResponsesAdapterTest.kt`, `styles/GeminiAdapterTest.kt`, `styles/OllamaAdapterTest.kt`, `styles/AnthropicAdapterTest.kt`
 
 **Interfaces:**
-- Consumes: `ReplyBuilder` and the five adapters as they are at `376c845e`.
+- Consumes: `ReplyBuilder` and the five adapters as they are at `586ef583`.
 - Produces: `ChatResponse.reasoningSummary: String?` (last parameter, default null; `toString` prints its length), filled by Chat Completions (its reasoning field's text), the Responses API (the reasoning deltas, or else the reasoning items' `summary` and `content` texts), Gemini (the text of the parts marked `thought`) and Ollama (`message.thinking`); never by Anthropic and Bedrock, whose thinking is signed. `ReplyBuilder.summary(text)`.
 
 Counts: `:core:providers` R₀ + 5 (461 with R₀ = 456).
@@ -558,6 +568,7 @@ import dev.kestrel.providers.chat.ChatMessage
 import dev.kestrel.providers.chat.InvalidKind
 import dev.kestrel.providers.chat.Part
 import dev.kestrel.providers.chat.StopReason
+import dev.kestrel.providers.http.ProviderError
 import dev.kestrel.providers.profiles.ModelRole
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -576,12 +587,12 @@ class TurnEventTest {
     private val events: List<TurnEvent> = listOf(
         TurnEvent.RunStarted(run, RunKind.ROUTINE, RunCause.COMMAND, "Copilot", "light", "versatile", routine = words),
         TurnEvent.RunInput(run, listOf(InputPart(InputPartKind.RECORDS, words), InputPart(InputPartKind.TASK, words), InputPart(InputPartKind.FIRST_OBSERVATION, words))),
-        TurnEvent.RequestSent(run, 1, 1, ModelRole.LIGHTWEIGHT, "light"),
+        TurnEvent.RequestSent(run, 1, 1, ModelRole.LIGHTWEIGHT, "light", shrunk = listOf(0), leftOut = 1),
         TurnEvent.ResponseReceived(
             run, 1, 900, words, ThinkingKind.SUMMARY, words, listOf(ModelCall("call-1", "say", Json.parseToJsonElement("""{"text":"$words"}""").jsonObject)),
             UnusableCall(InvalidKind.BAD_JSON, words), StopReason.TOOL_CALL, usage, 0.1, 0.001, costEstimated = false, hidden = true,
         ),
-        TurnEvent.RequestFailed(run, 2, "Timeout"),
+        TurnEvent.RequestFailed(run, 2, RequestFailures.of(ProviderError.Timeout)),
         TurnEvent.CallDecided(run, "call-1", 1, "tap", "sending", DecisionKind.CONFIRM, words, DecisionAnswer.YES),
         TurnEvent.ResultSent(run, "call-1", 1, 1, "tap", CallStatus.DONE, words, words, screenshot = false, actionMillis = 120),
         TurnEvent.MessageSent(run, 1, MessageKind.STEERING, words),
@@ -821,11 +832,23 @@ sealed interface TurnEvent {
         }
     }
 
-    /** Request number [request] of the run goes to [model] in [role], for the run's step [step]. */
+    /**
+     * Request number [request] of the run goes to [model] in [role], for the run's step [step]. [shrunk] names the steps
+     * whose observation, data lines or screenshot it carried as their one-line summary (0 is the run's first observation),
+     * and [leftOut] how many earlier steps it left out (a local model's budget), as the request really was (spec 22.2.1).
+     */
     @Serializable
     @SerialName("request-sent")
-    data class RequestSent(override val run: String, val request: Int, val step: Int, val role: ModelRole, val model: String) : TurnEvent {
-        override fun toString(): String = "RequestSent(run=$run, request=$request, step=$step, role=$role)"
+    data class RequestSent(
+        override val run: String,
+        val request: Int,
+        val step: Int,
+        val role: ModelRole,
+        val model: String,
+        val shrunk: List<Int> = emptyList(),
+        val leftOut: Int = 0,
+    ) : TurnEvent {
+        override fun toString(): String = "RequestSent(run=$run, request=$request, step=$step, role=$role, shrunk=${shrunk.size}, leftOut=$leftOut)"
     }
 
     /**
@@ -1069,12 +1092,30 @@ enum class CallStatus {
 @Serializable
 enum class MessageKind { STEERING, RESUMED, REPROMPT }
 
-/** How a request that got no response is named: a provider error by its kind, never by its message or its fields. */
+/**
+ * How a request that got no response is named: a provider error by a fixed word for its kind, never by its message, its
+ * fields or a class name, which a rename would change; these words are stored, so they never change either.
+ */
 object RequestFailures {
     /** The run ended while the request waited for its response. */
-    const val CANCELLED = "Cancelled"
+    const val CANCELLED = "cancelled"
 
-    fun of(error: ProviderError): String = error::class.simpleName ?: "ProviderError"
+    fun of(error: ProviderError): String = when (error) {
+        ProviderError.Unauthorized -> "unauthorized"
+        is ProviderError.SignInExpired -> "sign-in-expired"
+        is ProviderError.SignInSwitchedOff -> "sign-in-switched-off"
+        ProviderError.CredentialUnavailable -> "credential-unavailable"
+        is ProviderError.RateLimited -> "rate-limited"
+        is ProviderError.ServerError -> "server-error"
+        ProviderError.Timeout -> "timeout"
+        ProviderError.Unreachable -> "unreachable"
+        ProviderError.NotAllowed -> "not-allowed"
+        ProviderError.LocalNetworkNotAllowed -> "local-network-not-allowed"
+        is ProviderError.QuotaOrPolicy -> "quota-or-policy"
+        is ProviderError.BadRequest -> "bad-request"
+        ProviderError.BadCredential -> "bad-credential"
+        ProviderError.Malformed -> "malformed"
+    }
 }
 ```
 
@@ -1278,9 +1319,9 @@ with:
 - **Events.** A `TurnEvent` (`:core:agent`, package `dev.kestrel.agent.transcript`, emitted through `GoalPort.event` beside `RunTrace`'s traces) is one of:
   - `RunStarted` (run, kind, cause, the profile's provider and its two models; a routine's run names its routine; plan 8B adds the model choice);
   - `RunInput` (run; the exact parts of its first request after the system prompt, as they entered the run's messages: the context's parts (the test-mode note, the records block, the memory's facts and its route notes), the task message, including a resumed goal's own lines or a failed routine's note, and the first observation; from plan 8C also the standing block and the references with their revision ids). Every agent's run has one, a resumed run and the agent's run after a routine's failure included, so that the first action of every run can be explained from the transcript alone. A routine's run sends no request, so it has none;
-  - `RequestSent` (request, run, step, model role and id);
+  - `RequestSent` (request, run, step, model role and id, the steps whose observation it carried as their one-line summary, and how many earlier steps it left out, so that the screen can say when a step was shrunk also when the history only grows or a local model's budget left steps out);
   - `ResponseReceived` (request, latency, the model's text, the reasoning summary or that the thinking was not readable, the calls with their ids and arguments, a call that the adapter could not use, and the usage and cost of this response);
-  - `RequestFailed` (request, the provider error's kind, or that the run ended while the request waited);
+  - `RequestFailed` (request, the provider error's kind by a fixed word, such as `timeout` or `bad-request`, or `cancelled` when the run ended while the request waited);
   - `CallDecided` (call, the safety check's verdict and category, the question, the hand-over's words or the block's reason, and the owner's answer);
   - `ResultSent` (call, status, the result line, the observation or data result as sent, whether a screenshot went, and the action's duration);
   - `MessageSent` (run, step, a message that Kestrel added to the history without a call: the owner's steering as the model got it, the screen after a pause, or the re-prompt after a reply without a usable call);
@@ -1650,6 +1691,8 @@ Run: `scripts\gradle.ps1 :core:privacy:testDebugUnitTest`
 Expected: FAIL, the compiler reports `Unresolved reference` for `TurnEventDao`, `TurnEventRow`, `TurnEventArchiveStore`, `PlainTurnEvent` and the reads.
 
 - [ ] **Step 3: Write the table, its DAO and version 5**
+
+From this step until Task 5, Step 10, no agent installs any build on kestrel-api37 ("The order of the plans"): before it, the controller has told plan 8G's controller so, and has checked that no install of 8G's runs.
 
 Create `core/privacy/src/main/kotlin/dev/kestrel/privacy/db/TurnEventRow.kt`:
 
@@ -2275,13 +2318,13 @@ git commit -m "feat(privacy): database version 5 with the transcript's table tur
 - Produces, in package `dev.kestrel.conversation.transcript`:
   - `sealed interface TranscriptEvent` (`Run(event: TurnEvent)`, `OwnerLine(line: OwnerLineKind, text, channel)`, `KestrelLine(line: KestrelLineKind, text)`) with `kind: EventKind` and `runId: String?`; `EventKind` (`wire`, `of(TurnEvent)`, `ofWire(String)`), `OwnerLineKind`, `KestrelLineKind`.
   - `internal object RecordEvents` with `started(record)` and `changed(before, after)`.
-  - `data class TurnSummary` (`of(event, cut)`) and `object TranscriptCodec` with `encode(event): Encoded`, `summary(bytes): TurnSummary?`, `details(bytes): Decoded?`, `DETAILS_BYTES`, `COMPRESSED_BYTES`, `SUMMARY_TEXT`.
+  - `data class TurnSummary` (`of(event, cut)`) and `object TranscriptCodec` with `encode(event): Encoded`, `summary(bytes): TurnSummary?`, `details(bytes): Decoded?` (`Decoded.event` null for an event too large to keep), `DETAILS_BYTES`, `COMPRESSED_BYTES`, `SUMMARY_TEXT`.
   - `interface TranscriptArchive` (`append`, `page`, `details`) with `TranscriptRow`, `TranscriptSummaryRead` and `TranscriptDetailsRead`.
-  - `class TranscriptStore(archive, random)` with `append(events: List<PendingEvent>): List<Long>`, `page(conversation, afterSeq = 0, limit = PAGE): List<EventSummary>`, `details(conversation, seq): EventDetails`, `PAGE = 100`, `CONVERSATION_DETAILS_BYTES = 32 MB`; `data class PendingEvent(conversation, record, event, atWall, tries = 0)`, `EventSummary`, `EventDetails` (`Readable(event, cut)`, `Removed`, `Unreadable`, `Gone`).
-  - `object TranscriptTexts` with the sentences that plan 8B shows: `REMOVED`, `cut(characters)` and `HIDDEN`.
+  - `class TranscriptStore(archive, random)` with `append(events: List<PendingEvent>): List<Long>`, `page(conversation, afterSeq = 0, limit = PAGE): List<EventSummary>`, `details(conversation, seq): EventDetails`, `PAGE = 100`, `CONVERSATION_DETAILS_BYTES = 32 MB`; `data class PendingEvent(conversation, record, event, atWall, order = 0, tries = 0)`, `EventSummary`, `EventDetails` (`Readable(event, cut)`, `Removed`, `TooLarge(cut)`, `Unreadable`, `Gone`).
+  - `object TranscriptTexts` with the sentences that plan 8B shows: `REMOVED`, `cut(characters)`, `TOO_LARGE` and `HIDDEN`.
   - In the test fixtures: `MemoryTranscript`, and `MemoryArchive.transcript`, which the archive's deletions empty as the table's foreign key does.
 
-Counts: `:core:conversation` C₀ + 11 (330 with C₀ = 319): `TranscriptCodecTest` 4, `TranscriptStoreTest` 4, `RecordEventsTest` 3.
+Counts: `:core:conversation` C₀ + 12 (331 with C₀ = 319): `TranscriptCodecTest` 5, `TranscriptStoreTest` 4, `RecordEventsTest` 3.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -2433,12 +2476,32 @@ class TranscriptCodecTest {
         assertNull(TranscriptCodec.details(byteArrayOf(1, 2, 3)))
     }
 
+    // A summary's text has at most SUMMARY_TEXT characters, the "…" of its cut included, and a text that fits is whole.
     @Test
     fun aSummaryCutsItsTextAndOneThatDoesNotDecodeIsNone() {
         val summary = TranscriptCodec.summary(TranscriptCodec.encode(TranscriptEvent.KestrelLine(KestrelLineKind.SAID, "x".repeat(5_000))).summary)!!
+        val fits = "y".repeat(TranscriptCodec.SUMMARY_TEXT)
 
         assertEquals(TranscriptCodec.SUMMARY_TEXT, summary.text!!.length)
+        assertTrue(summary.text!!.endsWith("…"))
+        assertEquals(fits, TranscriptCodec.summary(TranscriptCodec.encode(TranscriptEvent.KestrelLine(KestrelLineKind.SAID, fits)).summary)!!.text)
         assertNull(TranscriptCodec.summary("not json".encodeToByteArray()))
+    }
+
+    // Plan 8A: an event that no halving can bring within its bounds keeps its summary, and its details say only that they
+    // were too large, so that it never costs the events of its batch.
+    @Test
+    fun anEventThatCannotBeCutKeepsItsSummaryAndItsDetailsSayTheyWereTooLarge() {
+        val random = Random(2)
+        val parts = List(20_000) { InputPart(InputPartKind.FACTS, String(CharArray(50) { 'a' + random.nextInt(26) })) }
+        val input = TranscriptEvent.Run(TurnEvent.RunInput("run-1", parts))
+
+        val encoded = TranscriptCodec.encode(input)
+
+        assertTrue(encoded.details.size <= TranscriptCodec.COMPRESSED_BYTES)
+        val decoded = TranscriptCodec.details(encoded.details)!!
+        assertNull(decoded.event)
+        assertEquals(TurnSummary.of(input, decoded.cut), TranscriptCodec.summary(encoded.summary))
     }
 }
 ```
@@ -2691,8 +2754,8 @@ import java.util.zip.Inflater
  * What a collapsed row shows of an event (spec 22.2.3; plan 8A): its run's kind and cause, its request, step and model,
  * its call, tool, status and decision, a short text (a result line, a line of the record, a routine's name, a failure's
  * kind or a message's kind), its times, its cost and tokens, how many calls a response held, whether Kestrel hid values
- * in it, a run's end, and how many characters its bound left out of its details. Every text is cut at
- * [TranscriptCodec.SUMMARY_TEXT] characters. toString prints only kinds and counts.
+ * in it, a run's end, and how many characters its bound left out of its details. Every text has at most
+ * [TranscriptCodec.SUMMARY_TEXT] characters, the "…" of a cut included. toString prints only kinds and counts.
  */
 @Serializable
 data class TurnSummary(
@@ -2744,7 +2807,8 @@ data class TurnSummary(
             }
         }
 
-        private fun short(text: String): String = ScreenText.cut(text, TranscriptCodec.SUMMARY_TEXT)
+        // At most SUMMARY_TEXT characters, the mark of the cut included.
+        private fun short(text: String): String = if (text.length <= TranscriptCodec.SUMMARY_TEXT) text else ScreenText.cut(text, TranscriptCodec.SUMMARY_TEXT - 1)
     }
 }
 
@@ -2752,7 +2816,8 @@ data class TurnSummary(
  * The transcript's stored form (spec 22.2.3; plan 8A): an event's summary as JSON, and its details, the whole event as
  * JSON, compressed with Deflate. The details hold at most [DETAILS_BYTES] of JSON and [COMPRESSED_BYTES] compressed: an
  * event that would pass either has its longest text halved until both hold, and the characters left out are counted in
- * its summary and its details. A reader inflates at most [DETAILS_BYTES], so that no stored row can expand without limit;
+ * its summary and its details; one that still passes them when no text of at least 64 characters is left keeps its
+ * summary, and its details hold no event. A reader inflates at most [DETAILS_BYTES], so that no stored row can expand without limit;
  * details that do not decode within that, or that are damaged, are unreadable.
  */
 object TranscriptCodec {
@@ -2771,28 +2836,37 @@ object TranscriptCodec {
         override fun toString(): String = "Encoded(summary=${summary.size} bytes, details=${details.size} bytes)"
     }
 
-    /** An event read back from its details, with the characters that its bound left out ([cut]). */
-    class Decoded(val event: TranscriptEvent, val cut: Int) {
+    /**
+     * An event read back from its details, with the characters that its bound left out ([cut]); [event] is null when the
+     * event was too large to keep even after its texts were cut.
+     */
+    class Decoded(val event: TranscriptEvent?, val cut: Int) {
         override fun toString(): String = "Decoded($event, cut=$cut)"
     }
 
     @Serializable
-    private class StoredDetails(val v: Int, val cut: Int, val event: JsonElement)
+    private class StoredDetails(val v: Int, val cut: Int, val event: JsonElement?)
 
+    // An event that still passes a bound when no text of at least SMALLEST_CUT characters is left keeps its summary, and
+    // its details hold no event, so that it never costs the events of its batch.
     fun encode(event: TranscriptEvent): Encoded {
-        var element = json.encodeToJsonElement(TranscriptEvent.serializer(), event)
+        var element: JsonElement? = json.encodeToJsonElement(TranscriptEvent.serializer(), event)
         var cut = 0
-        var details = compressed(element, cut)
-        while (details == null) {
-            val longest = longest(element)
-            check(longest.length >= SMALLEST_CUT) { "An event's details do not fit their bounds" }
-            val kept = longest.take(longest.length / 2)
-            element = replaced(element, longest, kept)
-            cut += longest.length - kept.length
-            details = compressed(element, cut)
+        while (true) {
+            compressed(element, cut)?.let { details ->
+                val summary = json.encodeToString(TurnSummary.serializer(), TurnSummary.of(event, cut)).encodeToByteArray()
+                return Encoded(summary, details)
+            }
+            val whole = checkNotNull(element) { "An event's empty details pass their bounds" }
+            val longest = longest(whole)
+            if (longest.length < SMALLEST_CUT) {
+                element = null
+            } else {
+                val kept = longest.take(longest.length / 2)
+                element = replaced(whole, longest, kept)
+                cut += longest.length - kept.length
+            }
         }
-        val summary = json.encodeToString(TurnSummary.serializer(), TurnSummary.of(event, cut)).encodeToByteArray()
-        return Encoded(summary, details)
     }
 
     /** A summary as stored, or null when it does not decode. */
@@ -2809,7 +2883,7 @@ object TranscriptCodec {
         val inflated = inflated(bytes) ?: return null
         return try {
             val stored = json.decodeFromString(StoredDetails.serializer(), inflated.decodeToString())
-            Decoded(json.decodeFromJsonElement(TranscriptEvent.serializer(), stored.event), stored.cut)
+            Decoded(stored.event?.let { json.decodeFromJsonElement(TranscriptEvent.serializer(), it) }, stored.cut)
         } catch (e: SerializationException) {
             null
         } catch (e: IllegalArgumentException) {
@@ -2817,8 +2891,8 @@ object TranscriptCodec {
         }
     }
 
-    // The details of [element] compressed, or null when they pass either bound.
-    private fun compressed(element: JsonElement, cut: Int): ByteArray? {
+    // The details of [element] compressed, or null when they pass either bound; a null [element] is an event too large to keep.
+    private fun compressed(element: JsonElement?, cut: Int): ByteArray? {
         val plain = json.encodeToString(StoredDetails.serializer(), StoredDetails(VERSION, cut, element)).encodeToByteArray()
         if (plain.size > DETAILS_BYTES) return null
         return deflated(plain).takeIf { it.size <= COMPRESSED_BYTES }
@@ -2968,9 +3042,17 @@ import java.security.SecureRandom
 
 /**
  * An event that waits for the conversation's writer (plan 8A): its conversation, the number of its record, the event, when
- * it came on the wall clock, and how often a write of it failed.
+ * it came on the wall clock, its place in the engine's order ([order], which a batch that goes again keeps), and how often
+ * an append of it failed.
  */
-data class PendingEvent(val conversation: ConversationId, val record: Int, val event: TranscriptEvent, val atWall: Long, val tries: Int = 0)
+data class PendingEvent(
+    val conversation: ConversationId,
+    val record: Int,
+    val event: TranscriptEvent,
+    val atWall: Long,
+    val order: Long = 0,
+    val tries: Int = 0,
+)
 
 /**
  * An event as a page gives it (spec 22.2.4): its id, its number, its record, its run, its [kind] (null for a kind of a
@@ -2999,6 +3081,12 @@ sealed interface EventDetails {
 
     /** The bound of its conversation removed its details ([TranscriptTexts.REMOVED]). */
     data object Removed : EventDetails
+
+    /**
+     * The event was too large to keep even after its texts were cut ([TranscriptTexts.TOO_LARGE]); its summary is whole,
+     * and [cut] counts the characters that were cut before.
+     */
+    data class TooLarge(val cut: Int) : EventDetails
 
     /** Its details fail their check, are damaged, or pass their bound. */
     data object Unreadable : EventDetails
@@ -3029,7 +3117,9 @@ class TranscriptStore(private val archive: TranscriptArchive, private val random
         }
 
     suspend fun details(conversation: ConversationId, seq: Long): EventDetails = when (val read = archive.details(conversation.value, seq)) {
-        is TranscriptDetailsRead.Readable -> TranscriptCodec.details(read.details)?.let { EventDetails.Readable(it.event, it.cut) } ?: EventDetails.Unreadable
+        is TranscriptDetailsRead.Readable -> TranscriptCodec.details(read.details)?.let { decoded ->
+            decoded.event?.let { EventDetails.Readable(it, decoded.cut) } ?: EventDetails.TooLarge(decoded.cut)
+        } ?: EventDetails.Unreadable
         TranscriptDetailsRead.Removed -> EventDetails.Removed
         TranscriptDetailsRead.Unreadable -> EventDetails.Unreadable
         TranscriptDetailsRead.Gone -> EventDetails.Gone
@@ -3066,6 +3156,9 @@ object TranscriptTexts {
 
     /** An event whose own bound left out [characters] of its details. */
     fun cut(characters: Int): String = "Kestrel left out $characters characters of this step to keep it under 256 KB."
+
+    /** An event that was too large to keep even after its texts were cut ([EventDetails.TooLarge]); its summary stays. */
+    const val TOO_LARGE = "The details of this step were too large to keep."
 }
 ```
 
@@ -3267,7 +3360,7 @@ with:
 - [ ] **Step 7: Run the conversation's tests**
 
 Run: `scripts\gradle.ps1 :core:conversation:test`
-Expected: PASS, C₀ + 11 tests (330), with `TranscriptCodecTest` 4, `TranscriptStoreTest` 4 and `RecordEventsTest` 3; `ArchivedConversationStoreTest` 43 and every other test as before (the archive's rows behave as before; only their events are new).
+Expected: PASS, C₀ + 12 tests (331), with `TranscriptCodecTest` 5, `TranscriptStoreTest` 4 and `RecordEventsTest` 3; `ArchivedConversationStoreTest` 43 and every other test as before (the archive's rows behave as before; only their events are new).
 
 - [ ] **Step 8: Write the store's rules into the spec**
 
@@ -3304,14 +3397,14 @@ When a new event would pass that, Kestrel clears the details of that conversatio
 with:
 
 ```text
-When a new event would pass that, Kestrel clears the details of that conversation's oldest events, keeps their summaries, and the expanded row says what happened: "The details of this step were removed to keep this conversation under 32 MB." It never says that they expired. A cleared event's `details` column is empty (`NULL`), so the store knows it without decrypting anything. An event that would pass its own bound has its longest text halved until it fits, and its expanded row says "Kestrel left out N characters of this step to keep it under 256 KB."; in practice no event comes near it.
+When a new event would pass that, Kestrel clears the details of that conversation's oldest events, keeps their summaries, and the expanded row says what happened: "The details of this step were removed to keep this conversation under 32 MB." It never says that they expired. A cleared event's `details` column is empty (`NULL`), so the store knows it without decrypting anything. An event that would pass its own bound has its longest text halved until it fits, and its expanded row says "Kestrel left out N characters of this step to keep it under 256 KB."; in practice no event comes near it. An event that still does not fit when no text of at least 64 characters is left keeps its summary, and its expanded row says "The details of this step were too large to keep.", so that it never costs the other events of its batch.
 ```
 
 - [ ] **Step 9: Commit**
 
 ```powershell
 git add core/conversation/src/main/kotlin/dev/kestrel/conversation/transcript/TranscriptEvent.kt core/conversation/src/main/kotlin/dev/kestrel/conversation/transcript/RecordEvents.kt core/conversation/src/main/kotlin/dev/kestrel/conversation/transcript/TranscriptCodec.kt core/conversation/src/main/kotlin/dev/kestrel/conversation/transcript/TranscriptArchive.kt core/conversation/src/main/kotlin/dev/kestrel/conversation/transcript/TranscriptStore.kt core/conversation/src/main/kotlin/dev/kestrel/conversation/transcript/TranscriptTexts.kt core/conversation/src/testFixtures/kotlin/dev/kestrel/conversation/testing/MemoryTranscript.kt core/conversation/src/testFixtures/kotlin/dev/kestrel/conversation/testing/MemoryArchive.kt core/conversation/src/test/kotlin/dev/kestrel/conversation/transcript/TranscriptCodecTest.kt core/conversation/src/test/kotlin/dev/kestrel/conversation/transcript/TranscriptStoreTest.kt core/conversation/src/test/kotlin/dev/kestrel/conversation/transcript/RecordEventsTest.kt docs/superpowers/specs/2026-11-12-kestrel-design.md
-git commit -m "feat(conversation): the transcript's stored union, its codec within its bounds, its port and its store; spec 22.2.3; :core:conversation +11 (plan 8A)" -m "Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>"
+git commit -m "feat(conversation): the transcript's stored union, its codec within its bounds, its port and its store; spec 22.2.3; :core:conversation +12 (plan 8A)" -m "Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>"
 scripts\gradle.ps1 --stop
 ```
 
@@ -3327,13 +3420,13 @@ scripts\gradle.ps1 --stop
 **Interfaces:**
 - Consumes: Task 2's `TurnEvent`; Task 3's `PrivacyStore.transcript` (`TurnEventArchiveStore`, `PlainTurnEvent`, `StoredTurnDetails`); Task 4's `TranscriptEvent`, `RecordEvents`, `TranscriptStore`, `PendingEvent`, `TranscriptArchive` and `MemoryArchive.transcript`.
 - Produces:
-  - `suspend fun GoalPort.event(event: TurnEvent)`, which returns once the conversation has stored the event; `NoGoal` drops it; `FakeGoal.events` and `FakeGoal.eventFailure`.
-  - `suspend fun GoalListener.event(event: TurnEvent)`; `RunningGoal.event` passes it on.
-  - `ConversationEngine(scope, store, transcript: TranscriptStore, goals, …)`: every line that the open conversation's records gain and every run event of its goal go to the writer after the save that holds their record, as one batch per step of the loop; a trace or an event returns once both are written. A batch that fails is reported by its class ("Storing the transcript") and goes again before the newer events, at most 3 times; "delete history" drops what waited for the conversations that it deleted.
+  - `suspend fun GoalPort.event(event: TurnEvent)`, which returns once the conversation has tried to store the event, and `fun GoalPort.lastEvents(events: List<TurnEvent>)`, which queues a run's closing events without waiting; `NoGoal` drops both; `FakeGoal.events` and `FakeGoal.eventFailure`.
+  - `suspend fun GoalListener.event(event: TurnEvent)` and `fun GoalListener.lastEvents(events: List<TurnEvent>)`; `RunningGoal` passes both on.
+  - `ConversationEngine(scope, store, transcript: TranscriptStore, goals, …)`: every line that the open conversation's records gain and every run event of its goal go to the writer in the engine's order, one batch at a time; a conversation's events are appended only after a save of it succeeded, so a batch goes with the save that holds its records, and the events of a conversation whose save failed go back untried and travel with its next save. A trace or an event returns once its save and its batch were tried. An append that fails is reported by its class ("Storing the transcript") and its batch goes again before the newer events, at most 3 tries; "delete history" drops only the waiting events of the conversations that it deleted.
   - `internal class RoomTranscriptArchive(table: TurnEventArchiveStore) : TranscriptArchive` and `AppGraph.conversationTranscript: TranscriptStore`, which the engine gets.
   - Kestrel's database on kestrel-api37 at version 5, and AGENTS.md's rule that only builds with this plan's Task 3 go there.
 
-Counts: `:core:conversation` + 6 (336 after Task 4's 330; `ConversationEngineTest` 63 + 6); `:core:agent` + 0 (385); `:app` JVM + 0 (953); `:app` device AD₀ + 2 (525 with AD₀ = 523: `RoomTranscriptArchiveTest` 1, `AppGraphTest` 7 + 1).
+Counts: `:core:conversation` + 8 (339 after Task 4's 331; `ConversationEngineTest` 63 + 8); `:core:agent` + 0 (385); `:app` JVM + 0 (960); `:app` device AD₀ + 2 (526 with AD₀ = 524: `RoomTranscriptArchiveTest` 1, `AppGraphTest` 7 + 1).
 
 - [ ] **Step 1: Write the failing engine tests**
 
@@ -3508,6 +3601,61 @@ with:
         assertEquals(listOf("Read my latest SMS", "On it."), lines(engine.view.value.id!!).take(2).map { it.summary!!.text })
     }
 
+    // Plan 8A: a conversation's events are stored only after a save of it succeeded. While its saves fail, they wait without
+    // counting a try, and the next save that succeeds takes them, in their order and with their numbers in one sequence.
+    @Test
+    fun aFailedSaveKeepsItsEventsForTheNextSaveInTheirOrder() = scope.runTest {
+        val reports = mutableListOf<String>()
+        val engine = engine(environment(say("On it."), listSms, finish(1)), report = { what, _ -> reports += what })
+        engine.restore()
+        archive.failures["write"] = IOException("The disk is full")
+
+        engine.submit(typed("Read my latest SMS"))
+        runCurrent()
+        val id = engine.view.value.id!!
+        assertTrue(archive.transcript.rows.isEmpty())
+
+        archive.failures.clear()
+        engine.signal(PhoneSignal.UNLOCKED)
+        runCurrent()
+
+        assertTrue(reports.isNotEmpty() && reports.all { it == "Saving the conversation" })
+        val stored = transcript.page(id)
+        assertEquals((1L..stored.size).toList(), stored.map { it.seq })
+        val lines = lines(id)
+        assertEquals(listOf("Read my latest SMS", "On it."), lines.take(2).map { it.summary!!.text })
+        assertEquals(EventKind.KESTREL_LINE, lines.last().kind)
+    }
+
+    // Section 13.5: "delete history" takes only the events that waited for the conversations that it deleted; a command
+    // after the request opens a conversation whose events are stored from its first line on.
+    @Test
+    fun deleteHistoryKeepsTheEventsOfTheConversationThatACommandAfterItOpened() = scope.runTest {
+        val gated = GatedStore(store)
+        val engine = engine(environment(listSms, finish(1), listSms, finish(1)), gated)
+        engine.restore()
+        engine.submit(typed("Read my latest SMS"))
+        runCurrent()
+        val gate = CompletableDeferred<Unit>()
+        gated.gate = gate
+
+        engine.submit(input(InputChannel.TEXT, InputIntent.NewConversation))
+        runCurrent()
+        var deletion: HistoryDeletion? = null
+        launch { deletion = engine.deleteHistory() }
+        runCurrent()
+        engine.submit(typed("Read my newest SMS"))
+        runCurrent()
+        gate.complete(Unit)
+        runCurrent()
+
+        assertEquals(HistoryDeletion.DELETED, deletion)
+        val kept = store.open()!!
+        assertEquals(setOf(kept.id.value), archive.transcript.rows.map { it.conversation }.toSet())
+        val first = lines(kept.id).first()
+        assertEquals(1L to "Read my newest SMS", first.seq to first.summary!!.text)
+    }
+
     @Test
     fun aRestartWithinTheQuietTimeKeepsTheConversationOpenForTheRest() = scope.runTest {
 ```
@@ -3534,9 +3682,15 @@ with:
 
     /**
      * One event of the run for the transcript (spec 22.2.2; plan 8A), as it happens; returns once the conversation has
-     * stored it, so that a run that the end of Kestrel's process cuts keeps every event before the cut.
+     * tried to store it, so that a run that the end of Kestrel's process cuts keeps every event before the cut.
      */
     suspend fun event(event: TurnEvent)
+
+    /**
+     * The run's closing events (plan 8A): queued in their order without waiting for the store, so that "stop" or a touch
+     * ends the goal as fast as it did; nothing of the run acts after them.
+     */
+    fun lastEvents(events: List<TurnEvent>)
 ```
 
 and replace:
@@ -3552,6 +3706,8 @@ with:
     override suspend fun traced(entry: TraceEntry) = Unit
 
     override suspend fun event(event: TurnEvent) = Unit
+
+    override fun lastEvents(events: List<TurnEvent>) = Unit
 }
 ```
 
@@ -3595,6 +3751,11 @@ with:
         events += event
     }
 
+    override fun lastEvents(events: List<TurnEvent>) {
+        eventFailure?.let { throw it }
+        this.events += events
+    }
+
     override fun toString(): String =
         "FakeGoal(steering=${steering.size}, steps=${steps.size}, checklists=${checklists.size}, traces=${traces.size}, events=${events.size})"
 ```
@@ -3612,8 +3773,11 @@ with:
     /** Something that the goal's record needs; returns once the record holds it and is saved. */
     suspend fun traced(entry: TraceEntry)
 
-    /** One event of the round's run for the transcript; returns once the conversation has stored it (plan 8A). */
+    /** One event of the round's run for the transcript; returns once the conversation has tried to store it (plan 8A). */
     suspend fun event(event: TurnEvent)
+
+    /** The round's run's closing events, queued without waiting (plan 8A). */
+    fun lastEvents(events: List<TurnEvent>)
 ```
 
 and replace:
@@ -3628,6 +3792,8 @@ with:
     override suspend fun traced(entry: TraceEntry) = listener.traced(entry)
 
     override suspend fun event(event: TurnEvent) = listener.event(event)
+
+    override fun lastEvents(events: List<TurnEvent>) = listener.lastEvents(events)
 ```
 
 The tests' own listeners implement the new function. In `core/conversation/src/test/kotlin/dev/kestrel/conversation/goal/GoalRunnerTest.kt`, add the import `dev.kestrel.agent.transcript.TurnEvent`, and replace:
@@ -3646,6 +3812,8 @@ with:
         }
 
         override suspend fun event(event: TurnEvent) = Unit
+
+        override fun lastEvents(events: List<TurnEvent>) = Unit
 ```
 
 In `core/conversation/src/test/kotlin/dev/kestrel/conversation/goal/ScreenTakingGoalTest.kt`, add the same import, and replace:
@@ -3660,6 +3828,8 @@ with:
         override suspend fun traced(entry: TraceEntry) = Unit
 
         override suspend fun event(event: TurnEvent) = Unit
+
+        override fun lastEvents(events: List<TurnEvent>) = Unit
 ```
 
 - [ ] **Step 4: Store the events in the engine's order**
@@ -3683,12 +3853,14 @@ with:
  * input that asked for it.
  *
  * The transcript (spec 22.2; plan 8A): every line that the open conversation's records gain ([RecordEvents]) and every
- * event of its goal's runs wait for the writer, which stores them in [transcript] after the save that holds their record,
- * so that their conversation's row exists, one batch for each step of the loop. A trace or a run's event returns once its
- * save and its batch are written, so that what a run did before the end of Kestrel's process is stored. A batch that
- * fails is reported by its class and goes again before the newer events, at most [MAX_EVENT_TRIES] times; while a switch
- * or the settings page's "Delete history" holds the writes, the batch waits with them, and "delete history" drops what
- * waited for the conversations that it deleted.
+ * event of its goal's runs wait for the writer in the order in which they came, and the writer appends them to
+ * [transcript], one batch at a time. A conversation's events are appended only after a save of it succeeded, so that its
+ * row exists: a batch goes with the save that holds its records, and the events of a conversation whose last save failed
+ * go back untried and wait for its next save, which the failed save has already asked for. A trace or a run's event
+ * returns once its save and its batch were tried, so that what a run did before the end of Kestrel's process is stored.
+ * An append that fails is reported by its class, and its batch goes again before the newer events, at most
+ * [MAX_EVENT_TRIES] tries. While a switch or the settings page's "Delete history" holds the writes, the events wait with
+ * them, and "delete history" drops the waiting events of the conversations that it deleted.
  */
 class ConversationEngine(
     private val scope: CoroutineScope,
@@ -3707,14 +3879,55 @@ replace:
 with:
 
 ```kotlin
-        /** An event of the running round's run, for record [record] of [conversation]; [done] completes once it is stored. */
-        class Turn(val conversation: ConversationId, val record: Int, val event: TranscriptEvent, val done: CompletableDeferred<Unit>) : Message
+        /**
+         * An event of the running round's run, for record [record] of [conversation]; [done], when the run waits, completes
+         * once its batch was tried. A run's closing events come without [done] (`GoalPort.lastEvents`).
+         */
+        class Turn(val conversation: ConversationId, val record: Int, val event: TranscriptEvent, val done: CompletableDeferred<Unit>?) : Message
 
-        /** The writer could not store [events]: they go again before the newer events (plan 8A). */
-        class EventsFailed(val events: List<PendingEvent>) : Message
+        /**
+         * The writer is done with a batch (plan 8A): the append of [failed] failed and counts as one try; [held] was not
+         * tried, because the last save of its conversation failed, and waits for that conversation's next save.
+         */
+        class BatchEnded(val failed: List<PendingEvent>, val held: List<PendingEvent>) : Message
 
         /** The settings page's "Delete history" after its own question; [done] gets how it ended. */
         class DeleteHistory(val done: CompletableDeferred<HistoryDeletion>) : Message
+```
+
+replace:
+
+```kotlin
+        class HistoryDeletionEnded(val deleted: Boolean, val closing: ConversationSnapshot?, val done: CompletableDeferred<HistoryDeletion>) : Message {
+```
+
+with:
+
+```kotlin
+        // [takesBefore]: the waiting events that the deletion takes when it deleted, those that came before it (plan 8A).
+        class HistoryDeletionEnded(
+            val deleted: Boolean,
+            val closing: ConversationSnapshot?,
+            val takesBefore: Long,
+            val done: CompletableDeferred<HistoryDeletion>,
+        ) : Message {
+```
+
+replace:
+
+```kotlin
+        /** Stores [snapshot]; the traces in [saved] wait until it is written. */
+        class Save(val snapshot: ConversationSnapshot, val saved: List<CompletableDeferred<Unit>>) : Write
+```
+
+with:
+
+```kotlin
+        /**
+         * Stores [snapshot], and then appends [events] (plan 8A); the traces and events in [saved] wait until both were
+         * tried.
+         */
+        class Save(val snapshot: ConversationSnapshot, val saved: List<CompletableDeferred<Unit>>, val events: List<PendingEvent> = emptyList()) : Write
 ```
 
 replace:
@@ -3730,7 +3943,7 @@ with:
         /** Completes [done] once every write before it is stored. */
         class Barrier(val done: CompletableDeferred<Unit>) : Write
 
-        /** Stores [events] in the transcript; the traces and events in [stored] wait until it is tried (plan 8A). */
+        /** Appends [events] to the transcript; the traces and events in [stored] wait until it was tried (plan 8A). */
         class Events(val events: List<PendingEvent>, val stored: List<CompletableDeferred<Unit>>) : Write
 ```
 
@@ -3747,9 +3960,18 @@ with:
     private var dirty = false
     private val unsaved = mutableListOf<CompletableDeferred<Unit>>()
 
-    // The transcript's events that wait for the writer, in their order, and the run's events that wait for them (plan 8A).
+    // The transcript (plan 8A). [pendingEvents]: the events that wait for the writer, by their [PendingEvent.order];
+    // [eventsWaiting]: the traces and events that wait for a batch that has not gone yet; [inFlight]: a batch is with the
+    // writer, so the next one waits for its end; [awaitingSave]: the conversations whose events the writer gave back
+    // untried, which go only with a save of their conversation.
     private val pendingEvents = mutableListOf<PendingEvent>()
     private val eventsWaiting = mutableListOf<CompletableDeferred<Unit>>()
+    private var inFlight = false
+    private val awaitingSave = mutableSetOf<ConversationId>()
+    private var nextOrder = 0L
+
+    // The writer's own: the conversations whose last save failed, whose row may not exist (plan 8A).
+    private val failedSaves = mutableSetOf<ConversationId>()
 ```
 
 replace:
@@ -3758,16 +3980,6 @@ replace:
                 is Message.DeleteHistory -> deleteHistory(message.done)
                 is Message.HistoryDeletionEnded -> deletionEnded(message)
             }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            report("The conversation", e)
-            settle(message)
-        } finally {
-            // A trace never waits for a save that a failure skipped.
-            unsaved.forEach { it.complete(Unit) }
-            unsaved.clear()
-        }
 ```
 
 with:
@@ -3777,24 +3989,48 @@ with:
                     turn(message)
                     persist()
                 }
-                is Message.EventsFailed -> {
-                    retried(message.events)
+                is Message.BatchEnded -> {
+                    batchEnded(message)
                     persist()
                 }
                 is Message.DeleteHistory -> deleteHistory(message.done)
                 is Message.HistoryDeletionEnded -> deletionEnded(message)
             }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            report("The conversation", e)
-            settle(message)
-        } finally {
-            // A trace or an event never waits for a write that a failure skipped.
-            (unsaved + eventsWaiting).forEach { it.complete(Unit) }
-            unsaved.clear()
-            eventsWaiting.clear()
-        }
+```
+
+The loop's `finally` stays as it is: a trace that a failure kept from `persist` is released there, and a trace or an event in `eventsWaiting` waits for the next batch, which the end of the batch with the writer sends.
+
+replace:
+
+```kotlin
+            process(ConversationEvent.HistoryDeleted)
+            deletions++
+            scope.launch(start = CoroutineStart.ATOMIC) {
+                var deleted = false
+                try {
+                    deleted = local.deleteAll(::stored)
+                } finally {
+                    inbox.trySend(Message.HistoryDeletionEnded(deleted, closing, done))
+                }
+            }
+```
+
+with:
+
+```kotlin
+            process(ConversationEvent.HistoryDeleted)
+            // Every event that waits now, the closed conversation's last lines among them, belongs to a conversation that
+            // the deletion takes; a later one belongs to a conversation that a command after the request opened (plan 8A).
+            val takesBefore = nextOrder
+            deletions++
+            scope.launch(start = CoroutineStart.ATOMIC) {
+                var deleted = false
+                try {
+                    deleted = local.deleteAll(::stored)
+                } finally {
+                    inbox.trySend(Message.HistoryDeletionEnded(deleted, closing, takesBefore, done))
+                }
+            }
 ```
 
 replace:
@@ -3806,8 +4042,7 @@ replace:
 with:
 
 ```kotlin
-            // What waited for the writer belonged to the conversations that the deletion took (plan 8A).
-            if (message.deleted) dropEvents() else message.closing?.let { send(Write.Save(it, emptyList())) }
+            if (message.deleted) dropTaken(message.takesBefore) else message.closing?.let { send(Write.Save(it, emptyList())) }
 ```
 
 replace:
@@ -3821,7 +4056,8 @@ with:
 
 ```kotlin
                 is Message.StopIf -> message.done.complete(false)
-                is Message.Turn -> message.done.complete(Unit)
+                is Message.Turn -> message.done?.complete(Unit)
+                is Message.BatchEnded -> inFlight = false
                 else -> Unit
 ```
 
@@ -3904,28 +4140,36 @@ with:
         done.await()
     }
 
-    // [events] of record [record] of [conversation], for the writer's next batch (plan 8A).
+    // [events] of record [record] of [conversation], for the writer, in the order in which they came (plan 8A).
     private fun queue(conversation: ConversationId, record: Int, events: List<TranscriptEvent>) {
         val at = clock.wallMillis()
-        events.forEach { pendingEvents += PendingEvent(conversation, record, it, at) }
+        events.forEach { pendingEvents += PendingEvent(conversation, record, it, at, order = nextOrder++) }
     }
 
-    // A run's event belongs to the open conversation; one that comes after its conversation closed has no place, and its
-    // run does not wait for it. The run waits until its batch is written.
+    // A run's event belongs to the open conversation; one that comes after its conversation closed has no place. The run
+    // waits, as a trace does, until the writes of this step were tried.
     private fun turn(message: Message.Turn) {
-        eventsWaiting += message.done
+        message.done?.let(unsaved::add)
         if (message.conversation == recordsOf) queue(message.conversation, message.record, listOf(message.event))
     }
 
-    // A batch that the writer could not store goes again before the newer events, at most MAX_EVENT_TRIES times.
-    private fun retried(events: List<PendingEvent>) {
-        pendingEvents.addAll(0, events.map { it.copy(tries = it.tries + 1) }.filter { it.tries < MAX_EVENT_TRIES })
+    // The batch with the writer ended. A failed append goes again before the newer events, at most MAX_EVENT_TRIES tries.
+    // What the writer gave back untried waits for its conversation's next save, which the failed save asked for; a
+    // conversation that is no longer open is never saved again, so its untried events are given up, as its record's last
+    // changes are.
+    private fun batchEnded(message: Message.BatchEnded) {
+        inFlight = false
+        val again = message.failed.map { it.copy(tries = it.tries + 1) }.filter { it.tries < MAX_EVENT_TRIES }
+        val held = message.held.filter { it.conversation == recordsOf }
+        awaitingSave += held.map { it.conversation }
+        pendingEvents += again + held
+        pendingEvents.sortBy { it.order }
     }
 
-    private fun dropEvents() {
-        pendingEvents.clear()
-        eventsWaiting.forEach { it.complete(Unit) }
-        eventsWaiting.clear()
+    // "Delete history" deleted every conversation that existed when it began; their waiting events go with them (plan 8A).
+    private fun dropTaken(before: Long) {
+        pendingEvents.removeAll { it.order < before }
+        awaitingSave.retainAll(pendingEvents.map { it.conversation }.toSet())
     }
 ```
 
@@ -3954,28 +4198,112 @@ replace:
 with:
 
 ```kotlin
-    // The open conversation's snapshot goes to the writer when it changed, and then the transcript's events that wait, so
-    // that their conversation's row exists (plan 8A); the traces and events that wait are released once the last of the
-    // two is written, or at once when nothing is written. While a switch runs, the conversation that it closes is not
-    // saved, and while the settings page's "Delete history" runs, nothing is saved until it ended; the events wait too.
+    // The open conversation's snapshot goes to the writer when it changed, and with it the batch of the transcript's events
+    // that wait (plan 8A): one batch at a time, so that a batch that goes again comes before the newer events, and the
+    // events of a conversation that waits for its save only with a save of it. The traces and events that wait are released
+    // once their save and batch were tried, or at once when nothing is written; while a batch is with the writer, those
+    // whose events wait go with the next batch, which its end sends. While a switch runs, the conversation that it closes is
+    // not saved, and while the settings page's "Delete history" runs, nothing is saved until it ended; the events wait too.
     private fun persist() {
-        val waiting = unsaved.toList() + eventsWaiting.toList()
+        val waiting = unsaved.toList()
         unsaved.clear()
-        eventsWaiting.clear()
         if (switching || deletions > 0) {
-            waiting.forEach { it.complete(Unit) }
+            (waiting + eventsWaiting).forEach { it.complete(Unit) }
+            eventsWaiting.clear()
             return
         }
         val current = state
         val id = current.id
         val saves = dirty && id != null && recordsOf == id
         dirty = false
-        val events = pendingEvents.toList()
+        if (saves) awaitingSave.remove(id)
+        val (batch, rest) = if (inFlight) emptyList<PendingEvent>() to pendingEvents.toList() else pendingEvents.partition { it.conversation !in awaitingSave }
         pendingEvents.clear()
-        if (saves) writes.trySend(Write.Save(snapshot(current, open = true), if (events.isEmpty()) waiting else emptyList()))
-        if (events.isNotEmpty()) writes.trySend(Write.Events(events, waiting))
-        if (!saves && events.isEmpty()) waiting.forEach { it.complete(Unit) }
+        pendingEvents += rest
+        val waits = waiting + eventsWaiting
+        eventsWaiting.clear()
+        when {
+            batch.isNotEmpty() -> {
+                inFlight = true
+                writes.trySend(if (saves) Write.Save(snapshot(current, open = true), waits, batch) else Write.Events(batch, waits))
+            }
+            rest.any { it.conversation !in awaitingSave } -> {
+                if (saves) writes.trySend(Write.Save(snapshot(current, open = true), emptyList()))
+                eventsWaiting += waits
+            }
+            saves -> writes.trySend(Write.Save(snapshot(current, open = true), waits))
+            else -> waits.forEach { it.complete(Unit) }
+        }
     }
+```
+
+replace:
+
+```kotlin
+            is Write.Save -> try {
+                store.save(write.snapshot)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                report("Saving the conversation", e)
+                if (write.snapshot.open) inbox.trySend(Message.SaveFailed)
+            } finally {
+                write.saved.forEach { it.complete(Unit) }
+            }
+```
+
+with:
+
+```kotlin
+            // The save's events are appended after it, so that their conversation's row exists (plan 8A).
+            is Write.Save -> try {
+                try {
+                    store.save(write.snapshot)
+                    failedSaves -= write.snapshot.id
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    report("Saving the conversation", e)
+                    failedSaves += write.snapshot.id
+                    if (write.snapshot.open) inbox.trySend(Message.SaveFailed)
+                }
+                if (write.events.isNotEmpty()) inbox.trySend(append(write.events))
+            } finally {
+                write.saved.forEach { it.complete(Unit) }
+            }
+```
+
+replace:
+
+```kotlin
+        if (effect.keep && recordsOf == effect.id) {
+            send(if (before.id == effect.id) Write.Save(snapshot(before, open = false), emptyList()) else Write.CloseStored(effect.id))
+        }
+```
+
+with:
+
+```kotlin
+        if (effect.keep && recordsOf == effect.id) {
+            send(if (before.id == effect.id) Write.Save(snapshot(before, open = false), emptyList()) else Write.CloseStored(effect.id))
+            // Events that waited for this conversation's save go after the close's own save (plan 8A).
+            awaitingSave.remove(effect.id)
+        }
+```
+
+replace:
+
+```kotlin
+                store.get(write.id)?.let { store.save(it.copy(open = false, goal = null, steering = emptyList())) }
+```
+
+with:
+
+```kotlin
+                store.get(write.id)?.let {
+                    store.save(it.copy(open = false, goal = null, steering = emptyList()))
+                    failedSaves -= write.id
+                }
 ```
 
 replace:
@@ -3988,17 +4316,53 @@ with:
 
 ```kotlin
             is Write.Barrier -> write.done.complete(Unit)
-            // A batch that fails is reported by its class and goes again with the next (plan 8A).
             is Write.Events -> try {
-                transcript.append(write.events)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                report("Storing the transcript", e)
-                inbox.trySend(Message.EventsFailed(write.events))
+                inbox.trySend(append(write.events))
             } finally {
                 write.stored.forEach { it.complete(Unit) }
             }
+```
+
+replace:
+
+```kotlin
+                inbox.trySend(Message.Reopened(opened, chosen, write.closing, failed = false))
+```
+
+with:
+
+```kotlin
+                failedSaves -= write.id
+                write.closing?.let { failedSaves -= it.id }
+                inbox.trySend(Message.Reopened(opened, chosen, write.closing, failed = false))
+```
+
+replace:
+
+```kotlin
+    // Returns once the writer has stored every write that the loop queued before this call, so that a search of the store
+```
+
+with:
+
+```kotlin
+    // The writer appends the events of the conversations whose last save did not fail; the others go back untried, and a
+    // failed append is reported by its class, as the batch's one try (plan 8A).
+    private suspend fun append(events: List<PendingEvent>): Message.BatchEnded {
+        val (held, ready) = events.partition { it.conversation in failedSaves }
+        if (ready.isEmpty()) return Message.BatchEnded(failed = emptyList(), held = held)
+        return try {
+            transcript.append(ready)
+            Message.BatchEnded(failed = emptyList(), held = held)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            report("Storing the transcript", e)
+            Message.BatchEnded(failed = ready, held = held)
+        }
+    }
+
+    // Returns once the writer has stored every write that the loop queued before this call, so that a search of the store
 ```
 
 replace:
@@ -4013,6 +4377,10 @@ with:
         override suspend fun checklist(checklist: Checklist) = changeAndWait(conversation, record) { RecordBuilder.checklist(it, checklist) }
 
         override suspend fun event(event: TurnEvent) = turnAndWait(conversation, record, TranscriptEvent.Run(event))
+
+        override fun lastEvents(events: List<TurnEvent>) {
+            events.forEach { inbox.trySend(Message.Turn(conversation, record, TranscriptEvent.Run(it), done = null)) }
+        }
 ```
 
 and replace:
@@ -4026,16 +4394,16 @@ with:
 ```kotlin
         const val MAX_OUTCOMES = 16
 
-        /** How often a batch of the transcript is tried before its events are given up (plan 8A). */
+        /** How often an append of a batch of the transcript is tried before its events are given up (plan 8A). */
         const val MAX_EVENT_TRIES = 3
 ```
 
-A closing conversation's last lines, such as its final answer, queue in the step that closes it: the close's own save goes to the writer first (`close`), and the step's `persist` sends the batch after it, also when no conversation is open any more.
+A closing conversation's last lines, such as its final answer, queue in the step that closes it: the close's own save goes to the writer first (`close`), and the step's `persist` sends the batch after it, also when no conversation is open any more; the writer's `failedSaves` then knows whether that close was stored. The events of a run's end come through `lastEvents` as messages of their own, which the inbox keeps before the round's end, so they never make "stop" or a touch wait.
 
 - [ ] **Step 5: Run the conversation's and the agent's tests**
 
 Run: `scripts\gradle.ps1 :core:agent:test :core:conversation:test`
-Expected: PASS, `:core:agent` 385 (+ 0) and `:core:conversation` 330 + 6 (336), with `ConversationEngineTest` 69; every earlier engine test passes unchanged, among them those of the switch, "delete history" and the restart.
+Expected: PASS, `:core:agent` 385 (+ 0) and `:core:conversation` 331 + 8 (339), with `ConversationEngineTest` 71; every earlier engine test passes unchanged, among them those of the switch, "delete history", the restart and `aFailedSaveStillShowsTheStepAndTheNextStepSavesAgain`, whose reports are still only the failed saves (the events wait for the next save and count no try).
 
 - [ ] **Step 6: Wire the transcript into Kestrel's graph**
 
@@ -4210,13 +4578,13 @@ with:
 ```
 
 Run: `scripts\gradle.ps1 :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin :app:lintDebug`
-Expected: PASS, `:app` JVM A₀ (953) unchanged; the device tests compile; lint reports nothing in the changed files.
+Expected: PASS, `:app` JVM A₀ (960) unchanged; the device tests compile; lint reports nothing in the changed files.
 
 - [ ] **Step 8: Commit the code**
 
 ```powershell
 git add core/agent/src/main/kotlin/dev/kestrel/agent/goal/GoalPort.kt core/agent/src/testFixtures/kotlin/dev/kestrel/agent/testing/Fakes.kt core/conversation/src/main/kotlin/dev/kestrel/conversation/goal/RunningGoal.kt core/conversation/src/main/kotlin/dev/kestrel/conversation/engine/ConversationEngine.kt core/conversation/src/test/kotlin/dev/kestrel/conversation/engine/ConversationEngineTest.kt core/conversation/src/test/kotlin/dev/kestrel/conversation/goal/GoalRunnerTest.kt core/conversation/src/test/kotlin/dev/kestrel/conversation/goal/ScreenTakingGoalTest.kt app/src/main/kotlin/dev/kestrel/app/conversation/RoomTranscriptArchive.kt app/src/main/kotlin/dev/kestrel/app/AppGraph.kt app/src/androidTest/kotlin/dev/kestrel/app/conversation/RoomTranscriptArchiveTest.kt app/src/androidTest/kotlin/dev/kestrel/app/AppGraphTest.kt
-git commit -m "feat(conversation): the conversation stores its records' lines and its goal's run events in the transcript, after the save that holds their record, and the graph gives it the encrypted table; :core:conversation +6 (plan 8A)" -m "Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>"
+git commit -m "feat(conversation): the conversation stores its records' lines and its goal's run events in the transcript, in the engine's order and only after a save of their conversation succeeded, and the graph gives it the encrypted table; :core:conversation +8 (plan 8A)" -m "Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>"
 scripts\gradle.ps1 --stop
 ```
 
@@ -4283,7 +4651,7 @@ git commit -m "docs: kestrel-api37's database is at version 5 from plan 8A's Tas
 
 - [ ] **Step 10: Install this build on kestrel-api37, which migrates Kestrel's own database (the controller's step)**
 
-The controller holds the emulator's lock. The install keeps Kestrel's data (`adb install -r`), so the owner's database goes from version 4 to 5 in Kestrel's first start; the answer of `provider-standin` after the install reads the provider setting and its credential from the migrated database, so it shows that the migration kept them and that the data key still opens them.
+The controller holds the emulator's lock. The install keeps Kestrel's data (`adb install -r`), so the owner's database goes from version 4 to 5 in Kestrel's first start; the answer of `provider-standin` after the install reads the provider setting and its credential from the migrated database, so it shows that the migration kept them and that the data key still opens them. The state's `dirty=0` needs a worktree without uncommitted files: before this step, the controller asks plan 8G's agents to commit their finished work and to hold every other edit in this worktree until the step has ended, and checks `git status --short`; if it lists any file, the step waits. No build of 8G's has been installed since Task 3, Step 3, and from the end of this step 8G may install again, with builds that contain this plan's Task 3.
 
 Run: `. scripts\lib\Kestrel.ps1; . scripts\lib\Session.ps1; . scripts\lib\DeviceGuard.ps1; Use-KestrelToolchain; Assert-TestDevice -Serial emulator-5554; $adb = Get-Adb; if (-not (Test-KestrelAvdAnswer @(& $adb -s emulator-5554 emu avd name))) { Write-Error 'emulator-5554 is not kestrel-api37' -ErrorAction Stop }; $before = Get-OwnerDataState -Serial emulator-5554; Format-OwnerDataState $before 'emulator-5554'; if (-not $before.Profiles -or $before.Profiles.Profile -ne 'copilot' -or $before.Profiles.Credential -ne 'present') { Write-Error "kestrel-api37 does not show the owner's Copilot profile with its credential: stop and ask the controller" -ErrorAction Stop }; & $adb -s emulator-5554 logcat -c; scripts\install.ps1 -Serial emulator-5554; "exit: $LASTEXITCODE"; scripts\gradle.ps1 --stop; pwsh -NoProfile -File scripts\hook.ps1 -Serial emulator-5554 -Command state; Start-Sleep -Seconds 5; $changes = @(Compare-OwnerData -Serial emulator-5554 -Before $before -During 'plan 8A, Task 5'); if ($changes.Count) { $changes } else { "owner data: as before ($(Format-OwnerDataState $before 'emulator-5554'))" }; $log = & $adb -s emulator-5554 logcat -d; "database errors: $(@($log | Select-String 'A migration from \d+ to \d+|Migration didn.t properly handle|IllegalStateException: Room|SQLiteException|FOREIGN KEY constraint').Count)"; $crashes = @($log | Select-String 'FATAL EXCEPTION' -Context 0,1 | Where-Object { "$($_.Context.PostContext)" -match 'Process: dev\.kestrel,' }); "kestrel crashes: $($crashes.Count)"; $crashes | ForEach-Object { $_.Line; $_.Context.PostContext }`
 Expected: one line of `Format-OwnerDataState` with the default profile `copilot` and its credential `present`; a `Success` line of `adb install` and `exit: 0`; `commit=<HEAD>` and `dirty=0` in the state; `owner data: as before (…)`; `database errors: 0` (no missing migration, no failed validation of the migrated schema, no foreign key that failed, and no other error of Room or SQLite); `kestrel crashes: 0`, which counts only a `FATAL EXCEPTION` whose next line is `Process: dev.kestrel,`, and prints those two lines of each, which hold no words of the owner's. Otherwise stop: the owner's profile on kestrel-api37 may need his hands, and no build without Task 3 may be installed to undo the change (Step 9). Note in `.superpowers\sdd\progress.md`, under "## Plan 8A": `kestrel.db on kestrel-api37 migrated 4->5 at <commit>`, with the answers of this step.
@@ -4301,16 +4669,16 @@ Expected: BUILD SUCCESSFUL and `exit: 0`; 16 tests (`AppGraphTest` 8, `RoomTrans
 
 **Files:**
 - Create: `core/agent/src/main/kotlin/dev/kestrel/agent/loop/RunEvents.kt`
-- Modify: `core/agent/src/main/kotlin/dev/kestrel/agent/loop/TaskRun.kt`, `core/agent/src/main/kotlin/dev/kestrel/agent/Agent.kt`, `core/agent/src/main/kotlin/dev/kestrel/agent/memory/RoutineReplayer.kt`, `core/agent/src/testFixtures/kotlin/dev/kestrel/agent/testing/ScriptedModel.kt`
-- Test: `core/agent/src/test/kotlin/dev/kestrel/agent/TurnEventsTest.kt` (new), `core/agent/src/test/kotlin/dev/kestrel/agent/memory/RoutineReplayTest.kt`, `core/conversation/src/test/kotlin/dev/kestrel/conversation/engine/ConversationEngineTest.kt`
+- Modify: `core/agent/src/main/kotlin/dev/kestrel/agent/loop/TaskRun.kt`, `core/agent/src/main/kotlin/dev/kestrel/agent/loop/Conversation.kt`, `core/agent/src/main/kotlin/dev/kestrel/agent/Agent.kt`, `core/agent/src/main/kotlin/dev/kestrel/agent/memory/RoutineReplayer.kt`, `core/agent/src/testFixtures/kotlin/dev/kestrel/agent/testing/ScriptedModel.kt`
+- Test: `core/agent/src/test/kotlin/dev/kestrel/agent/TurnEventsTest.kt` (new), `core/agent/src/test/kotlin/dev/kestrel/agent/memory/RoutineReplayTest.kt`, `core/agent/src/test/kotlin/dev/kestrel/agent/loop/ConversationTest.kt`, `core/conversation/src/test/kotlin/dev/kestrel/conversation/engine/ConversationEngineTest.kt`
 
 **Interfaces:**
-- Consumes: Task 2's events and `ModelOutput`; Task 5's `GoalPort.event`, `FakeGoal.events` and `eventFailure`, and the engine that stores them.
-- Produces: `internal class RunEvents` (`started`, `input`, `requestSent`, `requestFailed`, `responseReceived`, `calling`, `decided`, `resultSent`, `otherResult`, `messageSent`, `handedToAgent`, `ended`, `RunEvents.routineCall(step)`), `internal fun Done.status(): CallStatus`; `TaskRun.events` and `TaskRun.recordEnd(report)`, which `Agent` calls on every path before it logs the end; `TaskRun.handOver(handOver, tool, category = null)`; the scripted model's key `raw` beside `invalid`, the raw text of a call that the adapter could not use.
+- Consumes: Task 2's events and `ModelOutput`; Task 5's `GoalPort.event` and `GoalPort.lastEvents`, `FakeGoal.events` and `eventFailure`, and the engine that stores them.
+- Produces: `internal class RunEvents` (`started`, `input`, `requestSent`, `requestFailed`, `responseReceived`, `calling`, `decided`, `resultSent`, `otherResult`, `messageSent`, `handedToAgent`, `ended`, `RunEvents.routineCall(step)`), `internal fun Done.status(): CallStatus`; `Conversation.shrunkSteps` and `Conversation.leftOutSteps`, which each `RequestSent` names; `TaskRun.events` and `TaskRun.recordEnd(report)`, which `Agent` calls on every path before it logs the end; `TaskRun.handOver(handOver, tool, category = null)`; the scripted model's key `raw` beside `invalid`, the raw text of a call that the adapter could not use.
 
-Counts: `:core:agent` + 14 (399 after Task 5's 385: `TurnEventsTest` 12, `RoutineReplayTest` 10 + 2); `:core:conversation` + 2 (338 after Task 5's 336: `ConversationEngineTest` 69 + 2).
+Counts: `:core:agent` + 15 (400 after Task 5's 385: `TurnEventsTest` 12, `RoutineReplayTest` 10 + 2, `ConversationTest` 19 + 1); `:core:conversation` + 2 (341 after Task 5's 339: `ConversationEngineTest` 71 + 2).
 
-Where the run emits what (spec 22.2.2), in `TaskRun`: a routine's `RunStarted` when the matcher found it, its steps' decisions and results as they run, and its `RunEnded` with `handedToAgent` when its replay failed; the agent's `RunStarted` and `RunInput` when the run's `Conversation` is built; `MessageSent` for each steering message (`steer`), the screen after a pause (`resumed`) and a re-prompt; `RequestSent` before each model call, also each try of `callModel`'s loop, and `RequestFailed` for a provider's error or a reply that could not be read; `ResponseReceived` in `account`, with `ModelOutput`'s fields, which the activity log's reply entry uses too; `CallDecided` in `decide`, `confirm` and `handOver`; `ResultSent` for the step's call, and for each other call of the reply; and `RunEnded` in `Agent.end`, through `recordEnd`, on every path: a finish, a failure, a cancellation and an error.
+Where the run emits what (spec 22.2.2), in `TaskRun`: a routine's `RunStarted` when the matcher found it, its steps' decisions and results as they run, and its `RunEnded` with `handedToAgent` when its replay failed; the agent's `RunStarted` and `RunInput` when the run's `Conversation` is built; `MessageSent` for each steering message (`steer`), the screen after a pause (`resumed`) and a re-prompt; `RequestSent` before each model call, also each try of `callModel`'s loop, with the steps that its request carried shrunk and the number that it left out, and `RequestFailed` for a provider's error or a reply that could not be read; `ResponseReceived` in `account`, with `ModelOutput`'s fields, which the activity log's reply entry uses too; `CallDecided` in `decide`, `confirm` and `handOver`; `ResultSent` for the step's call, and for each other call of the reply; and `RunEnded` in `Agent.end`, through `recordEnd`, on every path: a finish, a failure, a cancellation and an error. The closing events (the open call's result, the open request's failure and `RunEnded`) go through `GoalPort.lastEvents`, without waiting for the store.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -4519,7 +4887,7 @@ class TurnEventsTest {
 
         harness.run("Tell Ana I'm late")
 
-        assertEquals(listOf(1 to "BadRequest", 3 to "Malformed"), harness.events<TurnEvent.RequestFailed>().map { it.request to it.failure })
+        assertEquals(listOf(1 to "bad-request", 3 to "malformed"), harness.events<TurnEvent.RequestFailed>().map { it.request to it.failure })
         assertEquals(listOf(1, 2, 3, 4), harness.events<TurnEvent.RequestSent>().map { it.request })
         assertEquals(listOf(2, 4), harness.events<TurnEvent.ResponseReceived>().map { it.request })
     }
@@ -4736,12 +5104,68 @@ with:
     // Spec 22.2.2: the transcript outlives the process, and the next process goes on with the conversation's sequence.
 ```
 
+In `core/agent/src/test/kotlin/dev/kestrel/agent/loop/ConversationTest.kt`, replace:
+
+```kotlin
+    @Test
+    fun laterStepsAreAgentStepsAndKeepTheirReasoningLevel() {
+```
+
+with:
+
+```kotlin
+    // Spec 22.2.1: a request names the steps whose observation it carried as their one-line summary (0 is the run's first
+    // observation), so that the screen can say when a step was shrunk.
+    @Test
+    fun theConversationNamesTheStepsThatItsRequestCarriesShrunk() {
+        val first = observe(1, chat("Chats", "Ana Petrović"))
+        val conversation = conversation(first)
+        val second = observe(2, chat("Ana Petrović", "Hi"), first)
+        conversation.add(tapStep(1, second))
+        assertEquals(emptyList<Int>(), conversation.shrunkSteps)
+
+        val third = observe(3, chat("Ana Petrović", "Hi", "Hello"), second)
+        conversation.add(tapStep(2, third))
+        assertEquals(listOf(0), conversation.shrunkSteps)
+
+        conversation.add(tapStep(3, observe(4, chat("Ana Petrović", "Hi", "Hello", "Bye"), third)))
+        assertEquals(listOf(0, 1), conversation.shrunkSteps)
+        assertEquals(0, conversation.leftOutSteps)
+    }
+
+    @Test
+    fun laterStepsAreAgentStepsAndKeepTheirReasoningLevel() {
+```
+
 - [ ] **Step 2: Run the tests to see them fail**
 
 Run: `scripts\gradle.ps1 :core:agent:test :core:conversation:test`
-Expected: FAIL: `TurnEventsTest`'s 12 tests and `RoutineReplayTest`'s 2 new tests fail on their first assertion of the events (`goal.events` is empty), and `ConversationEngineTest`'s 2 new tests fail on the transcript's kinds; every other test passes.
+Expected: FAIL, the compiler reports `Unresolved reference` for `shrunkSteps` and `leftOutSteps` in `ConversationTest`. After Step 3's change to `Conversation` alone, `TurnEventsTest`'s 12 tests and `RoutineReplayTest`'s 2 new tests fail on their first assertion of the events (`goal.events` is empty), and `ConversationEngineTest`'s 2 new tests fail on the transcript's kinds; every other test passes.
 
 - [ ] **Step 3: Write the run's events**
+
+In `core/agent/src/main/kotlin/dev/kestrel/agent/loop/Conversation.kt`, replace:
+
+```kotlin
+    /** Whether the conversation only grows from now on (D32 item 9's fallback). */
+    val growsOnly: Boolean get() = growing
+```
+
+with:
+
+```kotlin
+    /** Whether the conversation only grows from now on (D32 item 9's fallback). */
+    val growsOnly: Boolean get() = growing
+
+    /**
+     * The steps whose observation, data lines or screenshot the next request carries as their one-line summary, in their
+     * order (0 is the run's first observation); the transcript's `RequestSent` names them (spec 22.2.1; plan 8A).
+     */
+    val shrunkSteps: List<Int> get() = entries.filter { it.state == State.SHRUNK }.map { it.number }.distinct()
+
+    /** How many earlier steps the requests leave out to fit a local model's budget (D32 item 10). */
+    val leftOutSteps: Int get() = leftOut
+```
 
 Create `core/agent/src/main/kotlin/dev/kestrel/agent/loop/RunEvents.kt`:
 
@@ -4820,12 +5244,15 @@ internal class RunEvents(
     /** The agent's run's first request after the system prompt, in its [parts]. */
     suspend fun input(parts: List<InputPart>) = within { emit(TurnEvent.RunInput(it.id, parts)) }
 
-    /** The run's next request goes to [model] in [role], for step [step]. */
-    suspend fun requestSent(step: Int, role: ModelRole, model: RoleModel) = within { open ->
+    /**
+     * The run's next request goes to [model] in [role], for step [step]; [shrunk] and [leftOut] say what of the history it
+     * carried shrunk or left out ([Conversation.shrunkSteps], [Conversation.leftOutSteps]).
+     */
+    suspend fun requestSent(step: Int, role: ModelRole, model: RoleModel, shrunk: List<Int>, leftOut: Int) = within { open ->
         open.requests++
         request = open.requests
         requestAt = clock.elapsedMillis()
-        emit(TurnEvent.RequestSent(open.id, open.requests, step, role, model.id))
+        emit(TurnEvent.RequestSent(open.id, open.requests, step, role, model.id, shrunk, leftOut))
     }
 
     /** The request that waits got no response: [failure] names why ([RequestFailures]). */
@@ -4886,19 +5313,30 @@ internal class RunEvents(
     /** The task ended with [report]: the open run ends, and its open call and its open request with it. */
     suspend fun ended(report: TaskReport) = close(report.end)
 
+    // The run's closing events are queued without waiting for the store (GoalPort.lastEvents), so that "stop" or a touch
+    // ends the goal as fast as before; nothing of the run acts after them.
     private suspend fun close(end: EndReason?) {
         val open = run ?: return
-        call?.let { current ->
-            call = null
-            open.steps++
-            emit(TurnEvent.ResultSent(open.id, current.id, current.request, current.step, current.tool, CallStatus.atEnd(end), null, null, screenshot = false, actionMillis = null))
-        }
-        request?.let { number ->
-            request = null
-            emit(TurnEvent.RequestFailed(open.id, number, RequestFailures.CANCELLED))
+        val closing = buildList {
+            call?.let { current ->
+                call = null
+                open.steps++
+                add(TurnEvent.ResultSent(open.id, current.id, current.request, current.step, current.tool, CallStatus.atEnd(end), null, null, screenshot = false, actionMillis = null))
+            }
+            request?.let { number ->
+                request = null
+                add(TurnEvent.RequestFailed(open.id, number, RequestFailures.CANCELLED))
+            }
+            add(TurnEvent.RunEnded(open.id, end, handedToAgent = end == null, open.requests, open.steps, clock.elapsedMillis() - open.startedAt, open.credits, open.usage))
         }
         run = null
-        emit(TurnEvent.RunEnded(open.id, end, handedToAgent = end == null, open.requests, open.steps, clock.elapsedMillis() - open.startedAt, open.credits, open.usage))
+        try {
+            goal.lastEvents(closing)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            log(TaskLog.Kind.ERROR, "goal: ${e.javaClass.name}")
+        }
     }
 
     // Only an open run has events; before a run starts, and between a routine's run and the agent's, nothing is emitted.
@@ -5104,7 +5542,7 @@ with:
 
 ```kotlin
             log(TaskLog.Kind.PROMPT, "model=${current.id} role=$role new: $pendingPrompt")
-            events.requestSent(replies + 1, role, current)
+            events.requestSent(replies + 1, role, current, conversation.shrunkSteps, conversation.leftOutSteps)
             try {
                 return ports.model.call(role, request, replies + 1)
             } catch (e: ProviderException) {
@@ -5286,13 +5724,13 @@ with:
 - [ ] **Step 5: Run the agent's and the conversation's tests**
 
 Run: `scripts\gradle.ps1 :core:agent:test :core:conversation:test`
-Expected: PASS, `:core:agent` 385 + 14 (399), with `TurnEventsTest` 12 and `RoutineReplayTest` 12; `:core:conversation` 336 + 2 (338), with `ConversationEngineTest` 71. Every earlier test passes unchanged: the golden prompts, the activity log's entries (the reply entry's format is the same, and its arguments are redacted by the same redactor) and the conversation's tests, whose lines Task 5 reads apart from the run's events.
+Expected: PASS, `:core:agent` 385 + 15 (400), with `TurnEventsTest` 12, `RoutineReplayTest` 12 and `ConversationTest` 20; `:core:conversation` 339 + 2 (341), with `ConversationEngineTest` 73. Every earlier test passes unchanged: the golden prompts, the activity log's entries (the reply entry's format is the same, and its arguments are redacted by the same redactor) and the conversation's tests, whose lines Task 5 reads apart from the run's events.
 
 - [ ] **Step 6: Commit**
 
 ```powershell
-git add core/agent/src/main/kotlin/dev/kestrel/agent/loop/RunEvents.kt core/agent/src/main/kotlin/dev/kestrel/agent/loop/TaskRun.kt core/agent/src/main/kotlin/dev/kestrel/agent/Agent.kt core/agent/src/main/kotlin/dev/kestrel/agent/memory/RoutineReplayer.kt core/agent/src/testFixtures/kotlin/dev/kestrel/agent/testing/ScriptedModel.kt core/agent/src/test/kotlin/dev/kestrel/agent/TurnEventsTest.kt core/agent/src/test/kotlin/dev/kestrel/agent/memory/RoutineReplayTest.kt core/conversation/src/test/kotlin/dev/kestrel/conversation/engine/ConversationEngineTest.kt
-git commit -m "feat(agent): the run emits its events for the transcript: its start and input, each request, response and failure, each decision and result, its own messages and its end; :core:agent +14, :core:conversation +2 (plan 8A)" -m "Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>"
+git add core/agent/src/main/kotlin/dev/kestrel/agent/loop/RunEvents.kt core/agent/src/main/kotlin/dev/kestrel/agent/loop/TaskRun.kt core/agent/src/main/kotlin/dev/kestrel/agent/loop/Conversation.kt core/agent/src/main/kotlin/dev/kestrel/agent/Agent.kt core/agent/src/main/kotlin/dev/kestrel/agent/memory/RoutineReplayer.kt core/agent/src/testFixtures/kotlin/dev/kestrel/agent/testing/ScriptedModel.kt core/agent/src/test/kotlin/dev/kestrel/agent/TurnEventsTest.kt core/agent/src/test/kotlin/dev/kestrel/agent/memory/RoutineReplayTest.kt core/agent/src/test/kotlin/dev/kestrel/agent/loop/ConversationTest.kt core/conversation/src/test/kotlin/dev/kestrel/conversation/engine/ConversationEngineTest.kt
+git commit -m "feat(agent): the run emits its events for the transcript: its start and input, each request with what it carried shrunk, each response and failure, each decision and result, its own messages and its end; :core:agent +15, :core:conversation +2 (plan 8A)" -m "Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>"
 scripts\gradle.ps1 --stop
 ```
 
@@ -5309,7 +5747,7 @@ scripts\gradle.ps1 --stop
 - Consumes: Tasks 1 to 6, installed on kestrel-api37 by Task 5 (each `:app` connected test installs the newest build, which keeps the data).
 - Produces: the debug hook `conversation-control do=transcript-check`, which answers `runs=<kind>:<cause>,… inputs=<n> requests=<n> responses=<n> results=<n> ended=<n> lines=<n> seq=contiguous|gaps|none` for the open conversation, never a word (`ConversationHookAnswers.transcript`); `scripts\hook.ps1 conversation-control -Do transcript-check`; `:tools:eval`'s `Hooks.transcriptCheck()` and the check `TranscriptIs(runs, inputs, ended)`, which `resume-after-death` makes after its end, so that the dry suite exercises the transcript across a real end of Kestrel's process.
 
-Counts: `:app` JVM A₀ + 1 (954 with A₀ = 953: `ConversationHookAnswersTest` 3 + 1); `:app` device + 2 (527 after Task 5's 525: `TranscriptEventsTest` 2); `:tools:eval` E₀ + 1 (390 with E₀ = 389: `ConversationStepsTest` 10 + 1, `ConversationTasksTest` 7); Pester T₀ + 0 (680).
+Counts: `:app` JVM A₀ + 1 (961 with A₀ = 960: `ConversationHookAnswersTest` 3 + 1); `:app` device + 2 (528 after Task 5's 526: `TranscriptEventsTest` 2); `:tools:eval` E₀ + 1 (390 with E₀ = 389: `ConversationStepsTest` 10 + 1, `ConversationTasksTest` 7); Pester T₀ + 0 (680).
 
 - [ ] **Step 1: Write the failing JVM tests of the hook's answer and the eval's check**
 
@@ -5640,7 +6078,7 @@ In `tools/eval/src/test/kotlin/dev/kestrel/eval/task/ConversationTasksTest.kt`, 
 ```
 
 Run: `scripts\gradle.ps1 :app:testDebugUnitTest :tools:eval:test :app:compileDebugAndroidTestKotlin; scripts\test-scripts.ps1`
-Expected: PASS, `:app` JVM A₀ + 1 (954), `:tools:eval` E₀ + 1 (390), the device tests compile; `scripts\test-scripts.ps1` passes, with T₀ Pester tests (680) in PowerShell 7 and its usual skips in Windows PowerShell 5.1, and `PSScriptAnalyzer found 0 problems.`
+Expected: PASS, `:app` JVM A₀ + 1 (961), `:tools:eval` E₀ + 1 (390), the device tests compile; `scripts\test-scripts.ps1` passes, with T₀ Pester tests (680) in PowerShell 7 and its usual skips in Windows PowerShell 5.1, and `PSScriptAnalyzer found 0 problems.`
 
 - [ ] **Step 4: Write the transcript's device tests**
 
@@ -5795,14 +6233,14 @@ class TranscriptEventsTest {
 The controller holds the emulator's lock. Each run installs this build, which keeps the data; Kestrel's database is at version 5 since Task 5. The packages `dev.kestrel.app.conversation` and `dev.kestrel.app.agent` run every goal through the run's new events and the engine's new writes; `ConversationHooksTest` the hook's error.
 
 Run: `. scripts\lib\Kestrel.ps1; Use-KestrelToolchain; if (-not (Test-KestrelAvdAnswer @(& (Get-Adb) -s emulator-5554 emu avd name))) { Write-Error 'emulator-5554 is not kestrel-api37' -ErrorAction Stop }; scripts\connected-test.ps1 -Serial emulator-5554 :app:connectedDebugAndroidTest '-Pandroid.testInstrumentationRunnerArguments.package=dev.kestrel.app.conversation'; "conversation exit: $LASTEXITCODE"; scripts\connected-test.ps1 -Serial emulator-5554 :app:connectedDebugAndroidTest '-Pandroid.testInstrumentationRunnerArguments.package=dev.kestrel.app.agent'; "agent exit: $LASTEXITCODE"; scripts\connected-test.ps1 -Serial emulator-5554 :app:connectedDebugAndroidTest '-Pandroid.testInstrumentationRunnerArguments.class=dev.kestrel.app.debug.ConversationHooksTest,dev.kestrel.app.AppGraphTest'; "hooks exit: $LASTEXITCODE"; scripts\gradle.ps1 --stop`
-Expected: three BUILD SUCCESSFUL runs, `conversation exit: 0`, `agent exit: 0` and `hooks exit: 0`; `dev.kestrel.app.conversation` 49 tests (46 at `376c845e`, `RoomTranscriptArchiveTest` 1 and `TranscriptEventsTest` 2), `dev.kestrel.app.agent` 24 tests and the two classes 12 tests, none failed, with the skips that each class's own rules make as before (`ConversationSearchSpeedTest`, which runs only with its argument, and the agent's tests that run only by hand); each run's script reports no change of Kestrel's install, of the Google accounts or of Kestrel's profiles. A failure: stop and report it with its class and test names only.
+Expected: three BUILD SUCCESSFUL runs, `conversation exit: 0`, `agent exit: 0` and `hooks exit: 0`; `dev.kestrel.app.conversation` 49 tests (46 at `586ef583`, `RoomTranscriptArchiveTest` 1 and `TranscriptEventsTest` 2), `dev.kestrel.app.agent` 24 tests and the two classes 12 tests, none failed, with the skips that each class's own rules make as before (`ConversationSearchSpeedTest`, which runs only with its argument, and the agent's tests that run only by hand); each run's script reports no change of Kestrel's install, of the Google accounts or of Kestrel's profiles. A failure: stop and report it with its class and test names only.
 
 - [ ] **Step 6: Run the dry suites on kestrel-api37, the restart's transcript among them**
 
-The controller holds the emulator's lock. The dry suite and the multi-turn tasks run with the scripted model, as at `376c845e`; `resume-after-death` ends Kestrel's process during its goal and now also checks the transcript after its end. `scripts\eval.ps1` compares the owner's data before and after by itself.
+The controller holds the emulator's lock. The dry suite and the multi-turn tasks run with the scripted model, as at `586ef583`; `resume-after-death` ends Kestrel's process during its goal and now also checks the transcript after its end. `scripts\eval.ps1` compares the owner's data before and after by itself.
 
 Run: `. scripts\lib\Kestrel.ps1; Use-KestrelToolchain; if (-not (Test-KestrelAvdAnswer @(& (Get-Adb) -s emulator-5554 emu avd name))) { Write-Error 'emulator-5554 is not kestrel-api37' -ErrorAction Stop }; scripts\eval.ps1 run --device emulator-5554 --task resume-after-death --dry-run; "resume exit: $LASTEXITCODE"; scripts\eval.ps1 suite --device emulator-5554; "suite exit: $LASTEXITCODE"; scripts\eval.ps1 suite --device emulator-5554 --multi-turn; "multi-turn exit: $LASTEXITCODE"`
-Expected: `resume exit: 0`, `suite exit: 0` and `multi-turn exit: 0`; every task passes, as at `376c845e` (the dry suite unchanged), `resume-after-death` with its new transcript check; no run is refused for the owner's data. An exit of 4 or 5 is the emulator's health (`scripts\eval.ps1`'s header): run `scripts\cold-boot.ps1 -Serial emulator-5554` and the step again.
+Expected: `resume exit: 0`, `suite exit: 0` and `multi-turn exit: 0`; every task passes, as at `586ef583` (the dry suite unchanged), `resume-after-death` with its new transcript check; no run is refused for the owner's data. An exit of 4 or 5 is the emulator's health (`scripts\eval.ps1`'s header): run `scripts\cold-boot.ps1 -Serial emulator-5554` and the step again.
 
 - [ ] **Step 7: Run CI's checks**
 
@@ -5837,19 +6275,19 @@ git commit -m "test: the transcript on kestrel-api37 through a typed goal and an
 
 ## Counts at the end of plan 8A
 
-| Source set | At `376c845e` | At the end | By task |
+| Source set | At `586ef583` | At the end | By task |
 |---|---|---|---|
 | `:core:providers` | 456 | 461 | Task 1 + 5 |
-| `:core:agent` | 377 | 399 | Task 2 + 8, Task 6 + 14 |
-| `:core:conversation` | 319 | 338 | Task 4 + 11, Task 5 + 6, Task 6 + 2 |
+| `:core:agent` | 377 | 400 | Task 2 + 8, Task 6 + 15 |
+| `:core:conversation` | 319 | 341 | Task 4 + 12, Task 5 + 8, Task 6 + 2 |
 | `:core:privacy` JVM | 112 | 118 | Task 3 + 6 |
 | `:core:privacy` device | 39 | 45 | Task 3 + 6 |
-| `:app` JVM | 953 | 954 | Task 7 + 1 |
-| `:app` device | 523 | 527 | Task 5 + 2, Task 7 + 2 |
+| `:app` JVM | 960 | 961 | Task 7 + 1 |
+| `:app` device | 524 | 528 | Task 5 + 2, Task 7 + 2 |
 | `:tools:eval` | 389 | 390 | Task 7 + 1 |
 | Pester (PowerShell 7) | 680 | 680 | Task 7 changes one expectation |
 
-The other modules do not change: `:core:commands` 186, `:core:datatools` 35 (device 8), `:core:perception` 13, `:core:safety` 165, `:core:screen` 115, `:core:screen-model` 28, `:core:voice` 185 (device 1), `:tools:catalog-sync` 9, `build-logic:convention` 55. Plans 8B and 8C start from these counts, with whatever plan 8G adds beside them.
+The other modules do not change: `:core:commands` 187, `:core:datatools` 35 (device 8), `:core:perception` 13, `:core:safety` 165, `:core:screen` 116, `:core:screen-model` 28, `:core:voice` 185 (device 1), `:tools:catalog-sync` 9, `build-logic:convention` 55. Plans 8B and 8C start from these counts, with whatever plan 8G adds beside them; where 8G changes a count of this table (`:app` above all), the controller's measurements at each task's start (see "Before you start") give the real numbers.
 
 ## Left open
 
@@ -5861,7 +6299,7 @@ The other modules do not change: `:core:commands` 186, `:core:datatools` 35 (dev
 
 **Spec 22.2.2, every point.** Identities: the random `runId` with its kind and cause (`RunStarted`, Task 2 and Task 6), the request's number per run, the provider's call id or Kestrel's own `routine-<step>`, and rows identified by their run and event, never by a step alone (`TurnEventsTest`, `RoutineReplayTest`). Every event of the list, with `MessageSent` and `RequestFailed` added and `GuidanceArrived` left to 8C (see "Changes to the design"); `OwnerLine` and `KestrelLine` as the conversation's own (`RecordEvents`). `RunInput` for every agent's run, the resumed run and the run after a routine's failure included, and the reconstruction of the first request from it alone for all three (`TurnEventsTest`, `RoutineReplayTest`, `ConversationEngineTest`). One order: `seq` per conversation in the store's transaction, across a restart (`TranscriptStoreTest`, `TurnEventArchiveStoreTest`, `KestrelDatabaseTest`, `ConversationEngineTest`). Usage once: a reply with two calls, a reply without a usable call and a request asked again each count by their own response; the sums equal the report's, the run's and the activity log's (`TurnEventsTest`, `TranscriptEventsTest`). Redaction before storing: the model's text, the reasoning summary, each string value and number of the arguments and the raw text of an unusable call, escaped values included, with the provider's history unchanged and the flag that says so (`ModelOutputTest`, `TurnEventsTest`). `toString` (`TurnEventTest`, and every new type prints only kinds, ids, lengths and counts).
 
-**Spec 22.2.3, every point.** Version 5 with `turn_events`: the plain columns, `summary` and `details` encrypted under `kestrel.conversations` with associated data per row and column, details compressed with Deflate, (conversation, `seq`) unique (Task 3). Retention: the foreign key takes the events with every deletion: one conversation, "Delete all past conversations", the purge and "Delete history" before the key goes; continuation keeps them (`KestrelDatabaseTest`, `PrivacyStoreTest`, `ConversationEngineTest`, `RoomTranscriptArchiveTest`). Bounds: 256 KB and 64 KB per event with the reader's limit, 32 MB per conversation with the oldest details cleared and the summaries kept, and their sentences in `TranscriptTexts` (`TranscriptCodecTest`, `TurnEventArchiveStoreTest`, `KestrelDatabaseTest`). Never indexed, never in a records block, never exported, never in Android's log: nothing of this plan writes events anywhere but the table, and the hook answers counts only.
+**Spec 22.2.3, every point.** Version 5 with `turn_events`: the plain columns, `summary` and `details` encrypted under `kestrel.conversations` with associated data per row and column, details compressed with Deflate, (conversation, `seq`) unique (Task 3). Retention: the foreign key takes the events with every deletion: one conversation, "Delete all past conversations", the purge and "Delete history" before the key goes; continuation keeps them (`KestrelDatabaseTest`, `PrivacyStoreTest`, `ConversationEngineTest`, `RoomTranscriptArchiveTest`). Bounds: 256 KB and 64 KB per event with the reader's limit, and an event that cannot be cut kept by its summary alone, so that it never costs its batch; a summary's text at most 2,000 characters with its "…"; 32 MB per conversation with the oldest details cleared and the summaries kept; and their sentences in `TranscriptTexts` (`TranscriptCodecTest`, `TurnEventArchiveStoreTest`, `KestrelDatabaseTest`). Storing: a conversation's events only after a save of it succeeded, untried and without a counted try while its saves fail, with the next save in their order (`aFailedSaveKeepsItsEventsForTheNextSaveInTheirOrder`, and `aFailedSaveStillShowsTheStepAndTheNextStepSavesAgain` as before); one batch with the writer at a time, so that a retried batch comes before the newer events; "Delete history" drops only the events of the conversations that it deleted (`deleteHistoryKeepsTheEventsOfTheConversationThatACommandAfterItOpened`); a run's closing events never make "stop" wait (`GoalPort.lastEvents`). Never indexed, never in a records block, never exported, never in Android's log: nothing of this plan writes events anywhere but the table, and the hook answers counts only.
 
 **Spec 22.9.4's parts for 8A.** The JVM tests of the events, the redaction and the reconstruction (Tasks 2 and 6); `:core:conversation`'s storing with `seq` as each event arrives, its survival of a process that ended mid-run, its deletion with its conversation, with "Delete all past conversations" and with "Delete history", and the retention with its continuation (Tasks 4 to 6); the migration from 4 to 5 with the real Keystore through `connected-test.ps1` (Task 3's migration tests and Task 5's install with `AppGraphTest`). The tests of `TranscriptItems`, the footer's display and the screen are plan 8B's.
 
@@ -5869,7 +6307,7 @@ The other modules do not change: `:core:commands` 186, `:core:datatools` 35 (dev
 
 **The owner's data.** Task 5's install follows plan 6D's checks (`Get-OwnerDataState`, `Compare-OwnerData`, the profile and its credential before and after, no database error, no crash); every device step checks the emulator's name and runs through the repository's scripts; no test reads a conversation of the owner's.
 
-**Type and name consistency.** `TurnEvent` and its parts (Task 2) in `RunEvents` (Task 6), `TranscriptEvent.Run` (Task 4), the engine (Task 5) and the tests; `RunInput.CONTEXT_SEPARATOR` in `RunContext` (Task 2); `TurnEventDao`, `TurnEventRow`, `TurnEventArchiveStore`, `PlainTurnEvent` and `StoredTurnDetails` (Task 3) in `RoomTranscriptArchive` (Task 5); `TranscriptArchive`, `TranscriptStore`, `PendingEvent`, `EventSummary`, `EventDetails`, `EventKind` and `TurnSummary` (Task 4) in the engine (Task 5), the hook (Task 7) and the device tests; `GoalPort.event` and `GoalListener.event` (Task 5) in `RunEvents` (Task 6); `MemoryArchive.transcript` and `MemoryTranscript.failingAppends` (Task 4) in Task 5's tests; `RunEvents.routineCall` in `RoutineReplayer`; `TaskRun.recordEnd` in `Agent`.
+**Type and name consistency.** `TurnEvent` and its parts (Task 2) in `RunEvents` (Task 6), `TranscriptEvent.Run` (Task 4), the engine (Task 5) and the tests; `RunInput.CONTEXT_SEPARATOR` in `RunContext` (Task 2); `TurnEventDao`, `TurnEventRow`, `TurnEventArchiveStore`, `PlainTurnEvent` and `StoredTurnDetails` (Task 3) in `RoomTranscriptArchive` (Task 5); `TranscriptArchive`, `TranscriptStore`, `PendingEvent`, `EventSummary`, `EventDetails`, `EventKind` and `TurnSummary` (Task 4) in the engine (Task 5), the hook (Task 7) and the device tests; `GoalPort.event`, `GoalPort.lastEvents`, `GoalListener.event` and `GoalListener.lastEvents` (Task 5) in `RunEvents` (Task 6); `RequestFailures` with its fixed words (Task 2) in `TaskRun` and `RunEvents` (Task 6); `RequestSent.shrunk` and `leftOut` (Task 2) from `Conversation.shrunkSteps` and `leftOutSteps` (Task 6); `EventDetails.TooLarge` and `TranscriptTexts.TOO_LARGE` (Task 4); `PendingEvent.order` (Task 4) in the engine (Task 5); `MemoryArchive.transcript` and `MemoryTranscript.failingAppends` (Task 4) in Task 5's tests; `RunEvents.routineCall` in `RoutineReplayer`; `TaskRun.recordEnd` in `Agent`.
 
 **Placeholders.** None: every step names its files, its code or its exact replacements, its command and its expected output; the identity hash of `5.json` is noted when Room writes it (Task 3, Step 5).
 
