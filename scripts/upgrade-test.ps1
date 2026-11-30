@@ -150,9 +150,12 @@ function Set-Field([string]$Label, [string]$Value, [switch]$Secret) {
     if (-not ($held -and $held.Text -ceq $Value)) { throw "The field '$Label' does not hold '$Value'." }
 }
 
-# Opens Kestrel's page $Page; 'am start -W' returns once the activity shows, and each caller waits for its page's content.
+# Opens Kestrel's page $Page with an intent to MainActivity, which is singleTop in v1.0.0 and 1.1.0: it starts Kestrel,
+# brings its task to the front, or switches the activity in front to the page (onNewIntent and SettingsApp's request),
+# as "What can I say?" does. The script never presses Home before it: Android starts the launcher for that key after
+# 'input keyevent' has returned, and the launcher can then come over the activity that 'am start' started.
+# 'am start -W' returns once the activity shows, and each caller waits for its page's content.
 function Open-Page([string]$Page) {
-    Invoke-Device @('shell', 'input', 'keyevent', 'KEYCODE_HOME') | Out-Null
     Invoke-Device @('shell', 'am', 'start', '-W', '-n', 'dev.kestrel/dev.kestrel.app.MainActivity', '--es', 'dev.kestrel.app.extra.PAGE', $Page) | Out-Null
 }
 
