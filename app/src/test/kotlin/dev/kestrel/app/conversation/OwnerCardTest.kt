@@ -54,7 +54,6 @@ class OwnerCardTest {
         assertEquals(ChannelAnswer.No, CardChoice.Stop.answer)
         assertEquals(ChannelAnswer.No, CardChoice.Cancel.answer)
         assertNull(CardChoice.Reply.answer)
-        assertNull(CardChoice.Pick(1).label)
     }
 
     @Test

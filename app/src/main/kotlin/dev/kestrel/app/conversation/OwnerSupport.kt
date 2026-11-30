@@ -136,7 +136,7 @@ internal class AndroidOwnerSupport(
         val labels = card.choices.map { choice ->
             when (choice) {
                 is CardChoice.Pick -> card.picks[choice.number - 1]
-                else -> context.getString(checkNotNull(choice.label))
+                is CardWord -> context.getString(choice.label)
             }
         }
         val pad = NumberPad(context.getString(R.string.card_delete_digit), context.getString(R.string.card_enter), context.getString(R.string.card_move), card.highest)

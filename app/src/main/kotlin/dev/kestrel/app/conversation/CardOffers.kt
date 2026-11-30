@@ -11,7 +11,8 @@ import kotlinx.coroutines.launch
  * The "Ask Kestrel?" offer's card (design spec, sections 22.7.2 and 22.7.3) through the card desk, on the path of every
  * other card ([cards]): Ask, Dismiss, and a touch anywhere else, which ends it. Each answer goes to the Orchestrator
  * through [send] as an event that names its offer, so that an answer to an offer that has ended changes nothing. [keys]
- * gives each card a key of Kestrel's own cards. One card shows at a time: a newer offer's withdraws an older one's.
+ * gives each card a key of Kestrel's own cards. One card shows at a time: a newer offer's withdraws an older one's. The
+ * card that shows is the one whose answer is awaited: once answered or withdrawn, it is no longer shown.
  */
 internal class CardOffers(
     private val cards: OwnerCards,
@@ -36,6 +37,7 @@ internal class CardOffers(
                 },
             )
         }
+        job.invokeOnCompletion { synchronized(lock) { if (shown?.job === job) shown = null } }
         val older = synchronized(lock) { shown.also { shown = Shown(offer, job) } }
         older?.job?.cancel()
         job.start()

@@ -34,7 +34,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import dev.kestrel.app.R
+import dev.kestrel.app.conversation.CardButton
 import dev.kestrel.app.conversation.CardChoice
+import dev.kestrel.app.conversation.CardWord
 import dev.kestrel.app.conversation.OwnerCard
 import dev.kestrel.app.goal.GoalTexts
 import dev.kestrel.screen.overlay.CARD_ARMING_MILLIS
@@ -199,9 +201,9 @@ internal fun CardRow(card: OwnerCard, onReply: () -> Unit, actions: Conversation
 
 // A pick's button says its choice; every other button says its kind's word, as on the overlay's card.
 @Composable
-private fun labelOf(card: OwnerCard, choice: CardChoice): String = when (choice) {
+private fun labelOf(card: OwnerCard, choice: CardButton): String = when (choice) {
     is CardChoice.Pick -> card.picks[choice.number - 1]
-    else -> stringResource(checkNotNull(choice.label))
+    is CardWord -> stringResource(choice.label)
 }
 
 private const val ROW_BUTTONS = 3

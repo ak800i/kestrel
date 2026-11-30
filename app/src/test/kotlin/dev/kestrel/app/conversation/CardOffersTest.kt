@@ -67,4 +67,29 @@ class CardOffersTest {
         assertEquals(1, cards.withdrawn)
         assertEquals(emptyList<Event>(), sent)
     }
+
+    // One card shows at a time: a newer offer's card withdraws the older one's, whose end then withdraws nothing, and a
+    // card that the owner answered is no longer shown.
+    @Test
+    fun aNewerOffersCardWithdrawsTheOlderOneAndAnAnsweredCardIsNoLongerShown() = runTest {
+        val cards = FakeCards()
+        val offers = CardOffers(cards, backgroundScope, keys = { -9 }) { sent += it }
+        offers.show(5, "Open the email from Ana")
+        runCurrent()
+
+        offers.show(6, "Open the email from Ivo")
+        runCurrent()
+        assertEquals(listOf(OwnerCard.offer(-9, "Open the email from Ana"), OwnerCard.offer(-9, "Open the email from Ivo")), cards.asked)
+        assertEquals(1, cards.withdrawn)
+        offers.end(5)
+        runCurrent()
+        assertEquals(1, cards.withdrawn)
+        assertEquals("CardOffers(shown=6)", offers.toString())
+
+        cards.answer.complete(CardTap(CardChoice.Ask, 1))
+        runCurrent()
+
+        assertEquals(listOf(Event.OfferAnswered(6, ask = true)), sent)
+        assertEquals("CardOffers(shown=null)", offers.toString())
+    }
 }

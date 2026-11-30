@@ -7,89 +7,93 @@ import dev.kestrel.conversation.channel.QuestionKind
 import dev.kestrel.conversation.model.ChannelAnswer
 
 /**
- * A button of Kestrel's card (design 10.3 of sub-project 7): the answer that a tap on it gives ("Reply…" gives none, because
- * it opens the field for the owner's words), and the string of its word ([label]; null for a pick, whose button says its
- * choice).
+ * A choice on Kestrel's card (design 10.3 of sub-project 7): one of its buttons ([CardButton]), or a touch elsewhere
+ * ([Elsewhere]), which is no button. [answer] is the answer that it gives ("Reply…" gives none, because it opens the field
+ * for the owner's words).
  */
 internal sealed interface CardChoice {
     val answer: ChannelAnswer?
-    val label: Int?
 
-    data object Yes : CardChoice {
+    data object Yes : CardWord {
         override val answer: ChannelAnswer = ChannelAnswer.Yes
         override val label: Int = R.string.card_yes
     }
 
-    data object No : CardChoice {
+    data object No : CardWord {
         override val answer: ChannelAnswer = ChannelAnswer.No
         override val label: Int = R.string.card_no
     }
 
-    data object Confirm : CardChoice {
+    data object Confirm : CardWord {
         override val answer: ChannelAnswer = ChannelAnswer.Yes
         override val label: Int = R.string.card_confirm
     }
 
-    data object Cancel : CardChoice {
+    data object Cancel : CardWord {
         override val answer: ChannelAnswer = ChannelAnswer.No
         override val label: Int = R.string.card_cancel
     }
 
-    data object Continue : CardChoice {
+    data object Continue : CardWord {
         override val answer: ChannelAnswer = ChannelAnswer.Yes
         override val label: Int = R.string.card_continue
     }
 
-    data object Stop : CardChoice {
+    data object Stop : CardWord {
         override val answer: ChannelAnswer = ChannelAnswer.No
         override val label: Int = R.string.card_stop
     }
 
-    data object Reply : CardChoice {
+    data object Reply : CardWord {
         override val answer: ChannelAnswer? = null
         override val label: Int = R.string.card_reply
     }
 
     /** The "Ask Kestrel?" offer's Ask (design spec, section 22.7.2). */
-    data object Ask : CardChoice {
+    data object Ask : CardWord {
         override val answer: ChannelAnswer = ChannelAnswer.Yes
         override val label: Int = R.string.card_ask
     }
 
     /** The "Ask Kestrel?" offer's Dismiss. */
-    data object Dismiss : CardChoice {
+    data object Dismiss : CardWord {
         override val answer: ChannelAnswer = ChannelAnswer.No
         override val label: Int = R.string.card_dismiss
     }
 
+    /** A pick's choice number [number], from 1, or the number that the owner entered on the card's keypad. */
+    data class Pick(val number: Int) : CardButton {
+        override val answer: ChannelAnswer get() = ChannelAnswer.Pick(number)
+    }
+
     /**
      * A touch anywhere but on the card, which answers only a card that [OwnerCard.endsOnTouchElsewhere] (section 22.7.2).
-     * It is no button, so it has no label and no answer of its own.
+     * It is no [CardButton], so no card can list it among its buttons, and it has no answer of its own.
      */
     data object Elsewhere : CardChoice {
         override val answer: ChannelAnswer? = null
-        override val label: Int? = null
-    }
-
-    /** A pick's choice number [number], from 1, or the number that the owner entered on the card's keypad. */
-    data class Pick(val number: Int) : CardChoice {
-        override val answer: ChannelAnswer get() = ChannelAnswer.Pick(number)
-        override val label: Int? get() = null
     }
 }
 
+/** A button of Kestrel's card: a [CardWord], or a pick's [CardChoice.Pick], whose button says its choice. */
+internal sealed interface CardButton : CardChoice
+
+/** A button that says a word, the string [label]. */
+internal sealed interface CardWord : CardButton {
+    val label: Int
+}
 /**
- * A card that Kestrel shows the owner (design 10.3 of sub-project 7): [key] names it, the conversation's question number or,
- * for a hand-over, a negative number of the text channel's; [text] says it; [choices] are its buttons, in order; [picks]
- * are a pick's choices, which its Pick buttons say; [question] is the question's number and [kind] its kind, both null for
- * a hand-over; [numberPad] puts the keypad on a pick that carries no choices, which gives a number from 1 to [highest]
- * (0: any number). With [endsOnTouchElsewhere], a touch outside the card answers it ([CardChoice.Elsewhere]). toString prints
- * no words.
+ * A card that Kestrel shows the owner (design 10.3 of sub-project 7): [key] names it, the conversation's question number
+ * or, for Kestrel's own cards (a hand-over's and an "Ask Kestrel?" offer's), a negative key of [OwnCardKeys]; [text] says
+ * it; [choices] are its buttons, in order; [picks] are a pick's choices, which its Pick buttons say; [question] is the
+ * question's number and [kind] its kind, both null for Kestrel's own cards; [numberPad] puts the keypad on a pick that
+ * carries no choices, which gives a number from 1 to [highest] (0: any number). With [endsOnTouchElsewhere], a touch
+ * outside the card answers it ([CardChoice.Elsewhere]). toString prints no words.
  */
 internal data class OwnerCard(
     val key: Int,
     val text: String,
-    val choices: List<CardChoice>,
+    val choices: List<CardButton>,
     val picks: List<String> = emptyList(),
     val question: Int? = null,
     val kind: QuestionKind? = null,
