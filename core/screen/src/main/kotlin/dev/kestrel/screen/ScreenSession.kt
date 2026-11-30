@@ -43,11 +43,14 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -163,6 +166,15 @@ class ScreenSession(service: AccessibilityService, private val errors: Coroutine
     /** Emits when the owner touches the screen while the touch watcher runs (design spec, section 14.1). */
     val ownerTouches: SharedFlow<Unit> get() = watcher.ownerTouches
 
+    private val settledScreens = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+
+    /**
+     * Emits after each snapshot that the session built for a settled change of the screen (design spec, section 9.2),
+     * while [keepFresh], the numbers, the labels or "Which one?" make it follow the screen; `:app` reads the focus of a
+     * standing "Ask Kestrel?" offer again then (section 22.7.2).
+     */
+    val settled: SharedFlow<Unit> = settledScreens.asSharedFlow()
+
     /**
      * While true, the session builds a snapshot after each settled change of the screen, so that `snapshots.latest()`
      * stays current for the boost words of each utterance (design spec, section 8.3). AppGraph sets it while a voice
@@ -189,6 +201,7 @@ class ScreenSession(service: AccessibilityService, private val errors: Coroutine
                 // The next screen change runs the next check.
                 try {
                     onScreenSettled(snapshots.current().snapshot)
+                    settledScreens.tryEmit(Unit)
                 } catch (e: CancellationException) {
                     // Only the watcher's own cancellation ends it. A check that something inside it cancelled, such as
                     // a timeout, failed like any other check.

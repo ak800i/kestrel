@@ -3,12 +3,12 @@ package dev.kestrel.app.conversation
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.media.AudioAttributes
 import android.media.AudioManager
 import dev.kestrel.agent.port.MediaAction
 import dev.kestrel.agent.port.PermissionEnd
 import dev.kestrel.app.R
 import dev.kestrel.app.listen.BarOwner
+import dev.kestrel.app.listen.OtherAudioUsages
 import dev.kestrel.app.listen.OwnedBar
 import dev.kestrel.app.orchestrator.CallState
 import dev.kestrel.app.phone.ScreenStatus
@@ -167,7 +167,7 @@ internal class AndroidOwnerSupport(
     // Kestrel's own app in front, by the agent's one rule; its overlays (the bar, the card, the touch watcher) never are.
     override suspend fun kestrelInFront(): Boolean = session()?.let { AgentFreeApps.kestrelInFront(it.snapshots.current().snapshot) } ?: false
 
-    override fun playing(): Boolean = audio.activePlaybackConfigurations.any { it.audioAttributes.usage in OTHER_USAGES }
+    override fun playing(): Boolean = OtherAudioUsages.playing(audio.activePlaybackConfigurations.map { it.audioAttributes.usage })
 
     override suspend fun pause() {
         MediaKeys(audio).press(MediaAction.PAUSE)
@@ -196,7 +196,6 @@ internal class AndroidOwnerSupport(
 
     private companion object {
         const val SETTINGS = "com.android.settings"
-        val OTHER_USAGES = setOf(AudioAttributes.USAGE_MEDIA, AudioAttributes.USAGE_GAME)
     }
 }
 

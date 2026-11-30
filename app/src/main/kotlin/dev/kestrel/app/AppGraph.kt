@@ -5,6 +5,7 @@ import android.app.role.RoleManager
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.media.AudioManager
 import android.os.Build
 import android.os.SystemClock
 import android.util.Log
@@ -70,6 +71,7 @@ import dev.kestrel.app.listen.BoostWordSource
 import dev.kestrel.app.listen.CallActions
 import dev.kestrel.app.listen.EngineMemory
 import dev.kestrel.app.listen.FeedbackBar
+import dev.kestrel.app.listen.OtherAudioWatch
 import dev.kestrel.app.listen.OwnedBar
 import dev.kestrel.app.listen.PhoneStateGrant
 import dev.kestrel.app.listen.KokoroSpeed
@@ -136,6 +138,7 @@ import dev.kestrel.providers.discovery.ModelList
 import dev.kestrel.providers.http.ProviderError
 import dev.kestrel.providers.http.ProviderHttp
 import dev.kestrel.providers.profiles.ProvidersSetting
+import dev.kestrel.safety.AgentFreeApps
 import dev.kestrel.safety.AgentFreeChanges
 import dev.kestrel.safety.SafetySettings
 import dev.kestrel.screen.ScreenSession
@@ -151,6 +154,7 @@ import dev.kestrel.voice.models.DownloadProgress
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -160,7 +164,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -944,7 +950,7 @@ class AppGraph(context: Context) {
             offers = CardOffers(cardDesk, scope) { event -> listening.send(event) },
             // Section 22.7.4: the offers' counts in the activity log, without words.
             noteOffer = { note -> logs.post(ActivityEvent(ActivityKind.NOTE, note.text), scope) },
-        ).also(::keepScreenFresh).also(::converse).also(::followApps)
+        ).also(::keepScreenFresh).also(::converse).also(::followApps).also(::followOffers)
     }
 
     /**
@@ -959,6 +965,29 @@ class AppGraph(context: Context) {
     private fun followApps(listening: Listening) {
         scope.launch { listening.kestrelOn.collect { on -> launcherCatalog.watch(on) } }
         scope.launch { launcherCatalog.installed.filterNotNull().collect { listening.send(Event.Apps(it)) } }
+    }
+
+    /** Whether another app plays media or game audio, while Kestrel is on (section 22.7.2). */
+    private val otherAudio: OtherAudioWatch by lazy {
+        OtherAudioWatch(appContext.getSystemService(AudioManager::class.java)) { playing -> listening.send(Event.OtherAudio(playing)) }
+    }
+
+    // Section 22.7.2: what can end a standing "Ask Kestrel?" offer reaches the Orchestrator: each settled screen while an
+    // offer stands (what has the focus and the app in front), the agent-free list from the settings, and other apps' audio
+    // while Kestrel is on.
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun followOffers(listening: Listening) {
+        scope.launch {
+            screen.flatMapLatest { it?.settled ?: emptyFlow() }.collect {
+                if (listening.state.value.offer != null) listening.send(Event.ScreenSettled)
+            }
+        }
+        scope.launch {
+            settings.observe(SettingKeys.AGENT_FREE_APPS)
+                .catch { error -> if (error is Exception) reportFailure("Reading the agent-free apps", error) else throw error }
+                .collect { changes -> listening.send(Event.AgentFree(AgentFreeApps.from(changes))) }
+        }
+        scope.launch { listening.kestrelOn.collect { on -> otherAudio.watch(on) } }
     }
 
     /**
