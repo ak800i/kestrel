@@ -24,6 +24,7 @@ internal fun Project.applyKestrelApplicationDefaults() {
             targetSdk { version = release(KestrelSdk.TARGET) }
         }
     }
+    checkBuildsDeviceTests()
 }
 
 /**

@@ -9,12 +9,12 @@ Kestrel builds on Windows with PowerShell. You need:
 
 ```powershell
 scripts\gradle.ps1 assembleDebug                    # build the app
-scripts\gradle.ps1 check                            # unit tests, lint and the privacy audit
+scripts\gradle.ps1 check                            # unit tests, lint, the device tests' build and the privacy audit
 scripts\gradle.ps1 :build-logic:convention:check    # tests of the audit itself
 scripts\gradle.ps1 :repositories:check              # tests of the repositories plugin (build-logic\repositories)
 ```
 
-`check` runs the privacy audit (`kestrelAudit`) for every build variant, so the debug build that the scripts install is audited too.
+`check` runs the privacy audit (`kestrelAudit`) for every build variant, so the debug build that the scripts install is audited too. It also builds the APK of every Android module's device tests (`androidTest`), so a change that breaks their compilation fails `check` and CI, although the device tests themselves run only through the scripts that the README names.
 
 A release build (`scripts\gradle.ps1 :app:assembleRelease`) is signed only when the variables `KESTREL_KEYSTORE` (the keystore file), `KESTREL_KEYSTORE_PASSWORD`, `KESTREL_KEY_ALIAS` and `KESTREL_KEY_PASSWORD` name a key; otherwise Gradle writes `app-release-unsigned.apk` (design spec, section 17). `scripts\install.ps1 -Serial $serial -Release` sets them to this computer's debug key, builds the release APK and installs it over the debug build, which keeps Kestrel's data; the release build has no test hooks, so `scripts\install.ps1 -Serial $serial` puts the debug build back afterwards.
 
