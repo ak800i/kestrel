@@ -4477,6 +4477,8 @@ Write into the report, under "## Ledger lines": the commit of the run; the JVM c
 
 From the counts measured at the start (C₀, S₀, R₀, A₀, P₀; at `586ef583` the sources hold 187, 165, 116 and 960 `@Test` annotations): `:core:commands` C₀ + 5 (192 annotations: `InstantRoutingTest` 3, `OpenAppsTest` 1, `CorpusTest` 1); `:core:safety` S₀ + 2 (167: `SensitiveInputTest` 2); `:core:screen` R₀ (116); `:app` JVM A₀ + 34 (994: `FocusReadingTest` 3, `ListeningTest` 3, `OfferRulesTest` 19, `OfferAnswersTest` 2, `OrchestratorTest` 1, `OwnerCardTest` 1, `CardDeskTest` 1, `CardOffersTest` 2, `OtherAudioUsagesTest` 1, `CorpusVerdictTest` 1); Pester P₀ + 1 (`Corpus.Tests.ps1`'s case of the offer's share; the other cases with the corpus's new counts); `:app`'s device tests 524 + 11 = 535 (`OfferCommandsTest` 9 in `dev.kestrel.app.commands`, which then has 121; `OfferTest` 2 in `dev.kestrel.app.voice`, which then has 100; `AppCommandsTest`'s changed test keeps its count).
 
+**Amendment of 2026-11-30 (the fix round of Tasks 1 to 5's reviews):** the fixes add 5 tests. `:core:commands` C₀ + 6 (193: `InstantRoutingTest` 4); `:app` JVM A₀ + 38 (998: `OfferRulesTest` 20, `ListeningTest` 4, `OrchestratorTest` 2, `CardOffersTest` 3). The other counts do not change.
+
 ## Self-review
 
 - **Every requirement of sections 22.7.2 to 22.7.4 and D53 has a task:**
