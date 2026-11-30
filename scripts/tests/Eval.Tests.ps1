@@ -10,7 +10,7 @@ BeforeAll {
     $tokens = $null
     $errors = $null
     $tree = [System.Management.Automation.Language.Parser]::ParseFile("$PSScriptRoot\..\eval.ps1", [ref]$tokens, [ref]$errors)
-    $helpers = @('Get-EvalDevice', 'Get-NewestSource', 'Test-EvalStale', 'Invoke-Gradle', 'Update-EvalTool', 'Invoke-Java', 'Invoke-EvalScript')
+    $helpers = @('Get-EvalDevice', 'Get-SourceFile', 'Get-NewestSource', 'Test-EvalStale', 'Invoke-Gradle', 'Update-EvalTool', 'Invoke-Java', 'Invoke-EvalScript')
     $functions = $tree.FindAll({
             param($node)
             $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -in $helpers
@@ -28,8 +28,13 @@ BeforeAll {
         foreach ($file in 'tools\eval\build.gradle.kts', 'tools\eval\src\main\kotlin\dev\kestrel\eval\Main.kt',
             'tools\eval\src\test\kotlin\dev\kestrel\eval\CliTest.kt', 'tools\eval\build\install\eval\lib\eval.jar',
             'tools\eval\build\eval-built.stamp', 'tools\eval\build\classes\kotlin\main\Main.class',
-            'build-logic\convention\src\main\kotlin\dev\kestrel\build\JvmLibraryConventionPlugin.kt',
-            'build-logic\convention\build\libs\convention.jar', 'gradle\libs.versions.toml', 'settings.gradle.kts') {
+            'build-logic\settings.gradle.kts', 'build-logic\.gradle\9.9.1\executionHistory\executionHistory.lock',
+            'build-logic\convention\build.gradle.kts', 'build-logic\convention\src\main\kotlin\dev\kestrel\build\JvmLibraryConventionPlugin.kt',
+            'build-logic\convention\build\libs\convention.jar', 'build-logic\convention\.kotlin\sessions\session.salive',
+            'build-logic\repositories\settings.gradle.kts', 'build-logic\repositories\build.gradle.kts',
+            'build-logic\repositories\src\main\java\dev\kestrel\build\repositories\RepositoriesPlugin.java',
+            'build-logic\repositories\build\libs\repositories.jar', 'build-logic\repositories\.gradle\buildOutputCleanup\buildOutputCleanup.lock',
+            'gradle\libs.versions.toml', 'settings.gradle.kts') {
             $path = Join-Path $root $file
             New-Item -ItemType Directory -Force -Path (Split-Path -Parent $path) | Out-Null
             [IO.File]::WriteAllText($path, 'x')
@@ -81,6 +86,23 @@ Describe 'scripts\eval.ps1' {
         Set-WriteTime $root 'build-logic\convention\build\libs\convention.jar' $later
 
         Test-EvalStale $root | Should -BeFalse
+    }
+
+    It 'does not rebuild for a newer file in the output folders of any build under build-logic, but does for a newer source there' {
+        foreach ($file in 'build-logic\repositories\build\libs\repositories.jar', 'build-logic\repositories\.gradle\buildOutputCleanup\buildOutputCleanup.lock',
+            'build-logic\.gradle\9.9.1\executionHistory\executionHistory.lock', 'build-logic\convention\.kotlin\sessions\session.salive') {
+            $root = New-Repository $built
+            Set-WriteTime $root $file $later
+
+            Test-EvalStale $root | Should -BeFalse -Because $file
+        }
+        foreach ($file in 'build-logic\repositories\src\main\java\dev\kestrel\build\repositories\RepositoriesPlugin.java',
+            'build-logic\repositories\build.gradle.kts', 'build-logic\settings.gradle.kts') {
+            $root = New-Repository $built
+            Set-WriteTime $root $file $later
+
+            Test-EvalStale $root | Should -BeTrue -Because $file
+        }
     }
 
     It 'builds the installed copy only when it is out of date, and stops the Gradle daemon after the build, also after a failed one' {

@@ -7,8 +7,8 @@
 # another job runs on it, which a run must wait for and a cold boot would end, and 6 when it does not run with its 6 CPUs
 # and -gpu swiftshader (Get-EmulatorSetupProblem), which scripts\create-avd.ps1 and a cold boot set again.
 # It rebuilds the tool's installed copy (tools\eval\build\install\eval) with scripts\gradle.ps1 :tools:eval:installDist
-# only when a file of tools\eval (outside its build folder), of build-logic (outside its build output), or
-# gradle\libs.versions.toml or settings.gradle.kts is newer than the stamp tools\eval\build\eval-built.stamp, which it
+# only when a file of tools\eval or of build-logic (outside the output folders of each Gradle build and project there),
+# or gradle\libs.versions.toml or settings.gradle.kts is newer than the stamp tools\eval\build\eval-built.stamp, which it
 # writes after each build that succeeded, and then stops the Gradle daemon, as AGENTS.md asks. It runs the tool with
 # JAVA_HOME's java.exe, the installed copy's lib\* and its main class, not through Gradle's eval.bat, so that cmd.exe
 # changes none of the arguments; the tool runs in the repository's folder, where it finds corpus\owner, eval-results and
@@ -26,14 +26,24 @@ function Get-EvalDevice([string[]]$Arguments) {
     $at = [array]::IndexOf($Arguments, '--device')
     if ($at -ge 0 -and $at + 1 -lt $Arguments.Count) { $Arguments[$at + 1] } else { $null }
 }
-# The newest write time of the files whose change needs a new build of the tool: its own files outside its build folder,
-# the build logic outside its build output, the version catalog and the settings. build-logic's sources hold a package
-# folder named "build" (dev\kestrel\build), so only build-logic's own output folders are left out.
+# The files in $Folder and below it, without the output folders of the Gradle builds and projects there: a folder named
+# build, .gradle or .kotlin is left out only beside a build.gradle.kts or settings.gradle.kts, so that this holds for
+# every build under build-logic (convention, repositories and any later one), while a package folder named "build" in
+# the sources (dev\kestrel\build) stays.
+function Get-SourceFile([string]$Folder) {
+    $project = (Test-Path -LiteralPath (Join-Path $Folder 'build.gradle.kts')) -or (Test-Path -LiteralPath (Join-Path $Folder 'settings.gradle.kts'))
+    Get-ChildItem -LiteralPath $Folder -File
+    foreach ($child in Get-ChildItem -LiteralPath $Folder -Directory) {
+        if ($project -and $child.Name -in 'build', '.gradle', '.kotlin') { continue }
+        Get-SourceFile $child.FullName
+    }
+}
+
+# The newest write time of the files whose change needs a new build of the tool: its own files and the build logic's,
+# outside their builds' output folders (Get-SourceFile), the version catalog and the settings.
 function Get-NewestSource([string]$Root) {
-    $tool = Join-Path $Root 'tools\eval'
-    $logic = Join-Path $Root 'build-logic'
-    $files = @(Get-ChildItem -LiteralPath $tool -Recurse -File | Where-Object { $_.FullName.Substring($tool.Length + 1) -notmatch '^(build|\.gradle|\.kotlin)\\' })
-    $files += @(Get-ChildItem -LiteralPath $logic -Recurse -File | Where-Object { $_.FullName.Substring($logic.Length + 1) -notmatch '^((convention\\)?build|\.gradle|\.kotlin)\\' })
+    $files = @(Get-SourceFile (Join-Path $Root 'tools\eval'))
+    $files += @(Get-SourceFile (Join-Path $Root 'build-logic'))
     $files += @(Get-Item -LiteralPath (Join-Path $Root 'gradle\libs.versions.toml'), (Join-Path $Root 'settings.gradle.kts'))
     ($files | Measure-Object -Property LastWriteTimeUtc -Maximum).Maximum
 }
