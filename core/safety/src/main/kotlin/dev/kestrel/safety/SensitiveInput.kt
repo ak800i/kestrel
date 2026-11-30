@@ -3,8 +3,15 @@ package dev.kestrel.safety
 import dev.kestrel.screen.model.ScreenElement
 import dev.kestrel.screen.model.ScreenTree
 
-/** The kinds of private input (design spec, sections 12.2, 13.5 and 22.7.2). */
-enum class SensitiveKind { PASSWORD, CREDENTIAL, DATA_SENSITIVE }
+/**
+ * The kinds of private input (design spec, sections 12.2, 13.5 and 22.7.2). [credential]: the kind is in section 12.2's
+ * credentials category, which the safety check's credentials rule reads.
+ */
+enum class SensitiveKind(val credential: Boolean) {
+    PASSWORD(credential = true),
+    CREDENTIAL(credential = true),
+    DATA_SENSITIVE(credential = false),
+}
 
 /**
  * The one definition of private input (design spec, section 22.7.2): a password field; a field that section 12.2 puts in
@@ -23,9 +30,11 @@ object SensitiveInput {
         else -> null
     }
 
-    /** Whether [element] is a field of the credentials category: a password field, or a field named for one. */
-    fun credentialField(element: ScreenElement): Boolean =
-        element.password || (element.editable && namedForCredentials(element))
+    /**
+     * Whether [element] is a field of the credentials category: a password field, or a field named for one, as [of]
+     * classifies it.
+     */
+    fun credentialField(element: ScreenElement): Boolean = of(element)?.credential == true
 
     private fun namedForCredentials(element: ScreenElement): Boolean =
         listOf(element.label, element.hint, element.contentDescription, ScreenTree.idName(element.viewId)?.replace('_', ' '))
