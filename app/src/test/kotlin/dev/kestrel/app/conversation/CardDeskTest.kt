@@ -54,6 +54,25 @@ class CardDeskTest {
         assertNull(desk.open.value)
     }
 
+    // Design spec, section 22.7.2: a touch outside the card answers a card that ends on it, on the path of every tap, and
+    // no other card.
+    @Test
+    fun aTouchElsewhereAnswersACardThatEndsOnItAndNoOther() = runTest {
+        val desk = desk()
+        val offer = async { desk.ask(OwnerCard.offer(-1, "Open the email from Ana")) }
+        runCurrent()
+        overlay.tap(CardChoice.Elsewhere)
+        runCurrent()
+        assertEquals(CardTap(CardChoice.Elsewhere, 1), offer.await())
+
+        val voice = async { desk.ask(voiceCard) }
+        runCurrent()
+        overlay.tap(CardChoice.Elsewhere)
+        runCurrent()
+        assertFalse(voice.isCompleted)
+        voice.cancel()
+    }
+
     @Test
     fun replyAnswersOnlyTheCallerThatHasItAndHidesTheCardUntilTheScreenCameOrItsWaitEnded() = runTest {
         val desk = desk()

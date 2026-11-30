@@ -24,6 +24,7 @@ import dev.kestrel.app.agent.RoundModels
 import dev.kestrel.app.agent.SettingsMemoryStore
 import dev.kestrel.app.conversation.AndroidOwnerSupport
 import dev.kestrel.app.conversation.CardDesk
+import dev.kestrel.app.conversation.CardOffers
 import dev.kestrel.app.conversation.AppOffVoice
 import dev.kestrel.app.conversation.ConversationSignals
 import dev.kestrel.app.conversation.GoalBar
@@ -939,6 +940,10 @@ class AppGraph(context: Context) {
             timeline = timeline,
             // Section 8.5: after Off, the closed engines' memory goes back to the system.
             enginesClosed = { engineMemory.enginesClosed() },
+            // Section 22.7.2: the "Ask Kestrel?" offer's card goes through the card desk, and its answers back to Listening.
+            offers = CardOffers(cardDesk, scope) { event -> listening.send(event) },
+            // Section 22.7.4: the offers' counts in the activity log, without words.
+            noteOffer = { note -> logs.post(ActivityEvent(ActivityKind.NOTE, note.text), scope) },
         ).also(::keepScreenFresh).also(::converse).also(::followApps)
     }
 

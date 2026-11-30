@@ -1,0 +1,70 @@
+package dev.kestrel.app.conversation
+
+import dev.kestrel.app.orchestrator.Event
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+/** The "Ask Kestrel?" offer's card through the card desk (design spec, sections 22.7.2 and 22.7.3). */
+@OptIn(ExperimentalCoroutinesApi::class)
+class CardOffersTest {
+    private val sent = mutableListOf<Event>()
+
+    private class FakeCards : OwnerCards {
+        val asked = mutableListOf<OwnerCard>()
+        val answer = CompletableDeferred<CardTap>()
+        var withdrawn = 0
+
+        override suspend fun ask(card: OwnerCard, onReply: () -> Unit): CardTap {
+            asked += card
+            try {
+                return answer.await()
+            } catch (e: CancellationException) {
+                withdrawn++
+                throw e
+            }
+        }
+    }
+
+    @Test
+    fun eachAnswerOfTheCardGoesToTheOrchestratorWithTheOffersNumber() = runTest {
+        for ((choice, event) in listOf(
+            CardChoice.Ask to Event.OfferAnswered(5, ask = true),
+            CardChoice.Dismiss to Event.OfferAnswered(5, ask = false),
+            CardChoice.Elsewhere to Event.OfferTouched(5),
+        )) {
+            val cards = FakeCards()
+            val offers = CardOffers(cards, backgroundScope, keys = { -9 }) { sent += it }
+
+            offers.show(5, "Open the email from Ana")
+            runCurrent()
+            assertEquals(listOf(OwnerCard.offer(-9, "Open the email from Ana")), cards.asked)
+            cards.answer.complete(CardTap(choice, 1))
+            runCurrent()
+
+            assertEquals(listOf(event), sent)
+            sent.clear()
+        }
+    }
+
+    @Test
+    fun theEndOfItsOfferWithdrawsTheCardAndAnOlderOffersEndChangesNothing() = runTest {
+        val cards = FakeCards()
+        val offers = CardOffers(cards, backgroundScope, keys = { -9 }) { sent += it }
+        offers.show(5, "Open the email from Ana")
+        runCurrent()
+
+        offers.end(4)
+        runCurrent()
+        assertEquals(0, cards.withdrawn)
+        offers.end(5)
+        runCurrent()
+
+        assertEquals(1, cards.withdrawn)
+        assertEquals(emptyList<Event>(), sent)
+    }
+}

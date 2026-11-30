@@ -1,11 +1,13 @@
 package dev.kestrel.screen.overlay
 
+import android.annotation.SuppressLint
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.os.SystemClock
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowManager.LayoutParams
@@ -122,7 +124,7 @@ internal class QuestionCard(
         }
 
         fun attach() {
-            if (!host.show(view, params(atTop))) {
+            if (!host.show(view, params(atTop, question.outsideTouch))) {
                 end(CardEnd.Withdrawn)
                 return
             }
@@ -174,18 +176,29 @@ internal class QuestionCard(
         private fun move() {
             host.hide(view)
             atTop = !atTop
-            if (!host.show(view, params(atTop))) {
+            if (!host.show(view, params(atTop, question.outsideTouch))) {
                 end(CardEnd.Withdrawn)
                 return
             }
             shownAt = clock()
         }
 
+        // On purpose: the card only learns of a touch outside it, for a question that ends on one, and offers no click
+        // action for it.
+        @SuppressLint("ClickableViewAccessibility")
         private fun build(): LinearLayout {
             val context = host.context
             val padding = dp(16f).toInt()
             return LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
+                // Design spec, section 22.7.2: a touch anywhere else ends such a card at once, also before it is armed,
+                // because the arming guards only its buttons.
+                if (question.outsideTouch) {
+                    setOnTouchListener { _, event ->
+                        if (event.actionMasked == MotionEvent.ACTION_OUTSIDE) end(CardEnd.TouchedOutside(stamp()))
+                        false
+                    }
+                }
                 setPadding(padding, padding, padding, padding)
                 background = GradientDrawable().apply {
                     setColor(Color.WHITE)
@@ -259,13 +272,14 @@ internal class QuestionCard(
         }
     }
 
-    // At the bottom, or at the top once the keypad's Move key took the card there.
-    private fun params(top: Boolean) = LayoutParams(
+    // At the bottom, or at the top once the keypad's Move key took the card there. Touches outside the card go to the app
+    // below; Kestrel's touch watcher reports them (section 14.1), and with [outside] the card learns of them too
+    // (section 22.7.2).
+    private fun params(top: Boolean, outside: Boolean) = LayoutParams(
         host.context.resources.displayMetrics.widthPixels - 2 * dp(16f).toInt(),
         LayoutParams.WRAP_CONTENT,
         LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-        // Touches outside the card go to the app below; Kestrel's touch watcher reports them (section 14.1).
-        LayoutParams.FLAG_NOT_FOCUSABLE or LayoutParams.FLAG_NOT_TOUCH_MODAL,
+        LayoutParams.FLAG_NOT_FOCUSABLE or LayoutParams.FLAG_NOT_TOUCH_MODAL or (if (outside) LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH else 0),
         PixelFormat.TRANSLUCENT,
     ).apply {
         gravity = (if (top) Gravity.TOP else Gravity.BOTTOM) or Gravity.CENTER_HORIZONTAL

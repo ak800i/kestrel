@@ -67,4 +67,20 @@ class OwnerCardTest {
         assertFalse(card.answersOnScreen)
         assertFalse(card.toString().contains("Viber"))
     }
+
+    // Design spec, section 22.7.2: the offer's card says the phrase, has Dismiss and Ask, and a touch elsewhere ends it.
+    @Test
+    fun theOffersCardHasDismissAndAskAndEndsOnATouchElsewhere() {
+        val card = OwnerCard.offer(-3, "Open the email from Ana")
+
+        assertEquals("Ask Kestrel: \"Open the email from Ana\"?", card.text)
+        assertEquals(listOf(CardChoice.Dismiss, CardChoice.Ask), card.choices)
+        assertTrue(card.takes(CardChoice.Elsewhere))
+        assertEquals(ChannelAnswer.Yes, CardChoice.Ask.answer)
+        assertEquals(ChannelAnswer.No, CardChoice.Dismiss.answer)
+        assertNull(CardChoice.Elsewhere.answer)
+        assertFalse(OwnerCard.handOver(-4, "Unlock it.").takes(CardChoice.Elsewhere))
+        assertFalse(card.answersOnScreen)
+        assertFalse("Ana" in card.toString())
+    }
 }

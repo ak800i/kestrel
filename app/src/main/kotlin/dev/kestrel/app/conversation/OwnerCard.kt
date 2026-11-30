@@ -50,6 +50,27 @@ internal sealed interface CardChoice {
         override val label: Int = R.string.card_reply
     }
 
+    /** The "Ask Kestrel?" offer's Ask (design spec, section 22.7.2). */
+    data object Ask : CardChoice {
+        override val answer: ChannelAnswer = ChannelAnswer.Yes
+        override val label: Int = R.string.card_ask
+    }
+
+    /** The "Ask Kestrel?" offer's Dismiss. */
+    data object Dismiss : CardChoice {
+        override val answer: ChannelAnswer = ChannelAnswer.No
+        override val label: Int = R.string.card_dismiss
+    }
+
+    /**
+     * A touch anywhere but on the card, which answers only a card that [OwnerCard.endsOnTouchElsewhere] (section 22.7.2).
+     * It is no button, so it has no label and no answer of its own.
+     */
+    data object Elsewhere : CardChoice {
+        override val answer: ChannelAnswer? = null
+        override val label: Int? = null
+    }
+
     /** A pick's choice number [number], from 1, or the number that the owner entered on the card's keypad. */
     data class Pick(val number: Int) : CardChoice {
         override val answer: ChannelAnswer get() = ChannelAnswer.Pick(number)
@@ -62,7 +83,8 @@ internal sealed interface CardChoice {
  * for a hand-over, a negative number of the text channel's; [text] says it; [choices] are its buttons, in order; [picks]
  * are a pick's choices, which its Pick buttons say; [question] is the question's number and [kind] its kind, both null for
  * a hand-over; [numberPad] puts the keypad on a pick that carries no choices, which gives a number from 1 to [highest]
- * (0: any number). toString prints no words.
+ * (0: any number). With [endsOnTouchElsewhere], a touch outside the card answers it ([CardChoice.Elsewhere]). toString prints
+ * no words.
  */
 internal data class OwnerCard(
     val key: Int,
@@ -73,6 +95,7 @@ internal data class OwnerCard(
     val kind: QuestionKind? = null,
     val numberPad: Boolean = false,
     val highest: Int = 0,
+    val endsOnTouchElsewhere: Boolean = false,
 ) {
     init {
         require(choices.isNotEmpty()) { "A card has at least one button" }
@@ -80,7 +103,8 @@ internal data class OwnerCard(
 
     /** Whether [choice] answers this card: one of its buttons, or a number of its keypad's range (review N1 of plan 7F). */
     fun takes(choice: CardChoice): Boolean =
-        choice in choices || (numberPad && choice is CardChoice.Pick && choice.number >= 1 && (highest == 0 || choice.number <= highest))
+        choice in choices || (numberPad && choice is CardChoice.Pick && choice.number >= 1 && (highest == 0 || choice.number <= highest)) ||
+            (endsOnTouchElsewhere && choice == CardChoice.Elsewhere)
 
     /**
      * Whether the conversation screen's copy of the card answers it (plan 7F). A confirmation acts on the app at once, so
@@ -90,7 +114,7 @@ internal data class OwnerCard(
     val answersOnScreen: Boolean get() = kind != null && kind != QuestionKind.CONFIRM && kind != QuestionKind.PICK
 
     override fun toString(): String =
-        "OwnerCard(key=$key, text=${text.length} chars, choices=$choices, picks=${picks.size}, question=$question, kind=$kind, numberPad=$numberPad, highest=$highest)"
+        "OwnerCard(key=$key, text=${text.length} chars, choices=$choices, picks=${picks.size}, question=$question, kind=$kind, numberPad=$numberPad, highest=$highest, elsewhere=$endsOnTouchElsewhere)"
 
     companion object {
         /**
@@ -118,5 +142,12 @@ internal data class OwnerCard(
 
         /** A hand-over's card (design 10.3): its sentence, Cancel and Continue. */
         fun handOver(key: Int, text: String): OwnerCard = OwnerCard(key, text, listOf(CardChoice.Cancel, CardChoice.Continue))
+
+        /**
+         * The "Ask Kestrel?" offer's card (design spec, section 22.7.2): the phrase as the recogniser wrote it, Dismiss and
+         * Ask, the button that asks last; a touch elsewhere ends it. [key] is one of Kestrel's own cards' ([OwnCardKeys]).
+         */
+        fun offer(key: Int, phrase: String): OwnerCard =
+            OwnerCard(key, "Ask Kestrel: \"$phrase\"?", listOf(CardChoice.Dismiss, CardChoice.Ask), endsOnTouchElsewhere = true)
     }
 }

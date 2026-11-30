@@ -22,7 +22,6 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.selects.select
-import java.util.concurrent.atomic.AtomicInteger
 
 /** What the text channel needs of the conversation (design 10.1 of sub-project 7); the app graph gives the engine's. */
 internal interface TypedConversation {
@@ -79,7 +78,6 @@ internal class TextChannel(
     override val kind: InputChannel = InputChannel.TEXT
 
     private val sentInputs = MutableSharedFlow<SentInput>(extraBufferCapacity = SENT_BUFFER)
-    private val handOverKeys = AtomicInteger()
 
     /**
      * Every input that the owner's typing or the screen's buttons gave the conversation, in order, with the view before
@@ -155,7 +153,7 @@ internal class TextChannel(
     // hand-over opens and watches for its end by itself; as the copy of a spoken conversation's hand-over, it shows only the
     // card, because the voice owns that hand-over, so that its page opens once (plan 7F).
     override suspend fun handOver(handOver: HandOver, part: HandOverPart): HandOverAnswer = coroutineScope {
-        val card = OwnerCard.handOver(-handOverKeys.incrementAndGet(), handOver.text)
+        val card = OwnerCard.handOver(OwnCardKeys.next(), handOver.text)
         val tapped = async {
             val tap = cards.ask(card)
             HandOverAnswer(if (tap.choice == CardChoice.Continue) HandOverEnd.CONTINUED else HandOverEnd.CANCELLED, tap.act)
