@@ -146,6 +146,9 @@ internal object CommandTests {
         runBlocking { withTimeoutOrNull(timeoutMillis) { reports.receive() } }
             ?: throw AssertionError("No command ended within $timeoutMillis ms")
 
+    /** Whether no command has ended since the last report that a test took. */
+    fun noneEnded(): Boolean = reports.tryReceive().isFailure
+
     /** Waits until Kestrel has said [text]; the spoken result of a command comes a moment after its report. */
     fun awaitSaid(text: String, timeoutMillis: Long = 5_000) {
         check(VoiceTests.waitUntil(timeoutMillis) { spoken.lastOrNull() == text }) { "Kestrel did not say the expected text" }

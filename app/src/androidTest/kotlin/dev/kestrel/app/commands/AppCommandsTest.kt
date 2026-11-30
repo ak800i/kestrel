@@ -5,11 +5,18 @@ import android.os.UserHandle
 import android.os.UserManager
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import dev.kestrel.agent.EndReason
+import dev.kestrel.agent.testing.ScriptedModel
+import dev.kestrel.agent.testing.ScriptedModel.Companion.call
+import dev.kestrel.app.agent.AgentTests
+import dev.kestrel.app.conversation.ConversationTests
 import dev.kestrel.app.screen.ScreenServiceRule
 import dev.kestrel.app.voice.VoiceTests
 import dev.kestrel.commands.Outcome
+import dev.kestrel.commands.WorkProfile
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -19,7 +26,8 @@ import org.junit.runner.RunWith
 /**
  * "Open X" and "open work X" (design D9; research r21), with the emulator's Clock app in the owner's profile and in a work
  * profile that the tests make with `pm create-user --profileOf 0 --managed` and remove; one test pauses it.
- * command-test.ps1 also removes a profile that an interrupted run left.
+ * command-test.ps1 also removes a profile that an interrupted run left. An "open" phrase that names no installed app goes
+ * to the agent whole (design spec, section 9.5), whose round runs plan 5A's ScriptedModel, so that no test calls a provider.
  */
 @RunWith(AndroidJUnit4::class)
 class AppCommandsTest {
@@ -37,6 +45,7 @@ class AppCommandsTest {
     fun start() {
         removeWorkProfiles()
         CommandTests.start()
+        awaitWorkApps(false)
     }
 
     @After
@@ -54,10 +63,13 @@ class AppCommandsTest {
     }
 
     @Test
-    fun anAppThatIsNotThereIsSaid() {
-        assertEquals(Outcome.FAILED, CommandTests.say("open Quorbex Zyntal").outcome)
+    fun anOpenWithATaskAfterTheAppsNameGoesToTheAgentWhole() {
+        assertGoesToTheAgent("open Clock and set an alarm for seven")
+    }
 
-        CommandTests.awaitSaid("I can't find an app called Quorbex Zyntal.")
+    @Test
+    fun anOpenThatNamesNoAppGoesToTheAgent() {
+        assertGoesToTheAgent("open Quorbex Zyntal")
     }
 
     @Test
@@ -70,6 +82,7 @@ class AppCommandsTest {
     @Test
     fun openWorkStartsTheWorkProfilesAppAndOpenTheOwnersOne() {
         val (user, _) = createWorkProfile()
+        awaitWorkApps(true)
 
         assertEquals(Outcome.DONE, CommandTests.say("open work Clock").outcome)
         assertTrue("The work profile's Clock is not in front", VoiceTests.waitUntil(10_000) { resumed().contains("u$user ${PhoneTests.CLOCK}/") })
@@ -92,10 +105,44 @@ class AppCommandsTest {
             screen.automation.dropShellPermissionIdentity()
         }
         assertTrue("Android did not pause the work profile", VoiceTests.waitUntil(10_000) { users.isQuietModeEnabled(work) })
+        awaitWorkApps(true)
 
         // Android shows its own dialog to turn work apps on.
         assertEquals(Outcome.DONE, CommandTests.say("open work Clock").outcome)
         CommandTests.awaitSaid(PhoneCommandTexts.WORK_APPS_PAUSED)
+    }
+
+    // The phrase starts no instant command and never names an app it did not name: the conversation runs it as a goal,
+    // whose model gets the owner's whole words. The scripted model fails at once.
+    private fun assertGoesToTheAgent(phrase: String) {
+        val graph = CommandTests.graph
+        val conversations = graph.conversations
+        val model = ScriptedModel(listOf(call("fail", null, null, null, "reason" to "I stop here.")))
+        graph.roundModels.modelOverride = model
+        try {
+            val before = conversations.view.value.command
+            CommandTests.send(phrase)
+            check(VoiceTests.waitUntil(5_000) { conversations.view.value.command > before }) { "The phrase started no goal" }
+            val ended = AgentTests.ended(conversations.view.value.command)
+
+            assertEquals(EndReason.FAILED_BY_MODEL, ended.report.end)
+            assertTrue("The model did not get the owner's whole words", phrase in AgentTests.texts(model))
+            assertTrue("An instant command ran", CommandTests.noneEnded())
+            assertFalse("Kestrel said that it cannot find an app", CommandTests.spoken.any { it.startsWith(CANT_FIND) })
+        } finally {
+            graph.roundModels.modelOverride = null
+            ConversationTests.close()
+        }
+    }
+
+    // Waits until the Orchestrator's routing reads the apps of a work profile ([present]) or none, after a profile came or
+    // went: Kestrel reads the apps again after Android's broadcast.
+    private fun awaitWorkApps(present: Boolean) {
+        val read = VoiceTests.waitUntil(15_000) {
+            val apps = CommandTests.graph.listening.state.value.apps
+            apps != null && (apps.workProfile == WorkProfile.PRESENT && apps.apps.any { it.work }) == present
+        }
+        assertTrue("Kestrel did not read the work profile's apps", read)
     }
 
     // Makes a work profile, starts it, waits until the launcher API lists it next to the profiles that were there before,
@@ -125,5 +172,6 @@ class AppCommandsTest {
 
     private companion object {
         const val PROFILE = "KestrelTest"
+        const val CANT_FIND = "I can't find an app"
     }
 }
