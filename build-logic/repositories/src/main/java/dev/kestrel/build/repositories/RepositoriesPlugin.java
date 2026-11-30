@@ -1,16 +1,17 @@
 package dev.kestrel.build.repositories;
 
-import java.util.Map;
-import org.gradle.api.GradleException;
+import java.util.List;
+import java.util.function.Supplier;
 import org.gradle.api.Plugin;
 import org.gradle.api.artifacts.dsl.RepositoryHandler;
+import org.gradle.api.artifacts.repositories.ArtifactRepository;
 import org.gradle.api.initialization.Settings;
 import org.gradle.plugin.management.PluginRequest;
 import org.gradle.plugin.management.PluginResolveDetails;
 
 /**
  * Says where every artifact of Kestrel's two builds, the main build and build-logic, comes from. Both builds apply it
- * in their settings, for their plugins and for their dependencies.
+ * in their settings, for their plugins and for their dependencies, from the tables of {@link Routing}.
  *
  * <p>Gradle asks the repositories one after another and goes on to the next one only when a repository answers that it
  * lacks the file (HTTP 404). Any other answer, such as Maven Central's HTTP 429 (Too Many Requests) to GitHub's
@@ -19,8 +20,10 @@ import org.gradle.plugin.management.PluginResolveDetails;
  *
  * <ul>
  *   <li>Google's Maven repository: the groups {@code androidx.*} and {@code com.android.*};
- *   <li>the Gradle Plugin Portal: the group {@code org.gradle.kotlin}, build-logic's plugin {@code kotlin-dsl};
- *   <li>Maven Central: every other group.
+ *   <li>the Gradle Plugin Portal, for plugins only: the group {@code org.gradle.kotlin}, build-logic's plugin
+ *       {@code kotlin-dsl};
+ *   <li>Maven Central: every other group. A group that only Google hosts, such as {@code com.google.android.material},
+ *       is not found until it is added to {@link Routing#GOOGLE_GROUPS}.
  * </ul>
  *
  * <p>The main build's settings add sherpa-onnx's GitHub releases for that library alone.
@@ -32,49 +35,33 @@ import org.gradle.plugin.management.PluginResolveDetails;
  * So a build whose cache holds all its artifacts sends no request at all.
  */
 public final class RepositoriesPlugin implements Plugin<Settings> {
-    /** Each external plugin of the builds and the module that implements it, as the plugin's marker names it. */
-    private static final Map<String, String> PLUGIN_MODULES = Map.of(
-            "com.android.application", "com.android.tools.build:gradle",
-            "com.android.library", "com.android.tools.build:gradle",
-            "androidx.room", "androidx.room:room-gradle-plugin",
-            "com.google.devtools.ksp", "com.google.devtools.ksp:symbol-processing-gradle-plugin",
-            "org.jetbrains.kotlin.jvm", "org.jetbrains.kotlin:kotlin-gradle-plugin",
-            "org.jetbrains.kotlin.plugin.compose", "org.jetbrains.kotlin:compose-compiler-gradle-plugin",
-            "org.jetbrains.kotlin.plugin.serialization", "org.jetbrains.kotlin:kotlin-serialization",
-            "org.gradle.kotlin.kotlin-dsl", "org.gradle.kotlin:gradle-kotlin-dsl-plugins");
-
     @Override
     public void apply(Settings settings) {
-        declareRepositories(settings.getPluginManagement().getRepositories());
-        declareRepositories(settings.getDependencyResolutionManagement().getRepositories());
+        RepositoryHandler plugins = settings.getPluginManagement().getRepositories();
+        declare(plugins, Routing.GOOGLE_GROUPS, plugins::google);
+        declare(plugins, Routing.PLUGIN_PORTAL_GROUPS, plugins::gradlePluginPortal);
+        plugins.mavenCentral();
+
+        RepositoryHandler dependencies = settings.getDependencyResolutionManagement().getRepositories();
+        declare(dependencies, Routing.GOOGLE_GROUPS, dependencies::google);
+        dependencies.mavenCentral();
+
         settings.getPluginManagement().getResolutionStrategy().eachPlugin(RepositoriesPlugin::useImplementationModule);
     }
 
-    private static void declareRepositories(RepositoryHandler repositories) {
-        repositories.exclusiveContent(google -> google
-                .forRepository(repositories::google)
-                .filter(content -> {
-                    content.includeGroupByRegex("androidx\\..*");
-                    content.includeGroupByRegex("com\\.android(\\..*)?");
-                }));
-        repositories.exclusiveContent(pluginPortal -> pluginPortal
-                .forRepository(repositories::gradlePluginPortal)
-                .filter(content -> content.includeGroup("org.gradle.kotlin")));
-        repositories.mavenCentral();
+    /** Declares the repository that {@code repository} adds as the only one that is asked for the groups. */
+    private static void declare(RepositoryHandler repositories, List<String> groups,
+            Supplier<? extends ArtifactRepository> repository) {
+        repositories.exclusiveContent(exclusive -> exclusive
+                .forRepository(repository::get)
+                .filter(content -> groups.forEach(content::includeGroupByRegex)));
     }
 
     private static void useImplementationModule(PluginResolveDetails details) {
         PluginRequest requested = details.getRequested();
         // Without a version the plugin is one of Gradle's own, one of build-logic's, or already on the classpath.
-        if (requested.getVersion() == null) {
-            return;
+        if (requested.getVersion() != null) {
+            details.useModule(Routing.implementationModule(requested.getId().getId(), requested.getVersion()));
         }
-        String id = requested.getId().getId();
-        String module = PLUGIN_MODULES.get(id);
-        if (module == null) {
-            throw new GradleException("The plugin " + id + " has no implementation module in "
-                    + RepositoriesPlugin.class.getName() + ". Add the module that its plugin marker names.");
-        }
-        details.useModule(module + ":" + requested.getVersion());
     }
 }

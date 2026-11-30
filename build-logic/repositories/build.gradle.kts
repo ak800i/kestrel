@@ -7,6 +7,15 @@ java {
     targetCompatibility = JavaVersion.VERSION_17
 }
 
+dependencies {
+    testImplementation(libs.junit)
+}
+
+tasks.test {
+    // RoutingTest reads the version catalog's plugins.
+    inputs.file("../../gradle/libs.versions.toml").withPathSensitivity(PathSensitivity.NONE).withPropertyName("versionCatalog")
+}
+
 gradlePlugin {
     plugins {
         create("repositories") {
