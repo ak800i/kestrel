@@ -36,6 +36,8 @@ internal class AppCommands(environment: CommandEnvironment) {
                 }
             }
             is AppFind.NoWorkProfile -> return CommandResult(Outcome.FAILED, say = noWorkProfile(found.workProfile))
+            // The work profile's apps are unknown, and X may name one of them.
+            AppFind.Unknown -> return CommandResult(Outcome.FAILED, say = PhoneCommandTexts.APPS_UNKNOWN)
             // The routing reads a name of no app as bare speech; the apps changed since, or "again" repeats an older command.
             AppFind.None -> return CommandResult(Outcome.FAILED, say = PhoneCommandTexts.cantFindApp(command.name))
         }
