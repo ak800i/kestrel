@@ -60,6 +60,21 @@ class OpenRoutingTest {
     }
 
     @Test
+    fun whileDictatingANearMissOfAnAppsNameIsTypedAndAnExactNameStillOpensIt() {
+        val dictated = Event.Heard("Open G mail", named = false, dictating = true)
+
+        assertEquals(Effect.RunCommand(1, Command.Bare.of("Open G mail"), "Open G mail"), Rules.next(listening, dictated).effects.last())
+        assertEquals(
+            Effect.RunCommand(1, PhoneCommand.OpenApp("G mail", work = false), "Open G mail"),
+            Rules.next(listening, heard("Open G mail")).effects.last(),
+        )
+        assertEquals(
+            Effect.RunCommand(1, PhoneCommand.OpenApp("Gmail", work = false), "Open Gmail"),
+            Rules.next(listening, Event.Heard("Open Gmail", named = false, dictating = true)).effects.last(),
+        )
+    }
+
+    @Test
     fun withTheNameTheWholeWordsGoToTheConversation() {
         for (text in listOf("open Gmail and find emails from Turkish Airlines", "open Quorbex Zyntal", "open Gmail")) {
             val said = heard("Kestrel, $text", named = true)

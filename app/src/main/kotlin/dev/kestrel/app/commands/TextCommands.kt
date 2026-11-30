@@ -72,6 +72,14 @@ internal class TextCommands(private val environment: CommandEnvironment) : Comma
         return editing.hides(field, screen.text.typingPassword(field.packageName))
     }
 
+    // As privateInput, from the newest snapshot that was built, for the routing of each transcript (design spec, section
+    // 9.5): the same rule by which dictate() types, without changing it.
+    override fun dictating(): Boolean {
+        val screen = environment.screen() ?: return false
+        val snapshot = screen.snapshots.latest()?.snapshot ?: return false
+        return editing.dictates(snapshot)
+    }
+
     /** Runs [block] on the focused text field, or returns null without one. */
     private suspend fun inField(screen: ScreenSession, block: suspend (ScreenElement) -> CommandResult): CommandResult? {
         val field = TextFields.focused(screen.snapshots.current().snapshot) ?: return null

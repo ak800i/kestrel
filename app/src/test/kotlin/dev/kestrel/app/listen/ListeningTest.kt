@@ -14,7 +14,11 @@ import dev.kestrel.app.orchestrator.Work
 import dev.kestrel.commands.Command
 import dev.kestrel.commands.CommandResult
 import dev.kestrel.commands.Direction
+import dev.kestrel.commands.InstalledApp
+import dev.kestrel.commands.InstalledApps
 import dev.kestrel.commands.Outcome
+import dev.kestrel.commands.PhoneCommand
+import dev.kestrel.commands.WorkProfile
 import dev.kestrel.conversation.channel.QuestionKind
 import dev.kestrel.conversation.model.InputChannel
 import dev.kestrel.conversation.model.InputIntent
@@ -1174,6 +1178,25 @@ class ListeningTest {
 
         assertEquals(listOf(ListeningTexts.LISTENING, ListeningTexts.PRIVATE_INPUT), shown)
     }
+
+    // Design spec, section 9.5: each transcript carries the text part's dictation state to the routing, so that a near
+    // miss of an app's name is typed while dictating and opens the app otherwise.
+    @Test
+    fun aTranscriptCarriesWhetherDictationIsOnToTheRouting() = runTest {
+        val listening = listeningWithSession()
+        listening.send(Event.Apps(InstalledApps(listOf(Named("Gmail")), WorkProfile.ABSENT)))
+        runner.dictating = true
+
+        listening.send(Event.Heard("open G mail", named = false))
+        runCurrent()
+        runner.dictating = false
+        listening.send(Event.Heard("open G mail", named = false))
+        runCurrent()
+
+        assertEquals(listOf(Command.Bare.of("open G mail"), PhoneCommand.OpenApp("G mail", work = false)), runner.started)
+    }
+
+    private data class Named(override val label: String, override val work: Boolean = false) : InstalledApp
 
     @Test
     fun aRunnerThatThrowsEndsTheCommandAsFailed() = runTest {
@@ -3627,6 +3650,7 @@ class ListeningTest {
         val started = mutableListOf<Command>()
         val heard = mutableListOf<String>()
         var password = false
+        var dictating = false
 
         // What the next command does; by default it ends at once, done and repeatable.
         var action: suspend (CommandConversation) -> CommandResult = { CommandResult(Outcome.DONE, repeatable = true) }
@@ -3638,6 +3662,8 @@ class ListeningTest {
         }
 
         override fun privateInput() = password
+
+        override fun dictating() = dictating
     }
 
     private inner class FakeSessions : VoiceSessions {

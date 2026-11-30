@@ -610,7 +610,18 @@ class Listening internal constructor(
     }
 
     /** Sends [event] to the Orchestrator. Any thread may call it. */
-    fun send(event: Event) = orchestrator.send(event)
+    fun send(event: Event) = orchestrator.send(withDictation(event))
+
+    // Every transcript carries whether dictation types into the focused field when it arrives (design spec, section 9.5),
+    // read as privateInput is, so that the Orchestrator's routing never keeps a copy of the executor's state.
+    private fun withDictation(event: Event): Event = if (event is Event.Heard) event.copy(dictating = dictating()) else event
+
+    private fun dictating(): Boolean = try {
+        commands.dictating()
+    } catch (e: Exception) {
+        report("Checking for dictation", e)
+        false
+    }
 
     /**
      * The owner allowed Kestrel to read the phone state (section 8.7): while a voice session is open, Kestrel watches the
@@ -1647,7 +1658,7 @@ class Listening internal constructor(
                     if (transcripts?.invoke(event) == false) return
                 }
             }
-            orchestrator.send(event) { active }
+            orchestrator.send(withDictation(event)) { active }
         }
 
         override fun microphoneFailed(error: Exception) {

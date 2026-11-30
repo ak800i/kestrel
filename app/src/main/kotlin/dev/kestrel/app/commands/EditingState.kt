@@ -21,12 +21,22 @@ internal class EditingState {
     // The time since boot, which goes on while the phone sleeps, so that a history's 5 minutes are real minutes.
     val history = EditHistory(clock = SystemClock::elapsedRealtime)
 
-    /** The field that dictation types into, or null while dictation is off. */
+    /** The field that dictation types into, or null while dictation is off. Another focused field ends "stop editing". */
     fun dictating(snapshot: ScreenSnapshot): ScreenElement? {
         val field = TextFields.focused(snapshot)
-        val stop = stopped
-        if (stop != null && field != null && (field.key != stop.key || field.packageName != stop.packageName)) stopped = null
+        if (field != null && !stoppedFor(field)) stopped = null
         return field?.takeIf { stopped == null }
+    }
+
+    /** Whether dictation types into the field of [snapshot], as [dictating] decides, without changing anything. */
+    fun dictates(snapshot: ScreenSnapshot): Boolean {
+        val field = TextFields.focused(snapshot) ?: return false
+        return stopped == null || !stoppedFor(field)
+    }
+
+    private fun stoppedFor(field: ScreenElement): Boolean {
+        val stop = stopped ?: return false
+        return field.key == stop.key && field.packageName == stop.packageName
     }
 
     /** "Stop editing" for [field]. */

@@ -236,7 +236,9 @@ sealed interface Event {
      * ends when the numbers changed after it (section 9.4). [seconds] is the length of its audio, and [endedAt] the end
      * of its speech on the phone's clock (SystemClock.elapsedRealtime), or 0 when it is not known; only the A71 session's
      * counts and times read them (plan 2E). [closedAt] is when its end-of-speech pause ended, on the same clock, or 0
-     * (plan 4D). [stopSpotted] is true when the keyword spotter heard "stop" at its start (plan 4E).
+     * (plan 4D). [stopSpotted] is true when the keyword spotter heard "stop" at its start (plan 4E). [dictating]: when it
+     * reached Kestrel, dictation typed into the focused field, as the instant commands' text part read it from the newest
+     * snapshot; Listening sets it on every transcript, and the routing of section 9.5 reads it.
      */
     data class Heard(
         val text: String,
@@ -246,8 +248,9 @@ sealed interface Event {
         val endedAt: Long = 0L,
         val closedAt: Long = 0L,
         val stopSpotted: Boolean = false,
+        val dictating: Boolean = false,
     ) : Event {
-        override fun toString() = "Heard(${text.length} characters, named=$named)"
+        override fun toString() = "Heard(${text.length} characters, named=$named, dictating=$dictating)"
     }
 
     /**
@@ -962,9 +965,9 @@ object Rules {
             // a button.
             Step(state, listOfNotNull(shown, Effect.StopSaying.takeIf { state.speaking }))
         } else {
-            command(state, event.text.trim(), shown, spokeAt)
+            command(state, event.text.trim(), event.dictating, shown, spokeAt)
         }
-        is Request.Other -> command(state, request.text, shown, spokeAt)
+        is Request.Other -> command(state, request.text, event.dictating, shown, spokeAt)
         // Requests.read never returns a call command; only readCall does.
         is Request.Call -> Step(state)
         else -> Requests.intent(request)?.let { converse(state, it, event, shown) } ?: Step(state)
@@ -973,7 +976,7 @@ object Rules {
     // Instant commands work only while Kestrel listens (sections 8.5 and 9.5), and only with the screen on and the phone
     // unlocked. "Again" runs the last repeatable command again, with its transcript. During a goal's hand-over they work
     // in the paused mode too, so that a step handed over can be finished by voice (design D2 of sub-project 5).
-    private fun command(state: State, text: String, shown: Effect, spokeAt: Long?): Step {
+    private fun command(state: State, text: String, dictating: Boolean, shown: Effect, spokeAt: Long?): Step {
         val spotted = state.spottedStop
         val late = state.questionEnded
         val fresh = if (spotted || late) state.copy(spottedStop = false, questionEnded = false) else state
@@ -984,15 +987,15 @@ object Rules {
         // An answer that the owner began just before the question's wait ran out arrives after the command has ended. Its
         // number would name an element of "show numbers" or a square of the grid by now (section 9.4).
         if (late && namesNumber(text)) return Step(fresh, listOf(shown, Effect.Show(Feedback.QuestionEnded)))
-        return startCommand(fresh, text, shown, spokeAt)
+        return startCommand(fresh, text, dictating, shown, spokeAt)
     }
 
     private fun namesNumber(text: String): Boolean = SpokenNumbers.answer(text) != null || SpokenNumbers.namesNumber(CommandParser.parse(text))
 
     // Section 9.5: the routing reads the transcript, so that an "open" phrase that names no installed app is bare speech,
     // decided before any command runs or Kestrel says anything.
-    private fun startCommand(state: State, text: String, shown: Effect, spokeAt: Long?): Step {
-        val parsed = InstantRouting.route(text, state.apps) ?: return Step(state, listOf(shown))
+    private fun startCommand(state: State, text: String, dictating: Boolean, shown: Effect, spokeAt: Long?): Step {
+        val parsed = InstantRouting.route(text, state.apps, dictating) ?: return Step(state, listOf(shown))
         if (parsed != Command.Again) return runCommand(state, parsed, text, spokeAt, shown)
         val last = state.lastCommand
         val lastHeard = state.lastHeard
@@ -1167,7 +1170,7 @@ object Rules {
         if (state.asking) {
             return Step(counted.copy(asking = false), listOf(shown, Effect.AnswerCommand(state.command, request.text)))
         }
-        return busy(counted, request.text, shown)
+        return busy(counted, request.text, event.dictating, shown)
     }
 
     private fun withoutWordsDuringCommand(state: State): Step {
@@ -1189,8 +1192,8 @@ object Rules {
 
     // Decision 3 of sub-project 3: a command that arrives while another runs is dropped. A recognised one says so on the
     // bar; bare speech may be conversation, so the bar says so only while dictation may run (a text or a bare command).
-    private fun busy(state: State, text: String, shown: Effect): Step {
-        val parsed = InstantRouting.route(text, state.apps)
+    private fun busy(state: State, text: String, dictatingNow: Boolean, shown: Effect): Step {
+        val parsed = InstantRouting.route(text, state.apps, dictatingNow)
         val dictating = state.running is TextCommand || state.running is Command.Bare
         return if (parsed != null && (parsed !is Command.Bare || dictating)) {
             Step(state, listOf(shown, Effect.Show(Feedback.CommandBusy)))
