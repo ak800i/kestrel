@@ -156,6 +156,28 @@ class TextCommandsTest {
         screen.awaitLine("Password: 3 characters")
     }
 
+    // Design spec, sections 9.5 and 9.7: an "open" phrase that names no installed app is no command, so dictation types
+    // it, also in a password field, and no goal starts.
+    @Test
+    fun anOpenSentenceThatNamesNoAppIsDictatedAndStartsNoGoal() {
+        val conversations = CommandTests.graph.conversations
+        val before = conversations.view.value.command
+        editNotes()
+
+        val report = CommandTests.say("open the attachment and check it")
+
+        assertEquals(Outcome.DONE, report.outcome)
+        assertEquals("Bare", report.kind)
+        screen.awaitLine("Notes: \"Open the attachment and check it\" 32-32")
+        done("start editing Password")
+        screen.awaitFocus("text_password")
+        check(VoiceTests.waitUntil(5_000) { CommandTests.graph.commands.privateInput() }) { "Kestrel did not see the password field" }
+        val password = CommandTests.say("open sesame")
+        assertEquals(Outcome.DONE, password.outcome)
+        assertEquals("Bare", password.kind)
+        assertEquals("A goal started", before, conversations.view.value.command)
+    }
+
     @Test
     fun dictationWorksInComposeAndOnTheWeb() {
         screen.open("ComposeEditActivity", "Compose edit fixture")

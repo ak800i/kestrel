@@ -26,8 +26,9 @@ import org.junit.runner.RunWith
 /**
  * "Open X" and "open work X" (design D9; research r21), with the emulator's Clock app in the owner's profile and in a work
  * profile that the tests make with `pm create-user --profileOf 0 --managed` and remove; one test pauses it.
- * command-test.ps1 also removes a profile that an interrupted run left. An "open" phrase that names no installed app goes
- * to the agent whole (design spec, section 9.5), whose round runs plan 5A's ScriptedModel, so that no test calls a provider.
+ * command-test.ps1 also removes a profile that an interrupted run left. Without Kestrel's name, an "open" phrase that names
+ * no installed app is bare speech, which starts no goal and says nothing; with the name, the words go to the agent whole
+ * (design spec, section 9.5), whose round runs plan 5A's ScriptedModel, so that no test calls a provider.
  */
 @RunWith(AndroidJUnit4::class)
 class AppCommandsTest {
@@ -63,13 +64,19 @@ class AppCommandsTest {
     }
 
     @Test
-    fun anOpenWithATaskAfterTheAppsNameGoesToTheAgentWhole() {
-        assertGoesToTheAgent("open Clock and set an alarm for seven")
+    fun anUnnamedOpenWithATaskAfterTheAppsNameIsBareSpeech() {
+        assertBareSpeech("open Clock and set an alarm for seven")
+        assertBareSpeech("open Clock and reply")
     }
 
     @Test
-    fun anOpenThatNamesNoAppGoesToTheAgent() {
-        assertGoesToTheAgent("open Quorbex Zyntal")
+    fun anUnnamedOpenThatNamesNoAppIsBareSpeech() {
+        assertBareSpeech("open Quorbex Zyntal")
+    }
+
+    @Test
+    fun withTheNameAnOpenAndATaskGoesToTheAgentWhole() {
+        assertGoesToTheAgent("open Clock and set an alarm for seven")
     }
 
     @Test
@@ -112,8 +119,20 @@ class AppCommandsTest {
         CommandTests.awaitSaid(PhoneCommandTexts.WORK_APPS_PAUSED)
     }
 
-    // The phrase starts no instant command and never names an app it did not name: the conversation runs it as a goal,
-    // whose model gets the owner's whole words. The scripted model fails at once.
+    // Without the name the phrase is no command: it runs as bare speech, which finds no label here and is ignored without a
+    // word, and no goal starts.
+    private fun assertBareSpeech(phrase: String) {
+        val before = CommandTests.graph.conversations.view.value.command
+        val report = CommandTests.say(phrase)
+
+        assertEquals("Bare", report.kind)
+        assertEquals(Outcome.IGNORED, report.outcome)
+        assertEquals("A goal started", before, CommandTests.graph.conversations.view.value.command)
+        assertFalse("Kestrel said that it cannot find an app", CommandTests.spoken.any { it.startsWith(CANT_FIND) })
+    }
+
+    // With the name, the phrase starts no instant command: the conversation runs it as a goal, whose model gets the
+    // owner's whole words after the name. The scripted model fails at once.
     private fun assertGoesToTheAgent(phrase: String) {
         val graph = CommandTests.graph
         val conversations = graph.conversations
@@ -121,7 +140,7 @@ class AppCommandsTest {
         graph.roundModels.modelOverride = model
         try {
             val before = conversations.view.value.command
-            CommandTests.send(phrase)
+            CommandTests.send("Kestrel, $phrase")
             check(VoiceTests.waitUntil(5_000) { conversations.view.value.command > before }) { "The phrase started no goal" }
             val ended = AgentTests.ended(conversations.view.value.command)
 
