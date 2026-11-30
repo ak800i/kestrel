@@ -32,8 +32,8 @@ import kotlinx.coroutines.launch
 /**
  * The page "Listening and activation" (design spec, sections 8.5 to 8.8, 15 and 22.7.2): what Kestrel does after an
  * unlock, the pause after 30 s without speech, the commands during a call, the earbud microphone and the offer to ask
- * Kestrel, which all count at once, and
- * how the ways to start Kestrel stand, from [status]. Its button opens Android's default apps through [onAction].
+ * Kestrel, which all count at once, and how the ways to start Kestrel stand, from [status]. Its button opens Android's
+ * default apps through [onAction].
  */
 @Composable
 internal fun ListeningPage(data: SettingsData, status: SetupStatus, onAction: (SetupAction) -> Unit, onBack: () -> Unit) {

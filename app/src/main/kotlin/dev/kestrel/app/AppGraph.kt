@@ -977,14 +977,11 @@ class AppGraph(context: Context) {
         scope.launch { launcherCatalog.installed.filterNotNull().collect { listening.send(Event.Apps(it)) } }
     }
 
-    /** Whether another app plays media or game audio, while Kestrel is on (section 22.7.2). */
-    private val otherAudio: OtherAudioWatch by lazy {
-        OtherAudioWatch(appContext.getSystemService(AudioManager::class.java)) { playing -> listening.send(Event.OtherAudio(playing)) }
-    }
-
     // Section 22.7.2: what can end a standing "Ask Kestrel?" offer reaches the Orchestrator: each settled screen while an
-    // offer stands (what has the focus and the app in front), the agent-free list from the settings, and other apps' audio
-    // while Kestrel is on.
+    // offer stands (what has the focus and the app in front), the agent-free list from the settings, and whether another
+    // app plays media or game audio while Kestrel is on. The screen session reports a settled screen only while it follows
+    // the screen, which keepScreenFresh asks for while Kestrel listens with the screen on, the only time an offer can
+    // stand; an acceptance reads the focus again itself.
     @OptIn(ExperimentalCoroutinesApi::class)
     private fun followOffers(listening: Listening) {
         scope.launch {
@@ -997,7 +994,10 @@ class AppGraph(context: Context) {
                 .catch { error -> if (error is Exception) reportFailure("Reading the agent-free apps", error) else throw error }
                 .collect { changes -> listening.send(Event.AgentFree(AgentFreeApps.from(changes))) }
         }
-        scope.launch { listening.kestrelOn.collect { on -> otherAudio.watch(on) } }
+        val otherAudio = OtherAudioWatch(appContext.getSystemService(AudioManager::class.java)) { playing ->
+            listening.send(Event.OtherAudio(playing))
+        }
+        scope.launch { listening.kestrelOn.collect(otherAudio::watch) }
     }
 
     /**

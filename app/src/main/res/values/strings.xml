@@ -179,7 +179,7 @@
     <string name="listening_earbud_microphone">Use the earbud microphone</string>
     <string name="listening_earbud_microphone_detail">With Bluetooth earbuds connected, Kestrel records with their microphone. The earbuds then switch to their call profile, which makes music sound worse.</string>
     <string name="listening_offer_to_ask">Offer to ask Kestrel</string>
-    <string name="listening_offer_to_ask_detail">When you say a task that starts with \"open\" or \"launch\" without \"Kestrel\", Kestrel offers for 8 seconds to ask its agent. It asks only after you tap Ask or say \"Kestrel, yes\"; until then nothing leaves the phone.</string>
+    <string name="listening_offer_to_ask_detail">When you say a task that starts with \"open\" or \"launch\" without \"Kestrel\", Kestrel offers for 8 seconds to ask its agent. It asks only after you tap Ask or say \"Kestrel, yes\" or \"Kestrel, ask\"; while another app plays music, a video or a game, only Ask works. Until then nothing leaves the phone.</string>
     <string name="listening_activation">Ways to start Kestrel</string>
     <string name="listening_service_on">Kestrel\'s accessibility service is on.</string>
     <string name="listening_service_off">Kestrel\'s accessibility service is off, so the shortcut and the button do not start Kestrel.</string>
