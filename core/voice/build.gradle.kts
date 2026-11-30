@@ -8,7 +8,7 @@ plugins {
 android {
     namespace = "dev.kestrel.voice"
     // Kestrel's own native library, which purges the allocator after the speech engines close (design spec, sections 8.5
-    // and 17). The versions are those that CI and the README install.
+    // and 17). The versions are those that CI and docs/building.md install.
     ndkVersion = "27.1.12297006"
     defaultConfig {
         consumerProguardFiles("consumer-rules.pro")

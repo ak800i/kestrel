@@ -938,10 +938,10 @@ function Switch-EmulatorWindow([string]$StepName, [bool]$Window) {
     Add-Result $StepName "kestrel-api37 restarted $how; the owner's data there as before"
 }
 # Runs $Body, an item of the owner's in kestrel-api37's window. scripts\start-emulator.ps1 starts kestrel-api37 without
-# a window, because the window links its clipboard to this computer's (README), so when its console answers 'headless'
-# the sitting restarts it with its window first, and without one again afterwards, also when $Body fails or the owner
-# stops the sitting. An emulator that already has its window is left as it is. When the restart back fails after $Body
-# failed, the stop names both errors, $Body's first.
+# a window, because the window links its clipboard to this computer's (docs\testing.md, "The emulator"), so when its
+# console answers 'headless' the sitting restarts it with its window first, and without one again afterwards, also when
+# $Body fails or the owner stops the sitting. An emulator that already has its window is left as it is. When the restart
+# back fails after $Body failed, the stop names both errors, $Body's first.
 function Invoke-EmulatorWindowItem([string]$StepName, [scriptblock]$Body) {
     if ((Get-EmulatorWindowType $EmulatorSerial) -ne 'headless') { return & $Body }
     Switch-EmulatorWindow $StepName $true

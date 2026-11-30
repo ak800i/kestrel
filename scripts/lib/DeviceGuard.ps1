@@ -643,10 +643,10 @@ function Read-EmulatorHealthWithin([string]$Serial, [int]$Seconds, [int]$PauseSe
 $EmulatorBusySeconds = 120
 $EmulatorBusyPauseSeconds = 20
 
-# The setup of kestrel-api37 for every run (AGENTS.md, README): $KestrelEmulatorCpus CPUs, from hw.cpu.ncore in its
-# config.ini, which scripts\create-avd.ps1 writes, and software rendering, $KestrelEmulatorGpu, which
-# scripts\start-emulator.ps1 and scripts\cold-boot.ps1 start it with ($KestrelEmulatorGpu in scripts\lib\Kestrel.ps1 says
-# why). A gate refuses an emulator that runs otherwise, rather than warn and run: with the graphics card the instant
+# The setup of kestrel-api37 for every run (AGENTS.md, docs\testing.md): $KestrelEmulatorCpus CPUs, from hw.cpu.ncore in
+# its config.ini, which scripts\create-avd.ps1 writes, and software rendering, $KestrelEmulatorGpu, which
+# scripts\start-emulator.ps1 and scripts\cold-boot.ps1 start it with ($KestrelEmulatorGpu in scripts\lib\Kestrel.ps1
+# says why). A gate refuses an emulator that runs otherwise, rather than warn and run: with the graphics card the instant
 # commands' tests failed and slowed down within 25 minutes (emu-config-report.md), so a run would end in failures that
 # are not Kestrel's, after a long suite, and a warning goes unread in its output; a refusal changes nothing on the
 # device, and its fix, a cold boot after create-avd.ps1, takes minutes.
@@ -687,7 +687,7 @@ function Get-EmulatorSetupProblem($Setup, [string]$Serial) {
         "Cold-boot it with $coldBoot"
     }
     "kestrel-api37 is not set up for a run: $($problems -join '; '). Every run needs $KestrelEmulatorCpus CPUs and -gpu " +
-    "$KestrelEmulatorGpu, because with the graphics card the instant commands' tests failed (README). $fix, and then run this again."
+    "$KestrelEmulatorGpu, because with the graphics card the instant commands' tests failed (docs\testing.md). $fix, and then run this again."
 }
 
 # The refusal of a gate on a device that Assert-TestDevice accepted: on kestrel-api37, when it is not set up for a run
@@ -736,8 +736,9 @@ function Wait-EmulatorHealthy([string]$Serial) {
         "$($ColdBootHealthSeconds / 60) minutes: $($problem.Text). Look for what loads the emulator " +
         'or this computer, such as a Gradle build, and run scripts\cold-boot.ps1 again.')
 }
-# Cold-boots kestrel-api37 on $Serial, without a window, and checks the owner's data around the boot; README asks for it
-# before each long device suite, because only a cold boot brings back an emulator that degraded (see above). In order:
+# Cold-boots kestrel-api37 on $Serial, without a window, and checks the owner's data around the boot; docs\testing.md
+# asks for it before each long device suite, because only a cold boot brings back an emulator that degraded (see
+# above). In order:
 #   1. Assert-TestDevice, and a refusal of every device other than kestrel-api37;
 #   2. the owner's data before the boot (Get-OwnerDataState). It refuses to boot when Kestrel's profiles cannot be read,
 #      as well as when Kestrel answers in another form, as an older build does: AGENTS.md asks that the default
@@ -760,7 +761,7 @@ function Invoke-KestrelColdBoot([string]$Serial, [string]$Gpu = $KestrelEmulator
     if (-not $before.Profiles) {
         throw ("Refusing to cold-boot ${Serial}: Kestrel's profiles could not be read before the boot ($($before.ProfilesUnread)), " +
             "so the boot could not check that the default profile keeps its ID and its credential (AGENTS.md). Make Kestrel " +
-            'answer scripts\hook.ps1 provider-standin first; for an emulator that does not answer, restart it by hand as README says.')
+            'answer scripts\hook.ps1 provider-standin first; for an emulator that does not answer, restart it by hand as docs\testing.md says.')
     }
     $problem = Restart-KestrelEmulator -Serial $Serial -Window $false -ColdBoot -Gpu $Gpu
     if ($problem) { throw "The cold boot of kestrel-api37 failed: $problem." }

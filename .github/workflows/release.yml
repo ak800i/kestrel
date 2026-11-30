@@ -2,8 +2,8 @@ name: Release
 
 # Builds the signed release APK for a pushed tag v<version> and publishes it with its SHA-256 hash as a GitHub release
 # whose text is the version's notes, docs/release-notes/<x.y.z>.md, which must name the release's known gaps
-# (scripts/lib/ReleaseNotes.ps1); a tag without such notes fails at its first step (design spec, section 17; README,
-# "Releasing"). A tag with a hyphen, such as v1.0.0-rc.1, makes a pre-release.
+# (scripts/lib/ReleaseNotes.ps1); a tag without such notes fails at its first step (design spec, section 17;
+# docs/building.md, "Releasing"). A tag with a hyphen, such as v1.0.0-rc.1, makes a pre-release.
 # The job never caches the project's .gradle folder or the build output: the configuration cache there stores the
 # signing passwords.
 on:
@@ -130,7 +130,7 @@ jobs:
           version="${GITHUB_REF_NAME#v}"
           notes="$RUNNER_TEMP/notes.md"
           {
-            printf '%s\n\n' "Kestrel $version, signed with Kestrel's release key. Compare the SHA-256 hash of kestrel-$version.apk with kestrel-$version.apk.sha256 before you install it. How to install it and set it up: https://github.com/$GITHUB_REPOSITORY#installing-from-a-release"
+            printf '%s\n\n' "Kestrel $version, signed with Kestrel's release key. Compare the SHA-256 hash of kestrel-$version.apk with kestrel-$version.apk.sha256 before you install it. How to install it and set it up: https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docs/setup.md"
             cat "$NOTES_PATH"
           } > "$notes"
           cd "$RUNNER_TEMP/release"

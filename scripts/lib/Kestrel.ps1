@@ -901,7 +901,7 @@ function Test-KestrelApk([string]$Serial) {
 # kestrel-api37, and a large install leaves more to write.
 $EmulatorSyncSeconds = 120
 
-# The one exception to closing kestrel-api37 through Stop-KestrelEmulator, as README and AGENTS.md give it: a
+# The one exception to closing kestrel-api37 through Stop-KestrelEmulator, as docs\testing.md and AGENTS.md give it: a
 # kestrel-api37 that does not answer 'adb shell', so that the sync cannot run. Only the operator closes it, with
 # 'emu kill' alone; an agent stops and reports it. That close can lose what Android had not written yet, such as the
 # last install, so the operator checks Kestrel's APK, the Google accounts and Kestrel's profile after the boot, and

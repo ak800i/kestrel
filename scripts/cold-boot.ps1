@@ -4,9 +4,9 @@
 # (Get-EmulatorHealthRefusal), and only a cold boot brings it back. After the boot it waits until the emulator passes the
 # gates' health check, for at most 5 minutes, so that a gate started after it accepts the emulator. It refuses every
 # other device, and refuses to boot when Kestrel's profiles cannot be read first, because it could then not check that
-# the default profile keeps its ID and its credential; for an emulator that does not answer, restart it by hand as README
-# says. It ends with an error that names the reason when a step fails, the owner's data changed or the emulator stayed
-# unhealthy.
+# the default profile keeps its ID and its credential; for an emulator that does not answer, restart it by hand as
+# docs\testing.md says ("The emulator"). It ends with an error that names the reason when a step fails, the owner's
+# data changed or the emulator stayed unhealthy.
 # -Gpu sets how the emulator renders after the boot, as scripts\start-emulator.ps1's -Gpu does, by default the mode that
 # start-emulator.ps1 uses ($KestrelEmulatorGpu in scripts\lib\Kestrel.ps1).
 # Example: scripts\cold-boot.ps1 -Serial emulator-5554
