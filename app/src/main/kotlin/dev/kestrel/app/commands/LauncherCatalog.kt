@@ -22,7 +22,6 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -44,7 +43,8 @@ internal data class LaunchableApp(
  * ([watch]), it reads them at the start and again after each change of the packages, the work profile or the phone's
  * language, which renames apps, on [Dispatchers.IO], so that neither the routing of the instant commands nor the command
  * itself asks Android at each utterance, and both read the same list. A read that fails keeps the last list, or none:
- * an unknown list never stands for "no apps" (section 9.5). [report] logs a failure by its classes only (section 13.5).
+ * an unknown list never stands for "no apps" (section 9.5); when only the work profile's apps fail, the owner's fresh
+ * list is kept with the work profile's last ones. [report] logs a failure by its classes only (section 13.5).
  */
 internal class LauncherCatalog(
     private val context: Context,
@@ -54,23 +54,34 @@ internal class LauncherCatalog(
     private val launcher: LauncherApps? = context.getSystemService(LauncherApps::class.java)
     private val read = MutableStateFlow<InstalledApps<LaunchableApp>?>(null)
     private val changes = Channel<Unit>(Channel.CONFLATED)
+
+    // The number of reads that have ended, whether they gave a list or failed.
+    private val ended = MutableStateFlow(0)
     private val lock = Any()
     private var watching = false
 
     init {
         scope.launch(Dispatchers.IO) {
-            for (change in changes) readApps()?.let { read.value = it }
+            for (change in changes) {
+                readApps()?.let { read.value = it }
+                ended.value++
+            }
         }
     }
 
     /** The apps as Kestrel read them last, or null while it has none. */
     val installed: StateFlow<InstalledApps<LaunchableApp>?> = read.asStateFlow()
 
-    /** The apps; without a list yet, it reads them now and waits for at most [READ_MILLIS], and gives null when they stay unknown. */
+    /**
+     * The apps; without a list yet, it reads them now and waits until a read ends, for at most [READ_MILLIS], and gives
+     * null when they stay unknown.
+     */
     suspend fun current(): InstalledApps<LaunchableApp>? {
         read.value?.let { return it }
+        val before = ended.value
         changes.trySend(Unit)
-        return withTimeoutOrNull(READ_MILLIS) { read.filterNotNull().first() }
+        withTimeoutOrNull(READ_MILLIS) { ended.first { it > before } }
+        return read.value
     }
 
     /** Watches the changes while Kestrel is [on], and reads the apps at each start. Any thread may call it. */
@@ -126,7 +137,13 @@ internal class LauncherCatalog(
         val own = apps(launcher, owner, isWork = false)
         if (Build.VERSION.SDK_INT < WORK_PROFILE_API) return InstalledApps(own, WorkProfile.UNSUPPORTED)
         val work = workProfile(launcher, owner) ?: return InstalledApps(own, WorkProfile.ABSENT)
-        return InstalledApps(own + apps(launcher, work, isWork = true), WorkProfile.PRESENT)
+        val workApps = try {
+            apps(launcher, work, isWork = true)
+        } catch (e: Exception) {
+            report("Reading the work profile's apps", e)
+            read.value?.apps.orEmpty().filter { it.work }
+        }
+        return InstalledApps(own + workApps, WorkProfile.PRESENT)
     }
 
     private fun apps(launcher: LauncherApps, user: UserHandle, isWork: Boolean): List<LaunchableApp> =
