@@ -108,6 +108,12 @@ function Get-UpgradeTestMode([string]$Dump) {
     else { 'unknown' }
 }
 
+# Runs one step of the test's cleanup, such as the AVD's deletion: what the step returns is passed on, and its error is
+# added to $Failures in place of stopping, so that every later step still runs and the failures before it are kept.
+function Invoke-CleanupStep([System.Collections.Generic.List[string]]$Failures, [string]$Name, [scriptblock]$Step) {
+    try { & $Step } catch { $Failures.Add("The cleanup step '$Name' failed: $($_.Exception.Message)") }
+}
+
 # The package, the version code and the version name from the first line of 'aapt2 dump badging'.
 function ConvertFrom-Badging([string]$Line) {
     if ($Line -notmatch "^package: name='([^']+)' versionCode='(\d+)' versionName='([^']+)'") {

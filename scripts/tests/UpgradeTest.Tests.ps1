@@ -114,6 +114,16 @@ Describe 'The upgrade test' {
         }
     }
 
+    It 'runs every step of its cleanup when one fails, and keeps the test''s own error before the cleanup''s' {
+        $failures = [System.Collections.Generic.List[string]]::new()
+        $failures.Add('The new release did not install over the old one.')
+
+        Invoke-CleanupStep $failures 'stop the emulator' { 'emulator stopped: False'; throw 'Get-CimInstance failed.' } | Should -BeExactly 'emulator stopped: False'
+        Invoke-CleanupStep $failures 'delete the AVD' { 'avd deleted: True' } | Should -BeExactly 'avd deleted: True'
+
+        @($failures) | Should -Be @('The new release did not install over the old one.', "The cleanup step 'stop the emulator' failed: Get-CimInstance failed.")
+    }
+
     It 'counts every connection and the requests with the key, and names what the counts show wrong about the update' {
         $record = Measure-UpgradeStubRequest @('stub: listening', 'request path=/v1/models authorized=True', 'request path=/v1/models authorized=False',
             'request incomplete', 'request path=/api/tags authorized=True')

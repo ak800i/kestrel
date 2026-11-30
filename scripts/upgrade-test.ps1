@@ -33,8 +33,13 @@ $buildTools = Join-Path $env:ANDROID_HOME 'build-tools\36.0.0'
 $avdManager = Join-Path $env:ANDROID_HOME 'cmdline-tools\latest\bin\avdmanager.bat'
 $avdHome = Get-AvdHome
 
-$versions = foreach ($apk in $From, $To) {
-    if (-not (Test-Path -LiteralPath $apk)) { throw "There is no APK at $apk." }
+# The two APKs as full paths, resolved once in PowerShell's location, so that every program and message names the same
+# files.
+$fromApk, $toApk = foreach ($apk in $From, $To) {
+    if (-not (Test-Path -LiteralPath $apk -PathType Leaf)) { throw "There is no APK at $apk (in $((Get-Location -PSProvider FileSystem).ProviderPath))." }
+    (Resolve-Path -LiteralPath $apk).ProviderPath
+}
+$versions = foreach ($apk in $fromApk, $toApk) {
     $badging = ConvertFrom-Badging "$(& (Join-Path $buildTools 'aapt2.exe') dump badging $apk | Select-Object -First 1)"
     if ($badging.Package -ne 'dev.kestrel') { throw "$apk is not Kestrel's APK." }
     $certificates = @(& (Join-Path $buildTools 'apksigner.bat') verify --print-certs $apk)
@@ -200,21 +205,27 @@ function Get-RunningProcess($Processes) {
     }
 }
 
-# Closes the emulator with 'emu kill' and waits until it, its qemu process and every other process that it started have
-# ended; it stops those that are left after 60 s. Returns the processes that still run after that.
-function Stop-UpgradeTestEmulator($Emulator) {
+# Whether the emulator on the test's serial answers 'avd name' with the disposable AVD, so that a command that changes or
+# closes an emulator never goes to another one that has the serial.
+function Test-OwnEmulator { Test-UpgradeTestAvdAnswer (Invoke-Device @('emu', 'avd', 'name') -Seconds 30 -AllowFailure) }
+
+# Closes the emulator and waits until it, its qemu process and every other process that it started have ended; it stops
+# those that are left after that. 'emu kill' goes to the serial only when $Kill, which the caller gives only after
+# Test-OwnEmulator; otherwise the processes are stopped at once. Returns the processes that still run after that.
+function Stop-UpgradeTestEmulator($Emulator, [bool]$Kill) {
     $processes = @(Get-CimInstance Win32_Process)
     $tree = @(Get-ProcessTree $processes $Emulator.Id) + @(Get-EmulatorProcess $UpgradeTestAvd)
     $tree = @($tree | Sort-Object ProcessId -Unique)
-    Invoke-Device @('emu', 'kill') -Seconds 30 -AllowFailure | Out-Null
-    $left = Wait-Value { Get-RunningProcess $tree } { param($running) -not $running } 60
+    if ($Kill) { Invoke-Device @('emu', 'kill') -Seconds 30 -AllowFailure | Out-Null }
+    $left = Wait-Value { Get-RunningProcess $tree } { param($running) -not $running } $(if ($Kill) { 60 } else { 0 })
     foreach ($process in @($left | Where-Object { $_ })) { Stop-Process -Id $process.ProcessId -Force -ErrorAction SilentlyContinue }
     Wait-Value { Get-RunningProcess $tree } { param($running) -not $running } 30 | Where-Object { $_ }
 }
 
 $emulator = $null
 $stub = $null
-$failures = @()
+# The test's failures, its own error first and then those of the cleanup, which the script writes before it ends.
+$failures = [System.Collections.Generic.List[string]]::new()
 try {
     New-KestrelImageAvd -Name $UpgradeTestAvd | Out-Null
     $emulator = Start-Process -PassThru -FilePath (Join-Path $env:ANDROID_HOME 'emulator\emulator.exe') -ArgumentList @(
@@ -227,7 +238,7 @@ try {
     'avd: booted'
 
     # The old release, and its data.
-    if ((Invoke-Device @('install', $From) -Seconds 300) -notmatch 'Success') { throw 'The old release did not install.' }
+    if ((Invoke-Device @('install', $fromApk) -Seconds 300) -notmatch 'Success') { throw 'The old release did not install.' }
     Invoke-Device @('shell', 'pm', 'grant', 'dev.kestrel', 'android.permission.POST_NOTIFICATIONS') | Out-Null
     Invoke-Device @('reverse', "tcp:$UpgradeTestStubPort", "tcp:$UpgradeTestStubPort") | Out-Null
     $stub = Start-ModelStub
@@ -265,7 +276,7 @@ try {
 
     # The new release over it.
     Invoke-Device @('logcat', '-c') | Out-Null
-    if ((Invoke-Device @('install', '-r', $To) -Seconds 300) -notmatch 'Success') { throw 'The new release did not install over the old one.' }
+    if ((Invoke-Device @('install', '-r', $toApk) -Seconds 300) -notmatch 'Success') { throw 'The new release did not install over the old one.' }
     $after = Read-TestData
     "after: $(Format-TestData $after)"
     $recordRead = Get-StubRecord $stub
@@ -282,24 +293,31 @@ try {
     if ($changes.Count) { throw "The update did not keep the data: $($changes -join '; ')" }
     'upgrade: pass'
 } catch {
-    $failures += $_.Exception.Message
+    $failures.Add($_.Exception.Message)
 } finally {
-    if ($stub) { Stop-Job $stub; Remove-Job $stub -Force }
+    # Each step of the cleanup runs also when another one failed (Invoke-CleanupStep).
+    if ($stub) { Invoke-CleanupStep $failures 'stop the stub' { Stop-Job $stub; Remove-Job $stub -Force } }
     if ($emulator) {
-        Invoke-Device @('reverse', '--remove-all') -Seconds 30 -AllowFailure | Out-Null
-        $running = @(Stop-UpgradeTestEmulator $emulator)
-        "emulator stopped: $($running.Count -eq 0)"
-        if ($running) { $failures += "The emulator's processes $(($running | ForEach-Object { $_.ProcessId }) -join ', ') still run." }
+        $own = $false
+        Invoke-CleanupStep $failures 'check the AVD''s name' { $script:own = Test-OwnEmulator }
+        if ($own) { Invoke-CleanupStep $failures 'remove adb reverse' { Invoke-Device @('reverse', '--remove-all') -Seconds 30 -AllowFailure | Out-Null } }
+        Invoke-CleanupStep $failures 'stop the emulator' {
+            $running = @(Stop-UpgradeTestEmulator $emulator -Kill $own)
+            "emulator stopped: $($running.Count -eq 0)"
+            if ($running) { $failures.Add("The emulator's processes $(($running | ForEach-Object { $_.ProcessId }) -join ', ') still run.") }
+        }
     }
-    $deletion = Invoke-TimedProcess -FilePath $avdManager -ArgumentList 'delete', 'avd', '--name', $UpgradeTestAvd -TimeoutSeconds 120
-    $left = @(Get-UpgradeTestAvdLeft $avdHome)
-    "avd deleted: $($left.Count -eq 0)"
-    if ($left) {
-        $how = if (-not $deletion.Completed) { 'avdmanager did not return within 120 s' } else { "avdmanager ended with exit code $($deletion.ExitCode)" }
-        $failures += "The AVD $UpgradeTestAvd was not deleted ($how): delete $($left -join ' and ') by hand."
+    Invoke-CleanupStep $failures 'delete the AVD' {
+        $deletion = Invoke-TimedProcess -FilePath $avdManager -ArgumentList 'delete', 'avd', '--name', $UpgradeTestAvd -TimeoutSeconds 120
+        $left = @(Get-UpgradeTestAvdLeft $avdHome)
+        "avd deleted: $($left.Count -eq 0)"
+        if ($left) {
+            $how = if (-not $deletion.Completed) { 'avdmanager did not return within 120 s' } else { "avdmanager ended with exit code $($deletion.ExitCode)" }
+            $failures.Add("The AVD $UpgradeTestAvd was not deleted ($how): delete $($left -join ' and ') by hand.")
+        }
     }
 }
-if ($failures) {
+if ($failures.Count) {
     foreach ($failure in $failures) { Write-Error $failure -ErrorAction Continue }
     exit 1
 }
