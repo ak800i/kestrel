@@ -58,7 +58,8 @@ class DetailsSize(val id: String, val size: Long)
  * The transcript's table (spec 22.2.3; plan 8A). Its functions block: `TurnEventArchiveStore` calls them on its own
  * dispatcher. [append] is one transaction, so that the numbers of a conversation stay one sequence and its details stay
  * within their bound whatever runs beside it. A summary is small and details hold at most 64 KB compressed, so every row
- * fits Android's cursor window of 2 MB, and a page of [100] summaries too.
+ * fits Android's cursor window of 2 MB, which is all that a read needs: a page of any length is read one window after
+ * another.
  */
 @Dao
 abstract class TurnEventDao {

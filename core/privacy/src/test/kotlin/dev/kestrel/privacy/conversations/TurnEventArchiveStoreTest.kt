@@ -71,13 +71,14 @@ class TurnEventArchiveStoreTest {
         assertFalse(store.page("b", 0, 10).single().removed)
     }
 
-    // Plan 8A: an event of a conversation that does not exist is refused by the table's key, and the whole append with it.
+    // Plan 8A: the store passes the DAO's refusal on as it is; that SQLite then stores none of the append's events is
+    // KestrelDatabaseTest's to show.
     @Test
-    fun anEventNeedsItsConversationAndAnAppendThatFailsStoresNothing() = runTest {
+    fun anAppendThatTheDaoRefusesFailsWithItsError() = runTest {
         val failure = runCatching { store.append(listOf(event("e1"), event("e2", "gone")), LIMIT) }.exceptionOrNull()
 
         assertTrue(failure is IllegalStateException)
-        assertTrue(dao.rows.isEmpty())
+        assertEquals("FOREIGN KEY constraint failed", failure!!.message)
     }
 
     // Design 9.7 of sub-project 7: a read decrypts with the key as it is and never makes one.

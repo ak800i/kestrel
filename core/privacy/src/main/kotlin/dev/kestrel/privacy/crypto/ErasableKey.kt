@@ -53,6 +53,14 @@ abstract class ErasableKey {
      */
     abstract fun <T> withExisting(block: (SecretKey?) -> T): T
 
+    /**
+     * Decrypts [ciphertext] with the key as it is, through [withExisting], and never makes one: what every read of data
+     * under this key decrypts with. With no key, a value in the known format fails its check ([javax.crypto.AEADBadTagException]), as
+     * under any other wrong key; a value in an unknown format throws [IllegalArgumentException] ([AesGcmFieldCipher]).
+     */
+    fun decryptWithExisting(ciphertext: ByteArray, associatedData: ByteArray): ByteArray =
+        withExisting { existing -> AesGcmFieldCipher { existing }.decrypt(ciphertext, associatedData) }
+
     /** Erases the key, once no [withExisting] uses it. Erasing a key that is already erased does nothing. */
     abstract fun erase()
 

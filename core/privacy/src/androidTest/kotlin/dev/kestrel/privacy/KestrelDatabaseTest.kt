@@ -88,6 +88,38 @@ class KestrelDatabaseTest {
         assertThrows(SQLiteConstraintException::class.java) { events.append(listOf(event("e5", "gone")), LIMIT) }
     }
 
+    // Plan 8A: a save of a conversation updates its row in place and a switch only closes the other one, so neither takes
+    // their events; a save that deleted the row, as a REPLACE would, would delete its transcript through the foreign key.
+    @Test
+    fun aSaveOfAConversationAndASwitchToAnotherKeepTheirEvents() {
+        val conversations = db.conversationDao()
+        val events = db.turnEventDao()
+        conversations.write(listOf(conversation("a", 2, open = true), conversation("b", 2, open = false)), emptyList(), IndexRowUpdate.Keep)
+        events.append(listOf(event("e1", "a"), event("e2", "a"), event("e3", "b"), event("e4", "b")), LIMIT)
+
+        conversations.write(listOf(conversation("a", 3, open = true)), emptyList(), IndexRowUpdate.Keep)
+        conversations.write(listOf(conversation("b", 4, open = true)), emptyList(), IndexRowUpdate.Keep)
+
+        assertEquals(listOf("e1" to 1L, "e2" to 2L), events.page("a", 0, 10).map { it.id to it.seq })
+        assertEquals(listOf("e3" to 1L, "e4" to 2L), events.page("b", 0, 10).map { it.id to it.seq })
+        assertEquals(listOf(false, false), events.page("a", 0, 10).map { it.removed })
+        assertEquals(listOf(false), conversations.rows(listOf("a")).map { it.open })
+    }
+
+    // Plan 8A: an append is one transaction on SQLite, so an event that fails the foreign key takes the batch's earlier
+    // events with it, and the conversation's numbers go on as if the append had never run.
+    @Test
+    fun anAppendThatFailsStoresNoneOfItsEvents() {
+        db.conversationDao().write(listOf(conversation("a", 2, open = false)), emptyList(), IndexRowUpdate.Keep)
+        val events = db.turnEventDao()
+        events.append(listOf(event("e1", "a")), LIMIT)
+
+        assertThrows(SQLiteConstraintException::class.java) { events.append(listOf(event("e2", "a"), event("e3", "gone")), detailsLimit = 0) }
+
+        assertEquals(listOf("e1" to false), events.page("a", 0, 10).map { it.id to it.removed })
+        assertEquals(listOf(2L), events.append(listOf(event("e4", "a")), LIMIT))
+    }
+
     // Spec 22.2.3: a conversation keeps at most its bound of details; its oldest events lose theirs and keep their summaries.
     @Test
     fun theBoundClearsTheOldestDetailsAndKeepsTheirSummaries() {

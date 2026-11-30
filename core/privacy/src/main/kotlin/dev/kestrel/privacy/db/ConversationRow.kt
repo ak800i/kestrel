@@ -244,6 +244,8 @@ abstract class ConversationDao {
     @Query("DELETE FROM conversations WHERE open = 0 AND id NOT IN (:keep)")
     protected abstract fun deleteClosedExcept(keep: List<String>): Int
 
+    // An insert, or an update of the existing row in place, never a delete and insert (REPLACE): a deleted row would take
+    // its conversation's transcript with it through turn_events' foreign key (plan 8A).
     @Upsert
     protected abstract fun upsert(row: ConversationRow)
 

@@ -106,9 +106,9 @@ class TurnEventArchiveStore(
     private fun summary(row: TurnEventSummaryRead) =
         StoredTurnSummary(row.id, row.seq, row.command, row.runId, row.kind, row.atMillis, opened(row.summary, associatedData(row.id, SUMMARY)), row.removed)
 
-    // Decrypts with the key as it is; null when the check fails, also when there is no key, so that a read never makes one.
+    // Null when the check fails, also when there is no key, which [ErasableKey.decryptWithExisting] never makes.
     private fun opened(ciphertext: ByteArray, associatedData: ByteArray): ByteArray? = try {
-        key.withExisting { existing -> AesGcmFieldCipher { existing }.decrypt(ciphertext, associatedData) }
+        key.decryptWithExisting(ciphertext, associatedData)
     } catch (e: AEADBadTagException) {
         null
     } catch (e: IllegalArgumentException) {

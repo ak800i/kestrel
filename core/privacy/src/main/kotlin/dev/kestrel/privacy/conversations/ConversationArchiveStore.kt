@@ -241,8 +241,7 @@ class ConversationArchiveStore(
     }
 
     // Decrypts with the key as it is, or fails the check when there is none, so that a read never makes the key.
-    private fun opened(ciphertext: ByteArray, associatedData: ByteArray): ByteArray =
-        key.withExisting { existing -> AesGcmFieldCipher { existing }.decrypt(ciphertext, associatedData) }
+    private fun opened(ciphertext: ByteArray, associatedData: ByteArray): ByteArray = key.decryptWithExisting(ciphertext, associatedData)
 
     private fun associatedData(id: String) = "conversations/$id".encodeToByteArray()
 
