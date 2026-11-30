@@ -156,8 +156,8 @@ class TextCommandsTest {
         screen.awaitLine("Password: 3 characters")
     }
 
-    // Design spec, sections 9.5 and 9.7: an "open" phrase that names no installed app is no command, so dictation types
-    // it, also in a password field, and no goal starts.
+    // Design spec, sections 9.5 and 9.7: an "open" phrase that names no installed app is no command, and while dictating
+    // only an app's exact name is one, so dictation types it, also in a password field, and no goal starts.
     @Test
     fun anOpenSentenceThatNamesNoAppIsDictatedAndStartsNoGoal() {
         val conversations = CommandTests.graph.conversations
@@ -169,12 +169,18 @@ class TextCommandsTest {
         assertEquals(Outcome.DONE, report.outcome)
         assertEquals("Bare", report.kind)
         screen.awaitLine("Notes: \"Open the attachment and check it\" 32-32")
+        // While dictating, only an app's exact name opens it: a near miss of "Clock" is typed.
+        assertEquals("Bare", CommandTests.say("open the clocks").kind)
+        screen.awaitLine("Notes: \"Open the attachment and check it open the clocks\" 48-48")
         done("start editing Password")
         screen.awaitFocus("text_password")
         check(VoiceTests.waitUntil(5_000) { CommandTests.graph.commands.privateInput() }) { "Kestrel did not see the password field" }
         val password = CommandTests.say("open sesame")
         assertEquals(Outcome.DONE, password.outcome)
         assertEquals("Bare", password.kind)
+        // Its words are spelled and joined, as every word in a password field.
+        screen.awaitLine("Password: 10 characters")
+
         assertEquals("A goal started", before, conversations.view.value.command)
     }
 
