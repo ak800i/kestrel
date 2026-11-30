@@ -1,0 +1,4134 @@
+# Kestrel sub-project 8, plan 8G: Agent-First Routing and the "Ask Kestrel?" Offer, Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** An unnamed "open" or "launch" phrase that is clearly a task for the phone, such as the owner's "Open Gmail and find emails from Turkish Airlines", gets the "Ask Kestrel?" offer of design spec section 22.7.2 and decision D53: the feedback bar and a card show the phrase for 8 s, and only the card's **Ask** or a named "Kestrel, yes" or "Kestrel, ask" (only the button while another app's audio plays) gives it to the conversation as a spoken command. Nothing leaves the phone and no words are kept before the acceptance; an unnamed "yes" never accepts; every exclusion of section 22.7.2 is checked when the phrase is routed, when the offer shows and when the owner accepts it, and a change that makes one true ends the offer at once.
+
+**Architecture:** `InstantRouting` (`:core:commands`) returns a `Route`: an instant command (bare speech included) or a `TaskPhrase` of one of two kinds. The Orchestrator's rules run a `TaskPhrase` as the bare speech that it is today; when that run acted on nothing, the rules show the offer, a new activity `Work.OFFERING` whose state (`Offer`), exclusions, answers, ends and 10 s pause live in a new `OfferRules` beside `Rules`. The rules read what has the focus through one value per event, `InputFocus`, which the instant commands' text part reads from the newest snapshot with the one check `privateInput`, widened to the three sensitive categories (`SensitiveInput` in `:core:safety`). The card goes through `CardDesk` as every card does (`CardOffers`, `OwnerCard.offer`), with a touch outside it ending the offer through the card window's own outside-touch report. The signals that can end a standing offer (a settled screen, the agent-free list, other apps' audio) reach the rules as events. An accepted phrase becomes `Effect.Converse(InputIntent.Command(phrase))`, exactly what "Kestrel, <phrase>" gives.
+
+**Tech Stack:** Kotlin, Android (minSdk 33), JUnit 4 and kotlinx-coroutines-test on the JVM, the instrumented tests of `:app` through Kestrel's scripts, Pester 5 for the scripts' tests, PowerShell for the device steps.
+
+## Global Constraints
+
+- Package and application ID `dev.kestrel`; licence GPL-3.0-or-later. This plan adds no dependency, no permission, no network access and no database version; the privacy audit's rules do not change.
+- The owner's hard rule (AGENTS.md): no workarounds and no smallest-change fixes; clean code, good architecture and modularity, even when that means a larger change. A step that would patch a symptom at the nearest line is a fault of the plan: stop and ask the controller.
+- **Nothing of an offer leaves the phone or is kept before its acceptance** (section 22.7.2): the phrase lives only in the Orchestrator's state; no `toString` of a new type prints a word of it; the activity log gets only the fixed texts of `OfferNote`; no request goes to a provider and no conversation, record or allowance starts. Never print, log or write into a result the owner's words, screen text or a transcript (section 13.5).
+- Device steps run only in Task 11, on kestrel-api37, never with `--live`, and never on the AVD `zoran`, the S23+ or the A71. Each device command starts with the emulator's exact check, written without the word throw: `. scripts\lib\Kestrel.ps1; Use-KestrelToolchain; if (-not (Test-KestrelAvdAnswer @(& (Get-Adb) -s emulator-5554 emu avd name))) { Write-Error 'emulator-5554 is not kestrel-api37' -ErrorAction Stop }`. If the check fails or no emulator runs, start it with `scripts\start-emulator.ps1` and use the serial that it prints.
+- kestrel-api37 holds the owner's own Google account and Kestrel's Copilot profile: no step uninstalls Kestrel there, clears its data, signs an account in or out, or changes a profile. Task 11 compares the owner's data before and after each step (`Get-OwnerDataState`, `Compare-OwnerData` in `scripts\lib\DeviceGuard.ps1`). Only builds that contain plan 6D's Task 1 may be installed there (AGENTS.md, database version 4); every build of this plan does.
+- Run Gradle only through `scripts\gradle.ps1`, one build at a time, and stop it with `scripts\gradle.ps1 --stop` at the end of each task that builds; when the controller's brief says that agents run in parallel, take `H:\Code\kestrel\.superpowers\sdd\gradle.lock` as the brief says. Install only through `scripts\install.ps1`; run device tests only through `scripts\command-test.ps1`, `scripts\voice-test.ps1`, `scripts\connected-test.ps1` and `scripts\eval.ps1`. Cold-boot kestrel-api37 with `scripts\cold-boot.ps1 -Serial <serial>` before each long device suite, and close it only with `scripts\stop-emulator.ps1`.
+- After a change of a script or a script's test, run `scripts\test-scripts.ps1` (Task 8 changes `scripts\tests\Corpus.Tests.ps1`).
+- The JVM tests run on CI's Ubuntu too: no JVM test needs Windows, a device or a network. The repository uses LF line endings. Commit only the files that a task names, with an explicit path; never push, amend or rebase.
+- Every commit message ends with the line `Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>`.
+- This plan is `docs/superpowers/plans/2026-11-30-sp8g-agent-first-routing.md`. A plan is frozen once committed; a later difference goes into `.superpowers/sdd/progress.md`.
+
+## Before you start
+
+- The code is branch `sp3` at `586ef583` (the fourth round of the "open" fix, after plan 8.0's spec at `376c845e`) or a later commit; the controller names the commit in each brief. 8G needs plan 8.0 only and does not depend on plans 8A to 8F (section 18.8: it touches `:core:commands`, the Orchestrator, `CardDesk` and the listening page); it may run beside them. If one of them has changed a text that a task below replaces, stop and ask the controller.
+- **The base counts at `586ef583`**, as `@Test` annotations in the sources (`git grep -c -E "^\s*@Test\b" HEAD -- <folder>`): `:core:commands` 187, `:core:safety` 165, `:core:screen` 116, `:app` JVM 960 (`app/src/test` 839 and `app/src/testDebug` 121), `:app` device tests 524 (`dev.kestrel.app.commands` 112, which `scripts\command-test.ps1` runs, and `dev.kestrel.app.voice` 98, which `scripts\voice-test.ps1` runs), and the scripts' Pester cases as `scripts\test-scripts.ps1` reports them (the newest run in progress.md, run-r2-5b, reported 677). The fix's round 3 reported 186 run tests for `:core:commands` and 953 for `:app` JVM; the annotations count one `@Test(timeout = …)` and the tests that a run skips too. At the start of Task 1, measure the run counts: `scripts\gradle.ps1 :core:commands:test :core:safety:test :core:screen:testDebugUnitTest :app:testDebugUnitTest; foreach ($dir in 'core\commands\build\test-results\test', 'core\safety\build\test-results\test', 'core\screen\build\test-results\testDebugUnitTest', 'app\build\test-results\testDebugUnitTest') { $n = 0; Get-ChildItem $dir -Filter *.xml | ForEach-Object { $n += [int]([xml](Get-Content $_.FullName -Raw)).testsuite.tests }; "$dir $n" }; scripts\gradle.ps1 --stop; scripts\test-scripts.ps1`, and note them in Task 1's report as C₀, S₀, R₀, A₀ and P₀. Each task gives its counts as "N + k" from these. If a count differs from what a task expects, stop and ask the controller.
+- Before each task, check that every text that the task replaces exists, and exists once, in its file as the earlier tasks left it, and run `git status --short`. The worktree may hold other agents' uncommitted files: commit only this plan's files, by path. If a text is missing, or a file that the task changes shows changes that are not the task's own, stop and ask the controller.
+- Tasks 1 to 10 need no device. Task 11 runs on kestrel-api37 alone.
+
+## Decisions, and the evidence for them
+
+- **The route is a type of its own.** `InstantRouting.route` returns `Route?`: `Route.Instant(command)` for an instant command or bare speech (`Command.Bare`), and `TaskPhrase(command, kind)` for an "open" phrase that is clearly a task. Both carry the `Command` that the executor runs (`Route.command`), so the executor never sees a `TaskPhrase` and the frozen command model (`Command.kt`) does not change. `TaskPhrase` is not a `Command`: it is bare speech with a classification, which only the Orchestrator reads.
+- **The two kinds, by the open command's own rule.** "An app and a task" is `OpenApps`' existing rule (X's leading words are exactly an app's name and more words follow, unless a longer app's name fits), exposed as `OpenApps.namesAnAppAndATask(command, installed)` over the same apps that `find` looks among. "No app" is `find` without `exact` returning `AppFind.None`, not "an app and a task", with at least three words in X once `OpenApps`' own ending rule dropped polite words and "app" (`OpenApps.nameWords`). The classification never reads `exact`: dictation is an exclusion, not a part of the kind. `AppFind.Unknown` (the work profile's apps unknown) is never a task phrase, because X may name an app.
+- **The offer comes after the bare speech has run.** A `TaskPhrase` runs as bare speech exactly as today: dictation types it, a password field spells it, and otherwise it acts only as a strict bare label (sections 9.6 and 9.7). Only when that run ended `IGNORED` with nothing to say or show, so that the phrase acted as nothing, does the offer show. This is the exclusion "the phrase acted as a strict bare label", read from the executor's own result rather than guessed in the rules, and it gives the three checks of section 22.7.2 three distinct moments in the rules: when the phrase is routed (`startCommand`), right before the offer shows (`commandEnded`), and when the owner accepts it (`accept`).
+- **One read of the focus per event, `InputFocus`.** The rules already read the text part's dictation rule through a function per event (`dictates`, plan of the "open" fix, round 4). The offer needs more of the same snapshot: whether a sensitive field has the focus, whether dictation is on (also in a phone number field, where `dictates` is false for words that are no number), whether a text field has the focus while the keyboard shows, and the app in front. So `InputReading` bundles the existing `dictates` with a new `focus: () -> InputFocus`, and every function of the rules that carried `dictates` carries `input: InputReading`. `FocusReading.of` computes `InputFocus` as a pure function of a snapshot and the text part's `EditingState`, so that JVM tests check it, and `TextCommands.focus()` gives it from the newest snapshot without a binder call, as `privateInput` and `dictates` did.
+- **`privateInput` names three categories.** `SensitiveInput` (`:core:safety`) classifies an element as a password field, a field of the credentials category of section 12.2 by its names (code, PIN, password, card number, CVV, CVC and their Serbian words), or an element that marks itself as data-sensitive. `ContextRules.isCredential` reads the first two from it, so the safety check and `privateInput` share one definition. `InputFocus.privateInput` is the kind, or null; the bar keeps "Typing in a password field." for a password and says "Typing in a private field." for the other two, and the offer is excluded for any of them.
+- **The rules hold only what they already hold, plus the offer's own state.** Section 22.7.3: the exclusions are read from the state that the rules hold (mode, screen, call, microphone, goal, work, question, Kestrel's own request), the last offer's end (`offerPause`), the switch (`offerToAsk`), the agent-free packages (`agentFree`, from the settings) and the focus. Other apps' audio (`otherAudio`) only decides what accepts the offer. The new state values arrive as events (`Event.Options`, `Event.AgentFree`, `Event.OtherAudio`), as the follow-up window's length and the apps do.
+- **A change ends the offer through one post-step check.** `OfferRules.endIfExcluded` runs after every step, as `endFollowUp` does for the follow-up window: when an offer stands and its activity is no longer `OFFERING` (the assistant gesture took it, Kestrel turned off) or an exclusion became true (a goal started, a question asks, the mode, the screen, a call, the microphone, the switch, or the focus at a `ScreenSettled`), it ends with `OfferNote.ENDED`. A settled screen reaches the rules as `Event.ScreenSettled`, which `AppGraph` sends only while an offer stands, from a new `ScreenSession.settled`, so that nothing changes for the screen layer otherwise.
+- **The 10 s pause follows every end but an acceptance.** The exclusion names an offer that was "dismissed or timed out", and the ends name "another qualifying phrase gets its own offer after the 10 s pause"; so every end without acceptance starts the pause, also an end by another utterance or an exclusion. An acceptance starts none. Kestrel turning off clears the pause, because a TV's flicker is no longer at stake once Kestrel is off.
+- **An utterance that started before the 8 s may finish.** `Event.Speaking` while an offer stands restarts the offer's timer with the answer's time (`answerMillis`, as for every answer wait); `Event.NothingHeard` restarts it with the offer's 8 s. Its transcript then answers or ends the offer.
+- **The answers.** `OfferAnswers` reads a transcript as section 22.7.2 lists the answers: after the name, "yes" or "ask" with polite words accepts; "no", "dismiss", "cancel" or "stop", with or without the name, dismisses; an unnamed "yes", "ask", "do it" or "go ahead" asks for the name and leaves the offer standing; anything else is another utterance, which ends the offer and is routed as it would be without it. While another app's audio plays, the named acceptance only says on the bar that the button is needed. "The name" is `Requests`' reading of section 8.3: a `Request.Task` carries the words after it.
+- **A touch elsewhere, through the card itself.** The instant commands and the goals share the screen session's one touch watcher, which a command's question starts and stops. A second user of it, whose stop could come after a command's start, would race with them. So the offer's card watches for a touch outside itself: `CardQuestion.outsideTouch` adds `FLAG_WATCH_OUTSIDE_TOUCH` to the card's window, and an `ACTION_OUTSIDE` ends the card with `CardEnd.TouchedOutside`, which the card desk delivers as `CardChoice.Elsewhere` to a card that `endsOnTouchElsewhere`: the same path as its other answers (section 22.7.3).
+- **Kestrel's own cards share one key counter.** A hand-over's card and an offer's card have no question number; `OwnCardKeys` gives both negative keys from one counter, so that they never meet each other or a question's number.
+- **The bar.** `Feedback.Offer` carries the offer, its seconds and what the bar says (`OfferBar`); Listening counts the seconds down as it does for the follow-up window, under its own `BarOwner.Offer`, and stops and lets the bar go whenever `privateInput` is true at a tick (section 13.5). Kestrel does not speak the offer.
+- **The corpus.** Group `offer` holds phrases that get the offer, with the scene `offer-apps` as the launcher's apps; group `offer-answer` holds "Kestrel, yes", "Kestrel, ask", "yes" and "no thanks". Their expected readings are `Requests`' as they are; `CorpusVerdict` judges the first group by the route's kind and the second by `OfferAnswers`, so that `scripts\voice-eval.ps1` measures them with the other lines.
+- **Sections 8.3, 9.5 and 12.1 and the conversation screen's menu.** Plan 8.0 already wrote the offer into sections 8.3, 9.5, 12.1, 8.9, 15 and Appendix A, so Task 10 only checks them. Section 18.8 lists "the conversation screen's menu" in 8G's row; section 22.7.1 says that the menu gains "Customizations", whose screen arrives with plan 8C (section 22.3.7). 8G must not depend on 8C, so it adds no menu entry: the conversation screen stays the launcher, unchanged, which is what 22.7.1's "What stays" asks of this plan.
+
+## Not in this plan
+
+- The offer's counts per week for the emulator's runs and the decision whether the trigger should widen: plan 8I reads the activity log's `OfferNote` entries (section 22.7.4).
+- The voice evaluation's run with the new lines: Task 8 adds the lines and their verdicts, and plan R3 runs `scripts\voice-eval.ps1` for the release candidate (section 18.8, "the voice evaluation (8G touches the routing)").
+- The conversation screen's menu entry "Customizations" (plan 8C).
+
+## File structure
+
+| File | Change |
+|---|---|
+| `core/commands/src/main/kotlin/dev/kestrel/commands/InstantRouting.kt` | `Route`, `TaskPhrase`, `route()` returns `Route?` (Task 1) |
+| `core/commands/src/main/kotlin/dev/kestrel/commands/InstalledApps.kt` | `OpenApps.namesAnAppAndATask(command, installed)`, `nameWords`, the private `among` (Task 1) |
+| `core/commands/src/test/kotlin/dev/kestrel/commands/InstantRoutingTest.kt`, `OpenAppsTest.kt` | +3, +1 (Task 1) |
+| `core/commands/src/test/kotlin/dev/kestrel/commands/CorpusTest.kt` | +1 (Task 8) |
+| `core/safety/src/main/kotlin/dev/kestrel/safety/SensitiveInput.kt` | new: `SensitiveKind`, `SensitiveInput` (Task 2) |
+| `core/safety/src/main/kotlin/dev/kestrel/safety/ContextRules.kt` | `isCredential` reads `SensitiveInput` (Task 2) |
+| `core/safety/src/main/kotlin/dev/kestrel/safety/AgentFreeApps.kt` | `packages` (Task 4) |
+| `core/safety/src/test/kotlin/dev/kestrel/safety/SensitiveInputTest.kt` | new, 2 (Task 2) |
+| `core/screen/src/main/kotlin/dev/kestrel/screen/overlay/CardQuestion.kt`, `QuestionCard.kt` | `outsideTouch`, `CardEnd.TouchedOutside` (Task 5) |
+| `core/screen/src/main/kotlin/dev/kestrel/screen/ScreenSession.kt` | `settled` (Task 6) |
+| `app/src/main/kotlin/dev/kestrel/app/orchestrator/InputFocus.kt` | new: `InputFocus`, `InputReading` (Task 3) |
+| `app/src/main/kotlin/dev/kestrel/app/orchestrator/OfferRules.kt` | new: `Offer`, `OfferNote`, `OfferBar`, `OfferExclusion`, `OfferRules` (Task 4) |
+| `app/src/main/kotlin/dev/kestrel/app/orchestrator/OfferAnswers.kt` | new (Task 4) |
+| `app/src/main/kotlin/dev/kestrel/app/orchestrator/Rules.kt`, `Orchestrator.kt` | `input`, the offer (Tasks 1, 3, 4) |
+| `app/src/main/kotlin/dev/kestrel/app/commands/FocusReading.kt` | new (Task 3) |
+| `app/src/main/kotlin/dev/kestrel/app/commands/CommandRunner.kt`, `InstantCommands.kt`, `TextCommands.kt` | `focus()` in place of `privateInput()` (Task 3) |
+| `app/src/main/kotlin/dev/kestrel/app/listen/Listening.kt`, `ListeningOptions.kt`, `OwnedBar.kt` | the focus, the offer's effects and bar, the switch (Tasks 3, 4) |
+| `app/src/main/kotlin/dev/kestrel/app/listen/OfferCards.kt` | new: the port (Task 4) |
+| `app/src/main/kotlin/dev/kestrel/app/listen/OtherAudioWatch.kt` | new (Task 6) |
+| `app/src/main/kotlin/dev/kestrel/app/conversation/OwnerCard.kt`, `OwnerSupport.kt`, `TextChannel.kt` | `Ask`, `Dismiss`, `Elsewhere`, `OwnerCard.offer`, the outside touch, the shared keys (Task 5) |
+| `app/src/main/kotlin/dev/kestrel/app/conversation/OwnCardKeys.kt`, `CardOffers.kt` | new (Task 5) |
+| `app/src/main/kotlin/dev/kestrel/app/AppGraph.kt` | wiring (Tasks 5, 6) |
+| `app/src/main/kotlin/dev/kestrel/app/settings/ListeningPage.kt`, `app/src/main/res/values/strings.xml`, `strings_card.xml` | the switch, the card's words (Tasks 5, 7) |
+| `app/src/debug/kotlin/dev/kestrel/app/debug/CorpusVerdict.kt` | the two groups (Task 8) |
+| `app/src/test/kotlin/dev/kestrel/app/orchestrator/OfferRulesTest.kt`, `OfferAnswersTest.kt`, `app/src/test/kotlin/dev/kestrel/app/commands/FocusReadingTest.kt`, `app/src/test/kotlin/dev/kestrel/app/conversation/CardOffersTest.kt`, `app/src/test/kotlin/dev/kestrel/app/listen/OtherAudioUsagesTest.kt` | new |
+| `app/src/test/kotlin/dev/kestrel/app/orchestrator/OpenRoutingTest.kt`, `OrchestratorTest.kt`, `app/src/test/kotlin/dev/kestrel/app/listen/ListeningTest.kt`, `app/src/test/kotlin/dev/kestrel/app/conversation/OwnerCardTest.kt`, `CardDeskTest.kt`, `app/src/testDebug/kotlin/dev/kestrel/app/debug/CorpusVerdictTest.kt` | changed |
+| `app/src/androidTest/kotlin/dev/kestrel/app/commands/OfferCommandsTest.kt`, `app/src/androidTest/kotlin/dev/kestrel/app/voice/OfferTest.kt` | new (Task 9) |
+| `app/src/androidTest/kotlin/dev/kestrel/app/commands/TextCommandsTest.kt`, `app/src/androidTest/kotlin/dev/kestrel/app/settings/SettingsAppTest.kt` | changed (Tasks 3, 7) |
+| `testapp/src/main/kotlin/dev/kestrel/testapp/SensitiveActivity.kt`, `testapp/src/main/AndroidManifest.xml`, `testapp/src/main/res/values/ids_text.xml` | the sensitive fixture (Task 9) |
+| `corpus/commands.txt`, `corpus/scenes.txt`, `scripts/tests/Corpus.Tests.ps1` | the lines (Task 8) |
+| `docs/superpowers/specs/2026-11-12-kestrel-design.md`, `docs/instant-commands.md`, `docs/testing.md` | Task 10 |
+
+---
+
+### Task 1: `TaskPhrase` in `InstantRouting`
+
+**Files:**
+- Modify: `core/commands/src/main/kotlin/dev/kestrel/commands/InstantRouting.kt`, `core/commands/src/main/kotlin/dev/kestrel/commands/InstalledApps.kt`, `app/src/main/kotlin/dev/kestrel/app/orchestrator/Rules.kt`
+- Test: `core/commands/src/test/kotlin/dev/kestrel/commands/InstantRoutingTest.kt`, `core/commands/src/test/kotlin/dev/kestrel/commands/OpenAppsTest.kt`
+
+**Interfaces:**
+- Produces: `sealed interface Route { val command: Command; data class Instant(override val command: Command) : Route }`; `data class TaskPhrase(override val command: Command.Bare, val kind: TaskPhrase.Kind) : Route` with `enum class Kind { APP_AND_TASK, NO_APP }` and `val text: String`; `InstantRouting.route(text, installed, dictating): Route?`; `OpenApps.namesAnAppAndATask(command, installed): Boolean`; `OpenApps.nameWords(command): Int`. Task 4 reads them.
+
+Counts: `:core:commands` C₀ + 4 (InstantRoutingTest + 3, OpenAppsTest + 1).
+
+- [ ] **Step 1: Write the failing tests**
+
+In `InstantRoutingTest.kt`, replace:
+
+```kotlin
+    private fun route(text: String, installed: InstalledApps<InstalledApp>? = owners, dictating: Boolean = false) =
+        InstantRouting.route(text, installed, dictating)
+```
+
+with:
+
+```kotlin
+    // The command that the executor runs for [text], as the tests before plan 8G checked it.
+    private fun route(text: String, installed: InstalledApps<InstalledApp>? = owners, dictating: Boolean = false) =
+        InstantRouting.route(text, installed, dictating)?.command
+
+    private fun routed(text: String, installed: InstalledApps<InstalledApp>? = owners, dictating: Boolean = false) =
+        InstantRouting.route(text, installed, dictating)
+
+    private fun task(text: String, kind: TaskPhrase.Kind) = TaskPhrase(Command.Bare.of(text.trim()), kind)
+```
+
+and add these three tests before `theInstalledAppsNeverShowANameInTheirTextForm`:
+
+```kotlin
+    // Design spec, section 22.7.2: the first kind of a phrase that is clearly a task, an app and a task.
+    @Test
+    fun anOpenOfAnAppAndATaskIsATaskPhrase() {
+        for (said in listOf(
+            "Open Gmail and find emails from Turkish Airlines", "Launch Chrome and search.", "Please open Gmail and reply to Ana.",
+            "Open Clock and set an alarm for seven",
+        )) {
+            assertEquals(said, task(said, TaskPhrase.Kind.APP_AND_TASK), routed(said))
+        }
+        assertEquals(
+            task("Open work Gmail and reply to Ana.", TaskPhrase.Kind.APP_AND_TASK),
+            routed("Open work Gmail and reply to Ana.", withWork),
+        )
+    }
+
+    // The second kind: three words or more that name no app that the launcher shows.
+    @Test
+    fun anOpenOfThreeWordsOrMoreThatNamesNoAppIsATaskPhrase() {
+        for (said in listOf("Open the email from Turkish Airlines", "Open the attachment and check it", "Launch the app that plays my podcasts.")) {
+            assertEquals(said, task(said, TaskPhrase.Kind.NO_APP), routed(said))
+        }
+    }
+
+    // A short miss stays the near miss that the matcher answers, or bare speech; an app's name, the punctuation of
+    // dictation, a sentence without "open" at its start and an "open" before the apps are read are no task phrase.
+    @Test
+    fun shortMissesNamesAndEveryOtherPhraseAreNoTaskPhrase() {
+        val longer = InstalledApps(listOf(App("Google"), App("Google Maps")), WorkProfile.ABSENT)
+
+        assertEquals(Route.Instant(PhoneCommand.OpenApp("G mail", work = false)), routed("Open G mail"))
+        assertEquals(Route.Instant(bare("Open Quorbex Zyntal.")), routed("Open Quorbex Zyntal."))
+        assertEquals(Route.Instant(PhoneCommand.OpenApp("Camera now", work = false)), routed("open Camera now"))
+        assertEquals(Route.Instant(PhoneCommand.OpenApp("Google Map", work = false)), routed("Open Google Map", longer))
+        assertEquals(Route.Instant(checkNotNull(CommandParser.parse("open quote"))), routed("open quote"))
+        val chatter = "I think we should open the email later."
+        assertEquals(Route.Instant(checkNotNull(CommandParser.parse(chatter))), routed(chatter))
+        assertTrue(routed(chatter)?.command is Command.Bare)
+        assertTrue(routed("Open the email from Turkish Airlines", installed = null) is Route.Instant)
+        assertFalse("Turkish" in task("Open the email from Turkish Airlines", TaskPhrase.Kind.NO_APP).toString())
+    }
+```
+
+In `OpenAppsTest.kt`, add `import org.junit.Assert.assertFalse` and `import org.junit.Assert.assertTrue` after `import org.junit.Assert.assertEquals`, and add this test after `twoAppsWithTheNameAskWhichOneAndAnUnknownNameFindsNone`:
+
+```kotlin
+    // Design spec, sections 9.5 and 22.7.2: the routing reads "an app and a task", and the words of X without its
+    // ending, by the rule by which find() reads them.
+    @Test
+    fun anAppAndATaskAndTheWordsOfTheNameFollowFindsRule() {
+        val installed = InstalledApps(listOf(App("Gmail"), App("Google"), App("Google Maps")), WorkProfile.ABSENT)
+
+        assertTrue(OpenApps.namesAnAppAndATask(open("Gmail and find emails"), installed))
+        assertTrue(OpenApps.namesAnAppAndATask(open("Google and search"), installed))
+        assertFalse(OpenApps.namesAnAppAndATask(open("Gmail"), installed))
+        assertFalse(OpenApps.namesAnAppAndATask(open("Google Map"), installed))
+        assertEquals(4, OpenApps.nameWords(open("the email from Ana please")))
+        assertEquals(2, OpenApps.nameWords(open("the Clock app")))
+    }
+```
+
+- [ ] **Step 2: Run them, and see them fail**
+
+Run: `scripts\gradle.ps1 :core:commands:test --tests dev.kestrel.commands.InstantRoutingTest --tests dev.kestrel.commands.OpenAppsTest; scripts\gradle.ps1 --stop`
+Expected: the compilation fails with `Unresolved reference 'TaskPhrase'`, `'Route'`, `'command'` and `'nameWords'`.
+
+- [ ] **Step 3: Write the route**
+
+Replace the whole of `InstantRouting.kt` with:
+
+```kotlin
+package dev.kestrel.commands
+
+/**
+ * What [InstantRouting] makes of an utterance without Kestrel's name (design spec, sections 9.5 and 22.7.2). [command]
+ * is what the executor runs: the instant command, or [Command.Bare] for bare speech, a [TaskPhrase] included, which
+ * dictation types and which otherwise acts only as a strict bare label.
+ */
+sealed interface Route {
+    val command: Command
+
+    /** An instant command, or bare speech that no rule reads. */
+    data class Instant(override val command: Command) : Route
+}
+
+/**
+ * Bare speech that is clearly a task for the phone (design spec, section 22.7.2): an unnamed "open" or "launch" phrase
+ * that is no instant command, and that is an app and a task ([Kind.APP_AND_TASK], "Open Gmail and find emails from
+ * Turkish Airlines") or names no app in three words or more ([Kind.NO_APP], "Open the email from Turkish Airlines"). It
+ * runs as the bare speech [command] is; the Orchestrator may then offer to ask the agent. Its text form shows no words.
+ */
+data class TaskPhrase(override val command: Command.Bare, val kind: Kind) : Route {
+    enum class Kind { APP_AND_TASK, NO_APP }
+
+    /** The words as the recogniser wrote them, which the offer shows and the agent would get. */
+    val text: String get() = command.text
+
+    override fun toString() = "TaskPhrase($kind, ${command.text.length} characters)"
+}
+
+/**
+ * Decides, before anything acts or speaks, what an utterance without Kestrel's name is for the instant commands (design
+ * spec, section 9.5). Every phrase is read by [CommandParser]; an "open X" or "launch X" stays an instant command only
+ * when X names an app among [InstalledApps] by the open command's own rule ([OpenApps]). Otherwise the phrase is no
+ * command but bare speech, as any phrase that no rule reads: dictation types it, and otherwise it acts only as a strict
+ * bare label (sections 9.6 and 9.7); such a phrase is a [TaskPhrase] when it is clearly a task (section 22.7.2). The
+ * spoken punctuation of dictation ("open quote") and every other command stay as the parser reads them. While dictation
+ * is on, only an app's exact name makes "open X" a command, so that dictated text is typed; otherwise a near miss of the
+ * recogniser still names the app. With Kestrel's name, the words go to the conversation whole and never reach this.
+ */
+object InstantRouting {
+    // Section 22.7.2: a phrase that names no app is a task from three words of X on, so that a short misheard name stays
+    // the near miss that the matcher answers with "Which one?" or nothing.
+    private const val NO_APP_WORDS = 3
+
+    /**
+     * The route of [text], or null when it has no words. [installed] is null while the apps are unknown, before their
+     * first read or while Android does not give them; an "open X" then stays an instant command, which reads them itself.
+     * [dictating]: dictation would type [text] into the focused field, as the executor's text part reads it.
+     */
+    fun route(text: String, installed: InstalledApps<InstalledApp>?, dictating: Boolean): Route? {
+        val command = CommandParser.parse(text) ?: return null
+        if (command !is PhoneCommand.OpenApp || installed == null) return Route.Instant(command)
+        val bare = Command.Bare.of(text.trim())
+        // While dictating, words that name no known app are typed, also while the work profile's apps are unknown.
+        return when (OpenApps.find(command, installed, exact = dictating)) {
+            AppFind.None -> taskKind(command, installed)?.let { TaskPhrase(bare, it) } ?: Route.Instant(bare)
+            AppFind.Unknown -> Route.Instant(if (dictating) bare else command)
+            else -> Route.Instant(command)
+        }
+    }
+
+    // The kind of a phrase that names no app by the open command's own rule; a near miss of an app's name is none.
+    private fun taskKind(command: PhoneCommand.OpenApp, installed: InstalledApps<InstalledApp>): TaskPhrase.Kind? = when {
+        OpenApps.namesAnAppAndATask(command, installed) -> TaskPhrase.Kind.APP_AND_TASK
+        OpenApps.find(command, installed) == AppFind.None && OpenApps.nameWords(command) >= NO_APP_WORDS -> TaskPhrase.Kind.NO_APP
+        else -> null
+    }
+}
+```
+
+In `InstalledApps.kt`, replace:
+
+```kotlin
+    fun <A : InstalledApp> find(command: PhoneCommand.OpenApp, installed: InstalledApps<A>, exact: Boolean = false): AppFind<A> {
+        val reachable = !command.work || installed.workProfile == WorkProfile.PRESENT
+        val among = when {
+            !command.work -> installed.apps
+            reachable -> installed.apps.filter { it.work }
+            else -> installed.apps.filter { !it.work }
+        }
+        val name = withoutEnding(command.name)
+```
+
+with:
+
+```kotlin
+    fun <A : InstalledApp> find(command: PhoneCommand.OpenApp, installed: InstalledApps<A>, exact: Boolean = false): AppFind<A> {
+        val reachable = reachable(command, installed)
+        val among = among(command, installed)
+        val name = withoutEnding(command.name)
+```
+
+replace:
+
+```kotlin
+        if (namesAnAppAndATask(name, apps)) return AppFind.None
+```
+
+with:
+
+```kotlin
+        if (appAndTask(name, apps)) return AppFind.None
+```
+
+and replace:
+
+```kotlin
+    private fun withoutEnding(name: String): String {
+```
+
+with:
+
+```kotlin
+    /**
+     * Whether X's leading words are exactly the name of an app among those that [find] looks in and more words follow, so
+     * that X is an app and a task (design spec, sections 9.5 and 22.7.2), by the rule by which [find] finds none for it.
+     */
+    fun <A : InstalledApp> namesAnAppAndATask(command: PhoneCommand.OpenApp, installed: InstalledApps<A>): Boolean =
+        appAndTask(withoutEnding(command.name), among(command, installed))
+
+    /** How many words X has once polite words and "app" at its end are dropped, as [find] drops them (section 22.7.2). */
+    fun nameWords(command: PhoneCommand.OpenApp): Int = Normalizer.words(withoutEnding(command.name)).size
+
+    private fun reachable(command: PhoneCommand.OpenApp, installed: InstalledApps<*>): Boolean =
+        !command.work || installed.workProfile == WorkProfile.PRESENT
+
+    // "Open X" looks among all the apps; "open work X" among the work profile's, or, without one that Kestrel can use,
+    // among the owner's, so that the command can say why it cannot open the work app.
+    private fun <A : InstalledApp> among(command: PhoneCommand.OpenApp, installed: InstalledApps<A>): List<A> = when {
+        !command.work -> installed.apps
+        reachable(command, installed) -> installed.apps.filter { it.work }
+        else -> installed.apps.filter { !it.work }
+    }
+
+    private fun withoutEnding(name: String): String {
+```
+
+and rename the private function `private fun namesAnAppAndATask(name: String, apps: List<InstalledApp>): Boolean {` to `private fun appAndTask(name: String, apps: List<InstalledApp>): Boolean {` (its one caller is the line above).
+
+- [ ] **Step 4: Keep the Orchestrator's two calls on the command that runs**
+
+In `app/src/main/kotlin/dev/kestrel/app/orchestrator/Rules.kt`, replace:
+
+```kotlin
+        val parsed = InstantRouting.route(text, state.apps, dictating) ?: return Step(state, listOf(shown))
+```
+
+with:
+
+```kotlin
+        val parsed = InstantRouting.route(text, state.apps, dictating)?.command ?: return Step(state, listOf(shown))
+```
+
+and replace:
+
+```kotlin
+        val parsed = InstantRouting.route(text, state.apps, dictatingNow)
+```
+
+with:
+
+```kotlin
+        val parsed = InstantRouting.route(text, state.apps, dictatingNow)?.command
+```
+
+Nothing else changes in this task: a `TaskPhrase` runs as the bare speech that it is, as before.
+
+- [ ] **Step 5: Run the module's and the Orchestrator's tests**
+
+Run: `scripts\gradle.ps1 :core:commands:test :app:testDebugUnitTest --tests 'dev.kestrel.app.orchestrator.*'; scripts\gradle.ps1 --stop`
+Expected: `BUILD SUCCESSFUL`; `:core:commands` C₀ + 4 tests, all passing, among them the three new tests of `InstantRoutingTest` and the new one of `OpenAppsTest`; the Orchestrator's tests as before (`OpenRoutingTest` still sees `RunCommand(1, Command.Bare.of(text), text)` for every unnamed "open" that names no app).
+
+- [ ] **Step 6: Commit**
+
+```powershell
+git add core/commands/src/main/kotlin/dev/kestrel/commands/InstantRouting.kt core/commands/src/main/kotlin/dev/kestrel/commands/InstalledApps.kt core/commands/src/test/kotlin/dev/kestrel/commands/InstantRoutingTest.kt core/commands/src/test/kotlin/dev/kestrel/commands/OpenAppsTest.kt app/src/main/kotlin/dev/kestrel/app/orchestrator/Rules.kt
+git commit -m "commands: the routing returns a route, and an unnamed 'open' that is an app and a task or names no app in three words is a TaskPhrase (plan 8G)" -m "Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>"
+```
+
+---
+
+### Task 2: `SensitiveInput`, the three categories of private input
+
+**Files:**
+- Create: `core/safety/src/main/kotlin/dev/kestrel/safety/SensitiveInput.kt`
+- Modify: `core/safety/src/main/kotlin/dev/kestrel/safety/ContextRules.kt`
+- Test: `core/safety/src/test/kotlin/dev/kestrel/safety/SensitiveInputTest.kt`
+
+**Interfaces:**
+- Produces: `enum class SensitiveKind { PASSWORD, CREDENTIAL, DATA_SENSITIVE }`; `object SensitiveInput { fun of(element: ScreenElement): SensitiveKind?; fun credentialField(element: ScreenElement): Boolean }`. Task 3 reads `of`.
+
+Counts: `:core:safety` S₀ + 2.
+
+- [ ] **Step 1: Write the failing test**
+
+Create `core/safety/src/test/kotlin/dev/kestrel/safety/SensitiveInputTest.kt`:
+
+```kotlin
+package dev.kestrel.safety
+
+import dev.kestrel.screen.model.IntRect
+import dev.kestrel.screen.model.ScreenElement
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** The three categories of private input (design spec, sections 12.2, 13.5 and 22.7.2), which one check names. */
+class SensitiveInputTest {
+    private fun field(hint: String? = null, viewId: String? = null, password: Boolean = false, dataSensitive: Boolean = false, editable: Boolean = true) =
+        ScreenElement(
+            key = "field", windowId = 1, bounds = IntRect(0, 0, 100, 40), editable = editable, focused = true, hint = hint,
+            viewId = viewId, password = password, dataSensitive = dataSensitive,
+        )
+
+    @Test
+    fun aPasswordACredentialsFieldByItsNamesAndADataSensitiveElementAreEachTheirKind() {
+        assertEquals(SensitiveKind.PASSWORD, SensitiveInput.of(field(hint = "Name", password = true)))
+        for (named in listOf(field(hint = "Card number"), field(hint = "CVV"), field(hint = "PIN"), field(viewId = "com.bank:id/otp_code"), field(hint = "Lozinka"))) {
+            assertEquals(SensitiveKind.CREDENTIAL, SensitiveInput.of(named))
+        }
+        assertEquals(SensitiveKind.DATA_SENSITIVE, SensitiveInput.of(field(hint = "Note", dataSensitive = true)))
+        assertEquals(SensitiveKind.DATA_SENSITIVE, SensitiveInput.of(field(dataSensitive = true, editable = false)))
+        assertNull(SensitiveInput.of(field(hint = "Message")))
+        // A button that names a code is no field of the credentials category.
+        assertNull(SensitiveInput.of(field(hint = "Send code", editable = false)))
+    }
+
+    @Test
+    fun theSafetyChecksCredentialsFieldsAreTheSameFields() {
+        assertTrue(SensitiveInput.credentialField(field(hint = "Card number")))
+        assertTrue(SensitiveInput.credentialField(field(password = true)))
+        assertFalse(SensitiveInput.credentialField(field(hint = "Note", dataSensitive = true)))
+        assertFalse(SensitiveInput.credentialField(field(hint = "Message")))
+    }
+}
+```
+
+- [ ] **Step 2: Run it, and see it fail**
+
+Run: `scripts\gradle.ps1 :core:safety:test --tests dev.kestrel.safety.SensitiveInputTest; scripts\gradle.ps1 --stop`
+Expected: the compilation fails with `Unresolved reference 'SensitiveInput'` and `'SensitiveKind'`.
+
+- [ ] **Step 3: Write `SensitiveInput`, and let `ContextRules` read it**
+
+Create `core/safety/src/main/kotlin/dev/kestrel/safety/SensitiveInput.kt`:
+
+```kotlin
+package dev.kestrel.safety
+
+import dev.kestrel.screen.model.ScreenElement
+import dev.kestrel.screen.model.ScreenTree
+
+/** The kinds of private input (design spec, sections 12.2, 13.5 and 22.7.2). */
+enum class SensitiveKind { PASSWORD, CREDENTIAL, DATA_SENSITIVE }
+
+/**
+ * The one definition of private input (design spec, section 22.7.2): a password field; a field that section 12.2 puts in
+ * the credentials category by its names (a code, PIN, password, card number, CVV or CVC field, in English and Serbian, as
+ * whole words of its label, hint, description or view ID); and an element that marks itself as data-sensitive. The
+ * safety check's credentials rule reads the first two ([credentialField]); `privateInput` in `:app` reads all three.
+ */
+object SensitiveInput {
+    private val CREDENTIAL_WORDS = setOf("code", "otp", "pin", "kod", "sifra", "lozinka", "password", "card number", "cvv", "cvc")
+
+    /** The kind of private input that [element] is, or null. */
+    fun of(element: ScreenElement): SensitiveKind? = when {
+        element.password -> SensitiveKind.PASSWORD
+        element.editable && namedForCredentials(element) -> SensitiveKind.CREDENTIAL
+        element.dataSensitive -> SensitiveKind.DATA_SENSITIVE
+        else -> null
+    }
+
+    /** Whether [element] is a field of the credentials category: a password field, or a field named for one. */
+    fun credentialField(element: ScreenElement): Boolean =
+        element.password || (element.editable && namedForCredentials(element))
+
+    private fun namedForCredentials(element: ScreenElement): Boolean =
+        listOf(element.label, element.hint, element.contentDescription, ScreenTree.idName(element.viewId)?.replace('_', ' '))
+            .any { LabelWords.holdsWord(it, CREDENTIAL_WORDS) }
+}
+```
+
+In `ContextRules.kt`, delete the line:
+
+```kotlin
+    private val CREDENTIAL_WORDS = setOf("code", "otp", "pin", "kod", "sifra", "lozinka", "password", "card number", "cvv", "cvc")
+```
+
+and replace:
+
+```kotlin
+        val element = snapshot.elements[index]
+        if (element.password) return true
+        val names = listOf(element.label, element.hint, element.contentDescription, ScreenTree.idName(element.viewId)?.replace('_', ' '))
+        if (element.editable && names.any { LabelWords.holdsWord(it, CREDENTIAL_WORDS) }) return true
+        val inWindow = snapshot.elements.filter { it.windowId == element.windowId }
+```
+
+with:
+
+```kotlin
+        val element = snapshot.elements[index]
+        // The fields of the category are the ones that privateInput names too (section 22.7.2).
+        if (SensitiveInput.credentialField(element)) return true
+        val inWindow = snapshot.elements.filter { it.windowId == element.windowId }
+```
+
+- [ ] **Step 4: Run the module's tests**
+
+Run: `scripts\gradle.ps1 :core:safety:test; scripts\gradle.ps1 --stop`
+Expected: `BUILD SUCCESSFUL`, S₀ + 2 tests, all passing; `ContextRulesTest`'s credentials cases as before.
+
+- [ ] **Step 5: Commit**
+
+```powershell
+git add core/safety/src/main/kotlin/dev/kestrel/safety/SensitiveInput.kt core/safety/src/main/kotlin/dev/kestrel/safety/ContextRules.kt core/safety/src/test/kotlin/dev/kestrel/safety/SensitiveInputTest.kt
+git commit -m "safety: one definition of private input, a password, a credentials field by its names or a data-sensitive element, which the credentials rule reads (plan 8G)" -m "Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>"
+```
+
+---
+
+### Task 3: One read of the focus per event, and `privateInput` widened
+
+**Files:**
+- Create: `app/src/main/kotlin/dev/kestrel/app/orchestrator/InputFocus.kt`, `app/src/main/kotlin/dev/kestrel/app/commands/FocusReading.kt`
+- Modify: `app/src/main/kotlin/dev/kestrel/app/orchestrator/Rules.kt`, `app/src/main/kotlin/dev/kestrel/app/orchestrator/Orchestrator.kt`, `app/src/main/kotlin/dev/kestrel/app/commands/CommandRunner.kt`, `app/src/main/kotlin/dev/kestrel/app/commands/InstantCommands.kt`, `app/src/main/kotlin/dev/kestrel/app/commands/TextCommands.kt`, `app/src/main/kotlin/dev/kestrel/app/listen/Listening.kt`
+- Test: `app/src/test/kotlin/dev/kestrel/app/commands/FocusReadingTest.kt` (new), `app/src/test/kotlin/dev/kestrel/app/listen/ListeningTest.kt`, `app/src/test/kotlin/dev/kestrel/app/orchestrator/OpenRoutingTest.kt`, `app/src/androidTest/kotlin/dev/kestrel/app/commands/TextCommandsTest.kt`
+
+**Interfaces:**
+- Consumes: `SensitiveInput`, `SensitiveKind` (Task 2).
+- Produces: `data class InputFocus(privateInput: SensitiveKind?, dictating: Boolean, typing: Boolean, front: String?)` with `InputFocus.NONE`; `class InputReading(dictates: (String) -> Boolean, focus: () -> InputFocus)` with `InputReading.NONE`; `Rules.next(state, event, input: InputReading = InputReading.NONE)`; `Orchestrator(…, input: InputReading = InputReading.NONE)`; `CommandRunner.focus(): InputFocus` in place of `privateInput()`; `FocusReading.of(snapshot, editing, typingPassword)`; `ListeningTexts.PRIVATE_FIELD`. Task 4 reads them.
+
+Counts: `:app` JVM A₀ + 4 (FocusReadingTest 3, ListeningTest + 1).
+
+- [ ] **Step 1: Write the failing tests**
+
+Create `app/src/test/kotlin/dev/kestrel/app/commands/FocusReadingTest.kt`:
+
+```kotlin
+package dev.kestrel.app.commands
+
+import dev.kestrel.app.orchestrator.InputFocus
+import dev.kestrel.safety.SensitiveKind
+import dev.kestrel.screen.model.IntRect
+import dev.kestrel.screen.model.ScreenElement
+import dev.kestrel.screen.model.ScreenSnapshot
+import dev.kestrel.screen.model.WindowKind
+import dev.kestrel.screen.model.WindowSummary
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Test
+
+/** What has the focus, from a snapshot (design spec, sections 9.7, 13.5 and 22.7.2), as the Orchestrator reads it per event. */
+class FocusReadingTest {
+    private val app = WindowSummary(1, WindowKind.APPLICATION, "com.example.mail", bounds = IntRect(0, 0, 1080, 2000), active = true, focused = true)
+    private val keyboard = WindowSummary(2, WindowKind.INPUT_METHOD, "com.example.keyboard", bounds = IntRect(0, 1200, 1080, 2000), layer = 1)
+
+    private fun element(key: String, editable: Boolean = true, focused: Boolean = false, hint: String? = null, password: Boolean = false, dataSensitive: Boolean = false) =
+        ScreenElement(
+            key = key, windowId = 1, packageName = "com.example.mail", bounds = IntRect(0, 100, 1080, 200), editable = editable,
+            enabled = true, focused = focused, hint = hint, password = password, dataSensitive = dataSensitive,
+        )
+
+    private fun snapshot(vararg elements: ScreenElement, keyboardShows: Boolean = false) =
+        ScreenSnapshot(0, listOfNotNull(app, keyboard.takeIf { keyboardShows }), elements.toList())
+
+    private fun read(snapshot: ScreenSnapshot, editing: EditingState = EditingState(), typingPassword: Boolean = false) =
+        FocusReading.of(snapshot, editing) { typingPassword }
+
+    @Test
+    fun aFocusedFieldOfEachSensitiveKindIsPrivateInputWithOrWithoutTheKeyboard() {
+        assertEquals(SensitiveKind.PASSWORD, read(snapshot(element("p", focused = true, password = true))).privateInput)
+        assertEquals(SensitiveKind.PASSWORD, read(snapshot(element("p", focused = true)), typingPassword = true).privateInput)
+        assertEquals(SensitiveKind.CREDENTIAL, read(snapshot(element("c", focused = true, hint = "Card number"), keyboardShows = true)).privateInput)
+        assertEquals(SensitiveKind.DATA_SENSITIVE, read(snapshot(element("d", focused = true, dataSensitive = true))).privateInput)
+        assertEquals(SensitiveKind.DATA_SENSITIVE, read(snapshot(element("v", editable = false, focused = true, dataSensitive = true))).privateInput)
+        // A sensitive field without the focus is no private input.
+        assertEquals(null, read(snapshot(element("p", password = true), element("m", focused = true, hint = "Message"))).privateInput)
+    }
+
+    @Test
+    fun dictationTypingAndTheAppInFrontAreRead() {
+        val focused = read(snapshot(element("m", focused = true, hint = "Message"), keyboardShows = true))
+        assertEquals(InputFocus(privateInput = null, dictating = true, typing = true, front = "com.example.mail"), focused)
+
+        val stopped = EditingState().apply { stop(element("m", focused = true, hint = "Message")) }
+        val hidden = read(snapshot(element("m", focused = true, hint = "Message")), editing = stopped)
+        assertEquals(InputFocus(dictating = false, typing = false, front = "com.example.mail"), hidden)
+
+        assertEquals(InputFocus(front = "com.example.mail"), read(snapshot(element("b", editable = false))))
+    }
+
+    @Test
+    fun theTextFormNamesNoApp() {
+        assertFalse(read(snapshot()).toString().contains("example"))
+    }
+}
+```
+
+In `ListeningTest.kt`, in the class `FakeRunner`, replace:
+
+```kotlin
+        var password = false
+        var dictating = false
+```
+
+with:
+
+```kotlin
+        var focus = InputFocus.NONE
+        var dictating = false
+```
+
+and replace:
+
+```kotlin
+        override fun privateInput() = password
+```
+
+with:
+
+```kotlin
+        override fun focus() = focus
+```
+
+In the test `whileAPasswordFieldHasTheFocusTheBarHidesWhatKestrelHeard`, replace `runner.password = true` with `runner.focus = InputFocus(privateInput = SensitiveKind.PASSWORD)`, and after that test add:
+
+```kotlin
+    // Design spec, sections 13.5 and 22.7.2: a credentials field and a data-sensitive element hide what Kestrel heard too.
+    @Test
+    fun whileACredentialsOrDataSensitiveFieldHasTheFocusTheBarSaysThatItIsPrivate() = runTest {
+        val listening = listeningWithSession()
+        runner.focus = InputFocus(privateInput = SensitiveKind.CREDENTIAL)
+
+        listening.send(Event.Heard("four two four two", named = false))
+        runCurrent()
+        runner.focus = InputFocus(privateInput = SensitiveKind.DATA_SENSITIVE)
+        listening.send(Event.Heard("my note", named = false))
+        runCurrent()
+
+        assertEquals(listOf(ListeningTexts.LISTENING, ListeningTexts.PRIVATE_FIELD, ListeningTexts.PRIVATE_FIELD), shown)
+    }
+```
+
+Add the imports `dev.kestrel.app.orchestrator.InputFocus` and `dev.kestrel.safety.SensitiveKind` to `ListeningTest.kt` in their sorted places. Search the file for every other `runner.password` and replace it in the same way (`Select-String app\src\test\kotlin\dev\kestrel\app\listen\ListeningTest.kt -Pattern 'runner\.password'` must find none afterwards).
+
+In `OpenRoutingTest.kt`, replace both:
+
+```kotlin
+            Rules.next(listening, heard("Open G mail")) { true }.effects.last(),
+```
+
+and:
+
+```kotlin
+            Rules.next(listening, heard("Open Gmail")) { true }.effects.last(),
+```
+
+with the same lines whose `{ true }` is `, InputReading(dictates = { true }))` inside the call: `Rules.next(listening, heard("Open G mail"), InputReading(dictates = { true })).effects.last(),` and `Rules.next(listening, heard("Open Gmail"), InputReading(dictates = { true })).effects.last(),`.
+
+In `app/src/androidTest/kotlin/dev/kestrel/app/commands/TextCommandsTest.kt`, replace each of the three:
+
+```kotlin
+CommandTests.graph.commands.privateInput()
+```
+
+with:
+
+```kotlin
+CommandTests.graph.commands.focus().privateInput != null
+```
+
+- [ ] **Step 2: Run them, and see them fail**
+
+Run: `scripts\gradle.ps1 :app:testDebugUnitTest --tests dev.kestrel.app.commands.FocusReadingTest --tests dev.kestrel.app.listen.ListeningTest --tests dev.kestrel.app.orchestrator.OpenRoutingTest; scripts\gradle.ps1 --stop`
+Expected: the compilation fails with `Unresolved reference 'InputFocus'`, `'FocusReading'`, `'InputReading'` and `'PRIVATE_FIELD'`.
+
+- [ ] **Step 3: Write `InputFocus` and `InputReading`**
+
+Create `app/src/main/kotlin/dev/kestrel/app/orchestrator/InputFocus.kt`:
+
+```kotlin
+package dev.kestrel.app.orchestrator
+
+import dev.kestrel.safety.SensitiveKind
+
+/**
+ * What has the focus on the screen as the Orchestrator handles an event, from the screen layer's newest snapshot (design
+ * spec, sections 9.7, 13.5 and 22.7.2): [privateInput], the kind of sensitive field or element that has the focus, or
+ * null (Kestrel's one check `privateInput`); whether dictation is on for the focused field ([dictating]), also in a phone
+ * number field; whether a text field has the focus while the keyboard shows ([typing]); and the app in front ([front]), by
+ * its package, or null. Its text form never names the app.
+ */
+data class InputFocus(
+    val privateInput: SensitiveKind? = null,
+    val dictating: Boolean = false,
+    val typing: Boolean = false,
+    val front: String? = null,
+) {
+    override fun toString() = "InputFocus(privateInput=$privateInput, dictating=$dictating, typing=$typing, front=${front != null})"
+
+    companion object {
+        val NONE = InputFocus()
+    }
+}
+
+/**
+ * What the Rules read of the owner's input as they handle an event, from the newest snapshot and without a binder call,
+ * so that they keep no copy of the executor's state (design spec, sections 9.5 and 22.7.2): whether dictation would type
+ * the words that it gets into the focused field ([dictates], the routing's rule of section 9.5), and what has the focus
+ * ([focus]). Each is read only where a rule needs it.
+ */
+class InputReading(
+    val dictates: (String) -> Boolean = { false },
+    val focus: () -> InputFocus = { InputFocus.NONE },
+) {
+    companion object {
+        val NONE = InputReading()
+    }
+}
+```
+
+- [ ] **Step 4: Thread `input` through the rules**
+
+In `Rules.kt`, replace:
+
+```kotlin
+    /**
+     * The step for [event] in [state]. [dictates] says whether dictation would type the words that it gets into the
+     * focused field as the Orchestrator handles [event], by the rule by which the instant commands' text part types, from
+     * the newest snapshot; the routing of a transcript reads it (section 9.5), so that the Rules keep no copy of the
+     * executor's state.
+     */
+    fun next(state: State, event: Event, dictates: (String) -> Boolean = { false }): Step =
+        countStops(
+            event,
+            switchVoices(state, silenceTimer(state, event, endLateAnswers(endFollowUp(state, withoutFollowUp(state, react(state, event, dictates)))))),
+        )
+```
+
+with:
+
+```kotlin
+    /**
+     * The step for [event] in [state]. [input] reads, as the Orchestrator handles [event], whether dictation would type the
+     * words that it gets into the focused field, by the rule by which the instant commands' text part types, and what has
+     * the focus, both from the newest snapshot; the routing of a transcript reads the first (section 9.5), so that the
+     * Rules keep no copy of the executor's state.
+     */
+    fun next(state: State, event: Event, input: InputReading = InputReading.NONE): Step =
+        countStops(
+            event,
+            switchVoices(state, silenceTimer(state, event, endLateAnswers(endFollowUp(state, withoutFollowUp(state, react(state, event, input)))))),
+        )
+```
+
+Then, in the rest of `Rules.kt`, make these replacements, each in every place where it occurs:
+
+| Text | Replacement | Occurrences |
+|---|---|---|
+| `dictates: (String) -> Boolean` (a parameter of a private function) | `input: InputReading` | 11 |
+| `, dictates)` and `, dictates,` (an argument) | `, input)` and `, input,` | 25 |
+| `command(state, event.text.trim(), dictates(event.text.trim()), shown, spokeAt)` | `command(state, event.text.trim(), input, shown, spokeAt)` | 1 |
+| `is Request.Other -> command(state, request.text, dictates(request.text), shown, spokeAt)` | `is Request.Other -> command(state, request.text, input, shown, spokeAt)` | 1 |
+| `return busy(counted, request.text, dictates(request.text), shown)` | `return busy(counted, request.text, input, shown)` | 1 |
+
+and replace the three functions `command`, `startCommand` and `busy` as follows. Replace:
+
+```kotlin
+    private fun command(state: State, text: String, dictating: Boolean, shown: Effect, spokeAt: Long?): Step {
+```
+
+with:
+
+```kotlin
+    private fun command(state: State, text: String, input: InputReading, shown: Effect, spokeAt: Long?): Step {
+```
+
+and its last line `return startCommand(fresh, text, dictating, shown, spokeAt)` with `return startCommand(fresh, text, input, shown, spokeAt)`; replace:
+
+```kotlin
+    private fun startCommand(state: State, text: String, dictating: Boolean, shown: Effect, spokeAt: Long?): Step {
+        val parsed = InstantRouting.route(text, state.apps, dictating)?.command ?: return Step(state, listOf(shown))
+```
+
+with:
+
+```kotlin
+    private fun startCommand(state: State, text: String, input: InputReading, shown: Effect, spokeAt: Long?): Step {
+        val parsed = InstantRouting.route(text, state.apps, input.dictates(text))?.command ?: return Step(state, listOf(shown))
+```
+
+and replace:
+
+```kotlin
+    private fun busy(state: State, text: String, dictatingNow: Boolean, shown: Effect): Step {
+        val parsed = InstantRouting.route(text, state.apps, dictatingNow)?.command
+```
+
+with:
+
+```kotlin
+    private fun busy(state: State, text: String, input: InputReading, shown: Effect): Step {
+        val parsed = InstantRouting.route(text, state.apps, input.dictates(text))?.command
+```
+
+Check: `Select-String app\src\main\kotlin\dev\kestrel\app\orchestrator\Rules.kt -Pattern '\bdictates\b|dictatingNow|dictating: Boolean'` finds only `input.dictates(` twice and the comment `the owner dictates` of the `recognition` property.
+
+- [ ] **Step 5: The Orchestrator takes the reading**
+
+In `Orchestrator.kt`, replace:
+
+```kotlin
+ * step's effects run; the debug hooks of plan 4D read it, and a failure in it goes to [onError]. [dictates] says, as an
+ * event is handled, whether dictation would type the words that it gets into the focused field, which the routing of a
+ * transcript reads (section 9.5); it runs on the Orchestrator's coroutine, so it must return quickly and must not throw.
+```
+
+with:
+
+```kotlin
+ * step's effects run; the debug hooks of plan 4D read it, and a failure in it goes to [onError]. [input] reads, as an
+ * event is handled, whether dictation would type the words that it gets into the focused field, which the routing of a
+ * transcript reads (section 9.5), and what has the focus (section 22.7.2); it runs on the Orchestrator's coroutine, so it
+ * must return quickly and must not throw.
+```
+
+replace `    private val dictates: (String) -> Boolean = { false },` with `    private val input: InputReading = InputReading.NONE,`, and replace `        val step = Rules.next(before, event, dictates)` with `        val step = Rules.next(before, event, input)`.
+
+- [ ] **Step 6: `FocusReading`, and `focus()` in place of `privateInput()`**
+
+Create `app/src/main/kotlin/dev/kestrel/app/commands/FocusReading.kt`:
+
+```kotlin
+package dev.kestrel.app.commands
+
+import dev.kestrel.app.orchestrator.InputFocus
+import dev.kestrel.safety.SensitiveInput
+import dev.kestrel.safety.SensitiveKind
+import dev.kestrel.screen.model.ScreenElement
+import dev.kestrel.screen.model.ScreenSnapshot
+import dev.kestrel.screen.model.ScreenTree
+
+/**
+ * What has the focus in a snapshot (design spec, sections 9.7, 13.5 and 22.7.2), as a pure function, so that JVM tests
+ * check it on made-up snapshots. `privateInput`, Kestrel's one check of private input: the focused text field holds a
+ * password, by its node, by [EditingState]'s memory of a field that showed its password, or because the input that its
+ * app started last has a password's type ([typingPassword], for the field's package); or it is a field of the credentials
+ * category by its names; or the focused element marks itself as data-sensitive ([SensitiveInput]). Dictation is read
+ * without changing [editing]'s state.
+ */
+internal object FocusReading {
+    fun of(snapshot: ScreenSnapshot, editing: EditingState, typingPassword: (String?) -> Boolean): InputFocus {
+        val field = TextFields.focused(snapshot)
+        return InputFocus(
+            privateInput = privateInput(snapshot, field, editing, typingPassword),
+            dictating = editing.dictatingField(snapshot) != null,
+            typing = field != null && TextFields.keyboardShows(snapshot),
+            front = ScreenTree.frontWindow(snapshot)?.packageName,
+        )
+    }
+
+    private fun privateInput(snapshot: ScreenSnapshot, field: ScreenElement?, editing: EditingState, typingPassword: (String?) -> Boolean): SensitiveKind? {
+        if (field != null && editing.hides(field, typingPassword(field.packageName))) return SensitiveKind.PASSWORD
+        field?.let(SensitiveInput::of)?.let { return it }
+        return snapshot.elements.firstOrNull { it.focused && it.dataSensitive }?.let { SensitiveKind.DATA_SENSITIVE }
+    }
+}
+```
+
+In `CommandRunner.kt`, add `import dev.kestrel.app.orchestrator.InputFocus` after `import dev.kestrel.app.settings.SettingsPage`, and replace:
+
+```kotlin
+    /**
+     * Whether a password field has the focus, so that the feedback bar must not show what Kestrel heard (section 13.5).
+     * The controller's thread calls it before each transcript is shown, so it makes no binder call.
+     */
+    fun privateInput(): Boolean
+
+    /**
+     * Whether dictation would type [spoken] into the focused field (design spec, sections 9.5 and 9.7), by the rule by
+     * which it types, from the newest snapshot, as [privateInput] reads it; the routing of each transcript reads it, and
+     * it makes no binder call.
+     */
+    fun dictates(spoken: String): Boolean
+```
+
+with:
+
+```kotlin
+    /**
+     * What has the focus, from the newest snapshot (design spec, sections 9.7, 13.5 and 22.7.2): above all
+     * `privateInput`, the one check by which the feedback bar never shows what Kestrel heard and no "Ask Kestrel?" offer
+     * stands. The controller's thread calls it as the Orchestrator handles each event and before each transcript is shown,
+     * so it makes no binder call.
+     */
+    fun focus(): InputFocus
+
+    /**
+     * Whether dictation would type [spoken] into the focused field (design spec, sections 9.5 and 9.7), by the rule by
+     * which it types, from the newest snapshot, as [focus] reads it; the routing of each transcript reads it, and it makes
+     * no binder call.
+     */
+    fun dictates(spoken: String): Boolean
+```
+
+and replace:
+
+```kotlin
+    /** Whether a password field has the focus, as [CommandRunner.privateInput] asks; it makes no binder call. */
+    fun privateInput(): Boolean = false
+```
+
+with:
+
+```kotlin
+    /** What has the focus, as [CommandRunner.focus] asks; only the text part knows, and it makes no binder call. */
+    fun focus(): InputFocus = InputFocus.NONE
+```
+
+In `InstantCommands.kt`, add `import dev.kestrel.app.orchestrator.InputFocus` in its sorted place and replace:
+
+```kotlin
+    override fun privateInput(): Boolean = text.privateInput() || phone.privateInput() || screen.privateInput()
+```
+
+with:
+
+```kotlin
+    override fun focus(): InputFocus = text.focus()
+```
+
+In `TextCommands.kt`, add `import dev.kestrel.app.orchestrator.InputFocus` in its sorted place and replace:
+
+```kotlin
+    // The controller's thread asks before it shows each transcript, so this reads only the newest snapshot that was
+    // built and what Kestrel's input method holds, never the screen (design D2). A password that already shows has lost
+    // its node's flag, but its input keeps the password's type.
+    override fun privateInput(): Boolean {
+        val screen = environment.screen() ?: return false
+        val snapshot = screen.snapshots.latest()?.snapshot ?: return false
+        val field = TextFields.focused(snapshot) ?: return false
+        return editing.hides(field, screen.text.typingPassword(field.packageName))
+    }
+```
+
+with:
+
+```kotlin
+    // The controller's thread asks as the Orchestrator handles each event and before it shows each transcript, so this
+    // reads only the newest snapshot that was built and what Kestrel's input method holds, never the screen (design D2).
+    // A password that already shows has lost its node's flag, but its input keeps the password's type.
+    override fun focus(): InputFocus {
+        val screen = environment.screen() ?: return InputFocus.NONE
+        val snapshot = screen.snapshots.latest()?.snapshot ?: return InputFocus.NONE
+        return FocusReading.of(snapshot, editing, screen.text::typingPassword)
+    }
+```
+
+and replace the comment `// As privateInput, from the newest snapshot that was built and what Kestrel's input method holds, for the routing of` with `// As focus(), from the newest snapshot that was built and what Kestrel's input method holds, for the routing of`.
+
+- [ ] **Step 7: Listening reads the focus, and the bar names the private field**
+
+In `Listening.kt`, in `ListeningTexts`, after `    const val PRIVATE_INPUT = "Typing in a password field."` add:
+
+```kotlin
+
+    /** A field of the credentials category or a data-sensitive element has the focus (sections 13.5 and 22.7.2). */
+    const val PRIVATE_FIELD = "Typing in a private field."
+```
+
+replace `        dictates = ::dictates,` (in the Orchestrator's construction) with `        input = InputReading(::dictates, ::focus),`, and after the function `dictates` (which ends with `        false\n    }` after `report("Checking for dictation", e)`) add:
+
+```kotlin
+
+    // What has the focus, as the Orchestrator handles each event (section 22.7.2), read as dictates is.
+    private fun focus(): InputFocus = try {
+        commands.focus()
+    } catch (e: Exception) {
+        report("Reading the focus", e)
+        InputFocus.NONE
+    }
+```
+
+replace:
+
+```kotlin
+        // Section 13.5: while a password field has the focus, the bar never shows what Kestrel heard.
+        is Feedback.Heard -> if (privateInput()) ListeningTexts.PRIVATE_INPUT else feedback.text
+```
+
+with:
+
+```kotlin
+        // Sections 13.5 and 22.7.2: while privateInput is true, the bar never shows what Kestrel heard.
+        is Feedback.Heard -> when (privateInput()) {
+            null -> feedback.text
+            SensitiveKind.PASSWORD -> ListeningTexts.PRIVATE_INPUT
+            SensitiveKind.CREDENTIAL, SensitiveKind.DATA_SENSITIVE -> ListeningTexts.PRIVATE_FIELD
+        }
+```
+
+and replace:
+
+```kotlin
+    private fun privateInput(): Boolean = try {
+        commands.privateInput()
+    } catch (e: Exception) {
+        report("Checking for a password field", e)
+        false
+    }
+```
+
+with:
+
+```kotlin
+    // Kestrel's one check of private input (sections 13.5 and 22.7.2), from what has the focus.
+    private fun privateInput(): SensitiveKind? = focus().privateInput
+```
+
+Add the imports `dev.kestrel.app.orchestrator.InputFocus`, `dev.kestrel.app.orchestrator.InputReading` and `dev.kestrel.safety.SensitiveKind` to `Listening.kt` in their sorted places.
+
+- [ ] **Step 8: Run `:app`'s JVM tests and build the device tests**
+
+Run: `scripts\gradle.ps1 :app:testDebugUnitTest :app:assembleDebugAndroidTest; scripts\gradle.ps1 --stop`
+Expected: `BUILD SUCCESSFUL`; A₀ + 4 tests, all passing, among them `FocusReadingTest`'s three and `ListeningTest#whileACredentialsOrDataSensitiveFieldHasTheFocusTheBarSaysThatItIsPrivate`; the device tests compile.
+
+- [ ] **Step 9: Commit**
+
+```powershell
+git add app/src/main/kotlin/dev/kestrel/app/orchestrator/InputFocus.kt app/src/main/kotlin/dev/kestrel/app/commands/FocusReading.kt app/src/main/kotlin/dev/kestrel/app/orchestrator/Rules.kt app/src/main/kotlin/dev/kestrel/app/orchestrator/Orchestrator.kt app/src/main/kotlin/dev/kestrel/app/commands/CommandRunner.kt app/src/main/kotlin/dev/kestrel/app/commands/InstantCommands.kt app/src/main/kotlin/dev/kestrel/app/commands/TextCommands.kt app/src/main/kotlin/dev/kestrel/app/listen/Listening.kt app/src/test/kotlin/dev/kestrel/app/commands/FocusReadingTest.kt app/src/test/kotlin/dev/kestrel/app/listen/ListeningTest.kt app/src/test/kotlin/dev/kestrel/app/orchestrator/OpenRoutingTest.kt app/src/androidTest/kotlin/dev/kestrel/app/commands/TextCommandsTest.kt
+git commit -m "app: the Orchestrator reads what has the focus once per event, and privateInput names passwords, credentials fields and data-sensitive elements (plan 8G)" -m "Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>"
+```
+
+---
+
+### Task 4: The offer in the Orchestrator's rules, and Listening's part of it
+
+**Files:**
+- Create: `app/src/main/kotlin/dev/kestrel/app/orchestrator/OfferRules.kt`, `app/src/main/kotlin/dev/kestrel/app/orchestrator/OfferAnswers.kt`, `app/src/main/kotlin/dev/kestrel/app/listen/OfferCards.kt`
+- Modify: `app/src/main/kotlin/dev/kestrel/app/orchestrator/Rules.kt`, `app/src/main/kotlin/dev/kestrel/app/orchestrator/Orchestrator.kt`, `app/src/main/kotlin/dev/kestrel/app/listen/Listening.kt`, `app/src/main/kotlin/dev/kestrel/app/listen/ListeningOptions.kt`, `app/src/main/kotlin/dev/kestrel/app/listen/OwnedBar.kt`, `core/safety/src/main/kotlin/dev/kestrel/safety/AgentFreeApps.kt`
+- Test: `app/src/test/kotlin/dev/kestrel/app/orchestrator/OfferRulesTest.kt` (new), `app/src/test/kotlin/dev/kestrel/app/orchestrator/OfferAnswersTest.kt` (new), `app/src/test/kotlin/dev/kestrel/app/orchestrator/OrchestratorTest.kt`, `app/src/test/kotlin/dev/kestrel/app/listen/ListeningTest.kt`
+
+**Interfaces:**
+- Consumes: `Route`, `TaskPhrase` (Task 1); `InputFocus`, `InputReading`, `SensitiveKind` (Tasks 2 and 3).
+- Produces: `Work.OFFERING`; `State.offerToAsk`, `agentFree`, `otherAudio`, `offers`, `offer`, `candidate`, `offerPause`; `Offer`, `OfferNote`, `OfferBar`, `OfferExclusion`; `Event.OfferTimedOut`, `OfferAnswered`, `OfferTouched`, `OfferPauseEnded`, `ScreenSettled`, `OtherAudio`, `AgentFree`, and `Event.Options.offerToAsk`; `Feedback.Offer`; `Effect.ShowOffer`, `EndOffer`, `NoteOffer`, `TimeOffer`, `TimeOfferPause`; `OfferRules.MILLIS` and `PAUSE_MILLIS`; the port `OfferCards` with `OfferCards.NONE`; `Listening(…, offers, noteOffer)`; `ListeningOptions.offerToAsk`; `BarOwner.Offer`; `ListeningTexts.offer`; `AgentFreeApps.packages`. Tasks 5 to 9 read them.
+
+Counts: `:app` JVM A₀ + 4 + 22 (OfferRulesTest 17, OfferAnswersTest 2, OrchestratorTest + 1, ListeningTest + 2).
+
+- [ ] **Step 1: Write the failing tests**
+
+Create `app/src/test/kotlin/dev/kestrel/app/orchestrator/OfferAnswersTest.kt`:
+
+```kotlin
+package dev.kestrel.app.orchestrator
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+/** The answers to the "Ask Kestrel?" offer (design spec, section 22.7.2), with the name as section 8.3 reads it. */
+class OfferAnswersTest {
+    private fun read(text: String) = OfferAnswers.read(text, checkNotNull(Requests.read(text, spotted = false)))
+
+    @Test
+    fun theNameAcceptsAndAnUnnamedYesOnlyAsksForIt() {
+        for (said in listOf("Kestrel, yes.", "Kestrel, ask.", "Kestrel, yes please", "Kestral, ask")) {
+            assertEquals(said, OfferAnswer.ACCEPT, read(said))
+        }
+        for (said in listOf("Yes.", "Ask.", "Yes please.", "Do it.", "Go ahead.", "OK, yes")) {
+            assertEquals(said, OfferAnswer.NEEDS_NAME, read(said))
+        }
+    }
+
+    @Test
+    fun noDismissCancelAndStopEndItWithOrWithoutTheNameAndOtherWordsAreNoAnswer() {
+        for (said in listOf("No.", "No thanks.", "No, thank you.", "Dismiss.", "Cancel.", "Stop.", "Kestrel, no.", "Kestrel, stop.")) {
+            assertEquals(said, OfferAnswer.DISMISS, read(said))
+        }
+        for (said in listOf("Kestrel, go ahead.", "Kestrel.", "Yes, Kestrel.", "Open the weather.", "Kestrel, open the weather.")) {
+            assertNull(said, read(said))
+        }
+    }
+}
+```
+
+Create `app/src/test/kotlin/dev/kestrel/app/orchestrator/OfferRulesTest.kt`:
+
+```kotlin
+package dev.kestrel.app.orchestrator
+
+import dev.kestrel.commands.Command
+import dev.kestrel.commands.CommandResult
+import dev.kestrel.commands.InstalledApp
+import dev.kestrel.commands.InstalledApps
+import dev.kestrel.commands.Outcome
+import dev.kestrel.commands.TaskPhrase
+import dev.kestrel.commands.WorkProfile
+import dev.kestrel.conversation.channel.QuestionKind
+import dev.kestrel.conversation.model.GoalPhase
+import dev.kestrel.conversation.model.InputIntent
+import dev.kestrel.safety.SensitiveKind
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * The "Ask Kestrel?" offer in the Orchestrator's rules (design spec, section 22.7.2): its trigger, every exclusion and its
+ * three checks, every way in which it ends, the 10 s pause, the named acceptance as a spoken command, and that no text
+ * form shows its words.
+ */
+class OfferRulesTest {
+    private data class App(override val label: String, override val work: Boolean = false) : InstalledApp
+
+    private val listening = State(mode = Mode.LISTENING, apps = InstalledApps(listOf(App("Gmail"), App("Clock")), WorkProfile.ABSENT))
+    private val phrase = "Open Gmail and find emails from Turkish Airlines"
+    private val offer = Offer(1, TaskPhrase(Command.Bare.of(phrase), TaskPhrase.Kind.APP_AND_TASK))
+
+    private fun heard(text: String, named: Boolean = false) = Event.Heard(text, named = named)
+
+    private fun next(state: State, event: Event, focus: InputFocus = InputFocus.NONE) =
+        Rules.next(state, event, InputReading(focus = { focus }))
+
+    private fun ignored(command: Int) = Event.CommandEnded(command, CommandResult(Outcome.IGNORED))
+
+    // The phrase, routed and run as bare speech that acted on nothing: the offer stands, unless an exclusion holds.
+    private fun offered(state: State = listening, text: String = phrase, focus: InputFocus = InputFocus.NONE): Step {
+        val routed = next(state, heard(text), focus)
+        return next(routed.state, ignored(routed.state.command), focus)
+    }
+
+    private val standing: State get() = offered().state
+
+    private fun assertEnded(name: String, step: Step, note: OfferNote) {
+        assertNull(name, step.state.offer)
+        assertTrue(name, Effect.EndOffer(1) in step.effects)
+        assertTrue(name, Effect.NoteOffer(note) in step.effects)
+        assertFalse(name, step.effects.any { it is Effect.Converse })
+    }
+
+    @Test
+    fun aTaskPhraseRunsAsBareSpeechAndTheOfferShowsWhenItActedOnNothing() {
+        val routed = next(listening, heard(phrase))
+        assertEquals(Effect.RunCommand(1, Command.Bare.of(phrase), phrase), routed.effects.last())
+        assertEquals(offer.phrase, routed.state.candidate)
+
+        val step = next(routed.state, ignored(1))
+
+        assertEquals(Work.OFFERING, step.state.work)
+        assertEquals(offer, step.state.offer)
+        assertNull(step.state.candidate)
+        assertEquals(
+            listOf(Effect.ShowOffer(offer), Effect.Show(Feedback.Offer(offer, 8, OfferBar.ASK)), Effect.TimeOffer(), Effect.NoteOffer(OfferNote.SHOWN)),
+            step.effects,
+        )
+        assertEquals(TaskPhrase.Kind.NO_APP, offered(text = "Open the email from Turkish Airlines").state.offer?.phrase?.kind)
+    }
+
+    @Test
+    fun aPhraseThatActedOrSaidOrShowedSomethingGetsNoOffer() {
+        val routed = next(listening, heard(phrase)).state
+        for (result in listOf(
+            CommandResult(Outcome.DONE), CommandResult(Outcome.FAILED, say = "The command failed."),
+            CommandResult(Outcome.IGNORED, show = "Shown"), CommandResult(Outcome.CANCELLED),
+        )) {
+            val step = next(routed, Event.CommandEnded(1, result))
+            assertNull(result.toString(), step.state.offer)
+            assertFalse(result.toString(), step.effects.any { it is Effect.ShowOffer })
+        }
+        // A short phrase that names no app is no task phrase.
+        assertNull(next(listening, heard("Open Quorbex Zyntal.")).state.candidate)
+    }
+
+    @Test
+    fun everyExclusionAtTheRouteLeavesThePhraseBareSpeechWithoutAnOffer() {
+        val cases = listOf(
+            "the switch is off" to (listening.copy(offerToAsk = false) to InputFocus.NONE),
+            "a password field" to (listening to InputFocus(privateInput = SensitiveKind.PASSWORD)),
+            "a credentials field" to (listening to InputFocus(privateInput = SensitiveKind.CREDENTIAL)),
+            "a data-sensitive element" to (listening to InputFocus(privateInput = SensitiveKind.DATA_SENSITIVE)),
+            "dictation" to (listening to InputFocus(dictating = true)),
+            "a text field with the keyboard" to (listening to InputFocus(typing = true)),
+            "an agent-free app" to (listening.copy(agentFree = setOf("com.example.bank")) to InputFocus(front = "com.example.bank")),
+            "Kestrel's own screen" to (listening to InputFocus(front = "dev.kestrel")),
+            "the 10 s pause" to (listening.copy(offerPause = 7) to InputFocus.NONE),
+            "Kestrel's own request" to (listening.copy(conversation = VoiceView(open = true, ownRequest = true)) to InputFocus.NONE),
+            "a goal handed over" to (listening.copy(conversation = VoiceView(open = true, goal = GoalPhase.HANDED_OVER)) to InputFocus.NONE),
+            "a blocked microphone" to (listening.copy(micBusy = true) to InputFocus.NONE),
+        )
+        for ((name, case) in cases) {
+            val (state, focus) = case
+            val routed = next(state, heard(phrase), focus)
+            assertEquals(name, Command.Bare.of(phrase), (routed.effects.last() as Effect.RunCommand).parsed)
+            assertNull(name, routed.state.candidate)
+            assertNull(name, next(routed.state, ignored(routed.state.command), focus).state.offer)
+        }
+    }
+
+    @Test
+    fun theExclusionsAreCheckedAgainRightBeforeTheOfferShows() {
+        val routed = next(listening, heard(phrase)).state
+        for (focus in listOf(InputFocus(dictating = true), InputFocus(privateInput = SensitiveKind.PASSWORD), InputFocus(typing = true))) {
+            assertNull(focus.toString(), next(routed, ignored(1), focus).state.offer)
+        }
+        assertNull(next(routed.copy(offerToAsk = false), ignored(1)).state.offer)
+    }
+
+    @Test
+    fun kestrelYesOrAskAcceptsAsASpokenCommandWhoseRequestIsThePhrase() {
+        for (said in listOf("Kestrel, yes", "Kestrel, ask please")) {
+            val yes = heard(said, named = true)
+            val step = next(standing, yes)
+
+            assertEquals(said, Work.IDLE, step.state.work)
+            assertNull(said, step.state.offer)
+            assertNull(said, step.state.offerPause)
+            assertEquals(
+                said,
+                listOf(Effect.EndOffer(1), Effect.NoteOffer(OfferNote.ACCEPTED), Effect.Show(Feedback.Heard(said)), Effect.Converse(InputIntent.Command(phrase), yes)),
+                step.effects,
+            )
+        }
+        assertEquals(
+            listOf(Effect.EndOffer(1), Effect.NoteOffer(OfferNote.ACCEPTED), Effect.Converse(InputIntent.Command(phrase), null)),
+            next(standing, Event.OfferAnswered(1, ask = true)).effects,
+        )
+    }
+
+    @Test
+    fun anExclusionAtTheAcceptanceEndsTheOfferAndAsksNothing() {
+        assertEnded("a sensitive field", next(standing, heard("Kestrel, yes", named = true), InputFocus(privateInput = SensitiveKind.CREDENTIAL)), OfferNote.ENDED)
+        assertEnded("the card with the keyboard up", next(standing, Event.OfferAnswered(1, ask = true), InputFocus(typing = true)), OfferNote.ENDED)
+    }
+
+    @Test
+    fun anUnnamedYesLeavesTheOfferStandingAndTheBarAsksForTheName() {
+        for (said in listOf("yes", "Yes please.", "ask", "Do it.", "Go ahead.")) {
+            val step = next(standing, heard(said))
+
+            assertEquals(said, Work.OFFERING, step.state.work)
+            assertEquals(said, offer, step.state.offer)
+            assertEquals(said, listOf(Effect.Show(Feedback.Offer(offer, 8, OfferBar.NEEDS_NAME))), step.effects)
+        }
+    }
+
+    @Test
+    fun aStrayKestrelYesWithoutAnOfferGoesToTheConversationAsEveryCommandDoes() {
+        val yes = heard("Kestrel, yes", named = true)
+
+        assertEquals(Effect.Converse(InputIntent.Command("yes"), yes), next(listening, yes).effects.last())
+        assertEquals(Step(listening), next(listening, Event.OfferAnswered(1, ask = true)))
+    }
+
+    @Test
+    fun whileAnotherAppsAudioPlaysOnlyTheCardsAskAccepts() {
+        val playing = standing.copy(otherAudio = true)
+
+        val named = next(playing, heard("Kestrel, yes", named = true))
+
+        assertEquals(offer, named.state.offer)
+        assertEquals(listOf(Effect.Show(Feedback.Offer(offer, 8, OfferBar.BUTTON_ONLY))), named.effects)
+        assertEquals(Effect.Converse(InputIntent.Command(phrase), null), next(named.state, Event.OfferAnswered(1, ask = true)).effects.last())
+    }
+
+    @Test
+    fun noDismissCancelStopAndTheCardsDismissEndItWithoutAskingAndStartThePause() {
+        for ((said, named) in listOf("no" to false, "No thanks." to false, "Kestrel, no" to true, "dismiss" to false, "cancel" to false, "stop" to false, "Kestrel, stop" to true)) {
+            val step = next(standing, heard(said, named))
+            assertEnded(said, step, OfferNote.DISMISSED)
+            assertEquals(said, 1, step.state.offerPause)
+            assertTrue(said, Effect.TimeOfferPause in step.effects)
+        }
+        assertEnded("the card's Dismiss", next(standing, Event.OfferAnswered(1, ask = false)), OfferNote.DISMISSED)
+    }
+
+    @Test
+    fun theTimeoutAndATouchElsewhereEndItAndAStaleOneChangesNothing() {
+        assertEnded("the timeout", next(standing, Event.OfferTimedOut(1)), OfferNote.TIMED_OUT)
+        assertEnded("a touch", next(standing, Event.OfferTouched(1)), OfferNote.ENDED)
+        assertEquals(Step(standing), next(standing, Event.OfferTimedOut(2)))
+        assertEquals(Step(standing), next(standing, Event.OfferTouched(2)))
+    }
+
+    @Test
+    fun anyOtherUtteranceEndsTheOfferAndIsRoutedAsWithoutIt() {
+        val named = heard("Kestrel, open the weather", named = true)
+        val step = next(standing, named)
+        assertNull(step.state.offer)
+        assertTrue(Effect.NoteOffer(OfferNote.ENDED) in step.effects)
+        assertEquals(Effect.Converse(InputIntent.Command("open the weather"), named), step.effects.last())
+
+        val scroll = next(standing, heard("Scroll down."))
+        assertNull(scroll.state.offer)
+        assertTrue(scroll.effects.last() is Effect.RunCommand)
+
+        // Another task phrase runs as bare speech, and the pause keeps its own offer back.
+        val other = next(standing, heard("Open the email from Turkish Airlines"))
+        assertNull(other.state.candidate)
+        assertNull(next(other.state, ignored(other.state.command)).state.offer)
+    }
+
+    @Test
+    fun aChangeThatMakesAnExclusionTrueEndsTheStandingOfferAtOnce() {
+        val changes = listOf(
+            "a sensitive field" to (Event.ScreenSettled to InputFocus(privateInput = SensitiveKind.PASSWORD)),
+            "a text field with the keyboard" to (Event.ScreenSettled to InputFocus(typing = true)),
+            "dictation" to (Event.ScreenSettled to InputFocus(dictating = true)),
+            "an agent-free app" to (Event.ScreenSettled to InputFocus(front = "dev.kestrel")),
+            "a goal" to (Event.ConversationChanged(VoiceView(open = true, goal = GoalPhase.ACTING)) to InputFocus.NONE),
+            "a question" to (Event.ChannelAsks(4, "Send it?", QuestionKind.CONFIRM) to InputFocus.NONE),
+            "a pause" to (Event.Pause to InputFocus.NONE),
+            "the screen off" to (Event.Screen(on = false) to InputFocus.NONE),
+            "a call" to (Event.CallState(CallState.RINGING) to InputFocus.NONE),
+            "a blocked microphone" to (Event.MicBusy(busy = true) to InputFocus.NONE),
+            "the switch" to (Event.Options(WakeUpMode.RESUME, pauseAfterSilence = false, callCommands = false, offerToAsk = false) to InputFocus.NONE),
+            "the assistant gesture" to (Event.Assist(emptyList()) to InputFocus.NONE),
+        )
+        for ((name, change) in changes) {
+            val (event, focus) = change
+            assertEnded(name, next(standing, event, focus), OfferNote.ENDED)
+        }
+        val off = next(standing, Event.TurnOff)
+        assertEnded("off", off, OfferNote.ENDED)
+        assertNull(off.state.offerPause)
+    }
+
+    @Test
+    fun theTenSecondPauseHoldsTheNextOfferBackUntilItEnds() {
+        val dismissed = next(standing, heard("no")).state
+
+        assertNull(offered(dismissed).state.offer)
+        assertEquals(1, next(dismissed, Event.OfferPauseEnded(0)).state.offerPause)
+        val again = next(dismissed, Event.OfferPauseEnded(1)).state
+        assertNull(again.offerPause)
+        assertEquals(2, offered(again).state.offer?.number)
+    }
+
+    @Test
+    fun anAnswerThatStartedInTimeMayFinish() {
+        assertEquals(listOf(Effect.TimeOffer(answering = true)), next(standing, Event.Speaking).effects)
+        val nothing = next(standing, Event.NothingHeard)
+        assertEquals(listOf(Effect.TimeOffer()), nothing.effects)
+        assertEquals(offer, nothing.state.offer)
+    }
+
+    @Test
+    fun noTextFormShowsTheWords() {
+        val routed = next(listening, heard(phrase)).state
+        for (printed in listOf(standing.toString(), routed.toString(), offer.toString(), Effect.ShowOffer(offer).toString(), Feedback.Offer(offer, 8, OfferBar.ASK).toString())) {
+            assertFalse(printed, "Turkish" in printed)
+        }
+    }
+
+    @Test
+    fun theSwitchTheAgentFreeAppsAndTheOtherAudioReachTheState() {
+        assertFalse(next(listening, Event.Options(WakeUpMode.RESUME, pauseAfterSilence = false, callCommands = false, offerToAsk = false)).state.offerToAsk)
+        assertEquals(setOf("com.example.bank"), next(listening, Event.AgentFree(setOf("com.example.bank"))).state.agentFree)
+        assertTrue(next(listening, Event.OtherAudio(playing = true)).state.otherAudio)
+        assertFalse("bank" in Event.AgentFree(setOf("com.example.bank")).toString())
+        assertTrue("dev.kestrel" in State().agentFree)
+    }
+}
+```
+
+In `OrchestratorTest.kt`, add the imports `dev.kestrel.commands.CommandResult`, `dev.kestrel.commands.InstalledApp`, `dev.kestrel.commands.InstalledApps`, `dev.kestrel.commands.Outcome`, `dev.kestrel.commands.WorkProfile` and `org.junit.Assert.assertNull` in their sorted places, and add this test and class at the end of the class body:
+
+```kotlin
+    private data class App(override val label: String, override val work: Boolean = false) : InstalledApp
+
+    // Design spec, section 22.7.2: the offer stands for 8 s, and the pause after its end lasts 10 s.
+    @Test
+    fun anOfferEndsAfterItsEightSecondsAndItsPauseTenSecondsLater() = runTest {
+        val orchestrator = Orchestrator(backgroundScope, { performed += it }, { errors += it })
+        orchestrator.send(Event.Toggle)
+        orchestrator.send(Event.Apps(InstalledApps(listOf(App("Gmail")), WorkProfile.ABSENT)))
+        orchestrator.send(Event.Heard("Open Gmail and find emails from Turkish Airlines", named = false))
+        runCurrent()
+        orchestrator.send(Event.CommandEnded(orchestrator.state.value.command, CommandResult(Outcome.IGNORED)))
+        runCurrent()
+        assertEquals(Work.OFFERING, orchestrator.state.value.work)
+
+        advanceTimeBy(7_999)
+        runCurrent()
+        assertEquals(Work.OFFERING, orchestrator.state.value.work)
+        advanceTimeBy(2)
+        runCurrent()
+        assertEquals(Work.IDLE, orchestrator.state.value.work)
+        assertTrue(Effect.NoteOffer(OfferNote.TIMED_OUT) in performed)
+        assertEquals(1, orchestrator.state.value.offerPause)
+
+        advanceTimeBy(10_001)
+        runCurrent()
+        assertNull(orchestrator.state.value.offerPause)
+    }
+```
+
+In `ListeningTest.kt`, add these fields after `private val storedOptions = MutableStateFlow(ListeningOptions())`:
+
+```kotlin
+    private val offerCards = RecordingOffers()
+    private val notes = mutableListOf<OfferNote>()
+```
+
+add the class after the class `FakeRunner`:
+
+```kotlin
+    private class RecordingOffers : OfferCards {
+        val shown = mutableListOf<Pair<Int, String>>()
+        val ended = mutableListOf<Int>()
+
+        override fun show(offer: Int, phrase: String) {
+            shown += offer to phrase
+        }
+
+        override fun end(offer: Int) {
+            ended += offer
+        }
+    }
+```
+
+in the helper `TestScope.listening(…)`, replace `        enginesClosed = { released += log.toList() },` with:
+
+```kotlin
+        enginesClosed = { released += log.toList() },
+        offers = offerCards,
+        noteOffer = { notes += it },
+```
+
+and add these two tests after `whileACredentialsOrDataSensitiveFieldHasTheFocusTheBarSaysThatItIsPrivate`:
+
+```kotlin
+    // Design spec, section 22.7.2: the offer shows its card and its seconds, and "Kestrel, yes" gives the phrase to the
+    // conversation as a spoken command.
+    @Test
+    fun anOfferShowsItsCardAndItsSecondsAndKestrelYesGivesItsPhraseToTheConversation() = runTest {
+        val listening = listeningWithSession()
+        val inputs = mutableListOf<OwnerInput>()
+        listening.converse = { inputs += it }
+        listening.send(Event.Apps(InstalledApps(listOf(Named("Gmail")), WorkProfile.ABSENT)))
+        runner.action = { CommandResult(Outcome.IGNORED) }
+        val phrase = "Open Gmail and find emails from Turkish Airlines"
+
+        listening.send(Event.Heard(phrase, named = false))
+        runCurrent()
+        assertEquals(listOf(1 to phrase), offerCards.shown)
+        assertEquals(ListeningTexts.offer(OfferBar.ASK, phrase, 8), shown.last())
+        advanceTimeBy(1_000)
+        runCurrent()
+        assertEquals(ListeningTexts.offer(OfferBar.ASK, phrase, 7), shown.last())
+
+        listening.send(Event.Heard("Kestrel, yes", named = true))
+        runCurrent()
+
+        assertEquals(listOf(1), offerCards.ended)
+        assertEquals(listOf(OfferNote.SHOWN, OfferNote.ACCEPTED), notes)
+        assertEquals(InputIntent.Command(phrase), inputs.single().intent)
+    }
+
+    @Test
+    fun theOfferToAskSwitchReachesTheRules() = runTest {
+        val listening = listeningWithSession()
+
+        storedOptions.value = ListeningOptions(offerToAsk = false)
+        runCurrent()
+
+        assertFalse(listening.state.value.offerToAsk)
+    }
+```
+
+Add the imports `dev.kestrel.app.orchestrator.OfferBar` and `dev.kestrel.app.orchestrator.OfferNote` to `ListeningTest.kt` in their sorted places (`InstalledApps`, `WorkProfile`, `CommandResult`, `Outcome`, `InputIntent` and `OwnerInput` are imported already; add any that the compiler names as missing).
+
+- [ ] **Step 2: Run them, and see them fail**
+
+Run: `scripts\gradle.ps1 :app:testDebugUnitTest --tests 'dev.kestrel.app.orchestrator.*' --tests dev.kestrel.app.listen.ListeningTest; scripts\gradle.ps1 --stop`
+Expected: the compilation fails with `Unresolved reference` for `Offer`, `OfferNote`, `OfferBar`, `OfferAnswers`, `OfferCards`, `Work.OFFERING` and the new events, effects and state fields.
+
+- [ ] **Step 3: Write `OfferRules` and `OfferAnswers`**
+
+Create `app/src/main/kotlin/dev/kestrel/app/orchestrator/OfferRules.kt`:
+
+```kotlin
+package dev.kestrel.app.orchestrator
+
+import dev.kestrel.commands.TaskPhrase
+
+/**
+ * A standing "Ask Kestrel?" offer (design spec, section 22.7.2): its [number], which its card, its timer and the answers
+ * name, and the [phrase] that the agent would get. Its text form shows no words.
+ */
+data class Offer(val number: Int, val phrase: TaskPhrase) {
+    override fun toString() = "Offer($number, ${phrase.kind}, ${phrase.text.length} characters)"
+}
+
+/** That an offer showed, or how it ended, as the activity log counts it, without words (section 22.7.4). */
+enum class OfferNote(val text: String) {
+    SHOWN("Ask Kestrel offer: shown"),
+    ACCEPTED("Ask Kestrel offer: accepted"),
+    DISMISSED("Ask Kestrel offer: dismissed"),
+    ENDED("Ask Kestrel offer: ended"),
+    TIMED_OUT("Ask Kestrel offer: timed out"),
+}
+
+/**
+ * What the feedback bar says while an offer stands (section 22.7.2): the offer itself ([ASK]); the name that an unnamed
+ * "yes" lacked ([NEEDS_NAME]); or that only the card's button counts while another app's audio plays ([BUTTON_ONLY]).
+ */
+enum class OfferBar { ASK, NEEDS_NAME, BUTTON_ONLY }
+
+/** Why no offer may stand: section 22.7.2's exclusions, in the order in which [OfferRules.exclusion] reads them. */
+enum class OfferExclusion {
+    SWITCHED_OFF,
+    CALL,
+    NOT_LISTENING,
+    SCREEN_OFF,
+    MICROPHONE_BLOCKED,
+    GOAL_OPEN,
+    BUSY,
+    PAUSE,
+    SENSITIVE_FIELD,
+    DICTATING,
+    TYPING,
+    AGENT_FREE,
+}
+
+/**
+ * The "Ask Kestrel?" offer's own rules (design spec, sections 22.7.2 and 22.7.3), which [Rules] calls: the exclusions,
+ * read from the state that the rules hold and from what has the focus; the offer's show, its words on the bar, and its
+ * end with its note and, unless the owner accepted it or Kestrel is off, the 10 s pause. The answers to it are read in
+ * [Rules], because they route the utterances that are no answer as every other utterance.
+ */
+internal object OfferRules {
+    /** How long an offer stands from the moment that it shows, as a fixed constant (section 22.7.2). */
+    const val MILLIS = 8_000L
+
+    /** How long an offer that ended without an acceptance holds the next one back (section 22.7.2). */
+    const val PAUSE_MILLIS = 10_000L
+
+    private const val SECONDS = (MILLIS / 1_000).toInt()
+
+    /**
+     * The first exclusion that holds in [state] with [focus], or null when an offer may stand. A standing offer
+     * ([Work.OFFERING]) is no work that excludes itself.
+     */
+    fun exclusion(state: State, focus: InputFocus): OfferExclusion? = when {
+        !state.offerToAsk -> OfferExclusion.SWITCHED_OFF
+        state.inCall -> OfferExclusion.CALL
+        state.mode != Mode.LISTENING -> OfferExclusion.NOT_LISTENING
+        !state.screenOn -> OfferExclusion.SCREEN_OFF
+        state.micBusy -> OfferExclusion.MICROPHONE_BLOCKED
+        state.goal != null -> OfferExclusion.GOAL_OPEN
+        (state.work != Work.IDLE && state.work != Work.OFFERING) || state.asking || state.openQuestion != null ||
+            state.conversation.ownRequest -> OfferExclusion.BUSY
+        state.offerPause != null -> OfferExclusion.PAUSE
+        focus.privateInput != null -> OfferExclusion.SENSITIVE_FIELD
+        focus.dictating -> OfferExclusion.DICTATING
+        focus.typing -> OfferExclusion.TYPING
+        focus.front != null && focus.front in state.agentFree -> OfferExclusion.AGENT_FREE
+        else -> null
+    }
+
+    /** Shows the offer of [phrase]: its card, its words on the bar with its seconds, its timer and its note. */
+    fun show(state: State, phrase: TaskPhrase): Step {
+        val offer = Offer(state.offers + 1, phrase)
+        return Step(
+            state.copy(work = Work.OFFERING, offers = offer.number, offer = offer),
+            listOf(Effect.ShowOffer(offer), Effect.Show(Feedback.Offer(offer, SECONDS, OfferBar.ASK)), Effect.TimeOffer(), Effect.NoteOffer(OfferNote.SHOWN)),
+        )
+    }
+
+    /** The standing offer stays, and the bar says [bar]; its seconds go on. */
+    fun keep(state: State, bar: OfferBar): Step {
+        val offer = state.offer ?: return Step(state)
+        return Step(state, listOf(Effect.Show(Feedback.Offer(offer, SECONDS, bar))))
+    }
+
+    /**
+     * Ends the standing offer with [note]: its card and its words go, and Kestrel forgets the words. Every end but an
+     * acceptance holds the next offer back for 10 s, while Kestrel is on.
+     */
+    fun end(state: State, note: OfferNote): Step {
+        val offer = state.offer ?: return Step(state)
+        val paused = note != OfferNote.ACCEPTED && state.mode != Mode.OFF
+        return Step(
+            state.copy(
+                offer = null,
+                work = if (state.work == Work.OFFERING) Work.IDLE else state.work,
+                offerPause = if (paused) offer.number else state.offerPause,
+            ),
+            listOfNotNull(Effect.EndOffer(offer.number), Effect.NoteOffer(note), Effect.TimeOfferPause.takeIf { paused }),
+        )
+    }
+
+    /**
+     * After every step (section 22.7.2): a standing offer whose activity another took, or for which an exclusion became
+     * true, ends at once, and the bar and the card drop its words.
+     */
+    fun endIfExcluded(step: Step, focus: () -> InputFocus): Step {
+        val state = step.state
+        if (state.offer == null) return step
+        if (state.work == Work.OFFERING && exclusion(state, focus()) == null) return step
+        val ended = end(state, OfferNote.ENDED)
+        return Step(ended.state, step.effects + ended.effects)
+    }
+}
+```
+
+Create `app/src/main/kotlin/dev/kestrel/app/orchestrator/OfferAnswers.kt`:
+
+```kotlin
+package dev.kestrel.app.orchestrator
+
+import dev.kestrel.commands.text.Normalizer
+
+/** What a transcript says to a standing "Ask Kestrel?" offer (design spec, section 22.7.2). */
+internal enum class OfferAnswer {
+    /** "Kestrel, yes" or "Kestrel, ask", which accepts it. */
+    ACCEPT,
+
+    /** An unnamed "yes", "ask", "do it" or "go ahead", which never accepts it: the offer stays and asks for the name. */
+    NEEDS_NAME,
+
+    /** "No", "dismiss", "cancel" or "stop", with or without the name. */
+    DISMISS,
+}
+
+/**
+ * Reads the answers to the "Ask Kestrel?" offer (design spec, section 22.7.2) on Normalizer's words, without polite
+ * words, as [VoiceAnswers] reads the conversation's. The name counts as section 8.3 says, which [Requests] decided already:
+ * a [Request.Task] holds the words after it. Anything else is no answer, and the offer ends for it.
+ */
+internal object OfferAnswers {
+    private val FILLERS = setOf("please", "now", "ok", "okay", "thanks", "thank", "you", "oh", "well")
+    private val ACCEPT = setOf("yes", "ask")
+    private val UNNAMED_YES = setOf("yes", "ask", "do it", "go ahead")
+    private val DISMISS = setOf("no", "dismiss", "cancel", "stop")
+
+    /** The answer in the transcript [text], which Requests read as [request], or null for none. */
+    fun read(text: String, request: Request): OfferAnswer? {
+        if (request is Request.Stop) return OfferAnswer.DISMISS
+        val named = request is Request.Task
+        val words = if (request is Request.Task) request.text else text
+        val said = Normalizer.words(words).filter { it !in FILLERS }.joinToString(" ")
+        return when {
+            said in DISMISS -> OfferAnswer.DISMISS
+            named && said in ACCEPT -> OfferAnswer.ACCEPT
+            !named && said in UNNAMED_YES -> OfferAnswer.NEEDS_NAME
+            else -> null
+        }
+    }
+}
+```
+
+In `core/safety/src/main/kotlin/dev/kestrel/safety/AgentFreeApps.kt`, after the line `    val effective: Set<String> = SHIPPED - removed + added` add:
+
+```kotlin
+
+    /** Every agent-free package, Kestrel's own app included, as [isAgentFree] reads them (design spec, section 12.5). */
+    val packages: Set<String> = effective + KESTREL
+```
+
+- [ ] **Step 4: The offer's state, events, feedback and effects in `Rules.kt`**
+
+In `Rules.kt`, add the imports `dev.kestrel.commands.TaskPhrase` and `dev.kestrel.safety.AgentFreeApps` in their sorted places.
+
+In `enum class Work`, after:
+
+```kotlin
+    /** An instant command runs (section 7.3): it may ask a question or count down, and "stop" or "cancel" cancel it. */
+    RUNNING_COMMAND,
+```
+
+add:
+
+```kotlin
+
+    /**
+     * An "Ask Kestrel?" offer stands (design spec, section 22.7.2): the next utterance answers it, and its card, its timer
+     * and any exclusion that becomes true may end it.
+     */
+    OFFERING,
+```
+
+In the KDoc of `State`, replace:
+
+```kotlin
+ * apps that "open X" chooses from, as Listening read them last ([Event.Apps]), or null before the first read: the routing
+ * of section 9.5 reads them ([InstantRouting]).
+ */
+```
+
+with:
+
+```kotlin
+ * apps that "open X" chooses from, as Listening read them last ([Event.Apps]), or null before the first read: the routing
+ * of section 9.5 reads them ([InstantRouting]). The "Ask Kestrel?" offer (section 22.7.2): [offerToAsk] is the switch of
+ * the page "Listening and activation"; [agentFree] are the agent-free packages, Kestrel's own included, as the settings
+ * hold them; [otherAudio]: another app plays media or game audio, so that only the card's button accepts an offer;
+ * [offers] numbers the offers; [offer] is the one that stands, while [work] is [Work.OFFERING]; [candidate] is the task
+ * phrase whose bare speech runs now and may end in an offer; [offerPause] is the offer whose end without an acceptance
+ * holds the next one back for 10 s.
+ */
+```
+
+after the field `    val apps: InstalledApps<InstalledApp>? = null,` add:
+
+```kotlin
+    val offerToAsk: Boolean = true,
+    val agentFree: Set<String> = AgentFreeApps().packages,
+    val otherAudio: Boolean = false,
+    val offers: Int = 0,
+    val offer: Offer? = null,
+    val candidate: TaskPhrase? = null,
+    val offerPause: Int? = null,
+```
+
+and in `State.toString`, replace `            "apps=$apps)"` with:
+
+```kotlin
+            "apps=$apps, offerToAsk=$offerToAsk, agentFree=${agentFree.size}, otherAudio=$otherAudio, offers=$offers, " +
+            "offer=$offer, candidate=$candidate, offerPause=$offerPause)"
+```
+
+In `sealed interface Event`, replace:
+
+```kotlin
+    /** The owner's choices for listening, as Listening read them at its start or after a change (section 15). */
+    data class Options(val onWakeUp: WakeUpMode, val pauseAfterSilence: Boolean, val callCommands: Boolean) : Event
+```
+
+with:
+
+```kotlin
+    /**
+     * The owner's choices for listening, as Listening read them at its start or after a change (section 15), with the
+     * switch "Offer to ask Kestrel" ([offerToAsk], section 22.7.2).
+     */
+    data class Options(val onWakeUp: WakeUpMode, val pauseAfterSilence: Boolean, val callCommands: Boolean, val offerToAsk: Boolean = true) : Event
+```
+
+and after:
+
+```kotlin
+    data class Apps(val installed: InstalledApps<InstalledApp>) : Event
+```
+
+add:
+
+```kotlin
+
+    /** Offer number [offer] has stood for its 8 s (section 22.7.2). */
+    data class OfferTimedOut(val offer: Int) : Event
+
+    /** The owner tapped Ask ([ask]) or Dismiss on offer number [offer]'s card (section 22.7.2). */
+    data class OfferAnswered(val offer: Int, val ask: Boolean) : Event
+
+    /** The owner touched the screen outside offer number [offer]'s card (sections 14.1 and 22.7.2). */
+    data class OfferTouched(val offer: Int) : Event
+
+    /** The 10 s after offer number [offer] ended without an acceptance have passed (section 22.7.2). */
+    data class OfferPauseEnded(val offer: Int) : Event
+
+    /**
+     * The screen layer built a snapshot after a settled change of the screen (section 9.2): what has the focus, or the app
+     * in front, may have changed. AppGraph sends it only while an offer stands, whose exclusions the rules then read again.
+     */
+    data object ScreenSettled : Event
+
+    /** Another app's audio of a media or game usage started ([playing]) or stopped (section 22.7.2). */
+    data class OtherAudio(val playing: Boolean) : Event
+
+    /** The agent-free packages, Kestrel's own included, as the settings hold them (sections 12.5 and 22.7.2). */
+    data class AgentFree(val packages: Set<String>) : Event {
+        override fun toString() = "AgentFree(${packages.size} packages)"
+    }
+```
+
+In `sealed interface Feedback`, after:
+
+```kotlin
+    data class FollowUp(val seconds: Int, val reply: Int) : Feedback
+```
+
+add:
+
+```kotlin
+
+    /**
+     * The "Ask Kestrel?" offer [offer] for [seconds], which the bar counts down, saying [bar] (section 22.7.2). A newer
+     * text of the same offer changes the words and keeps the seconds that are left.
+     */
+    data class Offer(val offer: dev.kestrel.app.orchestrator.Offer, val seconds: Int, val bar: OfferBar) : Feedback {
+        override fun toString() = "Offer(${offer.number}, $seconds, $bar)"
+    }
+```
+
+In `sealed interface Effect`, after the effect `TimeFollowUp` (the line `    data class TimeFollowUp(val answering: Boolean = false) : Effect`) add:
+
+```kotlin
+
+    /**
+     * Shows [offer]'s card with Ask and Dismiss, which a touch outside it also ends (section 22.7.2). Its answers come back
+     * as [Event.OfferAnswered] and [Event.OfferTouched].
+     */
+    data class ShowOffer(val offer: Offer) : Effect {
+        override fun toString() = "ShowOffer(${offer.number})"
+    }
+
+    /** Offer number [offer] ended: its card goes, and its words leave the bar. */
+    data class EndOffer(val offer: Int) : Effect
+
+    /** Writes [note] to the activity log, without words (section 22.7.4). */
+    data class NoteOffer(val note: OfferNote) : Effect
+
+    /**
+     * Starts the timer that ends the standing offer ([Event.OfferTimedOut]), in place of the one that runs: 8 s, or, with
+     * [answering], once the owner has started an utterance, the time to finish and transcribe it. The Orchestrator runs it
+     * itself.
+     */
+    data class TimeOffer(val answering: Boolean = false) : Effect
+
+    /** Starts the timer of the 10 s pause after an offer's end ([Event.OfferPauseEnded]). The Orchestrator runs it itself. */
+    data object TimeOfferPause : Effect
+```
+
+- [ ] **Step 5: The offer's rules in `Rules.kt`**
+
+Replace the body of `next`:
+
+```kotlin
+            switchVoices(state, silenceTimer(state, event, endLateAnswers(endFollowUp(state, withoutFollowUp(state, react(state, event, input)))))),
+```
+
+with:
+
+```kotlin
+            switchVoices(
+                state,
+                silenceTimer(state, event, endLateAnswers(endFollowUp(state, withoutFollowUp(state, OfferRules.endIfExcluded(react(state, event, input), input.focus))))),
+            ),
+```
+
+In `withoutCommand`, in the branch `Event.Speaking -> when {`, after the line `            state.work == Work.FOLLOWING_UP -> Step(state, listOf(Effect.TimeFollowUp(answering = true)))` add:
+
+```kotlin
+            // Section 22.7.2: an answer that the owner started before the offer's 8 s ran out may finish.
+            state.work == Work.OFFERING -> Step(state, listOf(Effect.TimeOffer(answering = true)))
+```
+
+in the branch `Event.NothingHeard -> when {`, after the line `            state.work == Work.FOLLOWING_UP -> Step(state.copy(work = Work.IDLE))` add:
+
+```kotlin
+            state.work == Work.OFFERING -> Step(state, listOf(Effect.TimeOffer()))
+```
+
+replace:
+
+```kotlin
+        is Event.Options -> Step(
+            state.copy(onWakeUp = event.onWakeUp, pauseAfterSilence = event.pauseAfterSilence, callCommands = event.callCommands),
+        )
+```
+
+with:
+
+```kotlin
+        is Event.Options -> Step(
+            state.copy(
+                onWakeUp = event.onWakeUp,
+                pauseAfterSilence = event.pauseAfterSilence,
+                callCommands = event.callCommands,
+                offerToAsk = event.offerToAsk,
+            ),
+        )
+```
+
+and after `        is Event.Apps -> Step(state.copy(apps = event.installed))` add:
+
+```kotlin
+        is Event.AgentFree -> Step(state.copy(agentFree = event.packages))
+        is Event.OtherAudio -> Step(state.copy(otherAudio = event.playing))
+        // OfferRules.endIfExcluded reads the focus again after this step.
+        Event.ScreenSettled -> Step(state)
+        is Event.OfferTimedOut -> if (state.offer?.number == event.offer) OfferRules.end(state, OfferNote.TIMED_OUT) else Step(state)
+        is Event.OfferTouched -> if (state.offer?.number == event.offer) OfferRules.end(state, OfferNote.ENDED) else Step(state)
+        is Event.OfferAnswered -> when {
+            state.offer?.number != event.offer -> Step(state)
+            event.ask -> accept(state, input, heard = null)
+            else -> OfferRules.end(state, OfferNote.DISMISSED)
+        }
+        is Event.OfferPauseEnded -> if (state.offerPause == event.offer) Step(state.copy(offerPause = null)) else Step(state)
+```
+
+In `heard`, replace:
+
+```kotlin
+            Work.IDLE -> idle(counted, request, event, input, shown, event.spokeAt)
+```
+
+with:
+
+```kotlin
+            Work.IDLE -> idle(counted, request, event, input, shown, event.spokeAt)
+            Work.OFFERING -> whileOffering(counted, request, event, input, shown)
+```
+
+After the function `whileAwaitingTask` add:
+
+```kotlin
+    // Section 22.7.2: a transcript while the "Ask Kestrel?" offer stands. "Kestrel, yes" or "Kestrel, ask" accepts it after
+    // the third check, unless another app's audio plays, when only the card's button does; an unnamed "yes" leaves it and
+    // asks for the name; "no", "dismiss", "cancel" or "stop" end it; any other utterance ends it and is routed as it would
+    // be without it.
+    private fun whileOffering(state: State, request: Request, event: Event.Heard, input: InputReading, shown: Effect): Step =
+        when (OfferAnswers.read(event.text, request)) {
+            OfferAnswer.ACCEPT -> if (state.otherAudio) OfferRules.keep(state, OfferBar.BUTTON_ONLY) else accept(state, input, event, shown)
+            OfferAnswer.NEEDS_NAME -> OfferRules.keep(state, OfferBar.NEEDS_NAME)
+            OfferAnswer.DISMISS -> OfferRules.end(state, OfferNote.DISMISSED).let { Step(it.state, listOf(shown) + it.effects) }
+            null -> OfferRules.end(state, OfferNote.ENDED).then { idle(it, request, event, input, shown, event.spokeAt) }
+        }
+
+    // Section 22.7.2: the owner accepted the offer with his name or the card's Ask. After the third check of the
+    // exclusions, the phrase goes to the conversation as a spoken command, exactly as if he had said "Kestrel" before it:
+    // its record's request is the phrase as the card showed it. [heard] is the acceptance's transcript, or null for the
+    // card.
+    private fun accept(state: State, input: InputReading, heard: Event.Heard?, vararg first: Effect): Step {
+        val offer = state.offer ?: return Step(state)
+        if (OfferRules.exclusion(state, input.focus()) != null) return OfferRules.end(state, OfferNote.ENDED)
+        return OfferRules.end(state, OfferNote.ACCEPTED).then { converse(it, InputIntent.Command(offer.phrase.text), heard, *first) }
+    }
+```
+
+Replace the function `startCommand`'s first two lines:
+
+```kotlin
+    private fun startCommand(state: State, text: String, input: InputReading, shown: Effect, spokeAt: Long?): Step {
+        val parsed = InstantRouting.route(text, state.apps, input.dictates(text))?.command ?: return Step(state, listOf(shown))
+        if (parsed != Command.Again) return runCommand(state, parsed, text, spokeAt, shown)
+```
+
+with:
+
+```kotlin
+    private fun startCommand(state: State, text: String, input: InputReading, shown: Effect, spokeAt: Long?): Step {
+        val route = InstantRouting.route(text, state.apps, input.dictates(text)) ?: return Step(state, listOf(shown))
+        val parsed = route.command
+        if (parsed != Command.Again) {
+            // Section 22.7.2: a task phrase runs as the bare speech that it is. When no exclusion holds as it is routed, the
+            // first of the offer's three checks, its run may end in an offer.
+            val candidate = (route as? TaskPhrase)?.takeIf { OfferRules.exclusion(state, input.focus()) == null }
+            return runCommand(state.copy(candidate = candidate), parsed, text, spokeAt, shown)
+        }
+```
+
+and the comment above it:
+
+```kotlin
+    // Section 9.5: the routing reads the transcript, so that an "open" phrase that names no installed app is bare speech,
+    // decided before any command runs or Kestrel says anything.
+```
+
+with:
+
+```kotlin
+    // Section 9.5: the routing reads the transcript, so that an "open" phrase that names no installed app is bare speech,
+    // decided before any command runs or Kestrel says anything; such a phrase that is clearly a task is a task phrase
+    // (section 22.7.2).
+```
+
+In `commandEnded`, replace:
+
+```kotlin
+            lastCommand = if (repeat) result.acted ?: state.running else state.lastCommand,
+            lastHeard = if (repeat) state.heard else state.lastHeard,
+        )
+```
+
+with:
+
+```kotlin
+            lastCommand = if (repeat) result.acted ?: state.running else state.lastCommand,
+            lastHeard = if (repeat) state.heard else state.lastHeard,
+            candidate = null,
+        )
+```
+
+and replace:
+
+```kotlin
+        if (said != null) step = step.then { say(it, Reply.Text(said)) }
+        if (passOn == null) return step
+        return step.then { heard(it, Event.Heard(passOn, named = false), input) }
+```
+
+with:
+
+```kotlin
+        if (said != null) step = step.then { say(it, Reply.Text(said)) }
+        // Section 22.7.2: a task phrase whose bare speech acted on nothing, and said and showed nothing, gets the offer,
+        // when no exclusion holds right before it shows, the second of the three checks.
+        val phrase = state.candidate
+        if (phrase != null && result.outcome == Outcome.IGNORED && show == null && said == null && passOn == null &&
+            OfferRules.exclusion(ended, input.focus()) == null
+        ) {
+            return step.then { OfferRules.show(it, phrase) }
+        }
+        if (passOn == null) return step
+        return step.then { heard(it, Event.Heard(passOn, named = false), input) }
+```
+
+In `duringCommand`'s branch `is Event.ScreenHeld`, replace `            Step(state.copy(work = Work.IDLE, running = null, heard = null, asking = false, counting = false), listOf(Effect.Show(Feedback.GoalBusy)))` with `            Step(state.copy(work = Work.IDLE, running = null, heard = null, asking = false, counting = false, candidate = null), listOf(Effect.Show(Feedback.GoalBusy)))`; in `leaveCommand`, replace `        state.copy(work = Work.IDLE, running = null, heard = null, asking = false, counting = false),` with `        state.copy(work = Work.IDLE, running = null, heard = null, asking = false, counting = false, candidate = null),`.
+
+In `turnOff`, after the line `            finalReply = null,` add:
+
+```kotlin
+            // The pause against a TV's flicker of offers is moot once Kestrel is off; OfferRules ends a standing offer.
+            offerPause = null,
+            candidate = null,
+```
+
+- [ ] **Step 6: The Orchestrator runs the offer's two timers**
+
+In `Orchestrator.kt`, add to the class KDoc, after `an utterance in it (design 6.6 of sub-project 7).`, the sentence ` An "Ask Kestrel?" offer stands for [offerMillis], or [answerMillis] once the owner has started an utterance while it stands, and the pause after its end lasts [offerPauseMillis] (section 22.7.2).`; after the parameter `    private val lateMillis: Long = LATE_MILLIS,` add:
+
+```kotlin
+    private val offerMillis: Long = OfferRules.MILLIS,
+    private val offerPauseMillis: Long = OfferRules.PAUSE_MILLIS,
+```
+
+after `    private var followUp: Job? = null` add:
+
+```kotlin
+    private var offer: Job? = null
+    private var offerPause: Job? = null
+```
+
+after:
+
+```kotlin
+        if (step.state.work != Work.FOLLOWING_UP) {
+            followUp?.cancel()
+            followUp = null
+        }
+```
+
+add:
+
+```kotlin
+        if (step.state.work != Work.OFFERING) {
+            offer?.cancel()
+            offer = null
+        }
+        if (step.state.offerPause == null) {
+            offerPause?.cancel()
+            offerPause = null
+        }
+```
+
+and replace:
+
+```kotlin
+            } else if (effect == Effect.TimeSilence) {
+```
+
+with:
+
+```kotlin
+            } else if (effect is Effect.TimeOffer) {
+                val number = step.state.offer?.number
+                if (number != null) {
+                    val millis = if (effect.answering) answerMillis else offerMillis
+                    offer?.cancel()
+                    offer = scope.launch {
+                        delay(millis)
+                        send(Event.OfferTimedOut(number))
+                    }
+                }
+            } else if (effect == Effect.TimeOfferPause) {
+                val number = step.state.offerPause
+                if (number != null) {
+                    offerPause?.cancel()
+                    offerPause = scope.launch {
+                        delay(offerPauseMillis)
+                        send(Event.OfferPauseEnded(number))
+                    }
+                }
+            } else if (effect == Effect.TimeSilence) {
+```
+
+- [ ] **Step 7: The port of the card, the switch and the bar's owner**
+
+Create `app/src/main/kotlin/dev/kestrel/app/listen/OfferCards.kt`:
+
+```kotlin
+package dev.kestrel.app.listen
+
+/**
+ * The "Ask Kestrel?" offer's card (design spec, section 22.7.2), which Listening shows for the Orchestrator's
+ * `Effect.ShowOffer` and ends for its `Effect.EndOffer`. Its answers, Ask, Dismiss and a touch outside it, come back to the
+ * Orchestrator as events that name the offer. Listening calls it on its controller's thread, so it must return quickly.
+ */
+internal interface OfferCards {
+    /** Shows offer number [offer]'s card with [phrase] until it is answered or [end]ed. */
+    fun show(offer: Int, phrase: String)
+
+    /** Ends offer number [offer]'s card, if it still shows. */
+    fun end(offer: Int)
+
+    companion object {
+        /** No card, for a Listening without a screen session's cards, as in the JVM tests. */
+        val NONE: OfferCards = object : OfferCards {
+            override fun show(offer: Int, phrase: String) = Unit
+
+            override fun end(offer: Int) = Unit
+        }
+    }
+}
+```
+
+In `ListeningOptions.kt`, replace:
+
+```kotlin
+ * with a connected Bluetooth headset's microphone. A fresh install, and a value that this version cannot read, give the
+ * defaults.
+ */
+```
+
+with:
+
+```kotlin
+ * with a connected Bluetooth headset's microphone. [offerToAsk]: an unnamed "open" phrase that is clearly a task gets the
+ * "Ask Kestrel?" offer (section 22.7.2). A fresh install, a value that this version cannot read, and a value stored before
+ * a choice existed give the defaults.
+ */
+```
+
+and replace `    val earbudMicrophone: Boolean = false,` with:
+
+```kotlin
+    val earbudMicrophone: Boolean = false,
+    val offerToAsk: Boolean = true,
+```
+
+In `OwnedBar.kt`, after:
+
+```kotlin
+    /** The follow-up window's countdown, "Go on…" with the seconds left. */
+    data object FollowUp : BarOwner
+```
+
+add:
+
+```kotlin
+
+    /** The "Ask Kestrel?" offer number [offer] with its seconds left (section 22.7.2). */
+    data class Offer(val offer: Int) : BarOwner
+```
+
+- [ ] **Step 8: Listening performs the offer's effects and counts its seconds down**
+
+In `Listening.kt`, add the imports `dev.kestrel.app.orchestrator.OfferBar` and `dev.kestrel.app.orchestrator.OfferNote` in their sorted places.
+
+In `ListeningTexts`, after `    fun goOn(seconds: Int): String = "Go on… $seconds"` add:
+
+```kotlin
+
+    /** The "Ask Kestrel?" offer's bar with the seconds left (section 22.7.2). */
+    fun offer(bar: OfferBar, phrase: String, seconds: Int): String = when (bar) {
+        OfferBar.ASK -> "Ask Kestrel: \"$phrase\"? Tap Ask or say 'Kestrel, yes'. $seconds"
+        OfferBar.NEEDS_NAME -> "Say 'Kestrel, yes' or tap Ask. $seconds"
+        OfferBar.BUTTON_ONLY -> "Another app plays audio, so tap Ask. $seconds"
+    }
+```
+
+Add to `Listening`'s class KDoc, after the sentence that ends `failed, after a session that opened once Kestrel was off, and after the close of a session at Off.`, the sentence: ` The "Ask Kestrel?" offer (section 22.7.2) shows its card through [offers] and counts its seconds down on the bar, which shows no heard words while privateInput is true, and [noteOffer] writes each offer's notes to the activity log, without words.` Replace the constructor's last parameter:
+
+```kotlin
+    private val enginesClosed: suspend () -> Unit = {},
+) {
+```
+
+with:
+
+```kotlin
+    private val enginesClosed: suspend () -> Unit = {},
+    private val offers: OfferCards = OfferCards.NONE,
+    private val noteOffer: (OfferNote) -> Unit = {},
+) {
+```
+
+replace `                    send(Event.Options(chosen.onWakeUp, chosen.pauseAfterSilence, chosen.callCommands))` with `                    send(Event.Options(chosen.onWakeUp, chosen.pauseAfterSilence, chosen.callCommands, chosen.offerToAsk))`, and after `    private var followUpTicker: Job? = null` add:
+
+```kotlin
+
+    // Only [thread] uses these: the standing offer's words on the bar, their countdown and the seconds left (section 22.7.2).
+    private var offerShown: Feedback.Offer? = null
+    private var offerTicker: Job? = null
+    private var offerLeft = 0
+```
+
+In `performUnguarded`, after:
+
+```kotlin
+                (effect.feedback as? Feedback.FollowUp)?.let {
+                    countDown(it)
+                    return
+                }
+```
+
+add:
+
+```kotlin
+                (effect.feedback as? Feedback.Offer)?.let {
+                    countDownOffer(it)
+                    return
+                }
+```
+
+replace `            is Effect.WaitForTask, Effect.TimeSilence, is Effect.WaitForAnswer, Effect.TimeLateAnswers, is Effect.TimeFollowUp -> Unit` with:
+
+```kotlin
+            is Effect.WaitForTask, Effect.TimeSilence, is Effect.WaitForAnswer, Effect.TimeLateAnswers, is Effect.TimeFollowUp,
+            is Effect.TimeOffer, Effect.TimeOfferPause,
+            -> Unit
+```
+
+and after `            is Effect.CallCommand -> carryOut(effect.command)` add:
+
+```kotlin
+            // Section 22.7.2: the offer's card, never while privateInput is true (section 13.5); its answers come back as
+            // events.
+            is Effect.ShowOffer -> if (privateInput() == null) offers.show(effect.offer.number, effect.offer.phrase.text)
+            is Effect.EndOffer -> {
+                offers.end(effect.offer)
+                endOfferCountDown(effect.offer)
+            }
+            is Effect.NoteOffer -> noteOffer(effect.note)
+```
+
+In `text(feedback)`, after `        is Feedback.FollowUp -> ListeningTexts.goOn(feedback.seconds)` add `        is Feedback.Offer -> ListeningTexts.offer(feedback.bar, feedback.offer.phrase.text, feedback.seconds)`; in `owner(feedback)`, after `        is Feedback.ConversationText -> feedback.finalReply?.let { BarOwner.FinalReply(it) } ?: BarOwner.Other` add `        is Feedback.Offer -> BarOwner.Offer(feedback.offer.number)`.
+
+After the function `endCountDown` add:
+
+```kotlin
+
+    // Section 22.7.2: the offer with its seconds left, until it ends. A newer text of the same offer, the name that an
+    // unnamed "yes" lacked or the button that another app's audio leaves, shows at once and keeps the seconds. While
+    // privateInput is true the bar shows no heard words (section 13.5): the countdown lets the bar go, and the Rules end the
+    // offer. A text that someone else showed since stops it for good.
+    private fun countDownOffer(shown: Feedback.Offer) {
+        val owner = BarOwner.Offer(shown.offer.number)
+        val same = offerShown?.offer?.number == shown.offer.number
+        offerShown = shown
+        if (same) {
+            if (privateInput() == null) bar.show(ListeningTexts.offer(shown.bar, shown.offer.phrase.text, offerLeft), keep = true, owner = owner)
+            return
+        }
+        offerTicker?.cancel()
+        offerTicker = scope.launch(thread) {
+            for (left in shown.seconds downTo 1) {
+                val now = offerShown?.takeIf { it.offer.number == shown.offer.number } ?: return@launch
+                if (privateInput() != null) {
+                    bar.release(owner)
+                    return@launch
+                }
+                offerLeft = left
+                val text = ListeningTexts.offer(now.bar, now.offer.phrase.text, left)
+                if (left == shown.seconds) bar.show(text, keep = true, owner = owner) else if (!bar.takeOver(text, owner, over = owner)) return@launch
+                delay(COUNT_DOWN_MILLIS)
+            }
+        }
+    }
+
+    // The offer ended: its countdown stops, and its words leave the bar; a text that someone else showed since stays.
+    private fun endOfferCountDown(offer: Int) {
+        if (offerShown?.offer?.number != offer) return
+        offerShown = null
+        offerTicker?.cancel()
+        offerTicker = null
+        bar.release(BarOwner.Offer(offer))
+    }
+```
+
+- [ ] **Step 9: Run `:app`'s and `:core:safety`'s JVM tests**
+
+Run: `scripts\gradle.ps1 :core:safety:test :app:testDebugUnitTest; scripts\gradle.ps1 --stop`
+Expected: `BUILD SUCCESSFUL`; `:core:safety` S₀ + 2; `:app` A₀ + 4 + 22 tests, all passing, among them the 17 of `OfferRulesTest`, the 2 of `OfferAnswersTest`, `OrchestratorTest#anOfferEndsAfterItsEightSecondsAndItsPauseTenSecondsLater` and `ListeningTest`'s two new tests. A test from before this plan that now fails is a finding: stop and report it with its name.
+
+- [ ] **Step 10: Commit**
+
+```powershell
+git add app/src/main/kotlin/dev/kestrel/app/orchestrator/OfferRules.kt app/src/main/kotlin/dev/kestrel/app/orchestrator/OfferAnswers.kt app/src/main/kotlin/dev/kestrel/app/listen/OfferCards.kt app/src/main/kotlin/dev/kestrel/app/orchestrator/Rules.kt app/src/main/kotlin/dev/kestrel/app/orchestrator/Orchestrator.kt app/src/main/kotlin/dev/kestrel/app/listen/Listening.kt app/src/main/kotlin/dev/kestrel/app/listen/ListeningOptions.kt app/src/main/kotlin/dev/kestrel/app/listen/OwnedBar.kt core/safety/src/main/kotlin/dev/kestrel/safety/AgentFreeApps.kt app/src/test/kotlin/dev/kestrel/app/orchestrator/OfferRulesTest.kt app/src/test/kotlin/dev/kestrel/app/orchestrator/OfferAnswersTest.kt app/src/test/kotlin/dev/kestrel/app/orchestrator/OrchestratorTest.kt app/src/test/kotlin/dev/kestrel/app/listen/ListeningTest.kt
+git commit -m "app: the Orchestrator's rules offer to ask Kestrel for an unnamed task phrase, with every exclusion checked when routed, shown and accepted, and accept it only with the name or the card (plan 8G)" -m "Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>"
+```
+
+---
+
+### Task 5: The offer's card through `CardDesk`, with a touch elsewhere
+
+**Files:**
+- Create: `app/src/main/kotlin/dev/kestrel/app/conversation/OwnCardKeys.kt`, `app/src/main/kotlin/dev/kestrel/app/conversation/CardOffers.kt`
+- Modify: `core/screen/src/main/kotlin/dev/kestrel/screen/overlay/CardQuestion.kt`, `core/screen/src/main/kotlin/dev/kestrel/screen/overlay/QuestionCard.kt`, `app/src/main/kotlin/dev/kestrel/app/conversation/OwnerCard.kt`, `app/src/main/kotlin/dev/kestrel/app/conversation/OwnerSupport.kt`, `app/src/main/kotlin/dev/kestrel/app/conversation/TextChannel.kt`, `app/src/main/kotlin/dev/kestrel/app/AppGraph.kt`, `app/src/main/res/values/strings_card.xml`
+- Test: `app/src/test/kotlin/dev/kestrel/app/conversation/CardOffersTest.kt` (new), `app/src/test/kotlin/dev/kestrel/app/conversation/OwnerCardTest.kt`, `app/src/test/kotlin/dev/kestrel/app/conversation/CardDeskTest.kt`
+
+**Interfaces:**
+- Consumes: `OfferCards`, `OfferNote`, `Event.OfferAnswered`, `Event.OfferTouched`, `Listening(…, offers, noteOffer)` (Task 4).
+- Produces: `CardQuestion.outsideTouch`; `CardEnd.TouchedOutside`; `CardChoice.Ask`, `Dismiss`, `Elsewhere`; `OwnerCard.endsOnTouchElsewhere` and `OwnerCard.offer(key, phrase)`; `OwnCardKeys.next()`; `CardOffers`. Task 9's device tests press the card through `CardPresser` with `CardChoice.Ask` and `Dismiss`.
+
+Counts: `:app` JVM A₀ + 30 (OwnerCardTest + 1, CardDeskTest + 1, CardOffersTest 2).
+
+- [ ] **Step 1: Write the failing tests**
+
+In `OwnerCardTest.kt`, add this test at the end of the class body:
+
+```kotlin
+    // Design spec, section 22.7.2: the offer's card says the phrase, has Dismiss and Ask, and a touch elsewhere ends it.
+    @Test
+    fun theOffersCardHasDismissAndAskAndEndsOnATouchElsewhere() {
+        val card = OwnerCard.offer(-3, "Open the email from Ana")
+
+        assertEquals("Ask Kestrel: \"Open the email from Ana\"?", card.text)
+        assertEquals(listOf(CardChoice.Dismiss, CardChoice.Ask), card.choices)
+        assertTrue(card.takes(CardChoice.Elsewhere))
+        assertEquals(ChannelAnswer.Yes, CardChoice.Ask.answer)
+        assertEquals(ChannelAnswer.No, CardChoice.Dismiss.answer)
+        assertNull(CardChoice.Elsewhere.answer)
+        assertFalse(OwnerCard.handOver(-4, "Unlock it.").takes(CardChoice.Elsewhere))
+        assertFalse(card.answersOnScreen)
+        assertFalse("Ana" in card.toString())
+    }
+```
+
+In `CardDeskTest.kt`, add this test after `twoChannelsOfOneQuestionShareOneCardWithTheMostChoicesAndBothGetTheTap`:
+
+```kotlin
+    // Design spec, section 22.7.2: a touch outside the card answers a card that ends on it, on the path of every tap, and
+    // no other card.
+    @Test
+    fun aTouchElsewhereAnswersACardThatEndsOnItAndNoOther() = runTest {
+        val desk = desk()
+        val offer = async { desk.ask(OwnerCard.offer(-1, "Open the email from Ana")) }
+        runCurrent()
+        overlay.tap(CardChoice.Elsewhere)
+        runCurrent()
+        assertEquals(CardTap(CardChoice.Elsewhere, 1), offer.await())
+
+        val voice = async { desk.ask(voiceCard) }
+        runCurrent()
+        overlay.tap(CardChoice.Elsewhere)
+        runCurrent()
+        assertFalse(voice.isCompleted)
+        voice.cancel()
+    }
+```
+
+Create `app/src/test/kotlin/dev/kestrel/app/conversation/CardOffersTest.kt`:
+
+```kotlin
+package dev.kestrel.app.conversation
+
+import dev.kestrel.app.orchestrator.Event
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+/** The "Ask Kestrel?" offer's card through the card desk (design spec, sections 22.7.2 and 22.7.3). */
+@OptIn(ExperimentalCoroutinesApi::class)
+class CardOffersTest {
+    private val sent = mutableListOf<Event>()
+
+    private class FakeCards : OwnerCards {
+        val asked = mutableListOf<OwnerCard>()
+        val answer = CompletableDeferred<CardTap>()
+        var withdrawn = 0
+
+        override suspend fun ask(card: OwnerCard, onReply: () -> Unit): CardTap {
+            asked += card
+            try {
+                return answer.await()
+            } catch (e: CancellationException) {
+                withdrawn++
+                throw e
+            }
+        }
+    }
+
+    @Test
+    fun eachAnswerOfTheCardGoesToTheOrchestratorWithTheOffersNumber() = runTest {
+        for ((choice, event) in listOf(
+            CardChoice.Ask to Event.OfferAnswered(5, ask = true),
+            CardChoice.Dismiss to Event.OfferAnswered(5, ask = false),
+            CardChoice.Elsewhere to Event.OfferTouched(5),
+        )) {
+            val cards = FakeCards()
+            val offers = CardOffers(cards, backgroundScope, keys = { -9 }) { sent += it }
+
+            offers.show(5, "Open the email from Ana")
+            runCurrent()
+            assertEquals(listOf(OwnerCard.offer(-9, "Open the email from Ana")), cards.asked)
+            cards.answer.complete(CardTap(choice, 1))
+            runCurrent()
+
+            assertEquals(listOf(event), sent)
+            sent.clear()
+        }
+    }
+
+    @Test
+    fun theEndOfItsOfferWithdrawsTheCardAndAnOlderOffersEndChangesNothing() = runTest {
+        val cards = FakeCards()
+        val offers = CardOffers(cards, backgroundScope, keys = { -9 }) { sent += it }
+        offers.show(5, "Open the email from Ana")
+        runCurrent()
+
+        offers.end(4)
+        runCurrent()
+        assertEquals(0, cards.withdrawn)
+        offers.end(5)
+        runCurrent()
+
+        assertEquals(1, cards.withdrawn)
+        assertEquals(emptyList<Event>(), sent)
+    }
+}
+```
+
+- [ ] **Step 2: Run them, and see them fail**
+
+Run: `scripts\gradle.ps1 :app:testDebugUnitTest --tests 'dev.kestrel.app.conversation.*'; scripts\gradle.ps1 --stop`
+Expected: the compilation fails with `Unresolved reference` for `CardOffers`, `OwnerCard.offer`, `CardChoice.Ask`, `Dismiss` and `Elsewhere`.
+
+- [ ] **Step 3: The card window reports a touch outside it**
+
+In `CardQuestion.kt`, replace:
+
+```kotlin
+/**
+ * A question on Kestrel's card (design 10.3 of sub-project 7): [key] names it, [text] is what the card says, [buttons] are
+ * its buttons' labels, in order, and [pad], when it is set, puts a number keypad above them. toString prints no words.
+ */
+data class CardQuestion(val key: Int, val text: String, val buttons: List<String>, val pad: NumberPad? = null) {
+    init {
+        require(buttons.isNotEmpty()) { "A card has at least one button" }
+    }
+
+    override fun toString(): String = "CardQuestion(key=$key, text=${text.length} chars, buttons=${buttons.size}, pad=${pad != null})"
+}
+```
+
+with:
+
+```kotlin
+/**
+ * A question on Kestrel's card (design 10.3 of sub-project 7): [key] names it, [text] is what the card says, [buttons] are
+ * its buttons' labels, in order, and [pad], when it is set, puts a number keypad above them. With [outsideTouch], a touch
+ * anywhere outside the card ends it, as the "Ask Kestrel?" offer's card ends (design spec, section 22.7.2). toString
+ * prints no words.
+ */
+data class CardQuestion(
+    val key: Int,
+    val text: String,
+    val buttons: List<String>,
+    val pad: NumberPad? = null,
+    val outsideTouch: Boolean = false,
+) {
+    init {
+        require(buttons.isNotEmpty()) { "A card has at least one button" }
+    }
+
+    override fun toString(): String =
+        "CardQuestion(key=$key, text=${text.length} chars, buttons=${buttons.size}, pad=${pad != null}, outsideTouch=$outsideTouch)"
+}
+```
+
+and replace:
+
+```kotlin
+    /** The owner entered [value] on the card's keypad. */
+    data class Number<out S>(val value: Int, override val stamp: S) : Answered<S>
+```
+
+with:
+
+```kotlin
+    /** The owner entered [value] on the card's keypad. */
+    data class Number<out S>(val value: Int, override val stamp: S) : Answered<S>
+
+    /** The owner touched the screen outside a card whose question has [CardQuestion.outsideTouch]. */
+    data class TouchedOutside<out S>(override val stamp: S) : Answered<S>
+```
+
+In `QuestionCard.kt`, add the imports `android.annotation.SuppressLint` and `android.view.MotionEvent` in their sorted places; replace:
+
+```kotlin
+        fun attach() {
+            if (!host.show(view, params(atTop))) {
+```
+
+with:
+
+```kotlin
+        fun attach() {
+            if (!host.show(view, params(atTop, question.outsideTouch))) {
+```
+
+replace (in `move`):
+
+```kotlin
+            atTop = !atTop
+            if (!host.show(view, params(atTop))) {
+```
+
+with:
+
+```kotlin
+            atTop = !atTop
+            if (!host.show(view, params(atTop, question.outsideTouch))) {
+```
+
+replace:
+
+```kotlin
+        private fun build(): LinearLayout {
+            val context = host.context
+            val padding = dp(16f).toInt()
+            return LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+```
+
+with:
+
+```kotlin
+        // On purpose: the card only learns of a touch outside it, for a question that ends on one, and offers no click
+        // action for it.
+        @SuppressLint("ClickableViewAccessibility")
+        private fun build(): LinearLayout {
+            val context = host.context
+            val padding = dp(16f).toInt()
+            return LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                // Design spec, section 22.7.2: a touch anywhere else ends such a card at once, also before it is armed,
+                // because the arming guards only its buttons.
+                if (question.outsideTouch) {
+                    setOnTouchListener { _, event ->
+                        if (event.actionMasked == MotionEvent.ACTION_OUTSIDE) end(CardEnd.TouchedOutside(stamp()))
+                        false
+                    }
+                }
+```
+
+and replace:
+
+```kotlin
+    // At the bottom, or at the top once the keypad's Move key took the card there.
+    private fun params(top: Boolean) = LayoutParams(
+        host.context.resources.displayMetrics.widthPixels - 2 * dp(16f).toInt(),
+        LayoutParams.WRAP_CONTENT,
+        LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+        // Touches outside the card go to the app below; Kestrel's touch watcher reports them (section 14.1).
+        LayoutParams.FLAG_NOT_FOCUSABLE or LayoutParams.FLAG_NOT_TOUCH_MODAL,
+        PixelFormat.TRANSLUCENT,
+    ).apply {
+```
+
+with:
+
+```kotlin
+    // At the bottom, or at the top once the keypad's Move key took the card there. Touches outside the card go to the app
+    // below; Kestrel's touch watcher reports them (section 14.1), and with [outside] the card learns of them too
+    // (section 22.7.2).
+    private fun params(top: Boolean, outside: Boolean) = LayoutParams(
+        host.context.resources.displayMetrics.widthPixels - 2 * dp(16f).toInt(),
+        LayoutParams.WRAP_CONTENT,
+        LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+        LayoutParams.FLAG_NOT_FOCUSABLE or LayoutParams.FLAG_NOT_TOUCH_MODAL or (if (outside) LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH else 0),
+        PixelFormat.TRANSLUCENT,
+    ).apply {
+```
+
+- [ ] **Step 4: The offer's choices and card, and the shared keys**
+
+In `app/src/main/res/values/strings_card.xml`, after `    <string name="card_reply">Reply…</string>` add:
+
+```xml
+    <string name="card_ask">Ask</string>
+    <string name="card_dismiss">Dismiss</string>
+```
+
+In `OwnerCard.kt`, after the choice `Reply`:
+
+```kotlin
+    data object Reply : CardChoice {
+        override val answer: ChannelAnswer? = null
+        override val label: Int = R.string.card_reply
+    }
+```
+
+add:
+
+```kotlin
+
+    /** The "Ask Kestrel?" offer's Ask (design spec, section 22.7.2). */
+    data object Ask : CardChoice {
+        override val answer: ChannelAnswer = ChannelAnswer.Yes
+        override val label: Int = R.string.card_ask
+    }
+
+    /** The "Ask Kestrel?" offer's Dismiss. */
+    data object Dismiss : CardChoice {
+        override val answer: ChannelAnswer = ChannelAnswer.No
+        override val label: Int = R.string.card_dismiss
+    }
+
+    /**
+     * A touch anywhere but on the card, which answers only a card that [OwnerCard.endsOnTouchElsewhere] (section 22.7.2).
+     * It is no button, so it has no label and no answer of its own.
+     */
+    data object Elsewhere : CardChoice {
+        override val answer: ChannelAnswer? = null
+        override val label: Int? = null
+    }
+```
+
+In the KDoc of `OwnerCard`, replace ` * (0: any number). toString prints no words.` with ` * (0: any number). With [endsOnTouchElsewhere], a touch outside the card answers it ([CardChoice.Elsewhere]). toString prints\n * no words.`; replace:
+
+```kotlin
+    val numberPad: Boolean = false,
+    val highest: Int = 0,
+) {
+```
+
+with:
+
+```kotlin
+    val numberPad: Boolean = false,
+    val highest: Int = 0,
+    val endsOnTouchElsewhere: Boolean = false,
+) {
+```
+
+replace:
+
+```kotlin
+    fun takes(choice: CardChoice): Boolean =
+        choice in choices || (numberPad && choice is CardChoice.Pick && choice.number >= 1 && (highest == 0 || choice.number <= highest))
+```
+
+with:
+
+```kotlin
+    fun takes(choice: CardChoice): Boolean =
+        choice in choices || (numberPad && choice is CardChoice.Pick && choice.number >= 1 && (highest == 0 || choice.number <= highest)) ||
+            (endsOnTouchElsewhere && choice == CardChoice.Elsewhere)
+```
+
+replace `        "OwnerCard(key=$key, text=${text.length} chars, choices=$choices, picks=${picks.size}, question=$question, kind=$kind, numberPad=$numberPad, highest=$highest)"` with `        "OwnerCard(key=$key, text=${text.length} chars, choices=$choices, picks=${picks.size}, question=$question, kind=$kind, numberPad=$numberPad, highest=$highest, elsewhere=$endsOnTouchElsewhere)"`, and after:
+
+```kotlin
+        /** A hand-over's card (design 10.3): its sentence, Cancel and Continue. */
+        fun handOver(key: Int, text: String): OwnerCard = OwnerCard(key, text, listOf(CardChoice.Cancel, CardChoice.Continue))
+```
+
+add:
+
+```kotlin
+
+        /**
+         * The "Ask Kestrel?" offer's card (design spec, section 22.7.2): the phrase as the recogniser wrote it, Dismiss and
+         * Ask, the button that asks last; a touch elsewhere ends it. [key] is one of Kestrel's own cards' ([OwnCardKeys]).
+         */
+        fun offer(key: Int, phrase: String): OwnerCard =
+            OwnerCard(key, "Ask Kestrel: \"$phrase\"?", listOf(CardChoice.Dismiss, CardChoice.Ask), endsOnTouchElsewhere = true)
+```
+
+Create `app/src/main/kotlin/dev/kestrel/app/conversation/OwnCardKeys.kt`:
+
+```kotlin
+package dev.kestrel.app.conversation
+
+import java.util.concurrent.atomic.AtomicInteger
+
+/**
+ * The keys of Kestrel's own cards, which no question of the conversation numbers: a hand-over's (design 10.3 of
+ * sub-project 7) and an "Ask Kestrel?" offer's (design spec, section 22.7.2). They are negative, so that they never meet a
+ * question's number, and one counter gives them all, so that two never meet each other. Any thread may call it.
+ */
+internal object OwnCardKeys {
+    private val last = AtomicInteger()
+
+    fun next(): Int = -last.incrementAndGet()
+}
+```
+
+In `TextChannel.kt`, delete the line `    private val handOverKeys = AtomicInteger()`, replace `        val card = OwnerCard.handOver(-handOverKeys.incrementAndGet(), handOver.text)` with `        val card = OwnerCard.handOver(OwnCardKeys.next(), handOver.text)`, and delete the import `java.util.concurrent.atomic.AtomicInteger` when no other line of the file uses `AtomicInteger`.
+
+In `OwnerSupport.kt`, in `AndroidOwnerSupport.card`, replace:
+
+```kotlin
+        return when (val end = session.ask(CardQuestion(card.key, card.text, labels, pad), status)) {
+            is CardEnd.Tapped -> ScreenTap(card.choices[end.button], end.stamp)
+            is CardEnd.Number -> ScreenTap(CardChoice.Pick(end.value), end.stamp)
+            CardEnd.Withdrawn -> null
+        }
+```
+
+with:
+
+```kotlin
+        return when (val end = session.ask(CardQuestion(card.key, card.text, labels, pad, outsideTouch = card.endsOnTouchElsewhere), status)) {
+            is CardEnd.Tapped -> ScreenTap(card.choices[end.button], end.stamp)
+            is CardEnd.Number -> ScreenTap(CardChoice.Pick(end.value), end.stamp)
+            is CardEnd.TouchedOutside -> ScreenTap(CardChoice.Elsewhere, end.stamp)
+            CardEnd.Withdrawn -> null
+        }
+```
+
+- [ ] **Step 5: `CardOffers`, and Listening's offers in `AppGraph`**
+
+Create `app/src/main/kotlin/dev/kestrel/app/conversation/CardOffers.kt`:
+
+```kotlin
+package dev.kestrel.app.conversation
+
+import dev.kestrel.app.listen.OfferCards
+import dev.kestrel.app.orchestrator.Event
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+
+/**
+ * The "Ask Kestrel?" offer's card (design spec, sections 22.7.2 and 22.7.3) through the card desk, on the path of every
+ * other card ([cards]): Ask, Dismiss, and a touch anywhere else, which ends it. Each answer goes to the Orchestrator
+ * through [send] as an event that names its offer, so that an answer to an offer that has ended changes nothing. [keys]
+ * gives each card a key of Kestrel's own cards. One card shows at a time: a newer offer's withdraws an older one's.
+ */
+internal class CardOffers(
+    private val cards: OwnerCards,
+    private val scope: CoroutineScope,
+    private val keys: () -> Int = OwnCardKeys::next,
+    private val send: (Event) -> Unit,
+) : OfferCards {
+    private class Shown(val offer: Int, val job: Job)
+
+    private val lock = Any()
+    private var shown: Shown? = null
+
+    override fun show(offer: Int, phrase: String) {
+        val card = OwnerCard.offer(keys(), phrase)
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            val tap = cards.ask(card)
+            send(
+                when (tap.choice) {
+                    CardChoice.Ask -> Event.OfferAnswered(offer, ask = true)
+                    CardChoice.Elsewhere -> Event.OfferTouched(offer)
+                    else -> Event.OfferAnswered(offer, ask = false)
+                },
+            )
+        }
+        val older = synchronized(lock) { shown.also { shown = Shown(offer, job) } }
+        older?.job?.cancel()
+        job.start()
+    }
+
+    override fun end(offer: Int) {
+        val ending = synchronized(lock) { shown?.takeIf { it.offer == offer }?.also { shown = null } }
+        ending?.job?.cancel()
+    }
+
+    override fun toString(): String = "CardOffers(shown=${synchronized(lock) { shown?.offer }})"
+}
+```
+
+In `AppGraph.kt`, add the imports `dev.kestrel.app.conversation.CardOffers` in its sorted place (and `dev.kestrel.privacy.logs.ActivityEvent` and `dev.kestrel.privacy.logs.ActivityKind` when they are not imported yet), and in the construction of `Listening`, replace:
+
+```kotlin
+            // Section 8.5: after Off, the closed engines' memory goes back to the system.
+            enginesClosed = { engineMemory.enginesClosed() },
+        ).also(::keepScreenFresh).also(::converse).also(::followApps)
+```
+
+with:
+
+```kotlin
+            // Section 8.5: after Off, the closed engines' memory goes back to the system.
+            enginesClosed = { engineMemory.enginesClosed() },
+            // Section 22.7.2: the "Ask Kestrel?" offer's card goes through the card desk, and its answers back to Listening.
+            offers = CardOffers(cardDesk, scope) { event -> listening.send(event) },
+            // Section 22.7.4: the offers' counts in the activity log, without words.
+            noteOffer = { note -> logs.post(ActivityEvent(ActivityKind.NOTE, note.text), scope) },
+        ).also(::keepScreenFresh).also(::converse).also(::followApps)
+```
+
+- [ ] **Step 6: Run the JVM tests and build**
+
+Run: `scripts\gradle.ps1 :core:screen:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug; scripts\gradle.ps1 --stop`
+Expected: `BUILD SUCCESSFUL`; `:core:screen` R₀; `:app` A₀ + 30, all passing, among them `OwnerCardTest#theOffersCardHasDismissAndAskAndEndsOnATouchElsewhere`, `CardDeskTest#aTouchElsewhereAnswersACardThatEndsOnItAndNoOther` and `CardOffersTest`'s two; `TextChannelTest`'s hand-over cases as before.
+
+- [ ] **Step 7: Commit**
+
+```powershell
+git add core/screen/src/main/kotlin/dev/kestrel/screen/overlay/CardQuestion.kt core/screen/src/main/kotlin/dev/kestrel/screen/overlay/QuestionCard.kt app/src/main/kotlin/dev/kestrel/app/conversation/OwnCardKeys.kt app/src/main/kotlin/dev/kestrel/app/conversation/CardOffers.kt app/src/main/kotlin/dev/kestrel/app/conversation/OwnerCard.kt app/src/main/kotlin/dev/kestrel/app/conversation/OwnerSupport.kt app/src/main/kotlin/dev/kestrel/app/conversation/TextChannel.kt app/src/main/kotlin/dev/kestrel/app/AppGraph.kt app/src/main/res/values/strings_card.xml app/src/test/kotlin/dev/kestrel/app/conversation/CardOffersTest.kt app/src/test/kotlin/dev/kestrel/app/conversation/OwnerCardTest.kt app/src/test/kotlin/dev/kestrel/app/conversation/CardDeskTest.kt
+git commit -m "app: the offer's card with Ask and Dismiss goes through the card desk, a touch outside it ends it, and its notes reach the activity log (plan 8G)" -m "Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>"
+```
+
+---
+
+### Task 6: The signals that end a standing offer
+
+**Files:**
+- Create: `app/src/main/kotlin/dev/kestrel/app/listen/OtherAudioWatch.kt`
+- Modify: `core/screen/src/main/kotlin/dev/kestrel/screen/ScreenSession.kt`, `app/src/main/kotlin/dev/kestrel/app/conversation/OwnerSupport.kt`, `app/src/main/kotlin/dev/kestrel/app/AppGraph.kt`
+- Test: `app/src/test/kotlin/dev/kestrel/app/listen/OtherAudioUsagesTest.kt` (new)
+
+**Interfaces:**
+- Consumes: `Event.ScreenSettled`, `Event.AgentFree`, `Event.OtherAudio`, `State.offer`, `AgentFreeApps.packages` (Task 4).
+- Produces: `ScreenSession.settled: SharedFlow<Unit>`; `OtherAudioUsages.playing(usages)`; `OtherAudioWatch(audio, changed).watch(on)`. Task 9's device tests rely on the three events arriving.
+
+Counts: `:app` JVM A₀ + 31 (OtherAudioUsagesTest 1).
+
+- [ ] **Step 1: Write the failing test**
+
+Create `app/src/test/kotlin/dev/kestrel/app/listen/OtherAudioUsagesTest.kt`:
+
+```kotlin
+package dev.kestrel.app.listen
+
+import android.media.AudioAttributes
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** Which audio of another app leaves only the card's button (design D32 item 17 of sub-project 5; section 22.7.2). */
+class OtherAudioUsagesTest {
+    @Test
+    fun mediaAndGameAudioCountAndKestrelsAssistantVoiceAndNotificationsDoNot() {
+        assertTrue(OtherAudioUsages.playing(listOf(AudioAttributes.USAGE_ASSISTANT, AudioAttributes.USAGE_MEDIA)))
+        assertTrue(OtherAudioUsages.playing(listOf(AudioAttributes.USAGE_GAME)))
+        assertFalse(OtherAudioUsages.playing(listOf(AudioAttributes.USAGE_ASSISTANT, AudioAttributes.USAGE_NOTIFICATION)))
+        assertFalse(OtherAudioUsages.playing(emptyList()))
+    }
+}
+```
+
+- [ ] **Step 2: Run it, and see it fail**
+
+Run: `scripts\gradle.ps1 :app:testDebugUnitTest --tests dev.kestrel.app.listen.OtherAudioUsagesTest; scripts\gradle.ps1 --stop`
+Expected: the compilation fails with `Unresolved reference 'OtherAudioUsages'`.
+
+- [ ] **Step 3: Other apps' audio, by one rule**
+
+Create `app/src/main/kotlin/dev/kestrel/app/listen/OtherAudioWatch.kt`:
+
+```kotlin
+package dev.kestrel.app.listen
+
+import android.media.AudioAttributes
+import android.media.AudioManager
+import android.media.AudioPlaybackConfiguration
+import android.os.Handler
+import android.os.Looper
+
+/**
+ * Which audio counts as another app's media or game audio (design D32 item 17 of sub-project 5; design spec, section
+ * 22.7.2): the one rule of the voice channel's confirmations and of the "Ask Kestrel?" offer. Kestrel's own voice uses the
+ * assistant usage.
+ */
+internal object OtherAudioUsages {
+    private val USAGES = setOf(AudioAttributes.USAGE_MEDIA, AudioAttributes.USAGE_GAME)
+
+    /** Whether one of the [usages] that play now is media or game audio. */
+    fun playing(usages: List<Int>): Boolean = usages.any { it in USAGES }
+}
+
+/**
+ * Follows whether another app plays media or game audio while Kestrel is on (section 22.7.2), through Android's playback
+ * callback on the main thread, and reports each change through [changed], and the state once at the start of each watch.
+ * The Orchestrator learns it as `Event.OtherAudio`, so that the rules read it without a binder call.
+ */
+internal class OtherAudioWatch(private val audio: AudioManager, private val changed: (Boolean) -> Unit) {
+    private val main = Handler(Looper.getMainLooper())
+
+    // Only the main thread uses these.
+    private var watching = false
+    private var last: Boolean? = null
+
+    private val callback = object : AudioManager.AudioPlaybackCallback() {
+        override fun onPlaybackConfigChanged(configs: List<AudioPlaybackConfiguration>) = report(configs)
+    }
+
+    /** Watches while [on], and stops otherwise. Any thread may call it. */
+    fun watch(on: Boolean) {
+        main.post {
+            if (on == watching) return@post
+            watching = on
+            if (on) {
+                audio.registerAudioPlaybackCallback(callback, main)
+                report(audio.activePlaybackConfigurations)
+            } else {
+                audio.unregisterAudioPlaybackCallback(callback)
+                last = null
+            }
+        }
+    }
+
+    private fun report(configs: List<AudioPlaybackConfiguration>) {
+        val now = OtherAudioUsages.playing(configs.map { it.audioAttributes.usage })
+        if (now == last) return
+        last = now
+        changed(now)
+    }
+
+    override fun toString(): String = "OtherAudioWatch(watching=$watching)"
+}
+```
+
+In `OwnerSupport.kt`, replace `    override fun playing(): Boolean = audio.activePlaybackConfigurations.any { it.audioAttributes.usage in OTHER_USAGES }` with `    override fun playing(): Boolean = OtherAudioUsages.playing(audio.activePlaybackConfigurations.map { it.audioAttributes.usage })`, delete the line `        val OTHER_USAGES = setOf(AudioAttributes.USAGE_MEDIA, AudioAttributes.USAGE_GAME)`, delete the import `android.media.AudioAttributes`, and add the import `dev.kestrel.app.listen.OtherAudioUsages` in its sorted place.
+
+- [ ] **Step 4: The screen layer says when it settled**
+
+In `ScreenSession.kt`, add the imports `kotlinx.coroutines.channels.BufferOverflow`, `kotlinx.coroutines.flow.MutableSharedFlow` and `kotlinx.coroutines.flow.asSharedFlow` in their sorted places; after:
+
+```kotlin
+    /** Emits when the owner touches the screen while the touch watcher runs (design spec, section 14.1). */
+    val ownerTouches: SharedFlow<Unit> get() = watcher.ownerTouches
+```
+
+add:
+
+```kotlin
+
+    private val settledScreens = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+
+    /**
+     * Emits after each snapshot that the session built for a settled change of the screen (design spec, section 9.2),
+     * while [keepFresh], the numbers, the labels or "Which one?" make it follow the screen; `:app` reads the focus of a
+     * standing "Ask Kestrel?" offer again then (section 22.7.2).
+     */
+    val settled: SharedFlow<Unit> = settledScreens.asSharedFlow()
+```
+
+and in the watcher of `init`, replace:
+
+```kotlin
+                try {
+                    onScreenSettled(snapshots.current().snapshot)
+                } catch (e: CancellationException) {
+```
+
+with:
+
+```kotlin
+                try {
+                    onScreenSettled(snapshots.current().snapshot)
+                    settledScreens.tryEmit(Unit)
+                } catch (e: CancellationException) {
+```
+
+- [ ] **Step 5: `AppGraph` sends the three signals**
+
+In `AppGraph.kt`, add the imports `android.media.AudioManager`, `dev.kestrel.app.listen.OtherAudioWatch`, `dev.kestrel.safety.AgentFreeApps`, `kotlinx.coroutines.ExperimentalCoroutinesApi`, `kotlinx.coroutines.flow.emptyFlow` and `kotlinx.coroutines.flow.flatMapLatest` where they are not imported yet, in their sorted places; replace `        ).also(::keepScreenFresh).also(::converse).also(::followApps)` with `        ).also(::keepScreenFresh).also(::converse).also(::followApps).also(::followOffers)`; and after the function `followApps` add:
+
+```kotlin
+
+    /** Whether another app plays media or game audio, while Kestrel is on (section 22.7.2). */
+    private val otherAudio: OtherAudioWatch by lazy {
+        OtherAudioWatch(appContext.getSystemService(AudioManager::class.java)) { playing -> listening.send(Event.OtherAudio(playing)) }
+    }
+
+    // Section 22.7.2: what can end a standing "Ask Kestrel?" offer reaches the Orchestrator: each settled screen while an
+    // offer stands (what has the focus and the app in front), the agent-free list from the settings, and other apps' audio
+    // while Kestrel is on.
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun followOffers(listening: Listening) {
+        scope.launch {
+            screen.flatMapLatest { it?.settled ?: emptyFlow() }.collect {
+                if (listening.state.value.offer != null) listening.send(Event.ScreenSettled)
+            }
+        }
+        scope.launch {
+            settings.observe(SettingKeys.AGENT_FREE_APPS)
+                .catch { error -> if (error is Exception) reportFailure("Reading the agent-free apps", error) else throw error }
+                .collect { changes -> listening.send(Event.AgentFree(AgentFreeApps.from(changes).packages)) }
+        }
+        scope.launch { listening.kestrelOn.collect { on -> otherAudio.watch(on) } }
+    }
+```
+
+- [ ] **Step 6: Run the JVM tests and build**
+
+Run: `scripts\gradle.ps1 :core:screen:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug; scripts\gradle.ps1 --stop`
+Expected: `BUILD SUCCESSFUL`; `:core:screen` R₀; `:app` A₀ + 31, all passing.
+
+- [ ] **Step 7: Commit**
+
+```powershell
+git add app/src/main/kotlin/dev/kestrel/app/listen/OtherAudioWatch.kt core/screen/src/main/kotlin/dev/kestrel/screen/ScreenSession.kt app/src/main/kotlin/dev/kestrel/app/conversation/OwnerSupport.kt app/src/main/kotlin/dev/kestrel/app/AppGraph.kt app/src/test/kotlin/dev/kestrel/app/listen/OtherAudioUsagesTest.kt
+git commit -m "app: a settled screen, the agent-free list and other apps' audio reach the Orchestrator, so that a change ends a standing offer (plan 8G)" -m "Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>"
+```
+
+---
+
+### Task 7: The switch "Offer to ask Kestrel"
+
+**Files:**
+- Modify: `app/src/main/kotlin/dev/kestrel/app/settings/ListeningPage.kt`, `app/src/main/res/values/strings.xml`, `app/src/androidTest/kotlin/dev/kestrel/app/settings/SettingsAppTest.kt`
+
+**Interfaces:**
+- Consumes: `ListeningOptions.offerToAsk` (Task 4).
+- Produces: the strings `listening_offer_to_ask` and `listening_offer_to_ask_detail`, which Task 11's device run checks through `SettingsAppTest#theListeningPageChangesTheOptions`.
+
+Counts: none new (`SettingsAppTest#theListeningPageChangesTheOptions` checks the switch too).
+
+- [ ] **Step 1: Let the device test expect the switch**
+
+In `SettingsAppTest.kt`, in `theListeningPageChangesTheOptions`, replace:
+
+```kotlin
+        compose.onNodeWithText(text(R.string.listening_earbud_microphone)).performScrollTo().performClick()
+
+        compose.onNodeWithText(text(R.string.listening_earbud_microphone)).assertIsOn()
+        compose.onNodeWithText(text(R.string.listening_wake_up_stay_off)).assertIsSelected()
+        assertEquals(
+            ListeningOptions(WakeUpMode.STAY_OFF, pauseAfterSilence = true, callCommands = true, earbudMicrophone = true),
+            data.listening.value,
+        )
+```
+
+with:
+
+```kotlin
+        compose.onNodeWithText(text(R.string.listening_earbud_microphone)).performScrollTo().performClick()
+        // Design spec, section 22.7.2: the offer is on by default.
+        compose.onNodeWithText(text(R.string.listening_offer_to_ask)).performScrollTo().assertIsOn().performClick()
+
+        compose.onNodeWithText(text(R.string.listening_earbud_microphone)).assertIsOn()
+        compose.onNodeWithText(text(R.string.listening_offer_to_ask)).assertIsOff()
+        compose.onNodeWithText(text(R.string.listening_wake_up_stay_off)).assertIsSelected()
+        assertEquals(
+            ListeningOptions(WakeUpMode.STAY_OFF, pauseAfterSilence = true, callCommands = true, earbudMicrophone = true, offerToAsk = false),
+            data.listening.value,
+        )
+```
+
+- [ ] **Step 2: Build the device tests, and see them fail to compile**
+
+Run: `scripts\gradle.ps1 :app:assembleDebugAndroidTest; scripts\gradle.ps1 --stop`
+Expected: the compilation fails with `Unresolved reference 'listening_offer_to_ask'`.
+
+- [ ] **Step 3: The switch on the page**
+
+In `app/src/main/res/values/strings.xml`, after the line `    <string name="listening_earbud_microphone_detail">…</string>` (the one that starts with `    <string name="listening_earbud_microphone_detail">`) add:
+
+```xml
+    <string name="listening_offer_to_ask">Offer to ask Kestrel</string>
+    <string name="listening_offer_to_ask_detail">When you say a task that starts with \"open\" or \"launch\" without \"Kestrel\", Kestrel offers for 8 seconds to ask its agent. It asks only after you tap Ask or say \"Kestrel, yes\"; until then nothing leaves the phone.</string>
+```
+
+In `ListeningPage.kt`, replace the KDoc's first sentence:
+
+```kotlin
+/**
+ * The page "Listening and activation" (design spec, sections 8.5 to 8.8 and 15): what Kestrel does after an unlock, the
+ * pause after 30 s without speech, the commands during a call and the earbud microphone, which all count at once, and
+```
+
+with:
+
+```kotlin
+/**
+ * The page "Listening and activation" (design spec, sections 8.5 to 8.8, 15 and 22.7.2): what Kestrel does after an
+ * unlock, the pause after 30 s without speech, the commands during a call, the earbud microphone and the offer to ask
+ * Kestrel, which all count at once, and
+```
+
+and replace:
+
+```kotlin
+    OptionSwitch(
+        R.string.listening_earbud_microphone,
+        R.string.listening_earbud_microphone_detail,
+        options?.earbudMicrophone,
+    ) { on -> change { it.copy(earbudMicrophone = on) } }
+```
+
+with:
+
+```kotlin
+    OptionSwitch(
+        R.string.listening_earbud_microphone,
+        R.string.listening_earbud_microphone_detail,
+        options?.earbudMicrophone,
+    ) { on -> change { it.copy(earbudMicrophone = on) } }
+    OptionSwitch(R.string.listening_offer_to_ask, R.string.listening_offer_to_ask_detail, options?.offerToAsk) { on ->
+        change { it.copy(offerToAsk = on) }
+    }
+```
+
+- [ ] **Step 4: Build, lint and run the JVM tests**
+
+Run: `scripts\gradle.ps1 :app:testDebugUnitTest :app:lintDebug :app:assembleDebugAndroidTest; scripts\gradle.ps1 --stop`
+Expected: `BUILD SUCCESSFUL`; `:app` A₀ + 31; no new lint finding. The device test runs in Task 11.
+
+- [ ] **Step 5: Commit**
+
+```powershell
+git add app/src/main/kotlin/dev/kestrel/app/settings/ListeningPage.kt app/src/main/res/values/strings.xml app/src/androidTest/kotlin/dev/kestrel/app/settings/SettingsAppTest.kt
+git commit -m "app: the page 'Listening and activation' has the switch 'Offer to ask Kestrel', on by default (plan 8G)" -m "Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>"
+```
+
+---
+
+### Task 8: The corpus's lines for the offer, and their verdicts
+
+**Files:**
+- Modify: `corpus/commands.txt`, `corpus/scenes.txt`, `app/src/debug/kotlin/dev/kestrel/app/debug/CorpusVerdict.kt`, `scripts/tests/Corpus.Tests.ps1`
+- Test: `core/commands/src/test/kotlin/dev/kestrel/commands/CorpusTest.kt`, `app/src/testDebug/kotlin/dev/kestrel/app/debug/CorpusVerdictTest.kt`
+
+**Interfaces:**
+- Consumes: `InstantRouting.route`, `TaskPhrase` (Task 1); `OfferAnswers`, `Requests` (Task 4).
+- Produces: the lines `c316` to `c323` in the groups `offer` and `offer-answer`, the scene `offer-apps`, and `CorpusVerdict.OFFER` and `OFFER_ANSWER`, which `scripts\voice-eval.ps1` measures with the other lines (plan R3 runs it).
+
+Counts: `:core:commands` C₀ + 5 (CorpusTest + 1); `:app` JVM A₀ + 32 (CorpusVerdictTest + 1); Pester P₀ (its expectations change, not its count).
+
+- [ ] **Step 1: Write the failing tests**
+
+In `CorpusTest.kt`, add after `conversationAndDictationStayBare`:
+
+```kotlin
+    // Design spec, sections 16.4 and 22.7.2: each line of the group offer is a task phrase of its kind with the apps of
+    // its scene, and the group offer-answer holds the four answers.
+    @Test
+    fun everyOfferLineIsATaskPhraseOfItsKindWithItsScenesApps() {
+        val scene = File("../../corpus/scenes.txt").readLines(Charsets.UTF_8).single { it.startsWith("scene offer-apps |") }
+        val apps = InstalledApps(scene.substringAfter('|').split(';').map { App(it.trim()) }, WorkProfile.ABSENT)
+        val kinds = lines.filter { it[1] == "offer" }.associate { it[0] to (InstantRouting.route(it[6], apps, dictating = false) as? TaskPhrase)?.kind }
+
+        assertEquals(
+            mapOf(
+                "c316" to TaskPhrase.Kind.APP_AND_TASK, "c317" to TaskPhrase.Kind.APP_AND_TASK,
+                "c318" to TaskPhrase.Kind.NO_APP, "c319" to TaskPhrase.Kind.NO_APP,
+            ),
+            kinds,
+        )
+        assertEquals(4, lines.count { it[1] == "offer-answer" })
+    }
+
+    private data class App(override val label: String, override val work: Boolean = false) : InstalledApp
+```
+
+In `CorpusVerdictTest.kt`, add this test at the end of the class body:
+
+```kotlin
+    // Design spec, sections 16.4 and 22.7.2: a phrase that gets the offer stays a task phrase of its kind, and an answer in
+    // an offer is the same answer.
+    @Test
+    fun anOfferLineStaysATaskPhraseOfItsKindAndAnAnswerInAnOfferIsTheSameAnswer() {
+        val apps = listOf("Gmail", "Chrome", "Clock")
+
+        assertEquals("1", CorpusVerdict.command("offer", "Open Gmail and find emails from Turkish Airlines.", "Open Gmail and find emails from Turkish airlines", apps, emptyList()))
+        assertEquals("0", CorpusVerdict.command("offer", "Open Gmail and find emails from Turkish Airlines.", "Open Gmail.", apps, emptyList()))
+        assertEquals("1", CorpusVerdict.command("offer", "Open the email from Turkish Airlines.", "Open the e-mail from Turkish Airlines.", apps, emptyList()))
+        assertEquals("1", CorpusVerdict.command("offer-answer", "Kestrel, yes.", "Kestral, yes", emptyList(), emptyList()))
+        assertEquals("0", CorpusVerdict.command("offer-answer", "Kestrel, yes.", "Yes.", emptyList(), emptyList()))
+        assertEquals("1", CorpusVerdict.command("offer-answer", "No thanks.", "No, thanks.", emptyList(), emptyList()))
+    }
+```
+
+- [ ] **Step 2: Run them, and see them fail**
+
+Run: `scripts\gradle.ps1 :core:commands:test --tests dev.kestrel.commands.CorpusTest :app:testDebugUnitTest --tests dev.kestrel.app.debug.CorpusVerdictTest; scripts\gradle.ps1 --stop`
+Expected: `CorpusTest#everyOfferLineIsATaskPhraseOfItsKindWithItsScenesApps` fails (no scene `offer-apps`), and `CorpusVerdictTest`'s new test fails (`-` in place of `1`).
+
+- [ ] **Step 3: The lines and the scene**
+
+In `corpus/commands.txt`, replace the header's lines:
+
+```text
+#   group     appendix (Appendix A's instant commands, and bare labels and numbers), own (Kestrel's own phrases),
+#             answer (answers to "Yes?"), task (tasks with Kestrel's name), confusable (phrases near Kestrel's words),
+#             call (the call commands), conversation (speech that is no command, which Kestrel must ignore) or
+#             dictation (dictated text with spoken punctuation, typed into a field)
+```
+
+with:
+
+```text
+#   group     appendix (Appendix A's instant commands, and bare labels and numbers), own (Kestrel's own phrases),
+#             answer (answers to "Yes?"), task (tasks with Kestrel's name), confusable (phrases near Kestrel's words),
+#             call (the call commands), conversation (speech that is no command, which Kestrel must ignore),
+#             dictation (dictated text with spoken punctuation, typed into a field), offer (unnamed "open" phrases that
+#             get the "Ask Kestrel?" offer, design spec section 22.7.2) or offer-answer (the answers in an offer)
+```
+
+replace:
+
+```text
+# mind", "forget it" and "nothing" end the wait. For the groups appendix, conversation and dictation, the evaluation also
+# checks the instant command (design spec, section 16.4): the transcript must lead to the action that the text leads to,
+# with the labels that corpus\scenes.txt gives the line; a conversation line must stay bare speech, and a dictation line
+# must type the same words and punctuation as its text.
+```
+
+with:
+
+```text
+# mind", "forget it" and "nothing" end the wait. For the groups appendix, conversation and dictation, the evaluation also
+# checks the instant command (design spec, section 16.4): the transcript must lead to the action that the text leads to,
+# with the labels that corpus\scenes.txt gives the line; a conversation line must stay bare speech, and a dictation line
+# must type the same words and punctuation as its text. An offer line must stay a task phrase of its text's kind, with its
+# scene's labels as the launcher's apps, and an offer-answer line must be the same answer to the offer (section 22.7.2).
+```
+
+and add at the end of the file:
+
+```text
+c316 | offer | idle | 0 | Other | 0 | Open Gmail and find emails from Turkish Airlines.
+c317 | offer | idle | 0 | Other | 0 | Open Chrome and search for the weather in Novi Sad.
+c318 | offer | idle | 0 | Other | 0 | Open the email from Turkish Airlines.
+c319 | offer | idle | 0 | Other | 0 | Launch the app that plays my podcasts.
+c320 | offer-answer | idle | 1 | Task | 0 | Kestrel, yes.
+c321 | offer-answer | idle | 1 | Task | 0 | Kestrel, ask.
+c322 | offer-answer | idle | 0 | Other | 0 | Yes.
+c323 | offer-answer | idle | 0 | Other | 0 | No thanks.
+```
+
+In `corpus/scenes.txt`, add at the end of the file:
+
+```text
+# The launcher's apps of the offer lines (design spec, section 22.7.2): the evaluation hook judges each line's route with
+# these as the installed apps.
+scene offer-apps | Gmail; Chrome; Clock; Calendar; Google Maps
+line c316 | offer-apps
+line c317 | offer-apps
+line c318 | offer-apps
+line c319 | offer-apps
+```
+
+- [ ] **Step 4: The verdicts of the two groups**
+
+In `CorpusVerdict.kt`, replace the whole file with:
+
+```kotlin
+package dev.kestrel.app.debug
+
+import dev.kestrel.app.orchestrator.OfferAnswer
+import dev.kestrel.app.orchestrator.OfferAnswers
+import dev.kestrel.app.orchestrator.Requests
+import dev.kestrel.commands.Command
+import dev.kestrel.commands.CommandParser
+import dev.kestrel.commands.Commands
+import dev.kestrel.commands.InstalledApp
+import dev.kestrel.commands.InstalledApps
+import dev.kestrel.commands.InstantRouting
+import dev.kestrel.commands.TaskPhrase
+import dev.kestrel.commands.WorkProfile
+
+/**
+ * Whether what Kestrel heard leads to the action that a corpus line's text leads to (design spec, section 16.4), for the
+ * hooks voice-eval and voice-expect, so that the A71's lines through the air count as the emulator's do (plan 4E): 1 or
+ * 0, and - for a group without instant commands. A conversation line must stay bare speech, which acts on nothing; a
+ * dictation line must stay bare and type the same words and punctuation as the text; an appendix line must be the same
+ * command, with the same of the scene's [labels] and the same of the [contacts]. An offer line must stay a task phrase of
+ * the text's kind, with the scene's [labels] as the launcher's apps, and an offer-answer line must be the same answer to
+ * the "Ask Kestrel?" offer (section 22.7.2).
+ */
+internal object CorpusVerdict {
+    /** The groups of corpus\commands.txt whose lines are instant commands, speech that must stay bare, and dictation. */
+    const val APPENDIX = "appendix"
+    const val CONVERSATION = "conversation"
+    const val DICTATION = "dictation"
+
+    /** The groups of the offer's phrases and of the answers in an offer (section 22.7.2). */
+    const val OFFER = "offer"
+    const val OFFER_ANSWER = "offer-answer"
+
+    fun command(group: String, expected: String, heard: String, labels: List<String>, contacts: List<String>): String {
+        val said = CommandParser.parse(heard)
+        val right = when (group) {
+            CONVERSATION -> said == null || said is Command.Bare
+            DICTATION -> said is Command.Bare && Commands.sameDictation(expected, heard)
+            APPENDIX -> {
+                val wanted = CommandParser.parse(expected)
+                wanted != null && said != null && Commands.sameAction(wanted, said, labels, contacts)
+            }
+            OFFER -> {
+                val apps = InstalledApps(labels.map(::LauncherApp), WorkProfile.ABSENT)
+                val wanted = InstantRouting.route(expected, apps, dictating = false) as? TaskPhrase
+                wanted != null && (InstantRouting.route(heard, apps, dictating = false) as? TaskPhrase)?.kind == wanted.kind
+            }
+            OFFER_ANSWER -> answer(expected).let { it != null && answer(heard) == it }
+            else -> return "-"
+        }
+        return if (right) "1" else "0"
+    }
+
+    // The answer to the offer in [text], by the name's rule of section 8.3.
+    private fun answer(text: String): OfferAnswer? = Requests.read(text, spotted = false)?.let { OfferAnswers.read(text, it) }
+
+    // An app of a scene, as the launcher shows it.
+    private data class LauncherApp(override val label: String) : InstalledApp {
+        override val work: Boolean get() = false
+    }
+}
+```
+
+- [ ] **Step 5: The scripts' corpus test expects the new lines**
+
+In `scripts/tests/Corpus.Tests.ps1`, replace `        $rows.Count | Should -Be 315` with `        $rows.Count | Should -Be 323`, replace `        @($rows | Select-Object -ExpandProperty Id -Unique).Count | Should -Be 315` with `        @($rows | Select-Object -ExpandProperty Id -Unique).Count | Should -Be 323`, and after the line `        @($rows | Where-Object { $_.Group -eq 'dictation' }).Count | Should -Be 5` add:
+
+```powershell
+        @($rows | Where-Object { $_.Group -eq 'offer' }).Count | Should -Be 4
+        @($rows | Where-Object { $_.Group -eq 'offer-answer' }).Count | Should -Be 4
+```
+
+(The 160 lines for the owner stay 160: the new lines are not marked for him.)
+
+- [ ] **Step 6: Run the tests and the scripts' tests**
+
+Run: `scripts\gradle.ps1 :core:commands:test :app:testDebugUnitTest; scripts\gradle.ps1 --stop; scripts\test-scripts.ps1`
+Expected: `BUILD SUCCESSFUL`; `:core:commands` C₀ + 5; `:app` A₀ + 32; `CorpusTest`'s and `CorpusVerdictTest`'s new tests pass; Pester P₀ cases, all passing, and no PSScriptAnalyzer finding.
+
+- [ ] **Step 7: Commit**
+
+```powershell
+git add corpus/commands.txt corpus/scenes.txt app/src/debug/kotlin/dev/kestrel/app/debug/CorpusVerdict.kt scripts/tests/Corpus.Tests.ps1 core/commands/src/test/kotlin/dev/kestrel/commands/CorpusTest.kt app/src/testDebug/kotlin/dev/kestrel/app/debug/CorpusVerdictTest.kt
+git commit -m "corpus: the phrases that get the 'Ask Kestrel?' offer and the answers in it, with their verdicts (plan 8G)" -m "Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>"
+```
+
+---
+
+### Task 9: The device tests of section 22.7.4, and the sensitive fixture
+
+**Files:**
+- Create: `testapp/src/main/kotlin/dev/kestrel/testapp/SensitiveActivity.kt`, `app/src/androidTest/kotlin/dev/kestrel/app/commands/OfferCommandsTest.kt`, `app/src/androidTest/kotlin/dev/kestrel/app/voice/OfferTest.kt`
+- Modify: `testapp/src/main/AndroidManifest.xml`, `testapp/src/main/res/values/ids_text.xml`
+
+**Interfaces:**
+- Consumes: everything of Tasks 1 to 8; `CommandTests`, `ScreenServiceRule`, `TextFieldTests`, `TestFinger`, `AgentTests`, `ConversationTests`, `VoiceTests` and `ClipMicrophone` (device-test helpers); `CardPresser` (debug); `ScriptedModel` and `graph.roundModels.modelOverride`.
+- Produces: `OfferCommandsTest` (9 tests in `dev.kestrel.app.commands`, which `scripts\command-test.ps1` runs) and `OfferTest` (2 tests in `dev.kestrel.app.voice`, which `scripts\voice-test.ps1` runs). Task 11 runs them.
+
+Counts: `:app` device tests 524 + 11 (commands 112 + 9, voice 98 + 2). They run in Task 11; this task compiles them.
+
+- [ ] **Step 1: The sensitive fixture**
+
+In `testapp/src/main/res/values/ids_text.xml`, before `</resources>` add:
+
+```xml
+    <!-- SensitiveActivity's fields, for the "Ask Kestrel?" offer's tests (design spec, section 22.7.2). -->
+    <item name="sensitive_name" type="id" />
+    <item name="sensitive_card" type="id" />
+    <item name="sensitive_secret" type="id" />
+    <item name="sensitive_password" type="id" />
+```
+
+In `testapp/src/main/AndroidManifest.xml`, after:
+
+```xml
+        <activity
+            android:name=".EditActivity"
+            android:exported="true" />
+```
+
+add:
+
+```xml
+        <activity
+            android:name=".SensitiveActivity"
+            android:exported="true" />
+```
+
+Create `testapp/src/main/kotlin/dev/kestrel/testapp/SensitiveActivity.kt`:
+
+```kotlin
+package dev.kestrel.testapp
+
+import android.app.Activity
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.Build
+import android.os.Bundle
+import android.text.InputType
+import android.view.View
+import android.view.WindowManager
+import android.view.inputmethod.InputMethodManager
+import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.TextView
+
+/**
+ * The sensitive fields of the "Ask Kestrel?" offer's tests (design spec, section 22.7.2): a plain Name field, a Card
+ * number field (the credentials category by its name, section 12.2), a Secret note that marks itself as data-sensitive
+ * (from Android 14), and a Password field. A focusable Start button takes the first focus, so that no field has it, and
+ * the keyboard stays hidden until a field asks for it. Started with `--es focus name|card|secret|password`, that field
+ * takes the focus with the keyboard hidden. While the page is open, the broadcast [ACTION] with `--es change password`
+ * turns the Name field into a password field and gives it the focus with the keyboard hidden, and with `--es change
+ * focus` gives the Name field the focus and shows the keyboard. The status line says what changed.
+ */
+class SensitiveActivity : Activity() {
+    private lateinit var status: TextView
+    private lateinit var name: EditText
+
+    private val changes = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) = change(intent.getStringExtra(EXTRA_CHANGE))
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
+        val page = fixturePage("Sensitive fixture")
+        status = page.addStatus()
+        val start = Button(this).apply {
+            text = "Start"
+            isFocusableInTouchMode = true
+        }.also(page::addView)
+        name = page.field(R.id.sensitive_name, "Name", InputType.TYPE_CLASS_TEXT)
+        val card = page.field(R.id.sensitive_card, "Card number", InputType.TYPE_CLASS_TEXT)
+        val secret = page.field(R.id.sensitive_secret, "Secret note", InputType.TYPE_CLASS_TEXT)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) secret.setAccessibilityDataSensitive(View.ACCESSIBILITY_DATA_SENSITIVE_YES)
+        val password = page.field(R.id.sensitive_password, "Password", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
+        val focused = mapOf("name" to name, "card" to card, "secret" to secret, "password" to password)[intent.getStringExtra(EXTRA_FOCUS)]
+        (focused ?: start).requestFocus()
+        registerReceiver(changes, IntentFilter(ACTION), RECEIVER_EXPORTED)
+    }
+
+    override fun onDestroy() {
+        unregisterReceiver(changes)
+        super.onDestroy()
+    }
+
+    private fun LinearLayout.field(id: Int, hint: String, type: Int): EditText = EditText(context).apply {
+        this.id = id
+        this.hint = hint
+        inputType = type
+        isSingleLine = true
+    }.also(::addView)
+
+    private fun change(what: String?) {
+        val keyboard = getSystemService(InputMethodManager::class.java)
+        when (what) {
+            "password" -> {
+                name.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+                name.requestFocus()
+                keyboard.hideSoftInputFromWindow(name.windowToken, 0)
+                status.text = "Name is a password field"
+            }
+            "focus" -> {
+                name.requestFocus()
+                keyboard.showSoftInput(name, InputMethodManager.SHOW_IMPLICIT)
+                status.text = "Name has the focus"
+            }
+        }
+    }
+
+    companion object {
+        const val ACTION = "dev.kestrel.testapp.SENSITIVE"
+        const val EXTRA_CHANGE = "change"
+        const val EXTRA_FOCUS = "focus"
+    }
+}
+```
+
+- [ ] **Step 2: The offer's command tests**
+
+Create `app/src/androidTest/kotlin/dev/kestrel/app/commands/OfferCommandsTest.kt`:
+
+```kotlin
+package dev.kestrel.app.commands
+
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import dev.kestrel.agent.EndReason
+import dev.kestrel.agent.testing.ScriptedModel
+import dev.kestrel.agent.testing.ScriptedModel.Companion.call
+import dev.kestrel.app.SettingKeys
+import dev.kestrel.app.agent.AgentTests
+import dev.kestrel.app.commands.TextFieldTests.awaitFocus
+import dev.kestrel.app.commands.TextFieldTests.awaitLine
+import dev.kestrel.app.conversation.CardChoice
+import dev.kestrel.app.conversation.ConversationTests
+import dev.kestrel.app.conversation.InputIds
+import dev.kestrel.app.debug.CardPress
+import dev.kestrel.app.debug.CardPresser
+import dev.kestrel.app.orchestrator.OfferNote
+import dev.kestrel.app.screen.ScreenServiceRule
+import dev.kestrel.app.screen.TestFinger
+import dev.kestrel.app.voice.VoiceTests
+import dev.kestrel.commands.Outcome
+import dev.kestrel.safety.SensitiveKind
+import dev.kestrel.screen.overlay.CARD_TITLE
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/**
+ * The "Ask Kestrel?" offer on the device (design spec, section 22.7.4), through the same path as speech: each text goes
+ * to Kestrel's Orchestrator as a transcript without the name, as a TV would say it, unless it starts with "Kestrel". The
+ * agent's rounds run plan 5A's ScriptedModel (`graph.roundModels.modelOverride`), so that no test calls a provider, and
+ * the network log must get no entry while an offer stands. Like every command test, they run only through
+ * scripts\command-test.ps1; a test that changes the agent-free list puts it back itself.
+ */
+@RunWith(AndroidJUnit4::class)
+class OfferCommandsTest {
+    @get:Rule(order = 0)
+    val only = CommandTests.only
+
+    @get:Rule(order = 1)
+    val screen = ScreenServiceRule()
+
+    private val graph get() = CommandTests.graph
+    private var started = 0L
+
+    @Before
+    fun start() {
+        CommandTests.start()
+        started = System.currentTimeMillis()
+        check(VoiceTests.waitUntil(15_000) { graph.listening.state.value.apps != null }) { "Kestrel did not read the launcher's apps" }
+    }
+
+    @After
+    fun stop() {
+        graph.roundModels.modelOverride = null
+        CommandTests.stop()
+        screen.shell("input keyevent KEYCODE_HOME")
+    }
+
+    @Test
+    fun theOwnersPhraseShowsTheBarAndTheCardWithoutARequestAndKestrelYesStartsAGoalWithIt() {
+        val model = ScriptedModel(listOf(call("fail", null, null, null, "reason" to "I stop here.")))
+        graph.roundModels.modelOverride = model
+        try {
+            val before = graph.conversations.view.value.command
+            offer()
+            Thread.sleep(3_000)
+            assertEquals("A request left the phone while the offer stood", 0, networkEntries())
+            assertEquals("The offer started a command", before, graph.conversations.view.value.command)
+
+            CommandTests.send("Kestrel, yes")
+
+            assertGoalWithThePhrase(before, model)
+            awaitNote(OfferNote.SHOWN)
+            awaitNote(OfferNote.ACCEPTED)
+        } finally {
+            graph.roundModels.modelOverride = null
+            ConversationTests.close()
+        }
+    }
+
+    @Test
+    fun askOnTheCardStartsTheGoalToo() {
+        val model = ScriptedModel(listOf(call("fail", null, null, null, "reason" to "I stop here.")))
+        graph.roundModels.modelOverride = model
+        try {
+            val before = graph.conversations.view.value.command
+            offer()
+
+            press(CardChoice.Ask)
+
+            assertGoalWithThePhrase(before, model)
+            awaitNote(OfferNote.ACCEPTED)
+        } finally {
+            graph.roundModels.modelOverride = null
+            ConversationTests.close()
+        }
+    }
+
+    // The ambient case: the phrase and then an unnamed "yes", as a TV says them, give no request, no conversation, no
+    // record and so no allowance, and the offer times out.
+    @Test
+    fun anAmbientPhraseAndAnUnnamedYesStartNothingAndTheOfferTimesOut() {
+        val before = graph.conversations.view.value.command
+        offer()
+
+        CommandTests.send("yes")
+
+        check(VoiceTests.waitUntil(3_000) { screen.session.feedbackText?.startsWith("Say 'Kestrel, yes' or tap Ask.") == true }) {
+            "The bar did not ask for the name"
+        }
+        assertNotNull("The unnamed yes ended the offer", graph.listening.state.value.offer)
+        check(VoiceTests.waitUntil(12_000) { graph.listening.state.value.offer == null }) { "The offer did not time out" }
+        val view = graph.conversations.view.value
+        assertNull("A conversation opened", view.id)
+        assertEquals("A command started", before, view.command)
+        assertTrue("A record was kept", view.records.isEmpty())
+        assertEquals("A request left the phone", 0, networkEntries())
+        assertFalse("The card stayed", screen.showsWindow(CARD_TITLE))
+        awaitNote(OfferNote.TIMED_OUT)
+        assertEquals(0, newNotes(OfferNote.ACCEPTED))
+    }
+
+    @Test
+    fun noDismissATouchElsewhereAndTheTimeoutStartNothingAndLeaveNoRecord() {
+        val before = graph.conversations.view.value.command
+        val ends = listOf<Pair<String, () -> Unit>>(
+            "no" to { CommandTests.send("no") },
+            "Dismiss" to { press(CardChoice.Dismiss) },
+            "a touch elsewhere" to ::touchElsewhere,
+            "the timeout" to {},
+        )
+        for ((name, end) in ends) {
+            offer()
+            end()
+            check(VoiceTests.waitUntil(12_000) { graph.listening.state.value.offer == null }) { "$name did not end the offer" }
+            check(VoiceTests.waitUntil(3_000) { !screen.showsWindow(CARD_TITLE) }) { "The card stayed after $name" }
+            assertEquals(name, before, graph.conversations.view.value.command)
+            assertNull(name, graph.conversations.view.value.id)
+        }
+        awaitNote(OfferNote.DISMISSED, 2)
+        awaitNote(OfferNote.ENDED, 1)
+        awaitNote(OfferNote.TIMED_OUT, 1)
+        assertEquals(0, networkEntries())
+    }
+
+    // With dictation on, the phrase is typed, in a password field spelled; with a goal open, unnamed speech is ignored,
+    // because steering needs the name. No offer in any of them.
+    @Test
+    fun withDictationThePhraseIsTypedInAPasswordFieldSpelledAndWithAGoalOpenIgnored() {
+        screen.open("EditActivity", "Edit fixture")
+        assertEquals(Outcome.DONE, CommandTests.say("start editing Notes").outcome)
+        screen.awaitFocus("text_notes")
+        assertEquals(Outcome.DONE, CommandTests.say(PHRASE).outcome)
+        screen.awaitLine("Notes: \"$PHRASE\" 48-48")
+        assertEquals(Outcome.DONE, CommandTests.say("start editing Password").outcome)
+        screen.awaitFocus("text_password")
+        assertEquals(Outcome.DONE, CommandTests.say(PHRASE).outcome)
+        screen.awaitLine("Password: 41 characters")
+        assertNoOffer()
+
+        val waits = List(5) { call("wait", null, null, null, "seconds" to 3, "reason" to "the page loads") }
+        graph.roundModels.modelOverride = ScriptedModel(waits + call("fail", null, null, null, "reason" to "I stop here."))
+        try {
+            screen.open("CommandsActivity", "Commands fixture")
+            CommandTests.send("Kestrel, wait for the page")
+            check(VoiceTests.waitUntil(10_000) { graph.listening.state.value.goal != null }) { "No goal opened" }
+            CommandTests.send(PHRASE)
+            Thread.sleep(2_000)
+            assertTrue("An instant command ran while the goal was open", CommandTests.noneEnded())
+            assertNoOffer()
+        } finally {
+            graph.roundModels.modelOverride = null
+            ConversationTests.close()
+        }
+    }
+
+    // A sensitive field with the focus and the keyboard hidden, with dictation off for it, keeps the offer back by
+    // privateInput alone, and the bar shows no heard words.
+    @Test
+    fun aSensitiveFieldWithTheFocusAndTheKeyboardHiddenGivesNoOffer() {
+        for ((field, kind) in listOf("password" to SensitiveKind.PASSWORD, "card" to SensitiveKind.CREDENTIAL, "secret" to SensitiveKind.DATA_SENSITIVE)) {
+            screen.open("SensitiveActivity", "Sensitive fixture", "--es focus $field")
+            check(VoiceTests.waitUntil(5_000) { graph.commands.focus().privateInput == kind }) { "Kestrel did not see the $field field" }
+            CommandTests.say("stop editing")
+            check(VoiceTests.waitUntil(5_000) { graph.commands.focus().let { !it.dictating && !it.typing && it.privateInput == kind } }) {
+                "The $field field is not focused with dictation off and the keyboard hidden"
+            }
+
+            assertEquals(field, Outcome.IGNORED, CommandTests.say(PHRASE).outcome)
+            Thread.sleep(1_000)
+
+            assertNoOffer()
+            assertFalse(field, screen.session.feedbackText.orEmpty().contains("Turkish"))
+        }
+    }
+
+    @Test
+    fun aFieldThatBecomesAPasswordFieldOrGetsTheFocusEndsTheOfferAndItsWordsGo() {
+        for (change in listOf("password", "focus")) {
+            screen.open("SensitiveActivity", "Sensitive fixture")
+            offer(stage = false)
+
+            screen.shell("am broadcast -a dev.kestrel.testapp.SENSITIVE -p ${ScreenServiceRule.FIXTURES} --es change $change")
+
+            check(VoiceTests.waitUntil(5_000) { graph.listening.state.value.offer == null }) { "The $change did not end the offer" }
+            check(VoiceTests.waitUntil(3_000) { !screen.showsWindow(CARD_TITLE) }) { "The card stayed after the $change" }
+            assertFalse(change, screen.session.feedbackText.orEmpty().contains("Turkish"))
+        }
+        awaitNote(OfferNote.ENDED, 2)
+    }
+
+    @Test
+    fun anAgentFreeAppThatComesToTheFrontEndsTheOffer() {
+        val stored = runBlocking { graph.settings.get(SettingKeys.AGENT_FREE_APPS) }
+        try {
+            screen.shell("am start -W -a android.settings.SETTINGS")
+            check(VoiceTests.waitUntil(5_000) { graph.commands.focus().front == SETTINGS }) { "Settings did not come to the front" }
+            runBlocking { graph.settings.set(SettingKeys.AGENT_FREE_APPS, stored.copy(added = stored.added + ScreenServiceRule.FIXTURES)) }
+            check(VoiceTests.waitUntil(5_000) { ScreenServiceRule.FIXTURES in graph.listening.state.value.agentFree }) { "The list did not reach the rules" }
+            offer(stage = false)
+
+            screen.open("CommandsActivity", "Commands fixture")
+
+            check(VoiceTests.waitUntil(5_000) { graph.listening.state.value.offer == null }) { "The agent-free app did not end the offer" }
+            awaitNote(OfferNote.ENDED)
+        } finally {
+            runBlocking { graph.settings.set(SettingKeys.AGENT_FREE_APPS, stored) }
+        }
+    }
+
+    @Test
+    fun whileTheMediaFixturePlaysKestrelYesDoesNotAcceptAndAskDoes() {
+        val model = ScriptedModel(listOf(call("fail", null, null, null, "reason" to "I stop here.")))
+        graph.roundModels.modelOverride = model
+        try {
+            screen.open("MediaActivity", "Media fixture")
+            check(VoiceTests.waitUntil(5_000) { graph.listening.state.value.otherAudio }) { "Kestrel did not hear the fixture's audio" }
+            val before = graph.conversations.view.value.command
+            offer(stage = false)
+
+            CommandTests.send("Kestrel, yes")
+            check(VoiceTests.waitUntil(3_000) { screen.session.feedbackText?.startsWith("Another app plays audio, so tap Ask.") == true }) {
+                "The bar did not ask for the button"
+            }
+            assertNotNull("The named yes ended the offer", graph.listening.state.value.offer)
+            assertEquals("The named yes started a command", before, graph.conversations.view.value.command)
+            press(CardChoice.Ask)
+
+            assertGoalWithThePhrase(before, model)
+        } finally {
+            graph.roundModels.modelOverride = null
+            screen.shell("am force-stop ${ScreenServiceRule.FIXTURES}")
+            ConversationTests.close()
+        }
+    }
+
+    // Says the phrase without the name; its bare speech acts on nothing, and the offer then stands with its words on the
+    // bar and its card on the screen. [stage] opens the commands fixture first, whose labels the phrase does not name.
+    private fun offer(stage: Boolean = true) {
+        if (stage) screen.open("CommandsActivity", "Commands fixture")
+        check(VoiceTests.waitUntil(12_000) { graph.listening.state.value.offerPause == null }) { "The pause after the last offer did not end" }
+        val report = CommandTests.say(PHRASE)
+        assertEquals("Bare", report.kind)
+        assertEquals(Outcome.IGNORED, report.outcome)
+        check(VoiceTests.waitUntil(5_000) { graph.listening.state.value.offer != null }) { "No offer; the state is ${graph.listening.state.value}" }
+        check(VoiceTests.waitUntil(5_000) { screen.session.feedbackText?.startsWith("Ask Kestrel: \"$PHRASE\"?") == true }) { "The bar did not show the offer" }
+        check(VoiceTests.waitUntil(5_000) { screen.showsWindow(CARD_TITLE) }) { "The card did not show" }
+    }
+
+    // Presses the offer's card's [choice] as the owner's tap, once the card is armed.
+    private fun press(choice: CardChoice) {
+        val presser = CardPresser(graph.cardDesk, InputIds::next)
+        val pressed = VoiceTests.waitUntil(5_000) {
+            val key = graph.cardDesk.open.value?.key ?: return@waitUntil false
+            runBlocking { presser.press(key, null, choice) } == CardPress.PRESSED
+        }
+        check(pressed) { "The card's $choice was not pressed" }
+    }
+
+    // A finger's tap in the upper third of the screen, away from the card at the bottom.
+    private fun touchElsewhere() {
+        val metrics = InstrumentationRegistry.getInstrumentation().targetContext.resources.displayMetrics
+        TestFinger(screen.automation).use { finger -> runBlocking { finger.tap(metrics.widthPixels / 2, metrics.heightPixels / 3) } }
+    }
+
+    private fun assertGoalWithThePhrase(before: Int, model: ScriptedModel) {
+        check(VoiceTests.waitUntil(5_000) { graph.conversations.view.value.command > before }) { "No goal started" }
+        val ended = AgentTests.ended(graph.conversations.view.value.command)
+        assertEquals(EndReason.FAILED_BY_MODEL, ended.report.end)
+        assertTrue("The model did not get the phrase as the owner's task", PHRASE in AgentTests.texts(model))
+        assertEquals(PHRASE, graph.conversations.view.value.records.last().request)
+        assertNull(graph.listening.state.value.offer)
+    }
+
+    private fun assertNoOffer() {
+        assertNull(graph.listening.state.value.offer)
+        assertEquals(0, newNotes(OfferNote.SHOWN))
+    }
+
+    // The network log's entries since this test started: none may come while an offer stands.
+    private fun networkEntries(): Int = runBlocking { graph.logs.network() }.count { it.timestampMillis >= started }
+
+    private fun newNotes(note: OfferNote): Int = runBlocking { graph.logs.activity() }.count { it.timestampMillis >= started && it.event.text == note.text }
+
+    private fun awaitNote(note: OfferNote, count: Int = 1) =
+        check(VoiceTests.waitUntil(5_000) { newNotes(note) == count }) { "The activity log has ${newNotes(note)} new '${note.text}', not $count" }
+
+    private companion object {
+        const val PHRASE = "Open Gmail and find emails from Turkish Airlines"
+        const val SETTINGS = "com.android.settings"
+    }
+}
+```
+
+- [ ] **Step 3: The offer with Kestrel's real engines**
+
+Create `app/src/androidTest/kotlin/dev/kestrel/app/voice/OfferTest.kt`:
+
+```kotlin
+package dev.kestrel.app.voice
+
+import androidx.test.core.app.ActivityScenario
+import dev.kestrel.app.MainActivity
+import dev.kestrel.app.conversation.ConversationTests
+import dev.kestrel.app.debug.ClipMicrophone
+import dev.kestrel.app.orchestrator.OfferNote
+import dev.kestrel.conversation.model.InputChannel
+import dev.kestrel.voice.SAMPLE_RATE
+import dev.kestrel.voice.models.Engine
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Before
+import org.junit.Test
+
+/**
+ * The "Ask Kestrel?" offer with the real engines, on Kestrel's own voice played through a stand-in microphone (design
+ * spec, sections 22.7.2 and 22.7.4): an unnamed phrase and an unnamed "yes", as from a TV, start nothing, and "Kestrel,
+ * yes" gives the phrase to the conversation as a spoken command. A test build runs no task without a test script, so the
+ * command ends at once with a spoken sentence that says so (design D28 of sub-project 5).
+ */
+class OfferTest {
+    private val graph = VoiceTests.graph
+    private val listening = graph.listening
+    private val clip = ClipMicrophone()
+    private var started = 0L
+
+    @Before
+    fun setUp() {
+        VoiceTests.assumeModels(Engine.VAD, Engine.KWS, Engine.ASR, Engine.TTS)
+        VoiceTests.grantListeningPermissions()
+        ConversationTests.close()
+        started = System.currentTimeMillis()
+    }
+
+    @After
+    fun tearDown() {
+        VoiceTests.stopListening()
+    }
+
+    @Test
+    fun anUnnamedPhraseAndAnUnnamedYesStartNothing() {
+        val phrase = VoiceTests.speech("Open the email from Turkish Airlines.")
+        val yes = VoiceTests.speech("Yes.")
+        val before = graph.conversations.view.value.command
+        start()
+
+        offer(phrase)
+        clip.play(yes)
+
+        check(VoiceTests.waitUntil(30_000) { listening.state.value.offer == null }) { "The offer did not end" }
+        assertEquals(before, graph.conversations.view.value.command)
+        assertNull(graph.conversations.view.value.id)
+        assertEquals(0, runBlocking { graph.logs.network() }.count { it.timestampMillis >= started })
+        assertEquals(0, notes(OfferNote.ACCEPTED))
+    }
+
+    @Test
+    fun kestrelYesGivesTheOfferedPhraseToTheConversationAsASpokenCommand() {
+        val phrase = VoiceTests.speech("Open the email from Turkish Airlines.")
+        val yes = VoiceTests.speech("Kestrel, yes.")
+        val before = graph.conversations.view.value.command
+        start()
+
+        // The detector can miss the short first word of a clip and the spotter the name; an owner would say it again.
+        repeat(PLAYS) {
+            val offered = offer(phrase)
+            clip.play(yes)
+            if (VoiceTests.waitUntil(15_000) { graph.conversations.view.value.command > before }) {
+                check(VoiceTests.waitUntil(30_000) { graph.conversations.outcome(before + 1) != null }) { "The command did not end" }
+                val record = graph.conversations.view.value.records.last()
+                assertEquals(offered, record.request)
+                assertEquals(InputChannel.VOICE, record.channel)
+                return
+            }
+            check(VoiceTests.waitUntil(30_000) { listening.state.value.offer == null && listening.state.value.offerPause == null }) {
+                "The offer and its pause did not end"
+            }
+        }
+        throw AssertionError("'Kestrel, yes' did not accept the offer after $PLAYS plays; the state is ${listening.state.value}")
+    }
+
+    private fun start() {
+        // Kestrel is in front for the start, so that Android lets it start a foreground service of the type microphone.
+        ActivityScenario.launch(MainActivity::class.java).use { VoiceTests.startListening(clip) }
+        check(VoiceTests.waitUntil(15_000) { listening.state.value.apps != null }) { "Kestrel did not read the launcher's apps" }
+    }
+
+    // Plays [phrase] until an offer stands, and returns the offered words as the recogniser wrote them.
+    private fun offer(phrase: FloatArray): String {
+        repeat(PLAYS) {
+            clip.play(phrase)
+            if (VoiceTests.waitUntil(phrase.size * 1_000L / SAMPLE_RATE + 15_000) { listening.state.value.offer != null }) {
+                return checkNotNull(listening.state.value.offer).phrase.text
+            }
+            check(VoiceTests.waitUntil(12_000) { listening.state.value.offerPause == null }) { "The pause did not end" }
+        }
+        throw AssertionError("No offer after $PLAYS plays; the state is ${listening.state.value}")
+    }
+
+    private fun notes(note: OfferNote): Int = runBlocking { graph.logs.activity() }.count { it.timestampMillis >= started && it.event.text == note.text }
+
+    private companion object {
+        const val PLAYS = 3
+    }
+}
+```
+
+- [ ] **Step 4: Build the APKs**
+
+Run: `scripts\gradle.ps1 :app:assembleDebug :app:assembleDebugAndroidTest :testapp:assembleDebug :app:lintDebug; scripts\gradle.ps1 --stop`
+Expected: `BUILD SUCCESSFUL` and no new lint finding; `git grep -c -E "^\s*@Test\b" -- app/src/androidTest` sums to 535 (commands 121, voice 100).
+
+- [ ] **Step 5: Commit**
+
+```powershell
+git add testapp/src/main/kotlin/dev/kestrel/testapp/SensitiveActivity.kt testapp/src/main/AndroidManifest.xml testapp/src/main/res/values/ids_text.xml app/src/androidTest/kotlin/dev/kestrel/app/commands/OfferCommandsTest.kt app/src/androidTest/kotlin/dev/kestrel/app/voice/OfferTest.kt
+git commit -m "test(app): the 'Ask Kestrel?' offer on the device, the ambient case and the sensitive fields included, and with the real engines (plan 8G)" -m "Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>"
+```
+
+---
+
+### Task 10: The spec and the docs
+
+**Files:**
+- Modify: `docs/superpowers/specs/2026-11-12-kestrel-design.md` (9.7, 16.4, 22.7.3, Appendix A's test map), `docs/instant-commands.md`, `docs/testing.md`
+
+**Interfaces:**
+- Consumes: the names of Tasks 1 to 9.
+
+Counts: none.
+
+- [ ] **Step 1: Check what plan 8.0 wrote already**
+
+Run: `foreach ($p in 'after the owner accepts an "Ask Kestrel?" offer with his name or the card''s button', 'gets the "Ask Kestrel?" offer (section 22.7.2)', 'the other is an "Ask Kestrel?" offer', 'while an "Ask Kestrel?" offer stands', '"Offer to ask Kestrel" (on by default, section 22.7.2)', 'An unnamed "open" phrase that is clearly a task gets the "Ask Kestrel?" offer') { "$((Select-String -Path docs\superpowers\specs\2026-11-12-kestrel-design.md -SimpleMatch -Pattern $p).Count) $p" }`
+Expected: each line starts with `1` (sections 9.5, 8.3, 12.1, 8.9, 15 and Appendix A carry the offer since plan 8.0). A `0`: stop and ask the controller.
+
+- [ ] **Step 2: Section 9.7, the private field**
+
+In `docs/superpowers/specs/2026-11-12-kestrel-design.md`, replace:
+
+```markdown
+While one has the focus, the feedback bar shows "Typing in a password field." instead of the transcript, and its edits are never repeated or kept in the history.
+```
+
+with:
+
+```markdown
+While one has the focus, the feedback bar shows "Typing in a password field." instead of the transcript, and its edits are never repeated or kept in the history; while a field of the credentials category (section 12.2) or an element that marks itself as data-sensitive has the focus, it shows "Typing in a private field.", because Kestrel's check `privateInput` names all three (section 22.7.2).
+```
+
+- [ ] **Step 3: Section 16.4, the offer's lines**
+
+Replace:
+
+```markdown
+dictated text with spoken punctuation; Kestrel's own phrases, answers to "Yes?", tasks with the name, phrases near Kestrel's words and the call commands.
+```
+
+with:
+
+```markdown
+dictated text with spoken punctuation; Kestrel's own phrases, answers to "Yes?", tasks with the name, phrases near Kestrel's words and the call commands; and the unnamed "open" phrases that get the "Ask Kestrel?" offer (group `offer`) with the answers in an offer (group `offer-answer`, section 22.7.2).
+```
+
+and replace:
+
+```markdown
+speech that is no command must stay bare speech, and dictation must type the same words and punctuation marks.
+```
+
+with:
+
+```markdown
+speech that is no command must stay bare speech, and dictation must type the same words and punctuation marks; a line of the group `offer` must stay a `TaskPhrase` of its text's kind, with its scene's labels as the launcher's apps, and a line of the group `offer-answer` must give the offer the same answer.
+```
+
+- [ ] **Step 4: Section 22.7.3, the names that the code uses**
+
+Replace:
+
+```markdown
+- `CardDesk` (`:app`) gains the offer's card, with its two buttons, answered on the same path as its other cards.
+```
+
+with:
+
+```markdown
+- `CardDesk` (`:app`) gains the offer's card, with its two buttons, answered on the same path as its other cards; a touch outside the card ends it, which the card's own window reports, so that the offer never shares the touch watcher of the instant commands and the goals.
+- In the code (plan 8G): `InstantRouting.route` returns a `Route`, an instant command or a `TaskPhrase`; the offer's state, exclusions, ends and pause are `OfferRules` beside `Rules`, the answers `OfferAnswers`, and the rules read what has the focus once per event as `InputFocus`, whose `privateInput` comes from `SensitiveInput` in `:core:safety`, the definition that the credentials rule of section 12.2 reads too. A settled screen while an offer stands, the agent-free list and other apps' audio reach the rules as events. The activity log's entries are "Ask Kestrel offer: shown", "accepted", "dismissed", "ended" and "timed out".
+```
+
+- [ ] **Step 5: Appendix A's map of the device tests**
+
+Replace:
+
+```markdown
+| General | Open [app]; Open apps; Open work [app] | `AppCommandsTest`; `SystemCommandsTest#openAppsShowsTheListOfAllApps`; `TextCommandsTest#anOpenSentenceThatNamesNoAppIsDictatedAndStartsNoGoal` and `#inAPhoneNumberFieldANearMissOfAnAppsNameOpensTheApp`; `InstantRoutingTest`, `OpenAppsTest`, `OpenRoutingTest`, `AppCatalogTest` and `TextFieldsTest` (JVM) |
+```
+
+with:
+
+```markdown
+| General | Open [app]; Open apps; Open work [app] | `AppCommandsTest`; `SystemCommandsTest#openAppsShowsTheListOfAllApps`; `TextCommandsTest#anOpenSentenceThatNamesNoAppIsDictatedAndStartsNoGoal` and `#inAPhoneNumberFieldANearMissOfAnAppsNameOpensTheApp`; the "Ask Kestrel?" offer: `OfferCommandsTest`, and `OfferTest` with the real engines; `InstantRoutingTest`, `OpenAppsTest`, `OpenRoutingTest`, `OfferRulesTest`, `OfferAnswersTest`, `AppCatalogTest` and `TextFieldsTest` (JVM) |
+```
+
+- [ ] **Step 6: The owner's docs**
+
+In `docs/instant-commands.md`, replace:
+
+```markdown
+Kestrel ignores other speech without a word, because it may be meant for someone else; this includes an "open" phrase that names no installed app.
+```
+
+with:
+
+```markdown
+Kestrel ignores other speech without a word, because it may be meant for someone else; this includes an "open" phrase that names no installed app. When such a phrase is clearly a task, such as "Open Gmail and find emails from Turkish Airlines" or "Open the email from Turkish Airlines", Kestrel shows "Ask Kestrel?" with your words on the feedback bar and a card for 8 seconds: tap **Ask** or say "Kestrel, yes" (or "Kestrel, ask") to give the task to Kestrel's agent, as if you had said "Kestrel" first; say "no" or tap **Dismiss** to drop it. A "yes" without the name never asks, so that a TV or another person cannot start a task, and while another app plays audio only **Ask** counts. Nothing leaves the phone before you accept. No offer comes while you dictate, while a text field has the keyboard up, while a password, card or other private field has the focus, while a goal runs, or in an agent-free app, and after an offer that you did not accept the next one waits 10 seconds. The switch "Offer to ask Kestrel" on the settings page "Listening and activation" turns it off.
+```
+
+In `docs/testing.md`, replace:
+
+```markdown
+about 315 English utterances, none of them private, among them the instant commands, speech that must stay bare and dictation,
+```
+
+with:
+
+```markdown
+about 323 English utterances, none of them private, among them the instant commands, speech that must stay bare, dictation, and the phrases that get the "Ask Kestrel?" offer with the answers in it,
+```
+
+- [ ] **Step 7: Commit**
+
+```powershell
+git add docs/superpowers/specs/2026-11-12-kestrel-design.md docs/instant-commands.md docs/testing.md
+git commit -m "docs: the 'Ask Kestrel?' offer in the spec's 9.7, 16.4, 22.7.3 and Appendix A, and in the owner's docs (plan 8G)" -m "Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>"
+```
+
+---
+
+### Task 11: The gate on kestrel-api37
+
+This task runs on kestrel-api37 only, and calls no provider. It runs every suite that the plan touches: the JVM tests, lint, the audit and the scripts' tests; the instant commands, the offer's command tests among them; the voice tests, the offer's real-engine tests among them; `:app`'s other device tests, among them the settings page's switch, the conversation's cards and the screen's card; and the eval's dry suite and its multi-turn tasks, which must stay as they were (section 18.8). The controller gives it to an agent with a strict brief, which holds the controller's emulator lock for the whole task.
+
+**Files:**
+- Writes only `H:\Code\kestrel\.superpowers\sdd\plan-8g-owner-data.xml` (git-ignored there; Step 2 writes it and Step 8 deletes it) and the report's lines for `.superpowers\sdd\progress.md` (a delegated agent writes them into its report under "## Ledger lines", and the controller copies them).
+
+**Interfaces:**
+- Consumes: everything of Tasks 1 to 10; `scripts\cold-boot.ps1`, `scripts\install.ps1`, `scripts\command-test.ps1`, `scripts\voice-test.ps1`, `scripts\connected-test.ps1`, `scripts\eval.ps1` (never with `--live`), `scripts\hook.ps1`; `scripts\lib\Kestrel.ps1`'s `Assert-TestDevice`, `Test-KestrelAvdAnswer`, `Get-EmulatorWindowType` and `Connect-AccessibilityService`, and `scripts\lib\DeviceGuard.ps1`'s `Get-OwnerDataState`, `Compare-OwnerData` and `Format-OwnerDataState`.
+
+Counts: none new; this task runs everything: `:core:commands` C₀ + 5, `:core:safety` S₀ + 2, `:core:screen` R₀, `:app` JVM A₀ + 32, Pester P₀, `:app`'s device tests 535 (commands 121, voice 100, others 314).
+
+**How the task runs.** kestrel-api37 holds the owner's own Google account and Kestrel's Copilot profile, which cannot be made again without the owner. The agent follows these rules and the steps exactly:
+- Only kestrel-api37: every command names `-s emulator-5554` (or the serial that `scripts\start-emulator.ps1` printed, when the controller's brief gives another) and starts with the emulator's exact check. No command goes to any other device.
+- Only the commands of the steps. Never `adb install`, `adb uninstall`, `pm clear`, `pm uninstall`, a Gradle task that installs or runs device tests directly, `scripts\hook.ps1 provider-delete`, `--live`, `--record-baseline`, or anything that signs an account in or out or changes a profile.
+- **The data check**, before Step 3, after each of Steps 3 to 8, and at the end: `. scripts\lib\Kestrel.ps1; . scripts\lib\Session.ps1; . scripts\lib\DeviceGuard.ps1; Use-KestrelToolchain; Assert-TestDevice -Serial emulator-5554; if (-not (Test-KestrelAvdAnswer @(& (Get-Adb) -s emulator-5554 emu avd name))) { Write-Error 'emulator-5554 is not kestrel-api37' -ErrorAction Stop }; $before = Import-Clixml 'H:\Code\kestrel\.superpowers\sdd\plan-8g-owner-data.xml'; $changes = @(Compare-OwnerData -Serial emulator-5554 -Before $before -During 'plan 8G, Task 11'); if ($changes.Count) { $changes; Write-Error "The owner's data changed or could not be read: stop and report" -ErrorAction Stop }; "owner data: as before ($(Format-OwnerDataState $before 'emulator-5554'))"`. Expected: one line that starts with `owner data: as before`. Any other answer, or an error: stop at once, run no further command on the device, and report.
+- **The cold boot.** Before each of Steps 4 to 7, run `scripts\cold-boot.ps1 -Serial emulator-5554` in a command of its own. Expected: `kestrel-api37 (emulator-5554) was cold-booted;` with the owner's data `as before`; it returns once the emulator passes the gates' health check. A gate's refusal for a degraded emulator is a failure of the step; for a busy one (another job runs there), wait for that job, never cold-boot.
+- Stop at the first failure: an exit code other than 0, an answer that differs from a step's Expected, a crash that the step does not expect, a frozen emulator, or anything that the steps do not describe. Then run the data check, then Step 8, which puts kestrel-api37 back whatever ended the task, and report. Do not run anything again, retry or fix.
+- Every command that runs Gradle takes `H:\Code\kestrel\.superpowers\sdd\gradle.lock` as the controller's brief says, and runs `scripts\gradle.ps1 --stop` before it lets the lock go.
+- The report holds no words that Kestrel heard or said, no screen text, contact, number or e-mail address: only test names, counts, run lines' fields, exit codes, times and the hooks' answers of kinds and counts.
+
+- [ ] **Step 1: Every JVM test, lint, the audit, the APKs and the scripts' tests**
+
+Run: `scripts\gradle.ps1 :build-logic:convention:check :repositories:check check kestrelAudit :app:assembleDebugAndroidTest :testapp:assembleDebug; scripts\gradle.ps1 --stop; scripts\test-scripts.ps1`
+Expected: `BUILD SUCCESSFUL` with `:core:commands` C₀ + 5, `:core:safety` S₀ + 2, `:core:screen` R₀ and `:app` A₀ + 32 tests, all passing, and the other modules as at the start; then Pester P₀ in PowerShell 7 and no PSScriptAnalyzer finding.
+
+- [ ] **Step 2: The base**
+
+Run: `. scripts\lib\Kestrel.ps1; . scripts\lib\Session.ps1; . scripts\lib\DeviceGuard.ps1; Use-KestrelToolchain; Assert-TestDevice -Serial emulator-5554; $adb = Get-Adb; if (-not (Test-KestrelAvdAnswer @(& $adb -s emulator-5554 emu avd name))) { Write-Error 'emulator-5554 is not kestrel-api37' -ErrorAction Stop }; $window = Get-EmulatorWindowType emulator-5554; "window: $window"; if ($window -ne 'headless') { Write-Error 'kestrel-api37 runs with its window: stop and report' -ErrorAction Stop }; $state = Get-OwnerDataState -Serial emulator-5554; Format-OwnerDataState $state 'emulator-5554'; if (-not $state.Profiles -or $state.Profiles.Profile -ne 'copilot' -or $state.Profiles.Credential -ne 'present') { Write-Error "kestrel-api37 does not show the owner's Copilot profile with its credential: stop and report" -ErrorAction Stop }; $state | Export-Clixml 'H:\Code\kestrel\.superpowers\sdd\plan-8g-owner-data.xml'; pwsh -NoProfile -File scripts\hook.ps1 -Serial emulator-5554 -Command voice-state; "accessibility: $(& $adb -s emulator-5554 shell settings get secure enabled_accessibility_services)"; "notification access: $("$(& $adb -s emulator-5554 shell settings get secure enabled_notification_listeners)" -match 'dev\.kestrel/dev\.kestrel\.datatools\.notifications\.KestrelNotificationListener')"; git status --short; git rev-parse HEAD; "plan built: $((Test-Path app\src\main\kotlin\dev\kestrel\app\orchestrator\OfferRules.kt) -and (Test-Path app\src\androidTest\kotlin\dev\kestrel\app\commands\OfferCommandsTest.kt) -and [bool](Select-String -Path docs\instant-commands.md -Pattern 'Offer to ask Kestrel' -Quiet))"`
+Expected: `window: headless`; one line of `Format-OwnerDataState` with the default profile `copilot` and its credential `present`; the `voice-state` line's `mode=` and the accessibility setting (note both: Step 8 puts them back); `notification access: True` (a `False`: stop and report); no changed file in `app/`, `core/`, `testapp/`, `corpus/` or `scripts/`; HEAD at the commit of Task 10 or a later commit of `sp3`; `plan built: True`.
+
+- [ ] **Step 3: Install this build and the fixture app**
+
+Run: `. scripts\lib\Kestrel.ps1; Use-KestrelToolchain; $adb = Get-Adb; if (-not (Test-KestrelAvdAnswer @(& $adb -s emulator-5554 emu avd name))) { Write-Error 'emulator-5554 is not kestrel-api37' -ErrorAction Stop }; & $adb -s emulator-5554 logcat -c; scripts\install.ps1 -Serial emulator-5554; "exit: $LASTEXITCODE"; scripts\install.ps1 -Serial emulator-5554 -TestApp; "exit: $LASTEXITCODE"; scripts\gradle.ps1 --stop; pwsh -NoProfile -File scripts\hook.ps1 -Serial emulator-5554 -Command state; Start-Sleep -Seconds 5; "kestrel crashes: $(@(& $adb -s emulator-5554 logcat -d | Select-String 'FATAL EXCEPTION' -Context 0,1 | Where-Object { "$($_.Context.PostContext)" -match 'Process: dev\.kestrel,' }).Count)"`
+Expected: a `Success` line of `adb install` and `exit: 0` twice; `commit=<the HEAD of Step 2>` and `dirty=0` in the state; `kestrel crashes: 0`. Then the data check (an update keeps Kestrel's data).
+
+- [ ] **Step 4: The instant commands, the offer's tests among them**
+
+Run, after the cold boot: `. scripts\lib\Kestrel.ps1; Use-KestrelToolchain; if (-not (Test-KestrelAvdAnswer @(& (Get-Adb) -s emulator-5554 emu avd name))) { Write-Error 'emulator-5554 is not kestrel-api37' -ErrorAction Stop }; scripts\command-test.ps1 -Serial emulator-5554; "exit: $LASTEXITCODE"; scripts\gradle.ps1 --stop`
+Expected: `exit: 0`; 121 run, 0 failed, 0 skipped, among them the nine of `OfferCommandsTest`: the owner's phrase with the bar, the card, no network entry and "Kestrel, yes"; Ask; the ambient case; the four ends; dictation, the password field and the open goal; the sensitive fields with the keyboard hidden; the field that turns sensitive; the agent-free app; and the media fixture. The agent-free test puts the list back itself; command-test.ps1 puts back the device's state. Then the data check.
+
+- [ ] **Step 5: The voice tests, the offer's among them**
+
+Run, after the cold boot: `. scripts\lib\Kestrel.ps1; Use-KestrelToolchain; if (-not (Test-KestrelAvdAnswer @(& (Get-Adb) -s emulator-5554 emu avd name))) { Write-Error 'emulator-5554 is not kestrel-api37' -ErrorAction Stop }; scripts\voice-test.ps1 -Serial emulator-5554; "exit: $LASTEXITCODE"; scripts\gradle.ps1 --stop`
+Expected: `Voice tests: 100 run, 0 failed, 0 errors, 0 skipped.` and `exit: 0`, among them `OfferTest#anUnnamedPhraseAndAnUnnamedYesStartNothing` and `OfferTest#kestrelYesGivesTheOfferedPhraseToTheConversationAsASpokenCommand`. Then the data check.
+
+- [ ] **Step 6: `:app`'s device tests outside the voice package**
+
+Run, after the cold boot: `. scripts\lib\Kestrel.ps1; Use-KestrelToolchain; if (-not (Test-KestrelAvdAnswer @(& (Get-Adb) -s emulator-5554 emu avd name))) { Write-Error 'emulator-5554 is not kestrel-api37' -ErrorAction Stop }; scripts\connected-test.ps1 -Serial emulator-5554 :app:connectedDebugAndroidTest '-Pandroid.testInstrumentationRunnerArguments.notPackage=dev.kestrel.app.voice'; "exit: $LASTEXITCODE"; scripts\gradle.ps1 --stop`
+Expected: `BUILD SUCCESSFUL` and `exit: 0`; 435 run, 0 failed; the 121 command tests skip themselves without `kestrelCommands=true`, beside the tests that skipped at the base's full run; `SettingsAppTest#theListeningPageChangesTheOptions` passes with the switch, and the conversation's and the screen's card tests pass as before. Then the data check.
+
+- [ ] **Step 7: The eval's dry suite and its multi-turn tasks, unchanged**
+
+Run, after the cold boot: `. scripts\lib\Kestrel.ps1; Use-KestrelToolchain; $adb = Get-Adb; $s = 'emulator-5554'; if (-not (Test-KestrelAvdAnswer @(& $adb -s $s emu avd name))) { Write-Error 'emulator-5554 is not kestrel-api37' -ErrorAction Stop }; function Hook([string]$command, [string[]]$rest = @()) { pwsh -NoProfile -File scripts\hook.ps1 -Serial $s -Command $command @rest }; function Mode { [regex]::Match("$(Hook 'voice-state')", 'mode=(\w+)').Groups[1].Value }; function Listen { & $adb -s $s shell am start -W -n dev.kestrel/.app.conversation.screen.ConversationActivity | Out-Null; Start-Sleep -Seconds 3; Hook 'voice' @('-Send', 'toggle') | Out-Null; Start-Sleep -Seconds 10; & $adb -s $s shell input keyevent KEYCODE_HOME | Out-Null; "mode: $(Mode)" }; function Quiet { Hook 'voice' @('-Send', 'off') | Out-Null; Start-Sleep -Seconds 3; "mode: $(Mode)" }; Listen; scripts\eval.ps1 suite --device $s --runs 1; "suite exit: $LASTEXITCODE"; Quiet; Listen; scripts\eval.ps1 suite --device $s --multi-turn; "multi-turn exit: $LASTEXITCODE"; Quiet; "$(Hook 'conversation-state')"; "kestrel crashes: $(@(& $adb -s $s logcat -d | Select-String 'FATAL EXCEPTION' -Context 0,1 | Where-Object { "$($_.Context.PostContext)" -match 'Process: dev\.kestrel,' }).Count)"`
+Expected: `mode: listening`; `suite exit: 0` and its 29 run lines with the `result=`, `end=`, `check=` and `reason=` of the newest dry suite in progress.md; `mode: off`; `mode: listening`; `multi-turn exit: 0` and each multi-turn run line `result=pass` as in the newest multi-turn run in progress.md; `mode: off`; `conversation-state` with `goal=none` and `request=none`; `kestrel crashes:` a number that only `resume-after-death`'s own crashes may make above 0. A difference: stop, run the data check and Step 8, and report it with the task's run line. Then the data check.
+
+- [ ] **Step 8: Put kestrel-api37 back**
+
+Run, with the mode and the accessibility setting of Step 2: `. scripts\lib\Kestrel.ps1; Use-KestrelToolchain; $adb = Get-Adb; $s = 'emulator-5554'; if (-not (Test-KestrelAvdAnswer @(& $adb -s $s emu avd name))) { Write-Error 'emulator-5554 is not kestrel-api37' -ErrorAction Stop }; $mode = '<the mode of Step 2>'; if ($mode -ne 'off') { & $adb -s $s shell am start -W -n dev.kestrel/.app.conversation.screen.ConversationActivity | Out-Null; Start-Sleep -Seconds 3; pwsh -NoProfile -File scripts\hook.ps1 -Serial $s -Command voice -Send toggle | Out-Null; Start-Sleep -Seconds 10; if ($mode -eq 'paused') { pwsh -NoProfile -File scripts\hook.ps1 -Serial $s -Command voice -Send pause | Out-Null; Start-Sleep -Seconds 3 }; & $adb -s $s shell input keyevent KEYCODE_HOME | Out-Null }; pwsh -NoProfile -File scripts\hook.ps1 -Serial $s -Command voice-state; Assert-TestDevice -Serial $s; "accessibility bound: $(Connect-AccessibilityService -Serial $s -Services '<the accessibility setting of Step 2>')"; "accessibility: $(& $adb -s $s shell settings get secure enabled_accessibility_services)"; $listener = 'dev.kestrel/dev.kestrel.datatools.notifications.KestrelNotificationListener'; if ("$(& $adb -s $s shell settings get secure enabled_notification_listeners)" -notmatch [regex]::Escape($listener)) { & $adb -s $s shell cmd notification allow_listener $listener }; "notification access: $("$(& $adb -s $s shell settings get secure enabled_notification_listeners)" -match [regex]::Escape($listener))"`
+Expected: `mode=` with Step 2's mode; `accessibility bound: True` and the accessibility setting of Step 2; `notification access: True`. Then the data check, the last one of the task, and, when it says `owner data: as before`, `Remove-Item 'H:\Code\kestrel\.superpowers\sdd\plan-8g-owner-data.xml'`.
+
+- [ ] **Step 9: The ledger's lines**
+
+Write into the report, under "## Ledger lines": the commit of the run; the JVM counts of Step 1; command-test's, voice-test's and connected-test's run, failed and skipped counts; the dry suite's and the multi-turn tasks' result folders and pass counts; the number of owner-data checks, each `as before`. No device step writes the spec: plan 8I records the offer's counts from the emulator's runs (section 22.7.4).
+
+---
+
+## Counts at the end of this plan
+
+From the counts measured at the start (C₀, S₀, R₀, A₀, P₀; at `586ef583` the sources hold 187, 165, 116 and 960 `@Test` annotations): `:core:commands` C₀ + 5 (192 annotations: `InstantRoutingTest` 3, `OpenAppsTest` 1, `CorpusTest` 1); `:core:safety` S₀ + 2 (167: `SensitiveInputTest` 2); `:core:screen` R₀ (116); `:app` JVM A₀ + 32 (992: `FocusReadingTest` 3, `ListeningTest` 3, `OfferRulesTest` 17, `OfferAnswersTest` 2, `OrchestratorTest` 1, `OwnerCardTest` 1, `CardDeskTest` 1, `CardOffersTest` 2, `OtherAudioUsagesTest` 1, `CorpusVerdictTest` 1); Pester P₀ (the same cases, with the corpus's new counts); `:app`'s device tests 524 + 11 = 535 (`OfferCommandsTest` 9 in `dev.kestrel.app.commands`, which then has 121; `OfferTest` 2 in `dev.kestrel.app.voice`, which then has 100).
+
+## Self-review
+
+- **Every requirement of sections 22.7.2 to 22.7.4 and D53 has a task:**
+  - `TaskPhrase` with its two kinds, read by the open command's own rule, a short miss and every phrase without "open" or "launch" at its start excluded: Task 1.
+  - The exclusions: a sensitive field of the three categories with or without the keyboard and dictation (`privateInput` widened, Tasks 2 and 3), dictation also in a phone number field (`InputFocus.dictating`), a text field with the keyboard, the strict bare label (the bare speech's own result, Task 4), a goal in any phase, an instant command or a question of Kestrel's or its own request, paused, a call, the screen off or locked, a blocked microphone, an agent-free app and Kestrel's own screen, the 10 s pause, and the switch: `OfferRules.exclusion` (Task 4), with `OfferRulesTest#everyExclusionAtTheRouteLeavesThePhraseBareSpeechWithoutAnOffer`.
+  - The three checks: `startCommand`, `commandEnded` and `accept` (Task 4), with a test for each; the end at a change: `OfferRules.endIfExcluded` after every step and `Event.ScreenSettled`, `Event.AgentFree` and the mode, screen, call, microphone, goal, question and switch events (Tasks 4 and 6).
+  - What the owner sees: the bar's text with its seconds and the card with Ask and Dismiss through `CardDesk`, with `filterTouchesWhenObscured` as every card has it; the private-input rule on both (Listening's countdown and `ShowOffer`); no speech (Tasks 4 and 5).
+  - 8 s as a fixed constant, and an answer that started may finish (Task 4).
+  - What accepts it: Ask, or "Kestrel, yes" or "Kestrel, ask" with polite words; never an unnamed "yes", which says "Say 'Kestrel, yes' or tap Ask."; only the button while media or game audio plays (Tasks 4, 5 and 6).
+  - What ends it: no, dismiss, cancel, stop; Dismiss; the timeout; a touch elsewhere (the card's own outside touch); an exclusion; another utterance, routed as without the offer; the screen off, a call, a blocked microphone (Tasks 4 and 5).
+  - The acceptance as a spoken command whose request is the phrase, on the voice channel, so that the allowance, the spoken replies and the follow-up window are those of any spoken command (Task 4).
+  - Nothing kept or sent before the acceptance, and the activity log's five notes without words (Tasks 4 and 5; `noTextFormShowsTheWords`, and the network log's check in Task 9).
+  - The switch on "Listening and activation" (Task 7); the corpus's lines and their verdicts (Task 8); the JVM, device and voice tests of section 22.7.4 (Tasks 1, 4, 8 and 9); the spec's sections 8.3, 9.5 and 12.1, checked (Task 10).
+- **The device tests that the brief names:** the ambient phrase and "yes" with no request, conversation, record or allowance (`anAmbientPhraseAndAnUnnamedYesStartNothingAndTheOfferTimesOut`, and `OfferTest#anUnnamedPhraseAndAnUnnamedYesStartNothing` with the real engines); the password field with the focus and the keyboard hidden (`aSensitiveFieldWithTheFocusAndTheKeyboardHiddenGivesNoOffer`, also the card and data-sensitive fields); a field that turns sensitive while an offer waits (`aFieldThatBecomesAPasswordFieldOrGetsTheFocusEndsTheOfferAndItsWordsGo`); the network log empty before the yes (`theOwnersPhraseShowsTheBarAndTheCardWithoutARequestAndKestrelYesStartsAGoalWithIt`).
+- **8G stands alone:** it needs plan 8.0 only, adds no database version, touches none of 8A to 8F's files but `CardDesk`'s card types and the listening page, and ends green on kestrel-api37 with the dry suite unchanged (Task 11). The conversation screen's menu is left to plan 8C (Decisions).
+- **Names are consistent:** `Route`, `Route.Instant`, `TaskPhrase` with `Kind.APP_AND_TASK` and `Kind.NO_APP`; `InputFocus`, `InputReading`; `SensitiveInput`, `SensitiveKind`; `Offer`, `OfferNote`, `OfferBar`, `OfferExclusion`, `OfferRules`, `OfferAnswers`, `OfferAnswer`; `Work.OFFERING`; `Event.OfferTimedOut`, `OfferAnswered`, `OfferTouched`, `OfferPauseEnded`, `ScreenSettled`, `OtherAudio`, `AgentFree`; `Effect.ShowOffer`, `EndOffer`, `NoteOffer`, `TimeOffer`, `TimeOfferPause`; `Feedback.Offer`; `BarOwner.Offer`; `OfferCards`, `CardOffers`, `OwnCardKeys`; `CardChoice.Ask`, `Dismiss`, `Elsewhere`; `CardQuestion.outsideTouch`, `CardEnd.TouchedOutside`; `ScreenSession.settled`; `OtherAudioUsages`, `OtherAudioWatch`; `ListeningOptions.offerToAsk`; `FocusReading`.
+- **No placeholder** is left but the values that only a run gives (the counts measured at the start, the mode and the accessibility setting of Task 11's Step 2), each named where it is read.
