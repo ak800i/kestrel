@@ -72,5 +72,21 @@ class OpenAppsTest {
         assertEquals(AppFind.One(google), OpenApps.find(open("Google"), installed))
         // The recogniser may drop a letter of the longer name: it is still that app, never "Google" with a task.
         assertEquals(AppFind.One(maps), OpenApps.find(open("Google Map"), installed))
+        // Words that do not fit the longer name are a task after the shorter one.
+        assertEquals(AppFind.None, OpenApps.find(open("Google and search"), installed))
+        val youTube = InstalledApps(listOf(App("YouTube"), App("YouTube Music")), WorkProfile.ABSENT)
+        assertEquals(AppFind.None, OpenApps.find(open("YouTube and reply"), youTube))
+        assertEquals(AppFind.One(App("YouTube Music")), OpenApps.find(open("YouTube Music"), youTube))
+    }
+
+    @Test
+    fun onlyAnExactNameFindsTheAppWhenExactnessIsAsked() {
+        val gmail = App("Gmail")
+        val installed = InstalledApps(listOf(gmail, clock), WorkProfile.ABSENT)
+
+        assertEquals(AppFind.One(gmail), OpenApps.find(open("the Gmail app now"), installed, exact = true))
+        assertEquals(AppFind.None, OpenApps.find(open("G mail"), installed, exact = true))
+        assertEquals(AppFind.None, OpenApps.find(open("the mail"), installed, exact = true))
+        assertEquals(AppFind.NoWorkProfile(WorkProfile.ABSENT), OpenApps.find(open("Clock", work = true), installed, exact = true))
     }
 }

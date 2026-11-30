@@ -1,6 +1,7 @@
 package dev.kestrel.commands
 
 import dev.kestrel.commands.text.LabelMatcher
+import dev.kestrel.commands.text.MatchRules
 import dev.kestrel.commands.text.NamePick
 import dev.kestrel.commands.text.Normalizer
 import dev.kestrel.commands.text.Pick
@@ -48,8 +49,10 @@ sealed interface AppFind<out A> {
  * X" among the work profile's apps, or, without a work profile that Kestrel can use, among the owner's apps, so that the
  * command can say why it cannot open the work app. Polite words and "app" at the end of X are no part of the name. When
  * X's leading words are exactly an app's name and more words follow, as in "Gmail and reply", X is an app and a task,
- * not a name, so it finds none; unless an app's longer name starts with those words, as "Google Maps" does after
- * "Google". Otherwise the matcher decides, so that a near miss of the recogniser still finds the app or asks "Which one?".
+ * not a name, so it finds none; unless X's words, as many as a longer app's name has, match that longer name, as "Google
+ * Map" matches "Google Maps" after "Google" ("Google and search" does not). Otherwise the matcher decides, so that a near
+ * miss of the recogniser still finds the app or asks "Which one?"; with [find]'s `exact`, as while dictating, only an
+ * app whose name has exactly X's words, without leading articles, counts ("G mail" is then not Gmail).
  */
 object OpenApps {
     private val ARTICLES = setOf("the", "a", "an")
@@ -57,14 +60,15 @@ object OpenApps {
     // Words after an app's name that add no task: "open Camera now", "open the Clock app".
     private val NO_TASK = CommandParser.POLITE_WORDS + setOf("app", "application")
 
-    fun <A : InstalledApp> find(command: PhoneCommand.OpenApp, installed: InstalledApps<A>): AppFind<A> {
+    fun <A : InstalledApp> find(command: PhoneCommand.OpenApp, installed: InstalledApps<A>, exact: Boolean = false): AppFind<A> {
         val reachable = !command.work || installed.workProfile == WorkProfile.PRESENT
-        val apps = when {
+        val among = when {
             !command.work -> installed.apps
             reachable -> installed.apps.filter { it.work }
             else -> installed.apps.filter { !it.work }
         }
         val name = withoutEnding(command.name)
+        val apps = if (exact) among.filter { sameWords(name, it.label) } else among
         if (namesAnAppAndATask(name, apps)) return AppFind.None
         return when (val picked = NamePick.pick(name, apps, { it.label }, { !it.work })) {
             Pick.None -> AppFind.None
@@ -84,14 +88,27 @@ object OpenApps {
     private fun namesAnAppAndATask(name: String, apps: List<InstalledApp>): Boolean {
         if (apps.any { LabelMatcher.exact(name, it.label) }) return false
         val words = Normalizer.words(name)
+        val articles = words.takeWhile { it in ARTICLES }.size
         for (end in words.size - 1 downTo 1) {
             val leading = cutWords(name, 0, end)
             if (apps.none { LabelMatcher.exact(leading, it.label) }) continue
             val start = withoutArticles(words.subList(0, end))
-            return apps.none { app -> withoutArticles(Normalizer.words(app.label)).let { it.size > start.size && it.subList(0, start.size) == start } }
+            return apps.none { app -> continues(name, words.size, articles, start, app.label) }
         }
         return false
     }
+
+    // Whether [label] is a longer name that starts with the words [start] and the said words, as many as it has, match it.
+    private fun continues(name: String, said: Int, articles: Int, start: List<String>, label: String): Boolean {
+        val named = withoutArticles(Normalizer.words(label))
+        if (named.size <= start.size || named.subList(0, start.size) != start) return false
+        val words = minOf(said, articles + named.size)
+        return LabelMatcher.score(cutWords(name, 0, words), label) >= MatchRules.ACCEPT
+    }
+
+    // The same words after normalising and without leading articles: "the Gmail" is Gmail, "G mail" is not.
+    private fun sameWords(name: String, label: String): Boolean =
+        withoutArticles(Normalizer.words(name)) == withoutArticles(Normalizer.words(label))
 
     private fun withoutArticles(words: List<String>): List<String> = words.dropWhile { it in ARTICLES }.ifEmpty { words }
 }

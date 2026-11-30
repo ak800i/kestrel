@@ -15,7 +15,8 @@ class InstantRoutingTest {
     private val owners = InstalledApps(listOf(gmail, chrome, App("Clock"), App("Camera")), WorkProfile.ABSENT)
     private val withWork = InstalledApps(listOf(gmail, chrome, workGmail), WorkProfile.PRESENT)
 
-    private fun route(text: String, installed: InstalledApps<InstalledApp>? = owners) = InstantRouting.route(text, installed)
+    private fun route(text: String, installed: InstalledApps<InstalledApp>? = owners, dictating: Boolean = false) =
+        InstantRouting.route(text, installed, dictating)
 
     private fun bare(text: String) = Command.Bare.of(text.trim())
 
@@ -68,6 +69,28 @@ class InstantRoutingTest {
         )) {
             assertEquals(said, CommandParser.parse(said), route(said, none))
         }
+    }
+
+    @Test
+    fun anAppsNameWithATaskStaysATaskWhenALongerAppsNameStartsWithIt() {
+        val longer = InstalledApps(listOf(App("YouTube"), App("YouTube Music"), App("Google"), App("Google Maps")), WorkProfile.ABSENT)
+
+        assertEquals(bare("Open YouTube and reply"), route("Open YouTube and reply", longer))
+        assertEquals(bare("Open Google and search"), route("Open Google and search", longer))
+        assertEquals(PhoneCommand.OpenApp("YouTube Music", work = false), route("Open YouTube Music", longer))
+        assertEquals(PhoneCommand.OpenApp("Google Map", work = false), route("Open Google Map", longer))
+    }
+
+    @Test
+    fun whileDictatingOnlyAnAppsExactNameMakesAnOpenACommand() {
+        assertEquals(PhoneCommand.OpenApp("Gmail", work = false), route("Open Gmail.", dictating = true))
+        assertEquals(PhoneCommand.OpenApp("the Gmail app", work = false), route("Open the Gmail app please", dictating = true))
+        assertEquals(PhoneCommand.OpenApp("Gmail", work = true), route("Open work Gmail.", withWork, dictating = true))
+        // A near miss is typed while dictating, and names the app otherwise.
+        assertEquals(bare("Open G mail"), route("Open G mail", dictating = true))
+        assertEquals(bare("open the mail"), route("open the mail", dictating = true))
+        assertEquals(PhoneCommand.OpenApp("G mail", work = false), route("Open G mail", dictating = false))
+        assertEquals(bare("Open Gmail and reply"), route("Open Gmail and reply", dictating = true))
     }
 
     @Test
