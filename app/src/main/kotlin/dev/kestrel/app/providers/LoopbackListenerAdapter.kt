@@ -11,6 +11,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicReference
@@ -26,9 +28,12 @@ internal class LoopbackListenerAdapter(
     override suspend fun open(addresses: LoopbackAddresses, port: Int?, path: String): LoopbackSession? {
         val bound = AtomicReference<LoopbackServer.Session?>()
         try {
-            // The bind always finishes. withContext drops its result when the sign-in was cancelled meanwhile, so the server
-            // is kept here and not as withContext's result.
+            // The bind always finishes. withContext drops its result when it dispatches it back to a sign-in that was
+            // cancelled meanwhile, so the server is kept here and not as withContext's result. Without that dispatch (the
+            // sign-in runs on Dispatchers.IO, or the bind finished before the sign-in suspended) withContext returns even to
+            // a cancelled sign-in, so the sign-in's cancellation is checked here as well.
             withContext(NonCancellable + Dispatchers.IO) { bound.set(bind(addresses == LoopbackAddresses.BOTH, port, path)) }
+            currentCoroutineContext().ensureActive()
         } catch (e: CancellationException) {
             bound.get()?.close()
             throw e
