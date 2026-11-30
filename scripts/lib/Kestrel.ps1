@@ -590,11 +590,24 @@ function Get-UiNodeCentre([string]$Dump, [string]$Text, [string]$Description) {
     $null
 }
 
-# Whether the first node of a 'uiautomator dump' that Find-UiNode finds for $Text or $Description is checked, as a switch
-# that is on. $false when no node matches, or when the dump is not XML.
-function Test-UiNodeChecked([string]$Dump, [string]$Text, [string]$Description) {
-    $node = @(Find-UiNode -Dump $Dump -Text $Text -Description $Description) | Select-Object -First 1
-    [bool]$node -and $node.GetAttribute('checked') -eq 'true'
+# The state of the switch that $Name names in a 'uiautomator dump': 'on' or 'off' from the checked state of the innermost
+# checkable node that is, or holds, a node whose whole text or content description is exactly $Name, or 'unknown' when
+# there is none or the dump is not XML. Compose shows a toggleable row as a checkable node that holds its label's text,
+# and a Switch with a content description as a checkable node that holds a node with that description, so the node that
+# carries the name is not always the one that carries the state.
+function Get-UiSwitchState([string]$Dump, [string]$Name) {
+    $xml = New-Object System.Xml.XmlDocument
+    try { $xml.LoadXml($Dump) } catch { return 'unknown' }
+    $switch = $null
+    foreach ($node in @($xml.SelectNodes("//node[@checkable='true']"))) {
+        $named = @($node.SelectNodes('descendant-or-self::node') | Where-Object {
+                $_.GetAttribute('text') -ceq $Name -or $_.GetAttribute('content-desc') -ceq $Name
+            }).Count -gt 0
+        # The nodes come in document order, so the last named one is the innermost when named nodes are nested.
+        if ($named) { $switch = $node }
+    }
+    if (-not $switch) { return 'unknown' }
+    if ($switch.GetAttribute('checked') -eq 'true') { 'on' } else { 'off' }
 }
 
 # The process $Id and every process that it started, directly or through its children, from a table of processes such

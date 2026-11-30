@@ -188,11 +188,11 @@ function Get-TestMode {
 # reads from the stored setting, so that the write has ended before the script leaves the page.
 function Switch-TestMode([string]$From) {
     Open-Page 'SAFETY'
-    $shown = Read-ScreenUntil { param($screen) (Get-UpgradeSwitchState $screen 'Test mode') -ne 'unknown' }
-    if ((Get-UpgradeSwitchState $shown 'Test mode') -ne $From) { throw "The Safety page does not show test mode $From, as the home page does." }
+    $shown = Read-ScreenUntil { param($screen) (Get-UiSwitchState $screen 'Test mode') -ne 'unknown' }
+    if ((Get-UiSwitchState $shown 'Test mode') -ne $From) { throw "The Safety page does not show test mode $From, as the home page does." }
     Invoke-Tap 'Test mode'
-    $switched = Read-ScreenUntil { param($screen) (Get-UpgradeSwitchState $screen 'Test mode') -notin 'unknown', $From } 30
-    if ((Get-UpgradeSwitchState $switched 'Test mode') -in 'unknown', $From) { throw 'Test mode did not change from its default.' }
+    $switched = Read-ScreenUntil { param($screen) (Get-UiSwitchState $screen 'Test mode') -notin 'unknown', $From } 30
+    if ((Get-UiSwitchState $switched 'Test mode') -in 'unknown', $From) { throw 'Test mode did not change from its default.' }
 }
 
 # What the installed release shows of the test's data. Each page is read until it shows the data or 20 s have passed.
@@ -318,12 +318,12 @@ try {
     Wait-Shown 'Save' 60
     if ((Get-StubRecord $stub).Authorized -lt 1) { throw "The profile's check did not carry the key that the script typed into '$UpgradeTestKeyLabel'." }
     # The switch "Make default" has no text, only its content description, on a node inside the checkable one (SwitchRow
-    # in ProvidersPage.kt at v1.0.0; Get-UpgradeSwitchState). The first profile of an install becomes the default also
+    # in ProvidersPage.kt at v1.0.0; Get-UiSwitchState). The first profile of an install becomes the default also
     # without it (ProviderGraph.save at v1.0.0), so the script checks that the switch is on before the save, and the
     # default mark on the Providers page after it.
     Invoke-Tap -Description 'Make default'
-    $switch = Read-ScreenUntil { param($screen) (Get-UpgradeSwitchState $screen 'Make default') -eq 'on' } 10
-    if ((Get-UpgradeSwitchState $switch 'Make default') -ne 'on') { throw "The switch 'Make default' did not turn on." }
+    $switch = Read-ScreenUntil { param($screen) (Get-UiSwitchState $screen 'Make default') -eq 'on' } 10
+    if ((Get-UiSwitchState $switch 'Make default') -ne 'on') { throw "The switch 'Make default' did not turn on." }
     Invoke-Tap 'Save'
     $saved = Read-ScreenUntil { param($screen) Test-UiTextLine -Dump $screen -Line (Get-UpgradeModelsText) } 30
     if (-not (Test-UiTextLine -Dump $saved -Line (Get-UpgradeModelsText))) { throw "The profile's models did not show within 30 s of the save." }
@@ -355,7 +355,7 @@ try {
     'upgrade: pass'
 } catch {
     $failures.Add($_.Exception.Message)
-    Save-LastScreen
+    Invoke-CleanupStep $failures 'save the last screen' { Save-LastScreen }
 } finally {
     # Each step of the cleanup runs also when another one failed (Invoke-CleanupStep).
     if ($stub) { Invoke-CleanupStep $failures 'stop the stub' { Stop-Job $stub; Remove-Job $stub -Force } }

@@ -108,20 +108,6 @@ function Get-UpgradeTestMode([string]$Dump) {
     else { 'unknown' }
 }
 
-# The state of the switch that $Name names in a 'uiautomator dump': 'on' or 'off' from the checked state of the innermost
-# checkable node that is, or holds, a node whose text or content description is $Name, or 'unknown' when there is none
-# or the dump is not XML. Compose shows the Safety page's test mode as a checkable row that holds the text 'Test mode'
-# (a toggleable Row in SafetyPage.kt), and the add flow's 'Make default' as a checkable node that holds a node with that
-# content description (SwitchRow in ProvidersPage.kt), in v1.0.0 and in 1.1.0.
-function Get-UpgradeSwitchState([string]$Dump, [string]$Name) {
-    $xml = New-Object System.Xml.XmlDocument
-    try { $xml.LoadXml($Dump) } catch { return 'unknown' }
-    $named = "(@text='$Name' or @content-desc='$Name')"
-    $switches = @($xml.SelectNodes("//node[@checkable='true' and ($named or .//node[$named])]"))
-    if (-not $switches.Count) { return 'unknown' }
-    if ($switches[-1].GetAttribute('checked') -eq 'true') { 'on' } else { 'off' }
-}
-
 # Runs one step of the test's cleanup, such as the AVD's deletion: what the step returns is passed on, and its error is
 # added to $Failures in place of stopping, so that every later step still runs and the failures before it are kept.
 function Invoke-CleanupStep([System.Collections.Generic.List[string]]$Failures, [string]$Name, [scriptblock]$Step) {

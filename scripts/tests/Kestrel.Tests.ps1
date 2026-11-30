@@ -820,18 +820,42 @@ Describe 'Get-UiNodeCentre' {
         Get-UiNodeCentre -Dump $_ -Text 'Start listening' | Should -BeNullOrEmpty
     }
 
-    It 'finds a switch by its content description, which is its only name, and tells whether it is on' {
+    It 'finds a switch by its content description, which is its only name' {
         $form = '<hierarchy><node text="Make default" content-desc="" checkable="false" checked="false" bounds="[40,1000][600,1060]" />' +
-            '<node text="" content-desc="Make default" checkable="true" checked="false" bounds="[900,1000][1040,1060]" /></hierarchy>'
+            '<node text="" content-desc="" checkable="true" checked="false" bounds="[900,990][1040,1070]">' +
+            '<node text="" content-desc="Make default" checkable="false" checked="false" bounds="[900,1000][1040,1060]" /></node></hierarchy>'
 
         $centre = Get-UiNodeCentre -Dump $form -Description 'Make default'
         $centre.X | Should -Be 970
         $centre.Y | Should -Be 1030
         (Get-UiNodeCentre -Dump $form -Text 'Make default').X | Should -Be 320
-        Test-UiNodeChecked -Dump $form -Description 'Make default' | Should -BeFalse
-        Test-UiNodeChecked -Dump $form.Replace('checkable="true" checked="false"', 'checkable="true" checked="true"') -Description 'Make default' | Should -BeTrue
-        Test-UiNodeChecked -Dump $form -Description 'Save' | Should -BeFalse
-        Test-UiNodeChecked -Dump 'not a dump' -Description 'Make default' | Should -BeFalse
+    }
+
+    It 'reads a switch''s state from the checkable node that is or holds its name, the innermost when they are nested' {
+        $row = '<hierarchy><node text="Safety" bounds="[0,0][9,9]" /><node text="" checkable="true" checked="true" bounds="[0,40][1080,120]">' +
+            '<node text="Test mode" checkable="false" checked="false" bounds="[40,60][400,100]" /></node>' +
+            '<node text="Standard" checkable="true" checked="false" bounds="[0,200][9,240]" /></hierarchy>'
+        # The shape of SwitchRow's "Make default" in the upgrade test's dump of v1.0.0: the description is on a node inside
+        # the checkable one.
+        $switch = '<hierarchy><node text="Make default" checkable="false" checked="false" bounds="[42,984][901,1047]" />' +
+            '<node text="" content-desc="" checkable="true" checked="true" bounds="[901,952][1038,1078]">' +
+            '<node text="" content-desc="Make default" checkable="false" checked="false" bounds="[901,973][1038,1057]" /></node></hierarchy>'
+        $nested = '<hierarchy><node text="" checkable="true" checked="false" bounds="[0,0][1080,200]">' +
+            '<node text="" checkable="true" checked="true" bounds="[900,40][1040,160]">' +
+            '<node text="" content-desc="Make default" bounds="[900,60][1040,140]" /></node></node></hierarchy>'
+
+        Get-UiSwitchState $row 'Test mode' | Should -BeExactly 'on'
+        Get-UiSwitchState $row.Replace('checkable="true" checked="true"', 'checkable="true" checked="false"') 'Test mode' | Should -BeExactly 'off'
+        Get-UiSwitchState '<hierarchy><node text="Test mode" checkable="true" checked="true" bounds="[0,40][1080,120]" /></hierarchy>' 'Test mode' |
+            Should -BeExactly 'on'
+        Get-UiSwitchState $switch 'Make default' | Should -BeExactly 'on'
+        Get-UiSwitchState $switch.Replace('checked="true"', 'checked="false"') 'Make default' | Should -BeExactly 'off'
+        Get-UiSwitchState $nested 'Make default' | Should -BeExactly 'on'
+        Get-UiSwitchState $nested.Replace('checked="false"', 'checked="x"').Replace('checked="true"', 'checked="false"').Replace('checked="x"', 'checked="true"') 'Make default' |
+            Should -BeExactly 'off'
+        Get-UiSwitchState $row.Replace('checkable="true" checked="true"', 'checkable="false" checked="false"') 'Test mode' | Should -BeExactly 'unknown'
+        Get-UiSwitchState $switch 'Save' | Should -BeExactly 'unknown'
+        Get-UiSwitchState 'ERROR: could not get idle state.' 'Test mode' | Should -BeExactly 'unknown'
     }
 }
 
