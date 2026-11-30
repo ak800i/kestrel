@@ -156,11 +156,22 @@ function Open-Page([string]$Page) {
     Invoke-Device @('shell', 'am', 'start', '-W', '-n', 'dev.kestrel/dev.kestrel.app.MainActivity', '--es', 'dev.kestrel.app.extra.PAGE', $Page) | Out-Null
 }
 
-# Test mode as the home page shows it once it shows 'on' or 'off' other than $Not, or 'unknown' after 20 s.
-function Get-TestMode([string]$Not) {
+# Test mode as the home page shows it once it shows 'on' or 'off', or 'unknown' after 20 s.
+function Get-TestMode {
     Open-Page 'HOME'
-    $dump = Read-ScreenUntil { param($screen) (Get-UpgradeTestMode $screen) -notin 'unknown', $Not }
+    $dump = Read-ScreenUntil { param($screen) (Get-UpgradeTestMode $screen) -ne 'unknown' }
     Get-UpgradeTestMode $dump
+}
+
+# Switches test mode on the Safety page from $From, and waits until the page's switch shows the other state, which it
+# reads from the stored setting, so that the write has ended before the script leaves the page.
+function Switch-TestMode([string]$From) {
+    Open-Page 'SAFETY'
+    $shown = Read-ScreenUntil { param($screen) (Get-UpgradeSafetyTestMode $screen) -ne 'unknown' }
+    if ((Get-UpgradeSafetyTestMode $shown) -ne $From) { throw "The Safety page does not show test mode $From, as the home page does." }
+    Invoke-Tap 'Test mode'
+    $switched = Read-ScreenUntil { param($screen) (Get-UpgradeSafetyTestMode $screen) -notin 'unknown', $From } 30
+    if ((Get-UpgradeSafetyTestMode $switched) -in 'unknown', $From) { throw 'Test mode did not change from its default.' }
 }
 
 # What the installed release shows of the test's data. Each page is read until it shows the data or 20 s have passed.
@@ -271,9 +282,7 @@ try {
     $default = Get-TestMode
     "test mode by default: $default"
     if ($default -eq 'unknown') { throw "The home page shows neither 'Test mode is on' nor 'Test mode is off'." }
-    Open-Page 'SAFETY'
-    Invoke-Tap 'Test mode'
-    $null = Get-TestMode -Not $default
+    Switch-TestMode $default
     Open-Page 'PROVIDERS'
     Invoke-Tap 'Add a profile'
     Wait-AddPage 'provider'

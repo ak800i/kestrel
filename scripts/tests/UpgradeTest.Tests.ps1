@@ -112,6 +112,19 @@ Describe 'The upgrade test' {
         Get-UpgradeAddPageName 'method' | Should -BeExactly "'How do you want to sign in to vLLM?'"
     }
 
+    It 'reads test mode from the Safety page''s switch row, whether the row holds its text or is its text' {
+        $holds = '<hierarchy><node text="Safety" bounds="[0,0][9,9]" /><node text="" checkable="true" checked="true" bounds="[0,40][1080,120]">' +
+            '<node text="Test mode" checkable="false" checked="false" bounds="[40,60][400,100]" /></node>' +
+            '<node text="Standard" checkable="true" checked="false" bounds="[0,200][9,240]" /></hierarchy>'
+
+        Get-UpgradeSafetyTestMode $holds | Should -BeExactly 'on'
+        Get-UpgradeSafetyTestMode $holds.Replace('checkable="true" checked="true"', 'checkable="true" checked="false"') | Should -BeExactly 'off'
+        Get-UpgradeSafetyTestMode '<hierarchy><node text="Test mode" checkable="true" checked="true" bounds="[0,40][1080,120]" /></hierarchy>' |
+            Should -BeExactly 'on'
+        Get-UpgradeSafetyTestMode $holds.Replace('checkable="true" checked="true"', 'checkable="false" checked="false"') | Should -BeExactly 'unknown'
+        Get-UpgradeSafetyTestMode 'ERROR: could not get idle state.' | Should -BeExactly 'unknown'
+    }
+
     It 'names the files of its AVD that are left, so that it neither starts over one nor ends with one' {
         @(Get-UpgradeTestAvdLeft $TestDrive).Count | Should -Be 0
 

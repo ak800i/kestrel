@@ -108,6 +108,17 @@ function Get-UpgradeTestMode([string]$Dump) {
     else { 'unknown' }
 }
 
+# Test mode as the Safety page's switch in a 'uiautomator dump' shows it: 'on' or 'off' from the checked state of the
+# innermost checkable node that is or holds the text 'Test mode', the switch's row (a toggleable Row in SafetyPage.kt at
+# v1.0.0 and at 1.1.0), or 'unknown' when there is none or the dump is not XML.
+function Get-UpgradeSafetyTestMode([string]$Dump) {
+    $xml = New-Object System.Xml.XmlDocument
+    try { $xml.LoadXml($Dump) } catch { return 'unknown' }
+    $rows = @($xml.SelectNodes("//node[@checkable='true' and (@text='Test mode' or .//node[@text='Test mode'])]"))
+    if (-not $rows.Count) { return 'unknown' }
+    if ($rows[-1].GetAttribute('checked') -eq 'true') { 'on' } else { 'off' }
+}
+
 # Runs one step of the test's cleanup, such as the AVD's deletion: what the step returns is passed on, and its error is
 # added to $Failures in place of stopping, so that every later step still runs and the failures before it are kept.
 function Invoke-CleanupStep([System.Collections.Generic.List[string]]$Failures, [string]$Name, [scriptblock]$Step) {
