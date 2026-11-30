@@ -1,6 +1,7 @@
 package dev.kestrel.agent.memory
 
 import dev.kestrel.agent.loop.Outcome
+import dev.kestrel.agent.loop.RunEvents
 import dev.kestrel.agent.loop.TaskRun
 import dev.kestrel.agent.observe.ObservationTable
 import dev.kestrel.agent.observe.ScreenText
@@ -52,6 +53,8 @@ internal class RoutineReplayer(private val run: TaskRun) {
             val call = (ToolArguments.parse(step.tool, arguments, observation.table, run.vault) as? ParsedCall.Valid)?.call
                 ?: return failed("its arguments did not fit the screen")
             val started = run.ports.clock.elapsedMillis()
+            // The step's decisions and its result belong to the routine's own step, which no model chose (plan 8A).
+            run.events.calling(RunEvents.routineCall(index + 1), step.tool, index + 1, ofResponse = false)
             val done = run.execute(call)
             run.replayed(done, started, index + 1)
             if (!done.executed) return failed("the task was paused")

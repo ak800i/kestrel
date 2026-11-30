@@ -15,6 +15,11 @@ import dev.kestrel.agent.port.TaskLog
 import dev.kestrel.agent.testing.ScreenBuilder
 import dev.kestrel.agent.testing.ScriptedModel.Companion.call
 import dev.kestrel.agent.tools.Tools
+import dev.kestrel.agent.transcript.DecisionKind
+import dev.kestrel.agent.transcript.InputPartKind
+import dev.kestrel.agent.transcript.RunCause
+import dev.kestrel.agent.transcript.RunKind
+import dev.kestrel.agent.transcript.TurnEvent
 import dev.kestrel.providers.chat.ChatMessage
 import dev.kestrel.providers.chat.Part
 import dev.kestrel.screen.model.ScreenSignature
@@ -57,6 +62,52 @@ class RoutineReplayTest {
         screen.onTap("John Smith", Screens.chat("John Smith", "Hello"))
         screen.onTap("Send", Screens.chat("John Smith", "Hello", "I'm on my way"))
         owner.confirms += ConfirmEnd.YES
+    }
+
+    // Spec 22.2.2: a routine whose replay fails hands over to the agent's own run, which starts as the routine's failure,
+    // with its own input, from which its first request is rebuilt; each run numbers its own steps.
+    @Test
+    fun aRoutineThatFailsHandsOverToTheAgentsOwnRunWithItsOwnInput() = runTest {
+        val harness = Harness(chats, listOf(call("fail", null, null, null, "reason" to "The agent took over."))).apply {
+            memory.routines += routine
+            // John's chat does not open, so the routine's first step does not bring its recorded screen.
+            screen.onTap("John Smith", chats)
+        }
+
+        harness.run("Send John a fixtures message that I'm on my way", knownNames = setOf("Ana Petrović", "John Smith"))
+
+        val events = harness.goal.events
+        val starts = events.filterIsInstance<TurnEvent.RunStarted>()
+        assertEquals(listOf(RunKind.ROUTINE to RunCause.COMMAND, RunKind.AGENT to RunCause.ROUTINE_FAILED), starts.map { it.kind to it.cause })
+        assertEquals("Fixtures late", starts[0].routine)
+        val routineRun = events.filter { it.run == starts[0].run }
+        assertEquals(listOf("routine-1"), routineRun.filterIsInstance<TurnEvent.ResultSent>().map { it.call })
+        assertTrue(routineRun.none { it is TurnEvent.RunInput || it is TurnEvent.RequestSent })
+        assertTrue((routineRun.last() as TurnEvent.RunEnded).handedToAgent)
+        val input = events.filterIsInstance<TurnEvent.RunInput>().single()
+        assertEquals(starts[1].run, input.run)
+        assertTrue(input.parts.single { it.kind == InputPartKind.TASK }.text.contains("Routine \"Fixtures late\" failed at step 1 of 3"))
+        assertEquals(harness.model.requests.first().context, input.context)
+        assertEquals(harness.model.requests.first().messages, input.messages)
+        assertEquals(1, events.filterIsInstance<TurnEvent.RequestSent>().single().step)
+    }
+
+    // Spec 22.2.2: a routine that replays whole is one run, with no input and no request; its send's question is a
+    // decision on its own step.
+    @Test
+    fun aRoutineThatReplaysWholeIsOneRunWithoutInputOrRequest() = runTest {
+        val harness = harness()
+
+        harness.run("Send John a fixtures message that I'm on my way", knownNames = setOf("Ana Petrović", "John Smith"))
+
+        val events = harness.goal.events
+        assertEquals(RunKind.ROUTINE, (events.first() as TurnEvent.RunStarted).kind)
+        assertEquals(listOf("routine-1", "routine-2", "routine-3"), events.filterIsInstance<TurnEvent.ResultSent>().map { it.call })
+        assertTrue(events.none { it is TurnEvent.RunInput || it is TurnEvent.RequestSent })
+        val confirmed = events.filterIsInstance<TurnEvent.CallDecided>().single { it.decision == DecisionKind.CONFIRM }
+        assertEquals("routine-3" to null, confirmed.call to confirmed.request)
+        assertEquals(EndReason.FINISHED, (events.last() as TurnEvent.RunEnded).end)
+        assertEquals(1, events.map { it.run }.distinct().size)
     }
 
     @Test

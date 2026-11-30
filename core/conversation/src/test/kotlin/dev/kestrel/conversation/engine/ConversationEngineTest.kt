@@ -16,6 +16,8 @@ import dev.kestrel.agent.port.HandOverEnd
 import dev.kestrel.agent.port.PermissionEnd
 import dev.kestrel.agent.testing.ScreenBuilder
 import dev.kestrel.agent.testing.ScriptedModel
+import dev.kestrel.agent.transcript.RunCause
+import dev.kestrel.agent.transcript.TurnEvent
 import dev.kestrel.conversation.ConversationTexts
 import dev.kestrel.conversation.channel.ChannelOutput
 import dev.kestrel.conversation.channel.DialogueEvent
@@ -246,6 +248,58 @@ class ConversationEngineTest {
         assertEquals(lines.map { it.seq }.sorted(), lines.map { it.seq })
         assertTrue(lines.all { it.command == 1 && it.runId == null })
         assertEquals((1L..transcript.page(id).size).toList(), transcript.page(id).map { it.seq })
+    }
+
+    // Spec 22.2.2: a goal's run events are stored between its record's lines, in the order in which they happened: the
+    // request, the run's start and input, Kestrel's words between the response and the result of the step that said them,
+    // and the final answer after the run's end.
+    @Test
+    fun aGoalsRunEventsAreStoredBetweenItsRecordsLinesInTheirOrder() = scope.runTest {
+        val engine = engine(environment(say("On it."), listSms, finish(1)))
+        engine.restore()
+
+        engine.submit(typed("Read my latest SMS"))
+        runCurrent()
+
+        val events = transcript.page(engine.view.value.id!!)
+        val kinds = events.map { it.kind }
+        assertEquals(listOf(EventKind.OWNER_LINE, EventKind.RUN_STARTED, EventKind.RUN_INPUT, EventKind.REQUEST_SENT, EventKind.RESPONSE_RECEIVED), kinds.take(5))
+        assertEquals(listOf(EventKind.KESTREL_LINE, EventKind.RESULT_SENT), kinds.subList(5, 7))
+        assertEquals(listOf(EventKind.RUN_ENDED, EventKind.KESTREL_LINE), kinds.takeLast(2))
+        assertEquals((1L..events.size).toList(), events.map { it.seq })
+        assertEquals(1, events.mapNotNull { it.runId }.distinct().size)
+    }
+
+    // Spec 22.9.4: a run that the end of Kestrel's process cut keeps its events and has no end; the resumed run starts as a
+    // resume after the restart, with its own input, from which its first request is rebuilt.
+    @Test
+    fun aRunThatTheProcessCutKeepsItsEventsAndTheResumedRunHasItsOwnInput() = scope.runTest {
+        val held = CompletableDeferred<Unit>()
+        val first = environment(say("On it."), listSms)
+        first.beforeCall = { call -> if (call == 2) held.await() }
+        val cut = engine(first)
+        cut.restore()
+        cut.submit(typed("Read my latest SMS"))
+        runCurrent()
+        val id = cut.view.value.id!!
+        val before = transcript.page(id).map { it.kind }
+
+        val next = environment(fail)
+        val restarted = engine(next, ArchivedConversationStore(archive, backgroundScope) {})
+        assertEquals(RestoreResult.GOAL_HELD, restarted.restore())
+        runCurrent()
+        restarted.submit(input(InputChannel.VOICE, InputIntent.Answer(ChannelAnswer.Yes)))
+        runCurrent()
+
+        val events = transcript.page(id)
+        assertEquals(before, events.take(before.size).map { it.kind })
+        assertFalse(EventKind.RUN_ENDED in before)
+        assertEquals(listOf(RunCause.COMMAND, RunCause.RESUME_RESTART), events.filter { it.kind == EventKind.RUN_STARTED }.map { it.summary!!.cause })
+        val input = events.last { it.kind == EventKind.RUN_INPUT }
+        val runInput = ((transcript.details(id, input.seq) as EventDetails.Readable).event as TranscriptEvent.Run).event as TurnEvent.RunInput
+        assertEquals(next.model.requests.first().context, runInput.context)
+        assertEquals(next.model.requests.first().messages, runInput.messages)
+        assertEquals((1L..events.size).toList(), events.map { it.seq })
     }
 
     // Spec 22.2.2: the transcript outlives the process, and the next process goes on with the conversation's sequence.

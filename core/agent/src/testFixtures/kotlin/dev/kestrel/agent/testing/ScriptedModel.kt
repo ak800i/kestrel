@@ -43,7 +43,8 @@ import kotlinx.serialization.json.put
  *   number, and a `target` inside the arguments (`finish`'s evidence) is resolved the same way;
  * - `{"calls": [ {…}, {…} ]}`: several calls in one reply;
  * - `{"text": "…"}`: text without a call;
- * - `{"invalid": "UNKNOWN_TOOL"}`: a call that the adapter could not use (an `InvalidKind`);
+ * - `{"invalid": "UNKNOWN_TOOL"}`: a call that the adapter could not use (an `InvalidKind`), with `"raw": "…"` as its raw text
+ *   when a test needs one (plan 8A), else `scripted`;
  * - `{"stop": "MAX_TOKENS", …}` or `"FILTERED"` with or without calls: a cut reply;
  * - `{"error": "Timeout"}`, `{"error": "BadRequest", "toolChoice": true}`, `{"error": "ServerError", "status": 503}`,
  *   `{"error": "RateLimited"}`, `{"error": "Unreachable"}`, `{"error": "Malformed"}`, `{"error": "QuotaOrPolicy"}`:
@@ -82,7 +83,7 @@ class ScriptedModel(
         reply["text"]?.jsonPrimitive?.contentOrNull?.let { parts += AssistantPart.Text(it) }
         val calls = (reply["calls"] as? JsonArray)?.map { it.jsonObject } ?: listOfNotNull(reply.takeIf { "tool" in it })
         calls.forEachIndexed { index, call -> parts += call(call, request, "call-${recorded.size}-${index + 1}") }
-        val invalid = reply["invalid"]?.jsonPrimitive?.contentOrNull?.let { InvalidToolCall(InvalidKind.valueOf(it), "scripted") }
+        val invalid = reply["invalid"]?.jsonPrimitive?.contentOrNull?.let { InvalidToolCall(InvalidKind.valueOf(it), reply["raw"]?.jsonPrimitive?.contentOrNull ?: "scripted") }
         val stop = reply["stop"]?.jsonPrimitive?.contentOrNull?.let { StopReason.valueOf(it) }
             ?: if (parts.any { it is AssistantPart.ToolCall }) StopReason.TOOL_CALL else StopReason.END
         val id = if (role == ModelRole.LIGHTWEIGHT) model.lightweight.id else model.versatile.id
@@ -190,7 +191,7 @@ class ScriptedModel(
         /** The reason of the fail call that replaces a reply whose request lacks a text that it requires, or holds one that it refuses. */
         const val MISMATCH = "The request did not match the script."
         // The keys of a reply that [call] and [matching] read.
-        private val KEYS = setOf("tool", "target", "arguments", "calls", "text", "invalid", "stop", "error", "status", "toolChoice", "credits", "requires", "refuses")
+        private val KEYS = setOf("tool", "target", "arguments", "calls", "text", "invalid", "raw", "stop", "error", "status", "toolChoice", "credits", "requires", "refuses")
         private val TEXT_LISTS = listOf("requires", "refuses")
         private val LINE = Regex("""(?m)^\[(\d+)]\*?\s+(\S+)\s+(?:hint |id |password |OCR )?"((?:[^"\\]|\\.)*)"""")
 

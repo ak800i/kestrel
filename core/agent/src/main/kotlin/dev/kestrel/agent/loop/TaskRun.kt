@@ -32,6 +32,16 @@ import dev.kestrel.agent.port.TaskLog
 import dev.kestrel.agent.prompt.SystemPrompt
 import dev.kestrel.agent.tools.AgentCall
 import dev.kestrel.agent.tools.Tools
+import dev.kestrel.agent.transcript.CallStatus
+import dev.kestrel.agent.transcript.DecisionAnswer
+import dev.kestrel.agent.transcript.DecisionKind
+import dev.kestrel.agent.transcript.InputPart
+import dev.kestrel.agent.transcript.InputPartKind
+import dev.kestrel.agent.transcript.MessageKind
+import dev.kestrel.agent.transcript.ModelOutput
+import dev.kestrel.agent.transcript.RequestFailure
+import dev.kestrel.agent.transcript.RunCause
+import dev.kestrel.agent.transcript.RunKind
 import dev.kestrel.providers.chat.AssistantPart
 import dev.kestrel.providers.chat.ChatMessage
 import dev.kestrel.providers.chat.Part
@@ -152,6 +162,9 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     /** What the run tells the goal around it for the command's record (plan 7A). */
     val trace = RunTrace(given.goal, given.apps, vault, redactor, quoting) { kind, text -> log(kind, text) }
 
+    /** The run's events for the transcript (plan 8A). */
+    val events = RunEvents(given.goal, given.clock, redactor) { kind, text -> log(kind, text) }
+
     /** The given ports with the run's own owner port, which traces the dialogue (plan 7A). */
     val ports: AgentPorts = given.withOwner(TracingOwner(given.owner, trace))
     val ledger = Ledger()
@@ -253,8 +266,10 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         // A resumed goal replays no routine: it continues from its checklist (design 7.6 of sub-project 7).
         if (task.resume == null) RoutineMatcher.match(task.text, recalled(emptyList()) { ports.memory.routines() }, memory.aliasKeys, task.knownNames)?.let { match ->
             log(TaskLog.Kind.START, "routine matched")
+            events.started(RunKind.ROUTINE, RunCause.COMMAND, ports.model.model, routine = redactor.redact(match.routine.name))
             routineNote = RoutineReplayer(this).replay(match)
                 ?: throw Ended(EndReason.FINISHED, summary = "I ran the routine '${match.routine.name}'.")
+            events.handedToAgent()
             observation = observe(fresh(), last = null, targetKey = null)
         }
         ports.model.model.lightweight.unusable?.let { throw Ended(EndReason.MODEL_UNUSABLE, it) }
@@ -276,6 +291,8 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
             budget = Conversation.budget(model.localOllama, model.lightweight.contextWindow),
         )
         pendingPrompt = observation.text
+        events.started(RunKind.AGENT, RunCause.of(task.resume, routineFailed = routineNote != null), model)
+        events.input(shared?.parts.orEmpty() + InputPart(InputPartKind.TASK, message.text) + InputPart(InputPartKind.FIRST_OBSERVATION, observation.text))
     }
 
     // The local date and time of the task message (D3).
@@ -304,6 +321,8 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
             is Reply.Invalid -> {
                 path.invalid(reply.tool, reply.fault)
                 conversation.add(Step(replies, message, reply.results, reprompt = reply.reprompt))
+                for (result in reply.results) events.otherResult(result, replies)
+                reply.reprompt?.let { events.messageSent(MessageKind.REPROMPT, replies, it.text) }
                 pendingPrompt = (reply.results.map { it.text.text } + listOfNotNull(reply.reprompt?.text)).joinToString("\n")
                 handle(escalation.invalid(progress))
             }
@@ -313,19 +332,21 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
 
     // The owner's steering since the last turn (design 7.3 of sub-project 7), each after the last step, which ran to its
     // end before it.
-    private fun steer() {
+    private suspend fun steer() {
         for (steer in ports.goal.takeSteering()) {
             val before = safety.allowance
             safety = OwnerWords.steered(safety, steer.text, names)
             val message = TaskText.steered(steer, replies, safety.allowance.describe().takeIf { safety.allowance != before }, redactor)
             conversation.addOwnerMessage(replies, message)
             pendingPrompt += "\n" + message.text
+            events.messageSent(MessageKind.STEERING, replies, message.text)
         }
     }
 
     private suspend fun act(message: ChatMessage.Assistant, reply: Reply.Act) {
         val signature = observation.signature
         val started = ports.clock.elapsedMillis()
+        events.calling(reply.callId, reply.name, replies, ofResponse = true)
         val target = when (val call = reply.call) {
             is AgentCall.Tap -> observation.table.entry(call.target)
             is AgentCall.LongPress -> observation.table.entry(call.target)
@@ -363,6 +384,8 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
             screenshot = done.screenshot,
         ))
         pendingPrompt = listOfNotNull(line, next?.text, data?.text).joinToString("\n")
+        events.resultSent(done.status(), line, next?.text ?: data?.text, done.screenshot != null, ports.clock.elapsedMillis() - started)
+        for (other in reply.notRun) events.otherResult(other, replies)
         // The owner reads the activity log, so its line has no marks; the PROMPT entry keeps what the model got.
         log(TaskLog.Kind.ACTION, "${done.tool}: ${quoting.unmarked(line)} (${ports.clock.elapsedMillis() - started} ms)")
         done.data?.let { trace.data(done.tool, replies, it, done.items) }
@@ -437,6 +460,8 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         val next = done.after?.let { observe(it, done.last ?: first.lastLine(), done.target?.key, done.ocr, done.maskedOcr, done.ocrCopies) }
         val outcome = if (done.outcome is Outcome.AnotherScreen) Outcome.AnotherScreen(next?.title) else done.outcome
         val line = done.result?.let { StepResult.line(step, it) } ?: first.copy(outcome = outcome ?: Outcome.Answered).resultLine()
+        // A routine's step goes to no model, so its body is the observation that Kestrel read after it.
+        events.resultSent(done.status(), line, next?.text ?: done.data?.text, screenshot = false, actionMillis = ports.clock.elapsedMillis() - started)
         log(TaskLog.Kind.ACTION, "routine ${done.tool}: ${quoting.unmarked(line)} (${ports.clock.elapsedMillis() - started} ms)")
         done.data?.let { trace.data(done.tool, step, it, done.items) }
         if (done.executed && !done.failed) done.target?.packageName?.let { trace.acted(it) }
@@ -475,10 +500,12 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
             conversation.budget = Conversation.budget(ports.model.model.localOllama, current.contextWindow)
             val request = conversation.request(choice, reasoning, replies + 1) ?: throw Ended(EndReason.CONTEXT_TOO_SMALL)
             log(TaskLog.Kind.PROMPT, "model=${current.id} role=$role new: $pendingPrompt")
+            events.requestSent(replies + 1, role, current, conversation.shrunkSteps, conversation.leftOutSteps)
             try {
                 return ports.model.call(role, request, replies + 1)
             } catch (e: ProviderException) {
                 val error = e.error
+                events.requestFailed(RequestFailure.of(error))
                 log(TaskLog.Kind.ERROR, "provider: $error")
                 when {
                     choices.fallBack(current.id, choice, error) -> continue
@@ -498,10 +525,11 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         outputTokens += usage.output
         cacheRead += usage.cacheRead
         cacheWrite += usage.cacheWrite
+        // The model's fields by ModelOutput's one rule, whose vault gives a value its one placeholder (spec 22.2.2).
         val parts = priced.response.message.parts.joinToString("; ") { part ->
             when (part) {
-                is AssistantPart.ToolCall -> "${part.name} ${redactor.redact(part.arguments.toString())}"
-                is AssistantPart.Text -> "text ${redactor.redact(part.text)}"
+                is AssistantPart.ToolCall -> "${part.name} ${ModelOutput.arguments(part.arguments, redactor)}"
+                is AssistantPart.Text -> "text ${ModelOutput.text(part.text, redactor)}"
                 is AssistantPart.Reasoning -> "reasoning"
             }
         }
@@ -509,6 +537,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
             TaskLog.Kind.REPLY,
             "$parts; in=${usage.input} out=${usage.output} cacheRead=${usage.cacheRead} cacheWrite=${usage.cacheWrite} credits=${priced.cost.credits}",
         )
+        events.responseReceived(priced, ModelOutput.of(priced.response, redactor))
     }
 
     // At a round's first limit the owner is asked "Continue?" (design 7.4 of sub-project 7): yes gives the same again, no
@@ -579,6 +608,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         val next = observe(fresh(), last = null, targetKey = null)
         conversation.addObservation(replies, Redacted.kestrel(RESUMED), next)
         pendingPrompt = RESUMED + "\n" + next.text
+        events.messageSent(MessageKind.RESUMED, replies, pendingPrompt)
     }
 
     // --- The owner ---
@@ -628,6 +658,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     /** Asks [confirmation] (D14); the time waiting for the owner does not count as work. */
     suspend fun confirm(confirmation: Confirmation): ConfirmEnd {
         val end = limits.waiting { ports.owner.confirm(confirmation) }
+        events.decided(confirmation.category, DecisionKind.CONFIRM, confirmation.question, DecisionAnswer.of(end))
         log(TaskLog.Kind.SAFETY, "question: ${redactor.redact(confirmation.question)} answer: $end")
         if (end == ConfirmEnd.NO || end == ConfirmEnd.TIMEOUT) {
             declined = true
@@ -636,8 +667,12 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         return end
     }
 
-    /** A hand-over (D15): the owner does the step and says "Kestrel, continue", or it ends the task. */
-    suspend fun handOver(handOver: HandOver, tool: String): Done {
+    /**
+     * A hand-over (D15): the owner does the step and says "Kestrel, continue", or it ends the task. Its [category] is the
+     * safety check's, when the check decided it.
+     */
+    suspend fun handOver(handOver: HandOver, tool: String, category: Category? = null): Done {
+        events.decided(category, DecisionKind.HAND_OVER, handOver.text, null)
         handOverOnly(handOver)
         return Done(tool, result = OWNER_DID_IT_RESULT, summary = "Step $replies: $OWNER_DID_IT.", last = OWNER_DID_IT, after = fresh(), progress = true)
     }
@@ -677,9 +712,15 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         val assessment = assess(proposal, screen)
         path.decided(assessment.decision)
         return when (val decision = assessment.decision) {
-            Decision.Run -> Clearance.Go(assessment.category, null)
-            is Decision.Block -> Clearance.Stop(blocked(assessment, decision.reason, tool, target, screen))
-            is Decision.HandOver -> Clearance.Stop(handOver(decision.handOver, tool))
+            Decision.Run -> {
+                events.decided(assessment.category, DecisionKind.RUN, null, null)
+                Clearance.Go(assessment.category, null)
+            }
+            is Decision.Block -> {
+                events.decided(assessment.category, DecisionKind.BLOCK, decision.reason, null)
+                Clearance.Stop(blocked(assessment, decision.reason, tool, target, screen))
+            }
+            is Decision.HandOver -> Clearance.Stop(handOver(decision.handOver, tool, assessment.category))
             is Decision.Confirm -> {
                 if (decision.confirmation.category == Category.SENDING && expandCopies(screen)) return Clearance.Again
                 // Only a share's own taps that send to chats can be covered: a press that sends and names its recipients.
@@ -687,6 +728,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
                     proposal.kind in PRESSING && decision.confirmation.category == Category.SENDING && decision.confirmation.recipients.isNotEmpty()
                 }
                 if (shareTap != null && sends.covers(shareTap, decision.confirmation)) {
+                    events.decided(assessment.category, DecisionKind.CONFIRM, decision.confirmation.question, DecisionAnswer.COVERED)
                     return Clearance.Go(assessment.category, decision.confirmation, covered = true)
                 }
                 if (gate()) return Clearance.Again
@@ -847,6 +889,9 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
             log(TaskLog.Kind.ERROR, "memory: ${e.javaClass.name}")
             fallback
         }
+
+    /** The run's end in its transcript (plan 8A), which [Agent] records on every path, before it logs the end. */
+    suspend fun recordEnd(report: TaskReport) = events.ended(report)
 
     suspend fun logEnd(report: TaskReport) {
         log(

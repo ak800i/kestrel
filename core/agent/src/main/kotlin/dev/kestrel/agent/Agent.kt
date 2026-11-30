@@ -43,6 +43,7 @@ class Agent(private val ports: AgentPorts, private val settings: AgentSettings) 
         } catch (e: Exception) {
             // The report matters more than the numbers' overlay, which the screen layer removes with the task anyway.
         }
+        run.recordEnd(result)
         run.logEnd(result)
         report(result)
     }

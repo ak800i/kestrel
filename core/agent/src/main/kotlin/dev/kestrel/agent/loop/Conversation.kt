@@ -115,6 +115,15 @@ class Conversation(
     /** Whether the conversation only grows from now on (D32 item 9's fallback). */
     val growsOnly: Boolean get() = growing
 
+    /**
+     * The steps whose observation, data lines or screenshot the next request carries as their one-line summary, in their
+     * order (0 is the run's first observation); the transcript's `RequestSent` names them (spec 22.2.1; plan 8A).
+     */
+    val shrunkSteps: List<Int> get() = entries.filter { it.state == State.SHRUNK }.map { it.number }.distinct()
+
+    /** How many earlier steps the requests leave out to fit a local model's budget (D32 item 10). */
+    val leftOutSteps: Int get() = leftOut
+
     fun add(step: Step) {
         unconfirmed = null
         entries += Entry(

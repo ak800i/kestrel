@@ -108,6 +108,25 @@ class ConversationTest {
         assertFalse(request.meta.agentStep)
     }
 
+    // Spec 22.2.1: a request names the steps whose observation it carried as their one-line summary (0 is the run's first
+    // observation), so that the screen can say when a step was shrunk.
+    @Test
+    fun theConversationNamesTheStepsThatItsRequestCarriesShrunk() {
+        val first = observe(1, chat("Chats", "Ana Petrović"))
+        val conversation = conversation(first)
+        val second = observe(2, chat("Ana Petrović", "Hi"), first)
+        conversation.add(tapStep(1, second))
+        assertEquals(emptyList<Int>(), conversation.shrunkSteps)
+
+        val third = observe(3, chat("Ana Petrović", "Hi", "Hello"), second)
+        conversation.add(tapStep(2, third))
+        assertEquals(listOf(0), conversation.shrunkSteps)
+
+        conversation.add(tapStep(3, observe(4, chat("Ana Petrović", "Hi", "Hello", "Bye"), third)))
+        assertEquals(listOf(0, 1), conversation.shrunkSteps)
+        assertEquals(0, conversation.leftOutSteps)
+    }
+
     @Test
     fun laterStepsAreAgentStepsAndKeepTheirReasoningLevel() {
         val first = observe(1, chat("Chats", "Ana Petrović"))
