@@ -1,17 +1,16 @@
 pluginManagement {
+    includeBuild("build-logic/repositories")
     includeBuild("build-logic")
-    repositories {
-        google()
-        mavenCentral()
-        gradlePluginPortal()
-    }
+}
+
+// Google's Maven repository, the Gradle Plugin Portal and Maven Central, each only for the groups that it hosts.
+plugins {
+    id("kestrel.repositories")
 }
 
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
-        google()
-        mavenCentral()
         // sherpa-onnx publishes its Android library only as an asset of its GitHub releases. Gradle downloads it from
         // there, and gradle/verification-metadata.xml checks its SHA-256 hash (design spec, section 17).
         exclusiveContent {

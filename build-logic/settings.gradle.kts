@@ -1,17 +1,13 @@
 pluginManagement {
-    repositories {
-        google()
-        mavenCentral()
-        gradlePluginPortal()
-    }
+    includeBuild("repositories")
+}
+
+// Google's Maven repository, the Gradle Plugin Portal and Maven Central, each only for the groups that it hosts.
+plugins {
+    id("kestrel.repositories")
 }
 
 dependencyResolutionManagement {
-    repositories {
-        google()
-        mavenCentral()
-        gradlePluginPortal()
-    }
     versionCatalogs {
         create("libs") {
             from(files("../gradle/libs.versions.toml"))
