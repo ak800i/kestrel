@@ -230,13 +230,8 @@ function Enable-KestrelService([string]$Device) {
             if ($failed) { throw "see the warning above about $($failed -join ' and ')" }
         } | Out-Null
     }
-    $saved = Get-AccessibilitySettings -Serial $Device
-    $savedAccessibility[$Device] = $saved
-    $enabled = if ($saved.Contains('enabled_accessibility_services')) { "$($saved['enabled_accessibility_services'])" } else { 'null' }
-    $services = @(@($enabled -split ':') | Where-Object { $_ -and $_ -ne 'null' -and $_ -ne $KestrelAccessibilityService }) + $KestrelAccessibilityService
-    # Waits until Android has bound the service, also after a stop or a crash of Kestrel, which leave it crashed.
-    if (-not (Connect-AccessibilityService -Serial $Device -Services ($services -join ':'))) { throw 'Could not turn on Kestrel''s accessibility service (see the warning above).' }
-    if (-not (Set-SecureSetting -Serial $Device -Name 'accessibility_enabled' -Value '1')) { throw 'Could not turn on accessibility.' }
+    $savedAccessibility[$Device] = Get-AccessibilitySettings -Serial $Device
+    if (-not (Enable-KestrelAccessibilityService -Serial $Device)) { throw 'Could not turn on Kestrel''s accessibility service (see the warning above).' }
 }
 
 # Waits up to $Seconds until Kestrel's accessibility service on the device is bound (the hook state answers 'screen=on'),

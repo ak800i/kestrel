@@ -249,7 +249,6 @@ foreach ($row in @(Read-Corpus -Path $corpusFile) + @(Read-Corpus -Path (Join-Pa
 $generated = Join-Path $PSScriptRoot '..\corpus\generated'
 $synthFile = Join-Path $owner 'commands-synth.wav'
 $remote = Get-EvalFolder
-$service = $KestrelAccessibilityService
 $testApp = 'dev.kestrel.testapp'
 $streams = @(0, 2, 3, 4, 5)
 $gradleUsed = $false
@@ -528,11 +527,7 @@ function Initialize-Session {
         Disable-EmulatorHostMicrophone -Serial $Serial | Out-Null
     }
     # Kestrel's accessibility service, next to the owner's other services.
-    $enabled = if ($accessibility.Contains('enabled_accessibility_services')) { "$($accessibility['enabled_accessibility_services'])" } else { 'null' }
-    $services = @(@($enabled -split ':') | Where-Object { $_ -and $_ -ne 'null' -and $_ -ne $service }) + $service
-    # Waits until Android has bound the service, also after a stop or a crash of Kestrel, which leave it crashed.
-    if (-not (Connect-AccessibilityService -Serial $Serial -Services ($services -join ':'))) { throw 'Could not turn on Kestrel''s accessibility service (see the warning above).' }
-    if (-not (Set-SecureSetting -Serial $Serial -Name 'accessibility_enabled' -Value '1')) { throw 'Could not turn on accessibility.' }
+    if (-not (Enable-KestrelAccessibilityService -Serial $Serial)) { throw 'Could not turn on Kestrel''s accessibility service (see the warning above).' }
     $marks.Home = Get-HomePackage @(Invoke-Checked 'cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME')
 }
 

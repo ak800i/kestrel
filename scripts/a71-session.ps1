@@ -484,10 +484,7 @@ function Register-AccessibilityRestore {
 }
 
 # The enabled accessibility services of the saved settings, without Kestrel's.
-function Get-OtherServices($Saved) {
-    $services = if ($Saved.Contains('enabled_accessibility_services')) { $Saved['enabled_accessibility_services'] } else { 'null' }
-    @(@("$services" -split ':') | Where-Object { $_ -and $_ -ne 'null' -and $_ -ne $service })
-}
+function Get-OtherServices($Saved) { Get-OtherAccessibilityServices -Services $Saved['enabled_accessibility_services'] }
 
 # The command that enables the accessibility services $Services, or deletes the setting when there are none. The list is
 # quoted for the device's shell.
@@ -690,9 +687,7 @@ function Invoke-BatteryRulesStep {
         foreach ($restricted in $false, $true) {
             $label = if ($restricted) { 'with the battery restriction' } else { 'without the battery restriction' }
             Invoke-Checked "cmd appops set dev.kestrel RUN_ANY_IN_BACKGROUND $(if ($restricted) { 'ignore' } else { 'allow' })" | Out-Null
-            # Waits until Android has bound the service, also after a stop or a crash of Kestrel, which leave it crashed.
-            if (-not (Connect-AccessibilityService -Serial $Serial -Services ((@($others) + $service) -join ':'))) { throw "Android did not bind Kestrel's accessibility service (see the warning above)." }
-            Invoke-Checked 'settings put secure accessibility_enabled 1' | Out-Null
+            if (-not (Enable-KestrelAccessibilityService -Serial $Serial)) { throw "Could not turn on Kestrel's accessibility service (see the warning above)." }
             Start-Kestrel
             $start = Get-ForegroundRecord -Dump @(Invoke-Checked 'dumpsys activity services dev.kestrel')
             Invoke-Checked (Get-ServicesCommand $others) | Out-Null
@@ -779,10 +774,7 @@ function Invoke-ActivationStep {
     try {
         # Kestrel's service must be on for the shortcut and the button; the owner's other services stay on. Android shows
         # its dialog about the shortcut only once, and this setting says that it was shown; the restore puts it back.
-        if (-not (Connect-AccessibilityService -Serial $Serial -Services ((@(Get-OtherServices $restore.Data) + $service) -join ':'))) {
-            throw "Android did not bind Kestrel's accessibility service (see the warning above)."
-        }
-        Invoke-Checked 'settings put secure accessibility_enabled 1' | Out-Null
+        if (-not (Enable-KestrelAccessibilityService -Serial $Serial)) { throw "Could not turn on Kestrel's accessibility service (see the warning above)." }
         Invoke-Checked "settings put secure accessibility_shortcut_target_service $service" | Out-Null
         Invoke-Checked "settings put secure accessibility_button_targets $service" | Out-Null
         Invoke-Checked 'settings put secure accessibility_shortcut_dialog_shown 1' | Out-Null

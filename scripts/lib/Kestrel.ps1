@@ -217,7 +217,7 @@ function Get-AccessibilityRestoreCommands($Saved, [string[]]$Delete = @('enabled
     foreach ($name in (@($list, 'accessibility_enabled') + @($Delete) + @($Saved.Keys) | Select-Object -Unique)) {
         $value = if ($Saved.Contains($name)) { "$($Saved[$name])" } else { 'null' }
         if ($name -eq $list -and (Test-ServiceListed -Services $value -Component $KestrelAccessibilityService)) {
-            $others = @($value -split ':' | Where-Object { $_ -and $_ -cne $KestrelAccessibilityService }) -join ':'
+            $others = (Get-OtherAccessibilityServices -Services $value) -join ':'
             Format-SecureSettingCommand -Name $list -Value $(if ($others) { $others } else { 'null' })
             "i=0; while [ `$i -lt 30 ] && dumpsys accessibility | $(Format-ServiceListedFilter $KestrelAccessibilityService); do sleep 1; i=`$((i+1)); done"
         }
@@ -346,7 +346,7 @@ function Format-BindingNote([int]$Sdk) {
 function Disconnect-AccessibilityService([string]$Serial, [string]$Component = $KestrelAccessibilityService, [int]$TimeoutSeconds = 30) {
     $services = Read-ServiceList -Serial $Serial -Then "$Component was not turned off."
     if ($null -eq $services) { return $false }
-    $others = @("$services" -split ':' | Where-Object { $_ -and $_ -ne 'null' -and $_ -cne $Component }) -join ':'
+    $others = (Get-OtherAccessibilityServices -Services $services -Component $Component) -join ':'
     $without = if ($others) { $others } else { 'null' }
     if ($services -cne $without -and -not (Set-SecureSetting -Serial $Serial -Name enabled_accessibility_services -Value $without)) { return $false }
     $wait = Wait-AccessibilityServiceState -Serial $Serial -Component $Component -Until { param($State) Test-ServiceOff $State } -TimeoutSeconds $TimeoutSeconds
@@ -392,6 +392,25 @@ function Connect-AccessibilityService([string]$Serial, [string]$Services, [strin
             "($(Format-ServiceState $wait.State)).$note Turn it off and on in Settings > Accessibility.")
     }
     $wait.Reached
+}
+
+# The services of a value of enabled_accessibility_services ('null', empty, or components separated by ':') other than
+# the component, in their order.
+function Get-OtherAccessibilityServices([string]$Services, [string]$Component = $KestrelAccessibilityService) {
+    @("$Services" -split ':' | Where-Object { $_ -and $_ -ne 'null' -and $_ -cne $Component })
+}
+
+# Turns Kestrel's accessibility service on next to the services that are on now, also when none is ('null'), waits until
+# Android has bound it (Connect-AccessibilityService), and turns accessibility on. A caller that puts the device back
+# afterwards saves the settings first with Get-AccessibilitySettings, and puts them back with
+# Restore-AccessibilitySettings, which also turns the service off again when it was off before. Returns whether the
+# service is bound and accessibility on; otherwise it warns with what it saw.
+function Enable-KestrelAccessibilityService([string]$Serial) {
+    $services = Read-ServiceList -Serial $Serial -Then "$KestrelAccessibilityService was not turned on."
+    if ($null -eq $services) { return $false }
+    $list = @(Get-OtherAccessibilityServices -Services $services) + $KestrelAccessibilityService
+    if (-not (Connect-AccessibilityService -Serial $Serial -Services ($list -join ':'))) { return $false }
+    Set-SecureSetting -Serial $Serial -Name accessibility_enabled -Value '1'
 }
 
 # The AVD name in the answer of an emulator's console to 'avd name': the answer's first line, trimmed (the console ends

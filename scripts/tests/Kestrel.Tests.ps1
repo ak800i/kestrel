@@ -462,6 +462,60 @@ Describe 'The settings helpers' {
         }
     }
 
+    Context 'Enable-KestrelAccessibilityService' {
+        BeforeAll {
+            $kestrel = 'dev.kestrel/dev.kestrel.app.KestrelAccessibilityService'
+            $reader = 'com.example.reader/com.example.reader.ReaderService'
+        }
+
+        It 'turns the service on when no service is on, and accessibility with it' {
+            Set-FakeDevice -Settings ([ordered]@{ accessibility_enabled = '0' })
+
+            Enable-KestrelAccessibilityService -Serial emulator-5554 | Should -BeExactly $true
+
+            $device = Get-FakeDevice
+            $device.settings.enabled_accessibility_services | Should -BeExactly $kestrel
+            $device.settings.accessibility_enabled | Should -BeExactly '1'
+            @($device.accessibility.bound) | Should -BeExactly @($kestrel)
+        }
+
+        It 'keeps the services that are on, and lists Kestrel after them' {
+            Set-FakeDevice -Settings @{ enabled_accessibility_services = $reader } -Accessibility @{ bound = @($reader) }
+
+            Enable-KestrelAccessibilityService -Serial emulator-5554 | Should -BeExactly $true
+
+            $device = Get-FakeDevice
+            $device.settings.enabled_accessibility_services | Should -BeExactly "$reader`:$kestrel"
+            @($device.accessibility.bound) | Should -BeExactly @($reader, $kestrel)
+        }
+
+        It 'returns $false with a warning, and writes nothing, when the device does not answer' {
+            Set-FakeDevice -Failures 3
+
+            $output = Enable-KestrelAccessibilityService -Serial emulator-5554 3>&1
+
+            $output | Where-Object { $_ -isnot [System.Management.Automation.WarningRecord] } | Should -BeExactly $false
+            @($output | Where-Object { $_ -is [System.Management.Automation.WarningRecord] })[0].Message |
+                Should -BeLike "Could not read the accessibility services of emulator-5554 (*), so $kestrel was not turned on."
+            @((Get-FakeDevice).calls | Where-Object { $_ -match '^settings (put|delete) ' }) | Should -HaveCount 0
+        }
+
+        It 'is undone by Restore-AccessibilitySettings with settings saved to a file while no service was on' {
+            # The release checklist saves the settings in one PowerShell window and puts them back in another.
+            Set-FakeDevice -Settings ([ordered]@{ accessibility_enabled = '0' })
+            $file = Join-Path $TestDrive 'accessibility.xml'
+            Get-AccessibilitySettings -Serial emulator-5554 | Export-Clixml -LiteralPath $file
+            Enable-KestrelAccessibilityService -Serial emulator-5554 | Should -BeExactly $true
+
+            Restore-AccessibilitySettings -Serial emulator-5554 -Saved (Import-Clixml -LiteralPath $file) | Should -BeExactly $true
+
+            $device = Get-FakeDevice
+            $device.settings.PSObject.Properties.Name | Should -Not -Contain 'enabled_accessibility_services'
+            $device.settings.accessibility_enabled | Should -BeExactly '0'
+            Test-ServiceOff (Get-AccessibilityServiceState -Serial emulator-5554) | Should -BeExactly $true
+        }
+    }
+
     Context 'Get-AccessibilityRestoreCommands' {
         It "takes Kestrel's service out of the list and waits until Android names it no more before the list goes back" {
             $kestrel = 'dev.kestrel/dev.kestrel.app.KestrelAccessibilityService'
