@@ -88,9 +88,7 @@ class MemoryArchive : RecordArchive {
         for (row in change.rows) {
             if (row.header.open) closeOthers(row.header.id)
             // A stored row replaces its earlier version, as Room's upsert does, so its events stay (plan 8A).
-            rows.remove(row.header.id)
-            unreadable.remove(row.header.id)
-            unknown.remove(row.header.id)
+            forget(row.header.id)
             rows[row.header.id] = row
         }
     }
@@ -173,10 +171,15 @@ class MemoryArchive : RecordArchive {
 
     // A deleted row takes its events, as the table's foreign key does (plan 8A).
     private fun remove(id: String) {
+        forget(id)
+        transcript.removeConversation(id)
+    }
+
+    // The row [id] and what marks it, without its events.
+    private fun forget(id: String) {
         rows.remove(id)
         unreadable.remove(id)
         unknown.remove(id)
-        transcript.removeConversation(id)
     }
 
     override fun toString(): String = "MemoryArchive(rows=${rows.size}, shards=${shards.size})"

@@ -16,7 +16,7 @@ import dev.kestrel.privacy.conversations.TurnEventArchiveStore
  */
 internal class RoomTranscriptArchive(private val table: TurnEventArchiveStore) : TranscriptArchive {
     override suspend fun append(rows: List<TranscriptRow>, detailsLimit: Long): List<Long> =
-        table.append(rows.map { PlainTurnEvent(it.id, it.conversation, it.command, it.runId, it.kind, it.atMillis, it.summary, it.details) }, detailsLimit)
+        table.append(rows.map { PlainTurnEvent(it.id, it.conversation, it.command, it.runId, it.kind, it.atWall, it.summary, it.details) }, detailsLimit)
 
     override suspend fun page(conversation: String, afterSeq: Long, limit: Int): List<TranscriptSummaryRead> =
         table.page(conversation, afterSeq, limit).map { TranscriptSummaryRead(it.id, it.seq, it.command, it.runId, it.kind, it.atMillis, it.summary, it.removed) }

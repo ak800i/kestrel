@@ -20,7 +20,7 @@ class MemoryTranscript(private val conversations: () -> Set<String>) : Transcrip
         val command: Int,
         val runId: String?,
         val kind: String,
-        val atMillis: Long,
+        val atWall: Long,
         val summary: ByteArray,
         var details: ByteArray?,
     ) {
@@ -44,7 +44,7 @@ class MemoryTranscript(private val conversations: () -> Set<String>) : Transcrip
         limits += detailsLimit
         val numbers = rows.map { row ->
             val seq = (of(row.conversation).lastOrNull()?.seq ?: 0) + 1
-            this.rows += Row(row.id, row.conversation, seq, row.command, row.runId, row.kind, row.atMillis, row.summary.copyOf(), row.details.copyOf())
+            this.rows += Row(row.id, row.conversation, seq, row.command, row.runId, row.kind, row.atWall, row.summary.copyOf(), row.details.copyOf())
             seq
         }
         for (conversation in rows.map { it.conversation }.toSet()) keepWithin(conversation, detailsLimit)
@@ -53,7 +53,7 @@ class MemoryTranscript(private val conversations: () -> Set<String>) : Transcrip
 
     override suspend fun page(conversation: String, afterSeq: Long, limit: Int): List<TranscriptSummaryRead> =
         of(conversation).filter { it.seq > afterSeq }.take(limit).map { row ->
-            TranscriptSummaryRead(row.id, row.seq, row.command, row.runId, row.kind, row.atMillis, if (row.id in unreadable) null else row.summary.copyOf(), row.details == null)
+            TranscriptSummaryRead(row.id, row.seq, row.command, row.runId, row.kind, row.atWall, if (row.id in unreadable) null else row.summary.copyOf(), row.details == null)
         }
 
     override suspend fun details(conversation: String, seq: Long): TranscriptDetailsRead {

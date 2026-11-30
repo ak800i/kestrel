@@ -5,11 +5,15 @@ import dev.kestrel.agent.transcript.CallStatus
 import dev.kestrel.agent.transcript.InputPart
 import dev.kestrel.agent.transcript.InputPartKind
 import dev.kestrel.agent.transcript.MessageKind
+import dev.kestrel.agent.transcript.RequestFailure
 import dev.kestrel.agent.transcript.RunCause
 import dev.kestrel.agent.transcript.RunKind
+import dev.kestrel.agent.transcript.ThinkingKind
 import dev.kestrel.agent.transcript.TokenUsage
 import dev.kestrel.agent.transcript.TurnEvent
 import dev.kestrel.conversation.model.InputChannel
+import dev.kestrel.providers.chat.StopReason
+import dev.kestrel.providers.profiles.ModelRole
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -53,7 +57,7 @@ class TranscriptCodecTest {
         assertEquals(120L, sent.millis)
     }
 
-    // Spec 22.2.3: at most 256 KB of details and 64 KB compressed; the longest text is halved until both hold.
+    // Spec 22.2.3: at most 256 KB of details and 64 KB compressed; the longest texts are shortened until both hold.
     @Test
     fun anEventPastEitherBoundHasItsLongestTextCutAndCountsWhatWasLeftOut() {
         val long = "Observation 2\n" + "[1] Text \"Hello\" @top\n".repeat(20_000)
@@ -101,7 +105,9 @@ class TranscriptCodecTest {
         assertNull(TranscriptCodec.summary("not json".encodeToByteArray()))
     }
 
-    // Plan 8A: the lines and the summary store every kind by a fixed word of its own, never by its name in the code.
+    // Plan 8A: the lines and the summary store every kind by a fixed word of its own, never by its name in the code, each in a
+    // field of its type, so that a collapsed row can name a line's kind, its channel, a failure and a message without the
+    // event's details; the summary's text is only ever text.
     @Test
     fun theLinesAndTheSummaryStoreTheirKindsByFixedWords() {
         val json = Json { encodeDefaults = true }
@@ -111,14 +117,92 @@ class TranscriptCodecTest {
         )
         assertEquals(listOf("request", "answered", "steered", "continued", "too-late"), OwnerLineKind.entries.map { it.wire })
         assertEquals(listOf("said", "asked", "note", "answer"), KestrelLineKind.entries.map { it.wire })
-        val ended = TurnSummary.of(TranscriptEvent.Run(TurnEvent.RunEnded(run, EndReason.FAILED_BY_MODEL, false, 1, 1, 10, 0.0, TokenUsage.NONE)), cut = 0)
-        assertTrue(json.encodeToString(TurnSummary.serializer(), ended).contains(""""end":"failed-by-model""""))
-        val reprompt = TurnSummary.of(TranscriptEvent.Run(TurnEvent.MessageSent(run, 1, MessageKind.REPROMPT, "x")), cut = 0)
-        assertEquals("reprompt", reprompt.text)
+
+        fun stored(event: TranscriptEvent) = json.encodeToString(TurnSummary.serializer(), TurnSummary.of(event, cut = 0))
+        val owner = stored(TranscriptEvent.OwnerLine(OwnerLineKind.TOO_LATE, "x", InputChannel.VOICE))
+        assertTrue(owner.contains(""""ownerLine":"too-late"""") && owner.contains(""""channel":"voice""""))
+        assertTrue(stored(TranscriptEvent.KestrelLine(KestrelLineKind.ASKED, "x")).contains(""""kestrelLine":"asked""""))
+        assertTrue(stored(TranscriptEvent.Run(TurnEvent.RunEnded(run, EndReason.FAILED_BY_MODEL, false, 1, 1, 10, 0.0, TokenUsage.NONE))).contains(""""end":"failed-by-model""""))
+        val failed = TurnSummary.of(TranscriptEvent.Run(TurnEvent.RequestFailed(run, 2, RequestFailure.CANCELLED)), cut = 0)
+        assertTrue(json.encodeToString(TurnSummary.serializer(), failed).contains(""""failure":"cancelled""""))
+        assertNull(failed.text)
+        val reprompt = TurnSummary.of(TranscriptEvent.Run(TurnEvent.MessageSent(run, 1, MessageKind.REPROMPT, "Answer with one call.")), cut = 0)
+        assertTrue(json.encodeToString(TurnSummary.serializer(), reprompt).contains(""""message":"reprompt""""))
+        assertEquals("Answer with one call.", reprompt.text)
+        assertEquals(TurnSummary(ownerLine = OwnerLineKind.TOO_LATE, channel = InputChannel.VOICE, text = "x"), TranscriptCodec.summary(owner.encodeToByteArray()))
     }
 
-    // Plan 8A: an event that no halving can bring within its bounds keeps its summary, and its details say only that they
-    // were too large, so that it never costs the events of its batch.
+    // Plan 8A: each field of a summary has one meaning: a step's number is never a run's count of steps, and a run's
+    // models, its requests, its hand-over, a reply's stop and its cost in dollars and whether it was estimated are their own.
+    @Test
+    fun eachFieldOfASummaryMeansOneThing() {
+        val started = TurnSummary.of(TranscriptEvent.Run(TurnEvent.RunStarted(run, RunKind.AGENT, RunCause.COMMAND, "copilot", "light", "versatile")), cut = 0)
+        assertEquals(listOf("copilot", "light", "versatile"), listOf(started.provider, started.lightweight, started.versatile))
+        assertNull(started.model)
+
+        val sent = TurnSummary.of(TranscriptEvent.Run(TurnEvent.RequestSent(run, 3, 2, ModelRole.VERSATILE, "versatile")), cut = 0)
+        assertEquals(Triple(3, 2, ModelRole.VERSATILE), Triple(sent.request, sent.step, sent.role))
+        assertEquals("versatile", sent.model)
+
+        val usage = TokenUsage(input = 100, output = 20, cacheRead = 50, cacheWrite = 0, reasoning = 0, estimated = true)
+        val received = TurnSummary.of(
+            TranscriptEvent.Run(
+                TurnEvent.ResponseReceived(
+                    run, 3, 900, "x", ThinkingKind.NONE, null, emptyList(), null, StopReason.TOOL_CALL, usage, credits = 0.3, usd = 0.01,
+                    costEstimated = true, hidden = false,
+                ),
+            ),
+            cut = 0,
+        )
+        assertEquals(StopReason.TOOL_CALL, received.stop)
+        assertEquals(listOf(0.3, 0.01), listOf(received.credits, received.usd))
+        assertEquals(listOf(100L, 20L, 50L), listOf(received.inputTokens, received.outputTokens, received.cachedTokens))
+        assertTrue(received.costEstimated && received.tokensEstimated)
+
+        val ended = TurnSummary.of(TranscriptEvent.Run(TurnEvent.RunEnded(run, null, handedToAgent = true, requests = 4, steps = 3, millis = 5_000, credits = 0.0, usage = TokenUsage.NONE)), cut = 0)
+        assertEquals(listOf(4, 3), listOf(ended.requests, ended.steps))
+        assertTrue(ended.handedToAgent)
+        assertNull(ended.step)
+
+        val message = TurnSummary.of(TranscriptEvent.Run(TurnEvent.MessageSent(run, 2, MessageKind.STEERING, "Also Mila.")), cut = 0)
+        assertEquals(2, message.afterStep)
+        assertNull(message.step)
+    }
+
+    // Plan 8A: an event of many medium texts past its bounds is cut in a few encodings, all its long texts to one length,
+    // not one text and one encoding at a time, which took minutes for an event like this.
+    @Test(timeout = 20_000)
+    fun manyMediumTextsAreCutToOneLengthInAFewEncodings() {
+        val random = Random(3)
+        val parts = List(1_000) { InputPart(InputPartKind.FACTS, String(CharArray(1_000) { 'a' + random.nextInt(16) })) }
+        val input = TranscriptEvent.Run(TurnEvent.RunInput(run, parts))
+
+        val encoded = TranscriptCodec.encode(input)
+
+        assertTrue(encoded.details.size <= TranscriptCodec.COMPRESSED_BYTES)
+        val decoded = TranscriptCodec.details(encoded.details)!!
+        val kept = ((decoded.event as TranscriptEvent.Run).event as TurnEvent.RunInput).parts
+        assertEquals(1, kept.map { it.text.length }.distinct().size)
+        assertTrue(kept.first().text.length >= 64)
+        assertTrue(parts.zip(kept).all { (part, cut) -> part.text.startsWith(cut.text) })
+        assertEquals(parts.sumOf { it.text.length } - kept.sumOf { it.text.length }, decoded.cut)
+    }
+
+    // Plan 8A: a cut never splits a surrogate pair, so a kept text is always the start of the text as it was.
+    @Test
+    fun aCutNeverSplitsASurrogatePair() {
+        for (body in listOf("🙂".repeat(100_000), "x" + "🙂".repeat(100_000))) {
+            val encoded = TranscriptCodec.encode(result(body))
+            val kept = ((TranscriptCodec.details(encoded.details)!!.event as TranscriptEvent.Run).event as TurnEvent.ResultSent).body!!
+
+            assertTrue(kept.length < body.length)
+            assertTrue(body.startsWith(kept))
+            assertTrue(!Character.isHighSurrogate(kept.last()))
+        }
+    }
+
+    // Plan 8A: an event that does not fit even with its texts cut to 64 characters keeps its summary, and its details say
+    // only that they were too large, so that it never costs the events of its batch.
     @Test
     fun anEventThatCannotBeCutKeepsItsSummaryAndItsDetailsSayTheyWereTooLarge() {
         val random = Random(2)

@@ -186,7 +186,7 @@ class ConversationEngine(
          * The writer is done with a batch (plan 8A): the append of [failed] failed and counts as one try; [held] was not
          * tried, because the last save of its conversation failed, and waits for that conversation's next save.
          */
-        class BatchEnded(val failed: List<PendingEvent>, val held: List<PendingEvent>) : Message
+        class BatchEnded(val failed: List<QueuedEvent>, val held: List<QueuedEvent>) : Message
 
         /** The settings page's "Delete history" after its own question; [done] gets how it ended. */
         class DeleteHistory(val done: CompletableDeferred<HistoryDeletion>) : Message
@@ -212,7 +212,7 @@ class ConversationEngine(
          * Stores [snapshot], and then appends [events] (plan 8A); the traces and events in [saved] wait until both were
          * tried.
          */
-        class Save(val snapshot: ConversationSnapshot, val saved: List<CompletableDeferred<Unit>>, val events: List<PendingEvent> = emptyList()) : Write
+        class Save(val snapshot: ConversationSnapshot, val saved: List<CompletableDeferred<Unit>>, val events: List<QueuedEvent> = emptyList()) : Write
 
         /** Stores conversation [id], which a restore closed at once, closed as the store holds it. */
         class CloseStored(val id: ConversationId) : Write
@@ -227,7 +227,17 @@ class ConversationEngine(
         class Barrier(val done: CompletableDeferred<Unit>) : Write
 
         /** Appends [events] to the transcript; the traces and events in [stored] wait until it was tried (plan 8A). */
-        class Events(val events: List<PendingEvent>, val stored: List<CompletableDeferred<Unit>>) : Write
+        class Events(val events: List<QueuedEvent>, val stored: List<CompletableDeferred<Unit>>) : Write
+    }
+
+    /**
+     * An event in the queue for the writer (plan 8A): its place in the engine's order ([order]), which a batch that goes
+     * again keeps, and how often an append of it failed ([tries]).
+     */
+    private class QueuedEvent(val event: PendingEvent, val order: Long, val tries: Int = 0) {
+        val conversation: ConversationId get() = event.conversation
+
+        fun failedOnce() = QueuedEvent(event, order, tries + 1)
     }
 
     /** How timer [number] ends, and the coroutine that wakes the loop for it. */
@@ -263,11 +273,11 @@ class ConversationEngine(
     private var dirty = false
     private val unsaved = mutableListOf<CompletableDeferred<Unit>>()
 
-    // The transcript (plan 8A). [pendingEvents]: the events that wait for the writer, by their [PendingEvent.order];
+    // The transcript (plan 8A). [pendingEvents]: the events that wait for the writer, by their [QueuedEvent.order];
     // [eventsWaiting]: the traces and events that wait for a batch that has not gone yet; [inFlight]: a batch is with the
     // writer, so the next one waits for its end; [awaitingSave]: the conversations whose events the writer gave back
     // untried, which go only with a save of their conversation.
-    private val pendingEvents = mutableListOf<PendingEvent>()
+    private val pendingEvents = mutableListOf<QueuedEvent>()
     private val eventsWaiting = mutableListOf<CompletableDeferred<Unit>>()
     private var inFlight = false
     private val awaitingSave = mutableSetOf<ConversationId>()
@@ -1021,7 +1031,7 @@ class ConversationEngine(
     // [events] of record [record] of [conversation], for the writer, in the order in which they came (plan 8A).
     private fun queue(conversation: ConversationId, record: Int, events: List<TranscriptEvent>) {
         val at = clock.wallMillis()
-        events.forEach { pendingEvents += PendingEvent(conversation, record, it, at, order = nextOrder++) }
+        events.forEach { pendingEvents += QueuedEvent(PendingEvent(conversation, record, it, at), nextOrder++) }
     }
 
     // A run's event belongs to the open conversation; one that comes after its conversation closed has no place. The run
@@ -1037,7 +1047,7 @@ class ConversationEngine(
     // changes are.
     private fun batchEnded(message: Message.BatchEnded) {
         inFlight = false
-        val again = message.failed.map { it.copy(tries = it.tries + 1) }.filter { it.tries < MAX_EVENT_TRIES }
+        val again = message.failed.map(QueuedEvent::failedOnce).filter { it.tries < MAX_EVENT_TRIES }
         val held = message.held.filter { it.conversation == recordsOf }
         awaitingSave += held.map { it.conversation }
         pendingEvents += again + held
@@ -1172,7 +1182,7 @@ class ConversationEngine(
         val saves = step && dirty && id != null && recordsOf == id
         if (step) dirty = false
         if (saves) awaitingSave.remove(id)
-        val (batch, rest) = if (inFlight) emptyList<PendingEvent>() to pendingEvents.toList() else pendingEvents.partition { it.conversation !in awaitingSave }
+        val (batch, rest) = if (inFlight) emptyList<QueuedEvent>() to pendingEvents.toList() else pendingEvents.partition { it.conversation !in awaitingSave }
         pendingEvents.clear()
         pendingEvents += rest
         val waits = waiting + eventsWaiting
@@ -1259,11 +1269,11 @@ class ConversationEngine(
 
     // The writer appends the events of the conversations whose last save did not fail; the others go back untried, and a
     // failed append is reported by its class, as the batch's one try (plan 8A).
-    private suspend fun append(events: List<PendingEvent>): Message.BatchEnded {
+    private suspend fun append(events: List<QueuedEvent>): Message.BatchEnded {
         val (held, ready) = events.partition { it.conversation in failedSaves }
         if (ready.isEmpty()) return Message.BatchEnded(failed = emptyList(), held = held)
         return try {
-            transcript.append(ready)
+            transcript.append(ready.map(QueuedEvent::event))
             Message.BatchEnded(failed = emptyList(), held = held)
         } catch (e: CancellationException) {
             throw e

@@ -28,6 +28,15 @@ Two faults of Task 5's text were found when its Step 5 ran; the controller decid
 - **`finish(2)` after `say`.** In `aBatchThatCouldNotBeStoredGoesAgainBeforeTheNewerEventsAndTheGoalGoesOn`, `say` is step 1 and the SMS step 2, so the script's `finish` names step 2 (it named step 1, which ended the run `FAILED_BY_MODEL`).
 - Smaller corrections: `AppGraph.kt` imports `RoomTranscriptArchive`, and `AppGraphTest`'s new test stands before the comment of plan 7C's test, not between it and its test.
 
+## Amendment of 2026-11-30, after the review of Task 4
+
+Task 4 was fixed after its review; its fix commit is the truth for Tasks 6 and 7:
+
+- **`TurnSummary`** is in its own file (`transcript/TurnSummary.kt`), and each field has one meaning. A record's line has `ownerLine` or `kestrelLine` and `channel`; a request's failure is `failure` (`RequestFailure`), a message's kind is `message` (`MessageKind`) and its step `afterStep`; `text` is only ever text to show (a `MessageSent`'s text, never its kind). A run's start has `provider`, `lightweight` and `versatile` (`model` is a request's model only); a run's end has `steps`, `requests` and `handedToAgent` (`step` is a step's number only); a response has `stop`, `usd`, `costEstimated`, `cachedTokens` and `tokensEstimated`; a decision has `category` and `answer`. So Task 7's `TranscriptEventsTest` reads the re-prompt as `map { it.summary!!.message }` == `listOf(MessageKind.REPROMPT)`, not through `text`.
+- **`PendingEvent(conversation, command, event, atWall)`**: `record` is `command`, and `order` and `tries` are gone from it; the engine's queue wraps it in its private `QueuedEvent(event, order, tries)`. `TranscriptRow` and `TranscriptSummaryRead` name the time `atWall`, as `PendingEvent` and `EventSummary` do (`:core:privacy`'s released `at_millis` column and `PlainTurnEvent.atMillis` stay).
+- **The cut** shortens every text of an event past its bounds to one length, the longest that fits, found by a binary search over the lengths, never inside a surrogate pair; an event that does not fit with its texts cut to 64 characters is too large to keep. Spec 22.2.3 says so.
+- **Counts:** `:core:conversation` 343 after Task 4's fix (`TranscriptCodecTest` 9), so 345 after Task 6 (Task 6's + 2).
+
 ## The order of the plans, and the files that they share
 
 Plan 8.0 (`376c845e`) wrote sub-project 8 into the main spec. Plan 8A comes first; plan 8G (agent-first routing) may run beside it, and plan 8C may start beside it but merges its database task (version 6) only after this plan's Task 3 (main spec 18.8). What each touches that this plan touches too:

@@ -29,7 +29,7 @@ class TranscriptRow(
     val command: Int,
     val runId: String?,
     val kind: String,
-    val atMillis: Long,
+    val atWall: Long,
     val summary: ByteArray,
     val details: ByteArray,
 ) {
@@ -43,7 +43,7 @@ class TranscriptSummaryRead(
     val command: Int,
     val runId: String?,
     val kind: String,
-    val atMillis: Long,
+    val atWall: Long,
     val summary: ByteArray?,
     val removed: Boolean,
 ) {

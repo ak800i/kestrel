@@ -3,19 +3,8 @@ package dev.kestrel.conversation.transcript
 import dev.kestrel.conversation.model.ConversationId
 import java.security.SecureRandom
 
-/**
- * An event that waits for the conversation's writer (plan 8A): its conversation, the number of its record, the event, when
- * it came on the wall clock, its place in the engine's order ([order], which a batch that goes again keeps), and how often
- * an append of it failed.
- */
-data class PendingEvent(
-    val conversation: ConversationId,
-    val record: Int,
-    val event: TranscriptEvent,
-    val atWall: Long,
-    val order: Long = 0,
-    val tries: Int = 0,
-)
+/** An event to store (plan 8A): its conversation, the number of its command's record, the event, and when it came on the wall clock. */
+data class PendingEvent(val conversation: ConversationId, val command: Int, val event: TranscriptEvent, val atWall: Long)
 
 /**
  * An event as a page gives it (spec 22.2.4): its id, its number, its record, its run, its [kind] (null for a kind of a
@@ -69,14 +58,14 @@ class TranscriptStore(private val archive: TranscriptArchive, private val random
         if (events.isEmpty()) return emptyList()
         val rows = events.map { pending ->
             val encoded = TranscriptCodec.encode(pending.event)
-            TranscriptRow(newId(), pending.conversation.value, pending.record, pending.event.runId, pending.event.kind.wire, pending.atWall, encoded.summary, encoded.details)
+            TranscriptRow(newId(), pending.conversation.value, pending.command, pending.event.runId, pending.event.kind.wire, pending.atWall, encoded.summary, encoded.details)
         }
         return archive.append(rows, CONVERSATION_DETAILS_BYTES)
     }
 
     suspend fun page(conversation: ConversationId, afterSeq: Long = 0, limit: Int = PAGE): List<EventSummary> =
         archive.page(conversation.value, afterSeq, limit).map { read ->
-            EventSummary(read.id, read.seq, read.command, read.runId, EventKind.ofWire(read.kind), read.atMillis, read.summary?.let(TranscriptCodec::summary), read.removed)
+            EventSummary(read.id, read.seq, read.command, read.runId, EventKind.ofWire(read.kind), read.atWall, read.summary?.let(TranscriptCodec::summary), read.removed)
         }
 
     suspend fun details(conversation: ConversationId, seq: Long): EventDetails = when (val read = archive.details(conversation.value, seq)) {

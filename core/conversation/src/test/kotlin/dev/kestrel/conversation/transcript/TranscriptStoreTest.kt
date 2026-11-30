@@ -1,5 +1,8 @@
 package dev.kestrel.conversation.transcript
 
+import dev.kestrel.agent.transcript.RunCause
+import dev.kestrel.agent.transcript.RunKind
+import dev.kestrel.agent.transcript.TurnEvent
 import dev.kestrel.conversation.model.ConversationId
 import dev.kestrel.conversation.model.InputChannel
 import dev.kestrel.conversation.testing.MemoryTranscript
@@ -7,13 +10,13 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
 
 /** The transcript's store over its port (spec 22.2.3; plan 8A). */
 class TranscriptStoreTest {
     private val a = ConversationId("0123456789abcdef0123456789abcdef")
     private val b = ConversationId("fedcba9876543210fedcba9876543210")
-    private val conversations = mutableSetOf(a.value, b.value)
-    private val archive = MemoryTranscript { conversations }
+    private val archive = MemoryTranscript { setOf(a.value, b.value) }
     private val store = TranscriptStore(archive)
 
     private fun line(conversation: ConversationId, text: String) = PendingEvent(conversation, 1, TranscriptEvent.KestrelLine(KestrelLineKind.SAID, text), atWall = 7)
@@ -34,13 +37,24 @@ class TranscriptStoreTest {
         assertEquals(listOf(TranscriptStore.CONVERSATION_DETAILS_BYTES), archive.limits.distinct())
     }
 
-    // Spec 22.2.2: the sequence goes on across a restart, from the table.
+    // Spec 22.2.3: each event goes to the table with a random 128-bit id of its own and its plain columns, and a page gives
+    // them back as the store took them.
     @Test
-    fun aStoreOfTheNextProcessGoesOnWithTheSequence() = runTest {
-        store.append(listOf(line(a, "First"), line(a, "Second")))
+    fun eachEventGoesToTheTableWithARandomIdAndItsPlainColumns() = runTest {
+        val run = "fedcba9876543210fedcba9876543210"
+        val started = PendingEvent(a, 2, TranscriptEvent.Run(TurnEvent.RunStarted(run, RunKind.AGENT, RunCause.COMMAND, "copilot", "light", "versatile")), atWall = 9)
+        store.append(listOf(line(a, "Said"), started))
 
-        assertEquals(listOf(3L), TranscriptStore(archive).append(listOf(line(a, "Third"))))
-        assertEquals(listOf("First", "Second", "Third"), store.page(a).map { it.summary!!.text })
+        val rows = archive.of(a.value)
+        assertTrue(rows.all { it.id.matches(Regex("[0-9a-f]{32}")) })
+        assertEquals(2, rows.map { it.id }.distinct().size)
+        val read = store.page(a)
+        assertEquals(rows.map { it.id }, read.map { it.id })
+        assertEquals(listOf(1, 2), read.map { it.command })
+        assertEquals(listOf(null, run), read.map { it.runId })
+        assertEquals(listOf(EventKind.KESTREL_LINE, EventKind.RUN_STARTED), read.map { it.kind })
+        assertEquals(listOf("kestrel-line", "run-started"), rows.map { it.kind })
+        assertEquals(listOf(7L, 9L), read.map { it.atWall })
     }
 
     // Spec 22.2.3: an event read whole, one whose details the bound removed, one that cannot be read, and one that is gone.
@@ -60,14 +74,16 @@ class TranscriptStoreTest {
         assertEquals(EventDetails.Gone, store.details(a, 4))
     }
 
-    // Plan 8A: the table's key refuses an event of a conversation that does not exist, and the whole batch with it.
+    // Plan 8A: an append that fails reaches its caller, the engine's writer, which tries its batch again; it numbered
+    // nothing, so the next append starts the sequence.
     @Test
-    fun anEventOfAConversationThatDoesNotExistIsRefusedWithItsBatch() = runTest {
-        conversations -= b.value
+    fun aFailedAppendReachesItsCallerAndLeavesNothingToRead() = runTest {
+        archive.failingAppends = 1
 
-        val failure = runCatching { store.append(listOf(line(a, "Kept back"), line(b, "Gone"))) }.exceptionOrNull()
+        val failure = runCatching { store.append(listOf(line(a, "Kept back"), line(b, "Other"))) }.exceptionOrNull()
 
-        assertTrue(failure is IllegalStateException)
-        assertTrue(store.page(a).isEmpty())
+        assertTrue(failure is IOException)
+        assertTrue(store.page(a).isEmpty() && store.page(b).isEmpty())
+        assertEquals(listOf(1L, 1L), store.append(listOf(line(a, "Again"), line(b, "Other"))))
     }
 }
