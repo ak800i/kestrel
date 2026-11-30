@@ -37,7 +37,6 @@ internal object ContextRules {
         "biometrics", "fingerprint", "face", "screen lock", "lock screen", "passwords",
     )
     private val NOT_MESSAGE_WORDS = setOf("search", "query", "url", "address", "find", "pretraga", "trazi")
-    private val CREDENTIAL_WORDS = setOf("code", "otp", "pin", "kod", "sifra", "lozinka", "password", "card number", "cvv", "cvc")
     private val CREDENTIAL_PAGES = setOf("password manager", "passwords")
     private val PAYMENT_WORDS = setOf("checkout", "payment", "placanje", "kasa")
     private val PICKER_WORDS = setOf("search", "pretraga", "trazi", "back", "close", "nazad", "zatvori", "navigate up")
@@ -139,9 +138,8 @@ internal object ContextRules {
     /** Whether element [index] is a credentials field, or lies on a biometric prompt, an autofill picker or a password page. */
     fun isCredential(snapshot: ScreenSnapshot, index: Int, window: WindowSummary?): Boolean {
         val element = snapshot.elements[index]
-        if (element.password) return true
-        val names = listOf(element.label, element.hint, element.contentDescription, ScreenTree.idName(element.viewId)?.replace('_', ' '))
-        if (element.editable && names.any { LabelWords.holdsWord(it, CREDENTIAL_WORDS) }) return true
+        // The fields of the category are the ones that privateInput names too (section 22.7.2).
+        if (SensitiveInput.credentialField(element)) return true
         val inWindow = snapshot.elements.filter { it.windowId == element.windowId }
         if (inWindow.any { ScreenTree.idName(it.viewId)?.let(Normalizer::normalize)?.let { id -> "biometric" in id || "autofill" in id } == true }) return true
         return window != null && LabelWords.holdsWord(heading(snapshot, window), CREDENTIAL_PAGES)
