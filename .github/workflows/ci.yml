@@ -28,41 +28,24 @@ jobs:
           cache-provider: external
       - name: Restore Gradle's downloads
         # Maven Central answers GitHub's runners HTTP 429 (Too Many Requests) when a job downloads every dependency at
-        # once, as a cold cache does. The exact key changes with the build files, and the prefix key restores the newest
-        # earlier entry, so that a changed build downloads only what is new. actions/cache saves only after a successful
-        # job, so a failed download never reaches the cache.
+        # once, as a cold cache does. The exact key changes with the files that decide what the build downloads and from
+        # where, and the prefix key restores the newest earlier entry, so that a changed build downloads only what is
+        # new. A job whose cache holds all of the build's artifacts sends Gradle no request at all, because the settings
+        # plugin in build-logic/repositories resolves plugins without their markers and asks each repository only for
+        # the groups that it hosts. actions/cache saves only after a successful job, so a failed download never reaches
+        # the cache.
         uses: actions/cache@v6
         with:
           path: |
             ~/.gradle/caches/modules-2
             ~/.gradle/wrapper/dists
-          key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle.kts', 'gradle/libs.versions.toml', 'gradle/verification-metadata.xml', 'gradle/wrapper/gradle-wrapper.properties', 'gradle/gradle-daemon-jvm.properties') }}
+          key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle.kts', 'build-logic/repositories/src/**', 'gradle/libs.versions.toml', 'gradle/verification-metadata.xml', 'gradle/wrapper/gradle-wrapper.properties', 'gradle/gradle-daemon-jvm.properties') }}
           restore-keys: |
             gradle-${{ runner.os }}-
       - name: Install Android SDK packages
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;36.0.0" "ndk;27.1.12297006" "cmake;3.22.1" > /dev/null
-      - name: Resolve the build's plugins
-        # Maven Central sometimes answers GitHub's runners HTTP 429 (Too Many Requests), which the Plugin Portal's
-        # redirect showed as "not found": runs 44402545586, 44479089258, 44481188438, 44484185188 and 44546106461 failed
-        # while configuring build-logic. Configure the build up to five times, 30, 60, 120 and 240 s apart, and print
-        # the repositories' answers when an attempt fails. A retry adds --refresh-dependencies, so that Gradle asks the
-        # repositories again instead of trusting a recorded failure.
-        run: |
-          refresh=""
-          wait=30
-          for attempt in 1 2 3 4 5; do
-            if ./gradlew help --info --console=plain $refresh > "$RUNNER_TEMP/resolve.log" 2>&1; then
-              exit 0
-            fi
-            echo "Attempt $attempt to configure the build failed:"
-            grep -iE "HTTP [0-9]{3}|could not|status code|not found|timed out|refused|reset" "$RUNNER_TEMP/resolve.log" | head -n 40 || true
-            refresh="--refresh-dependencies"
-            if [ "$attempt" -lt 5 ]; then sleep "$wait"; wait=$((wait * 2)); fi
-          done
-          tail -n 80 "$RUNNER_TEMP/resolve.log"
-          exit 1
       - name: Unit tests, lint and the privacy audit
         run: ./gradlew :build-logic:convention:check check kestrelAudit --console=plain
       - name: Check that generated files are committed
