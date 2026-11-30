@@ -1,5 +1,6 @@
 package dev.kestrel.app.commands
 
+import dev.kestrel.app.orchestrator.InputFocus
 import dev.kestrel.commands.Command
 import dev.kestrel.commands.CommandResult
 import dev.kestrel.commands.Outcome
@@ -35,7 +36,7 @@ internal class InstantCommands(
     override suspend fun run(command: Command, heard: String, conversation: CommandConversation): CommandResult =
         withQuietBudget { execute(command, heard, conversation) }
 
-    override fun privateInput(): Boolean = text.privateInput() || phone.privateInput() || screen.privateInput()
+    override fun focus(): InputFocus = text.focus()
 
     override fun dictates(spoken: String): Boolean = text.dictates(spoken)
 

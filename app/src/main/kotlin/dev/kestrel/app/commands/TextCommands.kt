@@ -1,5 +1,6 @@
 package dev.kestrel.app.commands
 
+import dev.kestrel.app.orchestrator.InputFocus
 import dev.kestrel.commands.ClipboardAction
 import dev.kestrel.commands.Command
 import dev.kestrel.commands.CommandResult
@@ -61,17 +62,16 @@ internal class TextCommands(private val environment: CommandEnvironment) : Comma
         }
     }
 
-    // The controller's thread asks before it shows each transcript, so this reads only the newest snapshot that was
-    // built and what Kestrel's input method holds, never the screen (design D2). A password that already shows has lost
-    // its node's flag, but its input keeps the password's type.
-    override fun privateInput(): Boolean {
-        val screen = environment.screen() ?: return false
-        val snapshot = screen.snapshots.latest()?.snapshot ?: return false
-        val field = TextFields.focused(snapshot) ?: return false
-        return editing.hides(field, screen.text.typingPassword(field.packageName))
+    // The controller's thread asks as the Orchestrator handles each event and before it shows each transcript, so this
+    // reads only the newest snapshot that was built and what Kestrel's input method holds, never the screen (design D2).
+    // A password that already shows has lost its node's flag, but its input keeps the password's type.
+    override fun focus(): InputFocus {
+        val screen = environment.screen() ?: return InputFocus.NONE
+        val snapshot = screen.snapshots.latest()?.snapshot ?: return InputFocus.NONE
+        return FocusReading.of(snapshot, editing, screen.text::typingPassword)
     }
 
-    // As privateInput, from the newest snapshot that was built and what Kestrel's input method holds, for the routing of
+    // As focus(), from the newest snapshot that was built and what Kestrel's input method holds, for the routing of
     // each transcript (design spec, section 9.5): the rule by which dictate() types, without changing anything.
     override fun dictates(spoken: String): Boolean {
         val screen = environment.screen() ?: return false

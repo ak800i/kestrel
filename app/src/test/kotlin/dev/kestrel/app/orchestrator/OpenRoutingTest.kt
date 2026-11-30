@@ -63,7 +63,7 @@ class OpenRoutingTest {
     fun whileDictatingANearMissOfAnAppsNameIsTypedAndAnExactNameStillOpensIt() {
         assertEquals(
             Effect.RunCommand(1, Command.Bare.of("Open G mail"), "Open G mail"),
-            Rules.next(listening, heard("Open G mail")) { true }.effects.last(),
+            Rules.next(listening, heard("Open G mail"), EventReading(dictates = { true })).effects.last(),
         )
         assertEquals(
             Effect.RunCommand(1, PhoneCommand.OpenApp("G mail", work = false), "Open G mail"),
@@ -71,7 +71,7 @@ class OpenRoutingTest {
         )
         assertEquals(
             Effect.RunCommand(1, PhoneCommand.OpenApp("Gmail", work = false), "Open Gmail"),
-            Rules.next(listening, heard("Open Gmail")) { true }.effects.last(),
+            Rules.next(listening, heard("Open Gmail"), EventReading(dictates = { true })).effects.last(),
         )
     }
 

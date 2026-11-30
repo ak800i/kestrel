@@ -1,6 +1,7 @@
 package dev.kestrel.app.commands
 
 import android.content.Context
+import dev.kestrel.app.orchestrator.InputFocus
 import dev.kestrel.app.settings.SettingsPage
 import dev.kestrel.commands.Command
 import dev.kestrel.commands.CommandResult
@@ -18,15 +19,17 @@ internal interface CommandRunner {
     suspend fun run(command: Command, heard: String, conversation: CommandConversation): CommandResult
 
     /**
-     * Whether a password field has the focus, so that the feedback bar must not show what Kestrel heard (section 13.5).
-     * The controller's thread calls it before each transcript is shown, so it makes no binder call.
+     * What has the focus, from the newest snapshot (design spec, sections 9.7, 13.5 and 22.7.2): above all
+     * `privateInput`, the one check by which the feedback bar never shows what Kestrel heard and no "Ask Kestrel?" offer
+     * stands. The controller's thread calls it as the Orchestrator handles each event and before each transcript is shown,
+     * so it makes no binder call.
      */
-    fun privateInput(): Boolean
+    fun focus(): InputFocus
 
     /**
      * Whether dictation would type [spoken] into the focused field (design spec, sections 9.5 and 9.7), by the rule by
-     * which it types, from the newest snapshot, as [privateInput] reads it; the routing of each transcript reads it, and
-     * it makes no binder call.
+     * which it types, from the newest snapshot, as [focus] reads it; the routing of each transcript reads it, and it makes
+     * no binder call.
      */
     fun dictates(spoken: String): Boolean
 }
@@ -69,8 +72,8 @@ internal data class CommandReport(val command: Int, val kind: String, val outcom
 internal interface CommandPart {
     suspend fun run(command: Command, heard: String, conversation: CommandConversation): CommandResult?
 
-    /** Whether a password field has the focus, as [CommandRunner.privateInput] asks; it makes no binder call. */
-    fun privateInput(): Boolean = false
+    /** What has the focus, as [CommandRunner.focus] asks; only the text part knows, and it makes no binder call. */
+    fun focus(): InputFocus = InputFocus.NONE
 
     /** Whether dictation would type [spoken], as [CommandRunner.dictates] asks; only the text part knows. */
     fun dictates(spoken: String): Boolean = false

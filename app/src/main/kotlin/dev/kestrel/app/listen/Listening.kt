@@ -6,7 +6,9 @@ import dev.kestrel.app.commands.CommandRunner
 import dev.kestrel.app.conversation.InputIds
 import dev.kestrel.app.orchestrator.Effect
 import dev.kestrel.app.orchestrator.Event
+import dev.kestrel.app.orchestrator.EventReading
 import dev.kestrel.app.orchestrator.Feedback
+import dev.kestrel.app.orchestrator.InputFocus
 import dev.kestrel.app.orchestrator.Mode
 import dev.kestrel.app.orchestrator.Orchestrator
 import dev.kestrel.app.orchestrator.Reply
@@ -20,6 +22,7 @@ import dev.kestrel.conversation.channel.QuestionKind
 import dev.kestrel.conversation.model.InputChannel
 import dev.kestrel.conversation.model.InputIntent
 import dev.kestrel.conversation.model.OwnerInput
+import dev.kestrel.safety.SensitiveKind
 import dev.kestrel.voice.ModelsNotReadyException
 import dev.kestrel.voice.VoiceOptions
 import dev.kestrel.voice.listen.Microphone
@@ -183,6 +186,9 @@ internal object ListeningTexts {
     const val NOTHING_TO_REPEAT = "There's no command to repeat."
     const val QUESTION_ENDED = "The question ended. Say the command again."
     const val PRIVATE_INPUT = "Typing in a password field."
+
+    /** A field of the credentials category or a data-sensitive element has the focus (sections 13.5 and 22.7.2). */
+    const val PRIVATE_FIELD = "Typing in a private field."
     const val COMMAND_FAILED = "The command failed."
     const val SETTINGS_NEED_SERVICE = "I can open my settings only while my accessibility service is on or I am your " +
         "assistant app. Tap my listening notification, or open Kestrel from the launcher."
@@ -557,7 +563,7 @@ class Listening internal constructor(
         perform = ::perform,
         onError = { report("An effect", it) },
         commandFailed = ListeningTexts.COMMAND_FAILED,
-        dictates = ::dictates,
+        reading = EventReading(::dictates, ::focus),
         onStep = { event, before, step ->
             kestrelOnNow.value = step.state.mode != Mode.OFF
             commandTaps.stepped(event, before, step)?.let(waitEnds::tryEmit)
@@ -620,6 +626,14 @@ class Listening internal constructor(
     } catch (e: Exception) {
         report("Checking for dictation", e)
         false
+    }
+
+    // What has the focus, as the Orchestrator handles each event (section 22.7.2), read as dictates is.
+    private fun focus(): InputFocus = try {
+        commands.focus()
+    } catch (e: Exception) {
+        report("Reading the focus", e)
+        InputFocus.NONE
     }
 
     /**
@@ -1404,8 +1418,12 @@ class Listening internal constructor(
             Mode.IN_CALL -> ListeningTexts.IN_CALL
             Mode.OFF -> (offReason ?: ListeningTexts.OFF).also { offReason = null }
         }
-        // Section 13.5: while a password field has the focus, the bar never shows what Kestrel heard.
-        is Feedback.Heard -> if (privateInput()) ListeningTexts.PRIVATE_INPUT else feedback.text
+        // Sections 13.5 and 22.7.2: while privateInput is true, the bar never shows what Kestrel heard.
+        is Feedback.Heard -> when (privateInput()) {
+            null -> feedback.text
+            SensitiveKind.PASSWORD -> ListeningTexts.PRIVATE_INPUT
+            SensitiveKind.CREDENTIAL, SensitiveKind.DATA_SENSITIVE -> ListeningTexts.PRIVATE_FIELD
+        }
         Feedback.MicBusy -> ListeningTexts.MIC_BUSY
         Feedback.AwaitingTask -> ListeningTexts.YES
         Feedback.NoWords -> ListeningTexts.NO_WORDS
@@ -1450,12 +1468,8 @@ class Listening internal constructor(
         bar.release(BarOwner.FollowUp)
     }
 
-    private fun privateInput(): Boolean = try {
-        commands.privateInput()
-    } catch (e: Exception) {
-        report("Checking for a password field", e)
-        false
-    }
+    // Kestrel's one check of private input (sections 13.5 and 22.7.2), from what has the focus.
+    private fun privateInput(): SensitiveKind? = focus().privateInput
 
     /**
      * Runs [action] at once, or, while an earlier command's job still holds the screen, on [thread] once [turns] gives the

@@ -147,7 +147,7 @@ class TextCommandsTest {
         screen.open("EditActivity", "Edit fixture")
         done("start editing Password")
         screen.awaitFocus("text_password")
-        check(VoiceTests.waitUntil(5_000) { CommandTests.graph.commands.privateInput() }) { "Kestrel did not see the password field" }
+        check(VoiceTests.waitUntil(5_000) { CommandTests.graph.commands.focus().privateInput != null }) { "Kestrel did not see the password field" }
 
         CommandTests.send("capital a bee three")
 
@@ -190,7 +190,7 @@ class TextCommandsTest {
         screen.awaitLine("Notes: \"Open the attachment and check it open the clocks\" 48-48")
         done("start editing Password")
         screen.awaitFocus("text_password")
-        check(VoiceTests.waitUntil(5_000) { CommandTests.graph.commands.privateInput() }) { "Kestrel did not see the password field" }
+        check(VoiceTests.waitUntil(5_000) { CommandTests.graph.commands.focus().privateInput != null }) { "Kestrel did not see the password field" }
         val password = CommandTests.say("open sesame")
         assertEquals(Outcome.DONE, password.outcome)
         assertEquals("Bare", password.kind)
@@ -454,7 +454,7 @@ class TextCommandsTest {
         done("start editing Password")
         screen.awaitFocus("text_password")
 
-        check(VoiceTests.waitUntil(5_000) { CommandTests.graph.commands.privateInput() }) { "Kestrel did not see the password field" }
+        check(VoiceTests.waitUntil(5_000) { CommandTests.graph.commands.focus().privateInput != null }) { "Kestrel did not see the password field" }
         CommandTests.send("a b")
         screen.awaitBar(ListeningTexts.PRIVATE_INPUT)
         assertEquals(Outcome.DONE, CommandTests.next().outcome)

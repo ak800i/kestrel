@@ -6,6 +6,7 @@ import dev.kestrel.app.commands.CommandRunner
 import dev.kestrel.app.conversation.InputIds
 import dev.kestrel.app.orchestrator.CallState
 import dev.kestrel.app.orchestrator.Event
+import dev.kestrel.app.orchestrator.InputFocus
 import dev.kestrel.app.orchestrator.Mode
 import dev.kestrel.app.orchestrator.Request
 import dev.kestrel.app.orchestrator.WakeUpMode
@@ -23,6 +24,7 @@ import dev.kestrel.conversation.channel.QuestionKind
 import dev.kestrel.conversation.model.InputChannel
 import dev.kestrel.conversation.model.InputIntent
 import dev.kestrel.conversation.model.OwnerInput
+import dev.kestrel.safety.SensitiveKind
 import dev.kestrel.voice.Keyword
 import dev.kestrel.voice.ModelsNotReadyException
 import dev.kestrel.voice.VoiceChoice
@@ -1171,12 +1173,27 @@ class ListeningTest {
     @Test
     fun whileAPasswordFieldHasTheFocusTheBarHidesWhatKestrelHeard() = runTest {
         val listening = listeningWithSession()
-        runner.password = true
+        runner.focus = InputFocus(privateInput = SensitiveKind.PASSWORD)
 
         listening.send(Event.Heard("Hunter two", named = false))
         runCurrent()
 
         assertEquals(listOf(ListeningTexts.LISTENING, ListeningTexts.PRIVATE_INPUT), shown)
+    }
+
+    // Design spec, sections 13.5 and 22.7.2: a credentials field and a data-sensitive element hide what Kestrel heard too.
+    @Test
+    fun whileACredentialsOrDataSensitiveFieldHasTheFocusTheBarSaysThatItIsPrivate() = runTest {
+        val listening = listeningWithSession()
+        runner.focus = InputFocus(privateInput = SensitiveKind.CREDENTIAL)
+
+        listening.send(Event.Heard("four two four two", named = false))
+        runCurrent()
+        runner.focus = InputFocus(privateInput = SensitiveKind.DATA_SENSITIVE)
+        listening.send(Event.Heard("my note", named = false))
+        runCurrent()
+
+        assertEquals(listOf(ListeningTexts.LISTENING, ListeningTexts.PRIVATE_FIELD, ListeningTexts.PRIVATE_FIELD), shown)
     }
 
     // Design spec, section 9.5: the routing of each transcript reads the text part's dictation state, so that a near miss
@@ -3649,7 +3666,7 @@ class ListeningTest {
     private class FakeRunner : CommandRunner {
         val started = mutableListOf<Command>()
         val heard = mutableListOf<String>()
-        var password = false
+        var focus = InputFocus.NONE
         var dictating = false
 
         // What the next command does; by default it ends at once, done and repeatable.
@@ -3661,7 +3678,7 @@ class ListeningTest {
             return action(conversation)
         }
 
-        override fun privateInput() = password
+        override fun focus() = focus
 
         override fun dictates(spoken: String) = dictating
     }
