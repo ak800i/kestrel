@@ -18,10 +18,10 @@ import kotlinx.serialization.json.booleanOrNull
  * the run's [Redactor], whose vault gives a value its one placeholder. The adapter decoded the arguments' JSON already, so
  * an escaped value such as `\u0034\u0031…` is redacted as the model meant it; each string value and each number is
  * redacted, and a number that held a value becomes its placeholder's text. A raw call's text is decoded as JSON first, or
- * else its `\uXXXX` escapes are read before it is redacted. [hidden] says that the redaction changed a field, so that the
- * transcript says "Kestrel hid values like codes in what the model wrote". The response, which the provider's history
- * keeps, is never changed. The activity log's reply entries use the same rule ([text], [arguments]). toString prints only
- * counts.
+ * else its `\uXXXX` escapes are read before it is redacted. [hidden] says that the redaction replaced a value, judged on
+ * the decoded form, so that reading a call's JSON or its escapes alone hides nothing; then the transcript says "Kestrel hid
+ * values like codes in what the model wrote". The response, which the provider's history keeps, is never changed.
+ * toString prints only counts.
  */
 class ModelOutput private constructor(
     val text: String?,
@@ -52,7 +52,7 @@ class ModelOutput private constructor(
                 else -> ThinkingKind.NONE
             }
             val calls = parts.filterIsInstance<AssistantPart.ToolCall>().map { ModelCall(it.id, it.name, kept(it.arguments, arguments(it.arguments, redactor))) }
-            val unusable = response.invalidToolCall?.let { UnusableCall(it.kind, kept(it.text, raw(it.text, redactor))) }
+            val unusable = response.invalidToolCall?.let { call -> decodedRaw(call.text, redactor).let { (decoded, redacted) -> UnusableCall(call.kind, kept(decoded, redacted)) } }
             return ModelOutput(text, thinking, summary, calls, unusable, hidden)
         }
 
@@ -63,10 +63,15 @@ class ModelOutput private constructor(
         fun arguments(arguments: JsonObject, redactor: Redactor): JsonObject = redacted(arguments, redactor) as JsonObject
 
         /** A raw call's [text], decoded as JSON and redacted as arguments are, or else read with its escapes and redacted. */
-        fun raw(text: String, redactor: Redactor): String = try {
-            redacted(Json.parseToJsonElement(text), redactor).toString()
+        fun raw(text: String, redactor: Redactor): String = decodedRaw(text, redactor).second
+
+        // A raw call's text as the model meant it, and that text redacted: its JSON, or else the text with its escapes read.
+        private fun decodedRaw(text: String, redactor: Redactor): Pair<String, String> = try {
+            val element = Json.parseToJsonElement(text)
+            element.toString() to redacted(element, redactor).toString()
         } catch (e: SerializationException) {
-            redactor.redact(ESCAPE.replace(text) { it.groupValues[1].toInt(16).toChar().toString() })
+            val unescaped = ESCAPE.replace(text) { it.groupValues[1].toInt(16).toChar().toString() }
+            unescaped to redactor.redact(unescaped)
         }
 
         private fun redacted(element: JsonElement, redactor: Redactor): JsonElement = when (element) {

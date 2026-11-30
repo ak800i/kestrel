@@ -74,6 +74,19 @@ class ModelOutputTest {
         assertEquals("pay [CARD_1] now", text.text)
     }
 
+    // Spec 22.2.2: "hidden" means that the redaction replaced a value; reading a raw call's JSON or its escapes hides nothing.
+    @Test
+    fun anUnusableCallThatOnlyNeededDecodingHidesNothing() {
+        val spaced = ModelOutput.of(response(invalid = InvalidToolCall(InvalidKind.BAD_JSON, """{"text": "On it", "n": 2}""")), redactor)
+        val escaped = ModelOutput.of(response(invalid = InvalidToolCall(InvalidKind.UNKNOWN_TOOL, "say \\u0041gain")), redactor)
+
+        assertEquals("""{"text":"On it","n":2}""", spaced.unusable!!.text)
+        assertFalse(spaced.hidden)
+        assertEquals("say Again", escaped.unusable!!.text)
+        assertFalse(escaped.hidden)
+        assertTrue(ModelOutput.of(response(invalid = InvalidToolCall(InvalidKind.BAD_JSON, """{"card": "4111 1111 1111 1111"}""")), redactor).hidden)
+    }
+
     // Spec 22.2.1: signed or encrypted thinking is never kept, only that it existed.
     @Test
     fun opaqueThinkingIsOnlyNamedAsUnreadable() {

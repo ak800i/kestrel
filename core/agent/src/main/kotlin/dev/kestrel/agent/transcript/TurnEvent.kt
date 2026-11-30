@@ -20,8 +20,8 @@ import kotlinx.serialization.json.JsonObject
  * a request is numbered within its run from 1; a call is named by the provider's call id, which `ReplyBuilder` makes
  * unique within its reply, or for a routine's step by `routine-<step>`. Every text was redacted once: what Kestrel
  * prepared for a request as it entered the run's messages (section 11.2), the safety check's sentences by `RunEvents`,
- * and the model's own fields by [ModelOutput]. Its JSON names its type in the field `type`. toString prints only kinds,
- * ids and counts.
+ * and the model's own fields by [ModelOutput]. Its JSON names its type in the field `type`, and each kind that it holds
+ * by a fixed word of its own ([FixedWords]), never by a name in the code. toString prints only kinds, ids and counts.
  */
 @Serializable
 sealed interface TurnEvent {
@@ -51,7 +51,7 @@ sealed interface TurnEvent {
     data class RunInput(override val run: String, val parts: List<InputPart>) : TurnEvent {
         /** The first request's `ChatRequest.context`: the context's parts in their order, or null when there is none. */
         val context: String?
-            get() = parts.filter { it.kind.inContext }.takeIf { it.isNotEmpty() }?.joinToString(CONTEXT_SEPARATOR) { it.text }
+            get() = InputPart.context(parts)
 
         /** The first request's first messages: the task message and the first observation, each a user message of its own. */
         val messages: List<ChatMessage>
@@ -60,11 +60,6 @@ sealed interface TurnEvent {
             }
 
         override fun toString(): String = "RunInput(run=$run, parts=${parts.map { it.kind }})"
-
-        companion object {
-            /** What stands between two parts of a run's context (`TaskText.context`). */
-            const val CONTEXT_SEPARATOR = "\n\n"
-        }
     }
 
     /**
@@ -78,7 +73,7 @@ sealed interface TurnEvent {
         override val run: String,
         val request: Int,
         val step: Int,
-        val role: ModelRole,
+        val role: @Serializable(with = ModelRoleWords::class) ModelRole,
         val model: String,
         val shrunk: List<Int> = emptyList(),
         val leftOut: Int = 0,
@@ -101,7 +96,7 @@ sealed interface TurnEvent {
         val summary: String?,
         val calls: List<ModelCall>,
         val unusable: UnusableCall?,
-        val stop: StopReason,
+        val stop: @Serializable(with = StopReasonWords::class) StopReason,
         val usage: TokenUsage,
         val credits: Double,
         val usd: Double,
@@ -113,10 +108,10 @@ sealed interface TurnEvent {
                 "unusable=${unusable != null}, stop=$stop, hidden=$hidden)"
     }
 
-    /** Request [request] got no response: [failure] names a provider error's kind ([RequestFailures]), never its message. */
+    /** Request [request] got no response: [failure] names why by its fixed word, never by the error's message. */
     @Serializable
     @SerialName("request-failed")
-    data class RequestFailed(override val run: String, val request: Int, val failure: String) : TurnEvent {
+    data class RequestFailed(override val run: String, val request: Int, val failure: RequestFailure) : TurnEvent {
         override fun toString(): String = "RequestFailed(run=$run, request=$request, failure=$failure)"
     }
 
@@ -178,7 +173,7 @@ sealed interface TurnEvent {
     @SerialName("run-ended")
     data class RunEnded(
         override val run: String,
-        val end: EndReason?,
+        val end: @Serializable(with = EndReasonWords::class) EndReason?,
         val handedToAgent: Boolean,
         val requests: Int,
         val steps: Int,
@@ -191,11 +186,17 @@ sealed interface TurnEvent {
 }
 
 /** Whose run it is (spec 22.2.2). */
-@Serializable
-enum class RunKind(val wire: String) { AGENT("agent"), ROUTINE("routine") }
+@Serializable(with = RunKind.Words::class)
+enum class RunKind(val wire: String) {
+    AGENT("agent"),
+    ROUTINE("routine"),
+    ;
+
+    object Words : FixedWords<RunKind>("RunKind", RunKind.entries, RunKind::wire)
+}
 
 /** Why a run started (spec 22.2.2): a command, a resume after a limit, an interruption or a restart, or a routine's failure. */
-@Serializable
+@Serializable(with = RunCause.Words::class)
 enum class RunCause(val wire: String) {
     COMMAND("command"),
     RESUME_LIMIT("resume-limit"),
@@ -203,6 +204,8 @@ enum class RunCause(val wire: String) {
     RESUME_RESTART("resume-restart"),
     ROUTINE_FAILED("routine-failed"),
     ;
+
+    object Words : FixedWords<RunCause>("RunCause", RunCause.entries, RunCause::wire)
 
     companion object {
         /** The cause of an agent's run of a task that resumes after [resume], or that a routine's failure handed over. */
@@ -222,35 +225,56 @@ enum class RunCause(val wire: String) {
 @Serializable
 data class InputPart(val kind: InputPartKind, val text: String) {
     override fun toString(): String = "InputPart(kind=$kind, text=${text.length})"
+
+    companion object {
+        /**
+         * The one rule of a run's context: the context's parts of [parts], in their order, apart by a blank line; null when
+         * there is none. `TaskText.context` builds the request's context by it, and [TurnEvent.RunInput.context] gives it back.
+         */
+        fun context(parts: List<InputPart>): String? =
+            parts.filter { it.kind.inContext }.takeIf { it.isNotEmpty() }?.joinToString(CONTEXT_SEPARATOR) { it.text }
+
+        private const val CONTEXT_SEPARATOR = "\n\n"
+    }
 }
 
 /**
  * The parts of a run's input, in their order: the context's ([inContext]: the test-mode note, the records block, the
  * memory's facts and its route notes), then the task message and the first observation.
  */
-@Serializable
-enum class InputPartKind(val inContext: Boolean) {
-    TEST_MODE(true),
-    RECORDS(true),
-    FACTS(true),
-    ROUTE_NOTES(true),
-    TASK(false),
-    FIRST_OBSERVATION(false),
+@Serializable(with = InputPartKind.Words::class)
+enum class InputPartKind(val wire: String, val inContext: Boolean) {
+    TEST_MODE("test-mode", true),
+    RECORDS("records", true),
+    FACTS("facts", true),
+    ROUTE_NOTES("route-notes", true),
+    TASK("task", false),
+    FIRST_OBSERVATION("first-observation", false),
+    ;
+
+    object Words : FixedWords<InputPartKind>("InputPartKind", InputPartKind.entries, InputPartKind::wire)
 }
 
 /** What a response held of the model's thinking (spec 22.2.1): nothing, a plain summary, or thinking that is not readable. */
-@Serializable
-enum class ThinkingKind { NONE, SUMMARY, UNREADABLE }
+@Serializable(with = ThinkingKind.Words::class)
+enum class ThinkingKind(val wire: String) {
+    NONE("none"),
+    SUMMARY("summary"),
+    UNREADABLE("unreadable"),
+    ;
 
-/** A call of the model's reply, with its arguments as [ModelOutput] redacted them. toString prints only lengths and counts. */
+    object Words : FixedWords<ThinkingKind>("ThinkingKind", ThinkingKind.entries, ThinkingKind::wire)
+}
+
+/** A call of the model's reply, with its arguments as [ModelOutput] redacted them. toString prints its ids and a count. */
 @Serializable
 data class ModelCall(val id: String, val name: String, val arguments: JsonObject) {
-    override fun toString(): String = "ModelCall(idLength=${id.length}, nameLength=${name.length}, arguments=${arguments.size})"
+    override fun toString(): String = "ModelCall(id=$id, name=$name, arguments=${arguments.size})"
 }
 
 /** A call that the adapter could not use: its kind and its raw text, redacted. toString prints only the length. */
 @Serializable
-data class UnusableCall(val kind: InvalidKind, val text: String) {
+data class UnusableCall(val kind: @Serializable(with = InvalidKindWords::class) InvalidKind, val text: String) {
     override fun toString(): String = "UnusableCall(kind=$kind, text=${text.length})"
 }
 
@@ -268,18 +292,28 @@ data class TokenUsage(val input: Long, val output: Long, val cacheRead: Long, va
 }
 
 /** The safety check's decision on a call (spec 12.2 and 22.2.1). */
-@Serializable
-enum class DecisionKind { RUN, CONFIRM, HAND_OVER, BLOCK }
+@Serializable(with = DecisionKind.Words::class)
+enum class DecisionKind(val wire: String) {
+    RUN("run"),
+    CONFIRM("confirm"),
+    HAND_OVER("hand-over"),
+    BLOCK("block"),
+    ;
+
+    object Words : FixedWords<DecisionKind>("DecisionKind", DecisionKind.entries, DecisionKind::wire)
+}
 
 /** The owner's answer to a confirmation, or the earlier yes that covered it (a share's tap, design D14 of sub-project 5). */
-@Serializable
-enum class DecisionAnswer {
-    YES,
-    NO,
-    TIMEOUT,
-    INTERRUPTED,
-    COVERED,
+@Serializable(with = DecisionAnswer.Words::class)
+enum class DecisionAnswer(val wire: String) {
+    YES("yes"),
+    NO("no"),
+    TIMEOUT("timeout"),
+    INTERRUPTED("interrupted"),
+    COVERED("covered"),
     ;
+
+    object Words : FixedWords<DecisionAnswer>("DecisionAnswer", DecisionAnswer.entries, DecisionAnswer::wire)
 
     companion object {
         fun of(end: ConfirmEnd): DecisionAnswer = when (end) {
@@ -295,27 +329,32 @@ enum class DecisionAnswer {
  * How a call ended (spec 22.2.1): done, failed, refused by Kestrel's checks, not run (a second call of a reply, or a step
  * that a pause withdrew), invalid, or cancelled. A step that is still running has no result yet.
  */
-@Serializable
-enum class CallStatus {
-    DONE,
-    FAILED,
-    REFUSED,
-    NOT_RUN,
-    INVALID,
-    CANCELLED,
+@Serializable(with = CallStatus.Words::class)
+enum class CallStatus(val wire: String) {
+    DONE("done"),
+    FAILED("failed"),
+    REFUSED("refused"),
+    NOT_RUN("not-run"),
+    INVALID("invalid"),
+    CANCELLED("cancelled"),
     ;
+
+    object Words : FixedWords<CallStatus>("CallStatus", CallStatus.entries, CallStatus::wire)
 
     companion object {
         /**
-         * The status of a call that was open when its task ended with [end]: the call itself ended the task (`finish`,
-         * `fail`) and is done, test mode refused it, the owner or a touch cancelled it, or it failed.
+         * The status of a call that was open when its task ended with [end], each end decided on its own: the call itself
+         * ended the task (`finish`, `fail`) and is done; Kestrel's own rules refused it (test mode, or an agent-free app in
+         * front); the owner, a touch, a limit's question or a hand-over that he did not finish cancelled it; or it failed,
+         * also when a routine's run ended without an end of its own (null).
          */
         fun atEnd(end: EndReason?): CallStatus = when (end) {
             EndReason.FINISHED, EndReason.FAILED_BY_MODEL, EndReason.UNVERIFIED -> DONE
-            EndReason.TEST_MODE -> REFUSED
+            EndReason.TEST_MODE, EndReason.AGENT_FREE -> REFUSED
             EndReason.CANCELLED, EndReason.INTERRUPTED, EndReason.DECLINED, EndReason.PAUSED_TOO_LONG,
-            EndReason.STOPPED_AT_LIMIT, EndReason.PAUSED_AT_LIMIT -> CANCELLED
-            else -> FAILED
+            EndReason.STOPPED_AT_LIMIT, EndReason.PAUSED_AT_LIMIT, EndReason.HAND_OVER_EXPIRED -> CANCELLED
+            EndReason.STUCK, EndReason.INVALID_CALLS, EndReason.PROVIDER, EndReason.NO_PROFILE, EndReason.NO_SCREEN,
+            EndReason.CONTEXT_TOO_SMALL, EndReason.MODEL_UNUSABLE, EndReason.KESTREL_ERROR, null -> FAILED
         }
     }
 }
@@ -324,31 +363,59 @@ enum class CallStatus {
  * A message that Kestrel adds to a run's history without a call (spec 11.2): the owner's steering as the model gets it,
  * the screen after a pause, or the re-prompt after a reply without a usable call.
  */
-@Serializable
-enum class MessageKind { STEERING, RESUMED, REPROMPT }
+@Serializable(with = MessageKind.Words::class)
+enum class MessageKind(val wire: String) {
+    STEERING("steering"),
+    RESUMED("resumed"),
+    REPROMPT("reprompt"),
+    ;
+
+    object Words : FixedWords<MessageKind>("MessageKind", MessageKind.entries, MessageKind::wire)
+}
 
 /**
- * How a request that got no response is named: a provider error by a fixed word for its kind, never by its message, its
- * fields or a class name, which a rename would change; these words are stored, so they never change either.
+ * Why a request got no response: a provider error by its kind, never by its message or its fields, or [CANCELLED] when
+ * the run ended while the request waited. It is stored by its [wire] word, like every kind of an event.
  */
-object RequestFailures {
-    /** The run ended while the request waited for its response. */
-    const val CANCELLED = "cancelled"
+@Serializable(with = RequestFailure.Words::class)
+enum class RequestFailure(val wire: String) {
+    UNAUTHORIZED("unauthorized"),
+    SIGN_IN_EXPIRED("sign-in-expired"),
+    SIGN_IN_SWITCHED_OFF("sign-in-switched-off"),
+    CREDENTIAL_UNAVAILABLE("credential-unavailable"),
+    RATE_LIMITED("rate-limited"),
+    SERVER_ERROR("server-error"),
+    TIMEOUT("timeout"),
+    UNREACHABLE("unreachable"),
+    NOT_ALLOWED("not-allowed"),
+    LOCAL_NETWORK_NOT_ALLOWED("local-network-not-allowed"),
+    QUOTA_OR_POLICY("quota-or-policy"),
+    BAD_REQUEST("bad-request"),
+    BAD_CREDENTIAL("bad-credential"),
+    MALFORMED("malformed"),
 
-    fun of(error: ProviderError): String = when (error) {
-        ProviderError.Unauthorized -> "unauthorized"
-        is ProviderError.SignInExpired -> "sign-in-expired"
-        is ProviderError.SignInSwitchedOff -> "sign-in-switched-off"
-        ProviderError.CredentialUnavailable -> "credential-unavailable"
-        is ProviderError.RateLimited -> "rate-limited"
-        is ProviderError.ServerError -> "server-error"
-        ProviderError.Timeout -> "timeout"
-        ProviderError.Unreachable -> "unreachable"
-        ProviderError.NotAllowed -> "not-allowed"
-        ProviderError.LocalNetworkNotAllowed -> "local-network-not-allowed"
-        is ProviderError.QuotaOrPolicy -> "quota-or-policy"
-        is ProviderError.BadRequest -> "bad-request"
-        ProviderError.BadCredential -> "bad-credential"
-        ProviderError.Malformed -> "malformed"
+    /** The run ended while the request waited for its response. */
+    CANCELLED("cancelled"),
+    ;
+
+    object Words : FixedWords<RequestFailure>("RequestFailure", RequestFailure.entries, RequestFailure::wire)
+
+    companion object {
+        fun of(error: ProviderError): RequestFailure = when (error) {
+            ProviderError.Unauthorized -> UNAUTHORIZED
+            is ProviderError.SignInExpired -> SIGN_IN_EXPIRED
+            is ProviderError.SignInSwitchedOff -> SIGN_IN_SWITCHED_OFF
+            ProviderError.CredentialUnavailable -> CREDENTIAL_UNAVAILABLE
+            is ProviderError.RateLimited -> RATE_LIMITED
+            is ProviderError.ServerError -> SERVER_ERROR
+            ProviderError.Timeout -> TIMEOUT
+            ProviderError.Unreachable -> UNREACHABLE
+            ProviderError.NotAllowed -> NOT_ALLOWED
+            ProviderError.LocalNetworkNotAllowed -> LOCAL_NETWORK_NOT_ALLOWED
+            is ProviderError.QuotaOrPolicy -> QUOTA_OR_POLICY
+            is ProviderError.BadRequest -> BAD_REQUEST
+            ProviderError.BadCredential -> BAD_CREDENTIAL
+            ProviderError.Malformed -> MALFORMED
+        }
     }
 }

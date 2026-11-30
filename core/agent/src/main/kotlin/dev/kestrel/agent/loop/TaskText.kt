@@ -13,19 +13,24 @@ import dev.kestrel.agent.observe.Quoting
 import dev.kestrel.agent.observe.WrittenBy
 import dev.kestrel.agent.transcript.InputPart
 import dev.kestrel.agent.transcript.InputPartKind
-import dev.kestrel.agent.transcript.TurnEvent
 import dev.kestrel.safety.Redactor
 import dev.kestrel.safety.TaskAllowance
 
 /**
  * A run's context in its parts, each as it entered the run (spec 22.2.1; plan 8A): the test-mode note, the records
- * block, the memory's facts and its route notes. [text] is the request's context, the parts in their order apart by
- * [TurnEvent.RunInput.CONTEXT_SEPARATOR], so that the run's input gives it back.
+ * block, the memory's facts and its route notes, and nothing else. [text] is the request's context, joined by
+ * [InputPart.context], the one rule that the run's input gives it back by.
  */
-internal class RunContext(val parts: List<InputPart>) {
-    val text: Redacted = Redacted.kestrel(parts.joinToString(TurnEvent.RunInput.CONTEXT_SEPARATOR) { it.text })
-
+internal class RunContext private constructor(val parts: List<InputPart>, val text: Redacted) {
     override fun toString(): String = "RunContext(parts=${parts.map { it.kind }})"
+
+    companion object {
+        /** The context of [parts], which are all the context's own; null when there are none. */
+        fun of(parts: List<InputPart>): RunContext? {
+            require(parts.all { it.kind.inContext }) { "A run's context holds only the context's parts." }
+            return InputPart.context(parts)?.let { RunContext(parts, Redacted.kestrel(it)) }
+        }
+    }
 }
 
 /**
@@ -52,7 +57,7 @@ internal object TaskText {
             memory?.facts?.let { InputPart(InputPartKind.FACTS, redactor.redact(it)) },
             memory?.notes?.let { InputPart(InputPartKind.ROUTE_NOTES, it.text) },
         )
-        return parts.takeIf { it.isNotEmpty() }?.let(::RunContext)
+        return RunContext.of(parts)
     }
 
     /**
