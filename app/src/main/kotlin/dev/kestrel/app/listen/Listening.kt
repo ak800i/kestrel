@@ -557,6 +557,7 @@ class Listening internal constructor(
         perform = ::perform,
         onError = { report("An effect", it) },
         commandFailed = ListeningTexts.COMMAND_FAILED,
+        dictating = ::dictating,
         onStep = { event, before, step ->
             kestrelOnNow.value = step.state.mode != Mode.OFF
             commandTaps.stepped(event, before, step)?.let(waitEnds::tryEmit)
@@ -610,12 +611,10 @@ class Listening internal constructor(
     }
 
     /** Sends [event] to the Orchestrator. Any thread may call it. */
-    fun send(event: Event) = orchestrator.send(withDictation(event))
+    fun send(event: Event) = orchestrator.send(event)
 
-    // Every transcript carries whether dictation types into the focused field when it arrives (design spec, section 9.5),
-    // read as privateInput is, so that the Orchestrator's routing never keeps a copy of the executor's state.
-    private fun withDictation(event: Event): Event = if (event is Event.Heard) event.copy(dictating = dictating()) else event
-
+    // Whether dictation types into the focused field, read as privateInput is, for the Orchestrator's routing of each
+    // transcript (design spec, section 9.5), so that the Rules never keep a copy of the executor's state.
     private fun dictating(): Boolean = try {
         commands.dictating()
     } catch (e: Exception) {
@@ -1658,7 +1657,7 @@ class Listening internal constructor(
                     if (transcripts?.invoke(event) == false) return
                 }
             }
-            orchestrator.send(withDictation(event)) { active }
+            orchestrator.send(event) { active }
         }
 
         override fun microphoneFailed(error: Exception) {

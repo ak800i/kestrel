@@ -30,7 +30,9 @@ import kotlinx.coroutines.launch
  * [Effect.RunCommand] that throws counts as a command that ended as failed,
  * and the bar shows [commandFailed], so that Kestrel never fails silently (section 14). [onStep] sees each event with the
  * state before it and the step that it caused, on the Orchestrator's coroutine, after the new state is set and before the
- * step's effects run; the debug hooks of plan 4D read it, and a failure in it goes to [onError].
+ * step's effects run; the debug hooks of plan 4D read it, and a failure in it goes to [onError]. [dictating] says, as each
+ * event is handled, whether dictation types into the focused field, which the routing of a transcript reads (section 9.5);
+ * it runs on the Orchestrator's coroutine, so it must return quickly and must not throw.
  */
 class Orchestrator(
     private val scope: CoroutineScope,
@@ -43,6 +45,7 @@ class Orchestrator(
     private val lateMillis: Long = LATE_MILLIS,
     private val commandFailed: String? = null,
     private val onStep: (Event, State, Step) -> Unit = { _, _, _ -> },
+    private val dictating: () -> Boolean = { false },
 ) {
     // Each event with the check that decides, when its turn comes, whether the Orchestrator still handles it.
     private val events = Channel<Pair<Event, () -> Boolean>>(Channel.UNLIMITED)
@@ -76,7 +79,7 @@ class Orchestrator(
 
     private suspend fun handle(event: Event) {
         val before = current.value
-        val step = Rules.next(before, event)
+        val step = Rules.next(before, event, dictating())
         current.value = step.state
         try {
             onStep(event, before, step)

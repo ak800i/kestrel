@@ -1179,10 +1179,10 @@ class ListeningTest {
         assertEquals(listOf(ListeningTexts.LISTENING, ListeningTexts.PRIVATE_INPUT), shown)
     }
 
-    // Design spec, section 9.5: each transcript carries the text part's dictation state to the routing, so that a near
-    // miss of an app's name is typed while dictating and opens the app otherwise.
+    // Design spec, section 9.5: the routing of each transcript reads the text part's dictation state, so that a near miss
+    // of an app's name is typed while dictating and opens the app otherwise.
     @Test
-    fun aTranscriptCarriesWhetherDictationIsOnToTheRouting() = runTest {
+    fun theRoutingReadsWhetherDictationIsOn() = runTest {
         val listening = listeningWithSession()
         listening.send(Event.Apps(InstalledApps(listOf(Named("Gmail")), WorkProfile.ABSENT)))
         runner.dictating = true
