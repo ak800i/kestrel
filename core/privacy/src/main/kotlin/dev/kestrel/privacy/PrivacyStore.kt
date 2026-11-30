@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.util.Log
 import dev.kestrel.privacy.conversations.ConversationArchiveStore
+import dev.kestrel.privacy.conversations.TurnEventArchiveStore
 import dev.kestrel.privacy.credentials.CredentialStore
 import dev.kestrel.privacy.crypto.AesGcmFieldCipher
 import dev.kestrel.privacy.crypto.KeyErasure
@@ -62,8 +63,19 @@ class PrivacyStore(context: Context, clock: () -> Long = System::currentTimeMill
     )
 
     /**
+     * The transcript's events (spec 22.2.3; plan 8A), under the conversations' key and its one object, so that both stores
+     * share its guard. Each conversation's events go with it, also in "delete history", by the table's foreign key.
+     */
+    val transcript = TurnEventArchiveStore(
+        database.turnEventDao(),
+        KeystoreErasableKey.of(KeystoreKeys.CONVERSATIONS_KEY),
+        nothingStored = database.conversationDao()::isEmpty,
+    )
+
+    /**
      * "Delete history" (design spec, section 13.5; design 9.7 of sub-project 7): deletes both logs, every conversation,
-     * the open one too, and the index of past conversations in one transaction of the one database, and then erases the
+     * the open one too, with the transcript's events, which the table's foreign key takes with their conversations (plan
+     * 8A), and the index of past conversations in one transaction of the one database, and then erases the
      * conversations' key. It takes its turn among the logs' appends ([LogStore.inOrder]), so that an entry whose append
      * asked before it is deleted with the history and one that asks later stays. It throws only when the transaction
      * did not commit, which deletes nothing; once it has committed, it returns whether the key went ([KeyErasure.KEPT]

@@ -10,8 +10,10 @@ import dev.kestrel.privacy.conversations.ConversationChange
 import dev.kestrel.privacy.conversations.ConversationHeader
 import dev.kestrel.privacy.conversations.IndexUpdate
 import dev.kestrel.privacy.conversations.PlainConversation
+import dev.kestrel.privacy.conversations.PlainTurnEvent
 import dev.kestrel.privacy.conversations.StoredConversation
 import dev.kestrel.privacy.conversations.StoredShard
+import dev.kestrel.privacy.conversations.StoredTurnDetails
 import dev.kestrel.privacy.crypto.KeyErasure
 import dev.kestrel.privacy.db.ConversationRow
 import dev.kestrel.privacy.db.IndexRowUpdate
@@ -126,6 +128,34 @@ class PrivacyStoreTest {
             store.conversations.write(ConversationChange(listOf(PlainConversation(header, "second".encodeToByteArray())), emptyList(), IndexUpdate.Keep))
             val read = store.conversations.read(listOf(header.id)).single() as StoredConversation.Readable
             assertEquals("second", read.payload.decodeToString())
+        } finally {
+            store.deleteHistory()
+        }
+    }
+
+    // Plan 8A, in this library's own test app, whose Keystore and database are not Kestrel's: the transcript's events travel
+    // encrypted under the conversations' key, and "delete history" takes them in its transaction, before it erases the key.
+    @Test
+    fun theTranscriptTravelsEncryptedUnderTheConversationsKeyAndDeleteHistoryTakesIt() = runBlocking {
+        val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        val header = ConversationHeader("test-conversation-${System.nanoTime()}", 1, 2, open = false, commands = 1)
+        val event = PlainTurnEvent(
+            "test-event-${System.nanoTime()}", header.id, command = 1, runId = null, kind = "owner-line", atMillis = 3,
+            summary = "Ambar at 8".encodeToByteArray(), details = "Ambar at 8, the whole step".encodeToByteArray(),
+        )
+        try {
+            store.conversations.write(ConversationChange(listOf(PlainConversation(header, "{}".encodeToByteArray())), emptyList(), IndexUpdate.Keep))
+            assertEquals(listOf(1L), store.transcript.append(listOf(event), detailsLimit = 1_000_000))
+
+            assertEquals("Ambar at 8", store.transcript.page(header.id, afterSeq = 0, limit = 10).single().summary!!.decodeToString())
+            assertEquals("Ambar at 8, the whole step", (store.transcript.details(header.id, 1) as StoredTurnDetails.Readable).details.decodeToString())
+            val raw = KestrelDatabase.get(context).turnEventDao().page(header.id, 0, 10).single()
+            assertFalse(raw.summary.decodeToString(throwOnInvalidSequence = false).contains("Ambar"))
+
+            assertEquals(KeyErasure.ERASED, store.deleteHistory())
+
+            assertTrue(store.transcript.page(header.id, afterSeq = 0, limit = 10).isEmpty())
+            assertFalse(keyStore.containsAlias(KeystoreKeys.CONVERSATIONS_KEY))
         } finally {
             store.deleteHistory()
         }

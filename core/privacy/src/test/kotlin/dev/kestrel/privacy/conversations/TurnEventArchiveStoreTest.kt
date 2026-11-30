@@ -1,0 +1,158 @@
+package dev.kestrel.privacy.conversations
+
+import dev.kestrel.privacy.db.DetailsSize
+import dev.kestrel.privacy.db.TurnEventDao
+import dev.kestrel.privacy.db.TurnEventDetailsRead
+import dev.kestrel.privacy.db.TurnEventRow
+import dev.kestrel.privacy.db.TurnEventSummaryRead
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** The transcript's encrypted store (spec 22.2.3; plan 8A) on the DAO's own transaction, with a fake of its queries. */
+class TurnEventArchiveStoreTest {
+    private val conversations = mutableSetOf("a", "b")
+    private val dao = FakeTurnEventDao { conversations }
+    private val key = MemoryKey()
+    private val store = TurnEventArchiveStore(dao, key, nothingStored = { false }, dispatcher = Dispatchers.Unconfined)
+
+    private fun event(id: String, conversation: String = "a", summary: String = "summary of $id", details: String = "details of $id") =
+        PlainTurnEvent(id, conversation, command = 1, runId = "run-1", kind = "result-sent", atMillis = 5, summary = summary.encodeToByteArray(), details = details.encodeToByteArray())
+
+    // Spec 22.2.2: one sequence per conversation, from the table, so that it goes on in the next process.
+    @Test
+    fun appendNumbersEachConversationsEventsFrom1InTheirOrderAndAPageReadsThemAfterASeq() = runTest {
+        assertEquals(listOf(1L, 2L, 1L, 3L), store.append(listOf(event("e1"), event("e2"), event("e3", "b"), event("e4")), LIMIT))
+        val restarted = TurnEventArchiveStore(dao, key.inTheNextProcess(), nothingStored = { false }, dispatcher = Dispatchers.Unconfined)
+        assertEquals(listOf(4L), restarted.append(listOf(event("e5")), LIMIT))
+
+        val page = store.page("a", afterSeq = 1, limit = 2)
+
+        assertEquals(listOf("e2" to 2L, "e4" to 3L), page.map { it.id to it.seq })
+        assertEquals("summary of e2", page.first().summary!!.decodeToString())
+        assertEquals(listOf("run-1", "run-1"), page.map { it.runId })
+        assertEquals("details of e4", (store.details("a", 3) as StoredTurnDetails.Readable).details.decodeToString())
+        assertEquals(StoredTurnDetails.Gone, store.details("a", 99))
+    }
+
+    // Spec 22.2.3; plan 8A: each column is bound to its row's id and its own name, so neither can be moved.
+    @Test
+    fun eachColumnIsEncryptedUnderItsRowAndItsNameSoThatNeitherCanBeMoved() = runTest {
+        store.append(listOf(event("e1", summary = "Ambar at 8", details = "Ambar at 8, the whole step"), event("e2")), LIMIT)
+        val stored = dao.rows.associateBy { it.id }
+        assertFalse(stored.getValue("e1").summary.decodeToString(throwOnInvalidSequence = false).contains("Ambar"))
+        assertFalse(stored.getValue("e1").details!!.decodeToString(throwOnInvalidSequence = false).contains("Ambar"))
+
+        // e2's summary in e1's summary column, and e1's summary in its own details column.
+        dao.rows.replaceAll { row ->
+            if (row.id != "e1") row else TurnEventRow(row.id, row.conversationId, row.seq, row.command, row.runId, row.kind, row.atMillis, stored.getValue("e2").summary, row.summary)
+        }
+
+        assertNull(store.page("a", 0, 10).first { it.id == "e1" }.summary)
+        assertEquals(StoredTurnDetails.FailedCheck, store.details("a", 1))
+    }
+
+    // Spec 22.2.3: the bound per conversation clears the oldest events' details and keeps their summaries.
+    @Test
+    fun theBoundClearsTheDetailsOfTheOldestEventsAndKeepsTheirSummaries() = runTest {
+        store.append(listOf(event("e1"), event("e2"), event("e3", "b")), LIMIT)
+        val size = dao.rows.first().details!!.size.toLong()
+
+        store.append(listOf(event("e4")), detailsLimit = 2 * size)
+
+        val page = store.page("a", 0, 10)
+        assertEquals(listOf(true, false, false), page.map { it.removed })
+        assertEquals("summary of e1", page.first().summary!!.decodeToString())
+        assertEquals(StoredTurnDetails.Removed, store.details("a", 1))
+        assertFalse(store.page("b", 0, 10).single().removed)
+    }
+
+    // Plan 8A: an event of a conversation that does not exist is refused by the table's key, and the whole append with it.
+    @Test
+    fun anEventNeedsItsConversationAndAnAppendThatFailsStoresNothing() = runTest {
+        val failure = runCatching { store.append(listOf(event("e1"), event("e2", "gone")), LIMIT) }.exceptionOrNull()
+
+        assertTrue(failure is IllegalStateException)
+        assertTrue(dao.rows.isEmpty())
+    }
+
+    // Design 9.7 of sub-project 7: a read decrypts with the key as it is and never makes one.
+    @Test
+    fun aReadWithoutTheKeyMakesNoKeyAndFindsTheEventsUnreadable() = runTest {
+        store.append(listOf(event("e1")), LIMIT)
+        key.erase()
+
+        assertNull(store.page("a", 0, 10).single().summary)
+        assertEquals(StoredTurnDetails.FailedCheck, store.details("a", 1))
+        assertFalse(key.exists)
+    }
+
+    // Design 9.7 of sub-project 7: the first store of a process erases a key that "delete history" left behind.
+    @Test
+    fun theFirstAppendOfAProcessErasesAKeyThatAnEmptyArchiveKept() = runTest {
+        key.get()
+        val made = key.made
+        val next = TurnEventArchiveStore(dao, key.inTheNextProcess(), nothingStored = { true }, dispatcher = Dispatchers.Unconfined)
+
+        next.append(listOf(event("e1")), LIMIT)
+
+        assertEquals(1, key.erased)
+        assertEquals(made + 1, key.made)
+    }
+
+    private companion object {
+        const val LIMIT = 1_000_000L
+    }
+}
+
+/**
+ * Mimics the SQL of [TurnEventDao], its foreign key and its unique index included; KestrelDatabaseTest checks the real
+ * queries on a device. Its append is the DAO's own, run in a transaction of the fake's, which puts the rows back when it
+ * throws, as SQLite's does.
+ */
+private class FakeTurnEventDao(private val conversations: () -> Set<String>) : TurnEventDao() {
+    val rows = mutableListOf<TurnEventRow>()
+
+    override fun append(rows: List<TurnEventRow>, detailsLimit: Long): List<Long> {
+        val before = this.rows.toList()
+        return try {
+            super.append(rows, detailsLimit)
+        } catch (e: Exception) {
+            this.rows.clear()
+            this.rows += before
+            throw e
+        }
+    }
+
+    override fun page(conversation: String, afterSeq: Long, limit: Int): List<TurnEventSummaryRead> =
+        rows.filter { it.conversationId == conversation && it.seq > afterSeq }.sortedBy { it.seq }.take(limit)
+            .map { TurnEventSummaryRead(it.id, it.seq, it.command, it.runId, it.kind, it.atMillis, it.summary, it.details == null) }
+
+    override fun details(conversation: String, seq: Long): TurnEventDetailsRead? =
+        rows.firstOrNull { it.conversationId == conversation && it.seq == seq }?.let { TurnEventDetailsRead(it.id, it.details) }
+
+    override fun lastSeq(conversation: String): Long = rows.filter { it.conversationId == conversation }.maxOfOrNull { it.seq } ?: 0
+
+    override fun insert(row: TurnEventRow) {
+        check(row.conversationId in conversations()) { "FOREIGN KEY constraint failed" }
+        check(rows.none { it.conversationId == row.conversationId && it.seq == row.seq }) { "UNIQUE constraint failed" }
+        rows += row
+    }
+
+    override fun detailsBytes(conversation: String): Long = rows.filter { it.conversationId == conversation }.sumOf { it.details?.size?.toLong() ?: 0 }
+
+    override fun oldestDetails(conversation: String, limit: Int): List<DetailsSize> =
+        rows.filter { it.conversationId == conversation && it.details != null }.sortedBy { it.seq }.take(limit).map { DetailsSize(it.id, it.details!!.size.toLong()) }
+
+    override fun clearDetails(ids: List<String>): Int {
+        var cleared = 0
+        rows.replaceAll { row ->
+            if (row.id !in ids) row else TurnEventRow(row.id, row.conversationId, row.seq, row.command, row.runId, row.kind, row.atMillis, row.summary, null).also { cleared++ }
+        }
+        return cleared
+    }
+}

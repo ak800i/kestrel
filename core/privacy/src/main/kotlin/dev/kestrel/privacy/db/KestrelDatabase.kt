@@ -10,16 +10,18 @@ import kotlinx.coroutines.sync.Mutex
 
 /**
  * Version 2 adds the table `credentials` (sub-project 4), version 3 the tables `conversations` and `conversation_index`
- * (plan 7C of sub-project 7), and version 4 the column `open` of `log_entries`, which marks a network entry whose request
- * has not ended (plan 6D of sub-project 6). Room migrates each earlier version by itself. A released version never
- * changes, because a phone that holds it could not open it any more: a change of an entity needs a new version and its
- * migration (`ReleasedSchemaTest` checks this against the released schemas).
+ * (plan 7C of sub-project 7), version 4 the column `open` of `log_entries`, which marks a network entry whose request
+ * has not ended (plan 6D of sub-project 6), and version 5 the table `turn_events` of the transcript, whose foreign key
+ * deletes a conversation's events with it (plan 8A of sub-project 8). Room migrates each earlier version by itself, and
+ * turns on SQLite's foreign keys when it opens a database that has one. A released version never changes, because a
+ * phone that holds it could not open it any more: a change of an entity needs a new version and its migration
+ * (`ReleasedSchemaTest` checks this against the released schemas).
  */
 @Database(
-    entities = [LogEntryRow::class, SettingRow::class, CredentialRow::class, ConversationRow::class, ConversationIndexRow::class],
+    entities = [LogEntryRow::class, SettingRow::class, CredentialRow::class, ConversationRow::class, ConversationIndexRow::class, TurnEventRow::class],
     version = KestrelDatabase.VERSION,
     exportSchema = true,
-    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4)],
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5)],
 )
 abstract class KestrelDatabase : RoomDatabase() {
     abstract fun logDao(): LogDao
@@ -29,6 +31,8 @@ abstract class KestrelDatabase : RoomDatabase() {
     abstract fun credentialsDao(): CredentialsDao
 
     abstract fun conversationDao(): ConversationDao
+
+    abstract fun turnEventDao(): TurnEventDao
 
     /**
      * The order of the logs' writes and of "delete history" in this database (design 9.7 of sub-project 7): an entry
@@ -41,7 +45,7 @@ abstract class KestrelDatabase : RoomDatabase() {
         const val FILE_NAME = "kestrel.db"
 
         /** The current version, which a phone's database reaches when this build opens it. */
-        const val VERSION = 4
+        const val VERSION = 5
 
         @Volatile
         private var instance: KestrelDatabase? = null

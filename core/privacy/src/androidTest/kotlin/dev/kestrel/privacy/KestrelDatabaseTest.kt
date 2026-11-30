@@ -1,5 +1,6 @@
 package dev.kestrel.privacy
 
+import android.database.sqlite.SQLiteConstraintException
 import androidx.room.Room
 import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -12,6 +13,7 @@ import dev.kestrel.privacy.db.KestrelDatabase
 import dev.kestrel.privacy.db.LogEntryRow
 import dev.kestrel.privacy.db.SecureDeletion
 import dev.kestrel.privacy.db.SettingRow
+import dev.kestrel.privacy.db.TurnEventRow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -19,6 +21,7 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -37,6 +40,67 @@ class KestrelDatabaseTest {
     @After
     fun close() {
         db.close()
+    }
+
+    private fun event(id: String, conversation: String, details: Int = 10) =
+        TurnEventRow(id, conversation, 0, 1, "run-1", "result-sent", 5, byteArrayOf(1), ByteArray(details))
+
+    // Plan 8A: each conversation's events are numbered in the append's transaction, from the table's highest number.
+    @Test
+    fun appendNumbersEachConversationsEventsAndAPageReadsThemBySeq() {
+        db.conversationDao().write(listOf(conversation("a", 2, open = false), conversation("b", 2, open = false)), emptyList(), IndexRowUpdate.Keep)
+        val events = db.turnEventDao()
+
+        assertEquals(listOf(1L, 2L, 1L), events.append(listOf(event("e1", "a"), event("e2", "a"), event("e3", "b")), LIMIT))
+        assertEquals(listOf(3L), events.append(listOf(event("e4", "a")), LIMIT))
+
+        assertEquals(listOf("e2", "e4"), events.page("a", afterSeq = 1, limit = 10).map { it.id })
+        assertEquals(listOf(1L), events.page("b", afterSeq = 0, limit = 10).map { it.seq })
+        assertEquals("e4", events.details("a", 3)!!.id)
+        assertNull(events.details("a", 9))
+    }
+
+    // Spec 22.2.3; plan 8A: every statement that deletes a conversation deletes its events (one conversation, the purge,
+    // "Delete all past conversations" and "delete history"), and an event needs its conversation. The foreign keys are on
+    // for the connection that writes, which a transaction uses.
+    @Test
+    fun everyDeletionOfAConversationTakesItsEventsAndAnEventNeedsItsConversation() {
+        val conversations = db.conversationDao()
+        val events = db.turnEventDao()
+        conversations.write(
+            listOf(conversation("a", 2, open = false), conversation("b", 2, open = false), conversation("c", 50, open = false), conversation("d", 50, open = true)),
+            emptyList(),
+            IndexRowUpdate.Keep,
+        )
+        events.append(listOf(event("e1", "a"), event("e2", "b"), event("e3", "c"), event("e4", "d")), LIMIT)
+        assertEquals(1L, db.runInTransaction<Long> { db.openHelper.writableDatabase.query("PRAGMA foreign_keys").use { it.moveToFirst(); it.getLong(0) } })
+
+        conversations.write(emptyList(), listOf("a"), IndexRowUpdate.Keep)
+        assertTrue(events.page("a", 0, 10).isEmpty())
+        assertEquals(1, conversations.purge(oldest = 10, newest = 100, index = IndexRowUpdate.Keep))
+        assertTrue(events.page("b", 0, 10).isEmpty())
+        assertEquals(1, conversations.deleteClosed(emptyList(), IndexRowUpdate.Keep))
+        assertTrue(events.page("c", 0, 10).isEmpty())
+        assertEquals(1, events.page("d", 0, 10).size)
+        conversations.deleteAll {}
+        assertTrue(events.page("d", 0, 10).isEmpty())
+
+        assertThrows(SQLiteConstraintException::class.java) { events.append(listOf(event("e5", "gone")), LIMIT) }
+    }
+
+    // Spec 22.2.3: a conversation keeps at most its bound of details; its oldest events lose theirs and keep their summaries.
+    @Test
+    fun theBoundClearsTheOldestDetailsAndKeepsTheirSummaries() {
+        db.conversationDao().write(listOf(conversation("a", 2, open = false)), emptyList(), IndexRowUpdate.Keep)
+        val events = db.turnEventDao()
+        events.append(listOf(event("e1", "a", details = 100), event("e2", "a", details = 100)), LIMIT)
+
+        events.append(listOf(event("e3", "a", details = 100)), detailsLimit = 250)
+
+        val page = events.page("a", 0, 10)
+        assertEquals(listOf(true, false, false), page.map { it.removed })
+        assertArrayEquals(byteArrayOf(1), page.first().summary)
+        assertNull(events.details("a", 1)!!.details)
     }
 
     @Test
@@ -304,5 +368,8 @@ class KestrelDatabaseTest {
 
     private companion object {
         const val MB = 1024 * 1024
+
+        // A bound that the tests' events never reach.
+        const val LIMIT = 1_000_000L
     }
 }
