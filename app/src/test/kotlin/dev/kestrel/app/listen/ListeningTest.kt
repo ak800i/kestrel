@@ -1235,6 +1235,37 @@ class ListeningTest {
         assertEquals(InputIntent.Command(phrase), inputs.single().intent)
     }
 
+    // Design spec, section 22.7.2: when what has the focus cannot be read, the offer fails closed: no offer shows, and a
+    // standing one's countdown lets the bar go at its next second. The bar still shows what Kestrel heard, as it did before
+    // the offer when the check failed, and the failure is reported.
+    @Test
+    fun anUnknownFocusShowsNoOfferAndStopsAStandingOnesCountdownButTheBarStillShowsWhatKestrelHeard() = runTest {
+        val listening = listeningWithSession()
+        listening.send(Event.Apps(InstalledApps(listOf(Named("Gmail")), WorkProfile.ABSENT)))
+        runner.action = { CommandResult(Outcome.IGNORED) }
+        val phrase = "Open Gmail and find emails from Turkish Airlines"
+
+        runner.focusFails = true
+        listening.send(Event.Heard(phrase, named = false))
+        runCurrent()
+        assertEquals(emptyList<Pair<Int, String>>(), offerCards.shown)
+        assertEquals(emptyList<OfferNote>(), notes)
+        assertTrue(phrase in shown)
+        assertTrue(reports.any { it.first == "Reading the focus" })
+
+        runner.focusFails = false
+        listening.send(Event.Heard(phrase, named = false))
+        runCurrent()
+        assertEquals(listOf(1 to phrase), offerCards.shown)
+        val released = releases
+        runner.focus = null
+        advanceTimeBy(1_000)
+        runCurrent()
+
+        assertFalse(ListeningTexts.offer(OfferBar.ASK, phrase, 7) in shown)
+        assertTrue(releases > released)
+    }
+
     @Test
     fun theOfferToAskSwitchReachesTheRules() = runTest {
         val listening = listeningWithSession()
@@ -3718,7 +3749,10 @@ class ListeningTest {
     private class FakeRunner : CommandRunner {
         val started = mutableListOf<Command>()
         val heard = mutableListOf<String>()
-        var focus = InputFocus.NONE
+        var focus: InputFocus? = InputFocus.NONE
+
+        // While set, reading the focus throws.
+        var focusFails = false
         var dictating = false
 
         // What the next command does; by default it ends at once, done and repeatable.
@@ -3730,7 +3764,10 @@ class ListeningTest {
             return action(conversation)
         }
 
-        override fun focus() = focus
+        override fun focus(): InputFocus? {
+            check(!focusFails) { "The snapshot went away" }
+            return focus
+        }
 
         override fun dictates(spoken: String) = dictating
     }

@@ -9,6 +9,9 @@ import dev.kestrel.commands.TaskPhrase
  * read, and nothing moves it. Its text form shows no words.
  */
 data class Offer(val number: Int, val phrase: TaskPhrase, val deadline: Long) {
+    /** Whether the offer is over at [time], on the deadline's clock: from its deadline on, nothing keeps or accepts it. */
+    fun over(time: Long): Boolean = time >= deadline
+
     override fun toString() = "Offer($number, ${phrase.kind}, ${phrase.text.length} characters, deadline=$deadline)"
 }
 
@@ -37,6 +40,7 @@ enum class OfferExclusion {
     GOAL_OPEN,
     BUSY,
     PAUSE,
+    FOCUS_UNKNOWN,
     SENSITIVE_FIELD,
     DICTATING,
     TYPING,
@@ -61,9 +65,10 @@ internal object OfferRules {
 
     /**
      * The first exclusion that holds in [state] with [focus], or null when an offer may stand. A standing offer
-     * ([Work.OFFERING]) is no work that excludes itself.
+     * ([Work.OFFERING]) is no work that excludes itself. A [focus] that could not be read (null) excludes the offer, because
+     * a sensitive field, dictation or an agent-free app may have the focus.
      */
-    fun exclusion(state: State, focus: InputFocus): OfferExclusion? = when {
+    fun exclusion(state: State, focus: InputFocus?): OfferExclusion? = when {
         !state.offerToAsk -> OfferExclusion.SWITCHED_OFF
         state.inCall -> OfferExclusion.CALL
         state.mode != Mode.LISTENING -> OfferExclusion.NOT_LISTENING
@@ -73,6 +78,7 @@ internal object OfferRules {
         (state.work != Work.IDLE && state.work != Work.OFFERING) || state.asking || state.openQuestion != null ||
             state.conversation.ownRequest -> OfferExclusion.BUSY
         state.offerPause != null -> OfferExclusion.PAUSE
+        focus == null -> OfferExclusion.FOCUS_UNKNOWN
         focus.privateInput != null -> OfferExclusion.SENSITIVE_FIELD
         focus.dictating -> OfferExclusion.DICTATING
         focus.typing -> OfferExclusion.TYPING
@@ -98,32 +104,16 @@ internal object OfferRules {
     }
 
     /**
-     * The standing offer stays at [now], and the bar says [bar] with the time left to the same deadline; the timer runs
-     * to that deadline again. Past the deadline, the offer ends as timed out instead: nothing keeps it longer.
+     * The standing offer stays at [now] (section 22.7.2): the timer runs to the same deadline again, and, with [bar], the
+     * bar says it with the time left to that deadline. [answering]: an utterance started ([Event.Speaking]), so the timer
+     * waits until the deadline, or, when the deadline comes first, until the answer has had its time to finish. Once the
+     * offer is over ([Offer.over]), it ends as timed out instead: nothing keeps it longer.
      */
-    fun keep(state: State, bar: OfferBar, now: Long): Step {
+    fun keep(state: State, now: Long, bar: OfferBar? = null, answering: Boolean = false): Step {
         val offer = state.offer ?: return Step(state)
-        if (now >= offer.deadline) return end(state, OfferNote.TIMED_OUT)
-        return Step(state, listOf(Effect.Show(Feedback.Offer(offer, offer.deadline - now, bar)), Effect.TimeOffer(offer.deadline)))
-    }
-
-    /**
-     * An utterance started while the offer stands ([Event.Speaking]): its timer waits until the deadline, or, when the
-     * deadline comes first, until the answer has had its time to finish (section 22.7.2). The deadline stays.
-     */
-    fun answering(state: State): Step {
-        val offer = state.offer ?: return Step(state)
-        return Step(state, listOf(Effect.TimeOffer(offer.deadline, answering = true)))
-    }
-
-    /**
-     * The utterance that started ended without words ([Event.NothingHeard]) at [now]: the timer runs to the deadline again,
-     * or the offer ends as timed out when the deadline has passed.
-     */
-    fun rearm(state: State, now: Long): Step {
-        val offer = state.offer ?: return Step(state)
-        if (now >= offer.deadline) return end(state, OfferNote.TIMED_OUT)
-        return Step(state, listOf(Effect.TimeOffer(offer.deadline)))
+        if (offer.over(now)) return end(state, OfferNote.TIMED_OUT)
+        val shown = bar?.let { Effect.Show(Feedback.Offer(offer, offer.deadline - now, it)) }
+        return Step(state, listOfNotNull(shown, Effect.TimeOffer(offer.deadline, answering)))
     }
 
     /**

@@ -32,9 +32,10 @@ class OfferRulesTest {
     // Shown at 0 on the rules' clock, so its deadline is 8 s later.
     private val offer = Offer(1, TaskPhrase(Command.Bare.of(phrase), TaskPhrase.Kind.APP_AND_TASK), deadline = 8_000)
 
-    private fun heard(text: String, named: Boolean = false) = Event.Heard(text, named = named)
+    private fun heard(text: String, named: Boolean = false, spokeAt: Long? = null) = Event.Heard(text, named = named, spokeAt = spokeAt)
 
-    private fun next(state: State, event: Event, focus: InputFocus = InputFocus.NONE, now: Long = 0) =
+    // [focus] null: what has the focus could not be read.
+    private fun next(state: State, event: Event, focus: InputFocus? = InputFocus.NONE, now: Long = 0) =
         Rules.next(state, event, EventReading(focus = { focus }, now = { now }))
 
     private fun ignored(command: Int) = Event.CommandEnded(command, CommandResult(Outcome.IGNORED))
@@ -87,24 +88,31 @@ class OfferRulesTest {
         assertNull(next(listening, heard("Open Quorbex Zyntal.")).state.candidate)
     }
 
+    private class Excluded(val state: State, val focus: InputFocus?, val reason: OfferExclusion)
+
     @Test
     fun everyExclusionAtTheRouteLeavesThePhraseBareSpeechWithoutAnOffer() {
         val cases = listOf(
-            "the switch is off" to (listening.copy(offerToAsk = false) to InputFocus.NONE),
-            "a password field" to (listening to InputFocus(privateInput = SensitiveKind.PASSWORD)),
-            "a credentials field" to (listening to InputFocus(privateInput = SensitiveKind.CREDENTIAL)),
-            "a data-sensitive element" to (listening to InputFocus(privateInput = SensitiveKind.DATA_SENSITIVE)),
-            "dictation" to (listening to InputFocus(dictating = true)),
-            "a text field with the keyboard" to (listening to InputFocus(typing = true)),
-            "an agent-free app" to (listening.copy(agentFree = AgentFreeApps(added = setOf("com.example.bank"))) to InputFocus(front = "com.example.bank")),
-            "Kestrel's own screen" to (listening to InputFocus(front = "dev.kestrel")),
-            "the 10 s pause" to (listening.copy(offerPause = 7) to InputFocus.NONE),
-            "Kestrel's own request" to (listening.copy(conversation = VoiceView(open = true, ownRequest = true)) to InputFocus.NONE),
-            "a goal handed over" to (listening.copy(conversation = VoiceView(open = true, goal = GoalPhase.HANDED_OVER)) to InputFocus.NONE),
-            "a blocked microphone" to (listening.copy(micBusy = true) to InputFocus.NONE),
+            "the switch is off" to Excluded(listening.copy(offerToAsk = false), InputFocus.NONE, OfferExclusion.SWITCHED_OFF),
+            "a password field" to Excluded(listening, InputFocus(privateInput = SensitiveKind.PASSWORD), OfferExclusion.SENSITIVE_FIELD),
+            "a credentials field" to Excluded(listening, InputFocus(privateInput = SensitiveKind.CREDENTIAL), OfferExclusion.SENSITIVE_FIELD),
+            "a data-sensitive element" to Excluded(listening, InputFocus(privateInput = SensitiveKind.DATA_SENSITIVE), OfferExclusion.SENSITIVE_FIELD),
+            "dictation" to Excluded(listening, InputFocus(dictating = true), OfferExclusion.DICTATING),
+            "a text field with the keyboard" to Excluded(listening, InputFocus(typing = true), OfferExclusion.TYPING),
+            "an agent-free app" to
+                Excluded(listening.copy(agentFree = AgentFreeApps(added = setOf("com.example.bank"))), InputFocus(front = "com.example.bank"), OfferExclusion.AGENT_FREE),
+            "Kestrel's own screen" to Excluded(listening, InputFocus(front = "dev.kestrel"), OfferExclusion.AGENT_FREE),
+            "an unknown focus" to Excluded(listening, null, OfferExclusion.FOCUS_UNKNOWN),
+            "the 10 s pause" to Excluded(listening.copy(offerPause = 7), InputFocus.NONE, OfferExclusion.PAUSE),
+            "Kestrel's own request" to Excluded(listening.copy(conversation = VoiceView(open = true, ownRequest = true)), InputFocus.NONE, OfferExclusion.BUSY),
+            "a goal handed over" to
+                Excluded(listening.copy(conversation = VoiceView(open = true, goal = GoalPhase.HANDED_OVER)), InputFocus.NONE, OfferExclusion.GOAL_OPEN),
+            "a blocked microphone" to Excluded(listening.copy(micBusy = true), InputFocus.NONE, OfferExclusion.MICROPHONE_BLOCKED),
         )
         for ((name, case) in cases) {
-            val (state, focus) = case
+            val state = case.state
+            val focus = case.focus
+            assertEquals(name, case.reason, OfferRules.exclusion(state, focus))
             val routed = next(state, heard(phrase), focus)
             assertEquals(name, Command.Bare.of(phrase), (routed.effects.last() as Effect.RunCommand).parsed)
             assertNull(name, routed.state.candidate)
@@ -112,13 +120,26 @@ class OfferRulesTest {
         }
     }
 
+    // Without the check right before the show, the offer would show and the check after the step would end it at once: so
+    // nothing of a show may be in the step, and no pause starts.
     @Test
     fun theExclusionsAreCheckedAgainRightBeforeTheOfferShows() {
         val routed = next(listening, heard(phrase)).state
-        for (focus in listOf(InputFocus(dictating = true), InputFocus(privateInput = SensitiveKind.PASSWORD), InputFocus(typing = true))) {
-            assertNull(focus.toString(), next(routed, ignored(1), focus).state.offer)
+        val cases = listOf(
+            "dictation" to Excluded(routed, InputFocus(dictating = true), OfferExclusion.DICTATING),
+            "a password field" to Excluded(routed, InputFocus(privateInput = SensitiveKind.PASSWORD), OfferExclusion.SENSITIVE_FIELD),
+            "a text field with the keyboard" to Excluded(routed, InputFocus(typing = true), OfferExclusion.TYPING),
+            "an unknown focus" to Excluded(routed, null, OfferExclusion.FOCUS_UNKNOWN),
+            "the switch is off" to Excluded(routed.copy(offerToAsk = false), InputFocus.NONE, OfferExclusion.SWITCHED_OFF),
+        )
+        for ((name, case) in cases) {
+            val step = next(case.state, ignored(1), case.focus)
+            assertEquals(name, case.reason, OfferRules.exclusion(step.state, case.focus))
+            assertNull(name, step.state.offer)
+            assertFalse(name, step.effects.any { it is Effect.ShowOffer })
+            assertFalse(name, Effect.NoteOffer(OfferNote.SHOWN) in step.effects)
+            assertNull(name, step.state.offerPause)
         }
-        assertNull(next(routed.copy(offerToAsk = false), ignored(1)).state.offer)
     }
 
     @Test
@@ -146,6 +167,8 @@ class OfferRulesTest {
     fun anExclusionAtTheAcceptanceEndsTheOfferAndAsksNothing() {
         assertEnded("a sensitive field", next(standing, heard("Kestrel, yes", named = true), InputFocus(privateInput = SensitiveKind.CREDENTIAL)), OfferNote.ENDED)
         assertEnded("the card with the keyboard up", next(standing, Event.OfferAnswered(1, ask = true), InputFocus(typing = true)), OfferNote.ENDED)
+        assertEnded("an unknown focus", next(standing, heard("Kestrel, yes", named = true), focus = null), OfferNote.ENDED)
+        assertEnded("the card with an unknown focus", next(standing, Event.OfferAnswered(1, ask = true), focus = null), OfferNote.ENDED)
     }
 
     @Test
@@ -217,23 +240,29 @@ class OfferRulesTest {
 
     @Test
     fun aChangeThatMakesAnExclusionTrueEndsTheStandingOfferAtOnce() {
+        class Change(val event: Event, val focus: InputFocus?, val reason: OfferExclusion)
         val changes = listOf(
-            "a sensitive field" to (Event.ScreenSettled to InputFocus(privateInput = SensitiveKind.PASSWORD)),
-            "a text field with the keyboard" to (Event.ScreenSettled to InputFocus(typing = true)),
-            "dictation" to (Event.ScreenSettled to InputFocus(dictating = true)),
-            "an agent-free app" to (Event.ScreenSettled to InputFocus(front = "dev.kestrel")),
-            "a goal" to (Event.ConversationChanged(VoiceView(open = true, goal = GoalPhase.ACTING)) to InputFocus.NONE),
-            "a question" to (Event.ChannelAsks(4, "Send it?", QuestionKind.CONFIRM) to InputFocus.NONE),
-            "a pause" to (Event.Pause to InputFocus.NONE),
-            "the screen off" to (Event.Screen(on = false) to InputFocus.NONE),
-            "a call" to (Event.CallState(CallState.RINGING) to InputFocus.NONE),
-            "a blocked microphone" to (Event.MicBusy(busy = true) to InputFocus.NONE),
-            "the switch" to (Event.Options(WakeUpMode.RESUME, pauseAfterSilence = false, callCommands = false, offerToAsk = false) to InputFocus.NONE),
-            "the assistant gesture" to (Event.Assist(emptyList()) to InputFocus.NONE),
+            "a sensitive field" to Change(Event.ScreenSettled, InputFocus(privateInput = SensitiveKind.PASSWORD), OfferExclusion.SENSITIVE_FIELD),
+            "a text field with the keyboard" to Change(Event.ScreenSettled, InputFocus(typing = true), OfferExclusion.TYPING),
+            "dictation" to Change(Event.ScreenSettled, InputFocus(dictating = true), OfferExclusion.DICTATING),
+            "an agent-free app" to Change(Event.ScreenSettled, InputFocus(front = "dev.kestrel"), OfferExclusion.AGENT_FREE),
+            "an unknown focus" to Change(Event.ScreenSettled, null, OfferExclusion.FOCUS_UNKNOWN),
+            "a goal" to Change(Event.ConversationChanged(VoiceView(open = true, goal = GoalPhase.ACTING)), InputFocus.NONE, OfferExclusion.GOAL_OPEN),
+            "a question" to Change(Event.ChannelAsks(4, "Send it?", QuestionKind.CONFIRM), InputFocus.NONE, OfferExclusion.BUSY),
+            "a pause" to Change(Event.Pause, InputFocus.NONE, OfferExclusion.NOT_LISTENING),
+            "the screen off" to Change(Event.Screen(on = false), InputFocus.NONE, OfferExclusion.SCREEN_OFF),
+            "a call" to Change(Event.CallState(CallState.RINGING), InputFocus.NONE, OfferExclusion.CALL),
+            "a blocked microphone" to Change(Event.MicBusy(busy = true), InputFocus.NONE, OfferExclusion.MICROPHONE_BLOCKED),
+            "the switch" to Change(
+                Event.Options(WakeUpMode.RESUME, pauseAfterSilence = false, callCommands = false, offerToAsk = false), InputFocus.NONE, OfferExclusion.SWITCHED_OFF,
+            ),
+            "the assistant gesture" to Change(Event.Assist(emptyList()), InputFocus.NONE, OfferExclusion.BUSY),
         )
         for ((name, change) in changes) {
-            val (event, focus) = change
-            assertEnded(name, next(standing, event, focus), OfferNote.ENDED)
+            val step = next(standing, change.event, change.focus)
+            assertEnded(name, step, OfferNote.ENDED)
+            // The reason that ended it, apart from the pause that its end started.
+            assertEquals(name, change.reason, OfferRules.exclusion(step.state.copy(offerPause = null), change.focus))
         }
         val off = next(standing, Event.TurnOff)
         assertEnded("off", off, OfferNote.ENDED)
@@ -277,6 +306,28 @@ class OfferRulesTest {
         assertEnded("an unnamed yes after the deadline", next(standing, heard("yes"), now = 9_000), OfferNote.TIMED_OUT)
         val playing = standing.copy(otherAudio = true)
         assertEnded("a named yes during audio after the deadline", next(playing, heard("Kestrel, yes", named = true), now = 9_000), OfferNote.TIMED_OUT)
+    }
+
+    // Section 22.7.2: nothing keeps or accepts the offer once its deadline has passed, also before the timer's end reaches
+    // the rules: an utterance that starts then, a transcript of one that started then, which is routed as it would be
+    // without the offer, and the card's answer. A named "yes" that the owner started in time may still finish.
+    @Test
+    fun nothingKeepsOrAcceptsTheOfferOnceItIsOver() {
+        assertEnded("an utterance that starts at the deadline", next(standing, Event.Speaking, now = 8_000), OfferNote.TIMED_OUT)
+
+        val late = heard("Kestrel, yes", named = true, spokeAt = 8_000)
+        val step = next(standing, late, now = 8_400)
+        assertNull(step.state.offer)
+        assertTrue(Effect.NoteOffer(OfferNote.TIMED_OUT) in step.effects)
+        assertFalse(Effect.NoteOffer(OfferNote.ACCEPTED) in step.effects)
+        assertEquals(Effect.Converse(InputIntent.Command("yes"), late), step.effects.last())
+        assertEquals(Effect.Converse(InputIntent.Command("yes"), late), next(next(standing, Event.OfferTimedOut(1)).state, late).effects.last())
+
+        val inTime = heard("Kestrel, yes", named = true, spokeAt = 7_900)
+        assertEquals(Effect.Converse(InputIntent.Command(phrase), inTime), next(standing, inTime, now = 9_500).effects.last())
+
+        assertEnded("the card's Ask after the deadline", next(standing, Event.OfferAnswered(1, ask = true), now = 8_000), OfferNote.TIMED_OUT)
+        assertEnded("the card's Dismiss after the deadline", next(standing, Event.OfferAnswered(1, ask = false), now = 8_000), OfferNote.TIMED_OUT)
     }
 
     // "Kestrel" on its own is another utterance: it ends the offer and waits for a command, and the "yes" after it is the

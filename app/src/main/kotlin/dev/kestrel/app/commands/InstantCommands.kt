@@ -36,7 +36,7 @@ internal class InstantCommands(
     override suspend fun run(command: Command, heard: String, conversation: CommandConversation): CommandResult =
         withQuietBudget { execute(command, heard, conversation) }
 
-    override fun focus(): InputFocus = text.focus()
+    override fun focus(): InputFocus? = text.focus()
 
     override fun dictates(spoken: String): Boolean = text.dictates(spoken)
 

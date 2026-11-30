@@ -21,10 +21,11 @@ internal interface CommandRunner {
     /**
      * What has the focus, from the newest snapshot (design spec, sections 9.7, 13.5 and 22.7.2): above all
      * `privateInput`, the one check by which the feedback bar never shows what Kestrel heard and no "Ask Kestrel?" offer
-     * stands. The controller's thread calls it as the Orchestrator handles each event and before each transcript is shown,
-     * so it makes no binder call.
+     * stands. Null when what has the focus is unknown: without a screen session or before its first snapshot. The
+     * controller's thread calls it as the Orchestrator handles each event and before each transcript is shown, so it makes
+     * no binder call.
      */
-    fun focus(): InputFocus
+    fun focus(): InputFocus?
 
     /**
      * Whether dictation would type [spoken] into the focused field (design spec, sections 9.5 and 9.7), by the rule by
@@ -72,8 +73,11 @@ internal data class CommandReport(val command: Int, val kind: String, val outcom
 internal interface CommandPart {
     suspend fun run(command: Command, heard: String, conversation: CommandConversation): CommandResult?
 
-    /** What has the focus, as [CommandRunner.focus] asks; only the text part knows, and it makes no binder call. */
-    fun focus(): InputFocus = InputFocus.NONE
+    /**
+     * What has the focus, as [CommandRunner.focus] asks; only the text part knows, so the others leave it unknown (null),
+     * and it makes no binder call.
+     */
+    fun focus(): InputFocus? = null
 
     /** Whether dictation would type [spoken], as [CommandRunner.dictates] asks; only the text part knows. */
     fun dictates(spoken: String): Boolean = false

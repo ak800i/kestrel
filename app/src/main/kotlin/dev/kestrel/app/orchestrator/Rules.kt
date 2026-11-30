@@ -811,8 +811,9 @@ object Rules {
             state.speaking -> Step(state)
             state.work == Work.AWAITING_TASK -> waitForTask(state, answering = true)
             state.work == Work.FOLLOWING_UP -> Step(state, listOf(Effect.TimeFollowUp(answering = true)))
-            // Section 22.7.2: an answer that the owner started before the offer's deadline may finish; the deadline stays.
-            state.work == Work.OFFERING -> OfferRules.answering(state)
+            // Section 22.7.2: an answer that the owner started before the offer's deadline may finish; the deadline stays,
+            // and an utterance that starts once it has passed finds the offer timed out.
+            state.work == Work.OFFERING -> OfferRules.keep(state, reading.now, answering = true)
             state.voiceQuestion != null -> waitForAnswer(state, answering = true)
             else -> Step(state)
         }
@@ -833,7 +834,7 @@ object Rules {
         Event.NothingHeard -> when {
             state.mode != Mode.OFF && state.work == Work.AWAITING_TASK -> waitForTask(state)
             state.work == Work.FOLLOWING_UP -> Step(state.copy(work = Work.IDLE))
-            state.work == Work.OFFERING -> OfferRules.rearm(state, reading.now)
+            state.work == Work.OFFERING -> OfferRules.keep(state, reading.now)
             state.mode != Mode.OFF && state.voiceQuestion != null -> waitForAnswer(state)
             else -> Step(state)
         }
@@ -862,6 +863,8 @@ object Rules {
         is Event.OfferTouched -> if (state.offer?.number == event.offer) OfferRules.end(state, OfferNote.ENDED) else Step(state)
         is Event.OfferAnswered -> when {
             state.offer?.number != event.offer -> Step(state)
+            // Section 22.7.2: a card's answer that reaches the rules once the offer is over finds it timed out.
+            state.offer?.over(reading.now) == true -> OfferRules.end(state, OfferNote.TIMED_OUT)
             event.ask -> accept(state, reading, heard = null)
             else -> OfferRules.end(state, OfferNote.DISMISSED)
         }
@@ -1045,15 +1048,20 @@ object Rules {
     // Section 22.7.2: a transcript while the "Ask Kestrel?" offer stands. "Kestrel, yes" or "Kestrel, ask" accepts it after
     // the third check, unless another app's audio plays, when only the card's button does; an unnamed "yes" leaves it and
     // asks for the name; "no", "dismiss", "cancel" or "stop" end it; any other utterance ends it and is routed as it would
-    // be without it.
-    private fun whileOffering(state: State, request: Request, event: Event.Heard, reading: EventReading, shown: Effect): Step =
-        when (OfferAnswers.read(event.text, event.named, request)) {
+    // be without it. Only an utterance that the owner started before the deadline answers the offer: one that started
+    // once the offer was over finds it timed out, and is routed as it would be without it.
+    private fun whileOffering(state: State, request: Request, event: Event.Heard, reading: EventReading, shown: Effect): Step {
+        if (event.spokeAt != null && state.offer?.over(event.spokeAt) == true) {
+            return OfferRules.end(state, OfferNote.TIMED_OUT).then { idle(it, request, event, reading, shown, event.spokeAt) }
+        }
+        return when (OfferAnswers.read(event.text, event.named, request)) {
             OfferAnswer.ACCEPT ->
-                if (state.otherAudio) OfferRules.keep(state, OfferBar.BUTTON_ONLY, reading.now) else accept(state, reading, event, shown)
-            OfferAnswer.NEEDS_NAME -> OfferRules.keep(state, OfferBar.NEEDS_NAME, reading.now)
+                if (state.otherAudio) OfferRules.keep(state, reading.now, OfferBar.BUTTON_ONLY) else accept(state, reading, event, shown)
+            OfferAnswer.NEEDS_NAME -> OfferRules.keep(state, reading.now, OfferBar.NEEDS_NAME)
             OfferAnswer.DISMISS -> OfferRules.end(state, OfferNote.DISMISSED).let { Step(it.state, listOf(shown) + it.effects) }
             null -> OfferRules.end(state, OfferNote.ENDED).then { idle(it, request, event, reading, shown, event.spokeAt) }
         }
+    }
 
     // Section 22.7.2: the owner accepted the offer with his name or the card's Ask. After the third check of the
     // exclusions, the phrase goes to the conversation as a spoken command, exactly as if he had said "Kestrel" before it:

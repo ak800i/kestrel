@@ -64,10 +64,11 @@ internal class TextCommands(private val environment: CommandEnvironment) : Comma
 
     // The controller's thread asks as the Orchestrator handles each event and before it shows each transcript, so this
     // reads only the newest snapshot that was built and what Kestrel's input method holds, never the screen (design D2).
-    // A password that already shows has lost its node's flag, but its input keeps the password's type.
-    override fun focus(): InputFocus {
-        val screen = environment.screen() ?: return InputFocus.NONE
-        val snapshot = screen.snapshots.latest()?.snapshot ?: return InputFocus.NONE
+    // A password that already shows has lost its node's flag, but its input keeps the password's type. Without a screen
+    // session or a snapshot, what has the focus is unknown.
+    override fun focus(): InputFocus? {
+        val screen = environment.screen() ?: return null
+        val snapshot = screen.snapshots.latest()?.snapshot ?: return null
         return FocusReading.of(snapshot, editing, screen.text::typingPassword)
     }
 

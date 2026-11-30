@@ -306,8 +306,9 @@ internal interface StopNotices {
  * native allocator return their memory to the system (section 8.5), before the service stops: after an open that
  * failed, after a session that opened once Kestrel was off, and after the close of a session at Off. The "Ask Kestrel?"
  * offer (section 22.7.2) shows its card through [offers] and counts its seconds down on the bar from the time left to its
- * deadline, which the rules compute on [uptime]'s clock; the bar shows no heard words while privateInput is true, and
- * [noteOffer] writes each offer's notes to the activity log, without words.
+ * deadline, which the rules compute on [uptime]'s clock; the bar shows no heard words while privateInput names a kind,
+ * the card and the countdown show only while what has the focus is known and is no private input, and [noteOffer]
+ * writes each offer's notes to the activity log, without words.
  */
 class Listening internal constructor(
     private val scope: CoroutineScope,
@@ -652,12 +653,13 @@ class Listening internal constructor(
     }
 
     // What has the focus, read as [dictates] is, as the Orchestrator handles each event and before the bar shows a
-    // transcript (sections 13.5 and 22.7.2).
-    private fun focus(): InputFocus = try {
+    // transcript (sections 13.5 and 22.7.2), or null when it is unknown: the commands cannot tell, or the read failed,
+    // which is reported. Each reader decides what an unknown focus means for it.
+    private fun focus(): InputFocus? = try {
         commands.focus()
     } catch (e: Exception) {
         report("Reading the focus", e)
-        InputFocus.NONE
+        null
     }
 
     /**
@@ -1323,9 +1325,8 @@ class Listening internal constructor(
             Effect.OpenSettings -> if (turns.roundHolds()) send(Event.ScreenHeld(null)) else afterStopping { openSettingsOrSayWhy() }
             // Plan 2D's call commands (Effect.CallCommand) still run at once: a ringing call must not wait 3 s.
             is Effect.CallCommand -> carryOut(effect.command)
-            // Section 22.7.2: the offer's card, never while privateInput is true (section 13.5); its answers come back as
-            // events.
-            is Effect.ShowOffer -> if (privateInput() == null) offers.show(effect.offer.number, effect.offer.phrase.text)
+            // Section 22.7.2: the offer's card, only while it may show (section 13.5); its answers come back as events.
+            is Effect.ShowOffer -> if (offerMayShow()) offers.show(effect.offer.number, effect.offer.phrase.text)
             is Effect.EndOffer -> {
                 offers.end(effect.offer)
                 endOfferCountDown(effect.offer)
@@ -1456,12 +1457,7 @@ class Listening internal constructor(
             Mode.IN_CALL -> ListeningTexts.IN_CALL
             Mode.OFF -> (offReason ?: ListeningTexts.OFF).also { offReason = null }
         }
-        // Sections 13.5 and 22.7.2: while privateInput names a kind, the bar never shows what Kestrel heard.
-        is Feedback.Heard -> when (privateInput()) {
-            null -> feedback.text
-            SensitiveKind.PASSWORD -> ListeningTexts.PRIVATE_INPUT
-            SensitiveKind.CREDENTIAL, SensitiveKind.DATA_SENSITIVE -> ListeningTexts.PRIVATE_FIELD
-        }
+        is Feedback.Heard -> heardText(feedback.text)
         Feedback.MicBusy -> ListeningTexts.MIC_BUSY
         Feedback.AwaitingTask -> ListeningTexts.YES
         Feedback.NoWords -> ListeningTexts.NO_WORDS
@@ -1511,8 +1507,8 @@ class Listening internal constructor(
     // Section 22.7.2: the offer with the seconds left to its one deadline, until it ends. Every text of the offer, the
     // first, the name that an unnamed "yes" lacked or the button that another app's audio leaves, carries the time left
     // that the rules computed from the deadline, and the countdown starts again from it, so that the bar never shows more
-    // time than the timer has. While privateInput is true the bar shows no heard words (section 13.5): the countdown lets
-    // the bar go, and the Rules end the offer. A text that someone else showed since stops it for good.
+    // time than the timer has. Once the offer may no longer show (offerMayShow), the countdown lets the bar go, and the
+    // Rules end the offer. A text that someone else showed since stops it for good.
     private fun countDownOffer(shown: Feedback.Offer) {
         val owner = BarOwner.Offer(shown.offer.number)
         offerShown = shown
@@ -1522,7 +1518,7 @@ class Listening internal constructor(
             // The part of a second that is left first, then whole seconds, so that each number shows while it is true.
             var wait = shown.millisLeft - (first - 1) * COUNT_DOWN_MILLIS
             for (left in first downTo 1) {
-                if (privateInput() != null) {
+                if (!offerMayShow()) {
                     bar.release(owner)
                     return@launch
                 }
@@ -1543,8 +1539,24 @@ class Listening internal constructor(
         bar.release(BarOwner.Offer(offer))
     }
 
-    // Kestrel's one check of private input (sections 13.5 and 22.7.2), from what has the focus.
-    private fun privateInput(): SensitiveKind? = focus().privateInput
+    // Sections 13.5 and 22.7.2: while privateInput names a kind, the bar never shows what Kestrel heard. While what has the
+    // focus is unknown, the bar shows the words, as it did before the offer when the check failed: it hides them where a
+    // private field is known to have the focus, and the failure is reported.
+    private fun heardText(text: String): String {
+        val focus = focus() ?: return text
+        return when (focus.privateInput) {
+            null -> text
+            SensitiveKind.PASSWORD -> ListeningTexts.PRIVATE_INPUT
+            SensitiveKind.CREDENTIAL, SensitiveKind.DATA_SENSITIVE -> ListeningTexts.PRIVATE_FIELD
+        }
+    }
+
+    // Section 22.7.2: the offer's card and its countdown show only while what has the focus is known and is no private
+    // input (section 13.5); an unknown focus fails closed, as it does for the Rules' exclusions.
+    private fun offerMayShow(): Boolean {
+        val focus = focus() ?: return false
+        return focus.privateInput == null
+    }
 
     /**
      * Runs [action] at once, or, while an earlier command's job still holds the screen, on [thread] once [turns] gives the
