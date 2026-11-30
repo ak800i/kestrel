@@ -27,15 +27,15 @@ import kotlinx.coroutines.launch
  * answer `Silence` (design 11 of sub-project 7); the conversation runs a goal's hand-over and pauses itself. The
  * follow-up window after a spoken final reply lasts [State.followUpMillis], and [answerMillis] once the owner has started
  * an utterance in it (design 6.6 of sub-project 7). An "Ask Kestrel?" offer's timer runs to the offer's one deadline on
- * [EventReading.now]'s clock, or, once the owner has started an utterance before it, to the later of that deadline and
+ * [EventReader.clock]'s clock, or, once the owner has started an utterance before it, to the later of that deadline and
  * [answerMillis] from the start, and the pause after its end lasts [offerPauseMillis] (section 22.7.2). A
  * [Effect.RunCommand] that throws counts as a command that ended as failed,
  * and the bar shows [commandFailed], so that Kestrel never fails silently (section 14). [onStep] sees each event with the
  * state before it and the step that it caused, on the Orchestrator's coroutine, after the new state is set and before the
- * step's effects run; the debug hooks of plan 4D read it, and a failure in it goes to [onError]. [reading] reads, as an
- * event is handled, whether dictation would type the words that it gets into the focused field, which the routing of a
- * transcript reads (section 9.5), and what has the focus (section 22.7.2); it runs on the Orchestrator's coroutine, so it
- * must return quickly and must not throw.
+ * step's effects run; the debug hooks of plan 4D read it, and a failure in it goes to [onError]. [reader] gives each event
+ * its own reading as the Orchestrator handles it: whether dictation would type the words that it gets into the focused
+ * field, which the routing of a transcript reads (section 9.5), what has the focus (section 22.7.2), and the time; it
+ * runs on the Orchestrator's coroutine, so it must return quickly and must not throw.
  */
 class Orchestrator(
     private val scope: CoroutineScope,
@@ -49,7 +49,7 @@ class Orchestrator(
     private val offerPauseMillis: Long = OfferRules.PAUSE_MILLIS,
     private val commandFailed: String? = null,
     private val onStep: (Event, State, Step) -> Unit = { _, _, _ -> },
-    private val reading: EventReading = EventReading.NONE,
+    private val reader: EventReader = EventReader.NONE,
 ) {
     // Each event with the check that decides, when its turn comes, whether the Orchestrator still handles it.
     private val events = Channel<Pair<Event, () -> Boolean>>(Channel.UNLIMITED)
@@ -85,7 +85,7 @@ class Orchestrator(
 
     private suspend fun handle(event: Event) {
         val before = current.value
-        val step = Rules.next(before, event, reading)
+        val step = Rules.next(before, event, reader.read())
         current.value = step.state
         try {
             onStep(event, before, step)
@@ -157,7 +157,7 @@ class Orchestrator(
             } else if (effect is Effect.TimeOffer) {
                 val number = step.state.offer?.number
                 if (number != null) {
-                    val left = effect.deadline - reading.now()
+                    val left = effect.deadline - reader.clock()
                     val millis = if (effect.answering) maxOf(left, answerMillis) else maxOf(left, 0L)
                     offer?.cancel()
                     offer = scope.launch {

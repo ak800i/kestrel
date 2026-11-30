@@ -8,12 +8,13 @@ import dev.kestrel.screen.model.ScreenSnapshot
 import dev.kestrel.screen.model.ScreenTree
 
 /**
- * What has the focus in a snapshot (design spec, sections 9.7, 13.5 and 22.7.2), as a pure function, so that JVM tests
- * check it on made-up snapshots. `privateInput`, Kestrel's one check of private input: the focused text field holds a
- * password, by its node, by [EditingState]'s memory of a field that showed its password, or because the input that its
- * app started last has a password's type ([typingPassword], for the field's package); or it is a field of the credentials
- * category by its names; or the focused element marks itself as data-sensitive ([SensitiveInput]). Dictation is read
- * without changing [editing]'s state.
+ * What has the focus in a snapshot (design spec, sections 9.7, 13.5 and 22.7.2), as a function of a snapshot and
+ * [EditingState], so that JVM tests check it on made-up snapshots. `privateInput`, Kestrel's one check of private input:
+ * the focused text field holds a password, by its node, by [EditingState]'s memory of a field that showed its password,
+ * or because the input that its app started last has a password's type ([typingPassword], for the field's package); or
+ * the focused text field, or else another focused element, is private input by [SensitiveInput]'s one definition. Reading
+ * the password moves [EditingState]'s memory of the last password field to the field that has the focus now, as the text
+ * commands' own password check does; dictation is read without changing anything.
  */
 internal object FocusReading {
     fun of(snapshot: ScreenSnapshot, editing: EditingState, typingPassword: (String?) -> Boolean): InputFocus {
@@ -26,9 +27,10 @@ internal object FocusReading {
         )
     }
 
+    // The text field first, because the field that TextFields finds may be held by a focused element that is no field.
     private fun privateInput(snapshot: ScreenSnapshot, field: ScreenElement?, editing: EditingState, typingPassword: (String?) -> Boolean): SensitiveKind? {
         if (field != null && editing.hides(field, typingPassword(field.packageName))) return SensitiveKind.PASSWORD
         field?.let(SensitiveInput::of)?.let { return it }
-        return snapshot.elements.firstOrNull { it.focused && it.dataSensitive }?.let { SensitiveKind.DATA_SENSITIVE }
+        return snapshot.elements.asSequence().filter { it.focused }.firstNotNullOfOrNull(SensitiveInput::of)
     }
 }

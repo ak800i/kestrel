@@ -7,7 +7,7 @@ import dev.kestrel.app.commands.CommandRunner
 import dev.kestrel.app.conversation.InputIds
 import dev.kestrel.app.orchestrator.Effect
 import dev.kestrel.app.orchestrator.Event
-import dev.kestrel.app.orchestrator.EventReading
+import dev.kestrel.app.orchestrator.EventReader
 import dev.kestrel.app.orchestrator.Feedback
 import dev.kestrel.app.orchestrator.InputFocus
 import dev.kestrel.app.orchestrator.Mode
@@ -585,7 +585,7 @@ class Listening internal constructor(
         perform = ::perform,
         onError = { report("An effect", it) },
         commandFailed = ListeningTexts.COMMAND_FAILED,
-        reading = EventReading(::dictates, ::focus, uptime),
+        reader = EventReader(::dictates, ::focus, uptime),
         onStep = { event, before, step ->
             kestrelOnNow.value = step.state.mode != Mode.OFF
             commandTaps.stepped(event, before, step)?.let(waitEnds::tryEmit)
@@ -641,8 +641,9 @@ class Listening internal constructor(
     /** Sends [event] to the Orchestrator. Any thread may call it. */
     fun send(event: Event) = orchestrator.send(event)
 
-    // Whether dictation would type [spoken], read as privateInput is, for the Orchestrator's routing of each transcript
-    // (design spec, section 9.5), so that the Rules never keep a copy of the executor's state.
+    // Whether dictation would type [spoken], read from the commands without a binder call, and reported and taken as false
+    // when the read fails, for the Orchestrator's routing of each transcript (design spec, section 9.5), so that the Rules
+    // never keep a copy of the executor's state.
     private fun dictates(spoken: String): Boolean = try {
         commands.dictates(spoken)
     } catch (e: Exception) {
@@ -650,7 +651,8 @@ class Listening internal constructor(
         false
     }
 
-    // What has the focus, as the Orchestrator handles each event (section 22.7.2), read as dictates is.
+    // What has the focus, read as [dictates] is, as the Orchestrator handles each event and before the bar shows a
+    // transcript (sections 13.5 and 22.7.2).
     private fun focus(): InputFocus = try {
         commands.focus()
     } catch (e: Exception) {
@@ -1454,7 +1456,7 @@ class Listening internal constructor(
             Mode.IN_CALL -> ListeningTexts.IN_CALL
             Mode.OFF -> (offReason ?: ListeningTexts.OFF).also { offReason = null }
         }
-        // Sections 13.5 and 22.7.2: while privateInput is true, the bar never shows what Kestrel heard.
+        // Sections 13.5 and 22.7.2: while privateInput names a kind, the bar never shows what Kestrel heard.
         is Feedback.Heard -> when (privateInput()) {
             null -> feedback.text
             SensitiveKind.PASSWORD -> ListeningTexts.PRIVATE_INPUT

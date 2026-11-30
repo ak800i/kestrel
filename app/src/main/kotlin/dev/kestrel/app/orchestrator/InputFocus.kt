@@ -23,17 +23,40 @@ data class InputFocus(
 }
 
 /**
- * What the Rules read as the Orchestrator handles an event, without a binder call and without keeping a copy of the
- * executor's state (design spec, sections 9.5 and 22.7.2): whether dictation would type the words that it gets into the
+ * Where the Orchestrator reads each event's [EventReading] from (design spec, sections 9.5 and 22.7.2), without a binder
+ * call and without keeping a copy of the executor's state: whether dictation would type the words that it gets into the
  * focused field ([dictates], the routing's rule of section 9.5), and what has the focus ([focus]), both from the newest
- * snapshot; and the time in milliseconds on a monotonic clock ([now]), which the offer's deadline and its timer share.
- * Each is read only where a rule needs it.
+ * snapshot; and the time in milliseconds on a monotonic clock ([clock]), which the offer's deadline and its timer share.
+ * They run on the Orchestrator's coroutine, so they must return quickly and must not throw.
+ */
+class EventReader(
+    private val dictates: (String) -> Boolean = { false },
+    private val focus: () -> InputFocus = { InputFocus.NONE },
+    val clock: () -> Long = { 0L },
+) {
+    /** The reading of the event that the Orchestrator handles now. */
+    fun read(): EventReading = EventReading(dictates, focus, clock)
+
+    companion object {
+        val NONE = EventReader()
+    }
+}
+
+/**
+ * What the Rules read as the Orchestrator handles one event (design spec, sections 9.5 and 22.7.2): whether dictation
+ * would type the words that it gets into the focused field ([dictates]); what has the focus ([focus]); and the event's
+ * time ([now]) on [EventReader.clock]'s clock. The focus and the time are each read at most once per event, the first
+ * time that a rule needs them, so that every rule of one step sees the same focus and the same time, and a step that
+ * needs neither reads neither.
  */
 class EventReading(
     val dictates: (String) -> Boolean = { false },
-    val focus: () -> InputFocus = { InputFocus.NONE },
-    val now: () -> Long = { 0L },
+    focus: () -> InputFocus = { InputFocus.NONE },
+    now: () -> Long = { 0L },
 ) {
+    val focus: InputFocus by lazy(focus)
+    val now: Long by lazy(now)
+
     companion object {
         val NONE = EventReading()
     }

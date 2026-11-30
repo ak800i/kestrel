@@ -723,7 +723,7 @@ sealed interface Effect {
 
     /**
      * Starts the timer that ends the standing offer ([Event.OfferTimedOut]), in place of the one that runs: until
-     * [deadline] on [EventReading.now]'s clock, or, with [answering], once the owner has started an utterance before it,
+     * [deadline] on [EventReader.clock]'s clock, or, with [answering], once the owner has started an utterance before it,
      * until the later of [deadline] and the time to finish and transcribe that utterance. The Orchestrator runs it itself.
      */
     data class TimeOffer(val deadline: Long, val answering: Boolean = false) : Effect
@@ -738,17 +738,17 @@ data class Step(val state: State, val effects: List<Effect> = emptyList())
 /** Every transition of the Orchestrator, in one place (design spec, section 7.3). */
 object Rules {
     /**
-     * The step for [event] in [state]. [reading] reads, as the Orchestrator handles [event], whether dictation would type the
-     * words that it gets into the focused field, by the rule by which the instant commands' text part types, and what has
-     * the focus, both from the newest snapshot; the routing of a transcript reads the first (section 9.5), so that the
-     * Rules keep no copy of the executor's state.
+     * The step for [event] in [state]. [reading] is [event]'s own reading: whether dictation would type the words that it
+     * gets into the focused field, by the rule by which the instant commands' text part types, what has the focus, both
+     * from the newest snapshot, and the event's time; the routing of a transcript reads the first (section 9.5), so that
+     * the Rules keep no copy of the executor's state, and every rule of the step reads the same focus and time.
      */
     fun next(state: State, event: Event, reading: EventReading = EventReading.NONE): Step =
         countStops(
             event,
             switchVoices(
                 state,
-                silenceTimer(state, event, endLateAnswers(endFollowUp(state, withoutFollowUp(state, OfferRules.endIfExcluded(react(state, event, reading), reading.focus))))),
+                silenceTimer(state, event, endLateAnswers(endFollowUp(state, withoutFollowUp(state, OfferRules.endIfExcluded(react(state, event, reading), reading))))),
             ),
         )
 
@@ -833,7 +833,7 @@ object Rules {
         Event.NothingHeard -> when {
             state.mode != Mode.OFF && state.work == Work.AWAITING_TASK -> waitForTask(state)
             state.work == Work.FOLLOWING_UP -> Step(state.copy(work = Work.IDLE))
-            state.work == Work.OFFERING -> OfferRules.rearm(state, reading.now())
+            state.work == Work.OFFERING -> OfferRules.rearm(state, reading.now)
             state.mode != Mode.OFF && state.voiceQuestion != null -> waitForAnswer(state)
             else -> Step(state)
         }
@@ -1049,8 +1049,8 @@ object Rules {
     private fun whileOffering(state: State, request: Request, event: Event.Heard, reading: EventReading, shown: Effect): Step =
         when (OfferAnswers.read(event.text, event.named, request)) {
             OfferAnswer.ACCEPT ->
-                if (state.otherAudio) OfferRules.keep(state, OfferBar.BUTTON_ONLY, reading.now()) else accept(state, reading, event, shown)
-            OfferAnswer.NEEDS_NAME -> OfferRules.keep(state, OfferBar.NEEDS_NAME, reading.now())
+                if (state.otherAudio) OfferRules.keep(state, OfferBar.BUTTON_ONLY, reading.now) else accept(state, reading, event, shown)
+            OfferAnswer.NEEDS_NAME -> OfferRules.keep(state, OfferBar.NEEDS_NAME, reading.now)
             OfferAnswer.DISMISS -> OfferRules.end(state, OfferNote.DISMISSED).let { Step(it.state, listOf(shown) + it.effects) }
             null -> OfferRules.end(state, OfferNote.ENDED).then { idle(it, request, event, reading, shown, event.spokeAt) }
         }
@@ -1061,7 +1061,7 @@ object Rules {
     // card.
     private fun accept(state: State, reading: EventReading, heard: Event.Heard?, vararg first: Effect): Step {
         val offer = state.offer ?: return Step(state)
-        if (OfferRules.exclusion(state, reading.focus()) != null) return OfferRules.end(state, OfferNote.ENDED)
+        if (OfferRules.exclusion(state, reading.focus) != null) return OfferRules.end(state, OfferNote.ENDED)
         return OfferRules.end(state, OfferNote.ACCEPTED).then { converse(it, InputIntent.Command(offer.phrase.text), heard, *first) }
     }
 
@@ -1131,7 +1131,7 @@ object Rules {
         if (parsed != Command.Again) {
             // Section 22.7.2: a task phrase runs as the bare speech that it is. When no exclusion holds as it is routed, the
             // first of the offer's three checks, its run may end in an offer.
-            val candidate = (route as? TaskPhrase)?.takeIf { OfferRules.exclusion(state, reading.focus()) == null }
+            val candidate = (route as? TaskPhrase)?.takeIf { OfferRules.exclusion(state, reading.focus) == null }
             return runCommand(state.copy(candidate = candidate), parsed, text, spokeAt, shown)
         }
         val last = state.lastCommand
@@ -1262,9 +1262,9 @@ object Rules {
         // when no exclusion holds right before it shows, the second of the three checks.
         val phrase = state.candidate
         if (phrase != null && result.outcome == Outcome.IGNORED && show == null && said == null && passOn == null &&
-            OfferRules.exclusion(ended, reading.focus()) == null
+            OfferRules.exclusion(ended, reading.focus) == null
         ) {
-            return step.then { OfferRules.show(it, phrase, reading.now()) }
+            return step.then { OfferRules.show(it, phrase, reading.now) }
         }
         if (passOn == null) return step
         return step.then { heard(it, Event.Heard(passOn, named = false), reading) }

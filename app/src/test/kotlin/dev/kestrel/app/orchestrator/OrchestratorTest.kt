@@ -402,7 +402,7 @@ class OrchestratorTest {
     fun anOfferEndsEightSecondsAfterItShowedWhateverIsHeardAndItsPauseTenSecondsLater() = runTest {
         val orchestrator = Orchestrator(
             backgroundScope, { performed += it }, { errors += it },
-            reading = EventReading(now = { testScheduler.currentTime }),
+            reader = EventReader(clock = { testScheduler.currentTime }),
         )
         orchestrator.send(Event.Toggle)
         orchestrator.send(Event.Apps(InstalledApps(listOf(App("Gmail")), WorkProfile.ABSENT)))
@@ -432,5 +432,29 @@ class OrchestratorTest {
         advanceTimeBy(10_001)
         runCurrent()
         assertNull(orchestrator.state.value.offerPause)
+    }
+
+    // Design spec, section 22.7.2: each event reads what has the focus at most once, however many rules of its step need
+    // it, so that the route, the show and the check after the step see one focus; an event whose step needs none reads none.
+    @Test
+    fun eachEventReadsTheFocusAtMostOnce() = runTest {
+        var reads = 0
+        val orchestrator = Orchestrator(
+            backgroundScope, { performed += it }, { errors += it },
+            reader = EventReader(focus = { reads++; InputFocus.NONE }),
+        )
+        orchestrator.send(Event.Toggle)
+        orchestrator.send(Event.Apps(InstalledApps(listOf(App("Gmail")), WorkProfile.ABSENT)))
+        runCurrent()
+        assertEquals(0, reads)
+
+        orchestrator.send(Event.Heard("Open Gmail and find emails from Turkish Airlines", named = false))
+        runCurrent()
+        assertEquals(1, reads)
+        // The show checks the exclusions, and the check after the step reads them again for the offer that now stands.
+        orchestrator.send(Event.CommandEnded(orchestrator.state.value.command, CommandResult(Outcome.IGNORED)))
+        runCurrent()
+        assertEquals(Work.OFFERING, orchestrator.state.value.work)
+        assertEquals(2, reads)
     }
 }

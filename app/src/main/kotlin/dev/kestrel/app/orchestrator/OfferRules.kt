@@ -4,7 +4,7 @@ import dev.kestrel.commands.TaskPhrase
 
 /**
  * A standing "Ask Kestrel?" offer (design spec, section 22.7.2): its [number], which its card, its timer and the answers
- * name; the [phrase] that the agent would get; and its [deadline], the moment on [EventReading.now]'s clock at which it
+ * name; the [phrase] that the agent would get; and its [deadline], the moment on [EventReader.clock]'s clock at which it
  * times out, [OfferRules.MILLIS] after it showed. The deadline is the one time that both the timer and the bar's seconds
  * read, and nothing moves it. Its text form shows no words.
  */
@@ -147,10 +147,10 @@ internal object OfferRules {
      * After every step (section 22.7.2): a standing offer whose activity another took, or for which an exclusion became
      * true, ends at once, and the bar and the card drop its words.
      */
-    fun endIfExcluded(step: Step, focus: () -> InputFocus): Step {
+    fun endIfExcluded(step: Step, reading: EventReading): Step {
         val state = step.state
         if (state.offer == null) return step
-        if (state.work == Work.OFFERING && exclusion(state, focus()) == null) return step
+        if (state.work == Work.OFFERING && exclusion(state, reading.focus) == null) return step
         val ended = end(state, OfferNote.ENDED)
         return Step(ended.state, step.effects + ended.effects)
     }
