@@ -18,6 +18,9 @@ internal object PhoneCommandTexts {
     /** [name] is the owner's words, which Kestrel says and never logs. */
     fun cantFindApp(name: String) = "I can't find an app called $name."
 
+    /** Android gave Kestrel no list of the apps (section 9.5). */
+    const val APPS_UNKNOWN = "I can't read the list of apps."
+
     const val WORK_APPS_TOO_OLD = "I can't open work apps on this version of Android."
     const val NO_WORK_PROFILE = "There's no work profile on this phone."
     const val WORK_APPS_PAUSED = "Work apps are paused."

@@ -944,14 +944,15 @@ class AppGraph(context: Context) {
 
     /**
      * The launcher's apps that "open X" chooses from (design spec, section 9.5): one list for the routing of the instant
-     * commands, which Listening's Orchestrator reads, and for the command itself, read again after each change of the
-     * packages or the work profile.
+     * commands, which Listening's Orchestrator reads, and for the command itself, read again while Kestrel is on after
+     * each change of the packages, the work profile or the language.
      */
     internal val launcherCatalog: LauncherCatalog by lazy { LauncherCatalog(appContext, scope, reportFailure) }
 
-    // The Orchestrator decides with the newest list whether an "open" phrase is an instant command (section 9.5).
+    // The Orchestrator decides with the newest list whether an "open" phrase is an instant command (section 9.5). The
+    // catalogue watches the phone's changes only while Kestrel is on, when the instant commands can run.
     private fun followApps(listening: Listening) {
-        launcherCatalog.start()
+        scope.launch { listening.kestrelOn.collect { on -> launcherCatalog.watch(on) } }
         scope.launch { launcherCatalog.installed.filterNotNull().collect { listening.send(Event.Apps(it)) } }
     }
 

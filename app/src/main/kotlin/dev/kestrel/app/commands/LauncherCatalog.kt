@@ -25,7 +25,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** An app that the launcher shows, in the owner's profile or the work profile. Its text form never shows its name. */
 internal data class LaunchableApp(
@@ -40,49 +40,53 @@ internal data class LaunchableApp(
 /**
  * The launcher's apps that "open X" chooses from (design spec, section 9.5, and Appendix A; research r21): those of the
  * owner's profile and, on Android 15 and later, those of a work profile. On Android 13 and 14 Kestrel cannot tell a work
- * profile from Secure Folder or a clone profile, so it reads only the owner's profile there. It reads them once at
- * [start] and again after each change of the packages or the work profile, on [Dispatchers.IO], so that neither the
- * routing of the instant commands nor the command itself asks Android at each utterance, and both read the same list.
- * [report] logs a failure by its classes only (section 13.5).
+ * profile from Secure Folder or a clone profile, so it reads only the owner's profile there. While Kestrel is on
+ * ([watch]), it reads them at the start and again after each change of the packages, the work profile or the phone's
+ * language, which renames apps, on [Dispatchers.IO], so that neither the routing of the instant commands nor the command
+ * itself asks Android at each utterance, and both read the same list. A read that fails keeps the last list, or none:
+ * an unknown list never stands for "no apps" (section 9.5). [report] logs a failure by its classes only (section 13.5).
  */
 internal class LauncherCatalog(
     private val context: Context,
-    private val scope: CoroutineScope,
+    scope: CoroutineScope,
     private val report: (String, Throwable) -> Unit,
 ) {
     private val launcher: LauncherApps? = context.getSystemService(LauncherApps::class.java)
     private val read = MutableStateFlow<InstalledApps<LaunchableApp>?>(null)
     private val changes = Channel<Unit>(Channel.CONFLATED)
-    private val started = AtomicBoolean()
+    private val lock = Any()
+    private var watching = false
 
-    /** The apps as Kestrel read them last, or null before the first read. */
-    val installed: StateFlow<InstalledApps<LaunchableApp>?> = read.asStateFlow()
-
-    /** The apps, once they have been read; it starts the reads when nothing has started them yet. */
-    suspend fun current(): InstalledApps<LaunchableApp> {
-        start()
-        return read.filterNotNull().first()
+    init {
+        scope.launch(Dispatchers.IO) {
+            for (change in changes) readApps()?.let { read.value = it }
+        }
     }
 
-    /** Reads the apps now and after each change. Only the first call starts; any thread may call it. */
-    fun start() {
-        if (!started.compareAndSet(false, true)) return
+    /** The apps as Kestrel read them last, or null while it has none. */
+    val installed: StateFlow<InstalledApps<LaunchableApp>?> = read.asStateFlow()
+
+    /** The apps; without a list yet, it reads them now and waits for at most [READ_MILLIS], and gives null when they stay unknown. */
+    suspend fun current(): InstalledApps<LaunchableApp>? {
+        read.value?.let { return it }
         changes.trySend(Unit)
-        launcher?.registerCallback(packageChanges, Handler(Looper.getMainLooper()))
-        // Android sends these to the owner's profile when a work profile comes, goes, is paused or resumes.
-        val profiles = IntentFilter().apply { PROFILE_CHANGES.forEach(::addAction) }
-        context.registerReceiver(profileChanges, profiles, Context.RECEIVER_NOT_EXPORTED)
-        scope.launch(Dispatchers.IO) {
-            for (change in changes) {
-                try {
-                    read.value = readApps()
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    // The last list stays.
-                    report("Reading the launcher's apps", e)
-                }
-            }
+        return withTimeoutOrNull(READ_MILLIS) { read.filterNotNull().first() }
+    }
+
+    /** Watches the changes while Kestrel is [on], and reads the apps at each start. Any thread may call it. */
+    fun watch(on: Boolean) = synchronized(lock) {
+        if (on == watching) return@synchronized
+        watching = on
+        if (on) {
+            launcher?.registerCallback(packageChanges, Handler(Looper.getMainLooper()))
+            // Android sends these to the owner's profile when a work profile comes, goes, is paused or resumes, and when
+            // the language changes.
+            val filter = IntentFilter().apply { BROADCASTS.forEach(::addAction) }
+            context.registerReceiver(broadcasts, filter, Context.RECEIVER_NOT_EXPORTED)
+            changes.trySend(Unit)
+        } else {
+            launcher?.unregisterCallback(packageChanges)
+            context.unregisterReceiver(broadcasts)
         }
     }
 
@@ -98,7 +102,7 @@ internal class LauncherCatalog(
         override fun onPackagesUnavailable(packageNames: Array<out String>?, user: UserHandle?, replacing: Boolean) = changed()
     }
 
-    private val profileChanges = object : BroadcastReceiver() {
+    private val broadcasts = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) = changed()
     }
 
@@ -106,8 +110,18 @@ internal class LauncherCatalog(
         changes.trySend(Unit)
     }
 
-    private fun readApps(): InstalledApps<LaunchableApp> {
-        val launcher = launcher ?: return InstalledApps(emptyList(), WorkProfile.ABSENT)
+    // Null when Android gives no list: no launcher service, or a profile that it refuses to list.
+    private fun readApps(): InstalledApps<LaunchableApp>? = try {
+        launcher?.let(::readApps)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        // Only the class, never a message (section 13.5).
+        report("Reading the launcher's apps", e)
+        null
+    }
+
+    private fun readApps(launcher: LauncherApps): InstalledApps<LaunchableApp> {
         val owner = Process.myUserHandle()
         val own = apps(launcher, owner, isWork = false)
         if (Build.VERSION.SDK_INT < WORK_PROFILE_API) return InstalledApps(own, WorkProfile.UNSUPPORTED)
@@ -115,13 +129,8 @@ internal class LauncherCatalog(
         return InstalledApps(own + apps(launcher, work, isWork = true), WorkProfile.PRESENT)
     }
 
-    private fun apps(launcher: LauncherApps, user: UserHandle, isWork: Boolean): List<LaunchableApp> = try {
+    private fun apps(launcher: LauncherApps, user: UserHandle, isWork: Boolean): List<LaunchableApp> =
         launcher.getActivityList(null, user).map { LaunchableApp(it.label.toString(), it.componentName, user, isWork) }
-    } catch (e: SecurityException) {
-        // Only the class, never a message (section 13.5).
-        report("Listing the apps of a profile", e)
-        emptyList()
-    }
 
     // A profile whose type is the managed profile; never Secure Folder, a clone profile or the private space. A profile
     // that Android refuses to describe counts as no work profile.
@@ -135,19 +144,23 @@ internal class LauncherCatalog(
         }
     }
 
-    override fun toString() = "LauncherCatalog(${read.value})"
+    override fun toString() = "LauncherCatalog(${read.value}, watching=$watching)"
 
     private companion object {
         // LauncherApps.getLauncherUserInfo and its user types arrived with Android 15.
         const val WORK_PROFILE_API = 35
         const val MANAGED_PROFILE = "android.os.usertype.profile.MANAGED"
 
-        val PROFILE_CHANGES = listOf(
+        // A read takes about 0.1 s; a command that finds no list after this waits no longer.
+        const val READ_MILLIS = 5_000L
+
+        val BROADCASTS = listOf(
             Intent.ACTION_MANAGED_PROFILE_ADDED,
             Intent.ACTION_MANAGED_PROFILE_REMOVED,
             Intent.ACTION_MANAGED_PROFILE_AVAILABLE,
             Intent.ACTION_MANAGED_PROFILE_UNAVAILABLE,
             Intent.ACTION_MANAGED_PROFILE_UNLOCKED,
+            Intent.ACTION_LOCALE_CHANGED,
         )
     }
 }

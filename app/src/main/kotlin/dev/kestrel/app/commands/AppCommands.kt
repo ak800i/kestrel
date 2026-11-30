@@ -25,7 +25,8 @@ internal class AppCommands(environment: CommandEnvironment) {
     private val users: UserManager? = environment.context.getSystemService(UserManager::class.java)
 
     suspend fun open(screen: ScreenSession, command: PhoneCommand.OpenApp, conversation: CommandConversation): CommandResult {
-        val app = when (val found = OpenApps.find(command, catalog.current())) {
+        val installed = catalog.current() ?: return CommandResult(Outcome.FAILED, say = PhoneCommandTexts.APPS_UNKNOWN)
+        val app = when (val found = OpenApps.find(command, installed)) {
             is AppFind.One -> found.app
             is AppFind.Several -> {
                 val names = found.apps.map { it.label }
@@ -35,7 +36,7 @@ internal class AppCommands(environment: CommandEnvironment) {
                 }
             }
             is AppFind.NoWorkProfile -> return CommandResult(Outcome.FAILED, say = noWorkProfile(found.workProfile))
-            // The routing sends a name of no app to the agent; the apps changed since, or "again" repeats an older command.
+            // The routing reads a name of no app as bare speech; the apps changed since, or "again" repeats an older command.
             AppFind.None -> return CommandResult(Outcome.FAILED, say = PhoneCommandTexts.cantFindApp(command.name))
         }
         // Android shows its own dialog to turn paused work apps on.
