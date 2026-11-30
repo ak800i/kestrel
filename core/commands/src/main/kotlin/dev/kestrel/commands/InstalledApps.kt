@@ -1,6 +1,8 @@
 package dev.kestrel.commands
 
+import dev.kestrel.commands.text.LabelMatcher
 import dev.kestrel.commands.text.NamePick
+import dev.kestrel.commands.text.Normalizer
 import dev.kestrel.commands.text.Pick
 
 /** An app that the launcher shows: its [label], and whether it belongs to the work profile ([work]). */
@@ -44,9 +46,17 @@ sealed interface AppFind<out A> {
  * whether the phrase is an instant command at all ([InstantRouting]), and the command reads it again to choose the app.
  * "Open X" looks among all the apps, where an app of the owner's stands for the same app in the work profile; "open work
  * X" among the work profile's apps, or, without a work profile that Kestrel can use, among the owner's apps, so that the
- * command can say why it cannot open the work app.
+ * command can say why it cannot open the work app. Polite words and "app" at the end of X are no part of the name. When
+ * X's leading words are exactly an app's name and more words follow, as in "Gmail and reply", X is an app and a task,
+ * not a name, so it finds none; unless an app's longer name starts with those words, as "Google Maps" does after
+ * "Google". Otherwise the matcher decides, so that a near miss of the recogniser still finds the app or asks "Which one?".
  */
 object OpenApps {
+    private val ARTICLES = setOf("the", "a", "an")
+
+    // Words after an app's name that add no task: "open Camera now", "open the Clock app".
+    private val NO_TASK = CommandParser.POLITE_WORDS + setOf("app", "application")
+
     fun <A : InstalledApp> find(command: PhoneCommand.OpenApp, installed: InstalledApps<A>): AppFind<A> {
         val reachable = !command.work || installed.workProfile == WorkProfile.PRESENT
         val apps = when {
@@ -54,10 +64,34 @@ object OpenApps {
             reachable -> installed.apps.filter { it.work }
             else -> installed.apps.filter { !it.work }
         }
-        return when (val picked = NamePick.pick(command.name, apps, { it.label }, { !it.work })) {
+        val name = withoutEnding(command.name)
+        if (namesAnAppAndATask(name, apps)) return AppFind.None
+        return when (val picked = NamePick.pick(name, apps, { it.label }, { !it.work })) {
             Pick.None -> AppFind.None
             is Pick.One -> if (reachable) AppFind.One(picked.item) else AppFind.NoWorkProfile(installed.workProfile)
             is Pick.Several -> if (reachable) AppFind.Several(picked.items) else AppFind.NoWorkProfile(installed.workProfile)
         }
     }
+
+    private fun withoutEnding(name: String): String {
+        val words = Normalizer.words(name)
+        var end = words.size
+        while (end > 1 && words[end - 1] in NO_TASK) end--
+        return if (end == words.size) name else cutWords(name, 0, end)
+    }
+
+    // The longest run of leading words that is exactly an app's name decides; the whole name never counts as a task.
+    private fun namesAnAppAndATask(name: String, apps: List<InstalledApp>): Boolean {
+        if (apps.any { LabelMatcher.exact(name, it.label) }) return false
+        val words = Normalizer.words(name)
+        for (end in words.size - 1 downTo 1) {
+            val leading = cutWords(name, 0, end)
+            if (apps.none { LabelMatcher.exact(leading, it.label) }) continue
+            val start = withoutArticles(words.subList(0, end))
+            return apps.none { app -> withoutArticles(Normalizer.words(app.label)).let { it.size > start.size && it.subList(0, start.size) == start } }
+        }
+        return false
+    }
+
+    private fun withoutArticles(words: List<String>): List<String> = words.dropWhile { it in ARTICLES }.ifEmpty { words }
 }

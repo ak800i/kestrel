@@ -46,4 +46,31 @@ class OpenAppsTest {
 
         assertEquals(AppFind.None, OpenApps.find(open("Calendar", work = true), installed))
     }
+
+    @Test
+    fun anAppsExactNameWithMoreWordsAfterItIsATaskAndFindsNone() {
+        val gmail = App("Gmail")
+        val chrome = App("Chrome")
+        val installed = InstalledApps(listOf(gmail, chrome, clock), WorkProfile.ABSENT)
+
+        for (tail in listOf("Gmail and reply", "Chrome and search", "Gmail reply", "Clock and set an alarm for seven", "the Clock app and set an alarm")) {
+            assertEquals(tail, AppFind.None, OpenApps.find(open(tail), installed))
+        }
+        // Polite words and "app" after the name are no task.
+        assertEquals(AppFind.One(gmail), OpenApps.find(open("Gmail now"), installed))
+        assertEquals(AppFind.One(clock), OpenApps.find(open("the Clock app now"), installed))
+        assertEquals(AppFind.One(chrome), OpenApps.find(open("Chrome application"), installed))
+    }
+
+    @Test
+    fun aLongerAppsNameThatStartsWithAnotherAppsNameStillFindsTheLongerOne() {
+        val google = App("Google")
+        val maps = App("Google Maps")
+        val installed = InstalledApps(listOf(google, maps), WorkProfile.ABSENT)
+
+        assertEquals(AppFind.One(maps), OpenApps.find(open("Google Maps"), installed))
+        assertEquals(AppFind.One(google), OpenApps.find(open("Google"), installed))
+        // The recogniser may drop a letter of the longer name: it is still that app, never "Google" with a task.
+        assertEquals(AppFind.One(maps), OpenApps.find(open("Google Map"), installed))
+    }
 }

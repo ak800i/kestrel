@@ -12,44 +12,51 @@ class InstantRoutingTest {
     private val gmail = App("Gmail")
     private val chrome = App("Chrome")
     private val workGmail = App("Gmail", work = true)
-    private val owners = InstalledApps(listOf(gmail, chrome, App("Clock")), WorkProfile.ABSENT)
+    private val owners = InstalledApps(listOf(gmail, chrome, App("Clock"), App("Camera")), WorkProfile.ABSENT)
     private val withWork = InstalledApps(listOf(gmail, chrome, workGmail), WorkProfile.PRESENT)
 
     private fun route(text: String, installed: InstalledApps<InstalledApp>? = owners) = InstantRouting.route(text, installed)
 
+    private fun bare(text: String) = Command.Bare.of(text.trim())
+
     @Test
     fun anOpenThatNamesAnInstalledAppIsAnInstantCommand() {
-        assertEquals(Route.Instant(PhoneCommand.OpenApp("Gmail", work = false)), route("Open Gmail."))
-        assertEquals(Route.Instant(PhoneCommand.OpenApp("Chrome", work = false)), route("Launch Chrome please"))
+        assertEquals(PhoneCommand.OpenApp("Gmail", work = false), route("Open Gmail."))
+        assertEquals(PhoneCommand.OpenApp("Chrome", work = false), route("Launch Chrome please"))
+        assertEquals(PhoneCommand.OpenApp("Camera now", work = false), route("open Camera now"))
         // The open command's own matching: a near miss still names the app, and "Which one?" offers it.
-        assertEquals(Route.Instant(PhoneCommand.OpenApp("G mail", work = false)), route("Open G mail"))
+        assertEquals(PhoneCommand.OpenApp("G mail", work = false), route("Open G mail"))
     }
 
     @Test
-    fun anOpenWithMoreWordsAfterTheAppsNameGoesToTheAgent() {
-        assertEquals(Route.Agent, route("Open Gmail and find emails from Turkish Airlines"))
-        assertEquals(Route.Agent, route("Launch Chrome and search for kestrels."))
-        assertEquals(Route.Agent, route("Please open Gmail and find emails from Turkish Airlines."))
+    fun anOpenWithMoreWordsAfterTheAppsNameIsNoCommandButBareSpeech() {
+        for (said in listOf(
+            "Open Gmail and find emails from Turkish Airlines", "Open Gmail and reply", "Launch Chrome and search.",
+            "Open Clock and set an alarm for seven", "Please open Gmail and find emails from Turkish Airlines.",
+        )) {
+            assertEquals(said, bare(said), route(said))
+        }
     }
 
     @Test
-    fun anOpenThatNamesNoInstalledAppGoesToTheAgent() {
-        assertEquals(Route.Agent, route("Open Quorbex Zyntal."))
-        assertEquals(Route.Agent, route("Open Gmail.", InstalledApps(emptyList(), WorkProfile.ABSENT)))
+    fun anOpenThatNamesNoInstalledAppIsBareSpeech() {
+        assertEquals(bare("Open Quorbex Zyntal."), route("Open Quorbex Zyntal."))
+        assertEquals(bare("Open the attachment and check it"), route("Open the attachment and check it"))
+        assertEquals(bare("Open Gmail."), route("Open Gmail.", InstalledApps(emptyList(), WorkProfile.ABSENT)))
     }
 
     @Test
     fun openWorkLooksInTheWorkProfile() {
-        assertEquals(Route.Instant(PhoneCommand.OpenApp("Gmail", work = true)), route("Open work Gmail.", withWork))
-        assertEquals(Route.Instant(PhoneCommand.OpenApp("Gmail", work = true)), route("Open Gmail in the work profile.", withWork))
+        assertEquals(PhoneCommand.OpenApp("Gmail", work = true), route("Open work Gmail.", withWork))
+        assertEquals(PhoneCommand.OpenApp("Gmail", work = true), route("Open Gmail in the work profile.", withWork))
         // Chrome is only the owner's: the work profile has no app of that name.
-        assertEquals(Route.Agent, route("Open work Chrome.", withWork))
-        assertEquals(Route.Agent, route("Open work Gmail and reply to Ana.", withWork))
+        assertEquals(bare("Open work Chrome."), route("Open work Chrome.", withWork))
+        assertEquals(bare("Open work Gmail and reply to Ana."), route("Open work Gmail and reply to Ana.", withWork))
         // Without a work profile that Kestrel can use, an app of the owner's keeps the command, which says why it cannot
-        // open the work app; a name of no app goes to the agent.
-        assertEquals(Route.Instant(PhoneCommand.OpenApp("Gmail", work = true)), route("Open work Gmail."))
-        assertEquals(Route.Instant(PhoneCommand.OpenApp("Gmail", work = true)), route("Open work Gmail.", InstalledApps(listOf(gmail), WorkProfile.UNSUPPORTED)))
-        assertEquals(Route.Agent, route("Open work Quorbex."))
+        // open the work app; a name of no app is bare speech.
+        assertEquals(PhoneCommand.OpenApp("Gmail", work = true), route("Open work Gmail."))
+        assertEquals(PhoneCommand.OpenApp("Gmail", work = true), route("Open work Gmail.", InstalledApps(listOf(gmail), WorkProfile.UNSUPPORTED)))
+        assertEquals(bare("Open work Quorbex."), route("Open work Quorbex."))
     }
 
     @Test
@@ -59,13 +66,13 @@ class InstantRoutingTest {
             "open quote", "Open quote hello close quote", "open parenthesis", "Open notifications.", "Open apps.",
             "Open tutorial.", "Scroll down.", "Tap Send", "Send", "Call Ana", "I think we should go back later.",
         )) {
-            assertEquals(said, Route.Instant(checkNotNull(CommandParser.parse(said))), route(said, none))
+            assertEquals(said, CommandParser.parse(said), route(said, none))
         }
     }
 
     @Test
     fun beforeTheAppsAreReadAnOpenStaysAnInstantCommand() {
-        assertEquals(Route.Instant(PhoneCommand.OpenApp("Quorbex", work = false)), route("Open Quorbex", installed = null))
+        assertEquals(PhoneCommand.OpenApp("Quorbex", work = false), route("Open Quorbex", installed = null))
     }
 
     @Test
