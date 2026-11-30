@@ -60,6 +60,9 @@ class FakeConversation(
     /** When the restore at the newest process's start turned Kestrel on, on [clock]; null while none did. */
     var restoredAt: Duration? = null
 
+    /** What conversation-control do=transcript-check answers (plan 8A); a test that runs `resume-after-death` sets Kestrel's answer. */
+    var transcript = "runs=none inputs=0 requests=0 responses=0 results=0 ended=0 lines=0 seq=none"
+
     /** The conversations that do=delete-typed deleted, by their numbers. */
     val deleted = mutableListOf<Int>()
     var open = false
@@ -305,6 +308,7 @@ class FakeConversation(
             "deleted=${gone.size} open=${stillOpen.size} failed=0"
         }
         "restore-check" -> "restored=$restored"
+        "transcript-check" -> transcript
         "limits" -> {
             val was = limits
             limits = extras["limits"] ?: SMALLEST

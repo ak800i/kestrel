@@ -106,6 +106,19 @@ data class RestoredAs(val restored: String) : Check {
 }
 
 /**
+ * The open conversation's transcript (spec 22.2; plan 8A) holds the runs [runs] in their order, each as `<kind>:<cause>`
+ * (such as `agent:resume-restart`), [inputs] run inputs and [ended] ended runs, and its events are numbered from 1
+ * without a gap: what conversation-control do=transcript-check answers, by kinds and counts only.
+ */
+data class TranscriptIs(val runs: List<String>, val inputs: Int, val ended: Int) : Check {
+    override fun passes(scope: RunScope, answer: HookAnswer): Boolean {
+        val transcript = scope.hooks.transcriptCheck()
+        return transcript["runs"] == runs.joinToString(",") && transcript["inputs"] == "$inputs" && transcript["ended"] == "$ended" &&
+            transcript["seq"] == "contiguous"
+    }
+}
+
+/**
  * The run's answers and the questions that it left open hold [entries] in their order, each as `<kind>:<answer>` (with
  * `none` for a question left open), such as `limit:yes` before `limit:none`; other entries may stand between them.
  */

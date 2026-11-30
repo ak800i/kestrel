@@ -137,6 +137,23 @@ class ConversationStepsTest {
         assertFalse(passes(PhaseIs("paused-at-limit")))
     }
 
+    // Plan 8A: the transcript's check reads conversation-control do=transcript-check, by its runs, its inputs, its ended
+    // runs and the numbers without a gap.
+    @Test
+    fun theTranscriptCheckReadsItsHook() {
+        val restarted = "runs=agent:command,agent:resume-restart inputs=2 requests=3 responses=2 results=2 ended=1 lines=4"
+        fun passes(check: Check) = check.passes(scope, HookAnswer.EMPTY)
+        val check = TranscriptIs(listOf("agent:command", "agent:resume-restart"), inputs = 2, ended = 1)
+
+        run.adb.hook("CONVERSATION_CONTROL") { "$restarted seq=contiguous" }
+        assertTrue(passes(check))
+        assertFalse(passes(TranscriptIs(listOf("agent:command"), inputs = 2, ended = 1)))
+        assertFalse(passes(TranscriptIs(listOf("agent:command", "agent:resume-restart"), inputs = 1, ended = 1)))
+        assertEquals(mapOf("do" to "transcript-check"), run.adb.hookCalls("CONVERSATION_CONTROL").last())
+        run.adb.hook("CONVERSATION_CONTROL") { "$restarted seq=gaps" }
+        assertFalse(passes(check))
+    }
+
     @Test
     fun askedInOrderFindsItsEntriesInTheirOrderAmongTheRunsAnswers() {
         // Two commands, each with its own record: the second's entries follow the first's.

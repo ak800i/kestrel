@@ -7,15 +7,18 @@ import dev.kestrel.app.SettingKeys
 import dev.kestrel.app.conversation.InputIds
 import dev.kestrel.app.debug.TestHooks.HookError
 import dev.kestrel.conversation.engine.PastDeletion
+import dev.kestrel.conversation.model.ConversationId
 import dev.kestrel.conversation.model.InputChannel
 import dev.kestrel.conversation.model.InputIntent
 import dev.kestrel.conversation.model.OwnerInput
+import dev.kestrel.conversation.transcript.EventSummary
+import dev.kestrel.conversation.transcript.TranscriptStore
 
 /**
  * The conversation's hooks (design 14.4 of sub-project 7): conversation-state reads the open conversation and whether
  * Kestrel's own request runs,
  * conversation-control starts a new one, ends the quiet time (with expire-typed only of the hooks' own conversation),
- * sets a round's limits or says what the restore found, and
+ * sets a round's limits, says what the restore found or counts the open conversation's transcript (plan 8A), and
  * conversation-type types words as the owner does on the conversation screen (plan 7F). The answers never contain words.
  */
 internal class ConversationHooks(private val graph: AppGraph) {
@@ -67,6 +70,8 @@ internal class ConversationHooks(private val graph: AppGraph) {
         // A pure read of the stored limits, so that a test's restore asks Kestrel whether its change reached it (plan 7G).
         "limits-check" -> "limits=${ConversationHookAnswers.limitsText(graph.settings.get(SettingKeys.CONVERSATIONS).roundLimits)}"
         "restore-check" -> "restored=${ConversationHookAnswers.restored(graph.conversations.restored)}"
+        // The open conversation's transcript by kinds and counts only (plan 8A), which :tools:eval's restart task reads.
+        "transcript-check" -> ConversationHookAnswers.transcript(transcriptOf(graph.conversations.view.value.id))
         // The conversations that the hooks opened (HookConversations), never the owner's: each closed one is deleted and its
         // mark cleared, and one that is open or failed stays marked for a later call.
         "delete-typed" -> {
@@ -75,7 +80,18 @@ internal class ConversationHooks(private val graph: AppGraph) {
             "deleted=${ended.values.count { it == PastDeletion.DELETED }} open=${ended.values.count { it == PastDeletion.OPEN }} " +
                 "failed=${ended.values.count { it == PastDeletion.FAILED }}"
         }
-        else -> throw HookError("add --es do with one of new, expire, expire-typed, limits, limits-check, restore-check or delete-typed")
+        else -> throw HookError("add --es do with one of new, expire, expire-typed, limits, limits-check, restore-check, transcript-check or delete-typed")
+    }
+
+    // Every summary of [id]'s transcript, a page at a time; none while no conversation is open.
+    private suspend fun transcriptOf(id: ConversationId?): List<EventSummary> {
+        id ?: return emptyList()
+        val events = mutableListOf<EventSummary>()
+        do {
+            val page = graph.conversationTranscript.page(id, afterSeq = events.lastOrNull()?.seq ?: 0)
+            events += page
+        } while (page.size == TranscriptStore.PAGE)
+        return events
     }
 
     // The page's smallest limits, or with --es limits those that a check stored before, so that it can put them back.

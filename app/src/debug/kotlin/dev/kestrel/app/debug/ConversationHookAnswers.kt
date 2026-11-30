@@ -6,6 +6,8 @@ import dev.kestrel.conversation.engine.ConversationView
 import dev.kestrel.conversation.engine.RestoreResult
 import dev.kestrel.conversation.machine.QuietClock
 import dev.kestrel.conversation.model.ConversationSettings
+import dev.kestrel.conversation.transcript.EventKind
+import dev.kestrel.conversation.transcript.EventSummary
 
 /**
  * The answers of the conversation's hooks (design 14.4 of sub-project 7), apart from Android so that JVM tests check
@@ -71,6 +73,27 @@ internal object ConversationHookAnswers {
 
     /** What the restore at the process's start found, as "goal-held"; pending before it has run. */
     fun restored(restored: RestoreResult?): String = restored?.name?.lowercase()?.replace('_', '-') ?: "pending"
+
+    /**
+     * conversation-control do=transcript-check (plan 8A): the open conversation's transcript by kinds and counts only: its
+     * runs in their order as `<kind>:<cause>`, how many run inputs, requests, responses, results, ended runs and record
+     * lines it holds, and whether its events are numbered from 1 without a gap (`contiguous`, `gaps`, or `none` without
+     * events). It names no word of an event.
+     */
+    fun transcript(events: List<EventSummary>): String {
+        fun count(vararg kinds: EventKind) = events.count { it.kind in kinds }
+        val runs = events.filter { it.kind == EventKind.RUN_STARTED }
+            .joinToString(",") { "${it.summary?.runKind?.wire ?: "unknown"}:${it.summary?.cause?.wire ?: "unknown"}" }
+            .ifEmpty { "none" }
+        val seq = when {
+            events.isEmpty() -> "none"
+            events.map { it.seq } == (1L..events.size).toList() -> "contiguous"
+            else -> "gaps"
+        }
+        return "runs=$runs inputs=${count(EventKind.RUN_INPUT)} requests=${count(EventKind.REQUEST_SENT)} " +
+            "responses=${count(EventKind.RESPONSE_RECEIVED)} results=${count(EventKind.RESULT_SENT)} ended=${count(EventKind.RUN_ENDED)} " +
+            "lines=${count(EventKind.OWNER_LINE, EventKind.KESTREL_LINE)} seq=$seq"
+    }
 
     private fun yesNo(value: Boolean) = if (value) "yes" else "no"
 

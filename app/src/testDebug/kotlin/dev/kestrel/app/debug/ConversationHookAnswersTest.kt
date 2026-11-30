@@ -1,6 +1,8 @@
 package dev.kestrel.app.debug
 
 import dev.kestrel.agent.goal.GoalLimits
+import dev.kestrel.agent.transcript.RunCause
+import dev.kestrel.agent.transcript.RunKind
 import dev.kestrel.conversation.engine.ChecklistSummary
 import dev.kestrel.conversation.engine.ConversationView
 import dev.kestrel.conversation.engine.RestoreResult
@@ -11,6 +13,9 @@ import dev.kestrel.conversation.model.ConversationId
 import dev.kestrel.conversation.model.ConversationSettings
 import dev.kestrel.conversation.model.GoalPhase
 import dev.kestrel.conversation.model.InputChannel
+import dev.kestrel.conversation.transcript.EventKind
+import dev.kestrel.conversation.transcript.EventSummary
+import dev.kestrel.conversation.transcript.TurnSummary
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -83,5 +88,28 @@ class ConversationHookAnswersTest {
             ConversationHookAnswers.untaggedOptions(null, setOf("marker", "text", "live", "model")),
         )
         assertEquals("add --es tag for --ez live: typed words without a tag take no options", ConversationHookAnswers.untaggedOptions(null, setOf("text", "live")))
+    }
+
+    // Plan 8A: transcript-check answers the transcript's kinds and counts and its runs, never a word of an event.
+    @Test
+    fun theTranscriptCheckCountsKindsAndRunsAndSaysWhetherTheNumbersHaveAGap() {
+        fun event(seq: Long, kind: EventKind, summary: TurnSummary = TurnSummary(text = "Ana's words")) =
+            EventSummary("e$seq", seq, 1, "run", kind, 0, summary, removed = false)
+        val events = listOf(
+            event(1, EventKind.OWNER_LINE),
+            event(2, EventKind.RUN_STARTED, TurnSummary(runKind = RunKind.AGENT, cause = RunCause.COMMAND)),
+            event(3, EventKind.RUN_INPUT),
+            event(4, EventKind.REQUEST_SENT),
+            event(5, EventKind.RUN_STARTED, TurnSummary(runKind = RunKind.AGENT, cause = RunCause.RESUME_RESTART)),
+            event(6, EventKind.RUN_INPUT),
+            event(7, EventKind.RUN_ENDED),
+        )
+
+        val answer = ConversationHookAnswers.transcript(events)
+
+        assertEquals("runs=agent:command,agent:resume-restart inputs=2 requests=1 responses=0 results=0 ended=1 lines=1 seq=contiguous", answer)
+        assertFalse(answer.contains("Ana"))
+        assertTrue(ConversationHookAnswers.transcript(events.drop(1)).endsWith("seq=gaps"))
+        assertEquals("runs=none inputs=0 requests=0 responses=0 results=0 ended=0 lines=0 seq=none", ConversationHookAnswers.transcript(emptyList()))
     }
 }

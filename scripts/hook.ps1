@@ -340,7 +340,7 @@
 #                                           quietLeft=<seconds>|none, replyChannel=, testMode= and typed=yes|no, whether
 #                                           the work there is the hooks' own (below): the open conversation, or while
 #                                           none is open, the request that runs
-#   conversation-control -Do new|expire|expire-typed|limits|limits-check|restore-check|delete-typed [-Limits replies/minutes/credits]
+#   conversation-control -Do new|expire|expire-typed|limits|limits-check|restore-check|transcript-check|delete-typed [-Limits replies/minutes/credits]
 #                                           new starts a new conversation, as "Kestrel, new conversation" does; expire
 #                                           ends the quiet time at once while its clock runs; expire-typed does so only
 #                                           when the open conversation is one of the hooks' own at that moment, as
@@ -350,7 +350,10 @@
 #                                           the stored ones as was=; limits-check answers the stored limits
 #                                           (limits=<r>/<m>/<c>) and changes nothing; restore-check answers what the restore at the
 #                                           process's start found (restored=nothing, open, closed, goal-held, goal-ended
-#                                           or pending); delete-typed deletes the closed conversations that the work of a
+#                                           or pending); transcript-check answers the open conversation's transcript by
+#                                           kinds and counts only (runs=<kind>:<cause>,... inputs= requests= responses=
+#                                           results= ended= lines= seq=contiguous|gaps|none; plan 8A); delete-typed
+#                                           deletes the closed conversations that the work of a
 #                                           hook's input opened (any input that a hook gives, tagged or not), also before a
 #                                           restart, unless an act of the owner's (any act whose number the hooks did not
 #                                           claim before it) reached them since, and never another, and answers
@@ -483,7 +486,7 @@ param(
     [string]$Revoke,
     [switch]$Restore,
     # sub-project 7: conversation parameters
-    [ValidateSet('new', 'expire', 'expire-typed', 'limits', 'limits-check', 'restore-check', 'delete-typed', 'tap', 'touch', 'speak', 'focus', 'refuse', 'refuse-off', 'send-later', 'stop-typed')]
+    [ValidateSet('new', 'expire', 'expire-typed', 'limits', 'limits-check', 'restore-check', 'transcript-check', 'delete-typed', 'tap', 'touch', 'speak', 'focus', 'refuse', 'refuse-off', 'send-later', 'stop-typed')]
     [string]$Do,
     [ValidatePattern('^\d+/\d+/\d+$')][string]$Limits,
     [ValidateSet('voice', 'text', 'card')][string]$Channel,
@@ -504,8 +507,8 @@ if ($Command -eq 'voice-expect' -and -not $Tag) { throw 'voice-expect needs -Tag
 if ($Template -and -not $Tag) { throw 'screen-has -Template needs -Tag; give the transcript a new tag.' }
 if ($Has -and -not $Key) { throw 'agent-memory -Has needs -Key; give the key to look for.' }
 # -Do names the action of conversation-control or of goal-control; each takes only its own.
-if ($Command -eq 'conversation-control' -and $Do -notin @('new', 'expire', 'expire-typed', 'limits', 'limits-check', 'restore-check', 'delete-typed')) {
-    throw 'conversation-control needs -Do new, expire, expire-typed, limits, limits-check, restore-check or delete-typed.'
+if ($Command -eq 'conversation-control' -and $Do -notin @('new', 'expire', 'expire-typed', 'limits', 'limits-check', 'restore-check', 'transcript-check', 'delete-typed')) {
+    throw 'conversation-control needs -Do new, expire, expire-typed, limits, limits-check, restore-check, transcript-check or delete-typed.'
 }
 if ($Command -eq 'goal-control' -and $Do -notin @('tap', 'touch', 'speak', 'focus', 'refuse', 'refuse-off', 'send-later', 'stop-typed')) {
     throw 'goal-control needs -Do tap, touch, speak, focus, refuse, refuse-off, send-later or stop-typed.'

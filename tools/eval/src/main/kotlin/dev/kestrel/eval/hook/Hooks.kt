@@ -153,6 +153,12 @@ class Hooks(private val client: HookClient) {
     fun restoreCheck(): HookAnswer = read("conversation-control", Extra.Text("do", "restore-check"))
 
     /**
+     * conversation-control do=transcript-check (plan 8A): the open conversation's transcript by kinds and counts only,
+     * `runs=<kind>:<cause>,… inputs=<n> requests=<n> responses=<n> results=<n> ended=<n> lines=<n> seq=contiguous|gaps|none`.
+     */
+    fun transcriptCheck(): HookAnswer = read("conversation-control", Extra.Text("do", "transcript-check"))
+
+    /**
      * goal-control --es do [action] (plan 7E): `touch` gives the conversation the owner's touch, as the touch watcher
      * reports it (design D13 of sub-project 7), and answers `touch=sent`.
      */

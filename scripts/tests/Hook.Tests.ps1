@@ -182,7 +182,9 @@ Describe 'hook.ps1' {
         $hook = Join-Path $PSScriptRoot '..\hook.ps1'
         $ErrorActionPreference = 'Continue'
 
-        $control = (& pwsh -NoProfile -File $hook -Serial no-such-device conversation-control -Do touch 2>&1) -join "`n"
+        # The refusal of conversation-control's -Do is longer than the console's width, at which the shell would wrap the
+        # error that shows it, so this one prints its message on one line.
+        $control = (& pwsh -NoProfile -Command "try { & '$hook' -Serial no-such-device conversation-control -Do touch } catch { `$_.Exception.Message; exit 1 }" 2>&1) -join "`n"
         $goal = (& pwsh -NoProfile -File $hook -Serial no-such-device goal-control 2>&1) -join "`n"
         $limits = (& pwsh -NoProfile -File $hook -Serial no-such-device conversation-control -Do expire -Limits 50/5/10 2>&1) -join "`n"
         $action = (& pwsh -NoProfile -File $hook -Serial no-such-device goal-control -Do touch -Action stop 2>&1) -join "`n"
@@ -193,7 +195,7 @@ Describe 'hook.ps1' {
         $doElsewhere = (& pwsh -NoProfile -File $hook -Serial no-such-device state -Do new 2>&1) -join "`n"
         $channelElsewhere = (& pwsh -NoProfile -File $hook -Serial no-such-device agent-task -Tag t1 -Channel card 2>&1) -join "`n"
 
-        $control | Should -BeLike '*conversation-control needs -Do new, expire, expire-typed, limits, limits-check, restore-check or delete-typed.*'
+        $control | Should -BeLike '*conversation-control needs -Do new, expire, expire-typed, limits, limits-check, restore-check, transcript-check or delete-typed.*'
         $goal | Should -BeLike '*goal-control needs -Do tap, touch, speak, focus, refuse, refuse-off, send-later or stop-typed.*'
         $limits | Should -BeLike '*-Limits needs conversation-control -Do limits.*'
         $action | Should -BeLike '*goal-control needs -Action with -Do tap or send-later, and only with them.*'

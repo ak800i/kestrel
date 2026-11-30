@@ -185,6 +185,7 @@ class ConversationTasksTest {
     fun resumeAfterDeathEndsKestrelsProcessWhileTheGoalActsAndContinuesTheHeldGoalWithTheNextScript() {
         val (bench, send) = messengerBench()
         val kestrel = FakeConversation(bench.adb)
+        kestrel.transcript = "runs=agent:command,agent:resume-restart inputs=2 requests=3 responses=2 results=2 ended=1 lines=4 seq=contiguous"
         kestrel.planned += FakeConversation.Command(until = FakeConversation.Until.CRASHED, checklist = "1/2")
         kestrel.planned += FakeConversation.Command(end = FakeConversation.line(confirmed = 1), reads = 2, checklist = "1/2", asks = listOf("asking=confirm confirming=sending question=none"))
         kestrel.onInput = { input -> if (input == "spoken:continue") send() }
@@ -209,6 +210,7 @@ class ConversationTasksTest {
         val (bench, send) = messengerBench()
         val clock = bench.run.clock
         val kestrel = FakeConversation(bench.adb, clock::elapsed)
+        kestrel.transcript = "runs=agent:command,agent:resume-restart inputs=2 requests=3 responses=2 results=2 ended=1 lines=4 seq=contiguous"
         val restored = clock.elapsed()
         kestrel.restoredAt = restored
         kestrel.planned += FakeConversation.Command(until = FakeConversation.Until.CRASHED, checklist = "1/2")
