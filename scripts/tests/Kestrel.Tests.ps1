@@ -828,6 +828,24 @@ Describe 'Invoke-TimedProcess' {
         $watch.Elapsed.TotalSeconds | Should -BeLessThan 30
         Get-Process -Id $result.Id -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
     }
+
+    It 'runs the program in PowerShell''s location, also when the process''s own folder is another' {
+        $folder = Join-Path $TestDrive 'location'
+        New-Item -ItemType Directory $folder | Out-Null
+        Set-Content -LiteralPath (Join-Path $folder 'release.apk') -Value 'apk'
+        $processFolder = [Environment]::CurrentDirectory
+        [Environment]::CurrentDirectory = $env:SystemRoot
+        Push-Location $folder
+        try {
+            $result = Invoke-TimedProcess -FilePath $shell -ArgumentList '-NoProfile', '-Command', '[Console]::Out.Write([IO.File]::ReadAllText([IO.Path]::GetFullPath(''release.apk'')).Trim())' -TimeoutSeconds 60
+        } finally {
+            Pop-Location
+            [Environment]::CurrentDirectory = $processFolder
+        }
+
+        $result.ExitCode | Should -Be 0
+        $result.Output | Should -BeExactly 'apk'
+    }
 }
 
 Describe 'Get-EmulatorProcess' {

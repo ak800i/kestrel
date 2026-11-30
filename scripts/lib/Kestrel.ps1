@@ -604,7 +604,7 @@ function Get-ProcessTree($Processes, [int]$Id) {
 # can wait without a limit. Each argument reaches the program as one word. Returns an object: Completed, whether the
 # program ended in time; ExitCode, null when it did not; Output, its standard output as one text; and Id, the ID of its
 # process. A program that has not ended in time is stopped. Its error output is dropped, as adb's complaints while a
-# device starts.
+# device starts. The program runs in PowerShell's current folder of the file system.
 function Invoke-TimedProcess([string]$FilePath, [string[]]$ArgumentList = @(), [int]$TimeoutSeconds) {
     # Windows splits a command line into words at spaces outside double quotes; a backslash before a quote escapes it.
     $words = foreach ($argument in $ArgumentList) {
@@ -613,6 +613,9 @@ function Invoke-TimedProcess([string]$FilePath, [string[]]$ArgumentList = @(), [
     $info = New-Object System.Diagnostics.ProcessStartInfo
     $info.FileName = $FilePath
     $info.Arguments = @($words) -join ' '
+    # The program starts in PowerShell's location, as it would with &, so that a relative path among its arguments names
+    # the same file as for PowerShell; the process's own folder, which Set-Location does not change, can be another.
+    $info.WorkingDirectory = (Get-Location -PSProvider FileSystem).ProviderPath
     $info.UseShellExecute = $false
     $info.CreateNoWindow = $true
     $info.RedirectStandardOutput = $true
