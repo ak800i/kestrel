@@ -156,6 +156,23 @@ class InstantRoutingTest {
         assertFalse("Turkish" in task("Open the email from Turkish Airlines", TaskPhrase.Kind.NO_APP).toString())
     }
 
+    // The classification never reads `exact`: while dictating, the kind is the open command's normal rule, so a near
+    // miss of an app's name is typed and is no task phrase; and while X may name an unknown app, nothing is one.
+    @Test
+    fun whileDictatingTheKindReadsTheNormalRuleAndUnknownAppsAreNeverATaskPhrase() {
+        val airline = InstalledApps(listOf(gmail, App("Turkish Airlines")), WorkProfile.ABSENT)
+        val unreadable = InstalledApps(listOf(gmail), WorkProfile.UNREADABLE)
+        val noApp = "Open the email from Turkish Airlines"
+        val appAndTask = "Open Gmail and find emails from Turkish Airlines"
+
+        assertEquals(task(noApp, TaskPhrase.Kind.NO_APP), routed(noApp, dictating = true))
+        assertEquals(task(appAndTask, TaskPhrase.Kind.APP_AND_TASK), routed(appAndTask, dictating = true))
+        assertEquals(Route.Instant(PhoneCommand.OpenApp("Turkish Air Lines", work = false)), routed("Open Turkish Air Lines", airline))
+        assertEquals(Route.Instant(bare("Open Turkish Air Lines")), routed("Open Turkish Air Lines", airline, dictating = true))
+        assertEquals(Route.Instant(PhoneCommand.OpenApp("the email from Turkish Airlines", work = false)), routed(noApp, unreadable))
+        assertEquals(Route.Instant(bare(noApp)), routed(noApp, unreadable, dictating = true))
+    }
+
     @Test
     fun theInstalledAppsNeverShowANameInTheirTextForm() {
         val printed = InstalledApps(listOf(App("Secret Bank")), WorkProfile.PRESENT).toString()

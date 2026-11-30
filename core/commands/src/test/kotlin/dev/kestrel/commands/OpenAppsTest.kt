@@ -42,6 +42,11 @@ class OpenAppsTest {
         assertTrue(OpenApps.namesAnAppAndATask(open("Google and search"), installed))
         assertFalse(OpenApps.namesAnAppAndATask(open("Gmail"), installed))
         assertFalse(OpenApps.namesAnAppAndATask(open("Google Map"), installed))
+        // "Open work X" while the work profile's apps are unknown: find finds them unknown, so no app and task either.
+        val unreadable = InstalledApps(listOf(App("Gmail")), WorkProfile.UNREADABLE)
+        assertEquals(AppFind.Unknown, OpenApps.find(open("Gmail and reply", work = true), unreadable))
+        assertFalse(OpenApps.namesAnAppAndATask(open("Gmail and reply", work = true), unreadable))
+        assertTrue(OpenApps.namesAnAppAndATask(open("Gmail and reply"), unreadable))
         assertEquals(4, OpenApps.nameWords(open("the email from Ana please")))
         assertEquals(2, OpenApps.nameWords(open("the Clock app")))
     }

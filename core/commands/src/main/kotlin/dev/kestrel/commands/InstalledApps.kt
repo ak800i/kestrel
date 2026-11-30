@@ -68,9 +68,9 @@ object OpenApps {
         val reachable = reachable(command, installed)
         val among = among(command, installed)
         val name = withoutEnding(command.name)
-        // "Open work X" without the work profile's apps, or "open X" that names none of the owner's.
+        if (unknownWork(command, installed)) return AppFind.Unknown
+        // "Open X" that names none of the owner's apps may name one of the work profile's, which are unknown.
         val unknown = installed.workProfile == WorkProfile.UNREADABLE
-        if (unknown && command.work) return AppFind.Unknown
         val apps = if (exact) among.filter { sameWords(name, it.label) } else among
         if (appAndTask(name, apps)) return AppFind.None
         return when (val picked = NamePick.pick(name, apps, { it.label }, { !it.work })) {
@@ -83,12 +83,17 @@ object OpenApps {
     /**
      * Whether X's leading words are exactly the name of an app among those that [find] looks in and more words follow, so
      * that X is an app and a task (design spec, sections 9.5 and 22.7.2), by the rule by which [find] finds none for it.
+     * "Open work X" while the work profile's apps are unknown is never one, because [find] finds [AppFind.Unknown] for it.
      */
     fun <A : InstalledApp> namesAnAppAndATask(command: PhoneCommand.OpenApp, installed: InstalledApps<A>): Boolean =
-        appAndTask(withoutEnding(command.name), among(command, installed))
+        !unknownWork(command, installed) && appAndTask(withoutEnding(command.name), among(command, installed))
 
     /** How many words X has once polite words and "app" at its end are dropped, as [find] drops them (section 22.7.2). */
     fun nameWords(command: PhoneCommand.OpenApp): Int = Normalizer.words(withoutEnding(command.name)).size
+
+    // "Open work X" while the work profile's apps are unknown: X may name any of them.
+    private fun unknownWork(command: PhoneCommand.OpenApp, installed: InstalledApps<*>): Boolean =
+        command.work && installed.workProfile == WorkProfile.UNREADABLE
 
     private fun reachable(command: PhoneCommand.OpenApp, installed: InstalledApps<*>): Boolean =
         !command.work || installed.workProfile == WorkProfile.PRESENT
