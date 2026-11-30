@@ -998,7 +998,7 @@ object Rules {
     // Section 9.5: the routing reads the transcript, so that an "open" phrase that names no installed app is bare speech,
     // decided before any command runs or Kestrel says anything.
     private fun startCommand(state: State, text: String, dictating: Boolean, shown: Effect, spokeAt: Long?): Step {
-        val parsed = InstantRouting.route(text, state.apps, dictating) ?: return Step(state, listOf(shown))
+        val parsed = InstantRouting.route(text, state.apps, dictating)?.command ?: return Step(state, listOf(shown))
         if (parsed != Command.Again) return runCommand(state, parsed, text, spokeAt, shown)
         val last = state.lastCommand
         val lastHeard = state.lastHeard
@@ -1197,7 +1197,7 @@ object Rules {
     // Decision 3 of sub-project 3: a command that arrives while another runs is dropped. A recognised one says so on the
     // bar; bare speech may be conversation, so the bar says so only while dictation may run (a text or a bare command).
     private fun busy(state: State, text: String, dictatingNow: Boolean, shown: Effect): Step {
-        val parsed = InstantRouting.route(text, state.apps, dictatingNow)
+        val parsed = InstantRouting.route(text, state.apps, dictatingNow)?.command
         val dictating = state.running is TextCommand || state.running is Command.Bare
         return if (parsed != null && (parsed !is Command.Bare || dictating)) {
             Step(state, listOf(shown, Effect.Show(Feedback.CommandBusy)))

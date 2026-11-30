@@ -264,7 +264,7 @@ class TextFieldsTest {
             override val work = false
         }
         val apps = InstalledApps(listOf(gmail), WorkProfile.ABSENT)
-        val route = { dictating: Boolean -> InstantRouting.route("open G mail", apps, dictating) }
+        val route = { dictating: Boolean -> InstantRouting.route("open G mail", apps, dictating)?.command }
 
         assertEquals(notes, editing.dictatingField(snapshot(notes)))
         assertEquals(Command.Bare.of("open G mail"), route(editing.dictatingField(snapshot(notes)) != null))

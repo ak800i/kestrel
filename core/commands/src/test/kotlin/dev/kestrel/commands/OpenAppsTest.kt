@@ -1,6 +1,8 @@
 package dev.kestrel.commands
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class OpenAppsTest {
@@ -28,6 +30,20 @@ class OpenAppsTest {
         assertEquals(AppFind.Several(listOf(clock, otherClock)), OpenApps.find(open("Clock"), installed))
         assertEquals(AppFind.None, OpenApps.find(open("Quorbex Zyntal"), installed))
         assertEquals(AppFind.None, OpenApps.find(open("Clock and set an alarm for seven"), installed))
+    }
+
+    // Design spec, sections 9.5 and 22.7.2: the routing reads "an app and a task", and the words of X without its
+    // ending, by the rule by which find() reads them.
+    @Test
+    fun anAppAndATaskAndTheWordsOfTheNameFollowFindsRule() {
+        val installed = InstalledApps(listOf(App("Gmail"), App("Google"), App("Google Maps")), WorkProfile.ABSENT)
+
+        assertTrue(OpenApps.namesAnAppAndATask(open("Gmail and find emails"), installed))
+        assertTrue(OpenApps.namesAnAppAndATask(open("Google and search"), installed))
+        assertFalse(OpenApps.namesAnAppAndATask(open("Gmail"), installed))
+        assertFalse(OpenApps.namesAnAppAndATask(open("Google Map"), installed))
+        assertEquals(4, OpenApps.nameWords(open("the email from Ana please")))
+        assertEquals(2, OpenApps.nameWords(open("the Clock app")))
     }
 
     @Test

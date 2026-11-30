@@ -65,23 +65,40 @@ object OpenApps {
     private val NO_TASK = CommandParser.POLITE_WORDS + setOf("app", "application")
 
     fun <A : InstalledApp> find(command: PhoneCommand.OpenApp, installed: InstalledApps<A>, exact: Boolean = false): AppFind<A> {
-        val reachable = !command.work || installed.workProfile == WorkProfile.PRESENT
-        val among = when {
-            !command.work -> installed.apps
-            reachable -> installed.apps.filter { it.work }
-            else -> installed.apps.filter { !it.work }
-        }
+        val reachable = reachable(command, installed)
+        val among = among(command, installed)
         val name = withoutEnding(command.name)
         // "Open work X" without the work profile's apps, or "open X" that names none of the owner's.
         val unknown = installed.workProfile == WorkProfile.UNREADABLE
         if (unknown && command.work) return AppFind.Unknown
         val apps = if (exact) among.filter { sameWords(name, it.label) } else among
-        if (namesAnAppAndATask(name, apps)) return AppFind.None
+        if (appAndTask(name, apps)) return AppFind.None
         return when (val picked = NamePick.pick(name, apps, { it.label }, { !it.work })) {
             Pick.None -> if (unknown) AppFind.Unknown else AppFind.None
             is Pick.One -> if (reachable) AppFind.One(picked.item) else AppFind.NoWorkProfile(installed.workProfile)
             is Pick.Several -> if (reachable) AppFind.Several(picked.items) else AppFind.NoWorkProfile(installed.workProfile)
         }
+    }
+
+    /**
+     * Whether X's leading words are exactly the name of an app among those that [find] looks in and more words follow, so
+     * that X is an app and a task (design spec, sections 9.5 and 22.7.2), by the rule by which [find] finds none for it.
+     */
+    fun <A : InstalledApp> namesAnAppAndATask(command: PhoneCommand.OpenApp, installed: InstalledApps<A>): Boolean =
+        appAndTask(withoutEnding(command.name), among(command, installed))
+
+    /** How many words X has once polite words and "app" at its end are dropped, as [find] drops them (section 22.7.2). */
+    fun nameWords(command: PhoneCommand.OpenApp): Int = Normalizer.words(withoutEnding(command.name)).size
+
+    private fun reachable(command: PhoneCommand.OpenApp, installed: InstalledApps<*>): Boolean =
+        !command.work || installed.workProfile == WorkProfile.PRESENT
+
+    // "Open X" looks among all the apps; "open work X" among the work profile's, or, without one that Kestrel can use,
+    // among the owner's, so that the command can say why it cannot open the work app.
+    private fun <A : InstalledApp> among(command: PhoneCommand.OpenApp, installed: InstalledApps<A>): List<A> = when {
+        !command.work -> installed.apps
+        reachable(command, installed) -> installed.apps.filter { it.work }
+        else -> installed.apps.filter { !it.work }
     }
 
     private fun withoutEnding(name: String): String {
@@ -92,7 +109,7 @@ object OpenApps {
     }
 
     // The longest run of leading words that is exactly an app's name decides; the whole name never counts as a task.
-    private fun namesAnAppAndATask(name: String, apps: List<InstalledApp>): Boolean {
+    private fun appAndTask(name: String, apps: List<InstalledApp>): Boolean {
         if (apps.any { LabelMatcher.exact(name, it.label) }) return false
         val words = Normalizer.words(name)
         val articles = words.takeWhile { it in ARTICLES }.size

@@ -15,8 +15,14 @@ class InstantRoutingTest {
     private val owners = InstalledApps(listOf(gmail, chrome, App("Clock"), App("Camera")), WorkProfile.ABSENT)
     private val withWork = InstalledApps(listOf(gmail, chrome, workGmail), WorkProfile.PRESENT)
 
+    // The command that the executor runs for [text], as the tests before plan 8G checked it.
     private fun route(text: String, installed: InstalledApps<InstalledApp>? = owners, dictating: Boolean = false) =
+        InstantRouting.route(text, installed, dictating)?.command
+
+    private fun routed(text: String, installed: InstalledApps<InstalledApp>? = owners, dictating: Boolean = false) =
         InstantRouting.route(text, installed, dictating)
+
+    private fun task(text: String, kind: TaskPhrase.Kind) = TaskPhrase(Command.Bare.of(text.trim()), kind)
 
     private fun bare(text: String) = Command.Bare.of(text.trim())
 
@@ -107,6 +113,47 @@ class InstantRoutingTest {
     @Test
     fun anUtteranceWithoutWordsHasNoRoute() {
         assertNull(route(" ?! "))
+    }
+
+    // Design spec, section 22.7.2: the first kind of a phrase that is clearly a task, an app and a task.
+    @Test
+    fun anOpenOfAnAppAndATaskIsATaskPhrase() {
+        for (said in listOf(
+            "Open Gmail and find emails from Turkish Airlines", "Launch Chrome and search.", "Please open Gmail and reply to Ana.",
+            "Open Clock and set an alarm for seven",
+        )) {
+            assertEquals(said, task(said, TaskPhrase.Kind.APP_AND_TASK), routed(said))
+        }
+        assertEquals(
+            task("Open work Gmail and reply to Ana.", TaskPhrase.Kind.APP_AND_TASK),
+            routed("Open work Gmail and reply to Ana.", withWork),
+        )
+    }
+
+    // The second kind: three words or more that name no app that the launcher shows.
+    @Test
+    fun anOpenOfThreeWordsOrMoreThatNamesNoAppIsATaskPhrase() {
+        for (said in listOf("Open the email from Turkish Airlines", "Open the attachment and check it", "Launch the app that plays my podcasts.")) {
+            assertEquals(said, task(said, TaskPhrase.Kind.NO_APP), routed(said))
+        }
+    }
+
+    // A short miss stays the near miss that the matcher answers, or bare speech; an app's name, the punctuation of
+    // dictation, a sentence without "open" at its start and an "open" before the apps are read are no task phrase.
+    @Test
+    fun shortMissesNamesAndEveryOtherPhraseAreNoTaskPhrase() {
+        val longer = InstalledApps(listOf(App("Google"), App("Google Maps")), WorkProfile.ABSENT)
+
+        assertEquals(Route.Instant(PhoneCommand.OpenApp("G mail", work = false)), routed("Open G mail"))
+        assertEquals(Route.Instant(bare("Open Quorbex Zyntal.")), routed("Open Quorbex Zyntal."))
+        assertEquals(Route.Instant(PhoneCommand.OpenApp("Camera now", work = false)), routed("open Camera now"))
+        assertEquals(Route.Instant(PhoneCommand.OpenApp("Google Map", work = false)), routed("Open Google Map", longer))
+        assertEquals(Route.Instant(checkNotNull(CommandParser.parse("open quote"))), routed("open quote"))
+        val chatter = "I think we should open the email later."
+        assertEquals(Route.Instant(checkNotNull(CommandParser.parse(chatter))), routed(chatter))
+        assertTrue(routed(chatter)?.command is Command.Bare)
+        assertTrue(routed("Open the email from Turkish Airlines", installed = null) is Route.Instant)
+        assertFalse("Turkish" in task("Open the email from Turkish Airlines", TaskPhrase.Kind.NO_APP).toString())
     }
 
     @Test
