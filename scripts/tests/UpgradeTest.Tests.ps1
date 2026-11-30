@@ -112,17 +112,22 @@ Describe 'The upgrade test' {
         Get-UpgradeAddPageName 'method' | Should -BeExactly "'How do you want to sign in to vLLM?'"
     }
 
-    It 'reads test mode from the Safety page''s switch row, whether the row holds its text or is its text' {
-        $holds = '<hierarchy><node text="Safety" bounds="[0,0][9,9]" /><node text="" checkable="true" checked="true" bounds="[0,40][1080,120]">' +
+    It 'reads a switch''s state from the checkable node that is or holds its name, as the Safety page and the add flow show them' {
+        $safety = '<hierarchy><node text="Safety" bounds="[0,0][9,9]" /><node text="" checkable="true" checked="true" bounds="[0,40][1080,120]">' +
             '<node text="Test mode" checkable="false" checked="false" bounds="[40,60][400,100]" /></node>' +
             '<node text="Standard" checkable="true" checked="false" bounds="[0,200][9,240]" /></hierarchy>'
+        $add = '<hierarchy><node text="Make default" checkable="false" checked="false" bounds="[42,984][901,1047]" />' +
+            '<node text="" content-desc="" checkable="true" checked="true" bounds="[901,952][1038,1078]">' +
+            '<node text="" content-desc="Make default" checkable="false" checked="false" bounds="[901,973][1038,1057]" /></node></hierarchy>'
 
-        Get-UpgradeSafetyTestMode $holds | Should -BeExactly 'on'
-        Get-UpgradeSafetyTestMode $holds.Replace('checkable="true" checked="true"', 'checkable="true" checked="false"') | Should -BeExactly 'off'
-        Get-UpgradeSafetyTestMode '<hierarchy><node text="Test mode" checkable="true" checked="true" bounds="[0,40][1080,120]" /></hierarchy>' |
+        Get-UpgradeSwitchState $safety 'Test mode' | Should -BeExactly 'on'
+        Get-UpgradeSwitchState $safety.Replace('checkable="true" checked="true"', 'checkable="true" checked="false"') 'Test mode' | Should -BeExactly 'off'
+        Get-UpgradeSwitchState '<hierarchy><node text="Test mode" checkable="true" checked="true" bounds="[0,40][1080,120]" /></hierarchy>' 'Test mode' |
             Should -BeExactly 'on'
-        Get-UpgradeSafetyTestMode $holds.Replace('checkable="true" checked="true"', 'checkable="false" checked="false"') | Should -BeExactly 'unknown'
-        Get-UpgradeSafetyTestMode 'ERROR: could not get idle state.' | Should -BeExactly 'unknown'
+        Get-UpgradeSwitchState $add 'Make default' | Should -BeExactly 'on'
+        Get-UpgradeSwitchState $add.Replace('checked="true"', 'checked="false"') 'Make default' | Should -BeExactly 'off'
+        Get-UpgradeSwitchState $safety.Replace('checkable="true" checked="true"', 'checkable="false" checked="false"') 'Test mode' | Should -BeExactly 'unknown'
+        Get-UpgradeSwitchState 'ERROR: could not get idle state.' 'Test mode' | Should -BeExactly 'unknown'
     }
 
     It 'names the files of its AVD that are left, so that it neither starts over one nor ends with one' {
