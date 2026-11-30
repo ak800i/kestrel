@@ -25,6 +25,7 @@ import dev.kestrel.agent.prompt.SystemPrompt
 import dev.kestrel.agent.testing.FakeOwner
 import dev.kestrel.agent.testing.ScreenBuilder
 import dev.kestrel.agent.testing.ScriptedModel
+import dev.kestrel.agent.transcript.TurnEvent
 import dev.kestrel.conversation.ConversationTexts
 import dev.kestrel.conversation.context.SteeringMessage
 import dev.kestrel.conversation.model.CommandRecord
@@ -81,6 +82,10 @@ class GoalRunnerTest {
         override suspend fun traced(entry: TraceEntry) {
             traces += entry
         }
+
+        override suspend fun event(event: TurnEvent) = Unit
+
+        override fun lastEvents(events: List<TurnEvent>) = Unit
 
         override suspend fun checklist(checklist: Checklist) {
             checklists += checklist

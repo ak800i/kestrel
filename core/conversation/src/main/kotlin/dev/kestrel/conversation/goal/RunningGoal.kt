@@ -7,6 +7,7 @@ import dev.kestrel.agent.goal.Checklist
 import dev.kestrel.agent.goal.GoalPort
 import dev.kestrel.agent.goal.Steer
 import dev.kestrel.agent.goal.TraceEntry
+import dev.kestrel.agent.transcript.TurnEvent
 import dev.kestrel.conversation.context.SteeringMessage
 import dev.kestrel.conversation.model.RoundEnd
 import dev.kestrel.safety.Category
@@ -23,6 +24,12 @@ interface GoalListener {
 
     /** Something that the goal's record needs; returns once the record holds it and is saved. */
     suspend fun traced(entry: TraceEntry)
+
+    /** One event of the round's run for the transcript; returns once the conversation has tried to store it (plan 8A). */
+    suspend fun event(event: TurnEvent)
+
+    /** The round's run's closing events, queued without waiting (plan 8A). */
+    fun lastEvents(events: List<TurnEvent>)
 
     suspend fun checklist(checklist: Checklist)
 
@@ -113,6 +120,10 @@ class RunningGoal(
     override suspend fun checklistChanged(checklist: Checklist) = listener.checklist(checklist)
 
     override suspend fun traced(entry: TraceEntry) = listener.traced(entry)
+
+    override suspend fun event(event: TurnEvent) = listener.event(event)
+
+    override fun lastEvents(events: List<TurnEvent>) = listener.lastEvents(events)
 
     override fun toString(): String = "RunningGoal(record=$record, command=$command, inbox=$inbox)"
 }

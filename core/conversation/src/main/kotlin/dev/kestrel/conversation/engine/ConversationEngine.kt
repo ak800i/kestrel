@@ -7,6 +7,7 @@ import dev.kestrel.agent.goal.ResumeCause
 import dev.kestrel.agent.goal.TraceEntry
 import dev.kestrel.agent.port.OwnerPort
 import dev.kestrel.agent.port.PermissionEnd
+import dev.kestrel.agent.transcript.TurnEvent
 import dev.kestrel.conversation.ConversationTexts
 import dev.kestrel.conversation.channel.ChannelOutput
 import dev.kestrel.conversation.channel.ConversationOwner
@@ -47,6 +48,10 @@ import dev.kestrel.conversation.model.RoundEnd
 import dev.kestrel.conversation.model.RecordRef
 import dev.kestrel.conversation.store.ConversationStore
 import dev.kestrel.conversation.store.PastUnavailableException
+import dev.kestrel.conversation.transcript.PendingEvent
+import dev.kestrel.conversation.transcript.RecordEvents
+import dev.kestrel.conversation.transcript.TranscriptEvent
+import dev.kestrel.conversation.transcript.TranscriptStore
 import dev.kestrel.safety.Category
 import dev.kestrel.safety.TaskAllowance
 import kotlinx.coroutines.CancellationException
@@ -94,10 +99,21 @@ import kotlinx.coroutines.launch
  * step, for the hooks' tags (plan 7D): every effect that starts work under a new command number (`StartGoal`,
  * `ResumeGoal`, `RunLocal`, `SwitchTo`, and `EndLocal` for "new conversation", which has no work) carries the owner's
  * input that asked for it.
+ *
+ * The transcript (spec 22.2; plan 8A): every line that the open conversation's records gain ([RecordEvents]) and every
+ * event of its goal's runs wait for the writer in the order in which they came, and the writer appends them to
+ * [transcript], one batch at a time. A conversation's events are appended only after a save of it succeeded, so that its
+ * row exists: a batch goes with the save that holds its records, and the events of a conversation whose last save failed
+ * go back untried and wait for its next save, which the failed save has already asked for. A trace or a run's event
+ * returns once its save and its batch were tried, so that what a run did before the end of Kestrel's process is stored.
+ * An append that fails is reported by its class, and its batch goes again before the newer events, at most
+ * [MAX_EVENT_TRIES] tries. While a switch or the settings page's "Delete history" holds the writes, the events wait with
+ * them, and "delete history" drops the waiting events of the conversations that it deleted.
  */
 class ConversationEngine(
     private val scope: CoroutineScope,
     private val store: ConversationStore,
+    private val transcript: TranscriptStore,
     private val goals: GoalRunner,
     private val local: LocalRequests,
     channels: Map<InputChannel, OwnerChannel>,
@@ -160,6 +176,18 @@ class ConversationEngine(
          */
         class StopIf(val input: OwnerInput, val open: (ConversationId?) -> Boolean, val done: CompletableDeferred<Boolean>) : Message
 
+        /**
+         * An event of the running round's run, for record [record] of [conversation]; [done], when the run waits, completes
+         * once its batch was tried. A run's closing events come without [done] (`GoalPort.lastEvents`).
+         */
+        class Turn(val conversation: ConversationId, val record: Int, val event: TranscriptEvent, val done: CompletableDeferred<Unit>?) : Message
+
+        /**
+         * The writer is done with a batch (plan 8A): the append of [failed] failed and counts as one try; [held] was not
+         * tried, because the last save of its conversation failed, and waits for that conversation's next save.
+         */
+        class BatchEnded(val failed: List<PendingEvent>, val held: List<PendingEvent>) : Message
+
         /** The settings page's "Delete history" after its own question; [done] gets how it ended. */
         class DeleteHistory(val done: CompletableDeferred<HistoryDeletion>) : Message
 
@@ -167,15 +195,24 @@ class ConversationEngine(
          * The page's deletion ended, [deleted] or not; [closing] is the conversation that the request closed. [settled] once
          * the loop counted the end; only the loop reads and sets it.
          */
-        class HistoryDeletionEnded(val deleted: Boolean, val closing: ConversationSnapshot?, val done: CompletableDeferred<HistoryDeletion>) : Message {
+        // [takesBefore]: the waiting events that the deletion takes when it deleted, those that came before it (plan 8A).
+        class HistoryDeletionEnded(
+            val deleted: Boolean,
+            val closing: ConversationSnapshot?,
+            val takesBefore: Long,
+            val done: CompletableDeferred<HistoryDeletion>,
+        ) : Message {
             var settled = false
         }
     }
 
     // What the writer does with the store, in the loop's order, beside the loop.
     private sealed interface Write {
-        /** Stores [snapshot]; the traces in [saved] wait until it is written. */
-        class Save(val snapshot: ConversationSnapshot, val saved: List<CompletableDeferred<Unit>>) : Write
+        /**
+         * Stores [snapshot], and then appends [events] (plan 8A); the traces and events in [saved] wait until both were
+         * tried.
+         */
+        class Save(val snapshot: ConversationSnapshot, val saved: List<CompletableDeferred<Unit>>, val events: List<PendingEvent> = emptyList()) : Write
 
         /** Stores conversation [id], which a restore closed at once, closed as the store holds it. */
         class CloseStored(val id: ConversationId) : Write
@@ -188,6 +225,9 @@ class ConversationEngine(
 
         /** Completes [done] once every write before it is stored. */
         class Barrier(val done: CompletableDeferred<Unit>) : Write
+
+        /** Appends [events] to the transcript; the traces and events in [stored] wait until it was tried (plan 8A). */
+        class Events(val events: List<PendingEvent>, val stored: List<CompletableDeferred<Unit>>) : Write
     }
 
     /** How timer [number] ends, and the coroutine that wakes the loop for it. */
@@ -222,6 +262,19 @@ class ConversationEngine(
     private val deadlines = LinkedHashMap<Timer, Deadline>()
     private var dirty = false
     private val unsaved = mutableListOf<CompletableDeferred<Unit>>()
+
+    // The transcript (plan 8A). [pendingEvents]: the events that wait for the writer, by their [PendingEvent.order];
+    // [eventsWaiting]: the traces and events that wait for a batch that has not gone yet; [inFlight]: a batch is with the
+    // writer, so the next one waits for its end; [awaitingSave]: the conversations whose events the writer gave back
+    // untried, which go only with a save of their conversation.
+    private val pendingEvents = mutableListOf<PendingEvent>()
+    private val eventsWaiting = mutableListOf<CompletableDeferred<Unit>>()
+    private var inFlight = false
+    private val awaitingSave = mutableSetOf<ConversationId>()
+    private var nextOrder = 0L
+
+    // The writer's own: the conversations whose last save failed, whose row may not exist (plan 8A).
+    private val failedSaves = mutableSetOf<ConversationId>()
 
     // While the writer switches to a past conversation, the conversation that the switch closes is not saved again: a later
     // save of it would open it again. [switchEnd] is the switch's end only while the machine takes it, so that a "stop"
@@ -486,6 +539,14 @@ class ConversationEngine(
                 is Message.DeletePast -> deletion(message)
                 is Message.EndQuietTimeIf -> endQuietTimeIf(message)
                 is Message.StopIf -> stopIf(message)
+                is Message.Turn -> {
+                    turn(message)
+                    persist()
+                }
+                is Message.BatchEnded -> {
+                    batchEnded(message)
+                    persist(step = false)
+                }
                 is Message.DeleteHistory -> deleteHistory(message.done)
                 is Message.HistoryDeletionEnded -> deletionEnded(message)
             }
@@ -803,13 +864,16 @@ class ConversationEngine(
         try {
             val closing = state.id?.takeIf { it == recordsOf }?.let { snapshot(state, open = false) }
             process(ConversationEvent.HistoryDeleted)
+            // Every event that waits now, the closed conversation's last lines among them, belongs to a conversation that
+            // the deletion takes; a later one belongs to a conversation that a command after the request opened (plan 8A).
+            val takesBefore = nextOrder
             deletions++
             scope.launch(start = CoroutineStart.ATOMIC) {
                 var deleted = false
                 try {
                     deleted = local.deleteAll(::stored)
                 } finally {
-                    inbox.trySend(Message.HistoryDeletionEnded(deleted, closing, done))
+                    inbox.trySend(Message.HistoryDeletionEnded(deleted, closing, takesBefore, done))
                 }
             }
         } catch (e: Throwable) {
@@ -825,7 +889,7 @@ class ConversationEngine(
         message.settled = true
         deletions--
         try {
-            if (!message.deleted) message.closing?.let { send(Write.Save(it, emptyList())) }
+            if (message.deleted) dropTaken(message.takesBefore) else message.closing?.let { send(Write.Save(it, emptyList())) }
             if (deletions == 0) {
                 heldWrites.forEach { writes.trySend(it) }
                 heldWrites.clear()
@@ -846,6 +910,8 @@ class ConversationEngine(
                 is Message.DeletePast -> message.done.complete(PastDeletion.FAILED)
                 is Message.EndQuietTimeIf -> message.done.complete(false)
                 is Message.StopIf -> message.done.complete(false)
+                is Message.Turn -> message.done?.complete(Unit)
+                is Message.BatchEnded -> inFlight = false
                 else -> Unit
             }
         } catch (e: CancellationException) {
@@ -912,6 +978,8 @@ class ConversationEngine(
     private fun close(effect: ConversationEffect.Close, before: ConversationState) {
         if (effect.keep && recordsOf == effect.id) {
             send(if (before.id == effect.id) Write.Save(snapshot(before, open = false), emptyList()) else Write.CloseStored(effect.id))
+            // Events that waited for this conversation's save go after the close's own save (plan 8A).
+            awaitingSave.remove(effect.id)
         }
         if (recordsOf == effect.id) {
             records.clear()
@@ -926,7 +994,9 @@ class ConversationEngine(
         try {
             val index = message.record - 1
             if (message.conversation == recordsOf && index in records.indices) {
-                records[index] = message.change(records[index])
+                val before = records[index]
+                records[index] = message.change(before)
+                queue(message.conversation, message.record, RecordEvents.changed(before, records[index]))
                 dirty = true
             }
         } finally {
@@ -942,6 +1012,44 @@ class ConversationEngine(
         done.await()
     }
 
+    private suspend fun turnAndWait(conversation: ConversationId, record: Int, event: TranscriptEvent) {
+        val done = CompletableDeferred<Unit>()
+        inbox.send(Message.Turn(conversation, record, event, done))
+        done.await()
+    }
+
+    // [events] of record [record] of [conversation], for the writer, in the order in which they came (plan 8A).
+    private fun queue(conversation: ConversationId, record: Int, events: List<TranscriptEvent>) {
+        val at = clock.wallMillis()
+        events.forEach { pendingEvents += PendingEvent(conversation, record, it, at, order = nextOrder++) }
+    }
+
+    // A run's event belongs to the open conversation; one that comes after its conversation closed has no place. The run
+    // waits, as a trace does, until the writes of this step were tried.
+    private fun turn(message: Message.Turn) {
+        message.done?.let(unsaved::add)
+        if (message.conversation == recordsOf) queue(message.conversation, message.record, listOf(message.event))
+    }
+
+    // The batch with the writer ended. A failed append goes again before the newer events, at most MAX_EVENT_TRIES tries.
+    // What the writer gave back untried waits for its conversation's next save, which the failed save asked for; a
+    // conversation that is no longer open is never saved again, so its untried events are given up, as its record's last
+    // changes are.
+    private fun batchEnded(message: Message.BatchEnded) {
+        inFlight = false
+        val again = message.failed.map { it.copy(tries = it.tries + 1) }.filter { it.tries < MAX_EVENT_TRIES }
+        val held = message.held.filter { it.conversation == recordsOf }
+        awaitingSave += held.map { it.conversation }
+        pendingEvents += again + held
+        pendingEvents.sortBy { it.order }
+    }
+
+    // "Delete history" deleted every conversation that existed when it began; their waiting events go with them (plan 8A).
+    private fun dropTaken(before: Long) {
+        pendingEvents.removeAll { it.order < before }
+        awaitingSave.retainAll(pendingEvents.map { it.conversation }.toSet())
+    }
+
     // A new record for [request]; the earlier records but the newest are condensed once (design 8.3).
     private fun newRecord(id: ConversationId, number: Int, channel: InputChannel, request: String) {
         if (recordsOf != id) {
@@ -951,7 +1059,9 @@ class ConversationEngine(
         val earlier = RecordCondenser.condense(records.toList())
         records.clear()
         records.addAll(earlier)
-        records += RecordBuilder.started(number, clock.wallMillis(), channel, RecordText.of(request))
+        val opened = RecordBuilder.started(number, clock.wallMillis(), channel, RecordText.of(request))
+        records += opened
+        queue(id, number, RecordEvents.started(opened))
         dirty = true
     }
 
@@ -960,7 +1070,9 @@ class ConversationEngine(
     private fun edit(conversation: ConversationId, record: Int, change: (CommandRecord) -> CommandRecord) {
         val index = record - 1
         if (recordsOf != conversation || index !in records.indices) return
-        records[index] = change(records[index])
+        val before = records[index]
+        records[index] = change(before)
+        queue(conversation, record, RecordEvents.changed(before, records[index]))
         dirty = true
     }
 
@@ -1001,6 +1113,12 @@ class ConversationEngine(
 
         override suspend fun checklist(checklist: Checklist) = changeAndWait(conversation, record) { RecordBuilder.checklist(it, checklist) }
 
+        override suspend fun event(event: TurnEvent) = turnAndWait(conversation, record, TranscriptEvent.Run(event))
+
+        override fun lastEvents(events: List<TurnEvent>) {
+            events.forEach { inbox.trySend(Message.Turn(conversation, record, TranscriptEvent.Run(it), done = null)) }
+        }
+
         override fun allowed(categories: Set<Category>) {
             inbox.trySend(Message.Change(conversation, record, { RecordBuilder.allowed(it, categories) }, null))
         }
@@ -1027,45 +1145,87 @@ class ConversationEngine(
         }
     }
 
-    // The open conversation's snapshot goes to the writer when it changed; the traces that wait for it are released once it
-    // is written, or at once when nothing is written. While a switch runs, the conversation that it closes is not saved,
-    // and while the settings page's "Delete history" runs, nothing is saved until it ended.
-    private fun persist() {
+    /**
+     * At a [step] of the loop, the open conversation's snapshot goes to the writer when it changed, and with it the batch of
+     * the transcript's events that wait (plan 8A): one batch at a time, so that a batch that goes again comes before the
+     * newer events, and the events of a conversation that waits for its save only with a save of it. The traces and events
+     * that wait are released once their save and batch were tried, or at once when nothing is written; while a batch is with
+     * the writer, those whose events wait go with the next batch, which its end sends. While a switch runs, the conversation
+     * that it closes is not saved, and while the settings page's "Delete history" runs, nothing is saved until it ended; the
+     * events wait too.
+     *
+     * The end of a batch is no [step]: it only sends the next waiting batch and never saves the conversation. So a
+     * conversation whose save failed keeps its events waiting, with no try counted, until its next save, which the next step
+     * or the run's end triggers as usual, and a save that keeps failing is never tried again on its own (plan 8A, amendment
+     * of Task 5).
+     */
+    private fun persist(step: Boolean = true) {
         val waiting = unsaved.toList()
         unsaved.clear()
-        val current = state
-        val id = current.id
-        val holding = switching || deletions > 0
-        if (!dirty || holding || id == null || recordsOf != id) {
-            if (!holding) dirty = false
-            waiting.forEach { it.complete(Unit) }
+        if (switching || deletions > 0) {
+            (waiting + eventsWaiting).forEach { it.complete(Unit) }
+            eventsWaiting.clear()
             return
         }
-        dirty = false
-        writes.trySend(Write.Save(snapshot(current, open = true), waiting))
+        val current = state
+        val id = current.id
+        val saves = step && dirty && id != null && recordsOf == id
+        if (step) dirty = false
+        if (saves) awaitingSave.remove(id)
+        val (batch, rest) = if (inFlight) emptyList<PendingEvent>() to pendingEvents.toList() else pendingEvents.partition { it.conversation !in awaitingSave }
+        pendingEvents.clear()
+        pendingEvents += rest
+        val waits = waiting + eventsWaiting
+        eventsWaiting.clear()
+        when {
+            batch.isNotEmpty() -> {
+                inFlight = true
+                writes.trySend(if (saves) Write.Save(snapshot(current, open = true), waits, batch) else Write.Events(batch, waits))
+            }
+            rest.any { it.conversation !in awaitingSave } -> {
+                if (saves) writes.trySend(Write.Save(snapshot(current, open = true), emptyList()))
+                eventsWaiting += waits
+            }
+            saves -> writes.trySend(Write.Save(snapshot(current, open = true), waits))
+            else -> waits.forEach { it.complete(Unit) }
+        }
     }
 
     // The writer: a save that fails is reported, and the loop saves the open conversation again at its next step.
     private suspend fun write(write: Write) {
         when (write) {
+            // The save's events are appended after it, so that their conversation's row exists (plan 8A).
             is Write.Save -> try {
-                store.save(write.snapshot)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                report("Saving the conversation", e)
-                if (write.snapshot.open) inbox.trySend(Message.SaveFailed)
+                try {
+                    store.save(write.snapshot)
+                    failedSaves -= write.snapshot.id
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    report("Saving the conversation", e)
+                    failedSaves += write.snapshot.id
+                    if (write.snapshot.open) inbox.trySend(Message.SaveFailed)
+                }
+                if (write.events.isNotEmpty()) inbox.trySend(append(write.events))
             } finally {
                 write.saved.forEach { it.complete(Unit) }
             }
             is Write.CloseStored -> try {
-                store.get(write.id)?.let { store.save(it.copy(open = false, goal = null, steering = emptyList())) }
+                store.get(write.id)?.let {
+                    store.save(it.copy(open = false, goal = null, steering = emptyList()))
+                    failedSaves -= write.id
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 report("Closing the conversation", e)
             }
             is Write.Barrier -> write.done.complete(Unit)
+            is Write.Events -> try {
+                inbox.trySend(append(write.events))
+            } finally {
+                write.stored.forEach { it.complete(Unit) }
+            }
             // The chosen conversation is read as it was first, so that a "stop" that comes while the store switches can put
             // it back.
             is Write.Reopen -> {
@@ -1079,6 +1239,8 @@ class ConversationEngine(
                     inbox.trySend(Message.Reopened(null, null, null, failed = true))
                     return
                 }
+                failedSaves -= write.id
+                write.closing?.let { failedSaves -= it.id }
                 inbox.trySend(Message.Reopened(opened, chosen, write.closing, failed = false))
             }
             is Write.DeletePast -> write.done.complete(
@@ -1092,6 +1254,22 @@ class ConversationEngine(
                     PastDeletion.FAILED
                 },
             )
+        }
+    }
+
+    // The writer appends the events of the conversations whose last save did not fail; the others go back untried, and a
+    // failed append is reported by its class, as the batch's one try (plan 8A).
+    private suspend fun append(events: List<PendingEvent>): Message.BatchEnded {
+        val (held, ready) = events.partition { it.conversation in failedSaves }
+        if (ready.isEmpty()) return Message.BatchEnded(failed = emptyList(), held = held)
+        return try {
+            transcript.append(ready)
+            Message.BatchEnded(failed = emptyList(), held = held)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            report("Storing the transcript", e)
+            Message.BatchEnded(failed = ready, held = held)
         }
     }
 
@@ -1180,6 +1358,9 @@ class ConversationEngine(
     companion object {
         /** How many commands' outcomes the hooks can read (design 14.4). */
         const val MAX_OUTCOMES = 16
+
+        /** How often an append of a batch of the transcript is tried before its events are given up (plan 8A). */
+        const val MAX_EVENT_TRIES = 3
 
         // The phases in which a goal works and the bar shows its step.
         private val WORKING = setOf(GoalPhase.ACTING, GoalPhase.ASKING, GoalPhase.HANDED_OVER)

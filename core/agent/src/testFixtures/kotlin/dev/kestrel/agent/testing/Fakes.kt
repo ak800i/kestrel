@@ -37,6 +37,7 @@ import dev.kestrel.agent.port.ScreenAction
 import dev.kestrel.agent.port.ScreenPort
 import dev.kestrel.agent.port.TaskLog
 import dev.kestrel.agent.port.TravelMode
+import dev.kestrel.agent.transcript.TurnEvent
 import dev.kestrel.providers.chat.ImageType
 import dev.kestrel.providers.chat.Part
 import dev.kestrel.safety.Confirmation
@@ -420,6 +421,10 @@ class FakeGoal : GoalPort {
     val steps = mutableListOf<Int>()
     val checklists = mutableListOf<Checklist>()
     val traces = mutableListOf<TraceEntry>()
+
+    /** The run's events for the transcript, in their order (plan 8A); [eventFailure], when set, fails each one instead. */
+    val events = mutableListOf<TurnEvent>()
+    var eventFailure: Exception? = null
     var onTake: () -> Unit = {}
 
     /** Answers each of the goal's screen turns: true when it waited for an instant command (design 6.5 of sub-project 7). */
@@ -448,7 +453,18 @@ class FakeGoal : GoalPort {
         traces += entry
     }
 
-    override fun toString(): String = "FakeGoal(steering=${steering.size}, steps=${steps.size}, checklists=${checklists.size}, traces=${traces.size})"
+    override suspend fun event(event: TurnEvent) {
+        eventFailure?.let { throw it }
+        events += event
+    }
+
+    override fun lastEvents(events: List<TurnEvent>) {
+        eventFailure?.let { throw it }
+        this.events += events
+    }
+
+    override fun toString(): String =
+        "FakeGoal(steering=${steering.size}, steps=${steps.size}, checklists=${checklists.size}, traces=${traces.size}, events=${events.size})"
 }
 
 /** The search over past conversations as the tests script it: [result] for every query, or a failure with [fails]. */

@@ -1,5 +1,7 @@
 package dev.kestrel.agent.goal
 
+import dev.kestrel.agent.transcript.TurnEvent
+
 /**
  * What a task run needs from the goal around it (design 5.4 of sub-project 7): `:core:conversation`'s `RunningGoal`
  * implements it for each goal's round, and `GoalRunner`'s "save that as" round passes [NoGoal]. The run drains the
@@ -22,6 +24,18 @@ interface GoalPort {
 
     /** Something that the command's record needs, as it happens. */
     suspend fun traced(entry: TraceEntry)
+
+    /**
+     * One event of the run for the transcript (spec 22.2.2; plan 8A), as it happens; returns once the conversation has
+     * tried to store it, so that a run that the end of Kestrel's process cuts keeps every event before the cut.
+     */
+    suspend fun event(event: TurnEvent)
+
+    /**
+     * The run's closing events (plan 8A): queued in their order without waiting for the store, so that "stop" or a touch
+     * ends the goal as fast as it did; nothing of the run acts after them.
+     */
+    fun lastEvents(events: List<TurnEvent>)
 
     /**
      * Takes the screen's turn as a wait for the owner ends (design 6.5 of sub-project 7; `TaskRun.waitForOwner`): returns
@@ -102,4 +116,8 @@ object NoGoal : GoalPort {
     override suspend fun checklistChanged(checklist: Checklist) = Unit
 
     override suspend fun traced(entry: TraceEntry) = Unit
+
+    override suspend fun event(event: TurnEvent) = Unit
+
+    override fun lastEvents(events: List<TurnEvent>) = Unit
 }

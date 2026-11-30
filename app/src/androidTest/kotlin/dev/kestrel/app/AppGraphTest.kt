@@ -2,6 +2,7 @@ package dev.kestrel.app
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import dev.kestrel.conversation.model.ConversationId
 import dev.kestrel.privacy.db.KestrelDatabase
 import dev.kestrel.privacy.logs.NetworkOutcome
 import dev.kestrel.privacy.network.BlockedRequestException
@@ -26,6 +27,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -207,6 +209,13 @@ class AppGraphTest {
         graph.settings.set(key, SafetySettings(testMode = false))
 
         assertEquals(SafetySettings(testMode = false), graph.settings.get(key))
+    }
+
+    // Plan 8A: the install of this build migrated Kestrel's own database to version 5, whose transcript's table the graph's
+    // store reads through the encrypted store; nothing of an event is printed, and no conversation of the owner's is read.
+    @Test
+    fun theGraphsTranscriptReadsKestrelsTableOfTurnEvents() = runBlocking {
+        assertTrue(graph.conversationTranscript.page(ConversationId.random(), limit = 1).isEmpty())
     }
 
     // Plan 7C: the install of this build migrates Kestrel's own database to the build's version (version 3 from plan 7C,

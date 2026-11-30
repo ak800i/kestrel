@@ -52,6 +52,7 @@ import dev.kestrel.conversation.model.InputChannel
 import dev.kestrel.conversation.model.OwnerInput
 import dev.kestrel.conversation.model.InputIntent
 import dev.kestrel.conversation.store.HistorySearch
+import dev.kestrel.conversation.transcript.TranscriptStore
 import dev.kestrel.screen.act.ActionResult
 import dev.kestrel.app.assist.KestrelAssistantService
 import dev.kestrel.app.commands.CommandEnvironment
@@ -62,6 +63,7 @@ import dev.kestrel.app.commands.LauncherCatalog
 import dev.kestrel.app.commands.ScreenTargets
 import dev.kestrel.app.conversation.AndroidConversationClock
 import dev.kestrel.app.conversation.RoomRecordArchive
+import dev.kestrel.app.conversation.RoomTranscriptArchive
 import dev.kestrel.app.listen.AndroidCallApi
 import dev.kestrel.app.listen.AndroidCallMonitor
 import dev.kestrel.app.listen.AndroidCallScreen
@@ -358,6 +360,13 @@ class AppGraph(context: Context) {
         ArchivedConversationStore(RoomRecordArchive(store.conversations, store::deleteHistory), scope) { note -> logs.post(archiveEntry(note), scope) }
     }
 
+    /**
+     * The transcript's events of every conversation (spec 22.2; plan 8A), on :core:privacy's encrypted table under the
+     * conversations' key; the engine is its only writer, and plan 8B's screen reads it. Its events go with their
+     * conversations, so the retention below and every deletion take them.
+     */
+    internal val conversationTranscript: TranscriptStore by lazy { TranscriptStore(RoomTranscriptArchive(store.transcript)) }
+
     private val conversationRetention: Retention by lazy { Retention(conversationStore, AndroidConversationClock, reportFailure) }
 
     /**
@@ -637,6 +646,7 @@ class AppGraph(context: Context) {
         ConversationEngine(
             scope = scope,
             store = conversationStore,
+            transcript = conversationTranscript,
             goals = goalRunner,
             local = LocalRequests(
                 memory,

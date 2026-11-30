@@ -2,6 +2,7 @@ package dev.kestrel.conversation.goal
 
 import dev.kestrel.agent.goal.Checklist
 import dev.kestrel.agent.goal.TraceEntry
+import dev.kestrel.agent.transcript.TurnEvent
 import dev.kestrel.conversation.model.RoundEnd
 import dev.kestrel.conversation.testing.FakeScreenTurn
 import dev.kestrel.safety.Category
@@ -24,6 +25,10 @@ class ScreenTakingGoalTest {
         }
 
         override suspend fun traced(entry: TraceEntry) = Unit
+
+        override suspend fun event(event: TurnEvent) = Unit
+
+        override fun lastEvents(events: List<TurnEvent>) = Unit
 
         override suspend fun checklist(checklist: Checklist) = Unit
 
