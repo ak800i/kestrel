@@ -1,0 +1,135 @@
+package dev.kestrel.conversation.transcript
+
+import dev.kestrel.agent.EndReason
+import dev.kestrel.agent.transcript.CallStatus
+import dev.kestrel.agent.transcript.InputPart
+import dev.kestrel.agent.transcript.InputPartKind
+import dev.kestrel.agent.transcript.MessageKind
+import dev.kestrel.agent.transcript.RunCause
+import dev.kestrel.agent.transcript.RunKind
+import dev.kestrel.agent.transcript.TokenUsage
+import dev.kestrel.agent.transcript.TurnEvent
+import dev.kestrel.conversation.model.InputChannel
+import kotlinx.serialization.json.Json
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.ByteArrayOutputStream
+import java.util.Random
+import java.util.zip.Deflater
+
+/** The transcript's stored form and its bounds (spec 22.2.3; plan 8A). */
+class TranscriptCodecTest {
+    private val run = "0123456789abcdef0123456789abcdef"
+
+    private fun result(body: String) = TranscriptEvent.Run(
+        TurnEvent.ResultSent(run, "call-1", 1, 1, "tap", CallStatus.DONE, "Result (step 1): tapped \"Send\" (Button) → another screen.", body, screenshot = false, actionMillis = 120),
+    )
+
+    @Test
+    fun everyKindReadsBackFromItsDetailsAndItsSummaryHoldsWhatARowShows() {
+        val events = listOf(
+            TranscriptEvent.OwnerLine(OwnerLineKind.REQUEST, "Пошаљи Мили поруку", InputChannel.VOICE),
+            TranscriptEvent.KestrelLine(KestrelLineKind.SAID, "On it."),
+            TranscriptEvent.Run(TurnEvent.RunStarted(run, RunKind.AGENT, RunCause.RESUME_RESTART, "Copilot", "light", "versatile")),
+            TranscriptEvent.Run(TurnEvent.RunInput(run, listOf(InputPart(InputPartKind.TASK, "The owner's task: \"x\""), InputPart(InputPartKind.FIRST_OBSERVATION, "Observation 1")))),
+            result("Observation 2 · App: Viber"),
+            TranscriptEvent.Run(TurnEvent.RunEnded(run, EndReason.FINISHED, handedToAgent = false, requests = 2, steps = 1, millis = 3_000, credits = 0.2, usage = TokenUsage.NONE)),
+        )
+
+        for (event in events) {
+            val encoded = TranscriptCodec.encode(event)
+            val decoded = TranscriptCodec.details(encoded.details)!!
+            assertEquals(event, decoded.event)
+            assertEquals(0, decoded.cut)
+        }
+        val started = TranscriptCodec.summary(TranscriptCodec.encode(events[2]).summary)!!
+        assertEquals(RunKind.AGENT to RunCause.RESUME_RESTART, started.runKind to started.cause)
+        val sent = TranscriptCodec.summary(TranscriptCodec.encode(events[4]).summary)!!
+        assertEquals(listOf("tap", "call-1"), listOf(sent.tool, sent.call))
+        assertEquals(CallStatus.DONE, sent.status)
+        assertEquals("Result (step 1): tapped \"Send\" (Button) → another screen.", sent.text)
+        assertEquals(120L, sent.millis)
+    }
+
+    // Spec 22.2.3: at most 256 KB of details and 64 KB compressed; the longest text is halved until both hold.
+    @Test
+    fun anEventPastEitherBoundHasItsLongestTextCutAndCountsWhatWasLeftOut() {
+        val long = "Observation 2\n" + "[1] Text \"Hello\" @top\n".repeat(20_000)
+        val random = Random(1)
+        val incompressible = String(CharArray(200_000) { 'a' + random.nextInt(26) })
+
+        for (body in listOf(long, incompressible)) {
+            val encoded = TranscriptCodec.encode(result(body))
+            val decoded = TranscriptCodec.details(encoded.details)!!
+            val kept = ((decoded.event as TranscriptEvent.Run).event as TurnEvent.ResultSent).body!!
+
+            assertTrue(encoded.details.size <= TranscriptCodec.COMPRESSED_BYTES)
+            assertTrue(body.startsWith(kept))
+            assertEquals(body.length - kept.length, decoded.cut)
+            assertEquals(decoded.cut, TranscriptCodec.summary(encoded.summary)!!.cut)
+        }
+    }
+
+    // Spec 22.2.3: the reader stops inflating at 256 KB, so no stored row can expand without limit.
+    @Test
+    fun theReaderStopsInflatingAtTheBoundAndDamagedDetailsAreUnreadable() {
+        val huge = ByteArray(TranscriptCodec.DETAILS_BYTES + 1) { ' '.code.toByte() }
+        val deflater = Deflater()
+        deflater.setInput(huge)
+        deflater.finish()
+        val bomb = ByteArrayOutputStream().apply {
+            val buffer = ByteArray(8192)
+            while (!deflater.finished()) write(buffer, 0, deflater.deflate(buffer))
+        }.toByteArray()
+        deflater.end()
+
+        assertNull(TranscriptCodec.details(bomb))
+        assertNull(TranscriptCodec.details(byteArrayOf(1, 2, 3)))
+    }
+
+    // A summary's text has at most SUMMARY_TEXT characters, the "…" of its cut included, and a text that fits is whole.
+    @Test
+    fun aSummaryCutsItsTextAndOneThatDoesNotDecodeIsNone() {
+        val summary = TranscriptCodec.summary(TranscriptCodec.encode(TranscriptEvent.KestrelLine(KestrelLineKind.SAID, "x".repeat(5_000))).summary)!!
+        val fits = "y".repeat(TranscriptCodec.SUMMARY_TEXT)
+
+        assertEquals(TranscriptCodec.SUMMARY_TEXT, summary.text!!.length)
+        assertTrue(summary.text.endsWith("…"))
+        assertEquals(fits, TranscriptCodec.summary(TranscriptCodec.encode(TranscriptEvent.KestrelLine(KestrelLineKind.SAID, fits)).summary)!!.text)
+        assertNull(TranscriptCodec.summary("not json".encodeToByteArray()))
+    }
+
+    // Plan 8A: the lines and the summary store every kind by a fixed word of its own, never by its name in the code.
+    @Test
+    fun theLinesAndTheSummaryStoreTheirKindsByFixedWords() {
+        val json = Json { encodeDefaults = true }
+        assertEquals(
+            """{"type":"owner-line","line":"too-late","text":"x","channel":"voice"}""",
+            json.encodeToString(TranscriptEvent.serializer(), TranscriptEvent.OwnerLine(OwnerLineKind.TOO_LATE, "x", InputChannel.VOICE)),
+        )
+        assertEquals(listOf("request", "answered", "steered", "continued", "too-late"), OwnerLineKind.entries.map { it.wire })
+        assertEquals(listOf("said", "asked", "note", "answer"), KestrelLineKind.entries.map { it.wire })
+        val ended = TurnSummary.of(TranscriptEvent.Run(TurnEvent.RunEnded(run, EndReason.FAILED_BY_MODEL, false, 1, 1, 10, 0.0, TokenUsage.NONE)), cut = 0)
+        assertTrue(json.encodeToString(TurnSummary.serializer(), ended).contains(""""end":"failed-by-model""""))
+        val reprompt = TurnSummary.of(TranscriptEvent.Run(TurnEvent.MessageSent(run, 1, MessageKind.REPROMPT, "x")), cut = 0)
+        assertEquals("reprompt", reprompt.text)
+    }
+
+    // Plan 8A: an event that no halving can bring within its bounds keeps its summary, and its details say only that they
+    // were too large, so that it never costs the events of its batch.
+    @Test
+    fun anEventThatCannotBeCutKeepsItsSummaryAndItsDetailsSayTheyWereTooLarge() {
+        val random = Random(2)
+        val parts = List(20_000) { InputPart(InputPartKind.FACTS, String(CharArray(50) { 'a' + random.nextInt(26) })) }
+        val input = TranscriptEvent.Run(TurnEvent.RunInput("run-1", parts))
+
+        val encoded = TranscriptCodec.encode(input)
+
+        assertTrue(encoded.details.size <= TranscriptCodec.COMPRESSED_BYTES)
+        val decoded = TranscriptCodec.details(encoded.details)!!
+        assertNull(decoded.event)
+        assertEquals(TurnSummary.of(input, decoded.cut), TranscriptCodec.summary(encoded.summary))
+    }
+}

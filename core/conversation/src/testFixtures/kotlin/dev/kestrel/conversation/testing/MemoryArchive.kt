@@ -26,6 +26,10 @@ import kotlinx.coroutines.CompletableDeferred
  *
  * After every write that stores shards, it checks what the store's design rests on (design 9.2): the shards decode, their
  * stamp is the table's, and no open row is in them; a write that breaks it fails the test.
+ *
+ * [transcript] is the transcript's table beside it (plan 8A): every deletion of a row, by a write, the purge, "Delete all
+ * past conversations" or "delete history", deletes the row's events, as the table's foreign key does, and a write that
+ * stores a row again keeps them, as Room's upsert does.
  */
 class MemoryArchive : RecordArchive {
     val rows = LinkedHashMap<String, ArchiveRow>()
@@ -42,6 +46,7 @@ class MemoryArchive : RecordArchive {
     var readGate: CompletableDeferred<Unit>? = null
     var keyErased = false
     var keyKept = false
+    val transcript = MemoryTranscript { rows.keys.toSet() }
 
     override suspend fun readOpen(): ArchiveEntry? {
         calls += "readOpen"
@@ -82,7 +87,10 @@ class MemoryArchive : RecordArchive {
         for (id in change.deleted) remove(id)
         for (row in change.rows) {
             if (row.header.open) closeOthers(row.header.id)
-            remove(row.header.id)
+            // A stored row replaces its earlier version, as Room's upsert does, so its events stay (plan 8A).
+            rows.remove(row.header.id)
+            unreadable.remove(row.header.id)
+            unknown.remove(row.header.id)
             rows[row.header.id] = row
         }
     }
@@ -103,6 +111,7 @@ class MemoryArchive : RecordArchive {
         rows.clear()
         unreadable.clear()
         unknown.clear()
+        transcript.clear()
         if (keyKept) {
             ArchiveErasure.KEY_KEPT
         } else {
@@ -162,10 +171,12 @@ class MemoryArchive : RecordArchive {
         rows.replaceAll { other, row -> if (other != id && row.header.open) ArchiveRow(row.header.copy(open = false), row.payload) else row }
     }
 
+    // A deleted row takes its events, as the table's foreign key does (plan 8A).
     private fun remove(id: String) {
         rows.remove(id)
         unreadable.remove(id)
         unknown.remove(id)
+        transcript.removeConversation(id)
     }
 
     override fun toString(): String = "MemoryArchive(rows=${rows.size}, shards=${shards.size})"
