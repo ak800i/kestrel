@@ -11,8 +11,22 @@ import dev.kestrel.agent.goal.Steer
 import dev.kestrel.agent.memory.MemoryContext
 import dev.kestrel.agent.observe.Quoting
 import dev.kestrel.agent.observe.WrittenBy
+import dev.kestrel.agent.transcript.InputPart
+import dev.kestrel.agent.transcript.InputPartKind
+import dev.kestrel.agent.transcript.TurnEvent
 import dev.kestrel.safety.Redactor
 import dev.kestrel.safety.TaskAllowance
+
+/**
+ * A run's context in its parts, each as it entered the run (spec 22.2.1; plan 8A): the test-mode note, the records
+ * block, the memory's facts and its route notes. [text] is the request's context, the parts in their order apart by
+ * [TurnEvent.RunInput.CONTEXT_SEPARATOR], so that the run's input gives it back.
+ */
+internal class RunContext(val parts: List<InputPart>) {
+    val text: Redacted = Redacted.kestrel(parts.joinToString(TurnEvent.RunInput.CONTEXT_SEPARATOR) { it.text })
+
+    override fun toString(): String = "RunContext(parts=${parts.map { it.kind }})"
+}
 
 /**
  * A run's own texts, which never change within the run (design D3 of sub-project 5; design 8.4 and 8.5 of sub-project
@@ -31,9 +45,14 @@ internal object TaskText {
      * `TaskMemory` redacted and marked already; null when there is none. It never names the owner's agent-free apps
      * (review B M6 of sub-project 5).
      */
-    fun context(task: TaskRequest, testMode: Boolean, memory: MemoryContext?, redactor: Redactor): Redacted? {
-        val parts = listOfNotNull(TEST_MODE_NOTE.takeIf { testMode }, task.conversation?.text, memory?.facts?.let(redactor::redact), memory?.notes?.text)
-        return parts.takeIf { it.isNotEmpty() }?.let { Redacted.kestrel(it.joinToString("\n\n")) }
+    fun context(task: TaskRequest, testMode: Boolean, memory: MemoryContext?, redactor: Redactor): RunContext? {
+        val parts = listOfNotNull(
+            TEST_MODE_NOTE.takeIf { testMode }?.let { InputPart(InputPartKind.TEST_MODE, it) },
+            task.conversation?.let { InputPart(InputPartKind.RECORDS, it.text) },
+            memory?.facts?.let { InputPart(InputPartKind.FACTS, redactor.redact(it)) },
+            memory?.notes?.let { InputPart(InputPartKind.ROUTE_NOTES, it.text) },
+        )
+        return parts.takeIf { it.isNotEmpty() }?.let(::RunContext)
     }
 
     /**

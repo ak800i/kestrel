@@ -263,12 +263,12 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         val message = TaskText.message(task, request, today(), safety.allowance, routineNote, quoting)
         // The records block's quoted texts, the route notes' and a resumed goal's are texts that the model reads, as a screen is.
         safety = safety.withRead(task.conversationQuoted)
-        shared?.let { sent(it.text) }
+        shared?.let { sent(it.text.text) }
         sent(message.text)
         conversation = Conversation(
             system = if (quoting.marked) SystemPrompt.MARKED else SystemPrompt.TEXT,
             tools = Tools.ALL,
-            context = shared,
+            context = shared?.text,
             task = message,
             first = observation,
             taskId = task.id,
