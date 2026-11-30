@@ -19,6 +19,7 @@ import dev.kestrel.app.orchestrator.OfferNote
 import dev.kestrel.app.orchestrator.OfferRules
 import dev.kestrel.app.screen.ScreenServiceRule
 import dev.kestrel.app.screen.TestFinger
+import dev.kestrel.app.voice.OfferTests
 import dev.kestrel.app.voice.VoiceTests
 import dev.kestrel.commands.Outcome
 import dev.kestrel.safety.SensitiveKind
@@ -77,6 +78,7 @@ class OfferCommandsTest {
             Thread.sleep(3_000)
             assertEquals("A request left the phone while the offer stood", 0, networkEntries())
             assertEquals("The offer started a command", before, graph.conversations.view.value.command)
+            assertNoModelRequest(model)
 
             CommandTests.send("Kestrel, yes")
 
@@ -96,6 +98,7 @@ class OfferCommandsTest {
         try {
             val before = graph.conversations.view.value.command
             offer()
+            assertNoModelRequest(model)
 
             press(CardChoice.Ask)
 
@@ -119,13 +122,13 @@ class OfferCommandsTest {
 
         CommandTests.send("yes")
 
-        check(VoiceTests.waitUntil(2_000) { screen.session.feedbackText?.startsWith("Say 'Kestrel, yes' or tap Ask.") == true }) {
+        check(VoiceTests.waitUntil(2_000) { screen.session.feedbackText?.startsWith(OfferTests.NEEDS_NAME_BAR) == true }) {
             "The bar did not ask for the name"
         }
         assertNotNull("The unnamed yes ended the offer", graph.listening.state.value.offer)
         check(VoiceTests.waitUntil(12_000) { graph.listening.state.value.offer == null }) { "The offer did not time out" }
         val stood = SystemClock.uptimeMillis() - seen
-        assertTrue("The offer stood $stood ms after it was seen, past its deadline", stood <= OfferRules.MILLIS + DEADLINE_SLACK_MILLIS)
+        assertTrue("The offer stood $stood ms after it was seen, past its deadline", stood <= OfferRules.MILLIS + OfferTests.DEADLINE_SLACK_MILLIS)
         val view = graph.conversations.view.value
         assertNull("A conversation opened", view.id)
         assertEquals("A command started", before, view.command)
@@ -191,17 +194,13 @@ class OfferCommandsTest {
     }
 
     // A sensitive field with the focus and the keyboard hidden, with dictation off for it, keeps the offer back by
-    // privateInput alone, and the bar shows no heard words. Kestrel's focus() is null while what has the focus is
-    // unknown, which no check below takes for a known focus.
+    // privateInput alone, and the bar shows no heard words. The same fixture's plain Name field, in the same state, gives
+    // the offer (aFieldThatBecomesAPasswordFieldOrGetsTheFocusEndsTheOfferAndItsWordsGo), so only the kind of the field
+    // keeps it back here.
     @Test
     fun aSensitiveFieldWithTheFocusAndTheKeyboardHiddenGivesNoOffer() {
         for ((field, kind) in listOf("password" to SensitiveKind.PASSWORD, "card" to SensitiveKind.CREDENTIAL, "secret" to SensitiveKind.DATA_SENSITIVE)) {
-            screen.open("SensitiveActivity", "Sensitive fixture", "--es focus $field")
-            check(VoiceTests.waitUntil(5_000) { graph.commands.focus()?.privateInput == kind }) { "Kestrel did not see the $field field" }
-            CommandTests.say("stop editing")
-            check(VoiceTests.waitUntil(5_000) { graph.commands.focus().let { it != null && !it.dictating && !it.typing && it.privateInput == kind } }) {
-                "The $field field is not focused with dictation off and the keyboard hidden"
-            }
+            focusWithDictationOff(field, kind)
 
             assertEquals(field, Outcome.IGNORED, CommandTests.say(PHRASE).outcome)
             Thread.sleep(1_000)
@@ -211,30 +210,43 @@ class OfferCommandsTest {
         }
     }
 
+    // A field that turns sensitive while an offer waits ends it. The Name field has the focus with dictation off and
+    // the keyboard hidden, and the offer shows there; the change then makes it a password field and nothing else, so
+    // that the sensitive field is the one exclusion that becomes true. A field that gets the focus with the keyboard
+    // ends the offer too.
     @Test
     fun aFieldThatBecomesAPasswordFieldOrGetsTheFocusEndsTheOfferAndItsWordsGo() {
-        for (change in listOf("password", "focus")) {
-            screen.open("SensitiveActivity", "Sensitive fixture")
-            offer(stage = false)
-
-            screen.shell("am broadcast -a dev.kestrel.testapp.SENSITIVE -p ${ScreenServiceRule.FIXTURES} --es change $change")
-
-            check(VoiceTests.waitUntil(5_000) { graph.listening.state.value.offer == null }) { "The $change did not end the offer" }
-            check(VoiceTests.waitUntil(3_000) { !screen.showsWindow(CARD_TITLE) }) { "The card stayed after the $change" }
-            assertFalse(change, screen.session.feedbackText.orEmpty().contains("Turkish"))
+        focusWithDictationOff("name", null)
+        offer(stage = false)
+        change("password")
+        check(VoiceTests.waitUntil(5_000) { graph.commands.focus().let { it != null && !it.dictating && !it.typing && it.privateInput == SensitiveKind.PASSWORD } }) {
+            "The Name field is not a password field with dictation off and the keyboard hidden after the change"
         }
+
+        screen.open("SensitiveActivity", "Sensitive fixture")
+        offer(stage = false)
+        change("focus")
+
         awaitNote(OfferNote.ENDED, 2)
     }
 
+    // An agent-free app that comes to the front ends the offer, and only because it is agent-free: with the list as it
+    // was, the same change of the app in front keeps the offer standing.
     @Test
     fun anAgentFreeAppThatComesToTheFrontEndsTheOffer() {
         val stored = runBlocking { graph.settings.get(SettingKeys.AGENT_FREE_APPS) }
         try {
-            screen.shell("am start -W -a android.settings.SETTINGS")
-            check(VoiceTests.waitUntil(5_000) { graph.commands.focus()?.front == SETTINGS }) { "Settings did not come to the front" }
+            check(!graph.listening.state.value.agentFree.isAgentFree(ScreenServiceRule.FIXTURES)) { "The fixture app is agent-free already" }
+            offerWithSettingsInFront()
+            val shown = checkNotNull(graph.listening.state.value.offer).number
+            fixtureToTheFront()
+            assertEquals("A change to an app that is not agent-free ended the offer", shown, graph.listening.state.value.offer?.number)
+            check(VoiceTests.waitUntil(12_000) { graph.listening.state.value.offer == null }) { "The offer did not time out" }
+            awaitNote(OfferNote.TIMED_OUT)
+
             runBlocking { graph.settings.set(SettingKeys.AGENT_FREE_APPS, stored.copy(added = stored.added + ScreenServiceRule.FIXTURES)) }
             check(VoiceTests.waitUntil(5_000) { graph.listening.state.value.agentFree.isAgentFree(ScreenServiceRule.FIXTURES) }) { "The list did not reach the rules" }
-            offer(stage = false)
+            offerWithSettingsInFront()
 
             screen.open("CommandsActivity", "Commands fixture")
 
@@ -261,6 +273,7 @@ class OfferCommandsTest {
             }
             assertNotNull("The named yes ended the offer", graph.listening.state.value.offer)
             assertEquals("The named yes started a command", before, graph.conversations.view.value.command)
+            assertNoModelRequest(model)
             press(CardChoice.Ask)
 
             assertGoalWithThePhrase(before, model)
@@ -300,6 +313,46 @@ class OfferCommandsTest {
         TestFinger(screen.automation).use { finger -> runBlocking { finger.tap(metrics.widthPixels / 2, metrics.heightPixels / 3) } }
     }
 
+    // Opens the sensitive fixture with [field] focused, stops dictation for it, and waits until Kestrel reads that field
+    // as focused, of [kind] (null: a plain field), with dictation off and the keyboard hidden. `focus()` is null while
+    // Kestrel cannot read the focus; the checks below require a focus that it read.
+    private fun focusWithDictationOff(field: String, kind: SensitiveKind?) {
+        screen.open("SensitiveActivity", "Sensitive fixture", "--es focus $field")
+        if (kind == null) {
+            screen.awaitFocus("sensitive_$field")
+        } else {
+            check(VoiceTests.waitUntil(5_000) { graph.commands.focus()?.privateInput == kind }) { "Kestrel did not see the $field field" }
+        }
+        CommandTests.say("stop editing")
+        check(VoiceTests.waitUntil(5_000) { graph.commands.focus().let { it != null && !it.dictating && !it.typing && it.privateInput == kind } }) {
+            "The $field field is not focused with dictation off and the keyboard hidden"
+        }
+    }
+
+    // Sends the sensitive fixture's [change] while an offer stands, and waits until the offer, its card and its words on
+    // the bar have gone.
+    private fun change(change: String) {
+        screen.shell("am broadcast -a dev.kestrel.testapp.SENSITIVE -p ${ScreenServiceRule.FIXTURES} --es change $change")
+        check(VoiceTests.waitUntil(5_000) { graph.listening.state.value.offer == null }) { "The $change did not end the offer" }
+        check(VoiceTests.waitUntil(3_000) { !screen.showsWindow(CARD_TITLE) }) { "The card stayed after the $change" }
+        assertFalse(change, screen.session.feedbackText.orEmpty().contains("Turkish"))
+    }
+
+    // Brings Android's Settings, which is not agent-free, to the front, and makes the offer show there.
+    private fun offerWithSettingsInFront() {
+        screen.shell("am start -W -a android.settings.SETTINGS")
+        check(VoiceTests.waitUntil(5_000) { graph.commands.focus()?.front == SETTINGS }) { "Settings did not come to the front" }
+        offer(stage = false)
+    }
+
+    // Brings the commands fixture to the front, and waits until Kestrel reads it in front and the settled screen that
+    // follows has reached the rules.
+    private fun fixtureToTheFront() {
+        screen.open("CommandsActivity", "Commands fixture")
+        check(VoiceTests.waitUntil(5_000) { graph.commands.focus()?.front == ScreenServiceRule.FIXTURES }) { "The fixture did not come to the front" }
+        Thread.sleep(SETTLE_MILLIS)
+    }
+
     private fun assertGoalWithThePhrase(before: Int, model: ScriptedModel) {
         check(VoiceTests.waitUntil(5_000) { graph.conversations.view.value.command > before }) { "No goal started" }
         val ended = AgentTests.ended(graph.conversations.view.value.command)
@@ -314,10 +367,12 @@ class OfferCommandsTest {
         assertEquals(0, newNotes(OfferNote.SHOWN))
     }
 
-    // The network log's entries since this test started: none may come while an offer stands.
-    private fun networkEntries(): Int = runBlocking { graph.logs.network() }.count { it.timestampMillis >= started }
+    // The ScriptedModel's runs never go through the network log, so the model's own requests show that no round ran.
+    private fun assertNoModelRequest(model: ScriptedModel) = assertTrue("The model got a request before the acceptance", model.requests.isEmpty())
 
-    private fun newNotes(note: OfferNote): Int = runBlocking { graph.logs.activity() }.count { it.timestampMillis >= started && it.event.text == note.text }
+    private fun networkEntries(): Int = OfferTests.networkEntries(started)
+
+    private fun newNotes(note: OfferNote): Int = OfferTests.notes(note, started)
 
     private fun awaitNote(note: OfferNote, count: Int = 1) =
         check(VoiceTests.waitUntil(5_000) { newNotes(note) == count }) { "The activity log has ${newNotes(note)} new '${note.text}', not $count" }
@@ -326,7 +381,8 @@ class OfferCommandsTest {
         const val PHRASE = "Open Gmail and find emails from Turkish Airlines"
         const val SETTINGS = "com.android.settings"
 
-        // How much later than its deadline the test may see an offer end: the polls of waitUntil and the step to the state.
-        const val DEADLINE_SLACK_MILLIS = 1_500L
+        // How long after Kestrel read a new screen the test waits for the settled screen's event to reach the rules: the
+        // session reports it right after the snapshot that the read came from, and the Orchestrator handles it at once.
+        const val SETTLE_MILLIS = 1_000L
     }
 }

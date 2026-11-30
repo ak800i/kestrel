@@ -22,8 +22,9 @@ import android.widget.TextView
  * (from Android 14), and a Password field. A focusable Start button takes the first focus, so that no field has it, and
  * the keyboard stays hidden until a field asks for it. Started with `--es focus name|card|secret|password`, that field
  * takes the focus with the keyboard hidden. While the page is open, the broadcast [ACTION] with `--es change password`
- * turns the Name field into a password field and gives it the focus with the keyboard hidden, and with `--es change
- * focus` gives the Name field the focus and shows the keyboard. The status line says what changed.
+ * turns the Name field into a password field and changes nothing else, so that the focus and the keyboard stay as they
+ * were, and with `--es change focus` gives the Name field the focus and shows the keyboard. The status line says what
+ * changed.
  */
 class SensitiveActivity : Activity() {
     private lateinit var status: TextView
@@ -69,8 +70,6 @@ class SensitiveActivity : Activity() {
         when (what) {
             "password" -> {
                 name.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-                name.requestFocus()
-                keyboard.hideSoftInputFromWindow(name.windowToken, 0)
                 status.text = "Name is a password field"
             }
             "focus" -> {
