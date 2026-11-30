@@ -28,10 +28,10 @@ internal class EditingState {
         return field?.takeIf { stopped == null }
     }
 
-    /** Whether dictation types into the field of [snapshot], as [dictating] decides, without changing anything. */
-    fun dictates(snapshot: ScreenSnapshot): Boolean {
-        val field = TextFields.focused(snapshot) ?: return false
-        return stopped == null || !stoppedFor(field)
+    /** The field that dictation types into in [snapshot], as [dictating] decides, without changing anything. */
+    fun dictatingField(snapshot: ScreenSnapshot): ScreenElement? {
+        val field = TextFields.focused(snapshot) ?: return null
+        return field.takeIf { stopped == null || !stoppedFor(it) }
     }
 
     private fun stoppedFor(field: ScreenElement): Boolean {

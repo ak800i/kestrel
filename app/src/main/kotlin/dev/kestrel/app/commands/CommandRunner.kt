@@ -24,10 +24,11 @@ internal interface CommandRunner {
     fun privateInput(): Boolean
 
     /**
-     * Whether dictation types into the focused field (design spec, sections 9.5 and 9.7), from the newest snapshot, as
-     * [privateInput] reads it; the routing of each transcript reads it, and it makes no binder call.
+     * Whether dictation would type [spoken] into the focused field (design spec, sections 9.5 and 9.7), by the rule by
+     * which it types, from the newest snapshot, as [privateInput] reads it; the routing of each transcript reads it, and
+     * it makes no binder call.
      */
-    fun dictating(): Boolean
+    fun dictates(spoken: String): Boolean
 }
 
 /** How a running command talks to the owner (design spec, section 7.3). */
@@ -71,8 +72,8 @@ internal interface CommandPart {
     /** Whether a password field has the focus, as [CommandRunner.privateInput] asks; it makes no binder call. */
     fun privateInput(): Boolean = false
 
-    /** Whether dictation types into the focused field, as [CommandRunner.dictating] asks; only the text part knows. */
-    fun dictating(): Boolean = false
+    /** Whether dictation would type [spoken], as [CommandRunner.dictates] asks; only the text part knows. */
+    fun dictates(spoken: String): Boolean = false
 }
 
 /**

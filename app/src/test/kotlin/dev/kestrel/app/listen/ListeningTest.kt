@@ -3663,7 +3663,7 @@ class ListeningTest {
 
         override fun privateInput() = password
 
-        override fun dictating() = dictating
+        override fun dictates(spoken: String) = dictating
     }
 
     private inner class FakeSessions : VoiceSessions {

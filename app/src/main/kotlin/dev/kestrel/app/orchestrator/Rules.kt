@@ -658,14 +658,15 @@ data class Step(val state: State, val effects: List<Effect> = emptyList())
 /** Every transition of the Orchestrator, in one place (design spec, section 7.3). */
 object Rules {
     /**
-     * The step for [event] in [state]. [dictating]: dictation types into the focused field as the Orchestrator handles
-     * [event], as the instant commands' text part reads it from the newest snapshot; the routing of a transcript reads it
-     * (section 9.5), so that the Rules keep no copy of the executor's state.
+     * The step for [event] in [state]. [dictates] says whether dictation would type the words that it gets into the
+     * focused field as the Orchestrator handles [event], by the rule by which the instant commands' text part types, from
+     * the newest snapshot; the routing of a transcript reads it (section 9.5), so that the Rules keep no copy of the
+     * executor's state.
      */
-    fun next(state: State, event: Event, dictating: Boolean = false): Step =
+    fun next(state: State, event: Event, dictates: (String) -> Boolean = { false }): Step =
         countStops(
             event,
-            switchVoices(state, silenceTimer(state, event, endLateAnswers(endFollowUp(state, withoutFollowUp(state, react(state, event, dictating)))))),
+            switchVoices(state, silenceTimer(state, event, endLateAnswers(endFollowUp(state, withoutFollowUp(state, react(state, event, dictates)))))),
         )
 
     // Plan 7F: turning Kestrel on or off is a switch of voice, never the owner's Stop. Turning off ends the session's speech
@@ -698,10 +699,10 @@ object Rules {
     private val NO_FILLERS =
         setOf("oh", "wait", "please", "now", "ok", "okay", "hey", "just", "not", "thanks", "thank", "you", "dont")
 
-    private fun react(state: State, event: Event, dictating: Boolean): Step =
-        if (state.work == Work.RUNNING_COMMAND) duringCommand(state, event, dictating) else withoutCommand(state, event, dictating)
+    private fun react(state: State, event: Event, dictates: (String) -> Boolean): Step =
+        if (state.work == Work.RUNNING_COMMAND) duringCommand(state, event, dictates) else withoutCommand(state, event, dictates)
 
-    private fun withoutCommand(state: State, event: Event, dictating: Boolean): Step = when (event) {
+    private fun withoutCommand(state: State, event: Event, dictates: (String) -> Boolean): Step = when (event) {
         Event.Toggle -> when {
             state.inCall -> afterCall(state, if (state.beforeCall == Mode.LISTENING) Mode.PAUSED else Mode.LISTENING)
             else -> switch(state, if (state.mode == Mode.LISTENING) Mode.PAUSED else Mode.LISTENING)
@@ -720,7 +721,7 @@ object Rules {
             else -> Step(state)
         }
         Event.TurnOff -> if (state.mode == Mode.OFF) Step(state) else turnOff(state)
-        is Event.Heard -> heard(state, event, dictating)
+        is Event.Heard -> heard(state, event, dictates)
         // The owner has started to answer "Yes?" or the conversation's question, so the wait lasts until the answer has
         // been transcribed.
         Event.Speaking -> when {
@@ -789,7 +790,7 @@ object Rules {
         is Event.ScreenHeld -> if (event.command == null && state.mode != Mode.OFF) Step(state, listOf(Effect.Show(Feedback.GoalBusy))) else Step(state)
     }
 
-    private fun heard(state: State, event: Event.Heard, dictating: Boolean): Step {
+    private fun heard(state: State, event: Event.Heard, dictates: (String) -> Boolean): Step {
         if (state.mode == Mode.OFF) return Step(state)
         if (state.inCall) return callCommand(state, event)
         val awaiting = state.work == Work.AWAITING_TASK
@@ -807,12 +808,12 @@ object Rules {
         // only the requests that stop something count, because nothing may start (section 14.4); a "Stop." before the
         // name still stops the goal or Kestrel's own request.
         if (!counted.screenOn && !stopsSomething(request)) return if (stopsFirst) stopWork(counted, event, shown) else Step(counted)
-        if (stopsFirst) return stopFirst(counted, request, event, dictating, shown, event.spokeAt)
+        if (stopsFirst) return stopFirst(counted, request, event, dictates, shown, event.spokeAt)
         return when (counted.work) {
             // Every utterance in the follow-up window is a command, and Kestrel's own requests keep their meaning; the
             // instant commands' parser is not asked (design 6.6 of sub-project 7).
             Work.AWAITING_TASK, Work.FOLLOWING_UP -> whileAwaitingTask(counted, request, event, shown)
-            Work.IDLE -> idle(counted, request, event, dictating, shown, event.spokeAt)
+            Work.IDLE -> idle(counted, request, event, dictates, shown, event.spokeAt)
             // duringCommand() reads the transcripts of a running command.
             Work.RUNNING_COMMAND -> Step(counted)
         }
@@ -852,9 +853,9 @@ object Rules {
     // the stop alone would, and the request then counts as it does without them, so that the stop is never lost: the
     // conversation takes a command or Kestrel's own request after the stop, and the settings open. "Stop" and "turn off"
     // after the name keep their own rules. The transcript shows once, before the stop.
-    private fun stopFirst(state: State, request: Request, event: Event.Heard, dictating: Boolean, shown: Effect, spokeAt: Long?): Step {
+    private fun stopFirst(state: State, request: Request, event: Event.Heard, dictates: (String) -> Boolean, shown: Effect, spokeAt: Long?): Step {
         val stopped = stopWork(state, event, shown)
-        val after = whileIdle(stopped.state, request, event, dictating, shown, spokeAt)
+        val after = whileIdle(stopped.state, request, event, dictates, shown, spokeAt)
         return Step(after.state, stopped.effects + after.effects.filter { it !== shown })
     }
 
@@ -941,20 +942,20 @@ object Rules {
     // only what stops it or reaches it after the name, and "stop" and "cancel" stop whatever else is stoppable: a goal
     // that waits for the owner's hand or return, or Kestrel's own request that runs; then the instant commands work
     // (design D2 of sub-project 5; design 5.5 and 6.4 of sub-project 7).
-    private fun idle(state: State, request: Request, event: Event.Heard, dictating: Boolean, shown: Effect, spokeAt: Long? = null): Step {
+    private fun idle(state: State, request: Request, event: Event.Heard, dictates: (String) -> Boolean, shown: Effect, spokeAt: Long? = null): Step {
         val question = state.openQuestion
         return when {
-            stopsWorkFirst(state, request, event) -> stopFirst(state, request, event, dictating, shown, spokeAt)
+            stopsWorkFirst(state, request, event) -> stopFirst(state, request, event, dictates, shown, spokeAt)
             question != null -> answering(state, question, request, event, shown)
             state.goalWorks -> whileGoalWorks(state, request, event, shown)
             state.stoppable && request is Request.Stop -> stopWork(state, event, shown)
-            else -> whileIdle(state, request, event, dictating, shown, spokeAt)
+            else -> whileIdle(state, request, event, dictates, shown, spokeAt)
         }
     }
 
     // A near miss of "Kestrel, wake up" while Kestrel is paused starts nothing: the owner meant to wake Kestrel up (plan 4E).
     // A command and Kestrel's own requests go to the conversation (design 5.5 of sub-project 7).
-    private fun whileIdle(state: State, request: Request, event: Event.Heard, dictating: Boolean, shown: Effect, spokeAt: Long? = null): Step = when (request) {
+    private fun whileIdle(state: State, request: Request, event: Event.Heard, dictates: (String) -> Boolean, shown: Effect, spokeAt: Long? = null): Step = when (request) {
         is Request.Task ->
             if (request.nearWakeUp && state.mode == Mode.PAUSED) Step(state, listOf(shown)) else converse(state, InputIntent.Command(request.text), event, shown)
         Request.Name -> askForTask(state, shown)
@@ -967,9 +968,9 @@ object Rules {
             // a button.
             Step(state, listOfNotNull(shown, Effect.StopSaying.takeIf { state.speaking }))
         } else {
-            command(state, event.text.trim(), dictating, shown, spokeAt)
+            command(state, event.text.trim(), dictates(event.text.trim()), shown, spokeAt)
         }
-        is Request.Other -> command(state, request.text, dictating, shown, spokeAt)
+        is Request.Other -> command(state, request.text, dictates(request.text), shown, spokeAt)
         // Requests.read never returns a call command; only readCall does.
         is Request.Call -> Step(state)
         else -> Requests.intent(request)?.let { converse(state, it, event, shown) } ?: Step(state)
@@ -1016,8 +1017,8 @@ object Rules {
 
     // Section 7.3: while an instant command runs. A step that leaves RUNNING_COMMAND other than through the command's own
     // end goes through leaveCommand(), which cancels the command's job first.
-    private fun duringCommand(state: State, event: Event, dictating: Boolean): Step = when (event) {
-        is Event.CommandEnded -> if (event.command == state.command) commandEnded(state, event.result, dictating) else Step(state)
+    private fun duringCommand(state: State, event: Event, dictates: (String) -> Boolean): Step = when (event) {
+        is Event.CommandEnded -> if (event.command == state.command) commandEnded(state, event.result, dictates) else Step(state)
         is Event.CommandAsks -> if (event.command == state.command) ask(state, event.question) else Step(state)
         is Event.CommandSays -> if (event.command == state.command) {
             say(state, Reply.Command(event.command, event.text), Effect.Show(Feedback.CommandText(event.text)))
@@ -1027,8 +1028,8 @@ object Rules {
         is Event.CommandCounts -> if (event.command == state.command) Step(state.copy(counting = event.counting)) else Step(state)
         // The command's own question ends with its wait; the conversation's question, which may wait beside it, ends as it
         // would without a command, on the same latest wait, and the command goes on (whole-plan review of plan 7D, M2).
-        is Event.AnswerWaitEnded -> keepOrLeave(state, event, dictating).then { commandWaitEnded(it, event.wait) }
-        is Event.Heard -> heardDuringCommand(state, event, dictating)
+        is Event.AnswerWaitEnded -> keepOrLeave(state, event, dictates).then { commandWaitEnded(it, event.wait) }
+        is Event.Heard -> heardDuringCommand(state, event, dictates)
         // A goal's round needs the screen (ScreenTurns): the conversation's work goes first, as for "stop".
         is Event.ScreenWanted -> if (event.command == state.command) cancelCommand(state) else Step(state)
         // A goal's round held the screen, so the command never started: it ends at once, as any command does while the
@@ -1036,47 +1037,47 @@ object Rules {
         is Event.ScreenHeld -> if (event.command == state.command) {
             Step(state.copy(work = Work.IDLE, running = null, heard = null, asking = false, counting = false), listOf(Effect.Show(Feedback.GoalBusy)))
         } else {
-            keepOrLeave(state, event, dictating)
+            keepOrLeave(state, event, dictates)
         }
         // The owner starts to speak: a countdown holds until the transcript decides, and an answer gets the longer wait,
         // also the conversation's.
         Event.Speaking -> when {
             state.counting -> Step(state, listOf(Effect.HoldCommand(state.command, hold = true)))
             state.asking && !state.speaking -> waitForAnswer(state, answering = true)
-            else -> keepOrLeave(state, event, dictating)
+            else -> keepOrLeave(state, event, dictates)
         }
         // An utterance without a transcript lets a held countdown go on, and gives an answer the whole wait again.
         Event.NothingHeard -> when {
             state.counting -> Step(state, listOf(Effect.HoldCommand(state.command, hold = false)))
             state.asking -> waitForAnswer(state)
-            else -> keepOrLeave(state, event, dictating)
+            else -> keepOrLeave(state, event, dictates)
         }
         is Event.Spotted -> spottedDuringCommand(state, event.keyword)
         // The wait for the answer starts again when the question has been spoken.
         is Event.SpeechEnded ->
             speechEnded(state, event).let { ended -> if (state.speeches == 1 && state.asking) ended.then { waitForAnswer(it) } else ended }
         // A countdown ignores the assistant gesture, as it ignores Kestrel's other requests.
-        is Event.Assist -> if (state.counting) Step(state) else keepOrLeave(state, event, dictating)
+        is Event.Assist -> if (state.counting) Step(state) else keepOrLeave(state, event, dictates)
         // The screen that "lock screen" turned off is what the command did; its end still comes.
-        is Event.Screen -> if (!event.on && !locksScreen(state.running)) leaveFor(state, event, dictating) else keepOrLeave(state, event, dictating)
+        is Event.Screen -> if (!event.on && !locksScreen(state.running)) leaveFor(state, event, dictates) else keepOrLeave(state, event, dictates)
         // The call that "call X" placed becomes active: the command goes on in the mode In call, and its end still counts.
         is Event.CallState -> if (event.state == CallState.ACTIVE && state.running is PhoneCommand.Call) {
-            withoutCommand(state, event, dictating).let { Step(it.state.copy(work = Work.RUNNING_COMMAND), it.effects) }
+            withoutCommand(state, event, dictates).let { Step(it.state.copy(work = Work.RUNNING_COMMAND), it.effects) }
         } else {
-            keepOrLeave(state, event, dictating)
+            keepOrLeave(state, event, dictates)
         }
-        else -> keepOrLeave(state, event, dictating)
+        else -> keepOrLeave(state, event, dictates)
     }
 
     // An event that leaves the work and the mode alone keeps the command; any other cancels it first and then acts as it
     // would without a command.
-    private fun keepOrLeave(state: State, event: Event, dictating: Boolean): Step {
-        val step = withoutCommand(state, event, dictating)
-        return if (step.state.work == Work.RUNNING_COMMAND && step.state.mode == state.mode) step else leaveFor(state, event, dictating)
+    private fun keepOrLeave(state: State, event: Event, dictates: (String) -> Boolean): Step {
+        val step = withoutCommand(state, event, dictates)
+        return if (step.state.work == Work.RUNNING_COMMAND && step.state.mode == state.mode) step else leaveFor(state, event, dictates)
     }
 
-    private fun leaveFor(state: State, event: Event, dictating: Boolean): Step =
-        leaveCommand(state).then { withoutCommand(it, event, dictating) }.stopSayingOnce()
+    private fun leaveFor(state: State, event: Event, dictates: (String) -> Boolean): Step =
+        leaveCommand(state).then { withoutCommand(it, event, dictates) }.stopSayingOnce()
 
     // leaveCommand() does not lower the count of replies, so the step after it may stop the same reply again.
     private fun Step.stopSayingOnce(): Step {
@@ -1098,7 +1099,7 @@ object Rules {
 
     // The command's result: the bar shows it or "Cancelled", Kestrel says what it must say, a repeatable command becomes
     // the one that "again" repeats, and an answer that did not answer the question is read as a new utterance.
-    private fun commandEnded(state: State, result: CommandResult, dictating: Boolean): Step {
+    private fun commandEnded(state: State, result: CommandResult, dictates: (String) -> Boolean): Step {
         val cancelled = result.outcome == Outcome.CANCELLED
         val repeat = result.repeatable && result.outcome == Outcome.DONE
         val ended = state.copy(
@@ -1123,7 +1124,7 @@ object Rules {
         var step = Step(ended, listOfNotNull(shown, Effect.StopSaying.takeIf { cancelled && state.speaking }))
         if (said != null) step = step.then { say(it, Reply.Text(said)) }
         if (passOn == null) return step
-        return step.then { heard(it, Event.Heard(passOn, named = false), dictating) }
+        return step.then { heard(it, Event.Heard(passOn, named = false), dictates) }
     }
 
     // The end of wait number [wait] ends the command's question when it is the latest: the command hears no answer, and a
@@ -1155,7 +1156,7 @@ object Rules {
     // of mode count, and anything else lets it go on. The owner's answer to the conversation's open question reaches it
     // while the command asks nothing (answerDuringCommand). Kestrel's own requests cancel the command and then run. While
     // the command asks, the transcript is the answer; otherwise the new command is dropped.
-    private fun heardDuringCommand(state: State, event: Event.Heard, dictating: Boolean): Step {
+    private fun heardDuringCommand(state: State, event: Event.Heard, dictates: (String) -> Boolean): Step {
         if (state.inCall) return callCommand(state, event)
         val request = Requests.read(event.text, event.named, stopSpotted = event.stopSpotted)
             ?: return if (state.screenOn) withoutWordsDuringCommand(state) else Step(state)
@@ -1169,11 +1170,11 @@ object Rules {
             return Step(counted, listOf(shown, Effect.HoldCommand(state.command, hold = false)))
         }
         answerDuringCommand(counted, request, event, shown)?.let { return it }
-        if (request !is Request.Other) return leaveCommand(counted).then { idle(it, request, event, dictating, shown) }.stopSayingOnce()
+        if (request !is Request.Other) return leaveCommand(counted).then { idle(it, request, event, dictates, shown) }.stopSayingOnce()
         if (state.asking) {
             return Step(counted.copy(asking = false), listOf(shown, Effect.AnswerCommand(state.command, request.text)))
         }
-        return busy(counted, request.text, dictating, shown)
+        return busy(counted, request.text, dictates(request.text), shown)
     }
 
     private fun withoutWordsDuringCommand(state: State): Step {

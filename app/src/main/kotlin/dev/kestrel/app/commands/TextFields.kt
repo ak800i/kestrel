@@ -144,6 +144,23 @@ internal object TextFields {
     }
 
     /**
+     * Whether dictation types [spoken] into a focused field that dictation is on for (design spec, sections 9.5 and 9.7):
+     * a lone "stop" or "cancel" never, because it may have silenced Kestrel or name a button; in a field that takes a
+     * phone number ([phoneField]), only speech that reads as one, so that "call" never goes into a dialpad's number and
+     * other speech, such as "open Clock", reaches the other commands. The routing of an "open" phrase and the typing read
+     * this one rule.
+     */
+    fun dictationTakes(spoken: String, phoneField: Boolean): Boolean {
+        if (Normalizer.words(spoken).singleOrNull() in STOP_WORDS) return false
+        return !phoneField || phoneNumber(spoken) != null
+    }
+
+    /** Whether [field] takes a phone number: its input type, or the input that its app started for it ([typingPhone]). */
+    fun phoneField(field: ScreenElement, typingPhone: Boolean): Boolean = field.phone || typingPhone
+
+    private val STOP_WORDS = setOf("stop", "cancel")
+
+    /**
      * [spoken] as a phone number, for a field that takes only one: digits, the spoken digits, "plus", "star" and "hash"
      * and their marks, and dashes, with the spaces dropped; null when any word is something else, so that "call" never
      * goes into a dialpad's number.

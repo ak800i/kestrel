@@ -1,6 +1,12 @@
 package dev.kestrel.app.commands
 
+import dev.kestrel.commands.Command
+import dev.kestrel.commands.InstalledApp
+import dev.kestrel.commands.InstalledApps
+import dev.kestrel.commands.InstantRouting
+import dev.kestrel.commands.PhoneCommand
 import dev.kestrel.commands.Target
+import dev.kestrel.commands.WorkProfile
 import dev.kestrel.screen.model.IntRect
 import dev.kestrel.screen.model.ScreenElement
 import dev.kestrel.screen.model.ScreenSnapshot
@@ -245,6 +251,44 @@ class TextFieldsTest {
         assertNull(editing.dictating(snapshot(notes)))
         editing.resume()
         assertEquals(notes, editing.dictating(snapshot(notes)))
+    }
+
+    // Design spec, section 9.5: the routing reads the dictation state without changing it, as dictate() then decides.
+    @Test
+    fun theReadOfDictationForTheRoutingChangesNothingAndAfterStopEditingANearMissOpensTheApp() {
+        val editing = EditingState()
+        val notes = field("notes", "Notes", 300, focused = true)
+        val subject = field("subject", "Subject", 100, focused = true)
+        val gmail = object : InstalledApp {
+            override val label = "Gmail"
+            override val work = false
+        }
+        val apps = InstalledApps(listOf(gmail), WorkProfile.ABSENT)
+        val route = { dictating: Boolean -> InstantRouting.route("open G mail", apps, dictating) }
+
+        assertEquals(notes, editing.dictatingField(snapshot(notes)))
+        assertEquals(Command.Bare.of("open G mail"), route(editing.dictatingField(snapshot(notes)) != null))
+        editing.stop(notes)
+        assertNull(editing.dictatingField(snapshot(notes)))
+        assertEquals(PhoneCommand.OpenApp("G mail", work = false), route(editing.dictatingField(snapshot(notes)) != null))
+        // Another focused field would end "stop editing", but only dictate() ends it; the read leaves it.
+        assertEquals(subject, editing.dictatingField(snapshot(subject)))
+        assertNull(editing.dictatingField(snapshot(notes)))
+        assertEquals(subject, editing.dictating(snapshot(subject)))
+        assertEquals(notes, editing.dictatingField(snapshot(notes)))
+    }
+
+    @Test
+    fun dictationTakesOnlyAPhoneNumberInAPhoneFieldAndNeverALoneStop() {
+        assertTrue(TextFields.dictationTakes("open the clocks", phoneField = false))
+        assertFalse(TextFields.dictationTakes("open the clocks", phoneField = true))
+        assertTrue(TextFields.dictationTakes("plus four four", phoneField = true))
+        assertFalse(TextFields.dictationTakes("Stop.", phoneField = false))
+        assertTrue(TextFields.dictationTakes("stop the music", phoneField = false))
+        val dialpad = field("digits", "Phone", 300, focused = true)
+        assertTrue(TextFields.phoneField(dialpad.copy(phone = true), typingPhone = false))
+        assertTrue(TextFields.phoneField(dialpad, typingPhone = true))
+        assertFalse(TextFields.phoneField(dialpad, typingPhone = false))
     }
 
     @Test

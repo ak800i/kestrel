@@ -13,7 +13,6 @@ import dev.kestrel.commands.edit.EditFailure
 import dev.kestrel.commands.edit.EditModel
 import dev.kestrel.commands.edit.EditStep
 import dev.kestrel.commands.edit.TextState
-import dev.kestrel.commands.text.Normalizer
 import dev.kestrel.screen.ScreenSession
 import dev.kestrel.screen.act.ActionResult
 import dev.kestrel.screen.act.ClipboardKind
@@ -72,13 +71,17 @@ internal class TextCommands(private val environment: CommandEnvironment) : Comma
         return editing.hides(field, screen.text.typingPassword(field.packageName))
     }
 
-    // As privateInput, from the newest snapshot that was built, for the routing of each transcript (design spec, section
-    // 9.5): the same rule by which dictate() types, without changing it.
-    override fun dictating(): Boolean {
+    // As privateInput, from the newest snapshot that was built and what Kestrel's input method holds, for the routing of
+    // each transcript (design spec, section 9.5): the rule by which dictate() types, without changing anything.
+    override fun dictates(spoken: String): Boolean {
         val screen = environment.screen() ?: return false
         val snapshot = screen.snapshots.latest()?.snapshot ?: return false
-        return editing.dictates(snapshot)
+        val field = editing.dictatingField(snapshot) ?: return false
+        return TextFields.dictationTakes(spoken, phoneField(screen, field))
     }
+
+    private fun phoneField(screen: ScreenSession, field: ScreenElement): Boolean =
+        TextFields.phoneField(field, screen.text.typingPhone(field.packageName))
 
     /** Runs [block] on the focused text field, or returns null without one. */
     private suspend fun inField(screen: ScreenSession, block: suspend (ScreenElement) -> CommandResult): CommandResult? {
@@ -94,9 +97,8 @@ internal class TextCommands(private val environment: CommandEnvironment) : Comma
     private suspend fun dictate(screen: ScreenSession, command: Command.Bare): CommandResult? {
         val field = editing.dictating(screen.snapshots.current().snapshot) ?: return null
         if (command.number != null && withContext(Dispatchers.Main) { screen.numberBadges.isNotEmpty() || screen.grid != null }) return null
-        // A lone "stop" or "cancel" may have silenced Kestrel or name a button (design D2); "type stop" types the word.
-        if (Normalizer.words(command.text).singleOrNull() in setOf("stop", "cancel")) return null
-        if (TextFields.phoneNumber(command.text) == null && screen.text.phone(field.key)) return null
+        // The routing reads the same rule (TextFields.dictationTakes); "type stop" types the word.
+        if (!TextFields.dictationTakes(command.text, phoneField(screen, field))) return null
         return type(screen, field, command.text, startsUtterance = true)
     }
 

@@ -37,7 +37,7 @@ internal class InstantCommands(
 
     override fun privateInput(): Boolean = text.privateInput() || phone.privateInput() || screen.privateInput()
 
-    override fun dictating(): Boolean = text.dictating()
+    override fun dictates(spoken: String): Boolean = text.dictates(spoken)
 
     private suspend fun execute(command: Command, heard: String, conversation: CommandConversation): CommandResult {
         val session = session()
