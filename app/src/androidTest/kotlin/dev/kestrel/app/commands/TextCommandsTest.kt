@@ -156,6 +156,22 @@ class TextCommandsTest {
         screen.awaitLine("Password: 3 characters")
     }
 
+    // Design spec, section 9.5: a phone number field takes only a phone number, so for other speech dictation is not on,
+    // and an "open" phrase that names an app by a near miss opens it, as outside a text field.
+    @Test
+    fun inAPhoneNumberFieldANearMissOfAnAppsNameOpensTheApp() {
+        screen.open("EditActivity", "Edit fixture")
+        done("start editing Phone")
+        screen.awaitFocus("text_phone")
+
+        val report = CommandTests.say("open the clocks")
+
+        assertEquals("OpenApp", report.kind)
+        assertEquals(Outcome.DONE, report.outcome)
+        assertTrue("Clock is not in front", PhoneTests.awaitActiveApp(screen.session, PhoneTests.CLOCK))
+        screen.shell("input keyevent KEYCODE_HOME")
+    }
+
     // Design spec, sections 9.5 and 9.7: an "open" phrase that names no installed app is no command, and while dictating
     // only an app's exact name is one, so dictation types it, also in a password field, and no goal starts.
     @Test
