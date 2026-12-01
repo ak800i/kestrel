@@ -73,6 +73,20 @@ class AppModelsTest {
         assertNull(AppModels.select(ModelChoice.Auto, null, clients::get) { null })
     }
 
+    // One rule for the run's choice in release and debug builds (review M1 of plan 8B): a usable pin whose profile has no
+    // client now falls back, also by the choice that an installed model takes (`runChoice`).
+    @Test
+    fun aPinWhoseProfileHasNoClientFallsBackByTheOneRuleOfBothPaths() {
+        val pin = ModelChoice.Pinned("other", "b")
+        val pinned = PinnedModels.pinned(pin, setting, catalog, emptyList())
+        val noClient: (String) -> ProfileClient? = { null }
+
+        assertEquals(RunChoice.FELL_BACK, AppModels.resolve(pin, pinned, noClient).choice)
+        assertEquals(RunChoice.FELL_BACK, AppModels.select(pin, pinned, noClient) { clients["main"] }!!.choice)
+        assertEquals(RunChoice.PINNED, AppModels.resolve(pin, pinned, clients::get).choice)
+        assertEquals(RunChoice.AUTO, AppModels.resolve(ModelChoice.Auto, null, clients::get).choice)
+    }
+
     private object NoLimits : PlanLimits {
         override fun reached(profileId: String) = Unit
 

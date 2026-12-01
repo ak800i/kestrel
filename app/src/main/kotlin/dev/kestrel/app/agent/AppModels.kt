@@ -48,12 +48,13 @@ internal class AppModels(
     }
 
     /**
-     * How [choice] resolves now; a debug build's scripted model takes it, so that its run keeps the choice's rules. Auto
-     * needs no provider, so it never waits for the providers' store.
+     * How [choice] resolves now, by the rule of [port] ([resolve]); a debug build's installed model takes it, so that its
+     * run keeps the choice's rules. Auto needs no provider, so it never waits for the providers' store.
      */
     suspend fun runChoice(choice: ModelChoice): RunChoice {
         if (choice !is ModelChoice.Pinned) return RunChoice.AUTO
-        return if (pinnedProfile(stored(), choice) != null) RunChoice.PINNED else RunChoice.FELL_BACK
+        val graph = stored()
+        return resolve(choice, pinnedProfile(graph, choice), graph.repository::client).choice
     }
 
     /** The models that the conversation screen's picker offers now (spec 22.2.6; plan 8B). */
@@ -85,6 +86,11 @@ internal class AppModels(
         override fun toString(): String = "Selection(profileId=${profile.id}, choice=$choice)"
     }
 
+    /** How a choice resolved ([resolve]): the run's [choice], and the pin's selection when the pin is used. */
+    class Resolution(val choice: RunChoice, val pinned: Selection?) {
+        override fun toString(): String = "Resolution(choice=$choice, pinned=${pinned != null})"
+    }
+
     // The debug hook's lightweight model over the round's [roles] (a pin's, or none), by the client's one rewrite of the
     // profile, so that its target and its price follow the same model, with the owner's switches only of a role that is
     // that model (PinnedModels.profileModel).
@@ -107,18 +113,34 @@ internal class AppModels(
         private const val STORED_WAIT_MILLIS = 5_000L
 
         /**
-         * The round's client for [choice] (spec 22.2.6): the pin's own profile's client ([client] by its id), which applies
-         * the pin's roles to every request, so that each goes to the pinned model and is priced as it, when [pinned] (the
-         * pin's profile with both roles its model) is given and has a client; else the default profile's client
-         * ([defaultClient]), and the run's choice says whether a pin fell back. Null without a default profile.
+         * The one rule of how [choice] resolves (spec 22.2.6), which the round's client ([select]) and the run's choice of an
+         * installed model ([runChoice]) both follow: the pin is used when [pinned] (the pin's profile with both roles its
+         * model) is given and its profile has a client ([client] by its id), and then [Resolution.pinned] is that client's
+         * selection, which applies the pin's roles to every request, so that each goes to the pinned model and is priced
+         * as it; otherwise a pin falls back and Auto stays Auto.
+         */
+        fun resolve(choice: ModelChoice, pinned: Profile?, client: (String) -> ProfileClient?): Resolution {
+            val selection = pinned?.let { profile ->
+                val roles = PinnedModels.roles(profile.lightweight.id)
+                client(profile.id)?.let { Selection(profile, it.withRoles(roles), RunChoice.PINNED, roles) }
+            }
+            val resolved = when {
+                selection != null -> RunChoice.PINNED
+                choice is ModelChoice.Pinned -> RunChoice.FELL_BACK
+                else -> RunChoice.AUTO
+            }
+            return Resolution(resolved, selection)
+        }
+
+        /**
+         * The round's client for [choice] by [resolve]: the pin's selection, or the default profile's client
+         * ([defaultClient]) with the resolved choice. Null when the pin is not used and no default profile is set up.
          */
         fun select(choice: ModelChoice, pinned: Profile?, client: (String) -> ProfileClient?, defaultClient: () -> ProfileClient?): Selection? {
-            pinned?.let { profile ->
-                val roles = PinnedModels.roles(profile.lightweight.id)
-                client(profile.id)?.let { return Selection(profile, it.withRoles(roles), RunChoice.PINNED, roles) }
-            }
+            val resolution = resolve(choice, pinned, client)
+            resolution.pinned?.let { return it }
             val fallback = defaultClient() ?: return null
-            return Selection(fallback.profile, fallback, if (choice is ModelChoice.Pinned) RunChoice.FELL_BACK else RunChoice.AUTO) { it }
+            return Selection(fallback.profile, fallback, resolution.choice) { it }
         }
 
         // A comparison run of the debug hook does not mark a ChatGPT plan's limit.
