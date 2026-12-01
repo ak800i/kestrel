@@ -1,0 +1,73 @@
+package dev.kestrel.agent.guidance
+
+import dev.kestrel.agent.observe.ScreenText
+import dev.kestrel.agent.port.ModelInfo
+import dev.kestrel.safety.Redactor
+
+/**
+ * The budgets of the guidance in tokens (spec 22.5.1), counted as section 11.3 counts ([GuidanceText.tokens]): the
+ * standing block's instructions and index, the scoped guidance of a run's start, the guidance at one point and in one
+ * run, a loaded file, a search, and the texts that one run holds loaded.
+ */
+data class GuidanceBudgets(
+    val instructions: Int,
+    val index: Int,
+    val scoped: Int,
+    val point: Int,
+    val run: Int,
+    val skill: Int,
+    val file: Int,
+    val search: Int,
+    val loaded: Int,
+) {
+    private fun capped(cap: Int) = GuidanceBudgets(
+        minOf(instructions, cap), minOf(index, cap), minOf(scoped, cap), minOf(point, cap), minOf(run, cap),
+        minOf(skill, cap), minOf(file, cap), minOf(search, cap), minOf(loaded, cap),
+    )
+
+    companion object {
+        val DEFAULT = GuidanceBudgets(
+            instructions = 1_500, index = 1_000, scoped = 1_500, point = 800, run = 3_000,
+            skill = 5_000, file = 3_000, search = 600, loaded = 12_000,
+        )
+
+        /**
+         * [DEFAULT], or for a local Ollama model each budget at most an eighth of its smaller window, as the records block's
+         * budget is (`ContextBlock.budget`).
+         */
+        fun of(model: ModelInfo): GuidanceBudgets {
+            if (!model.localOllama) return DEFAULT
+            val window = listOfNotNull(model.lightweight.contextWindow, model.versatile.contextWindow).minOrNull() ?: return DEFAULT
+            return DEFAULT.capped(window / 8)
+        }
+    }
+}
+
+/**
+ * The one rule of how an approved file reads in a request (spec 22.5.4): under Kestrel's own header, with every line of
+ * the file indented by two spaces, so that no line of a file can start one of Kestrel's own lines or an owner's line; and
+ * the one count of its tokens, which the run's budgets and the review's "does it fit" both use.
+ */
+object GuidanceText {
+    private const val INDENT = "  "
+
+    fun header(path: String): String = "The owner's instructions ($path):"
+
+    /** [text] under [path]'s header, each line indented; line ends become LF, and trailing blank lines go. */
+    fun file(path: String, text: String): String =
+        (listOf(header(path)) + text.replace("\r\n", "\n").replace('\r', '\n').trimEnd('\n').lines().map { INDENT + it }).joinToString("\n")
+
+    fun tokens(text: String): Int = ScreenText.tokens(text)
+
+    /** A file as it enters a run (spec 22.5.4): under its header, redacted once by [redactor], the run's. */
+    fun entering(path: String, text: String, redactor: Redactor): String = redactor.redact(file(path, text))
+
+    /**
+     * Whether always-on files of (path, decoded text) [files] fit the standing block's budget for instructions together
+     * (spec 22.5.1), each counted as it would enter: [entering] with [redactor], the same rule and redactor class as the
+     * run's, so that its placeholders are the run's and a file that the review lets in is never left out of the block for a
+     * secret's placeholder.
+     */
+    fun alwaysOnFits(files: List<Pair<String, String>>, redactor: Redactor): Boolean =
+        files.sumOf { (path, text) -> tokens(entering(path, text, redactor)) } <= GuidanceBudgets.DEFAULT.instructions
+}

@@ -7,6 +7,9 @@ import dev.kestrel.agent.goal.HistoryQuery
 import dev.kestrel.agent.goal.HistoryResult
 import dev.kestrel.agent.goal.Steer
 import dev.kestrel.agent.goal.TraceEntry
+import dev.kestrel.agent.guidance.Applies
+import dev.kestrel.agent.guidance.GuidancePort
+import dev.kestrel.agent.guidance.InstructionFile
 import dev.kestrel.agent.memory.Fact
 import dev.kestrel.agent.memory.RouteNote
 import dev.kestrel.agent.memory.Routine
@@ -479,4 +482,28 @@ class FakeHistory(var result: HistoryResult = HistoryResult(emptyList())) : Hist
     }
 
     override fun toString(): String = "FakeHistory(queries=${queries.size})"
+}
+
+/**
+ * The owner's instructions as a test pins them (plan 8C): [files] in the store's order; [reads] counts the run's reads,
+ * and [fails] makes the next read fail, as a store that cannot be read does.
+ */
+class FakeGuidance(var files: List<InstructionFile> = emptyList()) : GuidancePort {
+    var reads = 0
+        private set
+    var fails = false
+
+    override suspend fun instructions(): List<InstructionFile> {
+        reads++
+        check(!fails) { "The test's store of customizations failed" }
+        return files
+    }
+
+    override fun toString(): String = "FakeGuidance(files=${files.size}, reads=$reads)"
+
+    companion object {
+        /** A file at `instructions/<name>.instructions.md` (or [path]) of revision `r-<name>` with [text]. */
+        fun file(name: String, applies: Applies, text: String, description: String? = null, path: String? = null) =
+            InstructionFile(path ?: "instructions/$name.instructions.md", "r-$name", name, description, applies, text)
+    }
 }

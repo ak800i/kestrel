@@ -11,6 +11,7 @@ import dev.kestrel.agent.testing.FakeApps
 import dev.kestrel.agent.testing.FakeClock
 import dev.kestrel.agent.testing.FakeData
 import dev.kestrel.agent.testing.FakeEyes
+import dev.kestrel.agent.testing.FakeGuidance
 import dev.kestrel.agent.testing.FakeLog
 import dev.kestrel.agent.testing.FakeMemory
 import dev.kestrel.agent.testing.FakeScreen
@@ -49,6 +50,7 @@ class FakeGoalEnvironment(
     val memory = FakeMemory()
     val log = FakeLog()
     val clock = FakeClock()
+    val guidance = FakeGuidance()
     val model = ScriptedModel(replies)
     val touches = MutableSharedFlow<Unit>(extraBufferCapacity = 16)
     val starts = mutableListOf<RoundStart>()
@@ -65,7 +67,7 @@ class FakeGoalEnvironment(
         refusal?.let { return it }
         val choice = resolved ?: if (start.model is ModelChoice.Pinned) RunChoice.PINNED else RunChoice.AUTO
         val watched: ModelPort = Watched(model, choice, { beforeCall(it) }) { afterCall(it) }
-        val ports = AgentPorts(screen, eyes, data, start.owner, watched, apps, memory, log, clock, start.goal, start.history)
+        val ports = AgentPorts(screen, eyes, data, start.owner, watched, apps, memory, log, clock, start.goal, start.history, guidance)
         return RoundSetup.Ready(ports, settings, "task-${starts.size}-0a1b2c3d", knownNames, touches, offersRoutines) { released++ }
     }
 

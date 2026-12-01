@@ -4,6 +4,7 @@ import dev.kestrel.agent.AgentPorts
 import dev.kestrel.agent.AgentSettings
 import dev.kestrel.agent.EndReason
 import dev.kestrel.agent.TaskReport
+import dev.kestrel.agent.guidance.NoGuidance
 import dev.kestrel.agent.port.ModelPort
 import dev.kestrel.agent.testing.FakeApps
 import dev.kestrel.agent.testing.FakeClock
@@ -63,6 +64,7 @@ internal class StandInRound(private val seconds: Int, private val reply: String,
             FakeClock(),
             start.goal,
             start.history,
+            NoGuidance,
         )
         val settings = AgentSettings(datamarking = AdvancedSettings.DATAMARKING_DEFAULT)
         return RoundSetup.Ready(ports, settings, "task-${start.command}-standin", emptySet(), emptyFlow(), offersRoutines = false) {}

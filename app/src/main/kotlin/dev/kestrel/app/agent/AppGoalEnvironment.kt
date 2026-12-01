@@ -7,6 +7,7 @@ import dev.kestrel.agent.AgentPorts
 import dev.kestrel.agent.AgentSettings
 import dev.kestrel.agent.EndReason
 import dev.kestrel.agent.TaskReport
+import dev.kestrel.agent.guidance.NoGuidance
 import dev.kestrel.agent.port.Badge
 import dev.kestrel.agent.port.EyesPort
 import dev.kestrel.agent.port.NoEyes
@@ -123,6 +124,7 @@ internal class AppGoalEnvironment(
             AndroidAgentClock,
             WatchedGoal(start.goal, watcher),
             start.history,
+            NoGuidance,
         )
         // Read before the watcher starts, so that a failed read leaves no watcher on the screen.
         val names = knownNames()
@@ -157,7 +159,7 @@ internal class AppGoalEnvironment(
         val log = LogTaskLog(taskId, appendLog, report)
         val data = AndroidDataPort(context, agentSettings.agentFree::isAgentFree)
         val screen = AppScreenPort.create(session, context.packageManager, showBadges, hideBadges) {}
-        val ports = AgentPorts(screen, NoEyes, data, start.owner, model, apps, memory, log, AndroidAgentClock, start.goal, start.history)
+        val ports = AgentPorts(screen, NoEyes, data, start.owner, model, apps, memory, log, AndroidAgentClock, start.goal, start.history, NoGuidance)
         return RoundSetup.Ready(ports, agentSettings, taskId, emptySet(), emptyFlow(), offersRoutines = false) {}
     }
 
