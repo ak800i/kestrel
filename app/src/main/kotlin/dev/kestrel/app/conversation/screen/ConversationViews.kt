@@ -62,6 +62,7 @@ internal class ConversationActions(
     val newConversation: () -> Unit,
     val settings: () -> Unit,
     val past: () -> Unit,
+    val customizations: () -> Unit,
     val setup: () -> Unit,
     val showApp: () -> Unit,
     val choose: (OwnerCard, CardChoice) -> Unit,
@@ -174,7 +175,7 @@ private fun rememberFieldFocus(): FieldFocus {
     return focus
 }
 
-/** The top bar's menu (design 10.1 and 9.5 of sub-project 7): "Past conversations". */
+/** The top bar's menu (design 10.1 and 9.5 of sub-project 7; spec 22.3.7): "Past conversations" and "Customizations". */
 @Composable
 private fun MoreMenu(actions: ConversationActions) {
     var open by remember { mutableStateOf(false) }
@@ -188,6 +189,13 @@ private fun MoreMenu(actions: ConversationActions) {
                 onClick = {
                     open = false
                     actions.past()
+                },
+            )
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.conversation_customizations)) },
+                onClick = {
+                    open = false
+                    actions.customizations()
                 },
             )
         }

@@ -1,0 +1,134 @@
+package dev.kestrel.app.customization.screen
+
+import androidx.activity.ComponentActivity
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.room.Room
+import androidx.test.platform.app.InstrumentationRegistry
+import dev.kestrel.agent.guidance.CustomizationContext
+import dev.kestrel.app.R
+import dev.kestrel.app.customization.RoomCustomizationRows
+import dev.kestrel.app.customization.transfer.ShareCache
+import dev.kestrel.customization.store.ChangeResult
+import dev.kestrel.customization.store.CustomizationStore
+import dev.kestrel.customization.store.OwnEdit
+import dev.kestrel.customization.store.StagedFile
+import dev.kestrel.privacy.PrivacyStore
+import dev.kestrel.privacy.crypto.KeystoreErasableKey
+import dev.kestrel.privacy.customizations.CustomizationArchiveStore
+import dev.kestrel.privacy.db.KestrelDatabase
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import java.io.File
+
+/**
+ * The review's compare and set through the screen (spec 22.3.4; plan 8C), on kestrel-api37: a store in a database in
+ * memory under a test key, never the owner's, and made-up texts only. The race happens in a known order: the screen
+ * shows the candidate, the item's approved revision changes, and then the owner taps "Approve".
+ */
+class CustomizationsScreenTest {
+    @get:Rule
+    val compose = createAndroidComposeRule<ComponentActivity>()
+
+    private val context = InstrumentationRegistry.getInstrumentation().targetContext
+    private val alias = "kestrel.test.customizations.${System.nanoTime()}"
+    private val database = Room.inMemoryDatabaseBuilder(context, KestrelDatabase::class.java).build()
+    private val store = CustomizationStore(
+        CustomizationContext.Owner,
+        RoomCustomizationRows(CustomizationArchiveStore(database.customizationDao(), PrivacyStore.transactionsOf(database), KeystoreErasableKey.of(alias))),
+        System::currentTimeMillis,
+    )
+    private val scope = MainScope()
+    private val shareFolder = File(context.cacheDir, "test-customization-shares-${System.nanoTime()}")
+    private val failures = mutableListOf<String>()
+    private val log = object : CustomizationsLog {
+        override fun failure(error: Throwable) {
+            failures += error.javaClass.name
+        }
+
+        override fun note(note: CustomizationNote) = Unit
+    }
+
+    @After
+    fun cleanUp() {
+        scope.cancel()
+        database.close()
+        KeystoreErasableKey.of(alias).erase()
+        shareFolder.deleteRecursively()
+    }
+
+    private fun text(id: Int, vararg args: Any): String = compose.activity.getString(id, *args)
+
+    // As the activity binds its buttons: each action runs guarded, in a scope that outlives the composition.
+    private fun actions(model: CustomizationsModel): CustomizationsActions {
+        fun act(action: suspend CustomizationsModel.() -> Unit) {
+            scope.launch { model.guarded(action) }
+        }
+        return CustomizationsActions(
+            back = {},
+            select = model::select,
+            openItem = { id -> act { openItem(id) } },
+            openCandidate = { id -> act { openCandidate(id) } },
+            newFile = model::newFile,
+            close = model::close,
+            dismiss = model::dismiss,
+            edit = model::edit,
+            save = { edit -> act { save(edit) } },
+            undo = { item, approved -> act { undo(item, approved) } },
+            delete = { item, approved -> act { delete(item, approved) } },
+            share = {},
+            approve = { ref -> act { approve(ref) } },
+            ignore = { ref -> act { ignore(ref) } },
+            approveAll = { group -> act { approveAll(group) } },
+            dropImport = { group -> act { dropImport(group) } },
+            importZip = {},
+            importFolder = {},
+            export = {},
+            deleteAll = {},
+        )
+    }
+
+    @Test
+    fun anApprovalOfAFileWhoseBaseChangedWhileItWasShownChangesNothing() {
+        val first = runBlocking { store.save(OwnEdit(null, TRAVEL, A, base = null)) } as ChangeResult.Done
+        runBlocking { store.stage("b.zip", listOf(StagedFile(TRAVEL, B.encodeToByteArray()))) }
+        val model = CustomizationsModel(store, ShareCache(shareFolder, System::currentTimeMillis, scope), log)
+        runBlocking { model.refresh() }
+        compose.setContent {
+            MaterialTheme {
+                val state by model.state.collectAsState()
+                CustomizationsApp(state, actions(model))
+            }
+        }
+
+        compose.onNodeWithText(text(R.string.customizations_review, 1)).performClick()
+        compose.onNodeWithText(TRAVEL).performClick()
+        compose.waitUntil(5_000) { model.state.value.open is OpenPart.Candidate }
+        val meanwhile = runBlocking { store.save(OwnEdit(first.item, TRAVEL, C, base = first.revision)) } as ChangeResult.Done
+        compose.onNodeWithText(text(R.string.customizations_approve)).performClick()
+        compose.waitUntil(5_000) { model.state.value.message != null }
+
+        compose.onNodeWithText(CustomizationTexts.CHANGED).assertIsDisplayed()
+        assertEquals(meanwhile.revision, runBlocking { store.view() }.items.single().approved)
+        assertEquals(listOf(TRAVEL), runBlocking { store.view() }.pending.map { it.path })
+        assertEquals(emptyList<String>(), failures)
+    }
+
+    private companion object {
+        const val TRAVEL = "instructions/travel.instructions.md"
+        const val A = "---\ndescription: a\n---\nA\n"
+        const val B = "---\ndescription: a\n---\nB\n"
+        const val C = "---\ndescription: a\n---\nC\n"
+    }
+}

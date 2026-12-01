@@ -32,6 +32,7 @@ internal fun ConversationApp(
     setupNeeded: Boolean,
     onSettings: () -> Unit,
     onSetup: () -> Unit,
+    onCustomizations: () -> Unit,
     onShowApp: () -> Unit,
 ) {
     val state by screen.model.state.collectAsState()
@@ -70,6 +71,7 @@ internal fun ConversationApp(
         newConversation = screen::newConversation,
         settings = onSettings,
         past = screen::openPast,
+        customizations = onCustomizations,
         setup = onSetup,
         showApp = onShowApp,
         choose = screen::choose,

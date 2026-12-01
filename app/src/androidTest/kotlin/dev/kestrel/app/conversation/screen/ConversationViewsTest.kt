@@ -66,6 +66,7 @@ class ConversationViewsTest {
         newConversation = { done += "new" },
         settings = { done += "settings" },
         past = { done += "past" },
+        customizations = { done += "customizations" },
         setup = { done += "setup" },
         showApp = { done += "show app" },
         choose = { card, choice -> done += "choose ${card.key} $choice" },
@@ -368,5 +369,16 @@ class ConversationViewsTest {
         compose.onNodeWithText(text(R.string.past_title)).performClick()
 
         assertEquals(listOf("past"), done)
+    }
+
+    // Spec 22.3.7 (plan 8C): the top bar's menu opens "Customizations".
+    @Test
+    fun theMenuOpensTheCustomizations() {
+        show(mutableStateOf(ui()))
+
+        compose.onNodeWithText(text(R.string.conversation_more)).performClick()
+        compose.onNodeWithText(text(R.string.conversation_customizations)).performClick()
+
+        assertEquals(listOf("customizations"), done)
     }
 }

@@ -383,7 +383,8 @@
     </plurals>
     <string name="memory_found_contacts">Contacts that recent tasks found</string>
     <string name="memory_delete_all">Delete all memory</string>
-    <string name="memory_delete_all_question">Delete every alias, fact, route note and routine, and the lists of finished tasks and found contacts? This cannot be undone.</string>
+    <string name="memory_delete_all_question">Delete every alias, fact, route note and routine, and the lists of finished tasks and found contacts? This cannot be undone. Instructions files stay: \"Delete all customizations\" on the Customizations screen deletes them.</string>
+    <string name="conversation_customizations">Customizations</string>
     <string name="memory_delete_all_confirm">Delete all</string>
     <string name="memory_cancel">Cancel</string>
     <string name="customizations_title">Customizations</string>

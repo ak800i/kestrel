@@ -18,6 +18,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import dev.kestrel.app.KestrelApplication
 import dev.kestrel.app.MainActivity
+import dev.kestrel.app.customization.screen.CustomizationsActivity
 import dev.kestrel.app.settings.SettingsPage
 import dev.kestrel.app.settings.SetupChecklist
 import dev.kestrel.app.settings.SetupState
@@ -49,7 +50,7 @@ class ConversationActivity : ComponentActivity() {
         lifecycleScope.launch { repeatOnLifecycle(Lifecycle.State.STARTED) { screen.leaves.collect { moveTaskToBack(true) } } }
         setContent {
             MaterialTheme {
-                ConversationApp(screen, setupNeeded, ::openSettings, ::openChecklist) { moveTaskToBack(true) }
+                ConversationApp(screen, setupNeeded, ::openSettings, ::openChecklist, ::openCustomizations) { moveTaskToBack(true) }
             }
         }
     }
@@ -80,6 +81,11 @@ class ConversationActivity : ComponentActivity() {
 
     private fun openSettings() {
         startActivity(Intent(this, MainActivity::class.java))
+    }
+
+    // Spec 22.3.7: the menu's "Customizations", Kestrel's own screen, which is agent-free like the rest of Kestrel's app.
+    private fun openCustomizations() {
+        CustomizationsActivity.open(this)
     }
 
     private fun openChecklist() {
