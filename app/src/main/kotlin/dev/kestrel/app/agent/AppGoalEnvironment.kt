@@ -133,6 +133,7 @@ internal class AppGoalEnvironment(
         val log = LogTaskLog(taskId, appendLog, report)
         backstop.forget()
         val witness = witnesses?.invoke(start.options) ?: TaskWitness.NONE
+        witness.settings(agentSettings)
         val round = evidences?.start(start.command, witness)
         val data = witness.watch(AndroidDataPort(context, agentSettings.agentFree::isAgentFree))
         // Read before the watcher starts, so that a failed read leaves no watcher on the screen.
@@ -161,7 +162,7 @@ internal class AppGoalEnvironment(
                 eyes(),
                 data,
                 GoalOwner(start.owner, watcher, witness),
-                model,
+                witness.watch(model),
                 apps,
                 space.memory,
                 log,

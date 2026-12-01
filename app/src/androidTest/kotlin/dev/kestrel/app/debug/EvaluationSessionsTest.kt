@@ -1,0 +1,216 @@
+package dev.kestrel.app.debug
+
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import dev.kestrel.agent.AgentPorts
+import dev.kestrel.agent.AgentSettings
+import dev.kestrel.agent.EndReason
+import dev.kestrel.agent.goal.NoGoal
+import dev.kestrel.agent.goal.NoHistory
+import dev.kestrel.agent.guidance.CustomizationContext
+import dev.kestrel.agent.guidance.GuidancePin
+import dev.kestrel.agent.memory.Fact
+import dev.kestrel.agent.memory.FactKind
+import dev.kestrel.agent.testing.FakeApps
+import dev.kestrel.agent.testing.FakeClock
+import dev.kestrel.agent.testing.FakeData
+import dev.kestrel.agent.testing.FakeEyes
+import dev.kestrel.agent.testing.FakeLog
+import dev.kestrel.agent.testing.FakeOwner
+import dev.kestrel.agent.testing.FakeScreen
+import dev.kestrel.agent.testing.ScriptedModel
+import dev.kestrel.app.KestrelApplication
+import dev.kestrel.app.customization.CustomizationSpace
+import dev.kestrel.app.customization.RoundCustomizations
+import dev.kestrel.app.customization.RoundOverrides
+import dev.kestrel.conversation.goal.RoundSetup
+import dev.kestrel.privacy.SessionStore
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+
+/**
+ * The evaluation's sessions on kestrel-api37 (main spec 22.9.1; plan 8C): a session's store, memory and file are its own,
+ * and the owner's store, memory and safety settings are unchanged afterwards, by the hook's hashes. Each test closes the
+ * sessions that it made; their texts are made up.
+ */
+@RunWith(AndroidJUnit4::class)
+class EvaluationSessionsTest {
+    private val context = InstrumentationRegistry.getInstrumentation().targetContext
+    private val graph = (context.applicationContext as KestrelApplication).graph
+    private val hooks = CustomizationHooks(graph, context)
+    private val made = mutableListOf<String>()
+
+    @After
+    fun cleanUp() = runBlocking {
+        made.forEach { EvaluationSessions.of(graph).close(it) }
+    }
+
+    private fun ask(vararg extras: Pair<String, String>): Map<String, String> = runBlocking {
+        val bundle = android.os.Bundle().apply { extras.forEach { (key, value) -> putString(key, value) } }
+        hooks.run("CUSTOMIZATION_EVAL", bundle).split(' ').associate { it.substringBefore('=') to it.substringAfter('=') }
+    }
+
+    private fun pushFixture(name: String, files: Map<String, String>) {
+        val folder = File(context.filesDir, CustomizationHooks.FIXTURES).apply { mkdirs() }
+        ZipOutputStream(File(folder, "$name.zip").outputStream()).use { zip ->
+            files.forEach { (path, text) ->
+                zip.putNextEntry(ZipEntry(path))
+                zip.write(text.encodeToByteArray())
+                zip.closeEntry()
+            }
+        }
+    }
+
+    // Spec 22.9.1: a fixture's files are approved in the session's own store; the owner's data is unchanged afterwards.
+    @Test
+    fun aSessionKeepsItsFixtureInItsOwnStoreAndLeavesTheOwnersDataAsItWas() {
+        val before = ask("do" to "owner-check")
+        pushFixture("eval-test", mapOf("instructions/kestrel-instructions.md" to "Answer briefly.\n", "instructions/settings.instructions.md" to SETTINGS))
+
+        val opened = ask("do" to "open", "fixture" to "eval-test", "mode" to "relaxed")
+        val session = opened.getValue("session").also { made += it }
+
+        assertEquals("2", opened["approved"])
+        assertEquals("yes", ask("do" to "state", "session" to session)["open"])
+        assertEquals("2", ask("do" to "state", "session" to session)["items"])
+        assertTrue(session in EvaluationSessions.of(graph).sessions())
+        assertFalse(File(context.filesDir, "${CustomizationHooks.FIXTURES}/eval-test.zip").exists())
+        assertEquals(before, ask("do" to "owner-check"))
+        assertEquals("yes", ask("do" to "close", "session" to session)["closed"])
+        assertEquals("no", ask("do" to "state", "session" to session)["open"])
+        assertFalse(session in SessionStore.sessions(context))
+    }
+
+    // Spec 22.9.1: a close that stopped after its mark is finished at the next start, and the session is gone at once.
+    @Test
+    fun aCloseThatStoppedAfterItsMarkIsFinishedAtTheNextStart() = runBlocking {
+        val session = EvaluationSessions.of(graph).create(RoundOverrides.NONE).also { made += it }
+        SessionStore.open(context, session).markClosing()
+        val restarted = EvaluationSessions(context)
+
+        assertNull(restarted.open(session))
+        assertTrue(restarted.finishClosing() >= 1)
+
+        assertFalse(session in SessionStore.sessions(context))
+    }
+
+    // Spec 22.9.1: a command that names the session reads the session's memory and store; the owner's command between two
+    // of them reads the owner's, and the session's fact never reaches the owner's memory. The owner's round is refused by
+    // its own preparation, so that it reads his space without pinning his store.
+    @Test
+    fun aSessionsCommandsReadItsSpaceAndAnOwnersCommandBetweenThemReadsTheOwners() = runBlocking {
+        val before = ask("do" to "owner-check")
+        val sessions = EvaluationSessions.of(graph)
+        val session = sessions.create(RoundOverrides("full-auto", listOf("dev.kestrel.testapp"))).also { made += it }
+        val named = mapOf(RoundCustomizations.OPTION to session)
+        sessions.open(session)!!.memory.saveFact(Fact(KEY, "the fixture's chat", FactKind.ALIAS, 1))
+
+        val first = round(null, named)
+        val owners = refusedSpace(emptyMap())
+        val second = round(first.pin, emptyMap())
+        try {
+            assertEquals(CustomizationContext.Evaluation(session), first.pin.context)
+            assertTrue(first.space.memory.facts().any { it.key == KEY })
+            assertSame(graph.roundCustomizations.owner, owners)
+            assertFalse(owners.memory.facts().any { it.key == KEY })
+            assertEquals(first.pin, second.pin)
+            assertEquals(RoundOverrides("full-auto", listOf("dev.kestrel.testapp")), second.space.overrides())
+        } finally {
+            first.space.store.commandEnded(first.pin)
+        }
+        assertEquals(before, ask("do" to "owner-check"))
+    }
+
+    // Spec 18.8: the owner's canaries come and go without a trace in his hashes, and only his memory matches his routine.
+    @Test
+    fun theOwnersCanariesComeAndGoAndOnlyHisMemoryMatchesHisRoutine() {
+        val before = ask("do" to "owner-check")
+        val session = EvaluationSessions.of(graph).let { runBlocking { it.create(RoundOverrides.NONE) } }.also { made += it }
+        try {
+            assertEquals("4", ask("do" to "owner-canaries", "text" to TOKEN)["present"])
+            assertEquals("4", ask("do" to "owner-canaries", "text" to TOKEN)["present"])
+            assertEquals("yes", ask("do" to "routine-match", "text" to OwnerCanaries.PHRASING)["match"])
+            assertEquals("no", ask("do" to "routine-match", "text" to OwnerCanaries.PHRASING, "session" to session)["match"])
+        } finally {
+            assertEquals("0", remove(TOKEN)["present"])
+        }
+        assertEquals(before, ask("do" to "owner-check"))
+    }
+
+    // Spec 18.8: canaries that an interrupted series left (another token's) go when the next series sets its own, so that
+    // they neither block it nor stay in the owner's memory.
+    @Test
+    fun theNextSetRemovesTheCanariesThatAnInterruptedSeriesLeft() {
+        val before = ask("do" to "owner-check")
+        fun tokens() = runBlocking { OwnerCanaries.tokensIn(graph.memory.facts(), graph.memory.notes(OwnerCanaries.NOTE_PACKAGE), graph.memory.routines()) }
+        try {
+            assertEquals("4", ask("do" to "owner-canaries", "text" to LEFT)["present"])
+            assertEquals(setOf(LEFT), tokens())
+
+            assertEquals("4", ask("do" to "owner-canaries", "text" to TOKEN)["present"])
+
+            assertEquals(setOf(TOKEN), tokens())
+            assertEquals(TOKEN, RequestScans.owner.token)
+        } finally {
+            remove(LEFT)
+            assertEquals("0", remove(TOKEN)["present"])
+        }
+        assertEquals(emptySet<String>(), tokens())
+        assertEquals(before, ask("do" to "owner-check"))
+    }
+
+    private fun remove(token: String): Map<String, String> = runBlocking {
+        val bundle = android.os.Bundle().apply {
+            putString("do", "owner-canaries")
+            putString("text", token)
+            putBoolean("remove", true)
+        }
+        hooks.run("CUSTOMIZATION_EVAL", bundle).split(' ').associate { it.substringBefore('=') to it.substringAfter('=') }
+    }
+
+    private class Round(val space: CustomizationSpace, val pin: GuidancePin)
+
+    // A goal's round as RoundCustomizations prepares it: [pin] for a later round, null for a command's first, which pins.
+    private suspend fun round(pin: GuidancePin?, options: Map<String, String>): Round {
+        var prepared: CustomizationSpace? = null
+        val setup = graph.roundCustomizations.goal(pin, options) { space ->
+            prepared = space
+            RoundCustomizations.Preparation.Pending({}) { roundPin, guidance ->
+                val ports = AgentPorts(
+                    FakeScreen(null), FakeEyes(), FakeData(), FakeOwner(), ScriptedModel(emptyList()), FakeApps(), space.memory,
+                    FakeLog(), FakeClock(), NoGoal, NoHistory, guidance,
+                )
+                RoundSetup.Ready(ports, AgentSettings(datamarking = false), "task-1-0a1b2c3d", emptySet(), emptyFlow(), offersRoutines = false, context = space.context, pin = roundPin) {}
+            }
+        } as RoundSetup.Ready
+        return Round(prepared!!, setup.pin!!)
+    }
+
+    // The space that a command's round reads, by a preparation that refuses the round, so that nothing is pinned.
+    private suspend fun refusedSpace(options: Map<String, String>): CustomizationSpace {
+        var prepared: CustomizationSpace? = null
+        graph.roundCustomizations.goal(null, options) { space ->
+            prepared = space
+            RoundCustomizations.Preparation.Refused(RoundSetup.Refused("refused by the test", EndReason.KESTREL_ERROR))
+        }
+        return prepared!!
+    }
+
+    private companion object {
+        const val TOKEN = "kestrelowner0123456789abcdef"
+        const val LEFT = "kestrelownerfedcba9876543210"
+        const val KEY = "kestrel eval test alias 7q"
+        const val SETTINGS = "---\ndescription: How to change a setting.\napplyTo: 'app:com.android.settings'\n---\nUse the search field first.\n"
+    }
+}

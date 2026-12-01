@@ -2,11 +2,13 @@ package dev.kestrel.app.debug
 
 import android.os.Build
 import android.os.Bundle
+import dev.kestrel.agent.guidance.CustomizationContext
 import dev.kestrel.app.AppGraph
 import dev.kestrel.app.SettingKeys
 import dev.kestrel.app.agent.RoundEvidences
 import dev.kestrel.app.commands.EmergencyGuard
 import dev.kestrel.app.conversation.InputIds
+import dev.kestrel.app.customization.RoundCustomizations
 import dev.kestrel.app.debug.TestHooks.HookError
 import dev.kestrel.app.listen.KokoroSpeed
 import dev.kestrel.app.listen.ListeningSetting
@@ -69,7 +71,7 @@ internal class VoiceHooks(private val graph: AppGraph) {
         if (given != null) {
             if (event !is Event.Heard) throw HookError("only a transcript takes a tag; add --es event heard")
             val live = if (extras.containsKey(EXTRA_LIVE)) extras.getBoolean(EXTRA_LIVE, false) else null
-            tag(graph, given, event, taskOptions(extras.getString(EXTRA_MODEL), live, extras.getString(EXTRA_MARKER)))
+            tag(graph, given, event, taskOptions(extras.getString(EXTRA_MODEL), live, extras.getString(EXTRA_MARKER), extras.getString(EXTRA_SESSION)))
         } else if (event is Event.Heard) {
             untagged(graph, event)
         }
@@ -368,12 +370,17 @@ internal class VoiceHooks(private val graph: AppGraph) {
         /**
          * The options that a tagged transcript passes to the round that it starts, from the hook's extras: --es model and
          * --ez live, which RoundModels reads (sub-project 5's design, "Shared files and anchors", item 2), and --es marker,
-         * a run's marker, which the round's [DebugTaskWitness] watches for (plan 6B-basefix).
+         * a run's marker, which the round's [DebugTaskWitness] watches for (plan 6B-basefix), and --es session, the
+         * evaluation's session whose context the command runs in (main spec 22.9.1; plan 8C).
          */
-        fun taskOptions(model: String?, live: Boolean?, marker: String? = null): Map<String, String> = buildMap {
+        fun taskOptions(model: String?, live: Boolean?, marker: String? = null, session: String? = null): Map<String, String> = buildMap {
             model?.let { put("model", it) }
             live?.let { put("live", it.toString()) }
             marker?.takeIf { it.isNotBlank() }?.let { put(DebugTaskWitness.MARKER, it) }
+            session?.let {
+                if (!CustomizationContext.SESSION.matches(it)) throw HookError("add --es session with the session's id")
+                put(RoundCustomizations.OPTION, it)
+            }
             // sub-project 5B
         }
 
@@ -420,5 +427,6 @@ internal class VoiceHooks(private val graph: AppGraph) {
         private const val EXTRA_MODEL = "model"
         private const val EXTRA_LIVE = "live"
         private const val EXTRA_MARKER = "marker"
+        private const val EXTRA_SESSION = "session"
     }
 }

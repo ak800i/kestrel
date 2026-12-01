@@ -3,6 +3,8 @@ package dev.kestrel.app.debug
 import android.os.SystemClock
 import dev.kestrel.app.AppGraph
 import dev.kestrel.app.KestrelApplication
+import kotlinx.coroutines.launch
+import java.io.File
 
 /**
  * Kestrel's application in debug builds (`app\src\debug\AndroidManifest.xml`): at every start of the process, before
@@ -11,8 +13,9 @@ import dev.kestrel.app.KestrelApplication
  * 7F), and the hooks' claims of their presses of the goal notification's buttons ([ButtonClaims.start]), so that the
  * press of `goal-control send-later`, whose alarm may start a new process, is the hooks' there too (plan 7G), in this
  * boot of the phone only (`Settings.Global.BOOT_COUNT`, which Android counts up at every boot). A phone without a boot
- * count starts as usual: its claims then stay in one process, and send-later refuses ([ButtonClaims.bootCount]). Release
- * builds have neither this class nor the rule.
+ * count starts as usual: its claims then stay in one process, and send-later refuses ([ButtonClaims.bootCount]). It also
+ * installs the evaluation's sessions ([EvaluationSessions]) and the owner's scan ([OwnerScan]), and removes the owner's
+ * canaries that an earlier series left (plan 8C). Release builds have neither this class nor the rule.
  */
 class DebugKestrelApplication : KestrelApplication() {
     override fun graphBuilt(graph: AppGraph) {
@@ -20,5 +23,14 @@ class DebugKestrelApplication : KestrelApplication() {
         ButtonClaims.start(noBackupFilesDir, VoiceHooks.tags, SystemClock::elapsedRealtime, ButtonClaims.bootCount(contentResolver)) { acts ->
             graph.buttonActs = acts
         }
+        // Plan 8C: the evaluation's sessions, before the restore resumes a held goal whose pin names one; a close that
+        // stopped part-way is finished now (main spec 22.9.1).
+        val sessions = EvaluationSessions(this)
+        graph.roundCustomizations.evaluations = sessions
+        graph.scope.launch { sessions.finishClosing() }
+        // Plan 8C (spec 18.8): the owner's scan goes on across a restart of Kestrel during a series, and canaries that an
+        // earlier series left in the owner's memory go now, all but those of the series whose scan is armed.
+        RequestScans.owner = OwnerScan(File(filesDir, OwnerScan.FILE))
+        graph.scope.launch { OwnerCanaries.removeLeftovers(graph.memory, keep = RequestScans.owner.token) }
     }
 }

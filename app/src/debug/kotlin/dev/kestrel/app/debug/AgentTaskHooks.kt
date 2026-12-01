@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Build
 import android.os.Bundle
 import android.telecom.TelecomManager
+import dev.kestrel.agent.guidance.CustomizationContext
 import dev.kestrel.agent.memory.Fact
 import dev.kestrel.agent.memory.FactKind
 import dev.kestrel.agent.port.DataResult
@@ -247,10 +248,14 @@ internal class AgentTaskHooks(private val graph: AppGraph, private val context: 
     }
 
     // agent-memory --ez add true --es key k --es text v | --ez remove true --es key k | --ez has true --es key k: a test alias,
-    // answered by keys only; has answers only whether a fact with the key exists (design D17 of sub-project 6).
+    // answered by keys only; has answers only whether a fact with the key exists (design D17 of sub-project 6). With
+    // --es session, the evaluation session's own memory, never the owner's (main spec 22.9.1; plan 8C).
     suspend fun memory(extras: Bundle): String {
         val key = extras.getString(EXTRA_KEY)?.trim()?.takeIf { it.isNotEmpty() } ?: throw HookError("add --es key <key>")
-        val memory = graph.memory
+        val memory = extras.getString(EXTRA_SESSION)?.let { session ->
+            if (!CustomizationContext.SESSION.matches(session)) throw HookError("add --es session with the session's id")
+            EvaluationSessions.of(graph).open(session)?.memory ?: throw HookError("the session $session is not open")
+        } ?: graph.memory
         return when {
             extras.getBoolean(EXTRA_ADD, false) -> {
                 val value = extras.getString(EXTRA_TEXT)?.trim()?.takeIf { it.isNotEmpty() } ?: throw HookError("add --es text <value>")
@@ -442,6 +447,7 @@ internal class AgentTaskHooks(private val graph: AppGraph, private val context: 
         private const val EXTRA_PACKAGE = "package"
         private const val EXTRA_LONG = "long"
         private const val EXTRA_DIGITS = "digits"
+        private const val EXTRA_SESSION = "session"
         private const val KEY_EMAILS = "ownerEmails"
         private const val KEY_VIBER = "viberSelfChatName"
         private const val KEY_WHATSAPP = "whatsappOwnName"

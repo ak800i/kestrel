@@ -49,7 +49,8 @@ internal object AgentHookAnswers {
      * (design D29); the owner's touches that the watcher reported (`ownerTouches=`) and the signals among them
      * (`signals=`); with [marker] also `markerSaid=1|0`, whether a `say` text held it, and `markerInData=1|0|none`, whether
      * a data tool's result held the run's marker (none when the task had none); with [digits] (agent-task -Digits),
-     * `digits=1|0` at its end, for the end's sentence and the `say` texts alike (plan 6B-basefix); and last `path=`, each
+     * `digits=1|0` at its end, for the end's sentence and the `say` texts alike (plan 6B-basefix); for a round in an
+     * evaluation session `mode=standard|relaxed|full-auto`, the safety mode that it ran in (plan 8C); and last `path=`, each
      * step's tool, where its typed text came from and its field's kind, the safety check's verdict and the rule that an
      * invalid call broke ([StepNote.wire]; spec 16.5), kinds, names and step numbers only.
      */
@@ -66,6 +67,7 @@ internal object AgentHookAnswers {
             "ownerTouches=${ended.touches} signals=${ended.signals}" +
             (marker?.let { wanted -> " markerSaid=${anyOf(said) { marker(it, wanted) }} markerInData=$inData" } ?: "") +
             (digits?.let { wanted -> " digits=${anyOf(texts) { digits(it, wanted) }}" } ?: "") +
+            (ended.evidence.mode?.let { " mode=$it" } ?: "") +
             " path=${StepNote.wire(report.path)}"
     }
 

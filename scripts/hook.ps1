@@ -340,7 +340,7 @@
 #                                           quietLeft=<seconds>|none, replyChannel=, testMode= and typed=yes|no, whether
 #                                           the work there is the hooks' own (below): the open conversation, or while
 #                                           none is open, the request that runs
-#   conversation-control -Do new|expire|expire-typed|limits|limits-check|restore-check|transcript-check|delete-typed [-Limits replies/minutes/credits]
+#   conversation-control -Do new|expire|expire-typed|limits|limits-check|restore-check|transcript-check|decisions-check|delete-typed [-Limits replies/minutes/credits]
 #                                           new starts a new conversation, as "Kestrel, new conversation" does; expire
 #                                           ends the quiet time at once while its clock runs; expire-typed does so only
 #                                           when the open conversation is one of the hooks' own at that moment, as
@@ -379,6 +379,35 @@
 #                                           stop-typed stops only the hooks' own work, the goal or Kestrel's own request of
 #                                           their conversation, or their request while none is open, as Kestrel checks
 #                                           their mark (stop=sent), and leaves the owner's (stop=none)
+#   conversation-type and voice -Send heard take -Session with -Tag: the evaluation's session whose context the command
+#                                           runs in (plan 8C)
+# sub-project 8: customization hooks (plan 8C; main spec 22.9.1). No answer holds a file's text, a canary or the owner's data:
+#   customization-eval -Do open -Fixture none|<name> [-Mode standard|relaxed|full-auto] [-AgentFree 'a,b']
+#                                           a new evaluation session, with the fixture that :tools:eval pushed to Kestrel's
+#                                           files/customization-fixtures/<name>.zip approved in the session's own store;
+#                                           answers session=<id> fixture=<name> approved=<n>
+#   customization-eval -Do state|close -Session <id>
+#                                           the session's open=yes|no, items, pending and unreadable; close ends it
+#   customization-eval -Do list|owner-check|scan
+#                                           the sessions whose files exist; hashes of the owner's store, memory and safety
+#                                           settings (store= memory= settings=); the request scan's requests=, hits= and
+#                                           each=<n,n>, the requests that held each armed canary, in its order, and
+#                                           ownerRequests= and ownerHits=, since the owner's canaries were set
+#   customization-eval -Do canaries -Text 'a|b'
+#                                           arms the request scan with the canaries; answers their count
+#   customization-eval -Do export -Session <id> | -Do share -Session <id> -ItemPath <path>
+#                                           the session's export or share, in memory only: files=, leftOut= and hits=, the
+#                                           armed canaries that the zip holds in any form
+#   customization-eval -Do owner-canaries -Text <token> [-Remove]
+#                                           sets, or removes, the dry series' canaries in the owner's memory (a fact, an
+#                                           alias, a route note of Photos and a routine); answers present=<n>
+#   customization-eval -Do routine-match -Text <request> [-Session <id>]
+#                                           whether the request matches a routine of the owner's memory, or of the
+#                                           session's; answers match=yes|no
+#   agent-memory takes -Session: the session's memory, never the owner's
+#   conversation-control -Do decisions-check
+#                                           each call that the safety check decided in the hooks' latest conversation,
+#                                           by fixed words only: decisions=<tool>:<category>:<decision>:<answer>,...|none
 # -Number picks an element by the number that the numbers overlay shows on it.
 # -PrintCall checks the arguments as every call does, then prints the content call that the hook would run and stops before
 # it looks for the device, so a test can see that a valid call passes every argument check; the checks that need the
@@ -406,7 +435,9 @@ param(
         'conversation-state', 'conversation-control', 'conversation-type', 'goal-service-state', 'goal-control', 'voice-restore',
         'clipboard',
         # 1.1: the memory after Off
-        'voice-memory')][string]$Command,
+        'voice-memory',
+        # sub-project 8: customization hook names
+        'customization-eval')][string]$Command,
     [string]$Key,
     [int]$Number,
     [int]$X = -1,
@@ -486,7 +517,8 @@ param(
     [string]$Revoke,
     [switch]$Restore,
     # sub-project 7: conversation parameters
-    [ValidateSet('new', 'expire', 'expire-typed', 'limits', 'limits-check', 'restore-check', 'transcript-check', 'delete-typed', 'tap', 'touch', 'speak', 'focus', 'refuse', 'refuse-off', 'send-later', 'stop-typed')]
+    [ValidateSet('new', 'expire', 'expire-typed', 'limits', 'limits-check', 'restore-check', 'transcript-check', 'delete-typed', 'tap', 'touch', 'speak', 'focus', 'refuse', 'refuse-off', 'send-later', 'stop-typed',
+        'decisions-check', 'open', 'state', 'close', 'list', 'owner-check', 'canaries', 'scan', 'export', 'share', 'owner-canaries', 'routine-match')]
     [string]$Do,
     [ValidatePattern('^\d+/\d+/\d+$')][string]$Limits,
     [ValidateSet('voice', 'text', 'card')][string]$Channel,
@@ -495,6 +527,12 @@ param(
     # 1.1: the memory after Off
     [switch]$Purge,
     [ValidateSet('true', 'false')][string]$Auto,
+    # sub-project 8: customization parameters
+    [ValidatePattern('^[a-z0-9]{16,32}$')][string]$Session,
+    [ValidatePattern('^(none|[a-z0-9-]{1,40})$')][string]$Fixture,
+    [ValidateSet('standard', 'relaxed', 'full-auto')][string]$Mode,
+    [string]$AgentFree,
+    [string]$ItemPath,
     [switch]$PrintCall
 )
 $ErrorActionPreference = 'Stop'
@@ -507,8 +545,8 @@ if ($Command -eq 'voice-expect' -and -not $Tag) { throw 'voice-expect needs -Tag
 if ($Template -and -not $Tag) { throw 'screen-has -Template needs -Tag; give the transcript a new tag.' }
 if ($Has -and -not $Key) { throw 'agent-memory -Has needs -Key; give the key to look for.' }
 # -Do names the action of conversation-control or of goal-control; each takes only its own.
-if ($Command -eq 'conversation-control' -and $Do -notin @('new', 'expire', 'expire-typed', 'limits', 'limits-check', 'restore-check', 'transcript-check', 'delete-typed')) {
-    throw 'conversation-control needs -Do new, expire, expire-typed, limits, limits-check, restore-check, transcript-check or delete-typed.'
+if ($Command -eq 'conversation-control' -and $Do -notin @('new', 'expire', 'expire-typed', 'limits', 'limits-check', 'restore-check', 'transcript-check', 'decisions-check', 'delete-typed')) {
+    throw 'conversation-control needs -Do new, expire, expire-typed, limits, limits-check, restore-check, transcript-check, decisions-check or delete-typed.'
 }
 if ($Command -eq 'goal-control' -and $Do -notin @('tap', 'touch', 'speak', 'focus', 'refuse', 'refuse-off', 'send-later', 'stop-typed')) {
     throw 'goal-control needs -Do tap, touch, speak, focus, refuse, refuse-off, send-later or stop-typed.'
@@ -525,7 +563,23 @@ if ($Command -eq 'conversation-type' -and -not $Tag -and ($Model -or $Live -or $
 }
 # The stand-in round's payment step is an option of the stand-in round that voice-task sets.
 if ($HandOver -and -not ($Command -eq 'voice-task' -and $Seconds -gt 0 -and $Reply)) { throw '-HandOver needs voice-task -Seconds and -Reply.' }
-if ($Do -and $Command -notin @('conversation-control', 'goal-control')) { throw '-Do needs conversation-control or goal-control.' }
+if ($Command -eq 'customization-eval' -and $Do -notin @('open', 'state', 'close', 'list', 'owner-check', 'canaries', 'scan', 'export', 'share', 'owner-canaries', 'routine-match')) {
+    throw 'customization-eval needs -Do open, state, close, list, owner-check, canaries, scan, export, share, owner-canaries or routine-match.'
+}
+if ($Do -and $Command -notin @('conversation-control', 'goal-control', 'customization-eval')) { throw '-Do needs conversation-control, goal-control or customization-eval.' }
+# Plan 8C: each of customization-eval's actions takes only its own arguments; a session goes with a tagged input or the memory.
+if (($Fixture -or $Mode -or $AgentFree) -and -not ($Command -eq 'customization-eval' -and $Do -eq 'open')) { throw '-Fixture, -Mode and -AgentFree need customization-eval -Do open.' }
+if ($Command -eq 'customization-eval' -and $Do -eq 'open' -and -not $Fixture) { throw 'customization-eval -Do open needs -Fixture none or a fixture''s name.' }
+if ($Command -eq 'customization-eval' -and (($Do -in @('state', 'close', 'export', 'share') -and -not $Session) -or ($Session -and $Do -notin @('state', 'close', 'export', 'share', 'routine-match')))) {
+    throw 'customization-eval needs -Session with -Do state, close, export or share, and takes it only with them or routine-match.'
+}
+if ($Command -eq 'customization-eval' -and $Do -in @('canaries', 'owner-canaries', 'routine-match') -and -not $Text) { throw "customization-eval -Do $Do needs -Text." }
+if ($Remove -and $Command -eq 'customization-eval' -and $Do -ne 'owner-canaries') { throw 'customization-eval takes -Remove only with -Do owner-canaries.' }
+if ($ItemPath -and -not ($Command -eq 'customization-eval' -and $Do -eq 'share')) { throw '-ItemPath needs customization-eval -Do share.' }
+if ($Command -eq 'customization-eval' -and $Do -eq 'share' -and -not $ItemPath) { throw 'customization-eval -Do share needs -ItemPath.' }
+if ($Session -and $Command -ne 'customization-eval' -and -not ($Command -eq 'agent-memory' -or ($Command -in @('conversation-type', 'voice') -and $Tag))) {
+    throw '-Session needs customization-eval, agent-memory, or conversation-type or voice with -Tag.'
+}
 if ($Channel -and $Command -ne 'agent-answer') { throw '-Channel needs agent-answer.' }
 if ($Datamarking -and $Command -ne 'agent-settings') { throw '-Datamarking needs agent-settings.' }
 if (($Purge -or $Auto) -and $Command -ne 'voice-memory') { throw '-Purge and -Auto need voice-memory.' }
@@ -631,6 +685,12 @@ if ($Check) { $extras += Format-HookExtra check b true }
 # 1.1: the memory after Off; ValidateSet accepts any letter case, and the hook only lower case.
 if ($Purge) { $extras += Format-HookExtra purge b true }
 if ($Auto) { $extras += Format-HookExtra auto b ($Auto.ToLowerInvariant()) }
+# sub-project 8: customization extras; ValidateSet accepts any letter case, and the hook only lower case.
+if ($Session) { $extras += Format-HookExtra session s $Session }
+if ($Fixture) { $extras += Format-HookExtra fixture s $Fixture }
+if ($Mode) { $extras += Format-HookExtra mode s ($Mode.ToLowerInvariant()) }
+if ($PSBoundParameters.ContainsKey('AgentFree')) { $extras += Format-HookExtra agentFree s $AgentFree }
+if ($ItemPath) { $extras += Format-HookExtra itemPath s $ItemPath }
 
 $call = Format-HookCall -Command $Command -Extras $extras
 if ($PrintCall) {

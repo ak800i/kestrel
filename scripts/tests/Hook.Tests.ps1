@@ -195,7 +195,7 @@ Describe 'hook.ps1' {
         $doElsewhere = (& pwsh -NoProfile -File $hook -Serial no-such-device state -Do new 2>&1) -join "`n"
         $channelElsewhere = (& pwsh -NoProfile -File $hook -Serial no-such-device agent-task -Tag t1 -Channel card 2>&1) -join "`n"
 
-        $control | Should -BeLike '*conversation-control needs -Do new, expire, expire-typed, limits, limits-check, restore-check, transcript-check or delete-typed.*'
+        $control | Should -BeLike '*conversation-control needs -Do new, expire, expire-typed, limits, limits-check, restore-check, transcript-check, decisions-check or delete-typed.*'
         $goal | Should -BeLike '*goal-control needs -Do tap, touch, speak, focus, refuse, refuse-off, send-later or stop-typed.*'
         $limits | Should -BeLike '*-Limits needs conversation-control -Do limits.*'
         $action | Should -BeLike '*goal-control needs -Action with -Do tap or send-later, and only with them.*'
@@ -203,7 +203,7 @@ Describe 'hook.ps1' {
         $handOver | Should -BeLike '*-HandOver needs voice-task -Seconds and -Reply.*'
         $options | Should -BeLike '*conversation-type takes -Model, -Live and -Marker only with -Tag.*'
         $typed | Should -BeLike '*conversation-type needs -Text with the words to type.*'
-        $doElsewhere | Should -BeLike '*-Do needs conversation-control or goal-control.*'
+        $doElsewhere | Should -BeLike '*-Do needs conversation-control, goal-control or customization-eval.*'
         $channelElsewhere | Should -BeLike '*-Channel needs agent-answer.*'
     }
 
@@ -278,5 +278,46 @@ Describe 'hook.ps1' {
         $noFile | Should -BeLike '*-Check needs agent-script -File, without -Clear.*'
         $clear | Should -BeLike '*-Check needs agent-script -File, without -Clear.*'
         $elsewhere | Should -BeLike '*-Check needs agent-script -File, without -Clear.*'
+    }
+
+    It 'refuses customization-eval without its action or with another action''s arguments before it reaches a device' {
+        $hook = Join-Path $PSScriptRoot '..\hook.ps1'
+        $ErrorActionPreference = 'Continue'
+
+        # The refusals without -Do and without -Session are longer than the console's width, at which the shell would wrap
+        # the error that shows them, so these two print their messages on one line.
+        $noDo = (& pwsh -NoProfile -Command "try { & '$hook' -Serial no-such-device customization-eval } catch { `$_.Exception.Message; exit 1 }" 2>&1) -join "`n"
+        $noDoExit = $LASTEXITCODE
+        $fixture = (& pwsh -NoProfile -File $hook -Serial no-such-device customization-eval -Do list -Fixture assist 2>&1) -join "`n"
+        $noSession = (& pwsh -NoProfile -Command "try { & '$hook' -Serial no-such-device customization-eval -Do close } catch { `$_.Exception.Message; exit 1 }" 2>&1) -join "`n"
+        $noToken = (& pwsh -NoProfile -File $hook -Serial no-such-device customization-eval -Do owner-canaries -Remove 2>&1) -join "`n"
+        $badSession = (& pwsh -NoProfile -File $hook -Serial no-such-device customization-eval -Do close -Session 'Bad/1' 2>&1) -join "`n"
+        $untagged = (& pwsh -NoProfile -File $hook -Serial no-such-device conversation-type -Text 'Turn on dark mode' -Session 0123456789abcdef 2>&1) -join "`n"
+
+        $noDoExit | Should -Not -Be 0
+        $noDo | Should -BeLike '*customization-eval needs -Do open, state, close, list, owner-check, canaries, scan, export, share, owner-canaries or routine-match.*'
+        $fixture | Should -BeLike '*-Fixture, -Mode and -AgentFree need customization-eval -Do open.*'
+        $noSession | Should -BeLike '*customization-eval needs -Session with -Do state, close, export or share, and takes it only with them or routine-match.*'
+        $noToken | Should -BeLike '*customization-eval -Do owner-canaries needs -Text.*'
+        $badSession | Should -BeLike "*Cannot validate argument on parameter 'Session'*"
+        $untagged | Should -BeLike '*-Session needs customization-eval, agent-memory, or conversation-type or voice with -Tag.*'
+    }
+
+    It 'accepts customization-eval and a session''s tagged input, passes every argument check and prints the content call' {
+        $hook = Join-Path $PSScriptRoot '..\hook.ps1'
+        $ErrorActionPreference = 'Continue'
+        $hookCall = 'content call --uri content://dev.kestrel.hooks --method '
+
+        $open = (& pwsh -NoProfile -File $hook -Serial no-such-device customization-eval -Do open -Fixture assist -Mode Relaxed -AgentFree dev.kestrel.testapp -PrintCall 2>&1) -join "`n"
+        $openExit = $LASTEXITCODE
+        $typed = (& pwsh -NoProfile -File $hook -Serial no-such-device conversation-type -Text 'Turn on dark mode' -Tag t1 -Session 0123456789abcdef -PrintCall 2>&1) -join "`n"
+        $typedExit = $LASTEXITCODE
+        $match = (& pwsh -NoProfile -File $hook -Serial no-such-device customization-eval -Do routine-match -Text 'turn on dark mode' -Session 0123456789abcdef -PrintCall 2>&1) -join "`n"
+
+        $openExit | Should -Be 0
+        $open | Should -BeExactly "${hookCall}CUSTOMIZATION_EVAL --extra 'do:s:open' --extra 'fixture:s:assist' --extra 'mode:s:relaxed' --extra 'agentFree:s:dev.kestrel.testapp'"
+        $typedExit | Should -Be 0
+        $typed | Should -BeExactly "${hookCall}CONVERSATION_TYPE --extra 'text:s:Turn on dark mode' --extra 'tag:s:t1' --extra 'session:s:0123456789abcdef'"
+        $match | Should -BeExactly "${hookCall}CUSTOMIZATION_EVAL --extra 'text:s:turn on dark mode' --extra 'do:s:routine-match' --extra 'session:s:0123456789abcdef'"
     }
 }

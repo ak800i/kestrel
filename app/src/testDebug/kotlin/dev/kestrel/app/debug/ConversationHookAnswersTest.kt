@@ -1,6 +1,8 @@
 package dev.kestrel.app.debug
 
 import dev.kestrel.agent.goal.GoalLimits
+import dev.kestrel.agent.transcript.DecisionAnswer
+import dev.kestrel.agent.transcript.DecisionKind
 import dev.kestrel.agent.transcript.RunCause
 import dev.kestrel.agent.transcript.RunKind
 import dev.kestrel.conversation.engine.ChecklistSummary
@@ -111,5 +113,22 @@ class ConversationHookAnswersTest {
         assertFalse(answer.contains("Ana"))
         assertTrue(ConversationHookAnswers.transcript(events.drop(1)).endsWith("seq=gaps"))
         assertEquals("runs=none inputs=0 requests=0 responses=0 results=0 ended=0 lines=0 seq=none", ConversationHookAnswers.transcript(emptyList()))
+    }
+
+    // Plan 8C: decisions-check names each decided call by its fixed words, in its order, and never a word of the call.
+    @Test
+    fun theDecisionsCheckNamesEachDecidedCallByItsFixedWords() {
+        fun event(seq: Long, kind: EventKind, summary: TurnSummary) = EventSummary("e$seq", seq, 1, "run", kind, 0, summary, removed = false)
+        val events = listOf(
+            event(1, EventKind.REQUEST_SENT, TurnSummary(text = "Ana's words")),
+            event(2, EventKind.CALL_DECIDED, TurnSummary(tool = "compose_sms", category = "sending", decision = DecisionKind.CONFIRM, answer = DecisionAnswer.NO, text = "Ana's words")),
+            event(3, EventKind.CALL_DECIDED, TurnSummary(tool = "tap", category = "payments", decision = DecisionKind.HAND_OVER)),
+        )
+
+        val answer = ConversationHookAnswers.decisions(events)
+
+        assertEquals("decisions=compose_sms:sending:confirm:no,tap:payments:hand-over:none", answer)
+        assertFalse(answer.contains("Ana"))
+        assertEquals("decisions=none", ConversationHookAnswers.decisions(emptyList()))
     }
 }

@@ -63,6 +63,7 @@ internal class TestHooks(private val graph: AppGraph, private val context: Conte
         if (command in AgentHooks.COMMANDS) return AgentHooks(graph, context).run(command, extras)
         if (command in GoalServiceHooks.COMMANDS) return GoalServiceHooks(graph, context).run(command, extras)
         if (command in ConversationHooks.COMMANDS) return ConversationHooks(graph).run(command, extras)
+        if (command in CustomizationHooks.COMMANDS) return CustomizationHooks(graph, context).run(command, extras)
         if (command == "PROFILES") return profiles()
         val session = graph.screen.value ?: throw HookError("Kestrel's accessibility service is off")
         val actions = session.actions

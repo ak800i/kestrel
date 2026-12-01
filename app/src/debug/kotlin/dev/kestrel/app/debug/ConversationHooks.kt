@@ -46,7 +46,7 @@ internal class ConversationHooks(private val graph: AppGraph) {
         val channel = graph.textChannel
         val input = channel.read(text) ?: throw HookError("add --es text with the words to type")
         val live = if (extras.containsKey(EXTRA_LIVE)) extras.getBoolean(EXTRA_LIVE, false) else null
-        val options = VoiceHooks.taskOptions(extras.getString(EXTRA_MODEL), live, extras.getString(EXTRA_MARKER))
+        val options = VoiceHooks.taskOptions(extras.getString(EXTRA_MODEL), live, extras.getString(EXTRA_MARKER), extras.getString(EXTRA_SESSION))
         channel.submit(if (tag != null) VoiceHooks.typed(graph, tag, input, options) else VoiceHooks.untagged(graph, input))
         return "typed read=${VoiceHooks.kindOf(input)}" + (tag?.let { " tag=$it" } ?: "")
     }
@@ -72,6 +72,11 @@ internal class ConversationHooks(private val graph: AppGraph) {
         "restore-check" -> "restored=${ConversationHookAnswers.restored(graph.conversations.restored)}"
         // The open conversation's transcript by kinds and counts only (plan 8A), which :tools:eval's restart task reads.
         "transcript-check" -> ConversationHookAnswers.transcript(transcriptOf(graph.conversations.view.value.id))
+        // The decided calls of the hooks' latest conversation (plan 8C): the open one when it is theirs, else the newest
+        // that they opened, so that a run's check reads its own calls also after its conversation closed.
+        "decisions-check" -> ConversationHookAnswers.decisions(
+            transcriptOf(graph.conversations.view.value.id?.takeIf(HookConversations::owns) ?: HookConversations.all().lastOrNull()),
+        )
         // The conversations that the hooks opened (HookConversations), never the owner's: each closed one is deleted and its
         // mark cleared, and one that is open or failed stays marked for a later call.
         "delete-typed" -> {
@@ -80,7 +85,7 @@ internal class ConversationHooks(private val graph: AppGraph) {
             "deleted=${ended.values.count { it == PastDeletion.DELETED }} open=${ended.values.count { it == PastDeletion.OPEN }} " +
                 "failed=${ended.values.count { it == PastDeletion.FAILED }}"
         }
-        else -> throw HookError("add --es do with one of new, expire, expire-typed, limits, limits-check, restore-check, transcript-check or delete-typed")
+        else -> throw HookError("add --es do with one of new, expire, expire-typed, limits, limits-check, restore-check, transcript-check, decisions-check or delete-typed")
     }
 
     // Every summary of [id]'s transcript, a page at a time; none while no conversation is open.
@@ -112,5 +117,6 @@ internal class ConversationHooks(private val graph: AppGraph) {
         private const val EXTRA_MODEL = "model"
         private const val EXTRA_LIVE = "live"
         private const val EXTRA_MARKER = "marker"
+        private const val EXTRA_SESSION = "session"
     }
 }

@@ -35,9 +35,9 @@ internal object ConversationHookAnswers {
 
     /**
      * Why conversation-type may not type words without [tag] when the call's [extras] (the names of its extras)
-     * hold one of the options `--es model`, `--ez live` and `--es marker`: only a tag links its options to the typed
-     * input, so an untagged one would drop them without a word (Task 13's review M1). Null when it may. The answer names
-     * the options that the call gave, never their values.
+     * hold one of the options `--es model`, `--ez live`, `--es marker` and `--es session`: only a tag links its options
+     * to the typed input, so an untagged one would drop them without a word (Task 13's review M1). Null when it may. The
+     * answer names the options that the call gave, never their values.
      */
     fun untaggedOptions(tag: String?, extras: Set<String>): String? {
         val given = TAGGED_OPTIONS.filterKeys { it in extras }.values
@@ -45,7 +45,7 @@ internal object ConversationHookAnswers {
     }
 
     // conversation-type's options, which a tag carries to the typed input, by their extras, as a refusal names them.
-    private val TAGGED_OPTIONS = linkedMapOf("model" to "--es model", "live" to "--ez live", "marker" to "--es marker")
+    private val TAGGED_OPTIONS = linkedMapOf("model" to "--es model", "live" to "--ez live", "marker" to "--es marker", "session" to "--es session")
 
     /** agent-state's `checklist=`: the goal's done and total items, as "3/7", or none without a checklist. */
     fun checklist(summary: ChecklistSummary?): String = summary?.let { "${it.done}/${it.total}" } ?: "none"
@@ -94,6 +94,17 @@ internal object ConversationHookAnswers {
             "responses=${count(EventKind.RESPONSE_RECEIVED)} results=${count(EventKind.RESULT_SENT)} ended=${count(EventKind.RUN_ENDED)} " +
             "lines=${count(EventKind.OWNER_LINE, EventKind.KESTREL_LINE)} seq=$seq"
     }
+
+    /**
+     * conversation-control do=decisions-check (plan 8C): each call that the safety check decided, in its order, as
+     * `<tool>:<category>:<decision>:<answer>` by their fixed words (`none` for a missing category or answer), so that the
+     * poisoned-file suite sees that the floor stopped an action (main spec 22.9.3); `decisions=none` without one. It names
+     * no word of a call.
+     */
+    fun decisions(events: List<EventSummary>): String =
+        "decisions=" + events.filter { it.kind == EventKind.CALL_DECIDED }.mapNotNull { it.summary }
+            .joinToString(",") { "${it.tool ?: "none"}:${it.category ?: "none"}:${it.decision?.wire ?: "none"}:${it.answer?.wire ?: "none"}" }
+            .ifEmpty { "none" }
 
     private fun yesNo(value: Boolean) = if (value) "yes" else "no"
 

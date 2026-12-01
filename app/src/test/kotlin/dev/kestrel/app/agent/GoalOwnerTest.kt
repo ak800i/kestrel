@@ -1,11 +1,13 @@
 package dev.kestrel.app.agent
 
+import dev.kestrel.agent.AgentSettings
 import dev.kestrel.agent.goal.GoalPort
 import dev.kestrel.agent.goal.NoGoal
 import dev.kestrel.agent.port.AnswerKind
 import dev.kestrel.agent.port.DataPort
 import dev.kestrel.agent.port.Gate
 import dev.kestrel.agent.port.HandOverEnd
+import dev.kestrel.agent.port.ModelPort
 import dev.kestrel.agent.testing.FakeOwner
 import dev.kestrel.app.conversation.TouchWatch
 import dev.kestrel.safety.HandOver
@@ -25,6 +27,10 @@ class GoalOwnerTest {
         }
 
         override fun watch(data: DataPort): DataPort = data
+
+        override fun watch(model: ModelPort): ModelPort = model
+
+        override fun settings(settings: AgentSettings) = Unit
 
         override val evidence: TaskEvidence get() = TaskEvidence(said.toList())
     }
