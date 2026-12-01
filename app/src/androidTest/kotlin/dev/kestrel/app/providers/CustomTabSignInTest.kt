@@ -82,8 +82,40 @@ class CustomTabSignInTest {
         sessions.forEach { it.close() }
         executor.shutdownNow()
         SignInService.stop(context)
-        if (tabOpened) shell("am force-stop com.android.chrome")
+        if (tabOpened) endChrome()
     }
+
+    /**
+     * Ends Chrome once it has nothing left on the screen. kestrel-api37's graphics backend crashes, and the emulator then
+     * freezes or ends, when Chrome's GPU process is killed while it still draws a tab: a force-stop right after the return
+     * to Kestrel, while the tab was closing, did so in 1 of 6 runs (docs/testing.md, the emulator). So a tab that is still
+     * in front is closed as the return to Kestrel closes it, and Chrome is stopped only when no activity and no window of
+     * it is left; when they stay, the test fails and leaves Chrome running.
+     */
+    private fun endChrome() {
+        if (chromeActivities().isNotEmpty()) {
+            context.startActivity(
+                Intent(context, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            )
+        }
+        val deadline = System.currentTimeMillis() + 20_000
+        var left = chromeActivities() + chromeWindows()
+        while (left.isNotEmpty() && System.currentTimeMillis() < deadline) {
+            Thread.sleep(250)
+            left = chromeActivities() + chromeWindows()
+        }
+        if (left.isNotEmpty()) fail("Chrome still had $left after 20 s, so it was not stopped: killing it while it draws crashes the emulator")
+        shell("am force-stop $CHROME")
+    }
+
+    /** The components of Chrome's activity records, also those that are finishing. */
+    private fun chromeActivities(): List<String> =
+        ACTIVITY_RECORD.findAll(shell("dumpsys activity activities")).map { it.groupValues[1] }.filter { it.startsWith("$CHROME/") }.toList()
+
+    /** The titles of Chrome's windows, which Android keeps until their app has removed them. */
+    private fun chromeWindows(): List<String> =
+        WINDOW.findAll(shell("dumpsys window windows")).map { it.groupValues[1] }.filter { it.startsWith("$CHROME/") }.distinct().toList()
 
     // Without this flag, UiAutomation turns off every accessibility service, Kestrel's included, and the screen tests
     // that run later in the same process, whose UiAutomation is already made, never see Kestrel's service connect again.
@@ -209,17 +241,23 @@ class CustomTabSignInTest {
             waitForTab()
 
             assertEquals("the redirect to $host", "test-code", callbackOf(callback, 90)?.get("code"))
-            shell("am force-stop com.android.chrome")
+            SignInService.returnToKestrel(context)
+            waitFor("Kestrel's settings on top") { shell("dumpsys activity activities").lines().any { "topResumedActivity" in it && MAIN in it } }
+            endChrome()
         }
     }
 
     private companion object {
         const val MAIN = "dev.kestrel/.app.MainActivity"
-        const val CUSTOM_TAB = "com.android.chrome/org.chromium.chrome.browser.customtabs.CustomTabActivity"
+        const val CHROME = "com.android.chrome"
+        const val CUSTOM_TAB = "$CHROME/org.chromium.chrome.browser.customtabs.CustomTabActivity"
         const val REDIRECT_TEST = "aRedirectFromAPublicPageReachesTheLoopbackServerWithoutAPrompt"
 
         // An activity record's component and task: `ActivityRecord{2f1c3c7 u0 pkg/.Cls t763}`, which Android 13 prints as
         // `ActivityRecord{2f1c3c7 u0 pkg/.Cls} t763}`, so the component ends at a space or a brace.
         val ACTIVITY_RECORD = Regex("""ActivityRecord\{\S+ u\d+ ([^\s}]+/[^\s}]+)\}? t(\d+)""")
+
+        // A window's record and title in `dumpsys window windows`: `Window{7b505b5 u0 pkg/.Cls}`.
+        val WINDOW = Regex("""Window\{\S+ u\d+ ([^\s}]+)""")
     }
 }
