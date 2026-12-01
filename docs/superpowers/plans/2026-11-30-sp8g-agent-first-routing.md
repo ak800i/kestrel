@@ -4479,6 +4479,71 @@ From the counts measured at the start (C₀, S₀, R₀, A₀, P₀; at `586ef58
 
 **Amendment of 2026-11-30 (the fix round of Tasks 1 to 5's reviews):** the fixes add 5 tests. `:core:commands` C₀ + 6 (193: `InstantRoutingTest` 4); `:app` JVM A₀ + 38 (998: `OfferRulesTest` 20, `ListeningTest` 4, `OrchestratorTest` 2, `CardOffersTest` 3). The other counts do not change.
 
+## Amendment of 2026-12-01: the whole-plan review's fixes
+
+The whole-plan review of plan 8G (`.superpowers/sdd/review-8g-whole.md`, findings I1 to I3 and m1 to m8, and the two
+minors of Task 8's review) found no Critical finding and confirmed the offer's security. The owner's controller decided
+the open questions, and fix-8g-c made the changes below. Every security property stays: nothing reaches a provider before
+the acceptance, an unnamed "yes" never accepts, the offer has one 8 s deadline, only the button counts during other
+audio, the exclusions are checked at the route, the show and the acceptance, and an unknown focus fails closed. Spec
+22.7.2, 22.7.3, 22.7.4, 9.7 and D53 say the same.
+
+**Changes of behaviour** (they replace this plan's decisions "The answers, by the same rule as the conversation's",
+""Kestrel" on its own, and then "yes", does not accept", the settled screen of "A change ends the offer through one
+post-step check", and the private-input rule of "The bar"):
+- **Unnamed speech leaves the offer standing (I1).** An unnamed utterance that is no answer (anything for the instant
+  commands, and a "stop" or "cancel" that is no answer) does nothing while the offer stands, also an instant command or
+  another task phrase; the bar keeps the offer. The offer ends at its deadline, on "no", Dismiss, a touch elsewhere, a
+  command with the name or one of Kestrel's own requests (routed as without the offer), or an exclusion.
+- **"Kestrel" on its own keeps the offer (m8).** It sets `Offer.named`; Kestrel does not say "Yes?", and the bar says
+  "Yes? Say 'yes' or tap Ask." (`OfferBar.NAMED`). The next utterance that starts before the deadline is read as after
+  the name (`OfferRules.readsAfterName`): "yes" or "ask" accepts, "no" dismisses, anything else is a named command that
+  ends the offer. One that starts once the offer is over is read without the name.
+- **An unknown focus hides the heard words (m3).** The bar shows `ListeningTexts.FOCUS_UNKNOWN`, "Kestrel heard you. It
+  hides the words while it cannot see the screen.", instead of the transcript.
+- **The rules alone decide whether the offer stands (I2).** AppGraph sends every settled screen; the rules read the
+  focus for it only while an offer stands. Listening reports `OfferEvent.Shown` when the card shows and
+  `OfferEvent.Hidden` when the card or the bar's words cannot show or stop showing, and the rules end the offer then. The
+  note "shown" comes from `OfferEvent.Shown` (`Offer.visible`), not from the show; an offer that never showed leaves no
+  note; and only a visible offer takes a spoken answer.
+- **Only an answer that started once the offer showed counts (m1):** `Offer.answeredBy(spokeAt)`, from `Offer.shownAt` to
+  the deadline. An earlier one counts as it would without the offer.
+- **At the deadline, the card and the bar's words go (m2).** The deadline's timer (`OfferEffect.TimeDeadline`) is armed
+  once, at the show, and nothing re-arms it. When an utterance started in time (`Event.Speaking`, `Offer.answering`), the
+  deadline hides the card and the bar (`OfferEffect.Hide`) but keeps the offer, and its own timer
+  (`OfferEffect.TimeAnswer`, `answerMillis` from its start, `OfferEvent.AnswerEnded`) ends it as timed out unless its
+  transcript came first.
+
+**Changes of structure (I3, m7):**
+- The offer's model, events and effects are in `Offer.kt`: `Offer`, `OfferNote`, `OfferBar`, `OfferExclusion`;
+  `OfferEvent` (`Shown`, `Hidden`, `TimedOut`, `AnswerEnded`, `Answered`, `Touched`), `OfferPauseEnded`; and
+  `OfferEffect` (`ShowCard`, `Hide`, which replaces `EndOffer`, `Note`, `TimeDeadline`, `TimeAnswer`, `TimePause`).
+- `OfferRules` holds every rule of the offer: `heard` (was `Rules.whileOffering`), `accept`, `react` for the offer's
+  events, `speaking`, `pauseEnded`, `keep` (no longer re-arms the timer), `end`, `exclusion` and `endIfExcluded`. It takes
+  the idle routing and `converse` as functions; `Step.then` is a member of `Step`. Rules.kt went from 1728 to 1661 lines.
+- Listening's presentation of the offer is `OfferDisplay` in `listen/` (the card, the bar's countdown, the notes and the
+  reports to the rules), whose countdown is `BarCountdown`, which the follow-up window's "Go on…" shares; the offer's
+  words come from `OfferTexts`, which `OwnerCard.offer` reads too, and `ListeningTexts.offer` and
+  `OfferRules.secondsLeft` are gone (`BarCountdown.secondsLeft`). Listening.kt went from 1797 to 1722 lines. The general
+  split of Rules.kt (State, Event, Effect and Feedback into files of their own) stays a follow-up task.
+
+**Minors:** final LFs in `CorpusVerdict.kt`, `FocusReading.kt`, `InputFocus.kt` and `OrchestratorTest.kt`;
+`scripts\voice-eval.ps1 -Show` prints ` offer=` for an offer line through `Format-EvalMiss` in `scripts\lib\Corpus.ps1`;
+spec 22.7.3 names the conversation's answer rule (`AnswerWords`, as `VoiceAnswers`). The gate's device-test APKs
+(19d429af) were measured (docs/building.md): 3 min 22 s against 2 min 51 s from a clean build without the build cache;
+the convention plugin now builds them only for modules with device-test sources (`src/androidTest*`), which leaves out
+`:core:perception`, `:core:screen` and `:testapp` (2 min 56 s). docs/building.md's release paragraph lists the build of
+the device tests' APKs among CI's checks.
+
+**Device tests (compiled; Task 11 runs them):** `AppCommandsTest#anUnnamedOpenWithATaskAfterTheAppsNameIsBareSpeech` now
+checks that the second unnamed phrase leaves the first offer standing and runs no command;
+`OfferCommandsTest#anAmbientPhraseAndAnUnnamedYesStartNothingAndTheOfferTimesOut` says the TV's talk between the phrase
+and the "yes" and checks that the offer stands and no command ran. The device counts do not change.
+
+**Counts:** `:app` JVM A₀ + 46 (+8: `OfferRulesTest` +4, two replaced and six added; `ListeningTest` +2, one replaced
+and three added; `OrchestratorTest` +2); Pester P₀ + 2 (+1: `Corpus.Tests.ps1`'s case of `Format-EvalMiss`). The other
+counts do not change.
+
 ## Self-review
 
 - **Every requirement of sections 22.7.2 to 22.7.4 and D53 has a task:**
