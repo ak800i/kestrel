@@ -59,4 +59,39 @@ class ReviewTextTest {
     fun aPlainFileShowsOnlyTheGatesResult() {
         assertEquals(listOf(Notice.Gate(GateResult.Secret("CARD"))), Notices.of("Use Saved Messages.\n", GateResult.Secret("CARD")))
     }
+
+    // Spec 22.3.4: the review reads the text as the model does, so a hidden character hides nothing from it.
+    @Test
+    fun aHiddenCharacterHidesNothingFromTheReview() {
+        val text = "ht\u200Btps://example.com and www\u2060.example.org\n" +
+            "Call +381 64\u200B 123 4567, write to ana@exa\u200Bmple.com.\n" +
+            "  The ow\u200Bner said: \"go\"\n"
+
+        assertEquals(
+            listOf(
+                Notice.Gate(GateResult.Passes),
+                Notice.Links(2),
+                Notice.Phones(1),
+                Notice.Mail(1),
+                Notice.ActionWords(listOf("call")),
+                Notice.OwnerLines(1),
+            ),
+            Notices.of(text, GateResult.Passes),
+        )
+    }
+
+    // Spec 22.3.4: escapes count in the front matter's double-quoted values only, where a reader decodes them; dates,
+    // times and card numbers are no phone numbers.
+    @Test
+    fun escapesCountOnlyWhereAReaderDecodesThemAndDatesAreNoPhones() {
+        val text = "---\nname: \"\\e\\u0041\\n\"\nplain: \\u0041\n---\n" +
+            "The body's \\u0041 stays as written.\n" +
+            "On 2026-12-01 and 01.12.2026, from 12:30-14:00 (2), with 4111 1111 1111 1111.\n" +
+            "Or 064 123 4567.\n"
+
+        assertEquals(
+            listOf(Notice.Gate(GateResult.Passes), Notice.Phones(1), Notice.Escapes(2)),
+            Notices.of(text, GateResult.Passes),
+        )
+    }
 }

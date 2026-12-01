@@ -30,8 +30,14 @@ class FormatsTest {
         assertEquals("How the owner chats\n", read.fields["description"])
         assertEquals(mapOf("version" to "1"), read.fields["metadata"])
         assertEquals(
-            listOf("name", "Telegram", "description", "How the owner chats\n", "applyTo", "app:org.telegram.*", "metadata", "version", "1"),
-            read.scalars,
+            listOf(
+                listOf("name", "Telegram"),
+                listOf("description", "How the owner chats\n"),
+                listOf("applyTo", "app:org.telegram.*"),
+                listOf("metadata"),
+                listOf("version", "1"),
+            ),
+            (FrontMatterValues.of(text) as ValuesRead.Values).lines,
         )
         assertEquals("Body line\n", read.body)
         assertEquals(FrontMatterRead.None("Just text\n"), FrontMatter.read("Just text\n"))
@@ -49,8 +55,12 @@ class FormatsTest {
         assertEquals(FrontMatterProblem.TAG, refused("---\na: !!binary aGVsbG8=\n---\n").problem)
         assertEquals(FrontMatterProblem.TOO_DEEP, refused("---\nmetadata:\n  deep:\n    x: 1\n---\n").problem)
         assertEquals(FrontMatterProblem.NOT_CLOSED, refused("---\nname: a\n").problem)
-        assertEquals(FrontMatterProblem.TOO_LARGE, refused("---\na: \"${"x".repeat(FrontMatter.LIMIT)}\"\n---\n").problem)
+        assertEquals(FrontMatterProblem.TOO_LARGE, refused("---\na: \"${"x".repeat(FrontMatter.LIMIT_BYTES)}\"\n---\n").problem)
         assertEquals(FrontMatterProblem.NOT_A_MAP, refused("---\n- a\n- b\n---\n").problem)
+        // A key that is no text is its own problem, at its line; a nested mapping's keys are values of its field.
+        assertEquals(3 to FrontMatterProblem.KEY, refused("---\nname: a\n1: x\n---\n").let { it.line to it.problem })
+        assertEquals(FrontMatterProblem.KEY, refused("---\n? [a]\n: x\n---\n").problem)
+        assertTrue(FrontMatter.read("---\nmetadata:\n  1: x\n---\n") is FrontMatterRead.Fields)
         val broken = refused("---\na: [1,\n---\n")
         assertEquals(FrontMatterProblem.SYNTAX, broken.problem)
         assertEquals(3, broken.line)
@@ -92,6 +102,8 @@ class FormatsTest {
             Scopes.read(" app:org.telegram.* , task:calendar,contact:Ana Petrović "),
         )
         assertEquals(ScopeRead.Unreadable("task:payments"), Scopes.read("task:calendar, task:payments"))
+        // Spec 22.5.3: `**` never hides a scope that Kestrel cannot read.
+        assertEquals(ScopeRead.Unreadable("task:payments"), Scopes.read("task:payments, **"))
         assertEquals(ScopeRead.Unreadable("app:*"), Scopes.read("app:*"))
         assertEquals(ScopeRead.Unreadable("app:org/x"), Scopes.read("app:org/x"))
         assertEquals(ScopeRead.Unreadable("*.md"), Scopes.read("*.md"))
@@ -156,12 +168,20 @@ class FormatsTest {
         assertEquals("Book with Ana.\r\n", crlf.body)
     }
 
+    // Spec 22.3.5 and 22.3.6: four folders below the root, 16 KB of front matter counted in bytes, and a description of
+    // the limit's length are allowed; one more is not.
     @Test
-    fun theLimitsAreTheSpecs() {
-        assertEquals(64 * 1024, Limits.FILE)
-        assertEquals(4 * 1024 * 1024, Limits.IMPORT_BYTES)
-        assertEquals(200, Limits.IMPORT_FILES)
-        assertEquals(4, Layout.DEPTH)
+    fun theLimitsHoldAtTheirBoundaries() {
+        assertEquals(PathCheck.Instructions("x"), Layout.check("instructions/a/b/c/x.instructions.md"))
+        assertEquals(PathCheck.Refused(PathRefusal.TOO_DEEP), Layout.check("instructions/a/b/c/d/x.instructions.md"))
+        // "a: \"" and "\"\n" are 6 bytes, and each "š" is 2 bytes in UTF-8: far fewer characters than bytes.
+        val fits = "a: \"" + "š".repeat((FrontMatter.LIMIT_BYTES - 6) / 2) + "\"\n"
+        assertEquals(FrontMatter.LIMIT_BYTES, fits.encodeToByteArray().size)
+        assertTrue(FrontMatter.read("---\n$fits---\n") is FrontMatterRead.Fields)
+        val over = (FrontMatter.read("---\nb: c\n$fits---\n") as FrontMatterRead.Refused).problem
+        assertEquals(FrontMatterProblem.TOO_LARGE, over)
+        val description = "x".repeat(InstructionsFormat.DESCRIPTION_LIMIT)
+        assertEquals(description, used("---\ndescription: $description\n---\nx\n").description)
     }
 
     @Test

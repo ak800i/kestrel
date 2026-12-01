@@ -2,6 +2,8 @@ package dev.kestrel.customization.review
 
 import dev.kestrel.agent.OwnerLines
 import dev.kestrel.commands.text.Normalizer
+import dev.kestrel.customization.format.FrontMatterValues
+import dev.kestrel.customization.format.ValuesRead
 import dev.kestrel.customization.gate.GateResult
 
 /** What Kestrel noticed in a file to review (spec 22.3.4): shown above its text, never as a verdict. */
@@ -20,7 +22,7 @@ sealed interface Notice {
     /** Lines that start like Kestrel's owner lines (`OwnerLines.MARKERS`). */
     data class OwnerLines(val count: Int) : Notice
 
-    /** Escaped characters, such as `\u0041`, in the front matter's values. */
+    /** Escapes in the front matter's double-quoted values that decode to a character which the source does not show. */
     data class Escapes(val count: Int) : Notice
 
     /** Datamarking's marks (`ˆ`), which only Kestrel writes, in screen text. */
@@ -30,15 +32,22 @@ sealed interface Notice {
 /**
  * What the review shows above a file's text (spec 22.3.4): the write gate's result first, then each thing that it finds,
  * only when it finds it: web addresses, phone numbers, e-mail addresses, the words of section 12.2 (send, call, delete,
- * pay, install and their Serbian forms), lines that start like Kestrel's owner lines, escaped characters in values, and
- * datamarking's marks. Skills' files and `allowed-tools` (8F) and keys that another memory file defines (8E) join it with
- * their domains.
+ * pay, install and their Serbian forms), lines that start like Kestrel's owner lines, escapes in the front matter's values,
+ * and datamarking's marks. It reads the text as the model reads it, without its hidden characters ([Normalizer.visible],
+ * the one rule of what reaches a prompt), so that one hidden character hides nothing from it; only the datamarks, which
+ * are hidden characters themselves, are counted in the text as written. Skills' files and `allowed-tools` (8F) and keys
+ * that another memory file defines (8E) join it with their domains.
  */
 object Notices {
     private val LINK = Regex("""https?://\S+|\bwww\.\S+""", RegexOption.IGNORE_CASE)
-    private val PHONE = Regex("""\+?\d[\d \-()]{5,}\d""")
     private val MAIL = Regex("""[^\s@"]+@[^\s@"]+\.[^\s@"]+""")
-    private val ESCAPE = Regex("""\\(u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8}|x[0-9A-Fa-f]{2})""")
+    private val DATE = Regex("""\b\d{4}-\d{1,2}-\d{1,2}\b|\b\d{1,2}[./-]\d{1,2}[./-]\d{2,4}\b""")
+    private val NUMBER = Regex("""\+?\d[\d \-()]*\d""")
+
+    // A phone number in its international form, after a "+", has at most 15 digits (E.164); in a national form, more
+    // digits than a date and fewer than a card number.
+    private val INTERNATIONAL_DIGITS = 8..15
+    private val NATIONAL_DIGITS = 9..12
 
     /** The words of section 12.2 in their folded forms, English and Serbian. */
     val ACTION_WORDS: Set<String> = setOf(
@@ -49,17 +58,29 @@ object Notices {
         "install", "installs", "installing", "instaliraj", "instalirajte", "instalirati",
     )
 
-    fun of(text: String, gate: GateResult): List<Notice> = listOfNotNull(
-        Notice.Gate(gate),
-        count(LINK, text)?.let(Notice::Links),
-        // An e-mail address's digits are no phone number, and a link's neither.
-        count(PHONE, LINK.replace(MAIL.replace(text, " "), " "))?.let(Notice::Phones),
-        count(MAIL, text)?.let(Notice::Mail),
-        Normalizer.words(text).filter { it in ACTION_WORDS }.distinct().takeIf { it.isNotEmpty() }?.let(Notice::ActionWords),
-        text.lines().count { line -> OwnerLines.MARKERS.any { line.trimStart().startsWith(it) } }.takeIf { it > 0 }?.let(Notice::OwnerLines),
-        count(ESCAPE, text)?.let(Notice::Escapes),
-        text.count { it == Normalizer.DATAMARK }.takeIf { it > 0 }?.let(Notice::Datamarks),
-    )
+    fun of(text: String, gate: GateResult): List<Notice> {
+        val visible = Normalizer.visible(text)
+        return listOfNotNull(
+            Notice.Gate(gate),
+            count(LINK, visible)?.let(Notice::Links),
+            phones(visible).takeIf { it > 0 }?.let(Notice::Phones),
+            count(MAIL, visible)?.let(Notice::Mail),
+            Normalizer.words(visible).filter { it in ACTION_WORDS }.distinct().takeIf { it.isNotEmpty() }?.let(Notice::ActionWords),
+            visible.lines().count { line -> OwnerLines.MARKERS.any { line.trimStart().startsWith(it) } }.takeIf { it > 0 }?.let(Notice::OwnerLines),
+            ((FrontMatterValues.of(visible) as? ValuesRead.Values)?.escapes ?: 0).takeIf { it > 0 }?.let(Notice::Escapes),
+            text.count { it == Normalizer.DATAMARK }.takeIf { it > 0 }?.let(Notice::Datamarks),
+        )
+    }
+
+    // The phone numbers of [text]: the digits of an e-mail address, a link or a date are none, and a run of digits counts
+    // by how many it holds, so that a card number is none either.
+    private fun phones(text: String): Int {
+        val rest = DATE.replace(LINK.replace(MAIL.replace(text, " "), " "), " ")
+        return NUMBER.findAll(rest).count { match ->
+            val digits = match.value.count(Char::isDigit)
+            if (match.value.startsWith("+")) digits in INTERNATIONAL_DIGITS else digits in NATIONAL_DIGITS
+        }
+    }
 
     private fun count(pattern: Regex, text: String): Int? = pattern.findAll(text).count().takeIf { it > 0 }
 }

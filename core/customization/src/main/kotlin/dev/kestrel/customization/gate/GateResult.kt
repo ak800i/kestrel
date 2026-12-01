@@ -6,7 +6,8 @@ import kotlinx.serialization.Serializable
 
 /**
  * The write gate's result for a revision (spec 22.3.3), stored with each candidate, so each is a fixed word: it passes,
- * or its bytes are no text, or it holds a placeholder, or the redactor found a secret of [Secret.kind] (`SecretKind.tag`).
+ * or its bytes are no text, or it holds a placeholder, or its front matter cannot be decoded, or the redactor found a
+ * secret of [Secret.kind] (`SecretKind.tag`).
  */
 @Serializable
 sealed interface GateResult {
@@ -27,6 +28,13 @@ sealed interface GateResult {
     @Serializable
     @SerialName("placeholder")
     data object Placeholder : GateResult {
+        override val passes: Boolean get() = false
+    }
+
+    /** A front matter that the parser itself cannot read, so that what another reader would decode from it is unknown. */
+    @Serializable
+    @SerialName("undecodable")
+    data object Undecodable : GateResult {
         override val passes: Boolean get() = false
     }
 

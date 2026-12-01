@@ -6,6 +6,7 @@ import org.snakeyaml.engine.v2.api.lowlevel.Parse
 import org.snakeyaml.engine.v2.events.AliasEvent
 import org.snakeyaml.engine.v2.events.CollectionEndEvent
 import org.snakeyaml.engine.v2.events.CollectionStartEvent
+import org.snakeyaml.engine.v2.events.Event
 import org.snakeyaml.engine.v2.events.MappingStartEvent
 import org.snakeyaml.engine.v2.events.NodeEvent
 import org.snakeyaml.engine.v2.events.ScalarEvent
@@ -26,6 +27,9 @@ enum class FrontMatterProblem(val wire: String) {
     TAG("tag"),
     TOO_DEEP("too-deep"),
     NOT_A_MAP("not-a-map"),
+
+    /** A key of the root mapping that is no text, such as a number, null or a list. */
+    KEY("key"),
 }
 
 /** A file's front matter as read, with the [body] after it. toString prints only counts. */
@@ -36,12 +40,9 @@ sealed interface FrontMatterRead {
         override fun toString(): String = "None(body=${body.length})"
     }
 
-    /**
-     * The front matter's [fields], and every key and scalar value of it as YAML decodes it, in their order ([scalars]),
-     * for the write gate.
-     */
-    class Fields(val fields: Map<String, Any?>, val scalars: List<String>, override val body: String) : FrontMatterRead {
-        override fun toString(): String = "Fields(keys=${fields.size}, scalars=${scalars.size}, body=${body.length})"
+    /** The front matter's [fields], each by its key. */
+    class Fields(val fields: Map<String, Any?>, override val body: String) : FrontMatterRead {
+        override fun toString(): String = "Fields(keys=${fields.size}, body=${body.length})"
     }
 
     /** The parser refused it at the file's [line] (1-based, null when it names none), for [problem]. */
@@ -50,37 +51,54 @@ sealed interface FrontMatterRead {
     }
 }
 
+/** Where a text's front matter stands: the one rule of its fences, which every reader of front matter uses. */
+internal sealed interface Fenced {
+    /** The text does not start with a fence, so no reader sees a front matter. */
+    data object None : Fenced
+
+    /** The text starts with a fence that no line closes, so no reader sees a front matter either. */
+    data object NotClosed : Fenced
+
+    /**
+     * The front matter's [yaml], each of its lines ended by "\n" without a CR, so that the parser's marks count the lines
+     * as the file does from its second line, and the [body] after the closing fence.
+     */
+    class Block(val yaml: String, val body: String) : Fenced
+}
+
 /**
  * The front matter of a Markdown file (spec 22.3.5; B81): a block between two lines of `---` at the start, read as
- * standard YAML with SnakeYAML Engine's core schema, bounded and safe. At most [LIMIT] characters, no duplicate keys, no
- * anchors or aliases (SnakeYAML's alias limit covers only collections), only the core schema's tags, a mapping at the root
- * and at most two levels of nesting. These rules are checked on the parser's events, one at a time, before anything builds
- * a tree of the text, so that no nesting can overflow a recursive composer; only a front matter that passes them is loaded.
- * Plain, quoted and block scalars are allowed. A refusal names the file's line and a [FrontMatterProblem], never the
- * parser's message, which quotes the file.
+ * standard YAML with SnakeYAML Engine's core schema, bounded and safe. At most [LIMIT_BYTES] bytes in UTF-8, no duplicate
+ * keys, no anchors or aliases (SnakeYAML's alias limit covers only collections), only the core schema's tags, a mapping
+ * at the root whose keys are texts, and at most two levels of nesting. These rules are checked on the parser's events, one
+ * at a time, before anything builds a tree of the text, so that no nesting can overflow a recursive composer; only a
+ * front matter that passes them is loaded. Plain, quoted and block scalars are allowed. A refusal names the file's line
+ * and a [FrontMatterProblem], never the parser's message, which quotes the file. These are Kestrel's rules for what it
+ * reads into its prompts; what any reader decodes from a front matter, whatever these rules say, is [FrontMatterValues].
  */
 object FrontMatter {
-    const val LIMIT = 16 * 1024
+    const val LIMIT_BYTES = 16 * 1024
     private const val FENCE = "---"
     private const val MAX_DEPTH = 2
     private val CORE_TAGS = setOf(Tag.STR, Tag.INT, Tag.FLOAT, Tag.BOOL, Tag.NULL, Tag.MAP, Tag.SEQ).map { it.value }.toSet()
+    private val RESOLVER = CoreSchema().scalarResolver
+
+    // The file's line of the front matter's first line, right after the opening fence; SnakeYAML counts from 0.
+    private const val FIRST_LINE = 2
 
     fun read(text: String): FrontMatterRead {
-        val lines = text.split('\n')
-        if (lines.first().removeSuffix("\r") != FENCE) return FrontMatterRead.None(text)
-        val close = (1 until lines.size).firstOrNull { lines[it].removeSuffix("\r") == FENCE }
-            ?: return FrontMatterRead.Refused(1, FrontMatterProblem.NOT_CLOSED, "")
-        // Each line of the front matter ends with its line break, so that the parser's marks count the lines as the file does.
-        val yaml = lines.subList(1, close).joinToString("") { it.removeSuffix("\r") + "\n" }
-        val body = lines.drop(close + 1).joinToString("\n")
-        if (yaml.codePointCount(0, yaml.length) > LIMIT) return FrontMatterRead.Refused(null, FrontMatterProblem.TOO_LARGE, body)
+        val block = when (val fenced = fenced(text)) {
+            Fenced.None -> return FrontMatterRead.None(text)
+            Fenced.NotClosed -> return FrontMatterRead.Refused(1, FrontMatterProblem.NOT_CLOSED, "")
+            is Fenced.Block -> fenced
+        }
+        val body = block.body
+        if (block.yaml.encodeToByteArray().size > LIMIT_BYTES) return FrontMatterRead.Refused(null, FrontMatterProblem.TOO_LARGE, body)
         return try {
-            events(yaml)?.let { (line, problem) -> return FrontMatterRead.Refused(line, problem, body) }
-            @Suppress("UNCHECKED_CAST")
-            val fields = (Load(settings()).loadFromString(yaml) ?: return FrontMatterRead.Fields(emptyMap(), emptyList(), body)) as Map<Any?, Any?>
-            if (fields.keys.any { it !is String }) return FrontMatterRead.Refused(FIRST_LINE, FrontMatterProblem.NOT_A_MAP, body)
-            @Suppress("UNCHECKED_CAST")
-            FrontMatterRead.Fields(fields as Map<String, Any?>, scalars(fields), body)
+            events(block.yaml)?.let { (line, problem) -> return FrontMatterRead.Refused(line, problem, body) }
+            val loaded = Load(settings()).loadFromString(block.yaml) as Map<*, *>? ?: return FrontMatterRead.Fields(emptyMap(), body)
+            // The events allowed only texts as the root's keys, and the loader resolves them by the same schema.
+            FrontMatterRead.Fields(loaded.entries.associate { (key, value) -> key as String to value }, body)
         } catch (e: DuplicateKeyException) {
             FrontMatterRead.Refused(markLine(e), FrontMatterProblem.DUPLICATE_KEY, body)
         } catch (e: MarkedYamlEngineException) {
@@ -90,12 +108,23 @@ object FrontMatter {
         }
     }
 
+    internal fun fenced(text: String): Fenced {
+        val lines = text.split('\n')
+        if (lines.first().removeSuffix("\r") != FENCE) return Fenced.None
+        val close = (1 until lines.size).firstOrNull { lines[it].removeSuffix("\r") == FENCE } ?: return Fenced.NotClosed
+        return Fenced.Block(lines.subList(1, close).joinToString("") { it.removeSuffix("\r") + "\n" }, lines.drop(close + 1).joinToString("\n"))
+    }
+
+    /** The tag that the core schema gives a scalar: its own tag, or the one that its plain text resolves to. */
+    internal fun tagOf(event: ScalarEvent): String =
+        event.tag.orElse(null) ?: if (event.isPlain) RESOLVER.resolve(event.value, true).value else Tag.STR.value
+
     private fun settings(): LoadSettings = LoadSettings.builder()
         .setSchema(CoreSchema())
         .setAllowDuplicateKeys(false)
         .setMaxAliasesForCollections(0)
         .setAllowRecursiveKeys(false)
-        .setCodePointLimit(LIMIT + 1)
+        .setCodePointLimit(LIMIT_BYTES + 1)
         .setLabel("front matter")
         .build()
 
@@ -104,8 +133,9 @@ object FrontMatter {
     private fun events(yaml: String): Pair<Int?, FrontMatterProblem>? {
         var depth = 0
         var root = true
+        var rootKey = true
         for (event in Parse(settings()).parseString(yaml)) {
-            val line = event.startMark.map { it.line + 2 }.orElse(null)
+            val line = event.startMark.map { it.line + FIRST_LINE }.orElse(null)
             if (event is AliasEvent || (event is NodeEvent && event.anchor.isPresent)) return line to FrontMatterProblem.ANCHOR
             val tag: Optional<String> = when (event) {
                 is ScalarEvent -> event.tag
@@ -117,6 +147,11 @@ object FrontMatter {
                 if (event !is MappingStartEvent) return line to FrontMatterProblem.NOT_A_MAP
                 root = false
             }
+            // A node that starts in the root mapping is its key and its value in turn.
+            if (depth == 1 && startsNode(event)) {
+                if (rootKey && (event !is ScalarEvent || tagOf(event) != Tag.STR.value)) return line to FrontMatterProblem.KEY
+                rootKey = !rootKey
+            }
             when (event) {
                 is CollectionStartEvent -> if (++depth > MAX_DEPTH) return line to FrontMatterProblem.TOO_DEEP
                 is CollectionEndEvent -> depth--
@@ -126,17 +161,7 @@ object FrontMatter {
         return null
     }
 
-    // Each key and scalar value of [value], in their order: a mapping's key before its value.
-    private fun scalars(value: Any?): List<String> = when (value) {
-        null -> emptyList()
-        is Map<*, *> -> value.entries.flatMap { scalars(it.key) + scalars(it.value) }
-        is Collection<*> -> value.flatMap { scalars(it) }
-        else -> listOf(value.toString())
-    }
+    private fun startsNode(event: Event): Boolean = event is ScalarEvent || event is CollectionStartEvent || event is AliasEvent
 
-    // The front matter's first line in the file, right after the opening fence.
-    private const val FIRST_LINE = 2
-
-    // The file's line: the front matter's lines start after the opening fence, and SnakeYAML counts from 0.
-    private fun markLine(e: MarkedYamlEngineException): Int? = e.problemMark.map { it.line + 2 }.orElse(null)
+    private fun markLine(e: MarkedYamlEngineException): Int? = e.problemMark.map { it.line + FIRST_LINE }.orElse(null)
 }
