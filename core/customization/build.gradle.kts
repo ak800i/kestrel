@@ -15,6 +15,8 @@ dependencies {
     implementation(project(":core:commands"))
     implementation(libs.snakeyaml.engine)
     implementation(libs.java.diff.utils)
+    // A zip's central directory says whether an entry is a symbolic link; java.util.zip does not read it (spec 22.3.8).
+    implementation(libs.commons.compress)
     api(libs.kotlinx.coroutines.core)
     api(libs.kotlinx.serialization.json)
     testFixturesApi(libs.kotlinx.coroutines.core)
