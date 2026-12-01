@@ -11,9 +11,8 @@ import dev.kestrel.app.orchestrator.EventReader
 import dev.kestrel.app.orchestrator.Feedback
 import dev.kestrel.app.orchestrator.InputFocus
 import dev.kestrel.app.orchestrator.Mode
-import dev.kestrel.app.orchestrator.OfferBar
+import dev.kestrel.app.orchestrator.OfferEffect
 import dev.kestrel.app.orchestrator.OfferNote
-import dev.kestrel.app.orchestrator.OfferRules
 import dev.kestrel.app.orchestrator.Orchestrator
 import dev.kestrel.app.orchestrator.Reply
 import dev.kestrel.app.orchestrator.Request
@@ -146,13 +145,6 @@ internal object ListeningTexts {
     /** The follow-up window's bar with the seconds left (design 6.6 of sub-project 7). */
     fun goOn(seconds: Int): String = "Go on… $seconds"
 
-    /** The "Ask Kestrel?" offer's bar with the whole seconds left to its deadline (section 22.7.2). */
-    fun offer(bar: OfferBar, phrase: String, seconds: Int): String = when (bar) {
-        OfferBar.ASK -> "Ask Kestrel: \"$phrase\"? Tap Ask or say 'Kestrel, yes'. $seconds"
-        OfferBar.NEEDS_NAME -> "Say 'Kestrel, yes' or tap Ask. $seconds"
-        OfferBar.BUTTON_ONLY -> "Another app plays audio, so tap Ask. $seconds"
-    }
-
     const val LISTENING = "Listening"
     const val PAUSED = "Paused"
     const val OFF = "Off"
@@ -201,6 +193,9 @@ internal object ListeningTexts {
 
     /** A field of the credentials category or a data-sensitive element has the focus (sections 13.5 and 22.7.2). */
     const val PRIVATE_FIELD = "Typing in a private field."
+
+    /** Kestrel cannot read what has the focus, so it hides what it heard, as for private input (section 13.5). */
+    const val FOCUS_UNKNOWN = "Kestrel heard you. It hides the words while it cannot see the screen."
     const val COMMAND_FAILED = "The command failed."
     const val SETTINGS_NEED_SERVICE = "I can open my settings only while my accessibility service is on or I am your " +
         "assistant app. Tap my listening notification, or open Kestrel from the launcher."
@@ -304,11 +299,11 @@ internal interface StopNotices {
  * off, and [voiceCounts] counts what the sessions heard, as times and counts only, for the A71 session (plan 2E).
  * Every start that reached [VoiceSessions.open] ends its engines once, in endEngines, and [enginesClosed] then lets the
  * native allocator return their memory to the system (section 8.5), before the service stops: after an open that
- * failed, after a session that opened once Kestrel was off, and after the close of a session at Off. The "Ask Kestrel?"
- * offer (section 22.7.2) shows its card through [offers] and counts its seconds down on the bar from the time left to its
- * deadline, which the rules compute on [uptime]'s clock; the bar shows no heard words while privateInput names a kind,
- * the card and the countdown show only while what has the focus is known and is no private input, and [noteOffer]
- * writes each offer's notes to the activity log, without words.
+ * failed, after a session that opened once Kestrel was off, and after the close of a session at Off. The bar shows no
+ * heard words while privateInput names a kind or what has the focus is unknown (section 13.5). What the owner sees of an
+ * "Ask Kestrel?" offer (section 22.7.2) is [OfferDisplay]'s: its card through [offers], its seconds on the bar from the
+ * time left to its deadline, which the rules compute on [uptime]'s clock, and its notes through [noteOffer], without
+ * words.
  */
 class Listening internal constructor(
     private val scope: CoroutineScope,
@@ -487,11 +482,11 @@ class Listening internal constructor(
     internal var inputs: ((Event.Heard?, Microphone?, OwnerInput) -> OwnerInput)? = null
 
     // Only [thread] uses it: the follow-up window's countdown on the bar (design 6.6 of sub-project 7).
-    private var followUpTicker: Job? = null
+    private val followUpCountdown = BarCountdown(scope, thread, bar)
 
-    // Only [thread] uses these: the standing offer's words on the bar and their countdown (section 22.7.2).
-    private var offerShown: Feedback.Offer? = null
-    private var offerTicker: Job? = null
+    // Only [thread] uses it: what the owner sees of the "Ask Kestrel?" offer, which reports back to the rules (section
+    // 22.7.2).
+    private val offerDisplay = OfferDisplay(offers, BarCountdown(scope, thread, bar), ::focus, noteOffer, ::send)
 
     // The conversation's replies that wait for their speech's end, by their numbers (design 11 of sub-project 7).
     private val replies = ConcurrentHashMap<Int, CompletableDeferred<Unit>>()
@@ -909,7 +904,7 @@ class Listening internal constructor(
     }
 
     private fun follow(state: State) {
-        if (state.work != Work.FOLLOWING_UP) endCountDown()
+        if (state.work != Work.FOLLOWING_UP) followUpCountdown.stop()
         if (state.mode != Mode.OFF && serviceState == ServiceState.STOPPED) start()
         val current = session ?: return
         current.recognition = state.recognition
@@ -1300,7 +1295,7 @@ class Listening internal constructor(
                     return
                 }
                 (effect.feedback as? Feedback.Offer)?.let {
-                    countDownOffer(it)
+                    offerDisplay.countDown(it)
                     return
                 }
                 if (effect.feedback == Feedback.MicBusy && demotedByBattery()) {
@@ -1317,21 +1312,13 @@ class Listening internal constructor(
                 }
             }
             // The Orchestrator runs the timers itself.
-            is Effect.WaitForTask, Effect.TimeSilence, is Effect.WaitForAnswer, Effect.TimeLateAnswers, is Effect.TimeFollowUp,
-            is Effect.TimeOffer, Effect.TimeOfferPause,
-            -> Unit
+            is Effect.WaitForTask, Effect.TimeSilence, is Effect.WaitForAnswer, Effect.TimeLateAnswers, is Effect.TimeFollowUp -> Unit
             Effect.StopService -> shutdown()
             // While a goal's round holds the screen, Kestrel's settings do not come to its front (design 6.5 of sub-project 7).
             Effect.OpenSettings -> if (turns.roundHolds()) send(Event.ScreenHeld(null)) else afterStopping { openSettingsOrSayWhy() }
             // Plan 2D's call commands (Effect.CallCommand) still run at once: a ringing call must not wait 3 s.
             is Effect.CallCommand -> carryOut(effect.command)
-            // Section 22.7.2: the offer's card, only while it may show (section 13.5); its answers come back as events.
-            is Effect.ShowOffer -> if (offerMayShow()) offers.show(effect.offer.number, effect.offer.phrase.text)
-            is Effect.EndOffer -> {
-                offers.end(effect.offer)
-                endOfferCountDown(effect.offer)
-            }
-            is Effect.NoteOffer -> noteOffer(effect.note)
+            is OfferEffect -> offerDisplay.perform(effect)
         }
     }
 
@@ -1470,7 +1457,7 @@ class Listening internal constructor(
         Feedback.SettingsFailed -> ListeningTexts.CANNOT_OPEN_SETTINGS
         is Feedback.ConversationText -> feedback.text
         is Feedback.FollowUp -> ListeningTexts.goOn(feedback.seconds)
-        is Feedback.Offer -> ListeningTexts.offer(feedback.bar, feedback.offer.phrase.text, OfferRules.secondsLeft(feedback.millisLeft))
+        is Feedback.Offer -> OfferTexts.bar(feedback.bar, feedback.offer.phrase.text, BarCountdown.secondsLeft(feedback.millisLeft))
     }
 
     // Whose text the bar shows for [feedback]: a command releases its own, and a final reply's follow-up window counts down
@@ -1485,77 +1472,18 @@ class Listening internal constructor(
     // Design 6.6 of sub-project 7: "Go on…" with the seconds left, until the window ends. It takes the bar only from the
     // final reply that it follows, and stops for good once someone else has shown a text, such as "Microphone blocked",
     // which ends the window in the Rules too.
-    private fun countDown(window: Feedback.FollowUp) {
-        followUpTicker?.cancel()
-        val reply = BarOwner.FinalReply(window.reply)
-        followUpTicker = scope.launch(thread) {
-            for (left in window.seconds downTo 1) {
-                if (!bar.takeOver(ListeningTexts.goOn(left), BarOwner.FollowUp, over = reply)) return@launch
-                delay(COUNT_DOWN_MILLIS)
-            }
-        }
-    }
+    private fun countDown(window: Feedback.FollowUp) =
+        followUpCountdown.start(BarOwner.FollowUp, from = BarOwner.FinalReply(window.reply), window.seconds * BarCountdown.SECOND_MILLIS, ListeningTexts::goOn)
 
-    // The window ended: its countdown stops, and its own text fades; a text that someone else showed since stays.
-    private fun endCountDown() {
-        val ticker = followUpTicker ?: return
-        followUpTicker = null
-        ticker.cancel()
-        bar.release(BarOwner.FollowUp)
-    }
-
-    // Section 22.7.2: the offer with the seconds left to its one deadline, until it ends. Every text of the offer, the
-    // first, the name that an unnamed "yes" lacked or the button that another app's audio leaves, carries the time left
-    // that the rules computed from the deadline, and the countdown starts again from it, so that the bar never shows more
-    // time than the timer has. Once the offer may no longer show (offerMayShow), the countdown lets the bar go, and the
-    // Rules end the offer. A text that someone else showed since stops it for good.
-    private fun countDownOffer(shown: Feedback.Offer) {
-        val owner = BarOwner.Offer(shown.offer.number)
-        offerShown = shown
-        offerTicker?.cancel()
-        offerTicker = scope.launch(thread) {
-            val first = OfferRules.secondsLeft(shown.millisLeft)
-            // The part of a second that is left first, then whole seconds, so that each number shows while it is true.
-            var wait = shown.millisLeft - (first - 1) * COUNT_DOWN_MILLIS
-            for (left in first downTo 1) {
-                if (!offerMayShow()) {
-                    bar.release(owner)
-                    return@launch
-                }
-                val text = ListeningTexts.offer(shown.bar, shown.offer.phrase.text, left)
-                if (left == first) bar.show(text, keep = true, owner = owner) else if (!bar.takeOver(text, owner, over = owner)) return@launch
-                delay(wait)
-                wait = COUNT_DOWN_MILLIS
-            }
-        }
-    }
-
-    // The offer ended: its countdown stops, and its words leave the bar; a text that someone else showed since stays.
-    private fun endOfferCountDown(offer: Int) {
-        if (offerShown?.offer?.number != offer) return
-        offerShown = null
-        offerTicker?.cancel()
-        offerTicker = null
-        bar.release(BarOwner.Offer(offer))
-    }
-
-    // Sections 13.5 and 22.7.2: while privateInput names a kind, the bar never shows what Kestrel heard. While what has the
-    // focus is unknown, the bar shows the words, as it did before the offer when the check failed: it hides them where a
-    // private field is known to have the focus, and the failure is reported.
+    // Sections 13.5 and 22.7.2: while privateInput names a kind, or what has the focus is unknown, the bar never shows what
+    // Kestrel heard; a failure to read the focus is reported.
     private fun heardText(text: String): String {
-        val focus = focus() ?: return text
+        val focus = focus() ?: return ListeningTexts.FOCUS_UNKNOWN
         return when (focus.privateInput) {
             null -> text
             SensitiveKind.PASSWORD -> ListeningTexts.PRIVATE_INPUT
             SensitiveKind.CREDENTIAL, SensitiveKind.DATA_SENSITIVE -> ListeningTexts.PRIVATE_FIELD
         }
-    }
-
-    // Section 22.7.2: the offer's card and its countdown show only while what has the focus is known and is no private
-    // input (section 13.5); an unknown focus fails closed, as it does for the Rules' exclusions.
-    private fun offerMayShow(): Boolean {
-        val focus = focus() ?: return false
-        return focus.privateInput == null
     }
 
     /**
@@ -1790,8 +1718,5 @@ class Listening internal constructor(
         // speech in the background cannot hold a call for ever (design D2 of sub-project 3).
         const val TICK_MILLIS = 100L
         const val HOLD_LIMIT_MILLIS = 30_000L
-
-        // Design 6.6 of sub-project 7: the follow-up window's bar counts whole seconds.
-        const val COUNT_DOWN_MILLIS = 1_000L
     }
 }

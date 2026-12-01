@@ -2,6 +2,7 @@ package dev.kestrel.app.conversation
 
 import dev.kestrel.app.listen.OfferCards
 import dev.kestrel.app.orchestrator.Event
+import dev.kestrel.app.orchestrator.OfferEvent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -31,9 +32,9 @@ internal class CardOffers(
             val tap = cards.ask(card)
             send(
                 when (tap.choice) {
-                    CardChoice.Ask -> Event.OfferAnswered(offer, ask = true)
-                    CardChoice.Elsewhere -> Event.OfferTouched(offer)
-                    else -> Event.OfferAnswered(offer, ask = false)
+                    CardChoice.Ask -> OfferEvent.Answered(offer, ask = true)
+                    CardChoice.Elsewhere -> OfferEvent.Touched(offer)
+                    else -> OfferEvent.Answered(offer, ask = false)
                 },
             )
         }

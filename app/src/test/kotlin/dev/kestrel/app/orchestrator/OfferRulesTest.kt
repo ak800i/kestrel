@@ -20,8 +20,8 @@ import org.junit.Test
 
 /**
  * The "Ask Kestrel?" offer in the Orchestrator's rules (design spec, section 22.7.2): its trigger, every exclusion and its
- * three checks, every way in which it ends, the 10 s pause, the named acceptance as a spoken command, and that no text
- * form shows its words.
+ * three checks, Listening's report of whether it shows, every way in which it ends and every utterance that leaves it
+ * standing, the 10 s pause, the named acceptance as a spoken command, and that no text form shows its words.
  */
 class OfferRulesTest {
     private data class App(override val label: String, override val work: Boolean = false) : InstalledApp
@@ -29,8 +29,9 @@ class OfferRulesTest {
     private val listening = State(mode = Mode.LISTENING, apps = InstalledApps(listOf(App("Gmail"), App("Clock")), WorkProfile.ABSENT))
     private val phrase = "Open Gmail and find emails from Turkish Airlines"
 
-    // Shown at 0 on the rules' clock, so its deadline is 8 s later.
+    // Shown at 0 on the rules' clock, so its deadline is 8 s later; [visible] once Listening reported that it shows.
     private val offer = Offer(1, TaskPhrase(Command.Bare.of(phrase), TaskPhrase.Kind.APP_AND_TASK), deadline = 8_000)
+    private val visible = offer.copy(visible = true)
 
     private fun heard(text: String, named: Boolean = false, spokeAt: Long? = null) = Event.Heard(text, named = named, spokeAt = spokeAt)
 
@@ -46,12 +47,13 @@ class OfferRulesTest {
         return next(routed.state, ignored(routed.state.command), focus, now)
     }
 
-    private val standing: State get() = offered().state
+    // The offer as it stands once Listening reported that its card and its words show.
+    private val standing: State get() = next(offered().state, OfferEvent.Shown(1)).state
 
     private fun assertEnded(name: String, step: Step, note: OfferNote) {
         assertNull(name, step.state.offer)
-        assertTrue(name, Effect.EndOffer(1) in step.effects)
-        assertTrue(name, Effect.NoteOffer(note) in step.effects)
+        assertTrue(name, OfferEffect.Hide(1) in step.effects)
+        assertTrue(name, OfferEffect.Note(note) in step.effects)
         assertFalse(name, step.effects.any { it is Effect.Converse })
     }
 
@@ -66,11 +68,30 @@ class OfferRulesTest {
         assertEquals(Work.OFFERING, step.state.work)
         assertEquals(offer, step.state.offer)
         assertNull(step.state.candidate)
-        assertEquals(
-            listOf(Effect.ShowOffer(offer), Effect.Show(Feedback.Offer(offer, 8_000, OfferBar.ASK)), Effect.TimeOffer(8_000), Effect.NoteOffer(OfferNote.SHOWN)),
-            step.effects,
-        )
+        assertEquals(listOf(OfferEffect.ShowCard(offer), Effect.Show(Feedback.Offer(offer, 8_000, OfferBar.ASK)), OfferEffect.TimeDeadline(8_000)), step.effects)
         assertEquals(TaskPhrase.Kind.NO_APP, offered(text = "Open the email from Turkish Airlines").state.offer?.phrase?.kind)
+
+        // It counts as shown once Listening reports that it shows, and only once.
+        val shown = next(step.state, OfferEvent.Shown(1))
+        assertEquals(visible, shown.state.offer)
+        assertEquals(listOf(OfferEffect.Note(OfferNote.SHOWN)), shown.effects)
+        assertEquals(Step(shown.state), next(shown.state, OfferEvent.Shown(1)))
+        assertEquals(Step(step.state), next(step.state, OfferEvent.Shown(2)))
+    }
+
+    // Section 22.7.2: the rules alone decide whether the offer stands. When Listening cannot show its card or its words, or
+    // stops showing them, it reports that, and the offer ends there; one that never showed leaves no note in the log.
+    @Test
+    fun anOfferThatListeningCannotShowEndsAndOnlyAShownOneCountsInTheLog() {
+        val unseen = next(offered().state, OfferEvent.Hidden(1))
+        assertNull(unseen.state.offer)
+        assertEquals(Work.IDLE, unseen.state.work)
+        assertEquals(listOf(OfferEffect.Hide(1), OfferEffect.TimePause), unseen.effects)
+
+        assertEnded("hidden after it showed", next(standing, OfferEvent.Hidden(1)), OfferNote.ENDED)
+        assertEquals(Step(standing), next(standing, OfferEvent.Hidden(2)))
+        // An offer that never showed counts no end either.
+        assertFalse(next(offered().state, OfferEvent.TimedOut(1)).effects.any { it is OfferEffect.Note })
     }
 
     @Test
@@ -82,7 +103,7 @@ class OfferRulesTest {
         )) {
             val step = next(routed, Event.CommandEnded(1, result))
             assertNull(result.toString(), step.state.offer)
-            assertFalse(result.toString(), step.effects.any { it is Effect.ShowOffer })
+            assertFalse(result.toString(), step.effects.any { it is OfferEffect.ShowCard })
         }
         // A short phrase that names no app is no task phrase.
         assertNull(next(listening, heard("Open Quorbex Zyntal.")).state.candidate)
@@ -136,8 +157,8 @@ class OfferRulesTest {
             val step = next(case.state, ignored(1), case.focus)
             assertEquals(name, case.reason, OfferRules.exclusion(step.state, case.focus))
             assertNull(name, step.state.offer)
-            assertFalse(name, step.effects.any { it is Effect.ShowOffer })
-            assertFalse(name, Effect.NoteOffer(OfferNote.SHOWN) in step.effects)
+            assertFalse(name, step.effects.any { it is OfferEffect.ShowCard })
+            assertFalse(name, OfferEffect.Note(OfferNote.SHOWN) in step.effects)
             assertNull(name, step.state.offerPause)
         }
     }
@@ -153,22 +174,22 @@ class OfferRulesTest {
             assertNull(said, step.state.offerPause)
             assertEquals(
                 said,
-                listOf(Effect.EndOffer(1), Effect.NoteOffer(OfferNote.ACCEPTED), Effect.Show(Feedback.Heard(said)), Effect.Converse(InputIntent.Command(phrase), yes)),
+                listOf(OfferEffect.Hide(1), OfferEffect.Note(OfferNote.ACCEPTED), Effect.Show(Feedback.Heard(said)), Effect.Converse(InputIntent.Command(phrase), yes)),
                 step.effects,
             )
         }
         assertEquals(
-            listOf(Effect.EndOffer(1), Effect.NoteOffer(OfferNote.ACCEPTED), Effect.Converse(InputIntent.Command(phrase), null)),
-            next(standing, Event.OfferAnswered(1, ask = true)).effects,
+            listOf(OfferEffect.Hide(1), OfferEffect.Note(OfferNote.ACCEPTED), Effect.Converse(InputIntent.Command(phrase), null)),
+            next(standing, OfferEvent.Answered(1, ask = true)).effects,
         )
     }
 
     @Test
     fun anExclusionAtTheAcceptanceEndsTheOfferAndAsksNothing() {
         assertEnded("a sensitive field", next(standing, heard("Kestrel, yes", named = true), InputFocus(privateInput = SensitiveKind.CREDENTIAL)), OfferNote.ENDED)
-        assertEnded("the card with the keyboard up", next(standing, Event.OfferAnswered(1, ask = true), InputFocus(typing = true)), OfferNote.ENDED)
+        assertEnded("the card with the keyboard up", next(standing, OfferEvent.Answered(1, ask = true), InputFocus(typing = true)), OfferNote.ENDED)
         assertEnded("an unknown focus", next(standing, heard("Kestrel, yes", named = true), focus = null), OfferNote.ENDED)
-        assertEnded("the card with an unknown focus", next(standing, Event.OfferAnswered(1, ask = true), focus = null), OfferNote.ENDED)
+        assertEnded("the card with an unknown focus", next(standing, OfferEvent.Answered(1, ask = true), focus = null), OfferNote.ENDED)
     }
 
     @Test
@@ -177,8 +198,8 @@ class OfferRulesTest {
             val step = next(standing, heard(said))
 
             assertEquals(said, Work.OFFERING, step.state.work)
-            assertEquals(said, offer, step.state.offer)
-            assertEquals(said, listOf(Effect.Show(Feedback.Offer(offer, 8_000, OfferBar.NEEDS_NAME)), Effect.TimeOffer(8_000)), step.effects)
+            assertEquals(said, visible, step.state.offer)
+            assertEquals(said, listOf(Effect.Show(Feedback.Offer(visible, 8_000, OfferBar.NEEDS_NAME))), step.effects)
         }
     }
 
@@ -187,7 +208,7 @@ class OfferRulesTest {
         val yes = heard("Kestrel, yes", named = true)
 
         assertEquals(Effect.Converse(InputIntent.Command("yes"), yes), next(listening, yes).effects.last())
-        assertEquals(Step(listening), next(listening, Event.OfferAnswered(1, ask = true)))
+        assertEquals(Step(listening), next(listening, OfferEvent.Answered(1, ask = true)))
     }
 
     @Test
@@ -196,9 +217,9 @@ class OfferRulesTest {
 
         val named = next(playing, heard("Kestrel, yes", named = true))
 
-        assertEquals(offer, named.state.offer)
-        assertEquals(listOf(Effect.Show(Feedback.Offer(offer, 8_000, OfferBar.BUTTON_ONLY)), Effect.TimeOffer(8_000)), named.effects)
-        assertEquals(Effect.Converse(InputIntent.Command(phrase), null), next(named.state, Event.OfferAnswered(1, ask = true)).effects.last())
+        assertEquals(visible, named.state.offer)
+        assertEquals(listOf(Effect.Show(Feedback.Offer(visible, 8_000, OfferBar.BUTTON_ONLY))), named.effects)
+        assertEquals(Effect.Converse(InputIntent.Command(phrase), null), next(named.state, OfferEvent.Answered(1, ask = true)).effects.last())
     }
 
     @Test
@@ -207,35 +228,98 @@ class OfferRulesTest {
             val step = next(standing, heard(said, named))
             assertEnded(said, step, OfferNote.DISMISSED)
             assertEquals(said, 1, step.state.offerPause)
-            assertTrue(said, Effect.TimeOfferPause in step.effects)
+            assertTrue(said, OfferEffect.TimePause in step.effects)
         }
-        assertEnded("the card's Dismiss", next(standing, Event.OfferAnswered(1, ask = false)), OfferNote.DISMISSED)
+        assertEnded("the card's Dismiss", next(standing, OfferEvent.Answered(1, ask = false)), OfferNote.DISMISSED)
     }
 
     @Test
     fun theTimeoutAndATouchElsewhereEndItAndAStaleOneChangesNothing() {
-        assertEnded("the timeout", next(standing, Event.OfferTimedOut(1)), OfferNote.TIMED_OUT)
-        assertEnded("a touch", next(standing, Event.OfferTouched(1)), OfferNote.ENDED)
-        assertEquals(Step(standing), next(standing, Event.OfferTimedOut(2)))
-        assertEquals(Step(standing), next(standing, Event.OfferTouched(2)))
+        assertEnded("the timeout", next(standing, OfferEvent.TimedOut(1)), OfferNote.TIMED_OUT)
+        assertEnded("a touch", next(standing, OfferEvent.Touched(1)), OfferNote.ENDED)
+        assertEquals(Step(standing), next(standing, OfferEvent.TimedOut(2)))
+        assertEquals(Step(standing), next(standing, OfferEvent.Touched(2)))
     }
 
+    // Section 22.7.2: a named command, or one of Kestrel's own requests, ends the offer and is routed as it would be
+    // without it.
     @Test
-    fun anyOtherUtteranceEndsTheOfferAndIsRoutedAsWithoutIt() {
+    fun aNamedCommandOrKestrelsOwnRequestEndsTheOfferAndIsRoutedAsWithoutIt() {
         val named = heard("Kestrel, open the weather", named = true)
         val step = next(standing, named)
-        assertNull(step.state.offer)
-        assertTrue(Effect.NoteOffer(OfferNote.ENDED) in step.effects)
+        assertEnded("a named command", Step(step.state, step.effects.filter { it !is Effect.Converse }), OfferNote.ENDED)
         assertEquals(Effect.Converse(InputIntent.Command("open the weather"), named), step.effects.last())
 
-        val scroll = next(standing, heard("Scroll down."))
-        assertNull(scroll.state.offer)
-        assertTrue(scroll.effects.last() is Effect.RunCommand)
+        val paused = next(standing, heard("Stop listening."))
+        assertEnded("stop listening", paused, OfferNote.ENDED)
+        assertEquals(Mode.PAUSED, paused.state.mode)
+    }
 
-        // Another task phrase runs as bare speech, and the pause keeps its own offer back.
-        val other = next(standing, heard("Open the email from Turkish Airlines"))
-        assertNull(other.state.candidate)
-        assertNull(next(other.state, ignored(other.state.command)).state.offer)
+    // Section 22.7.2: unnamed speech that is no answer, such as a TV's, an instant command without the name or another
+    // task phrase, leaves the offer standing to its deadline and does nothing, and the bar keeps the offer's words.
+    @Test
+    fun unnamedSpeechThatIsNoAnswerLeavesTheOfferStandingAndDoesNothing() {
+        for (said in listOf("And now the weather for the weekend.", "Scroll down.", "Open the email from Turkish Airlines", "Open Clock and reply")) {
+            val step = next(standing, heard(said), now = 2_000)
+
+            assertEquals(said, Work.OFFERING, step.state.work)
+            assertEquals(said, visible, step.state.offer)
+            assertEquals(said, standing.command, step.state.command)
+            assertEquals(said, emptyList<Effect>(), step.effects)
+        }
+        assertEnded("the deadline after them", next(next(standing, heard("Scroll down.")).state, OfferEvent.TimedOut(1)), OfferNote.TIMED_OUT)
+    }
+
+    // Section 22.7.2: "Kestrel" on its own leaves the offer standing and makes the next utterance a named one: a "yes" or
+    // an "ask" then accepts it within its deadline, and anything else is a named command, which ends it.
+    @Test
+    fun kestrelAloneKeepsTheOfferAndTheYesAfterItAcceptsIt() {
+        val name = next(standing, heard("Kestrel", named = true), now = 2_000)
+        assertEquals(Work.OFFERING, name.state.work)
+        assertEquals(visible.copy(named = true), name.state.offer)
+        assertEquals(listOf(Effect.Show(Feedback.Offer(visible.copy(named = true), 6_000, OfferBar.NAMED))), name.effects)
+
+        for (said in listOf("yes", "Ask, please.")) {
+            val answer = heard(said, spokeAt = 3_000)
+            val step = next(name.state, answer, now = 4_000)
+            assertEquals(said, Effect.Converse(InputIntent.Command(phrase), answer), step.effects.last())
+            assertTrue(said, OfferEffect.Note(OfferNote.ACCEPTED) in step.effects)
+        }
+
+        val command = heard("open the weather", spokeAt = 3_000)
+        val other = next(name.state, command, now = 4_000)
+        assertEnded("a command after the name", Step(other.state, other.effects.filter { it !is Effect.Converse }), OfferNote.ENDED)
+        assertEquals(Effect.Converse(InputIntent.Command("open the weather"), command), other.effects.last())
+
+        assertEnded("no after the name", next(name.state, heard("no", spokeAt = 3_000), now = 4_000), OfferNote.DISMISSED)
+        assertEquals(
+            listOf(Effect.Show(Feedback.Offer(visible, 4_000, OfferBar.BUTTON_ONLY))),
+            next(name.state.copy(otherAudio = true), heard("yes", spokeAt = 3_000), now = 4_000).effects,
+        )
+
+        // A "yes" that starts once the offer is over is read without the name, and accepts nothing.
+        val late = next(name.state, heard("yes", spokeAt = 8_000), now = 8_500)
+        assertNull(late.state.offer)
+        assertTrue(OfferEffect.Note(OfferNote.TIMED_OUT) in late.effects)
+        assertFalse(late.effects.any { it is Effect.Converse })
+    }
+
+    // Review m1 of plan 8G: only an utterance that started once the offer showed answers it, and only once Listening
+    // reported that it shows; an earlier one counts as it would without the offer.
+    @Test
+    fun anAnswerThatStartedBeforeTheOfferShowedDoesNotCount() {
+        val shown = next(offered(now = 1_000).state, OfferEvent.Shown(1)).state
+        val early = heard("Kestrel, yes", named = true, spokeAt = 500)
+        val step = next(shown, early, now = 2_000)
+        assertFalse(OfferEffect.Note(OfferNote.ACCEPTED) in step.effects)
+        assertEquals(Effect.Converse(InputIntent.Command("yes"), early), step.effects.last())
+
+        assertEquals(shown.offer, next(shown, heard("no", spokeAt = 500), now = 2_000).state.offer)
+
+        val unseen = offered().state
+        val yes = heard("Kestrel, yes", named = true)
+        assertFalse(OfferEffect.Note(OfferNote.ACCEPTED) in next(unseen, yes).effects)
+        assertEquals(Effect.Converse(InputIntent.Command("yes"), yes), next(unseen, yes).effects.last())
     }
 
     @Test
@@ -274,8 +358,8 @@ class OfferRulesTest {
         val dismissed = next(standing, heard("no")).state
 
         assertNull(offered(dismissed).state.offer)
-        assertEquals(1, next(dismissed, Event.OfferPauseEnded(0)).state.offerPause)
-        val again = next(dismissed, Event.OfferPauseEnded(1)).state
+        assertEquals(1, next(dismissed, OfferPauseEnded(0)).state.offerPause)
+        val again = next(dismissed, OfferPauseEnded(1)).state
         assertNull(again.offerPause)
         assertEquals(2, offered(again).state.offer?.number)
     }
@@ -287,7 +371,8 @@ class OfferRulesTest {
         val shown = checkNotNull(step.state.offer)
 
         assertEquals(9_000, shown.deadline)
-        assertTrue(Effect.TimeOffer(9_000) in step.effects)
+        assertEquals(1_000, shown.shownAt)
+        assertTrue(OfferEffect.TimeDeadline(9_000) in step.effects)
         assertTrue(Effect.Show(Feedback.Offer(shown, 8_000, OfferBar.ASK)) in step.effects)
     }
 
@@ -295,14 +380,16 @@ class OfferRulesTest {
     // and no transcript that keeps the offer, which ends at once as timed out when the deadline has passed.
     @Test
     fun anAnswerThatStartedInTimeMayFinishAndNothingMovesTheDeadline() {
-        assertEquals(listOf(Effect.TimeOffer(8_000, answering = true)), next(standing, Event.Speaking, now = 7_000).effects)
-        val nothing = next(standing, Event.NothingHeard, now = 5_000)
-        assertEquals(listOf(Effect.TimeOffer(8_000)), nothing.effects)
-        assertEquals(offer, nothing.state.offer)
-        assertEnded("nothing heard after the deadline", next(standing, Event.NothingHeard, now = 8_500), OfferNote.TIMED_OUT)
+        val speaking = next(standing, Event.Speaking, now = 7_000)
+        assertEquals(listOf(OfferEffect.TimeAnswer), speaking.effects)
+        assertEquals(visible.copy(answering = true), speaking.state.offer)
+        val nothing = next(speaking.state, Event.NothingHeard, now = 7_500)
+        assertEquals(emptyList<Effect>(), nothing.effects)
+        assertEquals(visible, nothing.state.offer)
+        assertEnded("nothing heard after the deadline", next(speaking.state, Event.NothingHeard, now = 8_500), OfferNote.TIMED_OUT)
 
         val early = next(standing, heard("yes"), now = 5_000)
-        assertEquals(listOf(Effect.Show(Feedback.Offer(offer, 3_000, OfferBar.NEEDS_NAME)), Effect.TimeOffer(8_000)), early.effects)
+        assertEquals(listOf(Effect.Show(Feedback.Offer(visible, 3_000, OfferBar.NEEDS_NAME))), early.effects)
         assertEnded("an unnamed yes after the deadline", next(standing, heard("yes"), now = 9_000), OfferNote.TIMED_OUT)
         val playing = standing.copy(otherAudio = true)
         assertEnded("a named yes during audio after the deadline", next(playing, heard("Kestrel, yes", named = true), now = 9_000), OfferNote.TIMED_OUT)
@@ -318,39 +405,40 @@ class OfferRulesTest {
         val late = heard("Kestrel, yes", named = true, spokeAt = 8_000)
         val step = next(standing, late, now = 8_400)
         assertNull(step.state.offer)
-        assertTrue(Effect.NoteOffer(OfferNote.TIMED_OUT) in step.effects)
-        assertFalse(Effect.NoteOffer(OfferNote.ACCEPTED) in step.effects)
+        assertTrue(OfferEffect.Note(OfferNote.TIMED_OUT) in step.effects)
+        assertFalse(OfferEffect.Note(OfferNote.ACCEPTED) in step.effects)
         assertEquals(Effect.Converse(InputIntent.Command("yes"), late), step.effects.last())
-        assertEquals(Effect.Converse(InputIntent.Command("yes"), late), next(next(standing, Event.OfferTimedOut(1)).state, late).effects.last())
+        assertEquals(Effect.Converse(InputIntent.Command("yes"), late), next(next(standing, OfferEvent.TimedOut(1)).state, late).effects.last())
 
         val inTime = heard("Kestrel, yes", named = true, spokeAt = 7_900)
         assertEquals(Effect.Converse(InputIntent.Command(phrase), inTime), next(standing, inTime, now = 9_500).effects.last())
 
-        assertEnded("the card's Ask after the deadline", next(standing, Event.OfferAnswered(1, ask = true), now = 8_000), OfferNote.TIMED_OUT)
-        assertEnded("the card's Dismiss after the deadline", next(standing, Event.OfferAnswered(1, ask = false), now = 8_000), OfferNote.TIMED_OUT)
+        assertEnded("the card's Ask after the deadline", next(standing, OfferEvent.Answered(1, ask = true), now = 8_000), OfferNote.TIMED_OUT)
+        assertEnded("the card's Dismiss after the deadline", next(standing, OfferEvent.Answered(1, ask = false), now = 8_000), OfferNote.TIMED_OUT)
     }
 
-    // "Kestrel" on its own is another utterance: it ends the offer and waits for a command, and the "yes" after it is the
-    // command "yes", as without an offer, never an acceptance (the plan's decision).
+    // Review m2 of plan 8G: at the deadline, the card and the bar's words go, so that no Ask stays without an offer
+    // behind it; an answer that started in time may still finish until its own time has passed, and then the offer ends.
     @Test
-    fun kestrelAloneEndsTheOfferAndTheYesAfterItIsACommandOfItsOwn() {
-        val name = next(standing, heard("Kestrel", named = true))
-        assertNull(name.state.offer)
-        assertTrue(Effect.NoteOffer(OfferNote.ENDED) in name.effects)
-        assertEquals(Work.AWAITING_TASK, name.state.work)
-        assertTrue(Effect.Say(Reply.Yes) in name.effects)
+    fun atTheDeadlineTheCardGoesAndOnlyAnAnswerThatStartedInTimeMayStillFinish() {
+        val speaking = next(standing, Event.Speaking, now = 7_000).state
 
-        val yes = heard("yes")
-        val step = next(name.state, yes)
+        val deadline = next(speaking, OfferEvent.TimedOut(1), now = 8_000)
+        assertEquals(listOf(OfferEffect.Hide(1)), deadline.effects)
+        assertEquals(Work.OFFERING, deadline.state.work)
+        assertEnded("the card's Ask after the deadline", next(deadline.state, OfferEvent.Answered(1, ask = true), now = 8_100), OfferNote.TIMED_OUT)
 
-        assertEquals(Effect.Converse(InputIntent.Command("yes"), yes), step.effects.last())
-        assertFalse(Effect.NoteOffer(OfferNote.ACCEPTED) in step.effects)
+        val yes = heard("Kestrel, yes", named = true, spokeAt = 7_000)
+        assertEquals(Effect.Converse(InputIntent.Command(phrase), yes), next(deadline.state, yes, now = 9_000).effects.last())
+        assertEnded("an unnamed yes after the deadline", next(deadline.state, heard("yes", spokeAt = 7_000), now = 9_000), OfferNote.TIMED_OUT)
+        assertEnded("the answer's time", next(deadline.state, OfferEvent.AnswerEnded(1), now = 12_000), OfferNote.TIMED_OUT)
+        assertEquals(Step(deadline.state), next(deadline.state, OfferEvent.AnswerEnded(2), now = 12_000))
     }
 
     @Test
     fun noTextFormShowsTheWords() {
         val routed = next(listening, heard(phrase)).state
-        for (printed in listOf(standing.toString(), routed.toString(), offer.toString(), Effect.ShowOffer(offer).toString(), Feedback.Offer(offer, 8_000, OfferBar.ASK).toString())) {
+        for (printed in listOf(standing.toString(), routed.toString(), offer.toString(), OfferEffect.ShowCard(offer).toString(), Feedback.Offer(offer, 8_000, OfferBar.ASK).toString())) {
             assertFalse(printed, "Turkish" in printed)
         }
     }

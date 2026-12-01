@@ -420,21 +420,10 @@ sealed interface Event {
      */
     data class Apps(val installed: InstalledApps<InstalledApp>) : Event
 
-    /** Offer number [offer] has stood for its 8 s (section 22.7.2). */
-    data class OfferTimedOut(val offer: Int) : Event
-
-    /** The owner tapped Ask ([ask]) or Dismiss on offer number [offer]'s card (section 22.7.2). */
-    data class OfferAnswered(val offer: Int, val ask: Boolean) : Event
-
-    /** The owner touched the screen outside offer number [offer]'s card (sections 14.1 and 22.7.2). */
-    data class OfferTouched(val offer: Int) : Event
-
-    /** The 10 s after offer number [offer] ended without an acceptance have passed (section 22.7.2). */
-    data class OfferPauseEnded(val offer: Int) : Event
-
     /**
      * The screen layer built a snapshot after a settled change of the screen (section 9.2): what has the focus, or the app
-     * in front, may have changed. AppGraph sends it only while an offer stands, whose exclusions the rules then read again.
+     * in front, may have changed. AppGraph sends every one; while an offer stands, the rules read its exclusions again,
+     * and otherwise they read nothing for it.
      */
     data object ScreenSettled : Event
 
@@ -706,34 +695,13 @@ sealed interface Effect {
      * transcribe it. The Orchestrator runs it itself.
      */
     data class TimeFollowUp(val answering: Boolean = false) : Effect
-
-    /**
-     * Shows [offer]'s card with Ask and Dismiss, which a touch outside it also ends (section 22.7.2). Its answers come back
-     * as [Event.OfferAnswered] and [Event.OfferTouched].
-     */
-    data class ShowOffer(val offer: Offer) : Effect {
-        override fun toString() = "ShowOffer(${offer.number})"
-    }
-
-    /** Offer number [offer] ended: its card goes, and its words leave the bar. */
-    data class EndOffer(val offer: Int) : Effect
-
-    /** Writes [note] to the activity log, without words (section 22.7.4). */
-    data class NoteOffer(val note: OfferNote) : Effect
-
-    /**
-     * Starts the timer that ends the standing offer ([Event.OfferTimedOut]), in place of the one that runs: until
-     * [deadline] on [EventReader.clock]'s clock, or, with [answering], once the owner has started an utterance before it,
-     * until the later of [deadline] and the time to finish and transcribe that utterance. The Orchestrator runs it itself.
-     */
-    data class TimeOffer(val deadline: Long, val answering: Boolean = false) : Effect
-
-    /** Starts the timer of the 10 s pause after an offer's end ([Event.OfferPauseEnded]). The Orchestrator runs it itself. */
-    data object TimeOfferPause : Effect
 }
 
 /** A transition: the new state, and what to do, in order. */
-data class Step(val state: State, val effects: List<Effect> = emptyList())
+data class Step(val state: State, val effects: List<Effect> = emptyList()) {
+    /** This step, then the step that [next] makes from its state. */
+    fun then(next: (State) -> Step): Step = next(state).let { Step(it.state, effects + it.effects) }
+}
 
 /** Every transition of the Orchestrator, in one place (design spec, section 7.3). */
 object Rules {
@@ -811,9 +779,7 @@ object Rules {
             state.speaking -> Step(state)
             state.work == Work.AWAITING_TASK -> waitForTask(state, answering = true)
             state.work == Work.FOLLOWING_UP -> Step(state, listOf(Effect.TimeFollowUp(answering = true)))
-            // Section 22.7.2: an answer that the owner started before the offer's deadline may finish; the deadline stays,
-            // and an utterance that starts once it has passed finds the offer timed out.
-            state.work == Work.OFFERING -> OfferRules.keep(state, reading.now, answering = true)
+            state.work == Work.OFFERING -> OfferRules.speaking(state, reading.now)
             state.voiceQuestion != null -> waitForAnswer(state, answering = true)
             else -> Step(state)
         }
@@ -857,18 +823,10 @@ object Rules {
         is Event.Apps -> Step(state.copy(apps = event.installed))
         is Event.AgentFree -> Step(state.copy(agentFree = event.apps))
         is Event.OtherAudio -> Step(state.copy(otherAudio = event.playing))
-        // OfferRules.endIfExcluded reads the focus again after this step.
+        // OfferRules.endIfExcluded reads the focus again after this step while an offer stands.
         Event.ScreenSettled -> Step(state)
-        is Event.OfferTimedOut -> if (state.offer?.number == event.offer) OfferRules.end(state, OfferNote.TIMED_OUT) else Step(state)
-        is Event.OfferTouched -> if (state.offer?.number == event.offer) OfferRules.end(state, OfferNote.ENDED) else Step(state)
-        is Event.OfferAnswered -> when {
-            state.offer?.number != event.offer -> Step(state)
-            // Section 22.7.2: a card's answer that reaches the rules once the offer is over finds it timed out.
-            state.offer?.over(reading.now) == true -> OfferRules.end(state, OfferNote.TIMED_OUT)
-            event.ask -> accept(state, reading, heard = null)
-            else -> OfferRules.end(state, OfferNote.DISMISSED)
-        }
-        is Event.OfferPauseEnded -> if (state.offerPause == event.offer) Step(state.copy(offerPause = null)) else Step(state)
+        is OfferEvent -> OfferRules.react(state, event, reading, ::converse)
+        is OfferPauseEnded -> OfferRules.pauseEnded(state, event)
         is Event.FollowUpEnded ->
             if (state.work == Work.FOLLOWING_UP && event.followUp == state.followUp) Step(state.copy(work = Work.IDLE)) else Step(state)
         is Event.ChannelSays -> channelSays(state, event)
@@ -904,7 +862,9 @@ object Rules {
         val following = state.work == Work.FOLLOWING_UP
         // An empty transcript that finishes after the screen turned off does not count: nobody could see its hint.
         // Waiting for a command ends when the screen turns off, and any transcript ends the follow-up window.
-        val request = Requests.read(event.text, event.named, afterName = awaiting || following, stopSpotted = event.stopSpotted, followUp = following)
+        // Section 22.7.2: after "Kestrel" on its own, an answer to the offer is read as after the name.
+        val afterName = awaiting || following || OfferRules.readsAfterName(state, event.spokeAt)
+        val request = Requests.read(event.text, event.named, afterName = afterName, stopSpotted = event.stopSpotted, followUp = following)
             ?: return if (state.screenOn) withoutWords(if (following) state.copy(work = Work.IDLE) else state, awaiting) else Step(state)
         // Words start the count of empty transcripts again.
         val counted = state.copy(emptyTranscripts = 0)
@@ -920,7 +880,8 @@ object Rules {
             // instant commands' parser is not asked (design 6.6 of sub-project 7).
             Work.AWAITING_TASK, Work.FOLLOWING_UP -> whileAwaitingTask(counted, request, event, shown)
             Work.IDLE -> idle(counted, request, event, reading, shown, event.spokeAt)
-            Work.OFFERING -> whileOffering(counted, request, event, reading, shown)
+            Work.OFFERING ->
+                OfferRules.heard(counted, request, event, reading, shown, { idle(it, request, event, reading, shown, event.spokeAt) }, ::converse)
             // duringCommand() reads the transcripts of a running command.
             Work.RUNNING_COMMAND -> Step(counted)
         }
@@ -1043,34 +1004,6 @@ object Rules {
             is Request.Call -> Step(state)
             else -> Requests.intent(request)?.let { converse(idle, it, event, shown) } ?: Step(idle, listOf(shown))
         }
-    }
-
-    // Section 22.7.2: a transcript while the "Ask Kestrel?" offer stands. "Kestrel, yes" or "Kestrel, ask" accepts it after
-    // the third check, unless another app's audio plays, when only the card's button does; an unnamed "yes" leaves it and
-    // asks for the name; "no", "dismiss", "cancel" or "stop" end it; any other utterance ends it and is routed as it would
-    // be without it. Only an utterance that the owner started before the deadline answers the offer: one that started
-    // once the offer was over finds it timed out, and is routed as it would be without it.
-    private fun whileOffering(state: State, request: Request, event: Event.Heard, reading: EventReading, shown: Effect): Step {
-        if (event.spokeAt != null && state.offer?.over(event.spokeAt) == true) {
-            return OfferRules.end(state, OfferNote.TIMED_OUT).then { idle(it, request, event, reading, shown, event.spokeAt) }
-        }
-        return when (OfferAnswers.read(event.text, event.named, request)) {
-            OfferAnswer.ACCEPT ->
-                if (state.otherAudio) OfferRules.keep(state, reading.now, OfferBar.BUTTON_ONLY) else accept(state, reading, event, shown)
-            OfferAnswer.NEEDS_NAME -> OfferRules.keep(state, reading.now, OfferBar.NEEDS_NAME)
-            OfferAnswer.DISMISS -> OfferRules.end(state, OfferNote.DISMISSED).let { Step(it.state, listOf(shown) + it.effects) }
-            null -> OfferRules.end(state, OfferNote.ENDED).then { idle(it, request, event, reading, shown, event.spokeAt) }
-        }
-    }
-
-    // Section 22.7.2: the owner accepted the offer with his name or the card's Ask. After the third check of the
-    // exclusions, the phrase goes to the conversation as a spoken command, exactly as if he had said "Kestrel" before it:
-    // its record's request is the phrase as the card showed it. [heard] is the acceptance's transcript, or null for the
-    // card.
-    private fun accept(state: State, reading: EventReading, heard: Event.Heard?, vararg first: Effect): Step {
-        val offer = state.offer ?: return Step(state)
-        if (OfferRules.exclusion(state, reading.focus) != null) return OfferRules.end(state, OfferNote.ENDED)
-        return OfferRules.end(state, OfferNote.ACCEPTED).then { converse(it, InputIntent.Command(offer.phrase.text), heard, *first) }
     }
 
     // A transcript while Kestrel is idle: the conversation's question takes its answer first, a goal that works takes
@@ -1533,7 +1466,10 @@ object Rules {
     // Design 5.5 of sub-project 7: the owner's [intent] for the conversation. It ends the time in which a number may be a
     // late answer, as a task's start did.
     private fun converse(state: State, intent: InputIntent, heard: Event.Heard?, vararg first: Effect): Step =
-        Step(state.copy(questionEnded = false), first.toList() + Effect.Converse(intent, heard))
+        converse(state, intent, heard, first.toList())
+
+    private fun converse(state: State, intent: InputIntent, heard: Event.Heard?, first: List<Effect>): Step =
+        Step(state.copy(questionEnded = false), first + Effect.Converse(intent, heard))
 
     // "Stop" and "cancel" stop whatever is stoppable (State.stoppable): the goal in every phase and Kestrel's own request,
     // and they withdraw the conversation's question: its answer wait ends, and the conversation gets Stop (plan 7B's
@@ -1719,9 +1655,6 @@ object Rules {
         } else {
             Step(state.copy(beforeCall = mode), listOf(Effect.Show(Feedback.ModeChanged(mode))))
         }
-
-    /** This step, then the step that [next] makes from its state. */
-    private fun Step.then(next: (State) -> Step): Step = next(state).let { Step(it.state, effects + it.effects) }
 
     // Section 14.6: how many transcripts without words in a row bring the hint.
     private const val EMPTY_TRANSCRIPTS_FOR_HINT = 3

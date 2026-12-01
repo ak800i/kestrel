@@ -17,7 +17,6 @@ import dev.kestrel.commands.WorkProfile
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -65,8 +64,8 @@ class AppCommandsTest {
     }
 
     // Without the name, an "open" of an installed app with a task after it is bare speech, which acts on nothing here, so
-    // it gets the "Ask Kestrel?" offer (design spec, section 22.7.2). The next phrase, another utterance, ends that offer
-    // and is bare speech too, whose own offer the 10 s pause keeps back.
+    // it gets the "Ask Kestrel?" offer (design spec, section 22.7.2). The next unnamed phrase, which is no answer to the
+    // offer, leaves it standing and runs no command.
     @Test
     fun anUnnamedOpenWithATaskAfterTheAppsNameIsBareSpeech() {
         val state = CommandTests.graph.listening.state
@@ -74,10 +73,11 @@ class AppCommandsTest {
         check(VoiceTests.waitUntil(5_000) { state.value.offer != null }) { "The phrase got no offer" }
         val first = checkNotNull(state.value.offer).number
 
-        assertBareSpeech("open Clock and reply")
+        CommandTests.send("open Clock and reply")
+        Thread.sleep(2_000)
 
-        assertNull("The second phrase got an offer", state.value.offer)
-        assertEquals("The second phrase did not end the first offer", first, state.value.offerPause)
+        assertTrue("The second phrase ran a command", CommandTests.noneEnded())
+        assertEquals("The second phrase ended the first offer", first, state.value.offer?.number)
     }
 
     @Test

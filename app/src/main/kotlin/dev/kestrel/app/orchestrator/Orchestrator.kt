@@ -27,8 +27,8 @@ import kotlinx.coroutines.launch
  * answer `Silence` (design 11 of sub-project 7); the conversation runs a goal's hand-over and pauses itself. The
  * follow-up window after a spoken final reply lasts [State.followUpMillis], and [answerMillis] once the owner has started
  * an utterance in it (design 6.6 of sub-project 7). An "Ask Kestrel?" offer's timer runs to the offer's one deadline on
- * [EventReader.clock]'s clock, or, once the owner has started an utterance before it, to the later of that deadline and
- * [answerMillis] from the start, and the pause after its end lasts [offerPauseMillis] (section 22.7.2). A
+ * [EventReader.clock]'s clock; an utterance that the owner started while it stood has [answerMillis] from its start to
+ * be transcribed; and the pause after its end lasts [offerPauseMillis] (section 22.7.2). A
  * [Effect.RunCommand] that throws counts as a command that ended as failed,
  * and the bar shows [commandFailed], so that Kestrel never fails silently (section 14). [onStep] sees each event with the
  * state before it and the step that it caused, on the Orchestrator's coroutine, after the new state is set and before the
@@ -60,6 +60,7 @@ class Orchestrator(
     private var late: Job? = null
     private var followUp: Job? = null
     private var offer: Job? = null
+    private var offerAnswer: Job? = null
     private var offerPause: Job? = null
 
     /** The state after the last event. */
@@ -113,9 +114,13 @@ class Orchestrator(
             followUp?.cancel()
             followUp = null
         }
-        if (step.state.work != Work.OFFERING) {
+        if (step.state.offer == null) {
             offer?.cancel()
             offer = null
+        }
+        if (step.state.offer?.answering != true) {
+            offerAnswer?.cancel()
+            offerAnswer = null
         }
         if (step.state.offerPause == null) {
             offerPause?.cancel()
@@ -154,24 +159,32 @@ class Orchestrator(
                     delay(millis)
                     send(Event.FollowUpEnded(number))
                 }
-            } else if (effect is Effect.TimeOffer) {
+            } else if (effect is OfferEffect.TimeDeadline) {
                 val number = step.state.offer?.number
                 if (number != null) {
-                    val left = effect.deadline - reader.clock()
-                    val millis = if (effect.answering) maxOf(left, answerMillis) else maxOf(left, 0L)
+                    val millis = maxOf(effect.deadline - reader.clock(), 0L)
                     offer?.cancel()
                     offer = scope.launch {
                         delay(millis)
-                        send(Event.OfferTimedOut(number))
+                        send(OfferEvent.TimedOut(number))
                     }
                 }
-            } else if (effect == Effect.TimeOfferPause) {
+            } else if (effect == OfferEffect.TimeAnswer) {
+                val number = step.state.offer?.number
+                if (number != null) {
+                    offerAnswer?.cancel()
+                    offerAnswer = scope.launch {
+                        delay(answerMillis)
+                        send(OfferEvent.AnswerEnded(number))
+                    }
+                }
+            } else if (effect == OfferEffect.TimePause) {
                 val number = step.state.offerPause
                 if (number != null) {
                     offerPause?.cancel()
                     offerPause = scope.launch {
                         delay(offerPauseMillis)
-                        send(Event.OfferPauseEnded(number))
+                        send(OfferPauseEnded(number))
                     }
                 }
             } else if (effect == Effect.TimeSilence) {

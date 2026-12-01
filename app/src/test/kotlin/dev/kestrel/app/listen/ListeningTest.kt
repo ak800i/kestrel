@@ -1215,17 +1215,17 @@ class ListeningTest {
         listening.send(Event.Heard(phrase, named = false))
         runCurrent()
         assertEquals(listOf(1 to phrase), offerCards.shown)
-        assertEquals(ListeningTexts.offer(OfferBar.ASK, phrase, 8), shown.last())
+        assertEquals(OfferTexts.bar(OfferBar.ASK, phrase, 8), shown.last())
         advanceTimeBy(1_000)
         runCurrent()
-        assertEquals(ListeningTexts.offer(OfferBar.ASK, phrase, 7), shown.last())
+        assertEquals(OfferTexts.bar(OfferBar.ASK, phrase, 7), shown.last())
         advanceTimeBy(2_000)
         listening.send(Event.Heard("yes", named = false))
         runCurrent()
-        assertEquals(ListeningTexts.offer(OfferBar.NEEDS_NAME, phrase, 5), shown.last())
+        assertEquals(OfferTexts.bar(OfferBar.NEEDS_NAME, phrase, 5), shown.last())
         advanceTimeBy(1_000)
         runCurrent()
-        assertEquals(ListeningTexts.offer(OfferBar.NEEDS_NAME, phrase, 4), shown.last())
+        assertEquals(OfferTexts.bar(OfferBar.NEEDS_NAME, phrase, 4), shown.last())
 
         listening.send(Event.Heard("Kestrel, yes", named = true))
         runCurrent()
@@ -1235,11 +1235,10 @@ class ListeningTest {
         assertEquals(InputIntent.Command(phrase), inputs.single().intent)
     }
 
-    // Design spec, section 22.7.2: when what has the focus cannot be read, the offer fails closed: no offer shows, and a
-    // standing one's countdown lets the bar go at its next second. The bar still shows what Kestrel heard, as it did before
-    // the offer when the check failed, and the failure is reported.
+    // Design spec, sections 13.5 and 22.7.2: when what has the focus cannot be read, the bar hides what Kestrel heard, as
+    // for private input, and the offer fails closed: no offer shows, and the failure is reported.
     @Test
-    fun anUnknownFocusShowsNoOfferAndStopsAStandingOnesCountdownButTheBarStillShowsWhatKestrelHeard() = runTest {
+    fun anUnknownFocusHidesWhatKestrelHeardAndShowsNoOffer() = runTest {
         val listening = listeningWithSession()
         listening.send(Event.Apps(InstalledApps(listOf(Named("Gmail")), WorkProfile.ABSENT)))
         runner.action = { CommandResult(Outcome.IGNORED) }
@@ -1248,22 +1247,58 @@ class ListeningTest {
         runner.focusFails = true
         listening.send(Event.Heard(phrase, named = false))
         runCurrent()
+
         assertEquals(emptyList<Pair<Int, String>>(), offerCards.shown)
         assertEquals(emptyList<OfferNote>(), notes)
-        assertTrue(phrase in shown)
+        assertFalse(shown.any { "Turkish" in it })
+        assertEquals(ListeningTexts.FOCUS_UNKNOWN, shown.last())
         assertTrue(reports.any { it.first == "Reading the focus" })
+    }
 
-        runner.focusFails = false
+    // Design spec, section 22.7.2: the rules alone decide whether the offer stands. When the countdown finds that the
+    // offer's words may no longer show, it lets the bar go and reports it, and the rules end the offer, its card with it.
+    @Test
+    fun anOfferWhoseWordsCanNoLongerShowEndsInTheRules() = runTest {
+        val listening = listeningWithSession()
+        listening.send(Event.Apps(InstalledApps(listOf(Named("Gmail")), WorkProfile.ABSENT)))
+        runner.action = { CommandResult(Outcome.IGNORED) }
+        val phrase = "Open Gmail and find emails from Turkish Airlines"
         listening.send(Event.Heard(phrase, named = false))
         runCurrent()
         assertEquals(listOf(1 to phrase), offerCards.shown)
         val released = releases
+
         runner.focus = null
         advanceTimeBy(1_000)
         runCurrent()
 
-        assertFalse(ListeningTexts.offer(OfferBar.ASK, phrase, 7) in shown)
+        assertFalse(OfferTexts.bar(OfferBar.ASK, phrase, 7) in shown)
         assertTrue(releases > released)
+        assertNull(listening.state.value.offer)
+        assertEquals(listOf(1), offerCards.ended)
+        assertEquals(listOf(OfferNote.SHOWN, OfferNote.ENDED), notes)
+    }
+
+    // Design spec, section 22.7.2: when the card cannot show, because private input has the focus by the time that it
+    // would, Listening reports it, and the rules end the offer, which never counts as shown.
+    @Test
+    fun anOfferWhoseCardCannotShowEndsAndCountsAsNeverShown() = runTest {
+        val listening = listeningWithSession()
+        listening.send(Event.Apps(InstalledApps(listOf(Named("Gmail")), WorkProfile.ABSENT)))
+        // The rules' read at the command's end finds no private input, and the card's read right after it a password.
+        runner.action = {
+            runner.focusReads = { read -> if (read == 1) InputFocus.NONE else InputFocus(privateInput = SensitiveKind.PASSWORD) }
+            CommandResult(Outcome.IGNORED)
+        }
+        val phrase = "Open Gmail and find emails from Turkish Airlines"
+        listening.send(Event.Heard(phrase, named = false))
+        runCurrent()
+
+        assertEquals(emptyList<Pair<Int, String>>(), offerCards.shown)
+        assertNull(listening.state.value.offer)
+        assertEquals(1, listening.state.value.offerPause)
+        assertEquals(emptyList<OfferNote>(), notes)
+        assertFalse(shown.any { it.startsWith(OfferTexts.question(phrase)) })
     }
 
     @Test
@@ -3753,6 +3788,14 @@ class ListeningTest {
 
         // While set, reading the focus throws.
         var focusFails = false
+
+        // While set, what each read of the focus returns, by its number from 1, counted from the moment that it is set.
+        var focusReads: ((Int) -> InputFocus?)? = null
+            set(value) {
+                field = value
+                reads = 0
+            }
+        private var reads = 0
         var dictating = false
 
         // What the next command does; by default it ends at once, done and repeatable.
@@ -3766,7 +3809,8 @@ class ListeningTest {
 
         override fun focus(): InputFocus? {
             check(!focusFails) { "The snapshot went away" }
-            return focus
+            val reading = focusReads ?: return focus
+            return reading(++reads)
         }
 
         override fun dictates(spoken: String) = dictating

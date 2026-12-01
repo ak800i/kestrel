@@ -2,6 +2,7 @@ package dev.kestrel.app.conversation
 
 import dev.kestrel.agent.port.OwnerPort
 import dev.kestrel.app.R
+import dev.kestrel.app.listen.OfferTexts
 import dev.kestrel.conversation.channel.ChannelQuestion
 import dev.kestrel.conversation.channel.QuestionKind
 import dev.kestrel.conversation.model.ChannelAnswer
@@ -152,6 +153,6 @@ internal data class OwnerCard(
          * Ask, the button that asks last; a touch elsewhere ends it. [key] is one of Kestrel's own cards' ([OwnCardKeys]).
          */
         fun offer(key: Int, phrase: String): OwnerCard =
-            OwnerCard(key, "Ask Kestrel: \"$phrase\"?", listOf(CardChoice.Dismiss, CardChoice.Ask), endsOnTouchElsewhere = true)
+            OwnerCard(key, OfferTexts.question(phrase), listOf(CardChoice.Dismiss, CardChoice.Ask), endsOnTouchElsewhere = true)
     }
 }

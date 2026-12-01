@@ -110,15 +110,21 @@ class OfferCommandsTest {
         }
     }
 
-    // The ambient case: the phrase and then an unnamed "yes", as a TV says them, give no request, no conversation, no
-    // record and so no allowance, and the offer times out at its one deadline, 8 s after it showed: the "yes", late in
-    // its time, does not give it more.
+    // The ambient case: the phrase, the TV's talk after it and then an unnamed "yes", as a TV says them, give no request,
+    // no conversation, no record and so no allowance; the talk leaves the offer standing, and the offer times out at its
+    // one deadline, 8 s after it showed: the "yes", late in its time, does not give it more.
     @Test
     fun anAmbientPhraseAndAnUnnamedYesStartNothingAndTheOfferTimesOut() {
         val before = graph.conversations.view.value.command
         offer()
         val seen = SystemClock.uptimeMillis()
-        Thread.sleep(5_000)
+        val shown = checkNotNull(graph.listening.state.value.offer).number
+        Thread.sleep(2_000)
+
+        CommandTests.send("And now the weather for the weekend.")
+        Thread.sleep(3_000)
+        assertEquals("The talk ended the offer", shown, graph.listening.state.value.offer?.number)
+        assertTrue("The talk ran a command", CommandTests.noneEnded())
 
         CommandTests.send("yes")
 

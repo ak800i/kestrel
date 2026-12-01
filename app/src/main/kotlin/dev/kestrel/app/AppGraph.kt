@@ -977,17 +977,15 @@ class AppGraph(context: Context) {
         scope.launch { launcherCatalog.installed.filterNotNull().collect { listening.send(Event.Apps(it)) } }
     }
 
-    // Section 22.7.2: what can end a standing "Ask Kestrel?" offer reaches the Orchestrator: each settled screen while an
-    // offer stands (what has the focus and the app in front), the agent-free list from the settings, and whether another
-    // app plays media or game audio while Kestrel is on. The screen session reports a settled screen only while it follows
-    // the screen, which keepScreenFresh asks for while Kestrel listens with the screen on, the only time an offer can
-    // stand; an acceptance reads the focus again itself.
+    // Section 22.7.2: what can end a standing "Ask Kestrel?" offer reaches the Orchestrator, whose rules alone decide: every
+    // settled screen (what has the focus and the app in front), which the rules read only while an offer stands, the
+    // agent-free list from the settings, and whether another app plays media or game audio while Kestrel is on. The
+    // screen session reports a settled screen only while it follows the screen, which keepScreenFresh asks for while
+    // Kestrel listens with the screen on, the only time an offer can stand; an acceptance reads the focus again itself.
     @OptIn(ExperimentalCoroutinesApi::class)
     private fun followOffers(listening: Listening) {
         scope.launch {
-            screen.flatMapLatest { it?.settled ?: emptyFlow() }.collect {
-                if (listening.state.value.offer != null) listening.send(Event.ScreenSettled)
-            }
+            screen.flatMapLatest { it?.settled ?: emptyFlow() }.collect { listening.send(Event.ScreenSettled) }
         }
         scope.launch {
             settings.observe(SettingKeys.AGENT_FREE_APPS)

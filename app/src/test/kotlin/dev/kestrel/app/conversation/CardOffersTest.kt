@@ -1,6 +1,7 @@
 package dev.kestrel.app.conversation
 
 import dev.kestrel.app.orchestrator.Event
+import dev.kestrel.app.orchestrator.OfferEvent
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -33,9 +34,9 @@ class CardOffersTest {
     @Test
     fun eachAnswerOfTheCardGoesToTheOrchestratorWithTheOffersNumber() = runTest {
         for ((choice, event) in listOf(
-            CardChoice.Ask to Event.OfferAnswered(5, ask = true),
-            CardChoice.Dismiss to Event.OfferAnswered(5, ask = false),
-            CardChoice.Elsewhere to Event.OfferTouched(5),
+            CardChoice.Ask to OfferEvent.Answered(5, ask = true),
+            CardChoice.Dismiss to OfferEvent.Answered(5, ask = false),
+            CardChoice.Elsewhere to OfferEvent.Touched(5),
         )) {
             val cards = FakeCards()
             val offers = CardOffers(cards, backgroundScope, keys = { -9 }) { sent += it }
@@ -89,7 +90,7 @@ class CardOffersTest {
         cards.answer.complete(CardTap(CardChoice.Ask, 1))
         runCurrent()
 
-        assertEquals(listOf(Event.OfferAnswered(6, ask = true)), sent)
+        assertEquals(listOf(OfferEvent.Answered(6, ask = true)), sent)
         assertEquals("CardOffers(shown=null)", offers.toString())
     }
 }

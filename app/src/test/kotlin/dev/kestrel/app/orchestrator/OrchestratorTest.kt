@@ -11,6 +11,7 @@ import dev.kestrel.conversation.model.InputIntent
 import dev.kestrel.voice.listen.Recognition
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -396,6 +397,19 @@ class OrchestratorTest {
 
     private data class App(override val label: String, override val work: Boolean = false) : InstalledApp
 
+    // Shows an offer through [orchestrator], as Listening reports it shown.
+    private fun TestScope.offer(orchestrator: Orchestrator) {
+        orchestrator.send(Event.Toggle)
+        orchestrator.send(Event.Apps(InstalledApps(listOf(App("Gmail")), WorkProfile.ABSENT)))
+        orchestrator.send(Event.Heard("Open Gmail and find emails from Turkish Airlines", named = false))
+        runCurrent()
+        orchestrator.send(Event.CommandEnded(orchestrator.state.value.command, CommandResult(Outcome.IGNORED)))
+        runCurrent()
+        orchestrator.send(OfferEvent.Shown(checkNotNull(orchestrator.state.value.offer).number))
+        runCurrent()
+        assertEquals(Work.OFFERING, orchestrator.state.value.work)
+    }
+
     // Design spec, section 22.7.2: the offer ends 8 s after it showed, even when an utterance started in its time finishes
     // as an unnamed "yes"; the pause after its end lasts 10 s.
     @Test
@@ -404,13 +418,7 @@ class OrchestratorTest {
             backgroundScope, { performed += it }, { errors += it },
             reader = EventReader(clock = { testScheduler.currentTime }),
         )
-        orchestrator.send(Event.Toggle)
-        orchestrator.send(Event.Apps(InstalledApps(listOf(App("Gmail")), WorkProfile.ABSENT)))
-        orchestrator.send(Event.Heard("Open Gmail and find emails from Turkish Airlines", named = false))
-        runCurrent()
-        orchestrator.send(Event.CommandEnded(orchestrator.state.value.command, CommandResult(Outcome.IGNORED)))
-        runCurrent()
-        assertEquals(Work.OFFERING, orchestrator.state.value.work)
+        offer(orchestrator)
 
         advanceTimeBy(3_000)
         orchestrator.send(Event.Speaking)
@@ -426,12 +434,60 @@ class OrchestratorTest {
         advanceTimeBy(3)
         runCurrent()
         assertEquals(Work.IDLE, orchestrator.state.value.work)
-        assertTrue(Effect.NoteOffer(OfferNote.TIMED_OUT) in performed)
+        assertTrue(OfferEffect.Note(OfferNote.TIMED_OUT) in performed)
         assertEquals(1, orchestrator.state.value.offerPause)
 
         advanceTimeBy(10_001)
         runCurrent()
         assertNull(orchestrator.state.value.offerPause)
+    }
+
+    // Review m2 of plan 8G: at the deadline the card goes, while an utterance that started in time keeps the offer for the
+    // time to finish and transcribe it, from its start; then the offer ends as timed out.
+    @Test
+    fun atTheDeadlineTheCardGoesAndAnAnswerThatStartedInTimeHasItsOwnTime() = runTest {
+        val orchestrator = Orchestrator(
+            backgroundScope, { performed += it }, { errors += it },
+            answerMillis = 5_000,
+            reader = EventReader(clock = { testScheduler.currentTime }),
+        )
+        offer(orchestrator)
+        val number = checkNotNull(orchestrator.state.value.offer).number
+
+        advanceTimeBy(7_000)
+        orchestrator.send(Event.Speaking)
+        runCurrent()
+        advanceTimeBy(1_001)
+        runCurrent()
+        assertTrue(OfferEffect.Hide(number) in performed)
+        assertEquals(Work.OFFERING, orchestrator.state.value.work)
+        assertFalse(performed.any { it is OfferEffect.Note && it.note == OfferNote.TIMED_OUT })
+
+        advanceTimeBy(4_000)
+        runCurrent()
+        assertEquals(Work.IDLE, orchestrator.state.value.work)
+        assertTrue(OfferEffect.Note(OfferNote.TIMED_OUT) in performed)
+        assertEquals(emptyList<Exception>(), errors)
+    }
+
+    // Section 22.7.2: AppGraph sends every settled screen, and the rules read what has the focus for one only while an offer
+    // stands, so that a settled screen without an offer costs no read.
+    @Test
+    fun aSettledScreenWithoutAnOfferReadsNoFocus() = runTest {
+        var reads = 0
+        val orchestrator = Orchestrator(
+            backgroundScope, { performed += it }, { errors += it },
+            reader = EventReader(focus = { reads++; InputFocus.NONE }),
+        )
+        orchestrator.send(Event.Toggle)
+        runCurrent()
+        val before = orchestrator.state.value
+
+        orchestrator.send(Event.ScreenSettled)
+        runCurrent()
+
+        assertEquals(0, reads)
+        assertEquals(before, orchestrator.state.value)
     }
 
     // Design spec, section 22.7.2: each event reads what has the focus at most once, however many rules of its step need

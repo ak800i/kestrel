@@ -2,7 +2,7 @@ package dev.kestrel.app.listen
 
 /**
  * The "Ask Kestrel?" offer's card (design spec, section 22.7.2), which Listening shows for the Orchestrator's
- * `Effect.ShowOffer` and ends for its `Effect.EndOffer`. Its answers, Ask, Dismiss and a touch outside it, come back to the
+ * `OfferEffect.ShowCard` and ends for its `OfferEffect.Hide`. Its answers, Ask, Dismiss and a touch outside it, come back to the
  * Orchestrator as events that name the offer. Listening calls it on its controller's thread, so it must return quickly.
  */
 internal interface OfferCards {
