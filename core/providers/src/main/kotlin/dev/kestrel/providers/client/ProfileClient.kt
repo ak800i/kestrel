@@ -54,7 +54,9 @@ interface PlanLimits {
  * its classes and the call still returns its answer, which the provider has already charged for. A stop reaches the caller as a CancellationException,
  * unchanged. Each call reads the profile with [profile]'s ID from the applied setting, for its hosts, its target and its
  * price, so that a client that sub-project 5 keeps follows the owner's edits, a new Copilot base and a new sign-in;
- * resolving the target has the limit of one attempt.
+ * resolving the target has the limit of one attempt. [roles] rewrites the profile so read before its target and its
+ * price, as a conversation's pinned model (spec 22.2.6) and the debug hook's lightweight model need; [withRoles] gives
+ * this client with such a rewrite.
  */
 class ProfileClient(
     val profile: Profile,
@@ -68,8 +70,13 @@ class ProfileClient(
     private val clock: () -> Long = System::currentTimeMillis,
     private val pause: suspend (Long) -> Unit = { delay(it) },
     private val report: (String, Throwable) -> Unit = { _, _ -> },
+    private val roles: (Profile) -> Profile = { it },
 ) {
     private val prices = PriceTable(catalog)
+
+    /** This client, with [rewrite] applied to the profile of each call before its target and its price (plan 8B). */
+    fun withRoles(rewrite: (Profile) -> Profile): ProfileClient =
+        ProfileClient(profile, catalog, applied, targets, adapters, localNetwork, spend, limits, clock, pause, report, rewrite)
 
     suspend fun complete(role: ModelRole, request: ChatRequest): PricedResponse {
         // The applied setting's profiles are those whose hosts the allowlist holds, so the call uses the profile as the
@@ -77,7 +84,8 @@ class ProfileClient(
         val setting = withTimeoutOrNull(ALLOWLIST_WAIT_MILLIS) {
             applied.first { applied -> applied?.profiles?.any { it.id == profile.id } == true }
         } ?: throw ProviderException(ProviderError.NotAllowed)
-        val current = setting.profiles.first { it.id == profile.id }
+        // The roles' rewrite changes only the roles, so the checks of the sign-in below read the stored profile's.
+        val current = roles(setting.profiles.first { it.id == profile.id })
         // A sign-in choice that an update of the catalog removed cannot sign in again as it is: the owner signs in anew.
         if (!setting.known(current, catalog)) throw ProviderException(ProviderError.SignInExpired(profile.providerId))
         if (!setting.usable(current, catalog)) throw ProviderException(ProviderError.SignInSwitchedOff(profile.providerId))

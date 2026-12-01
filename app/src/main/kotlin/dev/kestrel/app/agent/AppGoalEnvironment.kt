@@ -161,9 +161,9 @@ internal class AppGoalEnvironment(
         return RoundSetup.Ready(ports, agentSettings, taskId, emptySet(), emptyFlow(), offersRoutines = false) {}
     }
 
-    // The round's model, whose provider names it in an error's sentence.
+    // The round's model for the conversation's choice (spec 22.2.6), whose provider names it in an error's sentence.
     private suspend fun choose(start: RoundStart): RoundModels.Choice =
-        models.choose(start.options).also { choice -> if (choice is RoundModels.Choice.Model) provider = choice.port.model.providerName }
+        models.choose(start.options, start.model).also { choice -> if (choice is RoundModels.Choice.Model) provider = choice.port.model.providerName }
 
     override fun sentence(report: TaskReport): String = standIn?.sentence(report) ?: AgentTexts.sentence(report, provider)
 

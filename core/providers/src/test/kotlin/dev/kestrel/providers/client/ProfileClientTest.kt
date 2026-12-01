@@ -113,6 +113,34 @@ class ProfileClientTest {
         assertEquals(1_500L, spent.single().third)
     }
 
+    // Spec 22.2.6; plan 8B: a client whose roles hold another of the profile's models sends every request to that model
+    // and prices it as that model, while the stored profile's roles stay as they are.
+    @Test
+    fun aClientWithRolesSendsEachRequestToTheirModelAndPricesItAsThatModel() = runTest {
+        val pinned = ProfileModel("pinned-model", price = Price(input = 10.0, output = 20.0))
+        val sent = mutableListOf<String>()
+        val recording = object : ChatAdapter {
+            override suspend fun complete(request: ChatRequest, target: ModelTarget): ChatResponse {
+                sent += target.model.id
+                return answer
+            }
+        }
+        val stored = profile()
+        val client = ProfileClient(
+            stored, catalog, MutableStateFlow(ProvidersSetting(listOf(stored))),
+            { current, role -> target().copy(model = ModelEntry(current.model(role).id, "Model")) }, { recording }, { true },
+            spend = { id, _, credits, tokens -> spent += Triple(id, credits, tokens) }, limits = NoLimits, clock = { 1_800_000_000_000L },
+        ).withRoles { current -> current.copy(lightweight = pinned, versatile = pinned) }
+
+        val light = client.complete(ModelRole.LIGHTWEIGHT, request)
+        client.complete(ModelRole.VERSATILE, request)
+
+        assertEquals(listOf("pinned-model", "pinned-model"), sent)
+        // 1,000 input tokens at $10 and 500 output tokens at $20 per million: $0.02, the pinned model's price.
+        assertEquals(0.02, light.cost.usd, 1e-9)
+        assertEquals("test-model", client.profile.lightweight.id)
+    }
+
     @Test
     fun aSpendingThatCannotBeWrittenIsReportedByItsClassAndTheAnswerIsReturned() = runTest {
         val reported = mutableListOf<Throwable>()

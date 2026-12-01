@@ -467,16 +467,23 @@ class AppGraph(context: Context) {
 
     private val debuggable: Boolean get() = appContext.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
 
-    /** How a round's model is chosen (design D28 of sub-project 5); the debug hooks install a test script here. */
-    internal val roundModels: RoundModels by lazy {
-        val models = AppModels(
+    /**
+     * A task's models and the models that a conversation may pin (spec 22.2.6; plan 8B): the rounds and the conversation
+     * screen's picker read them by one rule.
+     */
+    internal val appModels: AppModels by lazy {
+        AppModels(
             { providers },
             appliedProviders,
             { profileId -> settings.get(SettingKeys.providerModels(profileId)).models },
             CacheState { settings.get(SettingKeys.AGENT_CACHE_FIELDS) },
             reportFailure,
         )
-        RoundModels(debuggable, { settings.get(SettingKeys.AGENT_LIVE_SESSION) }, models::port)
+    }
+
+    /** How a round's model is chosen (design D28 of sub-project 5); the debug hooks install a test script here. */
+    internal val roundModels: RoundModels by lazy {
+        RoundModels(debuggable, { settings.get(SettingKeys.AGENT_LIVE_SESSION) }, appModels::port, appModels::runChoice)
     }
 
     /** What each round of a goal needs from Kestrel's parts (design 5.5 and 7.1 of sub-project 7); the debug hooks read it. */

@@ -123,6 +123,8 @@ internal object ModelInfos {
             localOllama = profile.localServer == LocalServerKind.OLLAMA,
             lightweight = role(ModelRole.LIGHTWEIGHT),
             versatile = role(ModelRole.VERSATILE),
+            // Spec 10.6: a sign-in whose subscription pays for the requests counts tokens and no credits (plan 8B).
+            subscription = provider?.authChoices?.firstOrNull { it.choiceId == profile.choiceId }?.settings?.planUsage == true,
         )
     }
 }
