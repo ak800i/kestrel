@@ -6,6 +6,7 @@ import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.sqlite.db.SupportSQLiteDatabase
+import dev.kestrel.privacy.BuildConfig
 import kotlinx.coroutines.sync.Mutex
 
 /**
@@ -54,8 +55,12 @@ abstract class KestrelDatabase : RoomDatabase() {
     companion object {
         const val FILE_NAME = "kestrel.db"
 
-        /** The current version, which a phone's database reaches when this build opens it. */
-        const val VERSION = 6
+        /**
+         * The current version, which a phone's database reaches when this build opens it. It is set in
+         * `core/privacy/database-version.txt`, which every build also carries in its assets, so that the scripts can
+         * refuse to install a build with an older version over it.
+         */
+        const val VERSION = BuildConfig.DATABASE_VERSION
 
         @Volatile
         private var instance: KestrelDatabase? = null

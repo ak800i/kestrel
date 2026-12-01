@@ -1,3 +1,5 @@
+import dev.kestrel.build.CopyAssetsTask
+
 plugins {
     id("kestrel.android.library")
     id("com.google.devtools.ksp")
@@ -5,8 +7,20 @@ plugins {
     id("org.jetbrains.kotlin.plugin.serialization")
 }
 
+// The version of Kestrel's database (KestrelDatabase.VERSION) has one source, database-version.txt, which the scripts
+// read too: scripts\install.ps1 and scripts\connected-test.ps1 refuse to put a build on a device whose Kestrel has a
+// newer database (Assert-NoDatabaseDowngrade in scripts\lib\DeviceGuard.ps1).
+val databaseVersionFile = layout.projectDirectory.file("database-version.txt")
+val databaseVersion = providers.fileContents(databaseVersionFile).asText.get().trim().toInt()
+
 android {
     namespace = "dev.kestrel.privacy"
+    buildFeatures {
+        buildConfig = true
+    }
+    defaultConfig {
+        buildConfigField("int", "DATABASE_VERSION", "$databaseVersion")
+    }
     testOptions {
         // OkHttp's Android build calls android.util.Log when it starts. On the PC that call would
         // fail and print a stack trace, so this module's unit tests get default return values.
@@ -16,6 +30,18 @@ android {
 
 room {
     schemaDirectory("$projectDir/schemas")
+}
+
+androidComponents {
+    onVariants { variant ->
+        // Every build, the release build too, carries its database version as kestrel/database-version.txt in its
+        // assets, where the scripts read the version of the Kestrel that a device has installed, without starting it.
+        val record = tasks.register<CopyAssetsTask>("${variant.name}DatabaseVersionAsset") {
+            files.from(databaseVersionFile)
+            folder.set("kestrel")
+        }
+        variant.sources.assets?.addGeneratedSourceDirectory(record, CopyAssetsTask::outputDirectory)
+    }
 }
 
 dependencies {
