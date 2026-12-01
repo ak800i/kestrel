@@ -31,6 +31,8 @@ dependencies {
     // Sub-project 8: the store of customizations, whose rows :app keeps in :core:privacy's encrypted tables (plan 8C).
     implementation(project(":core:customization"))
     testImplementation(testFixtures(project(":core:customization")))
+    // A picked zip is read into memory, within its limit, and opened as a seekable channel (spec 22.3.8; plan 8C).
+    implementation(libs.commons.compress)
     implementation(project(":core:privacy"))
     implementation(project(":core:providers"))
     implementation(project(":core:safety"))

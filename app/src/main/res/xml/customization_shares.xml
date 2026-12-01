@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The share's zips (spec 22.3.8; plan 8C): only this folder of Kestrel's cache, never its files or its databases. -->
+<paths>
+    <cache-path name="shares" path="customization-shares/" />
+</paths>

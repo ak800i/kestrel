@@ -1,0 +1,215 @@
+package dev.kestrel.app.customization.screen
+
+import dev.kestrel.agent.guidance.CustomizationContext
+import dev.kestrel.customization.store.ChangeResult
+import dev.kestrel.customization.store.CustomizationStore
+import dev.kestrel.customization.store.OwnEdit
+import dev.kestrel.customization.store.StagedFile
+import dev.kestrel.customization.testing.MemoryRows
+import dev.kestrel.customization.transfer.ExportPlan
+import dev.kestrel.customization.transfer.ImportProblem
+import dev.kestrel.customization.transfer.ImportRead
+import dev.kestrel.customization.transfer.LeftOut
+import dev.kestrel.customization.transfer.LeftOutReason
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** The Customizations screen's rules (spec 22.3.4, 22.3.7 and 22.3.8; plan 8C), on a store in memory. */
+class CustomizationsModelTest {
+    private var now = 1_000L
+    private var ids = 0
+    private val store = CustomizationStore(CustomizationContext.Owner, MemoryRows(), { now++ }, { "id${++ids}" })
+    private val model = CustomizationsModel(store)
+    private val state get() = model.state.value
+
+    private fun file(path: String, text: String) = StagedFile(path, text.encodeToByteArray())
+
+    private fun read(vararg files: StagedFile, leftOut: List<LeftOut> = emptyList()) = ImportRead(files.toList(), leftOut)
+
+    private suspend fun saved(path: String, text: String, item: String? = null, base: String? = null) =
+        store.save(OwnEdit(item, path, text, base)) as ChangeResult.Done
+
+    // Spec 22.3.4: the review lists one group per import, with its name and its count, in the order of the imports.
+    @Test
+    fun theReviewListsOneGroupPerImportWithItsNameAndCount() = runTest {
+        model.imported(read(file(TRAVEL, A), file(OTHER, B)), "trips.zip")
+        model.imported(read(file(THIRD, C)), "more.zip")
+
+        assertEquals(CustomizationsTab.REVIEW, state.tab)
+        assertEquals(listOf("Imported from trips.zip, 2 files", "Imported from more.zip, 1 file"), state.groups.map { it.title })
+        assertEquals(listOf(TRAVEL, OTHER), state.groups.first().candidates.map { it.path })
+    }
+
+    // Spec 22.3.4: "Approve" binds to what the screen showed; a base that changed meanwhile changes nothing, and the
+    // candidate is shown again against the new base.
+    @Test
+    fun approvingACandidateWhoseBaseChangedMeanwhileChangesNothingAndShowsItAgain() = runTest {
+        val first = saved(TRAVEL, A)
+        model.imported(read(file(TRAVEL, B)), "b.zip")
+        model.openCandidate(state.groups.single().candidates.single().id)
+        val shown = (state.open as OpenPart.Candidate).review.ref
+        assertEquals(first.revision, shown.base)
+        val meanwhile = saved(TRAVEL, C, first.item, first.revision)
+
+        model.approve(shown)
+
+        assertEquals(CustomizationTexts.CHANGED, state.message)
+        assertEquals(meanwhile.revision, store.view().items.single().approved)
+        val again = (state.open as OpenPart.Candidate).review
+        assertEquals(meanwhile.revision, again.ref.base)
+        assertTrue(again.baseOutdated)
+    }
+
+    // Spec 22.3.4: "Approve all" approves, each by its own compare and set, what the list showed; a candidate whose base
+    // changed needs its own review.
+    @Test
+    fun approveAllApprovesWhatTheListShowedAndLeavesACandidateWithANewBase() = runTest {
+        val first = saved(TRAVEL, A)
+        model.imported(read(file(TRAVEL, B), file(OTHER, C)), "two.zip")
+        val group = state.groups.single()
+        saved(TRAVEL, D, first.item, first.revision)
+
+        model.approveAll(group)
+
+        assertEquals(listOf(OTHER, TRAVEL), store.view().items.map { it.path }.sorted())
+        assertEquals(listOf(TRAVEL), store.view().pending.map { it.path })
+        assertEquals("Approved 1 file. 1 file changed or no longer fits; review it on its own.", state.message)
+    }
+
+    // Spec 22.3.4: "Ignore this version" keeps those bytes from coming back; "Drop this import" drops only its candidates.
+    @Test
+    fun ignoreKeepsAVersionOutAndDropImportDropsOnlyItsCandidates() = runTest {
+        model.imported(read(file(TRAVEL, A)), "one.zip")
+        model.imported(read(file(OTHER, B)), "two.zip")
+        assertEquals(2, state.groups.size)
+        model.openCandidate(state.groups.first().candidates.single().id)
+
+        model.ignore((state.open as OpenPart.Candidate).review.ref)
+        model.dropImport(state.groups.single())
+
+        assertNull(state.open)
+        assertTrue(store.view().pending.isEmpty())
+        assertTrue(store.view().items.isEmpty())
+        model.imported(read(file(TRAVEL, A), file(OTHER, B)), "again.zip")
+        assertEquals(listOf(OTHER), state.groups.single().candidates.map { it.path })
+    }
+
+    // Spec 22.3.4: the owner's edits are approved at once against the revision that the editor showed; "Undo" and
+    // "Delete" check it too.
+    @Test
+    fun theEditorSavesUndoesAndDeletesAgainstWhatItShowed() = runTest {
+        model.newFile()
+        model.save(OwnEdit(null, TRAVEL, A, base = null))
+        val created = (state.open as OpenPart.Item).summary
+        val first = created.approved!!
+        model.save(OwnEdit(created.id, TRAVEL, B, base = first))
+        val edited = (state.open as OpenPart.Item).summary
+        assertTrue(edited.canUndo)
+
+        model.save(OwnEdit(edited.id, TRAVEL, C, base = first))
+        assertEquals(CustomizationTexts.CHANGED, state.message)
+        model.undo(edited.id, edited.approved!!)
+        assertEquals(first, store.view().items.single().approved)
+        model.delete(edited.id, edited.approved)
+        assertEquals(CustomizationTexts.CHANGED, state.message)
+        model.delete(edited.id, first)
+
+        assertTrue(store.view().items.isEmpty())
+        assertNull(state.open)
+    }
+
+    // A new file at a taken path, outside the instructions' layout, or always on beyond its budget is refused with its reason.
+    @Test
+    fun aNewFileThatTheStoreRefusesStaysInTheEditorWithItsReason() = runTest {
+        saved(TRAVEL, A)
+        model.newFile()
+
+        model.save(OwnEdit(null, TRAVEL, B, base = null))
+        assertEquals(CustomizationTexts.PATH_TAKEN, state.message)
+        model.save(OwnEdit(null, "memory/owner.md", B, base = null))
+        assertEquals(CustomizationTexts.BAD_PATH, state.message)
+        model.save(OwnEdit(null, ALWAYS, "word ".repeat(2_000), base = null))
+        assertEquals(CustomizationTexts.DOES_NOT_FIT, state.message)
+
+        assertEquals(OpenPart.NewFile, state.open)
+        assertEquals(listOf(TRAVEL), store.view().items.map { it.path })
+    }
+
+    // Spec 22.3.8: an import that read nothing says why; one that did names its count and every file that it left out.
+    @Test
+    fun anImportSaysWhatItStagedAndNamesWhatItLeftOut() = runTest {
+        model.imported(ImportRead(emptyList(), emptyList(), ImportProblem.NOT_A_ZIP), "x.zip")
+        assertEquals("This is no zip file, so Kestrel imported nothing.", state.message)
+
+        model.imported(read(file(TRAVEL, A), leftOut = listOf(LeftOut("memory/owner.md", LeftOutReason.OTHER_DOMAIN))), "pack", cut = true)
+
+        assertEquals(
+            "Import 1: 1 file waits for your review. Not imported: memory/owner.md (Kestrel reads only instructions files in " +
+                "this version). Kestrel stopped listing the folder after 1000 files.",
+            state.message,
+        )
+        assertEquals(listOf(TRAVEL), store.view().pending.map { it.path })
+    }
+
+    // Spec 22.3.8: an export holds only what the write gate passes and names the rest; a failed write says so.
+    @Test
+    fun anExportHoldsOnlyWhatTheGatePassesAndNamesTheRest() = runTest {
+        saved(TRAVEL, A)
+        saved(OTHER, SECRET)
+        var written: ExportPlan? = null
+
+        model.export { plan -> written = plan; true }
+
+        assertEquals(listOf(TRAVEL), written!!.included.map { it.path })
+        assertEquals(listOf(OTHER), written!!.leftOut.map { it.path })
+        assertEquals("Exported 1 file. Left out, because Kestrel keeps them only in its encrypted store: $OTHER.", state.message)
+        model.export { false }
+        assertEquals(CustomizationTexts.EXPORT_FAILED, state.message)
+    }
+
+    // Spec 22.3.8: a share holds one file when the gate passes it; a private file has nothing to share.
+    @Test
+    fun aShareSendsOnlyAFileThatTheGatePasses() = runTest {
+        val plain = saved(TRAVEL, A)
+        val secret = saved(OTHER, SECRET)
+        var sent: Pair<ExportPlan, String>? = null
+
+        model.share(secret.item) { plan, name -> sent = plan to name; true }
+        assertNull(sent)
+        assertEquals(CustomizationTexts.NOTHING_TO_SHARE, state.message)
+        model.share(plain.item) { plan, name -> sent = plan to name; true }
+
+        assertEquals(listOf(TRAVEL), sent!!.first.included.map { it.path })
+        assertEquals("travel", sent!!.second)
+    }
+
+    // Spec 22.3.8: "Delete all customizations" empties both tabs.
+    @Test
+    fun deleteAllEmptiesBothTabs() = runTest {
+        saved(TRAVEL, A)
+        model.imported(read(file(OTHER, B)), "one.zip")
+        assertEquals(1, state.view!!.items.size)
+        assertEquals(1, state.groups.size)
+
+        model.deleteAll()
+
+        assertTrue(state.view!!.items.isEmpty())
+        assertTrue(state.groups.isEmpty())
+        assertEquals(CustomizationTexts.DELETED_ALL, state.message)
+    }
+
+    private companion object {
+        const val ALWAYS = "instructions/kestrel-instructions.md"
+        const val TRAVEL = "instructions/travel.instructions.md"
+        const val OTHER = "instructions/other.instructions.md"
+        const val THIRD = "instructions/third.instructions.md"
+        const val A = "---\ndescription: a\n---\nA\n"
+        const val B = "---\ndescription: a\n---\nB\n"
+        const val C = "---\ndescription: a\n---\nC\n"
+        const val D = "---\ndescription: a\n---\nD\n"
+        const val SECRET = "---\ndescription: b\n---\nSend [OTP_1] to Ana.\n"
+    }
+}

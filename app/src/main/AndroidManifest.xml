@@ -235,6 +235,24 @@
             android:exported="true"
             android:launchMode="singleTop" />
 
+        <!-- The Customizations screen (spec 22.3.7; plan 8C), which the conversation screen's menu opens. Not exported and
+             without a filter, so that a file reaches Kestrel only through the owner's pick there (spec 22.3.8). -->
+        <activity
+            android:name=".customization.screen.CustomizationsActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
+        <!-- The share's zips (spec 22.3.8; plan 8C): not exported; the receiver that the owner picks gets a read grant on one zip. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.customizations"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/customization_shares" />
+        </provider>
+
         <!-- Reads the screen and acts on it (design spec, sections 7.2 and 9.1). -->
         <service
             android:name=".KestrelAccessibilityService"

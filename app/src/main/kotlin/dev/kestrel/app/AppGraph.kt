@@ -69,6 +69,7 @@ import dev.kestrel.app.customization.CustomizationSpace
 import dev.kestrel.app.customization.RoomCustomizationRows
 import dev.kestrel.app.customization.RoundCustomizations
 import dev.kestrel.app.customization.RoundOverrides
+import dev.kestrel.app.customization.transfer.ShareCache
 import dev.kestrel.app.listen.AndroidCallApi
 import dev.kestrel.app.listen.AndroidCallMonitor
 import dev.kestrel.app.listen.AndroidCallScreen
@@ -459,6 +460,9 @@ class AppGraph(context: Context) {
     internal val roundCustomizations: RoundCustomizations by lazy {
         RoundCustomizations(CustomizationSpace(CustomizationContext.Owner, customizations, memory) { RoundOverrides.NONE }, scope, reportFailure)
     }
+
+    /** The share's zips in Kestrel's cache (spec 22.3.8), which the Customizations screen writes and each start of Kestrel sweeps. */
+    internal val customizationShares: ShareCache by lazy { ShareCache(File(appContext.cacheDir, ShareCache.FOLDER), System::currentTimeMillis) }
 
     /**
      * What the conversation and a goal's rounds need from Android (design 5.5 of sub-project 7): the question card,
