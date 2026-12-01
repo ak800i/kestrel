@@ -7,9 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -24,7 +22,6 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -36,10 +33,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -345,16 +342,20 @@ private fun Item(
     }
 }
 
-// The open card's place at the list's end: the card while it is wholly on the screen, and otherwise an empty place of the
-// card's own height, so that the list's layout, and with it whether the card is wholly on the screen, stays as it was.
+// The open card's place at the list's end. The card is always measured there, so that its place has the card's own
+// height and the list's layout, and with it whether the card is wholly on the screen, stays as it was; it is placed only
+// while it is wholly on the screen ([shown]). Otherwise nothing of it is placed, so nothing of it is drawn, touched or
+// read there, and the pane shows the card below the list: the card never stands in both places, also not in the frame in
+// which its item first comes, before the list knows where the item is.
 @Composable
-private fun CardSlot(card: OwnerCard, inView: Boolean, cardRow: @Composable (OwnerCard) -> Unit, modifier: Modifier) {
-    var height by remember(card.key) { mutableIntStateOf(0) }
-    if (inView || height == 0) {
-        Box(modifier.onSizeChanged { height = it.height }) { cardRow(card) }
-    } else {
-        Spacer(modifier.height(with(LocalDensity.current) { height.toDp() }))
-    }
+private fun CardSlot(card: OwnerCard, shown: Boolean, cardRow: @Composable (OwnerCard) -> Unit, modifier: Modifier) {
+    val placed = modifier
+        .then(if (shown) Modifier else Modifier.clearAndSetSemantics {})
+        .layout { measurable, constraints ->
+            val placeable = measurable.measure(constraints)
+            layout(placeable.width, placeable.height) { if (shown) placeable.place(0, 0) }
+        }
+    Box(placed) { cardRow(card) }
 }
 
 // The owner's words on the right, with what they were, whether he typed or spoke them, and a command's time.
