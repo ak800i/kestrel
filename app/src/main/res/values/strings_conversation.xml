@@ -33,6 +33,7 @@
     <string name="model_auto">Auto</string>
     <string name="model_auto_detail">Kestrel picks the model for each step</string>
     <string name="model_picker">Model: %1$s</string>
+    <string name="model_picker_failed">Kestrel couldn\'t read the models. Open the picker again to try again.</string>
     <string name="conversation_item_todo">To do</string>
     <string name="conversation_item_doing">Doing</string>
     <string name="conversation_item_done">Done</string>

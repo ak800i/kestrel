@@ -98,7 +98,7 @@ class ConversationViewsTest {
         setupNeeded: Boolean = false,
         visit: MutableState<Int> = mutableStateOf(0),
         total: String? = null,
-        choices: List<PickerProfile> = emptyList(),
+        choices: PickerChoices = PickerChoices(),
     ) {
         compose.setContent {
             var words by remember { mutableStateOf("") }
@@ -228,13 +228,28 @@ class ConversationViewsTest {
     fun theModelPickerShowsTheChoiceAndOffersAutoAndEachProfilesModels() {
         val luna = ModelChoice.Pinned("profile-1", "gpt-6-luna")
         val choices = listOf(PickerProfile("profile-1", "Copilot", listOf(PickerModel(luna, "GPT-6 Luna"))))
-        show(mutableStateOf(ui()), choices = choices)
+        show(mutableStateOf(ui()), choices = PickerChoices(choices))
 
         compose.onNodeWithTag(MODEL_PICKER_TAG).assertIsDisplayed().performClick()
         compose.onNodeWithText("Copilot").assertIsDisplayed()
+        assertTrue(compose.onAllNodesWithText(text(R.string.model_picker_failed)).fetchSemanticsNodes().isEmpty())
         compose.onNodeWithTag(modelTag(luna)).performClick()
 
         assertEquals(listOf("picker", "model $luna"), done)
+    }
+
+    // Review M5 of plan 8B: a read of the models that failed says so in the picker, above the models of the last read.
+    @Test
+    fun thePickerSaysWhenItsNewestReadFailedAndKeepsTheLastModels() {
+        val luna = ModelChoice.Pinned("profile-1", "gpt-6-luna")
+        val choices = listOf(PickerProfile("profile-1", "Copilot", listOf(PickerModel(luna, "GPT-6 Luna"))))
+        show(mutableStateOf(ui()), choices = PickerChoices(choices, failed = true))
+
+        compose.onNodeWithTag(MODEL_PICKER_TAG).performClick()
+
+        compose.onNodeWithText(text(R.string.model_picker_failed)).assertIsDisplayed()
+        compose.onNodeWithTag(modelTag(luna)).assertIsDisplayed()
+        compose.onNodeWithTag(modelTag(ModelChoice.Auto)).assertIsDisplayed()
     }
 
     @Test

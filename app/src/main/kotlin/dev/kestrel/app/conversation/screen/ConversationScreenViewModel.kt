@@ -4,7 +4,6 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.kestrel.agent.port.ModelChoice
 import dev.kestrel.app.AppGraph
-import dev.kestrel.app.agent.PickerProfile
 import dev.kestrel.app.conversation.AndroidConversationClock
 import dev.kestrel.app.conversation.CardChoice
 import dev.kestrel.app.conversation.OwnerCard
@@ -12,7 +11,6 @@ import dev.kestrel.conversation.engine.ConversationView
 import dev.kestrel.conversation.model.ConversationId
 import dev.kestrel.conversation.model.InputIntent
 import dev.kestrel.providers.chat.Part
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -98,16 +96,14 @@ internal class ConversationScreenViewModel(private val graph: AppGraph) : ViewMo
      */
     val pastPage: StateFlow<PastPage?> = pastShown.asStateFlow()
 
-    private val picker = MutableStateFlow<List<PickerProfile>>(emptyList())
-
-    // The picker's newest read, which each new read replaces; only the main thread starts reads.
-    private var pickerRead: Job? = null
+    private val picker = PickerReads(viewModelScope, { graph.appModels.choices() }, graph::report)
 
     /**
      * The models that the picker offers (spec 22.2.6): read when the screen's model starts, whenever the conversation's
-     * choice becomes a pinned model, whose name the top bar shows, and each time the picker opens.
+     * choice becomes a pinned model, whose name the top bar shows, and each time the picker opens; a read that failed says
+     * so in the picker.
      */
-    val pickerChoices: StateFlow<List<PickerProfile>> = picker.asStateFlow()
+    val pickerChoices: StateFlow<PickerChoices> get() = picker.choices
 
     /** The wall clock of the conversation's times, which the transcript's seconds count on. */
     val nowWall: () -> Long = AndroidConversationClock::wallMillis
@@ -152,10 +148,8 @@ internal class ConversationScreenViewModel(private val graph: AppGraph) : ViewMo
     }
 
     /** Reads the models that the picker offers now; a newer read replaces one that has not ended, so none lands late. */
-    fun loadPicker() {
-        pickerRead?.cancel()
-        pickerRead = viewModelScope.launch { picker.value = graph.appModels.choices() }
-    }
+    fun loadPicker() = picker.load()
+
 
     /** The picker's choice (spec 22.2.6): it counts from the conversation's next round. */
     fun chooseModel(choice: ModelChoice) = graph.conversations.chooseModel(choice)

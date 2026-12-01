@@ -35,7 +35,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import dev.kestrel.agent.port.ModelChoice
 import dev.kestrel.app.R
-import dev.kestrel.app.agent.PickerProfile
 import dev.kestrel.app.conversation.CardButton
 import dev.kestrel.app.conversation.CardChoice
 import dev.kestrel.app.conversation.CardWord
@@ -79,7 +78,7 @@ internal fun ConversationScreen(
     onField: (String) -> Unit,
     setupNeeded: Boolean,
     total: String?,
-    choices: List<PickerProfile>,
+    choices: PickerChoices,
     focus: FocusRequester,
     actions: ConversationActions,
     transcript: @Composable (Modifier) -> Unit,
