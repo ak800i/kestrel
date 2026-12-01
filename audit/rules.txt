@@ -81,6 +81,10 @@ allow org.apache.commons:commons-lang3 Apache-2.0
 allow commons-io:commons-io Apache-2.0
 allow commons-codec:commons-codec Apache-2.0
 allow com.google.guava:listenablefuture Apache-2.0
+# The store of customizations reads front matter with SnakeYAML Engine, bounded and safe, and shows a candidate's line
+# diff with java-diff-utils (main spec 22.3.5 and 22.3.4; plan 8C). Neither has a dependency of its own.
+allow org.snakeyaml:snakeyaml-engine Apache-2.0
+allow io.github.java-diff-utils:java-diff-utils Apache-2.0
 allow org.jspecify:jspecify Apache-2.0
 # sherpa-onnx itself is Apache-2.0. Its library also contains espeak-ng (GPL-3.0-or-later), the only GPL part, so the
 # library as a whole is under the GPL, version 3 or later (THIRD_PARTY_NOTICES.md).

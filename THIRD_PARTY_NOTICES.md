@@ -13,6 +13,8 @@ Kestrel's release build includes the libraries below. Their licences are the Apa
 | Apache Commons Compress (`org.apache.commons:commons-compress`), which unpacks sherpa-onnx's `.tar.bz2` model archives during the model download, with the libraries that it uses, Apache Commons IO (`commons-io:commons-io`), Apache Commons Lang (`org.apache.commons:commons-lang3`) and Apache Commons Codec (`commons-codec:commons-codec`). Copyright The Apache Software Foundation; their NOTICE files say: "This product includes software developed at The Apache Software Foundation (https://www.apache.org/)." | Apache-2.0 | https://commons.apache.org/proper/commons-compress/ |
 | Guava ListenableFuture (`com.google.guava:listenablefuture`) | Apache-2.0 | https://github.com/google/guava |
 | JSpecify (`org.jspecify:jspecify`) | Apache-2.0 | https://github.com/jspecify/jspecify |
+| SnakeYAML Engine 3.2 (`org.snakeyaml:snakeyaml-engine`), which reads the front matter of the owner's instructions files | Apache-2.0 | https://bitbucket.org/snakeyaml/snakeyaml-engine |
+| java-diff-utils 4.18 (`io.github.java-diff-utils:java-diff-utils`), which shows the line diff of a file to review | Apache-2.0 | https://github.com/java-diff-utils/java-diff-utils |
 | JetBrains Markdown (`org.jetbrains:markdown`), which parses the model's text on the conversation screen | Apache-2.0 | https://github.com/JetBrains/markdown |
 | Public Suffix List, bundled by OkHttp as `assets/PublicSuffixDatabase.list` | MPL-2.0 | https://publicsuffix.org (source: https://github.com/publicsuffix/list) |
 | sherpa-onnx 1.13.8, the Android library with ONNX Runtime linked statically (`com.k2fsa.sherpa.onnx:sherpa-onnx-static-link-onnxruntime`) | Apache-2.0 | https://github.com/k2-fsa/sherpa-onnx |

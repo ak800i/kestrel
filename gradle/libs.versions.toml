@@ -20,6 +20,8 @@ asm = "9.11.1"
 sherpaOnnx = "1.13.8"
 onnxruntime = "1.28.0"
 commonsCompress = "1.28.0"
+snakeyamlEngine = "3.2"
+javaDiffUtils = "4.18"
 markdown = "0.7.18"
 
 [libraries]
@@ -54,6 +56,8 @@ androidx-test-espresso-core = { module = "androidx.test.espresso:espresso-core",
 onnxruntime-android = { module = "com.microsoft.onnxruntime:onnxruntime-android", version.ref = "onnxruntime" }
 sherpa-onnx = { module = "com.k2fsa.sherpa.onnx:sherpa-onnx-static-link-onnxruntime", version.ref = "sherpaOnnx" }
 commons-compress = { module = "org.apache.commons:commons-compress", version.ref = "commonsCompress" }
+snakeyaml-engine = { module = "org.snakeyaml:snakeyaml-engine", version.ref = "snakeyamlEngine" }
+java-diff-utils = { module = "io.github.java-diff-utils:java-diff-utils", version.ref = "javaDiffUtils" }
 jetbrains-markdown = { module = "org.jetbrains:markdown", version.ref = "markdown" }
 
 [plugins]

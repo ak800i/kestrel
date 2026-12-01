@@ -1,0 +1,185 @@
+package dev.kestrel.customization.format
+
+import dev.kestrel.agent.guidance.Applies
+import dev.kestrel.agent.guidance.GuidanceScope
+import dev.kestrel.agent.guidance.TaskScope
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** The files' formats (main spec 22.3.5 and 22.5.3; plan 8C). */
+class FormatsTest {
+    private fun text(text: String) = TextFile.read(text.encodeToByteArray())
+
+    @Test
+    fun aFileIsUtf8WithoutNulAndAByteOrderMarkIsDropped() {
+        assertEquals(TextRead.Text("Hello\r\nworld"), text("Hello\r\nworld"))
+        assertEquals(TextRead.Text("Hello"), TextFile.read(byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()) + "Hello".encodeToByteArray()))
+        assertEquals(TextRead.Refused(TextRefusal.NOT_UTF8), TextFile.read(byteArrayOf(0x48, 0xC3.toByte(), 0x28)))
+        assertEquals(TextRead.Refused(TextRefusal.NUL), text("a\u0000b"))
+    }
+
+    @Test
+    fun aFrontMatterIsReadWithItsPlainQuotedAndBlockScalars() {
+        val text = "---\nname: Telegram\ndescription: >\n  How the owner\n  chats\napplyTo: 'app:org.telegram.*'\nmetadata:\n  version: \"1\"\n---\nBody line\n"
+
+        val read = FrontMatter.read(text) as FrontMatterRead.Fields
+
+        assertEquals("Telegram", read.fields["name"])
+        assertEquals("How the owner chats\n", read.fields["description"])
+        assertEquals(mapOf("version" to "1"), read.fields["metadata"])
+        assertEquals(
+            listOf("name", "Telegram", "description", "How the owner chats\n", "applyTo", "app:org.telegram.*", "metadata", "version", "1"),
+            read.scalars,
+        )
+        assertEquals("Body line\n", read.body)
+        assertEquals(FrontMatterRead.None("Just text\n"), FrontMatter.read("Just text\n"))
+    }
+
+    // Spec 22.3.5: a bounded, safe parser: no duplicate keys, no anchors or aliases, no custom tags, two levels at most,
+    // 16 KB at most, and a closing line; the reason names the file's line, never the parser's message, which quotes it.
+    @Test
+    fun aFrontMatterThatTheParserRefusesNamesItsLineAndItsProblem() {
+        fun refused(text: String) = FrontMatter.read(text) as FrontMatterRead.Refused
+
+        assertEquals(3 to FrontMatterProblem.DUPLICATE_KEY, refused("---\nname: a\nname: b\n---\n").let { it.line to it.problem })
+        assertEquals(FrontMatterProblem.ANCHOR, refused("---\na: &x hi\nb: *x\n---\n").problem)
+        assertEquals(FrontMatterProblem.TAG, refused("---\na: !foo bar\n---\n").problem)
+        assertEquals(FrontMatterProblem.TAG, refused("---\na: !!binary aGVsbG8=\n---\n").problem)
+        assertEquals(FrontMatterProblem.TOO_DEEP, refused("---\nmetadata:\n  deep:\n    x: 1\n---\n").problem)
+        assertEquals(FrontMatterProblem.NOT_CLOSED, refused("---\nname: a\n").problem)
+        assertEquals(FrontMatterProblem.TOO_LARGE, refused("---\na: \"${"x".repeat(FrontMatter.LIMIT)}\"\n---\n").problem)
+        assertEquals(FrontMatterProblem.NOT_A_MAP, refused("---\n- a\n- b\n---\n").problem)
+        val broken = refused("---\na: [1,\n---\n")
+        assertEquals(FrontMatterProblem.SYNTAX, broken.problem)
+        assertEquals(3, broken.line)
+    }
+
+    @Test
+    fun theLayoutKnowsTheInstructionsFilesAndRefusesEveryOtherPathWithItsReason() {
+        assertEquals(PathCheck.Instructions("kestrel-instructions"), Layout.check("instructions/kestrel-instructions.md"))
+        assertEquals(PathCheck.Instructions("travel"), Layout.check("instructions/travel.instructions.md"))
+        assertEquals(PathCheck.Instructions("org.telegram.messenger"), Layout.check("instructions/apps/org.telegram.messenger.instructions.md"))
+        val refusals = mapOf(
+            "/instructions/a.instructions.md" to PathRefusal.UNSAFE,
+            "instructions/../a.instructions.md" to PathRefusal.UNSAFE,
+            "instructions\\a.instructions.md" to PathRefusal.UNSAFE,
+            "instructions/.hidden.instructions.md" to PathRefusal.HIDDEN,
+            "instructions/a/b/c/d/e.instructions.md" to PathRefusal.TOO_DEEP,
+            "instructions/notes.md" to PathRefusal.NOT_INSTRUCTIONS,
+            "instructions/apps/org.telegram.messenger.md" to PathRefusal.NOT_INSTRUCTIONS,
+            "memory/owner.md" to PathRefusal.OTHER_DOMAIN,
+            "skills/x/SKILL.md" to PathRefusal.OTHER_DOMAIN,
+            "README.md" to PathRefusal.OTHER_DOMAIN,
+            "instructions/a\u0007.instructions.md" to PathRefusal.UNSAFE,
+        )
+        for ((path, reason) in refusals) assertEquals(path, PathCheck.Refused(reason), Layout.check(path))
+    }
+
+    @Test
+    fun applyToNamesAlwaysOrTheScopesOfThePhone() {
+        assertEquals(ScopeRead.Always, Scopes.read("**"))
+        assertEquals(ScopeRead.Always, Scopes.read("app:org.telegram.*, **"))
+        assertEquals(
+            ScopeRead.Scoped(
+                listOf(
+                    GuidanceScope.App("org.telegram.*"),
+                    GuidanceScope.Task(TaskScope.CALENDAR),
+                    GuidanceScope.Contact("Ana Petrović"),
+                ),
+            ),
+            Scopes.read(" app:org.telegram.* , task:calendar,contact:Ana Petrović "),
+        )
+        assertEquals(ScopeRead.Unreadable("task:payments"), Scopes.read("task:calendar, task:payments"))
+        assertEquals(ScopeRead.Unreadable("app:*"), Scopes.read("app:*"))
+        assertEquals(ScopeRead.Unreadable("app:org/x"), Scopes.read("app:org/x"))
+        assertEquals(ScopeRead.Unreadable("*.md"), Scopes.read("*.md"))
+        assertEquals(ScopeRead.Unreadable("contact:"), Scopes.read("contact:"))
+        assertEquals(ScopeRead.Unreadable(""), Scopes.read(""))
+    }
+
+    @Test
+    fun theAlwaysOnFileNeedsNoFrontMatter() {
+        val read = InstructionsFormat.read("instructions/kestrel-instructions.md", "Answer in English.\n".encodeToByteArray()) as InstructionsRead.Used
+
+        assertEquals("kestrel-instructions", read.name)
+        assertEquals(Applies.Always, read.applies)
+        assertEquals("Answer in English.\n", read.body)
+    }
+
+    @Test
+    fun aFileWithApplyToAppliesInItsScopesOrAlways() {
+        val scoped = used("---\nname: Telegram\napplyTo: 'app:org.telegram.messenger'\nnote: kept\n---\nUse Saved Messages.\n")
+        val always = used("---\napplyTo: '**'\n---\nAlways.\n")
+
+        assertEquals("Telegram", scoped.name)
+        assertEquals(Applies.Scoped(listOf(GuidanceScope.App("org.telegram.messenger"))), scoped.applies)
+        assertEquals(listOf("note"), scoped.unknownKeys)
+        assertEquals("Use Saved Messages.\n", scoped.body)
+        assertEquals("travel", always.name)
+        assertEquals(Applies.Always, always.applies)
+    }
+
+    // Spec 22.5.3: a file with a description and no applyTo is loaded on demand through skill.
+    @Test
+    fun aFileWithOnlyADescriptionLoadsOnDemand() {
+        val read = used("---\ndescription: How the owner books trips.\n---\nBook with Ana.\n")
+
+        assertEquals(Applies.OnDemand, read.applies)
+        assertEquals("How the owner books trips.", read.description)
+    }
+
+    @Test
+    fun aFileWithNeitherOrWithAScopeThatKestrelCannotReadIsNotUsed() {
+        assertEquals(InstructionsRead.NotUsed(NotUsedReason.NoScope), read("Just text.\n"))
+        assertEquals(InstructionsRead.NotUsed(NotUsedReason.Scope("task:payments")), read("---\napplyTo: 'task:payments'\n---\nx\n"))
+        assertEquals(InstructionsRead.NotUsed(NotUsedReason.Field("applyTo")), read("---\napplyTo: 3\n---\nx\n"))
+        assertEquals(InstructionsRead.NotUsed(NotUsedReason.FrontMatter(3, FrontMatterProblem.DUPLICATE_KEY)), read("---\nname: a\nname: b\n---\nx\n"))
+        assertEquals(InstructionsRead.NotUsed(NotUsedReason.Text(TextRefusal.NUL)), InstructionsFormat.read(PATH, byteArrayOf(0)))
+    }
+
+    @Test
+    fun aDescriptionLongerThanTheLimitIsNotUsed() {
+        assertEquals(
+            InstructionsRead.NotUsed(NotUsedReason.Field("description")),
+            read("---\ndescription: ${"x".repeat(InstructionsFormat.DESCRIPTION_LIMIT + 1)}\n---\nx\n"),
+        )
+    }
+
+    // Spec 22.3.5: CRLF line ends read as LF ones do.
+    @Test
+    fun crlfLineEndsReadAsLfOnes() {
+        val crlf = used("---\r\ndescription: Trips.\r\n---\r\nBook with Ana.\r\n")
+
+        assertEquals("Trips.", crlf.description)
+        assertEquals("Book with Ana.\r\n", crlf.body)
+    }
+
+    @Test
+    fun theLimitsAreTheSpecs() {
+        assertEquals(64 * 1024, Limits.FILE)
+        assertEquals(4 * 1024 * 1024, Limits.IMPORT_BYTES)
+        assertEquals(200, Limits.IMPORT_FILES)
+        assertEquals(4, Layout.DEPTH)
+    }
+
+    @Test
+    fun theReadsNeverThrowOnGarbage() {
+        val garbage = (0 until 256).map { it.toByte() }.toByteArray()
+
+        assertTrue(InstructionsFormat.read(PATH, garbage) is InstructionsRead.NotUsed)
+        assertFalse(FrontMatter.read("---\n\u0000\n---\n") is FrontMatterRead.Fields)
+        // Review minor 1: a nesting far deeper than any composer's stack is refused on the parser's events, at once.
+        val deep = FrontMatter.read("---\nkey: " + "[".repeat(15_000) + "\n---\n") as FrontMatterRead.Refused
+        assertEquals(FrontMatterProblem.TOO_DEEP, deep.problem)
+    }
+
+    private fun read(text: String) = InstructionsFormat.read(PATH, text.encodeToByteArray())
+
+    private fun used(text: String) = read(text) as InstructionsRead.Used
+
+    private companion object {
+        const val PATH = "instructions/travel.instructions.md"
+    }
+}
