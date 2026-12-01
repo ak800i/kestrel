@@ -2,13 +2,13 @@ package dev.kestrel.app.conversation
 
 import android.content.ClipDescription
 import android.content.ClipboardManager
-import android.view.WindowInsets
 import android.view.WindowManager
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
@@ -42,7 +42,6 @@ import dev.kestrel.agent.transcript.TurnEvent
 import dev.kestrel.app.R
 import dev.kestrel.app.agent.AgentTests
 import dev.kestrel.app.agent.HeldModel
-import dev.kestrel.app.conversation.screen.CARD_BELOW_TAG
 import dev.kestrel.app.conversation.screen.Chunks
 import dev.kestrel.app.conversation.screen.ConversationActivity
 import dev.kestrel.app.conversation.screen.FIELD_TAG
@@ -54,6 +53,7 @@ import dev.kestrel.app.conversation.screen.TRANSCRIPT_TAG
 import dev.kestrel.app.conversation.screen.TranscriptItems
 import dev.kestrel.app.conversation.screen.TranscriptWords
 import dev.kestrel.app.conversation.screen.copyTag
+import dev.kestrel.app.conversation.screen.itemTag
 import dev.kestrel.app.conversation.screen.modelTag
 import dev.kestrel.app.conversation.screen.pastRowTag
 import dev.kestrel.app.screen.ScreenServiceRule
@@ -117,7 +117,10 @@ class TranscriptScreenTest {
     }
 
     // Spec 22.9.4: a typed goal of 6 steps whose question the owner answers inline in the transcript, through the card's
-    // own path (`CardDesk` and the text channel), and whose rows expand to what the model sent and what it got back.
+    // own path (`CardDesk` and the text channel), and whose rows expand to what the model sent and what it got back. The
+    // owner closed the keyboard with Back after his command, so the field kept its focus, and "Reply…" puts the keyboard
+    // up again (review I1 of plan 8B). The observation that the row shows is exactly the stored one, which the model got
+    // after redaction and marking (review M7).
     @Test
     fun aSixStepGoalsQuestionIsAnsweredInlineAndItsRowsExpandToWhatTheModelSentAndGotBack() {
         val wait = call("wait", null, null, null, "seconds" to 1, "reason" to "the screen settles")
@@ -129,14 +132,16 @@ class TranscriptScreenTest {
         val command = TypedTests.send(compose, "Set a reminder")
         check(VoiceTests.waitUntil(30_000) { conversations.view.value.asking != null }) { "The question did not open" }
 
-        // The screen in front takes the card from the overlay, and the transcript shows it as its last item, or below the
-        // list while the keyboard, which the field's focus brings back, leaves no room for it there (plan 8B's amendment).
+        // The screen in front takes the card from the overlay, and the transcript shows it as its last item once the owner
+        // has closed the keyboard, which the field's focus brought back with the screen.
         TypedTests.bringScreen(screen, compose)
-        val reply = hasText(TypedTests.text(R.string.card_reply)) and hasAnyAncestor(hasTestTag(TRANSCRIPT_TAG) or hasTestTag(CARD_BELOW_TAG))
+        ScreenKeyboard.close(compose, screen)
+        val reply = hasText(TypedTests.text(R.string.card_reply)) and hasAnyAncestor(hasTestTag(TRANSCRIPT_TAG))
         compose.waitUntil(10_000) { compose.onAllNodes(reply).fetchSemanticsNodes().isNotEmpty() }
         // A card ignores taps for its first 600 ms (design D32 item 21 of sub-project 5).
         compose.mainClock.advanceTimeBy(CARD_ARMING_MILLIS)
         compose.onNode(reply).performClick()
+        ScreenKeyboard.awaitShown(compose)
         compose.onNodeWithTag(FIELD_TAG).performTextInput("Half past seven")
         TypedTests.tapSend(compose)
 
@@ -147,17 +152,29 @@ class TranscriptScreenTest {
         val id = checkNotNull(conversations.view.value.id)
         check(VoiceTests.waitUntil(15_000) { transcript(id).any { it.kind == EventKind.RUN_ENDED } }) { "The run's end was not stored" }
 
+        // The first step's observation as the store holds it, which is exactly the text that the model got.
+        val result = transcript(id).first { it.kind == EventKind.RESULT_SENT }
+        val stored = runBlocking { graph.conversationTranscript.details(id, result.seq) } as EventDetails.Readable
+        val sent = (stored.event as TranscriptEvent.Run).event as TurnEvent.ResultSent
+        val observation = listOfNotNull(sent.line, sent.body).joinToString("\n")
+        assertTrue(AgentTests.texts(model).contains(observation))
+
         TypedTests.bringScreen(screen, compose)
+        ScreenKeyboard.close(compose, screen)
         val list = compose.onNodeWithTag(TRANSCRIPT_TAG)
         for (step in 1..6) list.performScrollToNode(hasContentDescription("Step $step,", substring = true))
         val first = hasContentDescription("Step 1,", substring = true)
         list.performScrollToNode(first)
+        val key = compose.onNode(first).fetchSemanticsNode().config[SemanticsProperties.TestTag].removePrefix("item-")
         compose.onNode(first).performClick()
-        // The wait's arguments as the model sent them, and the observation as the model got it (marked or not).
+        // The wait's arguments as the model sent them, and the observation exactly as the model got it, chunk by chunk.
         list.performScrollToNode(hasText(TranscriptWords.SENT))
         list.performScrollToNode(hasText("\"seconds\"", substring = true))
         list.performScrollToNode(hasText(TranscriptWords.GOT_BACK))
-        list.performScrollToNode(hasText("fixture", substring = true))
+        Chunks.of(observation).forEachIndexed { index, chunk ->
+            list.performScrollToKey("$key/observation/$index")
+            compose.onNodeWithTag(itemTag("$key/observation/$index")).assertTextEquals(chunk)
+        }
     }
 
     // Spec 22.2.4: the transcript is whole whenever the owner opens it, a waiting request counts its seconds, a row that he
@@ -180,7 +197,7 @@ class TranscriptScreenTest {
         check(VoiceTests.waitUntil(30_000) { model.calls == 2 }) { "The goal did not ask again" }
 
         TypedTests.bringScreen(screen, compose)
-        closeKeyboard()
+        ScreenKeyboard.close(compose, screen)
         val first = hasContentDescription("Step 1,", substring = true)
         compose.waitUntil(10_000) { compose.onAllNodes(first).fetchSemanticsNodes().isNotEmpty() }
         compose.onNode(first).performClick()
@@ -295,22 +312,6 @@ class TranscriptScreenTest {
         assertTrue(flags and WindowManager.LayoutParams.FLAG_SECURE != 0)
     }
 
-    // The owner closes the keyboard, which the field's focus brought back, to read the transcript: with it open, the list
-    // is too low for a row's expansion to come into view below the row. Back only while the keyboard shows, so that it
-    // never leaves the screen.
-    private fun closeKeyboard() {
-        if (keyboardShown()) screen.shell("input keyevent KEYCODE_BACK")
-        compose.waitUntil(10_000) { !keyboardShown() }
-        compose.waitForIdle()
-    }
-
-    private fun keyboardShown(): Boolean {
-        var shown = false
-        InstrumentationRegistry.getInstrumentation().runOnMainSync {
-            shown = compose.activity.window.decorView.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true
-        }
-        return shown
-    }
 
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
 

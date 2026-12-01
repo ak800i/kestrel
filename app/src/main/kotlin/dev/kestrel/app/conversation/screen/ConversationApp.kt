@@ -13,7 +13,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalContext
 import dev.kestrel.conversation.model.InputIntent
 import kotlinx.coroutines.flow.flowOf
@@ -22,14 +21,15 @@ import kotlinx.coroutines.flow.map
 /**
  * The conversation screen's host (design 10.1 of sub-project 7; plan 8B): it draws [ConversationScreen] from [screen]'s
  * model, the conversation's view, the open card and the shown conversation's transcript, and holds only the field's words;
- * it gives what it draws the screen's visit ([LocalScreenVisit]). [replyTo] is the question that "Reply…" opened the
- * screen for: the keyboard goes up on the field while that question is open.
+ * it gives what it draws the screen's visit ([LocalScreenVisit]). "Reply…" on the cards in the transcript puts the
+ * keyboard on the field through the screen's own function; "Reply…" on the overlay's card and on the past conversations'
+ * pages is a request ([ConversationScreenViewModel.replyRequest]), which closes the pages and which the screen then acts
+ * on once, while its question is open; a request whose question is no longer open is dropped.
  */
 @Composable
 internal fun ConversationApp(
     screen: ConversationScreenViewModel,
     setupNeeded: Boolean,
-    replyTo: Int?,
     onSettings: () -> Unit,
     onSetup: () -> Unit,
     onShowApp: () -> Unit,
@@ -42,8 +42,8 @@ internal fun ConversationApp(
     val open by screen.transcript.collectAsState()
     val pastPage by screen.pastPage.collectAsState()
     val choices by screen.pickerChoices.collectAsState()
+    val reply by screen.replyRequest.collectAsState()
     var field by rememberSaveable { mutableStateOf("") }
-    val focus = remember { FocusRequester() }
     val context = LocalContext.current
     val host = remember(context, screen) {
         TranscriptHost(
@@ -54,16 +54,11 @@ internal fun ConversationApp(
     }
 
     LaunchedEffect(field.isNotBlank()) { screen.field(field.isNotBlank()) }
-    // "Reply…" brings the conversation back from the past conversations, and then puts the keyboard on its field.
-    LaunchedEffect(replyTo, card) {
-        if (replyTo != null && card?.question == replyTo) screen.closePast()
-    }
-    var replyField by remember { mutableStateOf(false) }
-    LaunchedEffect(replyTo, card, pages, replyField) {
-        if (pages == null && (replyField || (replyTo != null && card?.question == replyTo))) {
-            focus.requestFocus()
-            replyField = false
-        }
+    // A "Reply…" request brings the conversation back from the past conversations, where the screen acts on it.
+    val replying = reply?.takeIf { card?.question == it.question }
+    LaunchedEffect(reply, replying) {
+        val request = reply ?: return@LaunchedEffect
+        if (replying == null) screen.replied(request) else screen.closePast()
     }
 
     val actions = ConversationActions(
@@ -95,14 +90,9 @@ internal fun ConversationApp(
                 confirmDelete = screen::confirmDelete,
                 continueConversation = screen::continuePast,
             )
-            // "Reply…" on the card closes the pages and then puts the keyboard on the conversation's field.
+            // "Reply…" on the card asks the conversation's screen for its field and its keyboard.
             PastPages(shown, screen.pastConversations, pastPage, host, screen.zone, screen.nowWall, past) {
-                card?.let { asking ->
-                    CardRow(asking, onReply = {
-                        screen.closePast()
-                        replyField = true
-                    }, actions = actions)
-                }
+                card?.let { asking -> CardRow(asking, onReply = { asking.question?.let(screen::reply) }, actions = actions) }
             }
         } else {
             val ui = ConversationScreenRules.ui(state, view, card)
@@ -110,7 +100,7 @@ internal fun ConversationApp(
             val shownTranscript = open?.takeIf { it.id == ui.shown }
             val runs by remember(shownTranscript) { shownTranscript?.pager?.window?.map { it.runs } ?: flowOf(emptyList()) }.collectAsState(emptyList())
             val total = remember(runs) { TranscriptItems.total(runs) }
-            ConversationScreen(ui, field, { field = it }, setupNeeded, total, choices, focus, actions) { modifier ->
+            ConversationScreen(ui, field, { field = it }, setupNeeded, total, choices, actions, replying, screen::replied) { modifier, raiseKeyboard ->
                 TranscriptPane(
                     open = shownTranscript,
                     records = ui.records,
@@ -121,7 +111,7 @@ internal fun ConversationApp(
                     zone = screen.zone,
                     nowWall = screen.nowWall,
                     host = host,
-                    cardRow = { asking -> CardRow(asking, onReply = { focus.requestFocus() }, actions = actions) },
+                    cardRow = { asking -> CardRow(asking, onReply = raiseKeyboard, actions = actions) },
                     modifier = modifier,
                 )
             }

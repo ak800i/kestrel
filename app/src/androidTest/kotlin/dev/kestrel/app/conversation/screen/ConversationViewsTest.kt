@@ -11,7 +11,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
@@ -102,11 +101,10 @@ class ConversationViewsTest {
     ) {
         compose.setContent {
             var words by remember { mutableStateOf("") }
-            val focus = remember { FocusRequester() }
             CompositionLocalProvider(LocalScreenVisit provides visit.value) {
                 MaterialTheme {
-                    ConversationScreen(ui.value, words, { words = it }, setupNeeded, total, choices, focus, actions) { modifier ->
-                        TranscriptList(items, atConversationEnd = true, zone, transcriptActions, { card -> CardRow(card, onReply = { focus.requestFocus() }, actions = actions) }, modifier)
+                    ConversationScreen(ui.value, words, { words = it }, setupNeeded, total, choices, actions, reply = null, onReplied = {}) { modifier, raiseKeyboard ->
+                        TranscriptList(items, atConversationEnd = true, zone, transcriptActions, { card -> CardRow(card, onReply = raiseKeyboard, actions = actions) }, modifier)
                     }
                 }
             }

@@ -46,12 +46,13 @@ import org.junit.runner.RunWith
 
 /**
  * Questions, held goals and typed speech on kestrel-api37 (design 10.3, 10.4, 6.5, 11 and 15.2 of sub-project 7): "Reply…"
- * opens the screen for the typed answer, D21's waits end a question and decline a confirmation (the test's timer source
- * holds each wait until the test has seen its card, and the test then ends it), a spoken conversation's question shows its
- * card once Kestrel is off, a touch interrupts a typed goal, which the screen's Continue resumes and its Cancel ends,
- * "Continue the goal?" after a lock shows its card and its copy on the screen and its wait leaves the goal held, a
- * hand-over's card continues and cancels the goal on the overlay, and Kestrel's own voice speaks a typed conversation's
- * words when the setting is on and Kestrel is off, and ends a question's spoken copy once the owner has typed its answer.
+ * opens the screen for the typed answer, with the keyboard up each time, D21's waits end a question and decline a
+ * confirmation (the test's timer source holds each wait until the test has seen its card, and the test then ends it), a
+ * spoken conversation's question shows its card once Kestrel is off, a touch interrupts a typed goal, which the screen's
+ * Continue resumes and its Cancel ends, "Continue the goal?" after a lock shows its card and its copy on the screen and its
+ * wait leaves the goal held, a hand-over's card continues and cancels the goal on the overlay, and Kestrel's own voice
+ * speaks a typed conversation's words when the setting is on and Kestrel is off, and ends a question's spoken copy once the
+ * owner has typed its answer.
  */
 @RunWith(AndroidJUnit4::class)
 class QuestionFlowTest {
@@ -130,9 +131,10 @@ class QuestionFlowTest {
         check(VoiceTests.waitUntil(10_000) { TypedTests.screenInFront(screen) }) { "Reply… did not open the conversation screen" }
         compose.onNodeWithText(TypedTests.text(R.string.card_reply)).assertIsDisplayed()
         compose.onNodeWithTag(FIELD_TAG).assertIsFocused()
-        // A screen that Android makes again, as after a rotation, keeps the question that "Reply…" named.
+        // A screen that Android makes again, as after a rotation, keeps the field's focus and its keyboard.
         compose.activityRule.scenario.recreate()
         compose.onNodeWithTag(FIELD_TAG).assertIsFocused()
+        ScreenKeyboard.awaitShown(compose)
         compose.onNodeWithTag(FIELD_TAG).performTextInput("Half past seven")
         TypedTests.tapSend(compose)
 
@@ -141,6 +143,30 @@ class QuestionFlowTest {
         assertTrue(AgentTests.texts(model).contains("Half past seven"))
         val answered = conversations.view.value.records.single().lines.single { it.kind == LineKind.OWNER_ANSWERED }
         assertEquals(InputChannel.TEXT, answered.channel)
+    }
+
+    // Review I1 of plan 8B: each "Reply…" on the overlay's card puts the keyboard up, also a second one for the same
+    // question, after the owner closed the keyboard with Back, which leaves the field its focus, and went back to the app.
+    @Test
+    fun eachReplyOnTheOverlaysCardPutsTheKeyboardUpAlsoTheSecondForTheSameQuestion() {
+        val model = ScriptedModel(listOf(ask, onIt, fail))
+        val command = typedGoal(model, "Set a reminder") { screen.open("ViewsActivity", "Views fixture") }
+        tapCard(TypedTests.text(R.string.card_reply))
+        check(VoiceTests.waitUntil(10_000) { TypedTests.screenInFront(screen) }) { "Reply… did not open the conversation screen" }
+        ScreenKeyboard.awaitShown(compose)
+        ScreenKeyboard.close(compose, screen)
+        compose.onNodeWithTag(FIELD_TAG).assertIsFocused()
+
+        screen.open("ViewsActivity", "Views fixture")
+        tapCard(TypedTests.text(R.string.card_reply))
+        check(VoiceTests.waitUntil(10_000) { TypedTests.screenInFront(screen) }) { "The second Reply… did not open the conversation screen" }
+        ScreenKeyboard.awaitShown(compose)
+        assertTrue(ScreenKeyboard.shown(compose))
+        compose.onNodeWithTag(FIELD_TAG).performTextInput("Half past seven")
+        TypedTests.tapSend(compose)
+
+        assertEquals(EndReason.FAILED_BY_MODEL, AgentTests.ended(command).report.end)
+        assertTrue(AgentTests.texts(model).contains("Half past seven"))
     }
 
     @Test

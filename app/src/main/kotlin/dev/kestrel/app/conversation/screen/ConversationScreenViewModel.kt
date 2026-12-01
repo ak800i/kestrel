@@ -24,6 +24,14 @@ import kotlinx.coroutines.launch
 import java.time.ZoneId
 
 /**
+ * One "Reply…" on question [question]'s card that the screen is to act on (design 10.3): each tap is a request of its
+ * own, also for the same question, so that each one puts the keyboard on the field.
+ */
+internal class ReplyRequest(val question: Int) {
+    override fun toString(): String = "ReplyRequest(question=$question)"
+}
+
+/**
  * The conversation screen's state across configuration changes (design 10.1 and 10.2 of sub-project 7; plan 7F): it keeps
  * [model], Task 6's one reducer, and feeds it every input through [ScreenFeed]: the conversation's view, the goal service's
  * foreground state, each input that the text channel gave (also one that the debug hook typed as if on the screen), the
@@ -67,17 +75,24 @@ internal class ConversationScreenViewModel(private val graph: AppGraph) : ViewMo
 
     val pastConversations: PastConversations get() = graph.pastConversations
 
-    private val replying = MutableStateFlow<Int?>(null)
+    private val replying = MutableStateFlow<ReplyRequest?>(null)
 
     /**
-     * The question that "Reply…" opened the screen for (design 10.3), kept across a rotation but not across the process,
-     * whose question numbers start again.
+     * The newest "Reply…" that the screen has not acted on yet (design 10.3): from the overlay's card, which opened the
+     * screen for its question, or from the card on the past conversations' pages. It waits across a rotation but not
+     * across the process, whose question numbers start again, and the screen clears it ([replied]) once it has put the
+     * keyboard on the field, or when its question is no longer open.
      */
-    val replyTo: StateFlow<Int?> = replying.asStateFlow()
+    val replyRequest: StateFlow<ReplyRequest?> = replying.asStateFlow()
 
-    /** The screen came to the front for question [question], or, with null, for no question. */
-    fun reply(question: Int?) {
-        replying.value = question
+    /** "Reply…" on question [question]'s card, outside the conversation's own field: a new request, also for the same question. */
+    fun reply(question: Int) {
+        replying.value = ReplyRequest(question)
+    }
+
+    /** The screen acted on [request]; a newer request stays. */
+    fun replied(request: ReplyRequest) {
+        replying.compareAndSet(request, null)
     }
 
     private val shownTranscript = MutableStateFlow<OpenTranscript?>(null)
@@ -149,7 +164,6 @@ internal class ConversationScreenViewModel(private val graph: AppGraph) : ViewMo
 
     /** Reads the models that the picker offers now; a newer read replaces one that has not ended, so none lands late. */
     fun loadPicker() = picker.load()
-
 
     /** The picker's choice (spec 22.2.6): it counts from the conversation's next round. */
     fun chooseModel(choice: ModelChoice) = graph.conversations.chooseModel(choice)

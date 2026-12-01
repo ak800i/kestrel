@@ -24,15 +24,21 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.FocusState
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.kestrel.agent.port.ModelChoice
 import dev.kestrel.app.R
 import dev.kestrel.app.conversation.CardButton
@@ -67,9 +73,14 @@ internal class ConversationActions(
  * The conversation screen (design 10.1 of sub-project 7; spec 22.2), drawn from [ui]: the top bar with "New conversation"
  * (or "Stop and start new"), Settings and the menu; the model picker with the conversation's choice and its [total]; the
  * banner while the setup checklist is not done; the [transcript], whose last item is the open question's or hand-over's
- * card; the goal's Stop or its hold's way to go on with Continue and Cancel; and the field with Send and Speak. It holds no
- * state of its own but the field's words, which [field] and [onField] carry, and [focus], which "Reply…" asks for. Every
+ * card; the goal's Stop or its hold's way to go on with Continue and Cancel; and the field with Send and Speak. Every
  * button is a Material button with its own label, so that Voice Access and TalkBack can name it.
+ *
+ * The screen owns its field, and with it the one way in which "Reply…" puts the keyboard on the field: the function that
+ * it gives the [transcript] for the cards there ([FieldFocus.raiseKeyboard]), which focuses the field and shows the
+ * keyboard, also when the field kept its focus after Back closed the keyboard. A [reply] from outside the screen's cards,
+ * as the overlay's card or the past conversations' pages ask, calls the same function once, and then [onReplied]. The
+ * field's focus is kept across a rotation, with its keyboard. The words are the screen's caller's ([field] and [onField]).
  */
 @Composable
 internal fun ConversationScreen(
@@ -79,10 +90,17 @@ internal fun ConversationScreen(
     setupNeeded: Boolean,
     total: String?,
     choices: PickerChoices,
-    focus: FocusRequester,
     actions: ConversationActions,
-    transcript: @Composable (Modifier) -> Unit,
+    reply: ReplyRequest?,
+    onReplied: (ReplyRequest) -> Unit,
+    transcript: @Composable (modifier: Modifier, raiseKeyboard: () -> Unit) -> Unit,
 ) {
+    val focus = rememberFieldFocus()
+    LaunchedEffect(reply) {
+        reply ?: return@LaunchedEffect
+        focus.raiseKeyboard()
+        onReplied(reply)
+    }
     Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 16.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(R.string.conversation_title), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
@@ -101,7 +119,7 @@ internal fun ConversationScreen(
                 Text(stringResource(R.string.conversation_setup), Modifier.padding(16.dp), style = MaterialTheme.typography.titleMedium)
             }
         }
-        transcript(Modifier.weight(1f).fillMaxWidth())
+        transcript(Modifier.weight(1f).fillMaxWidth(), focus.raiseKeyboard)
         GoalRow(ui.goal, actions)
         Row(
             Modifier.fillMaxWidth().padding(vertical = 8.dp),
@@ -111,7 +129,7 @@ internal fun ConversationScreen(
             OutlinedTextField(
                 value = field,
                 onValueChange = onField,
-                modifier = Modifier.weight(1f).focusRequester(focus).testTag(FIELD_TAG),
+                modifier = Modifier.weight(1f).focusRequester(focus.requester).onFocusChanged(focus.changed).testTag(FIELD_TAG),
                 placeholder = { Text(stringResource(R.string.conversation_hint)) },
                 // Up to four lines; Enter sends, as the field's one action.
                 maxLines = MAX_FIELD_LINES,
@@ -122,6 +140,38 @@ internal fun ConversationScreen(
             OutlinedButton(onClick = actions.speak) { Text(stringResource(R.string.conversation_speak)) }
         }
     }
+}
+
+/**
+ * The conversation screen's field focus (design 10.3; plan 8B): the [requester] on the field, [raiseKeyboard], the one
+ * function by which "Reply…" focuses the field and shows the keyboard, also on a field that kept its focus after Back
+ * closed the keyboard, and [changed], which notes whether the owner left the field focused, so that a screen that Android
+ * makes again, as after a rotation, keeps the field's focus and its keyboard.
+ */
+private class FieldFocus(val requester: FocusRequester, val raiseKeyboard: () -> Unit, val changed: (FocusState) -> Unit)
+
+@Composable
+private fun rememberFieldFocus(): FieldFocus {
+    val requester = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var focused by rememberSaveable { mutableStateOf(false) }
+    // The saved value, read once, before the new field's first focus event.
+    val focusedBefore = remember { focused }
+    val focus = remember(requester, keyboard, lifecycle) {
+        FieldFocus(
+            requester,
+            raiseKeyboard = {
+                requester.requestFocus()
+                keyboard?.show()
+            },
+            // Android takes the focus away as it takes the screen down, also for a rotation: only a change while the screen
+            // is in front counts, and a field that gains focus always does.
+            changed = { state -> if (state.isFocused || lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) focused = state.isFocused },
+        )
+    }
+    LaunchedEffect(Unit) { if (focusedBefore) focus.raiseKeyboard() }
+    return focus
 }
 
 /** The top bar's menu (design 10.1 and 9.5 of sub-project 7): "Past conversations". */
@@ -171,8 +221,8 @@ private fun GoalRow(goal: GoalControls, actions: ConversationActions) {
  * The open question or hand-over (design 10.3), on the conversation and on the past conversations' pages. Its buttons
  * ignore taps for the card's first [CARD_ARMING_MILLIS], as the overlay's do, so that a tap aimed at the card before it
  * never answers it, and each tap names its question (Task A2); "Reply…" calls [onReply], which puts the keyboard on the
- * field. A card that only the overlay answers shows its words and "Show the app", which takes the screen to the back
- * (design 12.2).
+ * field (the screen's `raiseKeyboard`). A card that only the overlay answers shows its words and "Show the app", which
+ * takes the screen to the back (design 12.2).
  */
 @Composable
 internal fun CardRow(card: OwnerCard, onReply: () -> Unit, actions: ConversationActions) {

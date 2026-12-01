@@ -8,7 +8,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -30,8 +29,8 @@ import kotlinx.coroutines.launch
  * text channel the owner's typed words and buttons. Typed words count as the owner's only from here (design 12.2): the
  * window drops a touch that passed through another app's window, from Android 14 only accessibility tools may act on it,
  * and no intent carries words: "Reply…" names only a question's number ([EXTRA_QUESTION]), which puts the keyboard on the
- * field only while that question is open. The screen takes that number from a later intent and keeps the intent that
- * started it as its own, so that no other app's intent, with its words and data, becomes the screen's.
+ * field once, and only while that question is open. The screen takes that number from a later intent and keeps the intent
+ * that started it as its own, so that no other app's intent, with its words and data, becomes the screen's.
  */
 class ConversationActivity : ComponentActivity() {
     private val graph by lazy { (application as KestrelApplication).graph }
@@ -43,15 +42,14 @@ class ConversationActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         ScreenGuard.secure(window)
         ScreenGuard.guard(window.decorView)
-        // After a rotation the view model keeps the question that the last intent named. Reopened from the recent apps,
-        // Android gives the screen the task's first intent again, which may be an old "Reply…".
-        if (savedInstanceState == null && (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) screen.reply(question(intent.extras))
+        // After a rotation the view model keeps a "Reply…" that the screen has not acted on yet. Reopened from the recent
+        // apps, Android gives the screen the task's first intent again, which may be an old "Reply…".
+        if (savedInstanceState == null && (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) question(intent.extras)?.let(screen::reply)
         // A leave that the model asked for while no activity was there, as during a rotation, waits for this one.
         lifecycleScope.launch { repeatOnLifecycle(Lifecycle.State.STARTED) { screen.leaves.collect { moveTaskToBack(true) } } }
         setContent {
             MaterialTheme {
-                val replyTo by screen.replyTo.collectAsState()
-                ConversationApp(screen, setupNeeded, replyTo, ::openSettings, ::openChecklist) { moveTaskToBack(true) }
+                ConversationApp(screen, setupNeeded, ::openSettings, ::openChecklist) { moveTaskToBack(true) }
             }
         }
     }
@@ -59,7 +57,7 @@ class ConversationActivity : ComponentActivity() {
     // singleTask: the launcher, the notifications and "Reply…" bring this screen back with their intent.
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        screen.reply(question(intent.extras))
+        question(intent.extras)?.let(screen::reply)
     }
 
     override fun onResume() {
