@@ -1,4 +1,6 @@
-# Builds the debug APK and installs it with adb install -r (design spec, sections 13.6 and 15).
+# Builds the debug APK and installs it with adb install -r (design spec, sections 13.6 and 15), and then runs sync in
+# Android, so that the install is on the device's disk before the script ends (Install-DeviceApk in
+# scripts\lib\Kestrel.ps1).
 # The same Gradle call runs the privacy audit (section 13.2), so nothing is installed when the audit fails.
 # Installing with adb avoids Android's restricted-settings block for accessibility services.
 # -TestApp builds and installs the fixture app dev.kestrel.testapp instead, which the A71 sessions' automatic checks use
@@ -21,8 +23,7 @@ Assert-TestDevice -Serial $Serial -AllowDailyPhone:$AllowDailyPhone
 if ($TestApp) {
     & "$PSScriptRoot\..\gradlew.bat" --console=plain ':testapp:assembleDebug'
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    & (Get-Adb) -s $Serial install -r (Join-Path $PSScriptRoot '..\testapp\build\outputs\apk\debug\testapp-debug.apk')
-    exit $LASTEXITCODE
+    exit (Install-DeviceApk -Serial $Serial -Path (Join-Path $PSScriptRoot '..\testapp\build\outputs\apk\debug\testapp-debug.apk'))
 }
 if ($Release) {
     $signing = Get-DebugSigningEnvironment
@@ -36,10 +37,8 @@ if ($Release) {
         # A script runs in its caller's process, so the caller's window gets its own values back.
         foreach ($name in $signing.Keys) { [Environment]::SetEnvironmentVariable($name, $before[$name]) }
     }
-    & (Get-Adb) -s $Serial install -r (Join-Path $PSScriptRoot '..\app\build\outputs\apk\release\app-release.apk')
-    exit $LASTEXITCODE
+    exit (Install-DeviceApk -Serial $Serial -Path (Join-Path $PSScriptRoot '..\app\build\outputs\apk\release\app-release.apk'))
 }
 & "$PSScriptRoot\..\gradlew.bat" --console=plain ':app:assembleDebug' 'kestrelAudit'
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-& (Get-Adb) -s $Serial install -r (Join-Path $PSScriptRoot '..\app\build\outputs\apk\debug\app-debug.apk')
-exit $LASTEXITCODE
+exit (Install-DeviceApk -Serial $Serial -Path (Join-Path $PSScriptRoot '..\app\build\outputs\apk\debug\app-debug.apk'))

@@ -553,6 +553,38 @@ Describe 'The settings helpers' {
                 Should -BeExactly @("settings put secure enabled_accessibility_services 'com.example.reader/.Reader'", 'settings delete secure accessibility_shortcut_target_service')
         }
     }
+
+    Context 'Install-DeviceApk' {
+        It 'runs sync in Android right after a successful install' {
+            Install-DeviceApk -Serial emulator-5554 -Path 'C:\apk\app-debug.apk' 6>$null | Should -Be 0
+
+            (Get-FakeDevice).calls | Should -BeExactly @('install -r C:\apk\app-debug.apk', 'sync')
+        }
+
+        It 'returns adb''s exit code, and does not sync, when the install fails' {
+            $state = Get-FakeDevice
+            $state | Add-Member -NotePropertyName installFails -NotePropertyValue $true
+            [IO.File]::WriteAllText($env:KESTREL_FAKE_ADB, (ConvertTo-Json -Depth 3 -InputObject $state))
+
+            $result = Install-DeviceApk -Serial emulator-5554 -Path 'C:\apk\app-debug.apk' 6>&1
+
+            $result[-1] | Should -Be 1
+            "$($result[-2])" | Should -BeExactly 'adb: failed to install C:\apk\app-debug.apk: Failure [INSTALL_FAILED_INSUFFICIENT_STORAGE]'
+
+            (Get-FakeDevice).calls | Should -BeExactly @('install -r C:\apk\app-debug.apk')
+        }
+
+        It 'fails, and says why, when the sync after the install fails' {
+            Set-FakeDevice -Failures 1
+
+            $result = Install-DeviceApk -Serial emulator-5554 -Path 'C:\apk\app-debug.apk' 6>&1
+
+            $result[-1] | Should -Be 1
+            @($result | ForEach-Object { "$_" }) | Should -Contain 'Success'
+            "$($result[-2])" | Should -BeExactly ("C:\apk\app-debug.apk was installed on emulator-5554, but 'adb shell sync' ended with exit code 255, so the " +
+                'install may be lost if the device ends before Android writes it.')
+        }
+    }
 }
 
 Describe 'ConvertFrom-AccessibilityDump' {

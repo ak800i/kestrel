@@ -13,6 +13,7 @@ class AndroidLibraryConventionPlugin : Plugin<Project> {
             pluginManager.apply("com.android.library")
             extensions.configure<LibraryExtension> { applyKestrelAndroidDefaults() }
             checkBuildsDeviceTests()
+            syncInstallsAtDeviceTestStart()
             pluginManager.apply(AuditPlugin::class.java)
         }
     }

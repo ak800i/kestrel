@@ -297,6 +297,9 @@ try {
 
     # The old release, and its data.
     if ((Invoke-Device @('install', $fromApk) -Seconds 300) -notmatch 'Success') { throw 'The old release did not install.' }
+    # As after every install of the scripts (Install-DeviceApk in scripts\lib\Kestrel.ps1).
+    $unsynced = Invoke-DeviceSync -Serial $serial
+    if ($unsynced) { throw "$unsynced after the install." }
     Invoke-Device @('shell', 'pm', 'grant', 'dev.kestrel', 'android.permission.POST_NOTIFICATIONS') | Out-Null
     Invoke-Device @('reverse', "tcp:$UpgradeTestStubPort", "tcp:$UpgradeTestStubPort") | Out-Null
     $stub = Start-ModelStub
@@ -338,6 +341,9 @@ try {
     # The new release over it.
     Invoke-Device @('logcat', '-c') | Out-Null
     if ((Invoke-Device @('install', '-r', $toApk) -Seconds 300) -notmatch 'Success') { throw 'The new release did not install over the old one.' }
+    # As after every install of the scripts (Install-DeviceApk in scripts\lib\Kestrel.ps1).
+    $unsynced = Invoke-DeviceSync -Serial $serial
+    if ($unsynced) { throw "$unsynced after the install." }
     $after = Read-TestData
     "after: $(Format-TestData $after)"
     $recordRead = Get-StubRecord $stub

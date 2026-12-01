@@ -110,8 +110,7 @@ try {
     Send-File 'spike-s7-kestrel' | Out-Null
     '{0,-40} {1}' -f 'a folder that Kestrel creates', (Test-KestrelFile 'spike-s7-kestrel')
     if (Test-Path $apk) {
-        & $adb -s $Serial install -r $apk | Out-Null
-        if ($LASTEXITCODE -ne 0) { throw 'adb install -r failed.' }
+        if ((Install-DeviceApk -Serial $Serial -Path $apk) -ne 0) { throw 'adb install -r failed.' }
         '{0,-40} {1}' -f 'the same after adb install -r', (Test-KestrelFile 'spike-s7-kestrel')
     } else {
         '{0,-40} {1}' -f 'the same after adb install -r', "not checked: build $apk with scripts\install.ps1 first"

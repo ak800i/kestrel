@@ -3,11 +3,12 @@
 // of its own, as adb does, so that its error lines reach the scripts as a native program's error output, which Windows
 // PowerShell 5.1 and PowerShell 7 handle differently. A compiled program starts in a fraction of the time that a
 // PowerShell process needs, and the tests start it about a thousand times in each shell.
-// It understands 'adb -s <serial> get-state', 'adb -s <serial> shell getprop <property>' for the properties that
-// Assert-TestDevice reads, and 'adb -s <serial> shell "<command>"' for the settings commands, the 'cmd statusbar
-// set-tiles', the package commands ('pm list packages', 'dumpsys package', 'pm uninstall', 'pm grant', 'pm revoke' and
-// 'am force-stop') and 'dumpsys account' that the helpers send, also inside the check of Format-TestDeviceCommand. It
-// keeps the device's state in the JSON file whose path is in the environment variable KESTREL_FAKE_ADB:
+// It understands 'adb -s <serial> get-state', 'adb -s <serial> install -r <apk>', 'adb -s <serial> shell getprop
+// <property>' for the properties that Assert-TestDevice reads, and 'adb -s <serial> shell "<command>"' for the settings
+// commands, the 'cmd statusbar set-tiles', the package commands ('pm list packages', 'dumpsys package', 'pm uninstall',
+// 'pm grant', 'pm revoke' and 'am force-stop'), 'sync' and 'dumpsys account' that the helpers send, also inside the check
+// of Format-TestDeviceCommand. It keeps the device's state in the JSON file whose path is in the environment variable
+// KESTREL_FAKE_ADB:
 //   avd         the device's ro.boot.qemu.avd_name, empty for a phone
 //   model       the device's ro.product.model
 //   settings    names and values of the secure settings; a missing name is an unset setting
@@ -31,7 +32,9 @@
 //               unbinds a moment after the write. 'dumpsys accessibility' and 'dumpsys activity services <component>'
 //               show the state.
 //   failures    how many of the next settings commands fail, as a busy device fails them: 'Bad arguments' and no marker
-//   calls       every settings command that it received and did not refuse, in order, without the check
+//   installFails  whether 'adb install' fails, as on a full device
+//   calls       every settings command that it received and did not refuse, in order, without the check, and each
+//               install as 'install -r <apk>'
 //   refused     every settings command that the check kept from running, in order
 // The serial 'missing' stands for a device that adb cannot find. Error lines go to standard error, as adb's do. Names and
 // commands compare regardless of case, and components with their case, as in PowerShell.
@@ -60,6 +63,7 @@ public static class FakeAdb {
     private static bool unbindsLate;
     private static bool keepsTiles;
     private static int failures;
+    private static bool installFails;
     private static List<string> calls;
     private static List<string> refused;
 
@@ -70,7 +74,8 @@ public static class FakeAdb {
             return 1;
         }
         bool getState = args.Length == 3 && Same(args[0], "-s") && Same(args[2], "get-state");
-        if (!getState && (args.Length < 4 || !Same(args[0], "-s") || !Same(args[2], "shell"))) {
+        bool install = args.Length == 5 && Same(args[0], "-s") && Same(args[2], "install") && Same(args[3], "-r");
+        if (!getState && !install && (args.Length < 4 || !Same(args[0], "-s") || !Same(args[2], "shell"))) {
             Console.Error.WriteLine("fake adb: unsupported arguments: " + string.Join(" ", args));
             return 1;
         }
@@ -114,8 +119,24 @@ public static class FakeAdb {
         unbindsLate = FakeJson.Truthy(savedAccessibility["unbindsLate"]);
         keepsTiles = FakeJson.Truthy(state["keepsTiles"]);
         failures = FakeJson.Number(state["failures"]);
+        installFails = FakeJson.Truthy(state["installFails"]);
         calls = FakeJson.Texts(state["calls"], false);
         refused = FakeJson.Texts(state["refused"], false);
+
+        // 'adb install -r <apk>', as adb prints it; with 'installFails' it fails as on a full device.
+        if (install) {
+            calls.Add("install -r " + args[4]);
+            if (installFails) {
+                SaveState();
+                Console.Out.WriteLine("Performing Streamed Install");
+                Console.Error.WriteLine("adb: failed to install " + args[4] + ": Failure [INSTALL_FAILED_INSUFFICIENT_STORAGE]");
+                return 1;
+            }
+            SaveState();
+            Console.Out.WriteLine("Performing Streamed Install");
+            Console.Out.WriteLine("Success");
+            return 0;
+        }
 
         // The check that Format-TestDeviceCommand puts around a command. The commands in the warnings, which the owner
         // pastes, have none.
@@ -208,6 +229,8 @@ public static class FakeAdb {
             }
             packages.Remove(package);
             lines.Add("Success");
+        } else if (Same(deviceCommand, "sync")) {
+            // It writes nothing that the fake keeps, and prints nothing, as on the device.
         } else if (Matches(deviceCommand, @"^am force-stop \S+$").Success) {
             // It changes nothing that the fake keeps.
         } else if (Same(deviceCommand, "dumpsys account")) {
@@ -290,6 +313,7 @@ public static class FakeAdb {
         state["accessibility"] = access;
         state["keepsTiles"] = keepsTiles;
         state["failures"] = failures;
+        state["installFails"] = installFails;
         state["calls"] = calls;
         state["refused"] = refused;
         File.WriteAllText(statePath, FakeJson.Write(state));

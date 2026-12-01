@@ -25,6 +25,7 @@ internal fun Project.applyKestrelApplicationDefaults() {
         }
     }
     checkBuildsDeviceTests()
+    syncInstallsAtDeviceTestStart()
 }
 
 /**

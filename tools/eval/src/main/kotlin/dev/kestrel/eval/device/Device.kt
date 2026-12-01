@@ -79,11 +79,17 @@ class Device(
         return adb.host(listOf("exec-out") + args, hostTime(timeout, "exec-out")).out
     }
 
-    /** Installs [apk] with `adb install -r` after the guard's check; a second install of the same file does the same. */
+    /**
+     * Installs [apk] with `adb install -r` after the guard's check, and then runs `sync`, so that the install is on the
+     * device's disk before this returns: Android writes an install's files without waiting for the disk, and an emulator
+     * that ends first loses them (`Install-DeviceApk` in scripts\lib\Kestrel.ps1). A second install of the same file does
+     * the same.
+     */
     fun install(apk: Path) {
         read("true")
         val result = adb.host(listOf("install", "-r", apk.toString()), hostTime(PUSH_TIMEOUT, "install"))
         if (result.exitCode != 0) throw DeviceCommandFailed("adb install failed on $serial: ${complaint(result)}")
+        idempotent("sync", PUSH_TIMEOUT)
     }
 
     /** Copies [remote] of the device to [local] with `adb pull`, after the guard's check; a copy overwrites, so it may run twice. */

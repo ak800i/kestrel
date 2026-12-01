@@ -25,7 +25,9 @@
 #     first-install time in 'dumpsys package' shows both, and nothing else: a 'pm clear', or a test that deletes
 #     Kestrel's stores in its process, leaves the time as it was;
 #   - it uninstalls each package that Gradle installed for the tests (the fixture app dev.kestrel.testapp and the test
-#     APKs, such as dev.kestrel.test) and that was not installed before.
+#     APKs, such as dev.kestrel.test) and that was not installed before;
+#   - it runs sync in Android, so that Gradle's installs and these uninstalls are on the device's disk (Invoke-DeviceSync
+#     in scripts\lib\Kestrel.ps1); a sync that fails fails the run.
 # A change of Kestrel's install or of the owner's data is written as an error that names it; the script does not try to
 # bring data back. Every failed check ends the script with exit code 1, also when the tests passed. If the device check
 # fails, or Ctrl+C interrupts the script while it puts the device back, it warns with the commands that do it by hand;
@@ -109,6 +111,14 @@ try {
         if (-not (Restore-AccessibilitySettings -Serial $Serial -Saved $saved) -and $code -eq 0) { $code = 1 }
         if (-not (Revoke-ProbeDump -Serial $Serial) -and $code -eq 0) { $code = 1 }
         if (-not (Complete-TestPackages -Serial $Serial -Before $packagesBefore) -and $code -eq 0) { $code = 1 }
+        # Gradle's installs of Kestrel, the fixture app and the test APKs, and the uninstalls above, reach the device's
+        # disk only when Android writes them; an emulator that ends first loses them (Install-DeviceApk). The test APKs
+        # run sync at their start too (dev.kestrel.devicetest.SyncAtRunStart), right after Gradle's install.
+        $unsynced = Invoke-DeviceSync -Serial $Serial
+        if ($unsynced) {
+            Write-Error -Message "$unsynced after the tests, so the run's installs may not be on $Serial's disk." -ErrorAction Continue
+            if ($code -eq 0) { $code = 1 }
+        }
         $restored = $true
     } finally {
         if (-not $restored) {

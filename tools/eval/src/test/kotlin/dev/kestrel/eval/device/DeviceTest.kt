@@ -31,6 +31,18 @@ class DeviceTest {
     }
 
     @Test
+    fun anInstallIsSyncedToTheDisk() {
+        var installedBeforeSync = false
+        adb.on("^sync$") { "".also { installedBeforeSync = adb.hostCommands.any { it.first() == "install" } } }
+
+        device.install(Paths.get("app.apk"))
+
+        assertEquals(listOf("install", "-r", "app.apk"), adb.hostCommands.single { it.first() == "install" })
+        assertEquals("sync", adb.commands.last())
+        assertEquals(true, installedBeforeSync)
+    }
+
+    @Test
     fun anEmptyAnswerIsNoFailure() {
         assertEquals(emptyList<String>(), device.idempotent("settings put global zen_mode 0"))
     }

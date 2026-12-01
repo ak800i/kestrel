@@ -897,9 +897,38 @@ function Test-KestrelApk([string]$Serial) {
     ConvertFrom-PackagePathAnswer $answer.Output
 }
 
-# The longest that Android's 'sync' may take before Stop-KestrelEmulator gives up; it took 0.07 s on an idle
+# The longest that Android's 'sync' may take before Invoke-DeviceSync gives up; it took 0.07 s on an idle
 # kestrel-api37, and a large install leaves more to write.
-$EmulatorSyncSeconds = 120
+$DeviceSyncSeconds = 120
+
+# Runs 'sync' in Android on $Serial: Android writes every file that it still holds in its memory to the device's disk,
+# and the command returns once the disk has it. Returns nothing when it did, and otherwise why not, as
+# "'adb shell sync' ...", for the caller to go on with its own consequence.
+function Invoke-DeviceSync([string]$Serial) {
+    $sync = Invoke-TimedProcess -FilePath (Get-Adb) -ArgumentList '-s', $Serial, 'shell', 'sync' -TimeoutSeconds $DeviceSyncSeconds
+    if (-not $sync.Completed) { return "'adb shell sync' did not return within $DeviceSyncSeconds s" }
+    if ($sync.ExitCode -ne 0) { return "'adb shell sync' ended with exit code $($sync.ExitCode)" }
+}
+
+# Installs the APK $Path on $Serial over the installed one ('adb install -r', which keeps the app's data), and then makes
+# the install durable with Invoke-DeviceSync. Android writes an install's files without waiting for the disk, and an
+# emulator that ends before it has written them loses them: on 1 December 2026 kestrel-api37 crashed 7 s after an
+# install, and after the next boot Kestrel's package had no APK (docs\testing.md, the emulator). So every script installs
+# through this function, also on a phone, where the sync costs nothing. adb's own lines, its errors too, go to the
+# console (Write-Host). Returns adb's exit code, or 1 with an error line when the install succeeded but the sync did not.
+function Install-DeviceApk([string]$Serial, [string]$Path) {
+    # Windows PowerShell 5.1 would stop at adb's error line under 'Stop', so adb's lines, its errors too, are only shown.
+    $ErrorActionPreference = 'Continue'
+    & (Get-Adb) -s $Serial install -r $Path 2>&1 | ForEach-Object { Write-Host "$_" }
+    $code = $LASTEXITCODE
+    if ($code -ne 0) { return $code }
+    $reason = Invoke-DeviceSync -Serial $Serial
+    if ($reason) {
+        Write-Host "$Path was installed on $Serial, but $reason, so the install may be lost if the device ends before Android writes it." -ForegroundColor Red
+        return 1
+    }
+    0
+}
 
 # The one exception to closing kestrel-api37 through Stop-KestrelEmulator, as docs\testing.md and AGENTS.md give it: a
 # kestrel-api37 that does not answer 'adb shell', so that the sync cannot run. Only the operator closes it, with
@@ -931,10 +960,10 @@ function Get-UnansweredEmulatorAdvice([string]$Serial) {
 function Stop-KestrelEmulator([string]$Serial) {
     if (-not (Test-KestrelEmulatorConsole -Serial $Serial)) { return "$Serial is not the emulator kestrel-api37, so it was not closed" }
     $adb = Get-Adb
-    $sync = Invoke-TimedProcess -FilePath $adb -ArgumentList '-s', $Serial, 'shell', 'sync' -TimeoutSeconds $EmulatorSyncSeconds
-    $unsynced = "so kestrel-api37 was not closed, because what Android has not written to its disk yet would be lost. $(Get-UnansweredEmulatorAdvice -Serial $Serial)"
-    if (-not $sync.Completed) { return "'adb shell sync' did not return within $EmulatorSyncSeconds s, $unsynced" }
-    if ($sync.ExitCode -ne 0) { return "'adb shell sync' ended with exit code $($sync.ExitCode), $unsynced" }
+    $unsynced = Invoke-DeviceSync -Serial $Serial
+    if ($unsynced) {
+        return "$unsynced, so kestrel-api37 was not closed, because what Android has not written to its disk yet would be lost. $(Get-UnansweredEmulatorAdvice -Serial $Serial)"
+    }
     $kill = Invoke-TimedProcess -FilePath $adb -ArgumentList '-s', $Serial, 'emu', 'kill' -TimeoutSeconds 30
     if (-not $kill.Completed) { return "'adb emu kill' did not return within 30 s, so the emulator may have frozen" }
     # The emulator saves its Quick Boot snapshot before it ends.
