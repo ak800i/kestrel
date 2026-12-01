@@ -5,6 +5,7 @@ import dev.kestrel.agent.goal.Checklist
 import dev.kestrel.agent.goal.ChecklistItem
 import dev.kestrel.agent.goal.GoalLimits
 import dev.kestrel.agent.goal.ItemState
+import dev.kestrel.agent.port.ModelChoice
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -49,6 +50,17 @@ class ModelTest {
         assertTrue(text.contains("\"version\":1"))
         assertFalse(text.contains("\"open\""))
         assertEquals(snapshot.copy(open = false), json.decodeFromString(ConversationSnapshot.serializer(), text))
+    }
+
+    // Spec 22.2.6: the model choice is stored with the conversation, and one that an earlier build stored reads as Auto.
+    @Test
+    fun aSnapshotStoresItsModelChoiceAndAnEarlierOneReadsAsAuto() {
+        val pinned = ConversationSnapshot(id, 1_000, 2_000, testMode = true, model = ModelChoice.Pinned("profile-1", "gpt-6-luna"))
+        val text = json.encodeToString(ConversationSnapshot.serializer(), pinned)
+
+        assertEquals(pinned, json.decodeFromString(ConversationSnapshot.serializer(), text))
+        val earlier = """{"id":"${id.value}","openedAtWall":1000,"lastWall":2000,"testMode":true,"version":1}"""
+        assertEquals(ModelChoice.Auto, json.decodeFromString(ConversationSnapshot.serializer(), earlier).model)
     }
 
     @Test

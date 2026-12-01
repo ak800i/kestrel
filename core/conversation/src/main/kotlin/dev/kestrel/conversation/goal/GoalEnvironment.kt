@@ -6,6 +6,7 @@ import dev.kestrel.agent.EndReason
 import dev.kestrel.agent.TaskReport
 import dev.kestrel.agent.goal.GoalPort
 import dev.kestrel.agent.goal.HistoryPort
+import dev.kestrel.agent.port.ModelChoice
 import dev.kestrel.agent.port.OwnerPort
 import kotlinx.coroutines.flow.Flow
 
@@ -27,8 +28,9 @@ interface GoalEnvironment {
 enum class RoundPurpose { GOAL, ROUTINE }
 
 /**
- * One round to prepare: the input's [command] number, the debug hook's [options] (`live`, `model`), and the round's own
- * [owner], [goal] and [history], which the environment puts into the agent's ports.
+ * One round to prepare: the input's [command] number, the debug hook's [options] (`live`, `model`), the round's own
+ * [owner], [goal] and [history], which the environment puts into the agent's ports, and the conversation's [model] choice,
+ * which the environment resolves into the round's model (spec 22.2.6; plan 8B).
  */
 class RoundStart(
     val command: Int,
@@ -37,8 +39,9 @@ class RoundStart(
     val goal: GoalPort,
     val history: HistoryPort,
     val purpose: RoundPurpose,
+    val model: ModelChoice,
 ) {
-    override fun toString(): String = "RoundStart(command=$command, options=${options.keys.sorted()}, purpose=$purpose)"
+    override fun toString(): String = "RoundStart(command=$command, options=${options.keys.sorted()}, purpose=$purpose, model=$model)"
 }
 
 /** What [GoalEnvironment.prepare] gives. */

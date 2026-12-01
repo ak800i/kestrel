@@ -7,6 +7,7 @@ import dev.kestrel.agent.goal.ResumeNote
 import dev.kestrel.agent.goal.Steer
 import dev.kestrel.agent.observe.QuotedTexts
 import dev.kestrel.agent.observe.Quoting
+import dev.kestrel.agent.port.ModelChoice
 import dev.kestrel.conversation.ConversationTexts
 import dev.kestrel.conversation.context.ContextBlock
 import dev.kestrel.conversation.model.CommandRecord
@@ -23,7 +24,8 @@ import java.time.ZoneId
  * goal's own record for the search ([self]), the phone's [zone], how many of the record's steering lines still wait in
  * the goal's inbox ([waiting]), which the run takes before its first step, and [stored], which returns once the store
  * holds every write of the conversation queued before the call (the engine's writer), so that each search of the round
- * sees them. toString prints no words.
+ * sees them. [model] is the conversation's model choice when the round starts (spec 22.2.6; plan 8B). toString prints no
+ * words.
  */
 class RoundPlan(
     val record: CommandRecord,
@@ -38,6 +40,7 @@ class RoundPlan(
     val zone: ZoneId,
     val waiting: Int,
     val stored: suspend () -> Unit,
+    val model: ModelChoice,
 ) {
     override fun toString(): String = "RoundPlan(record=${record.number}, earlier=${earlier.size}, resume=$resume, testMode=$testMode, waiting=$waiting)"
 }

@@ -3,6 +3,7 @@ package dev.kestrel.conversation.engine
 import dev.kestrel.agent.TaskReport
 import dev.kestrel.agent.goal.Checklist
 import dev.kestrel.agent.goal.ItemState
+import dev.kestrel.agent.port.ModelChoice
 import dev.kestrel.conversation.channel.QuestionKind
 import dev.kestrel.conversation.machine.QuietClock
 import dev.kestrel.conversation.model.CommandRecord
@@ -28,7 +29,8 @@ import dev.kestrel.conversation.model.InputChannel
  * buttons), the number of the input that started or last resumed the open goal ([goalCommand], with which the goal service
  * names the goal whose start Android refused, so that a late refusal never touches a newer goal), and whether the working
  * goal's round waits behind the owner's instant command ([waitsBehindCommand], which the goal notification says, because
- * the bar belongs to the command then; plan 7E). toString prints no words.
+ * the bar belongs to the command then; plan 7E), and the conversation's model choice, which the screen's model picker
+ * shows ([model]; plan 8B). toString prints no words.
  */
 data class ConversationView(
     val id: ConversationId? = null,
@@ -50,13 +52,15 @@ data class ConversationView(
     val goalRecord: Int? = null,
     val goalCommand: Int? = null,
     val waitsBehindCommand: Boolean = false,
+    val model: ModelChoice = ModelChoice.Auto,
 ) {
     /** The owner continued the conversation from the list or by name (D23). */
     val continued: Boolean get() = continuedAtWall != null
 
     override fun toString(): String =
         "ConversationView(open=${id != null}, command=$command, goal=$goal, step=$step, asking=$asking, records=${records.size}, quiet=$quiet, " +
-            "kept=$keptForOwner, own=$ownRequest, hold=$hold, ending=$goalEnding, goalRecord=$goalRecord, goalCommand=$goalCommand, behind=$waitsBehindCommand)"
+            "kept=$keptForOwner, own=$ownRequest, hold=$hold, ending=$goalEnding, goalRecord=$goalRecord, goalCommand=$goalCommand, behind=$waitsBehindCommand, " +
+            "model=$model)"
 }
 
 /** A goal's checklist for the bar and the notification (design 10.5 and 10.6): done of total, and the current item. */

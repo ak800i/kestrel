@@ -1,5 +1,6 @@
 package dev.kestrel.conversation.model
 
+import dev.kestrel.agent.port.ModelChoice
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
 
@@ -8,7 +9,8 @@ import kotlinx.serialization.Transient
  * quiet clock's wall-clock start, saved at every change. [steering] holds the owner's steering that no round has taken yet,
  * redacted as a record's text is. [continuedAtWall] is set when the owner continued it (D23). [open] is not in the JSON:
  * the archive's row holds it, and the store reads it from there, so that the row alone says which conversation is open
- * (plan 7C's table keeps at most one). [version] lets a later Kestrel read it. toString prints only counts.
+ * (plan 7C's table keeps at most one). [model] is its model choice (spec 22.2.6; plan 8B), Auto in a snapshot that an
+ * earlier build stored. [version] lets a later Kestrel read it. toString prints only counts.
  */
 @Serializable
 data class ConversationSnapshot(
@@ -23,11 +25,12 @@ data class ConversationSnapshot(
     val steering: List<PendingSteer> = emptyList(),
     val quietSinceWall: Long? = null,
     val replyChannel: InputChannel = InputChannel.VOICE,
+    val model: ModelChoice = ModelChoice.Auto,
     val version: Int = VERSION,
 ) {
     override fun toString(): String =
         "ConversationSnapshot(open=$open, testMode=$testMode, records=${records.size}, goal=$goal, steering=${steering.size}, " +
-            "continued=${continuedAtWall != null}, version=$version)"
+            "continued=${continuedAtWall != null}, model=$model, version=$version)"
 
     companion object {
         const val VERSION = 1

@@ -1,5 +1,6 @@
 package dev.kestrel.conversation.machine
 
+import dev.kestrel.agent.port.ModelChoice
 import dev.kestrel.conversation.channel.ChannelOutput
 import dev.kestrel.conversation.channel.QuestionKind
 import dev.kestrel.conversation.model.ConversationId
@@ -25,7 +26,8 @@ import dev.kestrel.conversation.model.RecordRef
  * ([withoutContinue]). [voiceOn] is whether Kestrel is on (its listening
  * mode is not `OFF`, so the voice can speak a question and hear its answer, also in the paused mode); while it is off, a
  * spoken conversation's questions wait as typed ones do (decision 10 of plan 7B). The engine sets it before it restores.
- * toString prints no words.
+ * [model] is the open conversation's model choice, or, while none is open, the choice that the next one takes (spec
+ * 22.2.6; plan 8B). toString prints no words.
  */
 data class ConversationState(
     val id: ConversationId? = null,
@@ -53,6 +55,7 @@ data class ConversationState(
     val timers: Timers = Timers(),
     val settings: ConversationSettings = ConversationSettings(),
     val safetyTestMode: Boolean = true,
+    val model: ModelChoice = ModelChoice.Auto,
 ) {
     /**
      * The owner's inputs whose work is still to come: the commands and Kestrel's own requests that wait ([waiting]), and the

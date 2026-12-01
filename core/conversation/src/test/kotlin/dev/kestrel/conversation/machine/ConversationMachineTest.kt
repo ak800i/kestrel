@@ -5,6 +5,7 @@ import dev.kestrel.agent.Interruption
 import dev.kestrel.agent.TaskReport
 import dev.kestrel.agent.goal.ResumeCause
 import dev.kestrel.agent.port.HandOverEnd
+import dev.kestrel.agent.port.ModelChoice
 import dev.kestrel.conversation.ConversationTexts
 import dev.kestrel.conversation.channel.ChannelOutput
 import dev.kestrel.conversation.channel.DialogueEvent
@@ -527,6 +528,52 @@ class ConversationMachineTest : MachineTesting() {
         val fromOpen = step(idleOpen(), chosen)
         assertEquals(ConversationEffect.SwitchTo(2, other, chosen.input), fromOpen.effect<ConversationEffect.SwitchTo>())
         assertFalse(fromOpen.has<ConversationEffect.Close>())
+    }
+
+    // Spec 22.2.6: a choice on an empty screen is the next conversation's, and a conversation that closes leaves Auto.
+    @Test
+    fun aModelChosenWithoutAConversationIsTheNextOnesAndAClosedConversationLeavesAuto() {
+        val pin = ModelChoice.Pinned("profile-1", "gpt-6-luna")
+
+        val chosen = step(idle, ConversationEvent.ModelChosen(pin))
+        val replying = ended(acting(chosen.state)).state
+        val open = step(replying, ConversationEvent.ReplyShown(replying.replying!!)).state
+
+        assertTrue(chosen.effects.isEmpty())
+        assertEquals(pin, open.model)
+        assertEquals(ModelChoice.Auto, step(open, ConversationEvent.EndQuietTime).state.model)
+    }
+
+    // Spec 22.2.6: the choice comes back with a conversation that is restored or continued.
+    @Test
+    fun aRestoredOrContinuedConversationTakesItsStoredModel() {
+        val pin = ModelChoice.Pinned("profile-1", "gpt-6-luna")
+        val snapshot = ConversationSnapshot(
+            id, now - 120_000, now - 40_000, open = true, testMode = false,
+            records = listOf(CommandRecord(1, now - 120_000, InputChannel.VOICE, "Turn on Wi-Fi")), quietSinceWall = now - 40_000, model = pin,
+        )
+
+        assertEquals(pin, step(idle, ConversationEvent.Restored(snapshot)).state.model)
+
+        val switching = step(idle, typed(InputIntent.ContinueConversation(other)))
+        val switched = step(switching.state, ConversationEvent.Switched(snapshot.copy(id = other), "We're back in the conversation from Friday, 20 November."))
+        assertEquals(other, switched.state.id)
+        assertEquals(pin, switched.state.model)
+    }
+
+    // Spec 22.2.6: an open conversation saves its choice, and a pinned model that fell back goes back to Auto only while it
+    // is still the choice, so that a newer pin stays.
+    @Test
+    fun aChoiceIsSavedAndAPinThatFellBackGoesBackToAutoOnlyWhileItIsTheChoice() {
+        val pin = ModelChoice.Pinned("profile-1", "gpt-6-luna")
+        val newer = ModelChoice.Pinned("profile-2", "claude-haiku-5.5")
+
+        val open = step(idleOpen(), ConversationEvent.ModelChosen(pin))
+        val changed = step(open.state, ConversationEvent.ModelChosen(newer)).state
+
+        assertTrue(open.has<ConversationEffect.Persist>())
+        assertEquals(ModelChoice.Auto, step(open.state, ConversationEvent.ModelFellBack(pin)).state.model)
+        assertEquals(newer, step(changed, ConversationEvent.ModelFellBack(pin)).state.model)
     }
 
     @Test

@@ -1,5 +1,6 @@
 package dev.kestrel.conversation.machine
 
+import dev.kestrel.agent.port.ModelChoice
 import dev.kestrel.conversation.channel.DialogueEvent
 import dev.kestrel.conversation.local.LocalOutcome
 import dev.kestrel.conversation.model.ChannelAnswer
@@ -77,4 +78,10 @@ sealed interface ConversationEvent {
 
     /** The settings page deleted the history after its own question (design 9.7): the open conversation closes, unkept. */
     data object HistoryDeleted : ConversationEvent
+
+    /** The owner chose [choice] in the conversation screen's model picker (spec 22.2.6; plan 8B). */
+    data class ModelChosen(val choice: ModelChoice) : ConversationEvent
+
+    /** A round could not use the pinned model [choice] and ran as Auto (spec 22.2.6; plan 8B). */
+    data class ModelFellBack(val choice: ModelChoice.Pinned) : ConversationEvent
 }

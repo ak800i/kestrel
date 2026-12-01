@@ -19,12 +19,14 @@ import dev.kestrel.agent.port.DataField
 import dev.kestrel.agent.port.DataLine
 import dev.kestrel.agent.port.DataResult
 import dev.kestrel.agent.port.Gate
+import dev.kestrel.agent.port.ModelChoice
 import dev.kestrel.agent.port.OwnerPort
 import dev.kestrel.agent.port.TaskLog
 import dev.kestrel.agent.prompt.SystemPrompt
 import dev.kestrel.agent.testing.FakeOwner
 import dev.kestrel.agent.testing.ScreenBuilder
 import dev.kestrel.agent.testing.ScriptedModel
+import dev.kestrel.agent.transcript.RunChoice
 import dev.kestrel.agent.transcript.TurnEvent
 import dev.kestrel.conversation.ConversationTexts
 import dev.kestrel.conversation.context.SteeringMessage
@@ -74,9 +76,14 @@ class GoalRunnerTest {
         var steering = 0
         var touches = 0
         val waits = mutableListOf<Boolean>()
+        val fellBack = mutableListOf<ModelChoice.Pinned>()
 
         override fun stepStarted(step: Int) {
             steps += step
+        }
+
+        override fun modelFellBack(choice: ModelChoice.Pinned) {
+            fellBack += choice
         }
 
         override suspend fun traced(entry: TraceEntry) {
@@ -121,9 +128,9 @@ class GoalRunnerTest {
 
     private fun record(text: String = "Read my latest SMS") = CommandRecord(1, 0, InputChannel.TEXT, text)
 
-    private fun plan(record: CommandRecord, testMode: Boolean = false, stored: suspend () -> Unit = {}) = RoundPlan(
+    private fun plan(record: CommandRecord, testMode: Boolean = false, stored: suspend () -> Unit = {}, model: ModelChoice = ModelChoice.Auto) = RoundPlan(
         record, emptyList(), record.request, null, testMode, null, GoalLimits(), emptyMap(), RecordRef(id, record.number), ManualConversationClock.BELGRADE,
-        waiting = 0, stored = stored,
+        waiting = 0, stored = stored, model = model,
     )
 
     private fun TestScope.runner(
@@ -195,6 +202,23 @@ class GoalRunnerTest {
         assertEquals(RoundPurpose.GOAL, environment.starts.single().purpose)
     }
 
+    // Plan 8B: each round prepares with the conversation's model choice; a pinned model that the environment could not use
+    // ran as Auto, and the round tells the conversation which choice fell back; a pin that it could use tells nothing.
+    @Test
+    fun aRoundPreparesWithTheConversationsModelAndReportsAPinThatFellBack() = runTest {
+        val pin = ModelChoice.Pinned("profile-1", "gpt-6-luna")
+        val fallingBack = environment(listSms, finish(1)).apply { resolved = RunChoice.FELL_BACK }
+        val usable = environment(listSms, finish(1))
+
+        runner(fallingBack).run(this, RunningGoal(1, 1, emptyMap(), emptyList(), listener), plan(record(), model = pin), FakeOwner())
+        advanceUntilIdle()
+        runner(usable).run(this, RunningGoal(1, 2, emptyMap(), emptyList(), listener), plan(record(), model = pin), FakeOwner())
+        advanceUntilIdle()
+
+        assertEquals(listOf(pin, pin), (fallingBack.starts + usable.starts).map { it.model })
+        assertEquals(listOf(pin), listener.fellBack)
+    }
+
     // Plan 6C: a round with datamarking marks its records block by the round's own settings, and the command's record keeps
     // its data without marks, for a later command, the search and the transcript.
     @Test
@@ -207,7 +231,7 @@ class GoalRunnerTest {
         val current = CommandRecord(2, 60_000, InputChannel.TEXT, "Read my latest SMS")
         val plan = RoundPlan(
             current, listOf(earlier), current.request, null, false, null, GoalLimits(), emptyMap(), RecordRef(id, 2), ManualConversationClock.BELGRADE,
-            waiting = 0, stored = {},
+            waiting = 0, stored = {}, model = ModelChoice.Auto,
         )
 
         runner(environment).run(this, RunningGoal(2, 2, emptyMap(), emptyList(), listener), plan, FakeOwner())

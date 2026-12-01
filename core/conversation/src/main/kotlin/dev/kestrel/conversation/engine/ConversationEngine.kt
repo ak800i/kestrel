@@ -5,6 +5,7 @@ import dev.kestrel.agent.TaskReport
 import dev.kestrel.agent.goal.Checklist
 import dev.kestrel.agent.goal.ResumeCause
 import dev.kestrel.agent.goal.TraceEntry
+import dev.kestrel.agent.port.ModelChoice
 import dev.kestrel.agent.port.OwnerPort
 import dev.kestrel.agent.port.PermissionEnd
 import dev.kestrel.agent.transcript.TurnEvent
@@ -48,11 +49,13 @@ import dev.kestrel.conversation.model.RoundEnd
 import dev.kestrel.conversation.model.RecordRef
 import dev.kestrel.conversation.store.ConversationStore
 import dev.kestrel.conversation.store.PastUnavailableException
+import dev.kestrel.conversation.transcript.LiveScreenshots
 import dev.kestrel.conversation.transcript.PendingEvent
 import dev.kestrel.conversation.transcript.RecordEvents
 import dev.kestrel.conversation.transcript.TranscriptEvent
 import dev.kestrel.conversation.transcript.TranscriptQueue
 import dev.kestrel.conversation.transcript.TranscriptStore
+import dev.kestrel.providers.chat.Part
 import dev.kestrel.safety.Category
 import dev.kestrel.safety.TaskAllowance
 import kotlinx.coroutines.CancellationException
@@ -108,7 +111,8 @@ import kotlinx.coroutines.launch
  * failed append goes again before the newer events, and the events of a conversation that a deletion took are left out.
  * A trace or a run's event returns once its save and its events were tried, so that what a run did before the end of
  * Kestrel's process is stored. While a switch or the settings page's "Delete history" holds the writes, the events wait
- * with them.
+ * with them. The screenshots that the open conversation's runs send stay in memory until each run's end ([screenshot];
+ * plan 8B), and the conversation's model choice is the state's, which each round's plan reads when it starts.
  */
 class ConversationEngine(
     private val scope: CoroutineScope,
@@ -255,6 +259,9 @@ class ConversationEngine(
     // The transcript's events on their way to the store (plan 8A): the loop adds and takes them, the writer writes them.
     private val transcriptQueue = TranscriptQueue(transcript, report)
 
+    // The running runs' screenshots, in memory only (plan 8B): the loop gives them the events, the screen reads them.
+    private val screenshots = LiveScreenshots()
+
     // While the writer switches to a past conversation, the conversation that the switch closes is not saved again: a later
     // save of it would open it again. [switchEnd] is the switch's end only while the machine takes it, so that a "stop"
     // that came meanwhile can undo it; no copy of a conversation stays once the switch has ended.
@@ -393,6 +400,12 @@ class ConversationEngine(
 
     /** The hook `conversation-control do=expire` (design 14.4). */
     fun endQuietTime() = post(ConversationEvent.EndQuietTime)
+
+    /** The conversation screen's model picker (spec 22.2.6; plan 8B): [choice] counts from the next round. Any thread. */
+    fun chooseModel(choice: ModelChoice) = post(ConversationEvent.ModelChosen(choice))
+
+    /** The screenshot that call [call] of run [run] sent, while that run lives (spec 22.2.1; plan 8B). Any thread. */
+    fun screenshot(run: String, call: String): Part.Image? = screenshots.image(run, call)
 
     /**
      * The hook `conversation-control do=expire-typed` (plan 7G): ends the quiet time as [endQuietTime] does, but only when
@@ -997,7 +1010,9 @@ class ConversationEngine(
     // waits, as a trace does, until the writes of this step were tried.
     private fun turn(message: Message.Turn) {
         message.done?.let(unsaved::add)
-        if (message.conversation == recordsOf) queue(message.conversation, message.record, listOf(message.event))
+        if (message.conversation != recordsOf) return
+        (message.event as? TranscriptEvent.Run)?.let { screenshots.seen(it.event) }
+        queue(message.conversation, message.record, listOf(message.event))
     }
 
 
@@ -1040,6 +1055,7 @@ class ConversationEngine(
         zone = clock.zone(),
         waiting = goal.inbox.pending().size,
         stored = ::stored,
+        model = state.model,
     )
 
     private fun load(snapshot: ConversationSnapshot) {
@@ -1083,6 +1099,8 @@ class ConversationEngine(
         override fun waitsBehindCommand(waits: Boolean) {
             inbox.trySend(Message.BehindCommand(conversation, record, waits))
         }
+
+        override fun modelFellBack(choice: ModelChoice.Pinned) = post(ConversationEvent.ModelFellBack(choice))
 
         // The round's report holds every ledger line of the round, also those that its traces missed (plan 7A); the record
         // takes them before the machine sees the end.
@@ -1220,6 +1238,7 @@ class ConversationEngine(
         steering = if (!open || state.goal == null) emptyList() else running?.inbox?.pending()?.map(SteeringMessage::pending).orEmpty(),
         quietSinceWall = (state.quiet as? QuietClock.Running)?.sinceWall,
         replyChannel = state.replyChannel,
+        model = state.model,
     )
 
     /** An output as the engine emitted it, and its channels' part, which they took at that moment ([OwnerChannel.take]). */
@@ -1271,6 +1290,7 @@ class ConversationEngine(
             goalRecord = current.goal?.record,
             goalCommand = current.goal?.command,
             waitsBehindCommand = own && roundBehindCommand && current.goal?.phase in WORKING,
+            model = current.model,
         )
     }
 

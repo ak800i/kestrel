@@ -4,6 +4,7 @@ import dev.kestrel.agent.AgentPorts
 import dev.kestrel.agent.AgentSettings
 import dev.kestrel.agent.Ledger
 import dev.kestrel.agent.TaskReport
+import dev.kestrel.agent.port.ModelChoice
 import dev.kestrel.agent.port.ModelInfo
 import dev.kestrel.agent.port.ModelPort
 import dev.kestrel.agent.testing.FakeApps
@@ -15,6 +16,7 @@ import dev.kestrel.agent.testing.FakeMemory
 import dev.kestrel.agent.testing.FakeScreen
 import dev.kestrel.agent.testing.ScreenBuilder
 import dev.kestrel.agent.testing.ScriptedModel
+import dev.kestrel.agent.transcript.RunChoice
 import dev.kestrel.conversation.ConversationTexts
 import dev.kestrel.conversation.goal.GoalEnvironment
 import dev.kestrel.conversation.goal.RoundSetup
@@ -31,7 +33,9 @@ import kotlinx.serialization.json.JsonObject
  * One phone for every round of a conversation, as the tests script it (design D27 of sub-project 5): the agent's fakes,
  * and one scripted model whose replies serve the conversation's rounds in order. [beforeCall] runs before each model call
  * with that call's number (1, 2, …), and may hold the round there; [afterCall] runs after each model reply with the number
- * of requests so far: a test may steer or touch there. [sentenceOf] is the sentence of every report.
+ * of requests so far: a test may steer or touch there. [sentenceOf] is the sentence of every report. Each round's model
+ * resolves the round's choice as [resolved] says, or else as a usable pin would: pinned for a pinned model, Auto for Auto
+ * (plan 8B).
  */
 class FakeGoalEnvironment(
     replies: List<JsonObject>,
@@ -54,12 +58,13 @@ class FakeGoalEnvironment(
     var released = 0
     var beforeCall: suspend (Int) -> Unit = {}
     var afterCall: (Int) -> Unit = {}
-
-    private val watched: ModelPort = Watched(model, { beforeCall(it) }) { afterCall(it) }
+    var resolved: RunChoice? = null
 
     override suspend fun prepare(start: RoundStart): RoundSetup {
         starts += start
         refusal?.let { return it }
+        val choice = resolved ?: if (start.model is ModelChoice.Pinned) RunChoice.PINNED else RunChoice.AUTO
+        val watched: ModelPort = Watched(model, choice, { beforeCall(it) }) { afterCall(it) }
         val ports = AgentPorts(screen, eyes, data, start.owner, watched, apps, memory, log, clock, start.goal, start.history)
         return RoundSetup.Ready(ports, settings, "task-${starts.size}-0a1b2c3d", knownNames, touches, offersRoutines) { released++ }
     }
@@ -70,10 +75,11 @@ class FakeGoalEnvironment(
 
     private class Watched(
         private val scripted: ScriptedModel,
+        private val choice: RunChoice,
         private val before: suspend (Int) -> Unit,
         private val after: (Int) -> Unit,
     ) : ModelPort {
-        override val model: ModelInfo get() = scripted.model
+        override val model: ModelInfo get() = scripted.model.copy(choice = choice)
 
         override suspend fun call(role: ModelRole, request: ChatRequest, step: Int): PricedResponse {
             before(scripted.requests.size + 1)

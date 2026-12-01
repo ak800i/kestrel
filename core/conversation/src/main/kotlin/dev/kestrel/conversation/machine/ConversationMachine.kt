@@ -2,6 +2,7 @@ package dev.kestrel.conversation.machine
 
 import dev.kestrel.agent.EndReason
 import dev.kestrel.agent.port.HandOverEnd
+import dev.kestrel.agent.port.ModelChoice
 import dev.kestrel.conversation.ConversationTexts
 import dev.kestrel.conversation.channel.ChannelOutput
 import dev.kestrel.conversation.channel.QuestionKind
@@ -52,6 +53,10 @@ class ConversationMachine(private val ids: () -> ConversationId) {
             is ConversationEvent.Switched -> switched(state, event, now)
             ConversationEvent.EndQuietTime -> if (state.quiet is QuietClock.Running) close(state) else MachineStep(state)
             ConversationEvent.HistoryDeleted -> close(state, keep = false)
+            // Spec 22.2.6: the choice counts from the next round; a pin that fell back goes back to Auto only while it is
+            // the choice, so that a newer pin stays.
+            is ConversationEvent.ModelChosen -> MachineStep(state.copy(model = event.choice))
+            is ConversationEvent.ModelFellBack -> MachineStep(if (state.model == event.choice) state.copy(model = ModelChoice.Auto) else state)
         }
         return persisted(QuietRules.settle(step, now), state)
     }
@@ -268,6 +273,7 @@ class ConversationMachine(private val ids: () -> ConversationId) {
                 commands = snapshot.records.size,
                 quiet = QuietClock.Off,
                 closeAfterWork = false,
+                model = snapshot.model,
             )
             reply(opened, run.command, event.sentence)
         }.then { runWaiting(it, now) }
@@ -312,6 +318,7 @@ class ConversationMachine(private val ids: () -> ConversationId) {
             continuedAtWall = snapshot.continuedAtWall,
             commands = snapshot.records.size,
             replyChannel = snapshot.replyChannel,
+            model = snapshot.model,
         )
         val goal = snapshot.goal ?: run {
             val since = snapshot.quietSinceWall ?: snapshot.lastWall
@@ -378,6 +385,7 @@ class ConversationMachine(private val ids: () -> ConversationId) {
             heldWords = null,
             quiet = QuietClock.Off,
             closeAfterWork = false,
+            model = ModelChoice.Auto,
         )
         return MachineStep(closed, listOf(ConversationEffect.Close(id, keep)))
     }
@@ -411,5 +419,6 @@ class ConversationMachine(private val ids: () -> ConversationId) {
         state.goal?.copy(command = 0, ending = null, handOver = null, stop = null),
         (state.quiet as? QuietClock.Running)?.sinceWall,
         state.replyChannel,
+        state.model,
     )
 }

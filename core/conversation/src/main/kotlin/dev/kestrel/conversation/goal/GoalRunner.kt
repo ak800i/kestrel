@@ -13,7 +13,9 @@ import dev.kestrel.agent.goal.NoHistory
 import dev.kestrel.agent.memory.Recording
 import dev.kestrel.agent.memory.RoutineMaker
 import dev.kestrel.agent.memory.SaveResult
+import dev.kestrel.agent.port.ModelChoice
 import dev.kestrel.agent.port.OwnerPort
+import dev.kestrel.agent.transcript.RunChoice
 import dev.kestrel.conversation.ConversationTexts
 import dev.kestrel.conversation.context.ContextBlock
 import dev.kestrel.conversation.context.SteeringMessage
@@ -110,7 +112,7 @@ class GoalRunner(
     suspend fun saveRoutine(name: String, owner: OwnerPort): String? {
         val (recording, at) = kept ?: return ConversationTexts.NOTHING_TO_SAVE
         if (clock.wallMillis() - at > RECORDING_MILLIS) return ConversationTexts.NOTHING_TO_SAVE
-        val setup = environment.prepare(RoundStart(0, emptyMap(), owner, NoGoal, NoHistory, RoundPurpose.ROUTINE))
+        val setup = environment.prepare(RoundStart(0, emptyMap(), owner, NoGoal, NoHistory, RoundPurpose.ROUTINE, ModelChoice.Auto))
         if (setup is RoundSetup.Refused) return setup.sentence
         val ready = setup as RoundSetup.Ready
         try {
@@ -134,13 +136,16 @@ class GoalRunner(
             // A round that a touch or a stop cancelled before it first ran prepares nothing.
             currentCoroutineContext().ensureActive()
             taking.takeScreen()
-            when (val setup = environment.prepare(RoundStart(goal.command, plan.options, owner, taking, searched(plan), RoundPurpose.GOAL))) {
+            when (val setup = environment.prepare(RoundStart(goal.command, plan.options, owner, taking, searched(plan), RoundPurpose.GOAL, plan.model))) {
                 is RoundSetup.Refused -> {
                     result = TaskReport(setup.end)
                     refused = setup.sentence
                 }
                 is RoundSetup.Ready -> {
                     ready = setup
+                    // Spec 22.2.6: a pinned model that can no longer be used runs as Auto, and the conversation goes back to Auto.
+                    val pin = plan.model as? ModelChoice.Pinned
+                    if (pin != null && setup.ports.model.model.choice == RunChoice.FELL_BACK) goal.listener.modelFellBack(pin)
                     act(goal, plan, setup) { result = it }
                 }
             }

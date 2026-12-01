@@ -13,10 +13,12 @@ import dev.kestrel.agent.port.DataField
 import dev.kestrel.agent.port.DataLine
 import dev.kestrel.agent.port.DataResult
 import dev.kestrel.agent.port.HandOverEnd
+import dev.kestrel.agent.port.ModelChoice
 import dev.kestrel.agent.port.PermissionEnd
 import dev.kestrel.agent.testing.ScreenBuilder
 import dev.kestrel.agent.testing.ScriptedModel
 import dev.kestrel.agent.transcript.RunCause
+import dev.kestrel.agent.transcript.RunChoice
 import dev.kestrel.agent.transcript.TurnEvent
 import dev.kestrel.conversation.ConversationTexts
 import dev.kestrel.conversation.channel.ChannelOutput
@@ -172,6 +174,44 @@ class ConversationEngineTest {
         assertTrue(voice.shown.isEmpty())
         assertNull(view.goal)
         assertTrue(view.quiet is QuietClock.Running)
+    }
+
+    // Spec 22.2.6: the model chosen before the first command is the conversation's: its rounds get it, its view shows it,
+    // and it is saved with the conversation.
+    @Test
+    fun theConversationsModelReachesItsRoundsAndIsSavedWithIt() = scope.runTest {
+        val environment = environment(listSms, finish(1))
+        val engine = engine(environment)
+        engine.restore()
+        val pin = ModelChoice.Pinned("profile-1", "gpt-6-luna")
+
+        engine.chooseModel(pin)
+        engine.submit(typed("Read my latest SMS"))
+        runCurrent()
+
+        assertEquals(pin, environment.starts.single().model)
+        assertEquals(pin, engine.view.value.model)
+        assertEquals(pin, store.open()!!.model)
+    }
+
+    // Spec 22.2.6: a pinned model that can no longer be used falls back to Auto, the run's start says so in the transcript,
+    // and the conversation's choice is Auto again.
+    @Test
+    fun aPinnedModelThatFellBackRunsAsAutoAndTheConversationGoesBackToAuto() = scope.runTest {
+        val environment = environment(listSms, finish(1)).apply { resolved = RunChoice.FELL_BACK }
+        val engine = engine(environment)
+        engine.restore()
+
+        engine.chooseModel(ModelChoice.Pinned("profile-1", "gpt-6-luna"))
+        engine.submit(typed("Read my latest SMS"))
+        runCurrent()
+
+        val id = engine.view.value.id!!
+        val start = transcript.page(id).first { it.kind == EventKind.RUN_STARTED }
+        val started = ((transcript.details(id, start.seq) as EventDetails.Readable).event as TranscriptEvent.Run).event as TurnEvent.RunStarted
+        assertEquals(RunChoice.FELL_BACK, started.choice)
+        assertEquals(ModelChoice.Auto, engine.view.value.model)
+        assertEquals(ModelChoice.Auto, store.open()!!.model)
     }
 
     @Test

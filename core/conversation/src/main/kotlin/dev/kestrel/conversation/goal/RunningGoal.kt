@@ -7,6 +7,7 @@ import dev.kestrel.agent.goal.Checklist
 import dev.kestrel.agent.goal.GoalPort
 import dev.kestrel.agent.goal.Steer
 import dev.kestrel.agent.goal.TraceEntry
+import dev.kestrel.agent.port.ModelChoice
 import dev.kestrel.agent.transcript.TurnEvent
 import dev.kestrel.conversation.context.SteeringMessage
 import dev.kestrel.conversation.model.RoundEnd
@@ -47,6 +48,9 @@ interface GoalListener {
      * (plan 7E): the view says so, for the goal notification, because the bar belongs to the command then. Must not block.
      */
     fun waitsBehindCommand(waits: Boolean)
+
+    /** The round could not use the pinned model [choice] and runs as Auto (spec 22.2.6; plan 8B). Must not block. */
+    fun modelFellBack(choice: ModelChoice.Pinned)
 
     fun ended(end: RoundEnd)
 }

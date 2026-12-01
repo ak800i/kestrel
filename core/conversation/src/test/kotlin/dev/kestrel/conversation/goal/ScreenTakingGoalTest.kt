@@ -2,6 +2,7 @@ package dev.kestrel.conversation.goal
 
 import dev.kestrel.agent.goal.Checklist
 import dev.kestrel.agent.goal.TraceEntry
+import dev.kestrel.agent.port.ModelChoice
 import dev.kestrel.agent.transcript.TurnEvent
 import dev.kestrel.conversation.model.RoundEnd
 import dev.kestrel.conversation.testing.FakeScreenTurn
@@ -39,6 +40,8 @@ class ScreenTakingGoalTest {
         override fun touched() = Unit
 
         override fun waitsBehindCommand(waits: Boolean) = Unit
+
+        override fun modelFellBack(choice: ModelChoice.Pinned) = Unit
 
         override fun ended(end: RoundEnd) = Unit
     }
