@@ -10,6 +10,9 @@ import dev.kestrel.agent.guidance.InstructionFile
 import dev.kestrel.agent.guidance.TaskScope
 import dev.kestrel.agent.loop.RunGuidance
 import dev.kestrel.agent.loop.TaskRun
+import dev.kestrel.agent.memory.Routine
+import dev.kestrel.agent.memory.RoutineStep
+import dev.kestrel.agent.port.ConfirmEnd
 import dev.kestrel.agent.port.DataField
 import dev.kestrel.agent.port.DataLine
 import dev.kestrel.agent.port.DataResult
@@ -18,11 +21,15 @@ import dev.kestrel.agent.port.LauncherApp
 import dev.kestrel.agent.testing.FakeApps
 import dev.kestrel.agent.testing.FakeGuidance
 import dev.kestrel.agent.testing.ScriptedModel.Companion.call
+import dev.kestrel.agent.tools.Tools
 import dev.kestrel.agent.transcript.CallStatus
 import dev.kestrel.agent.transcript.TurnEvent
 import dev.kestrel.safety.Redactor
 import dev.kestrel.safety.Vault
+import dev.kestrel.screen.model.ScreenSignature
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -184,6 +191,59 @@ class GuidancePointsTest {
         assertEquals(1, harness.owner.confirmations.size)
         assertEquals(CallStatus.NOT_RUN, harness.results().first().status)
         assertTrue(harness.requestText(1).contains(entered(sending)))
+    }
+
+    // Spec 22.5.3: the gate reads the category that the safety check rates, not the one that the model declares, so a tap
+    // on Send declared as reading is held until the owner's instructions for sending were shown, before its question; the
+    // held reply keeps its note in the path, as every reply does.
+    @Test
+    fun theGateHoldsATapThatTheSafetyCheckRatesAsSendingWhateverTheModelDeclared() = runTest {
+        val send = call("tap", "Send", null, null, "reason" to "read it", "category" to "reading")
+        val harness = Harness(Screens.chat("Ana Petrović", "Hi", typed = "On my way"), listOf(send, fail)).apply { guidance.files = listOf(sending) }
+
+        val report = harness.run("Read my chats")
+
+        val held = harness.results().first()
+        assertEquals(CallStatus.NOT_RUN, held.status)
+        assertEquals("Result (step 1): " + GuidanceText.notYet(TaskScope.SEND) + "\n" + entered(sending), held.line)
+        assertTrue(harness.screen.actions.isEmpty())
+        assertEquals(1, harness.owner.confirmations.size)
+        assertTrue(harness.requestText(1).contains(entered(sending)))
+        assertEquals(report.steps, report.path.size)
+        assertEquals(EndReason.DECLINED, report.end)
+    }
+
+    // The gate holds only the model's calls: a routine's replay is the owner's recorded steps, which no model chose, so a
+    // step of it that sends is not held, and the run's guidance for sending is not used up by it.
+    @Test
+    fun aRoutinesReplayIsNotHeldByTheGate() = runTest {
+        val chat = Screens.chat("Ana Petrović", "Hi", typed = "On my way")
+        val button = chat.elements.first { it.label == "Send" }
+        val routine = Routine(
+            name = "Send the draft",
+            phrasings = listOf("send the draft", "send my draft", "send the draft now"),
+            slots = emptyList(),
+            steps = listOf(
+                RoutineStep(
+                    Tools.TAP, key = button.key, label = button.label, className = button.className, category = "sending",
+                    before = ScreenSignature.of(chat),
+                    arguments = buildJsonObject { put("target", 1); put("reason", "send it"); put("category", "sending") },
+                ),
+            ),
+        )
+        val harness = Harness(chat, listOf(fail)).apply {
+            guidance.files = listOf(sending)
+            memory.routines += routine
+            owner.confirms += ConfirmEnd.YES
+        }
+
+        val report = harness.run("Send the draft")
+
+        assertEquals(EndReason.FINISHED, report.end)
+        assertEquals(1, harness.screen.actions.size)
+        assertEquals(1, harness.owner.confirmations.size)
+        assertFalse(harness.results().any { it.status == CallStatus.NOT_RUN })
+        assertTrue(harness.arrivals().isEmpty())
     }
 
     // Spec 22.5.1: a point holds 800 tokens and a run 3,000; what does not fit is left out whole and named.

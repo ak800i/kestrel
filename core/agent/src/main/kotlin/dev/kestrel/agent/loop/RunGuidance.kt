@@ -39,6 +39,16 @@ internal class RunGuidance(
         override fun toString(): String = "Part(text=${text.text.length}, references=${references.size})"
     }
 
+    /** A search's [text], redacted once, which shows [count] matches. */
+    class Found(val text: Redacted, val count: Int) {
+        override fun toString(): String = "Found(text=${text.text.length}, count=$count)"
+    }
+
+    /** A loaded file: its [name] as the index shows it and its [text], both redacted once by the run's redactor. */
+    class Loaded(val name: String, val text: Redacted) {
+        override fun toString(): String = "Loaded(name=${name.length}, text=${text.text.length})"
+    }
+
     // A file as it enters: its text, redacted once by the run's redactor.
     private class Entering(val file: InstructionFile, val text: String)
 
@@ -155,12 +165,14 @@ internal class RunGuidance(
 
     /**
      * [file] as `skill` loads it (spec 22.6.2): under its header, redacted once by the run's redactor, cut at the budget of
-     * a load with [GuidanceText.CUT_LINE]. The file counts as entered from now on, so that no scope adds it again.
+     * a load with [GuidanceText.CUT_LINE], and its name as the index shows it. The file counts as entered from now on, so
+     * that no scope adds it again.
      */
-    fun load(file: InstructionFile): Redacted {
+    fun load(file: InstructionFile): Loaded {
         entered += file.path
         loaded += file
-        return Redacted.kestrel(loading(file, redactor))
+        val text = Redacted.kestrel(loading(file, redactor))
+        return Loaded(shownName(file, redactor), text)
     }
 
     /**
@@ -168,7 +180,7 @@ internal class RunGuidance(
      * matcher folds them, best first, at most 10 within the search's budget, each as the index shows it ([entry]); null when
      * none match. Each number of matches is measured by a trial; only the matches shown are redacted by the run's redactor.
      */
-    fun search(query: String): Redacted? {
+    fun search(query: String): Found? {
         val words = Normalizer.words(query).toSet()
         if (words.isEmpty()) return null
         val matches = indexed().map { file -> file to (Normalizer.words(file.name + " " + file.description.orEmpty()).toSet() intersect words).size }
@@ -178,7 +190,7 @@ internal class RunGuidance(
             .map { it.first }
         fun text(shown: Int, with: Redactor) = (listOf(GuidanceText.INDEX_HEADER) + matches.take(shown).map { entry(it, full = true, with) }).joinToString("\n")
         val shown = (matches.size downTo 1).firstOrNull { GuidanceText.tokens(trial { with -> text(it, with) }) <= budgets.search } ?: return null
-        return Redacted.kestrel(text(shown, redactor))
+        return Found(Redacted.kestrel(text(shown, redactor)), shown)
     }
 
     /** The run's budget of loaded texts (spec 22.6.2). */
@@ -283,18 +295,25 @@ internal class RunGuidance(
         return text(full, shown, redactor)
     }
 
-    // An entry of the index, `- <name>: <description>` when [full], else `- <name>`. The description is redacted whole and
-    // then cut at 300 characters, so that no part of a secret across the cut is left readable.
+    // An entry of the index, `- <name>: <description>` when [full], else `- <name>`, on one line. The description is
+    // redacted whole and then cut at 300 characters, so that no part of a secret across the cut is left readable.
     private fun entry(file: InstructionFile, full: Boolean, with: Redactor): String {
-        val name = "- " + with.redact(file.name)
+        val name = "- " + shownName(file, with)
         if (!full) return name
-        val description = file.description?.let { ScreenText.cut(with.redact(it), GuidanceText.DESCRIPTION_LIMIT) } ?: GuidanceText.LEFT_OUT_DESCRIPTION
+        val description = file.description?.let { ScreenText.cut(with.redact(oneLine(it)), GuidanceText.DESCRIPTION_LIMIT) } ?: GuidanceText.LEFT_OUT_DESCRIPTION
         return "$name: $description"
     }
+
+    // A file's name as the index, a search and a load's line show it: on one line, redacted by [with].
+    private fun shownName(file: InstructionFile, with: Redactor): String = with.redact(oneLine(file.name))
+
+    // [text] with each line break as a space, so that an entry of the index or a search stays one line.
+    private fun oneLine(text: String): String = text.replace(LINE_BREAK, " ")
 
     override fun toString(): String = "RunGuidance(files=${files.size}, entered=${entered.size})"
 
     private companion object {
         const val MAX_MATCHES = 10
+        val LINE_BREAK = Regex("\r\n|[\r\n]")
     }
 }

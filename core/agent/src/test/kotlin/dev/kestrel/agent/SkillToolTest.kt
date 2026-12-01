@@ -81,7 +81,7 @@ class SkillToolTest {
         val vault = Vault()
         val guidance = RunGuidance(listOf(cut, unshown, loaded), GuidanceBudgets.DEFAULT.copy(search = 150), Redactor(vault), emptyList<LauncherApp>())
 
-        val found = guidance.search("cards")!!.text
+        val found = guidance.search("cards")!!.text.text
 
         assertTrue(found.contains("- alpha cards: xxxx"))
         assertFalse(found.contains("beta"))
@@ -89,8 +89,36 @@ class SkillToolTest {
         assertEquals(1, vault.values.size)
         assertTrue(guidance.loadTokens(loaded) > 0)
         assertEquals(1, vault.values.size)
-        assertFalse(guidance.load(loaded).text.contains("5556"))
+        assertFalse(guidance.load(loaded).text.text.contains("5556"))
         assertEquals(2, vault.values.size)
+    }
+
+    // Spec 22.6.2: a search counts the matches that it shows, and each match is one line, also when its description holds
+    // line breaks.
+    @Test
+    fun aSearchCountsItsMatchesAndShowsEachOnOneLine() {
+        val notes = FakeGuidance.file("notes", Applies.OnDemand, "Notes.\n", description = "Trips by train.\nTrips by plane.\r\nAnd by bus.")
+        val guidance = RunGuidance(listOf(notes, travel), GuidanceBudgets.DEFAULT, Redactor(Vault()), emptyList<LauncherApp>())
+
+        val found = guidance.search("trips")!!
+
+        assertEquals(2, found.count)
+        assertEquals(GuidanceText.INDEX_HEADER + "\n- notes: Trips by train. Trips by plane. And by bus.\n- travel: How the owner books trips.", found.text.text)
+    }
+
+    // Spec 22.6.2: a load's line names the file as the index and a search name it, redacted by the run's redactor.
+    @Test
+    fun aLoadsLineNamesTheFileRedactedAsTheIndexDoes() = runTest {
+        val name = "pay 4111 1111 1111 1111"
+        val pay = FakeGuidance.file(name, Applies.OnDemand, "Pay last.\n", description = "Payments.", path = "instructions/pay.instructions.md")
+        val harness = Harness(Screens.chats(), listOf(skill("name" to name), fail)).apply { guidance.files = listOf(pay) }
+
+        harness.run("Book a trip")
+
+        assertTrue(harness.requestText(0).contains("- pay [CARD_1]: Payments."))
+        val line = harness.results().first().line!!
+        assertTrue(line.startsWith("Result (step 1): loaded the owner's instructions \"pay [CARD_1]\".\n"))
+        assertFalse(line.contains("4111"))
     }
 
     // Spec 22.6.2: a run holds at most 12,000 tokens of loaded texts, and a file past 5,000 tokens is cut with a line.

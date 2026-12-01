@@ -19,28 +19,30 @@ internal class SkillSteps(private val run: TaskRun) {
     // Each loaded file's newest load, by its path.
     private val loads = mutableMapOf<String, Load>()
 
-    fun step(call: AgentCall.Skill): Done {
-        val step = run.replies
-        call.query?.let { return search(call, it, step) }
-        val name = call.name ?: return failed(call, step, NO_NAME)
+    fun step(call: AgentCall.Skill): Done = when (call) {
+        is AgentCall.Skill.Search -> search(call, run.replies)
+        is AgentCall.Skill.Load -> load(call, run.replies)
+    }
+
+    private fun load(call: AgentCall.Skill.Load, step: Int): Done {
         if (call.file != null) return failed(call, step, NO_FILES)
-        val file = run.guidance.named(name) ?: return failed(call, step, NO_SUCH_NAME)
+        val file = run.guidance.named(call.name) ?: return failed(call, step, NO_SUCH_NAME)
         loads[file.path]?.takeIf { run.conversation.holdsStep(it.step) }?.let { return failed(call, step, "Already loaded at step ${it.step}.") }
         if (run.guidance.inContext(file, run.conversation::holdsStep)) return failed(call, step, IN_CONTEXT)
         val held = loads.values.filter { run.conversation.holdsStep(it.step) }.sumOf { it.tokens }
         val tokens = run.guidance.loadTokens(file)
         if (held + tokens > run.guidance.loadedBudget) return failed(call, step, FULL)
-        val text = run.guidance.load(file)
+        val loaded = run.guidance.load(file)
         loads[file.path] = Load(step, tokens)
-        val result = "loaded the owner's instructions ${ScreenText.quoteWhole(file.name)}."
-        return Done(call.tool, Outcome.DataOk(1), result = result, extra = text, summary = StepResult.line(step, result), progress = true)
+        val result = "loaded the owner's instructions ${ScreenText.quoteWhole(loaded.name)}."
+        return Done(call.tool, Outcome.DataOk(1), result = result, extra = loaded.text, summary = StepResult.line(step, result), progress = true)
     }
 
-    private fun search(call: AgentCall.Skill, query: String, step: Int): Done {
-        val found = run.guidance.search(query) ?: return Done(call.tool, Outcome.DataEmpty, result = NOTHING_FOUND, summary = StepResult.line(step, NOTHING_FOUND))
-        val count = found.text.lines().size - 1
+    private fun search(call: AgentCall.Skill.Search, step: Int): Done {
+        val found = run.guidance.search(call.query) ?: return Done(call.tool, Outcome.DataEmpty, result = NOTHING_FOUND, summary = StepResult.line(step, NOTHING_FOUND))
+        val count = found.count
         val result = "found $count instructions file${if (count == 1) "" else "s"} for the query."
-        return Done(call.tool, Outcome.DataOk(count), result = result, data = found, summary = StepResult.line(step, result))
+        return Done(call.tool, Outcome.DataOk(count), result = result, data = found.text, summary = StepResult.line(step, result))
     }
 
     private fun failed(call: AgentCall.Skill, step: Int, reason: String) =
@@ -49,7 +51,7 @@ internal class SkillSteps(private val run: TaskRun) {
     override fun toString(): String = "SkillSteps(loads=${loads.size})"
 
     private companion object {
-        const val NO_NAME = "Give skill a name or a query."
+
         const val NO_FILES = "An instructions file has no other files to load."
         const val NO_SUCH_NAME = "Kestrel has no instructions file with that name; use skill with a query to find one."
         const val IN_CONTEXT = "Already in the context."

@@ -69,8 +69,9 @@ class Step(
  * (tokens, with room for the reply) would be passed, the oldest shrunk steps go and one line says how many (D32 item 10).
  * The loop sets [budget] before each request to the window of the model that gets it, so that a switch of models
  * changes it (D7).
- * An owner's message while the goal acts (design 7.3 of sub-project 7) is a user message after the last step, which
- * never changes and is never left out, so it only appends to what the caches hold.
+ * An owner's message while the goal acts (design 7.3 of sub-project 7), and Kestrel's message with the owner's
+ * instructions that arrived after his steering or with the screen after a pause (spec 22.5.3; plan 8C), are user
+ * messages after the last step, which never change and are never left out, so they only append to what the caches hold.
  * Every text in here is [Redacted] or an [Observation], which the observation builder redacted, so nothing is redacted
  * twice (D17).
  */
@@ -153,9 +154,10 @@ class Conversation(
     fun addOwnerMessage(number: Int, message: Redacted) = addMessage(number, message)
 
     /**
-     * Kestrel's [message] of the owner's instructions after step [number], which arrived with the screen after a pause
-     * (spec 22.5.3; plan 8C), in a user message of its own. As an owner's message, it never shrinks and the budget of a
-     * local model never leaves it out, so the model has the instructions for the rest of the run.
+     * Kestrel's [message] of the owner's instructions after step [number], which arrived after the owner's steering or with
+     * the screen after a pause (spec 22.5.3; plan 8C), in a user message of its own. As an owner's message, it never
+     * shrinks and the budget of a local model never leaves it out, so the model has the instructions for the rest of the
+     * run.
      */
     fun addGuidance(number: Int, message: Redacted) = addMessage(number, message)
 
@@ -257,7 +259,7 @@ class Conversation(
         if (reply == null) {
             val observation = entry.observation
             val body = when {
-                // An owner's message (design 7.3 of sub-project 7).
+                // An owner's message (design 7.3 of sub-project 7), or Kestrel's message with the owner's instructions (plan 8C).
                 observation == null -> entry.note!!.text
                 entry.state == State.SHRUNK -> entry.summary!!.text
                 entry.state == State.EARLIER -> listOfNotNull(entry.note?.text, observation.earlier()).joinToString("\n")
@@ -292,7 +294,7 @@ class Conversation(
     }
 
     // Removes the oldest step of the stable region after the first observation, whole (D32 items 8 and 10); an owner's
-    // message stays (design 7.3 of sub-project 7).
+    // message and Kestrel's message with the owner's instructions stay (design 7.3 of sub-project 7; plan 8C).
     private fun leaveOutOldest(): Boolean {
         val oldest = (1 until boundary()).firstOrNull { entries[it].reply != null || entries[it].observation != null } ?: return false
         entries.removeAt(oldest)

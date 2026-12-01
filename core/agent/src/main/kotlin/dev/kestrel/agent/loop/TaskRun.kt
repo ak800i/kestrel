@@ -95,8 +95,9 @@ internal class Ended(
  * whether it made progress when the step decides that itself ([progress]); the rule that its call broke when the run
  * refused the call after all ([fault], which makes it an invalid tool call); whether it ran at all ([executed] is
  * false when a pause withdrew it); whether a data tool that worked changed nothing ([unchanged]), so that the ledger names
- * nothing; and whether the step counts for progress at all ([counted]: `update_checklist` neither makes progress nor counts
- * as a step without progress, design 7.2 of sub-project 7).
+ * nothing; whether the step counts for progress at all ([counted]: `update_checklist` neither makes progress nor counts
+ * as a step without progress, design 7.2 of sub-project 7); and the gate that [held] the call before its kind's first
+ * run (spec 22.5.3; plan 8C), when the call did not run for that.
  */
 internal class Done(
     val tool: String,
@@ -118,6 +119,7 @@ internal class Done(
     val executed: Boolean = true,
     val unchanged: Boolean = false,
     val counted: Boolean = true,
+    val held: Held? = null,
 ) {
     /** Whether the step failed: its action failed, was refused or failed its check, or its call was not valid. */
     val failed: Boolean get() = outcome is Outcome.Failed || outcome is Outcome.Refused || outcome is Outcome.CheckFailed || invalid
@@ -129,6 +131,14 @@ internal class Done(
     val items: Int get() = (outcome as? Outcome.DataOk)?.count ?: 0
 }
 
+/**
+ * The gate before a tool kind's first call (spec 22.5.3; plan 8C): the call of [kind] did not run, and [part] is the
+ * owner's instructions for it that the run had not shown.
+ */
+internal class Held(val kind: TaskScope, val part: RunGuidance.Part) {
+    override fun toString(): String = "Held(kind=${kind.wire}, part=$part)"
+}
+
 /** What the safety check lets a step do (design D13 and D14). */
 internal sealed interface Clearance {
     /**
@@ -137,7 +147,7 @@ internal sealed interface Clearance {
      */
     data class Go(val category: Category, val confirmation: Confirmation?, val covered: Boolean = false) : Clearance
 
-    /** The step ends with [done] (a refusal or a hand-over that the owner finished). */
+    /** The step ends with [done]: a refusal, a hand-over that the owner finished, or a call that the gate held ([Done.held]). */
     data class Stop(val done: Done) : Clearance
 
     /** A pause withdrew the question: observe again and decide again (D2). */
@@ -206,6 +216,10 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
 
     /** The owner's instructions in this run (spec 22.5; plan 8C), from the command's pin; set first, at the run's start. */
     lateinit var guidance: RunGuidance
+
+    // Whether the gate before a tool kind holds calls: only the model's, from its first step on; a routine's replay before
+    // it runs the owner's recorded steps, which no model chose (spec 22.5.3).
+    private var gating = false
     lateinit var observation: Observation
     lateinit var snapshot: ScreenSnapshot
     var replies = 0
@@ -285,6 +299,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
             observation = observe(fresh(), last = null, targetKey = null)
         }
         ports.model.model.lightweight.unusable?.let { throw Ended(EndReason.MODEL_UNUSABLE, it) }
+        gating = true
         val model = ports.model.model
         // Spec 22.5.3: the app in front of the run's own first checked observation, after a routine's replay too.
         val front = ScreenTree.frontWindow(snapshot)?.packageName
@@ -370,12 +385,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         val signature = observation.signature
         val started = ports.clock.elapsedMillis()
         events.calling(reply.callId, reply.name, replies, ofResponse = true, others = reply.notRun)
-        val kind = TaskScope.ofTool(reply.name) ?: (reply.arguments["category"] as? JsonPrimitive)?.content
-            ?.let { wire -> Category.entries.firstOrNull { it.wire == wire } }?.let(TaskScope::ofCategory)
-        kind?.let(guidance::beforeCall)?.let { gate ->
-            notYet(message, reply, kind, gate, started)
-            return
-        }
+
         val target = when (val call = reply.call) {
             is AgentCall.Tap -> observation.table.entry(call.target)
             is AgentCall.LongPress -> observation.table.entry(call.target)
@@ -386,7 +396,13 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
             else -> null
         }
         path.started(reply.name, typed(reply.call), (reply.call as? AgentCall.TypeText)?.let { field(target) })
-        val done = execute(reply.call)
+        // Spec 22.5.3: a data tool's kind is held here; an action's kind, which the safety check rates, in [decide].
+        val done = TaskScope.ofTool(reply.name)?.let(::held)?.let { Done(reply.name, held = it, executed = false) } ?: execute(reply.call)
+        done.held?.let { held ->
+            path.ended()
+            notYet(message, reply, held, started)
+            return
+        }
         path.acted(done.outcome)
         done.fault?.let(path::broke)
         path.ended()
@@ -447,15 +463,18 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     // guidance, and the model calls again with it in view; the call counts neither as progress nor as a step without
     // progress, as update_checklist does not, and its reply's other calls are not run. The step has no observation, so
     // its result never shrinks.
-    private suspend fun notYet(message: ChatMessage.Assistant, reply: Reply.Act, kind: TaskScope, gate: RunGuidance.Part, started: Long) {
-        val summary = StepResult.line(replies, GuidanceText.notYet(kind))
-        val line = summary + "\n" + gate.text.text
+    private suspend fun notYet(message: ChatMessage.Assistant, reply: Reply.Act, held: Held, started: Long) {
+        val summary = StepResult.line(replies, GuidanceText.notYet(held.kind))
+        val line = summary + "\n" + held.part.text.text
         conversation.add(Step(replies, message, listOf(ResultText(reply.callId, reply.name, Redacted.kestrel(line))) + reply.notRun, summary = Redacted.kestrel(summary)))
         pendingPrompt = line
         events.resultSent(CallStatus.NOT_RUN, line, null, screenshot = null, actionMillis = ports.clock.elapsedMillis() - started)
-        arrived(gate, step = replies)
-        log(TaskLog.Kind.ACTION, "${reply.name}: not run yet, the owner's instructions for ${kind.wire} came first")
+        arrived(held.part, step = replies)
+        log(TaskLog.Kind.ACTION, "${reply.name}: not run yet, the owner's instructions for ${held.kind.wire} came first")
     }
+
+    // The gate before the model's first call of [kind] (spec 22.5.3): its guidance that the run has not shown, or null.
+    private fun held(kind: TaskScope): Held? = if (gating) guidance.beforeCall(kind)?.let { Held(kind, it) } else null
 
     // Guidance that arrived after this step: the run's guidance records where it is held (spec 22.6.2), in the result of
     // [step] or, when null, in a message that every request holds; the transcript records its event.
@@ -763,8 +782,11 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     }
 
     /** The safety check of one proposal (D13), logged with the decision before test mode and the final one (D25, D27). */
-    suspend fun assess(proposal: Proposal, screen: ScreenSnapshot): Assessment {
-        val assessment = SafetyCheck.assess(proposal, screen, safety, settings.safety, settings.environment)
+    suspend fun assess(proposal: Proposal, screen: ScreenSnapshot): Assessment =
+        SafetyCheck.assess(proposal, screen, safety, settings.safety, settings.environment).also { noted(proposal, it) }
+
+    // The safety check's [assessment] of [proposal] in the activity log and the count of test mode (D25, D27).
+    private suspend fun noted(proposal: Proposal, assessment: Assessment) {
         val before = assessment.beforeTestMode
         if (before == Decision.Run && assessment.category in WATCHED) beforeTestMode++
         log(
@@ -772,7 +794,6 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
             "${proposal.tool}: category=${assessment.category.wire} sources=${assessment.sources.sorted()} " +
                 "beforeTestMode=${kind(before)} decision=${kind(assessment.decision)}",
         )
-        return assessment
     }
 
     // The Cc and Bcc expanders that the task tapped, each only once (D14).
@@ -780,7 +801,11 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
 
     /** The safety check and its question or hand-over; a confirmation that the owner declines ends the task (D13, D14). */
     suspend fun decide(proposal: Proposal, screen: ScreenSnapshot, tool: String, target: TableEntry?): Clearance {
-        val assessment = assess(proposal, screen)
+        val assessment = SafetyCheck.assess(proposal, screen, safety, settings.safety, settings.environment)
+        // Spec 22.5.3: the gate keys on the category that the check rates, whatever the model declared, so the owner's
+        // instructions for sending, calling or deleting come before the decision; a held call is decided on its next call.
+        TaskScope.ofCategory(assessment.category)?.let(::held)?.let { return Clearance.Stop(Done(tool, held = it, executed = false)) }
+        noted(proposal, assessment)
         path.decided(assessment.decision)
         return when (val decision = assessment.decision) {
             Decision.Run -> {

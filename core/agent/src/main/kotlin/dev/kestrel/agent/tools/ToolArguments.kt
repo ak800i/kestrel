@@ -299,9 +299,14 @@ object ToolArguments {
         val query = r.optionalString("query", Tools.QUERY_LIMIT)
         val name = r.optionalString("name", Tools.NAME_LIMIT)
         val file = r.optionalString("file", Tools.NAME_LIMIT)
-        if ((query == null) == (name == null)) r.bad("Give skill a query or a name, not both.", CallRule.QUERY_OR_NAME, "query")
-        if (file != null && name == null) r.bad("Give skill a file only with a name.", CallRule.QUERY_OR_NAME, "file")
-        return AgentCall.Skill(query, name, file)
+        return when {
+            name != null && query == null -> AgentCall.Skill.Load(name, file)
+            query != null && name == null -> {
+                if (file != null) r.bad("Give skill a file only with a name.", CallRule.QUERY_OR_NAME, "file")
+                AgentCall.Skill.Search(query)
+            }
+            else -> r.bad("Give skill a query or a name, not both.", CallRule.QUERY_OR_NAME, "query")
+        }
     }
 
     private fun isoDay(r: Reader, name: String): LocalDate? {

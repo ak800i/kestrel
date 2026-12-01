@@ -259,8 +259,9 @@ class ToolArgumentsTest {
     // Spec 22.6.2 (plan 8C): skill takes a query or a name, and a file only with a name.
     @Test
     fun skillTakesAQueryOrANameAndAFileOnlyWithAName() {
-        assertEquals(AgentCall.Skill("trips", null, null), valid("skill", """{"query": "trips"}"""))
-        assertEquals(AgentCall.Skill(null, "travel", "notes.md"), valid("skill", """{"name": "travel", "file": "notes.md"}"""))
+        assertEquals(AgentCall.Skill.Search("trips"), valid("skill", """{"query": "trips"}"""))
+        assertEquals(AgentCall.Skill.Load("travel", "notes.md"), valid("skill", """{"name": "travel", "file": "notes.md"}"""))
+        assertEquals(AgentCall.Skill.Load("travel", null), valid("skill", """{"name": "travel"}"""))
         assertEquals(CallFault(CallRule.QUERY_OR_NAME, "query"), fault("skill", """{"query": "trips", "name": "travel"}"""))
         assertEquals(CallFault(CallRule.QUERY_OR_NAME, "query"), fault("skill", """{}"""))
         assertEquals(CallFault(CallRule.QUERY_OR_NAME, "file"), fault("skill", """{"query": "trips", "file": "notes.md"}"""))
