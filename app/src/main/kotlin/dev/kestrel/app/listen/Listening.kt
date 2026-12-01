@@ -87,6 +87,9 @@ internal interface FeedbackBar {
 
     /** A kept text fades from now on. */
     fun release()
+
+    /** The text, also a kept one, leaves the bar at once, as words that may no longer show must (section 13.5). */
+    fun hide()
 }
 
 /** A mode that Kestrel stored, with the wall-clock times of [ListeningSetting]; a time is null when it is not known. */

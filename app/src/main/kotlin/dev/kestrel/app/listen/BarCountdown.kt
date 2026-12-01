@@ -24,8 +24,8 @@ internal class BarCountdown(
      * the part of a second that is left first, so that each number shows while it is true. The first text takes the bar
      * from [from], or from whoever shows a text when [from] is null; each later one only from [owner] itself or [from],
      * so that a text that someone else showed since stops the countdown for good. Before each text, [shows] says whether
-     * it may still show; once it says no, the countdown lets the bar go and calls [hidden]. The last text stays until
-     * [stop].
+     * it may still show; once it says no, the countdown takes its text off the bar at once and calls [hidden]. The last
+     * text stays until [stop] or [withdraw].
      */
     fun start(
         owner: BarOwner,
@@ -42,7 +42,7 @@ internal class BarCountdown(
             var wait = millis - (first - 1) * SECOND_MILLIS
             for (left in first downTo 1) {
                 if (!shows()) {
-                    bar.release(owner)
+                    bar.withdraw(owner)
                     hidden()
                     return@launch
                 }
@@ -60,11 +60,20 @@ internal class BarCountdown(
     }
 
     /** Stops the countdown, if one ran, and lets its text fade; a text that someone else showed since stays. */
-    fun stop() {
+    fun stop() = end(bar::release)
+
+    /**
+     * Stops the countdown, if one ran, and takes its text off the bar at once, as words that may no longer show must
+     * leave; a text that someone else showed since stays.
+     */
+    fun withdraw() = end(bar::withdraw)
+
+    // Stops the countdown, if one ran, and lets its owner's text go by [leave].
+    private fun end(leave: (BarOwner) -> Unit) {
         val running = ticker ?: return
         ticker = null
         running.cancel()
-        owner?.let(bar::release)
+        owner?.let(leave)
         owner = null
     }
 

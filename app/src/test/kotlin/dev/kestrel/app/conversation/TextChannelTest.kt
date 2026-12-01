@@ -273,6 +273,8 @@ class TextChannelTest {
 
         override fun release() {}
 
+        override fun hide() {}
+
         override suspend fun card(card: OwnerCard): ScreenTap? {
             cards += card
             answer = CompletableDeferred()

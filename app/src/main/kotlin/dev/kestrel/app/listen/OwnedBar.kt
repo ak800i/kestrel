@@ -88,6 +88,21 @@ internal class OwnedBar(
     }
 
     /**
+     * Takes [owner]'s text off the bar at once, if the bar still shows it, as words that may no longer show must leave
+     * (section 13.5); another owner's text stays. The bar is then free, so the newest progress may show at once.
+     */
+    fun withdraw(owner: BarOwner) {
+        synchronized(lock) {
+            if (this.owner != owner) return
+            this.owner = null
+            kept = false
+            shownAt = null
+            bar.hide()
+            flush()
+        }
+    }
+
+    /**
      * Shows a goal's [text] once no other owner's text holds the bar; a newer progress replaces one that still waits,
      * and null drops it, because its goal has ended or asks (review L1 of plan 7F). A line that already shows fades by
      * itself.

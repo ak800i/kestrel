@@ -49,7 +49,7 @@ internal class OfferDisplay(
     /**
      * Counts the offer's seconds down on the bar from the time left that the rules computed from its deadline, so that
      * the bar never shows more time than the timer has; every text of the offer starts the countdown again. Once the words
-     * may no longer show, the countdown lets the bar go and reports it.
+     * may no longer show, the countdown takes them off the bar at once and reports it.
      */
     fun countDown(shown: Feedback.Offer) {
         val number = shown.offer.number
@@ -64,12 +64,13 @@ internal class OfferDisplay(
         )
     }
 
-    // Offer number [offer]'s card goes, and its countdown stops and lets its words leave the bar.
+    // Offer number [offer]'s card goes, and its countdown stops and takes its words off the bar at once: an offer's words
+    // never linger once it no longer stands (section 22.7.2).
     private fun hide(offer: Int) {
         cards.end(offer)
         if (counting != offer) return
         counting = null
-        countdown.stop()
+        countdown.withdraw()
     }
 
     // An unknown focus fails closed, as it does for the rules' exclusions.

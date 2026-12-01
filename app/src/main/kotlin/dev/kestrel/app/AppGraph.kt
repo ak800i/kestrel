@@ -543,6 +543,10 @@ class AppGraph(context: Context) {
                 override fun release() {
                     scope.launch(Dispatchers.Main) { screen.value?.releaseFeedback() }
                 }
+
+                override fun hide() {
+                    scope.launch(Dispatchers.Main) { screen.value?.hideFeedback() }
+                }
             },
             scope,
             SystemClock::uptimeMillis,

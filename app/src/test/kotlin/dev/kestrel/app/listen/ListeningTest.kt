@@ -92,17 +92,24 @@ class ListeningTest {
     private val offerCards = RecordingOffers()
     private val notes = mutableListOf<OfferNote>()
 
-    // The texts that the bar keeps until they are released, and how often a kept text was released.
+    // The texts that the bar keeps until they are released, how often a kept text was released, and the text that the bar
+    // shows now: a text that is released still shows until it fades, and one that is hidden leaves at once.
     private val kept = mutableListOf<String>()
     private var releases = 0
+    private var onBar: String? = null
     private val bar = object : FeedbackBar {
         override fun show(text: String, keep: Boolean) {
             shown += text
+            onBar = text
             if (keep) kept += text
         }
 
         override fun release() {
             releases++
+        }
+
+        override fun hide() {
+            onBar = null
         }
     }
     private val runner = FakeRunner()
@@ -1256,7 +1263,8 @@ class ListeningTest {
     }
 
     // Design spec, section 22.7.2: the rules alone decide whether the offer stands. When the countdown finds that the
-    // offer's words may no longer show, it lets the bar go and reports it, and the rules end the offer, its card with it.
+    // offer's words may no longer show, they leave the bar at once, the countdown reports it, and the rules end the offer,
+    // its card with it.
     @Test
     fun anOfferWhoseWordsCanNoLongerShowEndsInTheRules() = runTest {
         val listening = listeningWithSession()
@@ -1266,17 +1274,37 @@ class ListeningTest {
         listening.send(Event.Heard(phrase, named = false))
         runCurrent()
         assertEquals(listOf(1 to phrase), offerCards.shown)
-        val released = releases
 
         runner.focus = null
         advanceTimeBy(1_000)
         runCurrent()
 
         assertFalse(OfferTexts.bar(OfferBar.ASK, phrase, 7) in shown)
-        assertTrue(releases > released)
+        assertNull(onBar)
         assertNull(listening.state.value.offer)
         assertEquals(listOf(1), offerCards.ended)
         assertEquals(listOf(OfferNote.SHOWN, OfferNote.ENDED), notes)
+    }
+
+    // Design spec, sections 13.5 and 22.7.2: a field that becomes a password field while the offer stands ends it at the
+    // next settled screen, and the bar drops the offer's words in that same step instead of letting them fade.
+    @Test
+    fun aFieldThatBecomesPrivateInputEndsTheOfferAndItsWordsLeaveTheBarAtOnce() = runTest {
+        val listening = listeningWithSession()
+        listening.send(Event.Apps(InstalledApps(listOf(Named("Gmail")), WorkProfile.ABSENT)))
+        runner.action = { CommandResult(Outcome.IGNORED) }
+        val phrase = "Open Gmail and find emails from Turkish Airlines"
+        listening.send(Event.Heard(phrase, named = false))
+        runCurrent()
+        assertEquals(OfferTexts.bar(OfferBar.ASK, phrase, 8), onBar)
+
+        runner.focus = InputFocus(privateInput = SensitiveKind.PASSWORD)
+        listening.send(Event.ScreenSettled)
+        runCurrent()
+
+        assertNull(listening.state.value.offer)
+        assertEquals(listOf(1), offerCards.ended)
+        assertNull(onBar)
     }
 
     // Design spec, section 22.7.2: when the card cannot show, because private input has the focus by the time that it

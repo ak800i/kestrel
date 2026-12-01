@@ -14,6 +14,7 @@ import org.junit.Test
 class OwnedBarTest {
     private val shown = mutableListOf<Pair<String, Boolean>>()
     private var releases = 0
+    private var hides = 0
 
     private fun TestScope.bar() = OwnedBar(
         object : FeedbackBar {
@@ -23,6 +24,10 @@ class OwnedBarTest {
 
             override fun release() {
                 releases++
+            }
+
+            override fun hide() {
+                hides++
             }
         },
         backgroundScope,
@@ -95,6 +100,27 @@ class OwnedBarTest {
 
         assertEquals(listOf("Done." to false, "Step 1" to false), shown)
     }
+
+    // Design spec, sections 13.5 and 22.7.2: an offer's words leave the bar at once when its owner withdraws them, and not
+    // when another owner tries; the bar is then free, so a waiting progress shows at once.
+    @Test
+    fun onlyItsOwnerWithdrawsATextAndItLeavesTheBarAtOnce() = runTest {
+        val bar = bar()
+        bar.show("Ask Kestrel? 8", keep = true, owner = BarOwner.Offer(1))
+        bar.progress("Step 1")
+        bar.withdraw(BarOwner.Offer(2))
+        bar.withdraw(BarOwner.Other)
+        runCurrent()
+        assertEquals(0, hides)
+
+        bar.withdraw(BarOwner.Offer(1))
+        runCurrent()
+
+        assertEquals(1, hides)
+        assertEquals(0, releases)
+        assertEquals(listOf("Ask Kestrel? 8" to true, "Step 1" to false), shown)
+    }
+
     // Review L1 of plan 7F: a progress line that waits for the bar never shows once its goal has ended.
     @Test
     fun aWaitingProgressIsDroppedWhenItsGoalEnds() = runTest {
