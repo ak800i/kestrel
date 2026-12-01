@@ -9,8 +9,9 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.platform.LocalView
 
 /**
- * Design 12.2 of sub-project 7: a window of Kestrel's conversation screen drops a touch that passed through another app's
- * window over it, and from Android 14 only accessibility tools may act on its views, which inherit this from [root].
+ * Design 12.2 of sub-project 7: a window of Kestrel's conversation screen, and of its Customizations screen (spec 22.3.7),
+ * drops a touch that passed through another app's window over it, and from Android 14 only accessibility tools may act on
+ * its views, which inherit this from [root].
  */
 internal object ScreenGuard {
     fun guard(root: View) {
@@ -19,9 +20,10 @@ internal object ScreenGuard {
     }
 
     /**
-     * Spec 22.2.4 and D35: the conversation screen's [window] shows screen text and the owner's words, so Android keeps it
-     * out of screenshots, screen recordings, casting and the picture in the recent apps (`FLAG_SECURE`, B79). Its dialogs
-     * and menus inherit the flag (Compose's `SecureFlagPolicy.Inherit`).
+     * Spec 22.2.4 and D35: the conversation screen's [window] shows screen text and the owner's words, and the
+     * Customizations screen's (spec 22.3.7) the owner's files, so Android keeps each out of screenshots, screen
+     * recordings, casting and the picture in the recent apps (`FLAG_SECURE`, B79). Their dialogs and menus inherit the
+     * flag (Compose's `SecureFlagPolicy.Inherit`), and [GuardWindow] guards each.
      */
     fun secure(window: Window) {
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)

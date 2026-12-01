@@ -1,5 +1,6 @@
 package dev.kestrel.app.customization.screen
 
+import dev.kestrel.app.customization.transfer.ShareCache
 import dev.kestrel.customization.format.Layout
 import dev.kestrel.customization.format.PathCheck
 import dev.kestrel.customization.store.CandidateRef
@@ -14,6 +15,7 @@ import dev.kestrel.customization.store.StoreView
 import dev.kestrel.customization.transfer.ExportPlan
 import dev.kestrel.customization.transfer.ImportRead
 import dev.kestrel.customization.transfer.ZipExport
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -34,6 +36,29 @@ internal sealed interface OpenPart {
     data object NewFile : OpenPart
 }
 
+/** The editor's text of a file that the owner has not saved yet: its [path] and [text]. toString prints only lengths. */
+internal data class Draft(val path: String, val text: String) {
+    override fun toString(): String = "Draft(text=${text.length} chars)"
+}
+
+/** Whose edit a [Draft] is: item [item]'s (null for a new file) against its approved revision [base] that the editor showed. */
+internal data class DraftKey(val item: String?, val base: String?) {
+    override fun toString(): String = "DraftKey(new=${item == null})"
+}
+
+/** What the screen notes in Kestrel's activity log. */
+internal enum class CustomizationNote {
+    /** "Delete all customizations" deleted every row but could not erase the store's key, which the next write erases. */
+    KEY_NOT_ERASED,
+}
+
+/** Where the screen records what it cannot show: a failure that it handled, by its classes only, and its notes. */
+internal interface CustomizationsLog {
+    fun failure(error: Throwable)
+
+    fun note(note: CustomizationNote)
+}
+
 /** One group of the review (spec 22.3.4): an import's pending candidates, as the list showed them. */
 internal class ReviewGroup(val importId: String?, val title: String, val candidates: List<CandidateSummary>) {
     override fun toString(): String = "ReviewGroup(candidates=${candidates.size})"
@@ -45,25 +70,55 @@ internal data class CustomizationsState(
     val groups: List<ReviewGroup> = emptyList(),
     val open: OpenPart? = null,
     val message: String? = null,
+    val drafts: Map<DraftKey, Draft> = emptyMap(),
 ) {
     override fun toString(): String =
-        "CustomizationsState(tab=$tab, items=${view?.items?.size}, groups=${groups.size}, open=${open?.javaClass?.simpleName}, message=${message != null})"
+        "CustomizationsState(tab=$tab, items=${view?.items?.size}, groups=${groups.size}, open=${open?.javaClass?.simpleName}, " +
+            "message=${message != null}, drafts=${drafts.size})"
 }
 
 /**
  * The Customizations screen's logic (spec 22.3.4, 22.3.7 and 22.3.8; plan 8C), without Android. Every change goes to
  * [store] with what the screen showed (a candidate's ref, an item's approved revision), so that the store's compare and
  * set decides; after each one the screen reads the store again. An approval that the store refused shows the candidate
- * again, against the item's approved revision now. The transfers' Android parts are the callers' ([export], [share]).
+ * again, against the item's approved revision now. The editor's unsaved text is kept per file and revision ([drafts]),
+ * so that going back to the list loses no edit; a draft goes when it is saved, or once its revision is no longer the
+ * approved one. The transfers' Android parts are the callers' ([export], [share]); the share's zips that wait are
+ * [shares]'. Every action runs through [guarded], which logs a failure to [log] and says it.
  */
-internal class CustomizationsModel(private val store: CustomizationStore) {
+internal class CustomizationsModel(
+    private val store: CustomizationStore,
+    private val shares: ShareCache,
+    private val log: CustomizationsLog,
+) {
     private val mutable = MutableStateFlow(CustomizationsState())
     val state: StateFlow<CustomizationsState> = mutable.asStateFlow()
 
+    /** Runs [action]; a failure of it is logged by its classes and the screen says that it could not finish. */
+    suspend fun guarded(action: suspend CustomizationsModel.() -> Unit) {
+        try {
+            action()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            log.failure(e)
+            say(CustomizationTexts.FAILED)
+        }
+    }
+
     suspend fun refresh() {
         val view = store.view()
-        mutable.update { it.copy(view = view, groups = groups(view)) }
+        mutable.update { state ->
+            state.copy(
+                view = view,
+                groups = groups(view),
+                drafts = state.drafts.filterKeys { key -> key.item == null || view.items.any { it.id == key.item && it.approved == key.base } },
+            )
+        }
     }
+
+    /** The editor's text for [key] as the owner typed it. */
+    fun edit(key: DraftKey, draft: Draft) = mutable.update { it.copy(drafts = it.drafts + (key to draft)) }
 
     fun select(tab: CustomizationsTab) = mutable.update { it.copy(tab = tab, open = null) }
 
@@ -94,7 +149,10 @@ internal class CustomizationsModel(private val store: CustomizationStore) {
         }
     }
 
-    suspend fun save(edit: OwnEdit) = changed(store.save(edit)) { done -> openItem(done.item) }
+    suspend fun save(edit: OwnEdit) = changed(store.save(edit)) { done ->
+        mutable.update { it.copy(drafts = it.drafts - DraftKey(edit.item, edit.base)) }
+        openItem(done.item)
+    }
 
     suspend fun undo(item: String, approved: String) = changed(store.undo(item, approved), again = { openItem(item) }) { done -> openItem(done.item) }
 
@@ -162,10 +220,16 @@ internal class CustomizationsModel(private val store: CustomizationStore) {
         }
     }
 
-    /** "Delete all customizations" (spec 22.3.8), which the screen asked about once. */
+    /**
+     * "Delete all customizations" (spec 22.3.8), which the screen asked about once: the store, the share's zips that wait,
+     * which are plain copies, and the unsaved edits. A key that the store could not erase is noted, as "Delete history"
+     * notes it (design 9.7 of sub-project 7); the next write erases it.
+     */
     suspend fun deleteAll() {
-        store.deleteAll()
-        close()
+        val erased = store.deleteAll()
+        shares.clear()
+        if (!erased) log.note(CustomizationNote.KEY_NOT_ERASED)
+        mutable.update { it.copy(open = null, drafts = emptyMap()) }
         refresh()
         say(CustomizationTexts.DELETED_ALL)
     }

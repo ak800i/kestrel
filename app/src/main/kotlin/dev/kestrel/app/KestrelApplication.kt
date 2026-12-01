@@ -37,7 +37,7 @@ open class KestrelApplication : Application() {
         // Kestrel creates the folder for its models itself: on Android 17 it can read a folder that adb creates only
         // after a chmod (design spec, section 8.10).
         graph.scope.launch { graph.models.root.mkdirs() }
-        // A share's zip that its share sheet did not take back goes after an hour (spec 22.3.8; plan 8C).
+        // A share's zip that an earlier process left, when its share sheet did not return, goes after its hour (spec 22.3.8; plan 8C).
         graph.scope.launch { graph.customizationShares.sweep() }
     }
 

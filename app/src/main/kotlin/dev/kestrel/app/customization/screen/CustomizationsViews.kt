@@ -1,5 +1,6 @@
 package dev.kestrel.app.customization.screen
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -31,6 +32,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import dev.kestrel.app.R
+import dev.kestrel.app.conversation.screen.GuardWindow
 import dev.kestrel.customization.format.Layout
 import dev.kestrel.customization.review.DiffKind
 import dev.kestrel.customization.store.CandidateRef
@@ -46,6 +48,7 @@ internal class CustomizationsActions(
     val newFile: () -> Unit,
     val close: () -> Unit,
     val dismiss: () -> Unit,
+    val edit: (DraftKey, Draft) -> Unit,
     val save: (OwnEdit) -> Unit,
     val undo: (item: String, approved: String) -> Unit,
     val delete: (item: String, approved: String?) -> Unit,
@@ -63,10 +66,12 @@ internal class CustomizationsActions(
 /**
  * The Customizations screen (spec 22.3.7): "Import" and "Export" above the tabs Instructions and Review (the Memory and
  * Skills tabs arrive with their domains, the folder's line with plan 8D), the open item or candidate over its list, and
- * the last message. A file's text shows as source in a monospace font; Task 15 adds its rendered view.
+ * the last message. A file's text shows as source in a monospace font; Task 15 adds its rendered view. Back over an open
+ * file returns to the list, as Back over a past conversation does on the conversation screen; its unsaved edit stays.
  */
 @Composable
 internal fun CustomizationsApp(state: CustomizationsState, actions: CustomizationsActions) {
+    BackHandler(enabled = state.open != null, onBack = actions.close)
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = actions.back) { Text(stringResource(R.string.customizations_back)) }
@@ -96,11 +101,11 @@ internal fun CustomizationsApp(state: CustomizationsState, actions: Customizatio
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             when (val open = state.open) {
                 null -> if (state.tab == CustomizationsTab.INSTRUCTIONS) InstructionsList(state, actions) else ReviewList(state, actions)
-                is OpenPart.Item -> ItemPage(open, actions)
+                is OpenPart.Item -> ItemPage(open, state.drafts, actions)
                 is OpenPart.Candidate -> CandidatePage(open.review, actions)
                 OpenPart.NewFile -> {
                     TextButton(onClick = actions.close) { Text(stringResource(R.string.customizations_all_files)) }
-                    Editor(item = null, path = Layout.INSTRUCTIONS, text = "", base = null, actions = actions)
+                    Editor(item = null, path = Layout.INSTRUCTIONS, text = "", base = null, drafts = state.drafts, actions = actions)
                 }
             }
         }
@@ -130,7 +135,7 @@ private fun InstructionsList(state: CustomizationsState, actions: Customizations
 }
 
 @Composable
-private fun ItemPage(open: OpenPart.Item, actions: CustomizationsActions) {
+private fun ItemPage(open: OpenPart.Item, drafts: Map<DraftKey, Draft>, actions: CustomizationsActions) {
     val item = open.summary
     var deleting by rememberSaveable(item.id) { mutableStateOf(false) }
     TextButton(onClick = actions.close) { Text(stringResource(R.string.customizations_all_files)) }
@@ -138,7 +143,7 @@ private fun ItemPage(open: OpenPart.Item, actions: CustomizationsActions) {
     Text(CustomizationTexts.use(item.read), style = MaterialTheme.typography.bodyMedium)
     if (item.private) Text(CustomizationTexts.PRIVATE, style = MaterialTheme.typography.bodySmall)
     val text = open.detail.text
-    if (text == null) Text(CustomizationTexts.NOT_TEXT) else Editor(item.id, item.path, text, item.approved, actions)
+    if (text == null) Text(CustomizationTexts.NOT_TEXT) else Editor(item.id, item.path, text, item.approved, drafts, actions)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         val approved = item.approved
         if (item.canUndo && approved != null) OutlinedButton(onClick = { actions.undo(item.id, approved) }) { Text(stringResource(R.string.customizations_undo)) }
@@ -154,13 +159,19 @@ private fun ItemPage(open: OpenPart.Item, actions: CustomizationsActions) {
 }
 
 // The owner's editor (spec 22.3.4): its save is approved at once, against the approved revision that it showed ([base]).
+// It starts from the file's unsaved draft, and gives the model each change, so that the draft outlives the editor.
 @Composable
-private fun Editor(item: String?, path: String, text: String, base: String?, actions: CustomizationsActions) {
-    var editedPath by rememberSaveable(item, base) { mutableStateOf(path) }
-    var edited by rememberSaveable(item, base) { mutableStateOf(text) }
+private fun Editor(item: String?, path: String, text: String, base: String?, drafts: Map<DraftKey, Draft>, actions: CustomizationsActions) {
+    val key = DraftKey(item, base)
+    var editedPath by rememberSaveable(item, base) { mutableStateOf(drafts[key]?.path ?: path) }
+    var edited by rememberSaveable(item, base) { mutableStateOf(drafts[key]?.text ?: text) }
     val monospace = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace)
-    OutlinedTextField(editedPath, { editedPath = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.customizations_path)) }, singleLine = true, textStyle = monospace)
-    OutlinedTextField(edited, { edited = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.customizations_text)) }, textStyle = monospace, minLines = 6)
+    OutlinedTextField(editedPath, { editedPath = it; actions.edit(key, Draft(it, edited)) }, Modifier.fillMaxWidth(), label = {
+        Text(stringResource(R.string.customizations_path))
+    }, singleLine = true, textStyle = monospace)
+    OutlinedTextField(edited, { edited = it; actions.edit(key, Draft(editedPath, it)) }, Modifier.fillMaxWidth(), label = {
+        Text(stringResource(R.string.customizations_text))
+    }, textStyle = monospace, minLines = 6)
     Button(onClick = { actions.save(OwnEdit(item, editedPath, edited, base)) }, enabled = item == null || edited != text || editedPath != path) {
         Text(stringResource(R.string.customizations_save))
     }
@@ -244,7 +255,7 @@ private fun Confirm(question: String, confirm: String, onConfirm: () -> Unit, on
     AlertDialog(
         onDismissRequest = onDismiss,
         text = {
-            SecureWindow()
+            GuardWindow()
             Text(question)
         },
         confirmButton = { TextButton(onClick = onConfirm) { Text(confirm) } },

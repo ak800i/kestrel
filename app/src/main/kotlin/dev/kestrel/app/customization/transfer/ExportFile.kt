@@ -25,7 +25,8 @@ internal object ExportFile {
             return true
         } catch (e: IOException) {
             empty(open)
-        } catch (e: SecurityException) {
+        } catch (e: RuntimeException) {
+            // A provider's refusal: a SecurityException, or a mode or a document that it does not support.
             empty(open)
         }
         return false
@@ -36,7 +37,7 @@ internal object ExportFile {
             open()?.close()
         } catch (e: IOException) {
             // The document stays as the failed write left it; the screen says that the export failed.
-        } catch (e: SecurityException) {
+        } catch (e: RuntimeException) {
             // As above.
         }
     }

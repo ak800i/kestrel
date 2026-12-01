@@ -55,6 +55,35 @@ class PickReaderTest {
         assertEquals(listOf(LeftOut("a/b/c/d/e/f.md", LeftOutReason.TOO_DEEP)), read.leftOut)
     }
 
+    // Spec 22.3.6: a zipped folder's wrapper takes nothing off the depth, which counts from the pick by ImportChecks' one
+    // rule, so that the walk lists, and the import names, every file one level too deep inside the wrapper too.
+    @Test
+    fun aWrapperFolderIsWalkedByTheImportsOneDepthRule() {
+        val deepest = Node("f", listOf(Node("g.instructions.md")))
+        val e = Node("e", listOf(Node("x.instructions.md"), deepest))
+        val tree = Node(
+            "",
+            listOf(
+                Node(
+                    "Kestrel",
+                    listOf(
+                        Node("instructions", listOf(Node("travel.instructions.md", text = "---\ndescription: a\n---\nA\n"))),
+                        Node("b", listOf(Node("c", listOf(Node("d", listOf(e)))))),
+                    ),
+                ),
+            ),
+        )
+
+        val walked = PickReader.walk(tree)
+
+        assertEquals(listOf("Kestrel/b/c/d/e/x.instructions.md", "Kestrel/instructions/travel.instructions.md"), walked.entries.map { it.path })
+        assertEquals(1, e.listed)
+        assertEquals(0, deepest.listed)
+        val read = ImportChecks.read(walked.entries)
+        assertEquals(listOf("instructions/travel.instructions.md"), read.files.map { it.path })
+        assertEquals(listOf(LeftOut("Kestrel/b/c/d/e/x.instructions.md", LeftOutReason.TOO_DEEP)), read.leftOut)
+    }
+
     // The walk lists at most its cap, and says that it stopped; a pick's name is cleaned for the screen.
     @Test
     fun theWalkStopsAtItsCapAndAPicksNameIsCleaned() {
@@ -65,6 +94,7 @@ class PickReaderTest {
         assertEquals(3, walked.entries.size)
         assertTrue(walked.cut)
         assertEquals("trips.zip", PickReader.clean("trips\u0000.zip"))
+        assertEquals("trips.zip", PickReader.clean("\u202Etrips\u200B.zip\u2066"))
         assertEquals("an import", PickReader.clean(" \n "))
         assertEquals(64, PickReader.clean("x".repeat(100)).length)
     }

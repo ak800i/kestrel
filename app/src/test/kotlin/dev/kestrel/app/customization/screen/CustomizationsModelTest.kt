@@ -1,8 +1,11 @@
 package dev.kestrel.app.customization.screen
 
 import dev.kestrel.agent.guidance.CustomizationContext
+import dev.kestrel.app.customization.transfer.ShareCache
 import dev.kestrel.customization.store.ChangeResult
+import dev.kestrel.customization.store.CustomizationRows
 import dev.kestrel.customization.store.CustomizationStore
+import dev.kestrel.customization.store.CustomizationTables
 import dev.kestrel.customization.store.OwnEdit
 import dev.kestrel.customization.store.StagedFile
 import dev.kestrel.customization.testing.MemoryRows
@@ -11,19 +14,51 @@ import dev.kestrel.customization.transfer.ImportProblem
 import dev.kestrel.customization.transfer.ImportRead
 import dev.kestrel.customization.transfer.LeftOut
 import dev.kestrel.customization.transfer.LeftOutReason
+import dev.kestrel.customization.transfer.ZipExport
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.runTest
+import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 
 /** The Customizations screen's rules (spec 22.3.4, 22.3.7 and 22.3.8; plan 8C), on a store in memory. */
 class CustomizationsModelTest {
+    @get:Rule
+    val temporary = TemporaryFolder()
+
+    private class RecordingLog : CustomizationsLog {
+        val failures = mutableListOf<Throwable>()
+        val notes = mutableListOf<CustomizationNote>()
+
+        override fun failure(error: Throwable) {
+            failures += error
+        }
+
+        override fun note(note: CustomizationNote) {
+            notes += note
+        }
+    }
+
     private var now = 1_000L
     private var ids = 0
-    private val store = CustomizationStore(CustomizationContext.Owner, MemoryRows(), { now++ }, { "id${++ids}" })
-    private val model = CustomizationsModel(store)
+    private val rows = MemoryRows()
+    private val store = CustomizationStore(CustomizationContext.Owner, rows, { now++ }, { "id${++ids}" })
+    private val sharesScope = CoroutineScope(Job())
+    private val shares by lazy { ShareCache(temporary.newFolder(ShareCache.FOLDER), { now }, sharesScope, Dispatchers.Unconfined) }
+    private val log = RecordingLog()
+    private val model by lazy { CustomizationsModel(store, shares, log) }
     private val state get() = model.state.value
+
+    @After
+    fun cancelShares() = sharesScope.cancel()
 
     private fun file(path: String, text: String) = StagedFile(path, text.encodeToByteArray())
 
@@ -143,6 +178,8 @@ class CustomizationsModelTest {
     fun anImportSaysWhatItStagedAndNamesWhatItLeftOut() = runTest {
         model.imported(ImportRead(emptyList(), emptyList(), ImportProblem.NOT_A_ZIP), "x.zip")
         assertEquals("This is no zip file, so Kestrel imported nothing.", state.message)
+        model.imported(ImportRead(emptyList(), emptyList(), ImportProblem.UNREADABLE), "x.zip")
+        assertEquals("Kestrel could not read what you picked, so it imported nothing.", state.message)
 
         model.imported(read(file(TRAVEL, A), leftOut = listOf(LeftOut("memory/owner.md", LeftOutReason.OTHER_DOMAIN))), "pack", cut = true)
 
@@ -164,7 +201,7 @@ class CustomizationsModelTest {
         model.export { plan -> written = plan; true }
 
         assertEquals(listOf(TRAVEL), written!!.included.map { it.path })
-        assertEquals(listOf(OTHER), written!!.leftOut.map { it.path })
+        assertEquals(listOf(OTHER), written.leftOut.map { it.path })
         assertEquals("Exported 1 file. Left out, because Kestrel keeps them only in its encrypted store: $OTHER.", state.message)
         model.export { false }
         assertEquals(CustomizationTexts.EXPORT_FAILED, state.message)
@@ -183,7 +220,7 @@ class CustomizationsModelTest {
         model.share(plain.item) { plan, name -> sent = plan to name; true }
 
         assertEquals(listOf(TRAVEL), sent!!.first.included.map { it.path })
-        assertEquals("travel", sent!!.second)
+        assertEquals("travel", sent.second)
     }
 
     // Spec 22.3.8: "Delete all customizations" empties both tabs.
@@ -199,6 +236,66 @@ class CustomizationsModelTest {
         assertTrue(state.view!!.items.isEmpty())
         assertTrue(state.groups.isEmpty())
         assertEquals(CustomizationTexts.DELETED_ALL, state.message)
+        assertTrue(log.notes.isEmpty())
+    }
+
+    // Spec 22.3.8: the share's zips that wait in the cache are plain copies, so they go with the customizations; a key that
+    // could not be erased is noted in the activity log, as "Delete history" notes it (design 9.7 of sub-project 7).
+    @Test
+    fun deleteAllDeletesTheWaitingSharesAndNotesAKeptKey() = runTest {
+        val keeping = CustomizationStore(CustomizationContext.Owner, object : CustomizationRows by rows {
+            override suspend fun deleteAll(): Boolean {
+                rows.deleteAll()
+                return false
+            }
+        }, { now++ }, { "id${++ids}" })
+        val model = CustomizationsModel(keeping, shares, log)
+        val plain = saved(TRAVEL, A)
+        val waiting = shares.write(ZipExport.plan(listOf(store.approvedFile(plain.item)!!)), "travel")
+        assertTrue(waiting.exists())
+
+        model.deleteAll()
+
+        assertFalse(waiting.exists())
+        assertTrue(store.view().items.isEmpty())
+        assertEquals(CustomizationTexts.DELETED_ALL, model.state.value.message)
+        assertEquals(listOf(CustomizationNote.KEY_NOT_ERASED), log.notes)
+    }
+
+    // An edit stays with its file while the owner goes back to the list, and comes back when the file opens again, until
+    // it is saved; an edit of a revision that is no longer approved goes, as the editor would show the new one.
+    @Test
+    fun anEditStaysWhileItsFileIsClosedUntilItIsSaved() = runTest {
+        val first = saved(TRAVEL, A)
+        model.openItem(first.item)
+        val key = DraftKey(first.item, first.revision)
+
+        model.edit(key, Draft(TRAVEL, B))
+        model.close()
+        model.openItem(first.item)
+
+        assertEquals(Draft(TRAVEL, B), state.drafts[key])
+        model.save(OwnEdit(first.item, TRAVEL, B, first.revision))
+        assertTrue(state.drafts.isEmpty())
+        val second = (state.open as OpenPart.Item).summary
+        model.edit(DraftKey(second.id, second.approved), Draft(TRAVEL, C))
+        saved(TRAVEL, D, second.id, second.approved)
+        model.refresh()
+        assertTrue(state.drafts.isEmpty())
+    }
+
+    // Every failure that the screen meets is logged by its classes and said, never lost.
+    @Test
+    fun aFailureIsLoggedAndSaid() = runTest {
+        val failing = CustomizationStore(CustomizationContext.Owner, object : CustomizationRows by rows {
+            override suspend fun <T> read(block: (CustomizationTables) -> T): T = throw IllegalStateException("store")
+        }, { now++ }, { "id${++ids}" })
+        val model = CustomizationsModel(failing, shares, log)
+
+        model.guarded { refresh() }
+
+        assertEquals(CustomizationTexts.FAILED, model.state.value.message)
+        assertEquals(listOf(IllegalStateException::class), log.failures.map { it::class })
     }
 
     private companion object {

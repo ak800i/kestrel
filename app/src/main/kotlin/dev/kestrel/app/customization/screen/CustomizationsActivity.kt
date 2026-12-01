@@ -16,50 +16,46 @@ import androidx.activity.viewModels
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import dev.kestrel.app.KestrelApplication
-import dev.kestrel.app.customization.transfer.ExportFile
-import dev.kestrel.app.customization.transfer.PickReader
-import dev.kestrel.app.customization.transfer.ShareCache
-import dev.kestrel.customization.transfer.ExportPlan
-import kotlinx.coroutines.Dispatchers
+import dev.kestrel.app.conversation.screen.ScreenGuard
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import java.io.File
-import java.io.IOException
 import java.time.LocalDate
 
 /**
  * The Customizations screen (spec 22.3.7; plan 8C), which the conversation screen's menu opens. Not exported, with no
- * intent filter: a file reaches Kestrel only through the owner's pick here (spec 22.3.8). Its window sets `FLAG_SECURE`.
- * A pick is read while this activity holds its transient grant, and Kestrel takes no persistable grant; the export
- * writes the document that the owner picked; a share's zip goes when the share sheet returns. Kestrel's app is
- * agent-free, so the agent can never open this screen or press its buttons (spec 22.3.4).
+ * intent filter: a file reaches Kestrel only through the owner's pick here (spec 22.3.8). Its window is secured and
+ * guarded by the conversation screen's one rule ([ScreenGuard]). The activity holds only what needs it: the pickers, the
+ * export's document picker and the share sheet; every action runs in [CustomizationsViewModel], so that a rotation stops
+ * none. Kestrel takes no persistable grant. Kestrel's app is agent-free, so the agent can never open this screen or
+ * press its buttons (spec 22.3.4).
  */
 class CustomizationsActivity : ComponentActivity() {
     private val graph by lazy { (application as KestrelApplication).graph }
-    private val screen: CustomizationsViewModel by viewModels { viewModelFactory { initializer { CustomizationsViewModel(graph) } } }
-    private var sharing: File? = null
+    private val screen: CustomizationsViewModel by viewModels { viewModelFactory { initializer { CustomizationsViewModel(graph, applicationContext) } } }
 
-    private val pickZip = registerForActivityResult(OpenDocument()) { uri -> uri?.let { read(it, tree = false) } }
-    private val pickFolder = registerForActivityResult(OpenDocumentTree()) { uri -> uri?.let { read(it, tree = true) } }
-    private val exportTo = registerForActivityResult(CreateDocument(ZIP)) { uri -> uri?.let(::export) }
-    private val shareSheet = registerForActivityResult(StartActivityForResult()) {
-        sharing?.let(graph.customizationShares::delete)
-        sharing = null
-    }
+    private val pickZip = registerForActivityResult(OpenDocument()) { uri -> uri?.let { screen.import(it, tree = false) } }
+    private val pickFolder = registerForActivityResult(OpenDocumentTree()) { uri -> uri?.let { screen.import(it, tree = true) } }
+    private val exportTo = registerForActivityResult(CreateDocument(ZIP)) { uri -> uri?.let(screen::export) }
+
+    // The result reaches whichever instance Android recreated meanwhile; the zips that wait are the cache's, not its.
+    private val shareSheet = registerForActivityResult(StartActivityForResult()) { screen.shareReturned() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        SecureScreen.secure(window)
-        lifecycleScope.launch(graph.errors) { withContext(Dispatchers.IO) { graph.customizationShares.sweep() } }
-        lifecycleScope.launch { repeatOnLifecycle(Lifecycle.State.STARTED) { screen.model.refresh() } }
+        ScreenGuard.secure(window)
+        ScreenGuard.guard(window.decorView)
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                screen.act { refresh() }
+                screen.shareRequests.collect(::offer)
+            }
+        }
         val actions = CustomizationsActions(
             back = ::finish,
             select = screen.model::select,
@@ -68,10 +64,11 @@ class CustomizationsActivity : ComponentActivity() {
             newFile = screen.model::newFile,
             close = screen.model::close,
             dismiss = screen.model::dismiss,
+            edit = screen.model::edit,
             save = { edit -> screen.act { save(edit) } },
             undo = { item, approved -> screen.act { undo(item, approved) } },
             delete = { item, approved -> screen.act { delete(item, approved) } },
-            share = { item -> lifecycleScope.launch(graph.errors) { screen.model.share(item, ::share) } },
+            share = screen::share,
             approve = { ref -> screen.act { approve(ref) } },
             ignore = { ref -> screen.act { ignore(ref) } },
             approveAll = { group -> screen.act { approveAll(group) } },
@@ -89,34 +86,11 @@ class CustomizationsActivity : ComponentActivity() {
         }
     }
 
-    // Read here, while this activity holds the pick's transient grant (spec 22.3.8); the store stages what it read.
-    private fun read(uri: Uri, tree: Boolean) {
-        lifecycleScope.launch(graph.errors) {
-            val name = withContext(Dispatchers.IO) { PickReader.name(contentResolver, uri, tree) }
-            val (read, cut) = withContext(Dispatchers.IO) {
-                if (tree) PickReader.folder(contentResolver, uri) else PickReader.zip(contentResolver, uri) to false
-            }
-            screen.model.imported(read, name, cut)
-        }
-    }
-
-    private fun export(uri: Uri) {
-        lifecycleScope.launch(graph.errors) { screen.model.export { plan -> ExportFile.write(contentResolver, uri, plan) } }
-    }
-
-    // Spec 22.3.8: the zip in Kestrel's cache, a read grant on it for the receiver that the owner picks, and no other.
-    private suspend fun share(plan: ExportPlan, name: String): Boolean {
-        val file = try {
-            withContext(Dispatchers.IO) { graph.customizationShares.write(plan, name) }
-        } catch (e: IOException) {
-            return false
-        }
-        val uri = FileProvider.getUriForFile(this, packageName + ShareCache.AUTHORITY_SUFFIX, file)
+    // Spec 22.3.8: a read grant on the one zip for the receiver that the owner picks, and no other.
+    private fun offer(uri: Uri) {
         val send = Intent(Intent.ACTION_SEND).setType(ZIP).putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         send.clipData = ClipData.newRawUri(null, uri)
-        sharing = file
         shareSheet.launch(Intent.createChooser(send, null))
-        return true
     }
 
     companion object {

@@ -55,6 +55,9 @@ data class LeftOut(val path: String, val reason: LeftOutReason) {
 enum class ImportProblem(val wire: String) {
     NOT_A_ZIP("not-a-zip"),
     TOO_LARGE("too-large"),
+
+    /** The pick's provider refused to give it or to list it, or failed while it did. */
+    UNREADABLE("unreadable"),
 }
 
 /** A pick as read: the files to stage, in their order, those left out, and why nothing was read when [problem] is set. */
@@ -108,12 +111,19 @@ object ImportChecks {
         return ImportRead(files, leftOut)
     }
 
+    /**
+     * Whether [path] lies more than [Layout.DEPTH] folders below the pick's own root, before a common root is taken off:
+     * such a file is named as too deep and never opened. A picked folder's walk lists by this rule how far down it must
+     * go, so that every file one level too deep is named.
+     */
+    fun tooDeep(path: String): Boolean = path.count { it == '/' } > Layout.DEPTH
+
     // Why [entry] is left out without being opened, or null.
     private fun refusal(entry: ImportEntry, root: String?): LeftOutReason? {
         if (Layout.unsafe(entry.path)) return LeftOutReason.UNSAFE
         entry.flaw?.let { return it.reason }
         if (entry.path.startsWith(FINDER)) return LeftOutReason.HIDDEN
-        if (entry.path.count { it == '/' } > Layout.DEPTH) return LeftOutReason.TOO_DEEP
+        if (tooDeep(entry.path)) return LeftOutReason.TOO_DEEP
         return when (val check = Layout.check(below(entry.path, root))) {
             is PathCheck.Instructions -> null
             is PathCheck.Refused -> when (check.reason) {

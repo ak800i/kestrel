@@ -40,6 +40,7 @@ internal object CustomizationTexts {
     const val PRIVATE = "Kept only in Kestrel's encrypted store."
     const val NOT_TEXT = "This file is no text that Kestrel can show."
     const val NEW_FILE = "A new file."
+    const val FAILED = "Kestrel could not finish this. Try again."
     private const val STORE_ONLY = "Kestrel will keep it only in its encrypted store."
 
     fun change(result: ChangeResult): String? = when (result) {
@@ -143,10 +144,14 @@ internal object CustomizationTexts {
 
     /** An import's last words (spec 22.3.8): what it staged and skipped, and each file that it left out with its reason. */
     fun imported(read: ImportRead, staged: StageResult?, cut: Boolean): String {
-        val start = when {
-            read.problem == ImportProblem.NOT_A_ZIP -> return "This is no zip file, so Kestrel imported nothing."
-            read.problem == ImportProblem.TOO_LARGE -> return "This zip is larger than Kestrel imports, so Kestrel imported nothing."
-            staged == null -> "Kestrel found no instructions file to import."
+        when (read.problem) {
+            ImportProblem.NOT_A_ZIP -> return "This is no zip file, so Kestrel imported nothing."
+            ImportProblem.TOO_LARGE -> return "This zip is larger than Kestrel imports, so Kestrel imported nothing."
+            ImportProblem.UNREADABLE -> return "Kestrel could not read what you picked, so it imported nothing."
+            null -> Unit
+        }
+        val start = when (staged) {
+            null -> "Kestrel found no instructions file to import."
             else -> "Import ${staged.number}: ${files(staged.staged.size)} ${if (staged.staged.size == 1) "waits" else "wait"} for your review." +
                 if (staged.skipped.isEmpty()) "" else " Kestrel skipped ${files(staged.skipped.size)} that it has already."
         }

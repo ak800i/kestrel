@@ -69,6 +69,8 @@ import dev.kestrel.app.customization.CustomizationSpace
 import dev.kestrel.app.customization.RoomCustomizationRows
 import dev.kestrel.app.customization.RoundCustomizations
 import dev.kestrel.app.customization.RoundOverrides
+import dev.kestrel.app.customization.screen.CustomizationNote
+import dev.kestrel.app.customization.screen.CustomizationsLog
 import dev.kestrel.app.customization.transfer.ShareCache
 import dev.kestrel.app.listen.AndroidCallApi
 import dev.kestrel.app.listen.AndroidCallMonitor
@@ -461,8 +463,29 @@ class AppGraph(context: Context) {
         RoundCustomizations(CustomizationSpace(CustomizationContext.Owner, customizations, memory) { RoundOverrides.NONE }, scope, reportFailure)
     }
 
-    /** The share's zips in Kestrel's cache (spec 22.3.8), which the Customizations screen writes and each start of Kestrel sweeps. */
-    internal val customizationShares: ShareCache by lazy { ShareCache(File(appContext.cacheDir, ShareCache.FOLDER), System::currentTimeMillis) }
+    /**
+     * The share's zips in Kestrel's cache (spec 22.3.8), which the Customizations screen writes; each goes when its share
+     * sheet returns, or an hour later in [scope], and each start of Kestrel sweeps those that an earlier process left.
+     */
+    internal val customizationShares: ShareCache by lazy { ShareCache(File(appContext.cacheDir, ShareCache.FOLDER), System::currentTimeMillis, scope) }
+
+    /** Where the Customizations screen records a failure that it handled, by its classes only, and its notes for the activity log. */
+    internal val customizationsLog: CustomizationsLog = object : CustomizationsLog {
+        override fun failure(error: Throwable) {
+            reportFailure("The Customizations screen", error)
+        }
+
+        override fun note(note: CustomizationNote) {
+            logs.post(customizationEntry(note), scope)
+        }
+    }
+
+    /** The activity log's entry for what the Customizations screen noted, which names no file. */
+    private fun customizationEntry(note: CustomizationNote): ActivityEvent =
+        when (note) {
+            CustomizationNote.KEY_NOT_ERASED ->
+                ActivityEvent(ActivityKind.ERROR, "Kestrel deleted all customizations but could not erase their key, which it erases before it stores anything new")
+        }
 
     /**
      * What the conversation and a goal's rounds need from Android (design 5.5 of sub-project 7): the question card,

@@ -69,4 +69,14 @@ class ExportFileTest {
         assertEquals(2, document.opens)
         assertEquals(0, document.bytes.size)
     }
+
+    // A provider that refuses the document or its mode "wt" fails the export with a result, never with its exception.
+    @Test
+    fun aProviderThatRefusesTheDocumentFailsTheExport() {
+        var opens = 0
+
+        assertFalse(ExportFile.write({ opens++; throw UnsupportedOperationException("mode") }, plan))
+
+        assertEquals(2, opens)
+    }
 }
