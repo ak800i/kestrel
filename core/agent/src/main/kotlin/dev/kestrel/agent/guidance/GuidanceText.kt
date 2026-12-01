@@ -1,5 +1,6 @@
 package dev.kestrel.agent.guidance
 
+import dev.kestrel.agent.loop.Redacted
 import dev.kestrel.agent.observe.ScreenText
 import dev.kestrel.agent.port.ModelInfo
 import dev.kestrel.safety.Redactor
@@ -32,14 +33,10 @@ data class GuidanceBudgets(
         )
 
         /**
-         * [DEFAULT], or for a local Ollama model each budget at most an eighth of its smaller window, as the records block's
-         * budget is (`ContextBlock.budget`).
+         * [DEFAULT], or for a local Ollama model each budget at most its share of the window ([ModelInfo.localShare]), the
+         * rule that the records block's budget takes too.
          */
-        fun of(model: ModelInfo): GuidanceBudgets {
-            if (!model.localOllama) return DEFAULT
-            val window = listOfNotNull(model.lightweight.contextWindow, model.versatile.contextWindow).minOrNull() ?: return DEFAULT
-            return DEFAULT.capped(window / 8)
-        }
+        fun of(model: ModelInfo): GuidanceBudgets = model.localShare?.let(DEFAULT::capped) ?: DEFAULT
     }
 }
 
@@ -74,14 +71,20 @@ object GuidanceText {
 
     fun header(path: String): String = "The owner's instructions ($path):"
 
-    /** [text] under [path]'s header, each line indented; line ends become LF, and trailing blank lines go. */
+    /**
+     * [text] under [path]'s header, each line indented; line ends become LF, and trailing lines that are blank or hold only
+     * spaces go, so that a body with nothing in it (a file of front matter alone) is its header alone.
+     */
     fun file(path: String, text: String): String =
-        (listOf(header(path)) + text.replace("\r\n", "\n").replace('\r', '\n').trimEnd('\n').lines().map { INDENT + it }).joinToString("\n")
+        (listOf(header(path)) + text.replace("\r\n", "\n").replace('\r', '\n').lines().dropLastWhile { it.isBlank() }.map { INDENT + it }).joinToString("\n")
 
     fun tokens(text: String): Int = ScreenText.tokens(text)
 
-    /** A file as it enters a run (spec 22.5.4): under its header, redacted once by [redactor], the run's. */
-    fun entering(path: String, text: String, redactor: Redactor): String = redactor.redact(file(path, text))
+    /**
+     * A file as it enters a run (spec 22.5.4): under its header, redacted once by [redactor], the run's, as the redact-once
+     * type that no one redacts again.
+     */
+    fun entering(path: String, text: String, redactor: Redactor): Redacted = Redacted.of(redactor, file(path, text))
 
     /**
      * Whether always-on files of (path, decoded text) [files] fit the standing block's budget for instructions together
@@ -90,5 +93,5 @@ object GuidanceText {
      * secret's placeholder.
      */
     fun alwaysOnFits(files: List<Pair<String, String>>, redactor: Redactor): Boolean =
-        files.sumOf { (path, text) -> tokens(entering(path, text, redactor)) } <= GuidanceBudgets.DEFAULT.instructions
+        files.sumOf { (path, text) -> tokens(entering(path, text, redactor).text) } <= GuidanceBudgets.DEFAULT.instructions
 }

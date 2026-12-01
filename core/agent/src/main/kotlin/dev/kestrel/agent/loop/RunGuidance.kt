@@ -50,7 +50,7 @@ internal class RunGuidance(
     }
 
     // A file as it enters: its text, redacted once by the run's redactor.
-    private class Entering(val file: InstructionFile, val text: String)
+    private class Entering(val file: InstructionFile, val text: Redacted)
 
     // The paths of the files that entered this run, in the standing block, the context, at a later point or by skill.
     private val entered = mutableSetOf<String>()
@@ -161,7 +161,7 @@ internal class RunGuidance(
     }
 
     /** The tokens of [file] as [load] would bring it now, measured by a trial, so that a load that does not fit changes nothing. */
-    fun loadTokens(file: InstructionFile): Int = GuidanceText.tokens(trial { loading(file, it) })
+    fun loadTokens(file: InstructionFile): Int = GuidanceText.tokens(trial { loading(file, it).text })
 
     /**
      * [file] as `skill` loads it (spec 22.6.2): under its header, redacted once by the run's redactor, cut at the budget of
@@ -171,8 +171,7 @@ internal class RunGuidance(
     fun load(file: InstructionFile): Loaded {
         entered += file.path
         loaded += file
-        val text = Redacted.kestrel(loading(file, redactor))
-        return Loaded(shownName(file, redactor), text)
+        return Loaded(shownName(file, redactor), loading(file, redactor))
     }
 
     /**
@@ -213,17 +212,18 @@ internal class RunGuidance(
     }
 
     // [file] as a load brings it with [with]: redacted whole as it enters, then cut at the load's budget, so that no part
-    // of a secret across the cut is left readable.
-    private fun loading(file: InstructionFile, with: Redactor): String {
-        val whole = GuidanceText.entering(file.path, file.text, with)
-        if (GuidanceText.tokens(whole) <= budgets.skill) return whole
+    // of a secret across the cut is left readable. A cut of the redacted text is Kestrel's own text.
+    private fun loading(file: InstructionFile, with: Redactor): Redacted {
+        val entering = GuidanceText.entering(file.path, file.text, with)
+        val whole = entering.text
+        if (GuidanceText.tokens(whole) <= budgets.skill) return entering
         var low = 0
         var high = whole.length
         while (low < high) {
             val mid = (low + high + 1) / 2
             if (GuidanceText.tokens(cut(whole, mid)) <= budgets.skill) low = mid else high = mid - 1
         }
-        return cut(whole, low)
+        return Redacted.kestrel(cut(whole, low))
     }
 
     // [text]'s first [length] characters, never inside a surrogate pair, and the line that says that it was cut.
@@ -251,7 +251,7 @@ internal class RunGuidance(
         val kept = mutableListOf<Entering>()
         val left = mutableListOf<InstructionFile>()
         for (file in candidates) {
-            val tokens = GuidanceText.tokens(trial { GuidanceText.entering(file.path, file.text, it) })
+            val tokens = GuidanceText.tokens(trial { GuidanceText.entering(file.path, file.text, it).text })
             if (used + tokens <= budget) {
                 kept += Entering(file, GuidanceText.entering(file.path, file.text, redactor))
                 used += tokens
@@ -269,7 +269,7 @@ internal class RunGuidance(
 
     // The kept files' texts, apart by a blank line, and the line of those left out; null when there are neither.
     private fun joined(kept: List<Entering>, left: List<InstructionFile>): String? {
-        val texts = kept.joinToString("\n\n") { it.text }
+        val texts = kept.joinToString("\n\n") { it.text.text }
         val line = left.takeIf { it.isNotEmpty() }?.let { files -> redactor.redact(GuidanceText.leftOut(files.map { it.name })) }
         return listOf(texts, line.orEmpty()).filter { it.isNotEmpty() }.joinToString("\n").takeIf { it.isNotEmpty() }
     }

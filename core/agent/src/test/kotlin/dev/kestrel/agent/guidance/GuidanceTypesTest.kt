@@ -78,21 +78,35 @@ class GuidanceTypesTest {
         assertTrue(text.lines().drop(1).all { it.startsWith("  ") })
     }
 
-    // Spec 22.5.1: the always-on instructions fit when their entering texts hold at most 1,500 tokens together.
+    // Spec 22.5.4: a file whose body is empty or only blank lines (front matter alone) enters as its header alone, and
+    // trailing lines of spaces go as blank lines do.
     @Test
-    fun theAlwaysOnInstructionsFitByTheTokensOfTheirEnteringTexts() {
+    fun anEmptyOrBlankBodyEntersAsItsHeaderAlone() {
+        val path = "instructions/a.instructions.md"
+
+        assertEquals(GuidanceText.header(path), GuidanceText.file(path, ""))
+        assertEquals(GuidanceText.header(path), GuidanceText.file(path, "\n  \r\n\t\n"))
+        assertEquals("${GuidanceText.header(path)}\n  a\n  \n  b", GuidanceText.file(path, "a\n\nb\n  \n"))
+    }
+
+    // Spec 22.5.1: the always-on instructions fit when their entering texts, redacted as the run redacts them, hold at
+    // most 1,500 tokens together. A file whose plain text would not fit fits once its card numbers are placeholders.
+    @Test
+    fun theAlwaysOnInstructionsFitByTheTokensOfTheirRedactedEnteringTexts() {
         val small = "instructions/kestrel-instructions.md" to "Answer in English."
         val large = "instructions/a.instructions.md" to "word ".repeat(1_400)
+        val cards = "instructions/b.instructions.md" to "Card 4111 1111 1111 1111.\n".repeat(250)
+        val entering = GuidanceText.entering(cards.first, cards.second, Redactor(Vault()))
+        assertTrue("the plain text is over the budget", GuidanceText.tokens(GuidanceText.file(cards.first, cards.second)) > GuidanceBudgets.DEFAULT.instructions)
+        assertTrue("the redacted text is within it", GuidanceText.tokens(entering.text) <= GuidanceBudgets.DEFAULT.instructions)
 
         assertTrue(GuidanceText.alwaysOnFits(listOf(small), Redactor(Vault())))
         assertFalse(GuidanceText.alwaysOnFits(listOf(small, large), Redactor(Vault())))
-        assertEquals(
-            GuidanceText.tokens(GuidanceText.file(small.first, small.second)) + GuidanceText.tokens(GuidanceText.file(large.first, large.second)) <= GuidanceBudgets.DEFAULT.instructions,
-            GuidanceText.alwaysOnFits(listOf(small, large), Redactor(Vault())),
-        )
+        assertTrue(GuidanceText.alwaysOnFits(listOf(cards), Redactor(Vault())))
     }
 
-    // Spec 22.5.1: a local Ollama model's budgets are min(budget, window ÷ 8), as the records block's is.
+    // Spec 22.5.1: a local Ollama model's budgets are min(budget, window ÷ 8), as the records block's is; a local model
+    // whose windows are unknown keeps the defaults.
     @Test
     fun aLocalModelsBudgetsAreAnEighthOfItsSmallerWindowAtMost() {
         val local = ScriptedModel.INFO.copy(
@@ -100,16 +114,24 @@ class GuidanceTypesTest {
             lightweight = ScriptedModel.INFO.lightweight.copy(contextWindow = 16_000),
             versatile = ScriptedModel.INFO.versatile.copy(contextWindow = 32_000),
         )
-
-        val budgets = GuidanceBudgets.of(local)
+        val unknown = local.copy(
+            lightweight = local.lightweight.copy(contextWindow = null),
+            versatile = local.versatile.copy(contextWindow = null),
+        )
 
         assertEquals(GuidanceBudgets.DEFAULT, GuidanceBudgets.of(ScriptedModel.INFO))
-        assertEquals(1_500, budgets.instructions)
-        assertEquals(1_000, budgets.index)
-        assertEquals(800, budgets.point)
-        assertEquals(2_000, budgets.run)
-        assertEquals(2_000, budgets.skill)
-        assertEquals(2_000, budgets.loaded)
-        assertEquals(600, budgets.search)
+        assertEquals(GuidanceBudgets(1_500, 1_000, 1_500, 800, 2_000, 2_000, 2_000, 600, 2_000), GuidanceBudgets.of(local))
+        assertEquals(GuidanceBudgets.DEFAULT, GuidanceBudgets.of(unknown))
+    }
+
+    // One rule for a local model's share of its window, which the guidance's budgets and the records block both take.
+    @Test
+    fun aLocalModelsShareIsAnEighthOfItsSmallerKnownWindow() {
+        val info = ScriptedModel.INFO
+        val local = info.copy(localOllama = true, lightweight = info.lightweight.copy(contextWindow = null), versatile = info.versatile.copy(contextWindow = 16_000))
+
+        assertNull(info.localShare)
+        assertEquals(2_000, local.localShare)
+        assertNull(local.copy(versatile = local.versatile.copy(contextWindow = null)).localShare)
     }
 }

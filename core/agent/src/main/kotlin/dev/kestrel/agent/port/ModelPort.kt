@@ -42,6 +42,14 @@ data class ModelInfo(
             subscription -> CostUnit.TOKENS
             else -> CostUnit.DOLLARS
         }
+
+    /**
+     * The one rule of how much of a local Ollama model's window one part of Kestrel's own context may take, so that it never
+     * crowds out the task: an eighth of the smaller known window. Null when the model is not local, or when neither window
+     * is known; then each part keeps its own budget. The records block's budget and the guidance's budgets both take it.
+     */
+    val localShare: Int?
+        get() = if (!localOllama) null else listOfNotNull(lightweight.contextWindow, versatile.contextWindow).minOrNull()?.let { it / 8 }
 }
 
 /**

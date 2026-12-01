@@ -492,7 +492,7 @@ class FakeHistory(var result: HistoryResult = HistoryResult(emptyList())) : Hist
 
 /**
  * The owner's instructions as a test pins them (plan 8C): [files] in the store's order; [reads] counts the run's reads,
- * and [fails] makes the next read fail, as a store that cannot be read does.
+ * and while [fails] is true, each read fails, as a store that cannot be read does.
  */
 class FakeGuidance(var files: List<InstructionFile> = emptyList()) : GuidancePort {
     var reads = 0

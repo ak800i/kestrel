@@ -39,12 +39,8 @@ object ContextBlock {
     // The request's and the answer's caps, tried in turn until the newest record's head fits.
     private val HEAD_CAPS = listOf(REQUEST_CAP, 200, 100, 50, 20)
 
-    /** [BUDGET], or an eighth of a local Ollama model's smaller window, so that the block never crowds out the task. */
-    fun budget(model: ModelInfo): Int {
-        if (!model.localOllama) return BUDGET
-        val window = listOfNotNull(model.lightweight.contextWindow, model.versatile.contextWindow).minOrNull() ?: return BUDGET
-        return minOf(BUDGET, window / 8)
-    }
+    /** [BUDGET], or a local Ollama model's share of its window ([ModelInfo.localShare]) when that is smaller. */
+    fun budget(model: ModelInfo): Int = model.localShare?.let { minOf(BUDGET, it) } ?: BUDGET
 
     /**
      * The block of the conversation's [earlier] records, oldest first. Null for a first command without a [note], and
