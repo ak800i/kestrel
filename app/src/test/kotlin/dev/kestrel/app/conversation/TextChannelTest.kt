@@ -70,6 +70,18 @@ class TextChannelTest {
         assertEquals(listOf("On it. See the menu.", "Mila wrote: Ambar at 8."), support.bar)
     }
 
+    // Spec 22.2.5: the model's question and its choices reach the card without their Markdown marks.
+    @Test
+    fun theModelsQuestionReachesItsCardWithoutItsMarks() = runTest {
+        val channel = channel()
+        val asking = async { channel.ask(ChannelQuestion(3, "Which **account**?", QuestionKind.PICK, choices = listOf("`Work`", "*Home*"))) }
+        runCurrent()
+
+        assertEquals("Which account?", support.cards.single().text)
+        assertEquals(listOf("Work", "Home"), support.cards.single().picks)
+        asking.cancel()
+    }
+
     @Test
     fun aQuestionShowsItsCardOnTheOverlayAndItsButtonAnswersIt() = runTest {
         val channel = channel()

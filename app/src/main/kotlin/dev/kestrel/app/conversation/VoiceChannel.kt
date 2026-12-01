@@ -117,11 +117,13 @@ internal class VoiceChannel(
         offVoice.stop()
     }
 
+    // The card and speech take the question's words, without the model's Markdown marks (spec 22.2.5).
     override suspend fun ask(question: ChannelQuestion): CardAnswer = try {
-        when (question.kind) {
-            QuestionKind.CONFIRM -> confirm(question)
-            QuestionKind.SCREENSHOT -> screenshot(question)
-            else -> spoken(question, question.spoken, voiceAnswers = true)
+        val asked = question.words
+        when (asked.kind) {
+            QuestionKind.CONFIRM -> confirm(asked)
+            QuestionKind.SCREENSHOT -> screenshot(asked)
+            else -> spoken(asked, asked.spoken, voiceAnswers = true)
         }
     } finally {
         // The voice's answer wait ends, and a withdrawn question still lets the bar go (D32 item 1 of sub-project 5).

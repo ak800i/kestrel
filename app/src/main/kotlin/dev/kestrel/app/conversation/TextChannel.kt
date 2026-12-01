@@ -135,9 +135,10 @@ internal class TextChannel(
     }
 
     // The desk returns only a button that answers, with the number of the owner's tap; "Reply…" opens the screen for the
-    // owner's words, which come as an input.
+    // owner's words, which come as an input. The card shows the question's words, without the model's Markdown marks
+    // (spec 22.2.5).
     override suspend fun ask(question: ChannelQuestion): CardAnswer {
-        val tapped = cards.ask(OwnerCard.of(question, reply = true)) {
+        val tapped = cards.ask(OwnerCard.of(question.words, reply = true)) {
             conversation.replyOpened(question.number)
             replies.open(question.number)
         }

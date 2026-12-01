@@ -178,6 +178,19 @@ class VoiceChannelTest {
         assertEquals(listOf("One.", "Two."), voice.said)
     }
 
+    // Spec 22.2.5: the model's question is spoken, and its card shows it, without the Markdown marks.
+    @Test
+    fun theModelsQuestionIsSpokenAndCardedWithoutItsMarks() = runTest {
+        val channel = channel()
+        val confirmation = sending()
+        val asking = async { channel.ask(ChannelQuestion(5, "Send **it** to `Mila`?", QuestionKind.CONFIRM, "Shall I send *it* to Mila?", confirmation = confirmation)) }
+        runCurrent()
+
+        assertEquals(listOf(Asked(5, "Shall I send it to Mila?", QuestionKind.CONFIRM, voice = true)), voice.asked)
+        assertEquals("Send it to Mila?", support.cards.single().text)
+        asking.cancel()
+    }
+
     @Test
     fun aQuestionIsAskedWheneverAVoiceSessionOpensAndLetsTheBarGoOnceWithdrawn() = runTest {
         val channel = channel()
