@@ -1,0 +1,36 @@
+package dev.kestrel.customization.store
+
+import dev.kestrel.customization.gate.GateResult
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** The rows' payloads (main spec 22.3.2; plan 8C): fixed words for every kind, and an unknown frame read as none. */
+class RowCodecTest {
+    @Test
+    fun aRevisionsAndACandidatesPayloadsKeepTheirBytesAndTheirKindsAsFixedWords() {
+        val content = byteArrayOf(0, 1, 2, -1)
+        val revision = RowCodec.revision(RowCodec.revisionPayload(content, "f1", Origin.Import(3, "trips.zip"), private = true, base = "r0", path = "instructions/a.instructions.md"))!!
+        val candidate = RowCodec.candidate(RowCodec.candidatePayload(content, "f2", Origin.OwnerEditor, "r1", "instructions/a.instructions.md", GateResult.Secret("CARD")))!!
+
+        assertArrayEquals(content, revision.content)
+        assertEquals(Origin.Import(3, "trips.zip"), revision.origin)
+        assertTrue(revision.private)
+        assertEquals("r0", revision.base)
+        assertEquals("instructions/a.instructions.md", revision.path)
+        assertArrayEquals(content, candidate.bytes)
+        assertEquals(GateResult.Secret("CARD"), candidate.gate)
+        val stored = String(RowCodec.candidatePayload(content, "f2", Origin.OwnerEditor, null, "p", GateResult.Passes), Charsets.UTF_8)
+        assertTrue(stored.contains("\"type\":\"owner-editor\""))
+        assertTrue(stored.contains("\"type\":\"passes\""))
+    }
+
+    @Test
+    fun aPayloadInAnUnknownFormatIsReadAsNone() {
+        assertNull(RowCodec.revision(byteArrayOf(9, 0, 0, 0, 1, 123)))
+        assertNull(RowCodec.candidate(byteArrayOf()))
+        assertNull(RowCodec.item("not json".encodeToByteArray()))
+    }
+}

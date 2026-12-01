@@ -1,0 +1,115 @@
+package dev.kestrel.customization.testing
+
+import dev.kestrel.customization.store.CandidateRow
+import dev.kestrel.customization.store.CustomizationRows
+import dev.kestrel.customization.store.CustomizationTables
+import dev.kestrel.customization.store.ItemRow
+import dev.kestrel.customization.store.RevisionRow
+import dev.kestrel.customization.store.UsageRow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+/**
+ * The store's rows in memory, for the JVM tests (plan 8C): each write works on a copy and commits it only when its block
+ * returns, as a transaction does; deleting an item deletes its revisions and candidates, as the foreign keys do.
+ * [damage] makes a row fail its check, and [erased] says that "Delete all customizations" erased the key.
+ */
+class MemoryRows : CustomizationRows {
+    private class State(
+        val items: MutableMap<String, ItemRow> = linkedMapOf(),
+        val revisions: MutableMap<String, RevisionRow> = linkedMapOf(),
+        val candidates: MutableMap<String, CandidateRow> = linkedMapOf(),
+        val usage: MutableMap<String, UsageRow> = linkedMapOf(),
+    ) {
+        fun copy() = State(LinkedHashMap(items), LinkedHashMap(revisions), LinkedHashMap(candidates), LinkedHashMap(usage))
+    }
+
+    private val lock = Mutex()
+    private var state = State()
+
+    var erased = false
+        private set
+
+    /** How many rows the four tables hold. */
+    val size: Int get() = state.items.size + state.revisions.size + state.candidates.size + state.usage.size
+
+    /** Makes item [id]'s row fail its check, as a moved or damaged row does. */
+    fun damage(id: String) {
+        state.items[id]?.let { state.items[id] = ItemRow(it.id, it.kind, it.state, it.changedMillis, null) }
+    }
+
+    override suspend fun <T> read(block: (CustomizationTables) -> T): T = lock.withLock { block(Tables(state, writable = false)) }
+
+    override suspend fun <T> write(block: (CustomizationTables) -> T): T = lock.withLock {
+        val copy = state.copy()
+        val result = block(Tables(copy, writable = true))
+        state = copy
+        erased = false
+        result
+    }
+
+    override suspend fun deleteAll(): Boolean = lock.withLock {
+        state = State()
+        erased = true
+        true
+    }
+
+    private class Tables(private val s: State, private val writable: Boolean) : CustomizationTables {
+        private fun writing() = check(writable) { "A read transaction writes nothing" }
+
+        override fun items(): List<ItemRow> = s.items.values.toList()
+
+        override fun item(id: String): ItemRow? = s.items[id]
+
+        override fun putItem(row: ItemRow) {
+            writing()
+            s.items[row.id] = row
+        }
+
+        override fun deleteItem(id: String) {
+            writing()
+            s.items.remove(id)
+            s.revisions.values.removeAll { it.item == id }
+            s.candidates.values.removeAll { it.item == id }
+        }
+
+        override fun revisions(item: String): List<RevisionRow> = s.revisions.values.filter { it.item == item }
+
+        override fun revision(id: String): RevisionRow? = s.revisions[id]
+
+        override fun putRevision(row: RevisionRow) {
+            writing()
+            check(row.id !in s.revisions && row.item in s.items) { "A revision is new and belongs to an item" }
+            s.revisions[row.id] = row
+        }
+
+        override fun deleteRevision(id: String) {
+            writing()
+            s.revisions.remove(id)
+        }
+
+        override fun candidates(): List<CandidateRow> = s.candidates.values.toList()
+
+        override fun candidate(id: String): CandidateRow? = s.candidates[id]
+
+        override fun putCandidate(row: CandidateRow) {
+            writing()
+            check(row.id !in s.candidates && (row.item == null || row.item in s.items)) { "A candidate is new and its item exists" }
+            s.candidates[row.id] = row
+        }
+
+        override fun deleteCandidate(id: String) {
+            writing()
+            s.candidates.remove(id)
+        }
+
+        override fun usage(id: String): UsageRow? = s.usage[id]
+
+        override fun putUsage(row: UsageRow) {
+            writing()
+            s.usage[row.id] = row
+        }
+    }
+
+    override fun toString(): String = "MemoryRows(size=$size, erased=$erased)"
+}

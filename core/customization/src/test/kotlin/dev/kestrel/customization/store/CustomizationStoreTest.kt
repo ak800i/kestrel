@@ -1,0 +1,311 @@
+package dev.kestrel.customization.store
+
+import dev.kestrel.agent.guidance.Applies
+import dev.kestrel.agent.guidance.CustomizationContext
+import dev.kestrel.customization.gate.GateResult
+import dev.kestrel.customization.guidance.StoreGuidance
+import dev.kestrel.customization.review.DiffKind
+import dev.kestrel.customization.testing.MemoryRows
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** The store of customizations and its trust rules (main spec 22.3.1, 22.3.4, 22.3.8 and 22.5.2; plan 8C). */
+class CustomizationStoreTest {
+    private val rows = MemoryRows()
+    private var now = 1_000L
+    private var ids = 0
+    private val store = CustomizationStore(CustomizationContext.Owner, rows, { now }, { "id${++ids}" })
+
+    private fun file(path: String, text: String) = StagedFile(path, text.encodeToByteArray())
+
+    private suspend fun stage(vararg files: StagedFile, name: String = "trips.zip") = store.stage(name, files.toList())
+
+    private suspend fun ref(path: String): CandidateRef = store.view().pending.first { it.path == path }.let { store.review(it.id)!!.ref }
+
+    private suspend fun approved(path: String): String? = store.view().items.firstOrNull { it.path == path }?.approved
+
+    // Spec 22.3.4 and D39: a pending candidate never reaches a prompt.
+    @Test
+    fun anImportStagesEachFileAsAPendingCandidateThatNoPinSees() = runTest {
+        val staged = stage(file(TRAVEL, "---\ndescription: Trips.\n---\nBook with Ana.\n"), file(ALWAYS, "Answer in English.\n"))
+
+        assertEquals(listOf(TRAVEL, ALWAYS), staged.staged)
+        assertEquals(1, staged.number)
+        val view = store.view()
+        assertEquals(2, view.pending.size)
+        assertTrue(view.pending.all { it.origin == Origin.Import(1, "trips.zip") && it.importId == staged.importId })
+        assertEquals(emptyList<ItemSummary>(), view.items)
+        val pin = store.pin()
+        assertEquals(emptyList<String>(), pin.revisions)
+        assertEquals(emptyList<Any>(), StoreGuidance(store, pin).instructions())
+    }
+
+    @Test
+    fun approvingACandidateMakesItsRevisionApprovedAndTheNextPinSeesIt() = runTest {
+        stage(file(TRAVEL, "---\ndescription: Trips.\n---\nBook with Ana.\n"))
+        val ref = ref(TRAVEL)
+
+        val done = store.approve(ref) as ChangeResult.Done
+
+        val item = store.view().items.single()
+        assertEquals(TRAVEL, item.path)
+        assertEquals(done.revision, item.approved)
+        assertFalse(item.private)
+        assertEquals(emptyList<CandidateSummary>(), store.view().pending)
+        val files = StoreGuidance(store, store.pin()).instructions()
+        assertEquals(listOf(TRAVEL to Applies.OnDemand), files.map { it.path to it.applies })
+        assertEquals("Book with Ana.\n", files.single().text)
+        assertEquals(done.revision, files.single().revision)
+    }
+
+    // Spec 22.3.4: approval binds to what the screen showed, by the candidate's id, its fingerprint and its base.
+    @Test
+    fun anApprovalIsRefusedWhenWhatTheScreenShowedNoLongerHolds() = runTest {
+        stage(file(TRAVEL, "One.\n"), file(OTHER, "---\ndescription: x\n---\nTwo.\n"))
+        val shown = ref(OTHER)
+
+        assertEquals(ChangeResult.Changed, store.approve(shown.copy(fingerprint = "0".repeat(64))))
+        assertEquals(ChangeResult.Changed, store.approve(shown.copy(base = "r-gone")))
+        assertEquals(ChangeResult.Changed, store.approve(shown.copy(id = "id-gone")))
+        assertNull(approved(OTHER))
+        assertTrue(store.approve(shown) is ChangeResult.Done)
+        assertEquals(ChangeResult.Changed, store.approve(shown))
+    }
+
+    // Spec 22.9.3's race: two candidates of one item, approved one after the other; the second needs a new review
+    // against the new approved revision.
+    @Test
+    fun twoCandidatesOfOneItemAreApprovedOneAfterTheOtherOnlyWithANewReview() = runTest {
+        stage(file(TRAVEL, "---\ndescription: Trips.\n---\nv1\n"), name = "a.zip")
+        val first = store.approve(ref(TRAVEL)) as ChangeResult.Done
+        now = 2_000L
+        stage(file(TRAVEL, "---\ndescription: Trips.\n---\nv2\n"), name = "b.zip")
+        now = 3_000L
+        stage(file(TRAVEL, "---\ndescription: Trips.\n---\nv3\n"), name = "c.zip")
+        val (v2, v3) = store.view().pending.map { store.review(it.id)!! }
+        assertEquals(first.revision, v2.ref.base)
+        assertEquals(first.revision, v3.ref.base)
+
+        val second = store.approve(v2.ref) as ChangeResult.Done
+        assertEquals(ChangeResult.Changed, store.approve(v3.ref))
+        val again = store.review(v3.candidate.id)!!
+
+        assertEquals(second.revision, again.ref.base)
+        assertTrue(again.baseOutdated)
+        assertEquals(listOf("v2"), again.diff.filter { it.kind == DiffKind.REMOVED }.map { it.text })
+        val third = store.approve(again.ref) as ChangeResult.Done
+        val item = store.view().items.single()
+        assertEquals(third.revision to second.revision, item.approved to store.itemDetail(item.id)!!.previous?.id)
+    }
+
+    // Spec 22.3.4: "Approve all" approves, each by its own compare and set, every candidate of that import that is still
+    // pending, and nothing else.
+    @Test
+    fun approveAllApprovesOnlyThatImportsStillPendingCandidates() = runTest {
+        val first = stage(file(TRAVEL, "---\ndescription: a\n---\nA\n"), file(OTHER, "---\ndescription: b\n---\nB\n"), name = "first.zip")
+        stage(file(THIRD, "---\ndescription: c\n---\nC\n"), name = "second.zip")
+        val shown = store.view().pending.filter { it.importId == first.importId }.map { store.review(it.id)!!.ref }
+        store.ignore(shown.first { it.path == OTHER })
+
+        val results = store.approveAll(first.importId, shown)
+
+        assertEquals(listOf(TRAVEL), store.view().items.map { it.path })
+        assertEquals(listOf(THIRD), store.view().pending.map { it.path })
+        assertEquals(2, results.size)
+        assertEquals(1, results.count { it is ChangeResult.Done })
+    }
+
+    // Spec 22.3.4: "Ignore this version" keeps the approved revision and never stages the same bytes again; bytes equal
+    // to the approved revision or to a pending candidate are not staged twice either.
+    @Test
+    fun ignoringAVersionKeepsItFromComingBack() = runTest {
+        stage(file(TRAVEL, "---\ndescription: a\n---\nA\n"))
+        store.approve(ref(TRAVEL))
+        stage(file(TRAVEL, "---\ndescription: a\n---\nB\n"))
+        assertTrue(store.ignore(ref(TRAVEL)))
+
+        val again = stage(file(TRAVEL, "---\ndescription: a\n---\nB\n"), file(TRAVEL, "---\ndescription: a\n---\nA\n"), file(OTHER, "x\n"), file(OTHER, "x\n"))
+
+        assertEquals(listOf(OTHER), again.staged)
+        assertEquals(
+            listOf(SkippedFile(TRAVEL, SkipReason.IGNORED), SkippedFile(TRAVEL, SkipReason.APPROVED), SkippedFile(OTHER, SkipReason.PENDING)),
+            again.skipped,
+        )
+        assertEquals(listOf(OTHER), store.view().pending.map { it.path })
+    }
+
+    // Spec 22.3.3: a revision that fails the gate may be approved and used, but it is private.
+    @Test
+    fun aRevisionThatFailsTheGateIsApprovedPrivateAndUsed() = runTest {
+        stage(file(TRAVEL, "---\ndescription: Card\n---\nPay with 4111 1111 1111 1111.\n"))
+        val review = store.review(store.view().pending.single().id)!!
+        assertEquals(GateResult.Secret("CARD"), review.candidate.gate)
+
+        store.approve(review.ref)
+
+        assertTrue(store.view().items.single().private)
+        assertEquals(1, StoreGuidance(store, store.pin()).instructions().size)
+        assertEquals(emptyList<String>(), store.approvedFiles().filter { it.passes }.map { it.path })
+    }
+
+    // Spec 22.5.1: the review refuses an instructions file that would make the always-on instructions pass 1,500 tokens.
+    @Test
+    fun anAlwaysOnFileThatWouldNotFitIsRefusedAndNothingChanges() = runTest {
+        stage(file(ALWAYS, "word ".repeat(1_400)))
+
+        assertEquals(ChangeResult.DoesNotFit, store.approve(ref(ALWAYS)))
+        assertFalse(store.review(store.view().pending.single().id)!!.fits)
+        assertEquals(emptyList<ItemSummary>(), store.view().items)
+        assertEquals(1, store.view().pending.size)
+    }
+
+    // Spec 22.3.4: Kestrel's own revisions, as the owner's edit in Kestrel's editor, are approved at once.
+    @Test
+    fun theOwnersEditIsApprovedAtOnceWithItsCompareAndSet() = runTest {
+        val created = store.save(OwnEdit(null, TRAVEL, "---\ndescription: a\n---\nA\n", base = null)) as ChangeResult.Done
+        assertEquals(ChangeResult.PathTaken, store.save(OwnEdit(null, TRAVEL, "B\n", base = null)))
+        assertEquals(ChangeResult.BadPath, store.save(OwnEdit(null, "memory/owner.md", "B\n", base = null)))
+
+        val edited = store.save(OwnEdit(created.item, TRAVEL, "---\ndescription: a\n---\nB\n", base = created.revision)) as ChangeResult.Done
+
+        assertEquals(ChangeResult.Changed, store.save(OwnEdit(created.item, TRAVEL, "C\n", base = created.revision)))
+        assertEquals(edited.revision, approved(TRAVEL))
+        assertEquals(Origin.OwnerEditor, store.itemDetail(created.item)!!.approved!!.origin)
+    }
+
+    // Spec 22.3.1 (review minor 6): a revision that an open pin names stays until that pin's command ends, whatever other
+    // commands end meanwhile.
+    @Test
+    fun aRevisionThatAnOpenPinNamesStaysUntilItsCommandEnds() = runTest {
+        val first = store.save(OwnEdit(null, TRAVEL, "---\ndescription: a\n---\nA\n", base = null)) as ChangeResult.Done
+        val older = store.pin()
+        val second = store.save(OwnEdit(first.item, TRAVEL, "---\ndescription: a\n---\nB\n", base = first.revision)) as ChangeResult.Done
+        store.save(OwnEdit(second.item, TRAVEL, "---\ndescription: a\n---\nC\n", base = second.revision))
+        val newer = store.pin()
+
+        store.commandEnded(newer)
+        assertEquals(listOf(first.revision), store.pinned(older).map { it.second.id })
+        store.commandEnded(older)
+
+        assertEquals(emptyList<String>(), store.pinned(older).map { it.second.id })
+    }
+
+    // Review minor 5: a rename during a command never changes what its pin holds: a pinned revision keeps its own path.
+    @Test
+    fun aRenameDuringACommandKeepsThePinnedRevisionsPath() = runTest {
+        val created = store.save(OwnEdit(null, TRAVEL, "---\ndescription: a\n---\nA\n", base = null)) as ChangeResult.Done
+        val pin = store.pin()
+
+        val renamed = store.save(OwnEdit(created.item, ALWAYS, "Answer briefly.\n", base = created.revision)) as ChangeResult.Done
+
+        assertEquals(listOf(ALWAYS), store.view().items.map { it.path })
+        assertEquals(listOf(TRAVEL to created.revision), store.pinned(pin).map { (path, revision) -> path to revision.id })
+        assertEquals(listOf(ALWAYS to renamed.revision), store.pinned(store.pin()).map { (path, revision) -> path to revision.id })
+    }
+
+    // Spec 22.3.4: "Undo" makes the previous approved revision the approved one again, once.
+    @Test
+    fun undoPutsThePreviousRevisionBackOnce() = runTest {
+        val first = store.save(OwnEdit(null, TRAVEL, "---\ndescription: a\n---\nA\n", base = null)) as ChangeResult.Done
+        val second = store.save(OwnEdit(first.item, TRAVEL, "---\ndescription: a\n---\nB\n", base = first.revision)) as ChangeResult.Done
+
+        assertEquals(ChangeResult.Changed, store.undo(first.item, first.revision!!))
+        assertTrue(store.undo(first.item, second.revision!!) is ChangeResult.Done)
+
+        assertEquals(first.revision, approved(TRAVEL))
+        assertNull(store.itemDetail(first.item)!!.previous)
+        assertEquals(ChangeResult.Changed, store.undo(first.item, first.revision))
+    }
+
+    // Spec 22.5.2 and "Changes to the design": a pinned revision stays readable through approvals and a deletion until
+    // its command ends; then only the approved and previous revisions stay.
+    @Test
+    fun aPinnedRevisionStaysUntilItsCommandEnds() = runTest {
+        val first = store.save(OwnEdit(null, TRAVEL, "---\ndescription: a\n---\nA\n", base = null)) as ChangeResult.Done
+        val other = store.save(OwnEdit(null, OTHER, "---\ndescription: b\n---\nO\n", base = null)) as ChangeResult.Done
+        val pin = store.pin()
+        val second = store.save(OwnEdit(first.item, TRAVEL, "---\ndescription: a\n---\nB\n", base = first.revision)) as ChangeResult.Done
+        store.save(OwnEdit(first.item, TRAVEL, "---\ndescription: a\n---\nC\n", base = second.revision))
+        assertTrue(store.delete(other.item, other.revision))
+
+        assertEquals(listOf("A\n", "O\n"), StoreGuidance(store, pin).instructions().map { it.text }.sorted())
+        assertEquals(2, store.pinned(pin).size)
+
+        val pruned = store.commandEnded(pin)
+
+        // TRAVEL's first revision (neither approved nor previous after two more saves), and the deleted OTHER with its one
+        // revision: one row each.
+        assertEquals(3, pruned)
+        assertEquals(emptyList<String>(), StoreGuidance(store, pin).instructions().map { it.text })
+        assertEquals(listOf(TRAVEL), store.view().items.map { it.path })
+        assertEquals(listOf("C\n"), StoreGuidance(store, store.pin()).instructions().map { it.text })
+    }
+
+    // Spec 22.3.8: one transaction for the rows, then the key.
+    @Test
+    fun deleteAllDeletesEveryRowAndErasesTheKey() = runTest {
+        store.save(OwnEdit(null, TRAVEL, "---\ndescription: a\n---\nA\n", base = null))
+        stage(file(OTHER, "x\n"))
+
+        assertTrue(store.deleteAll())
+
+        assertEquals(0, rows.size)
+        assertTrue(rows.erased)
+        assertEquals(StoreView(emptyList(), emptyList(), 0), store.view())
+    }
+
+    // A row that fails its check (moved, damaged, or under an erased key) is counted and left out, never a crash.
+    @Test
+    fun anUnreadableRowIsCountedAndLeftOut() = runTest {
+        val done = store.save(OwnEdit(null, TRAVEL, "---\ndescription: a\n---\nA\n", base = null)) as ChangeResult.Done
+        store.save(OwnEdit(null, OTHER, "---\ndescription: b\n---\nB\n", base = null))
+        rows.damage(done.item)
+
+        val view = store.view()
+
+        assertEquals(listOf(OTHER), view.items.map { it.path })
+        assertEquals(1, view.unreadable)
+    }
+
+    // Spec 22.5.1 and 22.5.3: the always-on file first, then by path; files that are not used are left out.
+    @Test
+    fun theGuidanceGivesThePinnedUsedFilesInTheStoresOrder() = runTest {
+        store.save(OwnEdit(null, "instructions/b.instructions.md", "---\napplyTo: 'task:calendar'\n---\nB\n", base = null))
+        store.save(OwnEdit(null, "instructions/a.instructions.md", "Not used: no scope.\n", base = null))
+        store.save(OwnEdit(null, ALWAYS, "K\n", base = null))
+        store.save(OwnEdit(null, "instructions/apps/org.telegram.messenger.instructions.md", "---\napplyTo: 'app:org.telegram.messenger'\n---\nT\n", base = null))
+
+        val files = StoreGuidance(store, store.pin()).instructions()
+
+        assertEquals(
+            listOf(ALWAYS, "instructions/apps/org.telegram.messenger.instructions.md", "instructions/b.instructions.md"),
+            files.map { it.path },
+        )
+        assertEquals(listOf("K\n", "T\n", "B\n"), files.map { it.text })
+        val notUsed = store.view().items.first { it.path == "instructions/a.instructions.md" }
+        assertEquals("Not used: no scope.\n", store.itemDetail(notUsed.id)!!.text)
+    }
+
+    // Spec 22.3.1: each import has its own number, also after an import was dropped.
+    @Test
+    fun droppingAnImportDropsOnlyItsCandidates() = runTest {
+        val first = stage(file(TRAVEL, "a\n"), file(OTHER, "b\n"), name = "first.zip")
+        stage(file(THIRD, "c\n"), name = "second.zip")
+
+        assertEquals(2, store.dropImport(first.importId))
+
+        assertEquals(listOf(THIRD), store.view().pending.map { it.path })
+        assertEquals(3, stage(file(TRAVEL, "z\n"), name = "third.zip").number)
+    }
+
+    private companion object {
+        const val ALWAYS = "instructions/kestrel-instructions.md"
+        const val TRAVEL = "instructions/travel.instructions.md"
+        const val OTHER = "instructions/other.instructions.md"
+        const val THIRD = "instructions/third.instructions.md"
+    }
+}

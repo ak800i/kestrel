@@ -1,0 +1,113 @@
+package dev.kestrel.customization.store
+
+import dev.kestrel.customization.gate.GateResult
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import java.security.MessageDigest
+import java.security.SecureRandom
+
+/** An item's kind (spec 22.3.1), stored in the plain column `kind` by its fixed word; 8E and 8F add theirs. */
+enum class ItemKind(val wire: String) {
+    INSTRUCTIONS("instructions"),
+    ;
+
+    companion object {
+        fun of(wire: String): ItemKind? = entries.firstOrNull { it.wire == wire }
+    }
+}
+
+/**
+ * An item's state, in the plain column `state`: in use, or deleted by the owner and kept only until the end of the
+ * command that may have pinned it ("Changes to the design" of plan 8C).
+ */
+enum class ItemState(val wire: String) {
+    ACTIVE("active"),
+    DELETED("deleted"),
+    ;
+
+    companion object {
+        fun of(wire: String): ItemState? = entries.firstOrNull { it.wire == wire }
+    }
+}
+
+/** Where a revision or a candidate came from (spec 22.3.1), each a fixed word; 8D adds the folder, 8E the conversion. */
+@Serializable
+sealed interface Origin {
+    /** Kestrel's own revision, as a suggestion that the owner accepted (plan 8H). */
+    @Serializable
+    @SerialName("kestrel")
+    data object Kestrel : Origin
+
+    /** The owner's edit in Kestrel's editor. */
+    @Serializable
+    @SerialName("owner-editor")
+    data object OwnerEditor : Origin
+
+    /** An import, by its number in this store and the name of the file or folder that the owner picked. */
+    @Serializable
+    @SerialName("import")
+    data class Import(val number: Int, val name: String) : Origin {
+        override fun toString(): String = "Import(number=$number, name=${name.length} chars)"
+    }
+}
+
+/** One customization (spec 22.3.1): its stable [id], whose [path] may change, and its approved and previous revisions. */
+class Item(
+    val id: String,
+    val kind: ItemKind,
+    val state: ItemState,
+    val changedMillis: Long,
+    val path: String,
+    val approved: String?,
+    val previous: String?,
+) {
+    override fun toString(): String = "Item(kind=$kind, state=$state, approved=${approved != null}, previous=${previous != null})"
+}
+
+/** One immutable version of an item (spec 22.3.1). toString prints only sizes and kinds. */
+class Revision(
+    val id: String,
+    val item: String,
+    val createdMillis: Long,
+    val content: ByteArray,
+    val fingerprint: String,
+    val origin: Origin,
+    val private: Boolean,
+    val base: String?,
+    /** The item's path when this revision was made, which a pin reads, so that a rename never changes what a pin holds. */
+    val path: String,
+) {
+    override fun toString(): String = "Revision(content=${content.size} bytes, origin=$origin, private=$private)"
+}
+
+/**
+ * A proposed revision that waits for the owner (spec 22.3.1): immutable, with its bytes as Kestrel staged them, its
+ * fingerprint, origin and base (the approved revision that it was compared with), its path, and the write gate's result.
+ * [item] is null for a new file; [importId] names its import.
+ */
+class Candidate(
+    val id: String,
+    val item: String?,
+    val importId: String?,
+    val createdMillis: Long,
+    val bytes: ByteArray,
+    val fingerprint: String,
+    val origin: Origin,
+    val base: String?,
+    val path: String,
+    val gate: GateResult,
+) {
+    override fun toString(): String = "Candidate(bytes=${bytes.size}, origin=$origin, gate=$gate, new=${item == null})"
+}
+
+/** A revision's or candidate's fingerprint: SHA-256, in lower-case hexadecimal (spec 22.3.1). */
+object Fingerprint {
+    fun of(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+}
+
+/** Random 128-bit ids in hexadecimal, as the transcript's (spec 22.2.3). */
+object Ids {
+    private val random = SecureRandom()
+
+    fun random(): String = ByteArray(16).also(random::nextBytes).joinToString("") { "%02x".format(it) }
+}
