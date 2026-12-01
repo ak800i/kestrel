@@ -108,6 +108,7 @@ enum class CallRule(val wire: String) {
     NOT_EDITABLE("not-editable"),
     NOT_SLIDER("not-slider"),
     TARGET_OR_STEP("target-or-step"),
+    QUERY_OR_NAME("query-or-name"),
     DAY_ORDER("day-order"),
     TOO_MANY_NOTES("too-many-notes"),
     PLACEHOLDER_UNKNOWN("placeholder-unknown"),

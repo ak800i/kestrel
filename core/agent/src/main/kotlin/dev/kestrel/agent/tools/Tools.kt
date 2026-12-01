@@ -55,6 +55,7 @@ object Tools {
     const val DELETE_CONTACT = "delete_contact"
     const val UPDATE_CHECKLIST = "update_checklist"
     const val SEARCH_CONVERSATIONS = "search_conversations"
+    const val SKILL = "skill"
 
     /** The tools whose call declares a category: those that act on an element. */
     val WITH_CATEGORY: Set<String> = setOf(TAP, LONG_PRESS, TYPE_TEXT, SCROLL, SWIPE, SET_SLIDER)
@@ -371,6 +372,17 @@ object Tools {
                 "to" to string("The last day to search: YYYY-MM-DD."),
             ),
             listOf("query"),
+        ),
+        // Spec 22.6.2 (plan 8C): the owner's instructions that load on demand; plan 8F adds skills.
+        tool(
+            SKILL,
+            "Load the owner's instructions or a skill that the index lists, by its name, or search them with a query. Give a query, or a name, and with a name a file that the skill links to.",
+            listOf(
+                "query" to string("Words to look for in the names and descriptions; at most $QUERY_LIMIT characters."),
+                "name" to string("The name of an instructions file or a skill, as the index or a search names it."),
+                "file" to string("A file of the skill, by its path in the skill's folder, as the skill links to it."),
+            ),
+            emptyList(),
         ),
     )
 

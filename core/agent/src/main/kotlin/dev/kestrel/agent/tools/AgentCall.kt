@@ -244,6 +244,13 @@ sealed interface AgentCall {
 
         override fun toString(): String = "SearchConversations(query=${query.length} chars, from=${from != null}, to=${to != null})"
     }
+
+    /** `skill` (spec 22.6.2; plan 8C): a [query], or a [name] and, for a skill, one of its [file]s. */
+    data class Skill(val query: String?, val name: String?, val file: String?) : AgentCall {
+        override val tool: String get() = Tools.SKILL
+
+        override fun toString(): String = "Skill(query=${query?.length}, name=${name?.length}, file=${file?.length})"
+    }
 }
 
 /**

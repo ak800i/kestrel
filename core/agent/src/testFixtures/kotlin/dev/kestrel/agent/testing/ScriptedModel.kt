@@ -1,5 +1,6 @@
 package dev.kestrel.agent.testing
 
+import dev.kestrel.agent.guidance.GuidanceText
 import dev.kestrel.agent.port.ModelInfo
 import dev.kestrel.agent.port.ModelPort
 import dev.kestrel.agent.port.RoleModel
@@ -57,13 +58,19 @@ import kotlinx.serialization.json.put
  * texts, when it is made (an [InvalidScript] that names the reply and the key, never a text), so that a typo stops a dry
  * run before it starts rather than letting its check pass without checking. It reads a request's texts as a model does,
  * with each datamarking mark as a space (design D13 of sub-project 6), for its targets and for `requires` and `refuses`.
- * toString prints only counts.
+ * When the gate before a tool kind held the model's call (its result starts with [GuidanceText.NOT_YET]; spec 22.5.3), the
+ * model gives the same reply again, once, as a model that read the owner's instructions calls again, without taking a
+ * reply from the script or checking its `requires` again (plan 8C). toString prints only counts.
  */
 class ScriptedModel(
     replies: List<JsonObject>,
     override val model: ModelInfo = INFO,
 ) : ModelPort {
     private val script = ArrayDeque(replies)
+
+    // The newest reply, and whether it was given again after the gate, so that the model never repeats a repeat.
+    private var last: JsonObject? = null
+    private var repeated = false
 
     init {
         replies.forEachIndexed(::validate)
@@ -76,7 +83,10 @@ class ScriptedModel(
 
     override suspend fun call(role: ModelRole, request: ChatRequest, step: Int): PricedResponse {
         recorded += role to request
-        val reply = script.removeFirstOrNull()?.let { matching(it, request) } ?: fail(USED_UP)
+        val again = !repeated && gated(request)
+        val reply = last?.takeIf { again } ?: script.removeFirstOrNull()?.let { matching(it, request) } ?: fail(USED_UP)
+        repeated = again && last != null
+        last = reply
         reply["error"]?.jsonPrimitive?.contentOrNull?.let { throw ProviderException(error(it, reply)) }
         val credits = reply["credits"]?.jsonPrimitive?.doubleOrNull ?: DEFAULT_CREDITS
         val parts = mutableListOf<AssistantPart>()
@@ -98,6 +108,11 @@ class ScriptedModel(
         fun held(text: String) = texts.any { text in it }
         return if (named("requires").all(::held) && named("refuses").none(::held)) reply else fail(MISMATCH)
     }
+
+    // Whether a result after the model's last reply is the gate's: its result line, at the start of the result, says that the
+    // call did not run and that its kind's guidance came instead. A screen's or a file's text further on never counts.
+    private fun gated(request: ChatRequest): Boolean = request.messages.takeLastWhile { it !is ChatMessage.Assistant }
+        .any { it is ChatMessage.ToolResult && GATE.containsMatchIn(it.text) }
 
     // A key that the model does not read, such as a misspelled "require", or texts that are not a list of texts would make a
     // reply's check pass without checking anything.
@@ -192,6 +207,9 @@ class ScriptedModel(
         const val MISMATCH = "The request did not match the script."
         // The keys of a reply that [call] and [matching] read.
         private val KEYS = setOf("tool", "target", "arguments", "calls", "text", "invalid", "raw", "stop", "error", "status", "toolChoice", "credits", "requires", "refuses")
+
+        // The gate's result line, `StepResult.line`'s form with `GuidanceText.notYet`'s words, only at a result's start.
+        private val GATE = Regex("^Result \\(step \\d+\\): " + Regex.escape(GuidanceText.NOT_YET))
         private val TEXT_LISTS = listOf("requires", "refuses")
         private val LINE = Regex("""(?m)^\[(\d+)]\*?\s+(\S+)\s+(?:hint |id |password |OCR )?"((?:[^"\\]|\\.)*)"""")
 

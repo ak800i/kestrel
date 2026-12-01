@@ -24,7 +24,9 @@ import dev.kestrel.safety.Redactor
  * before anything else passes its redactor, so that its placeholders depend on the pinned files alone. The context holds
  * the scoped guidance of the run's start ([atStart]): the apps that the request names among the [launcher]'s, the app in
  * front, the kinds that the allowance holds and the contacts that the request names, each matched as route notes and the
- * contact matcher match (`TaskMemory.names`).
+ * contact matcher match (`TaskMemory.names`). Later points add only what is new to the run ([afterStep], [steered], and
+ * the gate before a kind's first call, [beforeCall]), each within a point's budget and what is left of the run's; the
+ * index's files load through `skill` ([search], [load]).
  */
 internal class RunGuidance(
     private val files: List<InstructionFile>,
@@ -82,6 +84,142 @@ internal class RunGuidance(
         }, budgets.scoped)
     }
 
+    /**
+     * The guidance after a step (spec 22.5.3), one point within its budget: of the app in [front] when it is first in front
+     * in this run, however it came there, and of the contacts that a data step's [named] text first names (`find_contact`,
+     * `list_sms`, `list_calls`).
+     */
+    fun afterStep(front: String?, named: String?): Part? {
+        val app = front?.takeIf { appsSeen.add(it) }
+        val words = named?.let(Normalizer::words)
+        if (app == null && words == null) return null
+        return arriving { scope ->
+            when (scope) {
+                is GuidanceScope.App -> app != null && scope.matches(app)
+                is GuidanceScope.Contact -> words != null && TaskMemory.names(words, scope.name)
+                is GuidanceScope.Task -> false
+            }
+        }
+    }
+
+    /**
+     * The guidance after the owner's steering [words] (spec 22.5.3): of the apps and contacts that they name, and of the
+     * kinds of [kinds] (the allowance after it) that it added.
+     */
+    fun steered(words: String, kinds: Set<TaskScope>): Part? {
+        val folded = Normalizer.words(words)
+        val apps = launcher.filter { TaskMemory.names(folded, it.label) }.map { it.packageName }.filter { appsSeen.add(it) }
+        val added = kinds - kindsSeen
+        kindsSeen += added
+        return arriving { scope ->
+            when (scope) {
+                is GuidanceScope.App -> apps.any(scope::matches)
+                is GuidanceScope.Task -> scope.scope in added
+                is GuidanceScope.Contact -> TaskMemory.names(folded, scope.name)
+            }
+        }
+    }
+
+    /**
+     * The gate before a call of [kind] (spec 22.5.3): the first time the run calls a kind, its guidance that the run has not
+     * shown, or null; the run then does not run the call.
+     */
+    fun beforeCall(kind: TaskScope): Part? {
+        if (!kindsSeen.add(kind)) return null
+        return arriving { scope -> scope is GuidanceScope.Task && scope.scope == kind }
+    }
+
+    /** The index's files (spec 22.6.2): those that load on demand and the always-on files that the standing block left out. */
+    fun indexed(): List<InstructionFile> = files.filter { it.applies == Applies.OnDemand } + leftOutAlways
+
+    /** The pinned file of [name], its letter case, diacritics and script folded as the matcher folds them; null when none. */
+    fun named(name: String): InstructionFile? = files.firstOrNull { Normalizer.normalize(it.name) == Normalizer.normalize(name) }
+
+    /**
+     * Whether [file] is in the request (spec 22.6.2): it entered by the standing block, the context or a message that every
+     * request holds, or at a later step that [holds] says is still in the request; a file that skill loaded is not counted.
+     */
+    fun inContext(file: InstructionFile, holds: (Int) -> Boolean): Boolean =
+        file.path in entered && file !in loaded && arrivedAt[file.path]?.let(holds) != false
+
+    /**
+     * [part] arrived in the result of [step], which a local model's budget may leave out; null when it arrived in a message
+     * that every request holds (the owner's steering, the screen after a pause).
+     */
+    fun arrived(part: Part, step: Int?) {
+        if (step != null) part.references.forEach { arrivedAt[it.path] = step }
+    }
+
+    /** The tokens of [file] as [load] would bring it now, measured by a trial, so that a load that does not fit changes nothing. */
+    fun loadTokens(file: InstructionFile): Int = GuidanceText.tokens(trial { loading(file, it) })
+
+    /**
+     * [file] as `skill` loads it (spec 22.6.2): under its header, redacted once by the run's redactor, cut at the budget of
+     * a load with [GuidanceText.CUT_LINE]. The file counts as entered from now on, so that no scope adds it again.
+     */
+    fun load(file: InstructionFile): Redacted {
+        entered += file.path
+        loaded += file
+        return Redacted.kestrel(loading(file, redactor))
+    }
+
+    /**
+     * The index's files whose name or description hold at least half of [query]'s words (spec 22.6.2), folded as the
+     * matcher folds them, best first, at most 10 within the search's budget, each as the index shows it ([entry]); null when
+     * none match. Each number of matches is measured by a trial; only the matches shown are redacted by the run's redactor.
+     */
+    fun search(query: String): Redacted? {
+        val words = Normalizer.words(query).toSet()
+        if (words.isEmpty()) return null
+        val matches = indexed().map { file -> file to (Normalizer.words(file.name + " " + file.description.orEmpty()).toSet() intersect words).size }
+            .filter { (_, hits) -> hits > 0 && hits * 2 >= words.size }
+            .sortedWith(compareByDescending<Pair<InstructionFile, Int>> { it.second }.thenBy { it.first.name })
+            .take(MAX_MATCHES)
+            .map { it.first }
+        fun text(shown: Int, with: Redactor) = (listOf(GuidanceText.INDEX_HEADER) + matches.take(shown).map { entry(it, full = true, with) }).joinToString("\n")
+        val shown = (matches.size downTo 1).firstOrNull { GuidanceText.tokens(trial { with -> text(it, with) }) <= budgets.search } ?: return null
+        return Redacted.kestrel(text(shown, redactor))
+    }
+
+    /** The run's budget of loaded texts (spec 22.6.2). */
+    val loadedBudget: Int get() = budgets.loaded
+
+    // The step in whose result each file that arrived at a later point entered.
+    private val arrivedAt = mutableMapOf<String, Int>()
+
+    // The files that skill loaded, which a later point never adds again but which skill may load again once left out.
+    private val loaded = mutableSetOf<InstructionFile>()
+
+    // The guidance tokens that arrived during the run (spec 22.5.1: 3,000 in a run).
+    private var arrived = 0
+
+    // [matches]'s files that have not entered, within one point's budget and what is left of the run's.
+    private fun arriving(matches: (GuidanceScope) -> Boolean): Part? {
+        val part = part(scoped(matches), minOf(budgets.point, maxOf(0, budgets.run - arrived))) ?: return null
+        arrived += GuidanceText.tokens(part.text.text)
+        return part
+    }
+
+    // [file] as a load brings it with [with]: redacted whole as it enters, then cut at the load's budget, so that no part
+    // of a secret across the cut is left readable.
+    private fun loading(file: InstructionFile, with: Redactor): String {
+        val whole = GuidanceText.entering(file.path, file.text, with)
+        if (GuidanceText.tokens(whole) <= budgets.skill) return whole
+        var low = 0
+        var high = whole.length
+        while (low < high) {
+            val mid = (low + high + 1) / 2
+            if (GuidanceText.tokens(cut(whole, mid)) <= budgets.skill) low = mid else high = mid - 1
+        }
+        return cut(whole, low)
+    }
+
+    // [text]'s first [length] characters, never inside a surrogate pair, and the line that says that it was cut.
+    private fun cut(text: String, length: Int): String {
+        val end = if (length > 0 && length < text.length && text[length - 1].isHighSurrogate()) length - 1 else length
+        return text.substring(0, end).trimEnd() + "\n" + GuidanceText.CUT_LINE
+    }
+
     // The scoped files that have not entered and that [matches] in one of their scopes, in the store's order.
     private fun scoped(matches: (GuidanceScope) -> Boolean): List<InstructionFile> = files.filter { file ->
         file.path !in entered && (file.applies as? Applies.Scoped)?.scopes?.any(matches) == true
@@ -131,7 +269,7 @@ internal class RunGuidance(
      * redacted by the run's redactor.
      */
     private fun index(): String? {
-        val entries = (files.filter { it.applies == Applies.OnDemand } + leftOutAlways).sortedWith(compareBy({ it.name.lowercase() }, { it.name }))
+        val entries = indexed().sortedWith(compareBy({ it.name.lowercase() }, { it.name }))
         if (entries.isEmpty()) return null
         // The first [full] entries in full, the rest of the first [shown] by name, and a line that counts the others.
         fun text(full: Int, shown: Int, with: Redactor): String {
@@ -155,4 +293,8 @@ internal class RunGuidance(
     }
 
     override fun toString(): String = "RunGuidance(files=${files.size}, entered=${entered.size})"
+
+    private companion object {
+        const val MAX_MATCHES = 10
+    }
 }

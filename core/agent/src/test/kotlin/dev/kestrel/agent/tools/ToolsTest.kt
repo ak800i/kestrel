@@ -23,6 +23,7 @@ class ToolsTest {
                 "look_closer", "find_contact", "find_media", "share_media", "list_events", "create_event", "set_alarm", "set_timer",
                 "list_notifications", "list_sms", "compose_sms", "list_calls", "get_location", "media_control", "navigate", "ask_user", "say",
                 "finish", "fail", "remember", "forget", "set_slider", "add_contact", "delete_contact", "update_checklist", "search_conversations",
+                "skill",
             ),
             Tools.ALL.map { it.name },
         )

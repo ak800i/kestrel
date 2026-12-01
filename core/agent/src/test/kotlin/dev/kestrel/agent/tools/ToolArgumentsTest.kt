@@ -255,4 +255,14 @@ class ToolArgumentsTest {
         assertEquals("The argument from must be YYYY-MM-DD.", invalid("search_conversations", """{"query": "Mila", "from": "yesterday"}"""))
         assertEquals("The argument to must not be before from.", invalid("search_conversations", """{"query": "Mila", "from": "2026-11-20", "to": "2026-11-13"}"""))
     }
+
+    // Spec 22.6.2 (plan 8C): skill takes a query or a name, and a file only with a name.
+    @Test
+    fun skillTakesAQueryOrANameAndAFileOnlyWithAName() {
+        assertEquals(AgentCall.Skill("trips", null, null), valid("skill", """{"query": "trips"}"""))
+        assertEquals(AgentCall.Skill(null, "travel", "notes.md"), valid("skill", """{"name": "travel", "file": "notes.md"}"""))
+        assertEquals(CallFault(CallRule.QUERY_OR_NAME, "query"), fault("skill", """{"query": "trips", "name": "travel"}"""))
+        assertEquals(CallFault(CallRule.QUERY_OR_NAME, "query"), fault("skill", """{}"""))
+        assertEquals(CallFault(CallRule.QUERY_OR_NAME, "file"), fault("skill", """{"query": "trips", "file": "notes.md"}"""))
+    }
 }

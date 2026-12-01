@@ -22,6 +22,9 @@ data class ResultText(val callId: String, val name: String, val text: Redacted, 
  * of its tool calls, and what the executed call [observedCall] brought: a new [observation] or a data tool's [data] lines,
  * which go below its result line and shrink to [summary] later. A [screenshot] follows as a user message, because tool
  * results carry text only; a [reprompt] follows as a user message when the reply had no call that Kestrel could use.
+ * The owner's instructions that arrived after the step ([guidance]; spec 22.5.3, plan 8C) go below the result line of its
+ * first call, the one that ran, above what it brought; they never shrink, so the model has them while the step is in the
+ * request ([Conversation.holdsStep]).
  */
 class Step(
     val number: Int,
@@ -33,10 +36,12 @@ class Step(
     val summary: Redacted? = null,
     val screenshot: Part.Image? = null,
     val reprompt: Redacted? = null,
+    val guidance: Redacted? = null,
 ) {
     init {
         val calls = reply.toolCalls.map { it.id }
         require(results.map { it.callId } == calls) { "A step needs one result for each tool call, in order" }
+        require(guidance == null || results.isNotEmpty()) { "A step's guidance goes below the result of its first call" }
         require(observation == null || data == null) { "A step brings an observation or data lines, not both" }
         if (observation != null || data != null) {
             require(observedCall != null && observedCall in calls) { "The observed call must be one of the step's calls" }
@@ -46,7 +51,7 @@ class Step(
 
     override fun toString(): String =
         "Step(number=$number, calls=${results.size}, observation=${observation != null}, data=${data != null}, " +
-            "screenshot=${screenshot != null}, reprompt=${reprompt != null})"
+            "screenshot=${screenshot != null}, reprompt=${reprompt != null}, guidance=${guidance != null})"
 }
 
 /**
@@ -93,6 +98,7 @@ class Conversation(
         val summary: Redacted?,
         val screenshot: Part.Image?,
         val reprompt: Redacted?,
+        val guidance: Redacted? = null,
     ) {
         var state = State.FULL
     }
@@ -128,7 +134,7 @@ class Conversation(
         unconfirmed = null
         entries += Entry(
             step.number, step.reply, step.results, step.observedCall, null, step.observation, step.data, step.summary,
-            step.screenshot, step.reprompt,
+            step.screenshot, step.reprompt, step.guidance,
         )
         if (step.observation != null) settle()
     }
@@ -144,7 +150,24 @@ class Conversation(
      * The owner's [message] while the goal acts, after step [number] (design 7.3 of sub-project 7), in a user message of
      * its own. It has no observation, so it never shrinks, and the budget of a local model never leaves it out.
      */
-    fun addOwnerMessage(number: Int, message: Redacted) {
+    fun addOwnerMessage(number: Int, message: Redacted) = addMessage(number, message)
+
+    /**
+     * Kestrel's [message] of the owner's instructions after step [number], which arrived with the screen after a pause
+     * (spec 22.5.3; plan 8C), in a user message of its own. As an owner's message, it never shrinks and the budget of a
+     * local model never leaves it out, so the model has the instructions for the rest of the run.
+     */
+    fun addGuidance(number: Int, message: Redacted) = addMessage(number, message)
+
+    /**
+     * Whether the requests still hold the reply and results of step [number] (spec 22.6.2; plan 8C): false once a local
+     * model's budget left it out. A text in its results that never shrinks, such as a text that `skill` loaded or the
+     * owner's instructions that arrived after it, is in the request while its step is held.
+     */
+    fun holdsStep(number: Int): Boolean = entries.any { it.number == number && it.reply != null }
+
+    // A user message after step [number] that never shrinks and is never left out.
+    private fun addMessage(number: Int, message: Redacted) {
         entries += Entry(number, null, emptyList(), null, message, null, null, null, null, null)
     }
 
@@ -243,8 +266,9 @@ class Conversation(
             messages += user(body)
         } else {
             messages += reply
-            for (result in entry.results) {
-                val text = if (result.callId == entry.observedCall) observedText(entry, result) else result.text.text
+            for ((index, result) in entry.results.withIndex()) {
+                val guidance = entry.guidance?.takeIf { index == 0 }?.text
+                val text = if (result.callId == entry.observedCall) observedText(entry, result, guidance) else listOfNotNull(result.text.text, guidance).joinToString("\n")
                 messages += ChatMessage.ToolResult(result.callId, result.name, text, result.failed)
             }
         }
@@ -255,14 +279,16 @@ class Conversation(
         return messages
     }
 
-    private fun observedText(entry: Entry, result: ResultText): String {
+    // The observed call's result: its line, the step's [guidance] and what it brought, or, shrunk, its summary and the
+    // guidance, which never shrinks.
+    private fun observedText(entry: Entry, result: ResultText, guidance: String?): String {
         val body = when {
-            entry.state == State.SHRUNK -> return entry.summary!!.text
+            entry.state == State.SHRUNK -> return listOfNotNull(entry.summary!!.text, guidance).joinToString("\n")
             entry.observation != null && entry.state == State.EARLIER -> entry.observation.earlier()
             entry.observation != null -> entry.observation.text
             else -> entry.data!!.text
         }
-        return result.text.text + "\n" + body
+        return listOfNotNull(result.text.text, guidance, body).joinToString("\n")
     }
 
     // Removes the oldest step of the stable region after the first observation, whole (D32 items 8 and 10); an owner's

@@ -388,6 +388,30 @@ class ConversationTest {
         assertNull(Conversation.budget(localOllama = false, window = 8_192))
     }
 
+    // Spec 22.6.2 (plan 8C): a step holds its texts while it is in the request; a step that a local model's budget left
+    // out does not, so that skill may load its text again.
+    @Test
+    fun aStepIsHeldUntilALocalModelsBudgetLeavesItOut() {
+        val observations = mutableListOf(observe(1, chat("Chats", "Ana Petrović")))
+        val unlimited = conversation(observations[0], context = null)
+        for (step in 1..8) {
+            observations += observe(step + 1, chat("Ana Petrović", "Message $step"), observations.last())
+            unlimited.add(tapStep(step, observations.last()))
+        }
+        val line = ScreenText.tokens("(5 earlier steps left out.)")
+        val tokens = tokensOf(unlimited.request(ToolChoice.REQUIRED, null, 9)!!) - 5 * shrunkStepTokens() + line
+        val budgeted = conversation(observations[0], budget = ((tokens + Conversation.MAX_OUTPUT_TOKENS) / 0.9).toInt() + 1, context = null)
+        for (step in 1..8) budgeted.add(tapStep(step, observations[step]))
+        assertTrue(budgeted.holdsStep(1))
+
+        budgeted.request(ToolChoice.REQUIRED, null, 9)!!
+
+        assertEquals(5, budgeted.leftOutSteps)
+        assertFalse(budgeted.holdsStep(1))
+        assertTrue(budgeted.holdsStep(8))
+        assertFalse(budgeted.holdsStep(0))
+    }
+
     private fun shrunkStepTokens(): Int =
         ScreenText.tokens(Tools.TAP + buildJsonObject { put("target", 3) }.toString()) +
             ScreenText.tokens("Step 1: tapped \"Ana\" (row) in Viber → another screen.")

@@ -60,6 +60,15 @@ object GuidanceText {
     /** A description in the index is cut at this many characters (spec 22.6.2). */
     const val DESCRIPTION_LIMIT = 300
 
+    /** The last line of a file that a load cut at its budget (spec 22.6.2). */
+    const val CUT_LINE = "(Kestrel cut this file to fit; the rest was left out.)"
+
+    /** The words that start the gate's result, by which the scripted model knows that the gate held its call. */
+    const val NOT_YET = "Not run yet: first read the owner's instructions for "
+
+    /** The first line of the gate's result before a kind's first call (spec 22.5.3). */
+    fun notYet(kind: TaskScope): String = "$NOT_YET${kind.wire}."
+
     /** The line that names the files that a part's budget left out, which skill loads by name (spec 22.5.1). */
     fun leftOut(names: List<String>): String = "Left out to fit: ${names.joinToString(", ")}. Load them with skill by name if the task needs them."
 

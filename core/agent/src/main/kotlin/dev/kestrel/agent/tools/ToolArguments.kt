@@ -204,6 +204,7 @@ object ToolArguments {
         Tools.FORGET -> AgentCall.Forget(r.string("key"))
         Tools.UPDATE_CHECKLIST -> AgentCall.UpdateChecklist(checklist(r))
         Tools.SEARCH_CONVERSATIONS -> search(r)
+        Tools.SKILL -> skill(r)
         else -> throw Bad(NO_SUCH_TOOL, CallRule.UNKNOWN_TOOL)
     }
 
@@ -291,6 +292,16 @@ object ToolArguments {
         val to = isoDay(r, "to")
         if (from != null && to != null && to < from) r.bad("The argument to must not be before from.", CallRule.DAY_ORDER, "to")
         return AgentCall.SearchConversations(r.string("query", Tools.QUERY_LIMIT), from, to)
+    }
+
+    /** skill's form (spec 22.6.2): a query, or a name with an optional file. */
+    private fun skill(r: Reader): AgentCall.Skill {
+        val query = r.optionalString("query", Tools.QUERY_LIMIT)
+        val name = r.optionalString("name", Tools.NAME_LIMIT)
+        val file = r.optionalString("file", Tools.NAME_LIMIT)
+        if ((query == null) == (name == null)) r.bad("Give skill a query or a name, not both.", CallRule.QUERY_OR_NAME, "query")
+        if (file != null && name == null) r.bad("Give skill a file only with a name.", CallRule.QUERY_OR_NAME, "file")
+        return AgentCall.Skill(query, name, file)
     }
 
     private fun isoDay(r: Reader, name: String): LocalDate? {

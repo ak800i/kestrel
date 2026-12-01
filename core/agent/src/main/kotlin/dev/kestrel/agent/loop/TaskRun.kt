@@ -10,6 +10,7 @@ import dev.kestrel.agent.Ledger
 import dev.kestrel.agent.TaskReport
 import dev.kestrel.agent.TaskRequest
 import dev.kestrel.agent.guidance.GuidanceBudgets
+import dev.kestrel.agent.guidance.GuidanceText
 import dev.kestrel.agent.guidance.TaskScope
 import dev.kestrel.agent.memory.Recording
 import dev.kestrel.agent.memory.RoutineMatcher
@@ -182,6 +183,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     private val dialogue = DialogueSteps(this)
     private val checklists = ChecklistSteps(this)
     private val searches = HistorySteps(this)
+    private val skills = SkillSteps(this)
 
     /** What the run says to the owner and asks him, whose questions share one count of interruptions (D2). */
     val talk = OwnerTalk(this)
@@ -354,8 +356,13 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
             safety = OwnerWords.steered(safety, steer.text, names)
             val message = TaskText.steered(steer, replies, safety.allowance.describe().takeIf { safety.allowance != before }, redactor)
             conversation.addOwnerMessage(replies, message)
-            pendingPrompt += "\n" + message.text
+            // Spec 22.5.3: steering that names an app or a contact or adds a category gets its guidance right after it, in
+            // a message of Kestrel's own, so that a file's words never become the owner's (D43).
+            val arrival = guidance.steered(steer.text, safety.allowance.categories.mapNotNull(TaskScope::ofCategory).toSet())
+            arrival?.let { conversation.addGuidance(replies, it.text) }
+            pendingPrompt += listOfNotNull(message.text, arrival?.text?.text).joinToString("\n", prefix = "\n")
             events.messageSent(MessageKind.STEERING, replies, message.text)
+            arrival?.let { arrived(it, step = null) }
         }
     }
 
@@ -363,6 +370,12 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         val signature = observation.signature
         val started = ports.clock.elapsedMillis()
         events.calling(reply.callId, reply.name, replies, ofResponse = true, others = reply.notRun)
+        val kind = TaskScope.ofTool(reply.name) ?: (reply.arguments["category"] as? JsonPrimitive)?.content
+            ?.let { wire -> Category.entries.firstOrNull { it.wire == wire } }?.let(TaskScope::ofCategory)
+        kind?.let(guidance::beforeCall)?.let { gate ->
+            notYet(message, reply, kind, gate, started)
+            return
+        }
         val target = when (val call = reply.call) {
             is AgentCall.Tap -> observation.table.entry(call.target)
             is AgentCall.LongPress -> observation.table.entry(call.target)
@@ -388,6 +401,13 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         if (next != null) done.data?.let { line += "\n" + it.text }
         done.extra?.let { line += "\n" + it.text }
         if (frontCheck.takeAppStopped()) line += "\n" + APP_STOPPED
+        // Spec 22.5.3: an app first in front after this step, or a contact that this data step first names, gets its
+        // guidance below the result line, where it never shrinks.
+        val arrival = guidance.afterStep(
+            next?.let { ScreenTree.frontWindow(snapshot)?.packageName },
+            done.data?.takeIf { done.tool in CONTACT_TOOLS }?.let { quoting.unmarked(it.text) },
+        )
+        val sentLine = listOfNotNull(line, arrival?.text?.text).joinToString("\n")
         val failed = done.failed
         conversation.add(Step(
             number = replies,
@@ -398,9 +418,11 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
             data = data,
             summary = Redacted.kestrel(done.summary ?: result.summary()),
             screenshot = done.screenshot,
+            guidance = arrival?.text,
         ))
-        pendingPrompt = listOfNotNull(line, next?.text, data?.text).joinToString("\n")
-        events.resultSent(done.status(), line, next?.text ?: data?.text, done.screenshot, ports.clock.elapsedMillis() - started)
+        pendingPrompt = listOfNotNull(sentLine, next?.text, data?.text).joinToString("\n")
+        events.resultSent(done.status(), sentLine, next?.text ?: data?.text, done.screenshot, ports.clock.elapsedMillis() - started)
+        arrival?.let { arrived(it, step = replies) }
         // The owner reads the activity log, so its line has no marks; the PROMPT entry keeps what the model got.
         log(TaskLog.Kind.ACTION, "${done.tool}: ${quoting.unmarked(line)} (${ports.clock.elapsedMillis() - started} ms)")
         done.data?.let { trace.data(done.tool, replies, it, done.items) }
@@ -419,6 +441,27 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         ledger(done, outcome)
         trace.ledger(ledger.lines)
         handle(escalation.afterStep(progress))
+    }
+
+    // Spec 22.5.3: the first call of a tool kind whose guidance the run has not shown does not run. Its result is the
+    // guidance, and the model calls again with it in view; the call counts neither as progress nor as a step without
+    // progress, as update_checklist does not, and its reply's other calls are not run. The step has no observation, so
+    // its result never shrinks.
+    private suspend fun notYet(message: ChatMessage.Assistant, reply: Reply.Act, kind: TaskScope, gate: RunGuidance.Part, started: Long) {
+        val summary = StepResult.line(replies, GuidanceText.notYet(kind))
+        val line = summary + "\n" + gate.text.text
+        conversation.add(Step(replies, message, listOf(ResultText(reply.callId, reply.name, Redacted.kestrel(line))) + reply.notRun, summary = Redacted.kestrel(summary)))
+        pendingPrompt = line
+        events.resultSent(CallStatus.NOT_RUN, line, null, screenshot = null, actionMillis = ports.clock.elapsedMillis() - started)
+        arrived(gate, step = replies)
+        log(TaskLog.Kind.ACTION, "${reply.name}: not run yet, the owner's instructions for ${kind.wire} came first")
+    }
+
+    // Guidance that arrived after this step: the run's guidance records where it is held (spec 22.6.2), in the result of
+    // [step] or, when null, in a message that every request holds; the transcript records its event.
+    private suspend fun arrived(part: RunGuidance.Part, step: Int?) {
+        guidance.arrived(part, step)
+        events.guidanceArrived(replies, part.text.text, part.references)
     }
 
     // The quoted texts that [text], which goes to the model now, holds are untrusted texts that it read: only what [quoting]
@@ -500,6 +543,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         is AgentCall.Forget -> dialogue.forget(call)
         is AgentCall.UpdateChecklist -> checklists.update(call, actedSteps + okDataSteps + ownerSteps)
         is AgentCall.SearchConversations -> searches.search(call)
+        is AgentCall.Skill -> skills.step(call)
         else -> dataSteps.run(call)
     }
 
@@ -622,8 +666,16 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         frontCheck.takeAppStopped()
         val next = observe(fresh(), last = null, targetKey = null)
         conversation.addObservation(replies, Redacted.kestrel(RESUMED), next)
+        // Spec 22.5.3: an app that is first in front after the pause gets its guidance with the new screen, in a message
+        // that every later request holds.
+        val arrival = guidance.afterStep(ScreenTree.frontWindow(snapshot)?.packageName, null)
+        arrival?.let { conversation.addGuidance(replies, it.text) }
         pendingPrompt = RESUMED + "\n" + next.text
         events.messageSent(MessageKind.RESUMED, replies, pendingPrompt)
+        arrival?.let {
+            pendingPrompt += "\n" + it.text.text
+            arrived(it, step = null)
+        }
     }
 
     // --- The owner ---
@@ -955,7 +1007,10 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         private val STRIKING = setOf(EndReason.FAILED_BY_MODEL, EndReason.UNVERIFIED, EndReason.STUCK)
         private val UNRECORDED = setOf(
             Tools.ASK_USER, Tools.SAY, Tools.FINISH, Tools.FAIL, Tools.REMEMBER, Tools.FORGET, Tools.LOOK_CLOSER, Tools.UPDATE_CHECKLIST,
-            Tools.SEARCH_CONVERSATIONS,
+            Tools.SEARCH_CONVERSATIONS, Tools.SKILL,
         )
+
+        /** The data tools whose result may first name a contact (spec 22.5.3). */
+        private val CONTACT_TOOLS = setOf(Tools.FIND_CONTACT, Tools.LIST_SMS, Tools.LIST_CALLS)
     }
 }
