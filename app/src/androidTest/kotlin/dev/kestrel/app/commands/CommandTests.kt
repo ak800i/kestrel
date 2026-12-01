@@ -65,8 +65,9 @@ internal object CommandTests {
         assumeTrue("Runs only through scripts\\command-test.ps1", InstrumentationRegistry.getArguments().getString(ARGUMENT) == "true")
 
     /**
-     * Turns listening on with [TextSessions], and waits until the session's engines have all loaded and Kestrel listens.
-     * Kestrel's accessibility service must be on (ScreenServiceRule), so that Android lets it start its listening service.
+     * Turns listening on with [TextSessions], and waits until the session's engines have all loaded, Kestrel listens, and
+     * it has read the screen. Kestrel's accessibility service must be on (ScreenServiceRule), so that Android lets it start
+     * its listening service and Kestrel can read the screen.
      */
     fun start() {
         assumeCommands()
@@ -96,6 +97,12 @@ internal object CommandTests {
                 listening.sessionPhase.value == SessionPhase.READY && state.mode == Mode.LISTENING && state.work == Work.IDLE && !state.conversation.open
             },
         ) { "Listening did not start idle; the state is ${listening.state.value}" }
+        // ScreenServiceRule connects a new screen session for each test, which has no snapshot until the first one that it
+        // builds once Kestrel listens. Until then what has the focus is unknown, and the rules fail closed for the first
+        // utterance: no "Ask Kestrel?" offer, and the bar hides the heard words (sections 13.5 and 22.7.2). On the owner's
+        // phone the screen session lives as long as the accessibility service and keeps its newest snapshot, so each test
+        // starts as his listening does, once Kestrel has read the screen.
+        check(VoiceTests.waitUntil(10_000) { graph.commands.focus() != null }) { "Kestrel did not read the screen after it started listening" }
     }
 
     /** Turns Kestrel off, waits until the session has closed and the service has stopped, and puts the sessions back. */
