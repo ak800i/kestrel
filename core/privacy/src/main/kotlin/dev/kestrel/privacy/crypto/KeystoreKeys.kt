@@ -18,6 +18,25 @@ object KeystoreKeys {
     /** Encrypts the past conversations; "delete history" erases it (design 9.1 and 9.7 of sub-project 7). */
     const val CONVERSATIONS_KEY = "kestrel.conversations"
 
+    /** Encrypts the store of customizations; "Delete all customizations" erases it (main spec 22.3.2 and 22.3.8; plan 8C). */
+    const val CUSTOMIZATIONS_KEY = "kestrel.customizations"
+
+    /**
+     * The key of an evaluation session's settings (main spec 22.9.1), which a debug build alone makes, and which only the
+     * session's close erases, as the owner's settings keep a key of their own (spec 22.3.2).
+     */
+    fun evaluationSettingsKey(session: String): String = "$EVALUATION_PREFIX$session.settings"
+
+    /** The key of an evaluation session's store of customizations, the erasable one, as the owner's [CUSTOMIZATIONS_KEY] is. */
+    fun evaluationStoreKey(session: String): String = "$EVALUATION_PREFIX$session.customizations"
+
+    /** The session whose key [alias] is, or null for a key of no session. */
+    fun evaluationSessionOf(alias: String): String? =
+        alias.takeIf { it.startsWith(EVALUATION_PREFIX) }?.removePrefix(EVALUATION_PREFIX)?.substringBefore('.')
+
+    /** The prefix of every evaluation session's key, by which a debug build finds the keys that it left. */
+    const val EVALUATION_PREFIX = "kestrel.eval."
+
     private const val PROVIDER = "AndroidKeyStore"
 
     /**
@@ -36,6 +55,11 @@ object KeystoreKeys {
         }
         return generate(alias, strongBox = false)
     }
+
+    /** The aliases of Kestrel's keys that start with [prefix]. */
+    @Synchronized
+    fun aliases(prefix: String): List<String> =
+        KeyStore.getInstance(PROVIDER).apply { load(null) }.aliases().toList().filter { it.startsWith(prefix) }
 
     /** Returns the key [alias], or null when it does not exist; never makes one. */
     @Synchronized

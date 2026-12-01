@@ -8,6 +8,10 @@ import androidx.test.platform.app.InstrumentationRegistry
 import dev.kestrel.privacy.db.ConversationIndexRow
 import dev.kestrel.privacy.db.ConversationRow
 import dev.kestrel.privacy.db.ConversationStamp
+import dev.kestrel.privacy.db.CustomizationCandidateRow
+import dev.kestrel.privacy.db.CustomizationItemRow
+import dev.kestrel.privacy.db.CustomizationRevisionRow
+import dev.kestrel.privacy.db.CustomizationUsageRow
 import dev.kestrel.privacy.db.IndexRowUpdate
 import dev.kestrel.privacy.db.KestrelDatabase
 import dev.kestrel.privacy.db.LogEntryRow
@@ -44,6 +48,47 @@ class KestrelDatabaseTest {
 
     private fun event(id: String, conversation: String, details: Int = 10) =
         TurnEventRow(id, conversation, 0, 1, "run-1", "result-sent", 5, byteArrayOf(1), ByteArray(details))
+
+    // Plan 8C: an item's upsert keeps its revisions and candidates, which its deletion takes; a revision needs its item,
+    // and a new file's candidate needs none.
+    @Test
+    fun anItemKeepsItsRevisionsAndCandidatesThroughItsUpsertAndItsDeletionTakesThem() {
+        val store = db.customizationDao()
+        store.putItem(CustomizationItemRow("i1", "instructions", "active", 1, byteArrayOf(1)))
+        store.insertRevision(CustomizationRevisionRow("r1", "i1", 2, byteArrayOf(2)))
+        store.insertCandidate(CustomizationCandidateRow("c1", "i1", "import-1", 3, byteArrayOf(3)))
+        store.insertCandidate(CustomizationCandidateRow("c2", null, "import-1", 3, byteArrayOf(4)))
+
+        store.putItem(CustomizationItemRow("i1", "instructions", "active", 5, byteArrayOf(5)))
+
+        assertEquals(listOf("r1"), store.revisions("i1").map { it.id })
+        assertEquals(setOf("c1", "c2"), store.candidates().map { it.id }.toSet())
+        assertEquals(5L, store.item("i1")!!.changedMillis)
+        assertThrows(SQLiteConstraintException::class.java) { store.insertRevision(CustomizationRevisionRow("r2", "missing", 2, byteArrayOf(2))) }
+
+        store.deleteItem("i1")
+
+        assertNull(store.revision("r1"))
+        assertEquals(listOf("c2"), store.candidates().map { it.id })
+    }
+
+    // Plan 8C: "Delete all customizations" empties the four tables, and leaves every other table as it was.
+    @Test
+    fun deleteAllEmptiesTheFourTablesOfTheStoreAndNothingElse() {
+        val store = db.customizationDao()
+        store.putItem(CustomizationItemRow("i1", "instructions", "active", 1, byteArrayOf(1)))
+        store.insertRevision(CustomizationRevisionRow("r1", "i1", 2, byteArrayOf(2)))
+        store.insertCandidate(CustomizationCandidateRow("c1", null, null, 3, byteArrayOf(3)))
+        store.putUsage(CustomizationUsageRow("u1", byteArrayOf(4)))
+        db.settingsDao().let { runBlocking { it.put(SettingRow("test-volume", byteArrayOf(7))) } }
+        assertFalse(store.isEmpty())
+
+        store.deleteAll()
+
+        assertTrue(store.isEmpty())
+        assertNull(store.revision("r1"))
+        assertArrayEquals(byteArrayOf(7), runBlocking { db.settingsDao().get("test-volume") }!!.payload)
+    }
 
     // Plan 8A: each conversation's events are numbered in the append's transaction, from the table's highest number.
     @Test

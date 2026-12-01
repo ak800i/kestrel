@@ -1,0 +1,122 @@
+package dev.kestrel.privacy.customizations
+
+import dev.kestrel.privacy.conversations.MemoryKey
+import dev.kestrel.privacy.crypto.KeyErasure
+import dev.kestrel.privacy.db.CustomizationCandidateRow
+import dev.kestrel.privacy.db.CustomizationDao
+import dev.kestrel.privacy.db.CustomizationItemRow
+import dev.kestrel.privacy.db.CustomizationRevisionRow
+import dev.kestrel.privacy.db.CustomizationUsageRow
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** The store of customizations' encrypted tables (main spec 22.3.2 and 22.3.8; plan 8C), on a fake of the DAO. */
+class CustomizationArchiveStoreTest {
+    private val dao = FakeCustomizationDao()
+    private val key = MemoryKey()
+    private val store = CustomizationArchiveStore(dao, DirectTransactions, key, Dispatchers.Unconfined)
+
+    @Test
+    fun eachPayloadIsBoundToItsTableAndRowSoThatNoneCanBeMoved() = runTest {
+        store.write { tables ->
+            tables.putItem(PlainItem("i1", "instructions", "active", 5, "Ambar at 8".encodeToByteArray()))
+            tables.putItem(PlainItem("i2", "instructions", "active", 5, "second".encodeToByteArray()))
+            tables.insertRevision(PlainRevision("r1", "i1", 6, "revision".encodeToByteArray()))
+            tables.putItem(PlainItem("i3", "instructions", "deleted", 5, "gone".encodeToByteArray()))
+            tables.insertRevision(PlainRevision("r2", "i2", 6, "of i2".encodeToByteArray()))
+        }
+        assertFalse(dao.items.getValue("i1").payload.decodeToString(throwOnInvalidSequence = false).contains("Ambar"))
+
+        // i2's payload in i1's row, and i1's item payload in a revision's row.
+        dao.items["i1"] = CustomizationItemRow("i1", "instructions", "active", 5, dao.items.getValue("i2").payload)
+        dao.revisions["r1"] = CustomizationRevisionRow("r1", "i1", 6, dao.items.getValue("i2").payload)
+        // The plain columns are bound too: a deleted item made active again, and a revision moved to another item.
+        dao.items["i3"] = CustomizationItemRow("i3", "instructions", "active", 5, dao.items.getValue("i3").payload)
+        dao.revisions["r2"] = CustomizationRevisionRow("r2", "i1", 6, dao.revisions.getValue("r2").payload)
+
+        store.read { tables ->
+            assertNull(tables.item("i1")!!.payload)
+            assertNull(tables.revision("r1")!!.payload)
+            assertNull(tables.item("i3")!!.payload)
+            assertNull(tables.revision("r2")!!.payload)
+            assertArrayEquals("second".encodeToByteArray(), tables.item("i2")!!.payload)
+        }
+    }
+
+    // Spec 22.3.8: a key that "Delete all customizations" could not erase is erased before the store's next write, and a
+    // read never makes a key.
+    @Test
+    fun aKeyThatAnEmptyStoreKeptIsErasedBeforeTheNextWriteAndAReadNeverMakesOne() = runTest {
+        store.read { tables -> assertTrue(tables.items().isEmpty()) }
+        assertEquals(0, key.made)
+        store.write { tables -> tables.putUsage(PlainUsage("u1", "x".encodeToByteArray())) }
+        key.failingErasures = 1
+
+        assertEquals(KeyErasure.KEPT, store.deleteAll())
+        assertTrue(key.exists)
+        val next = CustomizationArchiveStore(dao, DirectTransactions, key.inTheNextProcess(), Dispatchers.Unconfined)
+        next.write { tables -> tables.putUsage(PlainUsage("u2", "y".encodeToByteArray())) }
+
+        assertEquals(1, key.erased)
+        assertEquals(2, key.made)
+    }
+
+    @Test
+    fun deleteAllEmptiesTheFourTablesAndErasesTheKey() = runTest {
+        store.write { tables ->
+            tables.putItem(PlainItem("i1", "instructions", "active", 5, byteArrayOf(1)))
+            tables.insertRevision(PlainRevision("r1", "i1", 6, byteArrayOf(2)))
+            tables.insertCandidate(PlainCandidate("c1", null, "import-1", 7, byteArrayOf(3)))
+            tables.putUsage(PlainUsage("u1", byteArrayOf(4)))
+        }
+
+        assertEquals(KeyErasure.ERASED, store.deleteAll())
+
+        assertTrue(dao.isEmpty())
+        assertEquals(0, dao.revisions.size)
+        assertFalse(key.exists)
+    }
+
+    // Runs each transaction's block at once: the fake DAO has no transactions of its own.
+    private object DirectTransactions : TransactionRunner {
+        override fun <T> run(block: () -> T): T = block()
+    }
+
+    private class FakeCustomizationDao : CustomizationDao() {
+        val items = linkedMapOf<String, CustomizationItemRow>()
+        val revisions = linkedMapOf<String, CustomizationRevisionRow>()
+        val candidates = linkedMapOf<String, CustomizationCandidateRow>()
+        val usage = linkedMapOf<String, CustomizationUsageRow>()
+
+        override fun items(): List<CustomizationItemRow> = items.values.toList()
+        override fun item(id: String): CustomizationItemRow? = items[id]
+        override fun putItem(row: CustomizationItemRow) { items[row.id] = row }
+        override fun deleteItem(id: String): Int {
+            revisions.values.removeAll { it.itemId == id }
+            candidates.values.removeAll { it.itemId == id }
+            return if (items.remove(id) != null) 1 else 0
+        }
+        override fun revisions(item: String): List<CustomizationRevisionRow> = revisions.values.filter { it.itemId == item }
+        override fun revision(id: String): CustomizationRevisionRow? = revisions[id]
+        override fun insertRevision(row: CustomizationRevisionRow) { revisions[row.id] = row }
+        override fun deleteRevision(id: String): Int = if (revisions.remove(id) != null) 1 else 0
+        override fun candidates(): List<CustomizationCandidateRow> = candidates.values.toList()
+        override fun candidate(id: String): CustomizationCandidateRow? = candidates[id]
+        override fun insertCandidate(row: CustomizationCandidateRow) { candidates[row.id] = row }
+        override fun deleteCandidate(id: String): Int = if (candidates.remove(id) != null) 1 else 0
+        override fun usage(id: String): CustomizationUsageRow? = usage[id]
+        override fun putUsage(row: CustomizationUsageRow) { usage[row.id] = row }
+        override fun deleteUsage(id: String): Int = if (usage.remove(id) != null) 1 else 0
+        override fun isEmpty(): Boolean = items.isEmpty() && candidates.isEmpty() && usage.isEmpty()
+        override fun deleteAllCandidates(): Int = candidates.size.also { candidates.clear() }
+        override fun deleteAllRevisions(): Int = revisions.size.also { revisions.clear() }
+        override fun deleteAllItems(): Int = items.size.also { items.clear() }
+        override fun deleteAllUsage(): Int = usage.size.also { usage.clear() }
+    }
+}

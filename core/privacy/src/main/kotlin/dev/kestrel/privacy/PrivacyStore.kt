@@ -6,6 +6,8 @@ import android.util.Log
 import dev.kestrel.privacy.conversations.ConversationArchiveStore
 import dev.kestrel.privacy.conversations.TurnEventArchiveStore
 import dev.kestrel.privacy.credentials.CredentialStore
+import dev.kestrel.privacy.customizations.CustomizationArchiveStore
+import dev.kestrel.privacy.customizations.TransactionRunner
 import dev.kestrel.privacy.crypto.AesGcmFieldCipher
 import dev.kestrel.privacy.crypto.KeyErasure
 import dev.kestrel.privacy.crypto.KeystoreErasableKey
@@ -15,18 +17,24 @@ import dev.kestrel.privacy.logs.ActivityEvent
 import dev.kestrel.privacy.logs.ActivityKind
 import dev.kestrel.privacy.logs.LogStore
 import dev.kestrel.privacy.settings.SettingsStore
+import java.util.concurrent.Callable
 
 /**
  * Kestrel's encrypted storage: the activity log, the network log, the settings, the providers' credentials and the past
  * conversations (design spec, sections 10.7 and 13.4; design 9 of sub-project 7). App code should get the stores from
  * `KestrelApplication.graph` instead of creating another `PrivacyStore`.
+ *
+ * Its stores live in [database]: Kestrel's own, the process's [KestrelDatabase.get], unless a caller gives another one,
+ * as a device test does that must not share the process's database with other tests (plan 8C).
  */
-class PrivacyStore(context: Context, clock: () -> Long = System::currentTimeMillis) {
+class PrivacyStore(context: Context, private val database: KestrelDatabase, clock: () -> Long = System::currentTimeMillis) {
+    /** Kestrel's storage in the process's database ([KestrelDatabase.get]). */
+    constructor(context: Context, clock: () -> Long = System::currentTimeMillis) : this(context, KestrelDatabase.get(context), clock)
+
     private val dataKey by lazy { KeystoreKeys.getOrCreate(KeystoreKeys.DATA_KEY) }
     private val cipher = AesGcmFieldCipher { dataKey }
     private val strongBox = context.packageManager.hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE)
     private val credentialsKey by lazy { KeystoreKeys.getOrCreate(KeystoreKeys.CREDENTIALS_KEY, strongBox) }
-    private val database = KestrelDatabase.get(context)
 
     val logs = LogStore(database.logDao(), cipher, clock, order = database.historyOrder)
     val settings = SettingsStore(
@@ -73,6 +81,16 @@ class PrivacyStore(context: Context, clock: () -> Long = System::currentTimeMill
     )
 
     /**
+     * The store of customizations (main spec 22.3.2; plan 8C), under its own key, which "Delete all customizations"
+     * erases with the rows. "Delete history" never touches it, because customizations are memory, not history.
+     */
+    val customizations = CustomizationArchiveStore(
+        database.customizationDao(),
+        transactionsOf(database),
+        KeystoreErasableKey.of(KeystoreKeys.CUSTOMIZATIONS_KEY),
+    )
+
+    /**
      * "Delete history" (design spec, section 13.5; design 9.7 of sub-project 7): deletes both logs, every conversation,
      * the open one too, with the transcript's events, which the table's foreign key takes with their conversations (plan
      * 8A), and the index of past conversations in one transaction of the one database, and then erases the
@@ -83,7 +101,12 @@ class PrivacyStore(context: Context, clock: () -> Long = System::currentTimeMill
      */
     suspend fun deleteHistory(): KeyErasure = logs.inOrder { conversations.deleteAll(alsoDeleting = database.logDao()::deleteEveryEntry) }
 
-    private companion object {
-        const val TAG = "Kestrel"
+    companion object {
+        private const val TAG = "Kestrel"
+
+        /** [database]'s transactions, for a store whose calls are each one transaction. */
+        fun transactionsOf(database: KestrelDatabase): TransactionRunner = object : TransactionRunner {
+            override fun <T> run(block: () -> T): T = database.runInTransaction(Callable { block() })
+        }
     }
 }

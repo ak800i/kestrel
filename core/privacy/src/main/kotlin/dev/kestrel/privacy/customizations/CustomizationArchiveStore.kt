@@ -1,0 +1,163 @@
+package dev.kestrel.privacy.customizations
+
+import dev.kestrel.privacy.crypto.AesGcmFieldCipher
+import dev.kestrel.privacy.crypto.ErasableKey
+import dev.kestrel.privacy.crypto.KeyErasure
+import dev.kestrel.privacy.db.CustomizationCandidateRow
+import dev.kestrel.privacy.db.CustomizationDao
+import dev.kestrel.privacy.db.CustomizationItemRow
+import dev.kestrel.privacy.db.CustomizationRevisionRow
+import dev.kestrel.privacy.db.CustomizationUsageRow
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import javax.crypto.AEADBadTagException
+
+/** Runs a block in one transaction of the database (`RoomDatabase.runInTransaction`). */
+interface TransactionRunner {
+    fun <T> run(block: () -> T): T
+}
+
+/** An item's row with its payload in plain bytes, or null when it failed its check. toString prints only sizes. */
+class PlainItem(val id: String, val kind: String, val state: String, val changedMillis: Long, val payload: ByteArray?) {
+    override fun toString(): String = "PlainItem(kind=$kind, state=$state, payload=${payload?.size})"
+}
+
+class PlainRevision(val id: String, val item: String, val createdMillis: Long, val payload: ByteArray?) {
+    override fun toString(): String = "PlainRevision(payload=${payload?.size})"
+}
+
+class PlainCandidate(val id: String, val item: String?, val importId: String?, val createdMillis: Long, val payload: ByteArray?) {
+    override fun toString(): String = "PlainCandidate(payload=${payload?.size})"
+}
+
+class PlainUsage(val id: String, val payload: ByteArray?) {
+    override fun toString(): String = "PlainUsage(payload=${payload?.size})"
+}
+
+/**
+ * The store of customizations' rows in their encrypted tables (main spec 22.3.2; plan 8C), under [key]: the owner's
+ * kestrel.customizations, or an evaluation session's own. Each payload is encrypted bound to `<table>/<id>` and the row's plain columns, so that it
+ * can be moved to no other row or table. Each call is one transaction ([transactions]): [write] runs under the key's
+ * guard, and the first write of a process erases a key that an empty store kept, as "delete history" does with its key
+ * (design 9.7 of sub-project 7); [read] decrypts with the key as it is and never makes one. A payload that fails its
+ * check reads as null. [deleteAll] is "Delete all customizations": the four tables in one transaction, then the key.
+ */
+class CustomizationArchiveStore(
+    private val dao: CustomizationDao,
+    private val transactions: TransactionRunner,
+    private val key: ErasableKey,
+    private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
+) {
+    /** The tables inside one transaction; in [read], the puts and deletions throw. */
+    interface Tables {
+        fun items(): List<PlainItem>
+        fun item(id: String): PlainItem?
+        fun putItem(item: PlainItem)
+        fun deleteItem(id: String)
+        fun revisions(item: String): List<PlainRevision>
+        fun revision(id: String): PlainRevision?
+        fun insertRevision(revision: PlainRevision)
+        fun deleteRevision(id: String)
+        fun candidates(): List<PlainCandidate>
+        fun candidate(id: String): PlainCandidate?
+        fun insertCandidate(candidate: PlainCandidate)
+        fun deleteCandidate(id: String)
+        fun usage(id: String): PlainUsage?
+        fun putUsage(usage: PlainUsage)
+        fun deleteUsage(id: String)
+    }
+
+    private val sealing = AesGcmFieldCipher { key.get() }
+
+    suspend fun <T> read(block: (Tables) -> T): T = withContext(dispatcher) { transactions.run { block(Encrypted(writable = false)) } }
+
+    suspend fun <T> write(block: (Tables) -> T): T = key.storing(dispatcher, dao::isEmpty) { transactions.run { block(Encrypted(writable = true)) } }
+
+    suspend fun deleteAll(): KeyErasure = key.deleting(dispatcher) { dao.deleteAll() }
+
+    private inner class Encrypted(private val writable: Boolean) : Tables {
+        private fun writing() = check(writable) { "A read transaction writes nothing" }
+
+        override fun items() = dao.items().map { PlainItem(it.id, it.kind, it.state, it.changedMillis, open(it.payload, ITEMS, it.id, it.kind, it.state)) }
+
+        override fun item(id: String) = dao.item(id)?.let { PlainItem(it.id, it.kind, it.state, it.changedMillis, open(it.payload, ITEMS, it.id, it.kind, it.state)) }
+
+        override fun putItem(item: PlainItem) {
+            writing()
+            dao.putItem(CustomizationItemRow(item.id, item.kind, item.state, item.changedMillis, seal(item.payload, ITEMS, item.id, item.kind, item.state)))
+        }
+
+        override fun deleteItem(id: String) {
+            writing()
+            dao.deleteItem(id)
+        }
+
+        override fun revisions(item: String) = dao.revisions(item).map { PlainRevision(it.id, it.itemId, it.createdMillis, open(it.payload, REVISIONS, it.id, it.itemId)) }
+
+        override fun revision(id: String) = dao.revision(id)?.let { PlainRevision(it.id, it.itemId, it.createdMillis, open(it.payload, REVISIONS, it.id, it.itemId)) }
+
+        override fun insertRevision(revision: PlainRevision) {
+            writing()
+            dao.insertRevision(CustomizationRevisionRow(revision.id, revision.item, revision.createdMillis, seal(revision.payload, REVISIONS, revision.id, revision.item)))
+        }
+
+        override fun deleteRevision(id: String) {
+            writing()
+            dao.deleteRevision(id)
+        }
+
+        override fun candidates() = dao.candidates().map { PlainCandidate(it.id, it.itemId, it.importId, it.createdMillis, open(it.payload, CANDIDATES, it.id, it.itemId, it.importId)) }
+
+        override fun candidate(id: String) = dao.candidate(id)?.let { PlainCandidate(it.id, it.itemId, it.importId, it.createdMillis, open(it.payload, CANDIDATES, it.id, it.itemId, it.importId)) }
+
+        override fun insertCandidate(candidate: PlainCandidate) {
+            writing()
+            dao.insertCandidate(
+                CustomizationCandidateRow(candidate.id, candidate.item, candidate.importId, candidate.createdMillis, seal(candidate.payload, CANDIDATES, candidate.id, candidate.item, candidate.importId)),
+            )
+        }
+
+        override fun deleteCandidate(id: String) {
+            writing()
+            dao.deleteCandidate(id)
+        }
+
+        override fun usage(id: String) = dao.usage(id)?.let { PlainUsage(it.id, open(it.payload, USAGE, it.id)) }
+
+        override fun putUsage(usage: PlainUsage) {
+            writing()
+            dao.putUsage(CustomizationUsageRow(usage.id, seal(usage.payload, USAGE, usage.id)))
+        }
+
+        override fun deleteUsage(id: String) {
+            writing()
+            dao.deleteUsage(id)
+        }
+
+        private fun seal(payload: ByteArray?, table: String, vararg columns: String?): ByteArray =
+            sealing.encrypt(requireNotNull(payload) { "A row is stored with its payload" }, associatedData(table, columns))
+    }
+
+    // Null when the check fails, also when there is no key, which [ErasableKey.decryptWithExisting] never makes.
+    private fun open(ciphertext: ByteArray, table: String, vararg columns: String?): ByteArray? = try {
+        key.decryptWithExisting(ciphertext, associatedData(table, columns))
+    } catch (e: AEADBadTagException) {
+        null
+    } catch (e: IllegalArgumentException) {
+        null
+    }
+
+    // Review minor 4: a payload is bound to its table, its id and its plain columns (an item's kind and state, a revision's
+    // item, a candidate's item and import), so that a changed column, such as a deleted item made active again or a
+    // revision moved to another item, makes the row fail its check. "-" stands for a column without a value.
+    private fun associatedData(table: String, columns: Array<out String?>) =
+        (listOf(table) + columns.map { it ?: "-" }).joinToString("/").encodeToByteArray()
+
+    private companion object {
+        const val ITEMS = "customization_items"
+        const val REVISIONS = "customization_revisions"
+        const val CANDIDATES = "customization_candidates"
+        const val USAGE = "customization_usage"
+    }
+}

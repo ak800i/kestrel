@@ -171,6 +171,78 @@ class KestrelDatabaseMigrationTest {
         assertEquals(0, migrated.count("turn_events"))
     }
 
+    // Plan 8C: kestrel-api37's database goes from version 5 to 6 with every row, the transcript's events included, and the
+    // new tables' keys take an item's revisions and candidates with it.
+    @Test
+    fun version5MigratesToVersion6WithItsRowsAndTheStoresTablesWhoseKeysFollowTheirItems() {
+        migrations.createDatabase(MIGRATED, 5).apply {
+            execSQL("INSERT INTO settings (name, payload) VALUES ('test-volume', X'07')")
+            execSQL("INSERT INTO credentials (id, payload) VALUES ('test-credential', X'08')")
+            execSQL("INSERT INTO log_entries (id, log, timestamp_millis, payload, open) VALUES (7, 'network', 1000, X'0102', 1)")
+            execSQL(
+                "INSERT INTO conversations (id, opened_millis, last_millis, open, commands, payload) " +
+                    "VALUES ('test-conversation', 1, 2, 1, 3, X'0A')",
+            )
+            execSQL("INSERT INTO conversation_index (name, payload) VALUES ('test-shard', X'0B')")
+            execSQL(
+                "INSERT INTO turn_events (id, conversation_id, seq, command, run_id, kind, at_millis, summary, details) " +
+                    "VALUES ('test-event', 'test-conversation', 1, 1, NULL, 'owner-line', 3, X'0C', X'0D')",
+            )
+            close()
+        }
+
+        // Validation compares the migrated tables, their columns, their indices and their foreign keys with the schema 6.json.
+        val migrated = migrations.runMigrationsAndValidate(MIGRATED, 6, true)
+
+        assertArrayEquals(byteArrayOf(7), migrated.blob("SELECT payload FROM settings WHERE name = 'test-volume'"))
+        assertArrayEquals(byteArrayOf(8), migrated.blob("SELECT payload FROM credentials WHERE id = 'test-credential'"))
+        assertArrayEquals(byteArrayOf(1, 2), migrated.blob("SELECT payload FROM log_entries WHERE id = 7"))
+        assertEquals(1000L, migrated.number("SELECT timestamp_millis FROM log_entries WHERE id = 7"))
+        assertEquals(1L, migrated.number("SELECT open FROM log_entries WHERE id = 7"))
+        assertArrayEquals(byteArrayOf(10), migrated.blob("SELECT payload FROM conversations WHERE id = 'test-conversation'"))
+        assertEquals(1L, migrated.number("SELECT opened_millis FROM conversations WHERE id = 'test-conversation'"))
+        assertEquals(2L, migrated.number("SELECT last_millis FROM conversations WHERE id = 'test-conversation'"))
+        assertEquals(1L, migrated.number("SELECT open FROM conversations WHERE id = 'test-conversation'"))
+        assertEquals(3L, migrated.number("SELECT commands FROM conversations WHERE id = 'test-conversation'"))
+        assertArrayEquals(byteArrayOf(11), migrated.blob("SELECT payload FROM conversation_index WHERE name = 'test-shard'"))
+        assertArrayEquals(byteArrayOf(12), migrated.blob("SELECT summary FROM turn_events WHERE id = 'test-event'"))
+        assertArrayEquals(byteArrayOf(13), migrated.blob("SELECT details FROM turn_events WHERE id = 'test-event'"))
+        assertEquals(1L, migrated.number("SELECT seq FROM turn_events WHERE id = 'test-event'"))
+        for (table in listOf("customization_items", "customization_revisions", "customization_candidates", "customization_usage")) {
+            assertEquals(table, 0, migrated.count(table))
+        }
+        migrated.execSQL("PRAGMA foreign_keys = ON")
+        migrated.execSQL("INSERT INTO customization_items (id, kind, state, changed_millis, payload) VALUES ('i1', 'instructions', 'active', 1, X'01')")
+        migrated.execSQL("INSERT INTO customization_revisions (id, item_id, created_millis, payload) VALUES ('r1', 'i1', 2, X'02')")
+        migrated.execSQL("INSERT INTO customization_candidates (id, item_id, import_id, created_millis, payload) VALUES ('c1', 'i1', NULL, 3, X'03')")
+        migrated.execSQL("DELETE FROM customization_items WHERE id = 'i1'")
+        assertEquals(0, migrated.count("customization_revisions"))
+        assertEquals(0, migrated.count("customization_candidates"))
+        assertEquals(1, migrated.count("turn_events"))
+    }
+
+    // The A71's Kestrel is a build before plan 7C, so its database goes from version 2 through 3, 4 and 5 to 6 at one install.
+    @Test
+    fun version2MigratesThroughVersions3To5ToVersion6WithItsRows() {
+        migrations.createDatabase(MIGRATED, 2).apply {
+            execSQL("INSERT INTO settings (name, payload) VALUES ('test-volume', X'07')")
+            execSQL("INSERT INTO credentials (id, payload) VALUES ('test-credential', X'08')")
+            execSQL("INSERT INTO log_entries (log, timestamp_millis, payload) VALUES ('network', 5, X'09')")
+            close()
+        }
+
+        val migrated = migrations.runMigrationsAndValidate(MIGRATED, 6, true)
+
+        assertArrayEquals(byteArrayOf(7), migrated.blob("SELECT payload FROM settings WHERE name = 'test-volume'"))
+        assertArrayEquals(byteArrayOf(8), migrated.blob("SELECT payload FROM credentials WHERE id = 'test-credential'"))
+        assertArrayEquals(byteArrayOf(9), migrated.blob("SELECT payload FROM log_entries WHERE log = 'network'"))
+        assertEquals(5L, migrated.number("SELECT timestamp_millis FROM log_entries WHERE log = 'network'"))
+        assertEquals(0L, migrated.number("SELECT open FROM log_entries WHERE log = 'network'"))
+        for (table in listOf("conversations", "conversation_index", "turn_events", "customization_items", "customization_revisions", "customization_candidates", "customization_usage")) {
+            assertEquals(table, 0, migrated.count(table))
+        }
+    }
+
     private fun SupportSQLiteDatabase.number(sql: String): Long =
         query(sql).use { rows ->
             rows.moveToFirst()

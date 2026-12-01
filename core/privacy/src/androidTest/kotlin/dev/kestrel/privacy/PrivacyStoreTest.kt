@@ -14,6 +14,8 @@ import dev.kestrel.privacy.conversations.PlainTurnEvent
 import dev.kestrel.privacy.conversations.StoredConversation
 import dev.kestrel.privacy.conversations.StoredShard
 import dev.kestrel.privacy.conversations.StoredTurnDetails
+import dev.kestrel.privacy.customizations.PlainItem
+import dev.kestrel.privacy.customizations.PlainUsage
 import dev.kestrel.privacy.crypto.KeyErasure
 import dev.kestrel.privacy.db.ConversationRow
 import dev.kestrel.privacy.db.IndexRowUpdate
@@ -61,6 +63,29 @@ class PrivacyStoreTest {
         } finally {
             observer.cancel()
         }
+    }
+
+    // Main spec 22.3.2 and 22.3.8; plan 8C: the store of customizations is under its own key, "delete history" leaves it,
+    // and "Delete all customizations" takes its rows and erases its key. This library's test app has its own database.
+    @Test
+    fun theCustomizationsHaveTheirOwnKeyWhichDeleteAllErasesAndDeleteHistoryLeaves() = runBlocking {
+        store.customizations.write { tables ->
+            tables.putItem(PlainItem("test-item", "instructions", "active", 1, "Ambar at 8".encodeToByteArray()))
+            tables.putUsage(PlainUsage("test-usage", byteArrayOf(4)))
+        }
+        assertTrue(KeystoreKeys.find(KeystoreKeys.CUSTOMIZATIONS_KEY) != null)
+        val database = KestrelDatabase.get(context)
+        assertFalse(database.customizationDao().item("test-item")!!.payload.decodeToString(throwOnInvalidSequence = false).contains("Ambar"))
+
+        store.deleteHistory()
+
+        assertArrayEquals("Ambar at 8".encodeToByteArray(), store.customizations.read { it.item("test-item") }!!.payload)
+
+        assertEquals(KeyErasure.ERASED, store.customizations.deleteAll())
+
+        assertNull(KeystoreKeys.find(KeystoreKeys.CUSTOMIZATIONS_KEY))
+        assertTrue(database.customizationDao().isEmpty())
+        assertNull(store.customizations.read { it.item("test-item") })
     }
 
     @Test
