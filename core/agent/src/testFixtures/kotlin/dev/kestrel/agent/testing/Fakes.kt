@@ -274,7 +274,13 @@ class FakeData : DataPort {
 }
 
 class FakeApps(val apps: List<LauncherApp> = DEFAULT) : AppsPort {
-    override suspend fun launcherApps(): List<LauncherApp> = apps
+    /** Makes the launcher's read fail, as a package manager that cannot be read does. */
+    var fails = false
+
+    override suspend fun launcherApps(): List<LauncherApp> {
+        check(!fails) { "The test's launcher failed" }
+        return apps
+    }
 
     override suspend fun label(packageName: String): String? = apps.firstOrNull { it.packageName == packageName }?.label
 

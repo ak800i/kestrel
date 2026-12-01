@@ -10,7 +10,6 @@ import dev.kestrel.agent.Ledger
 import dev.kestrel.agent.TaskReport
 import dev.kestrel.agent.TaskRequest
 import dev.kestrel.agent.guidance.GuidanceBudgets
-import dev.kestrel.agent.guidance.InstructionFile
 import dev.kestrel.agent.guidance.TaskScope
 import dev.kestrel.agent.memory.Recording
 import dev.kestrel.agent.memory.RoutineMatcher
@@ -203,7 +202,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     private var names: Set<String> = emptySet()
     lateinit var conversation: Conversation
 
-    /** The owner's instructions in this run (spec 22.5; plan 8C), from the command's pin; set before the first request. */
+    /** The owner's instructions in this run (spec 22.5; plan 8C), from the command's pin; set first, at the run's start. */
     lateinit var guidance: RunGuidance
     lateinit var observation: Observation
     lateinit var snapshot: ScreenSnapshot
@@ -258,6 +257,11 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     fun cancelled(reason: EndReason, interruption: Interruption? = null): TaskReport = report(reason, null, null, null, interruption)
 
     private suspend fun start() {
+        // Spec 22.5.1: the standing block passes the run's redactor before anything else of the run, so that its
+        // placeholders depend on the pinned files alone and it is the same for every command.
+        val launcher = advisory("apps", emptyList()) { ports.apps.launcherApps() }.filter { !settings.closed(it.packageName) }
+        guidance = RunGuidance(advisory("guidance", emptyList()) { ports.guidance.instructions() }, GuidanceBudgets.of(ports.model.model), redactor, launcher)
+        val standing = guidance.standing()
         checklists.start(task.checklist)
         request = TaskText.request(task, redactor)
         log(TaskLog.Kind.START, "request: ${request.text}")
@@ -280,9 +284,6 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         }
         ports.model.model.lightweight.unusable?.let { throw Ended(EndReason.MODEL_UNUSABLE, it) }
         val model = ports.model.model
-        val launcher = recalled(emptyList()) { ports.apps.launcherApps() }.filter { !settings.closed(it.packageName) }
-        guidance = RunGuidance(instructions(), GuidanceBudgets.of(model), redactor, launcher)
-        val standing = guidance.standing()
         // Spec 22.5.3: the app in front of the run's own first checked observation, after a routine's replay too.
         val front = ScreenTree.frontWindow(snapshot)?.packageName
         val scoped = guidance.atStart(task.text, front, safety.allowance.categories.mapNotNull(TaskScope::ofCategory).toSet())
@@ -898,26 +899,20 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     }
 
     /** Reads memory, which is only advice (D22): a failure of its store is logged by class, and the task goes on with [fallback]. */
-    suspend fun <T> recalled(fallback: T, read: suspend () -> T): T =
+    suspend fun <T> recalled(fallback: T, read: suspend () -> T): T = advisory("memory", fallback, read)
+
+    /**
+     * Reads a port whose answer is only advice for the run (memory, the owner's instructions, the launcher's apps): a
+     * failure is logged by its class under [label], and the task goes on with [fallback]; a cancellation goes on.
+     */
+    suspend fun <T> advisory(label: String, fallback: T, read: suspend () -> T): T =
         try {
             read()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            log(TaskLog.Kind.ERROR, "memory: ${e.javaClass.name}")
+            log(TaskLog.Kind.ERROR, "$label: ${e.javaClass.name}")
             fallback
-        }
-
-    // The command's pinned instructions (spec 22.5.2): a store that cannot be read leaves the run without them, logged by
-    // its class, and never ends the task.
-    private suspend fun instructions(): List<InstructionFile> =
-        try {
-            ports.guidance.instructions()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            log(TaskLog.Kind.ERROR, "guidance: ${e.javaClass.name}")
-            emptyList()
         }
 
     /** The run's end in its transcript (plan 8A), which [Agent] records on every path, before it logs the end. */

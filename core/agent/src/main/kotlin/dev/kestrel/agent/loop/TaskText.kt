@@ -37,9 +37,11 @@ internal class RunContext private constructor(val parts: List<InputPart>, val te
 /**
  * A run's own texts, which never change within the run (design D3 of sub-project 5; design 8.4 and 8.5 of sub-project
  * 7). The context holds first what every command of a conversation shares, so that the providers' automatic prefix
- * caches reuse it from one command to the next: the test-mode note, then the conversation's records block, then the
- * memory that this command names. The task message holds the owner's words, the local date and time, what the run may
- * do, and a failed routine's note, each owner's line built by `OwnerLines`.
+ * caches reuse it from one command to the next: the standing block of the owner's instructions, the same for every
+ * command until he approves a change (spec 22.5.1; plan 8C), then the test-mode note, then the conversation's records
+ * block, then the memory that this command names, and last the scoped guidance of the run's start. The task message
+ * holds the owner's words, the local date and time, what the run may do, and a failed routine's note, each owner's line
+ * built by `OwnerLines`.
  */
 internal object TaskText {
     const val TEST_MODE_NOTE = "Test mode is on: Kestrel sends only to the owner's own chats, and it never calls anyone."

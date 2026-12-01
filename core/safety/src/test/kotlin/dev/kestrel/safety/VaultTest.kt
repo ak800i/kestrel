@@ -33,6 +33,20 @@ class VaultTest {
     }
 
     @Test
+    fun aCopyNumbersOnFromTheVaultsPlaceholdersAndLeavesTheVaultAsItWas() {
+        val vault = Vault()
+        vault.placeholderFor(SecretKind.CARD, "4111 1111 1111 1111")
+
+        val copy = vault.copy()
+
+        assertEquals("[CARD_1]", copy.placeholderFor(SecretKind.CARD, "4111111111111111"))
+        assertEquals("[CARD_2]", copy.placeholderFor(SecretKind.CARD, "5555555555554444"))
+        assertNull(vault.valueOf("[CARD_2]"))
+        assertEquals("[CARD_2]", vault.placeholderFor(SecretKind.CARD, "4012888888881881"))
+        assertEquals("5555555555554444", copy.valueOf("[CARD_2]"))
+    }
+
+    @Test
     fun clearingEmptiesItAndItsTextFormHoldsNoValue() {
         val vault = Vault()
         vault.placeholderFor(SecretKind.TOKEN, "ghp_secretsecretsecretsecret")

@@ -7,15 +7,22 @@ import dev.kestrel.agent.guidance.GuidanceScope
 import dev.kestrel.agent.guidance.GuidanceText
 import dev.kestrel.agent.guidance.InstructionFile
 import dev.kestrel.agent.guidance.TaskScope
+import dev.kestrel.agent.memory.Routine
+import dev.kestrel.agent.memory.RoutineStep
 import dev.kestrel.agent.port.ModelInfo
 import dev.kestrel.agent.port.TaskLog
 import dev.kestrel.agent.testing.FakeGuidance
 import dev.kestrel.agent.testing.ScriptedModel
 import dev.kestrel.agent.testing.ScriptedModel.Companion.call
+import dev.kestrel.agent.tools.Tools
 import dev.kestrel.agent.transcript.InputPartKind
+import dev.kestrel.agent.transcript.RunCause
 import dev.kestrel.agent.transcript.TurnEvent
+import dev.kestrel.screen.model.ScreenSignature
 import dev.kestrel.screen.model.ScreenSnapshot
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -71,6 +78,52 @@ class GuidanceRunTest {
         second.run("Turn on dark mode")
 
         assertEquals(first.part(InputPartKind.STANDING), second.part(InputPartKind.STANDING))
+    }
+
+    // Spec 22.5.1: the standing block is redacted before anything else of the run, so that its placeholders depend on the
+    // pinned files alone: a command whose words hold another card leaves it byte for byte the same.
+    @Test
+    fun theStandingBlockKeepsItsPlaceholdersWhenTheCommandHoldsAnotherSecret() = runTest {
+        val card = FakeGuidance.file("kestrel-instructions", Applies.Always, "Pay with 4111 1111 1111 1111.\n", path = "instructions/kestrel-instructions.md")
+        val plain = harness(Screens.chats(), card, travel)
+        val secret = harness(Screens.chats(), card, travel)
+
+        plain.run("Read my chats")
+        secret.run("Pay with 5555 5555 5555 4444 in my chats")
+
+        assertTrue(secret.part(InputPartKind.TASK)!!.contains("[CARD_2]"))
+        assertTrue(plain.part(InputPartKind.STANDING)!!.contains("[CARD_1]"))
+        assertEquals(plain.part(InputPartKind.STANDING), secret.part(InputPartKind.STANDING))
+    }
+
+    // A file that its budget leaves out never enters the request, so its secrets never reach the run's vault: the command's
+    // own card is the run's first.
+    @Test
+    fun aFileThatIsLeftOutLeavesNoSecretInTheRun() = runTest {
+        val big = FakeGuidance.file("big", Applies.Always, "Pay with 5555 5555 5555 4444. " + "word ".repeat(2_000))
+        val harness = harness(Screens.chats(), always, big)
+
+        harness.run("Pay with 4111 1111 1111 1111 in my chats")
+
+        assertTrue(harness.part(InputPartKind.STANDING)!!.contains(GuidanceText.leftOut(listOf("big"))))
+        assertTrue(harness.part(InputPartKind.TASK)!!.contains("[CARD_1]"))
+        assertFalse(harness.input().parts.any { it.text.contains("[CARD_2]") })
+    }
+
+    // Spec 22.6.2: a description in the index is redacted whole before it is cut, so no part of a secret across the cut
+    // reaches the model.
+    @Test
+    fun aDescriptionIsRedactedBeforeItIsCut() = runTest {
+        val description = "x".repeat(GuidanceText.DESCRIPTION_LIMIT - 5) + " 4111 1111 1111 1111"
+        val onDemand = FakeGuidance.file("payments", Applies.OnDemand, "Pay.\n", description = description)
+        val harness = harness(Screens.chats(), onDemand)
+
+        harness.run("Read my chats")
+
+        val standing = harness.part(InputPartKind.STANDING)!!
+        assertTrue(standing.contains("- payments: xxxx"))
+        assertFalse(standing.contains("4111"))
+        assertFalse(standing.contains("1111"))
     }
 
     // Spec 22.5.1: for a local model each budget is an eighth of its window at most; an always-on file that does not fit
@@ -154,6 +207,49 @@ class GuidanceRunTest {
         harness.run(TaskRequest(Harness.ID, "Tell Ana I'm late", resume = ResumeNote(ResumeCause.INTERRUPTION, emptyList(), emptyList())))
 
         assertEquals(entered(telegram), harness.part(InputPartKind.GUIDANCE))
+    }
+
+    // Spec 22.5.3: after a routine's replay fails, the agent's run gets the guidance of the app in front of its own first
+    // observation, where the replay left it, not of the app in which the command was given.
+    @Test
+    fun theAgentsRunAfterAFailedRoutineGetsTheGuidanceOfTheAppWhereTheReplayLeftIt() = runTest {
+        val chats = Screens.chats("Ana Petrović", "John Smith")
+        val row = chats.elements.first { it.label == "Ana Petrović" }
+        val routine = Routine(
+            name = "Fixtures chat",
+            phrasings = listOf("open the fixtures chat", "show the fixtures chat", "fixtures chat"),
+            slots = emptyList(),
+            steps = listOf(
+                RoutineStep(
+                    Tools.TAP, key = row.key, label = row.label, className = row.className, category = "reading",
+                    before = ScreenSignature.of(chats), after = ScreenSignature.of(Screens.chat("Ana Petrović", "Hi")),
+                    arguments = buildJsonObject { put("target", 3); put("reason", "open the chat"); put("category", "reading") },
+                ),
+            ),
+        )
+        val fixtures = FakeGuidance.file("fixtures", Applies.Scoped(listOf(GuidanceScope.App(Screens.MESSENGER))), "Use the first chat.\n")
+        val harness = harness(chats, fixtures, telegram).apply {
+            memory.routines += routine
+            // The tap brings Telegram, not the recorded chat, so the replay fails at its first step.
+            screen.onTap("Ana Petrović", Screens.app("org.telegram.messenger", "Chats"))
+        }
+
+        harness.run("Open the fixtures chat")
+
+        assertEquals(RunCause.ROUTINE_FAILED, harness.goal.events.filterIsInstance<TurnEvent.RunStarted>().last().cause)
+        assertEquals(entered(telegram), harness.part(InputPartKind.GUIDANCE))
+    }
+
+    // A launcher that cannot be read leaves the start without the apps that the request names, logged by its class under
+    // its own label; the app in front still gets its guidance.
+    @Test
+    fun aLauncherThatCannotBeReadIsLoggedAsTheAppsAndTheAppInFrontStillGetsItsGuidance() = runTest {
+        val harness = harness(Screens.settingsPage("Display", "Dark theme", false), settings, telegram).apply { apps.fails = true }
+
+        harness.run("Send it on Telegram")
+
+        assertEquals(entered(settings), harness.part(InputPartKind.GUIDANCE))
+        assertTrue(harness.log.texts(TaskLog.Kind.ERROR).contains("apps: java.lang.IllegalStateException"))
     }
 
     // A store that cannot be read leaves the run without guidance, logged by its class, and the task goes on.

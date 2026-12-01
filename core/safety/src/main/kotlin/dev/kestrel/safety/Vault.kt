@@ -63,6 +63,16 @@ class Vault {
         counts.clear()
     }
 
+    /**
+     * A vault of its own with this one's values and numbering, for a trial redaction that must give the same text as this
+     * vault would, without putting into it a value that the model may never see (plan 8C).
+     */
+    fun copy(): Vault = Vault().also { copy ->
+        copy.held.putAll(held)
+        copy.placeholders.putAll(placeholders)
+        copy.counts.putAll(counts)
+    }
+
     override fun toString(): String = "Vault(values=${held.size})"
 
     companion object {
