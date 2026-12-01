@@ -3,6 +3,7 @@ package dev.kestrel.conversation.transcript
 import dev.kestrel.agent.EndReason
 import dev.kestrel.agent.observe.ScreenText
 import dev.kestrel.agent.transcript.CallStatus
+import dev.kestrel.agent.transcript.CostUnit
 import dev.kestrel.agent.transcript.DecisionAnswer
 import dev.kestrel.agent.transcript.DecisionKind
 import dev.kestrel.agent.transcript.EndReasonWords
@@ -10,6 +11,7 @@ import dev.kestrel.agent.transcript.MessageKind
 import dev.kestrel.agent.transcript.ModelRoleWords
 import dev.kestrel.agent.transcript.RequestFailure
 import dev.kestrel.agent.transcript.RunCause
+import dev.kestrel.agent.transcript.RunChoice
 import dev.kestrel.agent.transcript.RunKind
 import dev.kestrel.agent.transcript.StopReasonWords
 import dev.kestrel.agent.transcript.TokenUsage
@@ -33,7 +35,9 @@ import kotlinx.serialization.Serializable
  *   [costEstimated], and the tokens in, out and cached, and whether they were [tokensEstimated];
  * - [text]: only ever text to show: a line's words, a result line, a routine's name, Kestrel's question or reason, or a
  *   message as the model got it, at most [TranscriptCodec.SUMMARY_TEXT] characters, the "…" of a cut included;
- * - [cut]: how many characters the event's own bound left out of its details.
+ * - [cut]: how many characters the event's own bound left out of its details;
+ * - plan 8B's, for the screen: a run start's [choice] and its cost's unit ([cost]), a request's model name ([modelName]),
+ *   the tools of a response's calls in their order ([tools]), and the names of a run's models ([models]).
  *
  * toString prints only kinds and counts.
  */
@@ -77,10 +81,16 @@ data class TurnSummary(
     val tokensEstimated: Boolean = false,
     val text: String? = null,
     val cut: Int = 0,
+    val choice: RunChoice? = null,
+    val cost: CostUnit? = null,
+    val modelName: String? = null,
+    val tools: List<String> = emptyList(),
+    val models: List<String> = emptyList(),
 ) {
     override fun toString(): String =
         "TurnSummary(ownerLine=$ownerLine, kestrelLine=$kestrelLine, runKind=$runKind, cause=$cause, status=$status, " +
-            "decision=$decision, failure=$failure, message=$message, text=${text?.length}, end=$end, cut=$cut)"
+            "decision=$decision, failure=$failure, message=$message, text=${text?.length}, end=$end, cut=$cut, choice=$choice, " +
+            "tools=${tools.size}, models=${models.size})"
 
     companion object {
         fun of(event: TranscriptEvent, cut: Int): TurnSummary = when (event) {
@@ -92,13 +102,13 @@ data class TurnSummary(
         private fun of(run: TurnEvent, cut: Int): TurnSummary = when (run) {
             is TurnEvent.RunStarted -> TurnSummary(
                 runKind = run.kind, cause = run.cause, provider = run.provider, lightweight = run.lightweight, versatile = run.versatile,
-                text = run.routine?.let(::short), cut = cut,
+                text = run.routine?.let(::short), cut = cut, choice = run.choice, cost = run.cost,
             )
             is TurnEvent.RunInput -> TurnSummary(cut = cut)
-            is TurnEvent.RequestSent -> TurnSummary(request = run.request, step = run.step, role = run.role, model = run.model, cut = cut)
+            is TurnEvent.RequestSent -> TurnSummary(request = run.request, step = run.step, role = run.role, model = run.model, cut = cut, modelName = run.name)
             is TurnEvent.ResponseReceived -> TurnSummary(
                 request = run.request, stop = run.stop, calls = run.calls.size, hidden = run.hidden, millis = run.latencyMillis,
-                credits = run.credits, usd = run.usd, costEstimated = run.costEstimated, cut = cut,
+                credits = run.credits, usd = run.usd, costEstimated = run.costEstimated, cut = cut, tools = run.calls.map { it.name },
             ).withTokens(run.usage)
             is TurnEvent.RequestFailed -> TurnSummary(request = run.request, failure = run.failure, cut = cut)
             is TurnEvent.CallDecided -> TurnSummary(
@@ -112,7 +122,7 @@ data class TurnSummary(
             is TurnEvent.MessageSent -> TurnSummary(message = run.kind, afterStep = run.afterStep, text = short(run.text), cut = cut)
             is TurnEvent.RunEnded -> TurnSummary(
                 end = run.end, handedToAgent = run.handedToAgent, requests = run.requests, steps = run.steps, millis = run.workMillis,
-                credits = run.credits, cut = cut,
+                credits = run.credits, cut = cut, models = run.models,
             ).withTokens(run.usage)
         }
 

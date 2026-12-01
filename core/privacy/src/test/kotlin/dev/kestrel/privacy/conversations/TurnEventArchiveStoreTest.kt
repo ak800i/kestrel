@@ -41,6 +41,17 @@ class TurnEventArchiveStoreTest {
         assertEquals(StoredTurnDetails.Gone, store.details("a", 99))
     }
 
+    // Plan 8B: the page before a number reads the newest events first and gives them in their order, and the runs' starts
+    // and ends read apart, each decrypted.
+    @Test
+    fun beforeAndOfKindsReadTheirEventsInOrderDecrypted() = runTest {
+        store.append("a", listOf(event("e1"), event("e2"), PlainTurnEvent("s", "a", 1, "run-1", "run-started", 5, "started".encodeToByteArray(), "d".encodeToByteArray())), LIMIT)
+
+        assertEquals(listOf("e2", "s"), store.before("a", beforeSeq = 4, limit = 2).map { it.id })
+        assertEquals("summary of e1", store.before("a", beforeSeq = 2, limit = 10).single().summary!!.decodeToString())
+        assertEquals(listOf("started"), store.ofKinds("a", setOf("run-started", "run-ended")).map { it.summary!!.decodeToString() })
+    }
+
     // Spec 22.2.3; plan 8A: each column is bound to its row's id and its own name, so neither can be moved.
     @Test
     fun eachColumnIsEncryptedUnderItsRowAndItsNameSoThatNeitherCanBeMoved() = runTest {
@@ -145,6 +156,14 @@ private class FakeTurnEventDao(private val conversations: () -> Set<String>) : T
 
     override fun page(conversation: String, afterSeq: Long, limit: Int): List<TurnEventSummaryRead> =
         rows.filter { it.conversationId == conversation && it.seq > afterSeq }.sortedBy { it.seq }.take(limit)
+            .map { TurnEventSummaryRead(it.id, it.seq, it.command, it.runId, it.kind, it.atMillis, it.summary, it.details == null) }
+
+    override fun before(conversation: String, beforeSeq: Long, limit: Int): List<TurnEventSummaryRead> =
+        rows.filter { it.conversationId == conversation && it.seq < beforeSeq }.sortedByDescending { it.seq }.take(limit)
+            .map { TurnEventSummaryRead(it.id, it.seq, it.command, it.runId, it.kind, it.atMillis, it.summary, it.details == null) }
+
+    override fun ofKinds(conversation: String, kinds: List<String>): List<TurnEventSummaryRead> =
+        rows.filter { it.conversationId == conversation && it.kind in kinds }.sortedBy { it.seq }
             .map { TurnEventSummaryRead(it.id, it.seq, it.command, it.runId, it.kind, it.atMillis, it.summary, it.details == null) }
 
     override fun details(conversation: String, seq: Long): TurnEventDetailsRead? =

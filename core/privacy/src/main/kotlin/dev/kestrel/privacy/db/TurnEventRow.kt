@@ -88,6 +88,14 @@ abstract class TurnEventDao {
     @Query("SELECT id, seq, command, run_id, kind, at_millis, summary, details IS NULL AS removed FROM turn_events WHERE conversation_id = :conversation AND seq > :afterSeq ORDER BY seq ASC LIMIT :limit")
     abstract fun page(conversation: String, afterSeq: Long, limit: Int): List<TurnEventSummaryRead>
 
+    /** The newest [limit] summaries of [conversation]'s events before [beforeSeq], newest first (plan 8B). */
+    @Query("SELECT id, seq, command, run_id, kind, at_millis, summary, details IS NULL AS removed FROM turn_events WHERE conversation_id = :conversation AND seq < :beforeSeq ORDER BY seq DESC LIMIT :limit")
+    abstract fun before(conversation: String, beforeSeq: Long, limit: Int): List<TurnEventSummaryRead>
+
+    /** The summaries of [conversation]'s events whose kind is one of [kinds], in their order (plan 8B). */
+    @Query("SELECT id, seq, command, run_id, kind, at_millis, summary, details IS NULL AS removed FROM turn_events WHERE conversation_id = :conversation AND kind IN (:kinds) ORDER BY seq ASC")
+    abstract fun ofKinds(conversation: String, kinds: List<String>): List<TurnEventSummaryRead>
+
     /** The details of [conversation]'s event [seq], or null when there is no such event. */
     @Query("SELECT id, details FROM turn_events WHERE conversation_id = :conversation AND seq = :seq")
     abstract fun details(conversation: String, seq: Long): TurnEventDetailsRead?

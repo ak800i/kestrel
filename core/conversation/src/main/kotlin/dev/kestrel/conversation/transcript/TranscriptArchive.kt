@@ -19,6 +19,12 @@ interface TranscriptArchive {
     /** The summaries of [conversation]'s events after [afterSeq], in their order, at most [limit]. */
     suspend fun page(conversation: String, afterSeq: Long, limit: Int): List<TranscriptSummaryRead>
 
+    /** The summaries of the newest [limit] of [conversation]'s events before [beforeSeq], in their order (plan 8B). */
+    suspend fun before(conversation: String, beforeSeq: Long, limit: Int): List<TranscriptSummaryRead>
+
+    /** The summaries of [conversation]'s events whose kind is one of [kinds], in their order (plan 8B). */
+    suspend fun ofKinds(conversation: String, kinds: Set<String>): List<TranscriptSummaryRead>
+
     /** The details of [conversation]'s event [seq]. */
     suspend fun details(conversation: String, seq: Long): TranscriptDetailsRead
 }

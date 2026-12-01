@@ -61,9 +61,16 @@ class MemoryTranscript(private val conversations: () -> Set<String>) : Transcrip
     }
 
     override suspend fun page(conversation: String, afterSeq: Long, limit: Int): List<TranscriptSummaryRead> =
-        of(conversation).filter { it.seq > afterSeq }.take(limit).map { row ->
-            TranscriptSummaryRead(row.id, row.seq, row.command, row.runId, row.kind, row.atWall, if (row.id in unreadable) null else row.summary.copyOf(), row.details == null)
-        }
+        of(conversation).filter { it.seq > afterSeq }.take(limit).map(::read)
+
+    override suspend fun before(conversation: String, beforeSeq: Long, limit: Int): List<TranscriptSummaryRead> =
+        of(conversation).filter { it.seq < beforeSeq }.takeLast(limit).map(::read)
+
+    override suspend fun ofKinds(conversation: String, kinds: Set<String>): List<TranscriptSummaryRead> =
+        of(conversation).filter { it.kind in kinds }.map(::read)
+
+    private fun read(row: Row) =
+        TranscriptSummaryRead(row.id, row.seq, row.command, row.runId, row.kind, row.atWall, if (row.id in unreadable) null else row.summary.copyOf(), row.details == null)
 
     override suspend fun details(conversation: String, seq: Long): TranscriptDetailsRead {
         val row = of(conversation).firstOrNull { it.seq == seq } ?: return TranscriptDetailsRead.Gone

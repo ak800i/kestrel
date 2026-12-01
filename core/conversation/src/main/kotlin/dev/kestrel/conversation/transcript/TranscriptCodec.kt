@@ -31,8 +31,11 @@ object TranscriptCodec {
 
     private val json = Json { encodeDefaults = true; ignoreUnknownKeys = true }
 
-    /** An event's stored form. toString prints only sizes. */
-    class Encoded(val summary: ByteArray, val details: ByteArray) {
+    /**
+     * An event's stored form, and the summary that [summary] holds as it is in memory ([shown]), which the store gives the
+     * screen without reading it back (plan 8B). toString prints only sizes.
+     */
+    class Encoded(val summary: ByteArray, val details: ByteArray, val shown: TurnSummary) {
         override fun toString(): String = "Encoded(summary=${summary.size} bytes, details=${details.size} bytes)"
     }
 
@@ -52,8 +55,8 @@ object TranscriptCodec {
     // [compress] is [compressed], which a test wraps to count the encodings that the cut takes.
     internal fun encode(event: TranscriptEvent, compress: (JsonElement?, Int) -> ByteArray?): Encoded {
         val (details, cut) = fitted(json.encodeToJsonElement(TranscriptEvent.serializer(), event), compress)
-        val summary = json.encodeToString(TurnSummary.serializer(), TurnSummary.of(event, cut)).encodeToByteArray()
-        return Encoded(summary, details)
+        val shown = TurnSummary.of(event, cut)
+        return Encoded(json.encodeToString(TurnSummary.serializer(), shown).encodeToByteArray(), details, shown)
     }
 
     /** A summary as stored, or null when it does not decode. */

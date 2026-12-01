@@ -98,6 +98,24 @@ class TurnEventArchiveStore(
             }
         }
 
+    /** The newest [limit] summaries of [conversation]'s events before [beforeSeq], in their order, each decrypted (plan 8B). */
+    suspend fun before(conversation: String, beforeSeq: Long, limit: Int): List<StoredTurnSummary> =
+        withContext(dispatcher) {
+            dao.before(conversation, beforeSeq, limit).asReversed().map { row ->
+                ensureActive()
+                summary(row)
+            }
+        }
+
+    /** The summaries of [conversation]'s events whose kind is one of [kinds], in their order, each decrypted (plan 8B). */
+    suspend fun ofKinds(conversation: String, kinds: Set<String>): List<StoredTurnSummary> =
+        withContext(dispatcher) {
+            dao.ofKinds(conversation, kinds.toList()).map { row ->
+                ensureActive()
+                summary(row)
+            }
+        }
+
     /** The details of [conversation]'s event [seq], decrypted. */
     suspend fun details(conversation: String, seq: Long): StoredTurnDetails =
         withContext(dispatcher) {

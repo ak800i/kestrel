@@ -1,11 +1,16 @@
 package dev.kestrel.conversation.transcript
 
+import dev.kestrel.agent.EndReason
 import dev.kestrel.agent.transcript.RunCause
 import dev.kestrel.agent.transcript.RunKind
+import dev.kestrel.agent.transcript.TokenUsage
 import dev.kestrel.agent.transcript.TurnEvent
 import dev.kestrel.conversation.model.ConversationId
 import dev.kestrel.conversation.model.InputChannel
 import dev.kestrel.conversation.testing.MemoryTranscript
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -74,6 +79,51 @@ class TranscriptStoreTest {
         assertEquals(EventDetails.Unreadable, store.details(a, 3))
         assertEquals(null, store.page(a)[2].summary)
         assertEquals(EventDetails.Gone, store.details(a, 4))
+    }
+
+    // Spec 22.2.4; plan 8B: the screen opens at the newest events and reads the page before them as the owner scrolls up.
+    @Test
+    fun beforeReadsTheNewestPageBeforeANumberInOrder() = runTest {
+        store.append(a, (1..150).map { line(a, "Line $it") })
+
+        val newest = store.before(a, beforeSeq = Long.MAX_VALUE)
+        val older = store.before(a, beforeSeq = newest.first().seq)
+
+        assertEquals((51L..150L).toList(), newest.map { it.seq })
+        assertEquals((1L..50L).toList(), older.map { it.seq })
+        assertEquals("Line 50", older.last().summary!!.text)
+        assertTrue(store.before(a, beforeSeq = 1).isEmpty())
+    }
+
+    // Plan 8B: a turn's footer and the conversation's total read the runs' starts and ends alone.
+    @Test
+    fun runsReadOnlyTheStartsAndEndsOfTheRuns() = runTest {
+        val run = "fedcba9876543210fedcba9876543210"
+        val started = TranscriptEvent.Run(TurnEvent.RunStarted(run, RunKind.AGENT, RunCause.COMMAND, "copilot", "light", "versatile"))
+        val ended = TranscriptEvent.Run(TurnEvent.RunEnded(run, EndReason.FINISHED, false, 1, 1, 2_000, 2_500, 0.3, TokenUsage.NONE))
+        store.append(a, listOf(line(a, "Said"), PendingEvent(a, 1, started, 8), line(a, "Again"), PendingEvent(a, 1, ended, 9)))
+
+        assertEquals(listOf(EventKind.RUN_STARTED to 2L, EventKind.RUN_ENDED to 4L), store.runs(a).map { it.kind to it.seq })
+        assertTrue(store.runs(b).isEmpty())
+    }
+
+    // Spec 22.2.4: the open command's newest events come from memory as they arrive: each append gives its summaries with
+    // their numbers, as a page would read them; an append that stored nothing gives nothing.
+    @Test
+    fun anAppendGivesItsStoredSummariesFromMemory() = runTest {
+        val seen = mutableListOf<StoredEvents>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { store.appended.toList(seen) }
+        val gone = ConversationId("00000000000000000000000000000000")
+
+        store.append(a, listOf(line(a, "First"), line(a, "Second")))
+        store.append(gone, listOf(line(gone, "Too late")))
+
+        val given = seen.single()
+        val read = store.page(a)
+        assertEquals(a, given.conversation)
+        assertEquals(read.map { it.id to it.seq }, given.events.map { it.id to it.seq })
+        assertEquals(read.map { it.summary }, given.events.map { it.summary })
+        assertEquals(listOf(EventKind.KESTREL_LINE, EventKind.KESTREL_LINE), given.events.map { it.kind })
     }
 
     // Plan 8A: an append that fails reaches its caller, the engine's queue, which tries its events again; it numbered

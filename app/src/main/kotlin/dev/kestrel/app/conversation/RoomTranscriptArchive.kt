@@ -6,6 +6,7 @@ import dev.kestrel.conversation.transcript.TranscriptRow
 import dev.kestrel.conversation.transcript.TranscriptSummaryRead
 import dev.kestrel.privacy.conversations.PlainTurnEvent
 import dev.kestrel.privacy.conversations.StoredTurnDetails
+import dev.kestrel.privacy.conversations.StoredTurnSummary
 import dev.kestrel.privacy.conversations.TurnEventArchiveStore
 
 /**
@@ -19,7 +20,15 @@ internal class RoomTranscriptArchive(private val table: TurnEventArchiveStore) :
         table.append(conversation, rows.map { PlainTurnEvent(it.id, it.conversation, it.command, it.runId, it.kind, it.atWall, it.summary, it.details) }, detailsLimit)
 
     override suspend fun page(conversation: String, afterSeq: Long, limit: Int): List<TranscriptSummaryRead> =
-        table.page(conversation, afterSeq, limit).map { TranscriptSummaryRead(it.id, it.seq, it.command, it.runId, it.kind, it.atMillis, it.summary, it.removed) }
+        table.page(conversation, afterSeq, limit).map(::read)
+
+    override suspend fun before(conversation: String, beforeSeq: Long, limit: Int): List<TranscriptSummaryRead> =
+        table.before(conversation, beforeSeq, limit).map(::read)
+
+    override suspend fun ofKinds(conversation: String, kinds: Set<String>): List<TranscriptSummaryRead> =
+        table.ofKinds(conversation, kinds).map(::read)
+
+    private fun read(it: StoredTurnSummary) = TranscriptSummaryRead(it.id, it.seq, it.command, it.runId, it.kind, it.atMillis, it.summary, it.removed)
 
     override suspend fun details(conversation: String, seq: Long): TranscriptDetailsRead =
         when (val read = table.details(conversation, seq)) {

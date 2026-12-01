@@ -2,11 +2,14 @@ package dev.kestrel.conversation.transcript
 
 import dev.kestrel.agent.EndReason
 import dev.kestrel.agent.transcript.CallStatus
+import dev.kestrel.agent.transcript.CostUnit
 import dev.kestrel.agent.transcript.InputPart
 import dev.kestrel.agent.transcript.InputPartKind
 import dev.kestrel.agent.transcript.MessageKind
+import dev.kestrel.agent.transcript.ModelCall
 import dev.kestrel.agent.transcript.RequestFailure
 import dev.kestrel.agent.transcript.RunCause
+import dev.kestrel.agent.transcript.RunChoice
 import dev.kestrel.agent.transcript.RunKind
 import dev.kestrel.agent.transcript.ThinkingKind
 import dev.kestrel.agent.transcript.TokenUsage
@@ -19,6 +22,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -59,6 +63,33 @@ class TranscriptCodecTest {
         assertEquals(CallStatus.DONE, sent.status)
         assertEquals("Result (step 1): tapped \"Send\" (Button) → another screen.", sent.text)
         assertEquals(120L, sent.millis)
+    }
+
+    // Plan 8B: a summary holds what a collapsed row and a turn's footer show: a run's choice and cost unit, a request's
+    // model name, a response's tools in their order and a run's models; the encoding gives the same summary from memory.
+    @Test
+    fun aSummaryHoldsTheChoiceTheModelsAndTheToolsAndTheEncodingGivesItFromMemory() {
+        val usage = TokenUsage(1_000, 50, 500, 0, 0, estimated = false)
+        val events = listOf(
+            TurnEvent.RunStarted(run, RunKind.AGENT, RunCause.COMMAND, "Copilot", "light", "versatile", choice = RunChoice.PINNED, cost = CostUnit.DOLLARS),
+            TurnEvent.RequestSent(run, 1, 1, ModelRole.LIGHTWEIGHT, "gpt-6-luna", name = "GPT-6 Luna"),
+            TurnEvent.ResponseReceived(
+                run, 1, 900, null, ThinkingKind.NONE, null,
+                listOf(ModelCall("c1", "tap", buildJsonObject {}), ModelCall("c2", "say", buildJsonObject {})),
+                null, StopReason.TOOL_CALL, usage, 0.3, 0.003, costEstimated = false, hidden = false,
+            ),
+            TurnEvent.RunEnded(run, EndReason.FINISHED, false, 1, 1, 2_000, 2_500, 0.3, usage, models = listOf("GPT-6 Luna", "Claude Sonnet 5.5")),
+        ).map(TranscriptEvent::Run)
+
+        val summaries = events.map { TranscriptCodec.encode(it) }.map { encoded ->
+            assertEquals(encoded.shown, TranscriptCodec.summary(encoded.summary))
+            encoded.shown
+        }
+
+        assertEquals(RunChoice.PINNED to CostUnit.DOLLARS, summaries[0].choice to summaries[0].cost)
+        assertEquals("GPT-6 Luna" to "gpt-6-luna", summaries[1].modelName to summaries[1].model)
+        assertEquals(listOf("tap", "say"), summaries[2].tools)
+        assertEquals(listOf("GPT-6 Luna", "Claude Sonnet 5.5"), summaries[3].models)
     }
 
     // Spec 22.2.3: at most 256 KB of details and 64 KB compressed; the longest texts are shortened until both hold.
