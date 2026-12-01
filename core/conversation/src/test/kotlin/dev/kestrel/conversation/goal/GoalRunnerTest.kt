@@ -66,6 +66,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class GoalRunnerTest {
@@ -80,6 +81,9 @@ class GoalRunnerTest {
         val waits = mutableListOf<Boolean>()
         val fellBack = mutableListOf<ModelChoice.Pinned>()
 
+        /** Runs as the round's pin comes, before the listener keeps it as a trace. */
+        var onPinned: (GuidancePin) -> Unit = {}
+
         override fun stepStarted(step: Int) {
             steps += step
         }
@@ -90,6 +94,11 @@ class GoalRunnerTest {
 
         override suspend fun traced(entry: TraceEntry) {
             traces += entry
+        }
+
+        override fun pinned(pin: GuidancePin) {
+            onPinned(pin)
+            traces += TraceEntry.Pinned(pin)
         }
 
         override suspend fun event(event: TurnEvent) = Unit
@@ -139,9 +148,10 @@ class GoalRunnerTest {
         environment: GoalEnvironment,
         screen: ScreenTurn = FakeScreenTurn { false },
         store: ConversationStore = ArchivedConversationStore(MemoryArchive(), backgroundScope) {},
+        report: (String, Throwable) -> Unit = { _, error -> throw error },
     ): GoalRunner {
         val clock = ManualConversationClock({ testScheduler.currentTime })
-        return GoalRunner(environment, screen, HistorySearch(store, { 30 }, clock), clock) { _, error -> throw error }
+        return GoalRunner(environment, screen, HistorySearch(store, { 30 }, clock), clock, report)
     }
 
     private fun environment(vararg replies: kotlinx.serialization.json.JsonObject) = FakeGoalEnvironment(replies.toList()).apply { data.answer("list_sms", sms) }
@@ -170,7 +180,7 @@ class GoalRunnerTest {
         }
     }
 
-    private fun RoundSetup.Ready.with(log: TaskLog = ports.log, release: suspend () -> Unit = this.release) = RoundSetup.Ready(
+    private fun RoundSetup.Ready.with(log: TaskLog = ports.log, pin: GuidancePin? = this.pin, release: suspend () -> Unit = this.release) = RoundSetup.Ready(
         AgentPorts(ports.screen, ports.eyes, ports.data, ports.owner, ports.model, ports.apps, ports.memory, log, ports.clock, ports.goal, ports.history, ports.guidance),
         settings, taskId, knownNames, touches, offersRoutines, pin, release,
     )
@@ -184,7 +194,7 @@ class GoalRunnerTest {
         runner(environment).run(this, goal, plan(record()), FakeOwner())
         advanceUntilIdle()
 
-        assertNull(environment.starts.single().pin)
+        assertEquals(RoundGuidance.PinFirst, environment.starts.single().guidance)
         assertEquals(TraceEntry.Pinned(environment.pin), listener.traces.first())
         assertEquals(1, listener.traces.count { it is TraceEntry.Pinned })
     }
@@ -199,43 +209,61 @@ class GoalRunnerTest {
         runner(environment).run(this, goal, plan(record().copy(pin = pinned)), FakeOwner())
         advanceUntilIdle()
 
-        assertEquals(pinned, environment.starts.single().pin)
+        assertEquals(RoundGuidance.Pinned(pinned), environment.starts.single().guidance)
         assertTrue(listener.traces.none { it is TraceEntry.Pinned })
-        assertEquals(listOf(pinned), environment.ended)
     }
 
-    // Spec 22.5.2: the store keeps a pinned revision until its command ends; a held goal's command has not ended.
+    // Spec 22.5.2: the record is the one source of a command's pin, so an environment that names another pin for a later
+    // round fails that round before its model is asked.
     @Test
-    fun aGoalThatEndsForGoodEndsItsCommandAndAHeldGoalDoesNot() = runTest {
-        val finished = environment(listSms, finish(1))
-        runner(finished).run(this, RunningGoal(1, 1, emptyMap(), emptyList(), listener), plan(record()), FakeOwner())
-        advanceUntilIdle()
-        val held = environment(ScriptedModel.call("say", null, null, null, "text" to "On it."), listSms, finish(1))
-        val heldListener = Listener()
-        val goal = RunningGoal(2, 2, emptyMap(), emptyList(), heldListener)
-        val owner = FakeOwner()
-        owner.onSay = {
-            goal.interrupt(Interruption.TOUCH)
-            yield()
-        }
+    fun aLaterRoundWhoseEnvironmentNamesAnotherPinFails() = runTest {
+        val inner = environment(listSms, finish(1))
+        val other = GuidancePin(CustomizationContext.Owner, listOf("r-other"))
+        val failures = mutableListOf<Throwable>()
+        val pinned = GuidancePin(CustomizationContext.Owner, listOf("r-earlier"))
 
-        runner(held).run(this, goal, plan(record()), owner)
+        runner(Changed(inner) { it.with(pin = other) }, report = { _, error -> failures += error })
+            .run(this, RunningGoal(1, 1, emptyMap(), emptyList(), listener), plan(record().copy(pin = pinned)), FakeOwner())
         advanceUntilIdle()
 
-        assertEquals(listOf(finished.pin), finished.ended)
-        assertEquals(EndReason.INTERRUPTED, heldListener.ends.single().report.end)
-        assertEquals(emptyList<GuidancePin>(), held.ended)
+        assertEquals(EndReason.KESTREL_ERROR, listener.ends.single().report.end)
+        assertTrue(failures.single() is IllegalStateException)
+        assertTrue(inner.model.requests.isEmpty())
     }
 
-    // A held goal that the conversation ends (a stop, its 30 minutes) ends its command too.
+    // Spec 22.5.2: a round ends no command, not even a goal that finished: only the conversation does, through
+    // commandEnded, once it has stored the end; then the record's pin ends.
     @Test
-    fun endingAHeldGoalEndsItsCommand() = runTest {
-        val environment = environment()
+    fun onlyTheConversationEndsACommandWithItsRecordsPin() = runTest {
+        val environment = environment(listSms, finish(1))
+        val runner = runner(environment)
         val pinned = GuidancePin(CustomizationContext.Owner, listOf("r1"))
 
-        runner(environment).endHeld(3, record().copy(pin = pinned), emptyList(), EndReason.PAUSED_TOO_LONG, null)
+        runner.run(this, RunningGoal(1, 1, emptyMap(), emptyList(), listener), plan(record()), FakeOwner())
+        advanceUntilIdle()
+        runner.endHeld(3, record().copy(pin = pinned), emptyList(), EndReason.PAUSED_TOO_LONG, null)
+        assertEquals(EndReason.FINISHED, listener.ends.single().report.end)
+        assertEquals(emptyList<GuidancePin>(), environment.ended)
+
+        runner.commandEnded(record().copy(pin = pinned))
+        runner.commandEnded(record())
 
         assertEquals(listOf(pinned), environment.ended)
+    }
+
+    // A first round's pin that the record could not take ends with the round at once: no later round or resume can read it.
+    @Test
+    fun aPinThatNeverReachedTheRecordEndsWithItsRound() = runTest {
+        val environment = environment(listSms, finish(1))
+        val failures = mutableListOf<Throwable>()
+        listener.onPinned = { throw IOException("The disk is full") }
+
+        runner(environment, report = { _, error -> failures += error }).run(this, RunningGoal(1, 1, emptyMap(), emptyList(), listener), plan(record()), FakeOwner())
+        advanceUntilIdle()
+
+        assertTrue(failures.single() is IOException)
+        assertEquals(EndReason.KESTREL_ERROR, listener.ends.single().report.end)
+        assertEquals(listOf(environment.pin), environment.ended)
     }
 
     private fun ChatRequest.text(): String = (listOf(context.orEmpty()) + messages.mapNotNull { message ->
@@ -874,8 +902,8 @@ class GoalRunnerTest {
         assertEquals(EndReason.FINISHED, listener.ends.single().report.end)
         runner.saveRoutine("evening", owner)
         assertEquals(RoundPurpose.ROUTINE, environment.starts.last().purpose)
-        // Plan 8C: the routine goes into the memory of the saved goal's context, so its round names the goal's pin.
-        assertEquals(environment.pin, environment.starts.last().pin)
+        // Plan 8C: the routine goes into the memory of the saved goal's context, and its round reads no pin.
+        assertEquals(RoundGuidance.Routine(environment.pin.context), environment.starts.last().guidance)
 
         advanceTimeBy(GoalRunner.RECORDING_MILLIS + 1)
         val starts = environment.starts.size

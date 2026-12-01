@@ -8,6 +8,8 @@ import dev.kestrel.agent.goal.ChecklistItem
 import dev.kestrel.agent.goal.GoalLimits
 import dev.kestrel.agent.goal.HistoryQuery
 import dev.kestrel.agent.goal.ItemState
+import dev.kestrel.agent.guidance.CustomizationContext
+import dev.kestrel.agent.guidance.GuidancePin
 import dev.kestrel.agent.port.AccessKind
 import dev.kestrel.agent.port.DataField
 import dev.kestrel.agent.port.DataLine
@@ -27,6 +29,8 @@ import dev.kestrel.conversation.channel.DialogueEvent
 import dev.kestrel.conversation.channel.QuestionKind
 import dev.kestrel.conversation.context.SteeringMessage
 import dev.kestrel.conversation.goal.GoalRunner
+import dev.kestrel.conversation.goal.RoundGuidance
+import dev.kestrel.conversation.goal.RoundSetup
 import dev.kestrel.conversation.goal.ScreenTurn
 import dev.kestrel.conversation.local.LocalRequests
 import dev.kestrel.conversation.machine.ConversationEvent
@@ -903,6 +907,149 @@ class ConversationEngineTest {
         runCurrent()
         assertTrue(environment.model.requests[2].text().contains("The owner added (typed) in an earlier round: \"Also check Ana's\""))
         assertEquals(EndReason.FINISHED, engine.view.value.records.single().end)
+    }
+
+    // A goal whose finish offers a routine (design D23 of sub-project 5): a finish with its signature came once before.
+    private fun offering(): FakeGoalEnvironment {
+        val start = ScreenBuilder.screen("dev.kestrel.testapp", "Kestrel fixtures") { button("Open", 300) }
+        val opened = ScreenBuilder.screen("dev.kestrel.testapp", "Kestrel fixtures") { text("Opened", 300) }
+        val tap = ScriptedModel.call("tap", "Open", null, null, "reason" to "open it", "category" to "reading")
+        val done = ScriptedModel.call(
+            "finish", null, null, null,
+            "summary" to "Opened.", "evidence" to listOf(mapOf("target" to mapOf("label" to "Opened"))), "signature" to "fixtures.open.button",
+        )
+        return FakeGoalEnvironment(listOf(tap, done), first = start).apply {
+            offersRoutines = true
+            screen.onTap("Open", opened)
+            memory.signatures["fixtures.open.button"] = 1
+        }
+    }
+
+    // Spec 22.5.2 (plan 8C): the command's pin goes from its first round into the stored record, a held goal's next round
+    // reads it, and the command ends with it once the goal has ended.
+    @Test
+    fun aHeldGoalsNextRoundReadsItsRecordsPinAndTheGoalsEndEndsIt() = scope.runTest {
+        val speaking = CompletableDeferred<Unit>()
+        text.onShow = { if (it == ChannelOutput.Said("On it.")) speaking.await() }
+        val environment = environment(say("On it."), listSms, finish(1))
+        val engine = engine(environment)
+        engine.restore()
+        engine.submit(typed("Read my latest SMS"))
+        runCurrent()
+        engine.touched()
+        runCurrent()
+        assertEquals(GoalPhase.INTERRUPTED, engine.view.value.goal)
+        assertEquals(environment.pin, store.open()!!.records.single().pin)
+        assertEquals(emptyList<GuidancePin>(), environment.ended)
+
+        engine.submit(input(InputChannel.TEXT, InputIntent.Continue))
+        runCurrent()
+
+        assertEquals(listOf(RoundGuidance.PinFirst, RoundGuidance.Pinned(environment.pin)), environment.starts.map { it.guidance })
+        assertEquals(EndReason.FINISHED, engine.view.value.records.single().end)
+        assertEquals(listOf(environment.pin), environment.ended)
+    }
+
+    // A later round that the environment refuses ends the goal, and with it the command and its record's pin.
+    @Test
+    fun aRefusedLaterRoundEndsTheCommandWithItsRecordsPin() = scope.runTest {
+        val speaking = CompletableDeferred<Unit>()
+        text.onShow = { if (it == ChannelOutput.Said("On it.")) speaking.await() }
+        val environment = environment(say("On it."), listSms, finish(1))
+        val engine = engine(environment)
+        engine.restore()
+        engine.submit(typed("Read my latest SMS"))
+        runCurrent()
+        engine.touched()
+        runCurrent()
+        environment.refusal = RoundSetup.Refused("I need a model profile first.", EndReason.NO_PROFILE)
+
+        engine.submit(input(InputChannel.TEXT, InputIntent.Continue))
+        runCurrent()
+
+        assertEquals(RoundGuidance.Pinned(environment.pin), environment.starts.last().guidance)
+        assertEquals(EndReason.NO_PROFILE, engine.view.value.records.single().end)
+        assertEquals(listOf(environment.pin), environment.ended)
+    }
+
+    // A touch while the store is slow, so that the round's traces wait, still leaves the first round's pin in the record:
+    // the record takes it without a wait, and the held goal's next round reads it rather than pinning again.
+    @Test
+    fun aTouchWhileTheStoreIsSlowLeavesThePinInTheRecordForTheNextRound() = scope.runTest {
+        val gated = GatedStore(store)
+        val environment = environment(say("On it."), listSms, finish(1))
+        val engine = engine(environment, gated)
+        engine.restore()
+        val gate = CompletableDeferred<Unit>()
+        gated.gate = gate
+
+        engine.submit(typed("Read my latest SMS"))
+        runCurrent()
+        engine.touched()
+        runCurrent()
+        assertEquals(GoalPhase.INTERRUPTED, engine.view.value.goal)
+        assertEquals(environment.pin, engine.view.value.records.single().pin)
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(environment.pin, store.open()!!.records.single().pin)
+
+        engine.submit(input(InputChannel.TEXT, InputIntent.Continue))
+        runCurrent()
+
+        assertEquals(listOf(RoundGuidance.PinFirst, RoundGuidance.Pinned(environment.pin)), environment.starts.map { it.guidance })
+        assertEquals(listOf(environment.pin), environment.ended)
+    }
+
+    // Spec 22.5.2 (plan 8C): a finished goal's routine offer waits with its command open, and the command ends only once
+    // the store holds the conversation without the goal.
+    @Test
+    fun aFinishedGoalsCommandEndsOnlyOnceTheStoreHoldsTheConversationWithoutIt() = scope.runTest {
+        val environment = offering()
+        val gated = GatedStore(store)
+        val engine = engine(environment, gated)
+        engine.restore()
+        engine.submit(typed("Open it"))
+        runCurrent()
+        assertTrue(text.asked.isNotEmpty())
+        assertNotNull(store.open()!!.goal)
+        assertEquals(environment.pin, store.open()!!.records.single().pin)
+        assertEquals(emptyList<GuidancePin>(), environment.ended)
+
+        val gate = CompletableDeferred<Unit>()
+        gated.gate = gate
+        engine.submit(input(InputChannel.TEXT, InputIntent.Answer(ChannelAnswer.No)))
+        runCurrent()
+        assertNull(engine.view.value.goal)
+        assertEquals(emptyList<GuidancePin>(), environment.ended)
+
+        gate.complete(Unit)
+        runCurrent()
+        assertNull(store.open()!!.goal)
+        assertEquals(listOf(environment.pin), environment.ended)
+    }
+
+    // A restart while the routine offer waits, before the store held the goal's end, resumes the goal with the command's
+    // whole pin, which the earlier process never ended; the resumed round pins nothing new.
+    @Test
+    fun aRestartBeforeTheGoalsEndWasStoredResumesItWithItsWholePin() = scope.runTest {
+        val first = offering()
+        val cut = engine(first)
+        cut.restore()
+        cut.submit(typed("Open it"))
+        runCurrent()
+        assertNotNull(store.open()!!.goal)
+
+        val next = environment(listSms, finish(1)).apply { pin = GuidancePin(CustomizationContext.Owner, listOf("r-next")) }
+        val restarted = engine(next, ArchivedConversationStore(archive, backgroundScope) {})
+        assertEquals(RestoreResult.GOAL_HELD, restarted.restore())
+        runCurrent()
+        restarted.submit(input(InputChannel.VOICE, InputIntent.Answer(ChannelAnswer.Yes)))
+        runCurrent()
+
+        assertEquals(RoundGuidance.Pinned(first.pin), next.starts.single().guidance)
+        assertEquals(EndReason.FINISHED, restarted.view.value.records.single().end)
+        assertEquals(listOf(first.pin), next.ended)
+        assertEquals(emptyList<GuidancePin>(), first.ended)
     }
 
     @Test

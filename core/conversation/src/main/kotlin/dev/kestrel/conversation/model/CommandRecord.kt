@@ -11,8 +11,8 @@ import kotlinx.serialization.Serializable
  * and names each vault value by its kind's words. [answer] is the final sentence in its spoken form and [end] the goal's
  * end, both null while the goal works. [allowance] holds the wire names of the categories that the request and its
  * steering asked for (D16). [droppedLines] and [droppedData] count what the store's bounds left out. [condensed] is set
- * once, when a newer command made this one an older record of the block (design 8.3). [pin] is the owner's revisions
- * that the command pinned at its first round, in their context (spec 22.5.2; plan 8C), which every later round of it
+ * once, when a newer command made this one an older record of the block (design 8.3). [pin] is the approved revisions
+ * that the command pinned at its first round, with their context (spec 22.5.2; plan 8C), which every later round of it
  * reads. toString prints only counts.
  */
 @Serializable

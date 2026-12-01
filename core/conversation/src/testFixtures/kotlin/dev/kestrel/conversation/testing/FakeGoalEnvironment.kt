@@ -22,7 +22,7 @@ import dev.kestrel.agent.testing.ScriptedModel
 import dev.kestrel.agent.transcript.RunChoice
 import dev.kestrel.conversation.ConversationTexts
 import dev.kestrel.conversation.goal.GoalEnvironment
-import dev.kestrel.conversation.goal.RoundPurpose
+import dev.kestrel.conversation.goal.RoundGuidance
 import dev.kestrel.conversation.goal.RoundSetup
 import dev.kestrel.conversation.goal.RoundStart
 import dev.kestrel.providers.chat.ChatRequest
@@ -64,7 +64,7 @@ class FakeGoalEnvironment(
     var beforeCall: suspend (Int) -> Unit = {}
     var afterCall: (Int) -> Unit = {}
 
-    /** The pin of a command's first round; a later round keeps the pin that its start names (plan 8C). */
+    /** The pin of a command's first round; a later round reads the pin that its start names (plan 8C). */
     var pin = GuidancePin(CustomizationContext.Owner, listOf("r-fake"))
 
     /** The pins of the commands that ended, in their order. */
@@ -78,7 +78,11 @@ class FakeGoalEnvironment(
         val choice = resolved ?: if (start.model is ModelChoice.Pinned) RunChoice.PINNED else RunChoice.AUTO
         val watched: ModelPort = Watched(model, choice, images, { beforeCall(it) }) { afterCall(it) }
         val ports = AgentPorts(screen, eyes, data, start.owner, watched, apps, memory, log, clock, start.goal, start.history, guidance)
-        val roundPin = if (start.purpose == RoundPurpose.ROUTINE) null else start.pin ?: pin
+        val roundPin = when (val guidance = start.guidance) {
+            RoundGuidance.PinFirst -> pin
+            is RoundGuidance.Pinned -> guidance.pin
+            is RoundGuidance.Routine -> null
+        }
         return RoundSetup.Ready(ports, settings, "task-${starts.size}-0a1b2c3d", knownNames, touches, offersRoutines, roundPin) { released++ }
     }
 

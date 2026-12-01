@@ -4,8 +4,8 @@ import dev.kestrel.agent.AgentPorts
 import dev.kestrel.agent.AgentSettings
 import dev.kestrel.agent.EndReason
 import dev.kestrel.agent.TaskReport
-import dev.kestrel.agent.guidance.NoGuidance
 import dev.kestrel.agent.guidance.GuidancePin
+import dev.kestrel.agent.guidance.NoGuidance
 import dev.kestrel.agent.port.ModelPort
 import dev.kestrel.agent.testing.FakeApps
 import dev.kestrel.agent.testing.FakeClock
@@ -20,6 +20,7 @@ import dev.kestrel.agent.tools.Tools
 import dev.kestrel.app.agent.AgentTexts
 import dev.kestrel.app.settings.AdvancedSettings
 import dev.kestrel.conversation.goal.GoalEnvironment
+import dev.kestrel.conversation.goal.RoundGuidance
 import dev.kestrel.conversation.goal.RoundSetup
 import dev.kestrel.conversation.goal.RoundStart
 import dev.kestrel.providers.chat.ChatRequest
@@ -68,7 +69,7 @@ internal class StandInRound(private val seconds: Int, private val reply: String,
             NoGuidance,
         )
         val settings = AgentSettings(datamarking = AdvancedSettings.DATAMARKING_DEFAULT)
-        return RoundSetup.Ready(ports, settings, "task-${start.command}-standin", emptySet(), emptyFlow(), offersRoutines = false, pin = start.pin) {}
+        return RoundSetup.Ready(ports, settings, "task-${start.command}-standin", emptySet(), emptyFlow(), offersRoutines = false, pin = (start.guidance as? RoundGuidance.Pinned)?.pin) {}
     }
 
     // The stand-in reads no customizations, so it pins nothing and has nothing to let go of.

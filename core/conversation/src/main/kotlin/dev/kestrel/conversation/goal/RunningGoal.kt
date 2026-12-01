@@ -7,6 +7,7 @@ import dev.kestrel.agent.goal.Checklist
 import dev.kestrel.agent.goal.GoalPort
 import dev.kestrel.agent.goal.Steer
 import dev.kestrel.agent.goal.TraceEntry
+import dev.kestrel.agent.guidance.GuidancePin
 import dev.kestrel.agent.port.ModelChoice
 import dev.kestrel.agent.transcript.TurnEvent
 import dev.kestrel.conversation.context.SteeringMessage
@@ -25,6 +26,13 @@ interface GoalListener {
 
     /** Something that the goal's record needs; returns once the record holds it and is saved. */
     suspend fun traced(entry: TraceEntry)
+
+    /**
+     * The command's first round pinned [pin] (spec 22.5.2; plan 8C): the record takes it as a [TraceEntry.Pinned], in the
+     * conversation's order, before every later change of the round, so that neither a touch nor a slow store keeps it
+     * from the record. Must not block.
+     */
+    fun pinned(pin: GuidancePin)
 
     /** One event of the round's run for the transcript; returns once the conversation has tried to store it (plan 8A). */
     suspend fun event(event: TurnEvent)

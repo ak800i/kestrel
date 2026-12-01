@@ -45,15 +45,17 @@ class LocalRequests(
     private val report: (String, Throwable) -> Unit,
 ) {
     /**
-     * Answers [request]: memory requests through [owner], which records them; the others through [dialogue]. [stored]
-     * returns once the store holds every write of the conversation queued before the call (the engine's writer): the search
-     * and the deletion call it first, so that they see each of those writes.
+     * Answers [request]: memory requests through [owner], which records them, in the memory of the context that its input's
+     * [options] name (main spec 22.9.1; plan 8C), and with [ConversationTexts.SESSION_ENDED] and no change when that
+     * context is an evaluation session that is no longer open; the others through [dialogue]. [stored] returns once the
+     * store holds every write of the conversation queued before the call (the engine's writer): the search and the deletion
+     * call it first, so that they see each of those writes.
      */
     suspend fun run(
         request: LocalRequest,
         owner: OwnerPort,
         dialogue: Dialogue,
-        options: Map<String, String> = emptyMap(),
+        options: Map<String, String>,
         stored: suspend () -> Unit,
     ): LocalOutcome = when (request) {
         is LocalRequest.Remember -> memory.of(options)?.let { remember(request, owner, it) } ?: LocalOutcome.Reply(ConversationTexts.SESSION_ENDED)

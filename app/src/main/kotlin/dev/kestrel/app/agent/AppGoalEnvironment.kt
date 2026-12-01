@@ -17,6 +17,7 @@ import dev.kestrel.app.SettingKeys
 import dev.kestrel.app.commands.AndroidDialer
 import dev.kestrel.app.conversation.TouchWatch
 import dev.kestrel.conversation.goal.GoalEnvironment
+import dev.kestrel.conversation.goal.RoundGuidance
 import dev.kestrel.conversation.goal.RoundPurpose
 import dev.kestrel.conversation.goal.RoundSetup
 import dev.kestrel.conversation.goal.RoundStart
@@ -140,7 +141,7 @@ internal class AppGoalEnvironment(
                 }
             }
             .map { }
-        return RoundSetup.Ready(ports, agentSettings, taskId, names, touches, offersRoutines = !debuggable, pin = start.pin) {
+        return RoundSetup.Ready(ports, agentSettings, taskId, names, touches, offersRoutines = !debuggable, pin = (start.guidance as? RoundGuidance.Pinned)?.pin) {
             try {
                 screen.stopTouchWatcher()
             } finally {

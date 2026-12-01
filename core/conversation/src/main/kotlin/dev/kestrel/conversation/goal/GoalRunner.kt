@@ -10,8 +10,7 @@ import dev.kestrel.agent.goal.HistoryQuery
 import dev.kestrel.agent.goal.HistoryResult
 import dev.kestrel.agent.goal.NoGoal
 import dev.kestrel.agent.goal.NoHistory
-import dev.kestrel.agent.goal.TraceEntry
-import dev.kestrel.agent.guidance.GuidancePin
+import dev.kestrel.agent.guidance.CustomizationContext
 import dev.kestrel.agent.memory.Recording
 import dev.kestrel.agent.memory.RoutineMaker
 import dev.kestrel.agent.memory.SaveResult
@@ -51,6 +50,8 @@ import kotlinx.coroutines.withContext
  * keeps it for the next round, and when the conversation ends such a goal instead ("stop" overtook the hold), [endHeld]
  * names it. A finished goal's recording is kept for "save that as" for [RECORDING_MILLIS], and the routine offer of design
  * D23 of sub-project 5 is made after its report was said, when the environment allows it and the round was not stopped.
+ * A command's first round pins its customizations and its record keeps the pin, which every later round reads; the
+ * conversation tells [commandEnded] once it has stored the command's end (spec 22.5.2; plan 8C).
  * [run] and the goal's `interrupt` and `cancel` are called from one coroutine, the conversation engine's. [report] gets a
  * failure by its class.
  */
@@ -61,9 +62,9 @@ class GoalRunner(
     private val clock: ConversationClock,
     private val report: (String, Throwable) -> Unit,
 ) {
-    // The newest finished goal's steps, when it finished and its pin, for "save that as" (design D23 of sub-project 5),
-    // whose routine goes into the memory of the pin's context (plan 8C).
-    private class Kept(val recording: Recording, val atWall: Long, val pin: GuidancePin?)
+    // The newest finished goal's steps, when it finished and its context, for "save that as" (design D23 of sub-project 5),
+    // whose routine goes into the memory of that context (plan 8C).
+    private class Kept(val recording: Recording, val atWall: Long, val context: CustomizationContext?)
 
     @Volatile
     private var kept: Kept? = null
@@ -94,10 +95,17 @@ class GoalRunner(
      * goal's inbox and gives what waited in it as [pending], which the answer names as too late.
      */
     fun endHeld(command: Int, record: CommandRecord, pending: List<SteeringMessage>, reason: EndReason, sentence: String?): RoundEnd {
-        record.pin?.let(environment::commandEnded)
         val result = TaskReport(end = reason, ledger = record.ledger, checklist = record.checklist)
         val answer = (if (sentence == null) environment.sentence(result) else stopped(sentence, result)) + ConversationTexts.tooLate(pending)
         return RoundEnd(command, result, answer, answer)
+    }
+
+    /**
+     * The conversation has stored the end of [record]'s command for good (spec 22.5.2; plan 8C): its pin, the one that its
+     * rounds read, ends, so that the store may let go of the revisions that only it kept.
+     */
+    fun commandEnded(record: CommandRecord) {
+        record.pin?.let(environment::commandEnded)
     }
 
     /**
@@ -119,7 +127,7 @@ class GoalRunner(
         val saved = kept ?: return ConversationTexts.NOTHING_TO_SAVE
         val recording = saved.recording
         if (clock.wallMillis() - saved.atWall > RECORDING_MILLIS) return ConversationTexts.NOTHING_TO_SAVE
-        val setup = environment.prepare(RoundStart(0, emptyMap(), owner, NoGoal, NoHistory, RoundPurpose.ROUTINE, ModelChoice.Auto, saved.pin))
+        val setup = environment.prepare(RoundStart(0, emptyMap(), owner, NoGoal, NoHistory, RoundPurpose.ROUTINE, ModelChoice.Auto, RoundGuidance.Routine(saved.context)))
         if (setup is RoundSetup.Refused) return setup.sentence
         val ready = setup as RoundSetup.Ready
         try {
@@ -138,12 +146,15 @@ class GoalRunner(
         var ready: RoundSetup.Ready? = null
         var result: TaskReport? = null
         var refused: String? = null
+        // Spec 22.5.2: the record is the one source of the command's pin.
+        val guidance = plan.record.pin?.let(RoundGuidance::Pinned) ?: RoundGuidance.PinFirst
+        var commandPin = plan.record.pin
         // The round runs until its agent reports, it is refused, it fails or it is cancelled; then finish ends it, once.
         val cancellation = try {
             // A round that a touch or a stop cancelled before it first ran prepares nothing.
             currentCoroutineContext().ensureActive()
             taking.takeScreen()
-            when (val setup = environment.prepare(RoundStart(goal.command, plan.options, owner, taking, searched(plan), RoundPurpose.GOAL, plan.model, plan.record.pin))) {
+            when (val setup = environment.prepare(RoundStart(goal.command, plan.options, owner, taking, searched(plan), RoundPurpose.GOAL, plan.model, guidance))) {
                 is RoundSetup.Refused -> {
                     result = TaskReport(setup.end)
                     refused = setup.sentence
@@ -153,9 +164,22 @@ class GoalRunner(
                     // Spec 22.2.6: a pinned model that can no longer be used runs as Auto, and the conversation goes back to Auto.
                     val pin = plan.model as? ModelChoice.Pinned
                     if (pin != null && setup.ports.model.model.choice == RunChoice.FELL_BACK) goal.listener.modelFellBack(pin)
-                    // Spec 22.5.2: a command's first round pins, and its record keeps the pin before anything runs, so
-                    // that its later rounds and a resume after a restart read the same revisions.
-                    if (plan.record.pin == null) setup.pin?.let { goal.listener.traced(TraceEntry.Pinned(it)) }
+                    if (guidance is RoundGuidance.Pinned) {
+                        check(setup.pin == guidance.pin) { "A later round reads its record's pin" }
+                    } else {
+                        setup.pin?.let { pin ->
+                            // A first round's pin reaches its record before anything runs, so that its later rounds and a
+                            // resume after a restart read the same revisions. A pin that the record could not take ends at
+                            // once: no round can read it.
+                            try {
+                                goal.listener.pinned(pin)
+                            } catch (e: Exception) {
+                                environment.commandEnded(pin)
+                                throw e
+                            }
+                            commandPin = pin
+                        }
+                    }
                     act(goal, plan, setup) { result = it }
                 }
             }
@@ -172,7 +196,7 @@ class GoalRunner(
             taking.releaseScreen()
             turn.compareAndSet(taking, null)
         }
-        finish(goal, ready, owner, result ?: TaskReport(EndReason.KESTREL_ERROR), refused, stopped = cancellation != null, pin = ready?.pin ?: plan.record.pin)
+        finish(goal, ready, owner, result ?: TaskReport(EndReason.KESTREL_ERROR), refused, stopped = cancellation != null, context = commandPin?.context)
         if (cancellation != null) throw cancellation
     }
 
@@ -211,10 +235,8 @@ class GoalRunner(
     // watcher. The listener gets the end exactly once, in the finally: when Kestrel's words for it fail,
     // ConversationTexts.COULD_NOT stands in for them, and when the routine offer fails or a stop cancels it, the end keeps
     // what was said. A round that was [stopped] makes no routine offer; the offer itself stays cancellable.
-    private suspend fun finish(goal: RunningGoal, ready: RoundSetup.Ready?, owner: OwnerPort, result: TaskReport, refused: String?, stopped: Boolean, pin: GuidancePin?) {
+    private suspend fun finish(goal: RunningGoal, ready: RoundSetup.Ready?, owner: OwnerPort, result: TaskReport, refused: String?, stopped: Boolean, context: CustomizationContext?) {
         var end = RoundEnd(goal.command, result, ConversationTexts.COULD_NOT, ConversationTexts.COULD_NOT)
-        // Spec 22.5.2: a goal that ends for good ends its command; a held goal's command goes on in its next round.
-        if (GoalHold.of(result) == null) pin?.let(environment::commandEnded)
         try {
             val answer = try {
                 answer(goal, result, refused).also { end = RoundEnd(goal.command, result, it, it) }
@@ -223,7 +245,7 @@ class GoalRunner(
             }
             val recording = result.recording
             if (GoalHold.of(result) != null || recording == null) return
-            kept = Kept(recording, clock.wallMillis(), pin)
+            kept = Kept(recording, clock.wallMillis(), context)
             if (stopped || ready == null || !ready.offersRoutines || !result.offerRoutine) return
             // The offer follows the report, so the report is said first and is not said again; the record keeps it as the
             // goal's answer (D3).

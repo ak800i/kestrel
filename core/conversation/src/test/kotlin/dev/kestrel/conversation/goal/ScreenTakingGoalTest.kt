@@ -2,6 +2,7 @@ package dev.kestrel.conversation.goal
 
 import dev.kestrel.agent.goal.Checklist
 import dev.kestrel.agent.goal.TraceEntry
+import dev.kestrel.agent.guidance.GuidancePin
 import dev.kestrel.agent.port.ModelChoice
 import dev.kestrel.agent.transcript.TurnEvent
 import dev.kestrel.conversation.model.RoundEnd
@@ -26,6 +27,8 @@ class ScreenTakingGoalTest {
         }
 
         override suspend fun traced(entry: TraceEntry) = Unit
+
+        override fun pinned(pin: GuidancePin) = Unit
 
         override suspend fun event(event: TurnEvent) = Unit
 
