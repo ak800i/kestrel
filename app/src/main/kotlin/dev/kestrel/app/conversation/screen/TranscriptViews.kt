@@ -160,7 +160,7 @@ private fun OpenTranscriptList(
     val built by produceState<TranscriptPage?>(null, window, held, expanded, records, continuedAtWall, endedAtWall, card, live, zone) {
         val source = TranscriptSource(
             window.events, window.atStart, window.atEnd, window.runs, records, window.firstEventCommand, continuedAtWall, endedAtWall,
-            expanded.keys.toSet(), held.details, held.failed, card, live, zone, { run, call -> host.screenshot(run, call) != null },
+            expanded.keys.toSet(), held.details, held.failed, card, live, zone, { run, call -> host.screenshot(run, call) != null }, open.markdown,
         )
         value = withContext(Dispatchers.Default) { TranscriptItems.of(source) }
     }

@@ -95,9 +95,10 @@ class TranscriptItemsTest {
         endedAtWall: Long? = null,
         card: OwnerCard? = null,
         screenshots: (String, String) -> Boolean = { _, _ -> false },
+        markdown: MarkdownTexts = MarkdownTexts(),
     ) = TranscriptSource(
         events, atStart, atEnd, events.filter { it.kind == EventKind.RUN_STARTED || it.kind == EventKind.RUN_ENDED }, records, firstEventCommand,
-        continuedAtWall, endedAtWall, expanded, details, failed, card, live, ZoneId.of("Europe/Belgrade"), screenshots,
+        continuedAtWall, endedAtWall, expanded, details, failed, card, live, ZoneId.of("Europe/Belgrade"), screenshots, markdown,
     )
 
     private fun items(source: TranscriptSource) = TranscriptItems.of(source).items
@@ -122,6 +123,23 @@ class TranscriptItemsTest {
         assertEquals(items.size, items.map { it.key }.distinct().size)
         assertEquals(listOf(TranscriptWords.INPUT, TranscriptWords.message(MessageKind.STEERING)), items.rows().filter { it.step == null }.map { it.text })
         assertEquals("GPT-6 Luna · 1 step · 2.1 s · 0.30 credits", (items.last() as TranscriptItem.Footer).text)
+    }
+
+    // Review M3 of plan 8B: a rebuild for a new event parses only the new Markdown; the items that were there keep theirs.
+    @Test
+    fun aRebuildParsesOnlyTheMarkdownThatIsNew() {
+        val parsed = mutableListOf<String>()
+        val markdown = MarkdownTexts { text ->
+            parsed += text
+            MarkdownText.of(text)
+        }
+        val before = listOf(request(), kestrel(KestrelLineKind.SAID, "**On it.**"), kestrel(KestrelLineKind.ANSWER, "Done."))
+
+        val first = items(source(before, markdown = markdown))
+        val second = items(source(before + kestrel(KestrelLineKind.SAID, "More."), markdown = markdown))
+
+        assertEquals(listOf("**On it.**", "Done.", "More."), parsed)
+        assertEquals(first.filterIsInstance<TranscriptItem.KestrelWords>().first(), second.filterIsInstance<TranscriptItem.KestrelWords>().first())
     }
 
     // Spec 22.2.1: `4 · tapped "Send" (Button) → another screen · 2.1 s · 0.3 credits`, with its status, and a description

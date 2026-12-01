@@ -16,8 +16,8 @@ internal data class ChecklistRow(val text: String, val state: ItemState) {
 
 /**
  * Words drawn as Markdown (spec 22.2.5; plan 8B): the [text], at most [Chunks.CHARS] characters, so that no Markdown item
- * is larger than a chunk, and its [blocks], which [of] parses once, where the items are built, off the main thread. Two
- * are equal when their texts are. toString prints no words.
+ * is larger than a chunk, and its [blocks], which [of] parses where the items are built, off the main thread, once per text
+ * of a transcript ([MarkdownTexts]). Two are equal when their texts are. toString prints no words.
  */
 internal class MarkdownText private constructor(val text: String, val blocks: List<Block>) {
     override fun equals(other: Any?): Boolean = other is MarkdownText && other.text == text

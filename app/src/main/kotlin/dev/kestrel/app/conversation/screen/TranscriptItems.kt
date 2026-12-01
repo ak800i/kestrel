@@ -30,9 +30,10 @@ import java.time.ZoneId
  * in their order, whether it holds the conversation's first ([atStart]) and newest ([atEnd]) events, every start and end of
  * its [runs], its [records], the command of its first event ([firstEventCommand]; null without events), where it was
  * continued and ended, the [expanded] keys, the [details] that the cache holds by `seq` and those whose read [failed], the
- * open question's [card], whether it is the open conversation ([live]), the [zone], and whether a run's screenshot is still
- * in memory ([screenshots]). In the open conversation a run without an end still works: every run of this process gets its
- * end, and the restore ends those that the end of an earlier process cut (plan 8B). toString prints only counts.
+ * open question's [card], whether it is the open conversation ([live]), the [zone], whether a run's screenshot is still in
+ * memory ([screenshots]), and the transcript's parsed Markdown ([markdown]), which every build of its items shares. In the
+ * open conversation a run without an end still works: every run of this process gets its end, and the restore ends those
+ * that the end of an earlier process cut (plan 8B). toString prints only counts.
  */
 internal class TranscriptSource(
     val events: List<EventSummary>,
@@ -50,6 +51,7 @@ internal class TranscriptSource(
     val live: Boolean,
     val zone: ZoneId,
     val screenshots: (run: String, call: String) -> Boolean,
+    val markdown: MarkdownTexts,
 ) {
     override fun toString(): String =
         "TranscriptSource(events=${events.size}, runs=${runs.size}, records=${records.size}, expanded=${expanded.size}, details=${details.size}, " +
@@ -436,15 +438,15 @@ private class Builder(private val source: TranscriptSource) {
             return
         }
         out += TranscriptItem.Block("$key/text", TranscriptWords.MODEL_TEXT, text)
-        out += TranscriptItem.ModelText("$key/text/0", MarkdownText.of(text))
+        out += TranscriptItem.ModelText("$key/text/0", source.markdown.of(text))
     }
 
     // Kestrel's words and a final answer as Markdown, or, longer than a Markdown item may be, as chunks of plain text.
     private fun said(key: String, text: String): List<TranscriptItem> =
-        if (text.length <= Chunks.CHARS) listOf(TranscriptItem.KestrelWords(key, MarkdownText.of(text))) else chunks(key, text)
+        if (text.length <= Chunks.CHARS) listOf(TranscriptItem.KestrelWords(key, source.markdown.of(text))) else chunks(key, text)
 
     private fun answer(key: String, text: String): List<TranscriptItem> =
-        if (text.length <= Chunks.CHARS) listOf(TranscriptItem.Answer(key, MarkdownText.of(text))) else chunks(key, text)
+        if (text.length <= Chunks.CHARS) listOf(TranscriptItem.Answer(key, source.markdown.of(text))) else chunks(key, text)
 
     private fun chunks(key: String, text: String): List<TranscriptItem> =
         Chunks.of(text).mapIndexed { index, chunk -> TranscriptItem.Chunk("$key/$index", chunk, mono = false) }
