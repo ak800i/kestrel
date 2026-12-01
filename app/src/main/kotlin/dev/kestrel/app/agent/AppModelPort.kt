@@ -97,12 +97,13 @@ internal object ModelInfos {
 
     /**
      * The profile's two models, as the catalog row of [provider] and the profile's last model list ([discovered]) describe
-     * them; [lightweight] replaces the lightweight model's ID for this task only (design D28).
+     * them; [lightweight] replaces the lightweight model for this task only (design D28), with the owner's switches only of
+     * a role that is that model ([PinnedModels.profileModel]).
      */
     fun of(profile: Profile, provider: ProviderEntry?, discovered: List<DiscoveredModel>, lightweight: String? = null): ModelInfo {
         val copilot = profile.providerId == CatalogLoader.COPILOT
         fun role(role: ModelRole): RoleModel {
-            val chosen = profile.model(role).let { if (role == ModelRole.LIGHTWEIGHT && lightweight != null) it.copy(id = lightweight) else it }
+            val chosen = if (role == ModelRole.LIGHTWEIGHT && lightweight != null) PinnedModels.profileModel(profile, lightweight) else profile.model(role)
             val entry = ModelEntries.withOwnerChoices(ModelEntries.entryFor(provider, chosen.id, discovered), chosen)
             val style = chosen.style ?: entry.style ?: provider?.style
                 ?: if (profile.localServer == LocalServerKind.OLLAMA) RequestStyle.OLLAMA else RequestStyle.CHAT_COMPLETIONS

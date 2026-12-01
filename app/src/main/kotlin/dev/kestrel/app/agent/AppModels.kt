@@ -40,16 +40,10 @@ internal class AppModels(
 ) {
     suspend fun port(lightweight: String?, choice: ModelChoice): ModelPort? {
         val graph = stored()
-        // A pin's client sends every request to the pinned model and prices it as that model (ProfileClient's roles).
-        val pinned = pinnedProfile(graph, choice)?.let { profile ->
-            val roles = PinnedModels.roles(profile.lightweight.id)
-            graph.repository.client(profile.id)?.withRoles(roles)?.let { PinnedClient(profile, it, roles) }
-        }
-        val client = pinned?.client ?: graph.repository.defaultClient() ?: return null
-        val profile = pinned?.profile ?: client.profile
-        val info = ModelInfos.of(profile, graph.catalog.provider(profile.providerId), discovered(profile.id), lightweight)
-            .copy(choice = runChoice(choice, pinned != null))
-        val chosen = if (lightweight == null) client else withLightweight(graph, profile, lightweight, pinned?.roles ?: { it })
+        val selected = select(choice, pinnedProfile(graph, choice), graph.repository::client, graph.repository::defaultClient) ?: return null
+        val profile = selected.profile
+        val info = ModelInfos.of(profile, graph.catalog.provider(profile.providerId), discovered(profile.id), lightweight).copy(choice = selected.choice)
+        val chosen = if (lightweight == null) selected.client else withLightweight(graph, profile, lightweight, selected.roles)
         return AppModelPort(info, cache, chosen::complete)
     }
 
@@ -59,7 +53,7 @@ internal class AppModels(
      */
     suspend fun runChoice(choice: ModelChoice): RunChoice {
         if (choice !is ModelChoice.Pinned) return RunChoice.AUTO
-        return runChoice(choice, pinnedProfile(stored(), choice) != null)
+        return if (pinnedProfile(stored(), choice) != null) RunChoice.PINNED else RunChoice.FELL_BACK
     }
 
     /** The models that the conversation screen's picker offers now (spec 22.2.6; plan 8B). */
@@ -82,17 +76,18 @@ internal class AppModels(
         return PinnedModels.pinned(pin, graph.stored.value, graph.catalog, discovered(pin.profileId))
     }
 
-    private fun runChoice(choice: ModelChoice, pinned: Boolean): RunChoice = when {
-        choice !is ModelChoice.Pinned -> RunChoice.AUTO
-        pinned -> RunChoice.PINNED
-        else -> RunChoice.FELL_BACK
+    /**
+     * A round's client: the [profile] whose models the agent is told of, the [client] that sends its requests, how the
+     * conversation's choice resolved ([choice]), and the [roles] that the client applies to the stored profile (a pin's, or
+     * none).
+     */
+    class Selection(val profile: Profile, val client: ProfileClient, val choice: RunChoice, val roles: (Profile) -> Profile) {
+        override fun toString(): String = "Selection(profileId=${profile.id}, choice=$choice)"
     }
 
-    // A pin's profile with both roles holding its model, the client that applies those roles, and the roles' rewrite.
-    private class PinnedClient(val profile: Profile, val client: ProfileClient, val roles: (Profile) -> Profile)
-
     // The debug hook's lightweight model over the round's [roles] (a pin's, or none), by the client's one rewrite of the
-    // profile, so that its target and its price follow the same model.
+    // profile, so that its target and its price follow the same model, with the owner's switches only of a role that is
+    // that model (PinnedModels.profileModel).
     private fun withLightweight(graph: ProviderGraph, profile: Profile, lightweight: String, roles: (Profile) -> Profile) = ProfileClient(
         profile,
         graph.catalog,
@@ -103,16 +98,31 @@ internal class AppModels(
         graph::addSpending,
         NO_LIMITS,
         report = report,
-        roles = { current -> roles(current).let { it.copy(lightweight = it.lightweight.copy(id = lightweight)) } },
+        roles = { current -> roles(current).let { it.copy(lightweight = PinnedModels.profileModel(it, lightweight)) } },
     )
 
     override fun toString(): String = "AppModels"
 
-    private companion object {
-        const val STORED_WAIT_MILLIS = 5_000L
+    companion object {
+        private const val STORED_WAIT_MILLIS = 5_000L
+
+        /**
+         * The round's client for [choice] (spec 22.2.6): the pin's own profile's client ([client] by its id), which applies
+         * the pin's roles to every request, so that each goes to the pinned model and is priced as it, when [pinned] (the
+         * pin's profile with both roles its model) is given and has a client; else the default profile's client
+         * ([defaultClient]), and the run's choice says whether a pin fell back. Null without a default profile.
+         */
+        fun select(choice: ModelChoice, pinned: Profile?, client: (String) -> ProfileClient?, defaultClient: () -> ProfileClient?): Selection? {
+            pinned?.let { profile ->
+                val roles = PinnedModels.roles(profile.lightweight.id)
+                client(profile.id)?.let { return Selection(profile, it.withRoles(roles), RunChoice.PINNED, roles) }
+            }
+            val fallback = defaultClient() ?: return null
+            return Selection(fallback.profile, fallback, if (choice is ModelChoice.Pinned) RunChoice.FELL_BACK else RunChoice.AUTO) { it }
+        }
 
         // A comparison run of the debug hook does not mark a ChatGPT plan's limit.
-        val NO_LIMITS = object : PlanLimits {
+        private val NO_LIMITS = object : PlanLimits {
             override fun reached(profileId: String) = Unit
 
             override fun cleared(profileId: String) = Unit

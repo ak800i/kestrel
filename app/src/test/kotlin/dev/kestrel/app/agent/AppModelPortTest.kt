@@ -59,6 +59,20 @@ class AppModelPortTest {
         assertEquals(ProfileChecks.OLLAMA_WINDOW, local.lightweight.unusable)
     }
 
+    // Plan 8B: the debug hook's lightweight model has the owner's switches of a role only when that role is the model, so
+    // that no other model takes the lightweight role's price or switches (review M1 of Task 4).
+    @Test
+    fun theHooksLightweightModelHasOnlyTheSwitchesOfARoleThatIsIt() {
+        val owned = Profile(
+            "p1", "Mine", "anthropic", "key", AuthMethod.API_KEY, null,
+            lightweight = ProfileModel("claude-haiku-4-5", images = true), versatile = ProfileModel("claude-sonnet-5-5", images = true),
+        )
+
+        assertTrue(ModelInfos.of(owned, null, emptyList()).lightweight.takesImages)
+        assertFalse(ModelInfos.of(owned, null, emptyList(), lightweight = "claude-haiku-5-5").lightweight.takesImages)
+        assertTrue(ModelInfos.of(owned, null, emptyList(), lightweight = "claude-sonnet-5-5").lightweight.takesImages)
+    }
+
     @Test
     fun aModelWhoseExplicitCacheReadsNothingFromStepThreeLosesTheExplicitMode() = runTest {
         val sent = mutableListOf<CacheFields>()
