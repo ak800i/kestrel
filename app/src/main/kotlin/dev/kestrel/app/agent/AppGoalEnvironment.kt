@@ -7,6 +7,7 @@ import dev.kestrel.agent.AgentPorts
 import dev.kestrel.agent.AgentSettings
 import dev.kestrel.agent.EndReason
 import dev.kestrel.agent.TaskReport
+import dev.kestrel.agent.guidance.GuidancePin
 import dev.kestrel.agent.guidance.NoGuidance
 import dev.kestrel.agent.port.Badge
 import dev.kestrel.agent.port.EyesPort
@@ -139,7 +140,7 @@ internal class AppGoalEnvironment(
                 }
             }
             .map { }
-        return RoundSetup.Ready(ports, agentSettings, taskId, names, touches, offersRoutines = !debuggable) {
+        return RoundSetup.Ready(ports, agentSettings, taskId, names, touches, offersRoutines = !debuggable, pin = start.pin) {
             try {
                 screen.stopTouchWatcher()
             } finally {
@@ -160,7 +161,7 @@ internal class AppGoalEnvironment(
         val data = AndroidDataPort(context, agentSettings.agentFree::isAgentFree)
         val screen = AppScreenPort.create(session, context.packageManager, showBadges, hideBadges) {}
         val ports = AgentPorts(screen, NoEyes, data, start.owner, model, apps, memory, log, AndroidAgentClock, start.goal, start.history, NoGuidance)
-        return RoundSetup.Ready(ports, agentSettings, taskId, emptySet(), emptyFlow(), offersRoutines = false) {}
+        return RoundSetup.Ready(ports, agentSettings, taskId, emptySet(), emptyFlow(), offersRoutines = false, pin = null) {}
     }
 
     // The round's model for the conversation's choice (spec 22.2.6), whose provider names it in an error's sentence.
@@ -168,6 +169,8 @@ internal class AppGoalEnvironment(
         models.choose(start.options, start.model).also { choice -> if (choice is RoundModels.Choice.Model) provider = choice.port.model.providerName }
 
     override fun sentence(report: TaskReport): String = standIn?.sentence(report) ?: AgentTexts.sentence(report, provider)
+
+    override fun commandEnded(pin: GuidancePin) = Unit
 
     private suspend fun agentSettings(): AgentSettings {
         val changes = settings.get(SettingKeys.AGENT_FREE_APPS)

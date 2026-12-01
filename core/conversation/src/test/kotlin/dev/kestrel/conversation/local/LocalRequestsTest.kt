@@ -52,7 +52,7 @@ class LocalRequestsTest {
     private val memory = FakeMemory()
     private val owner = FakeOwner()
     private val dialogue = FakeDialogue()
-    private val local = LocalRequests(memory, store, search, { _, _ -> null }, clock) { _, error -> throw error }
+    private val local = LocalRequests({ memory }, store, search, { _, _ -> null }, clock) { _, error -> throw error }
 
     private fun id(n: Int) = ConversationId(n.toString().padStart(32, '0'))
 
@@ -81,6 +81,22 @@ class LocalRequestsTest {
         owner.answers += Answer.No
         assertEquals(LocalOutcome.Reply(ConversationTexts.NOTHING_CHANGED), local.run(LocalRequest.Remember("the door", "blue"), owner, dialogue) {})
         assertEquals(1, memory.facts.size)
+    }
+
+    // Main spec 22.9.1 (plan 8C): "remember" writes the memory of its input's context, an evaluation session's here, never
+    // the owner's; a session that has ended changes nothing.
+    @Test
+    fun rememberWritesTheMemoryOfItsInputsContext() = scope.runTest {
+        val session = FakeMemory()
+        val named = mapOf("customizations" to "0123456789abcdef")
+        val local = LocalRequests({ options -> if (options == named) session else null }, store, search, { _, _ -> null }, clock) { _, error -> throw error }
+        owner.answers += Answer.Yes
+
+        assertEquals(LocalOutcome.Reply(ConversationTexts.REMEMBERED), local.run(LocalRequest.Remember("the gate code", "4321"), owner, dialogue, named) {})
+        assertEquals(LocalOutcome.Reply(ConversationTexts.SESSION_ENDED), local.run(LocalRequest.Remember("the door", "blue"), owner, dialogue, emptyMap()) {})
+
+        assertEquals(listOf("the gate code"), session.facts.map { it.key })
+        assertTrue(memory.facts.isEmpty())
     }
 
     @Test
@@ -166,7 +182,7 @@ class LocalRequestsTest {
         val failure = IOException("the disk failed")
         archive.failures["deleteAll"] = failure
         val reported = mutableListOf<Throwable>()
-        val local = LocalRequests(memory, store, search, { _, _ -> null }, clock) { _, error -> reported += error }
+        val local = LocalRequests({ memory }, store, search, { _, _ -> null }, clock) { _, error -> reported += error }
         dialogue.answers += ChannelAnswer.Yes
 
         assertEquals(LocalOutcome.Reply(ConversationTexts.HISTORY_NOT_DELETED), local.run(LocalRequest.DeleteHistory, owner, dialogue) {})
@@ -190,7 +206,7 @@ class LocalRequestsTest {
         for ((failure, sentence) in sentences) {
             failure?.let { archive.failures["readShards"] = it }
             val restarted = ArchivedConversationStore(archive, backgroundScope) {}
-            val local = LocalRequests(memory, restarted, HistorySearch(restarted, { 30 }, clock), { _, _ -> null }, clock) { _, error -> throw error }
+            val local = LocalRequests({ memory }, restarted, HistorySearch(restarted, { 30 }, clock), { _, _ -> null }, clock) { _, error -> throw error }
 
             assertEquals(LocalOutcome.Reply(sentence), local.run(LocalRequest.ContinuePast("trip"), owner, dialogue) {})
         }

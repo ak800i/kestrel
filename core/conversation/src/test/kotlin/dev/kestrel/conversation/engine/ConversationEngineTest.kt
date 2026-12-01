@@ -134,7 +134,7 @@ class ConversationEngineTest {
     ): ConversationEngine {
         val search = HistorySearch(store, { settings.value.keptDays }, clock)
         val goals = GoalRunner(environment, screen, search, clock) { _, error -> throw error }
-        val local = LocalRequests(environment.memory, store, search, goals::saveRoutine, clock) { _, error -> throw error }
+        val local = LocalRequests({ environment.memory }, store, search, goals::saveRoutine, clock) { _, error -> throw error }
         val engine = ConversationEngine(
             engineScope, store, transcript, goals, local, mapOf(InputChannel.VOICE to voice, InputChannel.TEXT to text), { PermissionEnd.GRANTED },
             settings, testMode, kestrelOn, clock, report, onStep = onStep, timers = timers,

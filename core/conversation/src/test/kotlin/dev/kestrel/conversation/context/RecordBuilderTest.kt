@@ -6,6 +6,8 @@ import dev.kestrel.agent.goal.Checklist
 import dev.kestrel.agent.goal.ChecklistItem
 import dev.kestrel.agent.goal.ItemState
 import dev.kestrel.agent.goal.TraceEntry
+import dev.kestrel.agent.guidance.CustomizationContext
+import dev.kestrel.agent.guidance.GuidancePin
 import dev.kestrel.agent.observe.Quoting
 import dev.kestrel.conversation.model.AppUse
 import dev.kestrel.conversation.model.CommandRecord
@@ -15,6 +17,7 @@ import dev.kestrel.conversation.model.LineKind
 import dev.kestrel.conversation.model.RecordLine
 import dev.kestrel.safety.Category
 import dev.kestrel.safety.Placeholders
+import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -26,6 +29,21 @@ class RecordBuilderTest {
     private val zone = ZoneId.of("Europe/Belgrade")
 
     private fun started(): CommandRecord = RecordBuilder.started(1, 0, InputChannel.TEXT, "Read Mila's message")
+
+    // Spec 22.5.2 (plan 8C): the pin is kept with the command, in its stored form too, and a record stored before plan 8C
+    // reads with none.
+    @Test
+    fun theCommandsPinIsKeptInItsRecordAndItsStoredForm() {
+        val pin = GuidancePin(CustomizationContext.Evaluation("0123456789abcdef"), listOf("r1", "r2"))
+
+        val record = RecordBuilder.traced(started(), TraceEntry.Pinned(pin), InputChannel.TEXT)
+        val stored = Json.encodeToString(CommandRecord.serializer(), record)
+
+        assertEquals(pin, record.pin)
+        assertEquals(record, Json.decodeFromString(CommandRecord.serializer(), stored))
+        assertNull(Json.decodeFromString(CommandRecord.serializer(), Json.encodeToString(CommandRecord.serializer(), started())).pin)
+        assertNull(Json.decodeFromString(CommandRecord.serializer(), """{"number":1,"atWall":0,"channel":"TEXT","request":"x"}""").pin)
+    }
 
     @Test
     fun eachTraceLandsInItsPartOfTheRecord() {

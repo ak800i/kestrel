@@ -19,6 +19,15 @@ import dev.kestrel.conversation.store.HistorySearch
 import kotlinx.coroutines.CancellationException
 
 /**
+ * The memory that a request of Kestrel's own reads and writes (main spec 22.9.1; plan 8C): that of its input's context,
+ * which [of] resolves from the input's options; null when they name an evaluation session that is not open, so that such
+ * a request changes nothing and never falls back to the owner's memory.
+ */
+fun interface RequestMemory {
+    suspend fun of(options: Map<String, String>): MemoryStore?
+}
+
+/**
  * Kestrel's own requests, answered without a goal (design 5.2 of sub-project 7). "Remember", "forget" and "save that
  * as" ask through [OwnerPort] and change nothing without the owner's yes (design D22 and D23 of sub-project 5); "save
  * that as" is [routines], the goal runner's. "Delete history" (design 9.7) asks first and then deletes, through the
@@ -28,7 +37,7 @@ import kotlinx.coroutines.CancellationException
  * is being rebuilt it says so and asks nothing.
  */
 class LocalRequests(
-    private val memory: MemoryStore,
+    private val memory: RequestMemory,
     private val store: ConversationStore,
     private val search: HistorySearch,
     private val routines: suspend (name: String, owner: OwnerPort) -> String?,
@@ -40,21 +49,27 @@ class LocalRequests(
      * returns once the store holds every write of the conversation queued before the call (the engine's writer): the search
      * and the deletion call it first, so that they see each of those writes.
      */
-    suspend fun run(request: LocalRequest, owner: OwnerPort, dialogue: Dialogue, stored: suspend () -> Unit): LocalOutcome = when (request) {
-        is LocalRequest.Remember -> remember(request, owner)
-        is LocalRequest.Forget -> forget(request, owner)
+    suspend fun run(
+        request: LocalRequest,
+        owner: OwnerPort,
+        dialogue: Dialogue,
+        options: Map<String, String> = emptyMap(),
+        stored: suspend () -> Unit,
+    ): LocalOutcome = when (request) {
+        is LocalRequest.Remember -> memory.of(options)?.let { remember(request, owner, it) } ?: LocalOutcome.Reply(ConversationTexts.SESSION_ENDED)
+        is LocalRequest.Forget -> memory.of(options)?.let { forget(request, owner, it) } ?: LocalOutcome.Reply(ConversationTexts.SESSION_ENDED)
         is LocalRequest.SaveRoutine -> routines(request.name, owner)?.let { LocalOutcome.Reply(it) } ?: LocalOutcome.Quiet
         LocalRequest.DeleteHistory -> deleteHistory(dialogue, stored)
         is LocalRequest.ContinuePast -> continuePast(request.topic, dialogue, stored)
     }
 
-    private suspend fun remember(request: LocalRequest.Remember, owner: OwnerPort): LocalOutcome {
+    private suspend fun remember(request: LocalRequest.Remember, owner: OwnerPort, memory: MemoryStore): LocalOutcome {
         if (owner.ask(ConversationTexts.remember(request.key, request.value), AnswerKind.YES_NO) != Answer.Yes) return LocalOutcome.Reply(ConversationTexts.NOTHING_CHANGED)
         memory.saveFact(Fact(request.key, request.value, FactKind.FACT, clock.wallMillis()))
         return LocalOutcome.Reply(ConversationTexts.REMEMBERED)
     }
 
-    private suspend fun forget(request: LocalRequest.Forget, owner: OwnerPort): LocalOutcome {
+    private suspend fun forget(request: LocalRequest.Forget, owner: OwnerPort, memory: MemoryStore): LocalOutcome {
         val wanted = Normalizer.normalize(request.key)
         val fact = memory.facts().firstOrNull { Normalizer.normalize(it.key) == wanted } ?: return LocalOutcome.Reply(ConversationTexts.noFact(request.key))
         if (owner.ask(ConversationTexts.forget(fact.key), AnswerKind.YES_NO) != Answer.Yes) return LocalOutcome.Reply(ConversationTexts.NOTHING_CHANGED)

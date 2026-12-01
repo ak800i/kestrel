@@ -31,6 +31,9 @@ object ConversationTexts {
     const val NEW_CONVERSATION = "Okay, a new conversation."
     const val CALL_STARTED = "I stopped the task because a call started right after my last action."
     const val NOTHING_CHANGED = "I didn't change anything."
+
+    /** A command or a request whose evaluation session is no longer open (main spec 22.9.1; plan 8C). */
+    const val SESSION_ENDED = "The evaluation's session has ended."
     const val GO_ON = "Say 'Kestrel, continue' or tap Continue to go on, or cancel."
     const val LEAVE_KESTREL = "Leave Kestrel's screen, then tap Continue or say 'Kestrel, continue'."
 

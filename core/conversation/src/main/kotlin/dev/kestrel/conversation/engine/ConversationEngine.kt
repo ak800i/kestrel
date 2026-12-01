@@ -757,7 +757,7 @@ class ConversationEngine(
         localJob = scope.launch(start = CoroutineStart.ATOMIC) {
             val outcome = try {
                 currentCoroutineContext().ensureActive()
-                local.run(effect.request, asked, owner, ::stored)
+                local.run(effect.request, asked, owner, effect.input.options, ::stored)
             } catch (e: CancellationException) {
                 post(ConversationEvent.LocalEnded(effect.command, LocalOutcome.Quiet))
                 throw e

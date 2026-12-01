@@ -45,6 +45,7 @@ object RecordBuilder {
             data(record, DataNote(entry.tool, if (routine) entry.step else stepsBefore + entry.step, note(entry.text), entry.items, routine))
         is TraceEntry.AppUsed -> used(record, AppUse(cut(entry.label), entry.packageName))
         is TraceEntry.Did -> record.copy(ledger = record.ledger + cut(entry.line))
+        is TraceEntry.Pinned -> record.copy(pin = entry.pin)
     }
 
     /** [record] with one more line; the oldest go past [MAX_LINES]. */

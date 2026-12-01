@@ -5,6 +5,7 @@ import dev.kestrel.agent.AgentSettings
 import dev.kestrel.agent.EndReason
 import dev.kestrel.agent.TaskReport
 import dev.kestrel.agent.guidance.NoGuidance
+import dev.kestrel.agent.guidance.GuidancePin
 import dev.kestrel.agent.port.ModelPort
 import dev.kestrel.agent.testing.FakeApps
 import dev.kestrel.agent.testing.FakeClock
@@ -67,8 +68,11 @@ internal class StandInRound(private val seconds: Int, private val reply: String,
             NoGuidance,
         )
         val settings = AgentSettings(datamarking = AdvancedSettings.DATAMARKING_DEFAULT)
-        return RoundSetup.Ready(ports, settings, "task-${start.command}-standin", emptySet(), emptyFlow(), offersRoutines = false) {}
+        return RoundSetup.Ready(ports, settings, "task-${start.command}-standin", emptySet(), emptyFlow(), offersRoutines = false, pin = start.pin) {}
     }
+
+    // The stand-in reads no customizations, so it pins nothing and has nothing to let go of.
+    override fun commandEnded(pin: GuidancePin) = Unit
 
     // A finished round, checked or not, answers with the reply.
     override fun sentence(report: TaskReport): String = when (report.end) {

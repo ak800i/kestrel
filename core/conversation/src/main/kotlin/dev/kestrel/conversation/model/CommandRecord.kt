@@ -2,6 +2,7 @@ package dev.kestrel.conversation.model
 
 import dev.kestrel.agent.EndReason
 import dev.kestrel.agent.goal.Checklist
+import dev.kestrel.agent.guidance.GuidancePin
 import kotlinx.serialization.Serializable
 
 /**
@@ -10,7 +11,9 @@ import kotlinx.serialization.Serializable
  * and names each vault value by its kind's words. [answer] is the final sentence in its spoken form and [end] the goal's
  * end, both null while the goal works. [allowance] holds the wire names of the categories that the request and its
  * steering asked for (D16). [droppedLines] and [droppedData] count what the store's bounds left out. [condensed] is set
- * once, when a newer command made this one an older record of the block (design 8.3). toString prints only counts.
+ * once, when a newer command made this one an older record of the block (design 8.3). [pin] is the owner's revisions
+ * that the command pinned at its first round, in their context (spec 22.5.2; plan 8C), which every later round of it
+ * reads. toString prints only counts.
  */
 @Serializable
 data class CommandRecord(
@@ -29,11 +32,12 @@ data class CommandRecord(
     val droppedLines: Int = 0,
     val droppedData: Int = 0,
     val condensed: Boolean = false,
+    val pin: GuidancePin? = null,
 ) {
     override fun toString(): String =
         "CommandRecord(number=$number, channel=$channel, request=${request.length} chars, lines=${lines.size}, " +
             "answer=${answer?.length}, end=$end, data=${data.size}, apps=${apps.size}, ledger=${ledger.size}, " +
-            "checklist=$checklist, allowance=${allowance.sorted()}, dropped=$droppedLines/$droppedData, condensed=$condensed)"
+            "checklist=$checklist, allowance=${allowance.sorted()}, dropped=$droppedLines/$droppedData, condensed=$condensed, pin=$pin)"
 }
 
 /**

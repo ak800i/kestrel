@@ -4,6 +4,8 @@ import dev.kestrel.agent.AgentPorts
 import dev.kestrel.agent.AgentSettings
 import dev.kestrel.agent.Ledger
 import dev.kestrel.agent.TaskReport
+import dev.kestrel.agent.guidance.CustomizationContext
+import dev.kestrel.agent.guidance.GuidancePin
 import dev.kestrel.agent.port.ModelChoice
 import dev.kestrel.agent.port.ModelInfo
 import dev.kestrel.agent.port.ModelPort
@@ -20,6 +22,7 @@ import dev.kestrel.agent.testing.ScriptedModel
 import dev.kestrel.agent.transcript.RunChoice
 import dev.kestrel.conversation.ConversationTexts
 import dev.kestrel.conversation.goal.GoalEnvironment
+import dev.kestrel.conversation.goal.RoundPurpose
 import dev.kestrel.conversation.goal.RoundSetup
 import dev.kestrel.conversation.goal.RoundStart
 import dev.kestrel.providers.chat.ChatRequest
@@ -60,6 +63,12 @@ class FakeGoalEnvironment(
     var released = 0
     var beforeCall: suspend (Int) -> Unit = {}
     var afterCall: (Int) -> Unit = {}
+
+    /** The pin of a command's first round; a later round keeps the pin that its start names (plan 8C). */
+    var pin = GuidancePin(CustomizationContext.Owner, listOf("r-fake"))
+
+    /** The pins of the commands that ended, in their order. */
+    val ended = mutableListOf<GuidancePin>()
     var resolved: RunChoice? = null
     var images = false
 
@@ -69,10 +78,15 @@ class FakeGoalEnvironment(
         val choice = resolved ?: if (start.model is ModelChoice.Pinned) RunChoice.PINNED else RunChoice.AUTO
         val watched: ModelPort = Watched(model, choice, images, { beforeCall(it) }) { afterCall(it) }
         val ports = AgentPorts(screen, eyes, data, start.owner, watched, apps, memory, log, clock, start.goal, start.history, guidance)
-        return RoundSetup.Ready(ports, settings, "task-${starts.size}-0a1b2c3d", knownNames, touches, offersRoutines) { released++ }
+        val roundPin = if (start.purpose == RoundPurpose.ROUTINE) null else start.pin ?: pin
+        return RoundSetup.Ready(ports, settings, "task-${starts.size}-0a1b2c3d", knownNames, touches, offersRoutines, roundPin) { released++ }
     }
 
     override fun sentence(report: TaskReport): String = sentenceOf(report)
+
+    override fun commandEnded(pin: GuidancePin) {
+        ended += pin
+    }
 
     override fun toString(): String = "FakeGoalEnvironment(starts=${starts.size})"
 

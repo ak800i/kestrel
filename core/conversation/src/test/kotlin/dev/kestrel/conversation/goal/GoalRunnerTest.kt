@@ -14,6 +14,8 @@ import dev.kestrel.agent.goal.ItemState
 import dev.kestrel.agent.goal.Steer
 import dev.kestrel.agent.goal.SteerChannel
 import dev.kestrel.agent.goal.TraceEntry
+import dev.kestrel.agent.guidance.CustomizationContext
+import dev.kestrel.agent.guidance.GuidancePin
 import dev.kestrel.agent.port.Answer
 import dev.kestrel.agent.port.DataField
 import dev.kestrel.agent.port.DataLine
@@ -170,8 +172,71 @@ class GoalRunnerTest {
 
     private fun RoundSetup.Ready.with(log: TaskLog = ports.log, release: suspend () -> Unit = this.release) = RoundSetup.Ready(
         AgentPorts(ports.screen, ports.eyes, ports.data, ports.owner, ports.model, ports.apps, ports.memory, log, ports.clock, ports.goal, ports.history, ports.guidance),
-        settings, taskId, knownNames, touches, offersRoutines, release,
+        settings, taskId, knownNames, touches, offersRoutines, pin, release,
     )
+
+    // Spec 22.5.2 (plan 8C): a command's first round pins, and the pin goes to its record before the run.
+    @Test
+    fun theFirstRoundPinsTheCommandAndTracesThePinBeforeItsRun() = runTest {
+        val environment = environment(listSms, finish(1))
+        val goal = RunningGoal(1, 1, emptyMap(), emptyList(), listener)
+
+        runner(environment).run(this, goal, plan(record()), FakeOwner())
+        advanceUntilIdle()
+
+        assertNull(environment.starts.single().pin)
+        assertEquals(TraceEntry.Pinned(environment.pin), listener.traces.first())
+        assertEquals(1, listener.traces.count { it is TraceEntry.Pinned })
+    }
+
+    // A later round of the same command reads the record's pin, and pins nothing new.
+    @Test
+    fun aLaterRoundReadsItsRecordsPinAndPinsNothingNew() = runTest {
+        val environment = environment(listSms, finish(1))
+        val goal = RunningGoal(1, 1, emptyMap(), emptyList(), listener)
+        val pinned = GuidancePin(CustomizationContext.Owner, listOf("r-earlier"))
+
+        runner(environment).run(this, goal, plan(record().copy(pin = pinned)), FakeOwner())
+        advanceUntilIdle()
+
+        assertEquals(pinned, environment.starts.single().pin)
+        assertTrue(listener.traces.none { it is TraceEntry.Pinned })
+        assertEquals(listOf(pinned), environment.ended)
+    }
+
+    // Spec 22.5.2: the store keeps a pinned revision until its command ends; a held goal's command has not ended.
+    @Test
+    fun aGoalThatEndsForGoodEndsItsCommandAndAHeldGoalDoesNot() = runTest {
+        val finished = environment(listSms, finish(1))
+        runner(finished).run(this, RunningGoal(1, 1, emptyMap(), emptyList(), listener), plan(record()), FakeOwner())
+        advanceUntilIdle()
+        val held = environment(ScriptedModel.call("say", null, null, null, "text" to "On it."), listSms, finish(1))
+        val heldListener = Listener()
+        val goal = RunningGoal(2, 2, emptyMap(), emptyList(), heldListener)
+        val owner = FakeOwner()
+        owner.onSay = {
+            goal.interrupt(Interruption.TOUCH)
+            yield()
+        }
+
+        runner(held).run(this, goal, plan(record()), owner)
+        advanceUntilIdle()
+
+        assertEquals(listOf(finished.pin), finished.ended)
+        assertEquals(EndReason.INTERRUPTED, heldListener.ends.single().report.end)
+        assertEquals(emptyList<GuidancePin>(), held.ended)
+    }
+
+    // A held goal that the conversation ends (a stop, its 30 minutes) ends its command too.
+    @Test
+    fun endingAHeldGoalEndsItsCommand() = runTest {
+        val environment = environment()
+        val pinned = GuidancePin(CustomizationContext.Owner, listOf("r1"))
+
+        runner(environment).endHeld(3, record().copy(pin = pinned), emptyList(), EndReason.PAUSED_TOO_LONG, null)
+
+        assertEquals(listOf(pinned), environment.ended)
+    }
 
     private fun ChatRequest.text(): String = (listOf(context.orEmpty()) + messages.mapNotNull { message ->
         when (message) {
@@ -809,6 +874,8 @@ class GoalRunnerTest {
         assertEquals(EndReason.FINISHED, listener.ends.single().report.end)
         runner.saveRoutine("evening", owner)
         assertEquals(RoundPurpose.ROUTINE, environment.starts.last().purpose)
+        // Plan 8C: the routine goes into the memory of the saved goal's context, so its round names the goal's pin.
+        assertEquals(environment.pin, environment.starts.last().pin)
 
         advanceTimeBy(GoalRunner.RECORDING_MILLIS + 1)
         val starts = environment.starts.size

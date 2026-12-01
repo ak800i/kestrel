@@ -1,5 +1,6 @@
 package dev.kestrel.agent.goal
 
+import dev.kestrel.agent.guidance.GuidancePin
 import dev.kestrel.agent.transcript.TurnEvent
 
 /**
@@ -104,6 +105,11 @@ sealed interface TraceEntry {
     /** A line of the ledger: what Kestrel did, in its own words (design D24 of sub-project 5). */
     data class Did(val line: String) : TraceEntry {
         override fun toString(): String = "Did(${line.length} chars)"
+    }
+
+    /** The revisions that the command pinned at its first round (spec 22.5.2; plan 8C), which its record keeps. */
+    data class Pinned(val pin: GuidancePin) : TraceEntry {
+        override fun toString(): String = "Pinned($pin)"
     }
 }
 

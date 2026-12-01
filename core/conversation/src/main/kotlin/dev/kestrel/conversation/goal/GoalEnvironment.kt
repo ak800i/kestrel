@@ -6,6 +6,7 @@ import dev.kestrel.agent.EndReason
 import dev.kestrel.agent.TaskReport
 import dev.kestrel.agent.goal.GoalPort
 import dev.kestrel.agent.goal.HistoryPort
+import dev.kestrel.agent.guidance.GuidancePin
 import dev.kestrel.agent.port.ModelChoice
 import dev.kestrel.agent.port.OwnerPort
 import kotlinx.coroutines.flow.Flow
@@ -22,15 +23,24 @@ interface GoalEnvironment {
 
     /** Kestrel's final words for [report], `:app`'s `AgentTexts.sentence` with the profile's provider name. */
     fun sentence(report: TaskReport): String
+
+    /**
+     * The command whose pin is [pin] has ended for good (spec 22.5.2; plan 8C): the store may now let go of the revisions
+     * that only it kept. The conversation holds at most one goal, so no other command's pin is open then. It returns at
+     * once; the environment does its work in the background and reports a failure by its class.
+     */
+    fun commandEnded(pin: GuidancePin)
 }
 
 /** A round of a goal, or the model call of "save that as" (D23 of sub-project 5), which needs no screen and no touches. */
 enum class RoundPurpose { GOAL, ROUTINE }
 
 /**
- * One round to prepare: the input's [command] number, the debug hook's [options] (`live`, `model`), the round's own
- * [owner], [goal] and [history], which the environment puts into the agent's ports, and the conversation's [model] choice,
- * which the environment resolves into the round's model (spec 22.2.6; plan 8B).
+ * One round to prepare: the input's [command] number, the debug hook's [options] (`live`, `model`, and in a debug build
+ * the evaluation's session), the round's own [owner], [goal] and [history], which the environment puts into the agent's
+ * ports, the conversation's [model] choice, which the environment resolves into the round's model (spec 22.2.6; plan 8B),
+ * and the command's [pin] (spec 22.5.2; plan 8C): its record's, which a later round of a goal reads, null at a command's
+ * first round, whose environment pins, and for "save that as" the saved goal's, whose context's memory gets the routine.
  */
 class RoundStart(
     val command: Int,
@@ -40,8 +50,9 @@ class RoundStart(
     val history: HistoryPort,
     val purpose: RoundPurpose,
     val model: ModelChoice,
+    val pin: GuidancePin?,
 ) {
-    override fun toString(): String = "RoundStart(command=$command, options=${options.keys.sorted()}, purpose=$purpose, model=$model)"
+    override fun toString(): String = "RoundStart(command=$command, options=${options.keys.sorted()}, purpose=$purpose, model=$model, pin=$pin)"
 }
 
 /** What [GoalEnvironment.prepare] gives. */
@@ -49,7 +60,8 @@ sealed interface RoundSetup {
     /**
      * Everything that the round's agent needs: its [ports] and [settings], its [taskId] for the logs, the contact names
      * that the allowance may read ([knownNames]), the owner's [touches] while the watcher runs, whether a finished goal
-     * may offer a routine ([offersRoutines]: never in a debuggable build), and [release], which stops the watcher.
+     * may offer a routine ([offersRoutines]: never in a debuggable build), the round's [pin] (the start's, or the one that
+     * the environment made for a command's first round; null for "save that as"), and [release], which stops the watcher.
      */
     class Ready(
         val ports: AgentPorts,
@@ -58,9 +70,10 @@ sealed interface RoundSetup {
         val knownNames: Set<String>,
         val touches: Flow<Unit>,
         val offersRoutines: Boolean,
+        val pin: GuidancePin?,
         val release: suspend () -> Unit,
     ) : RoundSetup {
-        override fun toString(): String = "Ready(knownNames=${knownNames.size}, offersRoutines=$offersRoutines)"
+        override fun toString(): String = "Ready(knownNames=${knownNames.size}, offersRoutines=$offersRoutines, pin=$pin)"
     }
 
     /** The round cannot start: [sentence] is what Kestrel says, and [end] the goal's end, as `NO_PROFILE` or `MODEL_UNUSABLE`. */

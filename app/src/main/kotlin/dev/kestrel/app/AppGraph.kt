@@ -660,7 +660,7 @@ class AppGraph(context: Context) {
             transcript = conversationTranscript,
             goals = goalRunner,
             local = LocalRequests(
-                memory,
+                { memory },
                 conversationStore,
                 conversationSearch,
                 goalRunner::saveRoutine,
