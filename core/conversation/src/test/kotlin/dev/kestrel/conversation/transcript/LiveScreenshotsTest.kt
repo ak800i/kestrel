@@ -49,6 +49,30 @@ class LiveScreenshotsTest {
         assertSame(image, shots.image("r2", "c1"))
     }
 
+    // Spec 22.2.1 (review M2 of plan 8B): the screenshots in memory stay within their budget of bytes, the oldest going
+    // first, so a long run of look_closer keeps only its newest; a row whose image went says "Screenshot sent".
+    @Test
+    fun theOldestScreenshotsGoOnceTheirBytesPassTheBudget() {
+        val shots = LiveScreenshots(maxBytes = 7)
+        fun shot(size: Int) = Part.Image(ImageType.PNG, ByteArray(size))
+        val first = shot(3)
+        val second = shot(3)
+        val third = shot(3)
+
+        shots.sent(open, result("r1", "c1", first))
+        shots.sent(open, result("r1", "c2", second))
+        shots.sent(open, result("r1", "c3", third))
+        shots.sent(open, result("r2", "c1", shot(8)))
+
+        assertNull(shots.image("r1", "c1"))
+        assertSame(second, shots.image("r1", "c2"))
+        assertSame(third, shots.image("r1", "c3"))
+        assertNull(shots.image("r2", "c1"))
+        shots.ended("r1")
+        shots.sent(open, result("r3", "c1", first))
+        assertSame(first, shots.image("r3", "c1"))
+    }
+
     // Spec 13.5: its text form gives only a count.
     @Test
     fun itsTextFormGivesOnlyACount() {
