@@ -1,12 +1,8 @@
 package dev.kestrel.app.conversation.screen
 
-import dev.kestrel.agent.goal.ItemState
 import dev.kestrel.conversation.model.CommandRecord
 import dev.kestrel.conversation.model.InputChannel
 import dev.kestrel.conversation.model.LineKind
-
-/** The owner's kinds of line in a transcript. */
-internal enum class OwnerLine { COMMAND, ANSWER, STEERING, TOO_LATE, CONTINUE }
 
 /** One line of a transcript as the conversation screen draws it (design 10.1 and 9.5 of sub-project 7). toString prints no words. */
 internal sealed interface TranscriptLine {
@@ -43,11 +39,6 @@ internal sealed interface TranscriptLine {
 
     /** The conversation ended here (design 6.2). */
     data class Ended(val atWall: Long) : TranscriptLine
-}
-
-/** One item of a goal's checklist on the screen. toString prints no words. */
-internal data class ChecklistRow(val text: String, val state: ItemState) {
-    override fun toString(): String = "ChecklistRow(text=${text.length} chars, state=$state)"
 }
 
 /**
