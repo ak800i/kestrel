@@ -125,6 +125,7 @@ internal class DetailsCache(
                         (run.text?.length ?: 0) + (run.summary?.length ?: 0) + run.calls.sumOf { it.arguments.toString().length } + (run.unusable?.text?.length ?: 0)
                     is TurnEvent.ResultSent -> (run.line?.length ?: 0) + (run.body?.length ?: 0)
                     is TurnEvent.MessageSent -> run.text.length
+                    is TurnEvent.GuidanceArrived -> run.text.length
                     is TurnEvent.CallDecided -> run.text?.length ?: 0
                     is TurnEvent.RunStarted -> run.routine?.length ?: 0
                     is TurnEvent.RequestSent, is TurnEvent.RequestFailed, is TurnEvent.RunEnded -> 0

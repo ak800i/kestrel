@@ -65,6 +65,7 @@ enum class EventKind(val wire: String) {
     CALL_DECIDED("call-decided"),
     RESULT_SENT("result-sent"),
     MESSAGE_SENT("message-sent"),
+    GUIDANCE_ARRIVED("guidance-arrived"),
     RUN_ENDED("run-ended"),
     OWNER_LINE("owner-line"),
     KESTREL_LINE("kestrel-line"),
@@ -80,6 +81,7 @@ enum class EventKind(val wire: String) {
             is TurnEvent.CallDecided -> CALL_DECIDED
             is TurnEvent.ResultSent -> RESULT_SENT
             is TurnEvent.MessageSent -> MESSAGE_SENT
+            is TurnEvent.GuidanceArrived -> GUIDANCE_ARRIVED
             is TurnEvent.RunEnded -> RUN_ENDED
         }
 

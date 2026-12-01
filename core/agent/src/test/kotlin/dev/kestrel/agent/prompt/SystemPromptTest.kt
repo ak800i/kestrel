@@ -2,6 +2,7 @@ package dev.kestrel.agent.prompt
 
 import dev.kestrel.agent.OwnerLines
 import dev.kestrel.agent.TaskRequest
+import dev.kestrel.agent.guidance.GuidanceText
 import dev.kestrel.agent.tools.Tools
 import dev.kestrel.safety.Category
 import org.junit.Assert.assertEquals
@@ -21,13 +22,14 @@ class SystemPromptTest {
     fun thePromptNamesEveryCategoryAndHoldsNothingThatChangesPerTask() {
         Category.entries.forEach { assertTrue(it.wire, SystemPrompt.TEXT.contains(it.wire)) }
         assertFalse(Regex("""\d{1,2}:\d{2}|20\d\d""").containsMatchIn(SystemPrompt.TEXT))
-        assertTrue(SystemPrompt.TEXT.length in 3_500..7_500)
+        // Plan 8C's section on the owner's instructions took the prompt past 7,500 characters.
+        assertTrue(SystemPrompt.TEXT.length in 3_500..8_500)
     }
 
     // Plan 7A: the prompt names the agent's own markers exactly as the run writes them.
     @Test
     fun thePromptNamesTheChecklistTheSearchTheRecordsAndTheOwnersMessages() {
-        for (marker in listOf(Tools.UPDATE_CHECKLIST, Tools.SEARCH_CONVERSATIONS, TaskRequest.CONVERSATION_HEADER)) {
+        for (marker in listOf(Tools.UPDATE_CHECKLIST, Tools.SEARCH_CONVERSATIONS, TaskRequest.CONVERSATION_HEADER, GuidanceText.INDEX_HEADER, GuidanceText.header("").substringBefore(" ("))) {
             assertTrue(marker, SystemPrompt.TEXT.contains(marker))
         }
     }

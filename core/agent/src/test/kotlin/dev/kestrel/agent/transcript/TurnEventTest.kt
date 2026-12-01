@@ -1,6 +1,7 @@
 package dev.kestrel.agent.transcript
 
 import dev.kestrel.agent.EndReason
+import dev.kestrel.agent.guidance.GuidanceReference
 import dev.kestrel.agent.loop.RunContext
 import dev.kestrel.providers.chat.ChatMessage
 import dev.kestrel.providers.chat.InvalidKind
@@ -19,6 +20,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TurnEventTest {
@@ -122,6 +124,24 @@ class TurnEventTest {
         assertEquals(events, stored.map { Json.decodeFromString(TurnEvent.serializer(), it) })
     }
 
+    // Plan 8C: guidance that arrived and the input's references are stored by their fixed words, and an input stored before
+    // plan 8C, without references, reads back with none.
+    @Test
+    fun guidanceThatArrivedAndTheInputsReferencesAreStoredAndReadBack() {
+        val reference = GuidanceReference("instructions/apps/org.telegram.messenger.instructions.md", "r1")
+        val arrived = TurnEvent.GuidanceArrived(run, 3, "The owner's instructions (x):\n  y", listOf(reference))
+        val input = TurnEvent.RunInput(run, listOf(InputPart(InputPartKind.STANDING, "s"), InputPart(InputPartKind.TASK, "t")), listOf(reference))
+
+        val stored = listOf(arrived, input).map { Json.encodeToString(TurnEvent.serializer(), it) }
+
+        assertTrue(stored[0].startsWith("""{"type":"guidance-arrived","run":"$run","afterStep":3,"""))
+        assertTrue(stored[1].contains(""""kind":"standing""""))
+        assertEquals(listOf(arrived, input), stored.map { Json.decodeFromString(TurnEvent.serializer(), it) })
+        val older = """{"type":"run-input","run":"$run","parts":[{"kind":"task","text":"t"}]}"""
+        assertEquals(emptyList<GuidanceReference>(), (Json.decodeFromString(TurnEvent.serializer(), older) as TurnEvent.RunInput).references)
+        assertEquals("GuidanceArrived(run=$run, afterStep=3, text=${arrived.text.length}, references=1)", arrived.toString())
+    }
+
     // Plan 8A: every kind that an event stores has a fixed word of its own, its own enums' and those of the modules below
     // alike, and a name in the code is not read as one.
     @Test
@@ -132,8 +152,9 @@ class TurnEventTest {
             RunCause.RESUME_INTERRUPTION to "resume-interruption", RunCause.RESUME_RESTART to "resume-restart", RunCause.ROUTINE_FAILED to "routine-failed",
         )
         pinned(
-            serializer<InputPartKind>(), InputPartKind.entries, InputPartKind.TEST_MODE to "test-mode", InputPartKind.RECORDS to "records",
-            InputPartKind.FACTS to "facts", InputPartKind.ROUTE_NOTES to "route-notes", InputPartKind.TASK to "task", InputPartKind.FIRST_OBSERVATION to "first-observation",
+            serializer<InputPartKind>(), InputPartKind.entries, InputPartKind.STANDING to "standing", InputPartKind.TEST_MODE to "test-mode",
+            InputPartKind.RECORDS to "records", InputPartKind.FACTS to "facts", InputPartKind.ROUTE_NOTES to "route-notes",
+            InputPartKind.GUIDANCE to "guidance", InputPartKind.TASK to "task", InputPartKind.FIRST_OBSERVATION to "first-observation",
         )
         pinned(serializer<ThinkingKind>(), ThinkingKind.entries, ThinkingKind.NONE to "none", ThinkingKind.SUMMARY to "summary", ThinkingKind.UNREADABLE to "unreadable")
         pinned(

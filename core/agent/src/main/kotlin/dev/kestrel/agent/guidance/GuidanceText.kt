@@ -51,6 +51,18 @@ data class GuidanceBudgets(
 object GuidanceText {
     private const val INDENT = "  "
 
+    /** The first line of the index (spec 22.6.2), which the system prompt names. */
+    const val INDEX_HEADER = "Instructions and skills that the skill tool loads by name:"
+
+    /** The description in the index of an always-on file that a small budget left out (spec 22.5.1). */
+    const val LEFT_OUT_DESCRIPTION = "always-on instructions that did not fit; load them with skill"
+
+    /** A description in the index is cut at this many characters (spec 22.6.2). */
+    const val DESCRIPTION_LIMIT = 300
+
+    /** The line that names the files that a part's budget left out, which skill loads by name (spec 22.5.1). */
+    fun leftOut(names: List<String>): String = "Left out to fit: ${names.joinToString(", ")}. Load them with skill by name if the task needs them."
+
     fun header(path: String): String = "The owner's instructions ($path):"
 
     /** [text] under [path]'s header, each line indented; line ends become LF, and trailing blank lines go. */

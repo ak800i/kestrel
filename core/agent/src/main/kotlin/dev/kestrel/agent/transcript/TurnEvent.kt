@@ -3,6 +3,7 @@ package dev.kestrel.agent.transcript
 import dev.kestrel.agent.EndReason
 import dev.kestrel.agent.goal.ResumeCause
 import dev.kestrel.agent.goal.ResumeNote
+import dev.kestrel.agent.guidance.GuidanceReference
 import dev.kestrel.agent.port.ConfirmEnd
 import dev.kestrel.providers.chat.ChatMessage
 import dev.kestrel.providers.chat.InvalidKind
@@ -50,11 +51,13 @@ sealed interface TurnEvent {
 
     /**
      * Everything that the agent's run's first request held after the system prompt, in its parts as they entered the
-     * run's messages (spec 22.2.1). The request's context and its first two messages follow from them alone.
+     * run's messages (spec 22.2.1). The request's context and its first two messages follow from them alone. [references]
+     * are the owner's files that its standing block and its scoped guidance hold, by their paths and revisions (plan 8C);
+     * an input stored before plan 8C has none.
      */
     @Serializable
     @SerialName("run-input")
-    data class RunInput(override val run: String, val parts: List<InputPart>) : TurnEvent {
+    data class RunInput(override val run: String, val parts: List<InputPart>, val references: List<GuidanceReference> = emptyList()) : TurnEvent {
         /** The first request's `ChatRequest.context`: the context's parts in their order, or null when there is none. */
         val context: String?
             get() = InputPart.context(parts)
@@ -65,7 +68,7 @@ sealed interface TurnEvent {
                 ChatMessage.User(listOf(Part.Text(parts.single { it.kind == kind }.text)))
             }
 
-        override fun toString(): String = "RunInput(run=$run, parts=${parts.map { it.kind }})"
+        override fun toString(): String = "RunInput(run=$run, parts=${parts.map { it.kind }}, references=${references.size})"
     }
 
     /**
@@ -175,6 +178,17 @@ sealed interface TurnEvent {
 
         override fun toString(): String =
             "ResultSent(run=$run, call=$call, request=$request, step=$step, status=$status, line=${line?.length}, body=${body?.length}, screenshot=$screenshot)"
+    }
+
+    /**
+     * The owner's instructions that entered the run after step [afterStep] (spec 22.5.3; plan 8C): in the result of the
+     * step after which an app was first in front or a contact was first named, after the owner's steering, or as the gate
+     * before a tool kind's first call. [text] is the guidance as the request carried it; [references] are its files.
+     */
+    @Serializable
+    @SerialName("guidance-arrived")
+    data class GuidanceArrived(override val run: String, val afterStep: Int, val text: String, val references: List<GuidanceReference>) : TurnEvent {
+        override fun toString(): String = "GuidanceArrived(run=$run, afterStep=$afterStep, text=${text.length}, references=${references.size})"
     }
 
     /** A message that Kestrel added to the run's history without a call, after step [afterStep] (0: before the first). */
@@ -292,15 +306,18 @@ data class InputPart(val kind: InputPartKind, val text: String) {
 }
 
 /**
- * The parts of a run's input, in their order: the context's ([inContext]: the test-mode note, the records block, the
- * memory's facts and its route notes), then the task message and the first observation.
+ * The parts of a run's input, in their order: the context's ([inContext]: the standing block of the owner's instructions,
+ * the test-mode note, the records block, the memory's facts and its route notes, and the scoped guidance of the run's
+ * start), then the task message and the first observation (spec 22.5.1).
  */
 @Serializable(with = InputPartKind.Words::class)
 enum class InputPartKind(val wire: String, val inContext: Boolean) {
+    STANDING("standing", true),
     TEST_MODE("test-mode", true),
     RECORDS("records", true),
     FACTS("facts", true),
     ROUTE_NOTES("route-notes", true),
+    GUIDANCE("guidance", true),
     TASK("task", false),
     FIRST_OBSERVATION("first-observation", false),
     ;

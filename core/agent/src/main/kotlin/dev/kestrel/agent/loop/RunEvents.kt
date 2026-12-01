@@ -3,6 +3,7 @@ package dev.kestrel.agent.loop
 import dev.kestrel.agent.EndReason
 import dev.kestrel.agent.TaskReport
 import dev.kestrel.agent.goal.GoalPort
+import dev.kestrel.agent.guidance.GuidanceReference
 import dev.kestrel.agent.port.AgentClock
 import dev.kestrel.agent.port.ModelInfo
 import dev.kestrel.agent.port.RoleModel
@@ -85,8 +86,12 @@ internal class RunEvents(
         emit(TurnEvent.RunStarted(open.id, kind, cause, model.providerName, model.lightweight.id, model.versatile.id, routine, model.choice, model.cost))
     }
 
-    /** The agent's run's first request after the system prompt, in its [parts]. */
-    suspend fun input(parts: List<InputPart>) = within { emit(TurnEvent.RunInput(it.id, parts)) }
+    /** The agent's run's first request after the system prompt, in its [parts], with the owner's files that it holds. */
+    suspend fun input(parts: List<InputPart>, references: List<GuidanceReference>) = within { emit(TurnEvent.RunInput(it.id, parts, references)) }
+
+    /** The owner's instructions that entered after step [afterStep], as the request carried them (spec 22.5.3; plan 8C). */
+    suspend fun guidanceArrived(afterStep: Int, text: String, references: List<GuidanceReference>) =
+        within { emit(TurnEvent.GuidanceArrived(it.id, afterStep, text, references)) }
 
     /**
      * The run's next request goes to [model] in [role], for step [step]; [shrunk] and [leftOut] say what of the history it

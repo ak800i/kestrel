@@ -94,10 +94,12 @@ internal object TranscriptWords {
     }
 
     fun part(kind: InputPartKind): String = when (kind) {
+        InputPartKind.STANDING -> "Your standing instructions"
         InputPartKind.TEST_MODE -> "The test-mode note"
         InputPartKind.RECORDS -> "This conversation so far"
         InputPartKind.FACTS -> "Memory"
         InputPartKind.ROUTE_NOTES -> "Route notes"
+        InputPartKind.GUIDANCE -> "Your instructions for this command"
         InputPartKind.TASK -> "The task"
         InputPartKind.FIRST_OBSERVATION -> "The first screen"
     }

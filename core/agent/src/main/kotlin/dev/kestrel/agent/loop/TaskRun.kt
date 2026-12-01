@@ -9,6 +9,9 @@ import dev.kestrel.agent.Interruption
 import dev.kestrel.agent.Ledger
 import dev.kestrel.agent.TaskReport
 import dev.kestrel.agent.TaskRequest
+import dev.kestrel.agent.guidance.GuidanceBudgets
+import dev.kestrel.agent.guidance.InstructionFile
+import dev.kestrel.agent.guidance.TaskScope
 import dev.kestrel.agent.memory.Recording
 import dev.kestrel.agent.memory.RoutineMatcher
 import dev.kestrel.agent.memory.RoutineReplayer
@@ -199,6 +202,9 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     // The names that the allowance reads: the request's known contact names and memory's aliases (D13).
     private var names: Set<String> = emptySet()
     lateinit var conversation: Conversation
+
+    /** The owner's instructions in this run (spec 22.5; plan 8C), from the command's pin; set before the first request. */
+    lateinit var guidance: RunGuidance
     lateinit var observation: Observation
     lateinit var snapshot: ScreenSnapshot
     var replies = 0
@@ -274,7 +280,13 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         }
         ports.model.model.lightweight.unusable?.let { throw Ended(EndReason.MODEL_UNUSABLE, it) }
         val model = ports.model.model
-        val shared = TaskText.context(task, settings.safety.testMode, context, redactor)
+        val launcher = recalled(emptyList()) { ports.apps.launcherApps() }.filter { !settings.closed(it.packageName) }
+        guidance = RunGuidance(instructions(), GuidanceBudgets.of(model), redactor, launcher)
+        val standing = guidance.standing()
+        // Spec 22.5.3: the app in front of the run's own first checked observation, after a routine's replay too.
+        val front = ScreenTree.frontWindow(snapshot)?.packageName
+        val scoped = guidance.atStart(task.text, front, safety.allowance.categories.mapNotNull(TaskScope::ofCategory).toSet())
+        val shared = TaskText.context(task, settings.safety.testMode, context, redactor, standing?.text, scoped?.text)
         val message = TaskText.message(task, request, today(), safety.allowance, routineNote, quoting)
         // The records block's quoted texts, the route notes' and a resumed goal's are texts that the model reads, as a screen is.
         safety = safety.withRead(task.conversationQuoted)
@@ -292,7 +304,10 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         )
         pendingPrompt = observation.text
         events.started(RunKind.AGENT, RunCause.of(task.resume, routineFailed = routineNote != null), model)
-        events.input(shared?.parts.orEmpty() + InputPart(InputPartKind.TASK, message.text) + InputPart(InputPartKind.FIRST_OBSERVATION, observation.text))
+        events.input(
+            shared?.parts.orEmpty() + InputPart(InputPartKind.TASK, message.text) + InputPart(InputPartKind.FIRST_OBSERVATION, observation.text),
+            standing?.references.orEmpty() + scoped?.references.orEmpty(),
+        )
     }
 
     // The local date and time of the task message (D3).
@@ -891,6 +906,18 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         } catch (e: Exception) {
             log(TaskLog.Kind.ERROR, "memory: ${e.javaClass.name}")
             fallback
+        }
+
+    // The command's pinned instructions (spec 22.5.2): a store that cannot be read leaves the run without them, logged by
+    // its class, and never ends the task.
+    private suspend fun instructions(): List<InstructionFile> =
+        try {
+            ports.guidance.instructions()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            log(TaskLog.Kind.ERROR, "guidance: ${e.javaClass.name}")
+            emptyList()
         }
 
     /** The run's end in its transcript (plan 8A), which [Agent] records on every path, before it logs the end. */

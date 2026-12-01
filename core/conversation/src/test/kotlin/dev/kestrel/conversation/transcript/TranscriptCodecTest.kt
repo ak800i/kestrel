@@ -1,6 +1,7 @@
 package dev.kestrel.conversation.transcript
 
 import dev.kestrel.agent.EndReason
+import dev.kestrel.agent.guidance.GuidanceReference
 import dev.kestrel.agent.transcript.CallStatus
 import dev.kestrel.agent.transcript.CostUnit
 import dev.kestrel.agent.transcript.InputPart
@@ -48,6 +49,8 @@ class TranscriptCodecTest {
             TranscriptEvent.Run(TurnEvent.RunInput(run, listOf(InputPart(InputPartKind.TASK, "The owner's task: \"x\""), InputPart(InputPartKind.FIRST_OBSERVATION, "Observation 1")))),
             result("Observation 2 · App: Viber"),
             TranscriptEvent.Run(TurnEvent.RunEnded(run, EndReason.FINISHED, handedToAgent = false, requests = 2, steps = 1, workMillis = 3_000, elapsedMillis = 4_000, credits = 0.2, usage = TokenUsage.NONE)),
+            // Plan 8C: a row says whose instructions arrived after which step.
+            TranscriptEvent.Run(TurnEvent.GuidanceArrived(run, 2, "The owner's instructions (instructions/a.instructions.md):\n  A", listOf(GuidanceReference("instructions/a.instructions.md", "r1")))),
         )
 
         for (event in events) {
@@ -63,6 +66,9 @@ class TranscriptCodecTest {
         assertEquals(CallStatus.DONE, sent.status)
         assertEquals("Result (step 1): tapped \"Send\" (Button) → another screen.", sent.text)
         assertEquals(120L, sent.millis)
+        val arrived = TranscriptCodec.summary(TranscriptCodec.encode(events[6]).summary)!!
+        assertEquals(2 to listOf(GuidanceReference("instructions/a.instructions.md", "r1")), arrived.afterStep to arrived.references)
+        assertEquals(EventKind.GUIDANCE_ARRIVED, events[6].kind)
     }
 
     // Plan 8B: a summary holds what a collapsed row and a turn's footer show: a run's choice and cost unit, a request's

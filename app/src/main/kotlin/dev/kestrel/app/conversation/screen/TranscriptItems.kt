@@ -241,6 +241,8 @@ private class Builder(private val source: TranscriptSource) {
                 if (step.anchor == event.seq) step(step, event.command)
             }
             EventKind.RUN_ENDED -> if (summary.end == EndReason.INTERRUPTED) add(TranscriptItem.Notice("${event.seq}", TranscriptWords.INTERRUPTED))
+            // Plan 8C: Task 15 draws the owner's instructions that arrived during a run; until then the screen leaves them out.
+            EventKind.GUIDANCE_ARRIVED -> Unit
         }
     }
 

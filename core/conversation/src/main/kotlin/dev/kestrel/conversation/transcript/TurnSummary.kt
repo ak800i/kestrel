@@ -1,6 +1,7 @@
 package dev.kestrel.conversation.transcript
 
 import dev.kestrel.agent.EndReason
+import dev.kestrel.agent.guidance.GuidanceReference
 import dev.kestrel.agent.observe.ScreenText
 import dev.kestrel.agent.transcript.CallStatus
 import dev.kestrel.agent.transcript.CostUnit
@@ -30,6 +31,8 @@ import kotlinx.serialization.Serializable
  * - a response: [stop], how many [calls] it held, and whether Kestrel [hidden] values in it; a request's [failure];
  * - a call: [call], [tool], the safety check's [category], [decision] and the owner's [answer], and its result's [status];
  * - a message that Kestrel added: its kind ([message]) and the step after which it went ([afterStep]);
+ * - the owner's instructions (plan 8C): the files that a run's input used, and those that arrived during a run after the
+ *   step [afterStep], by their paths and revisions ([references]), which the screen lists and opens;
  * - a run's end: [end], whether it [handedToAgent], and its totals of [requests] and [steps];
  * - time and cost: [millis] (a response's latency, an action's time, or a run's working time, which the turn's footer shows), [credits], [usd], whether the cost was
  *   [costEstimated], and the tokens in, out and cached, and whether they were [tokensEstimated];
@@ -86,11 +89,12 @@ data class TurnSummary(
     val modelName: String? = null,
     val tools: List<String> = emptyList(),
     val models: List<String> = emptyList(),
+    val references: List<GuidanceReference> = emptyList(),
 ) {
     override fun toString(): String =
         "TurnSummary(ownerLine=$ownerLine, kestrelLine=$kestrelLine, runKind=$runKind, cause=$cause, status=$status, " +
             "decision=$decision, failure=$failure, message=$message, text=${text?.length}, end=$end, cut=$cut, choice=$choice, " +
-            "tools=${tools.size}, models=${models.size})"
+            "tools=${tools.size}, models=${models.size}, references=${references.size})"
 
     companion object {
         fun of(event: TranscriptEvent, cut: Int): TurnSummary = when (event) {
@@ -104,7 +108,7 @@ data class TurnSummary(
                 runKind = run.kind, cause = run.cause, provider = run.provider, lightweight = run.lightweight, versatile = run.versatile,
                 text = run.routine?.let(::short), cut = cut, choice = run.choice, cost = run.cost,
             )
-            is TurnEvent.RunInput -> TurnSummary(cut = cut)
+            is TurnEvent.RunInput -> TurnSummary(cut = cut, references = run.references)
             is TurnEvent.RequestSent -> TurnSummary(request = run.request, step = run.step, role = run.role, model = run.model, cut = cut, modelName = run.name)
             is TurnEvent.ResponseReceived -> TurnSummary(
                 request = run.request, stop = run.stop, calls = run.calls.size, hidden = run.hidden, millis = run.latencyMillis,
@@ -120,6 +124,7 @@ data class TurnSummary(
                 text = run.line?.let(::short), millis = run.actionMillis, cut = cut,
             )
             is TurnEvent.MessageSent -> TurnSummary(message = run.kind, afterStep = run.afterStep, text = short(run.text), cut = cut)
+            is TurnEvent.GuidanceArrived -> TurnSummary(afterStep = run.afterStep, references = run.references, cut = cut)
             is TurnEvent.RunEnded -> TurnSummary(
                 end = run.end, handedToAgent = run.handedToAgent, requests = run.requests, steps = run.steps, millis = run.workMillis,
                 credits = run.credits, cut = cut, models = run.models,
