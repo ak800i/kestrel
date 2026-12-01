@@ -2,7 +2,6 @@ package dev.kestrel.app.conversation
 
 import dev.kestrel.agent.port.HandOverEnd
 import dev.kestrel.agent.port.PermissionEnd
-import dev.kestrel.app.conversation.markdown.MarkdownBlocks
 import dev.kestrel.app.listen.OwnedBar
 import dev.kestrel.conversation.channel.CardAnswer
 import dev.kestrel.conversation.channel.ChannelOutput
@@ -131,13 +130,8 @@ internal class TextChannel(
     fun composing(active: Boolean) = conversation.composing(active)
 
     override suspend fun show(output: ChannelOutput) {
-        val text = when (output) {
-            is ChannelOutput.Said -> output.text
-            is ChannelOutput.Shown -> output.text
-            is ChannelOutput.Report -> output.text
-        }
         // The bar draws plain text: the model's Markdown without its marks (spec 22.2.5).
-        bar.show(MarkdownBlocks.plain(text))
+        bar.show(output.words)
     }
 
     // The desk returns only a button that answers, with the number of the owner's tap; "Reply…" opens the screen for the

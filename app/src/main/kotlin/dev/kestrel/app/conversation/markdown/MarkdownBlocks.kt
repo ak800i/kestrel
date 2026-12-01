@@ -57,6 +57,13 @@ internal sealed interface Block {
  * [plain] is the same text without its marks, for speech.
  */
 internal object MarkdownBlocks {
+    /**
+     * The deepest nesting that Kestrel walks, of quotes and lists in each other and of inline marks in each other. The
+     * parser accepts thousands of levels; a part nested deeper shows as its plain text, so that no depth of the model's text
+     * can exhaust a thread's stack, in this walk or in the composables that draw its blocks.
+     */
+    const val MAX_DEPTH = 16
+
     private val flavour = GFMFlavourDescriptor()
 
     private val HEADINGS = mapOf(
@@ -65,101 +72,173 @@ internal object MarkdownBlocks {
         MarkdownElementTypes.SETEXT_1 to 1, MarkdownElementTypes.SETEXT_2 to 2,
     )
 
+    // The blocks that hold blocks, whose nesting MAX_DEPTH bounds.
+    private val CONTAINERS = setOf(MarkdownElementTypes.BLOCK_QUOTE, MarkdownElementTypes.UNORDERED_LIST, MarkdownElementTypes.ORDERED_LIST)
+
     // The markers of a heading, a quote, a list item and a fence, which are no words.
     private val MARKERS = setOf(
         MarkdownTokenTypes.ATX_HEADER, MarkdownTokenTypes.SETEXT_1, MarkdownTokenTypes.SETEXT_2, MarkdownTokenTypes.BLOCK_QUOTE,
         MarkdownTokenTypes.LIST_BULLET, MarkdownTokenTypes.LIST_NUMBER,
     )
 
-    // The marks of the text whose spans are being made.
-    private data class Marks(val bold: Boolean = false, val italic: Boolean = false, val link: String? = null) {
-        fun span(text: String, code: Boolean = false) = Span(text, bold, italic, code, link)
-    }
+    private val WEB_SCHEMES = listOf("https://", "http://")
 
-    fun parse(text: String): List<Block> = blocks(tree(text).children, text)
+    // The kinds of character that could hide, reorder or break the address that the owner reads (spec 22.2.5).
+    private val HIDDEN_TYPES = setOf(Character.CONTROL, Character.FORMAT, Character.PRIVATE_USE, Character.SURROGATE, Character.UNASSIGNED)
+
+    fun parse(text: String): List<Block> = Walk(text).blocks(tree(text).children, depth = 0)
 
     /** [text]'s words without the Markdown's marks: each block on a line of its own, a numbered item with its number. */
     fun plain(text: String): String = lines(parse(text)).joinToString("\n")
 
-    /** Whether [address] is a web address, the only kind that a link on Kestrel's screen opens (spec 22.2.5). */
+    /**
+     * Whether [address] is a web address, the only kind that a link on Kestrel's screen opens (spec 22.2.5): `http` or
+     * `https` with `//` and a host, and no white space, control, format (such as U+202E), private, unassigned or lone
+     * surrogate character, so that the address that the owner is shown is the one that opens.
+     */
     fun isWeb(address: String): Boolean {
-        val scheme = address.substringBefore(':', missingDelimiterValue = "").lowercase()
-        return scheme == "https" || scheme == "http"
+        if (address.codePoints().anyMatch { hidden(it) }) return false
+        val scheme = WEB_SCHEMES.firstOrNull { address.startsWith(it, ignoreCase = true) } ?: return false
+        val hostAndPort = address.substring(scheme.length).takeWhile { it !in "/?#" }.substringAfterLast('@')
+        val host = if (hostAndPort.startsWith('[')) hostAndPort.substring(1).substringBefore(']', missingDelimiterValue = "") else hostAndPort.substringBefore(':')
+        return host.isNotEmpty()
     }
+
+    private fun hidden(code: Int): Boolean =
+        Character.isWhitespace(code) || Character.isSpaceChar(code) || Character.getType(code).toByte() in HIDDEN_TYPES
 
     private fun tree(markdown: CharSequence): ASTNode =
         MarkdownParser(flavour, cancellationToken = CancellationToken.NonCancellable).buildMarkdownTreeFromString(markdown)
 
-    private fun blocks(nodes: List<ASTNode>, text: String): List<Block> = nodes.mapNotNull { block(it, text) }
+    // The marks of the text whose spans are being made. toString prints no address.
+    private data class Marks(val bold: Boolean = false, val italic: Boolean = false, val link: String? = null) {
+        fun span(text: String, code: Boolean = false) = Span(text, bold, italic, code, link)
 
-    // Every other node of a block's level is no block: line ends, white space, link definitions and markers.
-    private fun block(node: ASTNode, text: String): Block? {
-        HEADINGS[node.type]?.let { level -> return Block.Heading(level, trimmed(spans(node.children, text, Marks()))) }
-        return when (node.type) {
-            MarkdownElementTypes.PARAGRAPH -> Block.Paragraph(trimmed(spans(node.children, text, Marks())))
-            MarkdownElementTypes.BLOCK_QUOTE -> Block.Quote(blocks(node.children, text))
-            MarkdownElementTypes.UNORDERED_LIST -> Block.ListBlock(ordered = false, start = 1, items = items(node, text))
-            MarkdownElementTypes.ORDERED_LIST -> Block.ListBlock(ordered = true, start = start(node, text), items = items(node, text))
-            MarkdownElementTypes.CODE_FENCE -> Block.Code(fenced(node, text))
-            MarkdownElementTypes.CODE_BLOCK -> Block.Code(indented(node, text))
-            // HTML is never drawn: it stays its own text.
-            MarkdownElementTypes.HTML_BLOCK -> Block.Paragraph(listOf(Span(node.getTextInNode(text).toString().trimEnd())))
-            MarkdownTokenTypes.HORIZONTAL_RULE -> Block.Rule
-            GFMElementTypes.TABLE -> table(node, text)
-            else -> null
-        }
+        override fun toString(): String = "Marks(bold=$bold, italic=$italic, link=${link?.length})"
     }
 
-    private fun items(list: ASTNode, text: String): List<List<Block>> =
-        list.children.filter { it.type == MarkdownElementTypes.LIST_ITEM }.map { blocks(it.children, text) }
+    // One walk over the parse of [text], whose nodes hold only offsets into it. Every step into a quote, a list or an inline
+    // mark counts one level of depth, and the walk stops at MAX_DEPTH.
+    private class Walk(private val text: String) {
+        fun blocks(nodes: List<ASTNode>, depth: Int): List<Block> = nodes.mapNotNull { block(it, depth) }
 
-    private fun start(list: ASTNode, text: String): Int =
-        list.children.firstOrNull { it.type == MarkdownElementTypes.LIST_ITEM }?.children
-            ?.firstOrNull { it.type == MarkdownTokenTypes.LIST_NUMBER }?.getTextInNode(text)?.takeWhile(Char::isDigit)?.toString()?.toIntOrNull() ?: 1
-
-    // The lines between the fence's first line and its end.
-    private fun fenced(node: ASTNode, text: String): String =
-        node.children.dropWhile { it.type != MarkdownTokenTypes.EOL }.drop(1).takeWhile { it.type != MarkdownTokenTypes.CODE_FENCE_END }
-            .joinToString("") { if (it.type == MarkdownTokenTypes.EOL) "\n" else it.getTextInNode(text) }.trimEnd('\n')
-
-    // An indented block's lines, without the four spaces of their indent.
-    private fun indented(node: ASTNode, text: String): String =
-        node.children.joinToString("") { if (it.type == MarkdownTokenTypes.EOL) "\n" else it.getTextInNode(text).toString().removePrefix(INDENT) }.trimEnd('\n')
-
-    private fun table(node: ASTNode, text: String): Block.Table {
-        fun cells(row: ASTNode) = row.children.filter { it.type == GFMTokenTypes.CELL }.map { trimmed(spans(it.children, text, Marks())) }
-        val header = node.children.firstOrNull { it.type == GFMElementTypes.HEADER }?.let(::cells).orEmpty()
-        return Block.Table(header, node.children.filter { it.type == GFMElementTypes.ROW }.map(::cells))
-    }
-
-    private fun spans(nodes: List<ASTNode>, text: String, marks: Marks): List<Span> = merged(nodes.flatMap { span(it, text, marks) })
-
-    private fun span(node: ASTNode, text: String, marks: Marks): List<Span> = when (node.type) {
-        MarkdownElementTypes.EMPH -> spans(node.children.drop(1).dropLast(1), text, marks.copy(italic = true))
-        MarkdownElementTypes.STRONG -> spans(node.children.drop(2).dropLast(2), text, marks.copy(bold = true))
-        MarkdownElementTypes.CODE_SPAN -> listOf(marks.span(codeSpan(node, text), code = true))
-        MarkdownElementTypes.INLINE_LINK -> {
-            val target = node.children.firstOrNull { it.type == MarkdownElementTypes.LINK_DESTINATION }?.getTextInNode(text)?.toString()?.removeSurrounding("<", ">")?.let(::literal)
-            spans(linkText(node), text, marks.copy(link = target?.takeIf(::isWeb)))
+        // Every other node of a block's level is no block: line ends, white space, link definitions and markers.
+        private fun block(node: ASTNode, depth: Int): Block? {
+            HEADINGS[node.type]?.let { level -> return Block.Heading(level, trimmed(spans(node.children, Marks(), depth = 0))) }
+            if (node.type in CONTAINERS && depth >= MAX_DEPTH) {
+                return flat(listOf(node)).takeIf { it.isNotEmpty() }?.let { lines -> Block.Paragraph(listOf(Span(lines.joinToString("\n")))) }
+            }
+            return when (node.type) {
+                MarkdownElementTypes.PARAGRAPH -> Block.Paragraph(trimmed(spans(node.children, Marks(), depth = 0)))
+                MarkdownElementTypes.BLOCK_QUOTE -> Block.Quote(blocks(node.children, depth + 1))
+                MarkdownElementTypes.UNORDERED_LIST -> Block.ListBlock(ordered = false, start = 1, items = items(node, depth + 1))
+                MarkdownElementTypes.ORDERED_LIST -> Block.ListBlock(ordered = true, start = start(node), items = items(node, depth + 1))
+                MarkdownElementTypes.CODE_FENCE -> Block.Code(fenced(node))
+                MarkdownElementTypes.CODE_BLOCK -> Block.Code(indented(node))
+                // HTML is never drawn: it stays its own text.
+                MarkdownElementTypes.HTML_BLOCK -> Block.Paragraph(listOf(Span(source(node).trimEnd())))
+                MarkdownTokenTypes.HORIZONTAL_RULE -> Block.Rule
+                GFMElementTypes.TABLE -> table(node)
+                else -> null
+            }
         }
-        // A reference link's definition is not kept, and an image shows only its words: Kestrel draws no image.
-        MarkdownElementTypes.FULL_REFERENCE_LINK, MarkdownElementTypes.SHORT_REFERENCE_LINK -> spans(linkText(node), text, marks)
-        MarkdownElementTypes.IMAGE -> node.children.firstOrNull { it.children.isNotEmpty() }?.let { spans(linkText(it), text, marks.copy(link = null)) }.orEmpty()
-        MarkdownElementTypes.AUTOLINK -> {
-            val target = node.children.firstOrNull { it.type == MarkdownTokenTypes.AUTOLINK }?.getTextInNode(text)?.toString().orEmpty()
-            listOf(marks.copy(link = target.takeIf(::isWeb)).span(target))
+
+        private fun items(list: ASTNode, depth: Int): List<List<Block>> =
+            list.children.filter { it.type == MarkdownElementTypes.LIST_ITEM }.map { blocks(it.children, depth) }
+
+        private fun start(list: ASTNode): Int =
+            list.children.firstOrNull { it.type == MarkdownElementTypes.LIST_ITEM }?.children
+                ?.firstOrNull { it.type == MarkdownTokenTypes.LIST_NUMBER }?.let(::source)?.takeWhile(Char::isDigit)?.toIntOrNull() ?: 1
+
+        // The lines between the fence's first line and its end.
+        private fun fenced(node: ASTNode): String =
+            node.children.dropWhile { it.type != MarkdownTokenTypes.EOL }.drop(1).takeWhile { it.type != MarkdownTokenTypes.CODE_FENCE_END }
+                .joinToString("") { if (it.type == MarkdownTokenTypes.EOL) "\n" else source(it) }.trimEnd('\n')
+
+        // An indented block's lines, without the four spaces of their indent.
+        private fun indented(node: ASTNode): String =
+            node.children.joinToString("") { if (it.type == MarkdownTokenTypes.EOL) "\n" else source(it).removePrefix(INDENT) }.trimEnd('\n')
+
+        private fun table(node: ASTNode): Block.Table {
+            fun cells(row: ASTNode) = row.children.filter { it.type == GFMTokenTypes.CELL }.map { trimmed(spans(it.children, Marks(), depth = 0)) }
+            val header = node.children.firstOrNull { it.type == GFMElementTypes.HEADER }?.let(::cells).orEmpty()
+            return Block.Table(header, node.children.filter { it.type == GFMElementTypes.ROW }.map(::cells))
         }
-        GFMTokenTypes.GFM_AUTOLINK -> node.getTextInNode(text).toString().let { listOf(marks.copy(link = it.takeIf(::isWeb)).span(it)) }
-        MarkdownTokenTypes.EOL -> listOf(marks.span(" "))
-        MarkdownTokenTypes.HARD_LINE_BREAK -> listOf(marks.span("\n"))
-        // HTML is never drawn: an inline tag stays its own text, as it was written.
-        MarkdownTokenTypes.HTML_TAG -> listOf(marks.span(node.getTextInNode(text).toString()))
-        in MARKERS -> emptyList()
-        else -> if (node.children.isEmpty()) {
-            listOf(marks.span(literal(node.getTextInNode(text))))
-        } else {
-            spans(node.children, text, marks)
+
+        private fun spans(nodes: List<ASTNode>, marks: Marks, depth: Int): List<Span> = merged(
+            if (depth > MAX_DEPTH) listOf(marks.span(flat(nodes).joinToString(" "))) else withoutLineEdges(nodes).flatMap { span(it, marks, depth) },
+        )
+
+        private fun span(node: ASTNode, marks: Marks, depth: Int): List<Span> = when (node.type) {
+            MarkdownElementTypes.EMPH -> spans(node.children.drop(1).dropLast(1), marks.copy(italic = true), depth + 1)
+            MarkdownElementTypes.STRONG -> spans(node.children.drop(2).dropLast(2), marks.copy(bold = true), depth + 1)
+            MarkdownElementTypes.CODE_SPAN -> listOf(marks.span(codeSpan(node), code = true))
+            MarkdownElementTypes.INLINE_LINK -> spans(linkText(node), marks.copy(link = destination(node)?.takeIf(::isWeb)), depth + 1)
+            // A reference link's definition is not kept, and an image shows only its words: Kestrel draws no image.
+            MarkdownElementTypes.FULL_REFERENCE_LINK, MarkdownElementTypes.SHORT_REFERENCE_LINK -> spans(linkText(node), marks, depth + 1)
+            MarkdownElementTypes.IMAGE ->
+                node.children.firstOrNull { it.children.isNotEmpty() }?.let { spans(linkText(it), marks.copy(link = null), depth + 1) }.orEmpty()
+            MarkdownElementTypes.AUTOLINK -> {
+                val target = node.children.firstOrNull { it.type == MarkdownTokenTypes.AUTOLINK }?.let(::source).orEmpty()
+                listOf(marks.copy(link = target.takeIf(::isWeb)).span(target))
+            }
+            GFMTokenTypes.GFM_AUTOLINK -> source(node).let { listOf(marks.copy(link = it.takeIf(::isWeb)).span(it)) }
+            MarkdownTokenTypes.EOL -> listOf(marks.span(" "))
+            MarkdownTokenTypes.HARD_LINE_BREAK -> listOf(marks.span("\n"))
+            // HTML is never drawn: an inline tag stays its own text, as it was written.
+            MarkdownTokenTypes.HTML_TAG -> listOf(marks.span(source(node)))
+            in MARKERS -> emptyList()
+            else -> if (node.children.isEmpty()) listOf(marks.span(literal(source(node)))) else spans(node.children, marks, depth + 1)
         }
+
+        // A line's edges are no words (CommonMark): the line end after a hard break, the white space before a line end and
+        // the indent of the next line.
+        private fun withoutLineEdges(nodes: List<ASTNode>): List<ASTNode> = nodes.filterIndexed { index, node ->
+            val before = nodes.getOrNull(index - 1)?.type
+            when (node.type) {
+                MarkdownTokenTypes.EOL -> before != MarkdownTokenTypes.HARD_LINE_BREAK
+                MarkdownTokenTypes.WHITE_SPACE ->
+                    before != MarkdownTokenTypes.EOL && before != MarkdownTokenTypes.HARD_LINE_BREAK && nodes.getOrNull(index + 1)?.type != MarkdownTokenTypes.EOL
+                else -> true
+            }
+        }
+
+        // An inline link's address, decoded: written plain, or in angle brackets, which the parser reads as an autolink
+        // inside the link and which CommonMark makes the address without its brackets.
+        private fun destination(link: ASTNode): String? {
+            link.children.firstOrNull { it.type == MarkdownElementTypes.LINK_DESTINATION }?.let { return literal(source(it)) }
+            return link.children.firstOrNull { it.type == MarkdownElementTypes.AUTOLINK }?.let { literal(source(it).removeSurrounding("<", ">")) }
+        }
+
+        // The words of a link's text without its brackets; a short reference link ("[foo]") has only its label.
+        private fun linkText(link: ASTNode): List<ASTNode> =
+            (link.children.firstOrNull { it.type == MarkdownElementTypes.LINK_TEXT } ?: link.children.firstOrNull { it.type == MarkdownElementTypes.LINK_LABEL })
+                ?.children?.drop(1)?.dropLast(1).orEmpty()
+
+        // A code span's text without its backticks, and without one space at each end when both ends have one (CommonMark).
+        private fun codeSpan(node: ASTNode): String {
+            val inner = node.children.drop(1).dropLast(1).joinToString("") { source(it) }
+            return if (inner.length > 2 && inner.startsWith(' ') && inner.endsWith(' ')) inner.substring(1, inner.length - 1) else inner
+        }
+
+        // The words of [nodes] and of everything in them, line by line, read without recursion: what a part nested deeper
+        // than MAX_DEPTH shows.
+        private fun flat(nodes: List<ASTNode>): List<String> {
+            val words = StringBuilder()
+            val pending = ArrayDeque(nodes.asReversed())
+            while (pending.isNotEmpty()) {
+                val node = pending.removeLast()
+                when {
+                    node.type == MarkdownTokenTypes.EOL || node.type == MarkdownTokenTypes.HARD_LINE_BREAK -> words.append('\n')
+                    node.type in MARKERS -> Unit
+                    node.children.isEmpty() -> words.append(source(node))
+                    else -> pending.addAll(node.children.asReversed())
+                }
+            }
+            return literal(words).lines().map(String::trim).filter(String::isNotEmpty)
+        }
+
+        private fun source(node: ASTNode): String = node.getTextInNode(text).toString()
     }
 
     // The characters that a text means (CommonMark): an escaped punctuation mark as itself, and an entity or a numeric
@@ -186,16 +265,6 @@ internal object MarkdownBlocks {
 
     private const val REPLACEMENT = "\uFFFD"
 
-    // The words of a link's text, without its brackets.
-    private fun linkText(link: ASTNode): List<ASTNode> =
-        link.children.firstOrNull { it.type == MarkdownElementTypes.LINK_TEXT }?.children?.drop(1)?.dropLast(1).orEmpty()
-
-    // A code span's text without its backticks, and without one space at each end when both ends have one (CommonMark).
-    private fun codeSpan(node: ASTNode, text: String): String {
-        val inner = node.children.drop(1).dropLast(1).joinToString("") { it.getTextInNode(text) }
-        return if (inner.length > 2 && inner.startsWith(' ') && inner.endsWith(' ')) inner.substring(1, inner.length - 1) else inner
-    }
-
     // Neighbouring spans with the same marks become one, so that a text is one span however the parser cut it.
     private fun merged(spans: List<Span>): List<Span> = spans.fold(mutableListOf()) { kept, span ->
         val last = kept.lastOrNull()
@@ -212,6 +281,7 @@ internal object MarkdownBlocks {
         return edges.filter { it.text.isNotEmpty() }
     }
 
+    // MAX_DEPTH bounds the blocks' nesting, and so this recursion.
     private fun lines(blocks: List<Block>): List<String> = blocks.flatMap { block ->
         when (block) {
             is Block.Paragraph -> listOf(words(block.spans))

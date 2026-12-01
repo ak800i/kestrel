@@ -85,22 +85,45 @@ private fun BlockView(block: Block, onLink: (String) -> Unit) {
     }
 }
 
-// A link's words, then its target, which the model could have hidden behind other words (spec 22.2.5).
+/**
+ * Neighbouring spans that share one [link], or that have none: a link's words, whatever marks they mix, are one tap that
+ * opens [link], and they show its [target] once after them (spec 22.2.5). toString prints only lengths and counts.
+ */
+internal data class LinkRun(val link: String?, val spans: List<Span>) {
+    /**
+     * The address shown after the words, which the model could have hidden behind other words, unless the words are that
+     * address already; it is exactly the address that the tap opens.
+     */
+    val target: String? get() = link?.takeUnless { it == spans.joinToString("") { span -> span.text } }
+
+    override fun toString(): String = "LinkRun(link=${link?.length}, spans=${spans.size})"
+}
+
+internal fun linkRuns(spans: List<Span>): List<LinkRun> = spans.fold(mutableListOf()) { runs, span ->
+    val last = runs.lastOrNull()
+    if (last != null && last.link == span.link) runs[runs.lastIndex] = last.copy(spans = last.spans + span) else runs += LinkRun(span.link, listOf(span))
+    runs
+}
+
 private fun annotated(spans: List<Span>, onLink: (String) -> Unit): AnnotatedString = buildAnnotatedString {
-    for (span in spans) {
-        val style = SpanStyle(
-            fontWeight = if (span.bold) FontWeight.Bold else null,
-            fontStyle = if (span.italic) FontStyle.Italic else null,
-            fontFamily = if (span.code) FontFamily.Monospace else null,
-        )
-        val link = span.link
+    for (run in linkRuns(spans)) {
+        val link = run.link
         if (link == null) {
-            withStyle(style) { append(span.text) }
+            run.spans.forEach { styled(it) }
         } else {
             withLink(LinkAnnotation.Clickable(link, TextLinkStyles(SpanStyle(textDecoration = TextDecoration.Underline))) { onLink(link) }) {
-                withStyle(style) { append(span.text) }
-                if (span.text != link) append(" ($link)")
+                run.spans.forEach { styled(it) }
+                append(run.target?.let { " ($it)" }.orEmpty())
             }
         }
     }
+}
+
+private fun AnnotatedString.Builder.styled(span: Span) {
+    val style = SpanStyle(
+        fontWeight = if (span.bold) FontWeight.Bold else null,
+        fontStyle = if (span.italic) FontStyle.Italic else null,
+        fontFamily = if (span.code) FontFamily.Monospace else null,
+    )
+    withStyle(style) { append(span.text) }
 }

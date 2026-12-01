@@ -2,7 +2,6 @@ package dev.kestrel.app.conversation
 
 import dev.kestrel.agent.port.HandOverEnd
 import dev.kestrel.agent.port.PermissionEnd
-import dev.kestrel.app.conversation.markdown.MarkdownBlocks
 import dev.kestrel.app.listen.SessionPhase
 import dev.kestrel.app.listen.VoicePath
 import dev.kestrel.conversation.channel.CardAnswer
@@ -75,13 +74,14 @@ internal class VoiceChannel(
         return OutputSlot { output -> shown(output, marks) }
     }
 
+    // Speech and the bar read the output's words, the Markdown without its marks (spec 22.2.5).
     private suspend fun shown(output: ChannelOutput, marks: Marks) {
+        val words = output.words
         when (output) {
-            is ChannelOutput.Said -> said(output, marks)
+            is ChannelOutput.Said -> said(output, words, marks)
             // A spoken final reply's end opens the follow-up window (design 6.6 of sub-project 7).
-            // Speech reads the same text with the Markdown's marks removed (spec 22.2.5).
-            is ChannelOutput.Report -> inTurn { voice.say(MarkdownBlocks.plain(output.text), marks.arrival, final = true) }
-            is ChannelOutput.Shown -> voice.show(output.text)
+            is ChannelOutput.Report -> inTurn { voice.say(words, marks.arrival, final = true) }
+            is ChannelOutput.Shown -> voice.show(words)
         }
     }
 
@@ -90,13 +90,12 @@ internal class VoiceChannel(
     // question's spoken copy ends with the question (plan 7F): the conversation cancels it once the owner answered on
     // another channel, and the question's withdrawal stops Kestrel's speech of it, while the other words go on. Kestrel's
     // own voice stops a cancelled reply itself.
-    private suspend fun said(output: ChannelOutput.Said, marks: Marks) {
+    private suspend fun said(output: ChannelOutput.Said, words: String, marks: Marks) {
         try {
             inTurn {
                 // The own voice's mark before the mode: a switch of voice between the two keeps the words from the own voice,
                 // which then gives them back for the voice session.
                 val own = offVoice.mark(marks.ownStops)
-                val words = MarkdownBlocks.plain(output.text)
                 val ownVoiceTook = output.typedCopy && !voice.kestrelOn && offVoice.speak(words, own)
                 if (!ownVoiceTook) voice.say(words, marks.arrival, question = output.question)
             }

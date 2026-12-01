@@ -111,6 +111,15 @@ class VoiceChannelTest {
         assertEquals(listOf("On it. See the menu.", "Mila wrote: Ambar at 8."), voice.said)
     }
 
+    // Spec 22.2.5: words that are only shown, such as the model's final reply while Kestrel's voice is off, reach the bar
+    // without their marks too.
+    @Test
+    fun shownMarkdownWordsReachTheBarWithoutTheirMarks() = runTest {
+        channel().show(ChannelOutput.Shown("**Done.** See [the menu](https://example.com/menu)."))
+
+        assertEquals(listOf("Done. See the menu."), voice.shown)
+    }
+
     // The engine says "I got 'X' too late" at once, also while a goal's final words still play (plan 7B): each spoken
     // output waits until the one before it has ended, in the order in which they came.
     @Test

@@ -66,6 +66,81 @@ class MarkdownBlocksTest {
         assertFalse(MarkdownBlocks.isWeb("intent://x#Intent;end") || MarkdownBlocks.isWeb("javascript:alert(1)"))
     }
 
+    // Spec 22.2.5: a link opens only a well-formed web address with a host, written without any character that could hide
+    // or reorder what the owner reads, so that the address that he is shown is the one that opens.
+    @Test
+    fun aWebAddressHasAHostAndNoHiddenCharacters() {
+        assertTrue(MarkdownBlocks.isWeb("HTTPS://example.com/a?b=1#c") && MarkdownBlocks.isWeb("https://[::1]:8080/x"))
+        assertFalse(MarkdownBlocks.isWeb("https:evil") || MarkdownBlocks.isWeb("https://") || MarkdownBlocks.isWeb("https://user@:80/x"))
+        assertFalse(MarkdownBlocks.isWeb("https://good.example\u202Emoc.live") || MarkdownBlocks.isWeb("https://a\u200Bb.com"))
+        assertFalse(MarkdownBlocks.isWeb("https://a.com/\u0085") || MarkdownBlocks.isWeb("https://a.com/a b") || MarkdownBlocks.isWeb("https://a.com/\uE000"))
+        assertFalse(MarkdownBlocks.isWeb("https://a.com/\uD800"))
+    }
+
+    // A destination is decoded before it is judged: an escape or a reference cannot smuggle in another scheme or a hidden
+    // character, and an address in angle brackets is a destination as CommonMark says.
+    @Test
+    fun aLinksTargetIsDecodedBeforeItIsJudged() {
+        fun spans(text: String) = (MarkdownBlocks.parse(text).single() as Block.Paragraph).spans
+
+        assertEquals(listOf(Span("x", link = "https://e.com/a_b")), spans("[x](https://e.com/a\\_b)"))
+        assertEquals(listOf(Span("x")), spans("[x](&#106;avascript:alert(1))"))
+        assertEquals(listOf(Span("x")), spans("[x](https://a&#x202E;b.com)"))
+        assertEquals(listOf(Span("x", link = "https://a.b/c")), spans("[x](<https://a.b/c>)"))
+        assertEquals(listOf(Span("x")), spans("[x](<https://a b>)"))
+    }
+
+    @Test
+    fun escapesAndReferencesBecomeTheirCharacters() {
+        assertEquals("a &lt; b © AB &bogus; \uFFFD \\a <b>", MarkdownBlocks.plain("a &amp;lt; b &copy; &#65;&#x42; &bogus; &#0; \\a <b>"))
+        assertEquals("`&amp;`", MarkdownBlocks.plain("`` `&amp;` ``"))
+    }
+
+    // A reference link keeps its words, with or without a label of its own, and so does an image by reference.
+    @Test
+    fun referenceLinksKeepTheirWords() {
+        assertEquals(listOf(Block.Paragraph(listOf(Span("foo")))), MarkdownBlocks.parse("[foo]\n\n[foo]: https://e.com"))
+        assertEquals(listOf(Block.Paragraph(listOf(Span("the menu")))), MarkdownBlocks.parse("[the menu][m]\n\n[m]: https://e.com"))
+        assertEquals("pic", MarkdownBlocks.plain("![pic]\n\n[pic]: https://e.com/p.png"))
+    }
+
+    // A line break starts the next line without its indent, and a soft break is one space.
+    @Test
+    fun lineBreaksLeaveNoStraySpaces() {
+        assertEquals("a\nb", MarkdownBlocks.plain("a  \nb"))
+        assertEquals("a\nb", MarkdownBlocks.plain("a\\\n   b"))
+        assertEquals("a b", MarkdownBlocks.plain("a \n   b"))
+    }
+
+    // The model's text may nest quotes and lists thousands deep, which the parser accepts: Kestrel walks at most
+    // MarkdownBlocks.MAX_DEPTH levels, and the rest is plain text, so that no depth can exhaust a thread's stack.
+    @Test
+    fun deepNestingIsCutToPlainText() {
+        fun onSmallStack(work: () -> Unit) {
+            var failure: Throwable? = null
+            val thread = Thread(null, { try { work() } catch (e: Throwable) { failure = e } }, "small-stack", 256L * 1024)
+            thread.start()
+            thread.join()
+            failure?.let { throw it }
+        }
+        fun depth(blocks: List<Block>): Int = blocks.maxOfOrNull { block ->
+            when (block) {
+                is Block.Quote -> 1 + depth(block.blocks)
+                is Block.ListBlock -> 1 + block.items.maxOf(::depth)
+                else -> 0
+            }
+        } ?: 0
+
+        onSmallStack {
+            val quotes = MarkdownBlocks.parse(">".repeat(5000) + " x")
+            assertEquals(MarkdownBlocks.MAX_DEPTH, depth(quotes))
+            assertEquals("x", MarkdownBlocks.plain(">".repeat(5000) + " x"))
+            assertEquals(MarkdownBlocks.MAX_DEPTH, depth(MarkdownBlocks.parse("- ".repeat(3000) + "x")))
+            assertEquals("x", MarkdownBlocks.plain("- ".repeat(3000) + "x"))
+            assertTrue(MarkdownBlocks.plain("**".repeat(3000) + "x" + "**".repeat(3000)).contains("x"))
+        }
+    }
+
     // Spec 22.2.5: speech reads the same text with the Markdown's marks removed, a link by its words, a list by its lines.
     @Test
     fun plainTextIsTheWordsWithoutTheMarks() {
