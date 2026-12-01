@@ -259,6 +259,21 @@ class GeminiAdapterTest {
         assertEquals("Plan the greeting.", response.reasoningSummary)
     }
 
+    // Spec 22.2.1: each thought part stands on a line of its own, and the pieces of one part that the stream split are
+    // joined as they came, by the rule that keeps the raw parts (plan 8A).
+    @Test
+    fun eachThoughtPartStandsOnALineOfItsOwnAndThePiecesOfOnePartAreJoined() = runBlocking {
+        val first = """{"candidates":[{"content":{"role":"model","parts":[{"text":"Plan the ","thought":true}]},"index":0}]}"""
+        val second = """{"candidates":[{"content":{"role":"model","parts":[{"text":"greeting.","thought":true},{"text":"Hello, owner."},""" +
+            """{"text":"Check the reply.","thought":true}]},"finishReason":"STOP","index":0}]}"""
+        bench.status(200, "data: $first\n\ndata: $second\n\n", "Content-Type" to "text/event-stream")
+
+        val response = adapter.complete(request(user("Hi")), google)
+
+        assertEquals("Plan the greeting.\nCheck the reply.", response.reasoningSummary)
+        assertEquals(listOf(AssistantPart.Text("Hello, owner.")), response.message.parts)
+    }
+
     @Test
     fun theThinkingSettingsFollowOpenClawsRulesPerGeneration() {
         assertEquals(obj("""{"thinkingBudget":32768}"""), GeminiAdapter.thinking("high", "gemini-2.5-pro"))

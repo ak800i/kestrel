@@ -19,7 +19,7 @@ data class ChatResponse(
 ) {
     override fun toString(): String =
         "ChatResponse(stop=$stop, message=$message, usage=$usage, modelIdLength=${modelId.length}, invalidToolCall=$invalidToolCall, " +
-            "reasoningSummary=${reasoningSummary?.length})"
+            "reasoningSummaryLength=${reasoningSummary?.length})"
 }
 
 enum class StopReason { END, TOOL_CALL, MAX_TOKENS, FILTERED, OTHER }

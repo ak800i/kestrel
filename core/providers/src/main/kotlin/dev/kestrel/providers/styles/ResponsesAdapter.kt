@@ -291,12 +291,14 @@ internal class ResponsesAdapter(private val http: ProviderHttp, private val azur
         private val deltaText = StringBuilder()
         private var response: JsonObject? = null
         private var stop: StopReason? = null
-        private val deltaReasoning = StringBuilder()
+
+        // The reasoning's deltas by their part: its kind (a summary's or the reasoning's own text), its item and its index.
+        private val deltaReasoning = LinkedHashMap<Triple<String, Long, Long>, StringBuilder>()
         private val limit = GatherLimit()
 
         /** One event; a server that leaves out `type` names the event in the SSE `event:` line instead. */
         fun event(event: JsonObject, name: String? = null) {
-            when (event.str("type") ?: name) {
+            when (val type = event.str("type") ?: name) {
                 "response.output_item.done" -> event.obj("item")?.let { item ->
                     limit.add(item.toString().length)
                     items += (event.long("output_index")?.toInt() ?: Int.MAX_VALUE) to item
@@ -307,7 +309,8 @@ internal class ResponsesAdapter(private val http: ProviderHttp, private val azur
                 }
                 "response.reasoning_summary_text.delta", "response.reasoning_text.delta" -> event.str("delta")?.let {
                     limit.add(it.length)
-                    deltaReasoning.append(it)
+                    val index = if (type == "response.reasoning_summary_text.delta") event.long("summary_index") else event.long("content_index")
+                    deltaReasoning.getOrPut(Triple(type, event.long("output_index") ?: 0, index ?: 0)) { StringBuilder() }.append(it)
                 }
                 "response.completed" -> final(event.obj("response") ?: JsonObject(emptyMap()))
                 "response.incomplete" -> final(event.obj("response") ?: JsonObject(emptyMap()), incomplete = true)
@@ -344,7 +347,7 @@ internal class ResponsesAdapter(private val http: ProviderHttp, private val azur
             // A final event without output: the `output_item.done` items by their `output_index`, else the text deltas.
             val output = reply.arr("output").objects().ifEmpty { items.sortedBy { it.first }.map { it.second } }
             val builder = ReplyBuilder(request)
-            val itemReasoning = StringBuilder()
+            val itemReasoning = mutableListOf<String>()
             for (item in output) {
                 when (item.str("type")) {
                     "reasoning" -> {
@@ -356,10 +359,7 @@ internal class ResponsesAdapter(private val http: ProviderHttp, private val azur
                             val payload = if (status is JsonNull) item - "id" - "status" else item - "id"
                             builder.reasoning(ReasoningState(RequestStyle.RESPONSES, target.providerId, target.sentModelId, JsonObject(payload)))
                         }
-                        for (text in (item.arr("summary").objects() + item.arr("content").objects()).mapNotNull { it.str("text") }) {
-                            if (itemReasoning.isNotEmpty()) itemReasoning.append('\n')
-                            itemReasoning.append(text)
-                        }
+                        itemReasoning += (item.arr("summary").objects() + item.arr("content").objects()).mapNotNull { it.str("text") }
                     }
                     "message" -> for (content in item.arr("content").objects()) {
                         content.str("text")?.let(builder::text)
@@ -373,11 +373,12 @@ internal class ResponsesAdapter(private val http: ProviderHttp, private val azur
                 }
             }
             if (output.isEmpty()) builder.text(deltaText.toString())
-            // The stream sends the reasoning both as deltas and in its items, so the summary and the estimate take it once.
-            // A reasoning item's summary and text are plain beside its encrypted content (spec 22.2.1; plan 8A).
-            val reasoningText = if (deltaReasoning.isNotEmpty()) deltaReasoning.toString() else itemReasoning.toString()
-            builder.summary(reasoningText)
-            val usage = reply.obj("usage")?.let(::usageOf) ?: Wire.estimate(request, builder.replyChars, reasoningText.length, target.model.reasoning)
+            // The stream sends the reasoning both as deltas and in its items, so the summary and the estimate take it once,
+            // each part as a text of its own, which the builder joins. A reasoning item's summary and text are plain beside
+            // its encrypted content (spec 22.2.1; plan 8A).
+            val reasoningTexts = if (deltaReasoning.isNotEmpty()) deltaReasoning.values.map { it.toString() } else itemReasoning
+            reasoningTexts.forEach(builder::summary)
+            val usage = reply.obj("usage")?.let(::usageOf) ?: Wire.estimate(request, builder.replyChars, reasoningTexts.sumOf { it.length }, target.model.reasoning)
             return builder.response(stop ?: StopReason.END, usage, reply.str("model") ?: target.sentModelId)
         }
 

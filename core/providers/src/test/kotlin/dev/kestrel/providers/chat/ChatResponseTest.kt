@@ -22,7 +22,7 @@ class ChatResponseTest {
         assertEquals(
             "ChatResponse(stop=END, message=Assistant(parts=[Text(length=12)]), " +
                 "usage=Usage(input=10, output=2, cacheRead=0, cacheWrite=0, reasoning=0, estimated=false), " +
-                "modelIdLength=58, invalidToolCall=InvalidToolCall(kind=BAD_JSON, textLength=12), reasoningSummary=12)",
+                "modelIdLength=58, invalidToolCall=InvalidToolCall(kind=BAD_JSON, textLength=12), reasoningSummaryLength=12)",
             printed,
         )
     }

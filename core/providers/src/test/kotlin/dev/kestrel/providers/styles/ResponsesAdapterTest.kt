@@ -291,6 +291,40 @@ class ResponsesAdapterTest {
         assertEquals("Greet the owner.", adapter.complete(request(user("Hi")), openAi).reasoningSummary)
     }
 
+    // Spec 22.2.1: each part of the reasoning, a summary's parts and the texts of several reasoning items, stands on a line of
+    // its own, from the deltas as from the items, and the estimate counts the texts, not the breaks between them (plan 8A).
+    @Test
+    fun eachPartOfTheReasoningStandsOnALineOfItsOwnFromItsDeltasAndFromItsItems() = runBlocking {
+        val message = """{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Hello, owner."}]}"""
+        val first = """{"type":"response.output_item.done","output_index":0,"item":{"type":"reasoning","summary":[""" +
+            """{"type":"summary_text","text":"Greet the owner."},{"type":"summary_text","text":"Check the screen."}]}}"""
+        val second = """{"type":"response.output_item.done","output_index":1,"item":{"type":"reasoning","content":[{"type":"reasoning_text","text":"Then answer it"}]}}"""
+        val completed = """{"type":"response.completed","response":{"status":"completed","output":[]}}"""
+        bench.status(
+            200,
+            sse(
+                """{"type":"response.reasoning_summary_text.delta","output_index":0,"summary_index":0,"delta":"Greet "}""",
+                """{"type":"response.reasoning_summary_text.delta","output_index":0,"summary_index":0,"delta":"the owner."}""",
+                """{"type":"response.reasoning_summary_text.delta","output_index":0,"summary_index":1,"delta":"Check the screen."}""",
+                first,
+                """{"type":"response.reasoning_text.delta","output_index":1,"content_index":0,"delta":"Then answer it"}""",
+                second,
+                """{"type":"response.output_item.done","output_index":2,"item":$message}""",
+                completed,
+            ),
+            "Content-Type" to "text/event-stream",
+        )
+        bench.status(200, sse(first, second, """{"type":"response.output_item.done","output_index":2,"item":$message}""", completed), "Content-Type" to "text/event-stream")
+
+        val fromDeltas = adapter.complete(request(user("Hi")), openAi)
+        val fromItems = adapter.complete(request(user("Hi")), openAi)
+
+        for (response in listOf(fromDeltas, fromItems)) {
+            assertEquals("Greet the owner.\nCheck the screen.\nThen answer it", response.reasoningSummary)
+            assertEquals(47L / 4, response.usage.reasoning)
+        }
+    }
+
     @Test
     fun theEstimateCountsTheReasoningOnceAndAlsoWithoutEncryptedContent() = runBlocking {
         val summary = "a".repeat(400)

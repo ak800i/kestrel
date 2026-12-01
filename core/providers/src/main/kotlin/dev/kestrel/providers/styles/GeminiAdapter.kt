@@ -182,7 +182,8 @@ internal class GeminiAdapter(private val http: ProviderHttp) : ChatAdapter {
     private class Gather(private val request: ChatRequest, private val target: ModelTarget) {
         private val raw = mutableListOf<MutableMap<String, JsonElement>>()
         private val text = StringBuilder()
-        private val thoughts = StringBuilder()
+        // The thought parts, each as one text: the pieces of a part that the stream split are joined as they came.
+        private val thoughts = mutableListOf<StringBuilder>()
         private val calls = mutableListOf<JsonObject>()
         private var usage: JsonObject? = null
         private var modelId: String? = null
@@ -213,11 +214,18 @@ internal class GeminiAdapter(private val http: ProviderHttp) : ChatAdapter {
                     piece != null -> {
                         limit.add(piece.length)
                         val thought = part.bool("thought") == true
-                        if (thought) thoughts.append(piece) else text.append(piece)
                         val last = raw.lastOrNull()
                         val lastThought = (last?.get("thought") as? JsonPrimitive)?.content == "true"
-                        if (last != null && last["text"] is JsonPrimitive && last["thoughtSignature"] == null && lastThought == thought) {
-                            last["text"] = JsonPrimitive((last["text"] as JsonPrimitive).content + piece)
+                        // A piece continues the part before it while that part is a text of its kind whose signature has
+                        // not come.
+                        val continues = last != null && last["text"] is JsonPrimitive && last["thoughtSignature"] == null && lastThought == thought
+                        when {
+                            !thought -> text.append(piece)
+                            continues -> thoughts.last().append(piece)
+                            else -> thoughts += StringBuilder(piece)
+                        }
+                        if (continues) {
+                            last!!["text"] = JsonPrimitive((last["text"] as JsonPrimitive).content + piece)
                             signature?.let { last["thoughtSignature"] = it }
                         } else {
                             raw += part.toMutableMap()
@@ -242,7 +250,7 @@ internal class GeminiAdapter(private val http: ProviderHttp) : ChatAdapter {
             }
             reply.text(text.toString())
             // Gemini's thought summaries are plain text; their signatures stay in the raw parts (spec 22.2.1; plan 8A).
-            reply.summary(thoughts.toString())
+            thoughts.forEach { reply.summary(it.toString()) }
             val first = Wire.nextSyntheticNumber(request, SYNTHETIC_ID)
             calls.forEachIndexed { index, call ->
                 reply.call(call.str("id") ?: "$SYNTHETIC_ID${first + index}", call.str("name").orEmpty(), call["args"])
@@ -257,7 +265,7 @@ internal class GeminiAdapter(private val http: ProviderHttp) : ChatAdapter {
                 }
                 else -> StopReason.OTHER
             }
-            val counted = usage?.let(::usageOf) ?: Wire.estimate(request, reply.replyChars, thoughts.length, target.model.reasoning)
+            val counted = usage?.let(::usageOf) ?: Wire.estimate(request, reply.replyChars, thoughts.sumOf { it.length }, target.model.reasoning)
             return reply.response(stop, counted, modelId ?: target.sentModelId)
         }
 

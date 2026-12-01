@@ -323,6 +323,9 @@ internal class GatherLimit {
  */
 internal class ReplyBuilder(request: ChatRequest) {
     private val parts = mutableListOf<AssistantPart>()
+
+    /** The reasoning that the provider returned as plain text, in its order ([summary]). */
+    private val plainReasoning = StringBuilder()
     private var invalid: InvalidToolCall? = null
     private val tools = request.tools.map { it.name }.toSet()
     private val firstFresh = Wire.nextSyntheticNumber(request, "call_")
@@ -342,8 +345,6 @@ internal class ReplyBuilder(request: ChatRequest) {
         parts += AssistantPart.Reasoning(state)
     }
 
-    // The reasoning that the provider returned as plain text, in its order.
-    private val summary = StringBuilder()
 
     /**
      * The model's reasoning in plain text (spec 22.2.1; plan 8A), which only an adapter that knows the text to be plain
@@ -351,8 +352,8 @@ internal class ReplyBuilder(request: ChatRequest) {
      */
     fun summary(text: String) {
         if (text.isBlank()) return
-        if (summary.isNotEmpty()) summary.append('\n')
-        summary.append(text)
+        if (plainReasoning.isNotEmpty()) plainReasoning.append('\n')
+        plainReasoning.append(text)
     }
 
     /**
@@ -407,7 +408,7 @@ internal class ReplyBuilder(request: ChatRequest) {
             usage = usage,
             modelId = modelId,
             invalidToolCall = invalid,
-            reasoningSummary = summary.toString().takeIf { it.isNotEmpty() },
+            reasoningSummary = plainReasoning.toString().takeIf { it.isNotEmpty() },
         )
 }
 
