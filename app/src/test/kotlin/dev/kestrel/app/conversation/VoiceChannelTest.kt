@@ -101,6 +101,16 @@ class VoiceChannelTest {
         assertEquals(listOf("Got it."), voice.shown)
     }
 
+    // Spec 22.2.5: Kestrel speaks its Markdown words without their marks, a link by its words.
+    @Test
+    fun kestrelSpeaksItsMarkdownWordsWithoutTheMarks() = runTest {
+        val channel = channel()
+        channel.show(ChannelOutput.Said("**On it.** See [the menu](https://example.com/menu)."))
+        channel.show(ChannelOutput.Report(3, "Mila wrote: `Ambar` at *8*."))
+
+        assertEquals(listOf("On it. See the menu.", "Mila wrote: Ambar at 8."), voice.said)
+    }
+
     // The engine says "I got 'X' too late" at once, also while a goal's final words still play (plan 7B): each spoken
     // output waits until the one before it has ended, in the order in which they came.
     @Test

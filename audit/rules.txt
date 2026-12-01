@@ -69,6 +69,9 @@ allow androidx.*:* Apache-2.0
 allow org.jetbrains.kotlin:* Apache-2.0
 allow org.jetbrains.kotlinx:* Apache-2.0
 allow org.jetbrains:annotations Apache-2.0
+# JetBrains' Markdown parser, plain Kotlin without network code, parses the model's text on the conversation screen (design
+# spec, section 22.2.5). Gradle resolves its JVM variant, org.jetbrains:markdown-jvm, on Android.
+allow org.jetbrains:markdown* Apache-2.0
 allow com.squareup.okhttp3:* Apache-2.0
 allow com.squareup.okio:* Apache-2.0
 # The model download unpacks sherpa-onnx's .tar.bz2 archives with Commons Compress, which needs Commons IO, Lang and

@@ -51,6 +51,8 @@ dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.startup.runtime)
     implementation(libs.kotlinx.coroutines.android)
+    // The conversation screen parses the model's Markdown with JetBrains' parser and draws it itself (spec 22.2.5; plan 8B).
+    implementation(libs.jetbrains.markdown)
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
     androidTestImplementation(platform(libs.androidx.compose.bom))

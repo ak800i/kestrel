@@ -60,6 +60,16 @@ class TextChannelTest {
         assertEquals(listOf("On it.", "Got it.", "Done."), support.bar)
     }
 
+    // Spec 22.2.5: the bar draws plain text, so Kestrel's Markdown words reach it without their marks, a link by its words.
+    @Test
+    fun kestrelsMarkdownWordsReachTheBarWithoutTheirMarks() = runTest {
+        val channel = channel()
+        channel.show(ChannelOutput.Said("**On it.** See [the menu](https://example.com/menu)."))
+        channel.show(ChannelOutput.Report(2, "Mila wrote: `Ambar` at *8*."))
+
+        assertEquals(listOf("On it. See the menu.", "Mila wrote: Ambar at 8."), support.bar)
+    }
+
     @Test
     fun aQuestionShowsItsCardOnTheOverlayAndItsButtonAnswersIt() = runTest {
         val channel = channel()
