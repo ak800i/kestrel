@@ -13,7 +13,10 @@ enum class EntryFlaw(val reason: LeftOutReason) {
     /** A zip's symbolic link. */
     LINK(LeftOutReason.LINK),
 
-    /** A zip's name that its readers read differently: no UTF-8, or another name in its Unicode Path field. */
+    /**
+     * A zip's name that its readers read differently: no UTF-8, another name in its Unicode Path field, or another name in
+     * its local header.
+     */
     AMBIGUOUS_NAME(LeftOutReason.UNSAFE),
 
     /** A zip's entry packed by a method other than stored or deflated, whose decoder Kestrel never runs. */

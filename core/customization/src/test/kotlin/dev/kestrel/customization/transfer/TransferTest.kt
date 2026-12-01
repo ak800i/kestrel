@@ -142,6 +142,21 @@ class TransferTest {
         assertEquals(listOf("instructionsXg.instructions.md", "instructions/h.instructions.md"), read.leftOut.take(2).map { it.path })
     }
 
+    // Spec 22.3.8, defense in depth: a streaming reader reads an entry's name from its local header, and the central
+    // directory may name it otherwise, so an entry whose two names differ is refused; its neighbour is staged.
+    @Test
+    fun anEntryWhoseLocalHeaderNamesAnotherPathIsRefused() {
+        val bytes = zip("instructions/a.instructions.md" to text("a\n"), "instructions/c.instructions.md" to text("c\n")).array()
+        assertEquals(2, ZipImport.read(SeekableInMemoryByteChannel(bytes.copyOf())).files.size)
+        val local = String(bytes, Charsets.ISO_8859_1).indexOf("instructions/a.instructions.md")
+        bytes[local + "instructions/".length] = 'b'.code.toByte()
+
+        val read = ZipImport.read(SeekableInMemoryByteChannel(bytes))
+
+        assertEquals(listOf("instructions/c.instructions.md"), read.files.map { it.path })
+        assertEquals(listOf(LeftOut("instructions/a.instructions.md", LeftOutReason.UNSAFE)), read.leftOut)
+    }
+
     // Kestrel opens only stored and deflated entries; the library's other decoders never run on a pick.
     @Test
     fun anEntryPackedByAnotherMethodIsNeverOpened() {
