@@ -40,8 +40,8 @@ internal fun ConversationApp(
     val pages by screen.pastPages.collectAsState()
     val visit by screen.visits.collectAsState()
     val open by screen.transcript.collectAsState()
+    val pastPage by screen.pastPage.collectAsState()
     val choices by screen.pickerChoices.collectAsState()
-    val runs by remember(open) { open?.pager?.window?.map { it.runs } ?: flowOf(emptyList()) }.collectAsState(emptyList())
     var field by rememberSaveable { mutableStateOf("") }
     val focus = remember { FocusRequester() }
     val context = LocalContext.current
@@ -96,7 +96,7 @@ internal fun ConversationApp(
                 continueConversation = screen::continuePast,
             )
             // "Reply…" on the card closes the pages and then puts the keyboard on the conversation's field.
-            PastPages(shown, screen.pastConversations, screen::openTranscript, host, screen.zone, screen.nowWall, past) {
+            PastPages(shown, screen.pastConversations, pastPage, host, screen.zone, screen.nowWall, past) {
                 card?.let { asking ->
                     CardRow(asking, onReply = {
                         screen.closePast()
@@ -106,10 +106,13 @@ internal fun ConversationApp(
             }
         } else {
             val ui = ConversationScreenRules.ui(state, view, card)
+            // The transcript of the conversation that the screen shows, and nothing of another, for the list and the total.
+            val shownTranscript = open?.takeIf { it.id == ui.shown }
+            val runs by remember(shownTranscript) { shownTranscript?.pager?.window?.map { it.runs } ?: flowOf(emptyList()) }.collectAsState(emptyList())
             val total = remember(runs) { TranscriptItems.total(runs) }
             ConversationScreen(ui, field, { field = it }, setupNeeded, total, choices, focus, actions) { modifier ->
                 TranscriptPane(
-                    open = open?.takeIf { it.id == ui.shown },
+                    open = shownTranscript,
                     records = ui.records,
                     continuedAtWall = ui.continuedAtWall,
                     endedAtWall = ui.endedAtWall,
@@ -135,7 +138,6 @@ private fun openInBrowser(context: Context, address: String) {
         .apply { selector = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_BROWSER) }
     try {
         context.startActivity(intent)
-    } catch (e: ActivityNotFoundException) {
-        return
+    } catch (_: ActivityNotFoundException) {
     }
 }

@@ -4,6 +4,7 @@ import dev.kestrel.conversation.model.ConversationId
 import dev.kestrel.conversation.transcript.EventKind
 import dev.kestrel.conversation.transcript.EventSummary
 import dev.kestrel.conversation.transcript.TranscriptStore
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -21,8 +22,8 @@ import kotlinx.coroutines.sync.withLock
 /**
  * The summaries that a transcript's list holds (spec 22.2.4; plan 8B): its [events] in their order, whether they begin
  * with the conversation's first ([atStart]) and end with its newest ([atEnd]), every start and end of its [runs], the
- * command of its first event ([firstEventCommand]), and whether the first read has ended ([loaded]). toString prints only
- * counts.
+ * command of its first event ([firstEventCommand]), whether the first read has ended ([loaded]), and whether the first
+ * read [failed], which the screen says instead of "Loading…". toString prints only counts.
  */
 internal data class TranscriptWindow(
     val events: List<EventSummary> = emptyList(),
@@ -31,8 +32,10 @@ internal data class TranscriptWindow(
     val runs: List<EventSummary> = emptyList(),
     val firstEventCommand: Int? = null,
     val loaded: Boolean = false,
+    val failed: Boolean = false,
 ) {
-    override fun toString(): String = "TranscriptWindow(events=${events.size}, atStart=$atStart, atEnd=$atEnd, runs=${runs.size}, loaded=$loaded)"
+    override fun toString(): String =
+        "TranscriptWindow(events=${events.size}, atStart=$atStart, atEnd=$atEnd, runs=${runs.size}, loaded=$loaded, failed=$failed)"
 }
 
 /** What the pager reads of one conversation's transcript; [transcriptReads] reads the store, and the JVM tests a fake. */
@@ -64,12 +67,17 @@ internal fun transcriptReads(store: TranscriptStore, conversation: ConversationI
  * A window of at most [MAX_EVENTS] summaries over one conversation's transcript (spec 22.2.4; plan 8B): it opens at the
  * newest page, loads the page before or after it as the list nears an edge ([nearStart], [nearEnd]) and drops the page
  * at the other edge, and joins the newest events that [reads] gives from memory while it holds the conversation's end; a
- * gap between what it holds and what came is read from the store. While the owner reads older pages, the newest events
- * wait in the store, and only the runs follow them. Every read runs on [background]; one lock orders every change.
+ * gap between what it holds and what came is read from the store, newest first and never more than the window holds.
+ * While the owner reads older pages, the newest events wait in the store, and only the runs follow them. Its work starts
+ * when it is made, in [scope]: it follows the newest events and then opens the window. Every read runs on [background];
+ * one lock orders every change. A read that fails is reported to [report] by its class and keeps the window as it was:
+ * a failed first read says so ([TranscriptWindow.failed]) and is tried again when the next events come, an edge's page is
+ * asked for again as the list nears that edge again, and a gap is read again with the next events.
  */
 internal class TranscriptPager(
     private val reads: TranscriptReads,
     private val scope: CoroutineScope,
+    private val report: (String, Throwable) -> Unit,
     private val background: CoroutineDispatcher = Dispatchers.Default,
 ) {
     private val state = MutableStateFlow(TranscriptWindow())
@@ -77,8 +85,7 @@ internal class TranscriptPager(
 
     val window: StateFlow<TranscriptWindow> = state.asStateFlow()
 
-    /** Follows the newest events, and then opens the window at the newest page; once. */
-    fun start() {
+    init {
         scope.launch(background) {
             launch(start = CoroutineStart.UNDISPATCHED) { reads.appended.collect { arrived(it) } }
             lock.withLock { open() }
@@ -87,15 +94,30 @@ internal class TranscriptPager(
 
     /** The list nears its first item: the page before the window comes, and the newest beyond [MAX_EVENTS] goes. */
     fun nearStart() {
-        scope.launch(background) { lock.withLock { older() } }
+        scope.launch(background) { lock.withLock { reading { older() } } }
     }
 
     /** The list nears its last item: the page after the window comes, and the oldest beyond [MAX_EVENTS] goes. */
     fun nearEnd() {
-        scope.launch(background) { lock.withLock { newer() } }
+        scope.launch(background) { lock.withLock { reading { newer() } } }
+    }
+
+    // A read that fails changes nothing of the window and is reported by its class; whether it failed is returned.
+    private suspend fun reading(change: suspend () -> Unit): Boolean = try {
+        change()
+        true
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        report("Reading a transcript", e)
+        false
     }
 
     private suspend fun open() {
+        if (!reading { opened() }) state.value = state.value.copy(failed = true)
+    }
+
+    private suspend fun opened() {
         val newest = reads.before(Long.MAX_VALUE, PAGE)
         val first = newest.firstOrNull()
         val atStart = first == null || first.seq <= 1
@@ -128,33 +150,49 @@ internal class TranscriptPager(
 
     private suspend fun arrived(events: List<EventSummary>) = lock.withLock {
         val now = state.value
-        // Before the window opens, the store holds what came, and the first read reads it.
-        if (!now.loaded) return@withLock
+        // Before the window opens, the store holds what came, and the first read reads it; after a failed first read, the
+        // events that came try it again.
+        if (!now.loaded) {
+            if (now.failed) open()
+            return@withLock
+        }
         if (!now.atEnd) {
             state.value = now.copy(runs = withRuns(now.runs, events))
             return@withLock
         }
+        reading { joined(now, events) }
+    }
+
+    // The events that came join the window's end; a gap between them is read from the store. A gap longer than the window
+    // leaves the window with the newest events alone, and its runs are read again.
+    private suspend fun joined(now: TranscriptWindow, events: List<EventSummary>) {
         val last = now.events.lastOrNull()?.seq ?: 0
         val fresh = events.filter { it.seq > last }
         val joined = if (fresh.isEmpty() || fresh.first().seq == last + 1) fresh else missing(last)
-        val all = now.events + joined
+        val follows = joined.isEmpty() || joined.first().seq == last + 1
+        val all = if (follows) now.events + joined else joined
         val kept = all.takeLast(MAX_EVENTS)
         state.value = now.copy(
             events = kept,
-            atStart = now.atStart && kept.size == all.size,
-            runs = withRuns(now.runs, events + joined),
-            firstEventCommand = now.firstEventCommand ?: all.firstOrNull()?.command,
+            atStart = follows && now.atStart && kept.size == all.size,
+            runs = if (follows) withRuns(now.runs, events + joined) else reads.runs(),
+            firstEventCommand = now.firstEventCommand ?: if (follows) all.firstOrNull()?.command else reads.after(0, 1).firstOrNull()?.command,
         )
     }
 
-    // Every event after [last], from the store, a page at a time.
+    // The events after [last], from the store, a page at a time from the newest back, at most a window's: what a window
+    // after the gap can hold.
     private suspend fun missing(last: Long): List<EventSummary> {
-        val read = mutableListOf<EventSummary>()
-        do {
-            val page = reads.after(read.lastOrNull()?.seq ?: last, PAGE)
-            read += page
-        } while (page.size == PAGE)
-        return read
+        val read = ArrayDeque<EventSummary>()
+        var before = Long.MAX_VALUE
+        while (read.size < MAX_EVENTS) {
+            val page = reads.before(before, PAGE)
+            val after = page.filter { it.seq > last }
+            read.addAll(0, after)
+            if (after.size < page.size || page.size < PAGE) break
+            before = page.first().seq
+        }
+        return read.toList()
     }
 
     private fun withRuns(runs: List<EventSummary>, events: List<EventSummary>): List<EventSummary> =

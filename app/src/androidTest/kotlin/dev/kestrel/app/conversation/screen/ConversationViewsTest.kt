@@ -106,7 +106,7 @@ class ConversationViewsTest {
             CompositionLocalProvider(LocalScreenVisit provides visit.value) {
                 MaterialTheme {
                     ConversationScreen(ui.value, words, { words = it }, setupNeeded, total, choices, focus, actions) { modifier ->
-                        TranscriptList(items, zone, transcriptActions, { card -> CardRow(card, onReply = { focus.requestFocus() }, actions = actions) }, modifier)
+                        TranscriptList(items, atConversationEnd = true, zone, transcriptActions, { card -> CardRow(card, onReply = { focus.requestFocus() }, actions = actions) }, {}, modifier)
                     }
                 }
             }
@@ -118,10 +118,10 @@ class ConversationViewsTest {
         val at = ZonedDateTime.of(2026, 11, 20, 18, 4, 0, 0, zone).toInstant().toEpochMilli()
         val items = listOf(
             TranscriptItem.OwnerWords("1", OwnerLine.COMMAND, "Read my latest SMS", InputChannel.TEXT, at),
-            TranscriptItem.KestrelWords("2", "Which one?", asked = true),
+            TranscriptItem.KestrelQuestion("2", "Which one?"),
             TranscriptItem.OwnerWords("3", OwnerLine.ANSWER, "The newest", InputChannel.VOICE),
             TranscriptItem.Checklist("checklist/1", listOf(ChecklistRow("Open Messages", ItemState.DONE)), done = 1),
-            TranscriptItem.Answer("4", "Mila wrote: **Ambar** at 8."),
+            TranscriptItem.Answer("4", MarkdownText.of("Mila wrote: **Ambar** at 8.")),
             TranscriptItem.Footer("footer/1", "GPT-6 Luna · 2 steps · 4.0 s · 0.60 credits"),
             TranscriptItem.Ended("ended", at + 60_000),
         )
@@ -176,7 +176,7 @@ class ConversationViewsTest {
             },
             nearEnd = {}, screenshot = { _, _ -> null }, shown = {}, nowWall = { 0L },
         )
-        compose.setContent { MaterialTheme { TranscriptList(items.value, zone, paging, {}, Modifier.fillMaxSize()) } }
+        compose.setContent { MaterialTheme { TranscriptList(items.value, atConversationEnd = true, zone, paging, {}, {}, Modifier.fillMaxSize()) } }
         compose.waitForIdle()
 
         // The precondition, so that the test never passes without its scroll: the list follows its newest item, and none
@@ -194,6 +194,33 @@ class ConversationViewsTest {
 
         compose.onNodeWithText("Note 100").assertIsDisplayed()
         assertEquals(1, asked)
+    }
+
+    // Plan 8B: when the last page after the window arrives while the owner is at its "later" marker, the item that he was
+    // reading stays where it is, and the list does not jump to the conversation's end (review I1 of Task 8).
+    @Test
+    fun theLastPageAfterTheWindowKeepsTheItemThatTheOwnerWasReading() {
+        fun notes(range: IntRange) = range.map { TranscriptItem.Note("note/$it", "Note $it") }
+        val first = notes(0..59) + TranscriptItem.Edge(TranscriptItems.EDGE_AFTER)
+        val items = mutableStateOf<List<TranscriptItem>>(first)
+        val atEnd = mutableStateOf(false)
+        var asked = 0
+        val paging = TranscriptActions(
+            toggle = {}, copy = {}, openLink = {}, nearStart = {}, nearEnd = { asked++ }, screenshot = { _, _ -> null }, shown = {}, nowWall = { 0L },
+        )
+        compose.setContent { MaterialTheme { TranscriptList(items.value, atEnd.value, zone, paging, {}, {}, Modifier.fillMaxSize()) } }
+        compose.onNodeWithTag(TRANSCRIPT_TAG).performScrollToIndex(first.lastIndex)
+        compose.waitUntil(5_000) { asked == 1 }
+        compose.onNodeWithText("Note 59").assertIsDisplayed()
+
+        compose.runOnIdle {
+            items.value = notes(0..159)
+            atEnd.value = true
+        }
+        compose.waitForIdle()
+
+        compose.onNodeWithText("Note 59").assertIsDisplayed()
+        assertTrue(compose.onAllNodesWithText("Note 159").fetchSemanticsNodes().isEmpty())
     }
 
     // Spec 22.2.6: the top bar's picker shows the conversation's choice and offers Auto and each profile's models.

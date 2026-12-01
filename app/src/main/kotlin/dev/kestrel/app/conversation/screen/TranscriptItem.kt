@@ -2,6 +2,8 @@ package dev.kestrel.app.conversation.screen
 
 import dev.kestrel.agent.goal.ItemState
 import dev.kestrel.app.conversation.OwnerCard
+import dev.kestrel.app.conversation.markdown.Block
+import dev.kestrel.app.conversation.markdown.MarkdownBlocks
 import dev.kestrel.conversation.model.InputChannel
 
 /** The owner's kinds of line in a transcript. */
@@ -10,6 +12,26 @@ internal enum class OwnerLine { COMMAND, ANSWER, STEERING, TOO_LATE, CONTINUE }
 /** One item of a goal's checklist on the screen. toString prints no words. */
 internal data class ChecklistRow(val text: String, val state: ItemState) {
     override fun toString(): String = "ChecklistRow(text=${text.length} chars, state=$state)"
+}
+
+/**
+ * Words drawn as Markdown (spec 22.2.5; plan 8B): the [text], at most [Chunks.CHARS] characters, so that no Markdown item
+ * is larger than a chunk, and its [blocks], which [of] parses once, where the items are built, off the main thread. Two
+ * are equal when their texts are. toString prints no words.
+ */
+internal class MarkdownText private constructor(val text: String, val blocks: List<Block>) {
+    override fun equals(other: Any?): Boolean = other is MarkdownText && other.text == text
+
+    override fun hashCode(): Int = text.hashCode()
+
+    override fun toString(): String = "MarkdownText(text=${text.length} chars, blocks=${blocks.size})"
+
+    companion object {
+        fun of(text: String): MarkdownText {
+            require(text.length <= Chunks.CHARS) { "A Markdown item is no larger than a chunk" }
+            return MarkdownText(text, MarkdownBlocks.parse(text))
+        }
+    }
 }
 
 /** How a step row stands (spec 22.2.1): how its call ended, or that it still waits for its model or acts. */
@@ -36,14 +58,19 @@ internal sealed interface TranscriptItem {
         override fun toString(): String = "OwnerWords(key=$key, kind=$kind, text=${text.length} chars)"
     }
 
-    /** Kestrel's words, drawn as Markdown, or its question ([asked]), drawn as plain text. */
-    data class KestrelWords(override val key: String, val text: String, val asked: Boolean) : TranscriptItem {
-        override fun toString(): String = "KestrelWords(key=$key, text=${text.length} chars, asked=$asked)"
+    /** Kestrel's words, drawn as Markdown (spec 22.2.5). */
+    data class KestrelWords(override val key: String, val words: MarkdownText) : TranscriptItem {
+        override fun toString(): String = "KestrelWords(key=$key, words=$words)"
+    }
+
+    /** Kestrel's question, drawn as plain text without the model's Markdown marks, as its card and its speech give it. */
+    data class KestrelQuestion(override val key: String, val text: String) : TranscriptItem {
+        override fun toString(): String = "KestrelQuestion(key=$key, text=${text.length} chars)"
     }
 
     /** A command's final answer, drawn as Markdown (spec 22.2.5). */
-    data class Answer(override val key: String, val text: String) : TranscriptItem {
-        override fun toString(): String = "Answer(key=$key, text=${text.length} chars)"
+    data class Answer(override val key: String, val words: MarkdownText) : TranscriptItem {
+        override fun toString(): String = "Answer(key=$key, words=$words)"
     }
 
     /** A note in the record. */
@@ -64,7 +91,10 @@ internal sealed interface TranscriptItem {
         override fun toString(): String = "RunHeading(key=$key)"
     }
 
-    /** A line of its own: a pinned model that fell back, or a part of the transcript that cannot be read. */
+    /**
+     * A line of its own: a pinned model that fell back, a run that was interrupted, or a part of the transcript that cannot
+     * be read.
+     */
     data class Notice(override val key: String, val text: String) : TranscriptItem {
         override fun toString(): String = "Notice(key=$key)"
     }
@@ -106,11 +136,14 @@ internal sealed interface TranscriptItem {
     }
 
     /** The model's text beside a call, drawn as Markdown (spec 22.2.5). */
-    data class ModelText(override val key: String, val text: String) : TranscriptItem {
-        override fun toString(): String = "ModelText(key=$key, text=${text.length} chars)"
+    data class ModelText(override val key: String, val words: MarkdownText) : TranscriptItem {
+        override fun toString(): String = "ModelText(key=$key, words=$words)"
     }
 
-    /** A sentence inside an expanded row: "Call 1 of 2", "Screenshot sent", "Loading…", a bound's sentence. */
+    /**
+     * A sentence inside an expanded row: "Call 1 of 2", "Screenshot sent", "Loading…", a bound's sentence, or that its
+     * details could not be read.
+     */
     data class Detail(override val key: String, val text: String) : TranscriptItem {
         override fun toString(): String = "Detail(key=$key)"
     }

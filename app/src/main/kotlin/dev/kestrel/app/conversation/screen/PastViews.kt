@@ -21,7 +21,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -64,14 +63,14 @@ internal class PastActions(
  * dialog that drops a touch that passed through another app's window (design 12.2). Back goes from the transcript to the
  * list, and from the list back to the conversation. [openCard] draws the open question's card under each page's title, as
  * the conversation does, because the card desk gives the card to the screen while it is in front (review N6). A
- * transcript's page draws its events as the conversation screen does (plan 8B), in a transcript that [openTranscript]
- * opens and the page closes when it goes.
+ * transcript's page draws its events as the conversation screen does (plan 8B), from [page], which the screen's model
+ * reads and keeps across configuration changes.
  */
 @Composable
 internal fun PastPages(
     state: PastPagesState,
     past: PastConversations,
-    openTranscript: (ConversationId) -> OpenTranscript,
+    page: PastPage?,
     host: TranscriptHost,
     zone: ZoneId,
     nowWall: () -> Long,
@@ -91,7 +90,7 @@ internal fun PastPages(
         PastListPage(past, state, actions.query, notice, openCard, onOpen = actions.open, onDelete = actions.askDelete, onBack = actions.back)
     } else {
         PastTranscriptPage(
-            past, shown, openTranscript, host, zone, nowWall, notice, openCard,
+            page, host, zone, nowWall, notice, openCard,
             deletable = state.deletable(shown),
             onContinue = { actions.continueConversation(shown) },
             onDelete = { actions.askDelete(shown) },
@@ -190,11 +189,10 @@ private fun PastRowCard(row: PastRow, deletable: Boolean, onOpen: (ConversationI
     }
 }
 
+// A past conversation's page, as [page] says: its body is read, it is gone, or it is shown with its transcript.
 @Composable
 private fun PastTranscriptPage(
-    past: PastConversations,
-    id: ConversationId,
-    openTranscript: (ConversationId) -> OpenTranscript,
+    page: PastPage?,
     host: TranscriptHost,
     zone: ZoneId,
     nowWall: () -> Long,
@@ -205,23 +203,19 @@ private fun PastTranscriptPage(
     onDelete: () -> Unit,
     onBack: () -> Unit,
 ) {
-    var transcript by remember(id) { mutableStateOf<Loaded<PastTranscript?>>(Loaded.Waiting) }
-    LaunchedEffect(id) { transcript = Loaded.Done(past.transcript(id)) }
-    val open = remember(id) { openTranscript(id) }
-    DisposableEffect(open) { onDispose { open.close() } }
-    val loaded = transcript
-    val shown = (loaded as? Loaded.Done)?.value
+    val shown = page as? PastPage.Shown
     Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 16.dp)) {
-        TopRow(shown?.date ?: stringResource(R.string.past_title), onBack)
+        TopRow(shown?.transcript?.date ?: stringResource(R.string.past_title), onBack)
         openCard()
         notice?.let { Note(it) }
-        when {
-            loaded is Loaded.Waiting -> Note(R.string.past_loading)
-            shown == null -> Note(R.string.past_gone)
-            else -> {
+        when (page) {
+            null, PastPage.Loading -> Note(R.string.past_loading)
+            PastPage.Gone -> Note(R.string.past_gone)
+            is PastPage.Shown -> {
+                val transcript = page.transcript
                 // The open card is under the page's title, so the transcript draws none; a past conversation runs nothing.
                 TranscriptPane(
-                    open, shown.records, shown.continuedAtWall, shown.endedAtWall, card = null, live = false,
+                    page.open, transcript.records, transcript.continuedAtWall, transcript.endedAtWall, card = null, live = false,
                     zone = zone, nowWall = nowWall, host = host, cardRow = {}, modifier = Modifier.weight(1f).fillMaxWidth(),
                 )
                 Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

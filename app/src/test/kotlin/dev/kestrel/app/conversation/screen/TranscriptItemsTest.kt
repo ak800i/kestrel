@@ -70,9 +70,9 @@ class TranscriptItemsTest {
         call: String = "call-$request-$step", runId: String = run,
     ) = event(EventKind.RESULT_SENT, TurnSummary(request = request, step = step, call = call, tool = tool, status = status, text = "Result (step $step): $words", millis = 300), runId = runId)
 
-    private fun ended(credits: Double, steps: Int, millis: Long, runId: String = run) = event(
+    private fun ended(credits: Double, steps: Int, millis: Long, runId: String = run, end: EndReason = EndReason.FINISHED) = event(
         EventKind.RUN_ENDED,
-        TurnSummary(end = EndReason.FINISHED, steps = steps, millis = millis, credits = credits, inputTokens = 1_000, outputTokens = 50, models = listOf("GPT-6 Luna")),
+        TurnSummary(end = end, steps = steps, millis = millis, credits = credits, inputTokens = 1_000, outputTokens = 50, models = listOf("GPT-6 Luna")),
         runId = runId,
     )
 
@@ -85,6 +85,7 @@ class TranscriptItemsTest {
         events: List<EventSummary>,
         expanded: Set<String> = emptySet(),
         details: Map<Long, EventDetails> = emptyMap(),
+        failed: Set<Long> = emptySet(),
         live: Boolean = false,
         atStart: Boolean = true,
         atEnd: Boolean = true,
@@ -96,7 +97,7 @@ class TranscriptItemsTest {
         screenshots: (String, String) -> Boolean = { _, _ -> false },
     ) = TranscriptSource(
         events, atStart, atEnd, events.filter { it.kind == EventKind.RUN_STARTED || it.kind == EventKind.RUN_ENDED }, records, firstEventCommand,
-        continuedAtWall, endedAtWall, expanded, details, card, live, ZoneId.of("Europe/Belgrade"), screenshots,
+        continuedAtWall, endedAtWall, expanded, details, failed, card, live, ZoneId.of("Europe/Belgrade"), screenshots,
     )
 
     private fun items(source: TranscriptSource) = TranscriptItems.of(source).items
@@ -182,7 +183,7 @@ class TranscriptItemsTest {
     }
 
     // Spec 22.2.2 and 22.9.4: a reply with two calls, and a reply without a usable call that was asked again, each count
-    // their cost once, on their own request; the footer's sum is the responses' sum, as the activity log's is.
+    // their cost once, on their own request.
     @Test
     fun aReplyWithTwoCallsAndAReplyWithoutAUsableCallEachCountTheirCostOnce() {
         val events = listOf(
@@ -200,11 +201,11 @@ class TranscriptItemsTest {
         assertEquals(listOf("0.50 credits", null, "0.30 credits"), steps.map { it.cost })
         assertEquals(listOf(RowStatus.DONE, RowStatus.NOT_RUN, RowStatus.INVALID), steps.map { it.status })
         assertEquals(TranscriptWords.NO_USABLE_CALL, steps.last().text)
-        assertTrue((items.last() as TranscriptItem.Footer).text.endsWith(TranscriptWords.cost(CostUnit.CREDITS, 0.5 + 0.3, 0, estimated = false)))
     }
 
     // Spec 22.2.4: while a step waits for its model, its row says so with when it was sent, from which the screen counts
-    // its seconds; while it acts, it names the action; a past conversation's row whose run never ended counts nothing.
+    // its seconds, and its description says it once; while it acts, it names the action. A request that got no response
+    // is a failed row once its run cannot work any more, as in a past conversation.
     @Test
     fun aLiveStepWaitsForItsModelFromWhenItWasSentAndThenActs() {
         val waiting = listOf(request(), started(), sent(1, 1, at = 10_000))
@@ -215,8 +216,33 @@ class TranscriptItemsTest {
         val past = items(source(waiting, live = false)).rows().single()
 
         assertEquals(Triple(TranscriptWords.WAITING, RowStatus.WAITING, 10_000L), Triple(row.text, row.status, row.waitingSince))
+        assertEquals("Step 1, ${TranscriptWords.WAITING}, expand", row.description)
         assertEquals("tap" to RowStatus.RUNNING, running.text to running.status)
-        assertEquals(RowStatus.CANCELLED to null, past.status to past.waitingSince)
+        assertEquals(Triple(TranscriptWords.NO_RESPONSE, RowStatus.FAILED, null), Triple(past.text, past.status, past.waitingSince))
+    }
+
+    // Plan 8B: a run that the end of Kestrel's process cut has an interrupted end: in the open conversation it no longer
+    // waits, its request without a response is a failed row, the transcript says where it was interrupted, and its known
+    // cost counts in the footer; the resumed run is a run of its own.
+    @Test
+    fun aRunThatARestartInterruptedSaysSoAndNoLongerWaits() {
+        val resumed = "7".repeat(32)
+        val events = listOf(
+            request(), started(), sent(1, 1), response(1, listOf("tap"), credits = 0.4), result(1, 1, "tap"), sent(2, 2, at = 5_000),
+            ended(0.4, 1, 2_100, end = EndReason.INTERRUPTED),
+            started(cause = RunCause.RESUME_RESTART, runId = resumed), sent(1, 1, resumed), response(1, listOf("tap"), credits = 0.3, runId = resumed),
+            result(1, 1, "tap", runId = resumed), kestrel(KestrelLineKind.ANSWER, "Done."), ended(0.3, 1, 1_000, resumed),
+        )
+
+        val items = items(source(events, live = true))
+        val steps = items.rows().filter { it.step != null }
+
+        assertEquals(listOf(RowStatus.DONE, RowStatus.FAILED, RowStatus.DONE), steps.map { it.status })
+        assertEquals(TranscriptWords.NO_RESPONSE, steps[1].text)
+        assertTrue(steps.none { it.waitingSince != null })
+        val notice = items.indexOfFirst { it is TranscriptItem.Notice && it.text == TranscriptWords.INTERRUPTED }
+        assertTrue(items[notice + 1] is TranscriptItem.RunHeading)
+        assertTrue((items.last() as TranscriptItem.Footer).text.endsWith(TranscriptWords.cost(CostUnit.CREDITS, 0.4 + 0.3, 0, estimated = false)))
     }
 
     // Plan 8B: a step row's key is its step's own, its run and its request, so that it keeps its key and its expanded
@@ -260,8 +286,24 @@ class TranscriptItemsTest {
         val atEnd = TranscriptItems.of(source(events, card = card))
         val reading = TranscriptItems.of(source(events, card = card, atEnd = false))
 
-        assertTrue(atEnd.cardShown && atEnd.items.last() == TranscriptItem.Card("card/4", card))
-        assertTrue(!reading.cardShown && reading.items.none { it is TranscriptItem.Card })
+        assertTrue(atEnd.cardListed && atEnd.items.last() == TranscriptItem.Card("card/4", card))
+        assertTrue(TranscriptItems.isCardKey(atEnd.items.last().key))
+        assertTrue(!reading.cardListed && reading.items.none { it is TranscriptItem.Card })
+    }
+
+    // Plan 8B: a row that the owner expanded inside a fold that is collapsed builds no expansion, so it reads no details.
+    @Test
+    fun aRowExpandedInsideACollapsedFoldReadsNothing() {
+        val events = mutableListOf(request(), started())
+        for (step in 1..3) events += listOf(sent(step, step), response(step, listOf("scroll")), result(step, step, "scroll", words = "scrolled down."))
+        val row = "$run/r2/0"
+
+        val folded = TranscriptItems.of(source(events, expanded = setOf(row)))
+        val open = TranscriptItems.of(source(events, expanded = setOf(row, "fold/$run/r1/0")))
+
+        assertTrue(folded.seqs(listOf(row)).isEmpty())
+        assertTrue(folded.items.none { it is TranscriptItem.Detail })
+        assertEquals(events.subList(5, 8).map { it.seq }.toSet(), open.seqs(listOf(row)))
     }
 
     // Spec 22.2.1: a cancelled step, and a request that got no response, each say so.
@@ -303,9 +345,9 @@ class TranscriptItemsTest {
         val page = TranscriptItems.of(source(listOf(request(), started(), request, reply, decided, done), expanded = setOf(row), details = details))
         val blocks = page.items.filterIsInstance<TranscriptItem.Block>().associateBy { it.key }
 
-        assertTrue(page.wanted.isEmpty())
+        assertTrue(page.items.none { it is TranscriptItem.Detail && it.text == TranscriptWords.LOADING })
         assertTrue(blocks.getValue("$row/arguments").copy!!.contains("\"label\": \"Send\""))
-        assertTrue(page.items.any { it is TranscriptItem.ModelText && it.text == "I'll **send** it." })
+        assertTrue(page.items.any { it is TranscriptItem.ModelText && it.words.text == "I'll **send** it." && it.words.blocks.isNotEmpty() })
         assertTrue(page.items.any { it is TranscriptItem.Detail && it.text == TranscriptTexts.HIDDEN })
         assertTrue(page.items.rows().any { it.key == "$row/thinking" && it.text == TranscriptWords.THINKING && !it.expanded })
         assertTrue(blocks.getValue("$row/decision").copy!!.contains("Send it to Mila?"))
@@ -318,10 +360,10 @@ class TranscriptItemsTest {
         assertTrue(page.items.any { it is TranscriptItem.Decision && it.text == TranscriptWords.decision(DecisionKind.CONFIRM, DecisionAnswer.YES) })
     }
 
-    // Spec 22.2.3 and 22.2.4: details that the cache does not hold yet are wanted, and details that the bound removed or cut
-    // say so with their sentences.
+    // Spec 22.2.3 and 22.2.4: details that the cache does not hold yet say "Loading…", details that the bound removed or cut
+    // say so with their sentences, and details whose read failed say that instead of "Loading…".
     @Test
-    fun detailsNotReadYetAreWantedAndTheBoundsSayTheirSentences() {
+    fun detailsNotReadYetAreLoadingAndTheBoundsAndAFailedReadSayTheirSentences() {
         val request = sent(1, 1)
         val reply = response(1, listOf("tap"))
         val done = result(1, 1, "tap")
@@ -333,12 +375,15 @@ class TranscriptItemsTest {
 
         val waiting = TranscriptItems.of(source(events, expanded = setOf(row)))
         val bounded = TranscriptItems.of(source(events, expanded = setOf(row), details = mapOf(request.seq to EventDetails.Gone, reply.seq to readable(cut, cut = 12), done.seq to EventDetails.Removed)))
+        val failed = TranscriptItems.of(source(events, expanded = setOf(row), failed = setOf(request.seq, reply.seq, done.seq)))
 
-        assertEquals(setOf(request.seq, reply.seq, done.seq), waiting.wanted)
+        assertEquals(setOf(request.seq, reply.seq, done.seq), waiting.seqs(listOf(row)))
         assertTrue(waiting.items.any { it is TranscriptItem.Detail && it.text == TranscriptWords.LOADING })
         val sentences = bounded.items.filterIsInstance<TranscriptItem.Detail>().map { it.text }
         assertTrue(sentences.containsAll(listOf(TranscriptWords.GONE, TranscriptTexts.cut(12), TranscriptTexts.REMOVED)))
-        assertTrue(bounded.wanted.isEmpty())
+        assertTrue(sentences.none { it == TranscriptWords.LOADING })
+        val unread = failed.items.filterIsInstance<TranscriptItem.Detail>().map { it.text }
+        assertTrue(TranscriptWords.READ_FAILED in unread && TranscriptWords.LOADING !in unread)
     }
 
     // Spec 22.2.1: the checklist stands where the model first set it, and a pinned model that fell back says so once.
@@ -401,7 +446,7 @@ class TranscriptItemsTest {
         val items = items(source(emptyList(), records = listOf(record), firstEventCommand = null))
 
         assertEquals(
-            listOf("OwnerWords", "LeftOut", "KestrelWords", "OwnerWords", "KestrelWords", "OwnerWords", "OwnerWords", "OwnerWords", "Note", "Checklist", "Answer"),
+            listOf("OwnerWords", "LeftOut", "KestrelQuestion", "OwnerWords", "KestrelWords", "OwnerWords", "OwnerWords", "OwnerWords", "Note", "Checklist", "Answer"),
             items.map { it::class.simpleName },
         )
         assertEquals(
@@ -425,18 +470,31 @@ class TranscriptItemsTest {
         assertEquals(TranscriptItem.Ended("ended", 9_000), items.last())
     }
 
-    // Spec 22.2.4: the edges where more pages are; the open question's card is the list's last item, inline, at its end only.
+    // Spec 22.2.4: the edges where more pages are begin and end the list.
     @Test
-    fun theEdgesAndTheInlineCardEndTheList() {
-        val card = OwnerCard(4, "Which one?", listOf(CardChoice.Yes, CardChoice.No), question = 4, kind = QuestionKind.YES_NO)
-        val events = listOf(request(), kestrel(KestrelLineKind.ASKED, "Which one?"))
+    fun theEdgesBeginAndEndTheList() {
+        val events = listOf(request(), kestrel(KestrelLineKind.SAID, "On it."))
 
-        val middle = items(source(events, atStart = false, atEnd = false, card = card))
-        val end = items(source(events, card = card))
+        val middle = items(source(events, atStart = false, atEnd = false))
 
-        assertEquals("edge/before" to "edge/after", middle.first().key to middle.last().key)
-        assertFalse(middle.any { it is TranscriptItem.Card })
-        assertEquals(TranscriptItem.Card("card/4", card), end.last())
+        assertEquals(TranscriptItems.EDGE_BEFORE to TranscriptItems.EDGE_AFTER, middle.first().key to middle.last().key)
+    }
+
+    // Spec 22.2.5; plan 8B: Kestrel's words and answers are parsed as Markdown where the items are built, a longer text than
+    // a chunk is drawn as plain chunks, and Kestrel's question shows without the model's marks, as its card does.
+    @Test
+    fun wordsAreParsedWhereTheItemsAreBuiltWithinAChunkAndQuestionsHaveNoMarks() {
+        val long = "word ".repeat(Chunks.CHARS / 5 + 10)
+        val events = listOf(request(), kestrel(KestrelLineKind.ASKED, "Send **it** to `Mila`?"), kestrel(KestrelLineKind.SAID, "**On it.**"), kestrel(KestrelLineKind.SAID, long))
+
+        val items = items(source(events, records = listOf(record(1).copy(answer = long)), firstEventCommand = 2))
+
+        assertEquals("Send it to Mila?", items.filterIsInstance<TranscriptItem.KestrelQuestion>().single().text)
+        assertTrue(items.filterIsInstance<TranscriptItem.KestrelWords>().single().words.blocks.isNotEmpty())
+        val chunks = items.filterIsInstance<TranscriptItem.Chunk>()
+        assertTrue(chunks.none { it.mono } && chunks.all { it.text.length <= Chunks.CHARS })
+        assertEquals(listOf("record/1/answer", "${events.last().seq}"), chunks.map { it.key.substringBeforeLast('/') }.distinct())
+        assertTrue(items.none { it is TranscriptItem.Answer })
     }
 
     // Spec 22.2.6 and 10.6: the conversation's total adds each run's cost in its own unit, with the steps.

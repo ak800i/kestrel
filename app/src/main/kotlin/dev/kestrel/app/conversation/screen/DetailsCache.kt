@@ -3,6 +3,7 @@ package dev.kestrel.app.conversation.screen
 import dev.kestrel.agent.transcript.TurnEvent
 import dev.kestrel.conversation.transcript.EventDetails
 import dev.kestrel.conversation.transcript.TranscriptEvent
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -12,15 +13,25 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
 /**
+ * What the cache holds for the items (plan 8B): the [details] that it read by `seq`, and the events whose read [failed],
+ * whose rows say so. toString prints only counts.
+ */
+internal data class HeldDetails(val details: Map<Long, EventDetails> = emptyMap(), val failed: Set<Long> = emptySet()) {
+    override fun toString(): String = "HeldDetails(details=${details.size}, failed=${failed.size})"
+}
+
+/**
  * The details of a transcript's expanded rows (spec 22.2.4; plan 8B): [read] reads, decrypts and inflates an event's
  * details only when an expanded row on the screen reads them, on [background], never on the caller's thread, and the
  * cache keeps at most [MAX_EVENTS] events or [MAX_TEXT_BYTES] of their text, the least recently used going first, except
- * the details of the rows on the screen, which it keeps while they are there. [details] is what the items read. Any thread
- * may call [show].
+ * the details of the rows on the screen, which it keeps while they are there. A read that fails is reported to [report]
+ * by its class, and its row says so instead of "Loading…"; it is read again once its row has left the screen and comes
+ * back, as when the owner collapses it and expands it again. [held] is what the items read. Any thread may call [show].
  */
 internal class DetailsCache(
     private val read: suspend (Long) -> EventDetails,
     private val scope: CoroutineScope,
+    private val report: (String, Throwable) -> Unit,
     private val background: CoroutineDispatcher = Dispatchers.Default,
 ) {
     private class Entry(val details: EventDetails, val bytes: Long)
@@ -30,31 +41,46 @@ internal class DetailsCache(
     // In the order of their use, the least recently used first.
     private val entries = LinkedHashMap<Long, Entry>(MAX_EVENTS, LOAD_FACTOR, true)
     private val loading = mutableSetOf<Long>()
+    private val failed = mutableSetOf<Long>()
     private var shown = emptySet<Long>()
     private var bytes = 0L
-    private val state = MutableStateFlow<Map<Long, EventDetails>>(emptyMap())
+    private val state = MutableStateFlow(HeldDetails())
 
-    val details: StateFlow<Map<Long, EventDetails>> = state.asStateFlow()
+    val held: StateFlow<HeldDetails> = state.asStateFlow()
 
     /**
      * The rows on the screen read [seqs]: those that the cache holds are used now and kept while they are on the screen,
-     * and the others are read.
+     * and the others are read, except those whose read failed while their rows stayed on the screen.
      */
     fun show(seqs: Set<Long>) {
         val missing = synchronized(lock) {
             shown = seqs
+            failed.retainAll(seqs)
             seqs.forEach { entries[it] }
             trim()
-            seqs.filter { it !in entries && loading.add(it) }
+            seqs.filter { it !in entries && it !in failed && loading.add(it) }
         }
-        for (seq in missing) {
-            scope.launch(background) {
-                val details = read(seq)
-                synchronized(lock) {
-                    loading -= seq
-                    put(seq, details)
-                }
+        for (seq in missing) scope.launch(background) { load(seq) }
+    }
+
+    private suspend fun load(seq: Long) {
+        val details = try {
+            read(seq)
+        } catch (e: CancellationException) {
+            synchronized(lock) { loading -= seq }
+            throw e
+        } catch (e: Exception) {
+            report("Reading a transcript's details", e)
+            synchronized(lock) {
+                loading -= seq
+                failed += seq
+                publish()
             }
+            return
+        }
+        synchronized(lock) {
+            loading -= seq
+            put(seq, details)
         }
     }
 
@@ -73,10 +99,14 @@ internal class DetailsCache(
             bytes -= eldest.value.bytes
             entries.remove(eldest.key)
         }
-        state.value = entries.mapValues { it.value.details }
+        publish()
     }
 
-    override fun toString(): String = "DetailsCache(events=${entries.size}, bytes=$bytes)"
+    private fun publish() {
+        state.value = HeldDetails(entries.mapValues { it.value.details }, failed.toSet())
+    }
+
+    override fun toString(): String = "DetailsCache(events=${entries.size}, bytes=$bytes, failed=${failed.size})"
 
     companion object {
         const val MAX_EVENTS = 16

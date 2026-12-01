@@ -10,7 +10,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -19,6 +19,8 @@ import dev.kestrel.agent.prompt.SystemPrompt
 import dev.kestrel.agent.tools.Tools
 import dev.kestrel.app.R
 import dev.kestrel.app.conversation.screen.Chunks
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 
@@ -37,18 +39,24 @@ internal object ModelBriefing {
     private val PRETTY = Json { prettyPrint = true }
 }
 
-/** "What Kestrel tells the model", in chunks of [Chunks], as the datamarking switch stands now. */
+/**
+ * "What Kestrel tells the model", in chunks of [Chunks], as the datamarking switch stands now; the text, which holds every
+ * tool's JSON, is built and cut off the main thread.
+ */
 @Composable
 internal fun ModelBriefingPage(data: SettingsData, onBack: () -> Unit) {
     val advanced by data.advanced.collectAsState(initial = null)
     val marking = advanced?.marking
-    val chunks = remember(marking) { marking?.let { Chunks.of(ModelBriefing.text(it)) } }
+    val chunks by produceState<List<String>?>(null, marking) {
+        value = marking?.let { marked -> withContext(Dispatchers.Default) { Chunks.of(ModelBriefing.text(marked)) } }
+    }
+    val shown = chunks
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp)) {
         item { PageHeader(stringResource(R.string.about_briefing), onBack) }
-        if (chunks == null) {
+        if (shown == null) {
             item { Text(stringResource(R.string.about_reading)) }
         } else {
-            items(chunks) { Text(it, Modifier.padding(vertical = 4.dp), fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall) }
+            items(shown) { Text(it, Modifier.padding(vertical = 4.dp), fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall) }
         }
     }
 }

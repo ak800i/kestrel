@@ -31,6 +31,20 @@ internal data class PastTranscript(
 }
 
 /**
+ * A past conversation's page as the screen's model holds it (plan 8B): its body is being read, it is gone, or it is
+ * [Shown] with its [Shown.transcript] and the window and cache of its events ([Shown.open]).
+ */
+internal sealed interface PastPage {
+    data object Loading : PastPage
+
+    data object Gone : PastPage
+
+    class Shown(val transcript: PastTranscript, val open: OpenTranscript) : PastPage {
+        override fun toString(): String = "Shown($transcript)"
+    }
+}
+
+/**
  * What the list shows (design 9.5 of sub-project 7): its rows; or that the index of past conversations cannot be read now,
  * which the store tries again by itself later; or that the archive failed, which was reported.
  */

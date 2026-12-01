@@ -12,22 +12,34 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
 
 /** The window of pages over a conversation's transcript (spec 22.2.4; plan 8B). */
 class TranscriptPagerTest {
     private class Reads(count: Int) : TranscriptReads {
         val events = (1..count).map { summary(it.toLong()) }.toMutableList()
         var reads = 0
+
+        // The next [failing] reads throw, as a damaged or full database's would.
+        var failing = 0
         val arrivals = MutableSharedFlow<List<EventSummary>>()
 
         override suspend fun after(afterSeq: Long, limit: Int): List<EventSummary> {
-            reads++
+            read()
             return events.filter { it.seq > afterSeq }.take(limit)
         }
 
         override suspend fun before(beforeSeq: Long, limit: Int): List<EventSummary> {
-            reads++
+            read()
             return events.filter { it.seq < beforeSeq }.takeLast(limit)
+        }
+
+        private fun read() {
+            reads++
+            if (failing > 0) {
+                failing--
+                throw IOException("the disk failed")
+            }
         }
 
         override suspend fun runs(): List<EventSummary> = events.filter { it.kind == EventKind.RUN_STARTED || it.kind == EventKind.RUN_ENDED }
@@ -35,11 +47,10 @@ class TranscriptPagerTest {
         override val appended: Flow<List<EventSummary>> = arrivals
     }
 
+    private val failures = mutableListOf<String>()
+
     private fun TestScope.pager(reads: Reads): TranscriptPager =
-        TranscriptPager(reads, backgroundScope, StandardTestDispatcher(testScheduler)).also {
-            it.start()
-            testScheduler.runCurrent()
-        }
+        TranscriptPager(reads, backgroundScope, { what, _ -> failures += what }, StandardTestDispatcher(testScheduler)).also { testScheduler.runCurrent() }
 
     private fun TestScope.repeatSettled(times: Int, change: () -> Unit) = repeat(times) {
         change()
@@ -103,6 +114,50 @@ class TranscriptPagerTest {
         assertEquals(251L, fromMemory)
         assertEquals(before, readsAfterMemory)
         assertEquals((151L..255L).toList(), pager.window.value.events.map { it.seq })
+    }
+
+    // Plan 8B: a gap longer than the window is read from the newest back, never more than the window holds, and the
+    // window then holds the newest events alone, with every run.
+    @Test
+    fun aGapLongerThanTheWindowReadsOnlyTheNewestWindow() = runTest {
+        val reads = Reads(250)
+        val pager = pager(reads)
+        val before = reads.reads
+
+        reads.events += (251L..2_000L).map { summary(it) }
+        reads.events += summary(2_001, EventKind.RUN_ENDED)
+        reads.arrivals.emit(listOf(summary(2_001, EventKind.RUN_ENDED)))
+        testScheduler.runCurrent()
+
+        val window = pager.window.value
+        assertEquals((1_502L..2_001L).toList(), window.events.map { it.seq })
+        assertEquals(TranscriptPager.MAX_EVENTS / TranscriptPager.PAGE, reads.reads - before)
+        assertTrue(window.atEnd && !window.atStart)
+        assertEquals(2_001L, window.runs.last().seq)
+    }
+
+    // Plan 8B: a read that fails is reported by its class and crashes nothing: a failed first read says so and is tried
+    // again with the next events, and a failed page leaves the window as it was until the list asks again.
+    @Test
+    fun aReadThatFailsKeepsTheWindowAndIsTriedAgain() = runTest {
+        val reads = Reads(1_000).apply { failing = 1 }
+        val pager = pager(reads)
+        assertTrue(pager.window.value.failed && !pager.window.value.loaded)
+
+        reads.events += summary(1_001)
+        reads.arrivals.emit(listOf(summary(1_001)))
+        testScheduler.runCurrent()
+        val opened = pager.window.value
+        reads.failing = 1
+        repeatSettled(1) { pager.nearStart() }
+        val kept = pager.window.value
+        repeatSettled(1) { pager.nearStart() }
+
+        assertTrue(opened.loaded && !opened.failed)
+        assertEquals((902L..1_001L).toList(), opened.events.map { it.seq })
+        assertEquals(opened, kept)
+        assertEquals((802L..1_001L).toList(), pager.window.value.events.map { it.seq })
+        assertEquals(listOf("Reading a transcript", "Reading a transcript"), failures)
     }
 
     // While the owner reads older pages, the newest events wait in the store; the runs' ends, which the footers and the

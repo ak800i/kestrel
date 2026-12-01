@@ -18,6 +18,8 @@ import java.util.Locale
 internal object TranscriptWords {
     const val INPUT = "What the model got first"
     const val WAITING = "Waiting for the model"
+    const val NO_RESPONSE = "The model did not answer"
+    const val INTERRUPTED = "This run was interrupted here."
     const val NO_USABLE_CALL = "The model's reply had no usable call; asked again"
     const val FELL_BACK = "The model that you chose for this conversation can't be used now, so Kestrel used Auto."
     const val SENT = "What the model sent"
@@ -34,6 +36,8 @@ internal object TranscriptWords {
     const val LOADING = "Loading…"
     const val UNREADABLE = "The details of this step can't be read."
     const val GONE = "This step is no longer kept."
+    const val READ_FAILED = "Kestrel couldn't read the details of this step. Collapse it and expand it again to try again."
+    const val TRANSCRIPT_FAILED = "Kestrel couldn't read this conversation's transcript."
     const val UNREADABLE_ROW = "This part of the transcript can't be read."
     const val EARLIER = "Loading earlier steps…"
     const val LATER = "Loading later steps…"
@@ -98,9 +102,13 @@ internal object TranscriptWords {
         InputPartKind.FIRST_OBSERVATION -> "The first screen"
     }
 
-    /** A row's description for TalkBack and Voice Access: "Step 4, tapped Send, done, expand". */
+    /**
+     * A row's description for TalkBack and Voice Access: "Step 4, tapped Send, done, expand"; a status that its text already
+     * says is said once ("Waiting for the model, expand").
+     */
     fun described(step: Int?, text: String, status: RowStatus?, expanded: Boolean): String =
-        listOfNotNull(step?.let { "Step $it" }, text, status?.let(::status), if (expanded) "collapse" else "expand").joinToString(", ")
+        listOfNotNull(step?.let { "Step $it" }, text, status?.let(::status)?.takeUnless { it.equals(text, ignoreCase = true) }, if (expanded) "collapse" else "expand")
+            .joinToString(", ")
 
     fun footer(models: List<String>, steps: Int, millis: Long, cost: String): String =
         listOfNotNull(models.takeIf { it.isNotEmpty() }?.joinToString(", then "), steps(steps), time(millis), cost).joinToString(" · ")

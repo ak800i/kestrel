@@ -12,10 +12,13 @@ import dev.kestrel.conversation.engine.ConversationView
 import dev.kestrel.conversation.model.ConversationId
 import dev.kestrel.conversation.model.InputIntent
 import dev.kestrel.providers.chat.Part
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
@@ -87,9 +90,23 @@ internal class ConversationScreenViewModel(private val graph: AppGraph) : ViewMo
      */
     val transcript: StateFlow<OpenTranscript?> = shownTranscript.asStateFlow()
 
+    private val pastShown = MutableStateFlow<PastPage?>(null)
+
+    /**
+     * The past conversation whose page is open, with its transcript, kept across configuration changes as the open
+     * conversation's is (plan 8B): read when its page opens, and closed when the page goes, with its id or with the model.
+     */
+    val pastPage: StateFlow<PastPage?> = pastShown.asStateFlow()
+
     private val picker = MutableStateFlow<List<PickerProfile>>(emptyList())
 
-    /** The models that the picker offers, read again each time it opens (spec 22.2.6). */
+    // The picker's newest read, which each new read replaces; only the main thread starts reads.
+    private var pickerRead: Job? = null
+
+    /**
+     * The models that the picker offers (spec 22.2.6): read when the screen's model starts, whenever the conversation's
+     * choice becomes a pinned model, whose name the top bar shows, and each time the picker opens.
+     */
     val pickerChoices: StateFlow<List<PickerProfile>> = picker.asStateFlow()
 
     /** The wall clock of the conversation's times, which the transcript's seconds count on. */
@@ -103,14 +120,41 @@ internal class ConversationScreenViewModel(private val graph: AppGraph) : ViewMo
                 shownTranscript.value = id?.let(::openTranscript)
             }
         }
+        viewModelScope.launch {
+            pages.map { it?.opened }.distinctUntilChanged().collectLatest(::showPast)
+        }
+        loadPicker()
+        viewModelScope.launch {
+            graph.conversations.view.map { it.model }.distinctUntilChanged().collect { if (it is ModelChoice.Pinned) loadPicker() }
+        }
     }
 
-    /** Conversation [id]'s transcript in a scope of its own, which its caller closes: a past conversation's page opens one. */
-    fun openTranscript(id: ConversationId): OpenTranscript = OpenTranscript(id, graph.conversationTranscript, viewModelScope)
+    // Conversation [id]'s transcript in a scope of its own, which its caller closes.
+    private fun openTranscript(id: ConversationId): OpenTranscript = OpenTranscript(id, graph.conversationTranscript, viewModelScope, graph::report)
 
-    /** Reads the models that the picker offers now. */
+    // The past conversation [id]'s page: its body, and then its transcript, which stays open until the page shows another
+    // conversation or none, or the model ends.
+    private suspend fun showPast(id: ConversationId?) {
+        pastShown.value = id?.let { PastPage.Loading }
+        id ?: return
+        val read = graph.pastConversations.transcript(id)
+        if (read == null) {
+            pastShown.value = PastPage.Gone
+            return
+        }
+        val open = openTranscript(id)
+        try {
+            pastShown.value = PastPage.Shown(read, open)
+            awaitCancellation()
+        } finally {
+            open.close()
+        }
+    }
+
+    /** Reads the models that the picker offers now; a newer read replaces one that has not ended, so none lands late. */
     fun loadPicker() {
-        viewModelScope.launch { picker.value = graph.appModels.choices() }
+        pickerRead?.cancel()
+        pickerRead = viewModelScope.launch { picker.value = graph.appModels.choices() }
     }
 
     /** The picker's choice (spec 22.2.6): it counts from the conversation's next round. */
