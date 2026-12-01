@@ -19,10 +19,11 @@ import dev.kestrel.safety.Vault
 /**
  * The store of customizations of one [context] (main spec 22.3; D38 and D39; plan 8C). Prompts read only approved
  * revisions, through a command's pin ([pin], [pinned]); a candidate is pending until the owner approves it, and its
- * approval is one transaction that checks that the candidate, its fingerprint and the item's approved revision are still
- * what the screen showed ([approve]); "Approve all" is that check for each candidate of one import ([approveAll]); the
- * owner's own edits are approved at once, with the same check of their base ([save]). An always-on instructions file is
- * approved only when the always-on files still fit their budget ([GuidanceText.alwaysOnFits]). Revisions are deleted only
+ * approval is one transaction that checks that the candidate, its path, its fingerprint and the item's approved revision
+ * are still what the screen showed ([approve]); "Approve all" is that check for each candidate of one import
+ * ([approveAll]); the owner's own edits are approved at once, with the same check of their base ([save]). Every change of
+ * what is approved gives an item only a path that no other active item has, and approves an always-on instructions file
+ * only when the always-on files still fit their budget ([GuidanceText.alwaysOnFits]). Revisions are deleted only
  * when a command ends ([commandEnded]), and never one that an open pin names: the store records each pin that it gives,
  * and each item keeps its approved and previous revisions. A row that fails its check is counted and left out.
  */
@@ -58,17 +59,19 @@ class CustomizationStore(
         val read = Decoded(tables)
         val candidate = read.candidate(id) ?: return@read null
         val item = itemOf(read, candidate)
+        val path = item?.path ?: candidate.path
         val base = item?.approved?.let(read::revision)
         val text = text(candidate.bytes)
         CandidateReview(
             candidate = summary(candidate),
+            path = path,
             text = text,
             baseText = base?.let { text(it.content) },
             baseOutdated = base?.id != candidate.base,
             diff = text?.let { LineDiff.of(base?.let { b -> text(b.content) }, it) }.orEmpty(),
             notices = Notices.of(text.orEmpty(), candidate.gate),
-            read = InstructionsFormat.read(candidate.path, candidate.bytes),
-            fits = fits(read, candidate.path, candidate.bytes, item?.id),
+            read = InstructionsFormat.read(path, candidate.bytes),
+            fits = fits(read, path, candidate.bytes, item?.id),
             ref = CandidateRef(candidate.id, candidate.path, candidate.fingerprint, base?.id),
         )
     }
@@ -95,7 +98,7 @@ class CustomizationStore(
             val reason = when {
                 approved?.fingerprint == fingerprint -> SkipReason.APPROVED
                 (file.path to fingerprint) in pending -> SkipReason.PENDING
-                fingerprint in read.ignored(item?.id ?: UsageIds.ofNewPath(file.path)) -> SkipReason.IGNORED
+                fingerprint in read.ignored(item, file.path) -> SkipReason.IGNORED
                 else -> null
             }
             if (reason != null) {
@@ -126,12 +129,14 @@ class CustomizationStore(
         }
     }
 
-    /** "Ignore this version" (spec 22.3.4): its fingerprint is kept for its item or path, and the candidate goes. */
+    /**
+     * "Ignore this version" (spec 22.3.4), when the candidate is still what the screen showed: its fingerprint is kept for
+     * its item, or for its path while no item has that path, and the candidate goes.
+     */
     suspend fun ignore(ref: CandidateRef): Boolean = rows.write { tables ->
         val read = Decoded(tables)
-        val candidate = read.candidate(ref.id)?.takeIf { it.fingerprint == ref.fingerprint } ?: return@write false
-        val usage = candidate.item ?: UsageIds.ofNewPath(candidate.path)
-        tables.putUsage(UsageRow(usage, RowCodec.usagePayload(RowCodec.UsagePayload((read.ignored(usage) + candidate.fingerprint).sorted()))))
+        val candidate = shown(read, ref) ?: return@write false
+        read.ignore(itemOf(read, candidate), candidate.path, candidate.fingerprint)
         tables.deleteCandidate(candidate.id)
         true
     }
@@ -149,22 +154,26 @@ class CustomizationStore(
         val read = Decoded(tables)
         val bytes = edit.text.encodeToByteArray()
         val item = when (edit.item) {
-            null -> if (read.activeAt(edit.path) != null) return@write ChangeResult.PathTaken else null
+            null -> null
             else -> read.item(edit.item)?.takeIf { it.state == ItemState.ACTIVE } ?: return@write ChangeResult.Changed
         }
         if (item?.approved != edit.base) return@write ChangeResult.Changed
-        if (item != null && item.path != edit.path && read.activeAt(edit.path) != null) return@write ChangeResult.PathTaken
-        if (!fits(read, edit.path, bytes, item?.id)) return@write ChangeResult.DoesNotFit
+        admits(read, item, edit.path, bytes)?.let { return@write it }
         commit(tables, item, edit.path, bytes, Fingerprint.of(bytes), Origin.OwnerEditor, !gate.check(edit.path, bytes).passes)
     }
 
-    /** "Undo" (spec 22.3.4): the previous approved revision becomes the approved one again, once. */
+    /**
+     * "Undo" (spec 22.3.4): the previous approved revision becomes the approved one again, once, at the path that it was
+     * made at, so that the screen, the budget's check and a pin read it at one path; by the rules of every change of what
+     * is approved ([admits]).
+     */
     suspend fun undo(item: String, approved: String): ChangeResult = rows.write { tables ->
         val read = Decoded(tables)
         val found = read.item(item)?.takeIf { it.state == ItemState.ACTIVE && it.approved == approved } ?: return@write ChangeResult.Changed
         val previous = found.previous?.let(read::revision) ?: return@write ChangeResult.Changed
-        if (!fits(read, found.path, previous.content, found.id)) return@write ChangeResult.DoesNotFit
-        tables.putItem(read.itemRow(found, approved = previous.id, previous = null, changed = clock()))
+        admits(read, found, previous.path, previous.content)?.let { return@write it }
+        read.takePath(found.id, previous.path)
+        tables.putItem(read.itemRow(found, path = previous.path, approved = previous.id, previous = null, changed = clock()))
         ChangeResult.Done(found.id, previous.id)
     }
 
@@ -208,7 +217,7 @@ class CustomizationStore(
      * The command of [pin] ended (spec 22.3.1 and 22.5.2): its pin leaves the open pins, and the store keeps each item's
      * approved and previous revisions and every revision that another open pin names; a deleted item goes with its
      * revisions once no open pin names one of them. The store keeps this rule itself, whatever runs at the same time
-     * (review minor 6). Returns how many rows went (items and revisions).
+     * (review minor 6). A deleted item's usage row goes with it. Returns how many items and revisions went.
      */
     suspend fun commandEnded(pin: GuidancePin): Int = rows.write { tables ->
         require(pin.context == context) { "A pin is released in its own context" }
@@ -221,6 +230,7 @@ class CustomizationStore(
             val revisions = tables.revisions(item.id)
             if (item.state == ItemState.DELETED && revisions.none { it.id in held }) {
                 tables.deleteItem(item.id)
+                tables.deleteUsage(item.id)
                 gone += 1 + revisions.size
                 continue
             }
@@ -253,15 +263,30 @@ class CustomizationStore(
         return ApprovedFile(item.id, item.path, revision.content, result.passes && !revision.private, result)
     }
 
+    // A candidate applies at its item's path now, which the review showed: a rename of the item meanwhile stays.
     private fun approveIn(tables: CustomizationTables, ref: CandidateRef): ChangeResult {
         val read = Decoded(tables)
-        val candidate = read.candidate(ref.id)?.takeIf { it.fingerprint == ref.fingerprint } ?: return ChangeResult.Changed
+        val candidate = shown(read, ref) ?: return ChangeResult.Changed
         val item = itemOf(read, candidate)
         if (candidate.item != null && item == null) return ChangeResult.Changed
         if (item?.approved != ref.base) return ChangeResult.Changed
-        if (!fits(read, candidate.path, candidate.bytes, item?.id)) return ChangeResult.DoesNotFit
+        val path = item?.path ?: candidate.path
+        admits(read, item, path, candidate.bytes)?.let { return it }
         tables.deleteCandidate(candidate.id)
-        return commit(tables, item, candidate.path, candidate.bytes, candidate.fingerprint, candidate.origin, !candidate.gate.passes)
+        return commit(tables, item, path, candidate.bytes, candidate.fingerprint, candidate.origin, !candidate.gate.passes)
+    }
+
+    // The candidate of [ref] while it is still what the screen showed: its id, the path that it was staged at, and its
+    // fingerprint; [approveIn] compares its base too.
+    private fun shown(read: Decoded, ref: CandidateRef): Candidate? =
+        read.candidate(ref.id)?.takeIf { it.path == ref.path && it.fingerprint == ref.fingerprint }
+
+    // The one rule of every change of what is approved, a save, an approval and an undo: [item] (null for a new one) may
+    // have [bytes] at [path] only when no other active item has that path, and the always-on files still fit.
+    private fun admits(read: Decoded, item: Item?, path: String, bytes: ByteArray): ChangeResult? = when {
+        read.activeAt(path).let { it != null && it.id != item?.id } -> ChangeResult.PathTaken
+        !fits(read, path, bytes, item?.id) -> ChangeResult.DoesNotFit
+        else -> null
     }
 
     // A new approved revision of [item], or of a new item at [path]; the item's approved revision becomes its previous.
@@ -273,6 +298,7 @@ class CustomizationStore(
         if (item == null) {
             tables.putItem(ItemRow(itemId, ItemKind.INSTRUCTIONS.wire, ItemState.ACTIVE.wire, now, RowCodec.itemPayload(RowCodec.ItemPayload(path))))
         }
+        read.takePath(itemId, path)
         tables.putRevision(RevisionRow(revision, itemId, now, RowCodec.revisionPayload(bytes, fingerprint, origin, private, item?.approved, path)))
         val current = item ?: Item(itemId, ItemKind.INSTRUCTIONS, ItemState.ACTIVE, now, path, null, null)
         tables.putItem(read.itemRow(current, path = path, approved = revision, previous = current.approved, changed = now))
@@ -336,19 +362,54 @@ internal class Decoded(private val tables: CustomizationTables) {
 
     fun candidate(id: String): Candidate? = tables.candidate(id)?.let(::candidate)
 
-    fun ignored(usage: String): Set<String> = tables.usage(usage)?.payload?.let(RowCodec::usage)?.ignored.orEmpty().toSet()
+    /** The ignored versions of a file at [path]: [item]'s, or while no item has the path, the path's. */
+    fun ignored(item: Item?, path: String): Set<String> = if (item != null) ignoredOf(item.id) else newPaths()[path].orEmpty().toSet()
 
-    fun importsSeen(): Int = tables.usage(UsageIds.IMPORTS)?.payload?.let(RowCodec::usage)?.imports ?: 0
+    /** Keeps [fingerprint] among the ignored versions of [item], or of [path] while no item has it. */
+    fun ignore(item: Item?, path: String, fingerprint: String) {
+        if (item != null) {
+            keepIgnored(item.id, ignoredOf(item.id) + fingerprint)
+        } else {
+            val paths = newPaths()
+            keepNewPaths(paths + (path to (paths[path].orEmpty() + fingerprint).distinct().sorted()))
+        }
+    }
+
+    /** Item [item] has [path] now: the path's ignored versions become the item's, so that none comes back. */
+    fun takePath(item: String, path: String) {
+        val paths = newPaths()
+        val moving = paths[path] ?: return
+        keepIgnored(item, ignoredOf(item) + moving)
+        keepNewPaths(paths - path)
+    }
+
+    fun importsSeen(): Int = tables.usage(UsageIds.IMPORTS)?.payload?.let(RowCodec::imports)?.count ?: 0
 
     fun countImport(number: Int) {
-        tables.putUsage(UsageRow(UsageIds.IMPORTS, RowCodec.usagePayload(RowCodec.UsagePayload(imports = number))))
+        tables.putUsage(UsageRow(UsageIds.IMPORTS, RowCodec.importsPayload(RowCodec.ImportCount(number))))
     }
 
     /** The open commands' pins, each as its revisions' ids, oldest first. */
-    fun openPins(): List<List<String>> = tables.usage(UsageIds.PINS)?.payload?.let(RowCodec::usage)?.pins.orEmpty()
+    fun openPins(): List<List<String>> = tables.usage(UsageIds.PINS)?.payload?.let(RowCodec::pins)?.pins.orEmpty()
 
     fun keepPins(pins: List<List<String>>) {
-        tables.putUsage(UsageRow(UsageIds.PINS, RowCodec.usagePayload(RowCodec.UsagePayload(pins = pins))))
+        tables.putUsage(UsageRow(UsageIds.PINS, RowCodec.pinsPayload(RowCodec.OpenPins(pins))))
+    }
+
+    private fun ignoredOf(item: String): Set<String> = tables.usage(item)?.payload?.let(RowCodec::ignored)?.fingerprints.orEmpty().toSet()
+
+    private fun keepIgnored(item: String, fingerprints: Set<String>) {
+        tables.putUsage(UsageRow(item, RowCodec.ignoredPayload(RowCodec.IgnoredVersions(fingerprints.sorted()))))
+    }
+
+    private fun newPaths(): Map<String, List<String>> = tables.usage(UsageIds.NEW_PATHS)?.payload?.let(RowCodec::newPaths)?.byPath.orEmpty()
+
+    private fun keepNewPaths(paths: Map<String, List<String>>) {
+        if (paths.isEmpty()) {
+            tables.deleteUsage(UsageIds.NEW_PATHS)
+        } else {
+            tables.putUsage(UsageRow(UsageIds.NEW_PATHS, RowCodec.newPathsPayload(RowCodec.NewPathsIgnored(paths.toSortedMap()))))
+        }
     }
 
     /** [item]'s row with the changes given; its kind and its path's payload stay. */

@@ -51,10 +51,13 @@ class ItemDetail(val item: Item, val approved: Revision?, val previous: Revision
  * What the review shows of one candidate (spec 22.3.4): the candidate's stored bytes as text (null when they are none),
  * its base as the item's approved revision now, whether that differs from the base that it was staged against
  * ([baseOutdated]), the line diff against it, what Kestrel noticed, how Kestrel would use it, whether an always-on file
- * would fit ([fits]), and the [ref] that "Approve" sends back.
+ * would fit ([fits]), and the [ref] that "Approve" sends back. [path] is where an approval puts it: its item's path now,
+ * which differs from the path that it was staged at ([CandidateSummary.path]) when the owner renamed the item meanwhile,
+ * or that path for a new file; [read] and [fits] are at [path].
  */
 class CandidateReview(
     val candidate: CandidateSummary,
+    val path: String,
     val text: String?,
     val baseText: String?,
     val baseOutdated: Boolean,
@@ -67,7 +70,11 @@ class CandidateReview(
     override fun toString(): String = "CandidateReview($candidate, diff=${diff.size}, notices=${notices.size}, fits=$fits)"
 }
 
-/** What the screen showed: the candidate's [id], its [fingerprint], and the approved revision that it showed as its [base]. */
+/**
+ * What the screen showed, which an approval and an "Ignore this version" compare with the store (spec 22.3.4): the
+ * candidate's [id], the [path] that it was staged at, its [fingerprint], and the approved revision that it showed as its
+ * [base].
+ */
 data class CandidateRef(val id: String, val path: String, val fingerprint: String, val base: String?) {
     override fun toString(): String = "CandidateRef(base=${base != null})"
 }
@@ -101,7 +108,8 @@ class ApprovedFile(val item: String, val path: String, val bytes: ByteArray, val
 
 /** The result of a change of what is approved (spec 22.3.4). */
 sealed interface ChangeResult {
-    data class Done(val item: String, val revision: String?) : ChangeResult
+    /** Item [item]'s approved revision is now [revision]. */
+    data class Done(val item: String, val revision: String) : ChangeResult
 
     /** What the screen showed no longer holds: "This file changed while you looked at it. Review it again." */
     data object Changed : ChangeResult
@@ -109,7 +117,7 @@ sealed interface ChangeResult {
     /** An always-on file that would not fit (spec 22.5.1). */
     data object DoesNotFit : ChangeResult
 
-    /** A new file's path belongs to another item already. */
+    /** The path that the change would give its item belongs to another active item already. */
     data object PathTaken : ChangeResult
 
     /** A path that is no instructions file's. */

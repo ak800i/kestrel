@@ -33,6 +33,9 @@ class MemoryRows : CustomizationRows {
     /** How many rows the four tables hold. */
     val size: Int get() = state.items.size + state.revisions.size + state.candidates.size + state.usage.size
 
+    /** The ids of the usage rows, whose ids are plain columns in the database. */
+    val usageIds: Set<String> get() = state.usage.keys.toSet()
+
     /** Makes item [id]'s row fail its check, as a moved or damaged row does. */
     fun damage(id: String) {
         state.items[id]?.let { state.items[id] = ItemRow(it.id, it.kind, it.state, it.changedMillis, null) }
@@ -108,6 +111,11 @@ class MemoryRows : CustomizationRows {
         override fun putUsage(row: UsageRow) {
             writing()
             s.usage[row.id] = row
+        }
+
+        override fun deleteUsage(id: String) {
+            writing()
+            s.usage.remove(id)
         }
     }
 

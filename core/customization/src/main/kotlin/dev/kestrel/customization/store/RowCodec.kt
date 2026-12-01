@@ -1,6 +1,7 @@
 package dev.kestrel.customization.store
 
 import dev.kestrel.customization.gate.GateResult
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
@@ -29,9 +30,23 @@ internal object RowCodec {
     @Serializable
     private class CandidateHeader(val fingerprint: String, val origin: Origin, val base: String? = null, val path: String, val gate: GateResult)
 
-    /** A usage row's payload: an item's or a path's ignored versions, or the store's count of imports ([UsageIds.IMPORTS]). */
+    /**
+     * A usage row's payloads, one type for each meaning, none with a default, so that a row of one kind is never read as
+     * another: an item's ignored versions (the row of the item's id), the ignored versions of paths that no item has yet
+     * ([UsageIds.NEW_PATHS]), the store's count of imports ([UsageIds.IMPORTS]) and the open commands' pins
+     * ([UsageIds.PINS]).
+     */
     @Serializable
-    class UsagePayload(val ignored: List<String> = emptyList(), val imports: Int = 0, val pins: List<List<String>> = emptyList())
+    class IgnoredVersions(val fingerprints: List<String>)
+
+    @Serializable
+    class NewPathsIgnored(val byPath: Map<String, List<String>>)
+
+    @Serializable
+    class ImportCount(val count: Int)
+
+    @Serializable
+    class OpenPins(val pins: List<List<String>>)
 
     class RevisionPart(val content: ByteArray, val fingerprint: String, val origin: Origin, val private: Boolean, val base: String?, val path: String)
 
@@ -41,9 +56,21 @@ internal object RowCodec {
 
     fun item(bytes: ByteArray): ItemPayload? = decoding { json.decodeFromString(ItemPayload.serializer(), bytes.decodeToString()) }
 
-    fun usagePayload(payload: UsagePayload): ByteArray = json.encodeToString(UsagePayload.serializer(), payload).encodeToByteArray()
+    fun ignoredPayload(payload: IgnoredVersions): ByteArray = encode(IgnoredVersions.serializer(), payload)
 
-    fun usage(bytes: ByteArray): UsagePayload? = decoding { json.decodeFromString(UsagePayload.serializer(), bytes.decodeToString()) }
+    fun ignored(bytes: ByteArray): IgnoredVersions? = decode(IgnoredVersions.serializer(), bytes)
+
+    fun newPathsPayload(payload: NewPathsIgnored): ByteArray = encode(NewPathsIgnored.serializer(), payload)
+
+    fun newPaths(bytes: ByteArray): NewPathsIgnored? = decode(NewPathsIgnored.serializer(), bytes)
+
+    fun importsPayload(payload: ImportCount): ByteArray = encode(ImportCount.serializer(), payload)
+
+    fun imports(bytes: ByteArray): ImportCount? = decode(ImportCount.serializer(), bytes)
+
+    fun pinsPayload(payload: OpenPins): ByteArray = encode(OpenPins.serializer(), payload)
+
+    fun pins(bytes: ByteArray): OpenPins? = decode(OpenPins.serializer(), bytes)
 
     fun revisionPayload(content: ByteArray, fingerprint: String, origin: Origin, private: Boolean, base: String?, path: String): ByteArray =
         frame(json.encodeToString(RevisionHeader.serializer(), RevisionHeader(fingerprint, origin, private, base, path)), content)
@@ -58,6 +85,10 @@ internal object RowCodec {
     fun candidate(bytes: ByteArray): CandidatePart? = unframe(bytes)?.let { (header, content) ->
         decoding { json.decodeFromString(CandidateHeader.serializer(), header) }?.let { CandidatePart(content, it.fingerprint, it.origin, it.base, it.path, it.gate) }
     }
+
+    private fun <T> encode(serializer: KSerializer<T>, value: T): ByteArray = json.encodeToString(serializer, value).encodeToByteArray()
+
+    private fun <T> decode(serializer: KSerializer<T>, bytes: ByteArray): T? = decoding { json.decodeFromString(serializer, bytes.decodeToString()) }
 
     private fun frame(header: String, content: ByteArray): ByteArray {
         val head = header.encodeToByteArray()

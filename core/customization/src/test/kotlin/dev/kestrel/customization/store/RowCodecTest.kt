@@ -33,4 +33,22 @@ class RowCodecTest {
         assertNull(RowCodec.candidate(byteArrayOf()))
         assertNull(RowCodec.item("not json".encodeToByteArray()))
     }
+
+    // Each usage row has one meaning, so a row of one kind is never read as another.
+    @Test
+    fun eachUsagePayloadIsReadOnlyAsItsOwnKind() {
+        val ignored = RowCodec.ignoredPayload(RowCodec.IgnoredVersions(listOf("f1")))
+        val newPaths = RowCodec.newPathsPayload(RowCodec.NewPathsIgnored(mapOf("instructions/a.instructions.md" to listOf("f2"))))
+        val imports = RowCodec.importsPayload(RowCodec.ImportCount(4))
+        val pins = RowCodec.pinsPayload(RowCodec.OpenPins(listOf(listOf("r1"))))
+
+        assertEquals(listOf("f1"), RowCodec.ignored(ignored)!!.fingerprints)
+        assertEquals(mapOf("instructions/a.instructions.md" to listOf("f2")), RowCodec.newPaths(newPaths)!!.byPath)
+        assertEquals(4, RowCodec.imports(imports)!!.count)
+        assertEquals(listOf(listOf("r1")), RowCodec.pins(pins)!!.pins)
+        assertNull(RowCodec.ignored(pins))
+        assertNull(RowCodec.pins(imports))
+        assertNull(RowCodec.imports(newPaths))
+        assertNull(RowCodec.newPaths(ignored))
+    }
 }

@@ -18,7 +18,10 @@ class CandidateRow(val id: String, val item: String?, val importId: String?, val
     override fun toString(): String = "CandidateRow(new=${item == null}, import=${importId != null}, payload=${payload?.size})"
 }
 
-/** A row of `customization_usage`, by an item's or an entry's stable id, or a new path's ([UsageIds]). */
+/**
+ * A row of `customization_usage` (main spec 22.3.2), by an item's stable id or one of the store's fixed words ([UsageIds]);
+ * its plain id is never made from a path or a text.
+ */
 class UsageRow(val id: String, val payload: ByteArray?) {
     override fun toString(): String = "UsageRow(payload=${payload?.size})"
 }
@@ -26,7 +29,8 @@ class UsageRow(val id: String, val payload: ByteArray?) {
 /**
  * The store's four tables inside one transaction (main spec 22.3.2). The puts of an item and of usage insert or replace;
  * a revision and a candidate are immutable, so their puts only insert. Deleting an item deletes its revisions and
- * candidates with it (the tables' foreign keys). In [CustomizationRows.read], only the reads may be called.
+ * candidates with it (the tables' foreign keys), but not its usage row, which the store deletes by [deleteUsage]. In
+ * [CustomizationRows.read], only the reads may be called.
  */
 interface CustomizationTables {
     fun items(): List<ItemRow>
@@ -56,6 +60,8 @@ interface CustomizationTables {
     fun usage(id: String): UsageRow?
 
     fun putUsage(row: UsageRow)
+
+    fun deleteUsage(id: String)
 }
 
 /**
@@ -76,9 +82,16 @@ interface CustomizationRows {
     suspend fun deleteAll(): Boolean
 }
 
-/** The usage row of a new file at a path, which has no item yet, so that an ignored version of it is kept too. */
+/**
+ * The store's own usage rows, by fixed words; every other usage row is an item's, by its id. An item's id is random
+ * hexadecimal, so it never equals one of these words.
+ */
 object UsageIds {
-    fun ofNewPath(path: String): String = "path-" + Fingerprint.of(path.encodeToByteArray())
+    /**
+     * The usage row that keeps the ignored versions of paths that no active item has, all in one encrypted payload, so
+     * that no plain id names a path; an item that takes such a path takes its ignored versions with it.
+     */
+    const val NEW_PATHS = "new-paths"
 
     /** The usage row that keeps how many imports the store has seen, so that each import's number is new. */
     const val IMPORTS = "imports"
