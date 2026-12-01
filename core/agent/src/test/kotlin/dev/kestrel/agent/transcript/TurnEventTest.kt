@@ -39,7 +39,7 @@ class TurnEventTest {
         TurnEvent.CallDecided(run, "call-1", 1, "tap", "sending", DecisionKind.CONFIRM, words, DecisionAnswer.YES),
         TurnEvent.ResultSent(run, "call-1", 1, 1, "tap", CallStatus.DONE, words, words, screenshot = false, actionMillis = 120),
         TurnEvent.MessageSent(run, 1, MessageKind.STEERING, words),
-        TurnEvent.RunEnded(run, EndReason.FINISHED, handedToAgent = false, requests = 1, steps = 1, millis = 2_000, credits = 0.1, usage = usage),
+        TurnEvent.RunEnded(run, EndReason.FINISHED, handedToAgent = false, requests = 1, steps = 1, workMillis = 2_000, elapsedMillis = 2_500, credits = 0.1, usage = usage),
     )
 
     // Spec 22.2.2 and 13.5: an event's text form names kinds, ids and counts, never a word of the owner's or the screen's.
@@ -115,7 +115,7 @@ class TurnEventTest {
             """{"type":"call-decided","run":"$run","call":"call-1","request":1,"tool":"tap","category":"sending","decision":"confirm","text":"$words","answer":"yes"}""",
             """{"type":"result-sent","run":"$run","call":"call-1","request":1,"step":1,"tool":"tap","status":"done","line":"$words","body":"$words","screenshot":false,"actionMillis":120}""",
             """{"type":"message-sent","run":"$run","afterStep":1,"kind":"steering","text":"$words"}""",
-            """{"type":"run-ended","run":"$run","end":"finished","handedToAgent":false,"requests":1,"steps":1,"millis":2000,"credits":0.1,"usage":$usage}""",
+            """{"type":"run-ended","run":"$run","end":"finished","handedToAgent":false,"requests":1,"steps":1,"workMillis":2000,"elapsedMillis":2500,"credits":0.1,"usage":$usage}""",
         )
 
         assertEquals(stored, events.map { Json.encodeToString(TurnEvent.serializer(), it) })
@@ -143,6 +143,7 @@ class TurnEventTest {
         pinned(
             serializer<DecisionAnswer>(), DecisionAnswer.entries, DecisionAnswer.YES to "yes", DecisionAnswer.NO to "no",
             DecisionAnswer.TIMEOUT to "timeout", DecisionAnswer.INTERRUPTED to "interrupted", DecisionAnswer.COVERED to "covered",
+            DecisionAnswer.CANCELLED to "cancelled",
         )
         pinned(
             serializer<CallStatus>(), CallStatus.entries, CallStatus.DONE to "done", CallStatus.FAILED to "failed", CallStatus.REFUSED to "refused",

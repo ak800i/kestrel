@@ -40,6 +40,21 @@ class ModelOutputTest {
         assertTrue(output.hidden)
     }
 
+    // Spec 22.2.2: a model may write a value as an object's key; each key is redacted as a value is, at any depth, and
+    // counts as hidden.
+    @Test
+    fun eachKeyOfTheArgumentsIsRedactedAtAnyDepth() {
+        val arguments = Json.parseToJsonElement("""{"4111 1111 1111 1111":"card","items":[{"5500 0000 0000 0004":1}],"text":"plain"}""").jsonObject
+        val output = ModelOutput.of(response(AssistantPart.ToolCall("call-1", "say", arguments)), redactor)
+
+        val kept = output.calls.single().arguments
+        assertFalse(kept.toString(), kept.toString().contains("4111") || kept.toString().contains("5500"))
+        assertEquals(JsonPrimitive("card"), kept["[CARD_1]"])
+        assertEquals(JsonPrimitive("plain"), kept["text"])
+        assertTrue(output.hidden)
+        assertEquals(kept, ModelOutput.arguments(arguments, redactor))
+    }
+
     // Spec 22.2.2: each string value and each number of the arguments, at any depth, after the adapter decoded the JSON;
     // the response, which the provider's history keeps, is not changed.
     @Test

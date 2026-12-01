@@ -162,13 +162,13 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     /** What the run tells the goal around it for the command's record (plan 7A). */
     val trace = RunTrace(given.goal, given.apps, vault, redactor, quoting) { kind, text -> log(kind, text) }
 
-    /** The run's events for the transcript (plan 8A). */
-    val events = RunEvents(given.goal, given.clock, redactor) { kind, text -> log(kind, text) }
-
     /** The given ports with the run's own owner port, which traces the dialogue (plan 7A). */
     val ports: AgentPorts = given.withOwner(TracingOwner(given.owner, trace))
     val ledger = Ledger()
     val limits = Limits(ports.clock, ports.model.model.countsCredits, task.limits)
+
+    /** The run's events for the transcript (plan 8A), whose working time is the limits'. */
+    val events = RunEvents(given.goal, given.clock, { limits.workMillis }, redactor) { kind, text -> log(kind, text) }
     val progress = Progress()
     val escalation = Escalation(ports.model.model)
     private val builder = ObservationBuilder(redactor, settings.agentFree, quoting)
@@ -346,7 +346,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     private suspend fun act(message: ChatMessage.Assistant, reply: Reply.Act) {
         val signature = observation.signature
         val started = ports.clock.elapsedMillis()
-        events.calling(reply.callId, reply.name, replies, ofResponse = true)
+        events.calling(reply.callId, reply.name, replies, ofResponse = true, others = reply.notRun)
         val target = when (val call = reply.call) {
             is AgentCall.Tap -> observation.table.entry(call.target)
             is AgentCall.LongPress -> observation.table.entry(call.target)
@@ -385,7 +385,6 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         ))
         pendingPrompt = listOfNotNull(line, next?.text, data?.text).joinToString("\n")
         events.resultSent(done.status(), line, next?.text ?: data?.text, done.screenshot != null, ports.clock.elapsedMillis() - started)
-        for (other in reply.notRun) events.otherResult(other, replies)
         // The owner reads the activity log, so its line has no marks; the PROMPT entry keeps what the model got.
         log(TaskLog.Kind.ACTION, "${done.tool}: ${quoting.unmarked(line)} (${ports.clock.elapsedMillis() - started} ms)")
         done.data?.let { trace.data(done.tool, replies, it, done.items) }
@@ -655,8 +654,12 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     // A resume that a gate inside a step saw (in `say`, `ask_user` or a yes/no question), until an observation shows it.
     private var resumePending = false
 
-    /** Asks [confirmation] (D14); the time waiting for the owner does not count as work. */
+    /**
+     * Asks [confirmation] (D14); the time waiting for the owner does not count as work. The question is open while it
+     * shows, so that a run that ends meanwhile closes it as cancelled (spec 22.2.2).
+     */
     suspend fun confirm(confirmation: Confirmation): ConfirmEnd {
+        events.asking(confirmation.category, confirmation.question)
         val end = limits.waiting { ports.owner.confirm(confirmation) }
         events.decided(confirmation.category, DecisionKind.CONFIRM, confirmation.question, DecisionAnswer.of(end))
         log(TaskLog.Kind.SAFETY, "question: ${redactor.redact(confirmation.question)} answer: $end")

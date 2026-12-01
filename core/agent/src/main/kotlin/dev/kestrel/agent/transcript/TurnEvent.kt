@@ -167,7 +167,9 @@ sealed interface TurnEvent {
 
     /**
      * The run ends, with the task's [end], or by handing over to the agent ([handedToAgent]: a routine's run). Its totals
-     * are its own: its requests, its steps, its time on Kestrel's clock, and the sums of its responses' credits and usage.
+     * are its own: its requests, its steps, its working time ([workMillis]: the time on Kestrel's clock without the waits
+     * for the owner and the pauses, which the round's limits count and the turn's footer shows), the time from its start to
+     * its end with those waits ([elapsedMillis]), and the sums of its responses' credits and usage.
      */
     @Serializable
     @SerialName("run-ended")
@@ -177,7 +179,8 @@ sealed interface TurnEvent {
         val handedToAgent: Boolean,
         val requests: Int,
         val steps: Int,
-        val millis: Long,
+        val workMillis: Long,
+        val elapsedMillis: Long,
         val credits: Double,
         val usage: TokenUsage,
     ) : TurnEvent {
@@ -303,7 +306,10 @@ enum class DecisionKind(val wire: String) {
     object Words : FixedWords<DecisionKind>("DecisionKind", DecisionKind.entries, DecisionKind::wire)
 }
 
-/** The owner's answer to a confirmation, or the earlier yes that covered it (a share's tap, design D14 of sub-project 5). */
+/**
+ * The owner's answer to a confirmation, the earlier yes that covered it (a share's tap, design D14 of sub-project 5), or
+ * the run's end while its question showed.
+ */
 @Serializable(with = DecisionAnswer.Words::class)
 enum class DecisionAnswer(val wire: String) {
     YES("yes"),
@@ -311,6 +317,9 @@ enum class DecisionAnswer(val wire: String) {
     TIMEOUT("timeout"),
     INTERRUPTED("interrupted"),
     COVERED("covered"),
+
+    /** The run ended while its question showed: a stop, a touch or an error. */
+    CANCELLED("cancelled"),
     ;
 
     object Words : FixedWords<DecisionAnswer>("DecisionAnswer", DecisionAnswer.entries, DecisionAnswer::wire)

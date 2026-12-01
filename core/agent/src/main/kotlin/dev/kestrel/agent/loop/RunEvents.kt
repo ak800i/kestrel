@@ -29,29 +29,39 @@ import java.security.SecureRandom
  * The run's events for the transcript (spec 22.2.2; plan 8A), which it gives [goal] as they happen. A run starts when
  * Kestrel commits to it ([started]): a routine's run when its routine matched, the agent's run when its first request is
  * built, whose [input] follows at once; a task that ends before either shows no run. The class keeps the open run with its
- * totals, its open request and its open call, so that the run's end closes them: a request that got no response failed as
- * cancelled, and a call that got no result ended as its task did ([CallStatus.atEnd]). Every text that it is given was
- * redacted once already, as it entered the run's messages or by [ModelOutput], except the safety check's sentences, which
- * it redacts here with [redactor], once, as the activity log does. A failure of the goal's store is logged by its class
- * through [log] and never ends the task, as `RunTrace`'s are; a cancellation goes on.
+ * totals, its open request and its open call with the question that the safety check asks about it, so that the run's
+ * end closes them: a question that still showed was answered as cancelled, a call that got no result ended as its task
+ * did ([CallStatus.atEnd]), the other calls of its reply were not run, and a request that got no response failed as
+ * cancelled. A run's working time is [work]'s, the task's time without the waits for the owner, as the round's limits
+ * count it. Every text that it is given was redacted once already, as it entered the run's messages or by
+ * [ModelOutput], except the safety check's sentences, which it redacts here with [redactor], once, as the activity log
+ * does. A failure of the goal's store is logged by its class through [log] and never ends the task, as `RunTrace`'s are;
+ * a cancellation goes on.
  */
 internal class RunEvents(
     private val goal: GoalPort,
     private val clock: AgentClock,
+    private val work: () -> Long,
     private val redactor: Redactor,
     private val newRun: () -> String = ::randomRunId,
     private val log: suspend (TaskLog.Kind, String) -> Unit,
 ) {
-    // The open run and its totals.
-    private class Open(val id: String, val startedAt: Long) {
+    // The open run and its totals; [startedAt] on Kestrel's clock and [workAt] on [work]'s.
+    private class Open(val id: String, val startedAt: Long, val workAt: Long) {
         var requests = 0
         var steps = 0
         var credits = 0.0
         var usage = TokenUsage.NONE
     }
 
-    // The call whose result has not been sent: its id, its tool, its response's request (null for a routine's step) and its step.
-    private class Call(val id: String, val tool: String, val request: Int?, val step: Int)
+    // The call whose result has not been sent: its id, its tool, its response's request (null for a routine's step), its
+    // step, the other calls of its reply, which no step runs, and the confirmation's question while it shows.
+    private class Call(val id: String, val tool: String, val request: Int?, val step: Int, val others: List<ResultText>) {
+        var asking: Question? = null
+    }
+
+    // A confirmation's question on the open call, with the safety check's category.
+    private class Question(val category: Category?, val text: String)
 
     private var run: Open? = null
 
@@ -63,7 +73,7 @@ internal class RunEvents(
 
     /** A run of [kind] starts, for [cause], with [model]'s profile; a routine's run names its [routine]. */
     suspend fun started(kind: RunKind, cause: RunCause, model: ModelInfo, routine: String? = null) {
-        val open = Open(newRun(), clock.elapsedMillis())
+        val open = Open(newRun(), clock.elapsedMillis(), work())
         run = open
         answered = null
         emit(TurnEvent.RunStarted(open.id, kind, cause, model.providerName, model.lightweight.id, model.versatile.id, routine))
@@ -107,30 +117,40 @@ internal class RunEvents(
         )
     }
 
-    /** Call [id] of [tool] starts at step [step]: the newest response's call when [ofResponse], else a routine's step. */
-    fun calling(id: String, tool: String, step: Int, ofResponse: Boolean) {
-        call = Call(id, tool, if (ofResponse) answered else null, step)
+    /**
+     * Call [id] of [tool] starts at step [step]: the newest response's call when [ofResponse], else a routine's step.
+     * [others] are the other calls of its reply, which no step runs (section 11.2).
+     */
+    fun calling(id: String, tool: String, step: Int, ofResponse: Boolean, others: List<ResultText> = emptyList()) {
+        call = Call(id, tool, if (ofResponse) answered else null, step, others)
+    }
+
+    /** The safety check asks the owner [question] about the call that runs, of [category]; [decided] gives his answer. */
+    fun asking(category: Category?, question: String) {
+        call?.asking = Question(category, question)
     }
 
     /** The safety check's [decision] on the call that runs, with Kestrel's sentence [text] and the owner's [answer]. */
     suspend fun decided(category: Category?, decision: DecisionKind, text: String?, answer: DecisionAnswer?) = within { open ->
         val current = call ?: return@within
-        emit(TurnEvent.CallDecided(open.id, current.id, current.request, current.tool, category?.wire, decision, text?.let(redactor::redact), answer))
+        current.asking = null
+        emit(decision(open, current, category, decision, text, answer))
     }
 
-    /** The result of the call that ran, as the request carries it: its [line], and the observation or data lines in [body]. */
+    /**
+     * The result of the call that ran, as the request carries it: its [line], and the observation or data lines in [body];
+     * the other calls of its reply follow it, not run.
+     */
     suspend fun resultSent(status: CallStatus, line: String, body: String?, screenshot: Boolean, actionMillis: Long) = within { open ->
         val current = call ?: return@within
         call = null
         open.steps++
         emit(TurnEvent.ResultSent(open.id, current.id, current.request, current.step, current.tool, status, line, body, screenshot, actionMillis))
+        for (other in current.others) emit(other(open, other, current.request, current.step))
     }
 
-    /** A result of the newest response that no step ran: a second call, or a call of a reply that Kestrel could not use. */
-    suspend fun otherResult(result: ResultText, step: Int) = within { open ->
-        val status = if (result.text.text == ToolCalls.NOT_RUN) CallStatus.NOT_RUN else CallStatus.INVALID
-        emit(TurnEvent.ResultSent(open.id, result.callId, answered, step, result.name, status, result.text.text, null, screenshot = false, actionMillis = null))
-    }
+    /** A result of the newest response that no step ran: a call of a reply that Kestrel could not use. */
+    suspend fun otherResult(result: ResultText, step: Int) = within { open -> emit(other(open, result, answered, step)) }
 
     /** A message of Kestrel's own after step [afterStep], as the model gets it. */
     suspend fun messageSent(kind: MessageKind, afterStep: Int, text: String) = within { emit(TurnEvent.MessageSent(it.id, afterStep, kind, text)) }
@@ -142,20 +162,28 @@ internal class RunEvents(
     suspend fun ended(report: TaskReport) = close(report.end)
 
     // The run's closing events are queued without waiting for the store (GoalPort.lastEvents), so that "stop" or a touch
-    // ends the goal as fast as before; nothing of the run acts after them.
+    // ends the goal as fast as before; nothing of the run acts after them. Their order: the open question's answer, the
+    // open call's result and its reply's other calls, the open request's failure, and the run's end.
     private suspend fun close(end: EndReason?) {
         val open = run ?: return
         val closing = buildList {
             call?.let { current ->
                 call = null
+                current.asking?.let { add(decision(open, current, it.category, DecisionKind.CONFIRM, it.text, DecisionAnswer.CANCELLED)) }
                 open.steps++
                 add(TurnEvent.ResultSent(open.id, current.id, current.request, current.step, current.tool, CallStatus.atEnd(end), null, null, screenshot = false, actionMillis = null))
+                for (other in current.others) add(other(open, other, current.request, current.step))
             }
             request?.let { number ->
                 request = null
                 add(TurnEvent.RequestFailed(open.id, number, RequestFailure.CANCELLED))
             }
-            add(TurnEvent.RunEnded(open.id, end, handedToAgent = end == null, open.requests, open.steps, clock.elapsedMillis() - open.startedAt, open.credits, open.usage))
+            add(
+                TurnEvent.RunEnded(
+                    open.id, end, handedToAgent = end == null, open.requests, open.steps,
+                    workMillis = work() - open.workAt, elapsedMillis = clock.elapsedMillis() - open.startedAt, open.credits, open.usage,
+                ),
+            )
         }
         run = null
         try {
@@ -165,6 +193,16 @@ internal class RunEvents(
         } catch (e: Exception) {
             log(TaskLog.Kind.ERROR, "goal: ${e.javaClass.name}")
         }
+    }
+
+    // The safety check's decision on [current], with its sentence redacted once.
+    private fun decision(open: Open, current: Call, category: Category?, decision: DecisionKind, text: String?, answer: DecisionAnswer?) =
+        TurnEvent.CallDecided(open.id, current.id, current.request, current.tool, category?.wire, decision, text?.let(redactor::redact), answer)
+
+    // A call of response [request] that no step ran: not run, or invalid when Kestrel could not use its reply.
+    private fun other(open: Open, result: ResultText, request: Int?, step: Int): TurnEvent.ResultSent {
+        val status = if (result.text.text == ToolCalls.NOT_RUN) CallStatus.NOT_RUN else CallStatus.INVALID
+        return TurnEvent.ResultSent(open.id, result.callId, request, step, result.name, status, result.text.text, null, screenshot = false, actionMillis = null)
     }
 
     // Only an open run has events; before a run starts, and between a routine's run and the agent's, nothing is emitted.

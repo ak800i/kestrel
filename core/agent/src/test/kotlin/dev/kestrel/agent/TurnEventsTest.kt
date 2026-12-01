@@ -171,7 +171,8 @@ class TurnEventsTest {
         assertEquals(listOf(2, 4), harness.events<TurnEvent.ResponseReceived>().map { it.request })
     }
 
-    // Spec 22.2.1: a step that a touch or "stop" cancelled shows as cancelled, and its run ends.
+    // Spec 22.2.1: a step that a touch or "stop" cancelled while its question showed shows the question, answered as
+    // cancelled, and then the step as cancelled; then its run ends.
     @Test
     fun aCancelledStepIsClosedAsCancelledAndItsRunEnds() = runTest {
         val harness = Harness(composed, listOf(send))
@@ -179,11 +180,51 @@ class TurnEventsTest {
 
         assertTrue(runCatching { harness.run("Send Ana a message") }.exceptionOrNull() is TaskCancellation)
 
+        val decided = harness.events<TurnEvent.CallDecided>().single()
+        assertEquals(DecisionKind.CONFIRM to DecisionAnswer.CANCELLED, decided.decision to decided.answer)
+        assertEquals(listOf("call-1-1", "1", "sending"), listOf(decided.call, "${decided.request}", decided.category))
+        assertEquals(harness.owner.confirmations.single().question, decided.text)
         val closed = harness.events<TurnEvent.ResultSent>().single()
         assertEquals(CallStatus.CANCELLED, closed.status)
         assertNull(closed.line)
-        assertTrue(harness.events<TurnEvent.CallDecided>().isEmpty())
-        assertEquals(EndReason.CANCELLED, (harness.goal.events.last() as TurnEvent.RunEnded).end)
+        val ended = harness.goal.events.last() as TurnEvent.RunEnded
+        assertEquals(EndReason.CANCELLED, ended.end)
+        assertEquals(listOf(decided, closed, ended), harness.goal.events.takeLast(3))
+    }
+
+    // Spec 22.2.1: when the first call of a reply ends the task, the reply's other calls show as not run.
+    @Test
+    fun theOtherCallsOfAReplyWhoseFirstCallEndsTheTaskAreNotRun() = runTest {
+        val both = buildJsonObject { put("calls", JsonArray(listOf(fail, say))) }
+        val harness = Harness(home, listOf(both))
+
+        val report = harness.run("Tell Ana I'm late")
+
+        assertEquals(EndReason.FAILED_BY_MODEL, report.end)
+        val results = harness.events<TurnEvent.ResultSent>()
+        assertEquals(listOf("call-1-1" to CallStatus.DONE, "call-1-2" to CallStatus.NOT_RUN), results.map { it.call to it.status })
+        assertEquals(listOf(1, 1), results.map { it.request })
+        assertEquals(ToolCalls.NOT_RUN, results.last().line)
+        assertEquals(results, harness.goal.events.dropLast(1).takeLast(2))
+        assertTrue(harness.goal.events.last() is TurnEvent.RunEnded)
+    }
+
+    // Spec 22.2.1 item 8: a run's end holds its working time, which leaves out the waits for the owner as the round's
+    // limits and the task's report count it, and beside it the time from the run's start to its end.
+    @Test
+    fun aRunsEndHoldsItsWorkingTimeWithoutTheWaitsForTheOwner() = runTest {
+        val harness = Harness(composed, listOf(send, fail))
+        harness.owner.confirms += ConfirmEnd.YES
+        harness.owner.onConfirm = { harness.clock.elapsed += 60_000 }
+        harness.goal.onTake = { harness.clock.elapsed += 1_000 }
+        harness.screen.onTap("Send", Screens.chat("Ana Petrović", "Hi", "On my way"))
+
+        val report = harness.run("Send Ana a message")
+
+        val ended = harness.goal.events.last() as TurnEvent.RunEnded
+        assertTrue(ended.workMillis > 0)
+        assertEquals(report.workMillis, ended.workMillis)
+        assertEquals(ended.workMillis + 60_000, ended.elapsedMillis)
     }
 
     // Spec 22.2.1: the safety check's decision on a call that it did not let run at once, with the owner's answer.

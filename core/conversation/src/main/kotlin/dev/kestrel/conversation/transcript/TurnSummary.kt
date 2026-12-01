@@ -29,7 +29,7 @@ import kotlinx.serialization.Serializable
  * - a call: [call], [tool], the safety check's [category], [decision] and the owner's [answer], and its result's [status];
  * - a message that Kestrel added: its kind ([message]) and the step after which it went ([afterStep]);
  * - a run's end: [end], whether it [handedToAgent], and its totals of [requests] and [steps];
- * - time and cost: [millis] (a response's latency, an action's or a run's time), [credits], [usd], whether the cost was
+ * - time and cost: [millis] (a response's latency, an action's time, or a run's working time, which the turn's footer shows), [credits], [usd], whether the cost was
  *   [costEstimated], and the tokens in, out and cached, and whether they were [tokensEstimated];
  * - [text]: only ever text to show: a line's words, a result line, a routine's name, Kestrel's question or reason, or a
  *   message as the model got it, at most [TranscriptCodec.SUMMARY_TEXT] characters, the "…" of a cut included;
@@ -111,7 +111,7 @@ data class TurnSummary(
             )
             is TurnEvent.MessageSent -> TurnSummary(message = run.kind, afterStep = run.afterStep, text = short(run.text), cut = cut)
             is TurnEvent.RunEnded -> TurnSummary(
-                end = run.end, handedToAgent = run.handedToAgent, requests = run.requests, steps = run.steps, millis = run.millis,
+                end = run.end, handedToAgent = run.handedToAgent, requests = run.requests, steps = run.steps, millis = run.workMillis,
                 credits = run.credits, cut = cut,
             ).withTokens(run.usage)
         }

@@ -39,7 +39,7 @@ class TranscriptCodecTest {
             TranscriptEvent.Run(TurnEvent.RunStarted(run, RunKind.AGENT, RunCause.RESUME_RESTART, "Copilot", "light", "versatile")),
             TranscriptEvent.Run(TurnEvent.RunInput(run, listOf(InputPart(InputPartKind.TASK, "The owner's task: \"x\""), InputPart(InputPartKind.FIRST_OBSERVATION, "Observation 1")))),
             result("Observation 2 · App: Viber"),
-            TranscriptEvent.Run(TurnEvent.RunEnded(run, EndReason.FINISHED, handedToAgent = false, requests = 2, steps = 1, millis = 3_000, credits = 0.2, usage = TokenUsage.NONE)),
+            TranscriptEvent.Run(TurnEvent.RunEnded(run, EndReason.FINISHED, handedToAgent = false, requests = 2, steps = 1, workMillis = 3_000, elapsedMillis = 4_000, credits = 0.2, usage = TokenUsage.NONE)),
         )
 
         for (event in events) {
@@ -122,7 +122,7 @@ class TranscriptCodecTest {
         val owner = stored(TranscriptEvent.OwnerLine(OwnerLineKind.TOO_LATE, "x", InputChannel.VOICE))
         assertTrue(owner.contains(""""ownerLine":"too-late"""") && owner.contains(""""channel":"voice""""))
         assertTrue(stored(TranscriptEvent.KestrelLine(KestrelLineKind.ASKED, "x")).contains(""""kestrelLine":"asked""""))
-        assertTrue(stored(TranscriptEvent.Run(TurnEvent.RunEnded(run, EndReason.FAILED_BY_MODEL, false, 1, 1, 10, 0.0, TokenUsage.NONE))).contains(""""end":"failed-by-model""""))
+        assertTrue(stored(TranscriptEvent.Run(TurnEvent.RunEnded(run, EndReason.FAILED_BY_MODEL, false, 1, 1, 10, 10, 0.0, TokenUsage.NONE))).contains(""""end":"failed-by-model""""))
         val failed = TurnSummary.of(TranscriptEvent.Run(TurnEvent.RequestFailed(run, 2, RequestFailure.CANCELLED)), cut = 0)
         assertTrue(json.encodeToString(TurnSummary.serializer(), failed).contains(""""failure":"cancelled""""))
         assertNull(failed.text)
@@ -159,8 +159,9 @@ class TranscriptCodecTest {
         assertEquals(listOf(100L, 20L, 50L), listOf(received.inputTokens, received.outputTokens, received.cachedTokens))
         assertTrue(received.costEstimated && received.tokensEstimated)
 
-        val ended = TurnSummary.of(TranscriptEvent.Run(TurnEvent.RunEnded(run, null, handedToAgent = true, requests = 4, steps = 3, millis = 5_000, credits = 0.0, usage = TokenUsage.NONE)), cut = 0)
+        val ended = TurnSummary.of(TranscriptEvent.Run(TurnEvent.RunEnded(run, null, handedToAgent = true, requests = 4, steps = 3, workMillis = 5_000, elapsedMillis = 9_000, credits = 0.0, usage = TokenUsage.NONE)), cut = 0)
         assertEquals(listOf(4, 3), listOf(ended.requests, ended.steps))
+        assertEquals(5_000L, ended.millis)
         assertTrue(ended.handedToAgent)
         assertNull(ended.step)
 
