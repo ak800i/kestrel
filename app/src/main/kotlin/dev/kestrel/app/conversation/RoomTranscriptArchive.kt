@@ -28,6 +28,9 @@ internal class RoomTranscriptArchive(private val table: TurnEventArchiveStore) :
     override suspend fun ofKinds(conversation: String, kinds: Set<String>): List<TranscriptSummaryRead> =
         table.ofKinds(conversation, kinds).map(::read)
 
+    override suspend fun ofRun(conversation: String, run: String): List<TranscriptSummaryRead> =
+        table.ofRun(conversation, run).map(::read)
+
     private fun read(it: StoredTurnSummary) = TranscriptSummaryRead(it.id, it.seq, it.command, it.runId, it.kind, it.atMillis, it.summary, it.removed)
 
     override suspend fun details(conversation: String, seq: Long): TranscriptDetailsRead =

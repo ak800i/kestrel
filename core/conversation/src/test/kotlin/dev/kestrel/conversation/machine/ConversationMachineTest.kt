@@ -561,8 +561,28 @@ class ConversationMachineTest : MachineTesting() {
         assertEquals(pin, switched.state.model)
     }
 
-    // Spec 22.2.6: an open conversation saves its choice, and a pinned model that fell back goes back to Auto only while it
-    // is still the choice, so that a newer pin stays.
+    // Spec 22.2.6: a choice that the owner made while the switch ran is newer than the stored one, so the conversation that
+    // the switch opens keeps it and saves it (review M3 of plan 8B's Task 2).
+    @Test
+    fun aChoiceMadeWhileASwitchRunsIsKeptByTheConversationThatItOpens() {
+        val pin = ModelChoice.Pinned("profile-1", "gpt-6-luna")
+        val newer = ModelChoice.Pinned("profile-2", "claude-haiku-5.5")
+        val snapshot = ConversationSnapshot(
+            other, now - 120_000, now - 40_000, open = false, testMode = false,
+            records = listOf(CommandRecord(1, now - 120_000, InputChannel.VOICE, "Turn on Wi-Fi")), model = pin,
+        )
+
+        val switching = step(idle, typed(InputIntent.ContinueConversation(other)))
+        val picked = step(switching.state, ConversationEvent.ModelChosen(newer))
+        val switched = step(picked.state, ConversationEvent.Switched(snapshot, "We're back in the conversation from Friday, 20 November."))
+
+        assertEquals(newer, switched.state.model)
+        assertTrue(switched.has<ConversationEffect.Persist>())
+    }
+
+    // Spec 22.2.6: an open conversation saves its choice, and a pinned model that fell back goes back to Auto only in its
+    // own conversation and only while it is still the choice, so that a newer pin and another conversation's stay
+    // (review M2 of plan 8B's Task 2).
     @Test
     fun aChoiceIsSavedAndAPinThatFellBackGoesBackToAutoOnlyWhileItIsTheChoice() {
         val pin = ModelChoice.Pinned("profile-1", "gpt-6-luna")
@@ -570,10 +590,13 @@ class ConversationMachineTest : MachineTesting() {
 
         val open = step(idleOpen(), ConversationEvent.ModelChosen(pin))
         val changed = step(open.state, ConversationEvent.ModelChosen(newer)).state
+        val conversation = checkNotNull(open.state.id)
 
         assertTrue(open.has<ConversationEffect.Persist>())
-        assertEquals(ModelChoice.Auto, step(open.state, ConversationEvent.ModelFellBack(pin)).state.model)
-        assertEquals(newer, step(changed, ConversationEvent.ModelFellBack(pin)).state.model)
+        assertEquals(ModelChoice.Auto, step(open.state, ConversationEvent.ModelFellBack(conversation, pin)).state.model)
+        assertEquals(newer, step(changed, ConversationEvent.ModelFellBack(conversation, pin)).state.model)
+        assertEquals(pin, step(open.state, ConversationEvent.ModelFellBack(other, pin)).state.model)
+        assertEquals(pin, step(step(idle, ConversationEvent.ModelChosen(pin)).state, ConversationEvent.ModelFellBack(conversation, pin)).state.model)
     }
 
     @Test

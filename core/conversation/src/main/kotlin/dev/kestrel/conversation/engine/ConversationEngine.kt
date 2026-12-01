@@ -111,13 +111,16 @@ import kotlinx.coroutines.launch
  * failed append goes again before the newer events, and the events of a conversation that a deletion took are left out.
  * A trace or a run's event returns once its save and its events were tried, so that what a run did before the end of
  * Kestrel's process is stored. While a switch or the settings page's "Delete history" holds the writes, the events wait
- * with them. The screenshots that the open conversation's runs send stay in memory until each run's end ([screenshot];
- * plan 8B), and the conversation's model choice is the state's, which each round's plan reads when it starts.
+ * with them. A run's events go to their own conversation also after it closed, so that every run of this process gets its
+ * end; the runs that the end of an earlier process cut get an interrupted end when their conversation is restored or
+ * continued ([TranscriptStore.closeUnfinished]; plan 8B). The screenshots that the open conversation's runs send stay in
+ * memory until each run's end or the conversation's close ([screenshot]; plan 8B), and the conversation's model choice is
+ * the state's, which each round's plan reads when it starts.
  */
 class ConversationEngine(
     private val scope: CoroutineScope,
     private val store: ConversationStore,
-    transcript: TranscriptStore,
+    private val transcript: TranscriptStore,
     private val goals: GoalRunner,
     private val local: LocalRequests,
     channels: Map<InputChannel, OwnerChannel>,
@@ -210,8 +213,11 @@ class ConversationEngine(
         /** Stores conversation [id], which a restore closed at once, closed as the store holds it. */
         class CloseStored(val id: ConversationId) : Write
 
-        /** Stores [closing] closed and opens [id] in one transaction (D23). */
-        class Reopen(val id: ConversationId, val closing: ConversationSnapshot?, val nowWall: Long, val testMode: Boolean) : Write
+        /**
+         * Stores [closing] closed and opens [id] in one transaction (D23), and then ends [id]'s runs that the end of an
+         * earlier process cut, other than the [running] runs of this process (plan 8B).
+         */
+        class Reopen(val id: ConversationId, val closing: ConversationSnapshot?, val nowWall: Long, val testMode: Boolean, val running: Set<String>) : Write
 
         /** Deletes the past conversation [id] (plan 7F); [done] gets how it ended. */
         class DeletePast(val id: ConversationId, val done: CompletableDeferred<PastDeletion>) : Write
@@ -259,8 +265,12 @@ class ConversationEngine(
     // The transcript's events on their way to the store (plan 8A): the loop adds and takes them, the writer writes them.
     private val transcriptQueue = TranscriptQueue(transcript, report)
 
-    // The running runs' screenshots, in memory only (plan 8B): the loop gives them the events, the screen reads them.
+    // The running runs' screenshots, in memory only (plan 8B): the loop gives them the events and the closes, the screen
+    // reads them.
     private val screenshots = LiveScreenshots()
+
+    // The runs that this process started and that have not ended yet, which no closing of cut runs may end (plan 8B).
+    private val liveRuns = mutableSetOf<String>()
 
     // While the writer switches to a past conversation, the conversation that the switch closes is not saved again: a later
     // save of it would open it again. [switchEnd] is the switch's end only while the machine takes it, so that a "stop"
@@ -353,7 +363,10 @@ class ConversationEngine(
                 report("Reading the open conversation", e)
                 null
             }
-            if (snapshot != null) load(snapshot)
+            if (snapshot != null) {
+                closeCutRuns(snapshot.id, running = emptySet())
+                load(snapshot)
+            }
             process(ConversationEvent.Restored(snapshot, previous))
             val found = when {
                 snapshot == null -> RestoreResult.NOTHING
@@ -809,7 +822,7 @@ class ConversationEngine(
         val closing = before.id?.takeIf { it == recordsOf }?.let { snapshot(before, open = false) }
         switching = true
         switchingTo = id
-        send(Write.Reopen(id, closing, clock.wallMillis(), state.safetyTestMode))
+        send(Write.Reopen(id, closing, clock.wallMillis(), state.safetyTestMode, liveRuns.toSet()))
     }
 
     // The machine decides what the switch's end means (a "stop" may have cancelled it); the records of the conversation
@@ -967,6 +980,7 @@ class ConversationEngine(
             records.clear()
             recordsOf = null
         }
+        screenshots.closed(effect.id)
         running = null
         dirty = false
         deadlines.remove(Timer.QUIET)?.wake?.cancel()
@@ -1006,13 +1020,35 @@ class ConversationEngine(
         events.forEach { transcriptQueue.add(PendingEvent(conversation, record, it, at)) }
     }
 
-    // A run's event belongs to the open conversation; one that comes after its conversation closed has no place. The run
-    // waits, as a trace does, until the writes of this step were tried.
+    // A run's event is stored in its own conversation, also when it comes after that conversation closed or was left by a
+    // switch, as a stopped run's closing events do, so that every run of this process gets its end (plan 8B); the store
+    // leaves out the events of a conversation that a deletion took. Only the open conversation's runs keep their
+    // screenshots, and every run's end lets go of its own. The run waits, as a trace does, until the writes of this step
+    // were tried.
     private fun turn(message: Message.Turn) {
         message.done?.let(unsaved::add)
-        if (message.conversation != recordsOf) return
-        (message.event as? TranscriptEvent.Run)?.let { screenshots.seen(it.event) }
+        when (val event = (message.event as? TranscriptEvent.Run)?.event) {
+            is TurnEvent.RunStarted -> liveRuns += event.run
+            is TurnEvent.RunEnded -> {
+                liveRuns -= event.run
+                screenshots.ended(event.run)
+            }
+            is TurnEvent.ResultSent -> if (message.conversation == recordsOf) screenshots.sent(message.conversation, event)
+            else -> Unit
+        }
         queue(message.conversation, message.record, listOf(message.event))
+    }
+
+    // The runs of [conversation] that the end of an earlier process cut get their interrupted end (plan 8B), before the
+    // conversation is restored or continued; a failure is reported by its class and leaves them as they are.
+    private suspend fun closeCutRuns(conversation: ConversationId, running: Set<String>) {
+        try {
+            transcript.closeUnfinished(conversation, running, clock.wallMillis())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            report("Ending the runs that a restart cut", e)
+        }
     }
 
 
@@ -1100,7 +1136,7 @@ class ConversationEngine(
             inbox.trySend(Message.BehindCommand(conversation, record, waits))
         }
 
-        override fun modelFellBack(choice: ModelChoice.Pinned) = post(ConversationEvent.ModelFellBack(choice))
+        override fun modelFellBack(choice: ModelChoice.Pinned) = post(ConversationEvent.ModelFellBack(conversation, choice))
 
         // The round's report holds every ledger line of the round, also those that its traces missed (plan 7A); the record
         // takes them before the machine sees the end.
@@ -1197,6 +1233,7 @@ class ConversationEngine(
                 if (opened != null) {
                     write.closing?.let { transcriptQueue.saved(it.id, open = false) }
                     transcriptQueue.saved(write.id, open = true)
+                    closeCutRuns(write.id, write.running)
                 }
                 transcriptQueue.write(emptyList())
                 inbox.trySend(Message.Reopened(opened, chosen, write.closing, failed = false))

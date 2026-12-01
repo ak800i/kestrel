@@ -91,30 +91,19 @@ class TurnEventArchiveStore(
 
     /** The summaries of [conversation]'s events after [afterSeq], in their order, at most [limit], each decrypted. */
     suspend fun page(conversation: String, afterSeq: Long, limit: Int): List<StoredTurnSummary> =
-        withContext(dispatcher) {
-            dao.page(conversation, afterSeq, limit).map { row ->
-                ensureActive()
-                summary(row)
-            }
-        }
+        summaries { dao.page(conversation, afterSeq, limit) }
 
     /** The newest [limit] summaries of [conversation]'s events before [beforeSeq], in their order, each decrypted (plan 8B). */
     suspend fun before(conversation: String, beforeSeq: Long, limit: Int): List<StoredTurnSummary> =
-        withContext(dispatcher) {
-            dao.before(conversation, beforeSeq, limit).asReversed().map { row ->
-                ensureActive()
-                summary(row)
-            }
-        }
+        summaries { dao.before(conversation, beforeSeq, limit).asReversed() }
 
     /** The summaries of [conversation]'s events whose kind is one of [kinds], in their order, each decrypted (plan 8B). */
     suspend fun ofKinds(conversation: String, kinds: Set<String>): List<StoredTurnSummary> =
-        withContext(dispatcher) {
-            dao.ofKinds(conversation, kinds.toList()).map { row ->
-                ensureActive()
-                summary(row)
-            }
-        }
+        summaries { dao.ofKinds(conversation, kinds.toList()) }
+
+    /** The summaries of [conversation]'s events of run [run], in their order, each decrypted (plan 8B). */
+    suspend fun ofRun(conversation: String, run: String): List<StoredTurnSummary> =
+        summaries { dao.ofRun(conversation, run) }
 
     /** The details of [conversation]'s event [seq], decrypted. */
     suspend fun details(conversation: String, seq: Long): StoredTurnDetails =
@@ -122,6 +111,16 @@ class TurnEventArchiveStore(
             val read = dao.details(conversation, seq) ?: return@withContext StoredTurnDetails.Gone
             val details = read.details ?: return@withContext StoredTurnDetails.Removed
             opened(details, associatedData(read.id, DETAILS))?.let(StoredTurnDetails::Readable) ?: StoredTurnDetails.FailedCheck
+        }
+
+    // Every read of summaries: the rows are read and decrypted on [dispatcher], and the read stops between two rows when
+    // its caller is cancelled.
+    private suspend fun summaries(read: () -> List<TurnEventSummaryRead>): List<StoredTurnSummary> =
+        withContext(dispatcher) {
+            read().map { row ->
+                ensureActive()
+                summary(row)
+            }
         }
 
     private fun summary(row: TurnEventSummaryRead) =

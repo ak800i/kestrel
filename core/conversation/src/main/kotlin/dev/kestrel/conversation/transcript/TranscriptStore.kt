@@ -1,5 +1,6 @@
 package dev.kestrel.conversation.transcript
 
+import dev.kestrel.agent.transcript.TurnEvent
 import dev.kestrel.conversation.model.ConversationId
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -60,8 +61,9 @@ sealed interface EventDetails {
  * The transcript of every conversation (spec 22.2; plans 8A and 8B) over [archive]: [append] encodes one conversation's
  * events ([TranscriptCodec]) and stores them in one transaction with its next numbers, within [CONVERSATION_DETAILS_BYTES]
  * of details, and gives their summaries from memory to [appended]; [page] and [before] read the summaries in pages by
- * `seq`, [runs] the runs' starts and ends alone, and [details] one event whole. Each event gets a random 128-bit id from
- * [random]. The conversation's engine is its only writer, through its [TranscriptQueue]; the conversation screen reads it.
+ * `seq`, [runs] the runs' starts and ends alone, and [details] one event whole; [closeUnfinished] ends the runs that the
+ * end of an earlier process cut. Each event gets a random 128-bit id from [random]. The conversation's engine is its only
+ * writer, through its [TranscriptQueue] and its restore and switch; the conversation screen reads it.
  */
 class TranscriptStore(private val archive: TranscriptArchive, private val random: SecureRandom = SecureRandom()) {
     private val stored = MutableSharedFlow<StoredEvents>(extraBufferCapacity = APPENDED_BUFFER, onBufferOverflow = BufferOverflow.DROP_OLDEST)
@@ -103,6 +105,25 @@ class TranscriptStore(private val archive: TranscriptArchive, private val random
     /** The starts and ends of [conversation]'s runs, in their order, which the turns' footers and the total read (plan 8B). */
     suspend fun runs(conversation: ConversationId): List<EventSummary> =
         archive.ofKinds(conversation.value, RUN_KINDS).map(::summaryOf)
+
+    /**
+     * Closes every run of [conversation] that has no end and is not one of the runs that this process still [running]: the
+     * end of an earlier process cut it, so it never got its own (plan 8B). Each gets a [TurnEvent.RunEnded] with the end
+     * `interrupted` and the totals that its stored events know ([InterruptedRun]), under its command, after the
+     * conversation's newest event, at [atWall]; a resumed goal's new run stays a run of its own. Returns how many it closed.
+     * It throws, and stores nothing, when a read or the append failed.
+     */
+    suspend fun closeUnfinished(conversation: ConversationId, running: Set<String>, atWall: Long): Int {
+        val runs = runs(conversation)
+        val ended = runs.filter { it.kind == EventKind.RUN_ENDED }.mapNotNullTo(HashSet()) { it.runId }
+        val cut = runs.filter { it.kind == EventKind.RUN_STARTED }.mapNotNull { start -> start.runId?.takeIf { it !in ended && it !in running }?.let { start to it } }
+        if (cut.isEmpty()) return 0
+        val closing = cut.map { (start, run) ->
+            val events = archive.ofRun(conversation.value, run).map(::summaryOf)
+            PendingEvent(conversation, start.command, TranscriptEvent.Run(InterruptedRun.end(run, events)), atWall)
+        }
+        return append(conversation, closing)?.size ?: 0
+    }
 
     private fun summaryOf(read: TranscriptSummaryRead) =
         EventSummary(read.id, read.seq, read.command, read.runId, EventKind.ofWire(read.kind), read.atWall, read.summary?.let(TranscriptCodec::summary), read.removed)

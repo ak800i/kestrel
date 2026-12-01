@@ -25,6 +25,9 @@ interface TranscriptArchive {
     /** The summaries of [conversation]'s events whose kind is one of [kinds], in their order (plan 8B). */
     suspend fun ofKinds(conversation: String, kinds: Set<String>): List<TranscriptSummaryRead>
 
+    /** The summaries of [conversation]'s events of run [run], in their order (plan 8B). */
+    suspend fun ofRun(conversation: String, run: String): List<TranscriptSummaryRead>
+
     /** The details of [conversation]'s event [seq]. */
     suspend fun details(conversation: String, seq: Long): TranscriptDetailsRead
 }

@@ -36,7 +36,7 @@ import kotlinx.serialization.json.JsonObject
  * with that call's number (1, 2, …), and may hold the round there; [afterCall] runs after each model reply with the number
  * of requests so far: a test may steer or touch there. [sentenceOf] is the sentence of every report. Each round's model
  * resolves the round's choice as [resolved] says, or else as a usable pin would: pinned for a pinned model, Auto for Auto
- * (plan 8B).
+ * (plan 8B); with [images], its lightweight model takes screenshots.
  */
 class FakeGoalEnvironment(
     replies: List<JsonObject>,
@@ -61,12 +61,13 @@ class FakeGoalEnvironment(
     var beforeCall: suspend (Int) -> Unit = {}
     var afterCall: (Int) -> Unit = {}
     var resolved: RunChoice? = null
+    var images = false
 
     override suspend fun prepare(start: RoundStart): RoundSetup {
         starts += start
         refusal?.let { return it }
         val choice = resolved ?: if (start.model is ModelChoice.Pinned) RunChoice.PINNED else RunChoice.AUTO
-        val watched: ModelPort = Watched(model, choice, { beforeCall(it) }) { afterCall(it) }
+        val watched: ModelPort = Watched(model, choice, images, { beforeCall(it) }) { afterCall(it) }
         val ports = AgentPorts(screen, eyes, data, start.owner, watched, apps, memory, log, clock, start.goal, start.history, guidance)
         return RoundSetup.Ready(ports, settings, "task-${starts.size}-0a1b2c3d", knownNames, touches, offersRoutines) { released++ }
     }
@@ -78,10 +79,12 @@ class FakeGoalEnvironment(
     private class Watched(
         private val scripted: ScriptedModel,
         private val choice: RunChoice,
+        private val images: Boolean,
         private val before: suspend (Int) -> Unit,
         private val after: (Int) -> Unit,
     ) : ModelPort {
-        override val model: ModelInfo get() = scripted.model.copy(choice = choice)
+        override val model: ModelInfo
+            get() = scripted.model.let { it.copy(choice = choice, lightweight = it.lightweight.copy(takesImages = it.lightweight.takesImages || images)) }
 
         override suspend fun call(role: ModelRole, request: ChatRequest, step: Int): PricedResponse {
             before(scripted.requests.size + 1)

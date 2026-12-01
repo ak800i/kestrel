@@ -53,10 +53,12 @@ class ConversationMachine(private val ids: () -> ConversationId) {
             is ConversationEvent.Switched -> switched(state, event, now)
             ConversationEvent.EndQuietTime -> if (state.quiet is QuietClock.Running) close(state) else MachineStep(state)
             ConversationEvent.HistoryDeleted -> close(state, keep = false)
-            // Spec 22.2.6: the choice counts from the next round; a pin that fell back goes back to Auto only while it is
-            // the choice, so that a newer pin stays.
-            is ConversationEvent.ModelChosen -> MachineStep(state.copy(model = event.choice))
-            is ConversationEvent.ModelFellBack -> MachineStep(if (state.model == event.choice) state.copy(model = ModelChoice.Auto) else state)
+            // Spec 22.2.6: the choice counts from the next round; a choice made while a local request or a switch runs is
+            // kept for the conversation that the switch opens. A pin that fell back goes back to Auto only in its own
+            // conversation and only while it is the choice, so that a newer pin and another conversation's stay.
+            is ConversationEvent.ModelChosen -> MachineStep(state.copy(model = event.choice, local = state.local?.copy(chosen = event.choice)))
+            is ConversationEvent.ModelFellBack ->
+                MachineStep(if (state.id == event.conversation && state.model == event.choice) state.copy(model = ModelChoice.Auto) else state)
         }
         return persisted(QuietRules.settle(step, now), state)
     }
@@ -273,7 +275,7 @@ class ConversationMachine(private val ids: () -> ConversationId) {
                 commands = snapshot.records.size,
                 quiet = QuietClock.Off,
                 closeAfterWork = false,
-                model = snapshot.model,
+                model = run.chosen ?: snapshot.model,
             )
             reply(opened, run.command, event.sentence)
         }.then { runWaiting(it, now) }

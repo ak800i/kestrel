@@ -19,6 +19,7 @@ import dev.kestrel.agent.testing.ScreenBuilder
 import dev.kestrel.agent.testing.ScriptedModel
 import dev.kestrel.agent.transcript.RunCause
 import dev.kestrel.agent.transcript.RunChoice
+import dev.kestrel.agent.transcript.RunKind
 import dev.kestrel.agent.transcript.TurnEvent
 import dev.kestrel.conversation.ConversationTexts
 import dev.kestrel.conversation.channel.ChannelOutput
@@ -61,12 +62,14 @@ import dev.kestrel.conversation.testing.MemoryArchive
 import dev.kestrel.conversation.transcript.EventDetails
 import dev.kestrel.conversation.transcript.EventKind
 import dev.kestrel.conversation.transcript.KestrelLineKind
+import dev.kestrel.conversation.transcript.PendingEvent
 import dev.kestrel.conversation.transcript.TranscriptEvent
 import dev.kestrel.conversation.transcript.TranscriptQueue
 import dev.kestrel.conversation.transcript.TranscriptStore
 import dev.kestrel.providers.chat.ChatMessage
 import dev.kestrel.providers.chat.ChatRequest
 import dev.kestrel.providers.chat.Part
+import dev.kestrel.providers.profiles.ModelRole
 import dev.kestrel.safety.HandOverKind
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
@@ -311,10 +314,11 @@ class ConversationEngineTest {
         assertEquals(1, events.mapNotNull { it.runId }.distinct().size)
     }
 
-    // Spec 22.9.4: a run that the end of Kestrel's process cut keeps its events and has no end; the resumed run starts as a
-    // resume after the restart, with its own input, from which its first request is rebuilt.
+    // Spec 22.9.4; plan 8B: a run that the end of Kestrel's process cut keeps its events, and the restore ends it as
+    // interrupted with the totals that its events know, before anything else of the new process; the resumed run is a run
+    // of its own, a resume after the restart, with its own input, from which its first request is rebuilt.
     @Test
-    fun aRunThatTheProcessCutKeepsItsEventsAndTheResumedRunHasItsOwnInput() = scope.runTest {
+    fun aRunThatTheProcessCutKeepsItsEventsGetsAnInterruptedEndAndTheResumedRunHasItsOwnInput() = scope.runTest {
         val held = CompletableDeferred<Unit>()
         val first = environment(say("On it."), listSms)
         first.beforeCall = { call -> if (call == 2) held.await() }
@@ -328,14 +332,24 @@ class ConversationEngineTest {
         val next = environment(fail)
         val restarted = engine(next, ArchivedConversationStore(archive, backgroundScope) {})
         assertEquals(RestoreResult.GOAL_HELD, restarted.restore())
+        val closed = transcript.page(id)
+        assertFalse(EventKind.RUN_ENDED in before)
+        assertEquals(before + EventKind.RUN_ENDED, closed.map { it.kind })
+        val end = closed.last()
+        assertEquals(closed.first { it.kind == EventKind.RUN_STARTED }.runId, end.runId)
+        assertEquals(EndReason.INTERRUPTED, end.summary!!.end)
+        assertEquals(before.count { it == EventKind.REQUEST_SENT }, end.summary!!.requests)
+        assertEquals(1, end.summary!!.steps)
         runCurrent()
         restarted.submit(input(InputChannel.VOICE, InputIntent.Answer(ChannelAnswer.Yes)))
         runCurrent()
 
         val events = transcript.page(id)
-        assertEquals(before, events.take(before.size).map { it.kind })
-        assertFalse(EventKind.RUN_ENDED in before)
-        assertEquals(listOf(RunCause.COMMAND, RunCause.RESUME_RESTART), events.filter { it.kind == EventKind.RUN_STARTED }.map { it.summary!!.cause })
+        assertEquals(before + EventKind.RUN_ENDED, events.take(before.size + 1).map { it.kind })
+        val starts = events.filter { it.kind == EventKind.RUN_STARTED }
+        assertEquals(listOf(RunCause.COMMAND, RunCause.RESUME_RESTART), starts.map { it.summary!!.cause })
+        assertEquals(end.runId, starts.first().runId)
+        assertFalse(starts.last().runId == end.runId)
         val input = events.last { it.kind == EventKind.RUN_INPUT }
         val runInput = ((transcript.details(id, input.seq) as EventDetails.Readable).event as TranscriptEvent.Run).event as TurnEvent.RunInput
         assertEquals(next.model.requests.first().context, runInput.context)
@@ -964,6 +978,63 @@ class ConversationEngineTest {
         assertNull(closed.goal)
         assertEquals(listOf("Read it again"), closed.records.map { it.request })
         assertEquals(EndReason.FINISHED, closed.records.single().end)
+    }
+
+    // Plan 8B: a conversation that is continued gets the interrupted end of each run that the end of an earlier process cut,
+    // with the totals that its events know, while its runs that ended keep their own end.
+    @Test
+    fun aContinuedConversationsCutRunsGetAnInterruptedEnd() = scope.runTest {
+        val engine = engine(environment(listSms, finish(1)))
+        engine.restore()
+        engine.submit(typed("Read my latest SMS"))
+        runCurrent()
+        val past = engine.view.value.id!!
+        engine.endQuietTime()
+        runCurrent()
+        val cut = TurnEvent.RunStarted("cut", RunKind.AGENT, RunCause.COMMAND, "copilot", "light", "versatile")
+        val asked = TurnEvent.RequestSent("cut", 1, 1, ModelRole.LIGHTWEIGHT, "light", name = "GPT-6 Luna")
+        transcript.append(past, listOf(cut, asked).map { PendingEvent(past, 1, TranscriptEvent.Run(it), clock.wallMillis()) })
+
+        engine.submit(input(InputChannel.TEXT, InputIntent.ContinueConversation(past)))
+        runCurrent()
+
+        assertEquals(past, engine.view.value.id)
+        val ends = transcript.runs(past).filter { it.kind == EventKind.RUN_ENDED }
+        assertEquals(EndReason.FINISHED, ends.single { it.runId != "cut" }.summary!!.end)
+        val interrupted = ends.single { it.runId == "cut" }.summary!!
+        assertEquals(EndReason.INTERRUPTED to 1, interrupted.end to interrupted.requests)
+        assertEquals(listOf("GPT-6 Luna"), interrupted.models)
+    }
+
+    // Spec 22.2.1: a run's screenshot shows while the run lives, and its end, which a stop brings, lets go of it.
+    @Test
+    fun aRunsScreenshotStaysWhileItRunsAndGoesWithItsEnd() = scope.runTest {
+        val held = CompletableDeferred<Unit>()
+        // look_closer reads the screen first, and sends a screenshot the second time, after the owner's yes.
+        val look = ScriptedModel.call("look_closer", null, null, null, "reason" to "the text is small")
+        val environment = environment(look, look, fail).apply {
+            images = true
+            beforeCall = { call -> if (call == 3) held.await() }
+        }
+        text.answers += ChannelAnswer.Yes
+        val engine = engine(environment)
+        engine.restore()
+        engine.submit(typed("Read the small text"))
+        runCurrent()
+        // The screenshot waits for the screen to settle after the owner's yes.
+        advanceTimeBy(5_000)
+        runCurrent()
+        val id = engine.view.value.id!!
+        val sent = transcript.page(id).filter { it.kind == EventKind.RESULT_SENT }
+            .map { ((transcript.details(id, it.seq) as EventDetails.Readable).event as TranscriptEvent.Run).event as TurnEvent.ResultSent }
+            .single { it.screenshot }
+        assertNotNull(engine.screenshot(sent.run, sent.call))
+
+        engine.submit(input(InputChannel.TEXT, InputIntent.Stop))
+        runCurrent()
+
+        assertTrue(transcript.runs(id).any { it.kind == EventKind.RUN_ENDED && it.runId == sent.run })
+        assertNull(engine.screenshot(sent.run, sent.call))
     }
 
     @Test

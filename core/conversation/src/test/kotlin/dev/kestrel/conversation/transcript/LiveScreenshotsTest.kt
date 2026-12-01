@@ -1,9 +1,8 @@
 package dev.kestrel.conversation.transcript
 
-import dev.kestrel.agent.EndReason
 import dev.kestrel.agent.transcript.CallStatus
-import dev.kestrel.agent.transcript.TokenUsage
 import dev.kestrel.agent.transcript.TurnEvent
+import dev.kestrel.conversation.model.ConversationId
 import dev.kestrel.providers.chat.ImageType
 import dev.kestrel.providers.chat.Part
 import org.junit.Assert.assertEquals
@@ -18,19 +17,34 @@ class LiveScreenshotsTest {
     private fun result(run: String, call: String, image: Part.Image?) =
         TurnEvent.ResultSent(run, call, 1, 1, "look_closer", CallStatus.DONE, "Result (step 1): look_closer sent a screenshot.", null, image != null, 10, image)
 
-    private fun ended(run: String) = TurnEvent.RunEnded(run, EndReason.FINISHED, false, 1, 1, 0, 0, 0.0, TokenUsage.NONE)
+    private val open = ConversationId("0123456789abcdef0123456789abcdef")
 
     @Test
     fun aRunsScreenshotsStayUntilTheRunEnds() {
         val shots = LiveScreenshots()
 
-        shots.seen(result("r1", "c1", image))
-        shots.seen(result("r2", "c1", image))
-        shots.seen(result("r1", "c2", null))
+        shots.sent(open, result("r1", "c1", image))
+        shots.sent(open, result("r2", "c1", image))
+        shots.sent(open, result("r1", "c2", null))
 
         assertSame(image, shots.image("r1", "c1"))
         assertNull(shots.image("r1", "c2"))
-        shots.seen(ended("r1"))
+        shots.ended("r1")
+        assertNull(shots.image("r1", "c1"))
+        assertSame(image, shots.image("r2", "c1"))
+    }
+
+    // Spec 22.2.1: no screenshot outlives its conversation's close, a switch or a deletion, also when its run's end comes
+    // later (review M1 of plan 8B's Task 2).
+    @Test
+    fun aConversationsCloseLetsGoOfItsRunsScreenshots() {
+        val shots = LiveScreenshots()
+        val other = ConversationId("fedcba9876543210fedcba9876543210")
+        shots.sent(open, result("r1", "c1", image))
+        shots.sent(other, result("r2", "c1", image))
+
+        shots.closed(open)
+
         assertNull(shots.image("r1", "c1"))
         assertSame(image, shots.image("r2", "c1"))
     }
@@ -39,7 +53,7 @@ class LiveScreenshotsTest {
     @Test
     fun itsTextFormGivesOnlyACount() {
         val shots = LiveScreenshots()
-        shots.seen(result("r1", "c1", image))
+        shots.sent(open, result("r1", "c1", image))
 
         assertEquals("LiveScreenshots(images=1)", shots.toString())
     }

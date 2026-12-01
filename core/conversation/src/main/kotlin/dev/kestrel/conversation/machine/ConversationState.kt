@@ -27,7 +27,9 @@ import dev.kestrel.conversation.model.RecordRef
  * mode is not `OFF`, so the voice can speak a question and hear its answer, also in the paused mode); while it is off, a
  * spoken conversation's questions wait as typed ones do (decision 10 of plan 7B). The engine sets it before it restores.
  * [model] is the open conversation's model choice, or, while none is open, the choice that the next one takes (spec
- * 22.2.6; plan 8B). toString prints no words.
+ * 22.2.6; plan 8B). A continued conversation brings its stored choice back, unless the owner chose while the switch ran
+ * ([LocalRun.chosen]): his newer choice is kept and stored with it. A restore runs before any input, so no choice comes
+ * during it. toString prints no words.
  */
 data class ConversationState(
     val id: ConversationId? = null,
@@ -84,9 +86,10 @@ data class OpenQuestion(val number: Int, val kind: QuestionKind, val replyOpen: 
 /**
  * A local request or a switch that runs as [command] for the owner's [input]; [record] is a memory request's record, named
  * with its conversation, so that its end is recorded there whatever is open when the request ends. [cancelled] once
- * "stop" cancelled it.
+ * "stop" cancelled it. [chosen] is the model that the owner chose while it ran, which the conversation that a switch
+ * opens keeps instead of its stored choice (plan 8B).
  */
-data class LocalRun(val command: Int, val record: RecordRef?, val input: OwnerInput, val cancelled: Boolean = false)
+data class LocalRun(val command: Int, val record: RecordRef?, val input: OwnerInput, val cancelled: Boolean = false, val chosen: ModelChoice? = null)
 
 /**
  * The phone as `PhoneSignals` reports it. [known] once a lock signal (`LOCKED` or `UNLOCKED`) has said whether the phone is

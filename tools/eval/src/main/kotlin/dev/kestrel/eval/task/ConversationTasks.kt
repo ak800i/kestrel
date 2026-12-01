@@ -247,9 +247,9 @@ object ConversationTasks {
             Turn.Say(Request("continue"), until = Until.ACTING),
             Turn.Expect(ChecklistIs(1, 2)),
             Turn.AwaitEnd(),
-            // Plan 8A: the run that the end of the process cut keeps its events and has no end; the resumed run has its own
-            // start and input, and the numbers have no gap.
-            Turn.Expect(TranscriptIs(listOf("agent:command", "agent:resume-restart"), inputs = 2, ended = 1)),
+            // Plans 8A and 8B: the run that the end of the process cut keeps its events, and the restore gives it an
+            // interrupted end; the resumed run has its own start, input and end, and the numbers have no gap.
+            Turn.Expect(TranscriptIs(listOf("agent:command", "agent:resume-restart"), inputs = 2, ended = 2)),
         ),
         devices = EMULATOR,
         answers = Answers.MESSAGING,

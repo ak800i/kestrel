@@ -61,17 +61,20 @@ class KestrelDatabaseTest {
         assertNull(events.details("a", 9))
     }
 
-    // Plan 8B: SQLite reads the newest events before a number, newest first, and the events of the asked kinds alone.
+    // Plan 8B: SQLite reads the newest events before a number, newest first, the events of the asked kinds alone, and one
+    // run's events in their order.
     @Test
     fun beforeReadsTheNewestEventsBeforeANumberAndOfKindsReadsOnlyThoseKinds() {
         db.conversationDao().write(listOf(conversation("a", 2, open = false)), emptyList(), IndexRowUpdate.Keep)
         val events = db.turnEventDao()
         val started = TurnEventRow("s", "a", 0, 1, "run-1", "run-started", 5, byteArrayOf(1), ByteArray(1))
-        events.append("a", (1..5).map { event("e$it", "a") } + started, LIMIT)
+        val other = TurnEventRow("o", "a", 0, 1, "run-2", "run-started", 5, byteArrayOf(1), ByteArray(1))
+        events.append("a", (1..5).map { event("e$it", "a") } + started + other, LIMIT)
 
-        assertEquals(listOf(6L, 5L), events.before("a", beforeSeq = 7, limit = 2).map { it.seq })
+        assertEquals(listOf(7L, 6L), events.before("a", beforeSeq = 8, limit = 2).map { it.seq })
         assertEquals(listOf(2L, 1L), events.before("a", beforeSeq = 3, limit = 10).map { it.seq })
-        assertEquals(listOf("s"), events.ofKinds("a", listOf("run-started", "run-ended")).map { it.id })
+        assertEquals(listOf("s", "o"), events.ofKinds("a", listOf("run-started", "run-ended")).map { it.id })
+        assertEquals(listOf("e1", "e2", "e3", "e4", "e5", "s"), events.ofRun("a", "run-1").map { it.id })
     }
 
     // Spec 22.2.3; plan 8A: every statement that deletes a conversation deletes its events (one conversation, the purge,

@@ -4,6 +4,7 @@ import dev.kestrel.agent.port.ModelChoice
 import dev.kestrel.conversation.channel.DialogueEvent
 import dev.kestrel.conversation.local.LocalOutcome
 import dev.kestrel.conversation.model.ChannelAnswer
+import dev.kestrel.conversation.model.ConversationId
 import dev.kestrel.conversation.model.ConversationSettings
 import dev.kestrel.conversation.model.ConversationSnapshot
 import dev.kestrel.conversation.model.OwnerInput
@@ -82,6 +83,9 @@ sealed interface ConversationEvent {
     /** The owner chose [choice] in the conversation screen's model picker (spec 22.2.6; plan 8B). */
     data class ModelChosen(val choice: ModelChoice) : ConversationEvent
 
-    /** A round could not use the pinned model [choice] and ran as Auto (spec 22.2.6; plan 8B). */
-    data class ModelFellBack(val choice: ModelChoice.Pinned) : ConversationEvent
+    /**
+     * A round of [conversation] could not use the pinned model [choice] and ran as Auto (spec 22.2.6; plan 8B); it changes
+     * only that conversation's choice.
+     */
+    data class ModelFellBack(val conversation: ConversationId, val choice: ModelChoice.Pinned) : ConversationEvent
 }

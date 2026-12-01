@@ -69,6 +69,9 @@ class MemoryTranscript(private val conversations: () -> Set<String>) : Transcrip
     override suspend fun ofKinds(conversation: String, kinds: Set<String>): List<TranscriptSummaryRead> =
         of(conversation).filter { it.kind in kinds }.map(::read)
 
+    override suspend fun ofRun(conversation: String, run: String): List<TranscriptSummaryRead> =
+        of(conversation).filter { it.runId == run }.map(::read)
+
     private fun read(row: Row) =
         TranscriptSummaryRead(row.id, row.seq, row.command, row.runId, row.kind, row.atWall, if (row.id in unreadable) null else row.summary.copyOf(), row.details == null)
 
