@@ -276,8 +276,8 @@ class TranscriptItemsTest {
         assertTrue(page.seqs(listOf("${first.first().seq}", TranscriptItems.EDGE_BEFORE)).isEmpty())
     }
 
-    // Spec 22.2.4: the open card is the items' last while the window holds the conversation's end; otherwise the page says
-    // that it is not among them, and the screen pins it below the list.
+    // Spec 22.2.4: the open card is the items' last while the window holds the conversation's end; otherwise it is not
+    // among them, and the screen puts it below the list.
     @Test
     fun theOpenCardIsTheLastItemOnlyWhileTheWindowHoldsTheEnd() {
         val card = OwnerCard(4, "Which time?", listOf(CardChoice.Reply), question = 4, kind = QuestionKind.FREE)
@@ -286,9 +286,9 @@ class TranscriptItemsTest {
         val atEnd = TranscriptItems.of(source(events, card = card))
         val reading = TranscriptItems.of(source(events, card = card, atEnd = false))
 
-        assertTrue(atEnd.cardListed && atEnd.items.last() == TranscriptItem.Card("card/4", card))
+        assertEquals(TranscriptItem.Card("card/4", card), atEnd.items.last())
         assertTrue(TranscriptItems.isCardKey(atEnd.items.last().key))
-        assertTrue(!reading.cardListed && reading.items.none { it is TranscriptItem.Card })
+        assertTrue(reading.items.none { it is TranscriptItem.Card })
     }
 
     // Plan 8B: a row that the owner expanded inside a fold that is collapsed builds no expansion, so it reads no details.

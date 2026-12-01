@@ -7,7 +7,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -22,6 +24,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -33,6 +36,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -98,8 +103,9 @@ internal class TranscriptHost(
  * One conversation's transcript (spec 22.2.4; plan 8B): the items of [open]'s window of pages and cache of details, with
  * the conversation's [records], where it was continued and ended, and the open question's [card]. A question that waits
  * is always in sight while the screen is in front: it is the list's last item while the window holds the conversation's
- * end, and it stands below the list whenever that item is not on the screen ([CardPlace]): while the owner reads higher
- * up or older pages, and while the first page loads. [live] for the open conversation, whose runs may still work.
+ * end and that item is wholly on the screen, and it stands below the list whenever it is not: while the owner reads higher
+ * up or older pages, while the keyboard covers the list's end, and while the first page loads. [live] for the open
+ * conversation, whose runs may still work.
  */
 @Composable
 internal fun TranscriptPane(
@@ -115,36 +121,24 @@ internal fun TranscriptPane(
     cardRow: @Composable (OwnerCard) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var inSight by remember(open) { mutableStateOf(false) }
-    val onCardInSight: (Boolean) -> Unit = { inSight = it }
     Column(modifier) {
         val listed = Modifier.weight(1f).fillMaxWidth()
         val inline = if (open == null) {
             val items = remember(card) { listOfNotNull(card?.let { TranscriptItem.Card(TranscriptItems.cardKey(it), it) }) }
             val actions = remember(host, nowWall) { TranscriptActions({}, host.copy, host.openLink, {}, {}, host.screenshot, {}, nowWall) }
-            TranscriptList(items, atConversationEnd = true, zone, actions, cardRow, onCardInSight, listed)
-            items.isNotEmpty()
+            TranscriptList(items, atConversationEnd = true, zone, actions, cardRow, listed)
         } else {
-            OpenTranscriptList(open, records, continuedAtWall, endedAtWall, card, live, zone, nowWall, host, cardRow, onCardInSight, listed)
+            OpenTranscriptList(open, records, continuedAtWall, endedAtWall, card, live, zone, nowWall, host, cardRow, listed)
         }
-        if (card != null && CardPlace.below(listed = inline, inSight = inSight)) Box(Modifier.testTag(CARD_BELOW_TAG)) { cardRow(card) }
+        if (card != null && !inline) Box(Modifier.testTag(CARD_BELOW_TAG)) { cardRow(card) }
     }
-}
-
-/**
- * Where the open question's card stands (spec 22.2.4; plan 8B): inline, as the list's last item, only while the list
- * holds that item ([listed]) and it is on the screen ([inSight]); below the list otherwise, so that the question is always
- * in sight.
- */
-internal object CardPlace {
-    fun below(listed: Boolean, inSight: Boolean): Boolean = !(listed && inSight)
 }
 
 /**
  * The list of [open]'s items, which are built off the main thread, where an expanded block of 256 KB is cut into chunks
  * and the Markdown is parsed; the expanded keys are kept with `rememberSaveable`, at most [ExpandedKeys.MAX]. It tells the
- * cache which rows are on the screen, and returns whether the open card is among its items. A first read that failed says
- * so instead of "Loading…".
+ * cache which rows are on the screen, and returns whether the open card is wholly on the screen as its last item. A first
+ * read that failed says so instead of "Loading…".
  */
 @Composable
 private fun OpenTranscriptList(
@@ -158,7 +152,6 @@ private fun OpenTranscriptList(
     nowWall: () -> Long,
     host: TranscriptHost,
     cardRow: @Composable (OwnerCard) -> Unit,
-    onCardInSight: (Boolean) -> Unit,
     modifier: Modifier,
 ): Boolean {
     val window by open.pager.window.collectAsState()
@@ -190,8 +183,7 @@ private fun OpenTranscriptList(
         Box(modifier, contentAlignment = Alignment.Center) { Text(words, style = MaterialTheme.typography.bodyMedium) }
         return false
     }
-    TranscriptList(page.items, window.atEnd, zone, actions, cardRow, onCardInSight, modifier)
-    return page.cardListed
+    return TranscriptList(page.items, window.atEnd, zone, actions, cardRow, modifier)
 }
 
 /**
@@ -199,10 +191,12 @@ private fun OpenTranscriptList(
  * and its state while new items arrive and pages come and go. The list follows the newest item while the owner is at the
  * conversation's end ([atConversationEnd] for the items before these), never when a page after the window arrives: the
  * item that he was reading stays where it is. The owner's scroll near an edge of the window asks for one page there
- * ([EdgeWatch]), and a page that comes before the window keeps the item that he was reading in sight. It tells
- * [onCardInSight] whether the open card's item is on the screen. A link asks "Open <address> in your browser?" first,
- * and only the owner's "Open" opens it (spec 22.2.5); the address is never put in the saved state, so a rotation closes
- * the question. Without items it says what the screen is for.
+ * ([EdgeWatch]), and a page that comes before the window keeps the item that he was reading in sight. The open card's
+ * item draws the card only while it is wholly on the screen, and otherwise keeps its place empty, so that the list never
+ * shows a cut card or two cards; the list returns whether it draws the card, and the pane puts the card below the list
+ * when it does not. A link asks "Open <address> in your browser?" first, and only the owner's "Open" opens it (spec
+ * 22.2.5); the address is never put in the saved state, so a rotation closes the question. Without items it says what the
+ * screen is for.
  */
 @Composable
 internal fun TranscriptList(
@@ -211,14 +205,19 @@ internal fun TranscriptList(
     zone: ZoneId,
     actions: TranscriptActions,
     cardRow: @Composable (OwnerCard) -> Unit,
-    onCardInSight: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
-) {
+): Boolean {
     val list = rememberLazyListState()
     var asking by remember { mutableStateOf<String?>(null) }
     val current by rememberUpdatedState(items)
     val acts by rememberUpdatedState(actions)
-    val cardSeen by rememberUpdatedState(onCardInSight)
+    // Whether the open card's item is wholly between the list's edges.
+    val cardInView by remember {
+        derivedStateOf {
+            val info = list.layoutInfo
+            info.visibleItemsInfo.any { TranscriptItems.isCardKey(it.key as String) && it.offset >= info.viewportStartOffset && it.offset + it.size <= info.viewportEndOffset }
+        }
+    }
     // Read in the layout before these items: whether the owner was at the list's end when they came, and whether those
     // items held the conversation's end, which only then the list follows.
     val atEnd by remember { derivedStateOf { list.layoutInfo.visibleItemsInfo.lastOrNull()?.let { it.index >= list.layoutInfo.totalItemsCount - 1 } ?: true } }
@@ -227,12 +226,9 @@ internal fun TranscriptList(
     SideEffect { endBefore.value = atConversationEnd }
     val last = items.lastOrNull()?.key
     LaunchedEffect(last) { if (following && items.isNotEmpty()) list.scrollToItem(items.lastIndex) }
-    // The rows on the screen, whose details the cache keeps (spec 22.2.4), and whether the open card is among them.
+    // The rows on the screen, whose details the cache keeps (spec 22.2.4).
     LaunchedEffect(list) {
-        snapshotFlow { list.layoutInfo.visibleItemsInfo.map { it.key as String } }.distinctUntilChanged().collect { keys ->
-            acts.shown(keys)
-            cardSeen(keys.any(TranscriptItems::isCardKey))
-        }
+        snapshotFlow { list.layoutInfo.visibleItemsInfo.map { it.key as String } }.distinctUntilChanged().collect { acts.shown(it) }
     }
     val edges = remember { EdgeWatch() }
     var anchor by remember { mutableStateOf<ListAnchor?>(null) }
@@ -269,7 +265,7 @@ internal fun TranscriptList(
         val onLink: (String) -> Unit = remember { { address -> asking = address } }
         LazyColumn(modifier.testTag(TRANSCRIPT_TAG), state = list, verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(items.size, key = { items[it].key }, contentType = { items[it]::class }) { index ->
-                Item(items[index], zone, actions, cardRow, onLink)
+                Item(items[index], zone, actions, cardRow, onLink) { cardInView }
             }
         }
     }
@@ -283,6 +279,7 @@ internal fun TranscriptList(
             onCancel = { asking = null },
         )
     }
+    return items.isNotEmpty() && cardInView
 }
 
 // A value that a composition reads and its SideEffect sets after each composition, which no recomposition follows.
@@ -300,7 +297,14 @@ private const val TICK_MILLIS = 1_000L
 private class ListAnchor(val key: String, val index: Int, val offset: Int)
 
 @Composable
-private fun Item(item: TranscriptItem, zone: ZoneId, actions: TranscriptActions, cardRow: @Composable (OwnerCard) -> Unit, onLink: (String) -> Unit) {
+private fun Item(
+    item: TranscriptItem,
+    zone: ZoneId,
+    actions: TranscriptActions,
+    cardRow: @Composable (OwnerCard) -> Unit,
+    onLink: (String) -> Unit,
+    cardInView: () -> Boolean,
+) {
     val tagged = Modifier.fillMaxWidth().testTag(itemTag(item.key))
     val inside = tagged.padding(start = 16.dp)
     when (item) {
@@ -337,7 +341,19 @@ private fun Item(item: TranscriptItem, zone: ZoneId, actions: TranscriptActions,
         is TranscriptItem.Detail -> Text(item.text, inside, style = MaterialTheme.typography.labelSmall)
         is TranscriptItem.Screenshot -> ScreenshotView(item, actions.screenshot, inside)
         is TranscriptItem.Footer -> Text(item.text, tagged, style = MaterialTheme.typography.labelSmall)
-        is TranscriptItem.Card -> Box(tagged) { cardRow(item.card) }
+        is TranscriptItem.Card -> CardSlot(item.card, cardInView(), cardRow, tagged)
+    }
+}
+
+// The open card's place at the list's end: the card while it is wholly on the screen, and otherwise an empty place of the
+// card's own height, so that the list's layout, and with it whether the card is wholly on the screen, stays as it was.
+@Composable
+private fun CardSlot(card: OwnerCard, inView: Boolean, cardRow: @Composable (OwnerCard) -> Unit, modifier: Modifier) {
+    var height by remember(card.key) { mutableIntStateOf(0) }
+    if (inView || height == 0) {
+        Box(modifier.onSizeChanged { height = it.height }) { cardRow(card) }
+    } else {
+        Spacer(modifier.height(with(LocalDensity.current) { height.toDp() }))
     }
 }
 

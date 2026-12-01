@@ -106,7 +106,7 @@ class ConversationViewsTest {
             CompositionLocalProvider(LocalScreenVisit provides visit.value) {
                 MaterialTheme {
                     ConversationScreen(ui.value, words, { words = it }, setupNeeded, total, choices, focus, actions) { modifier ->
-                        TranscriptList(items, atConversationEnd = true, zone, transcriptActions, { card -> CardRow(card, onReply = { focus.requestFocus() }, actions = actions) }, {}, modifier)
+                        TranscriptList(items, atConversationEnd = true, zone, transcriptActions, { card -> CardRow(card, onReply = { focus.requestFocus() }, actions = actions) }, modifier)
                     }
                 }
             }
@@ -176,7 +176,7 @@ class ConversationViewsTest {
             },
             nearEnd = {}, screenshot = { _, _ -> null }, shown = {}, nowWall = { 0L },
         )
-        compose.setContent { MaterialTheme { TranscriptList(items.value, atConversationEnd = true, zone, paging, {}, {}, Modifier.fillMaxSize()) } }
+        compose.setContent { MaterialTheme { TranscriptList(items.value, atConversationEnd = true, zone, paging, {}, Modifier.fillMaxSize()) } }
         compose.waitForIdle()
 
         // The precondition, so that the test never passes without its scroll: the list follows its newest item, and none
@@ -208,7 +208,7 @@ class ConversationViewsTest {
         val paging = TranscriptActions(
             toggle = {}, copy = {}, openLink = {}, nearStart = {}, nearEnd = { asked++ }, screenshot = { _, _ -> null }, shown = {}, nowWall = { 0L },
         )
-        compose.setContent { MaterialTheme { TranscriptList(items.value, atEnd.value, zone, paging, {}, {}, Modifier.fillMaxSize()) } }
+        compose.setContent { MaterialTheme { TranscriptList(items.value, atEnd.value, zone, paging, {}, Modifier.fillMaxSize()) } }
         compose.onNodeWithTag(TRANSCRIPT_TAG).performScrollToIndex(first.lastIndex)
         compose.waitUntil(5_000) { asked == 1 }
         compose.onNodeWithText("Note 59").assertIsDisplayed()

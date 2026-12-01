@@ -57,10 +57,10 @@ internal class TranscriptSource(
 }
 
 /**
- * The items; the events that each expanded row on them reads, by the row's key ([reads]); and whether the open card is the
- * items' last ([cardListed]), which it is only while the window holds the conversation's end.
+ * The items, with the open card as their last only while the window holds the conversation's end, and the events that
+ * each expanded row on them reads, by the row's key ([reads]).
  */
-internal class TranscriptPage(val items: List<TranscriptItem>, val reads: Map<String, Set<Long>>, val cardListed: Boolean) {
+internal class TranscriptPage(val items: List<TranscriptItem>, val reads: Map<String, Set<Long>>) {
     /**
      * The events that the items of [keys] read: an item inside an expanded row reads its row's, which its key begins with
      * (`<row>/observation/3`), so the screen asks the cache for the rows that it shows.
@@ -69,7 +69,7 @@ internal class TranscriptPage(val items: List<TranscriptItem>, val reads: Map<St
         generateSequence(key) { it.substringBeforeLast('/', "").takeIf(String::isNotEmpty) }.firstNotNullOfOrNull(reads::get).orEmpty()
     }
 
-    override fun toString(): String = "TranscriptPage(items=${items.size}, reads=${reads.size}, cardListed=$cardListed)"
+    override fun toString(): String = "TranscriptPage(items=${items.size}, reads=${reads.size})"
 }
 
 /**
@@ -187,7 +187,7 @@ private class Builder(private val source: TranscriptSource) {
         } else {
             items += TranscriptItem.Edge(TranscriptItems.EDGE_AFTER)
         }
-        return TranscriptPage(items, reads, cardListed = source.atEnd && source.card != null)
+        return TranscriptPage(items, reads)
     }
 
     private fun add(item: TranscriptItem) {
