@@ -258,10 +258,8 @@ class CustomizationStore(
     }
 
     // The gate decides from the revision's bytes, whatever their origin: a private revision never passes.
-    private fun approvedFile(item: Item, revision: Revision): ApprovedFile {
-        val result = gate.check(item.path, revision.content)
-        return ApprovedFile(item.id, item.path, revision.content, result.passes && !revision.private, result)
-    }
+    private fun approvedFile(item: Item, revision: Revision): ApprovedFile =
+        ApprovedFile.checked(gate, item.id, item.path, revision.content, revision.private)
 
     // A candidate applies at its item's path now, which the review showed: a rename of the item meanwhile stays.
     private fun approveIn(tables: CustomizationTables, ref: CandidateRef): ChangeResult {

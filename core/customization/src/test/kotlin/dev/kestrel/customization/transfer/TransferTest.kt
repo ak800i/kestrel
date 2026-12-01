@@ -2,7 +2,9 @@ package dev.kestrel.customization.transfer
 
 import dev.kestrel.customization.format.Limits
 import dev.kestrel.customization.gate.GateResult
+import dev.kestrel.customization.gate.WriteGate
 import dev.kestrel.customization.store.ApprovedFile
+import org.apache.commons.compress.archivers.zip.UnicodePathExtraField
 import org.apache.commons.compress.archivers.zip.UnixStat
 import org.apache.commons.compress.archivers.zip.ZipArchiveEntry
 import org.apache.commons.compress.archivers.zip.ZipArchiveOutputStream
@@ -13,6 +15,12 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.io.InputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.TimeZone
+import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 
 /** The import's checks and the export's zip (main spec 22.3.6 and 22.3.8; plan 8C). */
@@ -27,12 +35,20 @@ class TransferTest {
         }
     }
 
-    private fun zip(vararg entries: Pair<String, ByteArray>, links: Set<String> = emptySet()): SeekableInMemoryByteChannel {
+    private fun zip(
+        vararg entries: Pair<String, ByteArray>,
+        links: Set<String> = emptySet(),
+        unicodePaths: Map<String, String> = emptyMap(),
+        encoding: String = "UTF-8",
+    ): SeekableInMemoryByteChannel {
         val bytes = ByteArrayOutputStream()
         ZipArchiveOutputStream(bytes).use { out ->
+            out.setEncoding(encoding)
+            out.setUseLanguageEncodingFlag(false)
             for ((name, data) in entries) {
                 val entry = AsGiven(name)
                 if (name in links) entry.unixMode = UnixStat.LINK_FLAG or 0x1FF
+                unicodePaths[name]?.let { entry.addExtraField(UnicodePathExtraField(it, name.toByteArray(charset(encoding)))) }
                 out.putArchiveEntry(entry)
                 out.write(data)
                 out.closeArchiveEntry()
@@ -42,6 +58,16 @@ class TransferTest {
     }
 
     private fun text(value: String) = value.encodeToByteArray()
+
+    // A stream that gives [bytes] and then fails, as a deflate stream that ends early does.
+    private fun failingAfter(bytes: Int): InputStream = object : InputStream() {
+        private var left = bytes
+
+        override fun read(): Int = if (left-- > 0) 'a'.code else throw IOException("ended early")
+    }
+
+    private fun approved(path: String, content: String, private: Boolean = false) =
+        ApprovedFile.checked(WriteGate(), "i-$path", path, text(content), private)
 
     // A zip from VS Code or another phone may hold the layout inside one folder; Kestrel reads the layout below it.
     @Test
@@ -92,6 +118,46 @@ class TransferTest {
         )
     }
 
+    // Spec 22.3.8: Kestrel checks the name that the zip stored, and refuses a name that the zip's readers read
+    // differently: one whose Unicode Path field names another path (with a backslash, or not), or that is no UTF-8.
+    @Test
+    fun aNameThatTheZipsReadersReadDifferentlyIsRefused() {
+        val read = ZipImport.read(
+            zip(
+                "instructionsXg.instructions.md" to text("g\n"),
+                "instructions/h.instructions.md" to text("h\n"),
+                "instructions/i.instructions.md" to text("i\n"),
+                "instructions/\u00e9.instructions.md" to text("e\n"),
+                unicodePaths = mapOf(
+                    "instructionsXg.instructions.md" to "instructions\\g.instructions.md",
+                    "instructions/h.instructions.md" to "instructions/other.instructions.md",
+                    "instructions/i.instructions.md" to "instructions/i.instructions.md",
+                ),
+                encoding = "ISO-8859-1",
+            ),
+        )
+
+        assertEquals(listOf("instructions/i.instructions.md"), read.files.map { it.path })
+        assertEquals(List(3) { LeftOutReason.UNSAFE }, read.leftOut.map { it.reason })
+        assertEquals(listOf("instructionsXg.instructions.md", "instructions/h.instructions.md"), read.leftOut.take(2).map { it.path })
+    }
+
+    // Kestrel opens only stored and deflated entries; the library's other decoders never run on a pick.
+    @Test
+    fun anEntryPackedByAnotherMethodIsNeverOpened() {
+        val bytes = zip("instructions/a.instructions.md" to text("a\n"), "instructions/b.instructions.md" to text("b\n")).array()
+        // Both headers of the first entry say Deflate64, which can inflate the deflated data that they hold.
+        val buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        buffer.putShort(8, DEFLATE64)
+        val central = (0 until bytes.size - 4).first { buffer.getInt(it) == CENTRAL_HEADER }
+        buffer.putShort(central + 10, DEFLATE64)
+
+        val read = ZipImport.read(SeekableInMemoryByteChannel(bytes))
+
+        assertEquals(listOf("instructions/b.instructions.md"), read.files.map { it.path })
+        assertEquals(listOf(LeftOut("instructions/a.instructions.md", LeftOutReason.UNSUPPORTED)), read.leftOut)
+    }
+
     // Spec 22.3.6: every read is streamed with its limit and stops at the limit plus one byte, whatever the zip declares.
     @Test
     fun anEntryThatInflatesPastItsLimitIsRefused() {
@@ -133,11 +199,29 @@ class TransferTest {
         assertEquals(listOf(LeftOut("a/b/c/d/instructions/x.instructions.md", LeftOutReason.TOO_DEEP)), read.leftOut)
     }
 
+    // Spec 22.3.8: a hidden folder is no root to read below, and the metadata folder that macOS's Finder adds beside a
+    // zipped folder is left out as hidden, so that the folder is still the root.
+    @Test
+    fun aHiddenRootIsRefusedAndFindersMetadataIsLeftOut() {
+        val hidden = ZipImport.read(zip(".stfolder/instructions/a.instructions.md" to text("a\n")))
+        val finder = ZipImport.read(
+            zip(
+                "Kestrel/instructions/a.instructions.md" to text("a\n"),
+                "__MACOSX/Kestrel/instructions/._a.instructions.md" to text("x\n"),
+            ),
+        )
+
+        assertEquals(emptyList<String>(), hidden.files.map { it.path })
+        assertEquals(listOf(LeftOutReason.HIDDEN), hidden.leftOut.map { it.reason })
+        assertEquals(listOf("instructions/a.instructions.md"), finder.files.map { it.path })
+        assertEquals(listOf(LeftOut("__MACOSX/Kestrel/instructions/._a.instructions.md", LeftOutReason.HIDDEN)), finder.leftOut)
+    }
+
     // Spec 22.3.8: a folder that the owner picks is read by the same checks, entry by entry.
     @Test
     fun aPickedFolderIsCheckedAsAZipIs() {
         val opened = mutableListOf<String>()
-        fun entry(path: String, bytes: ByteArray) = ImportEntry(path, link = false) { opened += path; ByteArrayInputStream(bytes) }
+        fun entry(path: String, bytes: ByteArray) = ImportEntry(path) { opened += path; ByteArrayInputStream(bytes) }
 
         val read = ImportChecks.read(
             listOf(
@@ -158,13 +242,50 @@ class TransferTest {
     fun theImportStopsReadingAtItsTotalLimit() {
         val opened = mutableListOf<String>()
         val block = ByteArray(Limits.FILE) { 'a'.code.toByte() }
-        val entries = (1..70).map { n -> ImportEntry("instructions/f$n.instructions.md", link = false) { opened += "f$n"; ByteArrayInputStream(block) } }
+        val entries = (1..70).map { n -> ImportEntry("instructions/f$n.instructions.md") { opened += "f$n"; ByteArrayInputStream(block) } }
 
         val read = ImportChecks.read(entries)
 
         assertEquals(Limits.IMPORT_BYTES / Limits.FILE, read.files.size)
         assertEquals(read.files.size, opened.size)
         assertEquals(List(70 - read.files.size) { LeftOutReason.OVER_TOTAL }, read.leftOut.map { it.reason })
+    }
+
+    // Spec 22.3.6: the bytes of an entry that fails part-way count too, so that failing entries inflate no more than the
+    // import's 4 MB in all.
+    @Test
+    fun theBytesOfAnEntryThatFailsPartWayCount() {
+        var opened = 0
+        var given = 0L
+        val entries = (1..70).map { n ->
+            ImportEntry("instructions/f$n.instructions.md") {
+                opened++
+                val stream = failingAfter(FAILS_AFTER)
+                object : InputStream() {
+                    override fun read(): Int = stream.read().also { given++ }
+                }
+            }
+        }
+
+        val read = ImportChecks.read(entries)
+
+        val failed = Limits.IMPORT_BYTES / FAILS_AFTER
+        assertEquals(emptyList<String>(), read.files.map { it.path })
+        assertEquals(failed + 1, opened)
+        assertEquals(Limits.IMPORT_BYTES + 1L, given)
+        assertEquals(List(failed) { LeftOutReason.UNREADABLE } + List(70 - failed) { LeftOutReason.OVER_TOTAL }, read.leftOut.map { it.reason })
+    }
+
+    // Spec 22.3.6: every entry that the import opens counts against its 200 files, also one that it could not read.
+    @Test
+    fun anUnreadableEntryCountsAgainstThe200Files() {
+        var opened = 0
+        val entries = (1..205).map { n -> ImportEntry("instructions/f$n.instructions.md") { opened++; failingAfter(0) } }
+
+        val read = ImportChecks.read(entries)
+
+        assertEquals(Limits.IMPORT_FILES, opened)
+        assertEquals(List(Limits.IMPORT_FILES) { LeftOutReason.UNREADABLE } + List(5) { LeftOutReason.TOO_MANY }, read.leftOut.map { it.reason })
     }
 
     @Test
@@ -177,14 +298,15 @@ class TransferTest {
     // each that it left out and why.
     @Test
     fun anExportHoldsOnlyWhatPassesTheGateAndNamesTheRest() {
-        val passing = ApprovedFile("i1", "instructions/a.instructions.md", text("A\n"), passes = true, gate = GateResult.Passes)
-        val secret = ApprovedFile("i2", "instructions/b.instructions.md", text("4111 1111 1111 1111\n"), passes = false, gate = GateResult.Secret("CARD"))
+        val passing = approved("instructions/a.instructions.md", "A\n")
+        val secret = approved("instructions/b.instructions.md", "4111 1111 1111 1111\n")
         val plan = ZipExport.plan(listOf(passing, secret))
         val out = ByteArrayOutputStream()
 
         ZipExport.write(plan, out)
 
         assertEquals(listOf(secret), plan.leftOut)
+        assertEquals(GateResult.Secret("CARD"), secret.gate)
         val written = mutableMapOf<String, ByteArray>()
         ZipInputStream(ByteArrayInputStream(out.toByteArray())).use { zip ->
             generateSequence { zip.nextEntry }.forEach { written[it.name] = zip.readBytes() }
@@ -193,14 +315,44 @@ class TransferTest {
         assertArrayEquals(text("A\n"), written.getValue("instructions/a.instructions.md"))
     }
 
-    // A share of one file that the gate keeps private has nothing to share.
+    // The same revisions give the same zip, in whatever order they come and in whatever time zone the phone is.
+    @Test
+    fun anExportIsTheSameInEveryOrderAndTimeZone() {
+        val files = listOf(approved("instructions/b.instructions.md", "B\n"), approved("instructions/kestrel-instructions.md", "K\n"), approved("instructions/a.instructions.md", "A\n"))
+        fun written(zone: String, order: List<ApprovedFile>): ByteArray {
+            val before = TimeZone.getDefault()
+            TimeZone.setDefault(TimeZone.getTimeZone(zone))
+            try {
+                return ByteArrayOutputStream().also { ZipExport.write(ZipExport.plan(order), it) }.toByteArray()
+            } finally {
+                TimeZone.setDefault(before)
+            }
+        }
+
+        val west = written("America/Los_Angeles", files)
+        val east = written("Asia/Tokyo", files.reversed())
+
+        assertArrayEquals(west, east)
+        val names = ZipInputStream(ByteArrayInputStream(west)).use { zip -> generateSequence { zip.nextEntry }.map(ZipEntry::getName).toList() }
+        assertEquals(listOf("instructions/kestrel-instructions.md", "instructions/a.instructions.md", "instructions/b.instructions.md"), names)
+    }
+
+    // A share of one file that the gate keeps private has nothing to share, nor of a private revision that would pass.
     @Test
     fun aShareOfAPrivateFileHasNothingToShare() {
-        val private = ApprovedFile("i1", "instructions/a.instructions.md", text("[OTP_1]\n"), passes = false, gate = GateResult.Placeholder)
+        val placeholder = approved("instructions/a.instructions.md", "[OTP_1]\n")
+        val private = approved("instructions/b.instructions.md", "B\n", private = true)
 
-        val plan = ZipExport.plan(listOf(private))
+        val plan = ZipExport.plan(listOf(placeholder, private))
 
+        assertEquals(GateResult.Placeholder, placeholder.gate)
         assertEquals(emptyList<ApprovedFile>(), plan.included)
-        assertEquals(listOf(private), plan.leftOut)
+        assertEquals(listOf(placeholder, private), plan.leftOut)
+    }
+
+    private companion object {
+        const val DEFLATE64: Short = 9
+        const val CENTRAL_HEADER = 0x02014b50
+        const val FAILS_AFTER = 65_276
     }
 }

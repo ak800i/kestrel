@@ -8,9 +8,24 @@ import dev.kestrel.customization.store.StagedFile
 import java.io.IOException
 import java.io.InputStream
 
-/** One file of a pick, a zip's entry or a picked folder's document: its path below the pick's root, and its bytes, streamed. */
-class ImportEntry(val path: String, val link: Boolean, val open: () -> InputStream) {
-    override fun toString(): String = "ImportEntry(path=${path.length} chars, link=$link)"
+/** What the pick's source itself says against one of its files, before its path is checked; each is left out for [reason]. */
+enum class EntryFlaw(val reason: LeftOutReason) {
+    /** A zip's symbolic link. */
+    LINK(LeftOutReason.LINK),
+
+    /** A zip's name that its readers read differently: no UTF-8, or another name in its Unicode Path field. */
+    AMBIGUOUS_NAME(LeftOutReason.UNSAFE),
+
+    /** A zip's entry packed by a method other than stored or deflated, whose decoder Kestrel never runs. */
+    UNSUPPORTED_METHOD(LeftOutReason.UNSUPPORTED),
+}
+
+/**
+ * One file of a pick, a zip's entry or a picked folder's document: its path below the pick's root, what its source says
+ * against it, and its bytes, streamed.
+ */
+class ImportEntry(val path: String, val flaw: EntryFlaw? = null, val open: () -> InputStream) {
+    override fun toString(): String = "ImportEntry(path=${path.length} chars, flaw=$flaw)"
 }
 
 /** Why a file of a pick was left out (spec 22.3.6 and 22.3.8), which the import's last screen names. */
@@ -21,6 +36,7 @@ enum class LeftOutReason(val wire: String) {
     TOO_DEEP("too-deep"),
     NOT_INSTRUCTIONS("not-instructions"),
     OTHER_DOMAIN("other-domain"),
+    UNSUPPORTED("unsupported"),
     TOO_LARGE("too-large"),
     TOO_MANY("too-many"),
     OVER_TOTAL("over-total"),
@@ -45,20 +61,22 @@ class ImportRead(val files: List<StagedFile>, val leftOut: List<LeftOut>, val pr
 
 /**
  * The one rule of a pick (spec 22.3.6 and 22.3.8; plan 8C), a zip's or a folder's: a path that could leave the pick
- * ([Layout.unsafe]) and a symbolic link are refused; a path more than [Layout.DEPTH] folders below the pick's root is
- * too deep; when every path lies in one folder that is no folder of the layout, as a zip of a whole folder does, the
- * layout is read below it; a path outside the layout is named, never opened; each file is read streamed and stops at
- * [Limits.FILE] plus one byte; the pick holds at most [Limits.IMPORT_FILES] files and [Limits.IMPORT_BYTES] in all, and
- * reading stops there.
+ * ([Layout.unsafe]) and a file that its source flags ([EntryFlaw]) are refused; a path more than [Layout.DEPTH] folders
+ * below the pick's root is too deep; the metadata folder that macOS's Finder adds to a zip (`__MACOSX/`) is hidden; when
+ * every other path lies in one folder that is neither hidden nor a folder of the layout, as a zip of a whole folder
+ * does, the layout is read below it; a path outside the layout is named, never opened. Each file is read streamed and
+ * stops at [Limits.FILE] plus one byte; the pick opens at most [Limits.IMPORT_FILES] files and reads at most
+ * [Limits.IMPORT_BYTES] in all, counting every byte that a file gave, also a file that then failed or was too large.
  */
 object ImportChecks {
     private val DOMAINS = setOf("instructions", "memory", "skills")
+    private const val FINDER = "__MACOSX/"
 
     fun read(entries: List<ImportEntry>): ImportRead {
-        val root = commonRoot(entries.map { it.path })
+        val root = commonRoot(entries.map { it.path }.filterNot { it.startsWith(FINDER) })
         val files = mutableListOf<StagedFile>()
         val leftOut = mutableListOf<LeftOut>()
-        // Every byte read counts, also of a file that is then too large, so that no pick inflates more than its limit.
+        var opened = 0
         var read = 0L
         for (entry in entries) {
             val reason = refusal(entry, root)
@@ -66,7 +84,7 @@ object ImportChecks {
                 leftOut += LeftOut(entry.path, reason)
                 continue
             }
-            if (files.size >= Limits.IMPORT_FILES) {
+            if (opened >= Limits.IMPORT_FILES) {
                 leftOut += LeftOut(entry.path, LeftOutReason.TOO_MANY)
                 continue
             }
@@ -75,17 +93,13 @@ object ImportChecks {
                 continue
             }
             val limit = minOf(Limits.FILE.toLong(), Limits.IMPORT_BYTES - read).toInt()
-            val bytes = try {
-                readAtMost(entry.open, limit)
-            } catch (e: IOException) {
-                leftOut += LeftOut(entry.path, LeftOutReason.UNREADABLE)
-                continue
-            }
-            read += bytes?.size?.toLong() ?: (limit + 1L)
-            when {
-                bytes != null -> files += StagedFile(below(entry.path, root), bytes)
-                limit < Limits.FILE -> leftOut += LeftOut(entry.path, LeftOutReason.OVER_TOTAL)
-                else -> leftOut += LeftOut(entry.path, LeftOutReason.TOO_LARGE)
+            opened++
+            val result = readAtMost(entry.open, limit)
+            read += result.count
+            when (result) {
+                is Read.Whole -> files += StagedFile(below(entry.path, root), result.bytes)
+                is Read.Failed -> leftOut += LeftOut(entry.path, LeftOutReason.UNREADABLE)
+                is Read.Over -> leftOut += LeftOut(entry.path, if (limit < Limits.FILE) LeftOutReason.OVER_TOTAL else LeftOutReason.TOO_LARGE)
             }
         }
         return ImportRead(files, leftOut)
@@ -94,7 +108,8 @@ object ImportChecks {
     // Why [entry] is left out without being opened, or null.
     private fun refusal(entry: ImportEntry, root: String?): LeftOutReason? {
         if (Layout.unsafe(entry.path)) return LeftOutReason.UNSAFE
-        if (entry.link) return LeftOutReason.LINK
+        entry.flaw?.let { return it.reason }
+        if (entry.path.startsWith(FINDER)) return LeftOutReason.HIDDEN
         if (entry.path.count { it == '/' } > Layout.DEPTH) return LeftOutReason.TOO_DEEP
         return when (val check = Layout.check(below(entry.path, root))) {
             is PathCheck.Instructions -> null
@@ -108,24 +123,45 @@ object ImportChecks {
         }
     }
 
-    // The one folder that holds every path, when it is no folder of the layout: "Kestrel/" of a zipped folder.
+    // The one folder that holds every path, when it is neither hidden nor a folder of the layout: "Kestrel/" of a zipped
+    // folder. A hidden folder is no root, so that its files stay hidden.
     private fun commonRoot(paths: List<String>): String? {
         val first = paths.firstOrNull()?.substringBefore('/', "") ?: return null
-        if (first.isEmpty() || first in DOMAINS) return null
+        if (first.isEmpty() || first.startsWith(".") || first in DOMAINS) return null
         return "$first/".takeIf { prefix -> paths.all { it.startsWith(prefix) && it.length > prefix.length } }
     }
 
     private fun below(path: String, root: String?): String = root?.let { path.removePrefix(it) } ?: path
 
-    // At most [limit] bytes of [open]'s stream, or null when it holds more; it reads one byte past the limit at most.
-    private fun readAtMost(open: () -> InputStream, limit: Int): ByteArray? = open().use { input ->
-        val buffer = ByteArray(limit + 1)
-        var read = 0
-        while (read < buffer.size) {
-            val n = input.read(buffer, read, buffer.size - read)
-            if (n < 0) break
-            read += n
+    // How one file's read ended, with how many bytes its stream gave, which all count against the import's total.
+    private sealed interface Read {
+        val count: Int
+
+        class Whole(val bytes: ByteArray) : Read {
+            override val count: Int get() = bytes.size
         }
-        if (read > limit) null else buffer.copyOf(read)
+
+        /** The stream held more than the limit; it gave the limit plus one byte. */
+        class Over(override val count: Int) : Read
+
+        class Failed(override val count: Int) : Read
+    }
+
+    // At most [limit] bytes of [open]'s stream; it reads one byte past the limit at most.
+    private fun readAtMost(open: () -> InputStream, limit: Int): Read {
+        val buffer = ByteArray(limit + 1)
+        var count = 0
+        return try {
+            open().use { input ->
+                while (count < buffer.size) {
+                    val n = input.read(buffer, count, buffer.size - count)
+                    if (n < 0) break
+                    count += n
+                }
+            }
+            if (count > limit) Read.Over(count) else Read.Whole(buffer.copyOf(count))
+        } catch (e: IOException) {
+            Read.Failed(count)
+        }
     }
 }

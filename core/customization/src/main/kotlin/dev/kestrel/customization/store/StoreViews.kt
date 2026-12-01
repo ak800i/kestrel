@@ -2,6 +2,7 @@ package dev.kestrel.customization.store
 
 import dev.kestrel.customization.format.InstructionsRead
 import dev.kestrel.customization.gate.GateResult
+import dev.kestrel.customization.gate.WriteGate
 import dev.kestrel.customization.review.DiffLine
 import dev.kestrel.customization.review.Notice
 
@@ -101,9 +102,26 @@ data class StageResult(val importId: String, val number: Int, val staged: List<S
     override fun toString(): String = "StageResult(number=$number, staged=${staged.size}, skipped=${skipped.size})"
 }
 
-/** An approved revision for an export or a share: its path, bytes and whether the write gate passes it. */
-class ApprovedFile(val item: String, val path: String, val bytes: ByteArray, val passes: Boolean, val gate: GateResult) {
+/**
+ * An approved revision for an export or a share: its path, bytes and the write gate's result. Only [checked] makes one,
+ * by running the gate on its bytes, so that nothing outside the gate can call a file exportable (spec 22.3.3): it
+ * [passes] only when the gate passes it and the revision is not private.
+ */
+class ApprovedFile private constructor(
+    val item: String,
+    val path: String,
+    val bytes: ByteArray,
+    val gate: GateResult,
+    private val private: Boolean,
+) {
+    val passes: Boolean get() = gate.passes && !private
+
     override fun toString(): String = "ApprovedFile(${bytes.size} bytes, passes=$passes)"
+
+    companion object {
+        fun checked(gate: WriteGate, item: String, path: String, bytes: ByteArray, private: Boolean): ApprovedFile =
+            ApprovedFile(item, path, bytes, gate.check(path, bytes), private)
+    }
 }
 
 /** The result of a change of what is approved (spec 22.3.4). */
