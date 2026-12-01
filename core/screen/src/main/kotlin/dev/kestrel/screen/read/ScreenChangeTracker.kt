@@ -12,8 +12,14 @@ import java.util.concurrent.atomic.AtomicLong
 /**
  * Remembers when the screen last changed, so that Kestrel can wait until it is quiet (design spec, sections 9.2
  * and 9.3), within a [QuietBudget]. [clock] counts milliseconds and never jumps, like `SystemClock.uptimeMillis`.
+ *
+ * The tracker learns of a change only when the thread that hands Kestrel its accessibility events has handled the
+ * change's event, and Android may hold an event that has already reached Kestrel on that thread: before it hands over a
+ * tap's own event, it reads the tapped node again for its cache from the app, which is still busy with the tap (on
+ * kestrel-api37, 150 to 230 ms). [drainEvents] returns once that thread has handled every event that reached Kestrel
+ * before the call, so that no wait calls the screen quiet while such an event is still on its way.
  */
-class ScreenChangeTracker(private val clock: () -> Long) {
+class ScreenChangeTracker(private val drainEvents: suspend () -> Unit = {}, private val clock: () -> Long) {
     private val versions = MutableStateFlow(0L)
 
     @Volatile
@@ -73,8 +79,8 @@ class ScreenChangeTracker(private val clock: () -> Long) {
      * budget has left, so that the app has time to react. Beyond that floor, the wait goes on only until the context's
      * [QuietBudget] (or a budget of this wait's own, outside a command) has run out, counted from the wait's start, and
      * then returns false. Only a wait that ends without quiet takes from the budget: the time that it waited beyond its
-     * floor. A wait that ends because the screen went quiet costs nothing. [since] must come from [now], because only this
-     * tracker's clock fits its times.
+     * floor. A wait that ends because the screen went quiet costs nothing. A quiet screen counts only once [drainEvents]
+     * has found no further change. [since] must come from [now], because only this tracker's clock fits its times.
      */
     suspend fun awaitQuiet(quietMillis: Long, since: Long = Long.MIN_VALUE): Boolean {
         val budget = currentCoroutineContext()[QuietBudget] ?: QuietBudget()
@@ -84,7 +90,12 @@ class ScreenChangeTracker(private val clock: () -> Long) {
         while (true) {
             val now = clock()
             val quietFor = now - maxOf(lastChangeAt, since)
-            if (quietFor >= quietMillis) return true
+            if (quietFor >= quietMillis) {
+                val seen = versions.value
+                drainEvents()
+                if (versions.value == seen) return true
+                continue
+            }
             if (now >= deadline) {
                 budget.spend(now - floor)
                 return false

@@ -163,6 +163,25 @@ class ScreenChangeTrackerTest {
     }
 
     @Test
+    fun aQuietWaitCountsAnEventThatHadReachedKestrelButWasStillWaitingForItsTurn() = runTest {
+        // On kestrel-api37 a tap's own event reached Kestrel 50 ms after the tap, but Android held it on Kestrel's main
+        // thread for 150 to 230 ms more, while it read the tapped node again from the busy app for its cache.
+        var held = true
+        lateinit var tracker: ScreenChangeTracker
+        tracker = ScreenChangeTracker(drainEvents = {
+            if (held) {
+                held = false
+                delay(50)
+                tracker.onScreenChanged()
+            }
+        }) { testScheduler.currentTime }
+
+        assertTrue(tracker.awaitQuiet(ScreenChangeTracker.ACTION_QUIET_MILLIS, since = tracker.now()))
+        // The held event came at 250 ms, and the screen then had to be quiet for the whole quiet time again.
+        assertEquals(250 + ScreenChangeTracker.ACTION_QUIET_MILLIS, testScheduler.currentTime)
+    }
+
+    @Test
     fun onlyEventsThatCanChangeTheScreenCount() {
         assertTrue(ScreenEvents.changesScreen(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED))
         assertTrue(ScreenEvents.changesScreen(AccessibilityEvent.TYPE_WINDOWS_CHANGED))

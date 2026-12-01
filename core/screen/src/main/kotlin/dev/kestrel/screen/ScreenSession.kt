@@ -2,6 +2,7 @@ package dev.kestrel.screen
 
 import android.accessibilityservice.AccessibilityService
 import android.os.Build
+import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
@@ -53,10 +54,12 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.cancellation.CancellationException
+import kotlin.coroutines.resume
 
 /**
  * Kestrel's screen layer while its accessibility service is connected (design spec, section 9). [errors] handles the
@@ -73,7 +76,10 @@ class ScreenSession(service: AccessibilityService, private val errors: Coroutine
     private val gridOverlay = GridOverlay(overlays)
     private val feedback = FeedbackBar(overlays)
     private val card = QuestionCard(overlays, scope)
-    internal val tracker = ScreenChangeTracker(SystemClock::uptimeMillis)
+    // Android calls the accessibility service's callbacks on the main thread, so a message posted there runs after every
+    // event that had reached Kestrel before it: the tracker drains them through it before it calls the screen quiet.
+    private val mainThread = Handler(Looper.getMainLooper())
+    internal val tracker = ScreenChangeTracker(drainEvents = ::drainMainThread, clock = SystemClock::uptimeMillis)
     internal val gestures = GestureRunner(service)
     /** Kestrel's own actions, which the touch watcher tells from the owner's finger (design D19 of sub-project 5). */
     private val ownActions = OwnActions(SystemClock::uptimeMillis, Build.VERSION.SDK_INT)
@@ -334,6 +340,13 @@ class ScreenSession(service: AccessibilityService, private val errors: Coroutine
     suspend fun startTouchWatcher(): Boolean = withContext(Dispatchers.Main) { watcher.start() }
 
     suspend fun stopTouchWatcher() = withContext(Dispatchers.Main) { watcher.stop() }
+
+    // Returns once the main thread has handled every event that reached Kestrel before the call.
+    private suspend fun drainMainThread() = suspendCancellableCoroutine { drained ->
+        val handled = Runnable { drained.resume(Unit) }
+        mainThread.post(handled)
+        drained.invokeOnCancellation { mainThread.removeCallbacks(handled) }
+    }
 
     /** Kestrel's accessibility service passes every event here. */
     fun onAccessibilityEvent(event: AccessibilityEvent) {
