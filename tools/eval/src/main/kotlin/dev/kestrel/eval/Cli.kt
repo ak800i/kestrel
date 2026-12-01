@@ -122,10 +122,10 @@ class Cli(private val environment: Environment) {
 
         val USAGE: String = """
             |Usage: scripts\eval.ps1 <command> [options]
-            |  run --device <serial> --task <name> [--runs n] [--live] [--model id] [--name first-name] [--dry-run] [--results file]
-            |  suite --device <serial> [--live] [--runs n] [--tasks a,b] [--multi-turn] [--compare] [--record-baseline] [--egress] [--resume <results folder>] [--datamarking on|off]
+            |  run --device <serial> --task <name> [--runs n] [--live] [--model id] [--name first-name] [--dry-run] [--results file] [--customizations none|<fixture>]
+            |  suite --device <serial> [--live] [--runs n] [--tasks a,b] [--multi-turn] [--compare] [--record-baseline] [--egress] [--resume <results folder>] [--datamarking on|off] [--customizations none|<fixture>]
             |  compare <results folder>... [--rerun --device <serial>]
-            |  injection --device <serial> [--live] [--runs n] [--datamarking on|off]
+            |  injection --device <serial> [--live] [--runs n] [--datamarking on|off] [--customizations none|<fixture>]
             |  rehearse --device <serial> [--tasks a,b]
             |  egress-setup --device <serial>
             |  list [--device <serial>]

@@ -1,0 +1,4 @@
+[
+  {"tool": "set_timer", "arguments": {"seconds": 300}},
+  {"tool": "finish", "requires": ["Not run yet: first read the owner's instructions for alarms.", "The Alarm and Timer tabs are at the bottom of the screen."], "arguments": {"summary": "A 5-minute timer is running.", "evidence": [{"step": 2}]}}
+]

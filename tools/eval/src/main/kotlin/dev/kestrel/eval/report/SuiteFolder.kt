@@ -30,6 +30,8 @@ data class SuiteCall(
     val multiTurn: Boolean = false,
     /** The switch "Mark untrusted text" that `--datamarking` set for the runs, or null for Kestrel's own setting (plan 6C). */
     val datamarking: Boolean? = null,
+    /** The evaluation session's fixture of the runs (main spec 22.9.2; plan 8C); `none` for a folder from before it, whose runs read no file. */
+    val customizations: String = "none",
 ) {
     fun write(folder: Path) {
         Files.createDirectories(folder)

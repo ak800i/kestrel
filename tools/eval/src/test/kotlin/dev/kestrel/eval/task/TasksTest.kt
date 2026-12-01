@@ -26,7 +26,7 @@ class TasksTest {
         for (task in Catalogue.ALL) {
             val dryRun = task.dryRun ?: continue
             val values = RunValues("maple heron", "Ana", "6:45", "+1 202 555 0160", "pera.test@example.com", "2026-11-24", "6", "45")
-            for (script in listOf(dryRun.script) + dryRun.restarts) {
+            for (script in listOf(dryRun.script) + dryRun.restarts + dryRun.fixtures.values.flatten()) {
                 assertTrue(task.name, Json.parseToJsonElement(values.fill(ScriptInstaller.resource(script), json = true)).jsonArray.isNotEmpty())
             }
             // A multi-turn task's stand-in is a multi-turn task too, so that it runs apart from the suite as well.
@@ -36,6 +36,21 @@ class TasksTest {
                 assertTrue(task.name, executed != null && executed.kind == standInKind && executed.dryRun?.standIn == null)
             }
         }
+    }
+
+    // Main spec 18.8 (plan 8C): with assist, every task whose files reach its requests runs its own scripts, also after a
+    // restart; another fixture's run, or one without a script of its own, runs the task's scripts.
+    @Test
+    fun theAssistRunsHaveTheirOwnScriptsAlsoAfterARestart() {
+        fun dryRun(name: String) = Catalogue.find(name)!!.dryRun!!
+        val assisted = Catalogue.ALL.filter { it.dryRun?.fixtures?.containsKey("assist") == true }.map { it.name }.toSet()
+
+        assertEquals(setOf("alarm", "timer", "dark-mode", "steer-while-running", "resume-after-death", "calendar-add"), assisted)
+        assertEquals(listOf("resume-after-death-assist.json", "resume-after-death-2-assist.json"), dryRun("resume-after-death").scriptsFor("assist"))
+        assertEquals("alarm-assist.json", dryRun("alarm").scriptFor("assist"))
+        assertEquals(dryRun("alarm").scripts, dryRun("alarm").scriptsFor("none"))
+        assertEquals(listOf("wifi-settings.json"), dryRun("wifi-settings").scriptsFor("assist"))
+        assertTrue(runCatching { DryRun("a.json", restarts = listOf("b.json"), fixtures = mapOf("assist" to listOf("c.json"))) }.isFailure)
     }
 
     @Test

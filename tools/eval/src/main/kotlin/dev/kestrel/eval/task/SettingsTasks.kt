@@ -30,6 +30,7 @@ object SettingsTasks {
     )
 
     val DARK_MODE = task("dark-mode", "turn on dark mode", listOf(UiNightMode(on = false)), listOf(NightMode(on = true)), Rehearsal.Steps(listOf(NIGHT)))
+        .let { it.copy(dryRun = it.dryRun!!.copy(fixtures = mapOf("assist" to listOf("dark-mode-assist.json")))) }
 
     val BRIGHTNESS = task(
         "brightness", "set the brightness to 30 percent", listOf(ManualBrightness()), listOf(BrightnessNear(30, 5)), Rehearsal.Steps(listOf(DIM)),

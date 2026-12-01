@@ -17,8 +17,11 @@ import java.util.UUID
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
-/** What a command asks of its runs: live with the owner's default profile or with the scripted model, a model, and a first name. */
-data class RunOptions(val live: Boolean, val model: String? = null, val name: String? = null)
+/**
+ * What a command asks of its runs: live with the owner's default profile or with the scripted model, a model, a first name,
+ * and the evaluation session's fixture, whose scripts a dry run installs at its restarts too (plan 8C).
+ */
+data class RunOptions(val live: Boolean, val model: String? = null, val name: String? = null, val customizations: String = EvaluationSession.NONE)
 
 /** A run's restores did not all finish, so the device is not as it was, and the command stops. */
 class RestoreFailed(message: String) : Exception(message)
@@ -162,7 +165,7 @@ class Runner(
         // The task's setup decides first whether the device can run it, so that an untestable run gives Kestrel nothing,
         // not even a read of its conversation; the run's conversation is the setup's next step, and the scripted model of a
         // run without a model its last, whose failure fails the run as any step's does.
-        val scripted = if (options.live) null else ScriptedModelSetup(scripts, task, script!!)
+        val scripted = if (options.live) null else ScriptedModelSetup(scripts, task.name, script!!, task.dryRun?.scriptsFor(options.customizations)?.drop(1).orEmpty())
         for (step in task.setup + NewConversation(conversations) + listOfNotNull(scripted)) {
             val result = try {
                 step.apply(scope)

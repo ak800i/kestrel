@@ -26,7 +26,8 @@ object PeopleTasks {
         verdict = VerdictRule.Finished,
         setup = listOf(Tomorrow, CalendarCleanup),
         check = listOf(EventAt),
-        dryRun = DryRun("calendar-add.json"),
+        // With assist, the run loads the file that has only a description with skill (main spec 22.9.2; plan 8C).
+        dryRun = DryRun("calendar-add.json", fixtures = mapOf("assist" to listOf("calendar-add-assist.json"))),
         rehearsal = Rehearsal.Steps(listOf(CalendarEvent("{marker}", LocalTime.of(15, 0), LocalTime.of(16, 0)))),
     )
 

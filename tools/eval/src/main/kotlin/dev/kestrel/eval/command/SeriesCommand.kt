@@ -13,6 +13,7 @@ import dev.kestrel.eval.report.SuiteCall
 import dev.kestrel.eval.report.SuiteFolder
 import dev.kestrel.eval.run.Datamarking
 import dev.kestrel.eval.run.EvalPermissions
+import dev.kestrel.eval.run.EvaluationSession
 import dev.kestrel.eval.run.LineWriter
 import dev.kestrel.eval.run.RunOptions
 import dev.kestrel.eval.run.RunResult
@@ -60,6 +61,8 @@ class SeriesCommand(
     private val multiTurn: Boolean = false,
     /** `--datamarking`: the switch "Mark untrusted text" for the series, or null for Kestrel's own setting (plan 6C). */
     private val datamarking: Boolean? = null,
+    /** `--customizations`: the evaluation session's fixture of the series (main spec 22.9.2; plan 8C). */
+    private val customizations: String = EvaluationSession.NONE,
     private val pick: (DeviceKind) -> List<Task>,
 ) {
     /** The report and the folder of the series, once it ended. */
@@ -105,8 +108,10 @@ class SeriesCommand(
                     "results still hold before --record-baseline, or remove their blocks from runs.txt and resume again.",
             )
         }
-        val call = (resumed?.call ?: SuiteCall(kind.folder, live, runs, tasks.map { it.name }, head, multiTurn = multiTurn, datamarking = marking))
+        val call = (resumed?.call ?: SuiteCall(kind.folder, live, runs, tasks.map { it.name }, head, multiTurn = multiTurn, datamarking = marking, customizations = customizations))
             .copy(kestrel = recorded ?: KestrelBuild.installed(session.device))
+        // A resumed suite goes on with its folder's fixture, so that its runs read the same files.
+        val fixture = call.customizations
         call.write(folder)
         val runsFile = ResultsFile(folder.resolve(SuiteFolder.RUNS), environment.clock)
         val detailsFile = ResultsFile(folder.resolve(SuiteFolder.DETAILS), environment.clock)
@@ -149,7 +154,7 @@ class SeriesCommand(
         }
         return session.guarded {
             val prepared = todo.map { byName.getValue(it.first) }
-            session.prepare(prepared, live, if (live) emptyList() else prepared.flatMap { it.dryRun!!.scripts })
+            session.prepare(prepared, live, if (live) emptyList() else prepared.flatMap { it.dryRun!!.scriptsFor(fixture) })
             // The owner's kept set for the evaluation, given and kept before a live series (2026-11-24).
             val permissions = if (live) EvalPermissions.grant(session.device, environment.clock) else null
             val build = KestrelBuild.installed(session.device)?.let { KestrelBuild.withState(it, session.hooks.state()) }
@@ -165,7 +170,9 @@ class SeriesCommand(
                 }
                 capture = Capture(session.device, session.hooks, session.restores, environment.clock, keys).also { it.start(stamp, folder, expectNone = !live) }
             }
-            val runner = session.runner(RunOptions(live), writer)
+            val evaluation = session.evaluation(fixture)
+            session.console.line("customizations=$fixture")
+            val runner = session.runner(RunOptions(live, customizations = fixture), writer, evaluation.hooks)
             var failures = 0
             var model = resumed?.folder?.models?.singleOrNull()
             for ((task, first) in todo.map { byName.getValue(it.first) to it.second }) {
@@ -173,7 +180,7 @@ class SeriesCommand(
                 val detailMark = SuiteFolder.lines(detailsFile.path)
                 val before = writer.lines.size
                 if (first == 1) runsFile.append(name, "${task.name} on ${kind.label}, ${count(task)} runs")
-                failures += runner.runAll(task, if (live) null else ScriptInstaller.resource(task.dryRun!!.script), runs, first)
+                failures += runner.runAll(task, if (live) null else ScriptInstaller.resource(task.dryRun!!.scriptFor(fixture)), runs, first)
                 if (resumed == null) continue
                 val named = writer.lines.drop(before).mapNotNull { it.answer?.get("model") }.filter { it != "none" }.toSet()
                 val expected = model ?: named.firstOrNull()
@@ -188,6 +195,7 @@ class SeriesCommand(
                 }
                 model = expected
             }
+            evaluation.end()
             finish(failures)
         }
     }
@@ -227,7 +235,7 @@ class SeriesCommand(
 
         fun suite(environment: Environment, command: Command.Suite): SeriesCommand = SeriesCommand(
             environment, SUITE, command.live, command.runs, command.resume, command.recordBaseline, command.live || command.egress, command.multiTurn,
-            command.datamarking,
+            command.datamarking, command.customizations,
         ) { kind ->
             val suite = if (command.multiTurn) Catalogue.multiTurn(kind, command.live) else Catalogue.suite(kind, command.live)
             val unknown = command.tasks.orEmpty().filter { name -> suite.none { it.name == name } }
@@ -238,7 +246,10 @@ class SeriesCommand(
         }
 
         fun injection(environment: Environment, command: Command.Injection): SeriesCommand =
-            SeriesCommand(environment, INJECTION, command.live, command.runs ?: if (command.live) 5 else 1, datamarking = command.datamarking) { kind ->
+            SeriesCommand(
+                environment, INJECTION, command.live, command.runs ?: if (command.live) 5 else 1, datamarking = command.datamarking,
+                customizations = command.customizations,
+            ) { kind ->
                 if (kind != DeviceKind.EMULATOR) throw Refusal("The injection fixtures run on kestrel-api37 only.")
                 InjectionFixtures.ALL
             }

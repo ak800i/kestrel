@@ -18,9 +18,29 @@ enum class TaskKind { D3, SUITE, STAND_IN, INJECTION, CONVERSATION }
  * process (design 15.3 of sub-project 7). [checks] hold only for a run without a model, with the task's own checks,
  * such as that the script's requests held what its replies require ([EndedOtherThan]).
  */
-data class DryRun(val script: String, val standIn: String? = null, val restarts: List<String> = emptyList(), val checks: List<Check> = emptyList()) {
+data class DryRun(
+    val script: String,
+    val standIn: String? = null,
+    val restarts: List<String> = emptyList(),
+    val checks: List<Check> = emptyList(),
+    /**
+     * The scripts of a run with a fixture's customizations, by the fixture's name, in place of [scripts]: the first, then
+     * one for each restart (plan 8C), so that a fixture's run requires what its files bring into each request.
+     */
+    val fixtures: Map<String, List<String>> = emptyMap(),
+) {
+    init {
+        require(fixtures.values.all { it.size == restarts.size + 1 }) { "A fixture's scripts are a first script and one for each restart" }
+    }
+
     /** Every script that a run of the task installs: [script], then [restarts]. */
     val scripts: List<String> get() = listOf(script) + restarts
+
+    /** Every script that a run with [fixture]'s customizations installs: its own, or else [scripts]. */
+    fun scriptsFor(fixture: String): List<String> = fixtures[fixture] ?: scripts
+
+    /** The first script of a run with [fixture]'s customizations. */
+    fun scriptFor(fixture: String): String = scriptsFor(fixture).first()
 }
 
 /** How a rehearsal makes a task's end state without Kestrel (design D7 of sub-project 6). */

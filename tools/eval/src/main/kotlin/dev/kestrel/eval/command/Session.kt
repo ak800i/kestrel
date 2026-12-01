@@ -10,6 +10,8 @@ import dev.kestrel.eval.hook.Hooks
 import dev.kestrel.eval.run.AccountGuard
 import dev.kestrel.eval.run.Console
 import dev.kestrel.eval.run.ConversationGuard
+import dev.kestrel.eval.run.DeviceFixturePush
+import dev.kestrel.eval.run.EvaluationSession
 import dev.kestrel.eval.run.Installer
 import dev.kestrel.eval.run.LineWriter
 import dev.kestrel.eval.run.LiveGate
@@ -53,7 +55,15 @@ class Session(private val environment: Environment, serial: String) {
         if (live) LiveGate(hooks, restores, device.serial).open()
     }
 
-    fun runner(options: RunOptions, writer: LineWriter): Runner =
+    /**
+     * The series' evaluation session (main spec 22.9.1; plan 8C), after the preflight, with [fixture] in its own store, and
+     * for the poisoned-file suite its safety [mode] and [agentFree] apps.
+     */
+    fun evaluation(fixture: String, mode: String? = null, agentFree: List<String> = emptyList()): EvaluationSession =
+        EvaluationSession.open(hooks, restores, console, DeviceFixturePush(device), environment.root, fixture, mode, agentFree)
+
+    /** The runner of the series, whose commands and memory aliases go through [hooks], the session's. */
+    fun runner(options: RunOptions, writer: LineWriter, hooks: Hooks): Runner =
         Runner(device, hooks, restores, environment.clock, console, config, work, writer, options, preflight::waitListening, conversations)
 
     /**

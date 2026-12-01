@@ -178,7 +178,7 @@ object ConversationTasks {
         verdict = VerdictRule.Finished,
         setup = listOf(NoOwnerAlarms, HomeScreen, ClockFree),
         check = listOf(OnlyAlarmAt(7, 30)),
-        dryRun = DryRun("steer-while-running.json"),
+        dryRun = DryRun("steer-while-running.json", fixtures = mapOf("assist" to listOf("steer-while-running-assist.json"))),
         rehearsal = Rehearsal.SetupOnly("the alarm's time comes from the owner's steering, which only a task gets"),
         runsLive = false,
     )
@@ -256,7 +256,11 @@ object ConversationTasks {
         verdict = VerdictRule.Finished,
         setup = listOf(CrashGuardPassed) + MESSENGER,
         check = SENT,
-        dryRun = DryRun("resume-after-death.json", restarts = listOf("resume-after-death-2.json")),
+        dryRun = DryRun(
+            "resume-after-death.json",
+            restarts = listOf("resume-after-death-2.json"),
+            fixtures = mapOf("assist" to listOf("resume-after-death-assist.json", "resume-after-death-2-assist.json")),
+        ),
         rehearsal = Rehearsal.SetupOnly("its checks read the send that Kestrel confirmed, which only a task makes"),
         testApp = true,
         runsLive = false,

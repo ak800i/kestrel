@@ -45,13 +45,16 @@ class RunCommand(private val environment: Environment, private val command: Comm
             session.console.line("Task ${executed.name} does not run on ${session.device.kind.label}; scripts\\eval.ps1 list --device ${session.device.serial} shows the tasks that it runs.")
             return 0
         }
-        val script = if (command.live) null else ScriptInstaller.resource(dryRun!!.script)
-        // Every script that the runs install: the task's, then those after the restarts of the task that runs.
-        val scripts = if (command.live) emptyList() else listOf(dryRun!!.script) + executed.dryRun?.restarts.orEmpty()
+        val script = if (command.live) null else ScriptInstaller.resource(dryRun!!.scriptFor(command.customizations))
+        // Every script that the runs install: the task's, then those after the restarts of the task that runs, for the fixture.
+        val scripts = if (command.live) emptyList() else listOf(dryRun!!.scriptFor(command.customizations)) + executed.dryRun?.scriptsFor(command.customizations)?.drop(1).orEmpty()
         val runs = if (command.dryRun) 1 else command.runs
         return session.guarded {
             session.prepare(listOf(executed), command.live, scripts)
-            val failures = session.runner(RunOptions(command.live, command.model, command.name), writer).runAll(executed, script, runs)
+            val evaluation = session.evaluation(command.customizations)
+            val options = RunOptions(command.live, command.model, command.name, command.customizations)
+            val failures = session.runner(options, writer, evaluation.hooks).runAll(executed, script, runs)
+            evaluation.end()
             if (failures > 0) 1 else 0
         }
     }

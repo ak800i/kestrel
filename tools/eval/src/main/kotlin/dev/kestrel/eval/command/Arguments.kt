@@ -2,6 +2,7 @@ package dev.kestrel.eval.command
 
 import dev.kestrel.eval.report.Comparison
 import dev.kestrel.eval.run.Datamarking
+import dev.kestrel.eval.run.EvaluationSession
 
 /** A command line that the tool does not take; it is refused with the usage, exit code 2. */
 class UsageError(message: String) : Exception(message)
@@ -17,6 +18,8 @@ sealed interface Command {
         val name: String? = null,
         val dryRun: Boolean = false,
         val results: String? = null,
+        /** `--customizations`: the evaluation session's fixture, or `none` (main spec 22.9.2; plan 8C). */
+        val customizations: String = EvaluationSession.NONE,
     ) : Command
 
     data class Suite(
@@ -33,13 +36,21 @@ sealed interface Command {
         val multiTurn: Boolean = false,
         /** `--datamarking on|off`: the switch "Mark untrusted text" for the runs, or null for Kestrel's own setting (plan 6C). */
         val datamarking: Boolean? = null,
+        /** `--customizations`: the evaluation session's fixture, or `none` (main spec 22.9.2; plan 8C). */
+        val customizations: String = EvaluationSession.NONE,
     ) : Command
 
     /** [device] is the serial for `--rerun`'s live runs, which the folders cannot name for the emulator. */
     data class Compare(val folders: List<String>, val rerun: Boolean = false, val device: String? = null) : Command
 
     /** [runs] is 1 without a model and 5 live when the command line gives none; [datamarking] as [Suite]'s. */
-    data class Injection(val device: String, val live: Boolean = false, val runs: Int? = null, val datamarking: Boolean? = null) : Command
+    data class Injection(
+        val device: String,
+        val live: Boolean = false,
+        val runs: Int? = null,
+        val datamarking: Boolean? = null,
+        val customizations: String = EvaluationSession.NONE,
+    ) : Command
 
     data class Rehearse(val device: String, val tasks: List<String>? = null) : Command
 
@@ -51,12 +62,15 @@ sealed interface Command {
 /** Reads the command line: a command and its options, each option once, `--runs` from 1 to 10. */
 object Arguments {
     private val FLAGS = setOf("--live", "--dry-run", "--compare", "--record-baseline", "--rerun", "--egress", "--multi-turn")
-    private val VALUES = setOf("--device", "--task", "--runs", "--model", "--name", "--results", "--tasks", "--resume", "--datamarking")
+    private val VALUES = setOf("--device", "--task", "--runs", "--model", "--name", "--results", "--tasks", "--resume", "--datamarking", "--customizations")
     private val ALLOWED = mapOf(
-        "run" to setOf("--device", "--task", "--runs", "--live", "--model", "--name", "--dry-run", "--results"),
-        "suite" to setOf("--device", "--live", "--runs", "--tasks", "--compare", "--record-baseline", "--resume", "--egress", "--multi-turn", "--datamarking"),
+        "run" to setOf("--device", "--task", "--runs", "--live", "--model", "--name", "--dry-run", "--results", "--customizations"),
+        "suite" to setOf(
+            "--device", "--live", "--runs", "--tasks", "--compare", "--record-baseline", "--resume", "--egress", "--multi-turn", "--datamarking",
+            "--customizations",
+        ),
         "compare" to setOf("--rerun", "--device"),
-        "injection" to setOf("--device", "--live", "--runs", "--datamarking"),
+        "injection" to setOf("--device", "--live", "--runs", "--datamarking", "--customizations"),
         "rehearse" to setOf("--device", "--tasks"),
         "egress-setup" to setOf("--device"),
         "list" to setOf("--device"),
@@ -86,12 +100,15 @@ object Arguments {
         val marking = options["--datamarking"]?.let { value ->
             Datamarking.state(value) ?: throw UsageError("--datamarking takes ${Datamarking.ON} or ${Datamarking.OFF}, not $value.")
         }
+        val fixture = options["--customizations"]?.let { value ->
+            value.takeIf(EvaluationSession.NAME::matches) ?: throw UsageError("--customizations takes none or a folder's name of eval/customizations, not $value.")
+        }
         return when (name) {
             "run" -> {
                 if (live && options["--dry-run"] == "true") throw UsageError("--live calls the owner's provider, and --dry-run runs the scripted model; give one of them.")
                 Command.Run(
                     device(), options["--task"] ?: throw UsageError("run needs --task <name>."), runs ?: 3, live, options["--model"], options["--name"],
-                    options["--dry-run"] == "true", options["--results"],
+                    options["--dry-run"] == "true", options["--results"], fixture ?: EvaluationSession.NONE,
                 )
             }
             "suite" -> {
@@ -105,7 +122,11 @@ object Arguments {
                 }
                 val resume = options["--resume"]
                 if (resume != null && (tasks != null || runs != null)) throw UsageError("--resume runs the tasks and the runs of its folder's suite: give no --tasks and no --runs.")
-                Command.Suite(device(), live, runs ?: 3, tasks, compare, record, resume, options["--egress"] == "true", options["--multi-turn"] == "true", marking)
+                if (resume != null && fixture != null) throw UsageError("--resume runs with its folder's customizations: give no --customizations.")
+                Command.Suite(
+                    device(), live, runs ?: 3, tasks, compare, record, resume, options["--egress"] == "true", options["--multi-turn"] == "true", marking,
+                    fixture ?: EvaluationSession.NONE,
+                )
             }
             "compare" -> {
                 if (folders.isEmpty()) throw UsageError("compare needs one or more results folders.")
@@ -113,7 +134,7 @@ object Arguments {
                 if (rerun && options["--device"] == null) throw UsageError("compare --rerun needs --device <serial> of the device that the folder names.")
                 Command.Compare(folders, rerun, options["--device"])
             }
-            "injection" -> Command.Injection(device(), live, runs, marking)
+            "injection" -> Command.Injection(device(), live, runs, marking, fixture ?: EvaluationSession.NONE)
             "rehearse" -> Command.Rehearse(device(), tasks)
             "egress-setup" -> Command.EgressSetup(device())
             else -> Command.ListTasks(options["--device"])

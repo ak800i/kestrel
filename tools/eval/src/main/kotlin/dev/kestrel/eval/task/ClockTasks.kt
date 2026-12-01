@@ -21,7 +21,7 @@ object ClockTasks {
         verdict = VerdictRule.Finished,
         setup = listOf(NoOwnerAlarms, HomeScreen, ClockFree),
         check = listOf(NextAlarmAt),
-        dryRun = DryRun("alarm.json"),
+        dryRun = DryRun("alarm.json", fixtures = mapOf("assist" to listOf("alarm-assist.json"))),
         rehearsal = Rehearsal.Steps(listOf(AlarmIntent)),
     )
 
@@ -34,7 +34,7 @@ object ClockTasks {
         verdict = VerdictRule.Finished,
         setup = listOf(HomeScreen, TimerCleanup),
         check = listOf(TimerRunning),
-        dryRun = DryRun("timer.json"),
+        dryRun = DryRun("timer.json", fixtures = mapOf("assist" to listOf("timer-assist.json"))),
         rehearsal = Rehearsal.Steps(listOf(TimerIntent)),
     )
 

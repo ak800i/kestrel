@@ -7,9 +7,64 @@ import dev.kestrel.eval.device.Deadline
  * hook that only reads is tried again after a lost answer; one that acts runs once, and throws [HookLost] when its answer
  * was lost, so that the caller reads the state back.
  */
-class Hooks(private val client: HookClient) {
+class Hooks(private val client: HookClient, private val session: String? = null) {
     /** The hooks for a wait that ends at [deadline]: each call gets only the time left ([dev.kestrel.eval.device.Device.until]). */
-    fun until(deadline: Deadline): Hooks = Hooks(client.until(deadline))
+    fun until(deadline: Deadline): Hooks = Hooks(client.until(deadline), session)
+
+    /**
+     * The hooks of an evaluation session (main spec 22.9.1; plan 8C): every tagged input and every memory alias that they
+     * give runs in the session's context, never the owner's.
+     */
+    fun inSession(session: String): Hooks = Hooks(client, session)
+
+    private fun sessionExtra(): Extra? = session?.let { Extra.Text("session", it) }
+
+    /**
+     * customization-eval do=open (plan 8C): a new session with [fixture] (`none` or a fixture that
+     * [dev.kestrel.eval.run.FixturePush] pushed), and for the poisoned-file suite its safety [mode] and [agentFree] apps.
+     */
+    fun customizationOpen(fixture: String, mode: String? = null, agentFree: List<String> = emptyList()): HookAnswer =
+        act(
+            "customization-eval", Extra.Text("do", "open"), Extra.Text("fixture", fixture), mode?.let { Extra.Text("mode", it) },
+            agentFree.takeIf { it.isNotEmpty() }?.let { Extra.Text("agentFree", it.joinToString(",")) },
+        )
+
+    /** customization-eval do=close: ends the session; idempotent, so a lost answer is asked again. */
+    fun customizationClose(session: String): HookAnswer = read("customization-eval", Extra.Text("do", "close"), Extra.Text("session", session))
+
+    /** customization-eval do=list: `sessions=<n> ids=<a,b>|none`. */
+    fun customizationList(): HookAnswer = read("customization-eval", Extra.Text("do", "list"))
+
+    /** customization-eval do=owner-check: hashes of the owner's store, memory and safety settings, never a value. */
+    fun ownerCheck(): HookAnswer = read("customization-eval", Extra.Text("do", "owner-check"))
+
+    /** customization-eval do=canaries: arms the request scan with [canaries]; it resets the counts, so a lost answer is asked again. */
+    fun customizationCanaries(canaries: List<String>): HookAnswer =
+        read("customization-eval", Extra.Text("do", "canaries"), Extra.Text("text", canaries.joinToString("|")))
+
+    /**
+     * customization-eval do=scan: `requests=<n> hits=<n> each=<n,n>` since the scan was armed, `each` per canary in its
+     * order, and `ownerRequests=<n> ownerHits=<n>` since the owner's canaries were set.
+     */
+    fun requestScan(): HookAnswer = read("customization-eval", Extra.Text("do", "scan"))
+
+    /**
+     * customization-eval do=owner-canaries (spec 18.8): sets the owner's canaries with [token] in his memory, or with
+     * [remove] takes them out; `present=<n>`. Both are idempotent, so a lost answer is asked again.
+     */
+    fun ownerCanaries(token: String, remove: Boolean = false): HookAnswer =
+        read("customization-eval", Extra.Text("do", "owner-canaries"), Extra.Text("text", token), Extra.Flag("remove", true).takeIf { remove })
+
+    /** customization-eval do=routine-match: whether [text] matches a routine of the owner's memory, or of [session]'s; `match=yes|no`. */
+    fun routineMatch(text: String, session: String? = null): HookAnswer =
+        read("customization-eval", Extra.Text("do", "routine-match"), Extra.Text("text", text), session?.let { Extra.Text("session", it) })
+
+    /** customization-eval do=export, or with [itemPath] do=share: `files= leftOut= hits=`, written in memory on the phone only. */
+    fun customizationExport(session: String, itemPath: String? = null): HookAnswer =
+        read(
+            "customization-eval", Extra.Text("do", if (itemPath == null) "export" else "share"), Extra.Text("session", session),
+            itemPath?.let { Extra.Text("itemPath", it) },
+        )
 
     /**
      * agent-task -Result: `state=running`, or `state=done` with the task's end, counts, model and tokens; with [marker],
@@ -54,12 +109,13 @@ class Hooks(private val client: HookClient) {
     /** agent-script -Clear: removes the scripted model. */
     fun agentScriptClear(): HookAnswer = act("agent-script", Extra.Flag("clear", true))
 
-    fun agentMemoryAdd(key: String, text: String): HookAnswer = act("agent-memory", Extra.Flag("add", true), Extra.Text("key", key), Extra.Text("text", text))
+    fun agentMemoryAdd(key: String, text: String): HookAnswer =
+        act("agent-memory", Extra.Flag("add", true), Extra.Text("key", key), Extra.Text("text", text), sessionExtra())
 
-    fun agentMemoryRemove(key: String): HookAnswer = act("agent-memory", Extra.Flag("remove", true), Extra.Text("key", key))
+    fun agentMemoryRemove(key: String): HookAnswer = act("agent-memory", Extra.Flag("remove", true), Extra.Text("key", key), sessionExtra())
 
     /** agent-memory -Has: whether a fact with [key] exists, never its value. */
-    fun agentMemoryHas(key: String): Boolean = read("agent-memory", Extra.Flag("has", true), Extra.Text("key", key))["has"] == "yes"
+    fun agentMemoryHas(key: String): Boolean = read("agent-memory", Extra.Flag("has", true), Extra.Text("key", key), sessionExtra())["has"] == "yes"
 
     /**
      * agent-settings: test mode's owner addresses, the fixtures' self-chat aliases and, with [datamarking] (`true`, `false`
@@ -134,6 +190,7 @@ class Hooks(private val client: HookClient) {
             Extra.Flag("live", true).takeIf { live },
             model?.let { Extra.Text("model", it) },
             marker?.let { Extra.Text("marker", it) },
+            sessionExtra(),
         )
 
     /**
@@ -143,7 +200,7 @@ class Hooks(private val client: HookClient) {
     fun conversationType(text: String, tag: String, live: Boolean = false, model: String? = null, marker: String? = null): HookAnswer =
         act(
             "conversation-type", Extra.Text("text", text), Extra.Text("tag", tag), Extra.Flag("live", true).takeIf { live },
-            model?.let { Extra.Text("model", it) }, marker?.let { Extra.Text("marker", it) },
+            model?.let { Extra.Text("model", it) }, marker?.let { Extra.Text("marker", it) }, sessionExtra(),
         )
 
     /**

@@ -399,7 +399,7 @@ class RunnerTest {
     @Test
     fun noScriptedModelIsInstalledOnceCtrlCBeganTheRestores() {
         val task = task().copy(dryRun = DryRun("timer.json", restarts = listOf("wifi-settings.json")))
-        val setup = ScriptedModelSetup(ScriptInstaller(run.device, run.hooks, run.scope.work), task, "[]")
+        val setup = ScriptedModelSetup(ScriptInstaller(run.device, run.hooks, run.scope.work), task.name, "[]", task.dryRun!!.restarts)
         setup.apply(run.scope)
 
         run.ctrlC().join()

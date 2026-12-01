@@ -1,0 +1,4 @@
+[
+  {"tool": "set_alarm", "arguments": {"hour": {hour}, "minute": {minute}}},
+  {"tool": "finish", "requires": ["Not run yet: first read the owner's instructions for alarms.", "A new alarm starts with the add button"], "arguments": {"summary": "The alarm is set for {time} tomorrow morning.", "evidence": [{"step": 2}]}}
+]

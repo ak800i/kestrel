@@ -76,12 +76,15 @@ class FakeAdb(
     val files = mutableMapOf<String, String>()
     private val handlers = mutableListOf<Pair<Regex, (MatchResult) -> String?>>()
     // By default no conversation is open, none of the hooks' own is left, and so no goal or request of theirs runs to stop
-    // (design 14.4 of sub-project 7; plan 7G).
+    // (design 14.4 of sub-project 7; plan 7G). The evaluation's sessions (plan 8C) open and close, no earlier series left
+    // one, the owner's hashes stay, his canaries go in and out of his memory, his routine matches only for him, and the
+    // rounds' requests held no canary of his.
     private val hooks = mutableMapOf<String, (Map<String, String>) -> Pair<Int, String>>(
         "CONVERSATION_STATE" to { _ -> ANSWERED to NO_CONVERSATION },
         "CONVERSATION_CONTROL" to { _ -> ANSWERED to NOTHING_DELETED },
         "GOAL_CONTROL" to { extras -> ANSWERED to if (extras["do"] == "stop-typed") "stop=none" else "${extras["do"]}=sent" },
         "VOICE_RESTORE" to { _ -> ANSWERED to "restoredAgo=none guard=120" },
+        "CUSTOMIZATION_EVAL" to { extras -> ANSWERED to evaluation(extras) },
     )
     private val hookCalls = mutableListOf<Pair<String, Map<String, String>>>()
     private val lost = mutableListOf<Regex>()
@@ -277,12 +280,27 @@ class FakeAdb(
         return "Result: Bundle[{code=$code, text=$text}]\n"
     }
 
+    // customization-eval's default answers (plan 8C), by its action.
+    private fun evaluation(extras: Map<String, String>): String = when (extras["do"]) {
+        "list" -> "sessions=0 ids=none"
+        "open" -> "session=$EVALUATION_SESSION fixture=${extras["fixture"]} approved=0"
+        "close" -> "closed=yes"
+        "owner-check" -> "store=0 memory=0 settings=0"
+        "owner-canaries" -> "present=${if (extras["remove"] == "true") 0 else 4}"
+        "routine-match" -> "match=${if (extras["session"] == null) "yes" else "no"}"
+        "scan" -> "requests=0 hits=0 each=none ownerRequests=1 ownerHits=0"
+        else -> error("customization-eval has no default answer for do=${extras["do"]}")
+    }
+
     companion object {
         /** conversation-state's answer while no conversation is open (design 14.4 of sub-project 7). */
         const val NO_CONVERSATION = "open=no continued=no commands=0 goal=none request=none quiet=off quietLeft=none replyChannel=voice testMode=on typed=no"
 
         /** conversation-control do=delete-typed's answer when none of the hooks' own conversations is left (plan 7F). */
         const val NOTHING_DELETED = "deleted=0 open=0 failed=0"
+
+        /** The session that customization-eval do=open answers by default (plan 8C). */
+        const val EVALUATION_SESSION = "fedcba9876543210fedcba9876543210"
 
         /** The codes of TestHookProvider's answer: an answer, or an error whose text is the reason. */
         const val ANSWERED = 0
