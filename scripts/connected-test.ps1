@@ -7,7 +7,9 @@
 # On kestrel-api37 it first checks the emulator's setup and health (Assert-EmulatorHealthy in
 # scripts\lib\DeviceGuard.ps1), and stops before any test with the advice to set it up when it does not run with its 6
 # CPUs and -gpu swiftshader, to cold-boot it when it has degraded, or to wait for the job that runs there when it stays
-# busy.
+# busy. On every device it then stops before any test when the repository's database version
+# (core\privacy\database-version.txt) is older than that of the Kestrel there, or when that one is unknown
+# (Assert-NoDatabaseDowngrade in scripts\lib\DeviceGuard.ps1), because :app's tests install the repository's Kestrel.
 # Before the tests it reads the device's state; afterwards, also when the tests fail or Ctrl+C interrupts them, it checks
 # that the serial still names the test device, and then:
 #   - on kestrel-api37, it checks what AGENTS.md asks for there: that the number of Google accounts in 'dumpsys account'
@@ -49,6 +51,8 @@ Use-KestrelToolchain
 Assert-TestDevice -Serial $Serial
 # A degraded kestrel-api37 would fail the tests for reasons that are not Kestrel's, so the tests do not start on it.
 Assert-EmulatorHealthy -Serial $Serial
+# :app's connected tests install the repository's Kestrel, which must not have an older database than the device's.
+Assert-NoDatabaseDowngrade -Serial $Serial -BuildVersion (Get-RepositoryDatabaseVersion) -Build "the build of $(Get-RepositoryRoot)"
 # The device tests replace the list of enabled accessibility services, and Android then clears the shortcuts of the
 # services that it turns off. So the accessibility settings are put back afterwards, even when the tests fail or are
 # interrupted. If they cannot be read, the tests do not start.

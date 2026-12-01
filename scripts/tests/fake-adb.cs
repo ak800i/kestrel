@@ -5,8 +5,8 @@
 // PowerShell process needs, and the tests start it about a thousand times in each shell.
 // It understands 'adb -s <serial> get-state', 'adb -s <serial> install -r <apk>', 'adb -s <serial> shell getprop
 // <property>' for the properties that Assert-TestDevice reads, and 'adb -s <serial> shell "<command>"' for the settings
-// commands, the 'cmd statusbar set-tiles', the package commands ('pm list packages', 'dumpsys package', 'pm uninstall',
-// 'pm grant', 'pm revoke' and 'am force-stop'), 'sync' and 'dumpsys account' that the helpers send, also inside the check
+// commands, the 'cmd statusbar set-tiles', the package commands ('pm list packages', 'pm path', 'dumpsys package', 'pm uninstall',
+// 'pm grant', 'pm revoke' and 'am force-stop'), 'unzip -p' of an installed APK, 'sync' and 'dumpsys account' that the helpers send, also inside the check
 // of Format-TestDeviceCommand. It keeps the device's state in the JSON file whose path is in the environment variable
 // KESTREL_FAKE_ADB:
 //   avd         the device's ro.boot.qemu.avd_name, empty for a phone
@@ -16,6 +16,8 @@
 //               writes the list to sysui_qs_tiles, and SystemUI writes its own list back over a 'settings put' of that
 //               setting. Otherwise SystemUI follows the setting, and set-tiles changes nothing.
 //   packages    the installed packages, each with its first-install time, which 'dumpsys package' shows for user 0
+//   apks        the files in the APK of an installed package, by package and by path in the APK, such as
+//               'assets/kestrel/database-version.txt', which 'unzip -p' prints; 'pm path' names the APK
 //   granted     each package's granted install permissions, such as :testapp's DUMP after 'pm grant', which 'dumpsys package'
 //               shows as its install permissions and 'pm grant' and 'pm revoke' change
 //   accounts    how many Google accounts 'dumpsys account' lists
@@ -57,6 +59,7 @@ public static class FakeAdb {
     private static int sdk;
     private static JsonObject settings;
     private static JsonObject packages;
+    private static JsonObject apks;
     private static JsonObject granted;
     private static int accounts;
     private static Dictionary<string, List<string>> accessibility;
@@ -109,6 +112,7 @@ public static class FakeAdb {
         packages = new JsonObject();
         JsonObject savedPackages = state["packages"] as JsonObject;
         if (savedPackages != null) foreach (KeyValuePair<string, object> pair in savedPackages) packages[pair.Key] = FakeJson.Text(pair.Value);
+        apks = state["apks"] as JsonObject ?? new JsonObject();
         granted = new JsonObject();
         JsonObject savedGranted = state["granted"] as JsonObject;
         if (savedGranted != null) foreach (KeyValuePair<string, object> pair in savedGranted) granted[pair.Key] = FakeJson.Texts(pair.Value, true);
@@ -198,6 +202,22 @@ public static class FakeAdb {
             // As on the device, every package whose name contains the text.
             string text = match.Groups[1].Value;
             lines.AddRange(packages.Names.Where(p => p.Contains(text)).OrderBy(p => p, StringComparer.CurrentCultureIgnoreCase).Select(p => "package:" + p));
+        } else if ((match = Matches(deviceCommand, @"^pm path (\S+)$")).Success) {
+            // As on the device, a package that is not installed prints nothing and fails, so the shell skips the marker.
+            string package = match.Groups[1].Value;
+            if (!packages.Contains(package)) {
+                SaveState();
+                return 1;
+            }
+            lines.Add("package:" + ApkPath(package));
+        } else if ((match = Matches(deviceCommand, @"^unzip -p '([^']+)' (\S+)$")).Success) {
+            // As the device's unzip, it prints nothing for a path that the APK does not have, and fails for an APK that it
+            // cannot open.
+            string path = match.Groups[1].Value;
+            string package = packages.Names.FirstOrDefault(p => ApkPath(p) == path);
+            if (package == null) return Fail("unzip: couldn't open " + path + ": I/O error", 1);
+            JsonObject files = apks[package] as JsonObject;
+            if (files != null && files.Contains(match.Groups[2].Value)) partial = FakeJson.Text(files[match.Groups[2].Value]);
         } else if ((match = Matches(deviceCommand, @"^dumpsys package (\S+)$")).Success) {
             string package = match.Groups[1].Value;
             if (packages.Contains(package)) {
@@ -272,6 +292,8 @@ public static class FakeAdb {
         return 0;
     }
 
+    // The path of a package's APK, as 'pm path' names it.
+    private static string ApkPath(string package) { return "/data/app/~~fake==/" + package + "-fake==/base.apk"; }
     private static bool Same(string a, string b) { return string.Equals(a, b, StringComparison.OrdinalIgnoreCase); }
 
     private static Match Matches(string text, string pattern) { return Regex.Match(text, pattern, RegexOptions.IgnoreCase); }
@@ -308,6 +330,7 @@ public static class FakeAdb {
         state["sdk"] = sdk;
         state["settings"] = settings;
         state["packages"] = packages;
+        state["apks"] = apks;
         state["granted"] = granted;
         state["accounts"] = accounts;
         state["accessibility"] = access;

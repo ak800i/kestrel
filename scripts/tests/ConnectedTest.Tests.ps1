@@ -24,6 +24,9 @@ Describe 'connected-test.ps1' {
         $arguments = Join-Path $root 'gradlew-arguments.txt'
         $gradleSerial = Join-Path $root 'gradlew-serial.txt'
         $gradleFolder = Join-Path $root 'gradlew-folder.txt'
+        # The repository's database version, which the fake device's Kestrel has too unless a test says otherwise.
+        New-Item -ItemType Directory -Path (Join-Path $root 'core\privacy') | Out-Null
+        [IO.File]::WriteAllText((Join-Path $root 'core\privacy\database-version.txt'), "6`n")
         Set-Content -LiteralPath (Join-Path $root 'gradlew.bat') -Encoding Ascii -Value @(
             '@echo off'
             'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0fake-gradlew.ps1" %*'
@@ -63,11 +66,13 @@ Describe 'connected-test.ps1' {
         Mock Get-Adb { $fakeAdb }
         Mock Start-Sleep {}
 
-        # Gives the fake device Kestrel, the fixture app and one Google account; it is kestrel-api37, or the A71 with -A71.
-        function Set-FakeDevice([switch]$A71) {
+        # Gives the fake device Kestrel, whose APK records the database version -Record, the fixture app and one Google
+        # account; it is kestrel-api37, or the A71 with -A71.
+        function Set-FakeDevice([switch]$A71, [string]$Record = '6') {
             $state = [ordered]@{
                 avd = $(if ($A71) { '' } else { 'kestrel-api37' }); model = $(if ($A71) { 'SM-A715F' } else { 'sdk_gphone64_x86_64' })
                 settings = @{}; packages = [ordered]@{ 'dev.kestrel' = '2026-11-20 10:11:12'; 'dev.kestrel.testapp' = '2026-11-21 09:00:00' }
+                apks = @{ 'dev.kestrel' = @{ 'assets/kestrel/database-version.txt' = $Record } }
                 accounts = 1; keepsTiles = $false; failures = 0; calls = @(); refused = @()
             }
             [IO.File]::WriteAllText($env:KESTREL_FAKE_ADB, (ConvertTo-Json -Depth 3 -InputObject $state))
@@ -126,6 +131,25 @@ Describe 'connected-test.ps1' {
 
         $run.Code | Should -Be 0
         (Get-Content -LiteralPath $gradleFolder) | Should -BeExactly $root
+    }
+
+    It 'refuses, before Gradle and before any change of the device, when the Kestrel there has a newer database' {
+        Set-FakeDevice -Record '7'
+
+        { & $connectedTest -Serial emulator-5554 ':app:connectedDebugAndroidTest' } |
+            Should -Throw -ExpectedMessage "Refusing to put the build of $root on emulator-5554: its database version is 6, and the Kestrel there has version 7, *"
+
+        $arguments | Should -Not -Exist
+        @(([IO.File]::ReadAllText($env:KESTREL_FAKE_ADB) | ConvertFrom-Json).calls | Where-Object { $_ -notmatch '^(pm list packages|pm path|unzip -p) ' }) |
+            Should -BeNullOrEmpty
+    }
+
+    It 'refuses when the database version of the Kestrel there is unknown' {
+        Set-FakeDevice -Record ''
+
+        { & $connectedTest -Serial emulator-5554 ':app:connectedDebugAndroidTest' } |
+            Should -Throw -ExpectedMessage 'Refusing to put the build of * on emulator-5554: the database version of the Kestrel there is unknown, *'
+        $arguments | Should -Not -Exist
     }
 
     It 'refuses an argument before any command reaches the device or Gradle' {

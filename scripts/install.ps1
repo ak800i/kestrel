@@ -4,6 +4,12 @@
 # It builds the repository that it belongs to, whatever the current folder is (Invoke-RepositoryGradle in
 # scripts\lib\Repository.ps1).
 # The same Gradle call runs the privacy audit (section 13.2), so nothing is installed when the audit fails.
+# Before it installs Kestrel, it compares the database version that the APK carries with that of the Kestrel on the
+# device, and refuses an older one, which could not open the device's database (Install-KestrelApk in
+# scripts\lib\DeviceGuard.ps1). When the installed Kestrel's version is unknown, because its APK is from before the
+# version became an asset and was built with changes that nobody had committed, or is a release build from then, the
+# script refuses too; only the operator, who knows which build that is, may state its version with
+# -InstalledDatabaseVersion.
 # Installing with adb avoids Android's restricted-settings block for accessibility services.
 # -TestApp builds and installs the fixture app dev.kestrel.testapp instead, which the A71 sessions' automatic checks use
 # (plan 4D); the session that installs it also uninstalls it.
@@ -16,15 +22,18 @@ param(
     # Only for the owner's decision to start daily use on the Galaxy S23+.
     [switch]$AllowDailyPhone,
     [switch]$TestApp,
-    [switch]$Release
+    [switch]$Release,
+    [Nullable[int]]$InstalledDatabaseVersion
 )
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\lib\Kestrel.ps1"
 . "$PSScriptRoot\lib\Repository.ps1"
+. "$PSScriptRoot\lib\DeviceGuard.ps1"
 Use-KestrelToolchain
 Assert-TestDevice -Serial $Serial -AllowDailyPhone:$AllowDailyPhone
 $root = Get-RepositoryRoot
 if ($TestApp) {
+    if ($null -ne $InstalledDatabaseVersion) { throw '-InstalledDatabaseVersion is for an install of Kestrel, not of the fixture app.' }
     Invoke-RepositoryGradle @(':testapp:assembleDebug')
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     exit (Install-DeviceApk -Serial $Serial -Path (Join-Path $root 'testapp\build\outputs\apk\debug\testapp-debug.apk'))
@@ -47,4 +56,4 @@ if ($Release) {
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     $apk = Join-Path $root 'app\build\outputs\apk\debug\app-debug.apk'
 }
-exit (Install-DeviceApk -Serial $Serial -Path $apk)
+exit (Install-KestrelApk -Serial $Serial -Path $apk -StatedInstalledVersion $InstalledDatabaseVersion)

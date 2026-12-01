@@ -4,7 +4,8 @@
 # Kestrel installed with its data and compares the device before and after the tests, and no script deletes the profile
 # that kestrel-api37 keeps. It also keeps the gates from running on a kestrel-api37 that has degraded, and cold-boots it
 # with the owner's data checked around the boot. Dot-source it after scripts\lib\Kestrel.ps1; the functions about the
-# owner's data, and the cold boot, also need scripts\lib\Session.ps1.
+# owner's data, and the cold boot, also need scripts\lib\Session.ps1, and those about the database's version
+# scripts\lib\Repository.ps1.
 
 # Gradle's command line ---------------------------------------------------------------------------------------------
 
@@ -332,6 +333,80 @@ function Revoke-ProbeDump([string]$Serial) {
     }
     Write-Warning "Could not take DUMP back from dev.kestrel.testapp on $Serial$reason. Run: & '$((Get-Adb) -replace "'", "''")' -s $Serial shell $ProbeDumpRevoke"
     $false
+}
+
+# The database's version --------------------------------------------------------------------------------------------
+
+# A build whose database version is older than that of the database on a device cannot open it, and the only way back,
+# Room's destructive fallback, would delete Kestrel's data: on kestrel-api37 the owner's profile and settings. So every
+# path that puts Kestrel on a device compares the versions first. These functions also need scripts\lib\Repository.ps1.
+
+# The debug build's record of its commit (BuildCommitTask of build-logic), with which the version of a build from before
+# the version became an asset is read from the repository.
+$BuildCommitAsset = 'assets/build/commit.txt'
+
+# Reads the database version of the Kestrel that $Serial has installed, from the assets of its APK, with the device's
+# unzip, without starting Kestrel and without reading its data. Returns Installed, and Version and Source when the
+# version is known, or Unknown, why not. An APK from before the version became an asset has no such record; for a debug
+# build of a commit without changes (its build/commit.txt) the version is read from that commit in the repository.
+function Read-InstalledDatabaseVersion([string]$Serial) {
+    if ((Get-KestrelPackageNames -Serial $Serial) -notcontains 'dev.kestrel') { return [pscustomobject]@{ Installed = $false } }
+    $paths = @(Invoke-SettingsCommand -Serial $Serial -Command 'pm path dev.kestrel' | ForEach-Object { "$_".Trim() } | Where-Object { $_ -match '^package:\S+/base\.apk$' })
+    if ($paths.Count -ne 1) { throw "'pm path dev.kestrel' on $Serial names no single base.apk: '$($paths -join ' ')'." }
+    $apk = $paths[0] -replace '^package:', ''
+    $read = { param($Entry) (@(Invoke-SettingsCommand -Serial $Serial -Command "unzip -p '$apk' $Entry") -join "`n").Trim() }
+    $record = & $read $DatabaseVersionAsset
+    if ($record) {
+        $version = ConvertFrom-DatabaseVersionText -Text $record -Source "$DatabaseVersionAsset of Kestrel on $Serial"
+        return [pscustomobject]@{ Installed = $true; Version = $version; Source = 'as its APK records it' }
+    }
+    $unknown = { param($Reason) [pscustomobject]@{ Installed = $true; Version = $null; Unknown = "its APK records no database version, and $Reason" } }
+    $commit = & $read $BuildCommitAsset
+    if ($commit -notmatch '^([0-9a-f]{40}) ([01])$') { return (& $unknown 'no commit of a debug build') }
+    $hash = $Matches[1]
+    if ($Matches[2] -eq '1') { return (& $unknown "it was built from commit $hash with changes that nobody had committed") }
+    $version = Get-CommitDatabaseVersion -Commit $hash
+    if ($null -eq $version) { return (& $unknown "this repository does not have its commit $hash") }
+    [pscustomobject]@{ Installed = $true; Version = $version; Source = "as its commit $hash sets it" }
+}
+
+# Refuses to put a build whose database version is $BuildVersion (from $Build, such as an APK or the repository's files)
+# on $Serial when the Kestrel there has a newer version, and also when that version is unknown, unless the operator
+# states it with $StatedInstalledVersion, which only an installed build without a known version accepts. Writes both
+# versions to the console when it lets the build go on; with no Kestrel installed, there is nothing to compare.
+function Assert-NoDatabaseDowngrade([string]$Serial, [int]$BuildVersion, [string]$Build, [Nullable[int]]$StatedInstalledVersion) {
+    $installed = Read-InstalledDatabaseVersion -Serial $Serial
+    if (-not $installed.Installed) {
+        if ($null -ne $StatedInstalledVersion) { throw "Kestrel is not installed on $Serial, so leave out -InstalledDatabaseVersion." }
+        Write-Host "Database version: $BuildVersion in $Build; Kestrel is not installed on $Serial."
+        return
+    }
+    if ($null -ne $installed.Version) {
+        if ($null -ne $StatedInstalledVersion) {
+            throw "Kestrel on $Serial has database version $($installed.Version), $($installed.Source), so leave out -InstalledDatabaseVersion."
+        }
+        $version = $installed.Version
+        $source = $installed.Source
+    } elseif ($null -ne $StatedInstalledVersion) {
+        $version = $StatedInstalledVersion
+        $source = "as the operator states it ($($installed.Unknown))"
+    } else {
+        throw ("Refusing to put $Build on ${Serial}: the database version of the Kestrel there is unknown, because $($installed.Unknown). " +
+            'Only the operator, who knows which build that is, may state its version, with scripts\install.ps1 -InstalledDatabaseVersion <version>.')
+    }
+    if ($BuildVersion -lt $version) {
+        throw ("Refusing to put $Build on ${Serial}: its database version is $BuildVersion, and the Kestrel there has version $version, $source. " +
+            'An older build cannot open a newer database, and the only way back would delete Kestrel''s data there. Build from a worktree ' +
+            "whose core\privacy\database-version.txt is at least $version.")
+    }
+    Write-Host "Database version: $BuildVersion in $Build; $version in the Kestrel on $Serial, $source."
+}
+
+# Installs Kestrel's APK $Path on $Serial with Install-DeviceApk after Assert-NoDatabaseDowngrade has compared the APK's
+# database version with that of the Kestrel there. Returns Install-DeviceApk's exit code; a refusal throws.
+function Install-KestrelApk([string]$Serial, [string]$Path, [Nullable[int]]$StatedInstalledVersion) {
+    Assert-NoDatabaseDowngrade -Serial $Serial -BuildVersion (Get-ApkDatabaseVersion -Path $Path) -Build $Path -StatedInstalledVersion $StatedInstalledVersion
+    Install-DeviceApk -Serial $Serial -Path $Path
 }
 
 # The owner's data on kestrel-api37 ---------------------------------------------------------------------------------

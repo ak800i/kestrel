@@ -1,6 +1,7 @@
 # Tests of scripts\install.ps1 as a whole. The script runs in the test's PowerShell from a copy of the scripts folder in a
 # repository in the test drive, next to a fake gradlew.bat, which writes down its arguments and its working folder and
-# makes an APK. adb is the fake adb (fake-adb.cs), so the tests need no build and no device. scripts\test-scripts.ps1 runs these tests in Windows PowerShell 5.1 and in PowerShell 7.
+# makes an APK that carries the database version that a test gives it. adb is the fake adb (fake-adb.cs), so the tests
+# need no build and no device. scripts\test-scripts.ps1 runs these tests in Windows PowerShell 5.1 and in PowerShell 7.
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseDeclaredVarsMoreThanAssignments', '',
     Justification = 'Pester shares the variables of BeforeAll with the It blocks.')]
 param()
@@ -10,10 +11,11 @@ Describe 'install.ps1' {
         $ErrorActionPreference = 'Stop'
         . "$PSScriptRoot\..\lib\Kestrel.ps1"
         . "$PSScriptRoot\..\lib\Repository.ps1"
+        . "$PSScriptRoot\..\lib\DeviceGuard.ps1"
         $root = Join-Path $TestDrive 'repository'
         New-Item -ItemType Directory -Path (Join-Path $root 'scripts\lib') | Out-Null
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\install.ps1') -Destination (Join-Path $root 'scripts')
-        foreach ($library in 'Kestrel.ps1', 'Repository.ps1') {
+        foreach ($library in 'Kestrel.ps1', 'Repository.ps1', 'DeviceGuard.ps1') {
             Copy-Item -LiteralPath (Join-Path $PSScriptRoot "..\lib\$library") -Destination (Join-Path $root 'scripts\lib')
         }
         $install = Join-Path $root 'scripts\install.ps1'
@@ -90,6 +92,27 @@ Describe 'install.ps1' {
 
         $LASTEXITCODE | Should -Be 0
         (Get-Content -LiteralPath $gradleCall) | Should -BeExactly "$root --console=plain :app:assembleDebug kestrelAudit"
+        Get-FakeInstall | Should -BeExactly @("install -r $apk")
+    }
+
+    It 'refuses to install a build whose database is older than that of the Kestrel on the device' {
+        $env:KESTREL_FAKE_APK_VERSION = '5'
+
+        { & $install -Serial emulator-5554 } |
+            Should -Throw -ExpectedMessage "Refusing to put $apk on emulator-5554: its database version is 5, and the Kestrel there has version 6, as its APK records it. *"
+        Get-FakeInstall | Should -BeNullOrEmpty
+    }
+
+    It 'refuses when the database version of the Kestrel there is unknown, and installs when the operator states it' {
+        Set-FakeDevice -Commit (('c' * 40) + ' 1')
+
+        { & $install -Serial emulator-5554 } |
+            Should -Throw -ExpectedMessage "Refusing to put $apk on emulator-5554: the database version of the Kestrel there is unknown, *"
+        Get-FakeInstall | Should -BeNullOrEmpty
+
+        & $install -Serial emulator-5554 -InstalledDatabaseVersion 6
+
+        $LASTEXITCODE | Should -Be 0
         Get-FakeInstall | Should -BeExactly @("install -r $apk")
     }
 }

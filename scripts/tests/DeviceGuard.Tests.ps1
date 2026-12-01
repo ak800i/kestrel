@@ -10,17 +10,19 @@ BeforeAll {
     $ErrorActionPreference = 'Stop'
     . "$PSScriptRoot\..\lib\Kestrel.ps1"
     . "$PSScriptRoot\..\lib\Session.ps1"
+    . "$PSScriptRoot\..\lib\Repository.ps1"
     . "$PSScriptRoot\..\lib\DeviceGuard.ps1"
     . "$PSScriptRoot\FakeProgram.ps1"
     $fakeAdb = New-FakeProgram -Name fake-adb -Folder $TestDrive
 
     # Gives the fake device these packages, each with its first-install time, their granted install permissions
-    # (-Granted), and this number of Google accounts, and makes its next commands fail as often as -Failures says. It is
-    # kestrel-api37, or the Galaxy A71 with -A71.
-    function Set-FakeDevice([System.Collections.IDictionary]$Packages = @{}, [System.Collections.IDictionary]$Granted = @{}, [int]$Accounts = 1, [int]$Failures = 0, [switch]$A71) {
+    # (-Granted), the files in their APKs (-Apks), and this number of Google accounts, and makes its next commands fail as
+    # often as -Failures says. It is kestrel-api37, or the Galaxy A71 with -A71.
+    function Set-FakeDevice([System.Collections.IDictionary]$Packages = @{}, [System.Collections.IDictionary]$Granted = @{}, [System.Collections.IDictionary]$Apks = @{},
+        [int]$Accounts = 1, [int]$Failures = 0, [switch]$A71) {
         $state = [ordered]@{
             avd = $(if ($A71) { '' } else { 'kestrel-api37' }); model = $(if ($A71) { 'SM-A715F' } else { 'sdk_gphone64_x86_64' })
-            settings = @{}; packages = $Packages; granted = $Granted; accounts = $Accounts; keepsTiles = $false; failures = $Failures; calls = @(); refused = @()
+            settings = @{}; packages = $Packages; granted = $Granted; apks = $Apks; accounts = $Accounts; keepsTiles = $false; failures = $Failures; calls = @(); refused = @()
         }
         [IO.File]::WriteAllText($env:KESTREL_FAKE_ADB, (ConvertTo-Json -Depth 3 -InputObject $state))
     }
@@ -330,6 +332,136 @@ Describe 'The helpers that read and change the device' {
                     "emulator-5554: Bad arguments). Run: & '$fakeAdb' -s emulator-5554 uninstall dev.kestrel.test")
             }
             Get-FakePackage | Should -BeExactly @('dev.kestrel.test')
+        }
+    }
+
+    Context 'The database''s version' {
+        BeforeAll {
+            $commit = 'a' * 40
+            $kestrel = @{ 'dev.kestrel' = '2026-11-20 10:11:12' }
+            # Kestrel's APK on the fake device, with its record of the database version or a debug build's commit.
+            function Set-FakeKestrel([string]$Record, [string]$Commit) {
+                $files = @{}
+                if ($Record) { $files['assets/kestrel/database-version.txt'] = $Record }
+                if ($Commit) { $files['assets/build/commit.txt'] = $Commit }
+                Set-FakeDevice -Packages $kestrel -Apks @{ 'dev.kestrel' = $files }
+            }
+            # An APK on this computer that carries the database version -Version.
+            function New-FakeApk([int]$Version) {
+                Add-Type -AssemblyName System.IO.Compression.FileSystem
+                $path = Join-Path $TestDrive "app-$Version.apk"
+                Remove-Item -LiteralPath $path -ErrorAction SilentlyContinue
+                $archive = [IO.Compression.ZipFile]::Open($path, 'Create')
+                try {
+                    $writer = New-Object IO.StreamWriter($archive.CreateEntry('assets/kestrel/database-version.txt').Open())
+                    try { $writer.Write("$Version`n") } finally { $writer.Dispose() }
+                } finally {
+                    $archive.Dispose()
+                }
+                $path
+            }
+        }
+
+        BeforeEach {
+            Mock Write-Host {}
+        }
+
+        It 'reads the version that the installed APK records, without starting Kestrel' {
+            Set-FakeKestrel -Record "6`n" -Commit "$commit 1`n"
+
+            $installed = Read-InstalledDatabaseVersion -Serial emulator-5554
+
+            $installed.Installed | Should -BeTrue
+            $installed.Version | Should -Be 6
+            $installed.Source | Should -BeExactly 'as its APK records it'
+            (Get-FakeDevice).calls | Should -Not -Contain 'am start*'
+        }
+
+        It 'reads the version of a clean debug build without the record from its commit in the repository' {
+            Set-FakeKestrel -Commit "$commit 0`n"
+            Mock Get-CommitDatabaseVersion { 4 } -ParameterFilter { $Commit -eq ('a' * 40) }
+
+            $installed = Read-InstalledDatabaseVersion -Serial emulator-5554
+
+            $installed.Version | Should -Be 4
+            $installed.Source | Should -BeExactly "as its commit $commit sets it"
+        }
+
+        It 'does not know the version of a build without the record when <Name>' -ForEach @(
+            @{ Name = 'it had uncommitted changes'; Commit = ('a' * 40) + ' 1'; Known = $true; Reason = "it was built from commit $('a' * 40) with changes that nobody had committed" }
+            @{ Name = 'it names no commit, as a release build'; Commit = ''; Known = $true; Reason = 'no commit of a debug build' }
+            @{ Name = 'the repository lacks its commit'; Commit = ('a' * 40) + ' 0'; Known = $false; Reason = "this repository does not have its commit $('a' * 40)" }
+        ) {
+            Set-FakeKestrel -Commit $Commit
+            Mock Get-CommitDatabaseVersion { if ($Known) { 6 } else { $null } }
+
+            $installed = Read-InstalledDatabaseVersion -Serial emulator-5554
+
+            $installed.Installed | Should -BeTrue
+            $installed.Version | Should -BeNullOrEmpty
+            $installed.Unknown | Should -BeExactly "its APK records no database version, and $Reason"
+        }
+
+        It 'lets a build with the same or a newer version go on, and says both versions' {
+            Set-FakeKestrel -Record '6'
+
+            Assert-NoDatabaseDowngrade -Serial emulator-5554 -BuildVersion 6 -Build 'app-debug.apk'
+            Assert-NoDatabaseDowngrade -Serial emulator-5554 -BuildVersion 7 -Build 'app-debug.apk'
+
+            Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter {
+                $Object -eq 'Database version: 6 in app-debug.apk; 6 in the Kestrel on emulator-5554, as its APK records it.'
+            }
+        }
+
+        It 'refuses a build with an older version' {
+            Set-FakeKestrel -Record '6'
+
+            { Assert-NoDatabaseDowngrade -Serial emulator-5554 -BuildVersion 5 -Build 'app-debug.apk' } |
+                Should -Throw -ExpectedMessage ("Refusing to put app-debug.apk on emulator-5554: its database version is 5, and the Kestrel there has version 6, as its APK " +
+                    'records it. An older build cannot open a newer database, and the only way back would delete Kestrel''s data there. Build from a ' +
+                    'worktree whose core\privacy\database-version.txt is at least 6.')
+        }
+
+        It 'refuses an unknown version unless the operator states it, and compares the stated one' {
+            Set-FakeKestrel -Commit "$commit 1"
+
+            { Assert-NoDatabaseDowngrade -Serial emulator-5554 -BuildVersion 6 -Build 'app-debug.apk' } |
+                Should -Throw -ExpectedMessage ('Refusing to put app-debug.apk on emulator-5554: the database version of the Kestrel there is unknown, because its APK ' +
+                    "records no database version, and it was built from commit $commit with changes that nobody had committed. Only the operator, " +
+                    'who knows which build that is, may state its version, with scripts\install.ps1 -InstalledDatabaseVersion <version>.')
+            Assert-NoDatabaseDowngrade -Serial emulator-5554 -BuildVersion 6 -Build 'app-debug.apk' -StatedInstalledVersion 6
+            { Assert-NoDatabaseDowngrade -Serial emulator-5554 -BuildVersion 6 -Build 'app-debug.apk' -StatedInstalledVersion 7 } |
+                Should -Throw -ExpectedMessage 'Refusing to put app-debug.apk on emulator-5554: its database version is 6, and the Kestrel there has version 7, as the operator states it *'
+        }
+
+        It 'refuses a stated version when the version is known or Kestrel is not installed' {
+            Set-FakeKestrel -Record '6'
+            { Assert-NoDatabaseDowngrade -Serial emulator-5554 -BuildVersion 6 -Build 'app-debug.apk' -StatedInstalledVersion 6 } |
+                Should -Throw -ExpectedMessage 'Kestrel on emulator-5554 has database version 6, as its APK records it, so leave out -InstalledDatabaseVersion.'
+
+            Set-FakeDevice
+            { Assert-NoDatabaseDowngrade -Serial emulator-5554 -BuildVersion 6 -Build 'app-debug.apk' -StatedInstalledVersion 6 } |
+                Should -Throw -ExpectedMessage 'Kestrel is not installed on emulator-5554, so leave out -InstalledDatabaseVersion.'
+        }
+
+        It 'lets any build go on when Kestrel is not installed' {
+            Set-FakeDevice -Packages @{ 'dev.kestrel.testapp' = '2026-11-21 09:00:00' }
+
+            Assert-NoDatabaseDowngrade -Serial emulator-5554 -BuildVersion 1 -Build 'app-debug.apk'
+
+            Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter { $Object -eq 'Database version: 1 in app-debug.apk; Kestrel is not installed on emulator-5554.' }
+        }
+
+        It 'installs an APK with the same version, and refuses one with an older version before adb installs it' {
+            Set-FakeKestrel -Record '6'
+            $older = New-FakeApk -Version 5
+            $same = New-FakeApk -Version 6
+
+            { Install-KestrelApk -Serial emulator-5554 -Path $older } | Should -Throw -ExpectedMessage "Refusing to put $older on emulator-5554: its database version is 5, *"
+            @((Get-FakeDevice).calls | Where-Object { $_ -like 'install*' }) | Should -BeNullOrEmpty
+
+            Install-KestrelApk -Serial emulator-5554 -Path $same | Should -Be 0
+            @((Get-FakeDevice).calls | Where-Object { $_ -like 'install*' }) | Should -BeExactly @("install -r $same")
         }
     }
 

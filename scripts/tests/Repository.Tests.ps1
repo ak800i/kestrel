@@ -1,6 +1,7 @@
-# Tests of scripts\lib\Repository.ps1: the repository that the scripts build, whatever the current folder is. The library
-# runs from a copy in a repository in the test drive, with a fake gradlew.bat, so the tests need no build and no device.
-# scripts\test-scripts.ps1 runs these tests in Windows PowerShell 5.1 and in PowerShell 7.
+# Tests of scripts\lib\Repository.ps1: the repository that the scripts build and read, whatever the current folder is,
+# and the database version of the repository, of a commit and of an APK. The library runs from a copy in a repository in
+# the test drive, with a fake gradlew.bat and real git, so the tests need no build and no device. scripts\test-scripts.ps1
+# runs these tests in Windows PowerShell 5.1 and in PowerShell 7.
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseDeclaredVarsMoreThanAssignments', '',
     Justification = 'Pester shares the variables of BeforeAll with the It blocks.')]
 param()
@@ -38,5 +39,69 @@ Describe 'Get-RepositoryRoot and Invoke-RepositoryGradle' {
         }
         (Get-Content -LiteralPath (Join-Path $root 'gradlew-call.txt')) | Should -BeExactly "$root\ $root --console=plain :app:assembleDebug kestrelAudit"
         Join-Path $elsewhere 'gradlew-call.txt' | Should -Not -Exist
+    }
+}
+
+Describe 'The database version' {
+    It 'reads the repository''s version, and refuses a text that is no version' {
+        New-Item -ItemType Directory -Path (Join-Path $root 'core\privacy') -Force | Out-Null
+        [IO.File]::WriteAllText((Join-Path $root 'core\privacy\database-version.txt'), "6`n")
+
+        Get-RepositoryDatabaseVersion | Should -Be 6
+        { ConvertFrom-DatabaseVersionText -Text 'six' -Source 'the file' } | Should -Throw -ExpectedMessage "the file holds no database version: 'six'."
+    }
+
+    It 'reads the version that an APK carries, and refuses an APK without it' {
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $apk = Join-Path $TestDrive 'app.apk'
+        $bare = Join-Path $TestDrive 'bare.apk'
+        foreach ($path in $apk, $bare) {
+            $archive = [IO.Compression.ZipFile]::Open($path, 'Create')
+            try {
+                $name = if ($path -eq $apk) { 'assets/kestrel/database-version.txt' } else { 'assets/build/commit.txt' }
+                $writer = New-Object IO.StreamWriter($archive.CreateEntry($name).Open())
+                try { $writer.Write("7`n") } finally { $writer.Dispose() }
+            } finally {
+                $archive.Dispose()
+            }
+        }
+
+        Get-ApkDatabaseVersion -Path $apk | Should -Be 7
+        { Get-ApkDatabaseVersion -Path $bare } |
+            Should -Throw -ExpectedMessage "$bare carries no database version (assets/kestrel/database-version.txt); build it again with scripts\install.ps1."
+    }
+
+    It 'reads the version of a commit in each form that the repository has had, and nothing for a commit that it lacks' {
+        # git writes notes to its error output, which 'Stop' would turn into errors.
+        $git = {
+            $ErrorActionPreference = 'Continue'
+            git -C $root -c user.name=Test -c user.email=test@example.org -c core.autocrlf=false @args 2>&1 | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "git $args failed." }
+        }
+        $commit = {
+            & $git add -A
+            & $git commit -q -m step
+            (git -C $root rev-parse HEAD).Trim()
+        }
+        $kotlin = Join-Path $root 'core\privacy\src\main\kotlin\dev\kestrel\privacy\db\KestrelDatabase.kt'
+        $file = Join-Path $root 'core\privacy\database-version.txt'
+        Remove-Item -LiteralPath $file -ErrorAction SilentlyContinue
+        & $git init -q
+        Set-Content -LiteralPath (Join-Path $root 'README.md') -Value 'Kestrel'
+        $none = & $commit
+        New-Item -ItemType Directory -Path (Split-Path $kotlin) -Force | Out-Null
+        Set-Content -LiteralPath $kotlin -Value '@Database(entities = [LogEntryRow::class], version = 3, exportSchema = true)'
+        $literal = & $commit
+        Set-Content -LiteralPath $kotlin -Value @('    version = KestrelDatabase.VERSION,', '        const val VERSION = 5')
+        $constant = & $commit
+        Set-Content -LiteralPath $kotlin -Value '        const val VERSION = BuildConfig.DATABASE_VERSION'
+        [IO.File]::WriteAllText($file, "6`n")
+        $text = & $commit
+
+        Get-CommitDatabaseVersion -Commit $none | Should -Be 0
+        Get-CommitDatabaseVersion -Commit $literal | Should -Be 3
+        Get-CommitDatabaseVersion -Commit $constant | Should -Be 5
+        Get-CommitDatabaseVersion -Commit $text | Should -Be 6
+        Get-CommitDatabaseVersion -Commit ('b' * 40) | Should -BeNullOrEmpty
     }
 }

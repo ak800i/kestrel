@@ -2,7 +2,9 @@
 # files live (section 8.10), and can Kestrel read them? The script pushes a file of random bytes into a folder that adb
 # creates, into the same folder after chmod 2775, and into a folder that Kestrel creates. Each time, it compares the
 # SHA-256 hash that Kestrel reads with this computer's. It also checks that the file stays after the adb install -r of
-# scripts\install.ps1. It needs Kestrel's debug build, built and installed with scripts\install.ps1.
+# scripts\install.ps1, which it makes with the APK of that script's last build, after the same check of the database's
+# version (Install-KestrelApk in scripts\lib\DeviceGuard.ps1). It needs Kestrel's debug build, built and installed with
+# scripts\install.ps1.
 # Afterwards, also when it fails or is interrupted, it deletes the spike's folders on the device, with the folders above
 # them that it created, and the file on this computer. If it cannot delete something, also because Ctrl+C interrupted it
 # while it deleted things, it says at the end what is left and how to delete it by hand. Then, and after Ctrl+C, it ends
@@ -16,6 +18,7 @@ param(
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\lib\Kestrel.ps1"
 . "$PSScriptRoot\lib\Repository.ps1"
+. "$PSScriptRoot\lib\DeviceGuard.ps1"
 Use-KestrelToolchain
 Assert-TestDevice -Serial $Serial
 $adb = Get-Adb
@@ -111,7 +114,7 @@ try {
     Send-File 'spike-s7-kestrel' | Out-Null
     '{0,-40} {1}' -f 'a folder that Kestrel creates', (Test-KestrelFile 'spike-s7-kestrel')
     if (Test-Path $apk) {
-        if ((Install-DeviceApk -Serial $Serial -Path $apk) -ne 0) { throw 'adb install -r failed.' }
+        if ((Install-KestrelApk -Serial $Serial -Path $apk) -ne 0) { throw 'adb install -r failed.' }
         '{0,-40} {1}' -f 'the same after adb install -r', (Test-KestrelFile 'spike-s7-kestrel')
     } else {
         '{0,-40} {1}' -f 'the same after adb install -r', "not checked: build $apk with scripts\install.ps1 first"

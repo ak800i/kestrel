@@ -20,3 +20,52 @@ function Invoke-RepositoryGradle([string[]]$Arguments) {
         Pop-Location
     }
 }
+
+# The version of Kestrel's database: the one file that sets it in the repository (KestrelDatabase.VERSION reads it), the
+# asset that every build carries, and the path that held it in a commit before that file existed.
+$DatabaseVersionFile = 'core/privacy/database-version.txt'
+$DatabaseVersionAsset = 'assets/kestrel/database-version.txt'
+$LegacyDatabaseSource = 'core/privacy/src/main/kotlin/dev/kestrel/privacy/db/KestrelDatabase.kt'
+
+# The version in the text of database-version.txt, as a number. Throws for any other text.
+function ConvertFrom-DatabaseVersionText([string]$Text, [string]$Source) {
+    if ("$Text" -notmatch '^\s*(\d+)\s*$') { throw "$Source holds no database version: '$Text'." }
+    [int]$Matches[1]
+}
+
+# The database version of the repository's files as they are, which a build of them gets.
+function Get-RepositoryDatabaseVersion {
+    $path = Join-Path (Get-RepositoryRoot) $DatabaseVersionFile
+    ConvertFrom-DatabaseVersionText -Text ([IO.File]::ReadAllText($path)) -Source $path
+}
+
+# The database version that the APK $Path carries in its assets. Throws when it has none, as an APK built before the
+# version became an asset.
+function Get-ApkDatabaseVersion([string]$Path) {
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $archive = [IO.Compression.ZipFile]::OpenRead((Resolve-Path -LiteralPath $Path).ProviderPath)
+    try {
+        $entry = $archive.GetEntry($DatabaseVersionAsset)
+        if (-not $entry) { throw "$Path carries no database version ($DatabaseVersionAsset); build it again with scripts\install.ps1." }
+        $reader = New-Object IO.StreamReader($entry.Open())
+        try { ConvertFrom-DatabaseVersionText -Text $reader.ReadToEnd() -Source "$DatabaseVersionAsset in $Path" } finally { $reader.Dispose() }
+    } finally {
+        $archive.Dispose()
+    }
+}
+
+# The database version of the repository's commit $Commit: its database-version.txt, or, in a commit from before that
+# file, the version in KestrelDatabase.kt ('const val VERSION = 6', or 'version = 3' in @Database before plan 6D), and 0
+# in a commit from before Kestrel had a database. Returns $null when the repository does not have the commit.
+function Get-CommitDatabaseVersion([string]$Commit) {
+    $root = Get-RepositoryRoot
+    $ErrorActionPreference = 'Continue'
+    & git -C $root cat-file -e "$Commit^{commit}" 2>$null
+    if ($LASTEXITCODE -ne 0) { return $null }
+    $text = (& git -C $root show "${Commit}:$DatabaseVersionFile" 2>$null) -join "`n"
+    if ($LASTEXITCODE -eq 0) { return (ConvertFrom-DatabaseVersionText -Text $text -Source "$DatabaseVersionFile at $Commit") }
+    $source = (& git -C $root show "${Commit}:$LegacyDatabaseSource" 2>$null) -join "`n"
+    if ($LASTEXITCODE -ne 0) { return 0 }
+    if ($source -match 'const val VERSION = (\d+)' -or $source -match '\bversion = (\d+)') { return [int]$Matches[1] }
+    throw "$LegacyDatabaseSource at $Commit sets no database version that the script can read."
+}
