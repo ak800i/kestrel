@@ -1052,6 +1052,74 @@ class ConversationEngineTest {
         assertEquals(emptyList<GuidancePin>(), first.ended)
     }
 
+    // Review N2 of plan 8C's Task 8: a command whose end the store did not take, because its save failed, ends when a
+    // switch stores its conversation closed, so that its pin never waits for a write that no longer comes.
+    @Test
+    fun aCommandWhoseSaveFailedEndsWhenASwitchClosesItsConversation() = scope.runTest {
+        val environment = environment(listSms, finish(1), listSms, finish(1))
+        val engine = engine(environment, report = { _, error -> failures += error })
+        engine.restore()
+        engine.submit(typed("Read my latest SMS"))
+        runCurrent()
+        val past = engine.view.value.id!!
+        engine.endQuietTime()
+        runCurrent()
+        assertEquals(1, environment.ended.size)
+        archive.failures["write"] = IOException("The disk is full")
+        engine.submit(typed("Read it again"))
+        runCurrent()
+        assertEquals(1, environment.ended.size)
+
+        archive.failures.clear()
+        engine.submit(input(InputChannel.TEXT, InputIntent.ContinueConversation(past)))
+        runCurrent()
+
+        assertEquals(past, store.open()!!.id)
+        assertEquals(2, environment.ended.size)
+    }
+
+    // Review N2: such a command ends when "Delete history" deletes its conversation.
+    @Test
+    fun aCommandWhoseSaveFailedEndsWhenDeleteHistoryDeletesItsConversation() = scope.runTest {
+        val environment = environment(listSms, finish(1))
+        val engine = engine(environment, report = { _, error -> failures += error })
+        engine.restore()
+        archive.failures["write"] = IOException("The disk is full")
+        engine.submit(typed("Read my latest SMS"))
+        runCurrent()
+        assertEquals(EndReason.FINISHED, engine.view.value.records.single().end)
+        assertEquals(emptyList<GuidancePin>(), environment.ended)
+
+        archive.failures.clear()
+        assertEquals(HistoryDeletion.DELETED, engine.deleteHistory())
+        runCurrent()
+
+        assertEquals(listOf(environment.pin), environment.ended)
+    }
+
+    // Review N2: such a command ends when "Delete all past conversations" deletes its closed conversation, and a command
+    // of the open conversation, which it keeps, waits.
+    @Test
+    fun aCommandWhoseSaveFailedEndsWhenDeleteAllPastDeletesItsConversation() = scope.runTest {
+        val environment = environment(listSms, finish(1), listSms, finish(1))
+        val engine = engine(environment, report = { _, error -> failures += error })
+        engine.restore()
+        archive.failures["write"] = IOException("The disk is full")
+        engine.submit(typed("Read my latest SMS"))
+        runCurrent()
+        engine.endQuietTime()
+        runCurrent()
+        engine.submit(typed("Read it again"))
+        runCurrent()
+        assertEquals(emptyList<GuidancePin>(), environment.ended)
+
+        archive.failures.clear()
+        assertEquals(PastDeletion.DELETED, engine.deleteAllPast())
+        runCurrent()
+
+        assertEquals(listOf(environment.pin), environment.ended)
+    }
+
     @Test
     fun aLimitWithoutAnAnswerPausesTheGoalAndACommandResumesItAsSteering() = scope.runTest {
         settings.value = ConversationSettings(limits = GoalLimits(workMinutes = 5))

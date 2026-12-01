@@ -213,17 +213,24 @@ class ConversationEngine(
             val snapshot: ConversationSnapshot,
             val saved: List<CompletableDeferred<Unit>>,
             val events: List<PendingEvent> = emptyList(),
-            val ended: List<EndedCommand> = emptyList(),
+            val ended: List<CommandEnds.Ended> = emptyList(),
         ) : Write
 
         /** Stores conversation [id], which a restore closed at once, closed as the store holds it, without [ended]'s goals. */
-        class CloseStored(val id: ConversationId, val ended: List<EndedCommand>) : Write
+        class CloseStored(val id: ConversationId, val ended: List<CommandEnds.Ended>) : Write
 
         /**
-         * Stores [closing] closed and opens [id] in one transaction (D23), and then ends [id]'s runs that the end of an
-         * earlier process cut, other than the [running] runs of this process (plan 8B).
+         * Stores [closing] closed, without [ended]'s goals (plan 8C), and opens [id] in one transaction (D23), and then ends
+         * [id]'s runs that the end of an earlier process cut, other than the [running] runs of this process (plan 8B).
          */
-        class Reopen(val id: ConversationId, val closing: ConversationSnapshot?, val nowWall: Long, val testMode: Boolean, val running: Set<String>) : Write
+        class Reopen(
+            val id: ConversationId,
+            val closing: ConversationSnapshot?,
+            val nowWall: Long,
+            val testMode: Boolean,
+            val running: Set<String>,
+            val ended: List<CommandEnds.Ended>,
+        ) : Write
 
         /** Deletes the past conversation [id] (plan 7F); [done] gets how it ended. */
         class DeletePast(val id: ConversationId, val done: CompletableDeferred<PastDeletion>) : Write
@@ -234,9 +241,6 @@ class ConversationEngine(
         /** Writes [events] to the transcript; the traces and events in [stored] wait until they were tried (plan 8A). */
         class Events(val events: List<PendingEvent>, val stored: List<CompletableDeferred<Unit>>) : Write
     }
-
-    /** A goal's command that ended for good in [conversation], with its [record], which names the command's pin (plan 8C). */
-    private class EndedCommand(val conversation: ConversationId, val record: CommandRecord)
 
     /** How timer [number] ends, and the coroutine that wakes the loop for it. */
     private sealed class Deadline(val number: Int, val wake: Job) {
@@ -271,12 +275,9 @@ class ConversationEngine(
     private var dirty = false
     private val unsaved = mutableListOf<CompletableDeferred<Unit>>()
 
-    // Spec 22.5.2 (plan 8C): a command's pin ends only once the store holds its conversation without its goal, so that a
-    // restart before that resumes the goal with every pinned revision. The loop keeps the commands that its steps ended
-    // until a write of their conversation takes them ([endedCommands]); the writer keeps those whose write failed until
-    // a later write of their conversation succeeds ([unstoredEnds]).
-    private val endedCommands = mutableListOf<EndedCommand>()
-    private val unstoredEnds = mutableListOf<EndedCommand>()
+    // Spec 22.5.2 (plan 8C): a command's pin ends only once the store no longer holds its goal, also when a write failed
+    // or the conversation was deleted.
+    private val ends = CommandEnds(goals::commandEnded, report)
 
     // The transcript's events on their way to the store (plan 8A): the loop adds and takes them, the writer writes them.
     private val transcriptQueue = TranscriptQueue(transcript, report)
@@ -610,14 +611,7 @@ class ConversationEngine(
         val id = before.id ?: return
         if (after.id == id && after.goal?.record == goal.record) return
         val record = records.getOrNull(goal.record - 1)?.takeIf { recordsOf == id && it.pin != null } ?: return
-        endedCommands += EndedCommand(id, record)
-    }
-
-    // The ended commands of conversation [id], which the write that is sent now takes.
-    private fun endedIn(id: ConversationId): List<EndedCommand> {
-        val taken = endedCommands.filter { it.conversation == id }
-        endedCommands.removeAll { it.conversation == id }
-        return taken
+        ends.noted(id, record)
     }
 
     private fun perform(effect: ConversationEffect, before: ConversationState) {
@@ -799,9 +793,14 @@ class ConversationEngine(
                 report("A local request", e)
                 LocalOutcome.Reply(ConversationTexts.COULD_NOT)
             }
+            if (outcome is LocalOutcome.Deleted) historyDeleted()
             post(ConversationEvent.LocalEnded(effect.command, outcome))
         }
     }
+
+    // "Delete history", by voice or on the settings page, deleted every conversation, and with them every goal that waited
+    // to be stored as ended (plan 8C).
+    private fun historyDeleted() = ends.deleted { true }
 
     private fun endQuietTimeIf(message: Message.EndQuietTimeIf) {
         val id = state.id
@@ -838,6 +837,8 @@ class ConversationEngine(
     // of the archive is reported by its class.
     private suspend fun deleteAllPastNow(keep: () -> Set<ConversationId>): PastDeletion = try {
         store.deleteClosed(keep)
+        val kept = keep()
+        ends.deleted { it !in kept }
         PastDeletion.DELETED
     } catch (e: PastUnavailableException) {
         PastDeletion.UNAVAILABLE
@@ -853,7 +854,7 @@ class ConversationEngine(
         val closing = before.id?.takeIf { it == recordsOf }?.let { snapshot(before, open = false) }
         switching = true
         switchingTo = id
-        send(Write.Reopen(id, closing, clock.wallMillis(), state.safetyTestMode, runs.running()))
+        send(Write.Reopen(id, closing, clock.wallMillis(), state.safetyTestMode, runs.running(), closing?.let { ends.take(it.id) }.orEmpty()))
     }
 
     // The machine decides what the switch's end means (a "stop" may have cancelled it); the records of the conversation
@@ -901,6 +902,7 @@ class ConversationEngine(
                 var deleted = false
                 try {
                     deleted = local.deleteAll(::stored)
+                    if (deleted) historyDeleted()
                 } finally {
                     inbox.trySend(Message.HistoryDeletionEnded(deleted, closing, done))
                 }
@@ -918,7 +920,7 @@ class ConversationEngine(
         message.settled = true
         deletions--
         try {
-            if (!message.deleted) message.closing?.let { send(Write.Save(it, emptyList())) }
+            if (!message.deleted) message.closing?.let { send(Write.Save(it, emptyList(), ended = ends.take(it.id))) }
             if (deletions == 0) {
                 heldWrites.forEach { writes.trySend(it) }
                 heldWrites.clear()
@@ -1005,7 +1007,7 @@ class ConversationEngine(
     // when a restore closed it at once, as the store holds it.
     private fun close(effect: ConversationEffect.Close, before: ConversationState) {
         if (effect.keep && recordsOf == effect.id) {
-            val ended = endedIn(effect.id)
+            val ended = ends.take(effect.id)
             send(if (before.id == effect.id) Write.Save(snapshot(before, open = false), emptyList(), ended = ended) else Write.CloseStored(effect.id, ended))
         }
         if (recordsOf == effect.id) {
@@ -1125,8 +1127,9 @@ class ConversationEngine(
             RecordBuilder.traced(it, entry, state.replyChannel, routine = roundStep == null, stepsBefore = state.goal?.stepsBefore ?: 0)
         }
 
+        // A pin that the inbox cannot take fails here, so that the round ends it at once (GoalRunner).
         override fun pinned(pin: GuidancePin) {
-            inbox.trySend(Message.Change(conversation, record, { RecordBuilder.traced(it, TraceEntry.Pinned(pin), state.replyChannel) }, null))
+            inbox.trySend(Message.Change(conversation, record, { RecordBuilder.traced(it, TraceEntry.Pinned(pin), state.replyChannel) }, null)).getOrThrow()
         }
 
         override suspend fun checklist(checklist: Checklist) = changeAndWait(conversation, record) { RecordBuilder.checklist(it, checklist) }
@@ -1185,7 +1188,7 @@ class ConversationEngine(
         dirty = false
         val events = transcriptQueue.take()
         when {
-            saves -> writes.trySend(Write.Save(snapshot(current, open = true), waiting, events, endedIn(checkNotNull(id))))
+            saves -> writes.trySend(Write.Save(snapshot(current, open = true), waiting, events, ends.take(checkNotNull(id))))
             events.isNotEmpty() -> writes.trySend(Write.Events(events, waiting))
             else -> waiting.forEach { it.complete(Unit) }
         }
@@ -1210,7 +1213,7 @@ class ConversationEngine(
                     if (snapshot.open) inbox.trySend(Message.SaveFailed)
                     false
                 }
-                commandsStored(snapshot.id, write.ended, stored)
+                ends.written(snapshot.id, write.ended, stored)
                 transcriptQueue.write(write.events)
             } finally {
                 write.saved.forEach { it.complete(Unit) }
@@ -1228,7 +1231,7 @@ class ConversationEngine(
                     report("Closing the conversation", e)
                     false
                 }
-                commandsStored(write.id, write.ended, stored)
+                ends.written(write.id, write.ended, stored)
                 transcriptQueue.write(emptyList())
             }
             is Write.Barrier -> write.done.complete(Unit)
@@ -1247,10 +1250,12 @@ class ConversationEngine(
                     throw e
                 } catch (e: Exception) {
                     report("Continuing a conversation", e)
+                    write.closing?.let { ends.written(it.id, write.ended, stored = false) }
                     inbox.trySend(Message.Reopened(null, null, null, failed = true))
                     return
                 }
                 // The switch stored both conversations in its transaction, or neither when the chosen one was gone or open.
+                write.closing?.let { ends.written(it.id, write.ended, stored = opened != null) }
                 if (opened != null) {
                     write.closing?.let { transcriptQueue.saved(it.id, open = false) }
                     transcriptQueue.saved(write.id, open = true)
@@ -1263,7 +1268,7 @@ class ConversationEngine(
                 try {
                     store.delete(write.id)
                     // A deleted conversation holds no goal to resume.
-                    commandsStored(write.id, emptyList(), stored = true)
+                    ends.deleted { it == write.id }
                     PastDeletion.DELETED
                 } catch (e: CancellationException) {
                     throw e
@@ -1275,24 +1280,6 @@ class ConversationEngine(
         }
     }
 
-
-    // The writer's write of conversation [id] took the commands in [ended]: when the store now holds [id] without their
-    // goals ([stored]), their pins end, with those of [id] whose earlier write failed; else they wait for its next write.
-    private fun commandsStored(id: ConversationId, ended: List<EndedCommand>, stored: Boolean) {
-        unstoredEnds += ended
-        if (!stored) return
-        val done = unstoredEnds.filter { it.conversation == id }
-        unstoredEnds.removeAll { it.conversation == id }
-        for (command in done) {
-            try {
-                goals.commandEnded(command.record)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                report("Ending a command", e)
-            }
-        }
-    }
 
     // Returns once the writer has stored every write that the loop queued before this call, so that a search of the store
     // or "delete history" sees each of them; any coroutine may call it.
