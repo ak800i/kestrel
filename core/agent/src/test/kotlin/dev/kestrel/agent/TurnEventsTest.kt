@@ -344,7 +344,11 @@ class TurnEventsTest {
         assertTrue(results.filterNot { it.screenshot }.all { it.image == null })
         val stored = Json.encodeToString(TurnEvent.serializer(), shots.first())
         assertFalse(Json.parseToJsonElement(stored).jsonObject.containsKey("image"))
-        assertNull((Json.decodeFromString(TurnEvent.serializer(), stored) as TurnEvent.ResultSent).image)
+        val read = Json.decodeFromString(TurnEvent.serializer(), stored) as TurnEvent.ResultSent
+        assertNull(read.image)
+        // The event's identity is its stored form: the one read back equals the one in memory.
+        assertEquals(shots.first(), read)
+        assertEquals(shots.first().hashCode(), read.hashCode())
     }
 
     // Plan 8A: a failure of the conversation's store is logged by its class and never ends the task, as a trace's is.

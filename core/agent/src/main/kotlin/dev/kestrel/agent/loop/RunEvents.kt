@@ -23,8 +23,8 @@ import dev.kestrel.providers.client.PricedResponse
 import dev.kestrel.providers.profiles.ModelRole
 import dev.kestrel.safety.Category
 import dev.kestrel.safety.Redactor
-import java.security.SecureRandom
 import kotlinx.coroutines.CancellationException
+import java.security.SecureRandom
 
 /**
  * The run's events for the transcript (spec 22.2.2; plan 8A), which it gives [goal] as they happen. A run starts when

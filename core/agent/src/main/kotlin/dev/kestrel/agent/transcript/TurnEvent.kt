@@ -148,7 +148,8 @@ sealed interface TurnEvent {
      * observation or data lines below it ([body]), whether a screenshot went, and how long the action took. A call that
      * the run's end closed has no line, and its [status] says how it ended. [image] is the screenshot's bytes as they went
      * to the provider, with their black boxes and numbers, in memory only (plan 8B): it is never part of the stored form,
-     * so the screen shows it only while the run lives (spec 22.2.1).
+     * so the screen shows it only while the run lives (spec 22.2.1). Equality is the stored form's: [image] takes no part
+     * in [equals] and [hashCode], so an event read back from the store equals the one in memory.
      */
     @Serializable
     @SerialName("result-sent")
@@ -165,6 +166,13 @@ sealed interface TurnEvent {
         val actionMillis: Long?,
         @Transient val image: Part.Image? = null,
     ) : TurnEvent {
+        override fun equals(other: Any?): Boolean =
+            this === other || other is ResultSent && stored() == other.stored()
+
+        override fun hashCode(): Int = stored().hashCode()
+
+        private fun stored(): List<Any?> = listOf(run, call, request, step, tool, status, line, body, screenshot, actionMillis)
+
         override fun toString(): String =
             "ResultSent(run=$run, call=$call, request=$request, step=$step, status=$status, line=${line?.length}, body=${body?.length}, screenshot=$screenshot)"
     }

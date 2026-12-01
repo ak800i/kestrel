@@ -219,7 +219,7 @@ data class StepResult(
          * the number of the step that did a checklist item, never the number of the observation that shows it, which is
          * the next step's (design 7.2 of sub-project 7; D21).
          */
-        fun line(step: Int, words: String): String = "Result (step $step): $words"
+        fun line(step: Int, words: String): String = "$LINE_PREFIX$step$LINE_AFTER_STEP$words"
 
         /**
          * The words of a result line that [line] made, without its "Result (step N): ", as a step row shows them (spec
@@ -227,7 +227,10 @@ data class StepResult(
          */
         fun words(text: String): String = LINE_START.find(text)?.let { text.substring(it.range.last + 1) } ?: text
 
-        private val LINE_START = Regex("^Result \\(step \\d+\\): ")
+        // The line's parts around its step's number, one source for [line] and [words].
+        private const val LINE_PREFIX = "Result (step "
+        private const val LINE_AFTER_STEP = "): "
+        private val LINE_START = Regex("^" + Regex.escape(LINE_PREFIX) + "\\d+" + Regex.escape(LINE_AFTER_STEP))
 
         private val VERBS = mapOf(
             Tools.TAP to "tapped",

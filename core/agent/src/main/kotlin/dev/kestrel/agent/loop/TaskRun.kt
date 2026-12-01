@@ -69,10 +69,10 @@ import dev.kestrel.safety.Vault
 import dev.kestrel.screen.model.ScreenSnapshot
 import dev.kestrel.screen.model.ScreenTree
 import dev.kestrel.screen.model.Signature
-import java.time.format.DateTimeFormatter
-import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonPrimitive
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 /** Ends a task from anywhere in its loop with its reason; it carries no stack trace and no text of the screen. */
 internal class Ended(
