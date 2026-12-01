@@ -15,6 +15,10 @@ import dev.kestrel.conversation.model.InputChannel
 import dev.kestrel.providers.chat.StopReason
 import dev.kestrel.providers.profiles.ModelRole
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -170,15 +174,22 @@ class TranscriptCodecTest {
         assertNull(message.step)
     }
 
-    // Plan 8A: an event of many medium texts past its bounds is cut in a few encodings, all its long texts to one length,
-    // not one text and one encoding at a time, which took minutes for an event like this.
-    @Test(timeout = 20_000)
-    fun manyMediumTextsAreCutToOneLengthInAFewEncodings() {
+    // Plan 8A: an event of many medium texts past its bounds has all its long texts cut to one length, the longest that
+    // fits, found by a binary search over the lengths in about log2 of the longest text's length encodings, not one text
+    // and one encoding at a time.
+    @Test
+    fun manyMediumTextsAreCutToTheLongestLengthThatFitsInAFewEncodings() {
         val random = Random(3)
         val parts = List(1_000) { InputPart(InputPartKind.FACTS, String(CharArray(1_000) { 'a' + random.nextInt(16) })) }
         val input = TranscriptEvent.Run(TurnEvent.RunInput(run, parts))
+        // Whether the details fitted, by the length of the longest text that each encoding held.
+        val fitted = mutableMapOf<Int, Boolean>()
+        var encodings = 0
 
-        val encoded = TranscriptCodec.encode(input)
+        val encoded = TranscriptCodec.encode(input) { element, cut ->
+            encodings++
+            TranscriptCodec.compressed(element, cut).also { details -> element?.let { fitted[longest(it)] = details != null } }
+        }
 
         assertTrue(encoded.details.size <= TranscriptCodec.COMPRESSED_BYTES)
         val decoded = TranscriptCodec.details(encoded.details)!!
@@ -187,6 +198,15 @@ class TranscriptCodecTest {
         assertTrue(kept.first().text.length >= 64)
         assertTrue(parts.zip(kept).all { (part, cut) -> part.text.startsWith(cut.text) })
         assertEquals(parts.sumOf { it.text.length } - kept.sumOf { it.text.length }, decoded.cut)
+        assertTrue("$encodings encodings", encodings <= Int.SIZE_BITS - Integer.numberOfLeadingZeros(1_000) + 2)
+        val length = kept.first().text.length
+        assertEquals(true to false, fitted[length] to fitted[length + 1])
+    }
+
+    private fun longest(element: JsonElement): Int = when (element) {
+        is JsonObject -> element.values.maxOfOrNull(::longest) ?: 0
+        is JsonArray -> element.maxOfOrNull(::longest) ?: 0
+        is JsonPrimitive -> if (element.isString) element.content.length else 0
     }
 
     // Plan 8A: a cut never splits a surrogate pair, so a kept text is always the start of the text as it was.

@@ -47,8 +47,11 @@ object TranscriptCodec {
     @Serializable
     private class StoredDetails(val v: Int, val cut: Int, val event: JsonElement?)
 
-    fun encode(event: TranscriptEvent): Encoded {
-        val (details, cut) = fitted(json.encodeToJsonElement(TranscriptEvent.serializer(), event))
+    fun encode(event: TranscriptEvent): Encoded = encode(event, ::compressed)
+
+    // [compress] is [compressed], which a test wraps to count the encodings that the cut takes.
+    internal fun encode(event: TranscriptEvent, compress: (JsonElement?, Int) -> ByteArray?): Encoded {
+        val (details, cut) = fitted(json.encodeToJsonElement(TranscriptEvent.serializer(), event), compress)
         val summary = json.encodeToString(TurnSummary.serializer(), TurnSummary.of(event, cut)).encodeToByteArray()
         return Encoded(summary, details)
     }
@@ -79,15 +82,15 @@ object TranscriptCodec {
     // text cut to one length, the longest that fits, which a binary search over the lengths finds in a few encodings
     // whatever the number of texts; else, when even SMALLEST_CUT does not fit, no event, so that it never costs the events
     // of its batch.
-    private fun fitted(element: JsonElement): Pair<ByteArray, Int> {
-        compressed(element, 0)?.let { return it to 0 }
+    private fun fitted(element: JsonElement, compress: (JsonElement?, Int) -> ByteArray?): Pair<ByteArray, Int> {
+        compress(element, 0)?.let { return it to 0 }
         var fits: Pair<ByteArray, Int>? = null
         var low = SMALLEST_CUT
         var high = longest(element) - 1
         while (low <= high) {
             val limit = (low + high) ushr 1
             val (kept, leftOut) = cut(element, limit)
-            val details = compressed(kept, leftOut)
+            val details = compress(kept, leftOut)
             if (details == null) {
                 high = limit - 1
             } else {
@@ -96,12 +99,12 @@ object TranscriptCodec {
             }
         }
         return fits ?: cut(element, SMALLEST_CUT).second.let { leftOut ->
-            checkNotNull(compressed(null, leftOut)) { "An event's empty details pass their bounds" } to leftOut
+            checkNotNull(compress(null, leftOut)) { "An event's empty details pass their bounds" } to leftOut
         }
     }
 
     // The details of [element] compressed, or null when they pass either bound; a null [element] is an event too large to keep.
-    private fun compressed(element: JsonElement?, cut: Int): ByteArray? {
+    internal fun compressed(element: JsonElement?, cut: Int): ByteArray? {
         val plain = json.encodeToString(StoredDetails.serializer(), StoredDetails(VERSION, cut, element)).encodeToByteArray()
         if (plain.size > DETAILS_BYTES) return null
         return deflated(plain).takeIf { it.size <= COMPRESSED_BYTES }
