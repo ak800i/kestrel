@@ -12,8 +12,10 @@ import dev.kestrel.agent.testing.FakeClock
 import dev.kestrel.agent.testing.ScreenBuilder
 import dev.kestrel.agent.testing.ScriptedModel
 import dev.kestrel.agent.testing.ScriptedModel.Companion.call
+import dev.kestrel.agent.transcript.RunChoice
 import dev.kestrel.providers.chat.ReasoningLevel
 import dev.kestrel.providers.chat.ToolChoice
+import dev.kestrel.providers.http.ProviderError
 import dev.kestrel.providers.profiles.ModelRole
 import dev.kestrel.screen.model.ScreenSnapshot
 import kotlinx.coroutines.test.runTest
@@ -21,6 +23,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -205,6 +208,34 @@ class LimitsTest {
 
         assertEquals(EndReason.INVALID_CALLS, harness.run("Open Ana's chat").end)
         assertEquals(5, harness.model.requests.size)
+    }
+
+    // Spec 22.2.6: a pinned model never switches; 3 steps without progress ask the owner at once.
+    @Test
+    fun aPinnedModelNeverSwitchesAndAsksAfterThreeStepsWithoutProgress() = runTest {
+        val stay = call("tap", "Hi", null, null, "reason" to "look", "category" to "reading")
+        val harness = Harness(Screens.chat("Ana Petrović", "Hi"), List(3) { stay }, model = ScriptedModel.INFO.copy(choice = RunChoice.PINNED))
+        harness.owner.answers += Answer.No
+
+        val report = harness.run("Do something")
+
+        assertEquals(EndReason.STUCK, report.end)
+        assertEquals(List(3) { ModelRole.LIGHTWEIGHT }, harness.model.roles)
+        assertEquals(Limits.STUCK_QUESTION, harness.owner.asked.single().first)
+    }
+
+    // Spec 22.2.6: 3 invalid calls end a pinned model's task, and an error that would move Auto's task to the versatile
+    // model never moves a pinned one.
+    @Test
+    fun threeInvalidCallsEndAPinnedModelsTaskWithoutASwitch() {
+        val progress = Progress()
+        val escalation = Escalation(ScriptedModel.INFO.copy(choice = RunChoice.PINNED))
+
+        assertEquals(Escalate.NOTHING, escalation.invalid(progress))
+        assertEquals(Escalate.NOTHING, escalation.invalid(progress))
+        assertFalse(escalation.switchesFor(ProviderError.Timeout, progress))
+        assertEquals(Escalate.END_INVALID, escalation.invalid(progress))
+        assertEquals(ModelRole.LIGHTWEIGHT, escalation.role)
     }
 
     @Test

@@ -18,12 +18,13 @@ import dev.kestrel.agent.transcript.RunCause
 import dev.kestrel.agent.transcript.RunKind
 import dev.kestrel.agent.transcript.TokenUsage
 import dev.kestrel.agent.transcript.TurnEvent
+import dev.kestrel.providers.chat.Part
 import dev.kestrel.providers.client.PricedResponse
 import dev.kestrel.providers.profiles.ModelRole
 import dev.kestrel.safety.Category
 import dev.kestrel.safety.Redactor
-import kotlinx.coroutines.CancellationException
 import java.security.SecureRandom
+import kotlinx.coroutines.CancellationException
 
 /**
  * The run's events for the transcript (spec 22.2.2; plan 8A), which it gives [goal] as they happen. A run starts when
@@ -46,12 +47,14 @@ internal class RunEvents(
     private val newRun: () -> String = ::randomRunId,
     private val log: suspend (TaskLog.Kind, String) -> Unit,
 ) {
-    // The open run and its totals; [startedAt] on Kestrel's clock and [workAt] on [work]'s.
+    // The open run and its totals; [startedAt] on Kestrel's clock and [workAt] on [work]'s; [models] the names of the
+    // models that its requests went to, in the order of their first use (plan 8B).
     private class Open(val id: String, val startedAt: Long, val workAt: Long) {
         var requests = 0
         var steps = 0
         var credits = 0.0
         var usage = TokenUsage.NONE
+        val models = mutableListOf<String>()
     }
 
     // The call whose result has not been sent: its id, its tool, its response's request (null for a routine's step), its
@@ -71,12 +74,15 @@ internal class RunEvents(
     private var answered: Int? = null
     private var call: Call? = null
 
-    /** A run of [kind] starts, for [cause], with [model]'s profile; a routine's run names its [routine]. */
+    /**
+     * A run of [kind] starts, for [cause], with [model]'s profile, its resolved choice and its cost's unit; a routine's run
+     * names its [routine].
+     */
     suspend fun started(kind: RunKind, cause: RunCause, model: ModelInfo, routine: String? = null) {
         val open = Open(newRun(), clock.elapsedMillis(), work())
         run = open
         answered = null
-        emit(TurnEvent.RunStarted(open.id, kind, cause, model.providerName, model.lightweight.id, model.versatile.id, routine))
+        emit(TurnEvent.RunStarted(open.id, kind, cause, model.providerName, model.lightweight.id, model.versatile.id, routine, model.choice, model.cost))
     }
 
     /** The agent's run's first request after the system prompt, in its [parts]. */
@@ -90,7 +96,8 @@ internal class RunEvents(
         open.requests++
         request = open.requests
         requestAt = clock.elapsedMillis()
-        emit(TurnEvent.RequestSent(open.id, open.requests, step, role, model.id, shrunk, leftOut))
+        if (model.name !in open.models) open.models += model.name
+        emit(TurnEvent.RequestSent(open.id, open.requests, step, role, model.id, shrunk, leftOut, model.name))
     }
 
     /** The request that waits got no response: [failure] names why, by its fixed word ([RequestFailure]). */
@@ -138,14 +145,19 @@ internal class RunEvents(
     }
 
     /**
-     * The result of the call that ran, as the request carries it: its [line], and the observation or data lines in [body];
-     * the other calls of its reply follow it, not run.
+     * The result of the call that ran, as the request carries it: its [line], the observation or data lines in [body], and
+     * the [screenshot] that went with it, whose bytes the event carries in memory only (plan 8B); the other calls of its
+     * reply follow it, not run.
      */
-    suspend fun resultSent(status: CallStatus, line: String, body: String?, screenshot: Boolean, actionMillis: Long) = within { open ->
+    suspend fun resultSent(status: CallStatus, line: String, body: String?, screenshot: Part.Image?, actionMillis: Long) = within { open ->
         val current = call ?: return@within
         call = null
         open.steps++
-        emit(TurnEvent.ResultSent(open.id, current.id, current.request, current.step, current.tool, status, line, body, screenshot, actionMillis))
+        emit(
+            TurnEvent.ResultSent(
+                open.id, current.id, current.request, current.step, current.tool, status, line, body, screenshot != null, actionMillis, image = screenshot,
+            ),
+        )
         for (other in current.others) emit(other(open, other, current.request, current.step))
     }
 
@@ -182,6 +194,7 @@ internal class RunEvents(
                 TurnEvent.RunEnded(
                     open.id, end, handedToAgent = end == null, open.requests, open.steps,
                     workMillis = work() - open.workAt, elapsedMillis = clock.elapsedMillis() - open.startedAt, open.credits, open.usage,
+                    models = open.models.toList(),
                 ),
             )
         }

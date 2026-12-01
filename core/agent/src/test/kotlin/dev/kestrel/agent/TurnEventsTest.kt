@@ -6,24 +6,33 @@ import dev.kestrel.agent.goal.Steer
 import dev.kestrel.agent.goal.SteerChannel
 import dev.kestrel.agent.loop.Redacted
 import dev.kestrel.agent.loop.ToolCalls
+import dev.kestrel.agent.port.Answer
 import dev.kestrel.agent.port.ConfirmEnd
+import dev.kestrel.agent.port.OcrLine
 import dev.kestrel.agent.port.TaskLog
+import dev.kestrel.agent.testing.ScreenBuilder
 import dev.kestrel.agent.testing.ScriptedModel
 import dev.kestrel.agent.testing.ScriptedModel.Companion.call
 import dev.kestrel.agent.transcript.CallStatus
+import dev.kestrel.agent.transcript.CostUnit
 import dev.kestrel.agent.transcript.DecisionAnswer
 import dev.kestrel.agent.transcript.DecisionKind
 import dev.kestrel.agent.transcript.InputPartKind
 import dev.kestrel.agent.transcript.MessageKind
 import dev.kestrel.agent.transcript.RequestFailure
 import dev.kestrel.agent.transcript.RunCause
+import dev.kestrel.agent.transcript.RunChoice
 import dev.kestrel.agent.transcript.RunKind
 import dev.kestrel.agent.transcript.TurnEvent
 import dev.kestrel.providers.chat.ChatMessage
+import dev.kestrel.providers.chat.Part
 import dev.kestrel.safety.SafetySettings
+import dev.kestrel.screen.model.IntRect
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -283,6 +292,59 @@ class TurnEventsTest {
         assertTrue(responses[0].hidden && responses[1].hidden)
         val history = harness.model.requests[1].messages.filterIsInstance<ChatMessage.Assistant>().single()
         assertTrue(history.toolCalls.single().arguments.toString().contains(card))
+    }
+
+    // Plan 8B: the run's start names its model choice and its cost's unit, each request its model's name, and the run's
+    // end the models that it used in the order of their first use, for the turn's footer (spec 22.2.1).
+    @Test
+    fun aRunNamesItsChoiceItsCostUnitItsRequestsModelsAndTheModelsThatItUsed() = runTest {
+        val stay = call("tap", "Hi", null, null, "reason" to "look", "category" to "reading")
+        val harness = Harness(home, List(3) { stay } + fail)
+
+        harness.run("Do something")
+
+        val started = harness.events<TurnEvent.RunStarted>().single()
+        assertEquals(RunChoice.AUTO to CostUnit.CREDITS, started.choice to started.cost)
+        assertEquals(List(3) { "Scripted light" } + "Scripted versatile", harness.events<TurnEvent.RequestSent>().map { it.name })
+        assertEquals(listOf("Scripted light", "Scripted versatile"), harness.events<TurnEvent.RunEnded>().single().models)
+    }
+
+    // Plan 8B: a run starts with its model's choice and its cost's unit: a pinned model that fell back runs as Auto and
+    // says so; a subscription counts tokens, and a provider with prices counts dollars (spec 10.6).
+    @Test
+    fun aRunStartsWithTheChoiceAndTheCostUnitOfItsModel() = runTest {
+        val subscription = ScriptedModel.INFO.copy(choice = RunChoice.FELL_BACK, countsCredits = false, subscription = true)
+        val harness = Harness(home, listOf(fail), model = subscription)
+
+        harness.run("Tell Ana I'm late")
+
+        val started = harness.events<TurnEvent.RunStarted>().single()
+        assertEquals(RunChoice.FELL_BACK to CostUnit.TOKENS, started.choice to started.cost)
+        assertEquals(CostUnit.DOLLARS, ScriptedModel.INFO.copy(countsCredits = false).cost)
+    }
+
+    // Spec 22.2.1: a screenshot shows only while its run is in memory, from the bytes that went to the provider: its
+    // result's event carries them in memory, and its stored form never does (plan 8B).
+    @Test
+    fun aScreenshotsResultCarriesTheBytesThatWentToTheModelOnlyInMemory() = runTest {
+        val screen = ScreenBuilder.screen("com.example.map") { button(null, 900, viewId = "pay", suggestedName = "pay") }
+        val withImages = ScriptedModel.INFO.copy(lightweight = ScriptedModel.INFO.lightweight.copy(takesImages = true))
+        val look = call("look_closer", null, null, null, "reason" to "the button has no label")
+        val harness = Harness(screen, listOf(look, look, look, fail), model = withImages)
+        harness.eyes.lines = listOf(OcrLine("Pay now", IntRect(40, 900, 1040, 1020), 0.95))
+        harness.owner.answers += listOf(Answer.Text("Yes, send it."), Answer.Number(1))
+
+        harness.run("Pay the bill")
+
+        val results = harness.events<TurnEvent.ResultSent>()
+        val shots = results.filter { it.screenshot }
+        val sent = harness.model.requests.flatMap { request -> request.messages.filterIsInstance<ChatMessage.User>().flatMap { it.parts } }.filterIsInstance<Part.Image>()
+        assertTrue(shots.isNotEmpty())
+        assertTrue(shots.all { shot -> sent.any { it.bytes.contentEquals(shot.image!!.bytes) } })
+        assertTrue(results.filterNot { it.screenshot }.all { it.image == null })
+        val stored = Json.encodeToString(TurnEvent.serializer(), shots.first())
+        assertFalse(Json.parseToJsonElement(stored).jsonObject.containsKey("image"))
+        assertNull((Json.decodeFromString(TurnEvent.serializer(), stored) as TurnEvent.ResultSent).image)
     }
 
     // Plan 8A: a failure of the conversation's store is logged by its class and never ends the task, as a trace's is.

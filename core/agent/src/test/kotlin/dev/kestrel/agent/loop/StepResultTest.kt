@@ -53,6 +53,16 @@ class StepResultTest {
         assertEquals("Step 6: opened Google Maps → another screen.", StepResult(6, "open_app", Outcome.AnotherScreen(null), detail = "Google Maps", quoting = on).summary())
     }
 
+    // Plan 8B: a step row shows a result line's words without the line's "Result (step N): "; any other text as it is.
+    @Test
+    fun aResultLinesWordsAreTheLineWithoutItsStep() {
+        val line = StepResult(4, "tap", Outcome.AnotherScreen(null), entry("\"Send\""), quoting = Quoting.OFF).resultLine()
+
+        assertEquals(line.removePrefix("Result (step 4): "), StepResult.words(line))
+        assertTrue(StepResult.words(line).startsWith("tapped \"Send\""))
+        assertEquals("Ana's words", StepResult.words("Ana's words"))
+    }
+
     @Test
     fun longLabelsAndResultsAreCutWithoutBreakingAnEscapeOrAQuote() {
         val label = "\"" + "a".repeat(39) + "\\\"" + "b".repeat(30) + "\""

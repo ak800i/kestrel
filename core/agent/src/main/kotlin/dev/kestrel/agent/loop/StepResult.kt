@@ -221,6 +221,14 @@ data class StepResult(
          */
         fun line(step: Int, words: String): String = "Result (step $step): $words"
 
+        /**
+         * The words of a result line that [line] made, without its "Result (step N): ", as a step row shows them (spec
+         * 22.2.1; plan 8B); any other [text] as it is.
+         */
+        fun words(text: String): String = LINE_START.find(text)?.let { text.substring(it.range.last + 1) } ?: text
+
+        private val LINE_START = Regex("^Result \\(step \\d+\\): ")
+
         private val VERBS = mapOf(
             Tools.TAP to "tapped",
             Tools.LONG_PRESS to "long-pressed",

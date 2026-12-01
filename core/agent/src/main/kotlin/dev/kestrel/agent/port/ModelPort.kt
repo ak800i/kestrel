@@ -1,5 +1,7 @@
 package dev.kestrel.agent.port
 
+import dev.kestrel.agent.transcript.CostUnit
+import dev.kestrel.agent.transcript.RunChoice
 import dev.kestrel.providers.chat.ChatRequest
 import dev.kestrel.providers.chat.RequestStyle
 import dev.kestrel.providers.client.PricedResponse
@@ -17,7 +19,12 @@ interface ModelPort {
     suspend fun call(role: ModelRole, request: ChatRequest, step: Int): PricedResponse
 }
 
-/** What the agent knows of the profile: no key, no token. */
+/**
+ * What the agent knows of the profile: no key, no token. [choice] is how the conversation's model choice resolved for this
+ * round (plan 8B): Auto, a pinned model, whose two roles hold the same model, or Auto because the pinned model can no
+ * longer be used. [subscription] is a sign-in whose subscription pays for the requests, which counts tokens and no credits
+ * (spec 10.6).
+ */
 data class ModelInfo(
     val providerName: String,
     val providerId: String,
@@ -25,7 +32,17 @@ data class ModelInfo(
     val localOllama: Boolean,
     val lightweight: RoleModel,
     val versatile: RoleModel,
-)
+    val choice: RunChoice = RunChoice.AUTO,
+    val subscription: Boolean = false,
+) {
+    /** The unit in which the transcript shows the profile's cost (spec 10.6 and 22.2.1). */
+    val cost: CostUnit
+        get() = when {
+            countsCredits -> CostUnit.CREDITS
+            subscription -> CostUnit.TOKENS
+            else -> CostUnit.DOLLARS
+        }
+}
 
 /**
  * One role's model: [signedThinking] for the Claude models that keep their signed thinking outside Copilot (design D32

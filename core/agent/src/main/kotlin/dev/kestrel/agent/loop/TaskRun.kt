@@ -69,10 +69,10 @@ import dev.kestrel.safety.Vault
 import dev.kestrel.screen.model.ScreenSnapshot
 import dev.kestrel.screen.model.ScreenTree
 import dev.kestrel.screen.model.Signature
-import kotlinx.coroutines.CancellationException
-import kotlinx.serialization.json.JsonPrimitive
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlinx.coroutines.CancellationException
+import kotlinx.serialization.json.JsonPrimitive
 
 /** Ends a task from anywhere in its loop with its reason; it carries no stack trace and no text of the screen. */
 internal class Ended(
@@ -384,7 +384,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
             screenshot = done.screenshot,
         ))
         pendingPrompt = listOfNotNull(line, next?.text, data?.text).joinToString("\n")
-        events.resultSent(done.status(), line, next?.text ?: data?.text, done.screenshot != null, ports.clock.elapsedMillis() - started)
+        events.resultSent(done.status(), line, next?.text ?: data?.text, done.screenshot, ports.clock.elapsedMillis() - started)
         // The owner reads the activity log, so its line has no marks; the PROMPT entry keeps what the model got.
         log(TaskLog.Kind.ACTION, "${done.tool}: ${quoting.unmarked(line)} (${ports.clock.elapsedMillis() - started} ms)")
         done.data?.let { trace.data(done.tool, replies, it, done.items) }
@@ -460,7 +460,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         val outcome = if (done.outcome is Outcome.AnotherScreen) Outcome.AnotherScreen(next?.title) else done.outcome
         val line = done.result?.let { StepResult.line(step, it) } ?: first.copy(outcome = outcome ?: Outcome.Answered).resultLine()
         // A routine's step goes to no model, so its body is the observation that Kestrel read after it.
-        events.resultSent(done.status(), line, next?.text ?: done.data?.text, screenshot = false, actionMillis = ports.clock.elapsedMillis() - started)
+        events.resultSent(done.status(), line, next?.text ?: done.data?.text, screenshot = null, actionMillis = ports.clock.elapsedMillis() - started)
         log(TaskLog.Kind.ACTION, "routine ${done.tool}: ${quoting.unmarked(line)} (${ports.clock.elapsedMillis() - started} ms)")
         done.data?.let { trace.data(done.tool, step, it, done.items) }
         if (done.executed && !done.failed) done.target?.packageName?.let { trace.acted(it) }

@@ -12,6 +12,7 @@ import dev.kestrel.providers.http.ProviderError
 import dev.kestrel.providers.profiles.ModelRole
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import kotlinx.serialization.json.JsonObject
 
 /**
@@ -27,7 +28,10 @@ import kotlinx.serialization.json.JsonObject
 sealed interface TurnEvent {
     val run: String
 
-    /** A run starts: the agent's or a routine's, and why; the profile's provider and its two models by their ids. */
+    /**
+     * A run starts: the agent's or a routine's, and why; the profile's provider and its two models by their ids; how the
+     * conversation's model choice resolved ([choice]) and the unit of the profile's cost ([cost]), which plan 8B adds.
+     */
     @Serializable
     @SerialName("run-started")
     data class RunStarted(
@@ -38,8 +42,10 @@ sealed interface TurnEvent {
         val lightweight: String,
         val versatile: String,
         val routine: String? = null,
+        val choice: RunChoice = RunChoice.AUTO,
+        val cost: CostUnit = CostUnit.CREDITS,
     ) : TurnEvent {
-        override fun toString(): String = "RunStarted(run=$run, kind=$kind, cause=$cause, routine=${routine?.length})"
+        override fun toString(): String = "RunStarted(run=$run, kind=$kind, cause=$cause, routine=${routine?.length}, choice=$choice, cost=$cost)"
     }
 
     /**
@@ -66,6 +72,7 @@ sealed interface TurnEvent {
      * Request number [request] of the run goes to [model] in [role], for the run's step [step]. [shrunk] names the steps
      * whose observation, data lines or screenshot it carried as their one-line summary (0 is the run's first observation),
      * and [leftOut] how many earlier steps it left out (a local model's budget), as the request really was (spec 22.2.1).
+     * [name] is the model's name as the owner reads it, for the turn's footer (plan 8B).
      */
     @Serializable
     @SerialName("request-sent")
@@ -77,6 +84,7 @@ sealed interface TurnEvent {
         val model: String,
         val shrunk: List<Int> = emptyList(),
         val leftOut: Int = 0,
+        val name: String? = null,
     ) : TurnEvent {
         override fun toString(): String = "RequestSent(run=$run, request=$request, step=$step, role=$role, shrunk=${shrunk.size}, leftOut=$leftOut)"
     }
@@ -138,7 +146,9 @@ sealed interface TurnEvent {
     /**
      * The result of call [call] of [tool] at the run's step [step], as the request carried it: the result [line] and the
      * observation or data lines below it ([body]), whether a screenshot went, and how long the action took. A call that
-     * the run's end closed has no line, and its [status] says how it ended.
+     * the run's end closed has no line, and its [status] says how it ended. [image] is the screenshot's bytes as they went
+     * to the provider, with their black boxes and numbers, in memory only (plan 8B): it is never part of the stored form,
+     * so the screen shows it only while the run lives (spec 22.2.1).
      */
     @Serializable
     @SerialName("result-sent")
@@ -153,6 +163,7 @@ sealed interface TurnEvent {
         val body: String?,
         val screenshot: Boolean,
         val actionMillis: Long?,
+        @Transient val image: Part.Image? = null,
     ) : TurnEvent {
         override fun toString(): String =
             "ResultSent(run=$run, call=$call, request=$request, step=$step, status=$status, line=${line?.length}, body=${body?.length}, screenshot=$screenshot)"
@@ -169,7 +180,8 @@ sealed interface TurnEvent {
      * The run ends, with the task's [end], or by handing over to the agent ([handedToAgent]: a routine's run). Its totals
      * are its own: its requests, its steps, its working time ([workMillis]: the time on Kestrel's clock without the waits
      * for the owner and the pauses, which the round's limits count and the turn's footer shows), the time from its start to
-     * its end with those waits ([elapsedMillis]), and the sums of its responses' credits and usage.
+     * its end with those waits ([elapsedMillis]), and the sums of its responses' credits and usage. [models] are the names
+     * of the models that its requests went to, in the order of their first use, for the turn's footer (plan 8B).
      */
     @Serializable
     @SerialName("run-ended")
@@ -183,8 +195,10 @@ sealed interface TurnEvent {
         val elapsedMillis: Long,
         val credits: Double,
         val usage: TokenUsage,
+        val models: List<String> = emptyList(),
     ) : TurnEvent {
-        override fun toString(): String = "RunEnded(run=$run, end=$end, handedToAgent=$handedToAgent, requests=$requests, steps=$steps)"
+        override fun toString(): String =
+            "RunEnded(run=$run, end=$end, handedToAgent=$handedToAgent, requests=$requests, steps=$steps, models=${models.size})"
     }
 }
 
@@ -222,6 +236,34 @@ enum class RunCause(val wire: String) {
             }
         }
     }
+}
+
+/**
+ * How the conversation's model choice resolved for a run (spec 22.2.6; plan 8B): Auto, a pinned model, or Auto because the
+ * pinned model could no longer be used, which the transcript says in one line.
+ */
+@Serializable(with = RunChoice.Words::class)
+enum class RunChoice(val wire: String) {
+    AUTO("auto"),
+    PINNED("pinned"),
+    FELL_BACK("fell-back"),
+    ;
+
+    object Words : FixedWords<RunChoice>("RunChoice", RunChoice.entries, RunChoice::wire)
+}
+
+/**
+ * The unit in which the transcript shows a profile's cost (spec 10.6; plan 8B): AI Credits for Copilot, US dollars for the
+ * other providers with prices, and tokens for a subscription that counts no credits.
+ */
+@Serializable(with = CostUnit.Words::class)
+enum class CostUnit(val wire: String) {
+    CREDITS("credits"),
+    DOLLARS("dollars"),
+    TOKENS("tokens"),
+    ;
+
+    object Words : FixedWords<CostUnit>("CostUnit", CostUnit.entries, CostUnit::wire)
 }
 
 /** One part of a run's input (spec 22.2.1), as it entered the run's messages. toString prints its kind and length. */

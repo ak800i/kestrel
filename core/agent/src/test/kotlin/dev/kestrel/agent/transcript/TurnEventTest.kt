@@ -182,6 +182,32 @@ class TurnEventTest {
         pinned(ModelRoleWords, ModelRole.entries, ModelRole.LIGHTWEIGHT to "lightweight", ModelRole.VERSATILE to "versatile")
     }
 
+    // Plan 8B: the run's choice and its cost's unit have fixed words of their own, and the events that plan 8A's builds
+    // stored without them, without a request's model name or without a run's models, read with their defaults.
+    @Test
+    fun theChoiceAndTheCostUnitHaveFixedWordsAndEarlierEventsReadWithoutThem() {
+        pinned(serializer<RunChoice>(), RunChoice.entries, RunChoice.AUTO to "auto", RunChoice.PINNED to "pinned", RunChoice.FELL_BACK to "fell-back")
+        pinned(serializer<CostUnit>(), CostUnit.entries, CostUnit.CREDITS to "credits", CostUnit.DOLLARS to "dollars", CostUnit.TOKENS to "tokens")
+        val usage = """{"input":1,"output":1,"cacheRead":0,"cacheWrite":0,"reasoning":0,"estimated":false}"""
+
+        val started = Json.decodeFromString(
+            TurnEvent.serializer(),
+            """{"type":"run-started","run":"$run","kind":"agent","cause":"command","provider":"Copilot","lightweight":"light","versatile":"versatile"}""",
+        ) as TurnEvent.RunStarted
+        val sent = Json.decodeFromString(
+            TurnEvent.serializer(),
+            """{"type":"request-sent","run":"$run","request":1,"step":1,"role":"lightweight","model":"light"}""",
+        ) as TurnEvent.RequestSent
+        val ended = Json.decodeFromString(
+            TurnEvent.serializer(),
+            """{"type":"run-ended","run":"$run","end":"finished","handedToAgent":false,"requests":1,"steps":1,"workMillis":2000,"elapsedMillis":2500,"credits":0.1,"usage":$usage}""",
+        ) as TurnEvent.RunEnded
+
+        assertEquals(RunChoice.AUTO to CostUnit.CREDITS, started.choice to started.cost)
+        assertNull(sent.name)
+        assertEquals(emptyList<String>(), ended.models)
+    }
+
     // A call that was open when its task ended takes its status from how the task ended, each end on purpose.
     @Test
     fun anOpenCallTakesItsStatusFromHowItsTaskEnded() {

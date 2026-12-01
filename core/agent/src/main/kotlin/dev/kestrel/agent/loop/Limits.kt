@@ -4,6 +4,7 @@ import dev.kestrel.agent.goal.GoalLimits
 import dev.kestrel.agent.port.AgentClock
 import dev.kestrel.agent.port.ModelInfo
 import dev.kestrel.agent.port.RoleModel
+import dev.kestrel.agent.transcript.RunChoice
 import dev.kestrel.providers.http.ProviderError
 import dev.kestrel.providers.profiles.ModelRole
 
@@ -72,9 +73,11 @@ enum class Escalate { NOTHING, SWITCHED, ASK_STUCK, END_INVALID, END_STUCK }
 /**
  * Spec 11.7's escalation (design D7): every task starts with the lightweight model; after 3 steps in a row without
  * progress or 2 invalid tool calls on it, the task switches to the versatile model and both counts start again. On the
- * versatile model, 3 steps without progress ask the owner whether to keep trying, and 3 invalid tool calls end the task.
- * When both roles name the same model, the switch only resets the counts; when the profile check refused the versatile
- * model ([RoleModel.unusable]), the task does not switch and ends as stuck instead (D32 item 36).
+ * last model that the task can reach, 3 steps without progress ask the owner whether to keep trying, and 3 invalid tool
+ * calls end the task. The last model is the versatile one, or, for a pinned model (spec 22.2.6; plan 8B), the pinned
+ * model from the first step: it keeps the lightweight role, whose model its profile's two roles share, and never
+ * switches. When both roles name the same model, the switch only resets the counts; when the profile check refused the
+ * versatile model ([RoleModel.unusable]), the task does not switch and ends as stuck instead (D32 item 36).
  */
 class Escalation(private val model: ModelInfo) {
     var role: ModelRole = ModelRole.LIGHTWEIGHT
@@ -83,12 +86,15 @@ class Escalation(private val model: ModelInfo) {
 
     val current: RoleModel get() = if (role == ModelRole.LIGHTWEIGHT) model.lightweight else model.versatile
 
+    // Whether the task runs on the last model that it can reach.
+    private val onLastModel: Boolean get() = model.choice == RunChoice.PINNED || role == ModelRole.VERSATILE
+
     /** After an invalid tool call (D4), which [progress] does not count. */
     fun invalid(progress: Progress): Escalate {
         invalid++
         return when {
-            role == ModelRole.LIGHTWEIGHT && invalid >= LIGHT_INVALID -> switch(progress)
-            role == ModelRole.VERSATILE && invalid >= VERSATILE_INVALID -> Escalate.END_INVALID
+            onLastModel -> if (invalid >= VERSATILE_INVALID) Escalate.END_INVALID else Escalate.NOTHING
+            invalid >= LIGHT_INVALID -> switch(progress)
             else -> Escalate.NOTHING
         }
     }
@@ -96,17 +102,17 @@ class Escalation(private val model: ModelInfo) {
     /** After a step that [progress] has counted. */
     fun afterStep(progress: Progress): Escalate = when {
         progress.withoutProgress < STUCK_STEPS -> Escalate.NOTHING
-        role == ModelRole.LIGHTWEIGHT -> switch(progress)
-        else -> Escalate.ASK_STUCK
+        onLastModel -> Escalate.ASK_STUCK
+        else -> switch(progress)
     }
 
     /**
      * Whether [error] on the lightweight model moves the task to the versatile model, which repeats the step (spec 14.2:
-     * "two retries with backoff, then a switch"); `ProfileClient` has already retried.
+     * "two retries with backoff, then a switch"); `ProfileClient` has already retried. A pinned model never moves.
      */
     fun switchesFor(error: ProviderError, progress: Progress): Boolean {
         val passing = error == ProviderError.Timeout || error is ProviderError.RateLimited || error is ProviderError.ServerError
-        return passing && role == ModelRole.LIGHTWEIGHT && model.versatile.unusable == null &&
+        return passing && !onLastModel && model.versatile.unusable == null &&
             model.versatile.id != model.lightweight.id && switch(progress) == Escalate.SWITCHED
     }
 
