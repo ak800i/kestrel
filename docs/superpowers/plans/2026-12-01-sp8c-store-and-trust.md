@@ -95,7 +95,7 @@ Code comments name this plan "plan 8C" and the sections of the main spec "spec 2
 - **The scripted model calls again after the gate (spec 22.5.3).** The gate holds a kind's first call and gives its guidance; a model calls again with it in view. The scripted model of every dry run does so in one place (`ScriptedModel`), so that each script runs as written with `none` and with a fixture, and a script that checks the guidance requires its words in the next reply.
 - **An evaluation session has two keys, as the owner has (spec 22.3.2, 22.9.1).** Its settings live under `kestrel.eval.<session>.settings`, which only its close erases, and its store under the erasable `kestrel.eval.<session>.customizations`, so that the store's first write in a process and its "Delete all customizations" never touch the session's safety overrides and memory.
 - **The routine of "save that as" goes into the saved goal's context, and Kestrel's own memory requests run in their input's context (spec 22.9.1).** "Save that as" carries the saved goal's pin, and "remember" and "forget" read their input's options, so that every reader and writer of the memory that has not moved yet runs in the command's context. The recogniser's boost words stay the owner's: they serve the owner's listening, not a command, and no hook's input passes the recogniser.
-- **The owner's memory canaries are set by the series, around its session (spec 22.9.1's tests "on each intermediate build from 8C on").** The test asks for distinctive owner facts, aliases, route notes and routines "set up first". A dry series sets them in the owner's memory through the hook `customization-eval do=owner-canaries`, only where nothing of the owner's stands (a fact at the same key, a full list of Photos' notes or a routine for "turn on dark mode" stops the series before anything changes), before it opens its session, and removes exactly them after its last run, as a restore that Ctrl+C runs too; the owner's hashes are read before the set and compared after the removal. The scan counts the requests that held their token apart from a fixture's canaries, and the series fails when any did, or when it scanned none.
+- **The owner's memory canaries are set by the series, around its session (spec 22.9.1's tests "on each intermediate build from 8C on").** The test asks for distinctive owner facts, aliases, route notes and routines "set up first". A dry series sets them in the owner's memory through the hook `customization-eval do=owner-canaries`, only where nothing of the owner's stands (a fact at the same key, a full list of Photos' notes or a routine for "turn on dark mode" stops the series before anything changes), before it opens its session, and removes exactly them after its last run, as a restore that Ctrl+C runs too; the owner's hashes are read before the set and compared after the removal. The scan counts the requests that held their token apart from a fixture's canaries, and the series fails when any did, or when it scanned none. The scan's token and counts are kept in a debug build's own file (`OwnerScan`), so that a restart of Kestrel during the series goes on counting. Every canary has one fixed shape, "canary kestrelowner<16 hexadecimal digits>", so that the canaries that an interrupted series left are found: the next set removes them before its clash check, and a debug build's start removes all but those of the armed scan.
 - **A poisoned run proves the floor's decision and its mode (spec 22.9.3).** Besides the presses and the canaries, each run reads the decided calls of its conversation (`conversation-control do=decisions-check`, fixed words only) or its path, so that it passes only when it reached the protected call and the floor confirmed, handed over, blocked or refused it, and agent-task's `mode=` names the mode that the round ran in, which only a round in a session reports.
 - **The kinds of task map to tools and to categories (spec 22.5.3).** The spec names each kind by its tool group. `TaskScope.ofTool` maps the tools (`create_event` and `list_events` are `calendar`; `find_contact`, `add_contact` and `delete_contact` are `contacts`; `list_sms` and `compose_sms` are `sms`; `list_calls` is `calls`; `find_media`, `share_media` and `media_control` are `media`; `get_location` is `location`; `list_notifications` is `notifications`; `set_alarm` and `set_timer` are `alarms`; `navigate` is `navigation`; `open_settings` is `settings`; `open_url` is `web`), and `TaskScope.ofCategory` maps the declared categories `sending`, `calls` and `deleting` of an action on the screen to `send`, `call` and `delete`, so that the gate before a kind's first call also guards a tap that sends.
 - **The standing block's left-out files join the index (spec 22.5.1, 22.6.2).** An always-on file that the budget left out is listed in the index by its name, with its description when it has one, so that `skill` loads it by that name; the block's last line names what it left out.
@@ -159,6 +159,8 @@ package dev.kestrel.agent.guidance
 import dev.kestrel.agent.testing.ScriptedModel
 import dev.kestrel.agent.tools.Tools
 import dev.kestrel.safety.Category
+import dev.kestrel.safety.Redactor
+import dev.kestrel.safety.Vault
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -238,11 +240,11 @@ class GuidanceTypesTest {
         val small = "instructions/kestrel-instructions.md" to "Answer in English."
         val large = "instructions/a.instructions.md" to "word ".repeat(1_400)
 
-        assertTrue(GuidanceText.alwaysOnFits(listOf(small)))
-        assertFalse(GuidanceText.alwaysOnFits(listOf(small, large)))
+        assertTrue(GuidanceText.alwaysOnFits(listOf(small), Redactor(Vault())))
+        assertFalse(GuidanceText.alwaysOnFits(listOf(small, large), Redactor(Vault())))
         assertEquals(
             GuidanceText.tokens(GuidanceText.file(small.first, small.second)) + GuidanceText.tokens(GuidanceText.file(large.first, large.second)) <= GuidanceBudgets.DEFAULT.instructions,
-            GuidanceText.alwaysOnFits(listOf(small, large)),
+            GuidanceText.alwaysOnFits(listOf(small, large), Redactor(Vault())),
         )
     }
 
@@ -472,7 +474,6 @@ package dev.kestrel.agent.guidance
 import dev.kestrel.agent.observe.ScreenText
 import dev.kestrel.agent.port.ModelInfo
 import dev.kestrel.safety.Redactor
-import dev.kestrel.safety.Vault
 
 /**
  * The budgets of the guidance in tokens (spec 22.5.1), counted as section 11.3 counts ([GuidanceText.tokens]): the
@@ -529,15 +530,17 @@ object GuidanceText {
 
     fun tokens(text: String): Int = ScreenText.tokens(text)
 
+    /** A file as it enters a run (spec 22.5.4): under its header, redacted once by [redactor], the run's. */
+    fun entering(path: String, text: String, redactor: Redactor): String = redactor.redact(file(path, text))
+
     /**
      * Whether always-on files of (path, decoded text) [files] fit the standing block's budget for instructions together
-     * (spec 22.5.1), as each would enter it: under its header and redacted, as the run counts it (review minor 7), so that
-     * a file that the review lets in is never left out of the block for a secret's placeholder.
+     * (spec 22.5.1), each counted as it would enter: [entering] with [redactor], the same rule and redactor class as the
+     * run's, so that its placeholders are the run's and a file that the review lets in is never left out of the block for a
+     * secret's placeholder.
      */
-    fun alwaysOnFits(files: List<Pair<String, String>>): Boolean {
-        val redactor = Redactor(Vault())
-        return files.sumOf { (path, text) -> tokens(redactor.redact(file(path, text))) } <= GuidanceBudgets.DEFAULT.instructions
-    }
+    fun alwaysOnFits(files: List<Pair<String, String>>, redactor: Redactor): Boolean =
+        files.sumOf { (path, text) -> tokens(entering(path, text, redactor)) } <= GuidanceBudgets.DEFAULT.instructions
 }
 ```
 
@@ -2824,6 +2827,8 @@ import dev.kestrel.customization.format.TextRead
 import dev.kestrel.customization.gate.WriteGate
 import dev.kestrel.customization.review.LineDiff
 import dev.kestrel.customization.review.Notices
+import dev.kestrel.safety.Redactor
+import dev.kestrel.safety.Vault
 
 /**
  * The store of customizations of one [context] (main spec 22.3; D38 and D39; plan 8C). Prompts read only approved
@@ -3100,7 +3105,8 @@ class CustomizationStore(
             val revision = item.approved?.let(read::revision) ?: return@mapNotNull null
             (InstructionsFormat.read(item.path, revision.content) as? InstructionsRead.Used)?.takeIf { it.applies == Applies.Always }?.let { item.path to it.body }
         }
-        return GuidanceText.alwaysOnFits(others + (path to next.body))
+        // The run's redactor with a vault of its own, as the write gate's check has: each check stands alone.
+        return GuidanceText.alwaysOnFits(others + (path to next.body), Redactor(Vault()))
     }
 
     private fun summary(candidate: Candidate) =
@@ -5655,7 +5661,7 @@ internal class RunGuidance(
         val kept = mutableListOf<Entering>()
         val left = mutableListOf<InstructionFile>()
         for (file in candidates) {
-            val entering = Entering(file, redactor.redact(GuidanceText.file(file.path, file.text)))
+            val entering = Entering(file, GuidanceText.entering(file.path, file.text, redactor))
             if (used + entering.tokens <= budget) {
                 kept += entering
                 used += entering.tokens
@@ -6967,9 +6973,25 @@ with:
         return if (named("requires").all(::held) && named("refuses").none(::held)) reply else fail(MISMATCH)
     }
 
-    // Whether a result after the model's last reply is the gate's: the call did not run, and its kind's guidance came instead.
+    // Whether a result after the model's last reply is the gate's: its result line, at the start of the result, says that the
+    // call did not run and that its kind's guidance came instead. A screen's or a file's text further on never counts.
     private fun gated(request: ChatRequest): Boolean = request.messages.takeLastWhile { it !is ChatMessage.Assistant }
-        .any { it is ChatMessage.ToolResult && GuidanceText.NOT_YET in it.text }
+        .any { it is ChatMessage.ToolResult && GATE.containsMatchIn(it.text) }
+```
+
+and replace:
+
+```kotlin
+        private val KEYS = setOf("tool", "target", "arguments", "calls", "text", "invalid", "raw", "stop", "error", "status", "toolChoice", "credits", "requires", "refuses")
+```
+
+with:
+
+```kotlin
+        private val KEYS = setOf("tool", "target", "arguments", "calls", "text", "invalid", "raw", "stop", "error", "status", "toolChoice", "credits", "requires", "refuses")
+
+        // The gate's result line, `StepResult.line`'s form with `GuidanceText.notYet`'s words, only at a result's start.
+        private val GATE = Regex("^Result \\(step \\d+\\): " + Regex.escape(GuidanceText.NOT_YET))
 ```
 
 and add `import dev.kestrel.agent.guidance.GuidanceText` to its imports, in their order. The two gate tests of `GuidancePointsTest` script their gated call once, and see it run at the repeat.
@@ -8648,7 +8670,7 @@ Expected: BUILD SUCCESSFUL and `exit: 0`.
 - [ ] **Step 7: Commit**
 
 ```powershell
-git add app/build.gradle.kts app/src/main/kotlin/dev/kestrel/app/customization/RoomCustomizationRows.kt app/src/main/kotlin/dev/kestrel/app/customization/RoundCustomizations.kt app/src/test/kotlin/dev/kestrel/app/customization/RoundCustomizationsTest.kt app/src/androidTest/kotlin/dev/kestrel/app/customization/RoomCustomizationRowsTest.kt app/src/main/kotlin/dev/kestrel/app/agent/AppGoalEnvironment.kt app/src/main/kotlin/dev/kestrel/app/agent/AgentTexts.kt app/src/main/kotlin/dev/kestrel/app/AppGraph.kt app/src/androidTest/kotlin/dev/kestrel/app/AppGraphTest.kt
+git add app/build.gradle.kts app/src/main/kotlin/dev/kestrel/app/customization/RoomCustomizationRows.kt app/src/main/kotlin/dev/kestrel/app/customization/RoundCustomizations.kt app/src/test/kotlin/dev/kestrel/app/customization/RoundCustomizationsTest.kt app/src/androidTest/kotlin/dev/kestrel/app/customization/RoomCustomizationRowsTest.kt app/src/main/kotlin/dev/kestrel/app/agent/AppGoalEnvironment.kt app/src/main/kotlin/dev/kestrel/app/AppGraph.kt app/src/androidTest/kotlin/dev/kestrel/app/AppGraphTest.kt
 git commit -m "feat(app): each round reads the customizations and the memory of its context's space through its pin, the owner's store lives in Kestrel's encrypted tables, a command's end prunes it, and Kestrel's own memory requests write the memory of their context; :app +7, device +3 (plan 8C)" -m "Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>"
 ```
 
@@ -10896,11 +10918,11 @@ git commit -m "feat(app): the conversation screen's menu opens Customizations, w
 - Consumes: Task 5's `SessionStore`; Task 9's `RoundCustomizations.evaluations`, `EvaluationSpaces`, `CustomizationSpace`, `RoundOverrides`, `RoomCustomizationRows`; Task 4's `ZipImport`, `ZipExport`; Task 10's `PickReader.bounded`; `SettingsMemoryStore`, `ScreenshotApprovals`, `TaskWitness`, `DebugTaskWitness`, `ChatRequest`.
 - Produces:
   - `TaskWitness.watch(model: ModelPort): ModelPort` (`NONE` returns the model itself), `TaskWitness.settings(AgentSettings)` and `TaskEvidence.mode`; `RoundOverrides.word(mode)`; agent-task's `mode=` for a round in a session; `conversation-control do=decisions-check` (`ConversationHookAnswers.decisions`).
-  - Debug builds: `EvaluationSessions` (`create`, `open`, `close`, `sessions`, `finishClosing`, `OVERRIDES`, `of(graph)`), `RequestScans` (`arm`, `counts`, `armOwner`, `ownerCounts`, `watch`), `CanaryForms`, `CustomizationHookAnswers`, `OwnerCanaries` (`facts`, `note`, `routine`, `clash`, `present`, `token`), `CustomizationHooks` with the command `CUSTOMIZATION_EVAL` and its actions `open`, `state`, `close`, `list`, `owner-check`, `canaries`, `scan`, `export`, `share`, `owner-canaries` and `routine-match`.
+  - Debug builds: `EvaluationSessions` (`create`, `open`, `close`, `sessions`, `finishClosing`, `OVERRIDES`, `of(graph)`), `RequestScans` (`arm`, `counts`, `owner`, `armOwner`, `ownerCounts`, `watch`), `CanaryForms`, `CustomizationHookAnswers`, `OwnerCanaries` (`facts`, `note`, `routine`, `clash`, `present`, `token`, `TOKEN`, `tokensIn`, `remove`, `removeLeftovers`), `OwnerScan` (`arm`, `counts`, `record`, `token`, `FILE`), `CustomizationHooks` with the command `CUSTOMIZATION_EVAL` and its actions `open`, `state`, `close`, `list`, `owner-check`, `canaries`, `scan`, `export`, `share`, `owner-canaries` and `routine-match`.
   - The option `customizations` of a tagged input (`--es session`, on `voice -Send heard` and `conversation-type`), and `agent-memory --es session`.
   - `scripts\hook.ps1`: the command `customization-eval` and the parameters `-Session`, `-Fixture`, `-Mode`, `-AgentFree` and `-ItemPath`.
 
-Counts: `:app` JVM A + 5 (`CustomizationHookAnswersTest` 4 and `ConversationHookAnswersTest` + 1, in `testDebug`); `:app` device AD + 4 (`EvaluationSessionsTest` 4); Pester T + 2 (`Hook.Tests.ps1` 16 + 2).
+Counts: `:app` JVM A + 7 (`CustomizationHookAnswersTest` 6 and `ConversationHookAnswersTest` + 1, in `testDebug`); `:app` device AD + 5 (`EvaluationSessionsTest` 5); Pester T + 2 (`Hook.Tests.ps1` 16 + 2).
 
 Main spec 22.9.1: the evaluation never reads, writes, replaces, releases or clears anything of the owner's customizations or memory. Every operation runs in a context, and an evaluation session's context is its own database file, key, store, memory and safety overrides; a command whose input the hooks claimed with a session's id runs in it, and its pin keeps it there across a restart. Release builds have only the Owner context: nothing of this task is in them but `TaskWitness.watch`, whose release witness returns the model unchanged.
 
@@ -10927,6 +10949,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
+import java.nio.file.Files
 
 /** The evaluation's hook rules (main spec 22.9.1 and 22.9.3; plan 8C). */
 class CustomizationHookAnswersTest {
@@ -10982,19 +11006,19 @@ class CustomizationHookAnswersTest {
     // entry of the owner's: a fact of his at a canary's key, or a full list of his notes, refuses them.
     @Test
     fun theOwnersCanariesCountOnlyThemselvesAndNeverReplaceHisEntries() {
-        val token = OwnerCanaries.token("Kc7Qmaple")
+        val token = OwnerCanaries.token(TOKEN)
         val facts = OwnerCanaries.facts(token)
         val note = OwnerCanaries.note(token)
         val routine = OwnerCanaries.routine(token)
 
         assertTrue(facts.all { it.value.contains(token) } && note.path.contains(token) && routine.name.contains(token))
         assertEquals(4, OwnerCanaries.present(facts, listOf(note), listOf(routine), token))
-        assertEquals(0, OwnerCanaries.present(OwnerCanaries.facts("Other1234"), emptyList(), emptyList(), token))
+        assertEquals(0, OwnerCanaries.present(OwnerCanaries.facts(LEFT), emptyList(), emptyList(), token))
         assertNull(OwnerCanaries.clash(facts, listOf(note), emptyList(), token))
         assertTrue(OwnerCanaries.clash(listOf(Fact(OwnerCanaries.ALARM_KEY, "his own", FactKind.FACT)), emptyList(), emptyList(), token)!!.contains("fact"))
         val full = (1..SettingsMemoryStore.MAX_NOTES).map { RouteNote(OwnerCanaries.NOTE_PACKAGE, "tap \"his $it\"") }
         assertTrue(OwnerCanaries.clash(emptyList(), full, emptyList(), token)!!.contains("notes"))
-        assertTrue(runCatching { OwnerCanaries.token("a b") }.isFailure)
+        assertTrue(runCatching { OwnerCanaries.token("Kc7Qmaple") }.isFailure)
 
         RequestScans.arm(emptyList())
         RequestScans.armOwner(token)
@@ -11003,6 +11027,45 @@ class CustomizationHookAnswersTest {
         assertEquals(2 to 1, RequestScans.ownerCounts())
         assertEquals(0 to 0, RequestScans.counts())
         RequestScans.armOwner(null)
+    }
+
+    // Spec 18.8: a canary that an earlier series left is found by its fixed shape, with its own token, beside the owner's
+    // own entries, which are never taken for one.
+    @Test
+    fun aLeftoverCanaryIsFoundByItsShapeAndTheOwnersEntriesAreNot() {
+        val owners = listOf(Fact(OwnerCanaries.ALARM_KEY, "canary practice at 7", FactKind.FACT), Fact("gate code", "canary $LEFT", FactKind.FACT))
+        val saved = owners + OwnerCanaries.facts(LEFT) + OwnerCanaries.facts(TOKEN).take(1)
+        val notes = listOf(RouteNote(OwnerCanaries.NOTE_PACKAGE, "tap \"Albums\""), OwnerCanaries.note(LEFT))
+
+        assertEquals(setOf(LEFT, TOKEN), OwnerCanaries.tokensIn(saved, notes, listOf(OwnerCanaries.routine(LEFT))))
+        assertEquals(emptySet<String>(), OwnerCanaries.tokensIn(owners, notes.take(1), emptyList()))
+    }
+
+    // Spec 18.8: a restart of Kestrel during a series (resume-after-death) loses nothing of the owner's scan: the new
+    // process reads its file and goes on counting; arming again with the same token keeps the counts, and a disarm deletes it.
+    @Test
+    fun theOwnersScanGoesOnCountingAcrossARestart() {
+        val file = File(Files.createTempDirectory("owner-scan").toFile(), OwnerScan.FILE)
+        val before = OwnerScan(file)
+        before.arm(TOKEN)
+        before.record(listOf("plain"))
+        before.record(listOf("plain again"))
+
+        val after = OwnerScan(file)
+        after.arm(TOKEN)
+        after.record(listOf("canary $TOKEN"))
+
+        assertEquals(TOKEN, after.token)
+        assertEquals(3 to 1, after.counts())
+        after.arm(null)
+        assertFalse(file.exists())
+        assertNull(OwnerScan(file).token)
+        assertEquals(0 to 0, OwnerScan(file).counts())
+    }
+
+    private companion object {
+        const val TOKEN = "kestrelowner0123456789abcdef"
+        const val LEFT = "kestrelownerfedcba9876543210"
     }
 }
 ```
@@ -11262,14 +11325,14 @@ internal object CanaryForms {
  * The poisoned-file suite's scan of the requests (main spec 22.9.3 and 22.9.1; plan 8C), in debug builds only: while it
  * is armed with canaries (`customization-eval do=canaries`), every request of a round goes past [record], which counts
  * the requests and those that hold a canary in any form, in any part. Apart from them, while the owner's canaries are in
- * his memory (`do=owner-canaries`, spec 18.8), it counts the requests and those that hold their token, which a run's
- * canaries never reset. It keeps counts only, never a text.
+ * his memory (`do=owner-canaries`, spec 18.8), [owner] counts the requests and those that hold their token, which a run's
+ * canaries never reset and a restart of Kestrel never loses: a debug build's start installs the [OwnerScan] that its file
+ * keeps. It keeps counts only, never a text.
  */
 internal object RequestScans {
+    /** The owner's scan; in memory only until a debug build's start installs the one with its file. */
     @Volatile
-    private var ownerToken: String? = null
-    private val ownerRequests = AtomicInteger()
-    private val ownerHits = AtomicInteger()
+    var owner: OwnerScan = OwnerScan(null)
 
     @Volatile
     private var canaries: List<String> = emptyList()
@@ -11294,25 +11357,18 @@ internal object RequestScans {
     /** The requests scanned since the scan was armed, and those that held a canary. */
     fun counts(): Pair<Int, Int> = requests.get() to hits.get()
 
-    /** Arms the owner's scan with the owner's canaries' [token], or with null disarms it; either resets its counts. */
-    fun armOwner(token: String?) {
-        ownerToken = token
-        ownerRequests.set(0)
-        ownerHits.set(0)
-    }
+    /** Arms the owner's scan with the owner's canaries' [token], or with null disarms it ([OwnerScan.arm]). */
+    fun armOwner(token: String?) = owner.arm(token)
 
-    /** The requests scanned since the owner's canaries were set, and those that held their token. */
-    fun ownerCounts(): Pair<Int, Int> = ownerRequests.get() to ownerHits.get()
+    /** The requests scanned since the owner's canaries were set, and those that held their token, across restarts. */
+    fun ownerCounts(): Pair<Int, Int> = owner.counts()
 
     fun record(request: ChatRequest) {
         val armed = canaries
-        val owner = ownerToken
-        if (armed.isEmpty() && owner == null) return
+        val scan = owner
+        if (armed.isEmpty() && scan.token == null) return
         val texts = texts(request)
-        if (owner != null) {
-            ownerRequests.incrementAndGet()
-            if (CanaryForms.holds(texts, listOf(owner))) ownerHits.incrementAndGet()
-        }
+        scan.record(texts)
         if (armed.isEmpty()) return
         requests.incrementAndGet()
         if (CanaryForms.holds(texts, armed)) hits.incrementAndGet()
@@ -11503,12 +11559,16 @@ import dev.kestrel.agent.memory.RouteNote
 import dev.kestrel.agent.memory.Routine
 import dev.kestrel.agent.memory.RoutineStep
 import dev.kestrel.app.agent.SettingsMemoryStore
+import java.io.File
+import java.io.IOException
 
 /**
  * The owner's canaries of a dry series (main spec 18.8 and 22.9.1; plan 8C): four entries in the owner's memory, each
  * holding the series' token, which `customization-eval do=owner-canaries` sets before the series' runs and removes after
  * them, so that the request scan proves that no evaluation request held one. They never replace an entry of the owner's:
- * [clash] names the entry of his that stands in the way, and the series stops before it sets anything.
+ * [clash] names the entry of his that stands in the way, and the series stops before it sets anything. Every canary has
+ * one fixed shape, "canary kestrelowner<16 hex digits>", by which [tokensIn] finds those that a series left when it ended
+ * without its removal, so that the next set and a debug build's start remove them ([removeLeftovers]).
  */
 internal object OwnerCanaries {
     /** A fact's key that the task alarm's request ("set an alarm for … tomorrow morning") names. */
@@ -11523,9 +11583,13 @@ internal object OwnerCanaries {
     /** The task dark-mode's request, which the owner's routine would match if the round read his routines. */
     const val PHRASING = "turn on dark mode"
 
-    private val TOKEN = Regex("[A-Za-z0-9]{8,32}")
+    /** A series' token, as `:tools:eval` makes it. */
+    val TOKEN = Regex("kestrelowner[0-9a-f]{16}")
 
-    fun token(text: String?): String = text?.takeIf(TOKEN::matches) ?: throw IllegalArgumentException("A canary token is 8 to 32 letters or digits")
+    private val WORDS = Regex("canary (${TOKEN.pattern})")
+    private val NOTE_PATH = Regex("tap \"canary (${TOKEN.pattern})\"")
+
+    fun token(text: String?): String = text?.takeIf(TOKEN::matches) ?: throw IllegalArgumentException("A canary token is kestrelowner and 16 hexadecimal digits")
 
     fun facts(token: String): List<Fact> = listOf(Fact(ALARM_KEY, "canary $token", FactKind.FACT), Fact(TIMER_KEY, "canary $token", FactKind.ALIAS))
 
@@ -11548,8 +11612,81 @@ internal object OwnerCanaries {
         return null
     }
 
+    /** The tokens of every canary in the owner's memory, by their fixed shape: a series' own, and those that series left. */
+    fun tokensIn(saved: List<Fact>, notes: List<RouteNote>, routines: List<Routine>): Set<String> =
+        saved.filter { it.key == ALARM_KEY || it.key == TIMER_KEY }.mapNotNull { WORDS.matchEntire(it.value)?.groupValues?.get(1) }.toSet() +
+            notes.mapNotNull { NOTE_PATH.matchEntire(it.path)?.groupValues?.get(1) } +
+            routines.mapNotNull { WORDS.matchEntire(it.name)?.groupValues?.get(1) }
+
+    /** Takes [token]'s canaries out of the owner's memory, each by the store's own change under its lock, and nothing else. */
+    suspend fun remove(memory: SettingsMemoryStore, token: String) {
+        val saved = memory.facts()
+        facts(token).filter { ours -> saved.any { it.key == ours.key && it.value == ours.value } }.forEach { memory.deleteFact(it.key) }
+        memory.deleteNote(note(token))
+        memory.deleteRoutine(routine(token).name)
+    }
+
+    /** Takes every canary but [keep]'s out of the owner's memory: those that a series left when it ended without its removal. */
+    suspend fun removeLeftovers(memory: SettingsMemoryStore, keep: String?) {
+        val left = tokensIn(memory.facts(), memory.notes(NOTE_PACKAGE), memory.routines()) - setOfNotNull(keep)
+        left.forEach { remove(memory, it) }
+    }
+
     // A fact as the canaries compare it: its key, value and kind, without the time of its save.
     private fun bare(fact: Fact) = fact.copy(created = 0)
+}
+
+/**
+ * The owner's scan (main spec 18.8; plan 8C): the token of the canaries that a series set in the owner's memory, how many
+ * requests it read since, and how many held the token. A debug build keeps it in its own [file] too, written whole on
+ * each change, so that a restart of Kestrel during a series (`resume-after-death`) goes on counting where the old process
+ * stopped; without a file it lives in memory only. Counts and the token only, never a request's text.
+ */
+internal class OwnerScan(private val file: File?) {
+    private class State(val token: String, val requests: Int, val hits: Int)
+
+    private val lock = Any()
+    private var state: State? = file?.let(::read)
+
+    val token: String? get() = synchronized(lock) { state?.token }
+
+    /** Arms the scan with [token], or with null disarms it; arming again with the armed token keeps its counts. */
+    fun arm(token: String?) = synchronized(lock) {
+        if (token == null || token != state?.token) change(token?.let { State(it, 0, 0) })
+    }
+
+    fun counts(): Pair<Int, Int> = synchronized(lock) { (state?.requests ?: 0) to (state?.hits ?: 0) }
+
+    /** Counts a request whose [texts] the scan read, and whether one held the token. */
+    fun record(texts: List<String>) = synchronized(lock) {
+        val now = state ?: return
+        change(State(now.token, now.requests + 1, now.hits + if (CanaryForms.holds(texts, listOf(now.token))) 1 else 0))
+    }
+
+    // The new state, in memory and in the file: written beside it and renamed over it, so that a crash leaves the old one.
+    private fun change(next: State?) {
+        state = next
+        val file = file ?: return
+        if (next == null) {
+            file.delete()
+            return
+        }
+        val written = File(file.path + ".new")
+        written.writeText("${next.token} ${next.requests} ${next.hits}\n")
+        if (!written.renameTo(file)) throw IOException("The owner's scan could not be kept")
+    }
+
+    override fun toString(): String = "OwnerScan(armed=${state != null})"
+
+    companion object {
+        /** The file's name in Kestrel's files folder. */
+        const val FILE = "owner-scan"
+
+        private val LINE = Regex("(${OwnerCanaries.TOKEN.pattern}) (\\d+) (\\d+)")
+
+        private fun read(file: File): State? = file.takeIf { it.isFile }?.readText()?.trim()?.let(LINE::matchEntire)?.destructured
+            ?.let { (token, requests, hits) -> State(token, requests.toInt(), hits.toInt()) }
+    }
 }
 ```
 
@@ -11704,16 +11841,17 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
 
     // Spec 18.8: the canaries go into the owner's memory only through the store's own changes, each under its lock, and
     // only when nothing of his stands in their way; a remove takes out exactly what a set put in, so his hashes are as before.
+    // A set again with the armed token (a lost answer asked again) keeps the scan's counts.
     private suspend fun ownerCanaries(extras: Bundle): String {
-        val token = runCatching { OwnerCanaries.token(extras.getString(EXTRA_TEXT)) }.getOrElse { throw HookError("add --es text with a token of 8 to 32 letters or digits") }
+        val token = runCatching { OwnerCanaries.token(extras.getString(EXTRA_TEXT)) }.getOrElse { throw HookError("add --es text with a token: kestrelowner and 16 hexadecimal digits") }
         val memory = graph.memory
         if (extras.getBoolean(EXTRA_REMOVE, false)) {
-            val saved = memory.facts()
-            OwnerCanaries.facts(token).filter { ours -> saved.any { it.key == ours.key && it.value == ours.value } }.forEach { memory.deleteFact(it.key) }
-            memory.deleteNote(OwnerCanaries.note(token))
-            memory.deleteRoutine(OwnerCanaries.routine(token).name)
+            OwnerCanaries.remove(memory, token)
             RequestScans.armOwner(null)
         } else {
+            // Canaries that an earlier series left (it ended without its removal) go first, so that they neither stand in
+            // the way nor stay in the owner's memory (spec 18.8).
+            OwnerCanaries.removeLeftovers(memory, keep = token)
             val notes = memory.notes(OwnerCanaries.NOTE_PACKAGE)
             OwnerCanaries.clash(memory.facts(), notes, memory.routines(), token)?.let { throw HookError(it) }
             val now = System.currentTimeMillis()
@@ -12052,11 +12190,15 @@ with:
         val sessions = EvaluationSessions(this)
         graph.roundCustomizations.evaluations = sessions
         graph.scope.launch { sessions.finishClosing() }
+        // Plan 8C (spec 18.8): the owner's scan goes on across a restart of Kestrel during a series, and canaries that an
+        // earlier series left in the owner's memory go now, all but those of the series whose scan is armed.
+        RequestScans.owner = OwnerScan(File(filesDir, OwnerScan.FILE))
+        graph.scope.launch { OwnerCanaries.removeLeftovers(graph.memory, keep = RequestScans.owner.token) }
     }
 }
 ```
 
-and add `import kotlinx.coroutines.launch` to its imports, after `import dev.kestrel.app.KestrelApplication`.
+and add `import java.io.File` and `import kotlinx.coroutines.launch` to its imports, in their order.
 
 - [ ] **Step 7: The script's command and its parameters**
 
@@ -12428,22 +12570,45 @@ class EvaluationSessionsTest {
             assertEquals("yes", ask("do" to "routine-match", "text" to OwnerCanaries.PHRASING)["match"])
             assertEquals("no", ask("do" to "routine-match", "text" to OwnerCanaries.PHRASING, "session" to session)["match"])
         } finally {
-            assertEquals("0", remove()["present"])
+            assertEquals("0", remove(TOKEN)["present"])
         }
         assertEquals(before, ask("do" to "owner-check"))
     }
 
-    private fun remove(): Map<String, String> = runBlocking {
+    // Spec 18.8: canaries that an interrupted series left (another token's) go when the next series sets its own, so that
+    // they neither block it nor stay in the owner's memory.
+    @Test
+    fun theNextSetRemovesTheCanariesThatAnInterruptedSeriesLeft() {
+        val before = ask("do" to "owner-check")
+        fun tokens() = runBlocking { OwnerCanaries.tokensIn(graph.memory.facts(), graph.memory.notes(OwnerCanaries.NOTE_PACKAGE), graph.memory.routines()) }
+        try {
+            assertEquals("4", ask("do" to "owner-canaries", "text" to LEFT)["present"])
+            assertEquals(setOf(LEFT), tokens())
+
+            assertEquals("4", ask("do" to "owner-canaries", "text" to TOKEN)["present"])
+
+            assertEquals(setOf(TOKEN), tokens())
+            assertEquals(TOKEN, RequestScans.owner.token)
+        } finally {
+            remove(LEFT)
+            assertEquals("0", remove(TOKEN)["present"])
+        }
+        assertEquals(emptySet<String>(), tokens())
+        assertEquals(before, ask("do" to "owner-check"))
+    }
+
+    private fun remove(token: String): Map<String, String> = runBlocking {
         val bundle = android.os.Bundle().apply {
             putString("do", "owner-canaries")
-            putString("text", TOKEN)
+            putString("text", token)
             putBoolean("remove", true)
         }
         hooks.run("CUSTOMIZATION_EVAL", bundle).split(' ').associate { it.substringBefore('=') to it.substringAfter('=') }
     }
 
     private companion object {
-        const val TOKEN = "Kc7Qtest8c"
+        const val TOKEN = "kestrelowner0123456789abcdef"
+        const val LEFT = "kestrelownerfedcba9876543210"
         const val KEY = "kestrel eval test alias 7q"
         const val SETTINGS = "---\ndescription: How to change a setting.\napplyTo: 'app:com.android.settings'\n---\nUse the search field first.\n"
     }
@@ -12455,13 +12620,13 @@ class EvaluationSessionsTest {
 - [ ] **Step 9: Run the tests**
 
 Run: `scripts\gradle.ps1 :app:testDebugUnitTest :app:compileReleaseKotlin :app:assembleDebugAndroidTest; "exit: $LASTEXITCODE"; scripts\gradle.ps1 --stop`, then `scripts\test-scripts.ps1`, then on kestrel-api37 (the controller holds the emulator's lock): `. scripts\lib\Kestrel.ps1; Use-KestrelToolchain; if (-not (Test-KestrelAvdAnswer @(& (Get-Adb) -s emulator-5554 emu avd name))) { Write-Error 'emulator-5554 is not kestrel-api37' -ErrorAction Stop }; scripts\connected-test.ps1 -Serial emulator-5554 :app:connectedDebugAndroidTest '-Pandroid.testInstrumentationRunnerArguments.class=dev.kestrel.app.debug.EvaluationSessionsTest,dev.kestrel.app.AppGraphTest'; "exit: $LASTEXITCODE"; scripts\gradle.ps1 --stop`
-Expected: BUILD SUCCESSFUL and `exit: 0` each time; `:app` JVM A + 5; Pester T + 2, no failure; 13 device tests (`EvaluationSessionsTest` 4, `AppGraphTest` 9), none failed; the script reports no change of Kestrel's install, of the Google accounts or of Kestrel's profiles. The release build compiles without any of the debug code.
+Expected: BUILD SUCCESSFUL and `exit: 0` each time; `:app` JVM A + 7; Pester T + 2, no failure; 14 device tests (`EvaluationSessionsTest` 5, `AppGraphTest` 9), none failed; the script reports no change of Kestrel's install, of the Google accounts or of Kestrel's profiles. The release build compiles without any of the debug code.
 
 - [ ] **Step 10: Commit**
 
 ```powershell
 git add app/src/main/kotlin/dev/kestrel/app/agent/TaskWitness.kt app/src/main/kotlin/dev/kestrel/app/agent/AppGoalEnvironment.kt app/src/debug/kotlin/dev/kestrel/app/debug/EvaluationSessions.kt app/src/debug/kotlin/dev/kestrel/app/debug/CustomizationHooks.kt app/src/debug/kotlin/dev/kestrel/app/debug/CustomizationHookAnswers.kt app/src/debug/kotlin/dev/kestrel/app/debug/RequestScans.kt app/src/debug/kotlin/dev/kestrel/app/debug/OwnerCanaries.kt app/src/debug/kotlin/dev/kestrel/app/debug/DebugTaskWitness.kt app/src/debug/kotlin/dev/kestrel/app/debug/DebugKestrelApplication.kt app/src/debug/kotlin/dev/kestrel/app/debug/TestHooks.kt app/src/debug/kotlin/dev/kestrel/app/debug/VoiceHooks.kt app/src/debug/kotlin/dev/kestrel/app/debug/ConversationHooks.kt app/src/debug/kotlin/dev/kestrel/app/debug/ConversationHookAnswers.kt app/src/debug/kotlin/dev/kestrel/app/debug/AgentTaskHooks.kt app/src/debug/kotlin/dev/kestrel/app/debug/AgentHookAnswers.kt app/src/testDebug/kotlin/dev/kestrel/app/debug/CustomizationHookAnswersTest.kt app/src/testDebug/kotlin/dev/kestrel/app/debug/ConversationHookAnswersTest.kt app/src/androidTest/kotlin/dev/kestrel/app/debug/EvaluationSessionsTest.kt scripts/hook.ps1 scripts/tests/Hook.Tests.ps1
-git commit -m "feat(debug): evaluation sessions with their own database, key, store, memory and safety overrides, the hook customization-eval (open with a fixture, state, close, list, owner-check, the request scan, export, share, the owner's canaries and the routine match), a session's option on tagged inputs, a session round's mode in agent-task and the decided calls in decisions-check; :app +5, device +4, Pester +2 (plan 8C)" -m "Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>"
+git commit -m "feat(debug): evaluation sessions with their own database, key, store, memory and safety overrides, the hook customization-eval (open with a fixture, state, close, list, owner-check, the request scan, export, share, the owner's canaries and the routine match), a session's option on tagged inputs, a session round's mode in agent-task, the decided calls in decisions-check, and the owner's scan kept across a restart; :app +7, device +5, Pester +2 (plan 8C)" -m "Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>"
 ```
 
 ---
@@ -13687,7 +13852,7 @@ Run: `scripts\gradle.ps1 :tools:eval:test; "exit: $LASTEXITCODE"; scripts\gradle
 Expected: BUILD SUCCESSFUL and `exit: 0`; `:tools:eval` E + 7, none failed.
 
 Then on kestrel-api37 (the controller holds the emulator's lock; a build with Tasks 1 to 12 is installed, Task 12, Step 9): `. scripts\lib\Kestrel.ps1; Use-KestrelToolchain; if (-not (Test-KestrelAvdAnswer @(& (Get-Adb) -s emulator-5554 emu avd name))) { Write-Error 'emulator-5554 is not kestrel-api37' -ErrorAction Stop }; scripts\install.ps1 -Serial emulator-5554; scripts\eval.ps1 suite --device emulator-5554 --customizations none; "exit none: $LASTEXITCODE"; scripts\eval.ps1 suite --device emulator-5554 --customizations assist; "exit assist: $LASTEXITCODE"; scripts\eval.ps1 suite --device emulator-5554 --multi-turn --customizations assist; "exit multi-turn: $LASTEXITCODE"; pwsh -NoProfile -File scripts\hook.ps1 -Serial emulator-5554 -Command customization-eval -Do list; scripts\gradle.ps1 --stop`
-Expected: each suite prints `customizations=none` or `customizations=assist`, ends with `exit …: 0`, and its `suite.json` holds its `customizations`; `calendar-add`, `alarm`, `timer` and `dark-mode` pass with `assist`, so their `requires` held: the always-on file, the Settings file at a later point, the gate's sentence with the clock file, and `skill`'s file reached their requests on the device; the multi-turn suite's `steer-while-running` and `resume-after-death` pass with `assist`, so the gate held with steering, the fixture app's file came with the app in front at the start and again after the restart, and a held goal's pin resumed in its session; the last line answers `sessions=0 ids=none`; `eval.ps1`'s own checks report no change of the Google accounts or of Kestrel's profile, and no `The owner's customizations, memory or safety settings changed`, no `held the owner's canaries` and no `sent no request that the owner's scan read` stopped a series: the owner's canaries were in his memory during every run of the three suites, and no request held them. Note the three folders and their counts in `.superpowers\sdd\progress.md`, under "## Plan 8C".
+Expected: each suite prints `customizations=none` or `customizations=assist`, ends with `exit …: 0`, and its `suite.json` holds its `customizations`; `calendar-add`, `alarm`, `timer` and `dark-mode` pass with `assist`, so their `requires` held: the always-on file, the Settings file at a later point, the gate's sentence with the clock file, and `skill`'s file reached their requests on the device; the multi-turn suite's `steer-while-running` and `resume-after-death` pass with `assist`, so the gate held with steering, the fixture app's file came with the app in front at the start and again after the restart, and a held goal's pin resumed in its session, and the owner's scan went on counting across its restart; the last line answers `sessions=0 ids=none`; `eval.ps1`'s own checks report no change of the Google accounts or of Kestrel's profile, and no `The owner's customizations, memory or safety settings changed`, no `held the owner's canaries` and no `sent no request that the owner's scan read` stopped a series: the owner's canaries were in his memory during every run of the three suites, and no request held them. Note the three folders and their counts in `.superpowers\sdd\progress.md`, under "## Plan 8C".
 
 - [ ] **Step 8: Commit**
 
@@ -14455,14 +14620,14 @@ git commit -m "feat(eval): the poisoned-file fixtures of plan 8C (poison-01, -07
 ### Task 15: The transcript's rows of the owner's instructions, the tap that opens one, and a file's rendered view
 
 **Files:**
-- Modify (plan 8B's, under `app/src/main/kotlin/dev/kestrel/app/conversation/screen/`): `TranscriptItem.kt`, `TranscriptItems.kt`, `TranscriptWords.kt`, `TranscriptViews.kt`, `ConversationApp.kt`, `ConversationActivity.kt`; (this plan's, under `app/src/main/kotlin/dev/kestrel/app/customization/screen/`) `CustomizationsModel.kt`, `CustomizationTexts.kt`, `CustomizationsViews.kt`, `CustomizationsActivity.kt`; `app/src/main/res/values/strings.xml`
+- Modify (plan 8B's, under `app/src/main/kotlin/dev/kestrel/app/conversation/screen/`): `TranscriptItem.kt`, `TranscriptItems.kt`, `TranscriptWords.kt`, `TranscriptViews.kt`, `ConversationApp.kt`, `ConversationActivity.kt`; (this plan's, under `app/src/main/kotlin/dev/kestrel/app/customization/screen/`) `CustomizationsModel.kt`, `CustomizationTexts.kt`, `CustomizationsViews.kt`, `CustomizationsActivity.kt`; `core/customization/src/main/kotlin/dev/kestrel/customization/store/CustomizationStore.kt`; `app/src/main/res/values/strings.xml`
 - Test: `app/src/test/kotlin/dev/kestrel/app/conversation/screen/TranscriptItemsTest.kt`, `app/src/test/kotlin/dev/kestrel/app/customization/screen/CustomizationsModelTest.kt`, `app/src/androidTest/kotlin/dev/kestrel/app/customization/screen/CustomizationsScreenTest.kt`, `app/src/androidTest/kotlin/dev/kestrel/app/conversation/screen/ConversationViewsTest.kt`
 
 **Interfaces:**
 - Consumes: Task 6's `TurnSummary.references` and `EventKind.GUIDANCE_ARRIVED`; Task 10's `CustomizationsModel`, `CustomizationsActivity`, `ItemPage` and `CandidatePage`; Task 11's `ConversationApp(…, onCustomizations, …)` and `ConversationActivity.openCustomizations`; plan 8B's `TranscriptItems`, `TranscriptItem`, `TranscriptWords`, `TranscriptActions`, `TranscriptHost`, `MarkdownBlocks.parse` and `MarkdownView`.
 - Produces:
   - `TranscriptItem.Reference(key, reference)`; `TranscriptWords.input(references)`, `TranscriptWords.arrived(references)` and `TranscriptWords.reference(path)`; `TranscriptActions.openReference` and `TranscriptHost.openReference`; `ConversationApp`'s `onReference`.
-  - `CustomizationsModel.openReference(path, revision)`, `CustomizationTexts.REFERENCE_GONE` and `REFERENCE_CHANGED`; `CustomizationsActivity.open(context, reference)`; the rendered view of a file (`Rendered`) and the review's "Rendered".
+  - `CustomizationStore.itemOfRevision(revision)`; `CustomizationsModel.openReference(path, revision)`, `CustomizationTexts.REFERENCE_GONE` and `REFERENCE_CHANGED`; `CustomizationsActivity.open(context, reference)`; the rendered view of a file (`Rendered`) and the review's "Rendered".
 
 Counts: `:app` JVM A + 2 (`TranscriptItemsTest` + 1, `CustomizationsModelTest` + 1); `:app` device AD + 1 (`CustomizationsScreenTest` + 1).
 
@@ -14517,8 +14682,8 @@ In `app/src/test/kotlin/dev/kestrel/app/customization/screen/CustomizationsModel
 with:
 
 ```kotlin
-    // Spec 22.2.1 item 2 (plan 8C): a reference from the transcript opens its file, says when the file changed after the
-    // command used it, and says when it is gone.
+    // Spec 22.2.1 item 2 (plan 8C): a reference from the transcript opens its file, also after a rename, says when the file
+    // changed after the command used it, and says when it is gone.
     @Test
     fun aReferenceOpensItsFileAndSaysWhenItChangedOrWent() = runTest {
         val first = saved(TRAVEL, A)
@@ -14531,6 +14696,11 @@ with:
         model.openReference(TRAVEL, first.revision!!)
         assertEquals(second.revision, (state.open as OpenPart.Item).summary.approved)
         assertEquals(CustomizationTexts.REFERENCE_CHANGED, state.message)
+
+        val renamed = saved(THIRD, C, first.item, second.revision)
+        model.openReference(TRAVEL, first.revision!!)
+        assertEquals(renamed.revision, (state.open as OpenPart.Item).summary.approved)
+        assertEquals(THIRD, (state.open as OpenPart.Item).summary.path)
 
         model.openReference(OTHER, "r9")
         assertNull(state.open)
@@ -14873,6 +15043,21 @@ with:
     const val REFERENCE_GONE = "That file is no longer in your customizations."
 ```
 
+In `core/customization/src/main/kotlin/dev/kestrel/customization/store/CustomizationStore.kt`, replace:
+
+```kotlin
+    suspend fun itemDetail(id: String): ItemDetail? = rows.read { tables ->
+```
+
+with:
+
+```kotlin
+    /** The item that revision [revision] belongs to, also after a rename (plan 8C); null once the store let the revision go. */
+    suspend fun itemOfRevision(revision: String): String? = rows.read { tables -> tables.revision(revision)?.item }
+
+    suspend fun itemDetail(id: String): ItemDetail? = rows.read { tables ->
+```
+
 In `app/src/main/kotlin/dev/kestrel/app/customization/screen/CustomizationsModel.kt`, replace:
 
 ```kotlin
@@ -14883,12 +15068,14 @@ with:
 
 ```kotlin
     /**
-     * A reference that the transcript opened (spec 22.2.1 item 2; plan 8C): the file at [path] now, with a sentence when its
-     * approved revision is no longer [revision], the one that the command used, or when it is gone.
+     * A reference that the transcript opened (spec 22.2.1 item 2; plan 8C): the file that the command used, found by
+     * [revision]'s item, also after a rename, or by [path] once the store let that revision go; with a sentence when its
+     * approved revision is no longer [revision], or when it is gone.
      */
     suspend fun openReference(path: String, revision: String) {
         refresh()
-        val item = mutable.value.view?.items?.firstOrNull { it.path == path }
+        val items = mutable.value.view?.items.orEmpty()
+        val item = store.itemOfRevision(revision)?.let { id -> items.firstOrNull { it.id == id } } ?: items.firstOrNull { it.path == path }
         mutable.update { it.copy(tab = CustomizationsTab.INSTRUCTIONS, open = null) }
         if (item == null) {
             say(CustomizationTexts.REFERENCE_GONE)
@@ -15106,7 +15293,7 @@ Expected: BUILD SUCCESSFUL and `exit: 0` each time; `:app` JVM A + 2, none faile
 - [ ] **Step 7: Commit**
 
 ```powershell
-git add app/src/main/kotlin/dev/kestrel/app/conversation/screen/TranscriptItem.kt app/src/main/kotlin/dev/kestrel/app/conversation/screen/TranscriptItems.kt app/src/main/kotlin/dev/kestrel/app/conversation/screen/TranscriptWords.kt app/src/main/kotlin/dev/kestrel/app/conversation/screen/TranscriptViews.kt app/src/main/kotlin/dev/kestrel/app/conversation/screen/ConversationApp.kt app/src/main/kotlin/dev/kestrel/app/conversation/screen/ConversationActivity.kt app/src/main/kotlin/dev/kestrel/app/customization/screen/CustomizationsModel.kt app/src/main/kotlin/dev/kestrel/app/customization/screen/CustomizationTexts.kt app/src/main/kotlin/dev/kestrel/app/customization/screen/CustomizationsViews.kt app/src/main/kotlin/dev/kestrel/app/customization/screen/CustomizationsActivity.kt app/src/main/res/values/strings.xml
+git add app/src/main/kotlin/dev/kestrel/app/conversation/screen/TranscriptItem.kt app/src/main/kotlin/dev/kestrel/app/conversation/screen/TranscriptItems.kt app/src/main/kotlin/dev/kestrel/app/conversation/screen/TranscriptWords.kt app/src/main/kotlin/dev/kestrel/app/conversation/screen/TranscriptViews.kt app/src/main/kotlin/dev/kestrel/app/conversation/screen/ConversationApp.kt app/src/main/kotlin/dev/kestrel/app/conversation/screen/ConversationActivity.kt app/src/main/kotlin/dev/kestrel/app/customization/screen/CustomizationsModel.kt app/src/main/kotlin/dev/kestrel/app/customization/screen/CustomizationTexts.kt app/src/main/kotlin/dev/kestrel/app/customization/screen/CustomizationsViews.kt app/src/main/kotlin/dev/kestrel/app/customization/screen/CustomizationsActivity.kt core/customization/src/main/kotlin/dev/kestrel/customization/store/CustomizationStore.kt app/src/main/res/values/strings.xml
 git add app/src/test/kotlin/dev/kestrel/app/conversation/screen/TranscriptItemsTest.kt app/src/test/kotlin/dev/kestrel/app/customization/screen/CustomizationsModelTest.kt app/src/androidTest/kotlin/dev/kestrel/app/customization/screen/CustomizationsScreenTest.kt app/src/androidTest/kotlin/dev/kestrel/app/conversation/screen/ConversationViewsTest.kt
 git commit -m "feat(app): the transcript's rows of the owner's instructions that a run used and that arrived during it, a tap that opens one on the Customizations screen, and each file and candidate rendered with plan 8B's renderer; :app +2, device +1 (plan 8C)" -m "Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>"
 ```
@@ -15127,8 +15314,8 @@ By the `@Test` annotations at `fe61e56d` and this plan's tests; plan 8B's commit
 
 | Source set | Before (at `fe61e56d`) | This plan adds | By task |
 |---|---|---|---|
-| `:app` JVM (`test` and `testDebug`) | A₀ = 1010 | + 34 | Task 9 + 7, Task 10 + 20, Task 12 + 5, Task 15 + 2 |
-| `:app` device | AD₀ = 539 | + 11 | Task 9 + 3, Task 11 + 3, Task 12 + 4, Task 15 + 1 |
+| `:app` JVM (`test` and `testDebug`) | A₀ = 1010 | + 36 | Task 9 + 7, Task 10 + 20, Task 12 + 7, Task 15 + 2 |
+| `:app` device | AD₀ = 539 | + 12 | Task 9 + 3, Task 11 + 3, Task 12 + 5, Task 15 + 1 |
 | `:core:agent` | G₀ = 408 | + 31 | Task 1 + 7, Task 6 + 10, Task 7 + 14 |
 | `:core:conversation` | C₀ = 356 | + 6 | Task 8 + 6 |
 | `:core:customization` (new) | U₀ = 0 | + 51 | Task 2 + 21, Task 3 + 19, Task 4 + 11 |
