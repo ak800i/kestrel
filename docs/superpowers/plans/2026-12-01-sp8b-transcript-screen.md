@@ -53,7 +53,7 @@ Code comments name this plan "plan 8B" and the sections of the main spec "spec 2
 | Pester (`scripts\tests`, PowerShell 7) | 685 | unchanged |
 | Unchanged by this plan | `:tools:eval` 391, `:core:commands` 193, `:core:datatools` 35 (device 8), `:core:perception` 13, `:core:safety` 167, `:core:screen` 117, `:core:screen-model` 28, `:core:voice` 185 (device 1), `:tools:catalog-sync` 9, `build-logic:convention` 55 | |
 
-  The test classes that this plan extends have these counts at `fe61e56d`: `LimitsTest` 12, `StepResultTest` 4, `TurnEventsTest` 14, `TurnEventTest` 7; `ConversationMachineTest` 42, `ConversationEngineTest` 75, `GoalRunnerTest` 30, `ModelTest` 6, `TranscriptCodecTest` 9, `TranscriptStoreTest` 5; `TurnEventArchiveStoreTest` 7, `KestrelDatabaseTest` 19; `RoundModelsTest` 2, `VoiceChannelTest` 19, `TranscriptTest` 3 (deleted by Task 8), `ConversationScreenRulesTest` 9; `ConversationViewsTest` 8, `PastConversationsTest` 2, `RoomTranscriptArchiveTest` 1. The `:app` device package `dev.kestrel.app.conversation` holds 49 tests at `fe61e56d`.
+  The test classes that this plan extends have these counts at `fe61e56d`: `LimitsTest` 12, `StepResultTest` 4, `TurnEventsTest` 14, `TurnEventTest` 7; `ConversationMachineTest` 42, `ConversationEngineTest` 75, `GoalRunnerTest` 30, `ModelTest` 6, `TranscriptCodecTest` 9, `TranscriptStoreTest` 5; `TurnEventArchiveStoreTest` 7, `KestrelDatabaseTest` 19; `ProfileClientTest` 17; `RoundModelsTest` 2, `VoiceChannelTest` 19, `TextChannelTest` 10, `TranscriptTest` 3 (deleted by Task 8), `ConversationScreenRulesTest` 9; `ConversationViewsTest` 8, `PastConversationsTest` 2, `RoomTranscriptArchiveTest` 1. The `:app` device package `dev.kestrel.app.conversation` holds 49 tests at `fe61e56d`.
 
   The controller measures A₀, G₀, C₀, P₀ and R₀ again with Gradle at the start of Task 1 and gives them in each brief: `scripts\gradle.ps1 :core:providers:test :core:agent:test :core:conversation:test :core:privacy:testDebugUnitTest :app:testDebugUnitTest`, then `foreach ($dir in 'core\providers\build\test-results\test', 'core\agent\build\test-results\test', 'core\conversation\build\test-results\test', 'core\privacy\build\test-results\testDebugUnitTest', 'app\build\test-results\testDebugUnitTest') { $n = 0; Get-ChildItem $dir -Filter *.xml | ForEach-Object { $n += [int]([xml](Get-Content $_.FullName -Raw)).testsuite.tests }; "$dir $n" }`, then `scripts\gradle.ps1 --stop`. Each task gives its counts as "N + k", where N is the count before the task; another plan's commits beside this one may raise N, and only a difference that neither plan explains is a cause to stop and ask the controller.
 - Tasks 3, 8 and 9 use kestrel-api37. Each `:app` connected test installs the newest build, which keeps the data.
@@ -76,6 +76,10 @@ Code comments name this plan "plan 8B" and the sections of the main spec "spec 2
 - **The footer follows the turn's final answer.** A turn's runs end before its final answer, so its footer (item 8 of main spec 22.2.1) stands right after the answer's line; a turn without an answer yet (a held goal) shows its footer once it has one. The footers and the header add each cost by its unit: AI Credits for Copilot, US dollars for a provider with prices, and tokens for a subscription that counts no credits (main spec 10.6), so that a conversation with a pinned model of another profile shows both.
 - **A pinned model has the versatile model's rules from its first step (main spec 22.2.6).** The run keeps the lightweight role for its requests, because the pinned profile's two roles hold the same model, and the escalation treats it as the last model it can reach: 3 steps without progress ask "I'm not getting anywhere. Should I keep trying?", and 3 invalid calls end the task. In a debug build the round's model is the scripted one (`RoundModels.modelOverride`), and the choice still sets the run's rules and its `RunStarted.choice`, so that the device tests exercise the choice without a provider.
 - **The choice of a conversation that is not open yet.** The picker works on an empty screen too: the choice then waits in the conversation's state and the next conversation takes it, as it takes the Safety page's test mode; a conversation that closes leaves Auto behind.
+- **A choice counts from the conversation's next round (main spec 22.2.6).** The spec says that the choice "counts from the next command". A held goal that goes on runs a new round of the same command, and that round takes the choice as the owner left it, also one that he changed while the goal was held; a running round never changes. Task 9 writes this into 22.2.6.
+- **A step row's key is its step's own (main spec 22.2.4).** The spec builds every key from the conversation's `seq`. A step's rows stand at its first event in the window, which changes when its request leaves or enters the window at a page's edge, so a key from that `seq` would lose the row's expanded state. A step row's key is its run and its request with its call's index (`<run>/r3/0`; a routine's step, which has no request, its run and its call); a line's key is still its `seq`. Task 9 writes this into 22.2.4.
+- **The cache keeps the rows on the screen (main spec 22.2.4).** The cache of 16 events or 4 MB takes the least recently used first, but never the details of the rows that are on the screen, which the list names to it; so a screen with more than 16 open events never leaves a row on "Loading…". Task 9 writes this into 22.2.4.
+- **A question below the list (main spec 22.2.4).** The open question's card is the transcript's last item while the window holds the conversation's end; while the owner reads older pages, or while the first page loads, it stands below the list, because while the screen is in front the card is not on the overlay. Task 9 writes this into 22.2.4.
 - **Conversations from before plan 8A.** A command whose record has no events (it was stored before plan 8A's Task 5) is drawn from its record's lines, as before; every command from the conversation's first event on is drawn from its events.
 
 ## File structure
@@ -85,11 +89,11 @@ Code comments name this plan "plan 8B" and the sections of the main spec "spec 2
 | `core/agent/src/main/kotlin/dev/kestrel/agent/port/ModelChoice.kt` (new), `port/ModelPort.kt`, `transcript/TurnEvent.kt`, `loop/Limits.kt`, `loop/RunEvents.kt`, `loop/TaskRun.kt`, `loop/StepResult.kt`, their tests | Task 1: the choice, the pinned model's rules, and the events' additions for the screen |
 | `core/conversation/src/main/kotlin/dev/kestrel/conversation/machine/ConversationState.kt`, `machine/ConversationEvent.kt`, `machine/ConversationMachine.kt`, `model/ConversationSnapshot.kt`, `engine/ConversationEngine.kt`, `engine/ConversationView.kt`, `goal/GoalEnvironment.kt`, `goal/GoalRequests.kt`, `goal/GoalRunner.kt`, `goal/RunningGoal.kt`, `transcript/LiveScreenshots.kt` (new), `testFixtures/…/FakeGoalEnvironment.kt`, their tests | Task 2: the choice per conversation, its fallback, and the running runs' screenshots |
 | `core/conversation/…/transcript/TurnSummary.kt`, `TranscriptCodec.kt`, `TranscriptArchive.kt`, `TranscriptStore.kt`, `testFixtures/…/MemoryTranscript.kt`, `core/privacy/…/db/TurnEventRow.kt`, `conversations/TurnEventArchiveStore.kt`, `app/…/conversation/RoomTranscriptArchive.kt`, their tests | Task 3: the transcript's reads for the screen |
-| `core/providers/…/client/ProvidersRepository.kt`, `app/…/agent/PinnedModels.kt` (new), `agent/AppModels.kt`, `agent/AppModelPort.kt` (`ModelInfos`), `agent/RoundModels.kt`, `agent/AppGoalEnvironment.kt`, `AppGraph.kt`, their tests | Task 4: the picker's choices and each round's model |
-| `gradle/libs.versions.toml`, `app/build.gradle.kts`, `audit/rules.txt`, `THIRD_PARTY_NOTICES.md`, `app/…/conversation/markdown/MarkdownBlocks.kt` (new), `markdown/MarkdownViews.kt` (new), `conversation/VoiceChannel.kt`, their tests | Task 5: Markdown |
+| `core/providers/…/client/ProfileClient.kt`, `app/…/agent/PinnedModels.kt` (new), `agent/AppModels.kt`, `agent/AppModelPort.kt` (`ModelInfos`), `agent/RoundModels.kt`, `agent/AppGoalEnvironment.kt`, `AppGraph.kt`, their tests | Task 4: the picker's choices and each round's model |
+| `gradle/libs.versions.toml`, `app/build.gradle.kts`, `audit/rules.txt`, `THIRD_PARTY_NOTICES.md`, `app/…/conversation/markdown/MarkdownBlocks.kt` (new), `markdown/MarkdownViews.kt` (new), `conversation/VoiceChannel.kt`, `conversation/TextChannel.kt`, their tests | Task 5: Markdown |
 | `app/…/conversation/screen/TranscriptItem.kt` (new), `TranscriptItems.kt` (new), `TranscriptWords.kt` (new), `Chunks.kt` (new), `ExpandedKeys.kt` (new), their tests | Task 6: the items |
 | `app/…/conversation/screen/TranscriptPager.kt` (new), `DetailsCache.kt` (new), their tests | Task 7: the window of pages and the cache of details |
-| `app/…/conversation/screen/` (`ConversationActivity.kt`, `ConversationApp.kt`, `ConversationScreenRules.kt`, `ConversationScreenViewModel.kt`, `ConversationViews.kt`, `PastConversations.kt`, `PastViews.kt`, `ScreenGuard.kt`, `TranscriptViews.kt`, `ModelPicker.kt` (new), `OpenTranscript.kt` (new), `SensitiveClip.kt` (new), `Transcript.kt` deleted), `app/…/settings/AboutPage.kt`, `settings/SettingsApp.kt`, `settings/ModelBriefing.kt` (new), `res/values/strings_conversation.xml`, `res/values/strings.xml`, their tests | Task 8: the screen |
+| `app/…/conversation/screen/` (`ConversationActivity.kt`, `ConversationApp.kt`, `ConversationScreenRules.kt`, `ConversationScreenViewModel.kt`, `ConversationViews.kt`, `PastConversations.kt`, `PastViews.kt`, `ScreenGuard.kt`, `TranscriptViews.kt`, `ModelPicker.kt` (new), `EdgeWatch.kt` (new), `OpenTranscript.kt` (new), `SensitiveClip.kt` (new), `Transcript.kt` deleted), `app/…/settings/AboutPage.kt`, `settings/SettingsApp.kt`, `settings/ModelBriefing.kt` (new), `res/values/strings_conversation.xml`, `res/values/strings.xml`, their tests | Task 8: the screen |
 | `app/src/androidTest/kotlin/dev/kestrel/app/conversation/TranscriptScreenTest.kt` (new), main spec 22.2.4 and 19.1 | Task 9: the device tests, the spec and the gate |
 
 ---
@@ -153,7 +157,7 @@ with:
     fun escalationResetsItsCountsAndStaysWhenTheVersatileModelIsRefused() {
 ```
 
-In `core/agent/src/test/kotlin/dev/kestrel/agent/TurnEventsTest.kt`, add the imports `dev.kestrel.agent.port.Answer`, `dev.kestrel.agent.port.OcrLine`, `dev.kestrel.agent.testing.ScreenBuilder`, `dev.kestrel.agent.transcript.CostUnit`, `dev.kestrel.agent.transcript.RunChoice`, `dev.kestrel.providers.chat.Part`, `dev.kestrel.screen.model.IntRect` and `kotlinx.serialization.json.Json`, and replace:
+In `core/agent/src/test/kotlin/dev/kestrel/agent/TurnEventsTest.kt`, add the imports `dev.kestrel.agent.port.Answer`, `dev.kestrel.agent.port.OcrLine`, `dev.kestrel.agent.testing.ScreenBuilder`, `dev.kestrel.agent.transcript.CostUnit`, `dev.kestrel.agent.transcript.RunChoice`, `dev.kestrel.providers.chat.Part`, `dev.kestrel.screen.model.IntRect`, `kotlinx.serialization.json.Json` and `kotlinx.serialization.json.jsonObject`, and replace:
 
 ```kotlin
     // Plan 8A: a failure of the conversation's store is logged by its class and never ends the task, as a trace's is.
@@ -213,7 +217,7 @@ with:
         assertTrue(shots.all { shot -> sent.any { it.bytes.contentEquals(shot.image!!.bytes) } })
         assertTrue(results.filterNot { it.screenshot }.all { it.image == null })
         val stored = Json.encodeToString(TurnEvent.serializer(), shots.first())
-        assertFalse(stored.contains("image"))
+        assertFalse(Json.parseToJsonElement(stored).jsonObject.containsKey("image"))
         assertNull((Json.decodeFromString(TurnEvent.serializer(), stored) as TurnEvent.ResultSent).image)
     }
 
@@ -866,7 +870,7 @@ git commit -m "feat(agent): the model choice, a pinned model that never switches
 
 Counts: `:core:conversation` C₀ + 9 (365 with C₀ = 356: `ConversationMachineTest` 42 + 3, `ConversationEngineTest` 75 + 2, `GoalRunnerTest` 30 + 1, `ModelTest` 6 + 1, `LiveScreenshotsTest` 2).
 
-The choice is part of the conversation (main spec 22.2.6: "stored with the open conversation (encrypted, in its state) … comes back with the conversation when it is continued"), so the machine keeps it with the rest of the state, the snapshot stores it, and every round's plan reads it when the round starts, so that a change counts from the next command and never changes a running round. The environment resolves it (Task 4); when a pinned model can no longer be used, the round runs as Auto, its start says so in the transcript (Task 1's `RunChoice.FELL_BACK`), and the conversation goes back to Auto, but only while the choice is still the one that fell back, so that a newer pin that the owner made meanwhile stays.
+The choice is part of the conversation (main spec 22.2.6: "stored with the open conversation (encrypted, in its state) … comes back with the conversation when it is continued"), so the machine keeps it with the rest of the state, the snapshot stores it, and every round's plan reads it when the round starts, so that a change counts from the conversation's next round and never changes a running round (see "Changes to the design"). The environment resolves it (Task 4); when a pinned model can no longer be used, the round runs as Auto, its start says so in the transcript (Task 1's `RunChoice.FELL_BACK`), and the conversation goes back to Auto, but only while the choice is still the one that fell back, so that a newer pin that the owner made meanwhile stays.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -2433,16 +2437,16 @@ git commit -m "feat(conversation): the transcript's reads for the screen: the pa
 
 **Files:**
 - Create: `app/src/main/kotlin/dev/kestrel/app/agent/PinnedModels.kt`, `app/src/test/kotlin/dev/kestrel/app/agent/PinnedModelsTest.kt`
-- Modify: `core/providers/src/main/kotlin/dev/kestrel/providers/client/ProvidersRepository.kt`, `app/src/main/kotlin/dev/kestrel/app/agent/AppModels.kt`, `app/src/main/kotlin/dev/kestrel/app/agent/AppModelPort.kt`, `app/src/main/kotlin/dev/kestrel/app/agent/RoundModels.kt`, `app/src/main/kotlin/dev/kestrel/app/agent/AppGoalEnvironment.kt`, `app/src/main/kotlin/dev/kestrel/app/AppGraph.kt`
-- Test: `app/src/test/kotlin/dev/kestrel/app/agent/RoundModelsTest.kt`
+- Modify: `core/providers/src/main/kotlin/dev/kestrel/providers/client/ProfileClient.kt`, `app/src/main/kotlin/dev/kestrel/app/agent/AppModels.kt`, `app/src/main/kotlin/dev/kestrel/app/agent/AppModelPort.kt`, `app/src/main/kotlin/dev/kestrel/app/agent/RoundModels.kt`, `app/src/main/kotlin/dev/kestrel/app/agent/AppGoalEnvironment.kt`, `app/src/main/kotlin/dev/kestrel/app/AppGraph.kt`
+- Test: `core/providers/src/test/kotlin/dev/kestrel/providers/client/ProfileClientTest.kt`, `app/src/test/kotlin/dev/kestrel/app/agent/RoundModelsTest.kt`
 
 **Interfaces:**
 - Consumes: Task 1's `ModelChoice`, `RunChoice`, `ModelInfo.choice` and `ModelInfo.subscription`; Task 2's `RoundStart.model`.
-- Produces: `ProvidersRepository.client(profile: Profile)`; `PinnedModels` (`profileModel`, `models`, `choices`, `pinned`), `PickerProfile(profileId, name, models)` and `PickerModel(choice, name)`; `AppModels.port(lightweight, choice)`, `AppModels.runChoice(choice)` and `AppModels.choices()`; `ModelInfos.of` sets `subscription`; `RoundModels(debuggable, liveSession, profile, resolve)` and `RoundModels.choose(options, choice)`; `AppGraph.appModels`.
+- Produces: `ProfileClient`'s `roles` and `ProfileClient.withRoles(roles)`; `PinnedModels` (`profileModel`, `roles`, `models`, `choices`, `pinned`), `PickerProfile(profileId, name, models)` and `PickerModel(choice, name)`; `AppModels.port(lightweight, choice)`, `AppModels.runChoice(choice)` and `AppModels.choices()`; `ModelInfos.of` sets `subscription`; `RoundModels(debuggable, liveSession, profile, resolve)` and `RoundModels.choose(options, choice)`; `AppGraph.appModels`.
 
-Counts: `:app` JVM A₀ + 5 (1,015 with A₀ = 1,010: `PinnedModelsTest` 4, `RoundModelsTest` 2 + 1).
+Counts: `:core:providers` R₀ + 1 (464 with R₀ = 463: `ProfileClientTest` 17 + 1); `:app` JVM A₀ + 6 (1,016 with A₀ = 1,010: `PinnedModelsTest` 5, `RoundModelsTest` 2 + 1).
 
-The picker offers "one model of any of his profiles that takes tool calls" (main spec 22.2.6), and a round resolves the conversation's choice by the same rule, so that a model that the picker offered is one that a round can pin, and one that it no longer offers falls back: `PinnedModels` is that one rule. A model takes tool calls when the profile page offers it (`OfferedModels.rows`) and, with the owner's switches of that model when one of the profile's roles is it, its tools are native (`ModelEntries.withOwnerChoices`), as `TargetResolver` decides for every request. A pin resolves to its profile with both roles holding the pinned model, so that `ProfileClient` and `ModelInfos` work unchanged and every request of the round names that model. Every profile's hosts are on the allowlist already (main spec 13.1): the picker adds no host. In a debug build, the round's model stays the scripted one, and the resolved choice still sets the run's rules (see "Changes to the design").
+The picker offers "one model of any of his profiles that takes tool calls" (main spec 22.2.6), and a round resolves the conversation's choice by the same rule, so that a model that the picker offered is one that a round can pin, and one that it no longer offers falls back: `PinnedModels` is that one rule. A model takes tool calls when the profile page offers it (`OfferedModels.rows`) and, with the owner's switches of that model when one of the profile's roles is it, its tools are native (`ModelEntries.withOwnerChoices`), as `TargetResolver` decides for every request. A pin resolves to its profile with both roles holding the pinned model (`PinnedModels.roles`), and one rule carries that to the provider: `ProfileClient` reads the profile from the applied setting on each call, for its hosts, its target and its price, so it gets the roles' rewrite as a function (`roles`) that it applies to that profile before it resolves the target and prices the answer. Every request of a pinned round therefore goes to the pinned model and is priced as that model, `ModelInfos` names the same model for the run's events, and the client still follows the owner's edits of the profile. The debug hook's lightweight model (`AppModels.withLightweight`) uses the same parameter instead of a target function of its own. An Auto round resolves its choice without the provider graph (`AppModels.runChoice`), so that the dry runs and the debug hooks never wait for the providers' store. Every profile's hosts are on the allowlist already (main spec 13.1): the picker adds no host. In a debug build, the round's model stays the scripted one, and the resolved choice still sets the run's rules (see "Changes to the design").
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -2529,7 +2533,63 @@ class PinnedModelsTest {
         assertNull(PinnedModels.pinned(ModelChoice.Pinned("p1", "z"), setting, catalog, emptyList()))
         assertNull(PinnedModels.pinned(ModelChoice.Pinned("p1", "a"), null, catalog, emptyList()))
     }
+
+    // Spec 22.2.6: the roles' rewrite follows the profile as it is stored now, with the owner's switches of the pinned
+    // model, and the run's two models are the pinned one.
+    @Test
+    fun aPinsRolesHoldItsModelAndTheRunNamesItForBothRoles() {
+        val stored = profile("p1", versatile = ProfileModel("b", images = true))
+
+        val pinned = PinnedModels.roles("b")(stored)
+        val info = ModelInfos.of(pinned, catalog.provider("acme"), emptyList())
+
+        assertEquals(ProfileModel("b", images = true) to ProfileModel("b", images = true), pinned.lightweight to pinned.versatile)
+        assertEquals("b" to "b", info.lightweight.id to info.versatile.id)
+        assertEquals(ProfileModel("c") to ProfileModel("c"), PinnedModels.roles("c")(stored).let { it.lightweight to it.versatile })
+    }
 }
+```
+
+In `core/providers/src/test/kotlin/dev/kestrel/providers/client/ProfileClientTest.kt`, replace:
+
+```kotlin
+    @Test
+    fun aSpendingThatCannotBeWrittenIsReportedByItsClassAndTheAnswerIsReturned() = runTest {
+```
+
+with:
+
+```kotlin
+    // Spec 22.2.6; plan 8B: a client whose roles hold another of the profile's models sends every request to that model
+    // and prices it as that model, while the stored profile's roles stay as they are.
+    @Test
+    fun aClientWithRolesSendsEachRequestToTheirModelAndPricesItAsThatModel() = runTest {
+        val pinned = ProfileModel("pinned-model", price = Price(input = 10.0, output = 20.0))
+        val sent = mutableListOf<String>()
+        val recording = object : ChatAdapter {
+            override suspend fun complete(request: ChatRequest, target: ModelTarget): ChatResponse {
+                sent += target.model.id
+                return answer
+            }
+        }
+        val stored = profile()
+        val client = ProfileClient(
+            stored, catalog, MutableStateFlow(ProvidersSetting(listOf(stored))),
+            { current, role -> target().copy(model = ModelEntry(current.model(role).id, "Model")) }, { recording }, { true },
+            spend = { id, _, credits, tokens -> spent += Triple(id, credits, tokens) }, limits = NoLimits, clock = { 1_800_000_000_000L },
+        ).withRoles { current -> current.copy(lightweight = pinned, versatile = pinned) }
+
+        val light = client.complete(ModelRole.LIGHTWEIGHT, request)
+        client.complete(ModelRole.VERSATILE, request)
+
+        assertEquals(listOf("pinned-model", "pinned-model"), sent)
+        // 1,000 input tokens at $10 and 500 output tokens at $20 per million: $0.02, the pinned model's price.
+        assertEquals(0.02, light.cost.usd, 1e-9)
+        assertEquals("test-model", client.profile.lightweight.id)
+    }
+
+    @Test
+    fun aSpendingThatCannotBeWrittenIsReportedByItsClassAndTheAnswerIsReturned() = runTest {
 ```
 
 Replace the whole of `app/src/test/kotlin/dev/kestrel/app/agent/RoundModelsTest.kt` with:
@@ -2615,24 +2675,56 @@ Expected: FAIL, the compiler reports `Unresolved reference 'PinnedModels'` and t
 
 - [ ] **Step 2: The one rule of the pinned models**
 
-In `core/providers/src/main/kotlin/dev/kestrel/providers/client/ProvidersRepository.kt`, replace:
+In `core/providers/src/main/kotlin/dev/kestrel/providers/client/ProfileClient.kt`, replace:
 
 ```kotlin
-    fun client(profileId: String): ProfileClient? =
-        setting()?.profiles?.firstOrNull { it.id == profileId }?.let { newClient(it, limits) }
+ * price, so that a client that sub-project 5 keeps follows the owner's edits, a new Copilot base and a new sign-in;
+ * resolving the target has the limit of one attempt.
+ */
 ```
 
 with:
 
 ```kotlin
-    fun client(profileId: String): ProfileClient? =
-        setting()?.profiles?.firstOrNull { it.id == profileId }?.let { newClient(it, limits) }
+ * price, so that a client that sub-project 5 keeps follows the owner's edits, a new Copilot base and a new sign-in;
+ * resolving the target has the limit of one attempt. [roles] rewrites the profile so read before its target and its
+ * price, as a conversation's pinned model (spec 22.2.6) and the debug hook's lightweight model need; [withRoles] gives
+ * this client with such a rewrite.
+ */
+```
 
-    /**
-     * The client of [profile] as given, such as a stored profile whose two roles hold the model that a conversation
-     * pinned (spec 22.2.6; plan 8B); its plan's limit is marked as every client's is.
-     */
-    fun client(profile: Profile): ProfileClient = newClient(profile, limits)
+replace:
+
+```kotlin
+    private val report: (String, Throwable) -> Unit = { _, _ -> },
+) {
+    private val prices = PriceTable(catalog)
+```
+
+with:
+
+```kotlin
+    private val report: (String, Throwable) -> Unit = { _, _ -> },
+    private val roles: (Profile) -> Profile = { it },
+) {
+    private val prices = PriceTable(catalog)
+
+    /** This client, with [rewrite] applied to the profile of each call before its target and its price (plan 8B). */
+    fun withRoles(rewrite: (Profile) -> Profile): ProfileClient =
+        ProfileClient(profile, catalog, applied, targets, adapters, localNetwork, spend, limits, clock, pause, report, rewrite)
+```
+
+and replace:
+
+```kotlin
+        val current = setting.profiles.first { it.id == profile.id }
+```
+
+with:
+
+```kotlin
+        // The roles' rewrite changes only the roles, so the checks of the sign-in below read the stored profile's.
+        val current = roles(setting.profiles.first { it.id == profile.id })
 ```
 
 Create `app/src/main/kotlin/dev/kestrel/app/agent/PinnedModels.kt`:
@@ -2673,6 +2765,15 @@ internal object PinnedModels {
     fun profileModel(profile: Profile, modelId: String): ProfileModel =
         listOf(profile.lightweight, profile.versatile).firstOrNull { it.id == modelId } ?: ProfileModel(modelId)
 
+    /**
+     * The rewrite of a profile whose two roles then hold model [modelId], with the owner's switches of that model when one
+     * of the profile's roles is it; `ProfileClient` applies it to the profile as stored at each call.
+     */
+    fun roles(modelId: String): (Profile) -> Profile = { profile ->
+        val model = profileModel(profile, modelId)
+        profile.copy(lightweight = model, versatile = model)
+    }
+
     /** [profile]'s models that take tool calls, in the order in which its page offers them; [discovered] is its last list. */
     fun models(profile: Profile, catalog: Catalog, discovered: List<DiscoveredModel>): List<ModelEntry> =
         OfferedModels.rows(catalog, profile.providerId, profile.choiceId, discovered)
@@ -2697,8 +2798,7 @@ internal object PinnedModels {
     fun pinned(pin: ModelChoice.Pinned, setting: ProvidersSetting?, catalog: Catalog, discovered: List<DiscoveredModel>): Profile? {
         val profile = setting?.profiles?.firstOrNull { it.id == pin.profileId } ?: return null
         if (!setting.usable(profile, catalog) || models(profile, catalog, discovered).none { it.id == pin.modelId }) return null
-        val model = profileModel(profile, pin.modelId)
-        return profile.copy(lightweight = model, versatile = model)
+        return roles(pin.modelId)(profile)
     }
 }
 ```
@@ -2781,19 +2881,26 @@ internal class AppModels(
 ) {
     suspend fun port(lightweight: String?, choice: ModelChoice): ModelPort? {
         val graph = stored()
-        val pinned = pinnedProfile(graph, choice)
-        val client = pinned?.let(graph.repository::client) ?: graph.repository.defaultClient() ?: return null
-        val profile = client.profile
+        // A pin's client sends every request to the pinned model and prices it as that model (ProfileClient's roles).
+        val pinned = pinnedProfile(graph, choice)?.let { profile ->
+            val roles = PinnedModels.roles(profile.lightweight.id)
+            graph.repository.client(profile.id)?.withRoles(roles)?.let { PinnedClient(profile, it, roles) }
+        }
+        val client = pinned?.client ?: graph.repository.defaultClient() ?: return null
+        val profile = pinned?.profile ?: client.profile
         val info = ModelInfos.of(profile, graph.catalog.provider(profile.providerId), discovered(profile.id), lightweight)
-            .copy(choice = runChoice(choice, pinned))
-        val chosen = if (lightweight == null) client else withLightweight(graph, profile, lightweight)
+            .copy(choice = runChoice(choice, pinned != null))
+        val chosen = if (lightweight == null) client else withLightweight(graph, profile, lightweight, pinned?.roles ?: { it })
         return AppModelPort(info, cache, chosen::complete)
     }
 
-    /** How [choice] resolves now; a debug build's scripted model takes it, so that its run keeps the choice's rules. */
+    /**
+     * How [choice] resolves now; a debug build's scripted model takes it, so that its run keeps the choice's rules. Auto
+     * needs no provider, so it never waits for the providers' store.
+     */
     suspend fun runChoice(choice: ModelChoice): RunChoice {
-        val graph = stored()
-        return runChoice(choice, pinnedProfile(graph, choice))
+        if (choice !is ModelChoice.Pinned) return RunChoice.AUTO
+        return runChoice(choice, pinnedProfile(stored(), choice) != null)
     }
 
     /** The models that the conversation screen's picker offers now (spec 22.2.6; plan 8B). */
@@ -2816,12 +2923,55 @@ internal class AppModels(
         return PinnedModels.pinned(pin, graph.stored.value, graph.catalog, discovered(pin.profileId))
     }
 
-    private fun runChoice(choice: ModelChoice, pinned: Profile?): RunChoice = when {
+    private fun runChoice(choice: ModelChoice, pinned: Boolean): RunChoice = when {
         choice !is ModelChoice.Pinned -> RunChoice.AUTO
-        pinned != null -> RunChoice.PINNED
+        pinned -> RunChoice.PINNED
         else -> RunChoice.FELL_BACK
     }
+
+    // A pin's profile with both roles holding its model, the client that applies those roles, and the roles' rewrite.
+    private class PinnedClient(val profile: Profile, val client: ProfileClient, val roles: (Profile) -> Profile)
 ```
+
+and replace:
+
+```kotlin
+    private fun withLightweight(graph: ProviderGraph, profile: Profile, lightweight: String) = ProfileClient(
+        profile,
+        graph.catalog,
+        applied,
+        { current, role ->
+            val resolved = if (role == ModelRole.LIGHTWEIGHT) current.copy(lightweight = current.lightweight.copy(id = lightweight)) else current
+            graph.resolver.resolve(resolved, role)
+        },
+        graph::adapter,
+        graph.localNetwork,
+        graph::addSpending,
+        NO_LIMITS,
+        report = report,
+    )
+```
+
+with:
+
+```kotlin
+    // The debug hook's lightweight model over the round's [roles] (a pin's, or none), by the client's one rewrite of the
+    // profile, so that its target and its price follow the same model.
+    private fun withLightweight(graph: ProviderGraph, profile: Profile, lightweight: String, roles: (Profile) -> Profile) = ProfileClient(
+        profile,
+        graph.catalog,
+        applied,
+        graph.resolver::resolve,
+        graph::adapter,
+        graph.localNetwork,
+        graph::addSpending,
+        NO_LIMITS,
+        report = report,
+        roles = { current -> roles(current).let { it.copy(lightweight = it.lightweight.copy(id = lightweight)) } },
+    )
+```
+
+In the same file, remove the import `dev.kestrel.providers.profiles.ModelRole`, which nothing in it uses any more.
 
 Replace the whole of `app/src/main/kotlin/dev/kestrel/app/agent/RoundModels.kt` with:
 
@@ -2948,13 +3098,13 @@ with:
 - [ ] **Step 4: Run the tests**
 
 Run: `scripts\gradle.ps1 :core:providers:test :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin`
-Expected: BUILD SUCCESSFUL; `:core:providers` R₀ tests and `:app` A₀ + 5 tests, none failed; the device tests compile (no device test calls `RoundModels.choose`).
+Expected: BUILD SUCCESSFUL; `:core:providers` R₀ + 1 tests and `:app` A₀ + 6 tests, none failed; the device tests compile (no device test calls `RoundModels.choose`).
 
 - [ ] **Step 5: Commit**
 
 ```powershell
-git add core/providers/src/main/kotlin/dev/kestrel/providers/client/ProvidersRepository.kt app/src/main/kotlin/dev/kestrel/app/agent/PinnedModels.kt app/src/main/kotlin/dev/kestrel/app/agent/AppModels.kt app/src/main/kotlin/dev/kestrel/app/agent/AppModelPort.kt app/src/main/kotlin/dev/kestrel/app/agent/RoundModels.kt app/src/main/kotlin/dev/kestrel/app/agent/AppGoalEnvironment.kt app/src/main/kotlin/dev/kestrel/app/AppGraph.kt app/src/test/kotlin/dev/kestrel/app/agent/PinnedModelsTest.kt app/src/test/kotlin/dev/kestrel/app/agent/RoundModelsTest.kt
-git commit -m "feat(app): the models that a conversation may pin, by one rule for the picker and each round, which runs on the pin or falls back to Auto; :app +5 (plan 8B)" -m "Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>"
+git add core/providers/src/main/kotlin/dev/kestrel/providers/client/ProfileClient.kt core/providers/src/test/kotlin/dev/kestrel/providers/client/ProfileClientTest.kt app/src/main/kotlin/dev/kestrel/app/agent/PinnedModels.kt app/src/main/kotlin/dev/kestrel/app/agent/AppModels.kt app/src/main/kotlin/dev/kestrel/app/agent/AppModelPort.kt app/src/main/kotlin/dev/kestrel/app/agent/RoundModels.kt app/src/main/kotlin/dev/kestrel/app/agent/AppGoalEnvironment.kt app/src/main/kotlin/dev/kestrel/app/AppGraph.kt app/src/test/kotlin/dev/kestrel/app/agent/PinnedModelsTest.kt app/src/test/kotlin/dev/kestrel/app/agent/RoundModelsTest.kt
+git commit -m "feat(app): the models that a conversation may pin, by one rule for the picker and each round, whose client sends and prices every request as the pin, or falls back to Auto; :core:providers +1, :app +6 (plan 8B)" -m "Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>"
 ```
 
 ---
@@ -2963,16 +3113,16 @@ git commit -m "feat(app): the models that a conversation may pin, by one rule fo
 
 **Files:**
 - Create: `app/src/main/kotlin/dev/kestrel/app/conversation/markdown/MarkdownBlocks.kt`, `app/src/main/kotlin/dev/kestrel/app/conversation/markdown/MarkdownViews.kt`, `app/src/test/kotlin/dev/kestrel/app/conversation/markdown/MarkdownBlocksTest.kt`
-- Modify: `gradle/libs.versions.toml`, `app/build.gradle.kts`, `audit/rules.txt`, `THIRD_PARTY_NOTICES.md`, `app/src/main/kotlin/dev/kestrel/app/conversation/VoiceChannel.kt`
-- Test: `app/src/test/kotlin/dev/kestrel/app/conversation/VoiceChannelTest.kt`
+- Modify: `gradle/libs.versions.toml`, `app/build.gradle.kts`, `audit/rules.txt`, `THIRD_PARTY_NOTICES.md`, `app/src/main/kotlin/dev/kestrel/app/conversation/VoiceChannel.kt`, `app/src/main/kotlin/dev/kestrel/app/conversation/TextChannel.kt`
+- Test: `app/src/test/kotlin/dev/kestrel/app/conversation/VoiceChannelTest.kt`, `app/src/test/kotlin/dev/kestrel/app/conversation/TextChannelTest.kt`
 
 **Interfaces:**
 - Consumes: nothing of the earlier tasks.
 - Produces: the library `org.jetbrains:markdown` 0.7.18 in `:app` (`libs.jetbrains.markdown`); `Span(text, bold, italic, code, link)`, `Block` (`Paragraph`, `Heading`, `Quote`, `ListBlock`, `Code`, `Table`, `Rule`), `MarkdownBlocks.parse(text)`, `MarkdownBlocks.plain(text)` and `MarkdownBlocks.isWeb(address)` in `dev.kestrel.app.conversation.markdown`; the composable `MarkdownView(blocks, onLink, modifier)`.
 
-Counts: `:app` JVM + 7 (1,022 after Task 4's 1,015: `MarkdownBlocksTest` 6, `VoiceChannelTest` 19 + 1).
+Counts: `:app` JVM + 8 (1,024 after Task 4's 1,016: `MarkdownBlocksTest` 6, `VoiceChannelTest` 19 + 1, `TextChannelTest` 10 + 1).
 
-Main spec 22.2.5: Kestrel parses CommonMark with JetBrains' `markdown` library and draws the parts with its own composables: paragraphs, emphasis, lists, quotes, inline code, code blocks and tables; no image and no HTML, so rendering never fetches anything. The parse becomes Kestrel's own small model (`Block`, `Span`), which JVM tests cover and the composables draw. A link shows its text and its target, and only a web address (`http` or `https`) is a link at all: a model could write `tel:` or `intent:`, which no tap of the owner's should start; any other target shows as text. Speech reads the same text with the marks removed (`plain`), so the voice channel speaks it so.
+Main spec 22.2.5: Kestrel parses CommonMark with JetBrains' `markdown` library and draws the parts with its own composables: paragraphs, emphasis, lists, quotes, inline code, code blocks and tables; no image and no HTML, so rendering never fetches anything. The parse becomes Kestrel's own small model (`Block`, `Span`), which JVM tests cover and the composables draw. A link shows its text and its target, and only a web address (`http` or `https`) is a link at all: a model could write `tel:` or `intent:`, which no tap of the owner's should start; any other target shows as text. Speech reads the same text with the marks removed (`plain`), so the voice channel speaks it so, and the text channel's bar, which draws plain text, shows it so too; the goal notification shows only Kestrel's fixed sentences and the checklist's current item, never the model's Markdown, so it needs nothing. The build-time audit checks a library's licence by its rule, and its network scan covers only Kestrel's own classes (`ScopedArtifacts.Scope.PROJECT`), so Step 6 scans the library's classes once for network references itself.
 
 - [ ] **Step 1: Add the library, its audit rule and its notice**
 
@@ -3478,6 +3628,47 @@ private fun annotated(spans: List<Span>, onLink: (String) -> Unit): AnnotatedStr
 
 - [ ] **Step 5: Speech without the marks**
 
+In `app/src/test/kotlin/dev/kestrel/app/conversation/TextChannelTest.kt`, replace:
+
+```kotlin
+    @Test
+    fun aQuestionShowsItsCardOnTheOverlayAndItsButtonAnswersIt() = runTest {
+```
+
+with:
+
+```kotlin
+    // Spec 22.2.5: the bar draws plain text, so Kestrel's Markdown words reach it without their marks, a link by its words.
+    @Test
+    fun kestrelsMarkdownWordsReachTheBarWithoutTheirMarks() = runTest {
+        val channel = channel()
+        channel.show(ChannelOutput.Said("**On it.** See [the menu](https://example.com/menu)."))
+        channel.show(ChannelOutput.Report(2, "Mila wrote: `Ambar` at *8*."))
+
+        assertEquals(listOf("On it. See the menu.", "Mila wrote: Ambar at 8."), support.bar)
+    }
+
+    @Test
+    fun aQuestionShowsItsCardOnTheOverlayAndItsButtonAnswersIt() = runTest {
+```
+
+In `app/src/main/kotlin/dev/kestrel/app/conversation/TextChannel.kt`, add the import `dev.kestrel.app.conversation.markdown.MarkdownBlocks`, and replace:
+
+```kotlin
+            is ChannelOutput.Report -> output.text
+        }
+        bar.show(text)
+```
+
+with:
+
+```kotlin
+            is ChannelOutput.Report -> output.text
+        }
+        // The bar draws plain text: the model's Markdown without its marks (spec 22.2.5).
+        bar.show(MarkdownBlocks.plain(text))
+```
+
 In `app/src/main/kotlin/dev/kestrel/app/conversation/VoiceChannel.kt`, add the import `dev.kestrel.app.conversation.markdown.MarkdownBlocks`, and replace:
 
 ```kotlin
@@ -3511,13 +3702,18 @@ with:
 - [ ] **Step 6: Run the tests, the lint and the audit**
 
 Run: `scripts\gradle.ps1 :app:testDebugUnitTest :app:lintDebug kestrelAudit; "exit: $LASTEXITCODE"; scripts\gradle.ps1 --stop`
-Expected: BUILD SUCCESSFUL and `exit: 0`; `:app` + 7 tests, none failed; the audit lists `org.jetbrains:markdown-jvm` (or `org.jetbrains:markdown`) under the new rule, finds no new network class, and its report `app/build/reports/kestrel-audit/dependencies-release.txt` holds the library with version 0.7.18.
+Expected: BUILD SUCCESSFUL and `exit: 0`; `:app` + 8 tests, none failed; the audit lists `org.jetbrains:markdown-jvm` (or `org.jetbrains:markdown`) under the new rule, and its report `app/build/reports/kestrel-audit/dependencies-release.txt` holds the library with version 0.7.18. The audit's network scan covers Kestrel's own classes only, so it says nothing about the library.
+
+Then scan the library's classes for network references, once, from the jar that Gradle resolved:
+
+Run: `Add-Type -AssemblyName System.IO.Compression.FileSystem; $jar = Get-ChildItem "$env:USERPROFILE\.gradle\caches\modules-2\files-2.1\org.jetbrains\markdown-jvm\0.7.18" -Recurse -Filter 'markdown-jvm-0.7.18.jar' | Select-Object -First 1; $zip = [IO.Compression.ZipFile]::OpenRead($jar.FullName); $found = foreach ($entry in $zip.Entries | Where-Object { $_.FullName.EndsWith('.class') }) { $reader = New-Object IO.BinaryReader($entry.Open()); $text = [Text.Encoding]::GetEncoding(28591).GetString($reader.ReadBytes([int]$entry.Length)); $reader.Close(); [regex]::Matches($text, '(java/net|javax/net|android/net|okhttp3|java/nio/channels)/[A-Za-z]+') | ForEach-Object Value }; $zip.Dispose(); $found | Sort-Object -Unique`
+Expected: only `java/net/URI` and `java/net/URLEncoder`, which parse and encode a link's address and open nothing; any socket, URL connection, channel or HTTP class: stop and report it.
 
 - [ ] **Step 7: Commit**
 
 ```powershell
-git add gradle/libs.versions.toml app/build.gradle.kts audit/rules.txt THIRD_PARTY_NOTICES.md app/src/main/kotlin/dev/kestrel/app/conversation/markdown/MarkdownBlocks.kt app/src/main/kotlin/dev/kestrel/app/conversation/markdown/MarkdownViews.kt app/src/main/kotlin/dev/kestrel/app/conversation/VoiceChannel.kt app/src/test/kotlin/dev/kestrel/app/conversation/markdown/MarkdownBlocksTest.kt app/src/test/kotlin/dev/kestrel/app/conversation/VoiceChannelTest.kt
-git commit -m "feat(app): the model's Markdown parsed by JetBrains' parser into Kestrel's own blocks and drawn by its own composables, links to web addresses only, speech without the marks; audit rule and notice; :app +7 (plan 8B)" -m "Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>"
+git add gradle/libs.versions.toml app/build.gradle.kts audit/rules.txt THIRD_PARTY_NOTICES.md app/src/main/kotlin/dev/kestrel/app/conversation/markdown/MarkdownBlocks.kt app/src/main/kotlin/dev/kestrel/app/conversation/markdown/MarkdownViews.kt app/src/main/kotlin/dev/kestrel/app/conversation/VoiceChannel.kt app/src/main/kotlin/dev/kestrel/app/conversation/TextChannel.kt app/src/test/kotlin/dev/kestrel/app/conversation/markdown/MarkdownBlocksTest.kt app/src/test/kotlin/dev/kestrel/app/conversation/VoiceChannelTest.kt app/src/test/kotlin/dev/kestrel/app/conversation/TextChannelTest.kt
+git commit -m "feat(app): the model's Markdown parsed by JetBrains' parser into Kestrel's own blocks and drawn by its own composables, links to web addresses only, speech and the bar without the marks; audit rule and notice; :app +8 (plan 8B)" -m "Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>"
 ```
 
 ---
@@ -3530,19 +3726,19 @@ git commit -m "feat(app): the model's Markdown parsed by JetBrains' parser into 
 
 **Interfaces:**
 - Consumes: Task 1's `StepResult.words`, `RunChoice` and `CostUnit`; Task 3's summary fields; plan 8A's `EventSummary`, `EventDetails`, `TranscriptTexts`; `OwnerCard` (plan 7F).
-- Produces: `TranscriptItem` and its kinds (`Edge`, `Continued`, `Ended`, `OwnerWords`, `KestrelWords`, `Answer`, `Note`, `LeftOut`, `Checklist`, `RunHeading`, `Notice`, `Row`, `Decision`, `Block`, `Chunk`, `ModelText`, `Detail`, `Screenshot`, `Footer`, `Card`); `RowStatus`; `OwnerLine` and `ChecklistRow` (moved); `TranscriptSource`, `TranscriptPage(items, wanted, used, ticking)` and `TranscriptItems.of(source)`, `TranscriptItems.total(runs)`, `TranscriptItems.READING`; `TranscriptWords`; `Chunks.of(text)` with `Chunks.LINES` (40) and `Chunks.CHARS` (4,000); `ExpandedKeys` with `ExpandedKeys.MAX` (200) and `ExpandedKeys.Saver`.
+- Produces: `TranscriptItem` and its kinds (`Edge`, `Continued`, `Ended`, `OwnerWords`, `KestrelWords`, `Answer`, `Note`, `LeftOut`, `Checklist`, `RunHeading`, `Notice`, `Row`, `Decision`, `Block`, `Chunk`, `ModelText`, `Detail`, `Screenshot`, `Footer`, `Card`); `RowStatus`; `OwnerLine` and `ChecklistRow` (moved); `TranscriptSource`, `TranscriptPage(items, wanted, reads, cardShown)` with `TranscriptPage.seqs(keys)`, and `TranscriptItems.of(source)`, `TranscriptItems.total(runs)`, `TranscriptItems.READING`; `TranscriptWords`; `Chunks.of(text)` with `Chunks.LINES` (40) and `Chunks.CHARS` (4,000); `ExpandedKeys` with `ExpandedKeys.MAX` (200) and `ExpandedKeys.Saver`.
 
-Counts: `:app` JVM + 19 (1,041 after Task 5's 1,022: `TranscriptItemsTest` 14, `ChunksTest` 3, `ExpandedKeysTest` 2).
+Counts: `:app` JVM + 22 (1,046 after Task 5's 1,024: `TranscriptItemsTest` 17, `ChunksTest` 3, `ExpandedKeysTest` 2).
 
-Main spec 22.2.4: "The view model maps the events to a flat list of transcript items in a plain function (`TranscriptItems`), which JVM tests cover without Compose. Each item has a stable key built from the conversation's `seq` and, inside an expanded event, the block and the chunk (`seq/observation/3`)." `TranscriptItems.of` reads only plain values (`TranscriptSource`): the window of summaries that the pager holds (Task 7), the runs' starts and ends, the records, the expanded keys, the details that the cache holds, the open card and the clock's time, and gives the items with the details that its expanded rows still need (`wanted`) and whether a row waits for its model and counts seconds (`ticking`). Every text that the items show is a constant or a function of `TranscriptWords`, so the tests read the same words as the owner.
+Main spec 22.2.4: "The view model maps the events to a flat list of transcript items in a plain function (`TranscriptItems`), which JVM tests cover without Compose. Each item has a stable key built from the conversation's `seq` and, inside an expanded event, the block and the chunk (`seq/observation/3`)." `TranscriptItems.of` reads only plain values (`TranscriptSource`): the window of summaries that the pager holds (Task 7), the runs' starts and ends, the records, the expanded keys, the details that the cache holds and the open card, and gives the items with the details that its expanded rows still need (`wanted`), which events each expanded row reads (`reads`, by the row's key, so that the screen asks the cache for the rows that it shows), and whether the open card is among the items (`cardShown`). It reads no clock: a row that waits for its model carries when it was sent (`Row.waitingSince`), and the screen counts its seconds, so that the items are not built again each second. Every text that the items show is a constant or a function of `TranscriptWords`, so the tests read the same words as the owner.
 
 The rules, each in one place:
 
 - **A turn** is a command's events in their order. Its owner's request comes first; a run that is not the command's own agent run (a routine's, the agent's after a routine failed, a resumed one) has a heading; a step is one row per call of the model's reply, at the place of its request; Kestrel's lines, the owner's answers and Kestrel's messages to the model stand at their own places; a confirmation's decision stands at its own place, after the question and the answer; the checklist stands after the step that first set it, when the window holds the turn's start; the final answer, and right after it the footer when the turn has runs that ended.
-- **A step row** reads `<step> · <words of its result line> · <time> · <cost>` with its status: the time is the reply's latency and the action's time; the cost is the request's, on call 1 only; a reply with two calls has two rows, "Call 1 of 2" and "Call 2 of 2" (not run); a reply without a usable call is one row, "The model's reply had no usable call; asked again", with its request's cost; a request that got no response is a failed row; a request that waits shows "Waiting for the model · N s" while its run lives, and a call that has no result yet shows its tool and "running".
+- **A step row** reads `<step> · <words of its result line> · <time> · <cost>` with its status: the time is the reply's latency and the action's time; the cost is the request's, on call 1 only; a reply with two calls has two rows, "Call 1 of 2" and "Call 2 of 2" (not run); a reply without a usable call is one row, "The model's reply had no usable call; asked again", with its request's cost; a request that got no response is a failed row; a request that waits shows "Waiting for the model · N s" while its run lives (the screen counts the seconds from `waitingSince`), and a call that has no result yet shows its tool and "running".
 - **Folding:** 3 or more step rows in a row of one run whose single call reads the screen (`scroll`, `wait`, `back`, `look_closer`) and has ended fold into "Read the screen in N steps", which expands to them.
-- **Keys:** a step row is the seq of its step's first event, with its call's index (`412/0`); a fold is `fold/` and its first row's key; a block is its row's key, its word and its chunk's number (`412/0/observation/3`); a line is its seq; a record of a command before the conversation's first event is `record/<number>/…`; the edges, the continued and ended lines, the footers and the card have words of their own. Every key is unique in a list, across runs whose steps restart their numbers.
-- **Expanded rows** read their events' details through the cache: a detail that it does not hold yet is wanted and shows "Loading…"; one that the bound removed, that was too large, that cannot be read or is gone says so with plan 8A's sentences; an event that its own bound cut says how many characters it left out.
+- **Keys:** a step row is its step's own identity, its run and its request (`<run>/r3`; a routine's step, which has no request, its run and its call, `<run>/c<call>`), with its call's index (`<run>/r3/0`), so that it keeps its key, and its expanded state, whichever of its events the window holds; a fold is `fold/` and its first row's key; a block is its row's key, its word and its chunk's number (`<run>/r3/0/observation/3`); a line is its seq; a record of a command before the conversation's first event is `record/<number>/…`; the edges, the continued and ended lines, the footers and the card have words of their own. Every key is unique in a list, across runs whose steps restart their numbers.
+- **Expanded rows** read their events' details through the cache: a detail that it does not hold yet is wanted and shows "Loading…", and the page names the events that each expanded row reads (`reads`), so that the screen keeps the details of the rows that it shows; one that the bound removed, that was too large, that cannot be read or is gone says so with plan 8A's sentences; an event that its own bound cut says how many characters it left out.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -3713,7 +3909,6 @@ class TranscriptItemsTest {
         expanded: Set<String> = emptySet(),
         details: Map<Long, EventDetails> = emptyMap(),
         live: Boolean = false,
-        nowWall: Long = 1_000,
         atStart: Boolean = true,
         atEnd: Boolean = true,
         records: List<CommandRecord> = listOf(record(1)),
@@ -3724,7 +3919,7 @@ class TranscriptItemsTest {
         screenshots: (String, String) -> Boolean = { _, _ -> false },
     ) = TranscriptSource(
         events, atStart, atEnd, events.filter { it.kind == EventKind.RUN_STARTED || it.kind == EventKind.RUN_ENDED }, records, firstEventCommand,
-        continuedAtWall, endedAtWall, expanded, details, card, live, nowWall, ZoneId.of("Europe/Belgrade"), screenshots,
+        continuedAtWall, endedAtWall, expanded, details, card, live, ZoneId.of("Europe/Belgrade"), screenshots,
     )
 
     private fun items(source: TranscriptSource) = TranscriptItems.of(source).items
@@ -3760,7 +3955,7 @@ class TranscriptItemsTest {
 
         val row = items(source(events)).rows().single()
 
-        assertEquals("${request.seq}/0", row.key)
+        assertEquals("$run/r1/0", row.key)
         assertEquals(4, row.step)
         assertEquals("tapped \"Send\" (Button) → another screen.", row.text)
         assertEquals(RowStatus.DONE, row.status)
@@ -3779,7 +3974,7 @@ class TranscriptItemsTest {
         for (step in 2..4) events += listOf(sent(step, step), response(step, listOf("scroll")), result(step, step, "scroll", words = scroll))
         events += listOf(sent(5, 5), response(5, listOf("tap")), result(5, 5, "tap"))
         for (step in 6..7) events += listOf(sent(step, step), response(step, listOf("scroll")), result(step, step, "scroll", words = scroll))
-        val fold = "fold/${first.seq}/0"
+        val fold = "fold/$run/r1/0"
 
         val folded = items(source(events)).rows()
         val open = items(source(events, expanded = setOf(fold))).rows()
@@ -3831,22 +4026,65 @@ class TranscriptItemsTest {
         assertTrue((items.last() as TranscriptItem.Footer).text.endsWith(TranscriptWords.cost(CostUnit.CREDITS, 0.5 + 0.3, 0, estimated = false)))
     }
 
-    // Spec 22.2.4: while a step waits for its model, its row counts the seconds; while it acts, it names the action; a
-    // past conversation's row whose run never ended counts nothing.
+    // Spec 22.2.4: while a step waits for its model, its row says so with when it was sent, from which the screen counts
+    // its seconds; while it acts, it names the action; a past conversation's row whose run never ended counts nothing.
     @Test
-    fun aLiveStepWaitsForItsModelWithItsSecondsAndThenActs() {
+    fun aLiveStepWaitsForItsModelFromWhenItWasSentAndThenActs() {
         val waiting = listOf(request(), started(), sent(1, 1, at = 10_000))
         val acting = waiting + response(1, listOf("tap"))
 
-        val page = TranscriptItems.of(source(waiting, live = true, nowWall = 14_500))
-        val row = page.items.rows().single()
-        val running = items(source(acting, live = true, nowWall = 14_500)).rows().single()
+        val row = items(source(waiting, live = true)).rows().single()
+        val running = items(source(acting, live = true)).rows().single()
+        val past = items(source(waiting, live = false)).rows().single()
 
-        assertEquals(TranscriptWords.waiting(4), row.text)
-        assertEquals(RowStatus.WAITING, row.status)
-        assertTrue(page.ticking)
+        assertEquals(Triple(TranscriptWords.WAITING, RowStatus.WAITING, 10_000L), Triple(row.text, row.status, row.waitingSince))
         assertEquals("tap" to RowStatus.RUNNING, running.text to running.status)
-        assertEquals(RowStatus.CANCELLED, items(source(waiting, live = false)).rows().single().status)
+        assertEquals(RowStatus.CANCELLED to null, past.status to past.waitingSince)
+    }
+
+    // Plan 8B: a step row's key is its step's own, its run and its request, so that it keeps its key and its expanded
+    // state whichever of its events the window holds.
+    @Test
+    fun aStepRowKeepsItsKeyWhenItsRequestLeavesTheWindow() {
+        val request = sent(1, 1)
+        val reply = response(1, listOf("tap"))
+        val done = result(1, 1, "tap")
+        val row = "$run/r1/0"
+
+        val whole = items(source(listOf(request(), started(), request, reply, done), expanded = setOf(row))).rows().single()
+        val cut = items(source(listOf(reply, done), expanded = setOf(row), atStart = false)).rows().single()
+
+        assertEquals(row to row, whole.key to cut.key)
+        assertTrue(whole.expanded && cut.expanded)
+    }
+
+    // Spec 22.2.4: the page names the events that each open row reads, and an item inside a row reads its row's, so the
+    // screen asks the cache only for the rows that it shows.
+    @Test
+    fun thePageNamesTheEventsThatEachOpenRowReadsByTheRowsKey() {
+        val first = listOf(sent(1, 1), response(1, listOf("tap")), result(1, 1, "tap"))
+        val second = listOf(sent(2, 2), response(2, listOf("tap")), result(2, 2, "tap"))
+        val rows = setOf("$run/r1/0", "$run/r2/0")
+
+        val page = TranscriptItems.of(source(listOf(request(), started()) + first + second, expanded = rows))
+
+        assertEquals(first.map { it.seq }.toSet(), page.seqs(listOf("$run/r1/0/observation/0")))
+        assertEquals(second.map { it.seq }.toSet(), page.seqs(listOf("$run/r2/0")))
+        assertTrue(page.seqs(listOf("${first.first().seq}", TranscriptItems.EDGE_BEFORE)).isEmpty())
+    }
+
+    // Spec 22.2.4: the open card is the items' last while the window holds the conversation's end; otherwise the page says
+    // that it is not among them, and the screen pins it below the list.
+    @Test
+    fun theOpenCardIsTheLastItemOnlyWhileTheWindowHoldsTheEnd() {
+        val card = OwnerCard(4, "Which time?", listOf(CardChoice.Reply), question = 4, kind = QuestionKind.FREE)
+        val events = listOf(request(), started(), sent(1, 1))
+
+        val atEnd = TranscriptItems.of(source(events, card = card))
+        val reading = TranscriptItems.of(source(events, card = card, atEnd = false))
+
+        assertTrue(atEnd.cardShown && atEnd.items.last() == TranscriptItem.Card("card/4", card))
+        assertTrue(!reading.cardShown && reading.items.none { it is TranscriptItem.Card })
     }
 
     // Spec 22.2.1: a cancelled step, and a request that got no response, each say so.
@@ -3871,7 +4109,7 @@ class TranscriptItemsTest {
         val reply = response(1, listOf("tap"))
         val decided = event(EventKind.CALL_DECIDED, TurnSummary(request = 1, call = "call-1-3", tool = "tap", decision = DecisionKind.CONFIRM, answer = DecisionAnswer.YES))
         val done = result(1, 3, "tap")
-        val row = "${request.seq}/0"
+        val row = "$run/r1/0"
         val body = (1..100).joinToString("\n") { "[$it] Text \"Row $it\"" }
         val details = mapOf(
             request.seq to readable(TurnEvent.RequestSent(run, 1, 3, ModelRole.LIGHTWEIGHT, "gpt-6-luna", shrunk = listOf(0, 1, 2), leftOut = 2, name = "GPT-6 Luna")),
@@ -3911,7 +4149,7 @@ class TranscriptItemsTest {
         val reply = response(1, listOf("tap"))
         val done = result(1, 1, "tap")
         val events = listOf(request(), started(), request, reply, done)
-        val row = "${request.seq}/0"
+        val row = "$run/r1/0"
         val cut = TurnEvent.ResponseReceived(
             run, 1, 1_800, null, ThinkingKind.NONE, null, emptyList(), null, StopReason.TOOL_CALL, TokenUsage.NONE, 0.3, 0.003, costEstimated = false, hidden = false,
         )
@@ -3949,7 +4187,7 @@ class TranscriptItemsTest {
         val done = result(1, 1, "look_closer", words = "look_closer sent a screenshot.")
         val events = listOf(request(), started(), request, response(1, listOf("look_closer")), done)
         val details = mapOf(done.seq to readable(TurnEvent.ResultSent(run, "call-1-1", 1, 1, "look_closer", CallStatus.DONE, "Result (step 1): look_closer sent a screenshot.", null, true, 900)))
-        val row = "${request.seq}/0"
+        val row = "$run/r1/0"
 
         val live = items(source(events, expanded = setOf(row), details = details, screenshots = { r, c -> r == run && c == "call-1-1" }))
         val gone = items(source(events, expanded = setOf(row), details = details))
@@ -4104,7 +4342,8 @@ internal sealed interface TranscriptItem {
     /**
      * A row that expands (spec 22.2.1): a step, with its number, its words, its status, its time and its cost; the run's
      * input; Kestrel's message to the model; a fold of reading steps; a step's thinking. [nested] inside an expanded fold
-     * or row. [description] names it for TalkBack and Voice Access, with "expand" or "collapse".
+     * or row. [description] names it for TalkBack and Voice Access, with "expand" or "collapse". [waitingSince] is when a
+     * request that still waits for its model was sent, from which the screen counts its seconds.
      */
     data class Row(
         override val key: String,
@@ -4116,6 +4355,7 @@ internal sealed interface TranscriptItem {
         val seconds: Double? = null,
         val cost: String? = null,
         val nested: Boolean = false,
+        val waitingSince: Long? = null,
     ) : TranscriptItem {
         override fun toString(): String = "Row(key=$key, step=$step, status=$status, expanded=$expanded, nested=$nested)"
     }
@@ -4435,7 +4675,7 @@ import java.time.ZoneId
  * in their order, whether it holds the conversation's first ([atStart]) and newest ([atEnd]) events, every start and end of
  * its [runs], its [records], the command of its first event ([firstEventCommand]; null without events), where it was
  * continued and ended, the [expanded] keys, the [details] that the cache holds by `seq`, the open question's [card],
- * whether it is the open conversation, whose runs may still work ([live]), the clock's time ([nowWall]) and [zone], and
+ * whether it is the open conversation, whose runs may still work ([live]), the [zone], and
  * whether a run's screenshot is still in memory ([screenshots]). toString prints only counts.
  */
 internal class TranscriptSource(
@@ -4451,7 +4691,6 @@ internal class TranscriptSource(
     val details: Map<Long, EventDetails>,
     val card: OwnerCard?,
     val live: Boolean,
-    val nowWall: Long,
     val zone: ZoneId,
     val screenshots: (run: String, call: String) -> Boolean,
 ) {
@@ -4460,11 +4699,20 @@ internal class TranscriptSource(
 }
 
 /**
- * The items; the details that their expanded rows read ([used]), of which the cache does not hold yet those that are
- * [wanted]; and whether a row counts seconds ([ticking]).
+ * The items; the details that their expanded rows need and the cache does not hold yet ([wanted]); the events that each
+ * expanded row reads, by the row's key ([reads]); and whether the open card is the items' last ([cardShown]), which it is
+ * only while the window holds the conversation's end.
  */
-internal class TranscriptPage(val items: List<TranscriptItem>, val wanted: Set<Long>, val used: Set<Long>, val ticking: Boolean) {
-    override fun toString(): String = "TranscriptPage(items=${items.size}, wanted=${wanted.size}, used=${used.size}, ticking=$ticking)"
+internal class TranscriptPage(val items: List<TranscriptItem>, val wanted: Set<Long>, val reads: Map<String, Set<Long>>, val cardShown: Boolean) {
+    /**
+     * The events that the items of [keys] read: an item inside an expanded row reads its row's, which its key begins with
+     * (`<row>/observation/3`), so the screen asks the cache for the rows that it shows.
+     */
+    fun seqs(keys: Collection<String>): Set<Long> = keys.flatMapTo(HashSet()) { key ->
+        generateSequence(key) { it.substringBeforeLast('/', "").takeIf(String::isNotEmpty) }.firstNotNullOfOrNull(reads::get).orEmpty()
+    }
+
+    override fun toString(): String = "TranscriptPage(items=${items.size}, wanted=${wanted.size}, reads=${reads.size}, cardShown=$cardShown)"
 }
 
 /**
@@ -4539,9 +4787,10 @@ private class Builder(private val source: TranscriptSource) {
         class Items(val items: List<TranscriptItem>) : Piece
     }
 
-    // The events of one step: its request, its response or failure, and its calls' results in their order; [anchor] is the
-    // seq of its first event in the window, where its rows stand.
-    private class StepEvents(val run: String?, val anchor: Long) {
+    // The events of one step: its request, its response or failure, and its calls' results in their order; [key] is its
+    // own identity (`stepKey`), which its rows' keys begin with, and [anchor] the seq of its first event in the window,
+    // where its rows stand.
+    private class StepEvents(val run: String?, val key: String, val anchor: Long) {
         var sent: EventSummary? = null
         var response: EventSummary? = null
         var failed: EventSummary? = null
@@ -4550,8 +4799,7 @@ private class Builder(private val source: TranscriptSource) {
 
     private val pieces = mutableListOf<Piece>()
     private val wanted = mutableSetOf<Long>()
-    private val used = mutableSetOf<Long>()
-    private var ticking = false
+    private val reads = HashMap<String, MutableSet<Long>>()
     private val endedRuns: Set<String> = source.runs.filter { it.kind == EventKind.RUN_ENDED }.mapNotNull { it.runId }.toSet()
     private val units = TranscriptItems.units(source.runs)
     private val continuedBefore: Int? = source.continuedAtWall?.let { at -> source.records.firstOrNull { it.atWall >= at }?.number }
@@ -4577,7 +4825,7 @@ private class Builder(private val source: TranscriptSource) {
         } else {
             items += TranscriptItem.Edge(TranscriptItems.EDGE_AFTER)
         }
-        return TranscriptPage(items, wanted, used, ticking)
+        return TranscriptPage(items, wanted, reads, cardShown = source.atEnd && source.card != null)
     }
 
     private fun add(item: TranscriptItem) {
@@ -4593,7 +4841,7 @@ private class Builder(private val source: TranscriptSource) {
             val summary = event.summary ?: continue
             if (event.kind == EventKind.CALL_DECIDED) summary.call?.let { decisions["${event.runId}/$it"] = event }
             val key = stepKey(event, summary) ?: continue
-            val step = steps.getOrPut(key) { StepEvents(event.runId, event.seq) }
+            val step = steps.getOrPut(key) { StepEvents(event.runId, key, event.seq) }
             when (event.kind) {
                 EventKind.REQUEST_SENT -> step.sent = event
                 EventKind.RESPONSE_RECEIVED -> step.response = event
@@ -4697,12 +4945,8 @@ private class Builder(private val source: TranscriptSource) {
         when {
             response == null && failed != null ->
                 addStep(step, 0, 0, number, TranscriptWords.requestFailed(failed.summary?.failure), RowStatus.FAILED, null, null, null)
-            response == null && sent != null -> {
-                val seconds = if (live) (source.nowWall - sent.atWall).coerceAtLeast(0) / 1_000.0 else null
-                if (live) ticking = true
-                val text = seconds?.let { TranscriptWords.waiting(it.toLong()) } ?: TranscriptWords.WAITING
-                addStep(step, 0, 0, number, text, if (live) RowStatus.WAITING else RowStatus.CANCELLED, seconds, null, null)
-            }
+            response == null && sent != null ->
+                addStep(step, 0, 0, number, TranscriptWords.WAITING, if (live) RowStatus.WAITING else RowStatus.CANCELLED, null, null, null, sent.atWall.takeIf { live })
             response == null -> step.results.forEachIndexed { index, result ->
                 addStep(step, index, step.results.size, number, words(result), status(result), seconds(null, result), null, result)
             }
@@ -4727,10 +4971,13 @@ private class Builder(private val source: TranscriptSource) {
         }
     }
 
-    private fun addStep(step: StepEvents, index: Int, count: Int, number: Int?, text: String, status: RowStatus, seconds: Double?, cost: String?, result: EventSummary?) {
-        val key = "${step.anchor}/$index"
+    private fun addStep(
+        step: StepEvents, index: Int, count: Int, number: Int?, text: String, status: RowStatus, seconds: Double?, cost: String?, result: EventSummary?,
+        waitingSince: Long? = null,
+    ) {
+        val key = "${step.key}/$index"
         val open = key in source.expanded
-        val row = TranscriptItem.Row(key, text, open, TranscriptWords.described(number, text, status, open), number, status, seconds, cost)
+        val row = TranscriptItem.Row(key, text, open, TranscriptWords.described(number, text, status, open), number, status, seconds, cost, waitingSince = waitingSince)
         val tool = step.response?.summary?.tools?.getOrNull(index) ?: result?.summary?.tool
         val foldable = count == 1 && tool in TranscriptItems.READING && status != RowStatus.RUNNING && status != RowStatus.WAITING
         pieces += Piece.Step(row, if (open) expansion(key, step, index, count, result) else emptyList(), step.run, foldable)
@@ -4832,7 +5079,8 @@ private class Builder(private val source: TranscriptSource) {
     // The run's event of [event] from the cache: null with "Loading…" while the cache does not hold it, which makes it
     // wanted; a bound's or a read's sentence when the details are not whole.
     private fun read(event: EventSummary, key: String, out: MutableList<TranscriptItem>): TurnEvent? {
-        used += event.seq
+        // [key] is `<row>/<what>`: the row reads this event while it is open.
+        reads.getOrPut(key.substringBeforeLast('/')) { mutableSetOf() } += event.seq
         val details = source.details[event.seq]
         if (details == null) {
             wanted += event.seq
@@ -4957,11 +5205,11 @@ git commit -m "feat(app): the transcript's items in one plain function: turns, r
 
 **Interfaces:**
 - Consumes: Task 3's `TranscriptStore.before`, `runs` and `appended`; plan 8A's `TranscriptStore.page` and `details`.
-- Produces: `TranscriptWindow(events, atStart, atEnd, runs, firstEventCommand, loaded)`; `TranscriptReads` and `transcriptReads(store, conversation)`; `TranscriptPager(reads, scope, background)` with `window`, `start()`, `nearStart()`, `nearEnd()`, `MAX_EVENTS` (500); `DetailsCache(read, scope, background)` with `details`, `want(seqs)`, `MAX_EVENTS` (16) and `MAX_TEXT_BYTES` (4 MB).
+- Produces: `TranscriptWindow(events, atStart, atEnd, runs, firstEventCommand, loaded)`; `TranscriptReads` and `transcriptReads(store, conversation)`; `TranscriptPager(reads, scope, background)` with `window`, `start()`, `nearStart()`, `nearEnd()`, `MAX_EVENTS` (500); `DetailsCache(read, scope, background)` with `details`, `show(seqs)`, `MAX_EVENTS` (16) and `MAX_TEXT_BYTES` (4 MB).
 
-Counts: `:app` JVM + 8 (1,049 after Task 6's 1,041: `TranscriptPagerTest` 5, `DetailsCacheTest` 3).
+Counts: `:app` JVM + 9 (1,055 after Task 6's 1,046: `TranscriptPagerTest` 5, `DetailsCacheTest` 4).
 
-Main spec 22.2.4: the list reads the summaries in pages of 100 events by `seq`, so that a goal of 2,000 steps does not load all its rows, and the open command's newest events come from memory as they arrive; a collapsed row draws only its summary, and its details are read, decrypted and inflated only when the owner expands it, off the main thread, through a cache of at most 16 events or 4 MB of text, the least recently used going first. The pager is the window (see "Changes to the design"): it opens at the newest page, holds at most 5 pages, loads the page before or after it when the list nears an edge, drops the page at the other edge, and joins the newest events that the store gives from memory while the window holds the conversation's end; while the owner reads older pages, the newest wait in the store, and only the runs' starts and ends, which the footers and the total read, follow them. One lock orders every change of the window, so that an arrival and a page never interleave.
+Main spec 22.2.4: the list reads the summaries in pages of 100 events by `seq`, so that a goal of 2,000 steps does not load all its rows, and the open command's newest events come from memory as they arrive; a collapsed row draws only its summary, and its details are read, decrypted and inflated only when the owner expands it, off the main thread, through a cache of at most 16 events or 4 MB of text, the least recently used going first. The screen tells the cache which events the rows on the screen read (`show`), and the cache never lets those go: the bound takes the least recently used of the others, so that a row on the screen never waits on "Loading…" for details that the bound took while more than 16 events are open. The pager is the window (see "Changes to the design"): it opens at the newest page, holds at most 5 pages, loads the page before or after it when the list nears an edge, drops the page at the other edge, and joins the newest events that the store gives from memory while the window holds the conversation's end; while the owner reads older pages, the newest wait in the store, and only the runs' starts and ends, which the footers and the total read, follow them. One lock orders every change of the window, so that an arrival and a page never interleave.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -5123,8 +5371,8 @@ class DetailsCacheTest {
 
     private fun TestScope.cache(read: suspend (Long) -> EventDetails) = DetailsCache(read, backgroundScope, StandardTestDispatcher(testScheduler))
 
-    private fun TestScope.want(cache: DetailsCache, vararg seqs: Long) {
-        cache.want(seqs.toSet())
+    private fun TestScope.show(cache: DetailsCache, vararg seqs: Long) {
+        cache.show(seqs.toSet())
         testScheduler.advanceUntilIdle()
     }
 
@@ -5134,10 +5382,10 @@ class DetailsCacheTest {
         val asked = mutableListOf<Long>()
         val cache = cache { seq -> line(10).also { asked += seq } }
 
-        cache.want(setOf(1L, 2L))
+        cache.show(setOf(1L, 2L))
         val before = asked.toList()
         testScheduler.advanceUntilIdle()
-        want(cache, 1L, 2L)
+        show(cache, 1L, 2L)
 
         assertTrue(before.isEmpty())
         assertEquals(listOf(1L, 2L), asked.sorted())
@@ -5149,9 +5397,9 @@ class DetailsCacheTest {
     fun atMost16EventsAreKeptTheLeastRecentlyUsedGoingFirst() = runTest {
         val cache = cache { line(10) }
 
-        want(cache, *(1L..16L).toList().toLongArray())
-        want(cache, 1L)
-        want(cache, 17L)
+        show(cache, *(1L..16L).toList().toLongArray())
+        show(cache, 1L)
+        show(cache, 17L)
 
         val kept = cache.details.value.keys
         assertEquals(DetailsCache.MAX_EVENTS, kept.size)
@@ -5164,10 +5412,30 @@ class DetailsCacheTest {
     fun atMost4MegabytesOfTextAreKept() = runTest {
         val cache = cache { line(DetailsCache.MAX_TEXT_BYTES / 6) }
 
-        want(cache, 1L, 2L, 3L)
-        want(cache, 4L)
+        show(cache, 1L, 2L, 3L)
+        show(cache, 4L)
 
         assertEquals(setOf(2L, 3L, 4L), cache.details.value.keys)
+    }
+
+    // Plan 8B: the rows on the screen keep their details beyond the bound, so none of them waits on "Loading…" for ever;
+    // once they leave the screen, the bound takes the least recently used of them.
+    @Test
+    fun theRowsOnTheScreenKeepTheirDetailsBeyondTheBound() = runTest {
+        val asked = mutableListOf<Long>()
+        val cache = cache { seq -> line(10).also { asked += seq } }
+
+        show(cache, *(1L..20L).toList().toLongArray())
+        show(cache, *(1L..20L).toList().toLongArray())
+
+        assertEquals((1L..20L).toSet(), cache.details.value.keys)
+        assertEquals((1L..20L).toList(), asked.sorted())
+
+        show(cache, 21L, 22L)
+
+        val kept = cache.details.value.keys
+        assertEquals(DetailsCache.MAX_EVENTS, kept.size)
+        assertTrue(21L in kept && 22L in kept)
     }
 }
 ```
@@ -5374,9 +5642,10 @@ import kotlinx.coroutines.launch
 
 /**
  * The details of a transcript's expanded rows (spec 22.2.4; plan 8B): [read] reads, decrypts and inflates an event's
- * details only when an expanded row wants them, on [background], never on the caller's thread, and the cache keeps at most
- * [MAX_EVENTS] events or [MAX_TEXT_BYTES] of their text, the least recently used going first. [details] is what the items
- * read. Any thread may call [want].
+ * details only when an expanded row on the screen reads them, on [background], never on the caller's thread, and the
+ * cache keeps at most [MAX_EVENTS] events or [MAX_TEXT_BYTES] of their text, the least recently used going first, except
+ * the details of the rows on the screen, which it keeps while they are there. [details] is what the items read. Any thread
+ * may call [show].
  */
 internal class DetailsCache(
     private val read: suspend (Long) -> EventDetails,
@@ -5390,15 +5659,21 @@ internal class DetailsCache(
     // In the order of their use, the least recently used first.
     private val entries = LinkedHashMap<Long, Entry>(MAX_EVENTS, LOAD_FACTOR, true)
     private val loading = mutableSetOf<Long>()
+    private var shown = emptySet<Long>()
     private var bytes = 0L
     private val state = MutableStateFlow<Map<Long, EventDetails>>(emptyMap())
 
     val details: StateFlow<Map<Long, EventDetails>> = state.asStateFlow()
 
-    /** The rows that the items drew use [seqs]: those that the cache holds are used now, and the others are read. */
-    fun want(seqs: Set<Long>) {
+    /**
+     * The rows on the screen read [seqs]: those that the cache holds are used now and kept while they are on the screen,
+     * and the others are read.
+     */
+    fun show(seqs: Set<Long>) {
         val missing = synchronized(lock) {
+            shown = seqs
             seqs.forEach { entries[it] }
+            trim()
             seqs.filter { it !in entries && loading.add(it) }
         }
         for (seq in missing) {
@@ -5417,8 +5692,13 @@ internal class DetailsCache(
         entries.remove(seq)?.let { bytes -= it.bytes }
         entries[seq] = entry
         bytes += entry.bytes
+        trim()
+    }
+
+    // The bound takes the least recently used of the details that no row on the screen reads.
+    private fun trim() {
         while (entries.size > MAX_EVENTS || bytes > MAX_TEXT_BYTES) {
-            val eldest = entries.entries.first()
+            val eldest = entries.entries.firstOrNull { it.key !in shown } ?: break
             bytes -= eldest.value.bytes
             entries.remove(eldest.key)
         }
@@ -5458,13 +5738,13 @@ internal class DetailsCache(
 - [ ] **Step 4: Run the tests**
 
 Run: `scripts\gradle.ps1 :app:testDebugUnitTest`
-Expected: BUILD SUCCESSFUL; `:app` + 8 tests, none failed.
+Expected: BUILD SUCCESSFUL; `:app` + 9 tests, none failed.
 
 - [ ] **Step 5: Commit**
 
 ```powershell
 git add app/src/main/kotlin/dev/kestrel/app/conversation/screen/TranscriptPager.kt app/src/main/kotlin/dev/kestrel/app/conversation/screen/DetailsCache.kt app/src/test/kotlin/dev/kestrel/app/conversation/screen/TranscriptPagerTest.kt app/src/test/kotlin/dev/kestrel/app/conversation/screen/DetailsCacheTest.kt
-git commit -m "feat(app): the transcript's window of at most 5 pages with the newest events from memory, and the cache of at most 16 events or 4 MB of expanded details; :app +8 (plan 8B)" -m "Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>"
+git commit -m "feat(app): the transcript's window of at most 5 pages with the newest events from memory, and the cache of at most 16 events or 4 MB of expanded details that keeps the rows on the screen; :app +9 (plan 8B)" -m "Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>"
 ```
 
 ---
@@ -5472,18 +5752,18 @@ git commit -m "feat(app): the transcript's window of at most 5 pages with the ne
 ### Task 8: The screen
 
 **Files:**
-- Create: `app/src/main/kotlin/dev/kestrel/app/conversation/screen/OpenTranscript.kt`, `screen/SensitiveClip.kt`, `screen/ModelPicker.kt`, `app/src/main/kotlin/dev/kestrel/app/settings/ModelBriefing.kt`, `app/src/test/kotlin/dev/kestrel/app/settings/ModelBriefingTest.kt`
+- Create: `app/src/main/kotlin/dev/kestrel/app/conversation/screen/OpenTranscript.kt`, `screen/SensitiveClip.kt`, `screen/ModelPicker.kt`, `screen/EdgeWatch.kt`, `app/src/main/kotlin/dev/kestrel/app/settings/ModelBriefing.kt`, `app/src/test/kotlin/dev/kestrel/app/settings/ModelBriefingTest.kt`, `app/src/test/kotlin/dev/kestrel/app/conversation/screen/EdgeWatchTest.kt`
 - Modify: `app/src/main/kotlin/dev/kestrel/app/conversation/screen/ConversationActivity.kt`, `screen/ConversationApp.kt`, `screen/ConversationScreenRules.kt`, `screen/ConversationScreenViewModel.kt`, `screen/ConversationViews.kt`, `screen/PastConversations.kt`, `screen/PastViews.kt`, `screen/ScreenGuard.kt`, `screen/TranscriptViews.kt`, `app/src/main/kotlin/dev/kestrel/app/settings/AboutPage.kt`, `settings/SettingsApp.kt`, `app/src/main/res/values/strings_conversation.xml`, `app/src/main/res/values/strings.xml`
 - Delete: `app/src/main/kotlin/dev/kestrel/app/conversation/screen/Transcript.kt`, `app/src/test/kotlin/dev/kestrel/app/conversation/screen/TranscriptTest.kt`
 - Test: `app/src/test/kotlin/dev/kestrel/app/conversation/screen/ConversationScreenRulesTest.kt`, `screen/TranscriptItemsTest.kt`, `app/src/androidTest/kotlin/dev/kestrel/app/conversation/screen/ConversationViewsTest.kt` (rewritten)
 
 **Interfaces:**
 - Consumes: Tasks 1 to 7.
-- Produces: `ScreenState.shown` and `ScreenUi(shown, records, continuedAtWall, endedAtWall, goal, stopAndNew, card, model)`; `OpenTranscript(id, store, parent)` with `pager`, `cache` and `close()`; `ConversationScreenViewModel.transcript`, `openTranscript(id)`, `pickerChoices`, `loadPicker()`, `chooseModel(choice)`, `screenshot(run, call)` and `nowWall`; `ConversationActions.chooseModel` and `openPicker`; `TranscriptActions`, `TranscriptHost`, `TranscriptList(items, zone, actions, cardRow, modifier)`, `TranscriptPane(…)`, `TRANSCRIPT_TAG`, `itemTag(key)`, `copyTag(key)`; `ModelPicker(current, choices, onOpen, onChoose)`, `MODEL_PICKER_TAG`, `modelTag(choice)`; `SensitiveClip.copy(context, text)`; `ScreenGuard.secure(window)`; `PastTranscript(id, date, records, continuedAtWall, endedAtWall)`; `ModelBriefing.text(marked)` and `ModelBriefingPage`.
+- Produces: `ScreenState.shown` and `ScreenUi(shown, records, continuedAtWall, endedAtWall, goal, stopAndNew, card, model)`; `OpenTranscript(id, store, parent)` with `pager`, `cache` and `close()`; `ConversationScreenViewModel.transcript`, `openTranscript(id)`, `pickerChoices`, `loadPicker()`, `chooseModel(choice)`, `screenshot(run, call)` and `nowWall`; `ConversationActions.chooseModel` and `openPicker`; `TranscriptActions`, `TranscriptHost`, `TranscriptList(items, zone, actions, cardRow, modifier)`, `TranscriptPane(…)`, `EdgeWatch`, `ListView` and `WindowEdge`, `TRANSCRIPT_TAG`, `itemTag(key)`, `copyTag(key)`; `ModelPicker(current, choices, onOpen, onChoose)`, `MODEL_PICKER_TAG`, `modelTag(choice)`; `SensitiveClip.copy(context, text)`; `ScreenGuard.secure(window)`; `PastTranscript(id, date, records, continuedAtWall, endedAtWall)`; `ModelBriefing.text(marked)` and `ModelBriefingPage`.
 
-Counts: `:app` JVM − 1 (1,048 after Task 7's 1,049: `TranscriptTest` 3 deleted, `TranscriptItemsTest` 14 + 1, `ModelBriefingTest` 1, `ConversationScreenRulesTest` 9 as before); `:app` device + 2 (541 with AD₀ = 539: `ConversationViewsTest` 8 + 2).
+Counts: `:app` JVM + 1 (1,056 after Task 7's 1,055: `TranscriptTest` 3 deleted, `TranscriptItemsTest` 17 + 1, `ModelBriefingTest` 1, `EdgeWatchTest` 2, `ConversationScreenRulesTest` 9 as before); `:app` device + 3 (542 with AD₀ = 539: `ConversationViewsTest` 8 + 3).
 
-The conversation screen draws the open conversation's transcript from its events (main spec 22.2.1 and 22.2.4), and a past conversation's page draws its own the same way, read-only: one `TranscriptPane` over one `OpenTranscript`, the window of pages and the cache of details of one conversation in a scope of their own. The view model keeps the open conversation's, so that a rotation keeps its pages and its cache; a past conversation's page opens its own and closes it when it goes. The screen's state names the conversation whose transcript it shows (`shown`): the open one, or the one that has just ended, until the next one opens. The expanded keys are `rememberSaveable`, at most 200. The open question's card is the list's last item, inline (see "Changes to the design" for a confirmation). The top bar holds the model picker, with the conversation's choice, and the conversation's total. The window sets `FLAG_SECURE` before its content, and every dialog and menu of the screen inherits it (Compose's `SecureFlagPolicy.Inherit`). Copy marks its clip sensitive. A link asks first. The About page shows "What Kestrel tells the model": the system prompt that the datamarking switch chooses and the tools, the same for every request (main spec 22.2.1, item 2). `Transcript.kt`, whose records-only lines `TranscriptItems` replaces, goes with its last caller.
+The conversation screen draws the open conversation's transcript from its events (main spec 22.2.1 and 22.2.4), and a past conversation's page draws its own the same way, read-only: one `TranscriptPane` over one `OpenTranscript`, the window of pages and the cache of details of one conversation in a scope of their own. The view model keeps the open conversation's, so that a rotation keeps its pages and its cache; a past conversation's page opens its own and closes it when it goes. The screen's state names the conversation whose transcript it shows (`shown`): the open one, or the one that has just ended, until the next one opens. The expanded keys are `rememberSaveable`, at most 200. The items are built off the main thread, and the list tells the cache which rows are on the screen, whose details it keeps. The owner's scroll near an edge of the window asks for one page there, once per approach (`EdgeWatch`), and a page that comes before the window keeps the item that he was reading in sight, so that the edge never loads the pages before it in a cascade. The open question's card is the list's last item, inline (see "Changes to the design" for a confirmation), while the window holds the conversation's end; otherwise, and while the first page loads, it stands below the list, so that a question that waits is always in sight while the screen is in front. The top bar holds the model picker, with the conversation's choice, and the conversation's total. The window sets `FLAG_SECURE` before its content, and every dialog and menu of the screen inherits it (Compose's `SecureFlagPolicy.Inherit`). Copy marks its clip sensitive. A link asks first. The About page shows "What Kestrel tells the model": the system prompt that the datamarking switch chooses and the tools, the same for every request (main spec 22.2.1, item 2). `Transcript.kt`, whose records-only lines `TranscriptItems` replaces, goes with its last caller.
 
 - [ ] **Step 1: Change the JVM tests**
 
@@ -5578,6 +5858,47 @@ with:
 
 Delete `app/src/test/kotlin/dev/kestrel/app/conversation/screen/TranscriptTest.kt`.
 
+Create `app/src/test/kotlin/dev/kestrel/app/conversation/screen/EdgeWatchTest.kt`:
+
+```kotlin
+package dev.kestrel.app.conversation.screen
+
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+/** When the owner's scroll asks for a page of the transcript's window (spec 22.2.4; plan 8B). */
+class EdgeWatchTest {
+    // Reaching the top asks once; the page that came keeps the item in sight, far from the edge, so nothing more is asked
+    // until the owner scrolls up to the edge again.
+    @Test
+    fun theEdgeBeforeAsksOncePerApproach() {
+        val watch = EdgeWatch()
+
+        val seen = listOf(
+            ListView(10, 20, 100), ListView(2, 12, 100), ListView(1, 11, 100), ListView(0, 10, 100),
+            ListView(101, 111, 200), ListView(3, 13, 200),
+        ).map { watch.seen(it, before = true, after = false) }
+
+        assertEquals(listOf(null, WindowEdge.START, null, null, null, WindowEdge.START), seen)
+        // A list opens at its top before it follows its newest item, which asks nothing; one that shows all its items asks.
+        assertEquals(null, EdgeWatch().seen(ListView(0, 10, 100), before = true, after = false))
+        assertEquals(WindowEdge.START, EdgeWatch().seen(ListView(0, 5, 6), before = true, after = false))
+    }
+
+    // The end asks once per approach too, and a list without edges asks nothing.
+    @Test
+    fun theEdgeAfterAsksOncePerApproachAndAWindowWithoutEdgesAsksNothing() {
+        val watch = EdgeWatch()
+
+        val seen = listOf(ListView(80, 97, 100), ListView(81, 98, 100), ListView(80, 97, 200), ListView(180, 197, 200))
+            .map { watch.seen(it, before = false, after = true) }
+
+        assertEquals(listOf(WindowEdge.END, null, null, WindowEdge.END), seen)
+        assertEquals(null, EdgeWatch().seen(ListView(0, 5, 6), before = false, after = false))
+    }
+}
+```
+
 Create `app/src/test/kotlin/dev/kestrel/app/settings/ModelBriefingTest.kt`:
 
 ```kotlin
@@ -5614,12 +5935,14 @@ package dev.kestrel.app.conversation.screen
 import androidx.activity.ComponentActivity
 import androidx.annotation.StringRes
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -5635,6 +5958,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextInput
 import dev.kestrel.agent.goal.ItemState
 import dev.kestrel.agent.port.ModelChoice
@@ -5686,6 +6010,8 @@ class ConversationViewsTest {
         nearStart = {},
         nearEnd = {},
         screenshot = { _, _ -> null },
+        shown = {},
+        nowWall = { 0L },
     )
 
     private fun text(@StringRes id: Int, vararg args: Any): String = compose.activity.getString(id, *args)
@@ -5760,6 +6086,32 @@ class ConversationViewsTest {
         compose.onNodeWithTag(copyTag("12/0/observation")).performClick()
 
         assertEquals(listOf("toggle 12/0", "copy ${"Observation 2\n[1] Button \"Send\"".length}"), done)
+    }
+
+    // Spec 22.2.4: the owner's scroll to the top asks for one page before the window, and the item that he was reading
+    // stays in sight, so that the edge, which keeps its key at the top, asks for no more pages by itself.
+    @Test
+    fun aScrollToTheTopAsksForOnePageAndKeepsTheItemInSight() {
+        fun notes(range: IntRange) = range.map { TranscriptItem.Note("note/$it", "Note $it") }
+        val edge = TranscriptItem.Edge(TranscriptItems.EDGE_BEFORE)
+        val items = mutableStateOf(listOf(edge) + notes(100..139))
+        var asked = 0
+        val paging = TranscriptActions(
+            toggle = {}, copy = {}, openLink = {},
+            nearStart = {
+                asked++
+                items.value = listOf(edge) + notes(0..139)
+            },
+            nearEnd = {}, screenshot = { _, _ -> null }, shown = {}, nowWall = { 0L },
+        )
+        compose.setContent { MaterialTheme { TranscriptList(items.value, zone, paging, {}, Modifier.fillMaxSize()) } }
+
+        compose.onNodeWithTag(TRANSCRIPT_TAG).performScrollToIndex(0)
+        compose.waitUntil(5_000) { asked == 1 && compose.onAllNodesWithText("Note 0").fetchSemanticsNodes().isEmpty() }
+        compose.waitForIdle()
+
+        compose.onNodeWithText("Note 100").assertIsDisplayed()
+        assertEquals(1, asked)
     }
 
     // Spec 22.2.6: the top bar's picker shows the conversation's choice and offers Auto and each profile's models.
@@ -6411,12 +6763,13 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
@@ -6438,6 +6791,7 @@ import dev.kestrel.conversation.model.CommandRecord
 import dev.kestrel.conversation.model.InputChannel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.ZoneId
@@ -6455,7 +6809,8 @@ internal fun copyTag(key: String): String = "copy-$key"
 
 /**
  * What the transcript's items do (plan 8B): expand or collapse a row by its key, copy a block's text, open a link that the
- * owner confirmed, load the page before or after the window, and read a live screenshot's bytes.
+ * owner confirmed, load the page before or after the window, read a live screenshot's bytes, say which items are on the
+ * screen ([shown], whose rows' details the cache keeps), and read the wall clock from which a waiting row counts.
  */
 internal class TranscriptActions(
     val toggle: (String) -> Unit,
@@ -6464,6 +6819,8 @@ internal class TranscriptActions(
     val nearStart: () -> Unit,
     val nearEnd: () -> Unit,
     val screenshot: (run: String, call: String) -> ByteArray?,
+    val shown: (List<String>) -> Unit,
+    val nowWall: () -> Long,
 )
 
 /**
@@ -6478,9 +6835,10 @@ internal class TranscriptHost(
 
 /**
  * One conversation's transcript (spec 22.2.4; plan 8B): the items of [open]'s window of pages and cache of details, with
- * the conversation's [records], where it was continued and ended, and the open question's [card]. It asks the cache for
- * the details that its expanded rows read, counts the seconds while a row waits for its model, and keeps the expanded
- * keys with `rememberSaveable`, at most [ExpandedKeys.MAX]. [live] for the open conversation, whose runs may still work.
+ * the conversation's [records], where it was continued and ended, and the open question's [card]. A question that waits
+ * is always in sight while the screen is in front: it is the list's last item while the window holds the conversation's
+ * end, and below the list otherwise, also while the first page loads. [live] for the open conversation, whose runs may
+ * still work.
  */
 @Composable
 internal fun TranscriptPane(
@@ -6496,54 +6854,116 @@ internal fun TranscriptPane(
     cardRow: @Composable (OwnerCard) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    if (open == null) {
-        val items = listOfNotNull(card?.let { TranscriptItem.Card("card/${it.key}", it) })
-        TranscriptList(items, zone, TranscriptActions({}, host.copy, host.openLink, {}, {}, host.screenshot), cardRow, modifier)
-        return
+    Column(modifier) {
+        val listed = Modifier.weight(1f).fillMaxWidth()
+        val inline = if (open == null) {
+            val items = listOfNotNull(card?.let { TranscriptItem.Card("card/${it.key}", it) })
+            TranscriptList(items, zone, TranscriptActions({}, host.copy, host.openLink, {}, {}, host.screenshot, {}, nowWall), cardRow, listed)
+            true
+        } else {
+            OpenTranscriptList(open, records, continuedAtWall, endedAtWall, card, live, zone, nowWall, host, cardRow, listed)
+        }
+        if (!inline) card?.let { cardRow(it) }
     }
+}
+
+/**
+ * The list of [open]'s items, which are built off the main thread, where an expanded block of 256 KB is cut into chunks;
+ * the expanded keys are kept with `rememberSaveable`, at most [ExpandedKeys.MAX]. It tells the cache which rows are on the
+ * screen, and returns whether the open card is among its items.
+ */
+@Composable
+private fun OpenTranscriptList(
+    open: OpenTranscript,
+    records: List<CommandRecord>,
+    continuedAtWall: Long?,
+    endedAtWall: Long?,
+    card: OwnerCard?,
+    live: Boolean,
+    zone: ZoneId,
+    nowWall: () -> Long,
+    host: TranscriptHost,
+    cardRow: @Composable (OwnerCard) -> Unit,
+    modifier: Modifier,
+): Boolean {
     val window by open.pager.window.collectAsState()
     val details by open.cache.details.collectAsState()
     var expanded by rememberSaveable(open.id.value, stateSaver = ExpandedKeys.Saver) { mutableStateOf(ExpandedKeys()) }
-    var now by remember { mutableLongStateOf(nowWall()) }
-    val page = remember(window, details, expanded, records, continuedAtWall, endedAtWall, card, live, now, zone) {
-        TranscriptItems.of(
-            TranscriptSource(
-                window.events, window.atStart, window.atEnd, window.runs, records, window.firstEventCommand, continuedAtWall, endedAtWall,
-                expanded.keys.toSet(), details, card, live, now, zone, { run, call -> host.screenshot(run, call) != null },
-            ),
+    val built by produceState<TranscriptPage?>(null, window, details, expanded, records, continuedAtWall, endedAtWall, card, live, zone) {
+        val source = TranscriptSource(
+            window.events, window.atStart, window.atEnd, window.runs, records, window.firstEventCommand, continuedAtWall, endedAtWall,
+            expanded.keys.toSet(), details, card, live, zone, { run, call -> host.screenshot(run, call) != null },
         )
+        value = withContext(Dispatchers.Default) { TranscriptItems.of(source) }
     }
-    LaunchedEffect(page.used) { if (page.used.isNotEmpty()) open.cache.want(page.used) }
-    // Spec 22.2.4: while a row waits for its model, its seconds count on.
-    LaunchedEffect(page.ticking) {
-        while (page.ticking) {
-            delay(TICK_MILLIS)
-            now = nowWall()
-        }
-    }
-    if (!window.loaded) {
+    val page = built
+    if (!window.loaded || page == null) {
         Box(modifier, contentAlignment = Alignment.Center) { Text(TranscriptWords.LOADING, style = MaterialTheme.typography.bodyMedium) }
-        return
+        return false
     }
-    val actions = TranscriptActions({ key -> expanded = expanded.toggled(key) }, host.copy, host.openLink, open.pager::nearStart, open.pager::nearEnd, host.screenshot)
+    val actions = TranscriptActions(
+        toggle = { key -> expanded = expanded.toggled(key) },
+        copy = host.copy,
+        openLink = host.openLink,
+        nearStart = open.pager::nearStart,
+        nearEnd = open.pager::nearEnd,
+        screenshot = host.screenshot,
+        shown = { keys -> open.cache.show(page.seqs(keys)) },
+        nowWall = nowWall,
+    )
     TranscriptList(page.items, zone, actions, cardRow, modifier)
+    return page.cardShown
 }
 
 /**
  * The transcript's items in one lazy list (spec 22.2.4; plan 8B), each by its stable key, so that an item keeps its place
  * and its state while new items arrive and pages come and go. The list follows the newest item while the owner is at its
- * end. A link asks "Open <address> in your browser?" first, and only the owner's "Open" opens it (spec 22.2.5). Without
- * items it says what the screen is for.
+ * end. The owner's scroll near an edge of the window asks for one page there ([EdgeWatch]), and a page that comes before
+ * the window keeps the item that he was reading in sight. A link asks "Open <address> in your browser?" first, and only
+ * the owner's "Open" opens it (spec 22.2.5). Without items it says what the screen is for.
  */
 @Composable
 internal fun TranscriptList(items: List<TranscriptItem>, zone: ZoneId, actions: TranscriptActions, cardRow: @Composable (OwnerCard) -> Unit, modifier: Modifier = Modifier) {
     val list = rememberLazyListState()
     var asking by rememberSaveable { mutableStateOf<String?>(null) }
+    val current by rememberUpdatedState(items)
+    val acts by rememberUpdatedState(actions)
     // Read in the layout before these items: whether the owner was at the list's end when they came.
     val atEnd by remember { derivedStateOf { list.layoutInfo.visibleItemsInfo.lastOrNull()?.let { it.index >= list.layoutInfo.totalItemsCount - 1 } ?: true } }
     val following = atEnd
     val last = items.lastOrNull()?.key
     LaunchedEffect(last) { if (following && items.isNotEmpty()) list.scrollToItem(items.lastIndex) }
+    // The rows on the screen, whose details the cache keeps (spec 22.2.4).
+    LaunchedEffect(items) {
+        snapshotFlow { list.layoutInfo.visibleItemsInfo.map { it.key as String } }.distinctUntilChanged().collect { acts.shown(it) }
+    }
+    val edges = remember { EdgeWatch() }
+    var anchor by remember { mutableStateOf<ListAnchor?>(null) }
+    LaunchedEffect(list) {
+        snapshotFlow { ListView(list.firstVisibleItemIndex, list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1, list.layoutInfo.totalItemsCount) }
+            .distinctUntilChanged()
+            .collect { view ->
+                val shown = current
+                when (edges.seen(view, shown.firstOrNull()?.key == TranscriptItems.EDGE_BEFORE, shown.lastOrNull()?.key == TranscriptItems.EDGE_AFTER)) {
+                    WindowEdge.START -> {
+                        anchor = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key != TranscriptItems.EDGE_BEFORE }
+                            ?.let { ListAnchor(it.key as String, it.index, maxOf(0, -it.offset)) }
+                        acts.nearStart()
+                    }
+                    WindowEdge.END -> acts.nearEnd()
+                    null -> Unit
+                }
+            }
+    }
+    // A page came before the item that the owner was reading: that item stays where he saw it, so that the edge, which
+    // keeps its key at the top, does not ask for the page before at once.
+    LaunchedEffect(items) {
+        val held = anchor ?: return@LaunchedEffect
+        val index = items.indexOfFirst { it.key == held.key }
+        if (index == held.index) return@LaunchedEffect
+        anchor = null
+        if (index > held.index) list.requestScrollToItem(index, held.offset)
+    }
     if (items.isEmpty()) {
         Box(modifier, contentAlignment = Alignment.Center) {
             Text(stringResource(R.string.conversation_empty), style = MaterialTheme.typography.bodyMedium)
@@ -6551,7 +6971,7 @@ internal fun TranscriptList(items: List<TranscriptItem>, zone: ZoneId, actions: 
     } else {
         LazyColumn(modifier.testTag(TRANSCRIPT_TAG), state = list, verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(items.size, key = { items[it].key }, contentType = { items[it]::class.simpleName }) { index ->
-                Item(items[index], items, index, zone, actions, cardRow) { address -> asking = address }
+                Item(items[index], zone, actions, cardRow) { address -> asking = address }
             }
         }
     }
@@ -6574,26 +6994,20 @@ private val TIME = DateTimeFormatter.ofPattern("HH:mm", Locale.ENGLISH)
 
 private const val TICK_MILLIS = 1_000L
 
+// The item that the owner was reading when the list asked for the page before: its key, its index then, and how far it
+// was scrolled past the list's top.
+private class ListAnchor(val key: String, val index: Int, val offset: Int)
+
 @Composable
-private fun Item(
-    item: TranscriptItem,
-    items: List<TranscriptItem>,
-    index: Int,
-    zone: ZoneId,
-    actions: TranscriptActions,
-    cardRow: @Composable (OwnerCard) -> Unit,
-    onLink: (String) -> Unit,
-) {
+private fun Item(item: TranscriptItem, zone: ZoneId, actions: TranscriptActions, cardRow: @Composable (OwnerCard) -> Unit, onLink: (String) -> Unit) {
     val tagged = Modifier.fillMaxWidth().testTag(itemTag(item.key))
     val inside = tagged.padding(start = 16.dp)
     when (item) {
-        is TranscriptItem.Edge -> {
-            // Spec 22.2.4: an edge in view loads the next page; each new neighbour, after a page came, asks again.
-            val before = item.key == TranscriptItems.EDGE_BEFORE
-            val neighbour = items.getOrNull(if (before) index + 1 else index - 1)?.key
-            LaunchedEffect(neighbour) { if (before) actions.nearStart() else actions.nearEnd() }
-            Text(if (before) TranscriptWords.EARLIER else TranscriptWords.LATER, tagged, style = MaterialTheme.typography.labelMedium)
-        }
+        is TranscriptItem.Edge -> Text(
+            if (item.key == TranscriptItems.EDGE_BEFORE) TranscriptWords.EARLIER else TranscriptWords.LATER,
+            tagged,
+            style = MaterialTheme.typography.labelMedium,
+        )
         is TranscriptItem.Continued ->
             Text(stringResource(R.string.conversation_continued, ConversationTexts.date(item.atWall, zone)), tagged, style = MaterialTheme.typography.labelLarge)
         is TranscriptItem.Ended -> Text(stringResource(R.string.conversation_ended, timeOf(item.atWall, zone)), tagged, style = MaterialTheme.typography.labelLarge)
@@ -6617,7 +7031,7 @@ private fun Item(
         }
         is TranscriptItem.RunHeading -> Text(item.text, tagged.semantics { heading() }, style = MaterialTheme.typography.labelLarge)
         is TranscriptItem.Notice -> Text(item.text, tagged, style = MaterialTheme.typography.bodySmall)
-        is TranscriptItem.Row -> RowView(item, actions.toggle, tagged)
+        is TranscriptItem.Row -> RowView(item, actions, tagged)
         is TranscriptItem.Decision -> Text(item.text, tagged, style = MaterialTheme.typography.labelMedium)
         is TranscriptItem.Block -> BlockTitle(item, actions.copy, inside)
         is TranscriptItem.Chunk -> Text(item.text, inside, fontFamily = if (item.mono) FontFamily.Monospace else null, style = MaterialTheme.typography.bodySmall)
@@ -6655,27 +7069,41 @@ private fun OwnerWords(line: TranscriptItem.OwnerWords, zone: ZoneId, modifier: 
 }
 
 // A row: its status mark, its words with its number, time and cost, and whether it is open; a tap expands or collapses it,
-// and TalkBack and Voice Access read its description (spec 22.2.4).
+// and TalkBack and Voice Access read its description (spec 22.2.4). A row that waits for its model counts its seconds
+// here, from when its request was sent, so that only this row changes each second.
 @Composable
-private fun RowView(row: TranscriptItem.Row, onToggle: (String) -> Unit, modifier: Modifier) {
+private fun RowView(row: TranscriptItem.Row, actions: TranscriptActions, modifier: Modifier) {
+    val text = row.waitingSince?.let { since -> waitingWords(row, since, actions.nowWall) } ?: words(row)
     Row(
         modifier
             .padding(start = if (row.nested) 16.dp else 0.dp)
-            .clickable { onToggle(row.key) }
+            .clickable { actions.toggle(row.key) }
             .semantics(mergeDescendants = true) { contentDescription = row.description },
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(mark(row.status), Modifier.padding(end = 8.dp), style = MaterialTheme.typography.bodyMedium)
-        Text(words(row), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        Text(text, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
         Text(if (row.expanded) "▾" else "▸", style = MaterialTheme.typography.bodyMedium)
     }
 }
 
-// `4 · tapped "Send" (Button) → another screen · 2.1 s · 0.30 credits` (spec 22.2.1); a waiting row's text counts its seconds.
+// "Waiting for the model · 4 s", counted on from [since] each second.
+@Composable
+private fun waitingWords(row: TranscriptItem.Row, since: Long, nowWall: () -> Long): String {
+    val now by produceState(nowWall(), since) {
+        while (true) {
+            delay(TICK_MILLIS)
+            value = nowWall()
+        }
+    }
+    return words(row.copy(text = TranscriptWords.waiting((now - since).coerceAtLeast(0) / 1_000)))
+}
+
+// `4 · tapped "Send" (Button) → another screen · 2.1 s · 0.30 credits` (spec 22.2.1).
 private fun words(row: TranscriptItem.Row): String = listOfNotNull(
     row.step?.toString(),
     row.text,
-    row.seconds?.takeIf { row.status != RowStatus.WAITING }?.let { String.format(Locale.ROOT, "%.1f s", it) },
+    row.seconds?.let { String.format(Locale.ROOT, "%.1f s", it) },
     row.cost,
 ).joinToString(" · ")
 
@@ -6731,6 +7159,52 @@ private fun stateLabel(state: ItemState): Int = when (state) {
     ItemState.DONE -> R.string.conversation_item_done
     ItemState.SKIPPED -> R.string.conversation_item_skipped
     ItemState.FAILED -> R.string.conversation_item_failed
+}
+```
+
+Create `app/src/main/kotlin/dev/kestrel/app/conversation/screen/EdgeWatch.kt`:
+
+```kotlin
+package dev.kestrel.app.conversation.screen
+
+/** An edge of the transcript's window, where the pager loads the next page (spec 22.2.4). */
+internal enum class WindowEdge { START, END }
+
+/** What the list shows: its first and last visible items' indexes, of [count] items. */
+internal data class ListView(val first: Int, val last: Int, val count: Int)
+
+/**
+ * When the owner's scroll asks for a page (spec 22.2.4; plan 8B): once per approach to an edge of the window, within
+ * [NEAR] items of it, and again only after the list has left that edge's reach, as a page that came before the window
+ * does when the item that the owner was reading stays in sight. So reaching the top loads one page, never every page
+ * before it in a cascade. The edge before is armed only once the list has been away from it, because a list opens at its
+ * top before it follows its newest item; a list that shows all its items at once asks at once. Not thread-safe: the
+ * list's one coroutine calls [seen].
+ */
+internal class EdgeWatch {
+    private var startArmed = false
+    private var endArmed = true
+
+    /** The edge whose page to load for [view], or null; [before] and [after] say whether the window has an edge there. */
+    fun seen(view: ListView, before: Boolean, after: Boolean): WindowEdge? {
+        val nearStart = view.first <= NEAR
+        val nearEnd = view.last >= view.count - 1 - NEAR
+        val whole = view.count > 0 && view.first == 0 && view.last == view.count - 1
+        if (!nearStart || whole) startArmed = true
+        if (!nearEnd) endArmed = true
+        return when {
+            before && nearStart && startArmed -> WindowEdge.START.also { startArmed = false }
+            after && nearEnd && endArmed -> WindowEdge.END.also { endArmed = false }
+            else -> null
+        }
+    }
+
+    override fun toString(): String = "EdgeWatch(startArmed=$startArmed, endArmed=$endArmed)"
+
+    companion object {
+        /** How near an edge, in items, the list asks for its page. */
+        const val NEAR = 3
+    }
 }
 ```
 
@@ -6866,9 +7340,12 @@ internal fun ConversationApp(
 }
 
 // Spec 22.2.5: the owner confirmed this web address (only http and https reach here, MarkdownBlocks.isWeb), and only a
-// browser opens it; without one, the tap does nothing.
+// browser opens it, as the question said: the selector picks among the browsers, so a verified App Link of another app
+// does not take it. Without a browser, the tap does nothing.
 private fun openInBrowser(context: Context, address: String) {
-    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(address)).addCategory(Intent.CATEGORY_BROWSABLE)
+    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(address))
+        .addCategory(Intent.CATEGORY_BROWSABLE)
+        .apply { selector = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_BROWSER) }
     try {
         context.startActivity(intent)
     } catch (e: ActivityNotFoundException) {
@@ -7233,19 +7710,19 @@ with:
 - [ ] **Step 7: Run the JVM tests, the device tests' compile and lint**
 
 Run: `scripts\gradle.ps1 :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin :app:lintDebug`
-Expected: BUILD SUCCESSFUL; `:app` JVM 1,048 tests (`TranscriptItemsTest` 15, `ModelBriefingTest` 1, `TranscriptTest` gone), no failure, no lint error. Then `scripts\gradle.ps1 --stop`.
+Expected: BUILD SUCCESSFUL; `:app` JVM 1,056 tests (`TranscriptItemsTest` 18, `ModelBriefingTest` 1, `EdgeWatchTest` 2, `TranscriptTest` gone), no failure, no lint error. Then `scripts\gradle.ps1 --stop`.
 
 - [ ] **Step 8: Run the views' device test on kestrel-api37**
 
 The controller holds the emulator's lock. The run installs this build, which keeps the data. The package `dev.kestrel.app.conversation` holds `ConversationViewsTest` and every device test that draws the screen, the past conversations' pages among them, which the change of `ScreenUi`, `PastPages` and `ConversationScreen` touches.
 
 Run: `. scripts\lib\Kestrel.ps1; Use-KestrelToolchain; if (-not (Test-KestrelAvdAnswer @(& (Get-Adb) -s emulator-5554 emu avd name))) { Write-Error 'emulator-5554 is not kestrel-api37' -ErrorAction Stop }; scripts\connected-test.ps1 -Serial emulator-5554 :app:connectedDebugAndroidTest '-Pandroid.testInstrumentationRunnerArguments.package=dev.kestrel.app.conversation'; "conversation exit: $LASTEXITCODE"; scripts\gradle.ps1 --stop`
-Expected: BUILD SUCCESSFUL and `conversation exit: 0`; 51 tests (49 at `fe61e56d`, and `ConversationViewsTest` 8 + 2), none failed, with `ConversationSearchSpeedTest`'s skip as before; the script reports no change of Kestrel's install, of the Google accounts or of Kestrel's profiles. A failure: stop and report it with its class and test names only.
+Expected: BUILD SUCCESSFUL and `conversation exit: 0`; 52 tests (49 at `fe61e56d`, and `ConversationViewsTest` 8 + 3), none failed, with `ConversationSearchSpeedTest`'s skip as before; the script reports no change of Kestrel's install, of the Google accounts or of Kestrel's profiles. A failure: stop and report it with its class and test names only.
 
 - [ ] **Step 9: Commit**
 
 ```powershell
-git add app/src/main/kotlin/dev/kestrel/app/conversation/screen/OpenTranscript.kt app/src/main/kotlin/dev/kestrel/app/conversation/screen/SensitiveClip.kt app/src/main/kotlin/dev/kestrel/app/conversation/screen/ModelPicker.kt app/src/main/kotlin/dev/kestrel/app/conversation/screen/ConversationActivity.kt app/src/main/kotlin/dev/kestrel/app/conversation/screen/ConversationApp.kt app/src/main/kotlin/dev/kestrel/app/conversation/screen/ConversationScreenRules.kt app/src/main/kotlin/dev/kestrel/app/conversation/screen/ConversationScreenViewModel.kt app/src/main/kotlin/dev/kestrel/app/conversation/screen/ConversationViews.kt app/src/main/kotlin/dev/kestrel/app/conversation/screen/PastConversations.kt app/src/main/kotlin/dev/kestrel/app/conversation/screen/PastViews.kt app/src/main/kotlin/dev/kestrel/app/conversation/screen/ScreenGuard.kt app/src/main/kotlin/dev/kestrel/app/conversation/screen/TranscriptViews.kt app/src/main/kotlin/dev/kestrel/app/conversation/screen/Transcript.kt app/src/main/kotlin/dev/kestrel/app/settings/ModelBriefing.kt app/src/main/kotlin/dev/kestrel/app/settings/AboutPage.kt app/src/main/kotlin/dev/kestrel/app/settings/SettingsApp.kt app/src/main/res/values/strings.xml app/src/main/res/values/strings_conversation.xml app/src/test/kotlin/dev/kestrel/app/conversation/screen/ConversationScreenRulesTest.kt app/src/test/kotlin/dev/kestrel/app/conversation/screen/TranscriptItemsTest.kt app/src/test/kotlin/dev/kestrel/app/conversation/screen/TranscriptTest.kt app/src/test/kotlin/dev/kestrel/app/settings/ModelBriefingTest.kt app/src/androidTest/kotlin/dev/kestrel/app/conversation/screen/ConversationViewsTest.kt
+git add app/src/main/kotlin/dev/kestrel/app/conversation/screen/OpenTranscript.kt app/src/main/kotlin/dev/kestrel/app/conversation/screen/SensitiveClip.kt app/src/main/kotlin/dev/kestrel/app/conversation/screen/ModelPicker.kt app/src/main/kotlin/dev/kestrel/app/conversation/screen/EdgeWatch.kt app/src/test/kotlin/dev/kestrel/app/conversation/screen/EdgeWatchTest.kt app/src/main/kotlin/dev/kestrel/app/conversation/screen/ConversationActivity.kt app/src/main/kotlin/dev/kestrel/app/conversation/screen/ConversationApp.kt app/src/main/kotlin/dev/kestrel/app/conversation/screen/ConversationScreenRules.kt app/src/main/kotlin/dev/kestrel/app/conversation/screen/ConversationScreenViewModel.kt app/src/main/kotlin/dev/kestrel/app/conversation/screen/ConversationViews.kt app/src/main/kotlin/dev/kestrel/app/conversation/screen/PastConversations.kt app/src/main/kotlin/dev/kestrel/app/conversation/screen/PastViews.kt app/src/main/kotlin/dev/kestrel/app/conversation/screen/ScreenGuard.kt app/src/main/kotlin/dev/kestrel/app/conversation/screen/TranscriptViews.kt app/src/main/kotlin/dev/kestrel/app/conversation/screen/Transcript.kt app/src/main/kotlin/dev/kestrel/app/settings/ModelBriefing.kt app/src/main/kotlin/dev/kestrel/app/settings/AboutPage.kt app/src/main/kotlin/dev/kestrel/app/settings/SettingsApp.kt app/src/main/res/values/strings.xml app/src/main/res/values/strings_conversation.xml app/src/test/kotlin/dev/kestrel/app/conversation/screen/ConversationScreenRulesTest.kt app/src/test/kotlin/dev/kestrel/app/conversation/screen/TranscriptItemsTest.kt app/src/test/kotlin/dev/kestrel/app/conversation/screen/TranscriptTest.kt app/src/test/kotlin/dev/kestrel/app/settings/ModelBriefingTest.kt app/src/androidTest/kotlin/dev/kestrel/app/conversation/screen/ConversationViewsTest.kt
 git commit -m "feat(app): the conversation screen draws the transcript's events, with the model picker, FLAG_SECURE and the model's briefing" -m "Plan 8B, Task 8." -m "Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>"
 ```
 
@@ -7259,9 +7736,9 @@ git commit -m "feat(app): the conversation screen draws the transcript's events,
 - Consumes: Tasks 1 to 8; `TypedTests`, `ScreenKeyboard`, `ScreenServiceRule`, `HeldModel`, `AgentTests` and `VoiceTests` as plan 8A's `TranscriptEventsTest` uses them; `PAST_SEARCH_TAG`, `PAST_READING_TAG` and `pastRowTag` as `PastConversationsTest` uses them.
 - Produces: nothing that code uses.
 
-Counts: `:app` device + 5 (546; the package `dev.kestrel.app.conversation` 51 + 5 = 56).
+Counts: `:app` device + 6 (548 after Task 8's 542; the package `dev.kestrel.app.conversation` 52 + 6 = 58).
 
-Main spec 22.9.4 asks for device tests of the screen on kestrel-api37: a typed goal whose rows arrive while the screen shows them, a conversation of 2,000 steps and a fully expanded block of 256 KB, the model picker, Copy and `FLAG_SECURE`. Each test makes its own conversations, ends its words with `TypedTests`' marker, and `TypedTests.finish` deletes them; the two large conversations are written straight into Kestrel's own store, as the engine writes them (a closed conversation through `conversationStore.save`, its events through `conversationTranscript.append` in batches of 500), because a scripted goal of 2,000 steps would take an hour and test nothing more. The picker's test pins the first model that kestrel-api37's profiles offer, only in its own conversation, prints no model's id or name, and sends no request to a provider: the round's model is the scripted one (`RoundModels.modelOverride`), which takes the choice as it resolves.
+Main spec 22.9.4 asks for device tests of the screen on kestrel-api37: a typed goal of 6 steps whose question is answered inline and whose rows expand to their arguments, result and observation, a typed goal whose rows arrive while the screen shows them, a conversation of 2,000 steps and a fully expanded block of 256 KB, the model picker, Copy and `FLAG_SECURE`. Each test makes its own conversations, ends its words with `TypedTests`' marker, and `TypedTests.finish` deletes them; the two large conversations are written straight into Kestrel's own store, as the engine writes them (a closed conversation through `conversationStore.save`, its events through `conversationTranscript.append` in batches of 500), because a scripted goal of 2,000 steps would take an hour and test nothing more. The picker's test pins the first model that kestrel-api37's profiles offer, only in its own conversation, prints no model's id or name, and sends no request to a provider: the round's model is the scripted one (`RoundModels.modelOverride`), which takes the choice as it resolves.
 
 - [ ] **Step 1: Write the device tests**
 
@@ -7280,6 +7757,7 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -7312,6 +7790,7 @@ import dev.kestrel.app.agent.AgentTests
 import dev.kestrel.app.agent.HeldModel
 import dev.kestrel.app.conversation.screen.Chunks
 import dev.kestrel.app.conversation.screen.ConversationActivity
+import dev.kestrel.app.conversation.screen.FIELD_TAG
 import dev.kestrel.app.conversation.screen.MODEL_PICKER_TAG
 import dev.kestrel.app.conversation.screen.PAST_READING_TAG
 import dev.kestrel.app.conversation.screen.PAST_SEARCH_TAG
@@ -7329,6 +7808,7 @@ import dev.kestrel.conversation.model.CommandRecord
 import dev.kestrel.conversation.model.ConversationId
 import dev.kestrel.conversation.model.ConversationSnapshot
 import dev.kestrel.conversation.model.InputChannel
+import dev.kestrel.conversation.model.LineKind
 import dev.kestrel.conversation.transcript.EventDetails
 import dev.kestrel.conversation.transcript.EventKind
 import dev.kestrel.conversation.transcript.EventSummary
@@ -7337,6 +7817,7 @@ import dev.kestrel.conversation.transcript.PendingEvent
 import dev.kestrel.conversation.transcript.TranscriptEvent
 import dev.kestrel.providers.chat.StopReason
 import dev.kestrel.providers.profiles.ModelRole
+import dev.kestrel.screen.overlay.CARD_ARMING_MILLIS
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
 import org.junit.After
@@ -7348,7 +7829,8 @@ import org.junit.runner.RunWith
 import java.util.Locale
 
 /**
- * The transcript screen on kestrel-api37 (spec 22.2 and 22.9.4; plan 8B): a typed goal's waiting request and steps as
+ * The transcript screen on kestrel-api37 (spec 22.2 and 22.9.4; plan 8B): a goal of 6 steps whose question is answered
+ * inline and whose rows expand to what the model sent and got back; a typed goal's waiting request and steps as
  * they come, a row that stays open while new rows arrive, a model's link that asks first; the model picker's choice in
  * the run; a conversation of 2,000 steps that pages back to its request within its window; a fully expanded block of
  * 256 KB with Copy marked sensitive; and the screen's `FLAG_SECURE`. Each test reads only its own conversations and prints
@@ -7367,6 +7849,7 @@ class TranscriptScreenTest {
 
     private val graph get() = TypedTests.graph
     private val conversations get() = graph.conversations
+    private val onIt = call("say", null, null, null, "text" to "On it.")
     private val fail = call("fail", null, null, null, "reason" to "I stop here.")
 
     @After
@@ -7376,6 +7859,49 @@ class TranscriptScreenTest {
         } finally {
             screen.shell("am force-stop $FIXTURES")
         }
+    }
+
+    // Spec 22.9.4: a typed goal of 6 steps whose question the owner answers inline in the transcript, through the card's
+    // own path (`CardDesk` and the text channel), and whose rows expand to what the model sent and what it got back.
+    @Test
+    fun aSixStepGoalsQuestionIsAnsweredInlineAndItsRowsExpandToWhatTheModelSentAndGotBack() {
+        val wait = call("wait", null, null, null, "seconds" to 1, "reason" to "the screen settles")
+        val ask = call("ask_user", null, null, null, "question" to "Which time?")
+        val model = ScriptedModel(listOf(wait, onIt, ask, wait, onIt, fail))
+        screen.open("ViewsActivity", "Views fixture")
+        TypedTests.bringScreen(screen, compose)
+        TypedTests.prepare(model)
+        val command = TypedTests.send(compose, "Set a reminder")
+        check(VoiceTests.waitUntil(30_000) { conversations.view.value.asking != null }) { "The question did not open" }
+
+        // The screen in front takes the card from the overlay, and the transcript shows it as its last item.
+        TypedTests.bringScreen(screen, compose)
+        val reply = hasText(TypedTests.text(R.string.card_reply)) and hasAnyAncestor(hasTestTag(TRANSCRIPT_TAG))
+        compose.waitUntil(10_000) { compose.onAllNodes(reply).fetchSemanticsNodes().isNotEmpty() }
+        // A card ignores taps for its first 600 ms (design D32 item 21 of sub-project 5).
+        compose.mainClock.advanceTimeBy(CARD_ARMING_MILLIS)
+        compose.onNode(reply).performClick()
+        compose.onNodeWithTag(FIELD_TAG).performTextInput("Half past seven")
+        TypedTests.tapSend(compose)
+
+        val ended = AgentTests.ended(command)
+        assertEquals(EndReason.FAILED_BY_MODEL, ended.report.end)
+        assertTrue(AgentTests.texts(model).contains("Half past seven"))
+        assertTrue(conversations.view.value.records.single().lines.any { it.kind == LineKind.OWNER_ANSWERED })
+        val id = checkNotNull(conversations.view.value.id)
+        check(VoiceTests.waitUntil(15_000) { transcript(id).any { it.kind == EventKind.RUN_ENDED } }) { "The run's end was not stored" }
+
+        TypedTests.bringScreen(screen, compose)
+        val list = compose.onNodeWithTag(TRANSCRIPT_TAG)
+        for (step in 1..6) list.performScrollToNode(hasContentDescription("Step $step,", substring = true))
+        val first = hasContentDescription("Step 1,", substring = true)
+        list.performScrollToNode(first)
+        compose.onNode(first).performClick()
+        // The wait's arguments as the model sent them, and the observation as the model got it (marked or not).
+        list.performScrollToNode(hasText(TranscriptWords.SENT))
+        list.performScrollToNode(hasText("\"seconds\"", substring = true))
+        list.performScrollToNode(hasText(TranscriptWords.GOT_BACK))
+        list.performScrollToNode(hasText("fixture", substring = true))
     }
 
     // Spec 22.2.4: the transcript is whole whenever the owner opens it, a waiting request counts its seconds, a row that he
@@ -7587,7 +8113,7 @@ class TranscriptScreenTest {
 The controller holds the emulator's lock. The run installs this build, which keeps the data.
 
 Run: `. scripts\lib\Kestrel.ps1; Use-KestrelToolchain; if (-not (Test-KestrelAvdAnswer @(& (Get-Adb) -s emulator-5554 emu avd name))) { Write-Error 'emulator-5554 is not kestrel-api37' -ErrorAction Stop }; scripts\connected-test.ps1 -Serial emulator-5554 :app:connectedDebugAndroidTest '-Pandroid.testInstrumentationRunnerArguments.package=dev.kestrel.app.conversation'; "conversation exit: $LASTEXITCODE"; scripts\connected-test.ps1 -Serial emulator-5554 :app:connectedDebugAndroidTest '-Pandroid.testInstrumentationRunnerArguments.package=dev.kestrel.app.agent'; "agent exit: $LASTEXITCODE"; scripts\connected-test.ps1 -Serial emulator-5554 :app:connectedDebugAndroidTest '-Pandroid.testInstrumentationRunnerArguments.class=dev.kestrel.app.AppGraphTest'; "graph exit: $LASTEXITCODE"; scripts\gradle.ps1 --stop`
-Expected: three BUILD SUCCESSFUL runs, `conversation exit: 0`, `agent exit: 0` and `graph exit: 0`; `dev.kestrel.app.conversation` 56 tests (51 after Task 8, and `TranscriptScreenTest` 5), the package `dev.kestrel.app.agent` and `AppGraphTest` as at `fe61e56d`, none failed, with the skips that each class's own rules make as before; each run's script reports no change of Kestrel's install, of the Google accounts or of Kestrel's profiles. A failure: stop and report it with its class and test names only.
+Expected: three BUILD SUCCESSFUL runs, `conversation exit: 0`, `agent exit: 0` and `graph exit: 0`; `dev.kestrel.app.conversation` 58 tests (52 after Task 8, and `TranscriptScreenTest` 6), the package `dev.kestrel.app.agent` and `AppGraphTest` as at `fe61e56d`, none failed, with the skips that each class's own rules make as before; each run's script reports no change of Kestrel's install, of the Google accounts or of Kestrel's profiles. A failure: stop and report it with its class and test names only.
 
 - [ ] **Step 3: Run the dry suites on kestrel-api37**
 
@@ -7599,11 +8125,35 @@ Expected: `suite exit: 0` and `multi-turn exit: 0`; every task passes as at `fe6
 - [ ] **Step 4: Run CI's checks**
 
 Run: `scripts\gradle.ps1 :build-logic:convention:check :repositories:check check kestrelAudit; "exit: $LASTEXITCODE"; scripts\gradle.ps1 --stop`
-Expected: BUILD SUCCESSFUL and `exit: 0`: every JVM test with "Counts at the end of plan 8B", lint on every module, and the build-time audit, which finds JetBrains' `markdown` under its rule of Task 5 and no new network class.
+Expected: BUILD SUCCESSFUL and `exit: 0`: every JVM test with "Counts at the end of plan 8B", lint on every module, and the build-time audit, which finds JetBrains' `markdown` under its rule of Task 5 and no new network class among Kestrel's own classes (its network scan covers only those; Task 5 scanned the library's classes).
 
 - [ ] **Step 5: Write the design's changes and the result into the spec, and commit**
 
 In `docs/superpowers/specs/2026-11-12-kestrel-design.md`, replace:
+
+```text
+and an About page with licences, versions and the status of the model files.
+```
+
+with:
+
+```text
+and an About page with licences, versions, the status of the model files and "What Kestrel tells the model", the system prompt and the tools that every request carries (section 22.2.1).
+```
+
+replace:
+
+```text
+Each item has a stable key built from the conversation's `seq` and, inside an expanded event, the block and the chunk (`seq/observation/3`), so that keys stay unique across runs and a resumed run's step 1 never collides with the first run's.
+```
+
+with:
+
+```text
+Each item has a stable key: a line's is its `seq`, and a step row's is its run and its request with its call's index (`<run>/r3/0`), so that it keeps its key and its expanded state whichever of its events the window holds; inside an expanded event the key adds the block and the chunk (`<run>/r3/0/observation/3`). Keys stay unique across runs, and a resumed run's step 1 never collides with the first run's (plan 8B).
+```
+
+replace:
 
 ```text
 - **Paged summaries.** The list reads the summaries from the database in pages of 100 events by `seq` (Room's paging), so that a goal of 2,000 steps does not load all its rows; the open command's newest events come from memory as they arrive.
@@ -7612,7 +8162,19 @@ In `docs/superpowers/specs/2026-11-12-kestrel-design.md`, replace:
 with:
 
 ```text
-- **Paged summaries.** The list reads the summaries through the transcript's store in pages of 100 events by `seq`, decrypted off the main thread, and holds a window of at most 5 pages: the page before or after it loads as the list nears an edge, and the page at the other edge goes, so that a goal of 2,000 steps never loads all its rows. The open command's newest events come from memory as the store keeps them; the footers and the header read only the runs' starts and ends (plan 8B).
+- **Paged summaries.** The list reads the summaries through the transcript's store in pages of 100 events by `seq`, decrypted off the main thread, and holds a window of at most 5 pages: the owner's scroll near an edge loads the one page there, the item that he was reading stays in sight, and the page at the other edge goes, so that a goal of 2,000 steps never loads all its rows. The open command's newest events come from memory as the store keeps them; the footers and the header read only the runs' starts and ends (plan 8B).
+```
+
+replace:
+
+```text
+through a cache of at most 16 events or 4 MB of text, the least recently used going first.
+```
+
+with:
+
+```text
+through a cache of at most 16 events or 4 MB of text, the least recently used going first; the details of the rows on the screen stay while they are there (plan 8B).
 ```
 
 replace:
@@ -7636,7 +8198,7 @@ replace:
 with:
 
 ```text
-- **Questions and confirmations inline:** a question that waits while the conversation screen is in front shows its card as the transcript's last item, with its buttons (Yes and No, Continue and Cancel, Stop and Continue, "Reply…"), answered through the same path as the card over an app (`CardDesk`), with `filterTouchesWhenObscured` (section 12.1). A confirmation, a hand-over and a pick are answered only on their card over the app, where they act; their inline card says "Show the app" (design 12.2 and 12.3 of sub-project 7; plan 8B). A confirmation never has "Reply…" (section 12.4).
+- **Questions and confirmations inline:** a question that waits while the conversation screen is in front shows its card as the transcript's last item while the list holds the conversation's end, and below the list otherwise, with its buttons (Yes and No, Continue and Cancel, Stop and Continue, "Reply…"), answered through the same path as the card over an app (`CardDesk`), with `filterTouchesWhenObscured` (section 12.1). A confirmation, a hand-over and a pick are answered only on their card over the app, where they act; their inline card says "Show the app" (design 12.2 and 12.3 of sub-project 7; plan 8B). A confirmation never has "Reply…" (section 12.4).
 ```
 
 and replace:
@@ -7649,16 +8211,28 @@ and replace:
 with:
 
 ```text
-- **The transcript screen and the model picker (plan 8B of sub-project 8).** The conversation screen and a past conversation's page draw the transcript from its events: the owner's words, the model's text and Kestrel's words as Markdown without images or HTML, whose links ask before a browser opens them, the run's input, a row per step with its number, status, time and cost, which expands to the call as the model sent it, the safety decision and the result and observation as the model got them, with the request's timing, tokens and shrunk steps, Kestrel's own messages to the model, the checklist, a footer per turn and the conversation's total by each cost's unit. A window of at most 5 pages of 100 summaries pages through a conversation, the details come through a cache of 16 events or 4 MB, an expanded block comes in chunks of 40 lines and 4,000 characters, the expanded keys are saved up to 200, and a command from before plan 8A is drawn from its record. The top bar's picker pins one model of a profile per conversation, with the last model's rules from its first step and a fallback to Auto with its line; the screen's window sets `FLAG_SECURE`, and Copy marks its clip sensitive. The About page shows the system prompt and the tools that every request carries. The JVM tests, the Compose tests of the views and, on kestrel-api37, a typed goal whose rows arrive while the screen shows them, a pinned model in the run, a conversation of 2,000 steps paged back to its request, a fully expanded block of 256 KB with its sensitive Copy, the window's `FLAG_SECURE`, and the dry suite and the multi-turn tasks passed.
+- **The transcript screen and the model picker (plan 8B of sub-project 8).** The conversation screen and a past conversation's page draw the transcript from its events: the owner's words, the model's text and Kestrel's words as Markdown without images or HTML, whose links ask before a browser opens them, the run's input, a row per step with its number, status, time and cost, which expands to the call as the model sent it, the safety decision and the result and observation as the model got them, with the request's timing, tokens and shrunk steps, Kestrel's own messages to the model, the checklist, a footer per turn and the conversation's total by each cost's unit. A window of at most 5 pages of 100 summaries pages through a conversation, the details come through a cache of 16 events or 4 MB, an expanded block comes in chunks of 40 lines and 4,000 characters, the expanded keys are saved up to 200, and a command from before plan 8A is drawn from its record. The top bar's picker pins one model of a profile per conversation, with the last model's rules from its first step and a fallback to Auto with its line; the screen's window sets `FLAG_SECURE`, and Copy marks its clip sensitive. The About page shows the system prompt and the tools that every request carries. The JVM tests, the Compose tests of the views and, on kestrel-api37, a typed goal of 6 steps whose question was answered inline and whose rows expanded to their arguments and observation, a typed goal whose rows arrive while the screen shows them, a pinned model in the run, a conversation of 2,000 steps paged back to its request, a fully expanded block of 256 KB with its sensitive Copy, the window's `FLAG_SECURE`, and the dry suite and the multi-turn tasks passed.
 
 ## 20. Risks and open questions
 ```
 
-The replaced texts are the three bullets of 22.2.4, each in the spec once, and the blank line with the heading, which the spec holds once.
+and in 22.2.6, replace:
+
+```text
+counts from the next command, never changes a running round,
+```
+
+with:
+
+```text
+counts from the conversation's next round (the next command's, or a held goal's when it goes on), never changes a running round,
+```
+
+The replaced texts are section 15's sentence of the About page, four texts of 22.2.4, the blank line with the heading of section 20 and the text of 22.2.6, each of which the spec holds once.
 
 ```powershell
 git add app/src/androidTest/kotlin/dev/kestrel/app/conversation/TranscriptScreenTest.kt docs/superpowers/specs/2026-11-12-kestrel-design.md
-git commit -m "test(app): the transcript screen on kestrel-api37 with live rows, the model picker, 2,000 steps, a 256 KB block, sensitive Copy and FLAG_SECURE; spec 22.2.4 and 19.1; device +5 (plan 8B)" -m "Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>"
+git commit -m "test(app): the transcript screen on kestrel-api37 with an inline answer, live rows, the model picker, 2,000 steps, a 256 KB block, sensitive Copy and FLAG_SECURE; spec 22.2.4 and 19.1; device +6 (plan 8B)" -m "Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>"
 ```
 
 ---
@@ -7671,9 +8245,9 @@ git commit -m "test(app): the transcript screen on kestrel-api37 with live rows,
 | `:core:conversation` | 356 | 369 | Task 2 + 9, Task 3 + 4 |
 | `:core:privacy` JVM | 119 | 120 | Task 3 + 1 |
 | `:core:privacy` device | 47 | 48 | Task 3 + 1 |
-| `:core:providers` | 463 | 463 | none |
-| `:app` JVM | 1,010 | 1,048 | Task 4 + 5, Task 5 + 7, Task 6 + 19, Task 7 + 8, Task 8 − 1 |
-| `:app` device | 539 | 546 | Task 8 + 2, Task 9 + 5 |
+| `:core:providers` | 463 | 464 | Task 4 + 1 |
+| `:app` JVM | 1,010 | 1,056 | Task 4 + 6, Task 5 + 8, Task 6 + 22, Task 7 + 9, Task 8 + 1 |
+| `:app` device | 539 | 548 | Task 8 + 3, Task 9 + 6 |
 | `:tools:eval` | 391 | 391 | none |
 | Pester (PowerShell 7) | 685 | 685 | none |
 
@@ -7689,17 +8263,17 @@ The other modules do not change: `:core:commands` 193, `:core:datatools` 35 (dev
 
 **Spec 22.2.1, every item of a command.** The owner's words with how they came and when (`OwnerWords`, from the events and, before plan 8A, from the record); the run's input in its parts, with the parts that every request carries shown once on the About page (`ModelBriefing`, Task 8); each step's row with its number, words, status, time and cost and its expansion to the call, the safety decision, the result and observation as the model got them and the timing with its tokens and shrunk steps (`TranscriptItems`, Task 6); thinking collapsed inside its row; screenshots only as the model saw them, while the run lives (`LiveScreenshots`, Task 2); Kestrel's messages to the model as rows (see "Changes to the design"); the checklist after its first update; the final answer as Markdown; and the footer with the models, steps, working time and cost (Tasks 1, 3 and 6).
 
-**Spec 22.2.4, every point.** One lazy list with stable keys from `seq` (Task 6, `TranscriptItemsTest`); paged summaries in a window of 5 pages with the newest from memory (Task 7, `TranscriptPagerTest`, and the 2,000 steps on the device, Task 9); details on demand through a cache of 16 events or 4 MB, off the main thread (Task 7, `DetailsCacheTest`); chunks of 40 lines and 4,000 characters (Task 6, `ChunksTest`, and the block of 256 KB on the device, Task 9); bounded saved state, 200 keys (`ExpandedKeys`, Task 6, `ExpandedKeysTest`); live progress with the waiting seconds (Tasks 6 and 8, and the typed goal on the device, Task 9); questions inline as the list's last item (Task 8, `ConversationViewsTest`); Copy marked sensitive (`SensitiveClip`, Task 8, and its device test, Task 9); accessibility by each row's description (Task 6 and `ConversationViewsTest`); `FLAG_SECURE` on the conversation screen's window and its device test (Tasks 8 and 9), the Customizations window's being plan 8C's.
+**Spec 22.2.4, every point.** One lazy list with stable keys, a step row's its own whichever of its events the window holds (Task 6, `TranscriptItemsTest`); paged summaries in a window of 5 pages with the newest from memory, one page per scroll to an edge with the item in view kept in sight (Task 7, `TranscriptPagerTest`; Task 8, `EdgeWatchTest` and `ConversationViewsTest`; and the 2,000 steps on the device, Task 9); details on demand through a cache of 16 events or 4 MB, off the main thread, which keeps the rows on the screen (Task 7, `DetailsCacheTest`; Task 6, `TranscriptPage.seqs`); the items built off the main thread, and a waiting row that counts its own seconds (Task 8); chunks of 40 lines and 4,000 characters (Task 6, `ChunksTest`, and the block of 256 KB on the device, Task 9); bounded saved state, 200 keys (`ExpandedKeys`, Task 6, `ExpandedKeysTest`); live progress with the waiting seconds (Tasks 6 and 8, and the typed goal on the device, Task 9); questions inline as the list's last item, and below the list while the window does not hold the end (Task 6, `TranscriptItemsTest`; Task 8, `ConversationViewsTest`), answered inline through the card's own path on the device (Task 9); Copy marked sensitive (`SensitiveClip`, Task 8, and its device test, Task 9); accessibility by each row's description (Task 6 and `ConversationViewsTest`); `FLAG_SECURE` on the conversation screen's window and its device test (Tasks 8 and 9), the Customizations window's being plan 8C's.
 
-**Spec 22.2.5.** JetBrains' `markdown` with its audit rule and notice (Task 5); paragraphs, emphasis, lists, quotes, inline code, code blocks and tables drawn by Kestrel's own composables, no image and no HTML; a link with its text and target that asks "Open <address> in your browser?" first, only for `http` and `https` (Tasks 5 and 8, and the device test's Cancel, Task 9); speech without the marks (`VoiceChannel`, Task 5); the records keep the plain text.
+**Spec 22.2.5.** JetBrains' `markdown` with its audit rule and notice (Task 5); paragraphs, emphasis, lists, quotes, inline code, code blocks and tables drawn by Kestrel's own composables, no image and no HTML; a link with its text and target that asks "Open <address> in your browser?" first, only for `http` and `https` (Tasks 5 and 8, and the device test's Cancel, Task 9); speech and the text channel's bar without the marks (`VoiceChannel` and `TextChannel`, Task 5); a confirmed link opens only in a browser (the intent's selector, Task 8); the records keep the plain text; the library's classes scanned once for network references (Task 5).
 
-**Spec 22.2.6.** The footer and the header's total by each cost's unit (Tasks 1, 3 and 6); the picker with Auto and each profile's models that take tool calls (Task 4, `PinnedModelsTest`, and Task 8's `ModelPicker`); the choice stored with the conversation, counted from the next round, kept across a continuation, and Auto after a close (Task 2, `ConversationMachineTest`); the pinned model's rules from its first step (Task 1, `LimitsTest`); a deleted or unusable profile's fallback to Auto with its line (Tasks 2 and 4, `GoalRunnerTest`); no new host (Global Constraints).
+**Spec 22.2.6.** The footer and the header's total by each cost's unit (Tasks 1, 3 and 6); the picker with Auto and each profile's models that take tool calls (Task 4, `PinnedModelsTest`, and Task 8's `ModelPicker`); a pinned round's every request sent to the pinned model and priced as it (`ProfileClient`'s roles, Task 4, `ProfileClientTest`); an Auto round's choice resolved without the provider graph (Task 4); the choice stored with the conversation, counted from the next round, kept across a continuation, and Auto after a close (Task 2, `ConversationMachineTest`); the pinned model's rules from its first step (Task 1, `LimitsTest`); a deleted or unusable profile's fallback to Auto with its line (Tasks 2 and 4, `GoalRunnerTest`); no new host (Global Constraints).
 
 **Privacy (spec 22.2 and 13).** Nothing new leaves the phone: the screen reads only the store and the running runs' memory, the Markdown renderer fetches nothing, a link opens only after the owner's tap; the window's `FLAG_SECURE`; Copy only by the owner's tap, marked sensitive; every new type's toString prints only kinds, keys and counts (`TranscriptItemsTest`'s and the screen rules' checks); the device tests print no event's text and no model's id.
 
 **Main spec 18.8's green for 8B.** JVM tests, lint and the audit (Task 9, Step 4); the Compose tests and the device tests of the screen on kestrel-api37 (Task 8, Step 8, and Task 9, Step 2); the dry suite and the multi-turn tasks unchanged (Task 9, Step 3); nothing of plans 8C to 8F is needed, and no database version is added.
 
-**Type and name consistency.** `ModelChoice` (Task 1) in the conversation's state, snapshot and view (Task 2), `AppModels` and `RoundModels` (Task 4) and the picker (Task 8); `RunChoice` and `CostUnit` (Task 1) in `TurnSummary` (Task 3) and `TranscriptItems` (Task 6); `PickerProfile` and `PickerModel` (Task 4) in `ModelPicker` and the view model (Task 8); `TranscriptStore.before`, `runs` and `appended` (Task 3) in `transcriptReads` (Task 7); `TranscriptWindow` and `DetailsCache.details` (Task 7) in `TranscriptPane` (Task 8); `TranscriptSource`, `TranscriptPage`, `TranscriptItem`, `TranscriptWords`, `Chunks`, `ExpandedKeys` and `TranscriptItems.EDGE_BEFORE` and `EDGE_AFTER` (Task 6) in `TranscriptViews.kt` (Task 8) and the device tests (Task 9); `MarkdownBlocks` and `MarkdownView` (Task 5) in `TranscriptViews.kt`; `ConversationEngine.chooseModel` and `screenshot` (Task 2) in the view model (Task 8); `ScreenUi`, `ScreenState.shown`, `OpenTranscript`, `TranscriptHost`, `TranscriptActions`, `TRANSCRIPT_TAG`, `itemTag`, `copyTag`, `MODEL_PICKER_TAG`, `modelTag` and `SensitiveClip.LABEL` (Task 8) in `ConversationViewsTest` and `TranscriptScreenTest`.
+**Type and name consistency.** `ModelChoice` (Task 1) in the conversation's state, snapshot and view (Task 2), `AppModels` and `RoundModels` (Task 4) and the picker (Task 8); `RunChoice` and `CostUnit` (Task 1) in `TurnSummary` (Task 3) and `TranscriptItems` (Task 6); `PickerProfile` and `PickerModel` (Task 4) in `ModelPicker` and the view model (Task 8); `TranscriptStore.before`, `runs` and `appended` (Task 3) in `transcriptReads` (Task 7); `TranscriptWindow` and `DetailsCache.details` (Task 7) in `TranscriptPane` (Task 8); `TranscriptSource`, `TranscriptPage`, `TranscriptItem`, `TranscriptWords`, `Chunks`, `ExpandedKeys` and `TranscriptItems.EDGE_BEFORE` and `EDGE_AFTER` (Task 6) in `TranscriptViews.kt` (Task 8) and the device tests (Task 9); `MarkdownBlocks` and `MarkdownView` (Task 5) in `TranscriptViews.kt`; `ConversationEngine.chooseModel` and `screenshot` (Task 2) in the view model (Task 8); `ProfileClient.withRoles` and `PinnedModels.roles` (Task 4) in `AppModels`; `TranscriptPage.seqs` (Task 6) and `DetailsCache.show` (Task 7) in `TranscriptViews.kt`; `Row.waitingSince` (Task 6) in `RowView`; `EdgeWatch`, `ListView` and `WindowEdge` (Task 8) in `TranscriptList`; `ScreenUi`, `ScreenState.shown`, `OpenTranscript`, `TranscriptHost`, `TranscriptActions`, `TRANSCRIPT_TAG`, `itemTag`, `copyTag`, `MODEL_PICKER_TAG`, `modelTag` and `SensitiveClip.LABEL` (Task 8) in `ConversationViewsTest` and `TranscriptScreenTest`.
 
 **Replacements.** Every replaced text was checked against `fe61e56d` as the earlier tasks of this plan leave it, and each occurs once in its file.
 
