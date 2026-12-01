@@ -64,8 +64,8 @@ class AppCommandsTest {
     }
 
     // Without the name, an "open" of an installed app with a task after it is bare speech, which acts on nothing here, so
-    // it gets the "Ask Kestrel?" offer (design spec, section 22.7.2). The next unnamed phrase, which is no answer to the
-    // offer, leaves it standing and runs no command.
+    // it gets the "Ask Kestrel?" offer (design spec, section 22.7.2). The next unnamed phrase, another task phrase and so
+    // neither an answer to the offer nor an instant command, leaves it standing and runs no command.
     @Test
     fun anUnnamedOpenWithATaskAfterTheAppsNameIsBareSpeech() {
         val state = CommandTests.graph.listening.state

@@ -255,11 +255,11 @@ class OfferRulesTest {
         assertEquals(Mode.PAUSED, paused.state.mode)
     }
 
-    // Section 22.7.2: unnamed speech that is no answer, such as a TV's, an instant command without the name or another
+    // Section 22.7.2: unnamed speech that is neither an answer nor an instant command, such as a TV's talk or another
     // task phrase, leaves the offer standing to its deadline and does nothing, and the bar keeps the offer's words.
     @Test
-    fun unnamedSpeechThatIsNoAnswerLeavesTheOfferStandingAndDoesNothing() {
-        for (said in listOf("And now the weather for the weekend.", "Scroll down.", "Open the email from Turkish Airlines", "Open Clock and reply")) {
+    fun unnamedSpeechThatIsNoAnswerNorAnInstantCommandLeavesTheOfferStanding() {
+        for (said in listOf("And now the weather for the weekend.", "Open the email from Turkish Airlines", "Open Clock and reply")) {
             val step = next(standing, heard(said), now = 2_000)
 
             assertEquals(said, Work.OFFERING, step.state.work)
@@ -267,7 +267,21 @@ class OfferRulesTest {
             assertEquals(said, standing.command, step.state.command)
             assertEquals(said, emptyList<Effect>(), step.effects)
         }
-        assertEnded("the deadline after them", next(next(standing, heard("Scroll down.")).state, OfferEvent.TimedOut(1)), OfferNote.TIMED_OUT)
+        val talk = next(standing, heard("And now the weather for the weekend.")).state
+        assertEnded("the deadline after it", next(talk, OfferEvent.TimedOut(1)), OfferNote.TIMED_OUT)
+    }
+
+    // Section 22.7.2: an unnamed instant command runs as usual and ends the offer, as it did before the offer existed.
+    @Test
+    fun anUnnamedInstantCommandEndsTheOfferAndRuns() {
+        for ((said, command) in listOf("Scroll down." to "Scroll", "Open Clock." to "OpenApp")) {
+            val step = next(standing, heard(said))
+
+            assertEnded(said, Step(step.state, step.effects.filter { it !is Effect.RunCommand }), OfferNote.ENDED)
+            val run = step.effects.last() as Effect.RunCommand
+            assertEquals(said, command, run.parsed.javaClass.simpleName)
+            assertEquals(said, Work.RUNNING_COMMAND, step.state.work)
+        }
     }
 
     // Section 22.7.2: "Kestrel" on its own leaves the offer standing and makes the next utterance a named one: a "yes" or

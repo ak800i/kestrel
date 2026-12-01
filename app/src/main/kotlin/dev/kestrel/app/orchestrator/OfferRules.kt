@@ -1,5 +1,7 @@
 package dev.kestrel.app.orchestrator
 
+import dev.kestrel.commands.Command
+import dev.kestrel.commands.InstantRouting
 import dev.kestrel.commands.TaskPhrase
 import dev.kestrel.conversation.model.InputIntent
 
@@ -73,9 +75,10 @@ internal object OfferRules {
      * visible. "Kestrel, yes" or "Kestrel, ask", or after "Kestrel" on its own a "yes" or an "ask", accepts it after the
      * third check, unless another app's audio plays, when only the card's button does; an unnamed "yes" leaves it and
      * asks for the name; "no", "dismiss", "cancel" or "stop" end it. "Kestrel" on its own leaves it and makes the next
-     * utterance a named one. Other unnamed speech, which a TV may say, leaves it standing and does nothing. Anything else,
-     * a named command or one of Kestrel's own requests, ends it and is routed by [route] as it would be without it; so is
-     * an utterance that started once the offer was over, which finds it timed out.
+     * utterance a named one. Unnamed speech that is no instant command, bare speech or another task phrase, which a TV
+     * may say, leaves it standing and does nothing. Anything else, an unnamed instant command, a named command or one of
+     * Kestrel's own requests, ends it and is routed by [route] as it would be without it; so is an utterance that started
+     * once the offer was over, which finds it timed out.
      */
     fun heard(state: State, request: Request, event: Event.Heard, reading: EventReading, shown: Effect, route: (State) -> Step, converse: Converse): Step {
         val offer = state.offer ?: return route(state)
@@ -90,7 +93,7 @@ internal object OfferRules {
             OfferAnswer.DISMISS -> end(heard, OfferNote.DISMISSED).let { Step(it.state, listOf(shown) + it.effects) }
             null -> when {
                 request == Request.Name -> keep(state.copy(offer = offer.copy(named = true, answering = false)), reading.now, OfferBar.NAMED)
-                unnamed(request) -> keep(heard, reading.now)
+                standsBy(state, request, event, reading) -> keep(heard, reading.now)
                 else -> end(heard, OfferNote.ENDED).then(route)
             }
         }
@@ -181,9 +184,19 @@ internal object OfferRules {
         return Step(ended.state, step.effects + ended.effects)
     }
 
-    // Speech without the name that Kestrel's own requests do not read: anything for the instant commands, and a "stop"
-    // or "cancel" without the name.
-    private fun unnamed(request: Request): Boolean = request is Request.Other || request == Request.Stop(named = false)
+    // Section 22.7.2: whether an utterance that is no answer leaves the offer standing: unnamed speech that Kestrel's own
+    // requests do not read (anything for the instant commands, and a "stop" or "cancel" without the name) and that the
+    // routing of section 9.5 reads as no instant command, so bare speech or a task phrase. An unnamed instant command runs
+    // as usual and ends the offer.
+    private fun standsBy(state: State, request: Request, event: Event.Heard, reading: EventReading): Boolean {
+        val text = when {
+            request is Request.Other -> request.text
+            request == Request.Stop(named = false) -> event.text.trim()
+            else -> return false
+        }
+        val routed = InstantRouting.route(text, state.apps, reading.dictates(text)) ?: return true
+        return routed.command is Command.Bare
+    }
 
     // Section 22.7.2: the owner accepted the offer with his name or the card's Ask. After the third check of the
     // exclusions, the phrase goes to the conversation as a spoken command, exactly as if he had said "Kestrel" before it:

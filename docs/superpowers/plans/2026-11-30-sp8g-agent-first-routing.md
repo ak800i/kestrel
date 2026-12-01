@@ -4491,10 +4491,12 @@ audio, the exclusions are checked at the route, the show and the acceptance, and
 **Changes of behaviour** (they replace this plan's decisions "The answers, by the same rule as the conversation's",
 ""Kestrel" on its own, and then "yes", does not accept", the settled screen of "A change ends the offer through one
 post-step check", and the private-input rule of "The bar"):
-- **Unnamed speech leaves the offer standing (I1).** An unnamed utterance that is no answer (anything for the instant
-  commands, and a "stop" or "cancel" that is no answer) does nothing while the offer stands, also an instant command or
-  another task phrase; the bar keeps the offer. The offer ends at its deadline, on "no", Dismiss, a touch elsewhere, a
-  command with the name or one of Kestrel's own requests (routed as without the offer), or an exclusion.
+- **Unnamed speech that is no instant command leaves the offer standing (I1, with the controller's refinement of
+  2026-12-01).** An unnamed utterance that is no answer (anything for the instant commands, and a "stop" or "cancel"
+  that is no answer) and that `InstantRouting` reads as bare speech or a task phrase does nothing while the offer
+  stands; the bar keeps the offer (`OfferRules.standsBy`, the one rule). An unnamed instant command runs as usual and
+  ends the offer, as before 8G. The offer ends at its deadline, on "no", Dismiss, a touch elsewhere, an unnamed instant
+  command, a command with the name or one of Kestrel's own requests (routed as without the offer), or an exclusion.
 - **"Kestrel" on its own keeps the offer (m8).** It sets `Offer.named`; Kestrel does not say "Yes?", and the bar says
   "Yes? Say 'yes' or tap Ask." (`OfferBar.NAMED`). The next utterance that starts before the deadline is read as after
   the name (`OfferRules.readsAfterName`): "yes" or "ask" accepts, "no" dismisses, anything else is a named command that
@@ -4540,7 +4542,8 @@ checks that the second unnamed phrase leaves the first offer standing and runs n
 `OfferCommandsTest#anAmbientPhraseAndAnUnnamedYesStartNothingAndTheOfferTimesOut` says the TV's talk between the phrase
 and the "yes" and checks that the offer stands and no command ran. The device counts do not change.
 
-**Counts:** `:app` JVM A₀ + 46 (+8: `OfferRulesTest` +4, two replaced and six added; `ListeningTest` +2, one replaced
+**Counts:** `:app` JVM A₀ + 47 (+9: `OfferRulesTest` +5, two replaced and seven added, among them
+`anUnnamedInstantCommandEndsTheOfferAndRuns`; `ListeningTest` +2, one replaced
 and three added; `OrchestratorTest` +2); Pester P₀ + 2 (+1: `Corpus.Tests.ps1`'s case of `Format-EvalMiss`). The other
 counts do not change.
 
