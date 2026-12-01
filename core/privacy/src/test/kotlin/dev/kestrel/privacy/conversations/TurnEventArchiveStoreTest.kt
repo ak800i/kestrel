@@ -26,9 +26,11 @@ class TurnEventArchiveStoreTest {
     // Spec 22.2.2: one sequence per conversation, from the table, so that it goes on in the next process.
     @Test
     fun appendNumbersEachConversationsEventsFrom1InTheirOrderAndAPageReadsThemAfterASeq() = runTest {
-        assertEquals(listOf(1L, 2L, 1L, 3L), store.append(listOf(event("e1"), event("e2"), event("e3", "b"), event("e4")), LIMIT))
+        assertEquals(listOf(1L, 2L), store.append("a", listOf(event("e1"), event("e2")), LIMIT))
+        assertEquals(listOf(1L), store.append("b", listOf(event("e3", "b")), LIMIT))
+        assertEquals(listOf(3L), store.append("a", listOf(event("e4")), LIMIT))
         val restarted = TurnEventArchiveStore(dao, key.inTheNextProcess(), nothingStored = { false }, dispatcher = Dispatchers.Unconfined)
-        assertEquals(listOf(4L), restarted.append(listOf(event("e5")), LIMIT))
+        assertEquals(listOf(4L), restarted.append("a", listOf(event("e5")), LIMIT))
 
         val page = store.page("a", afterSeq = 1, limit = 2)
 
@@ -42,7 +44,7 @@ class TurnEventArchiveStoreTest {
     // Spec 22.2.3; plan 8A: each column is bound to its row's id and its own name, so neither can be moved.
     @Test
     fun eachColumnIsEncryptedUnderItsRowAndItsNameSoThatNeitherCanBeMoved() = runTest {
-        store.append(listOf(event("e1", summary = "Ambar at 8", details = "Ambar at 8, the whole step"), event("e2")), LIMIT)
+        store.append("a", listOf(event("e1", summary = "Ambar at 8", details = "Ambar at 8, the whole step"), event("e2")), LIMIT)
         val stored = dao.rows.associateBy { it.id }
         assertFalse(stored.getValue("e1").summary.decodeToString(throwOnInvalidSequence = false).contains("Ambar"))
         assertFalse(stored.getValue("e1").details!!.decodeToString(throwOnInvalidSequence = false).contains("Ambar"))
@@ -59,10 +61,11 @@ class TurnEventArchiveStoreTest {
     // Spec 22.2.3: the bound per conversation clears the oldest events' details and keeps their summaries.
     @Test
     fun theBoundClearsTheDetailsOfTheOldestEventsAndKeepsTheirSummaries() = runTest {
-        store.append(listOf(event("e1"), event("e2"), event("e3", "b")), LIMIT)
+        store.append("a", listOf(event("e1"), event("e2")), LIMIT)
+        store.append("b", listOf(event("e3", "b")), LIMIT)
         val size = dao.rows.first().details!!.size.toLong()
 
-        store.append(listOf(event("e4")), detailsLimit = 2 * size)
+        store.append("a", listOf(event("e4")), detailsLimit = 2 * size)
 
         val page = store.page("a", 0, 10)
         assertEquals(listOf(true, false, false), page.map { it.removed })
@@ -75,16 +78,27 @@ class TurnEventArchiveStoreTest {
     // KestrelDatabaseTest's to show.
     @Test
     fun anAppendThatTheDaoRefusesFailsWithItsError() = runTest {
-        val failure = runCatching { store.append(listOf(event("e1"), event("e2", "gone")), LIMIT) }.exceptionOrNull()
+        val failure = runCatching { store.append("a", listOf(event("e1"), event("e1")), LIMIT) }.exceptionOrNull()
 
         assertTrue(failure is IllegalStateException)
-        assertEquals("FOREIGN KEY constraint failed", failure!!.message)
+        assertEquals("UNIQUE constraint failed", failure!!.message)
+        assertTrue(dao.rows.isEmpty())
+    }
+
+    // Spec 22.2.3: an append of a conversation that a deletion took stores nothing and says so, and one append holds the
+    // events of one conversation.
+    @Test
+    fun anAppendOfAConversationThatIsGoneStoresNothingAndReturnsNull() = runTest {
+        assertNull(store.append("gone", listOf(event("e1", "gone")), LIMIT))
+        assertTrue(dao.rows.isEmpty())
+        assertTrue(runCatching { store.append("a", listOf(event("e2"), event("e3", "b")), LIMIT) }.exceptionOrNull() is IllegalArgumentException)
+        assertTrue(dao.rows.isEmpty())
     }
 
     // Design 9.7 of sub-project 7: a read decrypts with the key as it is and never makes one.
     @Test
     fun aReadWithoutTheKeyMakesNoKeyAndFindsTheEventsUnreadable() = runTest {
-        store.append(listOf(event("e1")), LIMIT)
+        store.append("a", listOf(event("e1")), LIMIT)
         key.erase()
 
         assertNull(store.page("a", 0, 10).single().summary)
@@ -99,7 +113,7 @@ class TurnEventArchiveStoreTest {
         val made = key.made
         val next = TurnEventArchiveStore(dao, key.inTheNextProcess(), nothingStored = { true }, dispatcher = Dispatchers.Unconfined)
 
-        next.append(listOf(event("e1")), LIMIT)
+        next.append("a", listOf(event("e1")), LIMIT)
 
         assertEquals(1, key.erased)
         assertEquals(made + 1, key.made)
@@ -111,17 +125,17 @@ class TurnEventArchiveStoreTest {
 }
 
 /**
- * Mimics the SQL of [TurnEventDao], its foreign key and its unique index included; KestrelDatabaseTest checks the real
- * queries on a device. Its append is the DAO's own, run in a transaction of the fake's, which puts the rows back when it
- * throws, as SQLite's does.
+ * Mimics the SQL of [TurnEventDao], its foreign key, its primary key and its unique index included; KestrelDatabaseTest
+ * checks the real queries on a device. Its append is the DAO's own, run in a transaction of the fake's, which puts the
+ * rows back when it throws, as SQLite's does.
  */
 private class FakeTurnEventDao(private val conversations: () -> Set<String>) : TurnEventDao() {
     val rows = mutableListOf<TurnEventRow>()
 
-    override fun append(rows: List<TurnEventRow>, detailsLimit: Long): List<Long> {
+    override fun append(conversation: String, rows: List<TurnEventRow>, detailsLimit: Long): List<Long>? {
         val before = this.rows.toList()
         return try {
-            super.append(rows, detailsLimit)
+            super.append(conversation, rows, detailsLimit)
         } catch (e: Exception) {
             this.rows.clear()
             this.rows += before
@@ -136,11 +150,13 @@ private class FakeTurnEventDao(private val conversations: () -> Set<String>) : T
     override fun details(conversation: String, seq: Long): TurnEventDetailsRead? =
         rows.firstOrNull { it.conversationId == conversation && it.seq == seq }?.let { TurnEventDetailsRead(it.id, it.details) }
 
+    override fun exists(conversation: String): Boolean = conversation in conversations()
+
     override fun lastSeq(conversation: String): Long = rows.filter { it.conversationId == conversation }.maxOfOrNull { it.seq } ?: 0
 
     override fun insert(row: TurnEventRow) {
         check(row.conversationId in conversations()) { "FOREIGN KEY constraint failed" }
-        check(rows.none { it.conversationId == row.conversationId && it.seq == row.seq }) { "UNIQUE constraint failed" }
+        check(rows.none { it.id == row.id || it.conversationId == row.conversationId && it.seq == row.seq }) { "UNIQUE constraint failed" }
         rows += row
     }
 

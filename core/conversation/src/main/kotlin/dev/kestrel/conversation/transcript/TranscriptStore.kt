@@ -48,19 +48,25 @@ sealed interface EventDetails {
 }
 
 /**
- * The transcript of every conversation (spec 22.2; plan 8A) over [archive]: [append] encodes events ([TranscriptCodec])
- * and stores them in one transaction with their conversations' next numbers, within [CONVERSATION_DETAILS_BYTES] of
- * details per conversation; [page] reads the summaries in pages by `seq`; [details] reads one event whole. Each event
- * gets a random 128-bit id from [random]. The conversation's engine is its only writer.
+ * The transcript of every conversation (spec 22.2; plan 8A) over [archive]: [append] encodes one conversation's events
+ * ([TranscriptCodec]) and stores them in one transaction with its next numbers, within [CONVERSATION_DETAILS_BYTES] of
+ * details; [page] reads the summaries in pages by `seq`; [details] reads one event whole. Each event gets a random 128-bit
+ * id from [random]. The conversation's engine is its only writer, through its [TranscriptQueue].
  */
 class TranscriptStore(private val archive: TranscriptArchive, private val random: SecureRandom = SecureRandom()) {
-    suspend fun append(events: List<PendingEvent>): List<Long> {
+    /**
+     * Stores [events], all of [conversation], in one transaction, and returns their numbers; or null, storing nothing, when
+     * the conversation does not exist: a deletion took it, and its events with it. It throws, and stores nothing, when the
+     * transaction failed.
+     */
+    suspend fun append(conversation: ConversationId, events: List<PendingEvent>): List<Long>? {
+        require(events.all { it.conversation == conversation }) { "One append stores the events of one conversation" }
         if (events.isEmpty()) return emptyList()
         val rows = events.map { pending ->
             val encoded = TranscriptCodec.encode(pending.event)
-            TranscriptRow(newId(), pending.conversation.value, pending.command, pending.event.runId, pending.event.kind.wire, pending.atWall, encoded.summary, encoded.details)
+            TranscriptRow(newId(), conversation.value, pending.command, pending.event.runId, pending.event.kind.wire, pending.atWall, encoded.summary, encoded.details)
         }
-        return archive.append(rows, CONVERSATION_DETAILS_BYTES)
+        return archive.append(conversation.value, rows, CONVERSATION_DETAILS_BYTES)
     }
 
     suspend fun page(conversation: ConversationId, afterSeq: Long = 0, limit: Int = PAGE): List<EventSummary> =

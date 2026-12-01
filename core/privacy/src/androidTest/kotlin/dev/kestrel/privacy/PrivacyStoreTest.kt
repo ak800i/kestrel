@@ -145,7 +145,7 @@ class PrivacyStoreTest {
         )
         try {
             store.conversations.write(ConversationChange(listOf(PlainConversation(header, "{}".encodeToByteArray())), emptyList(), IndexUpdate.Keep))
-            assertEquals(listOf(1L), store.transcript.append(listOf(event), detailsLimit = 1_000_000))
+            assertEquals(listOf(1L), store.transcript.append(header.id, listOf(event), detailsLimit = 1_000_000))
 
             assertEquals("Ambar at 8", store.transcript.page(header.id, afterSeq = 0, limit = 10).single().summary!!.decodeToString())
             assertEquals("Ambar at 8, the whole step", (store.transcript.details(header.id, 1) as StoredTurnDetails.Readable).details.decodeToString())

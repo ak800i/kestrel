@@ -74,10 +74,13 @@ class TurnEventArchiveStore(
 ) {
     private val sealing = AesGcmFieldCipher { key.get() }
 
-    /** Stores [events] in one transaction and returns their numbers; see `TurnEventDao.append` for [detailsLimit]. */
-    suspend fun append(events: List<PlainTurnEvent>, detailsLimit: Long): List<Long> =
+    /**
+     * Stores [events], all of [conversation], in one transaction and returns their numbers, or null when the conversation
+     * does not exist; see `TurnEventDao.append` for [detailsLimit].
+     */
+    suspend fun append(conversation: String, events: List<PlainTurnEvent>, detailsLimit: Long): List<Long>? =
         key.storing(dispatcher, nothingStored) {
-            dao.append(events.map { event ->
+            dao.append(conversation, events.map { event ->
                 TurnEventRow(
                     event.id, event.conversation, 0, event.command, event.runId, event.kind, event.atMillis,
                     sealing.encrypt(event.summary, associatedData(event.id, SUMMARY)),

@@ -8,6 +8,7 @@ import dev.kestrel.conversation.model.InputChannel
 import dev.kestrel.conversation.testing.MemoryTranscript
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
@@ -24,9 +25,10 @@ class TranscriptStoreTest {
     // Spec 22.2.2 and 22.2.4: one sequence per conversation, read in pages of 100 by seq.
     @Test
     fun appendNumbersTheEventsOfEachConversationAndPagesReadThemInOrder() = runTest {
-        val numbers = store.append((1..150).map { line(a, "Line $it") } + line(b, "Other"))
+        val numbers = store.append(a, (1..150).map { line(a, "Line $it") })
 
-        assertEquals((1L..150L).toList() + 1L, numbers)
+        assertEquals((1L..150L).toList(), numbers)
+        assertEquals(listOf(1L), store.append(b, listOf(line(b, "Other"))))
         val first = store.page(a)
         val second = store.page(a, afterSeq = first.last().seq)
         assertEquals(100, first.size)
@@ -43,7 +45,7 @@ class TranscriptStoreTest {
     fun eachEventGoesToTheTableWithARandomIdAndItsPlainColumns() = runTest {
         val run = "fedcba9876543210fedcba9876543210"
         val started = PendingEvent(a, 2, TranscriptEvent.Run(TurnEvent.RunStarted(run, RunKind.AGENT, RunCause.COMMAND, "copilot", "light", "versatile")), atWall = 9)
-        store.append(listOf(line(a, "Said"), started))
+        store.append(a, listOf(line(a, "Said"), started))
 
         val rows = archive.of(a.value)
         assertTrue(rows.all { it.id.matches(Regex("[0-9a-f]{32}")) })
@@ -61,7 +63,7 @@ class TranscriptStoreTest {
     @Test
     fun detailsReadTheWholeEventOrSayWhyNot() = runTest {
         val owner = PendingEvent(a, 1, TranscriptEvent.OwnerLine(OwnerLineKind.REQUEST, "Read my latest SMS", InputChannel.TEXT), atWall = 7)
-        store.append(listOf(owner, line(a, "Removed"), line(a, "Damaged")))
+        store.append(a, listOf(owner, line(a, "Removed"), line(a, "Damaged")))
         archive.of(a.value)[1].details = null
         archive.unreadable += archive.of(a.value)[2].id
 
@@ -74,16 +76,28 @@ class TranscriptStoreTest {
         assertEquals(EventDetails.Gone, store.details(a, 4))
     }
 
-    // Plan 8A: an append that fails reaches its caller, the engine's writer, which tries its batch again; it numbered
+    // Plan 8A: an append that fails reaches its caller, the engine's queue, which tries its events again; it numbered
     // nothing, so the next append starts the sequence.
     @Test
     fun aFailedAppendReachesItsCallerAndLeavesNothingToRead() = runTest {
         archive.failingAppends = 1
 
-        val failure = runCatching { store.append(listOf(line(a, "Kept back"), line(b, "Other"))) }.exceptionOrNull()
+        val failure = runCatching { store.append(a, listOf(line(a, "Kept back"), line(a, "Too"))) }.exceptionOrNull()
 
         assertTrue(failure is IOException)
-        assertTrue(store.page(a).isEmpty() && store.page(b).isEmpty())
-        assertEquals(listOf(1L, 1L), store.append(listOf(line(a, "Again"), line(b, "Other"))))
+        assertTrue(store.page(a).isEmpty())
+        assertEquals(listOf(1L), store.append(a, listOf(line(a, "Again"))))
+    }
+
+    // Spec 22.2.3: the events of a conversation that a deletion took are left out, and the append says so; one append
+    // stores the events of one conversation, so that one conversation's failure never costs another's events.
+    @Test
+    fun anAppendOfAConversationThatIsGoneStoresNothingAndAnAppendHoldsOneConversation() = runTest {
+        val gone = ConversationId("00000000000000000000000000000000")
+
+        assertNull(store.append(gone, listOf(line(gone, "Too late"))))
+        assertTrue(archive.of(gone.value).isEmpty())
+        assertTrue(runCatching { store.append(a, listOf(line(a, "Mine"), line(b, "Other"))) }.exceptionOrNull() is IllegalArgumentException)
+        assertTrue(archive.appends.none { it == a.value })
     }
 }

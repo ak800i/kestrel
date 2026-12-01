@@ -8,9 +8,11 @@ import java.io.IOException
 
 /**
  * The transcript's table in memory, for the JVM tests (plan 8A), as plan 8A's `TurnEventDao` keeps it: its rows with their
- * numbers, one sequence per conversation, the bound of each conversation's details, and the foreign key, which refuses a
- * batch with an event of a conversation that [conversations] does not hold and which [MemoryArchive] applies when it
- * deletes a conversation. [unreadable] names the events whose columns fail their check; [limits] keeps each append's bound.
+ * numbers, one sequence per conversation, the bound of each conversation's details, and the check of the append's
+ * conversation, which leaves out the events of a conversation that [conversations] does not hold, and the foreign key,
+ * which [MemoryArchive] applies when it deletes a conversation. [unreadable] names the events whose columns fail their
+ * check; [limits] keeps each append's bound; [appends] names each append's conversation, also of those that failed or found
+ * it gone.
  */
 class MemoryTranscript(private val conversations: () -> Set<String>) : TranscriptArchive {
     class Row(
@@ -31,23 +33,30 @@ class MemoryTranscript(private val conversations: () -> Set<String>) : Transcrip
     val unreadable = mutableSetOf<String>()
     val limits = mutableListOf<Long>()
 
-    /** The next [failingAppends] appends throw before they change anything, as a full disk does. */
+    val appends = mutableListOf<String>()
+
+    /** The next [failingAppends] appends of a conversation that exists throw before they change anything, as a full disk does. */
     var failingAppends = 0
 
-    override suspend fun append(rows: List<TranscriptRow>, detailsLimit: Long): List<Long> {
+    /** Every append of these conversations throws before it changes anything, as a damaged table would make it. */
+    val failingConversations = mutableSetOf<String>()
+
+    override suspend fun append(conversation: String, rows: List<TranscriptRow>, detailsLimit: Long): List<Long>? {
+        appends += conversation
+        require(rows.all { it.conversation == conversation }) { "One append stores the events of one conversation" }
+        if (conversation !in conversations()) return null
         if (failingAppends > 0) {
             failingAppends--
             throw IOException("the disk is full")
         }
-        val known = conversations()
-        check(rows.all { it.conversation in known }) { "FOREIGN KEY constraint failed" }
+        if (conversation in failingConversations) throw IOException("the disk is full")
         limits += detailsLimit
         val numbers = rows.map { row ->
             val seq = (of(row.conversation).lastOrNull()?.seq ?: 0) + 1
             this.rows += Row(row.id, row.conversation, seq, row.command, row.runId, row.kind, row.atWall, row.summary.copyOf(), row.details.copyOf())
             seq
         }
-        for (conversation in rows.map { it.conversation }.toSet()) keepWithin(conversation, detailsLimit)
+        keepWithin(conversation, detailsLimit)
         return numbers
     }
 

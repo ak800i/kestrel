@@ -17,7 +17,7 @@ import androidx.room.Transaction
  * event, compressed with Deflate) are encrypted under the key kestrel.conversations, each bound to the row's id and its
  * column; [details] is null once the bound of a conversation cleared it. The foreign key deletes a conversation's events
  * in the statement that deletes the conversation, so in its transaction, whichever deletion it is, and refuses an event of
- * a conversation that does not exist.
+ * a conversation that does not exist, which [TurnEventDao.append] leaves out before it.
  */
 @Entity(
     tableName = "turn_events",
@@ -56,29 +56,31 @@ class DetailsSize(val id: String, val size: Long)
 
 /**
  * The transcript's table (spec 22.2.3; plan 8A). Its functions block: `TurnEventArchiveStore` calls them on its own
- * dispatcher. [append] is one transaction, so that the numbers of a conversation stay one sequence and its details stay
- * within their bound whatever runs beside it. A summary is small and details hold at most 64 KB compressed, so every row
+ * dispatcher. [append] is one transaction of one conversation, so that its numbers stay one sequence, its details stay
+ * within their bound whatever runs beside it, and no deletion comes between the check that it exists and its events. A summary is small and details hold at most 64 KB compressed, so every row
  * fits Android's cursor window of 2 MB, which is all that a read needs: a page of any length is read one window after
  * another.
  */
 @Dao
 abstract class TurnEventDao {
     /**
-     * Stores [rows] in one transaction, in their order, each with its conversation's next number, whatever [rows] holds as
-     * `seq`, and returns the numbers. Then each conversation that it touched keeps at most [detailsLimit] bytes of details:
-     * its oldest events' details are cleared until it fits, and their summaries stay. An event of a conversation that does
-     * not exist fails the foreign key, and the transaction stores nothing.
+     * Stores [rows], all of [conversation], in one transaction, in their order, with the conversation's next numbers,
+     * whatever [rows] holds as `seq`, and returns the numbers. Then the conversation keeps at most [detailsLimit] bytes of
+     * details: its oldest events' details are cleared until it fits, and their summaries stay. When the conversation does
+     * not exist, a deletion took it and its events with it: the append stores nothing and returns null. The foreign key
+     * still refuses an event of another conversation, and a failure stores nothing.
      */
     @Transaction
-    open fun append(rows: List<TurnEventRow>, detailsLimit: Long): List<Long> {
-        val next = HashMap<String, Long>()
+    open fun append(conversation: String, rows: List<TurnEventRow>, detailsLimit: Long): List<Long>? {
+        require(rows.all { it.conversationId == conversation }) { "One append stores the events of one conversation" }
+        if (!exists(conversation)) return null
+        var seq = lastSeq(conversation)
         val numbers = rows.map { row ->
-            val seq = next.getOrPut(row.conversationId) { lastSeq(row.conversationId) } + 1
-            next[row.conversationId] = seq
+            seq++
             insert(TurnEventRow(row.id, row.conversationId, seq, row.command, row.runId, row.kind, row.atMillis, row.summary, row.details))
             seq
         }
-        for (conversation in next.keys) keepWithin(conversation, detailsLimit)
+        keepWithin(conversation, detailsLimit)
         return numbers
     }
 
@@ -105,6 +107,9 @@ abstract class TurnEventDao {
             clearDetails(cleared)
         }
     }
+
+    @Query("SELECT EXISTS (SELECT 1 FROM conversations WHERE id = :conversation)")
+    protected abstract fun exists(conversation: String): Boolean
 
     @Query("SELECT COALESCE(MAX(seq), 0) FROM turn_events WHERE conversation_id = :conversation")
     protected abstract fun lastSeq(conversation: String): Long

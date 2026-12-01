@@ -60,6 +60,7 @@ import dev.kestrel.conversation.transcript.EventDetails
 import dev.kestrel.conversation.transcript.EventKind
 import dev.kestrel.conversation.transcript.KestrelLineKind
 import dev.kestrel.conversation.transcript.TranscriptEvent
+import dev.kestrel.conversation.transcript.TranscriptQueue
 import dev.kestrel.conversation.transcript.TranscriptStore
 import dev.kestrel.providers.chat.ChatMessage
 import dev.kestrel.providers.chat.ChatRequest
@@ -437,6 +438,64 @@ class ConversationEngineTest {
         val lines = lines(id)
         assertEquals(listOf("Read my latest SMS", "On it."), lines.take(2).map { it.summary!!.text })
         assertEquals(EventKind.KESTREL_LINE, lines.last().kind)
+    }
+
+    // Plan 8A: an event whose appends keep failing is given up after its tries, the goal goes on, the newer events are
+    // stored in one sequence, and nothing is tried again.
+    @Test
+    fun anAppendThatKeepsFailingIsGivenUpAndTheGoalGoesOn() = scope.runTest {
+        val reports = mutableListOf<String>()
+        archive.transcript.failingAppends = TranscriptQueue.MAX_TRIES
+        val engine = engine(environment(say("On it."), listSms, finish(2)), report = { what, _ -> reports += what })
+        engine.restore()
+
+        engine.submit(typed("Read my latest SMS"))
+        runCurrent()
+
+        val id = engine.view.value.id!!
+        assertEquals(EndReason.FINISHED, engine.view.value.records.single().end)
+        assertEquals(List(TranscriptQueue.MAX_TRIES) { "Storing the transcript" }, reports)
+        val stored = transcript.page(id)
+        assertTrue(stored.none { it.kind == EventKind.OWNER_LINE })
+        assertEquals((1L..stored.size).toList(), stored.map { it.seq })
+        assertEquals(EventKind.KESTREL_LINE, stored.last().kind)
+        val appends = archive.transcript.appends.size
+        engine.signal(PhoneSignal.UNLOCKED)
+        runCurrent()
+        assertEquals(appends, archive.transcript.appends.size)
+    }
+
+    // Spec 22.2.3: the waiting events of a conversation go with it, whichever deletion took it. Here "delete history" by
+    // voice takes the open conversation while its saves fail, so the events of its second command wait for its next save;
+    // the next conversation's save ends that wait, the store leaves the deleted conversation's events out without a
+    // report, and the new conversation's events are stored from its first line on.
+    @Test
+    fun theWaitingEventsOfADeletedConversationGoWithItAndNeverCostTheNextOnes() = scope.runTest {
+        text.answers += ChannelAnswer.Yes
+        val reports = mutableListOf<String>()
+        val engine = engine(environment(listSms, finish(1), listSms, finish(1), listSms, finish(1)), report = { what, _ -> reports += what })
+        engine.restore()
+        engine.submit(typed("Read my latest SMS"))
+        runCurrent()
+        val deleted = engine.view.value.id!!
+        archive.failures["write"] = IOException("The disk is full")
+        engine.submit(typed("And the one before"))
+        runCurrent()
+        assertEquals(2, engine.view.value.records.size)
+
+        engine.submit(input(InputChannel.TEXT, InputIntent.DeleteHistory))
+        runCurrent()
+        assertNull(engine.view.value.id)
+        archive.failures.clear()
+        val appends = archive.transcript.appends.size
+        engine.submit(typed("Read my latest SMS again"))
+        runCurrent()
+
+        assertEquals(1, archive.transcript.appends.drop(appends).count { it == deleted.value })
+        assertTrue(archive.transcript.of(deleted.value).isEmpty())
+        assertTrue(reports.isNotEmpty() && reports.all { it == "Saving the conversation" })
+        val first = lines(engine.view.value.id!!).first()
+        assertEquals(1L to "Read my latest SMS again", first.seq to first.summary!!.text)
     }
 
     // Section 13.5: "delete history" takes only the events that waited for the conversations that it deleted; a command

@@ -51,8 +51,9 @@ class KestrelDatabaseTest {
         db.conversationDao().write(listOf(conversation("a", 2, open = false), conversation("b", 2, open = false)), emptyList(), IndexRowUpdate.Keep)
         val events = db.turnEventDao()
 
-        assertEquals(listOf(1L, 2L, 1L), events.append(listOf(event("e1", "a"), event("e2", "a"), event("e3", "b")), LIMIT))
-        assertEquals(listOf(3L), events.append(listOf(event("e4", "a")), LIMIT))
+        assertEquals(listOf(1L, 2L), events.append("a", listOf(event("e1", "a"), event("e2", "a")), LIMIT))
+        assertEquals(listOf(1L), events.append("b", listOf(event("e3", "b")), LIMIT))
+        assertEquals(listOf(3L), events.append("a", listOf(event("e4", "a")), LIMIT))
 
         assertEquals(listOf("e2", "e4"), events.page("a", afterSeq = 1, limit = 10).map { it.id })
         assertEquals(listOf(1L), events.page("b", afterSeq = 0, limit = 10).map { it.seq })
@@ -61,8 +62,8 @@ class KestrelDatabaseTest {
     }
 
     // Spec 22.2.3; plan 8A: every statement that deletes a conversation deletes its events (one conversation, the purge,
-    // "Delete all past conversations" and "delete history"), and an event needs its conversation. The foreign keys are on
-    // for the connection that writes, which a transaction uses.
+    // "Delete all past conversations" and "delete history"), and an append of a conversation that a deletion took stores
+    // nothing and says so. The foreign keys are on for the connection that writes, which a transaction uses.
     @Test
     fun everyDeletionOfAConversationTakesItsEventsAndAnEventNeedsItsConversation() {
         val conversations = db.conversationDao()
@@ -72,7 +73,7 @@ class KestrelDatabaseTest {
             emptyList(),
             IndexRowUpdate.Keep,
         )
-        events.append(listOf(event("e1", "a"), event("e2", "b"), event("e3", "c"), event("e4", "d")), LIMIT)
+        for ((id, conversation) in listOf("e1" to "a", "e2" to "b", "e3" to "c", "e4" to "d")) events.append(conversation, listOf(event(id, conversation)), LIMIT)
         assertEquals(1L, db.runInTransaction<Long> { db.openHelper.writableDatabase.query("PRAGMA foreign_keys").use { it.moveToFirst(); it.getLong(0) } })
 
         conversations.write(emptyList(), listOf("a"), IndexRowUpdate.Keep)
@@ -85,7 +86,8 @@ class KestrelDatabaseTest {
         conversations.deleteAll {}
         assertTrue(events.page("d", 0, 10).isEmpty())
 
-        assertThrows(SQLiteConstraintException::class.java) { events.append(listOf(event("e5", "gone")), LIMIT) }
+        assertNull(events.append("d", listOf(event("e5", "d")), LIMIT))
+        assertTrue(events.page("d", 0, 10).isEmpty())
     }
 
     // Plan 8A: a save of a conversation updates its row in place and a switch only closes the other one, so neither takes
@@ -95,7 +97,8 @@ class KestrelDatabaseTest {
         val conversations = db.conversationDao()
         val events = db.turnEventDao()
         conversations.write(listOf(conversation("a", 2, open = true), conversation("b", 2, open = false)), emptyList(), IndexRowUpdate.Keep)
-        events.append(listOf(event("e1", "a"), event("e2", "a"), event("e3", "b"), event("e4", "b")), LIMIT)
+        events.append("a", listOf(event("e1", "a"), event("e2", "a")), LIMIT)
+        events.append("b", listOf(event("e3", "b"), event("e4", "b")), LIMIT)
 
         conversations.write(listOf(conversation("a", 3, open = true)), emptyList(), IndexRowUpdate.Keep)
         conversations.write(listOf(conversation("b", 4, open = true)), emptyList(), IndexRowUpdate.Keep)
@@ -106,18 +109,19 @@ class KestrelDatabaseTest {
         assertEquals(listOf(false), conversations.rows(listOf("a")).map { it.open })
     }
 
-    // Plan 8A: an append is one transaction on SQLite, so an event that fails the foreign key takes the batch's earlier
-    // events with it, and the conversation's numbers go on as if the append had never run.
+    // Plan 8A: an append is one transaction on SQLite, so an event that fails a constraint (here the id of an event that is
+    // stored already) takes the append's earlier events and its clearing of details with it, and the conversation's
+    // numbers go on as if the append had never run.
     @Test
     fun anAppendThatFailsStoresNoneOfItsEvents() {
         db.conversationDao().write(listOf(conversation("a", 2, open = false)), emptyList(), IndexRowUpdate.Keep)
         val events = db.turnEventDao()
-        events.append(listOf(event("e1", "a")), LIMIT)
+        events.append("a", listOf(event("e1", "a")), LIMIT)
 
-        assertThrows(SQLiteConstraintException::class.java) { events.append(listOf(event("e2", "a"), event("e3", "gone")), detailsLimit = 0) }
+        assertThrows(SQLiteConstraintException::class.java) { events.append("a", listOf(event("e2", "a"), event("e1", "a")), detailsLimit = 0) }
 
         assertEquals(listOf("e1" to false), events.page("a", 0, 10).map { it.id to it.removed })
-        assertEquals(listOf(2L), events.append(listOf(event("e4", "a")), LIMIT))
+        assertEquals(listOf(2L), events.append("a", listOf(event("e4", "a")), LIMIT))
     }
 
     // Spec 22.2.3: a conversation keeps at most its bound of details; its oldest events lose theirs and keep their summaries.
@@ -125,9 +129,9 @@ class KestrelDatabaseTest {
     fun theBoundClearsTheOldestDetailsAndKeepsTheirSummaries() {
         db.conversationDao().write(listOf(conversation("a", 2, open = false)), emptyList(), IndexRowUpdate.Keep)
         val events = db.turnEventDao()
-        events.append(listOf(event("e1", "a", details = 100), event("e2", "a", details = 100)), LIMIT)
+        events.append("a", listOf(event("e1", "a", details = 100), event("e2", "a", details = 100)), LIMIT)
 
-        events.append(listOf(event("e3", "a", details = 100)), detailsLimit = 250)
+        events.append("a", listOf(event("e3", "a", details = 100)), detailsLimit = 250)
 
         val page = events.page("a", 0, 10)
         assertEquals(listOf(true, false, false), page.map { it.removed })

@@ -15,8 +15,8 @@ import dev.kestrel.privacy.conversations.TurnEventArchiveStore
  * theirs as unreadable. The table's foreign key deletes an event with its conversation, so the port deletes nothing.
  */
 internal class RoomTranscriptArchive(private val table: TurnEventArchiveStore) : TranscriptArchive {
-    override suspend fun append(rows: List<TranscriptRow>, detailsLimit: Long): List<Long> =
-        table.append(rows.map { PlainTurnEvent(it.id, it.conversation, it.command, it.runId, it.kind, it.atWall, it.summary, it.details) }, detailsLimit)
+    override suspend fun append(conversation: String, rows: List<TranscriptRow>, detailsLimit: Long): List<Long>? =
+        table.append(conversation, rows.map { PlainTurnEvent(it.id, it.conversation, it.command, it.runId, it.kind, it.atWall, it.summary, it.details) }, detailsLimit)
 
     override suspend fun page(conversation: String, afterSeq: Long, limit: Int): List<TranscriptSummaryRead> =
         table.page(conversation, afterSeq, limit).map { TranscriptSummaryRead(it.id, it.seq, it.command, it.runId, it.kind, it.atMillis, it.summary, it.removed) }

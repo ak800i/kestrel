@@ -22,6 +22,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -54,7 +55,7 @@ class RoomTranscriptArchiveTest {
         archive.write(ArchiveChange(rows = listOf(ArchiveRow(ArchiveHeader(id.value, 10, 20, open = false, commands = 1), "{}".encodeToByteArray()))))
         val line = TranscriptEvent.OwnerLine(OwnerLineKind.REQUEST, "Пошаљи Мили поруку 🙂", InputChannel.VOICE)
 
-        assertEquals(listOf(1L), transcript.append(listOf(PendingEvent(id, 1, line, atWall = 30))))
+        assertEquals(listOf(1L), transcript.append(id, listOf(PendingEvent(id, 1, line, atWall = 30))))
 
         val summary = transcript.page(id).single()
         assertEquals(EventKind.OWNER_LINE, summary.kind)
@@ -66,5 +67,7 @@ class RoomTranscriptArchiveTest {
 
         assertTrue(transcript.page(id).isEmpty())
         assertEquals(EventDetails.Gone, transcript.details(id, 1))
+        assertNull(transcript.append(id, listOf(PendingEvent(id, 1, line, atWall = 40))))
+        assertTrue(transcript.page(id).isEmpty())
     }
 }

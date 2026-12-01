@@ -9,11 +9,12 @@ package dev.kestrel.conversation.transcript
  */
 interface TranscriptArchive {
     /**
-     * Stores [rows] in one transaction, in their order, each with its conversation's next number, and keeps each
-     * conversation's details within [detailsLimit] bytes by clearing its oldest events' details; returns the numbers. It
-     * throws, and stores nothing, when a row's conversation does not exist.
+     * Stores [rows], all of [conversation], in one transaction, in their order, with the conversation's next numbers, and
+     * keeps its details within [detailsLimit] bytes by clearing its oldest events' details; returns the numbers. When the
+     * conversation does not exist, a deletion took it, and the append returns null and stores nothing, checked in the
+     * same transaction, so that no deletion can come between. It throws, and stores nothing, when the transaction fails.
      */
-    suspend fun append(rows: List<TranscriptRow>, detailsLimit: Long): List<Long>
+    suspend fun append(conversation: String, rows: List<TranscriptRow>, detailsLimit: Long): List<Long>?
 
     /** The summaries of [conversation]'s events after [afterSeq], in their order, at most [limit]. */
     suspend fun page(conversation: String, afterSeq: Long, limit: Int): List<TranscriptSummaryRead>
