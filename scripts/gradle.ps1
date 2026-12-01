@@ -1,4 +1,6 @@
 # Runs the Gradle wrapper with Android Studio's JDK and the shared Android SDK, for builds and checks on this computer.
+# It builds the repository that it belongs to, whatever the current folder is (Invoke-RepositoryGradle in
+# scripts\lib\Repository.ps1).
 # It refuses every task that can install, uninstall or run tests on a device, also by an abbreviated name, with or
 # without ANDROID_SERIAL, and Gradle's --serial option (Assert-GradleBuildArguments in scripts\lib\DeviceGuard.ps1). It
 # reads the command line as Gradle does, so the value of an option, such as --tests dev.kestrel.app.X, and a task that
@@ -8,6 +10,7 @@
 # no device.
 # Example: scripts\gradle.ps1 check kestrelAudit
 . "$PSScriptRoot\lib\Kestrel.ps1"
+. "$PSScriptRoot\lib\Repository.ps1"
 . "$PSScriptRoot\lib\DeviceGuard.ps1"
 Assert-GradleBuildArguments -Arguments $args
 Use-KestrelToolchain
@@ -16,7 +19,7 @@ $callerSerial = $env:ANDROID_SERIAL
 $code = 1
 try {
     $env:ANDROID_SERIAL = 'kestrel-no-device'
-    & "$PSScriptRoot\..\gradlew.bat" --console=plain @args
+    Invoke-RepositoryGradle $args
     $code = $LASTEXITCODE
 } finally {
     $env:ANDROID_SERIAL = $callerSerial

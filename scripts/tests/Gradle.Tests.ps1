@@ -1,6 +1,6 @@
 # Tests of scripts\gradle.ps1. The script runs in a shell of its own from a copy of the scripts folder in the test drive,
-# next to a fake gradlew.bat that writes down its arguments and ANDROID_SERIAL, so the tests need no build and no
-# device. scripts\test-scripts.ps1 runs these tests in Windows PowerShell 5.1 and in PowerShell 7.
+# next to a fake gradlew.bat that writes down its arguments, ANDROID_SERIAL and its working folder, so the tests need no
+# build and no device. scripts\test-scripts.ps1 runs these tests in Windows PowerShell 5.1 and in PowerShell 7.
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseDeclaredVarsMoreThanAssignments', '',
     Justification = 'Pester shares the variables of BeforeAll with the It blocks.')]
 param()
@@ -10,15 +10,17 @@ Describe 'gradle.ps1' {
         $root = Join-Path $TestDrive 'repository'
         New-Item -ItemType Directory -Path (Join-Path $root 'scripts\lib') | Out-Null
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\gradle.ps1') -Destination (Join-Path $root 'scripts')
-        foreach ($library in 'Kestrel.ps1', 'DeviceGuard.ps1') {
+        foreach ($library in 'Kestrel.ps1', 'Repository.ps1', 'DeviceGuard.ps1') {
             Copy-Item -LiteralPath (Join-Path $PSScriptRoot "..\lib\$library") -Destination (Join-Path $root 'scripts\lib')
         }
         $arguments = Join-Path $root 'gradlew-arguments.txt'
         $serial = Join-Path $root 'gradlew-serial.txt'
+        $folder = Join-Path $root 'gradlew-folder.txt'
         Set-Content -LiteralPath (Join-Path $root 'gradlew.bat') -Encoding Ascii -Value @(
             '@echo off'
             'echo %*> "%~dp0gradlew-arguments.txt"'
             'echo %ANDROID_SERIAL%> "%~dp0gradlew-serial.txt"'
+            'echo %CD%> "%~dp0gradlew-folder.txt"'
             'exit /b 0'
         )
         $shell = (Get-Process -Id $PID).Path
@@ -45,7 +47,7 @@ Describe 'gradle.ps1' {
     }
 
     BeforeEach {
-        Remove-Item -LiteralPath $arguments, $serial -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $arguments, $serial, $folder -ErrorAction SilentlyContinue
     }
 
     AfterAll {
@@ -92,6 +94,21 @@ Describe 'gradle.ps1' {
         $run.Output | Should -BeNullOrEmpty
         (Get-Content -LiteralPath $arguments) | Should -BeExactly '--console=plain check kestrelAudit :tools:eval:installDist --stop'
         (Get-Content -LiteralPath $serial) | Should -BeExactly 'kestrel-no-device'
+    }
+
+    It 'builds the repository that it belongs to when it runs from another folder' {
+        $elsewhere = Join-Path $TestDrive 'elsewhere'
+        New-Item -ItemType Directory -Path $elsewhere -Force | Out-Null
+        Push-Location -LiteralPath $elsewhere
+        try {
+            $run = Invoke-Gradle -Arguments @('check') -Serial ''
+        } finally {
+            Pop-Location
+        }
+
+        $run.Code | Should -Be 0
+        (Get-Content -LiteralPath $folder) | Should -BeExactly $root
+        (Get-Content -LiteralPath $arguments) | Should -BeExactly '--console=plain check'
     }
 
     It 'passes a build whose option values or excluded tasks look like device tasks: <_>' -ForEach @(

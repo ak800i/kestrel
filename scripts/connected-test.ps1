@@ -2,7 +2,8 @@
 # It accepts only connected test tasks, instrumentation arguments, '-x <task>' and a few flags that change only what
 # Gradle prints and caches, and it always passes the Gradle properties with which the Android Gradle plugin leaves
 # Kestrel installed after the tests and clears none of its data (Get-ConnectedTestArguments and $KestrelDataProperties
-# in scripts\lib\DeviceGuard.ps1). It refuses every other argument.
+# in scripts\lib\DeviceGuard.ps1). It refuses every other argument. It runs the Gradle build of the repository that it
+# belongs to, whatever the current folder is (Invoke-RepositoryGradle in scripts\lib\Repository.ps1).
 # On kestrel-api37 it first checks the emulator's setup and health (Assert-EmulatorHealthy in
 # scripts\lib\DeviceGuard.ps1), and stops before any test with the advice to set it up when it does not run with its 6
 # CPUs and -gpu swiftshader, to cold-boot it when it has degraded, or to wait for the job that runs there when it stays
@@ -41,6 +42,7 @@ param(
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\lib\Kestrel.ps1"
 . "$PSScriptRoot\lib\Session.ps1"
+. "$PSScriptRoot\lib\Repository.ps1"
 . "$PSScriptRoot\lib\DeviceGuard.ps1"
 $gradleArguments = Get-ConnectedTestArguments -Arguments $Tasks
 Use-KestrelToolchain
@@ -73,7 +75,7 @@ $refusal = $null
 try {
     # The Android Gradle plugin runs connected tests only on the devices listed in ANDROID_SERIAL.
     $env:ANDROID_SERIAL = $Serial
-    & "$PSScriptRoot\..\gradlew.bat" --console=plain @gradleArguments
+    Invoke-RepositoryGradle $gradleArguments
     $code = $LASTEXITCODE
     $testsEnded = $true
 } catch {

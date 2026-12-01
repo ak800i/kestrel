@@ -1,6 +1,8 @@
 # Builds the debug APK and installs it with adb install -r (design spec, sections 13.6 and 15), and then runs sync in
 # Android, so that the install is on the device's disk before the script ends (Install-DeviceApk in
 # scripts\lib\Kestrel.ps1).
+# It builds the repository that it belongs to, whatever the current folder is (Invoke-RepositoryGradle in
+# scripts\lib\Repository.ps1).
 # The same Gradle call runs the privacy audit (section 13.2), so nothing is installed when the audit fails.
 # Installing with adb avoids Android's restricted-settings block for accessibility services.
 # -TestApp builds and installs the fixture app dev.kestrel.testapp instead, which the A71 sessions' automatic checks use
@@ -18,12 +20,14 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\lib\Kestrel.ps1"
+. "$PSScriptRoot\lib\Repository.ps1"
 Use-KestrelToolchain
 Assert-TestDevice -Serial $Serial -AllowDailyPhone:$AllowDailyPhone
+$root = Get-RepositoryRoot
 if ($TestApp) {
-    & "$PSScriptRoot\..\gradlew.bat" --console=plain ':testapp:assembleDebug'
+    Invoke-RepositoryGradle @(':testapp:assembleDebug')
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    exit (Install-DeviceApk -Serial $Serial -Path (Join-Path $PSScriptRoot '..\testapp\build\outputs\apk\debug\testapp-debug.apk'))
+    exit (Install-DeviceApk -Serial $Serial -Path (Join-Path $root 'testapp\build\outputs\apk\debug\testapp-debug.apk'))
 }
 if ($Release) {
     $signing = Get-DebugSigningEnvironment
@@ -31,14 +35,16 @@ if ($Release) {
     foreach ($name in $signing.Keys) { $before[$name] = [Environment]::GetEnvironmentVariable($name) }
     try {
         foreach ($name in $signing.Keys) { Set-Item -Path "env:$name" -Value $signing[$name] }
-        & "$PSScriptRoot\..\gradlew.bat" --console=plain ':app:assembleRelease' 'kestrelAudit'
+        Invoke-RepositoryGradle @(':app:assembleRelease', 'kestrelAudit')
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     } finally {
         # A script runs in its caller's process, so the caller's window gets its own values back.
         foreach ($name in $signing.Keys) { [Environment]::SetEnvironmentVariable($name, $before[$name]) }
     }
-    exit (Install-DeviceApk -Serial $Serial -Path (Join-Path $PSScriptRoot '..\app\build\outputs\apk\release\app-release.apk'))
+    $apk = Join-Path $root 'app\build\outputs\apk\release\app-release.apk'
+} else {
+    Invoke-RepositoryGradle @(':app:assembleDebug', 'kestrelAudit')
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    $apk = Join-Path $root 'app\build\outputs\apk\debug\app-debug.apk'
 }
-& "$PSScriptRoot\..\gradlew.bat" --console=plain ':app:assembleDebug' 'kestrelAudit'
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-exit (Install-DeviceApk -Serial $Serial -Path (Join-Path $PSScriptRoot '..\app\build\outputs\apk\debug\app-debug.apk'))
+exit (Install-DeviceApk -Serial $Serial -Path $apk)

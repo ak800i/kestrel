@@ -1,8 +1,8 @@
 # Tests of scripts\connected-test.ps1 as a whole. The script runs in the test's PowerShell from a copy of the scripts
-# folder in the test drive, next to a fake gradlew.bat, which writes down its arguments and ANDROID_SERIAL and changes
-# the fake device as a run of the tests could. adb is the fake adb (fake-adb.cs), and Kestrel's profiles, which the script
-# reads through scripts\hook.ps1, come from a mock, so the tests need no build and no device. scripts\test-scripts.ps1 runs
-# these tests in Windows PowerShell 5.1 and in PowerShell 7.
+# folder in the test drive, next to a fake gradlew.bat, which writes down its arguments, ANDROID_SERIAL and its working
+# folder and changes the fake device as a run of the tests could. adb is the fake adb (fake-adb.cs), and Kestrel's
+# profiles, which the script reads through scripts\hook.ps1, come from a mock, so the tests need no build and no device.
+# scripts\test-scripts.ps1 runs these tests in Windows PowerShell 5.1 and in PowerShell 7.
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseDeclaredVarsMoreThanAssignments', '',
     Justification = 'Pester shares the variables of BeforeAll with the It blocks.')]
 param()
@@ -12,16 +12,18 @@ Describe 'connected-test.ps1' {
         $ErrorActionPreference = 'Stop'
         . "$PSScriptRoot\..\lib\Kestrel.ps1"
         . "$PSScriptRoot\..\lib\Session.ps1"
+        . "$PSScriptRoot\..\lib\Repository.ps1"
         . "$PSScriptRoot\..\lib\DeviceGuard.ps1"
         $root = Join-Path $TestDrive 'repository'
         New-Item -ItemType Directory -Path (Join-Path $root 'scripts\lib') | Out-Null
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\connected-test.ps1') -Destination (Join-Path $root 'scripts')
-        foreach ($library in 'Kestrel.ps1', 'Session.ps1', 'DeviceGuard.ps1') {
+        foreach ($library in 'Kestrel.ps1', 'Session.ps1', 'Repository.ps1', 'DeviceGuard.ps1') {
             Copy-Item -LiteralPath (Join-Path $PSScriptRoot "..\lib\$library") -Destination (Join-Path $root 'scripts\lib')
         }
         $connectedTest = Join-Path $root 'scripts\connected-test.ps1'
         $arguments = Join-Path $root 'gradlew-arguments.txt'
         $gradleSerial = Join-Path $root 'gradlew-serial.txt'
+        $gradleFolder = Join-Path $root 'gradlew-folder.txt'
         Set-Content -LiteralPath (Join-Path $root 'gradlew.bat') -Encoding Ascii -Value @(
             '@echo off'
             'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0fake-gradlew.ps1" %*'
@@ -31,6 +33,7 @@ Describe 'connected-test.ps1' {
         Set-Content -LiteralPath (Join-Path $root 'fake-gradlew.ps1') -Value @(
             '[IO.File]::WriteAllText((Join-Path $PSScriptRoot ''gradlew-arguments.txt''), ($args -join [char]10))'
             '[IO.File]::WriteAllText((Join-Path $PSScriptRoot ''gradlew-serial.txt''), "$env:ANDROID_SERIAL")'
+            '[IO.File]::WriteAllText((Join-Path $PSScriptRoot ''gradlew-folder.txt''), (Get-Location).ProviderPath)'
             '$state = [IO.File]::ReadAllText($env:KESTREL_FAKE_ADB) | ConvertFrom-Json'
             'switch ($env:KESTREL_FAKE_GRADLE) {'
             '    ''uninstall'' { $state.packages.PSObject.Properties.Remove(''dev.kestrel'') }'
@@ -86,7 +89,7 @@ Describe 'connected-test.ps1' {
     BeforeEach {
         Set-FakeDevice
         $KestrelTestDevices.Clear()
-        Remove-Item -LiteralPath $arguments, $gradleSerial -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $arguments, $gradleSerial, $gradleFolder -ErrorAction SilentlyContinue
         $env:ANDROID_SERIAL = 'caller-serial'
         Mock Get-KestrelProfiles { [pscustomobject]@{ Profile = 'copilot'; Copilot = 1; Id = 'profile-1'; Credential = 'present' } }
         Mock Read-EmulatorSetup { [pscustomobject]@{ Cpus = 6; CpusAnswer = '6'; Process = $true; Gpu = 'swiftshader' } }
@@ -109,6 +112,20 @@ Describe 'connected-test.ps1' {
         (Get-Content -LiteralPath $gradleSerial) | Should -BeExactly 'emulator-5554'
         $env:ANDROID_SERIAL | Should -BeExactly 'caller-serial'
         Should -Invoke Get-KestrelProfiles -Times 2 -Exactly
+    }
+
+    It 'runs the Gradle build of its own repository when it runs from another folder' {
+        $elsewhere = Join-Path $TestDrive 'elsewhere'
+        New-Item -ItemType Directory -Path $elsewhere -Force | Out-Null
+        Push-Location -LiteralPath $elsewhere
+        try {
+            $run = Invoke-ConnectedTest -Arguments @(':app:connectedDebugAndroidTest')
+        } finally {
+            Pop-Location
+        }
+
+        $run.Code | Should -Be 0
+        (Get-Content -LiteralPath $gradleFolder) | Should -BeExactly $root
     }
 
     It 'refuses an argument before any command reaches the device or Gradle' {
