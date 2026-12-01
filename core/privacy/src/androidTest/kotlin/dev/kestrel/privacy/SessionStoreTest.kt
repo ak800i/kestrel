@@ -16,6 +16,7 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -30,14 +31,29 @@ class SessionStoreTest {
     private val first = "a1b2c3d4e5f60718"
     private val second = "0123456789abcdef"
 
-    // The owner's side of the comparison: Kestrel's schema in a file of this test's own, which it closes and deletes,
-    // because other test classes close and delete the process's database (PrivacyStoreTest).
-    private val ownerDatabase = KestrelDatabase.build(Room.databaseBuilder(context, KestrelDatabase::class.java, OWNER_FILE))
+    // Every session that a test opened, which the clean-up closes before it deletes the files, also when an assertion
+    // failed before the test's own close.
+    private val opened = mutableListOf<SessionStore>()
+
+    // The owner's side of the comparison: Kestrel's schema in a file of this test's own, built only by the test that
+    // compares, and closed and deleted after it, because other test classes close and delete the process's database
+    // (PrivacyStoreTest).
+    private var ownerDatabase: KestrelDatabase? = null
+
+    private fun open(session: String): SessionStore = SessionStore.open(context, session).also { opened += it }
+
+    private fun ownerStore(): PrivacyStore {
+        val database = KestrelDatabase.build(Room.databaseBuilder(context, KestrelDatabase::class.java, OWNER_FILE)).also { ownerDatabase = it }
+        return PrivacyStore(context, database)
+    }
 
     @After
     fun cleanUp() = runBlocking {
-        ownerDatabase.close()
-        context.deleteDatabase(OWNER_FILE)
+        opened.forEach { it.close() }
+        ownerDatabase?.let {
+            it.close()
+            context.deleteDatabase(OWNER_FILE)
+        }
         for (session in listOf(first, second)) {
             context.deleteDatabase(SessionStore.fileName(session))
             KeystoreErasableKey.of(KeystoreKeys.evaluationSettingsKey(session)).erase()
@@ -48,10 +64,10 @@ class SessionStoreTest {
     @Test
     fun aSessionsStorageIsItsOwnAndItsCloseDeletesItsFileAndErasesItsKey() = runBlocking {
         val setting = SettingKey("test.session", Int.serializer(), 0)
-        val owner = PrivacyStore(context, ownerDatabase)
+        val owner = ownerStore()
         owner.settings.set(setting, 1)
-        val one = SessionStore.open(context, first)
-        val two = SessionStore.open(context, second)
+        val one = open(first)
+        val two = open(second)
         one.settings.set(setting, 7)
         one.customizations.write { it.putItem(PlainItem("i1", "instructions", "active", 1, byteArrayOf(1))) }
 
@@ -69,13 +85,12 @@ class SessionStoreTest {
         assertNull(KeystoreKeys.find(KeystoreKeys.evaluationStoreKey(first)))
         assertEquals(1, owner.settings.get(setting))
         assertTrue(first !in SessionStore.sessions(context))
-        two.close()
     }
 
     // Main spec 22.9.1: a close that stopped after the file went and before its key was erased is finished at the next start.
     @Test
     fun aKeyWhoseSessionsFileIsGoneIsErasedAtTheNextStartAndALiveSessionsKeyStays() = runBlocking {
-        val live = SessionStore.open(context, second)
+        val live = open(second)
         live.customizations.write { it.putItem(PlainItem("i1", "instructions", "active", 1, byteArrayOf(1))) }
         KeystoreKeys.getOrCreate(KeystoreKeys.evaluationSettingsKey(first))
         KeystoreKeys.getOrCreate(KeystoreKeys.evaluationStoreKey(first))
@@ -86,7 +101,6 @@ class SessionStoreTest {
         assertNull(KeystoreKeys.find(KeystoreKeys.evaluationStoreKey(first)))
         assertTrue(KeystoreKeys.find(KeystoreKeys.evaluationStoreKey(second)) != null)
         assertArrayEquals(byteArrayOf(1), live.customizations.read { it.item("i1") }!!.payload)
-        live.close()
     }
 
     // Review C1: the session's settings have a key of their own, which neither the store's first write in a process nor
@@ -94,7 +108,7 @@ class SessionStoreTest {
     @Test
     fun aSessionsSettingsSurviveItsStoresFirstWriteAndItsDeleteAll() = runBlocking {
         val setting = SettingKey("test.session", Int.serializer(), 0)
-        val session = SessionStore.open(context, first)
+        val session = open(first)
         session.settings.set(setting, 7)
 
         session.customizations.write { it.putItem(PlainItem("i1", "instructions", "active", 1, byteArrayOf(1))) }
@@ -104,7 +118,26 @@ class SessionStoreTest {
         assertEquals(7, session.settings.get(setting))
         assertNull(KeystoreKeys.find(KeystoreKeys.evaluationStoreKey(first)))
         assertTrue(KeystoreKeys.find(KeystoreKeys.evaluationSettingsKey(first)) != null)
+    }
+
+    // Review M2 of plan 8C's Task 5: a second close does nothing, and a use after the close fails clearly, so that nothing
+    // opens the file or makes the keys again.
+    @Test
+    fun aSecondCloseDoesNothingAndAUseAfterTheCloseFails() = runBlocking {
+        val session = open(first)
+        session.customizations.write { it.putItem(PlainItem("i1", "instructions", "active", 1, byteArrayOf(1))) }
+        assertTrue(first in SessionStore.sessions(context))
+
         session.close()
+        session.close()
+
+        assertFalse(SessionStore.fileName(first) in context.databaseList())
+        assertNull(KeystoreKeys.find(KeystoreKeys.evaluationSettingsKey(first)))
+        assertNull(KeystoreKeys.find(KeystoreKeys.evaluationStoreKey(first)))
+        assertThrows(IllegalStateException::class.java) { session.settings }
+        assertThrows(IllegalStateException::class.java) { session.customizations }
+        assertThrows(IllegalStateException::class.java) { runBlocking { session.closing() } }
+        assertFalse(SessionStore.fileName(first) in context.databaseList())
     }
 
     private companion object {

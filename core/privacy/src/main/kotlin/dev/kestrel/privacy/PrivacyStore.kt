@@ -20,14 +20,18 @@ import dev.kestrel.privacy.settings.SettingsStore
 import java.util.concurrent.Callable
 
 /**
- * Kestrel's encrypted storage: the activity log, the network log, the settings, the providers' credentials and the past
- * conversations (design spec, sections 10.7 and 13.4; design 9 of sub-project 7). App code should get the stores from
- * `KestrelApplication.graph` instead of creating another `PrivacyStore`.
+ * Kestrel's encrypted storage: the activity log, the network log, the settings, the providers' credentials, the past
+ * conversations, the transcript's events (plan 8A) and the store of customizations (plan 8C) (design spec, sections 10.7
+ * and 13.4; design 9 of sub-project 7). App code should get the stores from `KestrelApplication.graph` instead of creating
+ * another `PrivacyStore`.
  *
- * Its stores live in [database]: Kestrel's own, the process's [KestrelDatabase.get], unless a caller gives another one,
- * as a device test does that must not share the process's database with other tests (plan 8C).
+ * Its stores live in [database], the process's [KestrelDatabase.get]. The constructor that takes a database is this
+ * module's, for a device test that must not share the process's database with other tests (plan 8C). The Keystore's keys
+ * belong to the process, not to a database, and an erasable key's object assumes that one database holds everything
+ * under it: so a store on another database may read the erasable stores (the conversations, the transcript and the
+ * customizations) but must never write or delete them, which could erase the key of the process's database's rows.
  */
-class PrivacyStore(context: Context, private val database: KestrelDatabase, clock: () -> Long = System::currentTimeMillis) {
+class PrivacyStore internal constructor(context: Context, private val database: KestrelDatabase, clock: () -> Long = System::currentTimeMillis) {
     /** Kestrel's storage in the process's database ([KestrelDatabase.get]). */
     constructor(context: Context, clock: () -> Long = System::currentTimeMillis) : this(context, KestrelDatabase.get(context), clock)
 

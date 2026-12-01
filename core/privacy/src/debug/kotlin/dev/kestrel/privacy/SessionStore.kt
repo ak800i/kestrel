@@ -9,6 +9,8 @@ import dev.kestrel.privacy.customizations.CustomizationArchiveStore
 import dev.kestrel.privacy.db.KestrelDatabase
 import dev.kestrel.privacy.settings.SettingKey
 import dev.kestrel.privacy.settings.SettingsStore
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.builtins.serializer
 import java.io.File
 
@@ -21,30 +23,56 @@ import java.io.File
  * first write in a process nor its deletion touches the session's settings (its safety overrides and its memory). Nothing
  * of the owner's is in it, and nothing of it is the owner's. [close] ends it in order, each step idempotent: it marks the
  * session closing, closes and deletes the file, and erases both keys; a close that stops part-way is finished at the next
- * start ([sessions] lists a closing session, and [eraseOrphanKeys] erases the keys whose file is gone).
+ * start ([sessions] lists a closing session, and [eraseOrphanKeys] erases the keys whose file is gone). A second [close]
+ * does nothing, and after the close every use of the session's storage fails with an [IllegalStateException], so that
+ * nothing opens its file or makes its keys again; take [settings] and [customizations] from the session at each use, and
+ * keep neither past its close.
  */
 class SessionStore private constructor(private val context: Context, val session: String) {
     private val settingsKey = KeystoreErasableKey.of(KeystoreKeys.evaluationSettingsKey(session))
     private val storeKey = KeystoreErasableKey.of(KeystoreKeys.evaluationStoreKey(session))
     private val database = KestrelDatabase.build(Room.databaseBuilder(context.applicationContext, KestrelDatabase::class.java, fileName(session)))
 
-    val settings = SettingsStore(database.settingsDao(), AesGcmFieldCipher { settingsKey.get() })
+    private val settingsStore = SettingsStore(database.settingsDao(), AesGcmFieldCipher { settingsKey.get() })
+    private val customizationStore = CustomizationArchiveStore(database.customizationDao(), PrivacyStore.transactionsOf(database), storeKey)
 
-    val customizations = CustomizationArchiveStore(database.customizationDao(), PrivacyStore.transactionsOf(database), storeKey)
+    // Serializes the close; [closed] is read without the lock by every use, and [ended] says that every step of the close
+    // ran, so that a close that stopped part-way runs its later steps again, each idempotent, and a finished one does nothing.
+    private val lifecycle = Mutex()
+
+    @Volatile
+    private var closed = false
+    private var ended = false
+
+    val settings: SettingsStore
+        get() = whileOpen(settingsStore)
+
+    val customizations: CustomizationArchiveStore
+        get() = whileOpen(customizationStore)
 
     /** Whether a close of this session started (main spec 22.9.1: a cleanup ended part-way is finished at the next start). */
     suspend fun closing(): Boolean = settings.get(CLOSING)
 
     suspend fun markClosing() = settings.set(CLOSING, true)
 
-    /** Ends the session: marks it closing, closes and deletes its file, then erases its two keys. */
-    suspend fun close() {
-        markClosing()
+    /** Ends the session: marks it closing, closes and deletes its file, then erases its two keys. A second close does nothing. */
+    suspend fun close() = lifecycle.withLock {
+        if (ended) return@withLock
+        if (!closed) {
+            markClosing()
+            closed = true
+        }
         database.close()
         context.deleteDatabase(fileName(session))
         File("${context.getDatabasePath(fileName(session)).path}.lck").delete()
         storeKey.erase()
         settingsKey.erase()
+        ended = true
+    }
+
+    private fun <T> whileOpen(store: T): T {
+        check(!closed) { "This evaluation session's storage is closed" }
+        return store
     }
 
     override fun toString(): String = "SessionStore(session=$session)"
