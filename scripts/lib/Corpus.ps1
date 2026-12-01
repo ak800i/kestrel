@@ -227,6 +227,14 @@ function Format-GroupErrors([string]$Name, $Totals) {
     "${Name}: $($Totals.Clips) clips, $($Totals.Words) words, word error rate $(Format-Percent $errors $Totals.Words) %"
 }
 
+# The line that voice-eval.ps1 -Show prints for a generated clip that Kestrel misheard or read otherwise: its id, its text,
+# what Kestrel heard and read, and the verdicts of the instant command and, for an offer line, of the offer, so that the
+# reader sees why the line is listed. Only for the generated corpus, whose texts are no one's words.
+function Format-EvalMiss([string]$Id, [string]$Text, $Answer) {
+    $offer = if ($Answer.Contains('offer')) { " offer=$($Answer.offer)" } else { '' }
+    "${Id}: '$Text' was heard as '$($Answer.heard)', read as $($Answer.read), command=$($Answer.command)$offer"
+}
+
 # The options of the hooks voice-eval and voice-expect for a line of corpus\commands.txt, as scripts\voice-eval.ps1 gives
 # them (design spec, section 16.4; plan 4E): the line's group, the labels of its scene, when it has one, and the corpus's
 # contacts, when there are any. $Scenes is Read-CorpusScenes' table, and $Contacts Read-CorpusContacts' names.

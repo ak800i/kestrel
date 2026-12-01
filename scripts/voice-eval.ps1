@@ -88,7 +88,7 @@ try {
         if ($answer.offer -eq '0') { $wrongOffers.Add($row.Id) }
         $errors = [int]$answer.substitutions + [int]$answer.deletions + [int]$answer.insertions
         if ($Show -and ($errors -gt 0 -or $answer.request -eq 'wrong' -or $answer.command -eq '0' -or $answer.offer -eq '0')) {
-            $misheard.Add("$($row.Id): '$($row.Text)' was heard as '$($answer.heard)', read as $($answer.read), command=$($answer.command)")
+            $misheard.Add((Format-EvalMiss -Id $row.Id -Text $row.Text -Answer $answer))
         }
     }
 } finally {

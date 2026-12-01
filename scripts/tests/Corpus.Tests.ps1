@@ -189,6 +189,14 @@ Describe 'The evaluation''s answers and totals' {
         $summary[3] | Should -BeExactly 'Offer lines read as intended: 3 of 4 (75.0 %)'
     }
 
+    It 'lists a misread line with its verdicts, the offer''s only for an offer line' {
+        $offer = ConvertFrom-HookAnswer 'words=6 substitutions=0 deletions=0 insertions=0 request=ok read=Other millis=200 seconds=2.0 pss=900 twice=0 command=- offer=0 heard=open gmail'
+        $command = ConvertFrom-HookAnswer 'words=2 substitutions=0 deletions=0 insertions=0 request=ok read=Other millis=200 seconds=1.0 pss=900 twice=0 command=0 heard=scroll'
+
+        Format-EvalMiss -Id 'c316' -Text 'Open Gmail.' -Answer $offer | Should -BeExactly "c316: 'Open Gmail.' was heard as 'open gmail', read as Other, command=- offer=0"
+        Format-EvalMiss -Id 'c001' -Text 'Scroll down.' -Answer $command | Should -BeExactly "c001: 'Scroll down.' was heard as 'scroll', read as Other, command=0"
+    }
+
     It 'prints the word error rate of a group of lines' {
         $totals = New-EvalTotals
         Add-EvalResult -Totals $totals -Answer (ConvertFrom-HookAnswer 'words=8 substitutions=1 deletions=0 insertions=0 request=ok read=Other millis=200 seconds=2.0 pss=900 twice=0')
