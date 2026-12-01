@@ -9,6 +9,7 @@ import android.media.AudioManager
 import android.os.Build
 import android.os.SystemClock
 import android.util.Log
+import dev.kestrel.agent.guidance.CustomizationContext
 import dev.kestrel.agent.memory.Fact
 import dev.kestrel.agent.memory.FactKind
 import dev.kestrel.agent.memory.RouteNote
@@ -64,6 +65,10 @@ import dev.kestrel.app.commands.ScreenTargets
 import dev.kestrel.app.conversation.AndroidConversationClock
 import dev.kestrel.app.conversation.RoomRecordArchive
 import dev.kestrel.app.conversation.RoomTranscriptArchive
+import dev.kestrel.app.customization.CustomizationSpace
+import dev.kestrel.app.customization.RoomCustomizationRows
+import dev.kestrel.app.customization.RoundCustomizations
+import dev.kestrel.app.customization.RoundOverrides
 import dev.kestrel.app.listen.AndroidCallApi
 import dev.kestrel.app.listen.AndroidCallMonitor
 import dev.kestrel.app.listen.AndroidCallScreen
@@ -120,6 +125,7 @@ import dev.kestrel.conversation.model.ConversationSettings
 import dev.kestrel.conversation.store.ArchiveNote
 import dev.kestrel.conversation.store.ArchivedConversationStore
 import dev.kestrel.conversation.store.Retention
+import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.privacy.PrivacyStore
 import dev.kestrel.privacy.logs.ActivityEvent
 import dev.kestrel.privacy.logs.ActivityKind
@@ -444,6 +450,16 @@ class AppGraph(context: Context) {
         SettingsMemoryStore(settings, { app, provider -> screenshotApproved(app, provider) }, { app, provider -> approveScreenshots(app, provider) })
     }
 
+    /** The owner's store of customizations (main spec 22.3; plan 8C): the rounds, the Customizations screen and its transfers use it. */
+    internal val customizations: CustomizationStore by lazy {
+        CustomizationStore(CustomizationContext.Owner, RoomCustomizationRows(store.customizations), System::currentTimeMillis)
+    }
+
+    /** Which customizations each round reads (spec 22.5.2 and 22.9.1); a debug build's hooks install the evaluation's sessions. */
+    internal val roundCustomizations: RoundCustomizations by lazy {
+        RoundCustomizations(CustomizationSpace(CustomizationContext.Owner, customizations, memory) { RoundOverrides.NONE }, scope, reportFailure)
+    }
+
     /**
      * What the conversation and a goal's rounds need from Android (design 5.5 of sub-project 7): the question card,
      * the bar, the touch watcher, the other apps' audio, the hand-overs that end by themselves and Android's permission
@@ -492,7 +508,7 @@ class AppGraph(context: Context) {
             context = appContext,
             session = { screen.value },
             settings = settings,
-            memory = memory,
+            customizations = roundCustomizations,
             appendLog = { logs.append(it) },
             models = roundModels,
             watcher = ownerSupport,
@@ -660,7 +676,7 @@ class AppGraph(context: Context) {
             transcript = conversationTranscript,
             goals = goalRunner,
             local = LocalRequests(
-                { memory },
+                { options -> roundCustomizations.memory(options) },
                 conversationStore,
                 conversationSearch,
                 goalRunner::saveRoutine,

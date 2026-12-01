@@ -28,6 +28,9 @@ dependencies {
     implementation(project(":core:commands"))
     // Sub-project 7: the conversation, whose archive port :app implements on :core:privacy (plan 7C).
     implementation(project(":core:conversation"))
+    // Sub-project 8: the store of customizations, whose rows :app keeps in :core:privacy's encrypted tables (plan 8C).
+    implementation(project(":core:customization"))
+    testImplementation(testFixtures(project(":core:customization")))
     implementation(project(":core:privacy"))
     implementation(project(":core:providers"))
     implementation(project(":core:safety"))

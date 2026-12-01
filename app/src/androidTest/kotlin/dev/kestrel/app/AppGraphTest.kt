@@ -218,6 +218,13 @@ class AppGraphTest {
         assertTrue(graph.conversationTranscript.page(ConversationId.random(), limit = 1).isEmpty())
     }
 
+    // Plan 8C: the install of this build migrated Kestrel's own database to version 6; the graph's store of customizations
+    // reads its four tables with the owner's key, and every row that it holds passes its check. Nothing of a file is printed.
+    @Test
+    fun theGraphsStoreOfCustomizationsReadsItsTablesInKestrelsDatabase() = runBlocking {
+        assertEquals(0, graph.customizations.view().unreadable)
+    }
+
     // Plan 7C: the install of this build migrates Kestrel's own database to the build's version (version 3 from plan 7C,
     // version 4 from plan 6D); the graph's store reads its table through the archive, and a read that failed would throw
     // here. Nothing of a conversation is printed.
