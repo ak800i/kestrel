@@ -1,33 +1,60 @@
 package dev.kestrel.app.customization
 
+import dev.kestrel.agent.AgentPorts
 import dev.kestrel.agent.AgentSettings
+import dev.kestrel.agent.EndReason
+import dev.kestrel.agent.goal.NoGoal
+import dev.kestrel.agent.goal.NoHistory
 import dev.kestrel.agent.guidance.CustomizationContext
 import dev.kestrel.agent.guidance.GuidancePin
+import dev.kestrel.agent.guidance.GuidancePort
+import dev.kestrel.agent.guidance.NoGuidance
+import dev.kestrel.agent.port.MemoryStore
+import dev.kestrel.agent.testing.FakeApps
+import dev.kestrel.agent.testing.FakeClock
+import dev.kestrel.agent.testing.FakeData
+import dev.kestrel.agent.testing.FakeEyes
+import dev.kestrel.agent.testing.FakeLog
 import dev.kestrel.agent.testing.FakeMemory
+import dev.kestrel.agent.testing.FakeOwner
+import dev.kestrel.agent.testing.FakeScreen
+import dev.kestrel.agent.testing.ScriptedModel
+import dev.kestrel.conversation.ConversationTexts
+import dev.kestrel.conversation.goal.RoundSetup
 import dev.kestrel.customization.store.ChangeResult
+import dev.kestrel.customization.store.CustomizationRows
 import dev.kestrel.customization.store.CustomizationStore
+import dev.kestrel.customization.store.CustomizationTables
 import dev.kestrel.customization.store.OwnEdit
+import dev.kestrel.customization.store.UsageIds
 import dev.kestrel.customization.testing.MemoryRows
 import dev.kestrel.safety.AgentFreeApps
 import dev.kestrel.safety.Mode
 import dev.kestrel.safety.SafetySettings
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
 
-/** Which customizations a round reads (spec 22.5.2 and 22.9.1; plan 8C), on stores in memory. */
+/** Which customizations a round reads, and when a round pins them (spec 22.5.2 and 22.9.1; plan 8C), on stores in memory. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class RoundCustomizationsTest {
-    private val ownerStore = CustomizationStore(CustomizationContext.Owner, MemoryRows(), { 1_000L })
+    private val ownerRows = MemoryRows()
+    private val ownerStore = CustomizationStore(CustomizationContext.Owner, ownerRows, { 1_000L })
     private val owner = CustomizationSpace(CustomizationContext.Owner, ownerStore, FakeMemory()) { RoundOverrides.NONE }
     private val session = CustomizationContext.Evaluation(SESSION)
-    private val sessionStore = CustomizationStore(session, MemoryRows(), { 1_000L })
+    private val sessionRows = MemoryRows()
+    private val sessionStore = CustomizationStore(session, sessionRows, { 1_000L })
     private val sessionSpace = CustomizationSpace(session, sessionStore, FakeMemory()) { RoundOverrides("relaxed", listOf(TESTAPP)) }
     private val failures = mutableListOf<String>()
 
@@ -36,63 +63,155 @@ class RoundCustomizationsTest {
     private suspend fun save(store: CustomizationStore, path: String, text: String, item: String? = null, base: String? = null) =
         store.save(OwnEdit(item, path, text, base)) as ChangeResult.Done
 
-    // Spec 22.5.2: a command's first round pins the approved revisions of the owner's store, and reads them.
+    // The store's open pins as they are stored; null before the store gave any pin.
+    private suspend fun openPins(rows: MemoryRows): List<Byte>? = rows.read { it.usage(UsageIds.PINS)?.payload?.toList() }
+
+    // A goal round's own preparation, as AppGoalEnvironment's: it takes the space's memory into the round's ports and
+    // makes the round ready with the pin and the guidance that it is given.
+    private class Round {
+        var space: CustomizationSpace? = null
+        var released = 0
+
+        fun pending(space: CustomizationSpace): RoundCustomizations.Preparation {
+            this.space = space
+            return RoundCustomizations.Preparation.Pending({ released++ }) { pin, guidance -> ready(space.context, space.memory, pin, guidance) }
+        }
+    }
+
+    // [refusal] as the round's preparation gives it, for the model or the touch watcher.
+    private fun refused(refusal: RoundSetup.Refused): suspend (CustomizationSpace) -> RoundCustomizations.Preparation = { RoundCustomizations.Preparation.Refused(refusal) }
+
+    // Spec 22.5.2: a command's first round pins the approved revisions of the owner's store once its preparation is done,
+    // and reads them, with the owner's memory.
     @Test
     fun aCommandsFirstRoundPinsTheOwnersApprovedRevisionsAndReadsThem() = runTest {
         val done = save(ownerStore, ALWAYS, "Answer in English.\n")
+        val round = Round()
 
-        val opened = customizations().open(pin = null, options = emptyMap()) as RoundCustomizations.Opened.Ready
+        val ready = customizations().goal(pin = null, options = emptyMap(), round::pending) as RoundSetup.Ready
 
-        assertSame(owner, opened.space)
-        assertEquals(GuidancePin(CustomizationContext.Owner, listOf(done.revision)), opened.pin)
-        assertEquals(listOf(done.revision), opened.guidance.instructions().map { it.revision })
+        assertSame(owner, round.space)
+        assertEquals(GuidancePin(CustomizationContext.Owner, listOf(done.revision)), ready.pin)
+        assertEquals(CustomizationContext.Owner, ready.context)
+        assertSame(owner.memory, ready.ports.memory)
+        assertEquals(listOf(done.revision), ready.ports.guidance.instructions().map { it.revision })
+        assertEquals(0, round.released)
     }
 
-    // A later round reads its pin's context and revisions: an edit since then, and an option of its input, change nothing.
+    // A later round reads its pin's context and revisions: an edit since then, and an option of its input, change nothing,
+    // and it pins nothing new.
     @Test
     fun aLaterRoundReadsItsPinAfterAnEditMeanwhile() = runTest {
         val customizations = customizations().apply { evaluations = EvaluationSpaces { sessionSpace } }
         val first = save(ownerStore, TRAVEL, "---\ndescription: Trips.\n---\nBook with Ana.\n")
-        val pin = (customizations.open(null, emptyMap()) as RoundCustomizations.Opened.Ready).pin
+        val pin = (customizations.goal(null, emptyMap(), Round()::pending) as RoundSetup.Ready).pin!!
         val second = save(ownerStore, TRAVEL, "---\ndescription: Trips.\n---\nBook with Mila.\n", first.item, first.revision)
+        val pins = openPins(ownerRows)
+        val round = Round()
 
-        val later = customizations.open(pin, mapOf(RoundCustomizations.OPTION to SESSION)) as RoundCustomizations.Opened.Ready
+        val later = customizations.goal(pin, mapOf(RoundCustomizations.OPTION to SESSION), round::pending) as RoundSetup.Ready
 
         assertTrue(second.revision != first.revision)
-        assertSame(owner, later.space)
+        assertSame(owner, round.space)
         assertEquals(pin, later.pin)
-        assertEquals(listOf(first.revision), later.guidance.instructions().map { it.revision })
+        assertEquals(listOf(first.revision), later.ports.guidance.instructions().map { it.revision })
+        assertEquals(pins, openPins(ownerRows))
     }
 
-    // Spec 22.9.1: a round whose input names an open session reads that session's store, never the owner's.
+    // Spec 22.9.1: a round whose input names an open session runs wholly in that session's space: its pin, its guidance and
+    // its memory are the session's, never the owner's.
     @Test
-    fun aRoundWithASessionReadsThatSessionsSpace() = runTest {
+    fun aRoundWithASessionRunsInThatSessionsSpace() = runTest {
         save(ownerStore, ALWAYS, "Answer in English.\n")
         val own = save(sessionStore, ALWAYS, "Answer in Serbian.\n")
         val customizations = customizations().apply { evaluations = EvaluationSpaces { id -> sessionSpace.takeIf { id == SESSION } } }
+        val round = Round()
 
-        val opened = customizations.open(null, mapOf(RoundCustomizations.OPTION to SESSION)) as RoundCustomizations.Opened.Ready
+        val ready = customizations.goal(null, mapOf(RoundCustomizations.OPTION to SESSION), round::pending) as RoundSetup.Ready
 
-        assertSame(sessionSpace, opened.space)
-        assertEquals(GuidancePin(session, listOf(own.revision)), opened.pin)
-        assertEquals(listOf(own.revision), opened.guidance.instructions().map { it.revision })
+        assertSame(sessionSpace, round.space)
+        assertEquals(GuidancePin(session, listOf(own.revision)), ready.pin)
+        assertEquals(session, ready.context)
+        assertSame(sessionSpace.memory, ready.ports.memory)
+        assertEquals(listOf(own.revision), ready.ports.guidance.instructions().map { it.revision })
+        assertNull(openPins(ownerRows))
     }
 
-    // A session that is not open (a release build has none) refuses the round; it never falls back to the owner's store.
+    // A session that is not open (a release build has none) refuses the round before its preparation; it never falls back
+    // to the owner's store.
     @Test
     fun aSessionThatIsNotOpenRefusesTheRound() = runTest {
         val customizations = customizations()
         val named = mapOf(RoundCustomizations.OPTION to SESSION)
+        val round = Round()
+        val ended = RoundSetup.Refused(ConversationTexts.SESSION_ENDED, EndReason.KESTREL_ERROR)
 
-        assertEquals(RoundCustomizations.Opened.SessionEnded, customizations.open(null, named))
+        assertEquals(ended, customizations.goal(null, named, round::pending))
         customizations.evaluations = EvaluationSpaces { null }
-        assertEquals(RoundCustomizations.Opened.SessionEnded, customizations.open(null, named))
-        assertEquals(RoundCustomizations.Opened.SessionEnded, customizations.open(GuidancePin(session, emptyList()), emptyMap()))
+        assertEquals(ended, customizations.goal(null, named, round::pending))
+        assertEquals(ended, customizations.goal(GuidancePin(session, emptyList()), emptyMap(), round::pending))
         customizations.evaluations = EvaluationSpaces { sessionSpace }
-        assertEquals(RoundCustomizations.Opened.SessionEnded, customizations.open(null, mapOf(RoundCustomizations.OPTION to "../owner")))
-        assertTrue(customizations.open(null, named) is RoundCustomizations.Opened.Ready)
+        assertEquals(ended, customizations.goal(null, mapOf(RoundCustomizations.OPTION to "../owner"), round::pending))
+        assertNull(round.space)
+        assertNull(openPins(ownerRows))
+        assertTrue(customizations.goal(null, named, round::pending) is RoundSetup.Ready)
     }
 
+    // Review I1 of plan 8C's Task 9: a first round that its preparation refuses (no model, no touch watcher), whose
+    // preparation fails (a read) or that is cancelled leaves no open pin, which would push out a held goal's pin.
+    @Test
+    fun aFirstRoundThatIsRefusedFailsOrIsCancelledLeavesNoPin() = runTest {
+        save(ownerStore, ALWAYS, "Answer in English.\n")
+        val customizations = customizations()
+        val noModel = RoundSetup.Refused("No profile.", EndReason.NO_PROFILE)
+        val noWatcher = RoundSetup.Refused("No watcher.", EndReason.NO_SCREEN)
+
+        assertEquals(noModel, customizations.goal(null, emptyMap(), refused(noModel)))
+        assertEquals(noWatcher, customizations.goal(null, emptyMap(), refused(noWatcher)))
+        assertTrue(runCatching { customizations.goal(null, emptyMap()) { throw IOException("unreadable") } }.exceptionOrNull() is IOException)
+        val cancelled = launch { customizations.goal(null, emptyMap()) { awaitCancellation() } }
+        runCurrent()
+        cancelled.cancel()
+        runCurrent()
+
+        assertTrue(cancelled.isCancelled)
+        assertNull(openPins(ownerRows))
+        assertTrue(customizations.goal(null, emptyMap(), Round()::pending) is RoundSetup.Ready)
+        assertTrue(openPins(ownerRows) != null)
+    }
+
+    // A first round whose pin cannot be made lets go of what its preparation started before the failure goes on.
+    @Test
+    fun aFirstRoundWhosePinCannotBeMadeIsReleased() = runTest {
+        val failing = object : CustomizationRows by ownerRows {
+            override suspend fun <T> write(block: (CustomizationTables) -> T): T = throw IOException("full")
+        }
+        val store = CustomizationStore(CustomizationContext.Owner, failing, { 1_000L })
+        val customizations = RoundCustomizations(CustomizationSpace(CustomizationContext.Owner, store, FakeMemory()) { RoundOverrides.NONE }, backgroundScope) { what, _ -> failures += what }
+        val round = Round()
+
+        val thrown = runCatching { customizations.goal(null, emptyMap(), round::pending) }.exceptionOrNull()
+
+        assertTrue(thrown is IOException)
+        assertEquals(1, round.released)
+    }
+
+    // Spec 22.9.1, review M1 of Task 9: "save that as" writes the memory of the saved goal's context, a session's too, and a
+    // session that is not open refuses it; it never falls back to the owner's memory.
+    @Test
+    fun aRoutinesRoundHasTheMemoryOfTheSavedGoalsContext() = runTest {
+        val customizations = customizations()
+        var memory: MemoryStore? = null
+        val made = { given: MemoryStore -> memory = given; ready(session, given, null, null) }
+
+        assertEquals(RoundSetup.Refused(ConversationTexts.SESSION_ENDED, EndReason.KESTREL_ERROR), customizations.routine(session) { made(it) })
+        assertNull(memory)
+        customizations.evaluations = EvaluationSpaces { id -> sessionSpace.takeIf { id == SESSION } }
+        assertTrue(customizations.routine(session) { made(it) } is RoundSetup.Ready)
+        assertSame(sessionSpace.memory, memory)
+        customizations.routine(CustomizationContext.Owner) { made(it) }
+        assertSame(owner.memory, memory)
+    }
     // Spec 22.9.1: Kestrel's own "remember" and "forget" write the memory of the context that their input names, and "save
     // that as" the memory of the saved goal's context; a session that is not open names none, so that such a request never
     // falls back to the owner's memory.
@@ -147,6 +266,12 @@ class RoundCustomizationsTest {
     }
 
     private companion object {
+        // A round's setup with fake ports but [memory] and [guidance], as the environment would give it.
+        fun ready(context: CustomizationContext, memory: MemoryStore, pin: GuidancePin?, guidance: GuidancePort?) = RoundSetup.Ready(
+            AgentPorts(FakeScreen(null), FakeEyes(), FakeData(), FakeOwner(), ScriptedModel(emptyList()), FakeApps(), memory, FakeLog(), FakeClock(), NoGoal, NoHistory, guidance ?: NoGuidance),
+            AgentSettings(datamarking = false), "task-1-0a1b2c3d", emptySet(), emptyFlow(), offersRoutines = false, context = context, pin = pin,
+        ) {}
+
         const val SESSION = "0123456789abcdef"
         const val TESTAPP = "dev.kestrel.testapp"
         const val ALWAYS = "instructions/kestrel-instructions.md"

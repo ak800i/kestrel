@@ -182,7 +182,7 @@ class GoalRunnerTest {
 
     private fun RoundSetup.Ready.with(log: TaskLog = ports.log, pin: GuidancePin? = this.pin, release: suspend () -> Unit = this.release) = RoundSetup.Ready(
         AgentPorts(ports.screen, ports.eyes, ports.data, ports.owner, ports.model, ports.apps, ports.memory, log, ports.clock, ports.goal, ports.history, ports.guidance),
-        settings, taskId, knownNames, touches, offersRoutines, pin, release,
+        settings, taskId, knownNames, touches, offersRoutines, pin?.context ?: context, pin, release,
     )
 
     // Spec 22.5.2 (plan 8C): a command's first round pins, and the pin goes to its record before the run.
@@ -292,7 +292,6 @@ class GoalRunnerTest {
         assertTrue(listener.traces.any { it is TraceEntry.Data })
         assertEquals(setOf(Category.SENDING), listener.allowed)
         assertEquals(1, environment.released)
-        assertEquals(RoundPurpose.GOAL, environment.starts.single().purpose)
     }
 
     // Plan 8B: each round prepares with the conversation's model choice; a pinned model that the environment could not use
@@ -901,7 +900,6 @@ class GoalRunnerTest {
         advanceUntilIdle()
         assertEquals(EndReason.FINISHED, listener.ends.single().report.end)
         runner.saveRoutine("evening", owner)
-        assertEquals(RoundPurpose.ROUTINE, environment.starts.last().purpose)
         // Plan 8C: the routine goes into the memory of the saved goal's context, and its round reads no pin.
         assertEquals(RoundGuidance.Routine(environment.pin.context), environment.starts.last().guidance)
 
@@ -909,6 +907,29 @@ class GoalRunnerTest {
         val starts = environment.starts.size
         assertEquals(ConversationTexts.NOTHING_TO_SAVE, runner.saveRoutine("evening", owner))
         assertEquals(starts, environment.starts.size)
+    }
+
+    // Review M1 of plan 8C's Task 9: "save that as" names the context that the saved goal ran in, also when its round
+    // pinned nothing, so that its routine never goes into the owner's memory by default.
+    @Test
+    fun saveThatAsNamesTheContextThatTheGoalRanInAlsoWithoutAPin() = runTest {
+        val start = ScreenBuilder.screen("dev.kestrel.testapp", "Kestrel fixtures") { button("Open", 300) }
+        val opened = ScreenBuilder.screen("dev.kestrel.testapp", "Kestrel fixtures") { text("Opened", 300) }
+        val tap = ScriptedModel.call("tap", "Open", null, null, "reason" to "open it", "category" to "reading")
+        val done = ScriptedModel.call("finish", null, null, null, "summary" to "Opened.", "evidence" to listOf(mapOf("target" to mapOf("label" to "Opened"))))
+        val session = CustomizationContext.Evaluation("0123456789abcdef")
+        val environment = FakeGoalEnvironment(listOf(tap, done), first = start).apply { pin = GuidancePin(session, listOf("r-session")) }
+        environment.screen.onTap("Open", opened)
+        val runner = runner(Changed(environment) { it.with(pin = null) })
+        val owner = FakeOwner()
+
+        runner.run(this, RunningGoal(1, 1, emptyMap(), emptyList(), listener), plan(record()), owner)
+        advanceUntilIdle()
+        assertEquals(EndReason.FINISHED, listener.ends.single().report.end)
+        assertTrue(listener.traces.none { it is TraceEntry.Pinned })
+        runner.saveRoutine("evening", owner)
+
+        assertEquals(RoundGuidance.Routine(session), environment.starts.last().guidance)
     }
 
     @Test

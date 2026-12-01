@@ -33,14 +33,13 @@ interface GoalEnvironment {
     fun commandEnded(pin: GuidancePin)
 }
 
-/** A round of a goal, or the model call of "save that as" (D23 of sub-project 5), which needs no screen and no touches. */
-enum class RoundPurpose { GOAL, ROUTINE }
-
 /**
  * One round to prepare: the input's [command] number, the debug hook's [options] (`live`, `model`, and in a debug build
  * the evaluation's session), the round's own [owner], [goal] and [history], which the environment puts into the agent's
  * ports, the conversation's [model] choice, which the environment resolves into the round's model (spec 22.2.6; plan 8B),
- * and what the round reads of the customizations, [guidance] (spec 22.5.2; plan 8C).
+ * and what the round reads of the customizations, [guidance] (spec 22.5.2; plan 8C), which also says whether it is a round
+ * of a goal or the model call of "save that as" ([RoundGuidance.Routine]; D23 of sub-project 5), which needs no screen and
+ * no touches.
  */
 class RoundStart(
     val command: Int,
@@ -48,11 +47,10 @@ class RoundStart(
     val owner: OwnerPort,
     val goal: GoalPort,
     val history: HistoryPort,
-    val purpose: RoundPurpose,
     val model: ModelChoice,
     val guidance: RoundGuidance,
 ) {
-    override fun toString(): String = "RoundStart(command=$command, options=${options.keys.sorted()}, purpose=$purpose, model=$model, guidance=$guidance)"
+    override fun toString(): String = "RoundStart(command=$command, options=${options.keys.sorted()}, model=$model, guidance=$guidance)"
 }
 
 /**
@@ -73,10 +71,10 @@ sealed interface RoundGuidance {
 
     /**
      * "Save that as": the round reads no customizations, so its [RoundSetup.Ready.pin] is null, and the routine goes into
-     * the memory of [context], the saved goal's; null when that goal read no customizations.
+     * the memory of [context], the context that the saved goal ran in ([RoundSetup.Ready.context]), never another's.
      */
-    data class Routine(val context: CustomizationContext?) : RoundGuidance {
-        override fun toString(): String = "Routine(context=${context?.let { it::class.simpleName }})"
+    data class Routine(val context: CustomizationContext) : RoundGuidance {
+        override fun toString(): String = "Routine(context=${context::class.simpleName})"
     }
 }
 
@@ -85,8 +83,9 @@ sealed interface RoundSetup {
     /**
      * Everything that the round's agent needs: its [ports] and [settings], its [taskId] for the logs, the contact names
      * that the allowance may read ([knownNames]), the owner's [touches] while the watcher runs, whether a finished goal
-     * may offer a routine ([offersRoutines]: never in a debuggable build), the [pin] that the round reads, as its start's
-     * [RoundGuidance] says, and [release], which stops the watcher.
+     * may offer a routine ([offersRoutines]: never in a debuggable build), the customization [context] that the round
+     * runs in, whose memory its ports hold, the [pin] that the round reads, as its start's [RoundGuidance] says, which is
+     * of that context, and [release], which stops the watcher.
      */
     class Ready(
         val ports: AgentPorts,
@@ -95,10 +94,15 @@ sealed interface RoundSetup {
         val knownNames: Set<String>,
         val touches: Flow<Unit>,
         val offersRoutines: Boolean,
+        val context: CustomizationContext,
         val pin: GuidancePin?,
         val release: suspend () -> Unit,
     ) : RoundSetup {
-        override fun toString(): String = "Ready(knownNames=${knownNames.size}, offersRoutines=$offersRoutines, pin=$pin)"
+        init {
+            require(pin == null || pin.context == context) { "A round's pin is of the round's context" }
+        }
+
+        override fun toString(): String = "Ready(knownNames=${knownNames.size}, offersRoutines=$offersRoutines, context=${context::class.simpleName}, pin=$pin)"
     }
 
     /** The round cannot start: [sentence] is what Kestrel says, and [end] the goal's end, as `NO_PROFILE` or `MODEL_UNUSABLE`. */

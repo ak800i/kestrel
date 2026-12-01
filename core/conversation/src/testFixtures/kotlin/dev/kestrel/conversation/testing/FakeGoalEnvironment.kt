@@ -78,12 +78,12 @@ class FakeGoalEnvironment(
         val choice = resolved ?: if (start.model is ModelChoice.Pinned) RunChoice.PINNED else RunChoice.AUTO
         val watched: ModelPort = Watched(model, choice, images, { beforeCall(it) }) { afterCall(it) }
         val ports = AgentPorts(screen, eyes, data, start.owner, watched, apps, memory, log, clock, start.goal, start.history, guidance)
-        val roundPin = when (val guidance = start.guidance) {
-            RoundGuidance.PinFirst -> pin
-            is RoundGuidance.Pinned -> guidance.pin
-            is RoundGuidance.Routine -> null
+        val (context, roundPin) = when (val guidance = start.guidance) {
+            RoundGuidance.PinFirst -> pin.context to pin
+            is RoundGuidance.Pinned -> guidance.pin.context to guidance.pin
+            is RoundGuidance.Routine -> guidance.context to null
         }
-        return RoundSetup.Ready(ports, settings, "task-${starts.size}-0a1b2c3d", knownNames, touches, offersRoutines, roundPin) { released++ }
+        return RoundSetup.Ready(ports, settings, "task-${starts.size}-0a1b2c3d", knownNames, touches, offersRoutines, context, roundPin) { released++ }
     }
 
     override fun sentence(report: TaskReport): String = sentenceOf(report)

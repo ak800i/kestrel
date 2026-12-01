@@ -1,17 +1,22 @@
 package dev.kestrel.app.customization
 
 import dev.kestrel.agent.AgentSettings
+import dev.kestrel.agent.EndReason
 import dev.kestrel.agent.guidance.CustomizationContext
 import dev.kestrel.agent.guidance.GuidancePin
 import dev.kestrel.agent.guidance.GuidancePort
 import dev.kestrel.agent.port.MemoryStore
+import dev.kestrel.conversation.ConversationTexts
+import dev.kestrel.conversation.goal.RoundSetup
 import dev.kestrel.customization.guidance.StoreGuidance
 import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.safety.AgentFreeApps
 import dev.kestrel.safety.Mode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 
 /**
@@ -64,12 +69,14 @@ internal fun interface EvaluationSpaces {
 }
 
 /**
- * Which customizations a round reads (spec 22.5.2 and 22.9.1; plan 8C). A later round of a command reads its pin's
- * context and revisions. A command's first round reads the context that its input names ([OPTION], set only by a debug
- * build's hooks) or else the owner's, and pins the approved revisions of that store now. "Save that as" reads no
- * customizations, only the [space] of the saved goal's context. A session that is not open refuses the round: nothing of
- * it ever falls back to the owner's store. A command's end prunes the store of its pin's context in [scope], and [report]
- * names a failure by its class.
+ * Which customizations a round reads, and the one place that resolves a round's space and makes its pin (spec 22.5.2 and
+ * 22.9.1; plan 8C). A later round of a command reads its pin's context and revisions. A command's first round reads the
+ * context that its input names ([OPTION], set only by a debug build's hooks) or else the owner's, and pins the approved
+ * revisions of that store as the last step of its preparation ([goal]), once nothing can refuse it any more, so that a
+ * round that is refused, fails or is cancelled leaves no open pin that no command will end. "Save that as" reads no
+ * customizations, only the memory of the saved goal's context ([routine]). A session that is not open refuses the round
+ * with [ConversationTexts.SESSION_ENDED]: nothing of it ever falls back to the owner's store or memory. A command's end
+ * prunes the store of its pin's context in [scope], and [report] names a failure by its class.
  */
 internal class RoundCustomizations(
     val owner: CustomizationSpace,
@@ -80,22 +87,48 @@ internal class RoundCustomizations(
     @Volatile
     internal var evaluations: EvaluationSpaces? = null
 
-    sealed interface Opened {
-        class Ready(val space: CustomizationSpace, val pin: GuidancePin) : Opened {
-            val guidance: GuidancePort = StoreGuidance(space.store, pin)
-
-            override fun toString(): String = "Ready($space, $pin)"
+    /** What a goal round's own preparation in its space gives: the round refused, or a round that waits only for its pin. */
+    sealed interface Preparation {
+        class Refused(val setup: RoundSetup.Refused) : Preparation {
+            override fun toString(): String = "Refused(${setup.end})"
         }
 
-        data object SessionEnded : Opened
+        /**
+         * A round that will run once it has its pin: [ready] makes its setup with the pin and the guidance that reads it,
+         * and [release] lets go of what the preparation started (the touch watcher) when no pin can be made.
+         */
+        class Pending(val release: suspend () -> Unit, val ready: (pin: GuidancePin, guidance: GuidancePort) -> RoundSetup.Ready) : Preparation {
+            override fun toString(): String = "Pending"
+        }
     }
 
-    /** A goal's round: [pin] is its record's for a later round, and null for a command's first round, which pins now. */
-    suspend fun open(pin: GuidancePin?, options: Map<String, String>): Opened {
-        val context = pin?.context ?: contextOf(options) ?: return Opened.SessionEnded
-        val space = space(context) ?: return Opened.SessionEnded
-        return Opened.Ready(space, pin ?: space.store.pin())
+    /**
+     * Prepares a goal's round in the space of its context: [pin] is its record's for a later round, and null for a
+     * command's first round. [prepare] is the round's own preparation in that space, which may refuse the round, fail or
+     * be cancelled; only once it gave a [Preparation.Pending] round does a first round pin the space's approved revisions.
+     * When that pin cannot be made, or the round cannot be made ready with it, the pending round is released and a pin
+     * that was made ends before the failure goes on.
+     */
+    suspend fun goal(pin: GuidancePin?, options: Map<String, String>, prepare: suspend (CustomizationSpace) -> Preparation): RoundSetup {
+        val space = (pin?.context ?: contextOf(options))?.let { space(it) } ?: return SESSION_ENDED
+        val pending = when (val prepared = prepare(space)) {
+            is Preparation.Refused -> return prepared.setup
+            is Preparation.Pending -> prepared
+        }
+        var made: GuidancePin? = null
+        try {
+            val roundPin = pin ?: firstPin(space).also { made = it }
+            return pending.ready(roundPin, StoreGuidance(space.store, roundPin))
+        } catch (e: Throwable) {
+            made?.let(::ended)
+            withContext(NonCancellable) { pending.release() }
+            throw e
+        }
     }
+
+    /** "Save that as": [prepare] makes the round with the memory of [context], the saved goal's; a session that is not open refuses it. */
+    suspend fun routine(context: CustomizationContext, prepare: suspend (MemoryStore) -> RoundSetup): RoundSetup =
+        space(context)?.let { prepare(it.memory) } ?: SESSION_ENDED
 
     /** The memory of the context that [options] name, for Kestrel's own requests (spec 22.9.1); null for a session that is not open. */
     suspend fun memory(options: Map<String, String>): MemoryStore? = contextOf(options)?.let { space(it) }?.memory
@@ -118,14 +151,31 @@ internal class RoundCustomizations(
         }
     }
 
+    // A command's first pin. The store's write is not cancelled half-way, and a pin that the round can no longer get,
+    // because it was cancelled meanwhile, ends at once.
+    private suspend fun firstPin(space: CustomizationSpace): GuidancePin {
+        var made: GuidancePin? = null
+        try {
+            return withContext(NonCancellable) { space.store.pin().also { made = it } }
+        } catch (e: CancellationException) {
+            made?.let(::ended)
+            throw e
+        }
+    }
+
     override fun toString(): String = "RoundCustomizations(evaluations=${evaluations != null})"
 
     companion object {
         /** The round's option that names an evaluation session (spec 22.9.1), which only the debug hooks set. */
         const val OPTION = "customizations"
 
-        // An option whose value is no session's id names no context, so the round is refused.
-        private fun contextOf(options: Map<String, String>): CustomizationContext? = when (val session = options[OPTION]) {
+        private val SESSION_ENDED = RoundSetup.Refused(ConversationTexts.SESSION_ENDED, EndReason.KESTREL_ERROR)
+
+        /**
+         * The context that a command's [options] name: the owner's without [OPTION], else the session's; null for a value
+         * that is no session's id, which names no context, so that the round is refused.
+         */
+        fun contextOf(options: Map<String, String>): CustomizationContext? = when (val session = options[OPTION]) {
             null -> CustomizationContext.Owner
             else -> if (CustomizationContext.SESSION.matches(session)) CustomizationContext.Evaluation(session) else null
         }

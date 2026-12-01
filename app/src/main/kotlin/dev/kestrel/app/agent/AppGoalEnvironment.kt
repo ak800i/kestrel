@@ -7,20 +7,21 @@ import dev.kestrel.agent.AgentPorts
 import dev.kestrel.agent.AgentSettings
 import dev.kestrel.agent.EndReason
 import dev.kestrel.agent.TaskReport
+import dev.kestrel.agent.guidance.CustomizationContext
 import dev.kestrel.agent.guidance.GuidancePin
 import dev.kestrel.agent.guidance.NoGuidance
 import dev.kestrel.agent.port.Badge
 import dev.kestrel.agent.port.EyesPort
+import dev.kestrel.agent.port.MemoryStore
 import dev.kestrel.agent.port.NoEyes
 import dev.kestrel.agent.port.TaskLog
 import dev.kestrel.app.SettingKeys
 import dev.kestrel.app.commands.AndroidDialer
+import dev.kestrel.app.customization.CustomizationSpace
 import dev.kestrel.app.customization.RoundCustomizations
 import dev.kestrel.app.conversation.TouchWatch
-import dev.kestrel.conversation.ConversationTexts
 import dev.kestrel.conversation.goal.GoalEnvironment
 import dev.kestrel.conversation.goal.RoundGuidance
-import dev.kestrel.conversation.goal.RoundPurpose
 import dev.kestrel.conversation.goal.RoundSetup
 import dev.kestrel.conversation.goal.RoundStart
 import dev.kestrel.datatools.AndroidDataPort
@@ -43,7 +44,7 @@ import kotlin.random.Random
  * What each round of a goal needs from Kestrel's phone (design D1, D2, D12, D13, D16 and D19 of sub-project 5; design 5.5
  * and 7.1 of sub-project 7). A round of a goal needs Kestrel's accessibility service and the touch watcher: without the
  * service it cannot start, and when the watcher's window cannot be added it does not run; both end the goal as
- * [EndReason.NO_SCREEN]. "Save that as" ([RoundPurpose.ROUTINE]) needs only the model and the memory. [models] chooses
+ * [EndReason.NO_SCREEN]. "Save that as" ([RoundGuidance.Routine]) needs only the model and the memory. [models] chooses
  * the model, and a round without one ends as [EndReason.NO_PROFILE]. The settings come from the encrypted store when the round starts: the mode, test mode and the
  * owner's names, the agent-free apps with the owner's changes, Android's emergency-number check and the phone apps with
  * the default one. A round of a goal forgets the call backstop's last action, gives the backstop every action of its own
@@ -104,43 +105,40 @@ internal class AppGoalEnvironment(
 
     override suspend fun prepare(start: RoundStart): RoundSetup {
         standIn?.let { return it.prepare(start) }
-        if (start.purpose == RoundPurpose.ROUTINE) return routine(start)
+        return when (val guidance = start.guidance) {
+            RoundGuidance.PinFirst -> goal(start, null)
+            is RoundGuidance.Pinned -> goal(start, guidance.pin)
+            is RoundGuidance.Routine -> customizations.routine(guidance.context) { memory -> routine(start, guidance.context, memory) }
+        }
+    }
+
+    // A goal's round in its context's space ([RoundCustomizations.goal]), which pins a command's first round only once
+    // nothing here can refuse it any more.
+    private suspend fun goal(start: RoundStart, pin: GuidancePin?): RoundSetup {
         // Kestrel's accessibility service first, as the task path checked it before plan 7D: without it no model is
         // chosen, so the owner hears at once that the service is off, also in a test build without a script.
         val screen = session() ?: return RoundSetup.Refused(AgentTexts.couldNotStart(AgentTexts.NO_SERVICE), EndReason.NO_SCREEN)
-        val space = when (val opened = customizations.open((start.guidance as? RoundGuidance.Pinned)?.pin, start.options)) {
-            RoundCustomizations.Opened.SessionEnded -> return RoundSetup.Refused(ConversationTexts.SESSION_ENDED, EndReason.KESTREL_ERROR)
-            is RoundCustomizations.Opened.Ready -> opened
-        }
+        return customizations.goal(pin, start.options) { space -> prepared(start, screen, space) }
+    }
+
+    // Everything of a goal's round but its pin, in [space]: the model, the space's memory and overrides, the data tools,
+    // the names and the touch watcher.
+    private suspend fun prepared(start: RoundStart, screen: ScreenSession, space: CustomizationSpace): RoundCustomizations.Preparation {
         val model = when (val choice = choose(start)) {
-            is RoundModels.Choice.Refused -> return RoundSetup.Refused(choice.sentence, choice.end)
+            is RoundModels.Choice.Refused -> return RoundCustomizations.Preparation.Refused(RoundSetup.Refused(choice.sentence, choice.end))
             is RoundModels.Choice.Model -> choice.port
         }
-        val agentSettings = space.space.overrides().applied(agentSettings())
+        val agentSettings = space.overrides().applied(agentSettings())
         val taskId = newId(start.command)
         val log = LogTaskLog(taskId, appendLog, report)
         backstop.forget()
         val witness = witnesses?.invoke(start.options) ?: TaskWitness.NONE
         val round = evidences?.start(start.command, witness)
         val data = witness.watch(AndroidDataPort(context, agentSettings.agentFree::isAgentFree))
-        val ports = AgentPorts(
-            AppScreenPort.create(session, context.packageManager, showBadges, hideBadges, backstop::acted),
-            eyes(),
-            data,
-            GoalOwner(start.owner, watcher, witness),
-            model,
-            apps,
-            space.space.memory,
-            log,
-            AndroidAgentClock,
-            WatchedGoal(start.goal, watcher),
-            start.history,
-            space.guidance,
-        )
         // Read before the watcher starts, so that a failed read leaves no watcher on the screen.
         val names = knownNames()
         if (!startWatcherOrStop(screen::startTouchWatcher, screen::stopTouchWatcher)) {
-            return RoundSetup.Refused(AgentTexts.NO_WATCHER, EndReason.NO_SCREEN)
+            return RoundCustomizations.Preparation.Refused(RoundSetup.Refused(AgentTexts.NO_WATCHER, EndReason.NO_SCREEN))
         }
         val touches = screen.touches.filter { it.owner }
             .onEach { touch ->
@@ -150,21 +148,35 @@ internal class AppGoalEnvironment(
                 }
             }
             .map { }
-        return RoundSetup.Ready(ports, agentSettings, taskId, names, touches, offersRoutines = !debuggable, pin = space.pin) {
+        val release: suspend () -> Unit = {
             try {
                 screen.stopTouchWatcher()
             } finally {
                 data.forgetTask()
             }
         }
+        return RoundCustomizations.Preparation.Pending(release) { pin, guidance ->
+            val ports = AgentPorts(
+                AppScreenPort.create(session, context.packageManager, showBadges, hideBadges, backstop::acted),
+                eyes(),
+                data,
+                GoalOwner(start.owner, watcher, witness),
+                model,
+                apps,
+                space.memory,
+                log,
+                AndroidAgentClock,
+                WatchedGoal(start.goal, watcher),
+                start.history,
+                guidance,
+            )
+            RoundSetup.Ready(ports, agentSettings, taskId, names, touches, offersRoutines = !debuggable, context = space.context, pin = pin, release = release)
+        }
     }
 
-    // "Save that as" (design D23 of sub-project 5): a routine's round needs only the model and the memory.
-    private suspend fun routine(start: RoundStart): RoundSetup {
-        val memory = when (val context = (start.guidance as? RoundGuidance.Routine)?.context) {
-            null -> customizations.owner.memory
-            else -> customizations.space(context)?.memory ?: return RoundSetup.Refused(ConversationTexts.SESSION_ENDED, EndReason.KESTREL_ERROR)
-        }
+    // "Save that as" (design D23 of sub-project 5): a routine's round needs only the model and [memory], that of [saved],
+    // the saved goal's context.
+    private suspend fun routine(start: RoundStart, saved: CustomizationContext, memory: MemoryStore): RoundSetup {
         val model = when (val choice = choose(start)) {
             is RoundModels.Choice.Refused -> return RoundSetup.Refused(choice.sentence, choice.end)
             is RoundModels.Choice.Model -> choice.port
@@ -175,9 +187,8 @@ internal class AppGoalEnvironment(
         val data = AndroidDataPort(context, agentSettings.agentFree::isAgentFree)
         val screen = AppScreenPort.create(session, context.packageManager, showBadges, hideBadges) {}
         val ports = AgentPorts(screen, NoEyes, data, start.owner, model, apps, memory, log, AndroidAgentClock, start.goal, start.history, NoGuidance)
-        return RoundSetup.Ready(ports, agentSettings, taskId, emptySet(), emptyFlow(), offersRoutines = false, pin = null) {}
+        return RoundSetup.Ready(ports, agentSettings, taskId, emptySet(), emptyFlow(), offersRoutines = false, context = saved, pin = null) {}
     }
-
     // The round's model for the conversation's choice (spec 22.2.6), whose provider names it in an error's sentence.
     private suspend fun choose(start: RoundStart): RoundModels.Choice =
         models.choose(start.options, start.model).also { choice -> if (choice is RoundModels.Choice.Model) provider = choice.port.model.providerName }

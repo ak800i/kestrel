@@ -18,7 +18,9 @@ import dev.kestrel.agent.testing.ScreenBuilder
 import dev.kestrel.agent.testing.ScriptedModel
 import dev.kestrel.agent.tools.Tools
 import dev.kestrel.app.agent.AgentTexts
+import dev.kestrel.app.customization.RoundCustomizations
 import dev.kestrel.app.settings.AdvancedSettings
+import dev.kestrel.conversation.ConversationTexts
 import dev.kestrel.conversation.goal.GoalEnvironment
 import dev.kestrel.conversation.goal.RoundGuidance
 import dev.kestrel.conversation.goal.RoundSetup
@@ -46,6 +48,12 @@ import kotlinx.coroutines.flow.emptyFlow
  */
 internal class StandInRound(private val seconds: Int, private val reply: String, private val handOver: Boolean = false) : GoalEnvironment {
     override suspend fun prepare(start: RoundStart): RoundSetup {
+        // It reads no customizations, so it pins nothing; its round runs in the context that its start names, as a real one.
+        val context = when (val guidance = start.guidance) {
+            RoundGuidance.PinFirst -> RoundCustomizations.contextOf(start.options) ?: return RoundSetup.Refused(ConversationTexts.SESSION_ENDED, EndReason.KESTREL_ERROR)
+            is RoundGuidance.Pinned -> guidance.pin.context
+            is RoundGuidance.Routine -> guidance.context
+        }
         val paying = ScriptedModel.call(Tools.TAP, PAY, null, null, "reason" to PAYING, "category" to PAYMENTS)
         val finishing = ScriptedModel.call(Tools.FINISH, null, null, null, "summary" to SUMMARY, "evidence" to listOf(mapOf("target" to mapOf("label" to HOME))))
         val model = ScriptedModel(listOfNotNull(paying.takeIf { handOver }, finishing))
@@ -69,7 +77,7 @@ internal class StandInRound(private val seconds: Int, private val reply: String,
             NoGuidance,
         )
         val settings = AgentSettings(datamarking = AdvancedSettings.DATAMARKING_DEFAULT)
-        return RoundSetup.Ready(ports, settings, "task-${start.command}-standin", emptySet(), emptyFlow(), offersRoutines = false, pin = (start.guidance as? RoundGuidance.Pinned)?.pin) {}
+        return RoundSetup.Ready(ports, settings, "task-${start.command}-standin", emptySet(), emptyFlow(), offersRoutines = false, context = context, pin = (start.guidance as? RoundGuidance.Pinned)?.pin) {}
     }
 
     // The stand-in reads no customizations, so it pins nothing and has nothing to let go of.
