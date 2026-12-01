@@ -3,13 +3,18 @@ package dev.kestrel.app.conversation.screen
 import androidx.activity.ComponentActivity
 import androidx.annotation.StringRes
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -17,13 +22,19 @@ import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextInput
 import dev.kestrel.agent.goal.ItemState
+import dev.kestrel.agent.port.ModelChoice
 import dev.kestrel.app.R
+import dev.kestrel.app.agent.PickerModel
+import dev.kestrel.app.agent.PickerProfile
 import dev.kestrel.app.conversation.CardChoice
 import dev.kestrel.app.conversation.OwnerCard
 import dev.kestrel.app.goal.GoalTexts
@@ -40,7 +51,7 @@ import org.junit.Test
 import java.time.ZoneId
 import java.time.ZonedDateTime
 
-/** The conversation screen's views with Compose tests on kestrel-api37 (design 10.1 and 15.2 of sub-project 7). */
+/** The conversation screen's views with Compose tests on kestrel-api37 (design 10.1 and 15.2 of sub-project 7; plan 8B). */
 class ConversationViewsTest {
     @get:Rule
     val compose = createAndroidComposeRule<ComponentActivity>()
@@ -59,69 +70,173 @@ class ConversationViewsTest {
         setup = { done += "setup" },
         showApp = { done += "show app" },
         choose = { card, choice -> done += "choose ${card.key} $choice" },
+        chooseModel = { choice -> done += "model $choice" },
+        openPicker = { done += "picker" },
+    )
+    private val transcriptActions = TranscriptActions(
+        toggle = { key -> done += "toggle $key" },
+        copy = { text -> done += "copy ${text.length}" },
+        openLink = { address -> done += "open $address" },
+        nearStart = {},
+        nearEnd = {},
+        screenshot = { _, _ -> null },
+        shown = {},
+        nowWall = { 0L },
     )
 
     private fun text(@StringRes id: Int, vararg args: Any): String = compose.activity.getString(id, *args)
 
-    private fun show(ui: MutableState<ScreenUi>, setupNeeded: Boolean = false, visit: MutableState<Int> = mutableStateOf(0)) {
+    private fun ui(goal: GoalControls = GoalControls.None, stopAndNew: Boolean = false, card: OwnerCard? = null) =
+        ScreenUi(null, emptyList(), null, null, goal, stopAndNew, card, ModelChoice.Auto)
+
+    // The card is the transcript's last item, inline (spec 22.2.4).
+    private fun inline(card: OwnerCard) = listOf(TranscriptItem.Card("card/${card.key}", card))
+
+    private fun show(
+        ui: MutableState<ScreenUi>,
+        items: List<TranscriptItem> = emptyList(),
+        setupNeeded: Boolean = false,
+        visit: MutableState<Int> = mutableStateOf(0),
+        total: String? = null,
+        choices: List<PickerProfile> = emptyList(),
+    ) {
         compose.setContent {
             var words by remember { mutableStateOf("") }
             val focus = remember { FocusRequester() }
             CompositionLocalProvider(LocalScreenVisit provides visit.value) {
-                MaterialTheme { ConversationScreen(ui.value, words, { words = it }, setupNeeded, zone, focus, actions) }
+                MaterialTheme {
+                    ConversationScreen(ui.value, words, { words = it }, setupNeeded, total, choices, focus, actions) { modifier ->
+                        TranscriptList(items, zone, transcriptActions, { card -> CardRow(card, onReply = { focus.requestFocus() }, actions = actions) }, modifier)
+                    }
+                }
             }
         }
     }
 
     @Test
-    fun theTranscriptShowsEachCommandWithItsChannelAndTimeKestrelsWordsAndTheEnd() {
+    fun theTranscriptShowsEachCommandWithItsChannelAndTimeKestrelsWordsTheFooterAndTheEnd() {
         val at = ZonedDateTime.of(2026, 11, 20, 18, 4, 0, 0, zone).toInstant().toEpochMilli()
-        val lines = listOf(
-            TranscriptLine.Owner(OwnerLine.COMMAND, "Read my latest SMS", InputChannel.TEXT, at),
-            TranscriptLine.Kestrel("Which one?", asked = true),
-            TranscriptLine.Owner(OwnerLine.ANSWER, "The newest", InputChannel.VOICE),
-            TranscriptLine.Checklist(listOf(ChecklistRow("Open Messages", ItemState.DONE)), done = 1),
-            TranscriptLine.Answer("Mila wrote: Ambar at 8."),
-            TranscriptLine.Ended(at + 60_000),
+        val items = listOf(
+            TranscriptItem.OwnerWords("1", OwnerLine.COMMAND, "Read my latest SMS", InputChannel.TEXT, at),
+            TranscriptItem.KestrelWords("2", "Which one?", asked = true),
+            TranscriptItem.OwnerWords("3", OwnerLine.ANSWER, "The newest", InputChannel.VOICE),
+            TranscriptItem.Checklist("checklist/1", listOf(ChecklistRow("Open Messages", ItemState.DONE)), done = 1),
+            TranscriptItem.Answer("4", "Mila wrote: **Ambar** at 8."),
+            TranscriptItem.Footer("footer/1", "GPT-6 Luna · 2 steps · 4.0 s · 0.60 credits"),
+            TranscriptItem.Ended("ended", at + 60_000),
         )
-        show(mutableStateOf(ScreenUi(lines, GoalControls.None, stopAndNew = false, card = null)))
+        show(mutableStateOf(ui()), items, total = "Total: 0.60 credits · 2 steps")
 
         compose.onNodeWithText("Read my latest SMS").assertIsDisplayed()
         compose.onNodeWithText("${text(R.string.conversation_typed)} · 18:04").assertIsDisplayed()
         compose.onNodeWithText(text(R.string.conversation_kestrel_asked)).assertIsDisplayed()
         compose.onNodeWithText("${text(R.string.conversation_you_answered)} · ${text(R.string.conversation_spoken)}").assertIsDisplayed()
         compose.onNodeWithText(text(R.string.conversation_checklist, 1, 1)).assertIsDisplayed()
+        // The answer is Markdown: its marks are drawn, not shown.
         compose.onNodeWithText("Mila wrote: Ambar at 8.").assertIsDisplayed()
+        compose.onNodeWithText("GPT-6 Luna · 2 steps · 4.0 s · 0.60 credits").assertIsDisplayed()
+        compose.onNodeWithText("Total: 0.60 credits · 2 steps").assertIsDisplayed()
         compose.onNodeWithText(text(R.string.conversation_ended, "18:05")).assertIsDisplayed()
+    }
+
+    // Spec 22.2.1 and 22.2.4: a step row names its number, words, time and cost with its status for TalkBack, a tap expands
+    // it, and its block's Copy gives the whole block.
+    @Test
+    fun aStepRowDescribesItselfExpandsOnATapAndItsBlockHasCopy() {
+        val row = TranscriptItem.Row("12/0", "tapped \"Send\" (Button) → another screen.", expanded = true, description = "Step 4, tapped Send, done, collapse", step = 4, status = RowStatus.DONE, seconds = 2.1, cost = "0.30 credits")
+        val items = listOf(
+            row,
+            TranscriptItem.Block("12/0/observation", TranscriptWords.GOT_BACK, "Observation 2\n[1] Button \"Send\""),
+            TranscriptItem.Chunk("12/0/observation/0", "Observation 2\n[1] Button \"Send\""),
+        )
+        show(mutableStateOf(ui()), items)
+
+        compose.onNodeWithTag(itemTag("12/0")).assert(SemanticsMatcher.expectValue(SemanticsProperties.ContentDescription, listOf("Step 4, tapped Send, done, collapse")))
+        compose.onNodeWithTag(itemTag("12/0")).performClick()
+        compose.onNodeWithTag(copyTag("12/0/observation")).performClick()
+
+        assertEquals(listOf("toggle 12/0", "copy ${"Observation 2\n[1] Button \"Send\"".length}"), done)
+    }
+
+    // Spec 22.2.4: the owner's scroll to the top asks for one page before the window, and the item that he was reading
+    // stays in sight, so that the edge, which keeps its key at the top, asks for no more pages by itself.
+    @Test
+    fun aScrollToTheTopAsksForOnePageAndKeepsTheItemInSight() {
+        fun notes(range: IntRange) = range.map { TranscriptItem.Note("note/$it", "Note $it") }
+        val edge = TranscriptItem.Edge(TranscriptItems.EDGE_BEFORE)
+        // Enough items that the list, at its end, is far from its first item on any screen.
+        val first = listOf(edge) + notes(100..199)
+        val items = mutableStateOf(first)
+        var asked = 0
+        val paging = TranscriptActions(
+            toggle = {}, copy = {}, openLink = {},
+            nearStart = {
+                asked++
+                items.value = listOf(edge) + notes(0..199)
+            },
+            nearEnd = {}, screenshot = { _, _ -> null }, shown = {}, nowWall = { 0L },
+        )
+        compose.setContent { MaterialTheme { TranscriptList(items.value, zone, paging, {}, Modifier.fillMaxSize()) } }
+        compose.waitForIdle()
+
+        // The precondition, so that the test never passes without its scroll: the list follows its newest item, and none
+        // of its first NEAR + 1 items is on the screen, so the edge before is armed.
+        val root = compose.onRoot().fetchSemanticsNode().boundsInRoot
+        fun onScreen(item: TranscriptItem) =
+            compose.onAllNodesWithTag(itemTag(item.key)).fetchSemanticsNodes().any { it.layoutInfo.isPlaced && it.boundsInRoot.overlaps(root) }
+        assertTrue(onScreen(first.last()))
+        assertTrue(first.take(EdgeWatch.NEAR + 1).none(::onScreen))
+        assertEquals(0, asked)
+
+        compose.onNodeWithTag(TRANSCRIPT_TAG).performScrollToIndex(0)
+        compose.waitUntil(5_000) { asked == 1 && compose.onAllNodesWithText("Note 0").fetchSemanticsNodes().isEmpty() }
+        compose.waitForIdle()
+
+        compose.onNodeWithText("Note 100").assertIsDisplayed()
+        assertEquals(1, asked)
+    }
+
+    // Spec 22.2.6: the top bar's picker shows the conversation's choice and offers Auto and each profile's models.
+    @Test
+    fun theModelPickerShowsTheChoiceAndOffersAutoAndEachProfilesModels() {
+        val luna = ModelChoice.Pinned("profile-1", "gpt-6-luna")
+        val choices = listOf(PickerProfile("profile-1", "Copilot", listOf(PickerModel(luna, "GPT-6 Luna"))))
+        show(mutableStateOf(ui()), choices = choices)
+
+        compose.onNodeWithTag(MODEL_PICKER_TAG).assertIsDisplayed().performClick()
+        compose.onNodeWithText("Copilot").assertIsDisplayed()
+        compose.onNodeWithTag(modelTag(luna)).performClick()
+
+        assertEquals(listOf("picker", "model $luna"), done)
     }
 
     @Test
     fun aWorkingGoalHasStopAndAHeldOneSaysHowToGoOnWithContinueAndCancel() {
-        val ui = mutableStateOf(ScreenUi(emptyList(), GoalControls.Working(behindCommand = true), stopAndNew = true, card = null))
+        val ui = mutableStateOf(ui(GoalControls.Working(behindCommand = true), stopAndNew = true))
         show(ui)
 
         compose.onNodeWithText(GoalTexts.BEHIND_COMMAND).assertIsDisplayed()
 
         compose.onNodeWithText(text(R.string.conversation_stop_and_new)).assertIsDisplayed()
         compose.onNodeWithText(text(R.string.conversation_stop)).performClick()
-        ui.value = ScreenUi(emptyList(), GoalControls.Held(ConversationTexts.LEAVE_KESTREL), stopAndNew = true, card = null)
+        ui.value = ui(GoalControls.Held(ConversationTexts.LEAVE_KESTREL), stopAndNew = true)
         compose.onNodeWithText(ConversationTexts.LEAVE_KESTREL).assertIsDisplayed()
         compose.onAllNodesWithText(text(R.string.conversation_stop)).assertCountEquals(0)
         compose.onNodeWithText(text(R.string.conversation_continue)).performClick()
         compose.onNodeWithText(text(R.string.conversation_cancel)).performClick()
-        ui.value = ScreenUi(emptyList(), GoalControls.None, stopAndNew = false, card = null)
+        ui.value = ui()
         compose.onNodeWithText(text(R.string.conversation_new)).performClick()
 
         assertEquals(listOf("stop", "continue", "cancel", "new"), done)
     }
 
     @Test
-    fun theOpenQuestionShowsItsButtonsAndReplyPutsTheKeyboardOnTheField() {
+    fun theOpenQuestionShowsItsButtonsInlineAndReplyPutsTheKeyboardOnTheField() {
         val card = OwnerCard(4, "Send it to Mila?", listOf(CardChoice.Yes, CardChoice.No, CardChoice.Reply), question = 4, kind = QuestionKind.YES_NO)
         // A tap in the card's first 600 ms may have been aimed at the card before it (design D32 item 21 of sub-project 5),
         // so the test's clock stands still until that tap is done.
         compose.mainClock.autoAdvance = false
-        show(mutableStateOf(ScreenUi(emptyList(), GoalControls.Working(), stopAndNew = true, card = card)))
+        show(mutableStateOf(ui(GoalControls.Working(), stopAndNew = true, card = card)), inline(card))
         compose.mainClock.advanceTimeByFrame()
 
         compose.onNodeWithText("Send it to Mila?").assertIsDisplayed()
@@ -135,14 +250,14 @@ class ConversationViewsTest {
         assertEquals(listOf("choose 4 Yes", "choose 4 Reply"), done)
     }
 
-    // Review M4 of Task 8: the card's buttons arm again on each visit of the screen, so that a tap that the owner aimed at
-    // the app that was in front, as the screen comes back, answers nothing.
+    // Review M4 of Task 8 of plan 7F: the card's buttons arm again on each visit of the screen, so that a tap that the owner
+    // aimed at the app that was in front, as the screen comes back, answers nothing.
     @Test
     fun theCardsButtonsArmAgainOnEachVisit() {
         val card = OwnerCard(7, "Send it to Mila?", listOf(CardChoice.Yes, CardChoice.No), question = 7, kind = QuestionKind.YES_NO)
         val visit = mutableStateOf(1)
         compose.mainClock.autoAdvance = false
-        show(mutableStateOf(ScreenUi(emptyList(), GoalControls.Working(), stopAndNew = true, card = card)), visit = visit)
+        show(mutableStateOf(ui(GoalControls.Working(), stopAndNew = true, card = card)), inline(card), visit = visit)
         compose.mainClock.advanceTimeBy(CARD_ARMING_MILLIS)
         compose.mainClock.advanceTimeByFrame()
 
@@ -160,10 +275,10 @@ class ConversationViewsTest {
     fun aHeldGoalsCardHasStopThenContinue() {
         val card = OwnerCard(5, "Continue the goal?", listOf(CardChoice.Stop, CardChoice.Continue), question = 5, kind = QuestionKind.CONTINUE_GOAL)
         val view = ConversationView(goal = GoalPhase.ACTING, asking = QuestionKind.CONTINUE_GOAL)
-        show(mutableStateOf(ConversationScreenRules.ui(ScreenState(), view, card)))
+        show(mutableStateOf(ConversationScreenRules.ui(ScreenState(), view, card)), inline(card))
         compose.mainClock.advanceTimeBy(CARD_ARMING_MILLIS)
 
-        // The card carries the goal's buttons (review I1 of Task 7): one Stop, then one Continue.
+        // The card carries the goal's buttons (review I1 of Task 7 of plan 7F): one Stop, then one Continue.
         compose.onAllNodesWithText(text(R.string.card_stop)).assertCountEquals(1)
         compose.onAllNodesWithText(text(R.string.card_continue)).assertCountEquals(1)
         val stop = compose.onNodeWithText(text(R.string.card_stop)).assertIsDisplayed().getBoundsInRoot()
@@ -174,11 +289,12 @@ class ConversationViewsTest {
         assertEquals(listOf("choose 5 Continue"), done)
     }
 
-    // Design 12.2 and 12.3: only the card over the app answers a confirmation; the screen offers to show the app.
+    // Design 12.2 and 12.3 of sub-project 7: only the card over the app answers a confirmation; the screen offers to show
+    // the app.
     @Test
     fun aConfirmationsCopyOnlyShowsTheApp() {
         val card = OwnerCard(6, "Send it to Mila?", listOf(CardChoice.Confirm, CardChoice.Cancel), question = 6, kind = QuestionKind.CONFIRM)
-        show(mutableStateOf(ScreenUi(emptyList(), GoalControls.Working(), stopAndNew = true, card = card)))
+        show(mutableStateOf(ui(GoalControls.Working(), stopAndNew = true, card = card)), inline(card))
         compose.mainClock.advanceTimeBy(CARD_ARMING_MILLIS)
 
         compose.onNodeWithText("Send it to Mila?").assertIsDisplayed()
@@ -190,7 +306,7 @@ class ConversationViewsTest {
 
     @Test
     fun sendWaitsForWordsAndTheBannerOpensTheChecklist() {
-        show(mutableStateOf(ScreenUi(emptyList(), GoalControls.None, stopAndNew = false, card = null)), setupNeeded = true)
+        show(mutableStateOf(ui()), setupNeeded = true)
 
         compose.onNodeWithText(text(R.string.conversation_empty)).assertIsDisplayed()
         compose.onNodeWithText(text(R.string.conversation_send)).assertIsNotEnabled()
@@ -206,7 +322,7 @@ class ConversationViewsTest {
     // Design 9.5 of sub-project 7: the top bar's menu opens "Past conversations".
     @Test
     fun theMenuOpensThePastConversations() {
-        show(mutableStateOf(ScreenUi(emptyList(), GoalControls.None, stopAndNew = false, card = null)))
+        show(mutableStateOf(ui()))
 
         compose.onNodeWithText(text(R.string.conversation_more)).performClick()
         compose.onNodeWithText(text(R.string.past_title)).performClick()

@@ -59,8 +59,9 @@ fun SettingsApp(
     onExportLogs: () -> Unit,
 ) {
     var page by rememberSaveable { mutableStateOf(request?.page ?: SettingsPage.HOME) }
-    // A licence text opens on top of the About page, and Back returns there.
+    // A licence text, or what Kestrel tells the model, opens on top of the About page, and Back returns there.
     var licence by rememberSaveable { mutableStateOf<Licence?>(null) }
+    var briefing by rememberSaveable { mutableStateOf(false) }
     // A new request, such as a second "What can I say?" while the app shows another page, switches to its page.
     LaunchedEffect(request) {
         request?.let {
@@ -68,16 +69,23 @@ fun SettingsApp(
             if (page == SettingsPage.PROVIDERS && it.page != SettingsPage.PROVIDERS) data.providers?.leaveAddFlow()
             page = it.page
             licence = null
+            briefing = false
         }
     }
     // Keyed on the licence too, so that the About page checks again when the owner comes back from a licence text.
-    LaunchedEffect(page, licence) {
+    LaunchedEffect(page, licence, briefing) {
         // The voice page offers Kokoro only while its files are ready.
-        if (licence == null && (page == SettingsPage.CHECKLIST || page == SettingsPage.ABOUT || page == SettingsPage.VOICE)) {
+        if (licence == null && !briefing && (page == SettingsPage.CHECKLIST || page == SettingsPage.ABOUT || page == SettingsPage.VOICE)) {
             onCheckModels()
         }
     }
-    BackHandler(enabled = page != SettingsPage.HOME) { if (licence != null) licence = null else page = SettingsPage.HOME }
+    BackHandler(enabled = page != SettingsPage.HOME) {
+        when {
+            licence != null -> licence = null
+            briefing -> briefing = false
+            else -> page = SettingsPage.HOME
+        }
+    }
     // The checklist's provider step reads the stored profiles, which SetupStatusReader does not know.
     val providerReady by data.providerReady.collectAsState(initial = false)
     // Design D26 of sub-project 5: the flag is stored encrypted, and the Safety page sets it.
@@ -116,7 +124,11 @@ fun SettingsApp(
             SettingsPage.ACTIVITY_LOG -> ActivityLogPage(data, onExportLogs, home)
             SettingsPage.NETWORK_LOG -> NetworkLogPage(data, onExportLogs, home)
             SettingsPage.ABOUT -> when (val shown = licence) {
-                null -> ScrollingPage { AboutPage(data, status.models, { licence = it }, home) }
+                null -> if (briefing) {
+                    ModelBriefingPage(data) { briefing = false }
+                } else {
+                    ScrollingPage { AboutPage(data, status.models, { briefing = true }, { licence = it }, home) }
+                }
                 else -> LicencePage(shown, data) { licence = null }
             }
         }

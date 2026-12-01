@@ -41,6 +41,7 @@ class ConversationActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        ScreenGuard.secure(window)
         ScreenGuard.guard(window.decorView)
         // After a rotation the view model keeps the question that the last intent named. Reopened from the recent apps,
         // Android gives the screen the task's first intent again, which may be an old "Reply…".

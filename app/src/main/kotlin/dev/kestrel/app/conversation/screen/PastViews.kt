@@ -21,6 +21,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -62,10 +63,21 @@ internal class PastActions(
  * conversation's transcript, read-only, with "Continue this conversation" and Delete. Each deletion asks first, in a
  * dialog that drops a touch that passed through another app's window (design 12.2). Back goes from the transcript to the
  * list, and from the list back to the conversation. [openCard] draws the open question's card under each page's title, as
- * the conversation does, because the card desk gives the card to the screen while it is in front (review N6).
+ * the conversation does, because the card desk gives the card to the screen while it is in front (review N6). A
+ * transcript's page draws its events as the conversation screen does (plan 8B), in a transcript that [openTranscript]
+ * opens and the page closes when it goes.
  */
 @Composable
-internal fun PastPages(state: PastPagesState, past: PastConversations, zone: ZoneId, actions: PastActions, openCard: @Composable () -> Unit) {
+internal fun PastPages(
+    state: PastPagesState,
+    past: PastConversations,
+    openTranscript: (ConversationId) -> OpenTranscript,
+    host: TranscriptHost,
+    zone: ZoneId,
+    nowWall: () -> Long,
+    actions: PastActions,
+    openCard: @Composable () -> Unit,
+) {
     BackHandler(onBack = actions.back)
 
     val notice = when (state.notice) {
@@ -79,7 +91,7 @@ internal fun PastPages(state: PastPagesState, past: PastConversations, zone: Zon
         PastListPage(past, state, actions.query, notice, openCard, onOpen = actions.open, onDelete = actions.askDelete, onBack = actions.back)
     } else {
         PastTranscriptPage(
-            past, shown, zone, notice, openCard,
+            past, shown, openTranscript, host, zone, nowWall, notice, openCard,
             deletable = state.deletable(shown),
             onContinue = { actions.continueConversation(shown) },
             onDelete = { actions.askDelete(shown) },
@@ -182,7 +194,10 @@ private fun PastRowCard(row: PastRow, deletable: Boolean, onOpen: (ConversationI
 private fun PastTranscriptPage(
     past: PastConversations,
     id: ConversationId,
+    openTranscript: (ConversationId) -> OpenTranscript,
+    host: TranscriptHost,
     zone: ZoneId,
+    nowWall: () -> Long,
     @StringRes notice: Int?,
     openCard: @Composable () -> Unit,
     deletable: Boolean,
@@ -192,6 +207,8 @@ private fun PastTranscriptPage(
 ) {
     var transcript by remember(id) { mutableStateOf<Loaded<PastTranscript?>>(Loaded.Waiting) }
     LaunchedEffect(id) { transcript = Loaded.Done(past.transcript(id)) }
+    val open = remember(id) { openTranscript(id) }
+    DisposableEffect(open) { onDispose { open.close() } }
     val loaded = transcript
     val shown = (loaded as? Loaded.Done)?.value
     Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 16.dp)) {
@@ -202,7 +219,11 @@ private fun PastTranscriptPage(
             loaded is Loaded.Waiting -> Note(R.string.past_loading)
             shown == null -> Note(R.string.past_gone)
             else -> {
-                TranscriptList(shown.lines, zone, Modifier.weight(1f).fillMaxWidth())
+                // The open card is under the page's title, so the transcript draws none; a past conversation runs nothing.
+                TranscriptPane(
+                    open, shown.records, shown.continuedAtWall, shown.endedAtWall, card = null, live = false,
+                    zone = zone, nowWall = nowWall, host = host, cardRow = {}, modifier = Modifier.weight(1f).fillMaxWidth(),
+                )
                 Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = onContinue) { Text(stringResource(R.string.past_continue)) }
                     OutlinedButton(onClick = onDelete, enabled = deletable) { Text(stringResource(R.string.past_delete)) }

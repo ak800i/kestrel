@@ -33,9 +33,12 @@ enum class Licence(val asset: String) {
     HCLUST("licences/hclust-cpp.txt"),
 }
 
-/** The About page: versions, the status of the model files and the licences (design spec, section 15). */
+/**
+ * The About page: versions, the status of the model files, what Kestrel tells the model (spec 22.2.1, item 2) and the
+ * licences (design spec, section 15).
+ */
 @Composable
-internal fun AboutPage(data: SettingsData, models: ModelCheck, onOpen: (Licence) -> Unit, onBack: () -> Unit) {
+internal fun AboutPage(data: SettingsData, models: ModelCheck, onBriefing: () -> Unit, onOpen: (Licence) -> Unit, onBack: () -> Unit) {
     PageHeader(stringResource(R.string.settings_about), onBack)
     Text(stringResource(R.string.about_version, data.version), style = MaterialTheme.typography.titleMedium)
     Text(stringResource(R.string.about_android, Build.VERSION.RELEASE, Build.VERSION.SDK_INT))
@@ -47,6 +50,7 @@ internal fun AboutPage(data: SettingsData, models: ModelCheck, onOpen: (Licence)
             for (line in modelLines(status)) Text(line)
         }
     }
+    PageEntry(stringResource(R.string.about_briefing), stringResource(R.string.about_briefing_summary), onBriefing)
     Text(stringResource(R.string.about_licences), Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleMedium)
     for (licence in Licence.entries) {
         val texts = texts(licence)

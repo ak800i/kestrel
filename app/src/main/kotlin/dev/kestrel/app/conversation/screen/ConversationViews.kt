@@ -33,7 +33,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import dev.kestrel.agent.port.ModelChoice
 import dev.kestrel.app.R
+import dev.kestrel.app.agent.PickerProfile
 import dev.kestrel.app.conversation.CardButton
 import dev.kestrel.app.conversation.CardChoice
 import dev.kestrel.app.conversation.CardWord
@@ -41,7 +43,6 @@ import dev.kestrel.app.conversation.OwnerCard
 import dev.kestrel.app.goal.GoalTexts
 import dev.kestrel.screen.overlay.CARD_ARMING_MILLIS
 import kotlinx.coroutines.delay
-import java.time.ZoneId
 
 /** The conversation screen's field, by which the device tests find it. */
 internal const val FIELD_TAG = "conversation-field"
@@ -59,14 +60,17 @@ internal class ConversationActions(
     val setup: () -> Unit,
     val showApp: () -> Unit,
     val choose: (OwnerCard, CardChoice) -> Unit,
+    val chooseModel: (ModelChoice) -> Unit,
+    val openPicker: () -> Unit,
 )
 
 /**
- * The conversation screen (design 10.1 of sub-project 7), drawn from [ui]: the top bar with "New conversation" (or "Stop
- * and start new") and Settings, the banner while the setup checklist is not done, the transcript, the goal's Stop or its
- * hold's way to go on with Continue and Cancel, the open question's or hand-over's card, and the field with Send and Speak.
- * It holds no state of its own but the field's words, which [field] and [onField] carry, and [focus], which "Reply…" asks
- * for. Every button is a Material button with its own label, so that Voice Access and TalkBack can name it.
+ * The conversation screen (design 10.1 of sub-project 7; spec 22.2), drawn from [ui]: the top bar with "New conversation"
+ * (or "Stop and start new"), Settings and the menu; the model picker with the conversation's choice and its [total]; the
+ * banner while the setup checklist is not done; the [transcript], whose last item is the open question's or hand-over's
+ * card; the goal's Stop or its hold's way to go on with Continue and Cancel; and the field with Send and Speak. It holds no
+ * state of its own but the field's words, which [field] and [onField] carry, and [focus], which "Reply…" asks for. Every
+ * button is a Material button with its own label, so that Voice Access and TalkBack can name it.
  */
 @Composable
 internal fun ConversationScreen(
@@ -74,9 +78,11 @@ internal fun ConversationScreen(
     field: String,
     onField: (String) -> Unit,
     setupNeeded: Boolean,
-    zone: ZoneId,
+    total: String?,
+    choices: List<PickerProfile>,
     focus: FocusRequester,
     actions: ConversationActions,
+    transcript: @Composable (Modifier) -> Unit,
 ) {
     Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 16.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -87,14 +93,17 @@ internal fun ConversationScreen(
             TextButton(onClick = actions.settings) { Text(stringResource(R.string.conversation_settings)) }
             MoreMenu(actions)
         }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            ModelPicker(ui.model, choices, actions.openPicker, actions.chooseModel)
+            total?.let { Text(it, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium) }
+        }
         if (setupNeeded) {
             Card(onClick = actions.setup, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                 Text(stringResource(R.string.conversation_setup), Modifier.padding(16.dp), style = MaterialTheme.typography.titleMedium)
             }
         }
-        TranscriptList(ui.lines, zone, Modifier.weight(1f).fillMaxWidth())
+        transcript(Modifier.weight(1f).fillMaxWidth())
         GoalRow(ui.goal, actions)
-        ui.card?.let { card -> CardRow(card, onReply = { focus.requestFocus() }, actions = actions) }
         Row(
             Modifier.fillMaxWidth().padding(vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,

@@ -22,6 +22,8 @@ import dev.kestrel.app.conversation.OwnerCard
 import dev.kestrel.conversation.channel.QuestionKind
 import dev.kestrel.conversation.model.CommandRecord
 import dev.kestrel.conversation.model.InputChannel
+import dev.kestrel.conversation.model.LineKind
+import dev.kestrel.conversation.model.RecordLine
 import dev.kestrel.conversation.transcript.EventDetails
 import dev.kestrel.conversation.transcript.EventKind
 import dev.kestrel.conversation.transcript.EventSummary
@@ -370,6 +372,43 @@ class TranscriptItemsTest {
         assertTrue(live.any { it is TranscriptItem.Screenshot && it.run == run && it.call == "call-1-1" })
         assertTrue(gone.none { it is TranscriptItem.Screenshot })
         assertTrue(gone.any { it is TranscriptItem.Detail && it.text == TranscriptWords.SCREENSHOT_SENT })
+    }
+
+    // A command from before plan 8A shows its record as before: the owner's command, what the record's bounds left out,
+    // Kestrel's lines, the owner's answers, steering, words too late and "continue", the notes, the checklist and the
+    // answer; no item prints a word (plan 8B; it was `TranscriptTest`'s).
+    @Test
+    fun aCommandFromBeforePlan8AShowsItsRecordInOrderAndPrintsNoWords() {
+        val record = CommandRecord(
+            number = 1,
+            atWall = 1_000,
+            channel = InputChannel.VOICE,
+            request = "Plan the trip",
+            lines = listOf(
+                RecordLine(LineKind.KESTREL_ASKED, "Which day?"),
+                RecordLine(LineKind.OWNER_ANSWERED, "Friday", InputChannel.TEXT),
+                RecordLine(LineKind.KESTREL_SAID, "On it."),
+                RecordLine(LineKind.OWNER_STEERED, "Also book a hotel", InputChannel.VOICE),
+                RecordLine(LineKind.OWNER_TOO_LATE, "And a car", InputChannel.VOICE),
+                RecordLine(LineKind.OWNER_CONTINUED, "continue", InputChannel.TEXT),
+                RecordLine(LineKind.NOTE, "A routine ran"),
+            ),
+            droppedLines = 2,
+            answer = "Done.",
+            checklist = Checklist(listOf(ChecklistItem("c1", "Find a train", ItemState.DONE, step = 1))),
+        )
+
+        val items = items(source(emptyList(), records = listOf(record), firstEventCommand = null))
+
+        assertEquals(
+            listOf("OwnerWords", "LeftOut", "KestrelWords", "OwnerWords", "KestrelWords", "OwnerWords", "OwnerWords", "OwnerWords", "Note", "Checklist", "Answer"),
+            items.map { it::class.simpleName },
+        )
+        assertEquals(
+            listOf(OwnerLine.COMMAND, OwnerLine.ANSWER, OwnerLine.STEERING, OwnerLine.TOO_LATE, OwnerLine.CONTINUE),
+            items.filterIsInstance<TranscriptItem.OwnerWords>().map { it.kind },
+        )
+        assertFalse(items.joinToString().let { it.contains("trip") || it.contains("Friday") || it.contains("train") })
     }
 
     // A command stored before plan 8A has no events: it is drawn from its record; the line where the conversation was

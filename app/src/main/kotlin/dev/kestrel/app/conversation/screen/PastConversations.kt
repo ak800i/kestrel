@@ -4,6 +4,7 @@ import dev.kestrel.conversation.ConversationTexts
 import dev.kestrel.conversation.engine.ConversationClock
 import dev.kestrel.conversation.engine.ConversationEngine
 import dev.kestrel.conversation.engine.PastDeletion
+import dev.kestrel.conversation.model.CommandRecord
 import dev.kestrel.conversation.model.ConversationId
 import dev.kestrel.conversation.store.ArchivedConversationStore
 import dev.kestrel.conversation.store.ConversationStore
@@ -15,9 +16,18 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/** A past conversation's transcript, read-only (design 9.5 of sub-project 7), with the date on which it began. */
-internal data class PastTranscript(val id: ConversationId, val date: String, val lines: List<TranscriptLine>) {
-    override fun toString(): String = "PastTranscript(lines=${lines.size})"
+/**
+ * A past conversation, read-only (design 9.5 of sub-project 7; plan 8B): the date on which it began, its [records], where
+ * it was continued and where it ended; its page draws its transcript from its events. toString prints no words.
+ */
+internal data class PastTranscript(
+    val id: ConversationId,
+    val date: String,
+    val records: List<CommandRecord>,
+    val continuedAtWall: Long?,
+    val endedAtWall: Long,
+) {
+    override fun toString(): String = "PastTranscript(records=${records.size})"
 }
 
 /**
@@ -83,7 +93,9 @@ internal class PastConversations(
                 PastTranscript(
                     snapshot.id,
                     ConversationTexts.date(snapshot.openedAtWall, clock.zone()),
-                    Transcript.of(snapshot.records, snapshot.continuedAtWall, endedAtWall = snapshot.lastWall),
+                    snapshot.records,
+                    snapshot.continuedAtWall,
+                    endedAtWall = snapshot.lastWall,
                 )
             }
         } catch (e: CancellationException) {

@@ -1,5 +1,6 @@
 package dev.kestrel.app.conversation.screen
 
+import dev.kestrel.agent.port.ModelChoice
 import dev.kestrel.app.conversation.OwnerCard
 import dev.kestrel.app.conversation.SentInput
 import dev.kestrel.app.goal.ForegroundState
@@ -29,11 +30,25 @@ internal sealed interface GoalControls {
 }
 
 /**
- * The conversation screen as it is drawn (design 10.1 of sub-project 7): its transcript's [lines], the goal's controls,
- * whether "New conversation" reads "Stop and start new" ([stopAndNew]), and the open question's or hand-over's [card],
- * which the screen shows above the field while it is in front.
+ * The conversation screen as it is drawn (design 10.1 of sub-project 7; plan 8B): the conversation whose transcript it
+ * shows ([shown]: the open one, or the one that has just ended) with its [records] and where it was continued and ended,
+ * the goal's controls, whether "New conversation" reads "Stop and start new" ([stopAndNew]), the open question's or
+ * hand-over's [card], which the transcript shows inline as its last item while the screen is in front, and the
+ * conversation's model choice ([model]). toString prints no words.
  */
-internal data class ScreenUi(val lines: List<TranscriptLine>, val goal: GoalControls, val stopAndNew: Boolean, val card: OwnerCard?)
+internal data class ScreenUi(
+    val shown: ConversationId?,
+    val records: List<CommandRecord>,
+    val continuedAtWall: Long?,
+    val endedAtWall: Long?,
+    val goal: GoalControls,
+    val stopAndNew: Boolean,
+    val card: OwnerCard?,
+    val model: ModelChoice,
+) {
+    override fun toString(): String =
+        "ScreenUi(shown=${shown != null}, records=${records.size}, ended=${endedAtWall != null}, goal=$goal, stopAndNew=$stopAndNew, card=${card?.key}, model=$model)"
+}
 
 /**
  * The owner's act on the screen that asked for work (design 10.2): the screen leaves once that work's goal acts. The arm
@@ -71,12 +86,13 @@ internal sealed interface Arm {
 }
 
 /**
- * The screen's own state: the transcript that it shows ([records] of conversation [id], or of the one that ended at
- * [endedAtWall]), the owner's act on the screen that waits for its goal to act ([armed]), and the two steps of "Stop and
- * start new" ([newAfterStop], then [clearAtClose]). toString prints no words.
+ * The screen's own state: the transcript that it shows ([records] of conversation [shown], the open one [id], or the one
+ * that ended at [endedAtWall]), the owner's act on the screen that waits for its goal to act ([armed]), and the two steps
+ * of "Stop and start new" ([newAfterStop], then [clearAtClose]). toString prints no words.
  */
 internal data class ScreenState(
     val id: ConversationId? = null,
+    val shown: ConversationId? = null,
     val records: List<CommandRecord> = emptyList(),
     val continuedAtWall: Long? = null,
     val endedAtWall: Long? = null,
@@ -107,7 +123,10 @@ internal data class ScreenStep(val state: ScreenState, val effects: List<ScreenE
  */
 internal object ConversationScreenRules {
     fun ui(state: ScreenState, view: ConversationView, card: OwnerCard?): ScreenUi = ScreenUi(
-        lines = Transcript.of(state.records, state.continuedAtWall, state.endedAtWall),
+        shown = state.shown,
+        records = state.records,
+        continuedAtWall = state.continuedAtWall,
+        endedAtWall = state.endedAtWall,
         goal = if (carriesGoalButtons(card)) GoalControls.None else when (view.goal) {
             null -> GoalControls.None
             GoalPhase.ACTING, GoalPhase.ASKING, GoalPhase.HANDED_OVER -> GoalControls.Working(view.waitsBehindCommand)
@@ -115,6 +134,7 @@ internal object ConversationScreenRules {
         },
         stopAndNew = view.goal != null,
         card = card,
+        model = view.model,
     )
 
     /** The newest [view], with what is known of the goal service ([foreground]), at [nowWall]. */
@@ -123,6 +143,7 @@ internal object ConversationScreenRules {
             // A new conversation, or the same one: "New conversation" waits for its close only while the same one is open.
             view.id != null -> state.copy(
                 id = view.id,
+                shown = view.id,
                 records = view.records,
                 continuedAtWall = view.continuedAtWall,
                 endedAtWall = null,

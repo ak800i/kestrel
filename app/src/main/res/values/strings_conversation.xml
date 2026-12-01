@@ -26,6 +26,13 @@
     <string name="conversation_left_out" tools:ignore="PluralsCandidate">Earlier lines that are not kept: %1$d; data notes that are not kept: %2$d.</string>
     <string name="conversation_continued">Continued on %1$s</string>
     <string name="conversation_ended">Conversation ended at %1$s</string>
+    <string name="transcript_copy">Copy</string>
+    <string name="transcript_open_link">Open %1$s in your browser?</string>
+    <string name="transcript_open">Open</string>
+    <string name="transcript_screenshot">The screenshot that the model got</string>
+    <string name="model_auto">Auto</string>
+    <string name="model_auto_detail">Kestrel picks the model for each step</string>
+    <string name="model_picker">Model: %1$s</string>
     <string name="conversation_item_todo">To do</string>
     <string name="conversation_item_doing">Doing</string>
     <string name="conversation_item_done">Done</string>

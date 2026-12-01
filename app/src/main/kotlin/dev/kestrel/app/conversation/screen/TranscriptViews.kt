@@ -1,47 +1,247 @@
 package dev.kestrel.app.conversation.screen
 
+import android.graphics.BitmapFactory
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import dev.kestrel.agent.goal.ItemState
 import dev.kestrel.app.R
+import dev.kestrel.app.conversation.OwnerCard
+import dev.kestrel.app.conversation.markdown.MarkdownBlocks
+import dev.kestrel.app.conversation.markdown.MarkdownView
 import dev.kestrel.conversation.ConversationTexts
+import dev.kestrel.conversation.model.CommandRecord
 import dev.kestrel.conversation.model.InputChannel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
+/** The transcript's list, by which the device tests find and scroll it. */
+internal const val TRANSCRIPT_TAG = "transcript"
+
+/** An item's tag, by its key, by which the device tests find it. */
+internal fun itemTag(key: String): String = "item-$key"
+
+/** A block's Copy, by the block's key. */
+internal fun copyTag(key: String): String = "copy-$key"
+
 /**
- * A transcript's lines (design 10.1 and 9.5 of sub-project 7), the newest at the bottom, which it scrolls to when a line
- * comes. Without lines it says what the screen is for.
+ * What the transcript's items do (plan 8B): expand or collapse a row by its key, copy a block's text, open a link that the
+ * owner confirmed, load the page before or after the window, read a live screenshot's bytes, say which items are on the
+ * screen ([shown], whose rows' details the cache keeps), and read the wall clock from which a waiting row counts.
+ */
+internal class TranscriptActions(
+    val toggle: (String) -> Unit,
+    val copy: (String) -> Unit,
+    val openLink: (String) -> Unit,
+    val nearStart: () -> Unit,
+    val nearEnd: () -> Unit,
+    val screenshot: (run: String, call: String) -> ByteArray?,
+    val shown: (List<String>) -> Unit,
+    val nowWall: () -> Long,
+)
+
+/**
+ * What a transcript does outside its list (plan 8B): copy a block marked sensitive ([SensitiveClip]), open a web address
+ * that the owner confirmed, and read a live screenshot's bytes from the conversation.
+ */
+internal class TranscriptHost(
+    val copy: (String) -> Unit,
+    val openLink: (String) -> Unit,
+    val screenshot: (run: String, call: String) -> ByteArray?,
+)
+
+/**
+ * One conversation's transcript (spec 22.2.4; plan 8B): the items of [open]'s window of pages and cache of details, with
+ * the conversation's [records], where it was continued and ended, and the open question's [card]. A question that waits
+ * is always in sight while the screen is in front: it is the list's last item while the window holds the conversation's
+ * end, and below the list otherwise, also while the first page loads. [live] for the open conversation, whose runs may
+ * still work.
  */
 @Composable
-internal fun TranscriptList(lines: List<TranscriptLine>, zone: ZoneId, modifier: Modifier = Modifier) {
+internal fun TranscriptPane(
+    open: OpenTranscript?,
+    records: List<CommandRecord>,
+    continuedAtWall: Long?,
+    endedAtWall: Long?,
+    card: OwnerCard?,
+    live: Boolean,
+    zone: ZoneId,
+    nowWall: () -> Long,
+    host: TranscriptHost,
+    cardRow: @Composable (OwnerCard) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier) {
+        val listed = Modifier.weight(1f).fillMaxWidth()
+        val inline = if (open == null) {
+            val items = listOfNotNull(card?.let { TranscriptItem.Card("card/${it.key}", it) })
+            TranscriptList(items, zone, TranscriptActions({}, host.copy, host.openLink, {}, {}, host.screenshot, {}, nowWall), cardRow, listed)
+            true
+        } else {
+            OpenTranscriptList(open, records, continuedAtWall, endedAtWall, card, live, zone, nowWall, host, cardRow, listed)
+        }
+        if (!inline) card?.let { cardRow(it) }
+    }
+}
+
+/**
+ * The list of [open]'s items, which are built off the main thread, where an expanded block of 256 KB is cut into chunks;
+ * the expanded keys are kept with `rememberSaveable`, at most [ExpandedKeys.MAX]. It tells the cache which rows are on the
+ * screen, and returns whether the open card is among its items.
+ */
+@Composable
+private fun OpenTranscriptList(
+    open: OpenTranscript,
+    records: List<CommandRecord>,
+    continuedAtWall: Long?,
+    endedAtWall: Long?,
+    card: OwnerCard?,
+    live: Boolean,
+    zone: ZoneId,
+    nowWall: () -> Long,
+    host: TranscriptHost,
+    cardRow: @Composable (OwnerCard) -> Unit,
+    modifier: Modifier,
+): Boolean {
+    val window by open.pager.window.collectAsState()
+    val details by open.cache.details.collectAsState()
+    var expanded by rememberSaveable(open.id.value, stateSaver = ExpandedKeys.Saver) { mutableStateOf(ExpandedKeys()) }
+    val built by produceState<TranscriptPage?>(null, window, details, expanded, records, continuedAtWall, endedAtWall, card, live, zone) {
+        val source = TranscriptSource(
+            window.events, window.atStart, window.atEnd, window.runs, records, window.firstEventCommand, continuedAtWall, endedAtWall,
+            expanded.keys.toSet(), details, card, live, zone, { run, call -> host.screenshot(run, call) != null },
+        )
+        value = withContext(Dispatchers.Default) { TranscriptItems.of(source) }
+    }
+    val page = built
+    if (!window.loaded || page == null) {
+        Box(modifier, contentAlignment = Alignment.Center) { Text(TranscriptWords.LOADING, style = MaterialTheme.typography.bodyMedium) }
+        return false
+    }
+    val actions = TranscriptActions(
+        toggle = { key -> expanded = expanded.toggled(key) },
+        copy = host.copy,
+        openLink = host.openLink,
+        nearStart = open.pager::nearStart,
+        nearEnd = open.pager::nearEnd,
+        screenshot = host.screenshot,
+        shown = { keys -> open.cache.show(page.seqs(keys)) },
+        nowWall = nowWall,
+    )
+    TranscriptList(page.items, zone, actions, cardRow, modifier)
+    return page.cardShown
+}
+
+/**
+ * The transcript's items in one lazy list (spec 22.2.4; plan 8B), each by its stable key, so that an item keeps its place
+ * and its state while new items arrive and pages come and go. The list follows the newest item while the owner is at its
+ * end. The owner's scroll near an edge of the window asks for one page there ([EdgeWatch]), and a page that comes before
+ * the window keeps the item that he was reading in sight. A link asks "Open <address> in your browser?" first, and only
+ * the owner's "Open" opens it (spec 22.2.5). Without items it says what the screen is for.
+ */
+@Composable
+internal fun TranscriptList(items: List<TranscriptItem>, zone: ZoneId, actions: TranscriptActions, cardRow: @Composable (OwnerCard) -> Unit, modifier: Modifier = Modifier) {
     val list = rememberLazyListState()
-    LaunchedEffect(lines.size) { if (lines.isNotEmpty()) list.scrollToItem(lines.lastIndex) }
-    if (lines.isEmpty()) {
+    var asking by rememberSaveable { mutableStateOf<String?>(null) }
+    val current by rememberUpdatedState(items)
+    val acts by rememberUpdatedState(actions)
+    // Read in the layout before these items: whether the owner was at the list's end when they came.
+    val atEnd by remember { derivedStateOf { list.layoutInfo.visibleItemsInfo.lastOrNull()?.let { it.index >= list.layoutInfo.totalItemsCount - 1 } ?: true } }
+    val following = atEnd
+    val last = items.lastOrNull()?.key
+    LaunchedEffect(last) { if (following && items.isNotEmpty()) list.scrollToItem(items.lastIndex) }
+    // The rows on the screen, whose details the cache keeps (spec 22.2.4).
+    LaunchedEffect(items) {
+        snapshotFlow { list.layoutInfo.visibleItemsInfo.map { it.key as String } }.distinctUntilChanged().collect { acts.shown(it) }
+    }
+    val edges = remember { EdgeWatch() }
+    var anchor by remember { mutableStateOf<ListAnchor?>(null) }
+    LaunchedEffect(list) {
+        snapshotFlow { ListView(list.firstVisibleItemIndex, list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1, list.layoutInfo.totalItemsCount) }
+            .distinctUntilChanged()
+            .collect { view ->
+                val shown = current
+                when (edges.seen(view, shown.firstOrNull()?.key == TranscriptItems.EDGE_BEFORE, shown.lastOrNull()?.key == TranscriptItems.EDGE_AFTER)) {
+                    WindowEdge.START -> {
+                        anchor = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key != TranscriptItems.EDGE_BEFORE }
+                            ?.let { ListAnchor(it.key as String, it.index, maxOf(0, -it.offset)) }
+                        acts.nearStart()
+                    }
+                    WindowEdge.END -> acts.nearEnd()
+                    null -> Unit
+                }
+            }
+    }
+    // A page came before the item that the owner was reading: that item stays where he saw it, so that the edge, which
+    // keeps its key at the top, does not ask for the page before at once.
+    LaunchedEffect(items) {
+        val held = anchor ?: return@LaunchedEffect
+        val index = items.indexOfFirst { it.key == held.key }
+        if (index == held.index) return@LaunchedEffect
+        anchor = null
+        if (index > held.index) list.requestScrollToItem(index, held.offset)
+    }
+    if (items.isEmpty()) {
         Box(modifier, contentAlignment = Alignment.Center) {
             Text(stringResource(R.string.conversation_empty), style = MaterialTheme.typography.bodyMedium)
         }
-        return
+    } else {
+        LazyColumn(modifier.testTag(TRANSCRIPT_TAG), state = list, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(items.size, key = { items[it].key }, contentType = { items[it]::class.simpleName }) { index ->
+                Item(items[index], zone, actions, cardRow) { address -> asking = address }
+            }
+        }
     }
-    LazyColumn(modifier, state = list, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        items(lines) { line -> Line(line, zone) }
+    asking?.let { address ->
+        LinkQuestion(
+            address,
+            onOpen = {
+                asking = null
+                actions.openLink(address)
+            },
+            onCancel = { asking = null },
+        )
     }
 }
 
@@ -50,32 +250,67 @@ internal fun timeOf(wall: Long, zone: ZoneId): String = TIME.format(Instant.ofEp
 
 private val TIME = DateTimeFormatter.ofPattern("HH:mm", Locale.ENGLISH)
 
+private const val TICK_MILLIS = 1_000L
+
+// The item that the owner was reading when the list asked for the page before: its key, its index then, and how far it
+// was scrolled past the list's top.
+private class ListAnchor(val key: String, val index: Int, val offset: Int)
+
 @Composable
-private fun Line(line: TranscriptLine, zone: ZoneId) {
-    when (line) {
-        is TranscriptLine.Owner -> OwnerWords(line, zone)
-        is TranscriptLine.Kestrel -> Column(Modifier.fillMaxWidth()) {
-            if (line.asked) Text(stringResource(R.string.conversation_kestrel_asked), style = MaterialTheme.typography.labelMedium)
-            Text(line.text, style = MaterialTheme.typography.bodyLarge)
-        }
-        is TranscriptLine.Answer -> Text(line.text, Modifier.fillMaxWidth(), style = MaterialTheme.typography.titleMedium)
-        is TranscriptLine.Checklist -> Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(12.dp)) {
-                Text(stringResource(R.string.conversation_checklist, line.done, line.items.size), style = MaterialTheme.typography.titleSmall)
-                for (item in line.items) Text("${stringResource(stateLabel(item.state))} · ${item.text}", style = MaterialTheme.typography.bodyMedium)
+private fun Item(item: TranscriptItem, zone: ZoneId, actions: TranscriptActions, cardRow: @Composable (OwnerCard) -> Unit, onLink: (String) -> Unit) {
+    val tagged = Modifier.fillMaxWidth().testTag(itemTag(item.key))
+    val inside = tagged.padding(start = 16.dp)
+    when (item) {
+        is TranscriptItem.Edge -> Text(
+            if (item.key == TranscriptItems.EDGE_BEFORE) TranscriptWords.EARLIER else TranscriptWords.LATER,
+            tagged,
+            style = MaterialTheme.typography.labelMedium,
+        )
+        is TranscriptItem.Continued ->
+            Text(stringResource(R.string.conversation_continued, ConversationTexts.date(item.atWall, zone)), tagged, style = MaterialTheme.typography.labelLarge)
+        is TranscriptItem.Ended -> Text(stringResource(R.string.conversation_ended, timeOf(item.atWall, zone)), tagged, style = MaterialTheme.typography.labelLarge)
+        is TranscriptItem.OwnerWords -> OwnerWords(item, zone, tagged)
+        is TranscriptItem.KestrelWords -> Column(tagged) {
+            if (item.asked) {
+                Text(stringResource(R.string.conversation_kestrel_asked), style = MaterialTheme.typography.labelMedium)
+                Text(item.text, style = MaterialTheme.typography.bodyLarge)
+            } else {
+                Markdown(item.text, onLink)
             }
         }
-        is TranscriptLine.Note -> Text(line.text, style = MaterialTheme.typography.bodySmall)
-        is TranscriptLine.LeftOut -> Text(stringResource(R.string.conversation_left_out, line.lines, line.data), style = MaterialTheme.typography.bodySmall)
-        is TranscriptLine.Continued ->
-            Text(stringResource(R.string.conversation_continued, ConversationTexts.date(line.atWall, zone)), style = MaterialTheme.typography.labelLarge)
-        is TranscriptLine.Ended -> Text(stringResource(R.string.conversation_ended, timeOf(line.atWall, zone)), style = MaterialTheme.typography.labelLarge)
+        is TranscriptItem.Answer -> Markdown(item.text, onLink, tagged)
+        is TranscriptItem.Note -> Text(item.text, tagged, style = MaterialTheme.typography.bodySmall)
+        is TranscriptItem.LeftOut -> Text(stringResource(R.string.conversation_left_out, item.lines, item.data), tagged, style = MaterialTheme.typography.bodySmall)
+        is TranscriptItem.Checklist -> Card(tagged) {
+            Column(Modifier.padding(12.dp)) {
+                Text(stringResource(R.string.conversation_checklist, item.done, item.rows.size), style = MaterialTheme.typography.titleSmall)
+                for (row in item.rows) Text("${stringResource(stateLabel(row.state))} · ${row.text}", style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+        is TranscriptItem.RunHeading -> Text(item.text, tagged.semantics { heading() }, style = MaterialTheme.typography.labelLarge)
+        is TranscriptItem.Notice -> Text(item.text, tagged, style = MaterialTheme.typography.bodySmall)
+        is TranscriptItem.Row -> RowView(item, actions, tagged)
+        is TranscriptItem.Decision -> Text(item.text, tagged, style = MaterialTheme.typography.labelMedium)
+        is TranscriptItem.Block -> BlockTitle(item, actions.copy, inside)
+        is TranscriptItem.Chunk -> Text(item.text, inside, fontFamily = if (item.mono) FontFamily.Monospace else null, style = MaterialTheme.typography.bodySmall)
+        is TranscriptItem.ModelText -> Markdown(item.text, onLink, inside)
+        is TranscriptItem.Detail -> Text(item.text, inside, style = MaterialTheme.typography.labelSmall)
+        is TranscriptItem.Screenshot -> ScreenshotView(item, actions.screenshot, inside)
+        is TranscriptItem.Footer -> Text(item.text, tagged, style = MaterialTheme.typography.labelSmall)
+        is TranscriptItem.Card -> Box(tagged) { cardRow(item.card) }
     }
+}
+
+// The model's words as Markdown, parsed once per text.
+@Composable
+private fun Markdown(text: String, onLink: (String) -> Unit, modifier: Modifier = Modifier) {
+    val blocks = remember(text) { MarkdownBlocks.parse(text) }
+    MarkdownView(blocks, onLink, modifier)
 }
 
 // The owner's words on the right, with what they were, whether he typed or spoke them, and a command's time.
 @Composable
-private fun OwnerWords(line: TranscriptLine.Owner, zone: ZoneId) {
+private fun OwnerWords(line: TranscriptItem.OwnerWords, zone: ZoneId, modifier: Modifier) {
     val kind = when (line.kind) {
         OwnerLine.COMMAND -> null
         OwnerLine.ANSWER -> R.string.conversation_you_answered
@@ -85,10 +320,95 @@ private fun OwnerWords(line: TranscriptLine.Owner, zone: ZoneId) {
     }
     val channel = line.channel?.let { if (it == InputChannel.TEXT) R.string.conversation_typed else R.string.conversation_spoken }
     val label = listOfNotNull(kind?.let { stringResource(it) }, channel?.let { stringResource(it) }, line.atWall?.let { timeOf(it, zone) }).joinToString(" · ")
-    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
+    Column(modifier, horizontalAlignment = Alignment.End) {
         if (label.isNotEmpty()) Text(label, style = MaterialTheme.typography.labelMedium)
         Card { Text(line.text, Modifier.padding(12.dp), style = MaterialTheme.typography.bodyLarge) }
     }
+}
+
+// A row: its status mark, its words with its number, time and cost, and whether it is open; a tap expands or collapses it,
+// and TalkBack and Voice Access read its description (spec 22.2.4). A row that waits for its model counts its seconds
+// here, from when its request was sent, so that only this row changes each second.
+@Composable
+private fun RowView(row: TranscriptItem.Row, actions: TranscriptActions, modifier: Modifier) {
+    val text = row.waitingSince?.let { since -> waitingWords(row, since, actions.nowWall) } ?: words(row)
+    Row(
+        modifier
+            .padding(start = if (row.nested) 16.dp else 0.dp)
+            .clickable { actions.toggle(row.key) }
+            .semantics(mergeDescendants = true) { contentDescription = row.description },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(mark(row.status), Modifier.padding(end = 8.dp), style = MaterialTheme.typography.bodyMedium)
+        Text(text, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        Text(if (row.expanded) "▾" else "▸", style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+// "Waiting for the model · 4 s", counted on from [since] each second.
+@Composable
+private fun waitingWords(row: TranscriptItem.Row, since: Long, nowWall: () -> Long): String {
+    val now by produceState(nowWall(), since) {
+        while (true) {
+            delay(TICK_MILLIS)
+            value = nowWall()
+        }
+    }
+    return words(row.copy(text = TranscriptWords.waiting((now - since).coerceAtLeast(0) / 1_000)))
+}
+
+// `4 · tapped "Send" (Button) → another screen · 2.1 s · 0.30 credits` (spec 22.2.1).
+private fun words(row: TranscriptItem.Row): String = listOfNotNull(
+    row.step?.toString(),
+    row.text,
+    row.seconds?.let { String.format(Locale.ROOT, "%.1f s", it) },
+    row.cost,
+).joinToString(" · ")
+
+private fun mark(status: RowStatus?): String = when (status) {
+    RowStatus.DONE -> "✓"
+    RowStatus.FAILED -> "✗"
+    RowStatus.REFUSED -> "⛔"
+    RowStatus.NOT_RUN -> "–"
+    RowStatus.INVALID -> "!"
+    RowStatus.CANCELLED -> "⊘"
+    RowStatus.RUNNING, RowStatus.WAITING -> "…"
+    null -> "•"
+}
+
+// A block's title, with Copy, which the owner taps himself (spec 22.2.4).
+@Composable
+private fun BlockTitle(block: TranscriptItem.Block, onCopy: (String) -> Unit, modifier: Modifier) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        Text(block.title, Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
+        block.copy?.let { text ->
+            TextButton(onClick = { onCopy(text) }, modifier = Modifier.testTag(copyTag(block.key))) { Text(stringResource(R.string.transcript_copy)) }
+        }
+    }
+}
+
+// The screenshot that went to the model, from the same bytes, decoded off the main thread; nothing once the run is gone.
+@Composable
+private fun ScreenshotView(item: TranscriptItem.Screenshot, read: (String, String) -> ByteArray?, modifier: Modifier) {
+    val image by produceState<ImageBitmap?>(null, item.key) {
+        value = withContext(Dispatchers.Default) { read(item.run, item.call)?.let { BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap() } }
+    }
+    image?.let { Image(it, stringResource(R.string.transcript_screenshot), modifier) }
+}
+
+// Spec 22.2.5: a link that came from a model could hide another address, so its tap asks first; the dialog is a window of
+// its own, guarded as the screen's are.
+@Composable
+private fun LinkQuestion(address: String, onOpen: () -> Unit, onCancel: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onCancel,
+        text = {
+            GuardWindow()
+            Text(stringResource(R.string.transcript_open_link, address))
+        },
+        confirmButton = { TextButton(onClick = onOpen) { Text(stringResource(R.string.transcript_open)) } },
+        dismissButton = { TextButton(onClick = onCancel) { Text(stringResource(R.string.conversation_cancel)) } },
+    )
 }
 
 private fun stateLabel(state: ItemState): Int = when (state) {

@@ -2,17 +2,22 @@ package dev.kestrel.app.conversation.screen
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dev.kestrel.agent.port.ModelChoice
 import dev.kestrel.app.AppGraph
+import dev.kestrel.app.agent.PickerProfile
 import dev.kestrel.app.conversation.AndroidConversationClock
 import dev.kestrel.app.conversation.CardChoice
 import dev.kestrel.app.conversation.OwnerCard
 import dev.kestrel.conversation.engine.ConversationView
 import dev.kestrel.conversation.model.ConversationId
 import dev.kestrel.conversation.model.InputIntent
+import dev.kestrel.providers.chat.Part
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.time.ZoneId
@@ -74,9 +79,45 @@ internal class ConversationScreenViewModel(private val graph: AppGraph) : ViewMo
         replying.value = question
     }
 
+    private val shownTranscript = MutableStateFlow<OpenTranscript?>(null)
+
+    /**
+     * The transcript of the conversation that the screen shows (plan 8B), kept across configuration changes with its pages
+     * and its cache; a new conversation's closes the one before.
+     */
+    val transcript: StateFlow<OpenTranscript?> = shownTranscript.asStateFlow()
+
+    private val picker = MutableStateFlow<List<PickerProfile>>(emptyList())
+
+    /** The models that the picker offers, read again each time it opens (spec 22.2.6). */
+    val pickerChoices: StateFlow<List<PickerProfile>> = picker.asStateFlow()
+
+    /** The wall clock of the conversation's times, which the transcript's seconds count on. */
+    val nowWall: () -> Long = AndroidConversationClock::wallMillis
+
     init {
         feed.start(viewModelScope)
+        viewModelScope.launch {
+            model.state.map { it.shown }.distinctUntilChanged().collect { id ->
+                shownTranscript.value?.close()
+                shownTranscript.value = id?.let(::openTranscript)
+            }
+        }
     }
+
+    /** Conversation [id]'s transcript in a scope of its own, which its caller closes: a past conversation's page opens one. */
+    fun openTranscript(id: ConversationId): OpenTranscript = OpenTranscript(id, graph.conversationTranscript, viewModelScope)
+
+    /** Reads the models that the picker offers now. */
+    fun loadPicker() {
+        viewModelScope.launch { picker.value = graph.appModels.choices() }
+    }
+
+    /** The picker's choice (spec 22.2.6): it counts from the conversation's next round. */
+    fun chooseModel(choice: ModelChoice) = graph.conversations.chooseModel(choice)
+
+    /** The screenshot that call [call] of run [run] sent, while the run lives (spec 22.2.1). */
+    fun screenshot(run: String, call: String): Part.Image? = graph.conversations.screenshot(run, call)
 
     /** Gives the conversation the owner's typed [text]; false when it held no words. */
     fun send(text: String): Boolean {
@@ -149,6 +190,7 @@ internal class ConversationScreenViewModel(private val graph: AppGraph) : ViewMo
 
     override fun onCleared() {
         inFront(false)
+        shownTranscript.value?.close()
     }
 
     override fun toString(): String = "ConversationScreenViewModel($model)"

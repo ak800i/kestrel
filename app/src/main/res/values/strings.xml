@@ -49,6 +49,8 @@
     <string name="about_licence_hclust">hclust-cpp\'s BSD licence</string>
     <string name="about_licence_hclust_summary">The licence of the clustering code in sherpa-onnx</string>
     <string name="about_reading">Reading the text…</string>
+    <string name="about_briefing">What Kestrel tells the model</string>
+    <string name="about_briefing_summary">The instructions and the tools that every request to the model carries</string>
 
     <string name="safety_test_mode">Test mode</string>
     <string name="safety_test_mode_detail">While test mode is on, Kestrel\'s agent and routines send and share only to your own chats: Telegram\'s Saved Messages, WhatsApp\'s Message yourself, Viber\'s My Notes and your own email addresses below, and only in an app whose self-chat Kestrel has checked on the real app. Every other send, every call and every text message are blocked. Keep it on while you test Kestrel.</string>

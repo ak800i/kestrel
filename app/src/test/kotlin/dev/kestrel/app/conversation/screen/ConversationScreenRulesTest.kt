@@ -135,16 +135,14 @@ class ConversationScreenRulesTest {
         var state = ConversationScreenRules.viewed(ScreenState(), ConversationView(id = id, command = 1, records = listOf(record)), none, nowWall = 1_000).state
         state = ConversationScreenRules.viewed(state, ConversationView(command = 1), none, nowWall = 61_000).state
 
-        val lines = ConversationScreenRules.ui(state, ConversationView(command = 1), null).lines
-        assertEquals(TranscriptLine.Owner(OwnerLine.COMMAND, "Open Viber", InputChannel.TEXT, 1_000), lines.first())
-        assertEquals(TranscriptLine.Ended(61_000), lines.last())
+        // Plan 8B: the screen still shows the closed conversation's transcript, by its id, with its records and its end.
+        val closed = ConversationScreenRules.ui(state, ConversationView(command = 1), null)
+        assertEquals(Triple(id, listOf(record), 61_000L), Triple(closed.shown, closed.records, closed.endedAtWall))
 
         val next = CommandRecord(1, 70_000, InputChannel.VOICE, "Call Ana")
         state = ConversationScreenRules.viewed(state, ConversationView(id = other, command = 2, records = listOf(next)), none, nowWall = 70_000).state
-        assertEquals(
-            listOf<TranscriptLine>(TranscriptLine.Owner(OwnerLine.COMMAND, "Call Ana", InputChannel.VOICE, 70_000)),
-            ConversationScreenRules.ui(state, ConversationView(), null).lines,
-        )
+        val opened = ConversationScreenRules.ui(state, ConversationView(), null)
+        assertEquals(Triple(other, listOf(next), null), Triple(opened.shown, opened.records, opened.endedAtWall))
     }
 
     @Test
@@ -158,7 +156,7 @@ class ConversationScreenRulesTest {
         val ended = ConversationScreenRules.viewed(stop.state, working.copy(goal = null), none, nowWall = 0)
         assertEquals(listOf(ScreenEffect.Submit(InputIntent.NewConversation)), ended.effects)
         val closed = ConversationScreenRules.viewed(ended.state, ConversationView(command = 1), none, nowWall = 5_000)
-        assertTrue(ConversationScreenRules.ui(closed.state, ConversationView(), null).lines.isEmpty())
+        assertNull(ConversationScreenRules.ui(closed.state, ConversationView(), null).shown)
 
         // Without a goal it closes the open conversation at once; with none open the screen only starts afresh.
         val asked = ConversationScreenRules.newConversation(shown, working.copy(goal = null))
