@@ -111,6 +111,7 @@ internal object CustomizationTexts {
             PathRefusal.TOO_DEEP -> "it is more than four folders deep"
             PathRefusal.NOT_INSTRUCTIONS -> "its name does not end in .instructions.md"
             PathRefusal.OTHER_DOMAIN -> "Kestrel reads only instructions files in this version"
+            PathRefusal.PUBLISHED_COPY -> "it is a copy that Kestrel published beside a file"
         }
     }
 
@@ -140,6 +141,7 @@ internal object CustomizationTexts {
         LeftOutReason.TOO_DEEP -> "more than four folders deep"
         LeftOutReason.NOT_INSTRUCTIONS -> "no instructions file"
         LeftOutReason.OTHER_DOMAIN -> "Kestrel reads only instructions files in this version"
+        LeftOutReason.PUBLISHED_COPY -> "a copy that Kestrel published beside a file"
         LeftOutReason.UNSUPPORTED -> "packed in a way that Kestrel does not unpack"
         LeftOutReason.TOO_LARGE -> "larger than 64 KB"
         LeftOutReason.TOO_MANY -> "more than 200 files"

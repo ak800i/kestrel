@@ -57,12 +57,11 @@ sealed interface FolderPath {
 object FolderPaths {
     fun of(path: String): FolderPath {
         if (path == Layout.README) return FolderPath.Readme(path)
-        if (path.split('/').any(::hiddenName)) return FolderPath.NotUsed(path, NotUsedKind.HIDDEN)
+        if (path.split('/').any(Layout::hidden)) return FolderPath.NotUsed(path, NotUsedKind.HIDDEN)
         if (Layout.conflictCopy(path.substringAfterLast('/'))) return FolderPath.NotUsed(path, NotUsedKind.CONFLICT_COPY)
-        Layout.copyOf(path)?.let { return FolderPath.Copy(path, it) }
         return when (val check = Layout.check(path)) {
             is PathCheck.Item -> FolderPath.Item(path, check)
-            is PathCheck.Refused -> FolderPath.NotUsed(path, kindOf(check.reason))
+            is PathCheck.Refused -> refused(path, check.reason)
         }
     }
 
@@ -73,17 +72,15 @@ object FolderPaths {
      */
     fun walks(folder: String): Boolean {
         val segments = folder.split('/')
-        return segments.none(::hiddenName) && segments.size <= Layout.DEPTH + 1
+        return segments.none(Layout::hidden) && segments.size <= Layout.DEPTH + 1
     }
 
-    /** A name that starts with a dot. */
-    fun hiddenName(name: String): Boolean = name.startsWith(".")
-
-    private fun kindOf(reason: PathRefusal): NotUsedKind = when (reason) {
-        PathRefusal.UNSAFE -> NotUsedKind.UNSAFE
-        PathRefusal.HIDDEN -> NotUsedKind.HIDDEN
-        PathRefusal.TOO_DEEP -> NotUsedKind.TOO_DEEP
-        PathRefusal.NOT_INSTRUCTIONS -> NotUsedKind.NOT_INSTRUCTIONS
-        PathRefusal.OTHER_DOMAIN -> NotUsedKind.OTHER_DOMAIN
+    private fun refused(path: String, reason: PathRefusal): FolderPath = when (reason) {
+        PathRefusal.PUBLISHED_COPY -> FolderPath.Copy(path, checkNotNull(Layout.copyOf(path)))
+        PathRefusal.UNSAFE -> FolderPath.NotUsed(path, NotUsedKind.UNSAFE)
+        PathRefusal.HIDDEN -> FolderPath.NotUsed(path, NotUsedKind.HIDDEN)
+        PathRefusal.TOO_DEEP -> FolderPath.NotUsed(path, NotUsedKind.TOO_DEEP)
+        PathRefusal.NOT_INSTRUCTIONS -> FolderPath.NotUsed(path, NotUsedKind.NOT_INSTRUCTIONS)
+        PathRefusal.OTHER_DOMAIN -> FolderPath.NotUsed(path, NotUsedKind.OTHER_DOMAIN)
     }
 }

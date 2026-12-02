@@ -5,6 +5,7 @@ import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import dev.kestrel.commands.text.Normalizer
+import dev.kestrel.customization.format.Layout
 import dev.kestrel.customization.transfer.ImportChecks
 import dev.kestrel.customization.transfer.ImportEntry
 import dev.kestrel.customization.transfer.ImportProblem
@@ -84,7 +85,7 @@ internal object PickReader {
                 val path = prefix + child.name
                 when {
                     !child.folder -> entries += ImportEntry(path, open = child::open)
-                    !child.name.startsWith(".") && !ImportChecks.tooDeep(path) -> visit(child, "$path/")
+                    !Layout.hidden(child.name) && !ImportChecks.tooDeep(path) -> visit(child, "$path/")
                 }
             }
         }

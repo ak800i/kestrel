@@ -39,6 +39,10 @@ enum class LeftOutReason(val wire: String) {
     TOO_DEEP("too-deep"),
     NOT_INSTRUCTIONS("not-instructions"),
     OTHER_DOMAIN("other-domain"),
+
+    /** A published copy of an item (spec 22.4.5), Kestrel's own file beside it in a folder, never an item of its own. */
+    PUBLISHED_COPY("published-copy"),
+
     UNSUPPORTED("unsupported"),
     TOO_LARGE("too-large"),
     TOO_MANY("too-many"),
@@ -133,6 +137,7 @@ object ImportChecks {
                 PathRefusal.TOO_DEEP -> LeftOutReason.TOO_DEEP
                 PathRefusal.NOT_INSTRUCTIONS -> LeftOutReason.NOT_INSTRUCTIONS
                 PathRefusal.OTHER_DOMAIN -> LeftOutReason.OTHER_DOMAIN
+                PathRefusal.PUBLISHED_COPY -> LeftOutReason.PUBLISHED_COPY
             }
         }
     }
@@ -141,7 +146,7 @@ object ImportChecks {
     // folder. A hidden folder is no root, so that its files stay hidden.
     private fun commonRoot(paths: List<String>): String? {
         val first = paths.firstOrNull()?.substringBefore('/', "") ?: return null
-        if (first.isEmpty() || first.startsWith(".") || first in DOMAINS) return null
+        if (first.isEmpty() || Layout.hidden(first) || first in DOMAINS) return null
         return "$first/".takeIf { prefix -> paths.all { it.startsWith(prefix) && it.length > prefix.length } }
     }
 

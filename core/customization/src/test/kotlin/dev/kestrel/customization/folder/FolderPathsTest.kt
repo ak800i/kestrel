@@ -2,6 +2,9 @@ package dev.kestrel.customization.folder
 
 import dev.kestrel.customization.format.Layout
 import dev.kestrel.customization.format.PathCheck
+import dev.kestrel.customization.format.PathRefusal
+import dev.kestrel.customization.store.ItemKind
+import dev.kestrel.customization.store.ItemKinds
 import dev.kestrel.customization.transfer.ImportChecks
 import dev.kestrel.customization.transfer.ImportEntry
 import dev.kestrel.customization.transfer.LeftOutReason
@@ -77,7 +80,41 @@ class FolderPathsTest {
         )
 
         assertEquals(listOf("instructions/telegram.instructions.md"), read.files.map { it.path })
-        assertEquals(listOf(LeftOutReason.NOT_INSTRUCTIONS), read.leftOut.map { it.reason })
+        assertEquals(listOf(LeftOutReason.PUBLISHED_COPY), read.leftOut.map { it.reason })
         assertTrue(Layout.check("instructions/telegram.instructions.md") is PathCheck.Item)
+    }
+
+    // Plan 8D, Task 2's review: a published copy is part of the one layout rule, so that the import, the store, the
+    // editor and the scan all refuse it, whatever the item's kind; a kind that a later plan adds must name its paths here.
+    @Test
+    fun layoutRefusesThePublishedCopyOfEveryItemPathOfEveryKind() {
+        val itemPaths = mapOf(
+            ItemKind.INSTRUCTIONS to listOf(
+                Layout.ALWAYS_ON,
+                "instructions/telegram.instructions.md",
+                "instructions/apps/org.telegram.messenger.instructions.md",
+                "instructions/a/b/c/x.instructions.md",
+            ),
+        )
+        for (kind in ItemKind.entries) {
+            for (path in itemPaths.getValue(kind)) {
+                assertEquals(path, kind, ItemKinds.of(Layout.check(path) as PathCheck.Item))
+                val copy = Layout.copyPath(path)
+                val renamed = copy.substringBeforeLast('.') + " (2)." + copy.substringAfterLast('.')
+                for (name in listOf(copy, renamed)) {
+                    assertEquals(name, PathCheck.Refused(PathRefusal.PUBLISHED_COPY), Layout.check(name))
+                    assertEquals(name, FolderPath.Copy(name, path), FolderPaths.of(name))
+                }
+            }
+        }
+    }
+
+    // Plan 8D, Task 2's review: the one rule of a hidden name, which Layout.check, the scan's walk and the import share.
+    @Test
+    fun aHiddenNameIsOneThatStartsWithADot() {
+        assertTrue(Layout.hidden(".stfolder"))
+        assertTrue(Layout.hidden("._a.instructions.md"))
+        assertFalse(Layout.hidden("a.instructions.md"))
+        assertEquals(PathCheck.Refused(PathRefusal.HIDDEN), Layout.check("instructions/.a/x.instructions.md"))
     }
 }

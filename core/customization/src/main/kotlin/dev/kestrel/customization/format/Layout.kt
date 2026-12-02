@@ -18,6 +18,12 @@ enum class PathRefusal(val wire: String) {
 
     /** Another domain's folder, or the root: memory, skills and the README arrive with later plans (plan 8C). */
     OTHER_DOMAIN("other-domain"),
+
+    /**
+     * A published copy of an item's path (spec 22.4.5; [Layout.copyOf]): Kestrel's own file beside the item, which no
+     * import, scan or editor takes for an item of its own, whatever the item's kind (plan 8D).
+     */
+    PUBLISHED_COPY("published-copy"),
 }
 
 /** A path's place in the layout. toString prints only lengths. */
@@ -40,7 +46,9 @@ sealed interface PathCheck {
  * The one rule of where a file of Kestrel's folder or of an import belongs (spec 22.4.4; plan 8C): this plan knows the
  * instructions files, `instructions/kestrel-instructions.md`, `instructions/<name>.instructions.md` and
  * `instructions/apps/<package>.instructions.md` (and any folder below `instructions/` within [DEPTH]); plans 8E and 8F add
- * `memory/` and `skills/`. A path is relative, with `/` between its segments.
+ * `memory/` and `skills/`. A path is relative, with `/` between its segments. A published copy of an item's path
+ * ([copyOf]) is no item: [check] refuses it as [PathRefusal.PUBLISHED_COPY], so that every reader of the layout agrees
+ * on it (plan 8D).
  */
 object Layout {
     const val INSTRUCTIONS = "instructions/"
@@ -80,19 +88,35 @@ object Layout {
         val folder = path.substringBeforeLast('/', "")
         val name = match.groupValues[1] + match.groupValues[2]
         val original = if (folder.isEmpty()) name else "$folder/$name"
-        return original.takeIf { check(it) is PathCheck.Item }
+        return original.takeIf { shapeRefusal(it) == null && place(it) is PathCheck.Item }
     }
 
     /** Whether [name] is a sync app's conflict copy, which the screen names so that the owner can merge it (spec 22.4.4). */
     fun conflictCopy(name: String): Boolean = CONFLICT_MARKS.any { it in name }
 
+    /** Whether a file's or folder's [name] is hidden (spec 22.4.4): it starts with a dot, as a sync app's `.stfolder`. */
+    fun hidden(name: String): Boolean = name.startsWith(".")
+
     fun check(path: String): PathCheck {
-        if (unsafe(path)) return PathCheck.Refused(PathRefusal.UNSAFE)
+        shapeRefusal(path)?.let { return PathCheck.Refused(it) }
+        if (copyOf(path) != null) return PathCheck.Refused(PathRefusal.PUBLISHED_COPY)
+        return place(path)
+    }
+
+    // What refuses a path whatever its domain and name: a path that could leave its root, a hidden name, or too many folders.
+    private fun shapeRefusal(path: String): PathRefusal? {
+        if (unsafe(path)) return PathRefusal.UNSAFE
         val segments = path.split('/')
-        if (segments.any { it.startsWith(".") }) return PathCheck.Refused(PathRefusal.HIDDEN)
-        if (segments.size - 1 > DEPTH) return PathCheck.Refused(PathRefusal.TOO_DEEP)
+        if (segments.any(::hidden)) return PathRefusal.HIDDEN
+        if (segments.size - 1 > DEPTH) return PathRefusal.TOO_DEEP
+        return null
+    }
+
+    // A sound path's place by its domain and name, without the published copies, which [check] refuses before it and
+    // [copyOf] reads it for.
+    private fun place(path: String): PathCheck {
         if (!path.startsWith(INSTRUCTIONS)) return PathCheck.Refused(PathRefusal.OTHER_DOMAIN)
-        val name = segments.last()
+        val name = path.substringAfterLast('/')
         return when {
             path == ALWAYS_ON -> PathCheck.Instructions(name.removeSuffix(".md"))
             name.endsWith(SUFFIX) && name.length > SUFFIX.length -> PathCheck.Instructions(name.removeSuffix(SUFFIX))
