@@ -11541,3 +11541,12 @@ Tests:
 | `:app` device | + 19 | about 589 |
 | `:tools:eval` | + 25 | 444 |
 | Pester | + 17 | 726 |
+
+## Amendment of 2026-12-02: Task 1's device run
+
+**What the device run found.** On kestrel-api37 (API 37), `folder-spike -Do pick` started `FolderSpikeActivity` from Kestrel's process during the hook's content call, while Kestrel had no visible window, and Android refused it: `ActivityTaskManager` logged "Background activity launch blocked!" (`BAL_BLOCK`, result code 102), and the picker never opened. A hook cannot open an activity on API 37.
+
+**The controller's decision.** Every picker that a script opens is a debug-only activity, exported with `android:permission="android.permission.DUMP"` as `CallFixtureActivity` is, and started by adb (`adb shell am start`), which Android lets start an activity. The hook only records the request: inside the lock of folders' ownership, with a new generation, before the picker opens, and answers that generation; the script then starts the activity with the request's label and generation. The activity opens the picker only while the record still asks for that generation, and finishes at once otherwise, so that a late, older or forgotten request stays refused, as `SpikePicks`' rule says; the result's handling is unchanged. The release build's audit (`kestrelCheckManifestRelease`, which fails on any component of the app that requires DUMP) checks that no such activity reaches a release.
+
+- **Task 1 (spike S11):** `FolderSpikeActivity` is exported with DUMP and takes `--es label` and `--es generation`; it reads the folder and the read-only choice from the spike's record (`SpikeRecord.readOnly`), through `SpikePicks.pending(label, generation)`. `SpikePicks.request(label, initial, generation, readOnly)` opens nothing and answers `picking=<label> generation=<16 hex>`. `scripts\spike-s11.ps1` starts `dev.kestrel/dev.kestrel.app.debug.spike.FolderSpikeActivity` with them. `FolderSpikeAnswersTest` + 1 (`thePickerOpensOnlyForTheRequestThatIsStillAsked`): `:app` JVM A + 5 for Task 1.
+- **Tasks 10 and 11 (the evaluation session's picker):** the same rule. The session's hook records the pick's request with its generation and answers it, and `:tools:eval` (`SessionFolders`, `DocumentsPicker`) starts `PickerActivity` for it with `adb shell am start` before it taps the picker; `PickerActivity` is exported with DUMP and opens the picker only for the request that is still pending. The device tests of Tasks 8 and 9, which start it from their own instrumented process, keep doing so.
