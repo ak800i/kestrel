@@ -118,17 +118,53 @@ class FolderOperationsTest {
     fun aWriteStartsOnlyWhileItsRevisionIsApprovedAndNoDocumentIsOutstanding() = runTest {
         val first = approvedItem(TRAVEL, "One.\n")
         val one = Fingerprint.of("One.\n".encodeToByteArray())
+        val two = Fingerprint.of("Two.\n".encodeToByteArray())
 
         assertTrue(folder.startWrite(FOLDER, first.item, first.revision, one, PublishTarget.COPY))
         assertFalse(folder.startWrite(FOLDER, first.item, first.revision, one, PublishTarget.COPY))
-        val second = store.save(OwnEdit(first.item, TRAVEL, "Two.\n", first.revision)) as ChangeResult.Done
-        assertFalse(folder.startWrite(FOLDER, first.item, first.revision, one, PublishTarget.PATH))
         folder.created(FOLDER, first.item, "doc-1", COPY)
         folder.written(FOLDER, first.item)
-
         val record = folder.snapshot(FOLDER).items.single().record!!
         assertEquals(PublishedDocument(first.revision, one, PublishTarget.COPY, WriteState.WRITTEN, "doc-1", COPY), record.document)
-        assertEquals(second.revision, folder.snapshot(FOLDER).items.single().approved)
+        assertFalse(folder.startWrite(FOLDER, first.item, first.revision, one, PublishTarget.PATH))
+        // The owner moved the copy over the item's file: the slot is free, so only the revision can refuse a write now.
+        folder.apply(FOLDER, emptyList(), listOf(DocumentChange.Released(first.item)))
+        assertNull(folder.snapshot(FOLDER).items.single().record!!.document)
+
+        val second = store.save(OwnEdit(first.item, TRAVEL, "Two.\n", first.revision)) as ChangeResult.Done
+
+        assertFalse(folder.startWrite(FOLDER, first.item, first.revision, one, PublishTarget.PATH))
+        assertTrue(folder.startWrite(FOLDER, first.item, second.revision, two, PublishTarget.PATH))
+        val writing = folder.snapshot(FOLDER).items.single().record!!.document!!
+        assertEquals(PublishedDocument(second.revision, two, PublishTarget.PATH, WriteState.WRITING), writing)
+    }
+
+    // Spec 22.4.3: after an approved deletion in the folder, no version that the store held for the item comes back from
+    // its copy: neither one that the owner ignored, nor one that was pending when the deletion dropped it.
+    @Test
+    fun anApprovedDeletionKeepsEveryVersionThatTheStoreHeldForTheItem() = runTest {
+        for (pendingEdit in listOf(false, true)) {
+            val done = approvedItem(TRAVEL, "One.\n")
+            val one = Fingerprint.of("One.\n".encodeToByteArray())
+            assertTrue(folder.startWrite(FOLDER, done.item, done.revision, one, PublishTarget.COPY))
+            folder.created(FOLDER, done.item, "doc-$pendingEdit", COPY)
+            folder.written(FOLDER, done.item)
+            val edit = changed(TRAVEL, "X $pendingEdit.\n", source = COPY)
+
+            assertEquals(FolderStaged(1, 0), folder.apply(FOLDER, listOf(edit), emptyList()))
+            val staged = store.view().pending.single()
+            assertEquals(COPY to CandidateKind.CHANGE, staged.source to staged.kind)
+            if (!pendingEdit) {
+                assertTrue(store.ignore(staged.ref))
+                assertEquals(emptyList<CandidateSummary>(), store.view().pending)
+            }
+            folder.apply(FOLDER, listOf(FolderFinding.Deleted(done.item, TRAVEL)), emptyList())
+            val deletion = store.view().pending.single { it.kind == CandidateKind.DELETION }
+            assertEquals(ChangeResult.Deleted(done.item), store.approve(store.review(deletion.id)!!.ref))
+            assertEquals(emptyList<CandidateSummary>(), store.view().pending)
+
+            assertEquals("pending=$pendingEdit", FolderStaged(0, 1), folder.apply(FOLDER, listOf(edit), emptyList()))
+        }
     }
 
     // Spec 22.4.5: a document at the item's path is the item's file once written; its bytes stay Kestrel's own.

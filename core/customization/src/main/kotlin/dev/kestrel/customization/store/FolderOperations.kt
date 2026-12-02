@@ -13,11 +13,18 @@ class FolderItem(
     val file: ApprovedFile?,
     /** What Kestrel wrote for it into this folder; null when it wrote nothing there, or wrote into another folder. */
     val record: ItemFolder?,
+    /** The bytes that need nothing when a scan reads them for this item, by the one rule [FolderItem.known]. */
+    val known: Set<String>,
 ) {
-    /** The bytes that need nothing when a scan reads them for this item (spec 22.4.3): the approved revision's and Kestrel's own. */
-    fun known(): Set<String> = setOfNotNull(approvedFingerprint) + record?.kestrels().orEmpty()
-
     override fun toString(): String = "FolderItem(approved=${approved != null}, record=$record)"
+
+    companion object {
+        /**
+         * The one rule of the bytes that need nothing when a scan reads them for an item (spec 22.4.3): its approved
+         * revision's, [approvedFingerprint], and every version that Kestrel wrote for it into this folder, [record].
+         */
+        fun known(approvedFingerprint: String?, record: ItemFolder?): Set<String> = setOfNotNull(approvedFingerprint) + record?.kestrels().orEmpty()
+    }
 }
 
 /** A pending candidate by the path that it applies at, its fingerprint and kind, and its item (null for a new file). */
@@ -96,10 +103,11 @@ class FolderOperations internal constructor(
         val read = Decoded(tables)
         val items = read.active().map { item ->
             val approved = item.approved?.let(read::revision)
+            val record = item.folder?.takeIf { it.folder == folder }
             FolderItem(
                 item.id, item.path, approved?.id, approved?.fingerprint,
                 approved?.let { ApprovedFile.checked(gate, item.id, item.path, it.content, it.private) },
-                item.folder?.takeIf { it.folder == folder },
+                record, FolderItem.known(approved?.fingerprint, record),
             )
         }
         FolderSnapshot(items, read.candidates().map { PendingFolderFile(it.path, it.fingerprint, it.kind, it.item) })
@@ -212,9 +220,8 @@ class FolderOperations internal constructor(
         val item = read.activeAt(finding.path)
         val fingerprint = Fingerprint.of(finding.bytes)
         val approved = item?.approved?.let(read::revision)
-        val kestrels = item?.folder?.takeIf { it.folder == folder }?.kestrels().orEmpty()
-        val needsNothing = approved?.fingerprint == fingerprint || fingerprint in kestrels ||
-            (finding.path to fingerprint) in pending || fingerprint in read.ignored(item, finding.path)
+        val known = FolderItem.known(approved?.fingerprint, item?.folder?.takeIf { it.folder == folder })
+        val needsNothing = fingerprint in known || (finding.path to fingerprint) in pending || fingerprint in read.ignored(item, finding.path)
         if (needsNothing) return false
         tables.putCandidate(
             CandidateRow(

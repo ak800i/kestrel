@@ -11561,3 +11561,13 @@ Tests:
 - **`Layout.hidden(name)`.** The one rule of a hidden name; `Layout.check`, `FolderPaths.of`, `FolderPaths.walks`, the import's common root and `PickReader`'s walk use it. `FolderPaths.hiddenName` is gone.
 
 **Later tasks use them.** Every later task of this plan and plan 8E use `Layout.hidden` where their text says `FolderPaths.hiddenName` (Task 5's `FolderScan.walk`), and take `Layout.check` to refuse every copy name as `PathRefusal.PUBLISHED_COPY`: a domain's own rule needs no copy line of its own (plan 8E's `Layout.memory` drops its `COPY_NAME.matches(name)` line, and its test expects `PUBLISHED_COPY` for `memory/owner.kestrel.md`), and each `when` over `PathRefusal` that a later task adds or changes keeps the `PUBLISHED_COPY` branch.
+
+## Amendment of 2026-12-02: Task 3's review
+
+**What the review found.** `CustomizationStore.deleteIn` turned only the caller's folder fingerprints and Kestrel's own versions into ignored versions of the item's path. The item's own ignored versions and the bytes of the folder's candidates that the deletion dropped were lost, so after an approved deletion in the folder, a copy's edit that the owner ignored, or one that was pending, came back as a new file's candidate (spec 22.4.3). The test of `startWrite` never tested its revision half, because the outstanding document refused both later writes. And the rule of the bytes that need nothing was written twice, in `FolderItem.known()` and inline in `FolderOperations.stage`.
+
+**The fix.**
+
+- **`deleteIn` keeps every version that the store holds for the item.** Its ignored versions (`read.ignored(item, item.path)`), the fingerprints of the folder's candidates that go with it (changes and incomplete copies; a deletion's empty bytes are no version, as its "Ignore this version" records none), `item.folder?.kestrels()` and the caller's `folderFingerprints` all become ignored versions of its path. `FolderOperationsTest.anApprovedDeletionKeepsEveryVersionThatTheStoreHeldForTheItem` covers an ignored and a pending copy edit.
+- **`FolderItem.known` is a property, set by `snapshot` from the one rule `FolderItem.known(approvedFingerprint, record)`**, which `FolderOperations.stage` uses too. Later tasks read `item.known` where their text says `item.known()` (Task 5's `FolderScan`), and use it instead of writing the rule again (Task 6's `approvedFingerprint` plus `record?.kestrels()` for Delete all's manifest).
+- `aWriteStartsOnlyWhileItsRevisionIsApprovedAndNoDocumentIsOutstanding` frees the slot with `DocumentChange.Released` before the save, so the old revision's refusal is the revision's alone.

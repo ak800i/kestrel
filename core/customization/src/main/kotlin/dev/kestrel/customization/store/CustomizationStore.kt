@@ -186,9 +186,10 @@ class CustomizationStore(
 
     /**
      * Deletes item [item] (spec 22.3.8 and 22.4.5) when its approved revision is still [approved]: it leaves every list
-     * at once, with its pending candidates; its revisions stay until the command that may have pinned them ends. The
-     * folder's bytes for it, [folderFingerprints] that the last scan read at its path and every version that Kestrel wrote
-     * for it, are kept as ignored versions of its path, so that the next scan does not offer them back.
+     * at once, with its pending candidates; its revisions stay until the command that may have pinned them ends. Every
+     * version that the store holds for it (its ignored versions, the bytes of the folder's candidates that go with it and
+     * every version that Kestrel wrote for it) and [folderFingerprints] that the last scan read at its path are kept as
+     * ignored versions of its path, so that the next scan does not offer them back (spec 22.4.3).
      */
     suspend fun delete(item: String, approved: String?, folderFingerprints: Set<String> = emptySet()): Boolean = rows.write { tables ->
         val read = Decoded(tables)
@@ -317,11 +318,17 @@ class CustomizationStore(
         return ChangeResult.Done(itemId, revision)
     }
 
-    // The one rule of deleting an item, the owner's and an approved deletion in the folder: its candidates go, its folder's
-    // bytes and Kestrel's own versions become ignored versions of its path, and it is marked deleted.
+    // The one rule of deleting an item, the owner's and an approved deletion in the folder: its candidates go, and every
+    // version that the store holds for it becomes an ignored version of its path (spec 22.4.3): the versions ignored for
+    // it, the bytes of the folder's candidates that go with it, Kestrel's own versions and the folder's bytes that the
+    // caller read; then it is marked deleted.
     private fun deleteIn(read: Decoded, tables: CustomizationTables, item: Item, folderFingerprints: Set<String>) {
-        read.candidates().filter { it.item == item.id }.forEach { tables.deleteCandidate(it.id) }
-        (folderFingerprints + item.folder?.kestrels().orEmpty()).forEach { read.ignore(null, item.path, it) }
+        val dropped = read.candidates().filter { it.item == item.id }
+        dropped.forEach { tables.deleteCandidate(it.id) }
+        // A deletion's empty bytes are no version of the file, as its "Ignore this version" records none.
+        val folderVersions = dropped.filter { it.origin == Origin.Folder && it.kind != CandidateKind.DELETION }.map { it.fingerprint }
+        val held = read.ignored(item, item.path) + folderVersions + item.folder?.kestrels().orEmpty() + folderFingerprints
+        held.forEach { read.ignore(null, item.path, it) }
         tables.putItem(read.itemRow(read.item(item.id) ?: item, state = ItemState.DELETED, changed = clock()))
     }
 
