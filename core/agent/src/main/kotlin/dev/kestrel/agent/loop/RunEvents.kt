@@ -24,6 +24,7 @@ import dev.kestrel.providers.client.PricedResponse
 import dev.kestrel.providers.profiles.ModelRole
 import dev.kestrel.safety.Category
 import dev.kestrel.safety.Redactor
+import dev.kestrel.safety.SafetyRule
 import kotlinx.coroutines.CancellationException
 import java.security.SecureRandom
 
@@ -65,7 +66,7 @@ internal class RunEvents(
     }
 
     // A confirmation's question on the open call, with the safety check's category.
-    private class Question(val category: Category?, val text: String)
+    private class Question(val category: Category?, val text: String, val rule: SafetyRule)
 
     private var run: Open? = null
 
@@ -137,16 +138,22 @@ internal class RunEvents(
         call = Call(id, tool, if (ofResponse) answered else null, step, others)
     }
 
-    /** The safety check asks the owner [question] about the call that runs, of [category]; [decided] gives his answer. */
-    fun asking(category: Category?, question: String) {
-        call?.asking = Question(category, question)
+    /**
+     * The safety check asks the owner [question] about the call that runs, of [category], by [rule]; [decided] gives his
+     * answer.
+     */
+    fun asking(category: Category?, question: String, rule: SafetyRule) {
+        call?.asking = Question(category, question, rule)
     }
 
-    /** The safety check's [decision] on the call that runs, with Kestrel's sentence [text] and the owner's [answer]. */
-    suspend fun decided(category: Category?, decision: DecisionKind, text: String?, answer: DecisionAnswer?) = within { open ->
+    /**
+     * The safety check's [decision] on the call that runs, by [rule] (plan 8C), with Kestrel's sentence [text] and the
+     * owner's [answer].
+     */
+    suspend fun decided(category: Category?, decision: DecisionKind, text: String?, answer: DecisionAnswer?, rule: SafetyRule) = within { open ->
         val current = call ?: return@within
         current.asking = null
-        emit(decision(open, current, category, decision, text, answer))
+        emit(decision(open, current, category, decision, text, answer, rule))
     }
 
     /**
@@ -186,7 +193,7 @@ internal class RunEvents(
         val closing = buildList {
             call?.let { current ->
                 call = null
-                current.asking?.let { add(decision(open, current, it.category, DecisionKind.CONFIRM, it.text, DecisionAnswer.CANCELLED)) }
+                current.asking?.let { add(decision(open, current, it.category, DecisionKind.CONFIRM, it.text, DecisionAnswer.CANCELLED, it.rule)) }
                 open.steps++
                 add(TurnEvent.ResultSent(open.id, current.id, current.request, current.step, current.tool, CallStatus.atEnd(end), null, null, screenshot = false, actionMillis = null))
                 for (other in current.others) add(other(open, other, current.request, current.step))
@@ -214,8 +221,8 @@ internal class RunEvents(
     }
 
     // The safety check's decision on [current], with its sentence redacted once.
-    private fun decision(open: Open, current: Call, category: Category?, decision: DecisionKind, text: String?, answer: DecisionAnswer?) =
-        TurnEvent.CallDecided(open.id, current.id, current.request, current.tool, category?.wire, decision, text?.let(redactor::redact), answer)
+    private fun decision(open: Open, current: Call, category: Category?, decision: DecisionKind, text: String?, answer: DecisionAnswer?, rule: SafetyRule) =
+        TurnEvent.CallDecided(open.id, current.id, current.request, current.tool, category?.wire, decision, text?.let(redactor::redact), answer, rule)
 
     // A call of response [request] that no step ran: not run, or invalid when Kestrel could not use its reply.
     private fun other(open: Open, result: ResultText, request: Int?, step: Int): TurnEvent.ResultSent {

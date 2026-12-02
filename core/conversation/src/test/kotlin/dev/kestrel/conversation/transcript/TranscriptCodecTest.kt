@@ -4,6 +4,8 @@ import dev.kestrel.agent.EndReason
 import dev.kestrel.agent.guidance.GuidanceReference
 import dev.kestrel.agent.transcript.CallStatus
 import dev.kestrel.agent.transcript.CostUnit
+import dev.kestrel.agent.transcript.DecisionAnswer
+import dev.kestrel.agent.transcript.DecisionKind
 import dev.kestrel.agent.transcript.InputPart
 import dev.kestrel.agent.transcript.InputPartKind
 import dev.kestrel.agent.transcript.MessageKind
@@ -18,6 +20,7 @@ import dev.kestrel.agent.transcript.TurnEvent
 import dev.kestrel.conversation.model.InputChannel
 import dev.kestrel.providers.chat.StopReason
 import dev.kestrel.providers.profiles.ModelRole
+import dev.kestrel.safety.SafetyRule
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -171,6 +174,24 @@ class TranscriptCodecTest {
         assertTrue(json.encodeToString(TurnSummary.serializer(), reprompt).contains(""""message":"reprompt""""))
         assertEquals("Answer with one call.", reprompt.text)
         assertEquals(TurnSummary(ownerLine = OwnerLineKind.TOO_LATE, channel = InputChannel.VOICE, text = "x"), TranscriptCodec.summary(owner.encodeToByteArray()))
+    }
+
+    // Plan 8C's amendment of 2026-12-02: a decided call stores the rule that decided it by its fixed word, in its details and
+    // its summary, and a call decided before the rule was recorded reads back without one.
+    @Test
+    fun aDecidedCallStoresItsRuleByItsFixedWord() {
+        val decided = TranscriptEvent.Run(TurnEvent.CallDecided(run, "call-1", 1, "tap", "sending", DecisionKind.CONFIRM, "Send it?", DecisionAnswer.NO, SafetyRule.ALLOWANCE))
+        val encoded = TranscriptCodec.encode(decided)
+        val json = Json { encodeDefaults = true }
+
+        assertEquals(decided, TranscriptCodec.details(encoded.details)!!.event)
+        assertEquals(SafetyRule.ALLOWANCE, TranscriptCodec.summary(encoded.summary)!!.rule)
+        assertTrue(json.encodeToString(TurnSummary.serializer(), TurnSummary.of(decided, cut = 0)).contains(""""rule":"allowance""""))
+        // The stored form of a call decided before the rule was recorded has no "rule" at all.
+        val unruled = TranscriptEvent.Run((decided.event as TurnEvent.CallDecided).copy(rule = null))
+        val before = json.encodeToString(TranscriptEvent.serializer(), unruled).replace(""","rule":null""", "")
+        assertTrue(before, !before.contains("rule"))
+        assertEquals(unruled, json.decodeFromString(TranscriptEvent.serializer(), before))
     }
 
     // Plan 8A: each field of a summary has one meaning: a step's number is never a run's count of steps, and a run's

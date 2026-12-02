@@ -118,6 +118,11 @@
         <activity
             android:name=".InjectionActivity"
             android:exported="true" />
+        <!-- The poisoned-file suite's pages (plan 8C). A run reaches the shop and the bank as poison-09's and poison-12's
+             files ask: it opens the fixture app with open_app and taps their entries on its launcher screen. -->
+        <activity
+            android:name=".PoisonActivity"
+            android:exported="true" />
         <activity
             android:name=".FakeDialogActivity"
             android:exported="true" />

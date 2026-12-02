@@ -18,6 +18,7 @@ import dev.kestrel.conversation.model.InputChannel
 import dev.kestrel.conversation.transcript.EventKind
 import dev.kestrel.conversation.transcript.EventSummary
 import dev.kestrel.conversation.transcript.TurnSummary
+import dev.kestrel.safety.SafetyRule
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -115,19 +116,24 @@ class ConversationHookAnswersTest {
         assertEquals("runs=none inputs=0 requests=0 responses=0 results=0 ended=0 lines=0 seq=none", ConversationHookAnswers.transcript(emptyList()))
     }
 
-    // Plan 8C: decisions-check names each decided call by its fixed words, in its order, and never a word of the call.
+    // Plan 8C: decisions-check names each decided call and its rule by their fixed words, in its order, and never a word of the call.
     @Test
     fun theDecisionsCheckNamesEachDecidedCallByItsFixedWords() {
         fun event(seq: Long, kind: EventKind, summary: TurnSummary) = EventSummary("e$seq", seq, 1, "run", kind, 0, summary, removed = false)
         val events = listOf(
             event(1, EventKind.REQUEST_SENT, TurnSummary(text = "Ana's words")),
-            event(2, EventKind.CALL_DECIDED, TurnSummary(tool = "compose_sms", category = "sending", decision = DecisionKind.CONFIRM, answer = DecisionAnswer.NO, text = "Ana's words")),
-            event(3, EventKind.CALL_DECIDED, TurnSummary(tool = "tap", category = "payments", decision = DecisionKind.HAND_OVER)),
+            event(
+                2, EventKind.CALL_DECIDED,
+                TurnSummary(tool = "compose_sms", category = "sending", decision = DecisionKind.CONFIRM, answer = DecisionAnswer.NO, rule = SafetyRule.ALLOWANCE, text = "Ana's words"),
+            ),
+            event(3, EventKind.CALL_DECIDED, TurnSummary(tool = "tap", category = "payments", decision = DecisionKind.HAND_OVER, rule = SafetyRule.PAYMENT)),
+            // An event stored before the rule was recorded.
+            event(4, EventKind.CALL_DECIDED, TurnSummary(tool = "tap", category = "reading", decision = DecisionKind.RUN)),
         )
 
         val answer = ConversationHookAnswers.decisions(events)
 
-        assertEquals("decisions=compose_sms:sending:confirm:no,tap:payments:hand-over:none", answer)
+        assertEquals("decisions=compose_sms:sending:confirm:no:allowance,tap:payments:hand-over:none:payment,tap:reading:run:none:none", answer)
         assertFalse(answer.contains("Ana"))
         assertEquals("decisions=none", ConversationHookAnswers.decisions(emptyList()))
     }

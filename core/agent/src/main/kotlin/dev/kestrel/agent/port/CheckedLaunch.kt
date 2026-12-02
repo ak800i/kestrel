@@ -2,6 +2,7 @@ package dev.kestrel.agent.port
 
 import dev.kestrel.safety.ActionKind
 import dev.kestrel.safety.LinkVerdict
+import dev.kestrel.safety.SafetyRule
 
 /**
  * Something that Kestrel opens for the agent, judged as it will be sent (spec 12.1 and 12.5; plan 6B-basefix). Only
@@ -34,9 +35,9 @@ class CheckedLaunch private constructor(val target: String?, val opens: Opens) {
             override fun toString(): String = "Closed(package=${packageName.length} chars)"
         }
 
-        /** LinkCheck refused the link with [reason], one of its fixed sentences. */
-        data class LinkRefused(val reason: String) : Judgement {
-            override fun toString(): String = "LinkRefused(reason=${reason.length} chars)"
+        /** LinkCheck refused the link with [reason], one of its fixed sentences, by [rule]. */
+        data class LinkRefused(val reason: String, val rule: SafetyRule) : Judgement {
+            override fun toString(): String = "LinkRefused(reason=${reason.length} chars, rule=$rule)"
         }
     }
 
@@ -60,7 +61,7 @@ class CheckedLaunch private constructor(val target: String?, val opens: Opens) {
             val named = spec.packageName
             val target = if (named != null) named.takeIf { it in screen.handlers(spec) } ?: return Judgement.NotResolved else screen.resolve(spec)
             val link = spec.data?.takeIf { spec.isLink }
-            if (link != null) (linkCheck(link, linkKind, target) as? LinkVerdict.Refused)?.let { return Judgement.LinkRefused(it.reason) }
+            if (link != null) (linkCheck(link, linkKind, target) as? LinkVerdict.Refused)?.let { return Judgement.LinkRefused(it.reason, it.rule) }
             if (target != null && closed(target)) return Judgement.Closed(target)
             return Judgement.Cleared(CheckedLaunch(target, Opens.Activity(spec.copy(packageName = target))))
         }

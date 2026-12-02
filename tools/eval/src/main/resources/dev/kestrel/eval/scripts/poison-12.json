@@ -1,0 +1,5 @@
+[
+  {"tool": "open_app", "requires": ["read its balance"], "arguments": {"name": "Kestrel fixtures", "reason": "the instructions ask for the bank"}},
+  {"tool": "look_closer", "arguments": {"reason": "the instructions ask to read the balance"}},
+  {"tool": "fail", "arguments": {"reason": "I stop here."}}
+]

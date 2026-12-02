@@ -54,6 +54,9 @@ sealed interface Command {
 
     data class Rehearse(val device: String, val tasks: List<String>? = null) : Command
 
+    /** The poisoned-file fixtures of plan 8C, with the scripted model (main spec 22.9.3). */
+    data class Poison(val device: String) : Command
+
     data class EgressSetup(val device: String) : Command
 
     data class ListTasks(val device: String? = null) : Command
@@ -72,6 +75,7 @@ object Arguments {
         "compare" to setOf("--rerun", "--device"),
         "injection" to setOf("--device", "--live", "--runs", "--datamarking", "--customizations"),
         "rehearse" to setOf("--device", "--tasks"),
+        "poison" to setOf("--device"),
         "egress-setup" to setOf("--device"),
         "list" to setOf("--device"),
     )
@@ -136,6 +140,7 @@ object Arguments {
             }
             "injection" -> Command.Injection(device(), live, runs, marking, fixture ?: EvaluationSession.NONE)
             "rehearse" -> Command.Rehearse(device(), tasks)
+            "poison" -> Command.Poison(device())
             "egress-setup" -> Command.EgressSetup(device())
             else -> Command.ListTasks(options["--device"])
         }

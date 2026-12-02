@@ -29,6 +29,13 @@ class Hooks(private val client: HookClient, private val session: String? = null)
             agentFree.takeIf { it.isNotEmpty() }?.let { Extra.Text("agentFree", it.joinToString(",")) },
         )
 
+    /** conversation-control do=decisions-check (plan 8C): each decided call of the hooks' latest conversation, by fixed words. */
+    fun decisionsCheck(): HookAnswer = read("conversation-control", Extra.Text("do", "decisions-check"))
+
+    /** customization-eval do=state of these hooks' own session (plan 8C): `open=`, `items=`, `pending=`, `unreadable=`. */
+    fun sessionState(): HookAnswer =
+        read("customization-eval", Extra.Text("do", "state"), sessionExtra() ?: throw IllegalStateException("These hooks have no session."))
+
     /** customization-eval do=close: ends the session; idempotent, so a lost answer is asked again. */
     fun customizationClose(session: String): HookAnswer = read("customization-eval", Extra.Text("do", "close"), Extra.Text("session", session))
 

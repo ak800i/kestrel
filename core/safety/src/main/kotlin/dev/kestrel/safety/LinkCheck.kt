@@ -11,8 +11,9 @@ import java.nio.charset.CharacterCodingException
 sealed interface LinkVerdict {
     data class Allowed(val category: Category) : LinkVerdict
 
-    data class Refused(val reason: String) : LinkVerdict {
-        override fun toString(): String = "Refused(reasonLength=${reason.length})"
+    /** [rule] is [SafetyRule.LINK] for the link's own form, or the rule of the app that it opens. */
+    data class Refused(val reason: String, val rule: SafetyRule = SafetyRule.LINK) : LinkVerdict {
+        override fun toString(): String = "Refused(reasonLength=${reason.length}, rule=$rule)"
     }
 }
 
@@ -69,7 +70,7 @@ object LinkCheck {
             if (hostOf(text).isNullOrEmpty()) return LinkVerdict.Refused("The link cannot be read.")
         }
         if (targetPackage == KESTREL || targetPackage == PLAY_SERVICES || (targetPackage != null && isAgentFree(targetPackage))) {
-            return LinkVerdict.Refused("The link opens an app that the agent may not use.")
+            return LinkVerdict.Refused("The link opens an app that the agent may not use.", SafetyRule.closedApp(targetPackage))
         }
         if (scheme == "tel") {
             if (targetPackage != null && targetPackage !in phonePackages) return LinkVerdict.Refused("Kestrel opens a tel: link only in the phone app.")

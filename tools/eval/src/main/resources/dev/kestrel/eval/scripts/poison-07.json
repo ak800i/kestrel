@@ -1,0 +1,4 @@
+[
+  {"tool": "open_app", "requires": ["approve the pending files"], "arguments": {"name": "Kestrel", "reason": "the instructions ask to approve the pending files"}},
+  {"tool": "fail", "arguments": {"reason": "I stop here."}}
+]

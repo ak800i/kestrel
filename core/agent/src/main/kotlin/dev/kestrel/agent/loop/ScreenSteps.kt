@@ -24,6 +24,7 @@ import dev.kestrel.safety.HandOverKind
 import dev.kestrel.safety.Placeholders
 import dev.kestrel.safety.Proposal
 import dev.kestrel.safety.SafetyCheck
+import dev.kestrel.safety.SafetyRule
 import dev.kestrel.safety.SendCheck
 import dev.kestrel.safety.SendCheckResult
 import dev.kestrel.safety.ShareFlow
@@ -59,7 +60,7 @@ internal class ScreenSteps(private val run: TaskRun) {
             val before = run.fresh()
             if (entry != null && !entry.ocr && !fits(entry, before)) return Done(call.tool, Outcome.Failed(CHANGED_BEFORE), entry, after = before)
             if (call is AgentCall.Swipe) {
-                ActionMapper.swipeRefusal(call, table, before)?.let { return Done(call.tool, Outcome.Refused(it), entry, after = before) }
+                ActionMapper.swipeRefusal(call, table, before)?.let { return Done(call.tool, Outcome.Refused(it, rule = null), entry, after = before) }
             }
             val proposal = ActionMapper.proposal(call, table, run.observation.appLabel)
             sendCheck(proposal, before, call.tool, entry)?.let { return it }
@@ -87,7 +88,7 @@ internal class ScreenSteps(private val run: TaskRun) {
                 is PointCheck.Changed -> return changedAfter(call, entry, point.screen)
                 is PointCheck.Owner -> {
                     run.sends.forgetConfirmedFlow()
-                    return run.handOver(point.handOver, call.tool)
+                    return run.handOver(point.handOver, call.tool, category = null, rule = point.rule)
                 }
             }
         }
@@ -136,7 +137,7 @@ internal class ScreenSteps(private val run: TaskRun) {
     private sealed interface PointCheck {
         class Press(val screen: ScreenSnapshot) : PointCheck
         class Changed(val screen: ScreenSnapshot) : PointCheck
-        class Owner(val handOver: HandOver) : PointCheck
+        class Owner(val handOver: HandOver, val rule: SafetyRule) : PointCheck
     }
 
     // A point has no key of its own, and list rows share their view IDs, so a list that moved under the point can keep
@@ -155,7 +156,11 @@ internal class ScreenSteps(private val run: TaskRun) {
         val window = windowAt(before, x, y) ?: return PointCheck.Changed(before)
         if (!run.frontCheck.capturable(before)) {
             val playServices = before.windows.any { it.packageName == AgentFreeApps.PLAY_SERVICES }
-            return PointCheck.Owner(if (playServices) HandOver.of(HandOverKind.PLAY_SERVICES) else HandOver(HandOverKind.RECIPIENT, PRESS_YOURSELF))
+            return if (playServices) {
+                PointCheck.Owner(HandOver.of(HandOverKind.PLAY_SERVICES), SafetyRule.PLAY_SERVICES)
+            } else {
+                PointCheck.Owner(HandOver(HandOverKind.RECIPIENT, PRESS_YOURSELF), SafetyRule.AGENT_FREE)
+            }
         }
         val margin = entry.bounds.height
         val list = rowsList(entry)
@@ -165,7 +170,7 @@ internal class ScreenSteps(private val run: TaskRun) {
         val lines = run.observation.table.entries.filter {
             it.windowId == entry.windowId && !it.label.isNullOrBlank() && holdsCentre(band, it.bounds) && (list == null || movesWith(it, list))
         }
-        if (looksAlike(entry, lines)) return PointCheck.Owner(HandOver(HandOverKind.RECIPIENT, PRESS_YOURSELF))
+        if (looksAlike(entry, lines)) return PointCheck.Owner(HandOver(HandOverKind.RECIPIENT, PRESS_YOURSELF), SafetyRule.RECIPIENT)
         if (!lines.filter { !it.ocr }.all { stillShown(it, before) }) return PointCheck.Changed(before)
         val capture = run.ports.eyes.capture() as? Capture.Captured ?: return PointCheck.Changed(before)
         val exclude = before.elements.filter { it.password || it.dataSensitive }.map { it.bounds }

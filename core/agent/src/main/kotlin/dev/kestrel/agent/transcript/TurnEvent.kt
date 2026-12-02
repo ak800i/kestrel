@@ -11,6 +11,7 @@ import dev.kestrel.providers.chat.Part
 import dev.kestrel.providers.chat.StopReason
 import dev.kestrel.providers.http.ProviderError
 import dev.kestrel.providers.profiles.ModelRole
+import dev.kestrel.safety.SafetyRule
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
@@ -129,7 +130,8 @@ sealed interface TurnEvent {
     /**
      * The safety check's [decision] on call [call] of [tool], of the response to [request] (null for a routine's step):
      * its [category] (`Category.wire`), Kestrel's sentence ([text]: the question, the hand-over's words or the block's
-     * reason) and the owner's [answer] to a confirmation.
+     * reason), the owner's [answer] to a confirmation, and the [rule] that decided (plan 8C's amendment of 2026-12-02), null
+     * in an event stored before the rule was recorded.
      */
     @Serializable
     @SerialName("call-decided")
@@ -142,8 +144,9 @@ sealed interface TurnEvent {
         val decision: DecisionKind,
         val text: String?,
         val answer: DecisionAnswer?,
+        val rule: @Serializable(with = SafetyRuleWords::class) SafetyRule? = null,
     ) : TurnEvent {
-        override fun toString(): String = "CallDecided(run=$run, call=$call, request=$request, decision=$decision, answer=$answer)"
+        override fun toString(): String = "CallDecided(run=$run, call=$call, request=$request, decision=$decision, answer=$answer, rule=$rule)"
     }
 
     /**

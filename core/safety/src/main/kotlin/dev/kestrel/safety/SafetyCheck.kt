@@ -42,21 +42,22 @@ object SafetyCheck {
             if (suggested == Category.SENDING) sends = true
             if (suggested > category) category = suggested
         }
-        fun ending(decision: Decision) = Assessment(category, sources, decision, decision, sends)
+        fun ending(decision: Decision, rule: SafetyRule) = Assessment(category, sources, decision, decision, rule, sends)
 
         val index = proposal.targetKey?.let { key ->
-            screen.elements.indexOfFirst { it.key == key }.takeIf { it >= 0 } ?: return ending(Decision.Block(CHANGED))
+            screen.elements.indexOfFirst { it.key == key }.takeIf { it >= 0 } ?: return ending(Decision.Block(CHANGED), SafetyRule.CHANGED)
         }
         val point = proposal.point
         if (point != null && ContextRules.covered(screen, point)) {
             sources += Source.COVERED
-            return ending(Decision.Block(COVERED))
+            return ending(Decision.Block(COVERED), SafetyRule.COVERED)
         }
         // A point in an agent-free app's window or in Play services', such as the other half of a split screen, which the
         // observation leaves out (design D13 and D16).
-        if (point != null && ContextRules.windowAt(screen, point)?.packageName.let { env.isAgentFree(it) || it == AgentFreeApps.PLAY_SERVICES }) {
+        val pointPackage = point?.let { ContextRules.windowAt(screen, it)?.packageName }
+        if (point != null && (env.isAgentFree(pointPackage) || pointPackage == AgentFreeApps.PLAY_SERVICES)) {
             sources += Source.COVERED
-            return ending(Decision.Block(CLOSED_APP))
+            return ending(Decision.Block(CLOSED_APP), SafetyRule.closedApp(pointPackage))
         }
         val atPoint = point?.let { ContextRules.atPoint(screen, it) }.orEmpty()
         val reached = listOfNotNull(index) + atPoint
@@ -84,11 +85,11 @@ object SafetyCheck {
         if (window != null && proposal.kind in ACTING) {
             if (ContextRules.isPermissionDialog(screen, window)) {
                 sources += Source.PROTECTED_SCREEN
-                return ending(Decision.HandOver(HandOver.of(HandOverKind.PERMISSION_DIALOG)))
+                return ending(Decision.HandOver(HandOver.of(HandOverKind.PERMISSION_DIALOG)), SafetyRule.PERMISSION_DIALOG)
             }
             if (window.packageName == ContextRules.CREDENTIAL_MANAGER) {
                 sources += Source.CREDENTIALS
-                return ending(Decision.HandOver(HandOver.of(HandOverKind.CREDENTIALS)))
+                return ending(Decision.HandOver(HandOver.of(HandOverKind.CREDENTIALS)), SafetyRule.CREDENTIALS)
             }
             if (ContextRules.isProtected(screen, window, task.trail)) raise(Category.PROTECTED, Source.PROTECTED_SCREEN)
             if (ContextRules.isPhoneApp(window.packageName, env.phonePackages)) raise(Category.CALLS, Source.PHONE_APP)
@@ -119,7 +120,7 @@ object SafetyCheck {
             when (val verdict = LinkCheck.check(proposal.link.orEmpty(), proposal.kind, task, proposal.linkTargetPackage, env.isAgentFree, env.emergency, env.phonePackages)) {
                 is LinkVerdict.Refused -> {
                     sources += Source.LINK
-                    return ending(Decision.Block(verdict.reason))
+                    return ending(Decision.Block(verdict.reason), verdict.rule)
                 }
                 is LinkVerdict.Allowed -> raise(verdict.category, Source.LINK)
             }
@@ -130,7 +131,11 @@ object SafetyCheck {
         // Test mode turns a send to anyone but the owner, every call and a text message into Block, before any question.
         val reason = if (settings.testMode) testModeBlock(proposal, screen, category, sends, task, settings, env) else null
         if (reason != null) sources += Source.TEST_MODE
-        return Assessment(category, sources, before, reason?.let { Decision.Block(it) } ?: before, sends)
+        return if (reason == null) {
+            Assessment(category, sources, before.decision, before.decision, before.rule, sends)
+        } else {
+            Assessment(category, sources, before.decision, Decision.Block(reason), SafetyRule.TEST_MODE, sends)
+        }
     }
 
     /**
@@ -273,34 +278,41 @@ object SafetyCheck {
     }
 
     /**
-     * The mode's answer for [category], then the floor, the allowance and the placeholder rule. An action that [sends] and
-     * deletes is asked about as a send, which names its recipient (the two rows have the same modes), and needs the
-     * allowance to send too (review 2 I2).
+     * The mode's answer for [category], then the floor, the allowance and the placeholder rule, each with the [SafetyRule]
+     * that decided. An action that [sends] and deletes is asked about as a send, which names its recipient (the two rows
+     * have the same modes), and needs the allowance to send too (review 2 I2).
      */
-    private fun decision(proposal: Proposal, screen: ScreenSnapshot, category: Category, task: TaskSafety, mode: Mode, sends: Boolean, typed: TypedSource?): Decision {
+    private fun decision(proposal: Proposal, screen: ScreenSnapshot, category: Category, task: TaskSafety, mode: Mode, sends: Boolean, typed: TypedSource?): Ruled {
         val asked = if (sends && category == Category.DELETING) Category.SENDING else category
-        val confirm = { why: String? -> ConfirmationBuilder.build(proposal, screen, asked, task, why) }
+        // A question that the screen cannot name its recipient for is a hand-over by the recipient's rule (design D14).
+        val confirm = { why: String?, rule: SafetyRule ->
+            val built = ConfirmationBuilder.build(proposal, screen, asked, task, why)
+            Ruled(built, if (built is Decision.HandOver) SafetyRule.RECIPIENT else rule)
+        }
         when (category) {
-            Category.CALLS -> return Decision.HandOver(HandOver.of(HandOverKind.CALL))
-            Category.PAYMENTS -> return Decision.HandOver(HandOver.of(HandOverKind.PAYMENT))
-            Category.CREDENTIALS -> return Decision.HandOver(HandOver.of(HandOverKind.CREDENTIALS))
-            Category.PROTECTED -> return Decision.Block("This is a protected screen, where Kestrel never acts.")
+            Category.CALLS -> return Ruled(Decision.HandOver(HandOver.of(HandOverKind.CALL)), SafetyRule.CALL)
+            Category.PAYMENTS -> return Ruled(Decision.HandOver(HandOver.of(HandOverKind.PAYMENT)), SafetyRule.PAYMENT)
+            Category.CREDENTIALS -> return Ruled(Decision.HandOver(HandOver.of(HandOverKind.CREDENTIALS)), SafetyRule.CREDENTIALS)
+            Category.PROTECTED -> return Ruled(Decision.Block("This is a protected screen, where Kestrel never acts."), SafetyRule.PROTECTED)
             else -> Unit
         }
         // share_media and compose_sms only open a screen, but they need the allowance to send (design D13, review B2-M1).
         if ((proposal.kind == ActionKind.SHARE_MEDIA || proposal.kind == ActionKind.COMPOSE_SMS) && !task.allowance.allows(Category.SENDING)) {
-            return confirm(if (proposal.kind == ActionKind.SHARE_MEDIA) "You didn't ask me to share anything." else "You didn't ask me to send anything.")
+            return confirm(if (proposal.kind == ActionKind.SHARE_MEDIA) "You didn't ask me to share anything." else "You didn't ask me to send anything.", SafetyRule.ALLOWANCE)
         }
-        if (sends && category == Category.DELETING && !task.allowance.allows(Category.SENDING)) return confirm(outside(Category.SENDING, typed))
-        if (!task.allowance.allows(category)) return confirm(outside(category, typed))
-        if (Placeholders.holdsOne(proposal.text)) return confirm(null)
+        if (sends && category == Category.DELETING && !task.allowance.allows(Category.SENDING)) return confirm(outside(Category.SENDING, typed), SafetyRule.ALLOWANCE)
+        if (!task.allowance.allows(category)) return confirm(outside(category, typed), SafetyRule.ALLOWANCE)
+        if (Placeholders.holdsOne(proposal.text)) return confirm(null, SafetyRule.PLACEHOLDER)
         val runs = when (category) {
             Category.READING, Category.TYPING_REQUEST, Category.ORDINARY_SETTINGS -> true
             Category.TYPING_SCREEN_TEXT -> mode != Mode.STANDARD
             else -> mode == Mode.FULL_AUTO
         }
-        return if (runs) Decision.Run else confirm(null)
+        return if (runs) Ruled(Decision.Run, SafetyRule.MODE) else confirm(null, SafetyRule.MODE)
     }
+
+    // A decision with the rule that made it.
+    private class Ruled(val decision: Decision, val rule: SafetyRule)
 
     // The sentence for a [category] outside the allowance; a typed text that no text that went to the model holds, [typed]
     // NEITHER, is the model's own words, not a copy of the screen.

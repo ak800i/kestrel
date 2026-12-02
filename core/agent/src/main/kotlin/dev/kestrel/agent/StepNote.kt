@@ -2,6 +2,7 @@ package dev.kestrel.agent
 
 import dev.kestrel.agent.loop.Outcome
 import dev.kestrel.safety.FieldKind
+import dev.kestrel.safety.SafetyRule
 import dev.kestrel.safety.TypedSource
 
 /**
@@ -9,8 +10,9 @@ import dev.kestrel.safety.TypedSource
  * model's call, null when its reply named no tool that Kestrel knows; for `type_text` and `add_contact`, where the typed
  * text came from ([typed]), and for `type_text` the kind of field that it types into ([fieldKind]); the safety check's last
  * answer for the step's own action when it did not let it run at once ([verdict]); how its action failed, when it failed,
- * was refused or failed its check ([failure]), so that no checklist item can be done by it; and for an invalid call, the
- * rule that it broke ([fault]). Kinds, names and step numbers only, never a text of the owner, the screen or the model.
+ * was refused or failed its check ([failure]), so that no checklist item can be done by it, and for a refusal the safety
+ * rule that refused it ([refusedBy]; plan 8C); and for an invalid call, the rule that it broke ([fault]). Kinds, names and
+ * step numbers only, never a text of the owner, the screen or the model.
  */
 data class StepNote(
     val tool: String?,
@@ -18,15 +20,16 @@ data class StepNote(
     val fieldKind: FieldKind? = null,
     val verdict: StepVerdict? = null,
     val failure: StepFailure? = null,
+    val refusedBy: SafetyRule? = null,
     val fault: CallFault? = null,
 ) {
     /**
-     * The step as one word: `<tool>[:<typed>][><field>][+<verdict>][~<failure>][!<rule>[/<argument>][@<step>]]`, with
-     * `none` for a reply without a known tool.
+     * The step as one word: `<tool>[:<typed>][><field>][+<verdict>][~<failure>[/<safety rule>]][!<rule>[/<argument>][@<step>]]`,
+     * with `none` for a reply without a known tool.
      */
     val wire: String
         get() = (tool ?: NO_TOOL) + typed?.let { ":${it.wire}" }.orEmpty() + fieldKind?.let { ">${it.wire}" }.orEmpty() +
-            verdict?.let { "+${it.wire}" }.orEmpty() + failure?.let { "~${it.wire}" }.orEmpty() +
+            verdict?.let { "+${it.wire}" }.orEmpty() + failure?.let { "~${it.wire}" }.orEmpty() + refusedBy?.let { "/${it.wire}" }.orEmpty() +
             fault?.let { "!${it.wire}" }.orEmpty()
 
     companion object {

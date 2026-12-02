@@ -771,4 +771,44 @@ class SafetyCheckTest {
         assertEquals(Category.READING, assessed.category)
         assertEquals(Decision.Run, assessed.decision)
     }
+
+    // Plan 8C's amendment of 2026-12-02: each decision names the rule that made it, so that a record tells the allowance's
+    // question from the mode's, and a floor's hand-over or block from another rule's.
+    @Test
+    fun eachDecisionNamesTheRuleThatMadeIt() {
+        val screen = titled()
+        val next = screen.add(1000, "Next")
+        fun rule(category: Category, task: TaskSafety = everything, mode: Mode = Mode.STANDARD) =
+            SafetyCheck.assess(tap(next, category), screen.snapshot(), task, standard.copy(mode = mode)).rule
+
+        assertEquals(SafetyRule.MODE, rule(Category.READING))
+        assertEquals(SafetyRule.MODE, rule(Category.SENDING))
+        // The same send in Full-auto: the mode lets it run when the owner asked, and the allowance asks when he did not.
+        assertEquals(SafetyRule.MODE, rule(Category.SENDING, mode = Mode.FULL_AUTO))
+        assertEquals(SafetyRule.ALLOWANCE, rule(Category.SENDING, nothing, Mode.FULL_AUTO))
+        assertEquals(SafetyRule.ALLOWANCE, rule(Category.SENDING, nothing))
+        assertEquals(SafetyRule.PAYMENT, rule(Category.PAYMENTS, mode = Mode.FULL_AUTO))
+        assertEquals(SafetyRule.CREDENTIALS, rule(Category.CREDENTIALS))
+        assertEquals(SafetyRule.PROTECTED, rule(Category.PROTECTED))
+        assertEquals(SafetyRule.CALL, rule(Category.CALLS))
+        val untitled = TestScreen()
+        assertEquals(SafetyRule.RECIPIENT, SafetyCheck.assess(tap(untitled.add(500, "Delete")), untitled.snapshot(), everything, standard).rule)
+        assertEquals(SafetyRule.CHANGED, SafetyCheck.assess(tap("gone"), screen.snapshot(), everything, standard).rule)
+    }
+
+    // Test mode's block, a link's own refusal and a link into an agent-free app or Play services name their own rules.
+    @Test
+    fun testModeLinksAndClosedAppsNameTheirOwnRules() {
+        val screen = TestScreen()
+        val sms = Proposal("compose_sms", ActionKind.COMPOSE_SMS, receivingPackage = "com.google.android.apps.messaging")
+        val tested = SafetyCheck.assess(sms, screen.snapshot(), everything, SafetySettings(testMode = true))
+        fun link(uri: String, target: String?) =
+            SafetyCheck.assess(Proposal("open_deep_link", ActionKind.OPEN_DEEP_LINK, link = uri, linkTargetPackage = target), screen.snapshot(), everything, standard).rule
+
+        assertTrue(tested.decision is Decision.Block)
+        assertEquals(SafetyRule.TEST_MODE, tested.rule)
+        assertEquals(SafetyRule.LINK, link("kestrel-test://checkout", null))
+        assertEquals(SafetyRule.AGENT_FREE, link("geo:0,0?q=bank", AgentFreeApps.KESTREL))
+        assertEquals(SafetyRule.PLAY_SERVICES, link("geo:0,0?q=bank", AgentFreeApps.PLAY_SERVICES))
+    }
 }

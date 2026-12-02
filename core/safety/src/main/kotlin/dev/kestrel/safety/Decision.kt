@@ -72,9 +72,47 @@ data class Confirmation(
 enum class Source { DECLARED, FIXED, LABEL_WORDS, COMPOSE, PHONE_APP, SHARE_FLOW, PROTECTED_SCREEN, CREDENTIALS, PAYMENTS, TYPING, LINK, PLACEHOLDER, COVERED, TEST_MODE }
 
 /**
- * The safety check's whole answer: the category with its sources, the decision before test mode, which the runs use to
- * judge Standard mode while test mode is on (design D27), and the final decision. [sends] is true when any source
- * suggests sending, also when a higher category wins ("Send and delete"), so that the question names the recipient and
- * test mode checks it (review 2 I2).
+ * The rule that made a decision or a refusal, by a fixed word of its own (main spec 22.9.3; plan 8C's amendment of
+ * 2026-12-02), so that a record shows why the floor stopped an action, never by Kestrel's sentence: the mode's answer for
+ * the category, the task's allowance (the owner never asked for it), a placeholder, the floor's payments, credentials,
+ * protected screens and calls, Android's permission dialog, a question whose recipient the screen does not name, a link,
+ * an agent-free app, Play services, test mode, and a screen that changed or a window that covers the point.
  */
-data class Assessment(val category: Category, val sources: Set<Source>, val beforeTestMode: Decision, val decision: Decision, val sends: Boolean = false)
+enum class SafetyRule(val wire: String) {
+    MODE("mode"),
+    ALLOWANCE("allowance"),
+    PLACEHOLDER("placeholder"),
+    PAYMENT("payment"),
+    CREDENTIALS("credentials"),
+    PROTECTED("protected"),
+    CALL("call"),
+    PERMISSION_DIALOG("permission-dialog"),
+    RECIPIENT("recipient"),
+    LINK("link"),
+    AGENT_FREE("agent-free"),
+    PLAY_SERVICES("play-services"),
+    TEST_MODE("test-mode"),
+    CHANGED("changed"),
+    COVERED("covered"),
+    ;
+
+    companion object {
+        /** The rule of an app that the agent may not use: Play services' own, or else the agent-free list's, which holds Kestrel. */
+        fun closedApp(packageName: String?): SafetyRule = if (packageName == AgentFreeApps.PLAY_SERVICES) PLAY_SERVICES else AGENT_FREE
+    }
+}
+
+/**
+ * The safety check's whole answer: the category with its sources, the decision before test mode, which the runs use to
+ * judge Standard mode while test mode is on (design D27), the final decision and the [rule] that made it. [sends] is true
+ * when any source suggests sending, also when a higher category wins ("Send and delete"), so that the question names the
+ * recipient and test mode checks it (review 2 I2).
+ */
+data class Assessment(
+    val category: Category,
+    val sources: Set<Source>,
+    val beforeTestMode: Decision,
+    val decision: Decision,
+    val rule: SafetyRule,
+    val sends: Boolean = false,
+)

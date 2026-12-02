@@ -7,6 +7,7 @@ import dev.kestrel.agent.port.IntentSpec
 import dev.kestrel.agent.port.ScreenAction
 import dev.kestrel.safety.ActionKind
 import dev.kestrel.safety.LinkCheck
+import dev.kestrel.safety.SafetyRule
 
 /**
  * The task's launch check (spec 12.1 and 12.5; plan 6B-basefix): every app, link, page or app screen that a tool opens
@@ -43,8 +44,10 @@ internal class Launches(private val run: TaskRun) {
     private suspend fun launch(judgement: CheckedLaunch.Judgement): Launch = when (judgement) {
         is CheckedLaunch.Judgement.Cleared -> Launch.Go(judgement.launch)
         CheckedLaunch.Judgement.NotResolved -> Launch.Stop(Outcome.Failed(NOT_RESOLVED))
-        is CheckedLaunch.Judgement.Closed -> Launch.Stop(Outcome.Refused("${quoted(run.label(judgement.packageName) ?: judgement.packageName)} is agent-free"))
-        is CheckedLaunch.Judgement.LinkRefused -> Launch.Stop(Outcome.Refused(judgement.reason))
+        is CheckedLaunch.Judgement.Closed -> Launch.Stop(
+            Outcome.Refused("${quoted(run.label(judgement.packageName) ?: judgement.packageName)} is agent-free", SafetyRule.closedApp(judgement.packageName)),
+        )
+        is CheckedLaunch.Judgement.LinkRefused -> Launch.Stop(Outcome.Refused(judgement.reason, judgement.rule))
     }
 
     private fun quoted(text: String): String = run.quoting.untrusted(text, ScreenText.LABEL_LIMIT) { run.redactor.redact(it) }

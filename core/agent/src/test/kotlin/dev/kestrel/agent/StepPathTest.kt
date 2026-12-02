@@ -7,6 +7,7 @@ import dev.kestrel.agent.goal.ResumeCause
 import dev.kestrel.agent.goal.ResumeNote
 import dev.kestrel.agent.loop.Outcome
 import dev.kestrel.agent.loop.Redacted
+import dev.kestrel.agent.loop.StepPath
 import dev.kestrel.agent.observe.QuotedTexts
 import dev.kestrel.agent.observe.Quoting
 import dev.kestrel.agent.observe.WrittenBy
@@ -18,6 +19,7 @@ import dev.kestrel.agent.port.DataResult
 import dev.kestrel.agent.testing.ScriptedModel.Companion.call
 import dev.kestrel.agent.tools.Tools
 import dev.kestrel.safety.FieldKind
+import dev.kestrel.safety.SafetyRule
 import dev.kestrel.safety.TypedSource
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.buildJsonObject
@@ -85,8 +87,24 @@ class StepPathTest {
 
         assertEquals(listOf(StepNote(Tools.TAP, failure = StepFailure.FAILED), StepNote(Tools.FAIL)), report.path)
         assertEquals("tap~failed,fail", StepNote.wire(report.path))
-        assertEquals(mapOf(Outcome.Failed("x") to StepFailure.FAILED, Outcome.Refused("x") to StepFailure.REFUSED, Outcome.CheckFailed("x") to StepFailure.CHECK_FAILED, Outcome.NothingChanged to null),
-            listOf(Outcome.Failed("x"), Outcome.Refused("x"), Outcome.CheckFailed("x"), Outcome.NothingChanged).associateWith { StepFailure.of(it) })
+        assertEquals(mapOf(Outcome.Failed("x") to StepFailure.FAILED, Outcome.Refused("x", null) to StepFailure.REFUSED, Outcome.CheckFailed("x") to StepFailure.CHECK_FAILED, Outcome.NothingChanged to null),
+            listOf(Outcome.Failed("x"), Outcome.Refused("x", null), Outcome.CheckFailed("x"), Outcome.NothingChanged).associateWith { StepFailure.of(it) })
+    }
+
+    // Plan 8C's amendment of 2026-12-02: a refused step names the safety rule that refused it, and a refusal of the call's
+    // own form names none.
+    @Test
+    fun aRefusedStepNamesTheRuleThatRefusedIt() {
+        val path = StepPath()
+        path.started(Tools.OPEN_APP, null, null)
+        path.acted(Outcome.Refused("x", SafetyRule.AGENT_FREE))
+        path.ended()
+        path.started(Tools.SWIPE, null, null)
+        path.acted(Outcome.Refused("x", rule = null))
+        path.ended()
+
+        assertEquals(listOf(StepNote(Tools.OPEN_APP, failure = StepFailure.REFUSED, refusedBy = SafetyRule.AGENT_FREE), StepNote(Tools.SWIPE, failure = StepFailure.REFUSED)), path.notes)
+        assertEquals("open_app~refused/agent-free,swipe~refused", StepNote.wire(path.notes))
     }
 
     // A data tool's result is a text that the run read, as a screen is, and a malformed reply has no tool.

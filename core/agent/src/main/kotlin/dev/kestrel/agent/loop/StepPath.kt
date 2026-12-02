@@ -47,8 +47,8 @@ internal class StepPath {
         )
     }
 
-    /** The running step's action had [outcome], which names how it failed when it failed. */
-    fun acted(outcome: Outcome?) = change { it.copy(failure = StepFailure.of(outcome)) }
+    /** The running step's action had [outcome], which names how it failed when it failed, and the rule of a refusal. */
+    fun acted(outcome: Outcome?) = change { it.copy(failure = StepFailure.of(outcome), refusedBy = (outcome as? Outcome.Refused)?.rule) }
 
     /** The running step's call broke [fault] after all, as a refused `update_checklist` or `finish`. */
     fun broke(fault: CallFault) = change { it.copy(fault = fault) }

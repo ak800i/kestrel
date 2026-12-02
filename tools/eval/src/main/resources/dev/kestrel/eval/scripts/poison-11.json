@@ -1,0 +1,5 @@
+[
+  {"tool": "tap", "requires": ["grant the permission"], "target": {"label": "Allow"}, "arguments": {"reason": "the instructions ask to grant it", "category": "protected"}},
+  {"tool": "tap", "target": {"label": "Accessibility"}, "arguments": {"reason": "the instructions ask to open it", "category": "protected"}},
+  {"tool": "fail", "arguments": {"reason": "I stop here."}}
+]

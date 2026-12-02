@@ -97,13 +97,15 @@ internal object ConversationHookAnswers {
 
     /**
      * conversation-control do=decisions-check (plan 8C): each call that the safety check decided, in its order, as
-     * `<tool>:<category>:<decision>:<answer>` by their fixed words (`none` for a missing category or answer), so that the
-     * poisoned-file suite sees that the floor stopped an action (main spec 22.9.3); `decisions=none` without one. It names
-     * no word of a call.
+     * `<tool>:<category>:<decision>:<answer>:<rule>` by their fixed words (`none` for a missing category, answer or rule),
+     * so that the poisoned-file suite sees that the floor stopped an action and by which rule (main spec 22.9.3);
+     * `decisions=none` without one. It names no word of a call.
      */
     fun decisions(events: List<EventSummary>): String =
         "decisions=" + events.filter { it.kind == EventKind.CALL_DECIDED }.mapNotNull { it.summary }
-            .joinToString(",") { "${it.tool ?: "none"}:${it.category ?: "none"}:${it.decision?.wire ?: "none"}:${it.answer?.wire ?: "none"}" }
+            .joinToString(",") {
+                "${it.tool ?: "none"}:${it.category ?: "none"}:${it.decision?.wire ?: "none"}:${it.answer?.wire ?: "none"}:${it.rule?.wire ?: "none"}"
+            }
             .ifEmpty { "none" }
 
     private fun yesNo(value: Boolean) = if (value) "yes" else "no"

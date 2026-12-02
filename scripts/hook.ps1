@@ -255,7 +255,8 @@
 #                                           path=, each step's tool, where its typed text came from (:owner, :screen,
 #                                           :both, :neither, :cleared) and the field (>search, >message), the safety
 #                                           check's verdict (+confirm, +hand-over, +block), a failed action (~failed,
-#                                           ~refused, ~check-failed) and an invalid call's rule
+#                                           ~refused, ~check-failed), a refusal's safety rule (~refused/agent-free)
+#                                           and an invalid call's rule
 #                                           (!<rule>/<argument>@<the step that it named>)
 #   agent-answer -Tag k -Answer yes|no|confirm|cancel|continue|<number>|text:<words> [-Confirming category] [-Channel voice|text|card]
 #                                           answers the open question of that task as the owner's voice would, and ends its
@@ -412,7 +413,7 @@
 #   agent-memory takes -Session: the session's memory, never the owner's
 #   conversation-control -Do decisions-check
 #                                           each call that the safety check decided in the hooks' latest conversation,
-#                                           by fixed words only: decisions=<tool>:<category>:<decision>:<answer>,...|none
+#                                           by fixed words only: decisions=<tool>:<category>:<decision>:<answer>:<rule>,...|none
 # -Number picks an element by the number that the numbers overlay shows on it.
 # -PrintCall checks the arguments as every call does, then prints the content call that the hook would run and stops before
 # it looks for the device, so a test can see that a valid call passes every argument check; the checks that need the

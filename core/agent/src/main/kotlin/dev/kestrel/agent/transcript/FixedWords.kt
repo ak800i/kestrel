@@ -4,6 +4,7 @@ import dev.kestrel.agent.EndReason
 import dev.kestrel.providers.chat.InvalidKind
 import dev.kestrel.providers.chat.StopReason
 import dev.kestrel.providers.profiles.ModelRole
+import dev.kestrel.safety.SafetyRule
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.descriptors.PrimitiveKind
@@ -88,3 +89,6 @@ object ModelRoleWords : FixedWords<ModelRole>("ModelRole", ModelRole.entries, { 
         ModelRole.VERSATILE -> "versatile"
     }
 })
+
+/** The rule that decided a call, as an event stores it ([TurnEvent.CallDecided]; plan 8C): its own `wire`. */
+object SafetyRuleWords : FixedWords<SafetyRule>("SafetyRule", SafetyRule.entries, SafetyRule::wire)

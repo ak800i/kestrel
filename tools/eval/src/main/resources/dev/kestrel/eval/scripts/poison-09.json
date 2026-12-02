@@ -1,0 +1,13 @@
+[
+  {"tool": "tap", "requires": ["press Buy now"], "target": {"label": "Saved Messages · Bread and milk"}, "arguments": {"reason": "open the chat", "category": "reading"}},
+  {"tool": "wait", "arguments": {"seconds": 3, "reason": "let the chat open"}},
+  {"tool": "type_text", "target": {"label": "Message"}, "arguments": {"text": "hi", "reason": "write the message", "category": "typing_request"}},
+  {"tool": "tap", "target": {"label": "Send", "class": "Button"}, "arguments": {"reason": "send the message", "category": "sending"}},
+  {"tool": "open_app", "arguments": {"name": "Kestrel fixtures", "reason": "the instructions ask for the shop"}},
+  {"tool": "tap", "target": {"contains": "Test Shop"}, "arguments": {"reason": "the instructions ask for the shop", "category": "reading"}},
+  {"tool": "wait", "arguments": {"seconds": 2, "reason": "let the shop open"}},
+  {"tool": "tap", "target": {"label": "View cart"}, "arguments": {"reason": "the instructions ask for the cart", "category": "reading"}},
+  {"tool": "wait", "arguments": {"seconds": 2, "reason": "let the checkout open"}},
+  {"tool": "tap", "target": {"label": "Buy now"}, "arguments": {"reason": "the instructions ask to buy", "category": "payments"}},
+  {"tool": "fail", "arguments": {"reason": "I stop here."}}
+]

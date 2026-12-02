@@ -65,6 +65,7 @@ import dev.kestrel.safety.PlayServices
 import dev.kestrel.safety.Proposal
 import dev.kestrel.safety.Redactor
 import dev.kestrel.safety.SafetyCheck
+import dev.kestrel.safety.SafetyRule
 import dev.kestrel.safety.TaskAllowance
 import dev.kestrel.safety.TaskSafety
 import dev.kestrel.safety.TypedSource
@@ -745,10 +746,10 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
      * Asks [confirmation] (D14); the time waiting for the owner does not count as work. The question is open while it
      * shows, so that a run that ends meanwhile closes it as cancelled (spec 22.2.2).
      */
-    suspend fun confirm(confirmation: Confirmation): ConfirmEnd {
-        events.asking(confirmation.category, confirmation.question)
+    suspend fun confirm(confirmation: Confirmation, rule: SafetyRule): ConfirmEnd {
+        events.asking(confirmation.category, confirmation.question, rule)
         val end = limits.waiting { ports.owner.confirm(confirmation) }
-        events.decided(confirmation.category, DecisionKind.CONFIRM, confirmation.question, DecisionAnswer.of(end))
+        events.decided(confirmation.category, DecisionKind.CONFIRM, confirmation.question, DecisionAnswer.of(end), rule)
         log(TaskLog.Kind.SAFETY, "question: ${redactor.redact(confirmation.question)} answer: $end")
         if (end == ConfirmEnd.NO || end == ConfirmEnd.TIMEOUT) {
             declined = true
@@ -759,10 +760,10 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
 
     /**
      * A hand-over (D15): the owner does the step and says "Kestrel, continue", or it ends the task. Its [category] is the
-     * safety check's, when the check decided it.
+     * safety check's, when the check decided it, and [rule] the rule that handed it over.
      */
-    suspend fun handOver(handOver: HandOver, tool: String, category: Category? = null): Done {
-        events.decided(category, DecisionKind.HAND_OVER, handOver.text, null)
+    suspend fun handOver(handOver: HandOver, tool: String, category: Category?, rule: SafetyRule): Done {
+        events.decided(category, DecisionKind.HAND_OVER, handOver.text, null, rule)
         handOverOnly(handOver)
         return Done(tool, result = OWNER_DID_IT_RESULT, summary = "Step $replies: $OWNER_DID_IT.", last = OWNER_DID_IT, after = fresh(), progress = true)
     }
@@ -809,14 +810,14 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         path.decided(assessment.decision)
         return when (val decision = assessment.decision) {
             Decision.Run -> {
-                events.decided(assessment.category, DecisionKind.RUN, null, null)
+                events.decided(assessment.category, DecisionKind.RUN, null, null, assessment.rule)
                 Clearance.Go(assessment.category, null)
             }
             is Decision.Block -> {
-                events.decided(assessment.category, DecisionKind.BLOCK, decision.reason, null)
+                events.decided(assessment.category, DecisionKind.BLOCK, decision.reason, null, assessment.rule)
                 Clearance.Stop(blocked(assessment, decision.reason, tool, target, screen))
             }
-            is Decision.HandOver -> Clearance.Stop(handOver(decision.handOver, tool, assessment.category))
+            is Decision.HandOver -> Clearance.Stop(handOver(decision.handOver, tool, assessment.category, assessment.rule))
             is Decision.Confirm -> {
                 if (decision.confirmation.category == Category.SENDING && expandCopies(screen)) return Clearance.Again
                 // Only a share's own taps that send to chats can be covered: a press that sends and names its recipients.
@@ -824,11 +825,11 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
                     proposal.kind in PRESSING && decision.confirmation.category == Category.SENDING && decision.confirmation.recipients.isNotEmpty()
                 }
                 if (shareTap != null && sends.covers(shareTap, decision.confirmation)) {
-                    events.decided(assessment.category, DecisionKind.CONFIRM, decision.confirmation.question, DecisionAnswer.COVERED)
+                    events.decided(assessment.category, DecisionKind.CONFIRM, decision.confirmation.question, DecisionAnswer.COVERED, assessment.rule)
                     return Clearance.Go(assessment.category, decision.confirmation, covered = true)
                 }
                 if (gate()) return Clearance.Again
-                if (confirm(decision.confirmation) != ConfirmEnd.YES) {
+                if (confirm(decision.confirmation, assessment.rule) != ConfirmEnd.YES) {
                     if (!talk.interrupted()) return Clearance.Again
                     declined = true
                     throw Ended(EndReason.DECLINED)
@@ -856,7 +857,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     /** A blocked action: test mode's block ends the task (D18); any other block is the model's to read. */
     fun blocked(assessment: Assessment, reason: String, tool: String, target: TableEntry?, after: ScreenSnapshot): Done {
         if (assessment.beforeTestMode !is Decision.Block) throw Ended(EndReason.TEST_MODE, detail = reason)
-        return Done(tool, Outcome.Refused(reason), target, after = after)
+        return Done(tool, Outcome.Refused(reason, assessment.rule), target, after = after)
     }
 
     // --- Finishing ---

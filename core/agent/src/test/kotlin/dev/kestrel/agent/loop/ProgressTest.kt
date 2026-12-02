@@ -46,7 +46,7 @@ class ProgressTest {
         val progress = Progress()
         assertTrue(progress.record(Tools.ASK_USER, Outcome.Answered))
         assertFalse(progress.record(Tools.ASK_USER, Outcome.NoAnswer))
-        assertFalse(progress.record(Tools.TAP, Outcome.Refused("blocked")))
+        assertFalse(progress.record(Tools.TAP, Outcome.Refused("blocked", rule = null)))
         assertFalse(progress.record(Tools.TAP, Outcome.CheckFailed("the field changed")))
         assertFalse(progress.record(Tools.TAP, Outcome.Uncertain))
         assertTrue(progress.record(Tools.LOOK_CLOSER, null, added = true))

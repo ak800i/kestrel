@@ -14,12 +14,14 @@ import dev.kestrel.agent.transcript.RequestFailure
 import dev.kestrel.agent.transcript.RunCause
 import dev.kestrel.agent.transcript.RunChoice
 import dev.kestrel.agent.transcript.RunKind
+import dev.kestrel.agent.transcript.SafetyRuleWords
 import dev.kestrel.agent.transcript.StopReasonWords
 import dev.kestrel.agent.transcript.TokenUsage
 import dev.kestrel.agent.transcript.TurnEvent
 import dev.kestrel.conversation.model.InputChannel
 import dev.kestrel.providers.chat.StopReason
 import dev.kestrel.providers.profiles.ModelRole
+import dev.kestrel.safety.SafetyRule
 import kotlinx.serialization.Serializable
 
 /**
@@ -29,7 +31,8 @@ import kotlinx.serialization.Serializable
  * - a run's start: [runKind], [cause], the profile's [provider] and its [lightweight] and [versatile] models;
  * - a request: its number [request], the run's [step] that it served, the model's [role] and [model];
  * - a response: [stop], how many [calls] it held, and whether Kestrel [hidden] values in it; a request's [failure];
- * - a call: [call], [tool], the safety check's [category], [decision] and the owner's [answer], and its result's [status];
+ * - a call: [call], [tool], the safety check's [category], [decision] and the [rule] that made it (plan 8C), the owner's
+ *   [answer], and its result's [status];
  * - a message that Kestrel added: its kind ([message]) and the step after which it went ([afterStep]);
  * - the owner's instructions (plan 8C): the files that a run's input used, and those that arrived during a run after the
  *   step [afterStep], by their paths and revisions ([references]), which the screen lists and opens;
@@ -67,6 +70,7 @@ data class TurnSummary(
     val category: String? = null,
     val decision: DecisionKind? = null,
     val answer: DecisionAnswer? = null,
+    val rule: @Serializable(with = SafetyRuleWords::class) SafetyRule? = null,
     val status: CallStatus? = null,
     val message: MessageKind? = null,
     val afterStep: Int? = null,
@@ -117,7 +121,7 @@ data class TurnSummary(
             is TurnEvent.RequestFailed -> TurnSummary(request = run.request, failure = run.failure, cut = cut)
             is TurnEvent.CallDecided -> TurnSummary(
                 request = run.request, call = run.call, tool = run.tool, category = run.category, decision = run.decision,
-                answer = run.answer, text = run.text?.let(::short), cut = cut,
+                answer = run.answer, rule = run.rule, text = run.text?.let(::short), cut = cut,
             )
             is TurnEvent.ResultSent -> TurnSummary(
                 request = run.request, step = run.step, call = run.call, tool = run.tool, status = run.status,

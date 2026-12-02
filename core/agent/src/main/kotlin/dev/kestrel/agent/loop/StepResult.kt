@@ -4,6 +4,7 @@ import dev.kestrel.agent.observe.Quoting
 import dev.kestrel.agent.observe.ScreenText
 import dev.kestrel.agent.observe.TableEntry
 import dev.kestrel.agent.tools.Tools
+import dev.kestrel.safety.SafetyRule
 import dev.kestrel.screen.model.ScreenElement
 import dev.kestrel.screen.model.ScreenSignature
 import dev.kestrel.screen.model.ScreenSnapshot
@@ -61,11 +62,15 @@ sealed interface Outcome {
         override fun words(quoting: Quoting): String = percent?.let { "it shows $it %" } ?: "it shows no value"
     }
 
-    /** [reason] is Kestrel's sentence, which may quote the model's app name or an app's label; its own full stop goes. */
-    data class Refused(val reason: String) : Outcome {
+    /**
+     * [reason] is Kestrel's sentence, which may quote the model's app name or an app's label; its own full stop goes.
+     * [rule] is the safety rule that refused it, which the evaluation's record names (plan 8C), or null for a refusal of the
+     * call's own form, such as a swipe that cannot run.
+     */
+    data class Refused(val reason: String, val rule: SafetyRule?) : Outcome {
         override fun words(quoting: Quoting): String = "refused: ${reason.trimEnd('.')}"
 
-        override fun toString(): String = "Refused(reason=${reason.length} chars)"
+        override fun toString(): String = "Refused(reason=${reason.length} chars, rule=$rule)"
     }
 
     /** [what] is Kestrel's sentence with the field's text already redacted, quoted and escaped (design D14). */

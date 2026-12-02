@@ -19,6 +19,7 @@ import dev.kestrel.safety.Category
 import dev.kestrel.safety.HandOver
 import dev.kestrel.safety.HandOverKind
 import dev.kestrel.safety.SafetyCheck
+import dev.kestrel.safety.SafetyRule
 import dev.kestrel.safety.ShareCount
 import dev.kestrel.screen.model.ScreenTree
 import java.util.Locale
@@ -56,7 +57,7 @@ internal class DataSteps(private val run: TaskRun) {
         var receivingLabel: String? = null
         if (call is AgentCall.ShareMedia) {
             sharePackage = sharePackage(call) ?: return unknownApp(call)
-            if (run.settings.closed(sharePackage)) return Done(call.tool, Outcome.Refused("${quoted(run.label(sharePackage) ?: call.app)} is agent-free"))
+            if (run.settings.closed(sharePackage)) return Done(call.tool, Outcome.Refused("${quoted(run.label(sharePackage) ?: call.app)} is agent-free", SafetyRule.closedApp(sharePackage)))
             receivingLabel = run.label(sharePackage)
             mediaNote?.let { note ->
                 mediaNote = null

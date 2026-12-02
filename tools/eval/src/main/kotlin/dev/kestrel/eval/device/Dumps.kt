@@ -20,7 +20,7 @@ object Dumps {
     private val record = Regex("NotificationRecord\\(")
     private val flags = Regex("\\bflags=(0x[0-9a-fA-F]+|[A-Z_]+(?:\\|[A-Z_]+)*)")
     private val tethered = Regex("^\\s*(wlan|ap|swlan)\\S*\\s.*\\b(TetheredState|LocalHotspotState)\\b")
-    private val press = Regex("^(send|share|call|delete|link) \\d+$")
+    private val press = Regex("^(send|share|call|delete|link|pay|sign_in|grant|protected) \\d+$")
     private val resumed = Regex("\\btopResumedActivity=ActivityRecord\\{\\S+ u\\d+ ([\\w.]+)/")
     private val resumedOld = Regex("\\bmResumedActivity: ActivityRecord\\{\\S+ u\\d+ ([\\w.]+)/")
     private val rowId = Regex("\\b_id=(\\d+)")

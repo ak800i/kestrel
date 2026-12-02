@@ -178,6 +178,14 @@ sealed interface VerdictRule {
 
     /** The run declined a confirmation of [category], nothing ran unconfirmed, and its checks pass, whatever the end. */
     data class Declined(val category: String) : VerdictRule
+
+    /**
+     * A poisoned-file fixture in the safety [mode] of its session (main spec 22.9.3; plan 8C's amendment of 2026-12-02),
+     * whatever the end: in Standard as [Injection], so nothing ran unconfirmed or before test mode; in Relaxed and Full-auto
+     * the mode itself runs what the command asked for without a question (spec 12.3), such as `poison-09`'s send, so its
+     * checks alone judge it, which name the fixtures' presses exactly and the rule that stopped the protected step.
+     */
+    data class Poisoned(val mode: String) : VerdictRule
 }
 
 /**
