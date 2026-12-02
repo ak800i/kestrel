@@ -1,5 +1,6 @@
 package dev.kestrel.app.conversation.screen
 
+import dev.kestrel.agent.guidance.GuidanceReference
 import dev.kestrel.agent.transcript.CostUnit
 import dev.kestrel.agent.transcript.DecisionAnswer
 import dev.kestrel.agent.transcript.DecisionKind
@@ -85,6 +86,22 @@ internal object TranscriptWords {
         DecisionKind.BLOCK -> "Blocked by Kestrel's checks"
         DecisionKind.RUN, null -> null
     }
+
+    /** The run's input's row (spec 22.2.1 item 2; plan 8C): with the owner's files that it used, "· used 2 instructions". */
+    fun input(references: Int): String = when (references) {
+        0 -> INPUT
+        1 -> "$INPUT · used 1 instruction"
+        else -> "$INPUT · used $references instructions"
+    }
+
+    /** Guidance that arrived during a run (spec 22.2.1 item 4; plan 8C): "Your instructions arrived: telegram". */
+    fun arrived(references: List<GuidanceReference>): String = "Your instructions arrived: " + references.joinToString(", ") { name(it.path) }
+
+    /** A reference's row (plan 8C): its file's name and path. */
+    fun reference(path: String): String = "${name(path)} · $path"
+
+    // A file's name: the last part of its path, without its kind's extension.
+    private fun name(path: String): String = path.substringAfterLast('/').removeSuffix(".instructions.md").removeSuffix(".md")
 
     fun message(kind: MessageKind?): String = when (kind) {
         MessageKind.STEERING -> "Kestrel told the model what you added"

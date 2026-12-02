@@ -16,6 +16,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import dev.kestrel.agent.guidance.GuidanceReference
 import dev.kestrel.app.KestrelApplication
 import dev.kestrel.app.MainActivity
 import dev.kestrel.app.customization.screen.CustomizationsActivity
@@ -50,7 +51,7 @@ class ConversationActivity : ComponentActivity() {
         lifecycleScope.launch { repeatOnLifecycle(Lifecycle.State.STARTED) { screen.leaves.collect { moveTaskToBack(true) } } }
         setContent {
             MaterialTheme {
-                ConversationApp(screen, setupNeeded, ::openSettings, ::openChecklist, ::openCustomizations) { moveTaskToBack(true) }
+                ConversationApp(screen, setupNeeded, ::openSettings, ::openChecklist, ::openCustomizations, ::openReference) { moveTaskToBack(true) }
             }
         }
     }
@@ -86,6 +87,11 @@ class ConversationActivity : ComponentActivity() {
     // Spec 22.3.7: the menu's "Customizations", Kestrel's own screen, which is agent-free like the rest of Kestrel's app.
     private fun openCustomizations() {
         CustomizationsActivity.open(this)
+    }
+
+    // Spec 22.2.1 item 2 (plan 8C): a reference in the transcript opens its file on the Customizations screen.
+    private fun openReference(reference: GuidanceReference) {
+        CustomizationsActivity.open(this, reference)
     }
 
     private fun openChecklist() {

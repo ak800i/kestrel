@@ -47,6 +47,9 @@ class CustomizationStore(
         StoreView(items, pending, read.unreadable)
     }
 
+    /** The item that revision [revision] belongs to, also after a rename (plan 8C); null once the store let the revision go. */
+    suspend fun itemOfRevision(revision: String): String? = rows.read { tables -> tables.revision(revision)?.item }
+
     suspend fun itemDetail(id: String): ItemDetail? = rows.read { tables ->
         val read = Decoded(tables)
         val item = read.item(id)?.takeIf { it.state == ItemState.ACTIVE } ?: return@read null

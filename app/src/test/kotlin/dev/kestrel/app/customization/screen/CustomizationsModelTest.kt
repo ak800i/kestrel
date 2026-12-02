@@ -98,6 +98,31 @@ class CustomizationsModelTest {
         assertTrue(again.baseOutdated)
     }
 
+    // Spec 22.2.1 item 2 (plan 8C): a reference from the transcript opens its file, also after a rename, says when the file
+    // changed after the command used it, and says when it is gone.
+    @Test
+    fun aReferenceOpensItsFileAndSaysWhenItChangedOrWent() = runTest {
+        val first = saved(TRAVEL, A)
+
+        model.openReference(TRAVEL, first.revision)
+        assertEquals(first.item, (state.open as OpenPart.Item).summary.id)
+        assertNull(state.message)
+
+        val second = saved(TRAVEL, B, first.item, first.revision)
+        model.openReference(TRAVEL, first.revision)
+        assertEquals(second.revision, (state.open as OpenPart.Item).summary.approved)
+        assertEquals(CustomizationTexts.REFERENCE_CHANGED, state.message)
+
+        val renamed = saved(THIRD, C, first.item, second.revision)
+        model.openReference(TRAVEL, first.revision)
+        assertEquals(renamed.revision, (state.open as OpenPart.Item).summary.approved)
+        assertEquals(THIRD, (state.open as OpenPart.Item).summary.path)
+
+        model.openReference(OTHER, "r9")
+        assertNull(state.open)
+        assertEquals(CustomizationTexts.REFERENCE_GONE, state.message)
+    }
+
     // Spec 22.3.4: "Approve all" approves, each by its own compare and set, what the list showed; a candidate whose base
     // changed needs its own review.
     @Test

@@ -25,6 +25,8 @@ import dev.kestrel.customization.transfer.LeftOutReason
  */
 internal object CustomizationTexts {
     const val CHANGED = "This file changed while you looked at it. Review it again."
+    const val REFERENCE_CHANGED = "This file changed after that command used it. This is its text now."
+    const val REFERENCE_GONE = "That file is no longer in your customizations."
     const val DOES_NOT_FIT = "The always-on instructions would no longer fit in a request. Make them shorter first."
     const val PATH_TAKEN = "Another file has this name already."
     const val BAD_PATH = "An instructions file is instructions/<name>.instructions.md, or instructions/kestrel-instructions.md."

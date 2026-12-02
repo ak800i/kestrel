@@ -43,6 +43,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import dev.kestrel.agent.goal.ItemState
+import dev.kestrel.agent.guidance.GuidanceReference
 import dev.kestrel.app.R
 import dev.kestrel.app.conversation.OwnerCard
 import dev.kestrel.app.conversation.markdown.MarkdownView
@@ -73,7 +74,8 @@ internal const val CARD_BELOW_TAG = "card-below"
 /**
  * What the transcript's items do (plan 8B): expand or collapse a row by its key, copy a block's text, open a link that the
  * owner confirmed, load the page before or after the window, read a live screenshot's bytes, say which items are on the
- * screen ([shown], whose rows' details the cache keeps), and read the wall clock from which a waiting row counts.
+ * screen ([shown], whose rows' details the cache keeps), read the wall clock from which a waiting row counts, and open a
+ * file of the owner's that a run used on the Customizations screen ([openReference]; plan 8C).
  */
 internal class TranscriptActions(
     val toggle: (String) -> Unit,
@@ -84,16 +86,19 @@ internal class TranscriptActions(
     val screenshot: (run: String, call: String) -> ByteArray?,
     val shown: (List<String>) -> Unit,
     val nowWall: () -> Long,
+    val openReference: (GuidanceReference) -> Unit,
 )
 
 /**
  * What a transcript does outside its list (plan 8B): copy a block marked sensitive ([SensitiveClip]), open a web address
- * that the owner confirmed, and read a live screenshot's bytes from the conversation.
+ * that the owner confirmed, read a live screenshot's bytes from the conversation, and open a file of the owner's on the
+ * Customizations screen (plan 8C).
  */
 internal class TranscriptHost(
     val copy: (String) -> Unit,
     val openLink: (String) -> Unit,
     val screenshot: (run: String, call: String) -> ByteArray?,
+    val openReference: (GuidanceReference) -> Unit,
 )
 
 /**
@@ -122,7 +127,7 @@ internal fun TranscriptPane(
         val listed = Modifier.weight(1f).fillMaxWidth()
         val inline = if (open == null) {
             val items = remember(card) { listOfNotNull(card?.let { TranscriptItem.Card(TranscriptItems.cardKey(it), it) }) }
-            val actions = remember(host, nowWall) { TranscriptActions({}, host.copy, host.openLink, {}, {}, host.screenshot, {}, nowWall) }
+            val actions = remember(host, nowWall) { TranscriptActions({}, host.copy, host.openLink, {}, {}, host.screenshot, {}, nowWall, host.openReference) }
             TranscriptList(items, atConversationEnd = true, zone, actions, cardRow, listed)
         } else {
             OpenTranscriptList(open, records, continuedAtWall, endedAtWall, card, live, zone, nowWall, host, cardRow, listed)
@@ -173,6 +178,7 @@ private fun OpenTranscriptList(
             screenshot = host.screenshot,
             shown = { keys -> pageNow?.let { open.cache.show(it.seqs(keys)) } },
             nowWall = nowWall,
+            openReference = host.openReference,
         )
     }
     if (!window.loaded || page == null) {
@@ -336,6 +342,9 @@ private fun Item(
         is TranscriptItem.Chunk -> Text(item.text, inside, fontFamily = if (item.mono) FontFamily.Monospace else null, style = MaterialTheme.typography.bodySmall)
         is TranscriptItem.ModelText -> MarkdownView(item.words.blocks, onLink, inside)
         is TranscriptItem.Detail -> Text(item.text, inside, style = MaterialTheme.typography.labelSmall)
+        is TranscriptItem.Reference -> TextButton(onClick = { actions.openReference(item.reference) }, modifier = inside) {
+            Text(TranscriptWords.reference(item.reference.path), style = MaterialTheme.typography.labelMedium)
+        }
         is TranscriptItem.Screenshot -> ScreenshotView(item, actions.screenshot, inside)
         is TranscriptItem.Footer -> Text(item.text, tagged, style = MaterialTheme.typography.labelSmall)
         is TranscriptItem.Card -> CardSlot(item.card, cardInView(), cardRow, tagged)

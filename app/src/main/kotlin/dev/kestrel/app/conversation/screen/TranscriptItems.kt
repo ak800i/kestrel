@@ -2,6 +2,7 @@ package dev.kestrel.app.conversation.screen
 
 import dev.kestrel.agent.EndReason
 import dev.kestrel.agent.goal.Checklist as GoalChecklist
+import dev.kestrel.agent.guidance.GuidanceReference
 import dev.kestrel.agent.loop.StepResult
 import dev.kestrel.agent.tools.Tools
 import dev.kestrel.agent.transcript.CallStatus
@@ -235,7 +236,10 @@ private class Builder(private val source: TranscriptSource) {
             EventKind.OWNER_LINE -> owner(event, summary)
             EventKind.KESTREL_LINE -> kestrel(event, summary)
             EventKind.RUN_STARTED -> started(event, summary)
-            EventKind.RUN_INPUT -> expandable(event, TranscriptWords.INPUT) { key, out -> input(key, event, out) }
+            EventKind.RUN_INPUT -> expandable(event, TranscriptWords.input(summary.references.size)) { key, out ->
+                input(key, event, out)
+                references(key, summary.references, out)
+            }
             EventKind.MESSAGE_SENT -> expandable(event, TranscriptWords.message(summary.message)) { key, out -> message(key, event, out) }
             EventKind.CALL_DECIDED -> TranscriptWords.decision(summary.decision, summary.answer)?.let { add(TranscriptItem.Decision("${event.seq}", it)) }
             EventKind.REQUEST_SENT, EventKind.RESPONSE_RECEIVED, EventKind.REQUEST_FAILED, EventKind.RESULT_SENT -> {
@@ -243,8 +247,7 @@ private class Builder(private val source: TranscriptSource) {
                 if (step.anchor == event.seq) step(step, event.command)
             }
             EventKind.RUN_ENDED -> if (summary.end == EndReason.INTERRUPTED) add(TranscriptItem.Notice("${event.seq}", TranscriptWords.INTERRUPTED))
-            // Plan 8C: Task 15 draws the owner's instructions that arrived during a run; until then the screen leaves them out.
-            EventKind.GUIDANCE_ARRIVED -> Unit
+            EventKind.GUIDANCE_ARRIVED -> expandable(event, TranscriptWords.arrived(summary.references)) { key, out -> references(key, summary.references, out) }
         }
     }
 
@@ -294,6 +297,12 @@ private class Builder(private val source: TranscriptSource) {
     private fun input(key: String, event: EventSummary, out: MutableList<TranscriptItem>) {
         val input = read(event, "$key/input", out) as? TurnEvent.RunInput ?: return
         for (part in input.parts) block(out, key, "input-${part.kind.wire}", TranscriptWords.part(part.kind), part.text)
+    }
+
+    // Spec 22.2.1 item 2 (plan 8C): the owner's files of an input or of guidance that arrived, each a row that opens it. They
+    // come from the summary, so they show also while the input's details load.
+    private fun references(key: String, references: List<GuidanceReference>, out: MutableList<TranscriptItem>) {
+        references.forEachIndexed { index, reference -> out += TranscriptItem.Reference("$key/reference-$index", reference) }
     }
 
     private fun message(key: String, event: EventSummary, out: MutableList<TranscriptItem>) {

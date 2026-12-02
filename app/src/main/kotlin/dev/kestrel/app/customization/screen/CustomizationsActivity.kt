@@ -21,6 +21,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import dev.kestrel.agent.guidance.GuidanceReference
 import dev.kestrel.app.KestrelApplication
 import dev.kestrel.app.conversation.screen.ScreenGuard
 import kotlinx.coroutines.launch
@@ -55,6 +56,12 @@ class CustomizationsActivity : ComponentActivity() {
                 screen.act { refresh() }
                 screen.shareRequests.collect(::offer)
             }
+        }
+        // A reference that the transcript opened (spec 22.2.1 item 2), once: a recreated screen keeps what the owner opened since.
+        if (savedInstanceState == null) {
+            val path = intent.getStringExtra(EXTRA_PATH)
+            val revision = intent.getStringExtra(EXTRA_REVISION)
+            if (path != null && revision != null) screen.act { openReference(path, revision) }
         }
         val actions = CustomizationsActions(
             back = ::finish,
@@ -95,9 +102,14 @@ class CustomizationsActivity : ComponentActivity() {
 
     companion object {
         private const val ZIP = "application/zip"
+        private const val EXTRA_PATH = "path"
+        private const val EXTRA_REVISION = "revision"
 
-        internal fun open(context: Context) {
-            context.startActivity(Intent(context, CustomizationsActivity::class.java))
+        /** Opens the screen, or with [reference] (plan 8C) the file that a command used; an extra only opens, never changes. */
+        internal fun open(context: Context, reference: GuidanceReference? = null) {
+            val intent = Intent(context, CustomizationsActivity::class.java)
+            reference?.let { intent.putExtra(EXTRA_PATH, it.path).putExtra(EXTRA_REVISION, it.revision) }
+            context.startActivity(intent)
         }
     }
 }

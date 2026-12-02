@@ -24,6 +24,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -32,7 +33,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import dev.kestrel.app.R
+import dev.kestrel.app.conversation.markdown.MarkdownBlocks
+import dev.kestrel.app.conversation.markdown.MarkdownView
 import dev.kestrel.app.conversation.screen.GuardWindow
+import dev.kestrel.customization.format.FrontMatter
 import dev.kestrel.customization.format.Layout
 import dev.kestrel.customization.review.DiffKind
 import dev.kestrel.customization.store.CandidateRef
@@ -66,7 +70,8 @@ internal class CustomizationsActions(
 /**
  * The Customizations screen (spec 22.3.7): "Import" and "Export" above the tabs Instructions and Review (the Memory and
  * Skills tabs arrive with their domains, the folder's line with plan 8D), the open item or candidate over its list, and
- * the last message. A file's text shows as source in a monospace font; Task 15 adds its rendered view. Back over an open
+ * the last message. A file's text shows rendered with plan 8B's renderer, whose links open nothing here, and as source in
+ * a monospace font. Back over an open
  * file returns to the list, as Back over a past conversation does on the conversation screen; its unsaved edit stays.
  */
 @Composable
@@ -143,7 +148,12 @@ private fun ItemPage(open: OpenPart.Item, drafts: Map<DraftKey, Draft>, actions:
     Text(CustomizationTexts.use(item.read), style = MaterialTheme.typography.bodyMedium)
     if (item.private) Text(CustomizationTexts.PRIVATE, style = MaterialTheme.typography.bodySmall)
     val text = open.detail.text
-    if (text == null) Text(CustomizationTexts.NOT_TEXT) else Editor(item.id, item.path, text, item.approved, drafts, actions)
+    if (text == null) {
+        Text(CustomizationTexts.NOT_TEXT)
+    } else {
+        Rendered(text)
+        Editor(item.id, item.path, text, item.approved, drafts, actions)
+    }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         val approved = item.approved
         if (item.canUndo && approved != null) OutlinedButton(onClick = { actions.undo(item.id, approved) }) { Text(stringResource(R.string.customizations_undo)) }
@@ -204,7 +214,7 @@ private fun ReviewList(state: CustomizationsState, actions: CustomizationsAction
 // The file's path is where an approval puts it: its item's path now, which a rename since the import changed.
 @Composable
 private fun CandidatePage(review: CandidateReview, actions: CustomizationsActions) {
-    var source by rememberSaveable(review.candidate.id) { mutableStateOf(false) }
+    var shown by rememberSaveable(review.candidate.id) { mutableStateOf(CandidateView.CHANGES) }
     TextButton(onClick = actions.close) { Text(stringResource(R.string.customizations_all_files)) }
     Text(review.path, style = MaterialTheme.typography.titleSmall, fontFamily = FontFamily.Monospace)
     if (review.path != review.candidate.path) Text(CustomizationTexts.RENAMED, style = MaterialTheme.typography.bodySmall)
@@ -215,13 +225,15 @@ private fun CandidatePage(review: CandidateReview, actions: CustomizationsAction
     if (!review.fits) Text(CustomizationTexts.DOES_NOT_FIT, style = MaterialTheme.typography.bodyMedium)
     if (review.baseOutdated) Text(CustomizationTexts.BASE_OUTDATED, style = MaterialTheme.typography.bodyMedium)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        TextButton(onClick = { source = false }, enabled = source) { Text(stringResource(R.string.customizations_changes)) }
-        TextButton(onClick = { source = true }, enabled = !source) { Text(stringResource(R.string.customizations_source)) }
+        TextButton(onClick = { shown = CandidateView.CHANGES }, enabled = shown != CandidateView.CHANGES) { Text(stringResource(R.string.customizations_changes)) }
+        TextButton(onClick = { shown = CandidateView.RENDERED }, enabled = shown != CandidateView.RENDERED) { Text(stringResource(R.string.customizations_rendered)) }
+        TextButton(onClick = { shown = CandidateView.SOURCE }, enabled = shown != CandidateView.SOURCE) { Text(stringResource(R.string.customizations_source)) }
     }
     val text = review.text
     when {
         text == null -> Text(CustomizationTexts.NOT_TEXT)
-        source -> Text(text, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
+        shown == CandidateView.RENDERED -> Rendered(text)
+        shown == CandidateView.SOURCE -> Text(text, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
         else -> for (line in review.diff) {
             val (mark, color) = when (line.kind) {
                 DiffKind.ADDED -> "+ " to MaterialTheme.colorScheme.primary
@@ -235,6 +247,17 @@ private fun CandidatePage(review: CandidateReview, actions: CustomizationsAction
         Button(onClick = { actions.approve(review.ref) }) { Text(stringResource(R.string.customizations_approve)) }
         OutlinedButton(onClick = { actions.ignore(review.ref) }) { Text(stringResource(R.string.customizations_ignore)) }
     }
+}
+
+// What the review shows of a candidate (spec 22.3.4): its diff against its base, its rendered text or its source.
+private enum class CandidateView { CHANGES, RENDERED, SOURCE }
+
+// Spec 22.3.7 (plan 8C): a file's text without its front matter, rendered by plan 8B's renderer, which draws no image and
+// fetches nothing. A link opens nothing here: the file may have come from an import (spec 22.3.4).
+@Composable
+private fun Rendered(text: String) {
+    val blocks = remember(text) { MarkdownBlocks.parse(FrontMatter.read(text).body) }
+    Card(Modifier.fillMaxWidth()) { MarkdownView(blocks, onLink = {}, modifier = Modifier.padding(12.dp)) }
 }
 
 // Spec 22.3.8: "Delete all customizations" asks once.

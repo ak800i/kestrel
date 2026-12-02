@@ -4,6 +4,7 @@ import dev.kestrel.agent.EndReason
 import dev.kestrel.agent.goal.Checklist
 import dev.kestrel.agent.goal.ChecklistItem
 import dev.kestrel.agent.goal.ItemState
+import dev.kestrel.agent.guidance.GuidanceReference
 import dev.kestrel.agent.transcript.CallStatus
 import dev.kestrel.agent.transcript.CostUnit
 import dev.kestrel.agent.transcript.DecisionAnswer
@@ -106,6 +107,27 @@ class TranscriptItemsTest {
     private fun readable(event: TurnEvent, cut: Int = 0) = EventDetails.Readable(TranscriptEvent.Run(event), cut)
 
     private fun List<TranscriptItem>.rows() = filterIsInstance<TranscriptItem.Row>()
+
+    // Spec 22.2.1 items 2 and 4 (plan 8C): the input's row says how many of the owner's files the run used and lists them
+    // when it is open; guidance that arrived is a row at its place, which lists its files when it is open.
+    @Test
+    fun theInputSaysWhichInstructionsItUsedAndAnArrivalSaysWhoseArrived() {
+        val travel = GuidanceReference("instructions/travel.instructions.md", "r1")
+        val telegram = GuidanceReference("instructions/telegram.instructions.md", "r2")
+        val input = event(EventKind.RUN_INPUT, TurnSummary(references = listOf(travel)))
+        val arrived = event(EventKind.GUIDANCE_ARRIVED, TurnSummary(afterStep = 1, references = listOf(telegram)))
+        val events = listOf(request(), started(), input, sent(1, 1), response(1, listOf("tap")), result(1, 1, "tap"), arrived)
+
+        val closed = items(source(events)).rows()
+        val open = items(source(events, expanded = setOf("${input.seq}", "${arrived.seq}")))
+
+        assertEquals("What the model got first · used 1 instruction", closed.first().text)
+        assertEquals("Your instructions arrived: telegram", closed.last().text)
+        assertEquals(listOf(travel, telegram), open.filterIsInstance<TranscriptItem.Reference>().map { it.reference })
+        assertEquals("travel · instructions/travel.instructions.md", TranscriptWords.reference(travel.path))
+        assertEquals("What the model got first · used 2 instructions", TranscriptWords.input(2))
+        assertEquals(TranscriptWords.INPUT, TranscriptWords.input(0))
+    }
 
     // Spec 22.2.1: a turn's parts in their order: the owner's words, the run's input, its steps, Kestrel's messages to the
     // model and words, a note, the final answer and the footer; every key is unique.

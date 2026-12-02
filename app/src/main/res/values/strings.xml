@@ -409,6 +409,7 @@
     <string name="customizations_review_none">Nothing waits for your review.</string>
     <string name="customizations_changes">Changes</string>
     <string name="customizations_source">Source</string>
+    <string name="customizations_rendered">Rendered</string>
     <string name="customizations_approve">Approve</string>
     <string name="customizations_ignore">Ignore this version</string>
     <string name="customizations_approve_all">Approve all</string>

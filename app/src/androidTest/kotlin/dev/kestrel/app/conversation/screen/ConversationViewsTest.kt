@@ -82,6 +82,7 @@ class ConversationViewsTest {
         screenshot = { _, _ -> null },
         shown = {},
         nowWall = { 0L },
+        openReference = { reference -> done += "reference ${reference.path}" },
     )
 
     private fun text(@StringRes id: Int, vararg args: Any): String = compose.activity.getString(id, *args)
@@ -173,7 +174,7 @@ class ConversationViewsTest {
                 asked++
                 items.value = listOf(edge) + notes(0..199)
             },
-            nearEnd = {}, screenshot = { _, _ -> null }, shown = {}, nowWall = { 0L },
+            nearEnd = {}, screenshot = { _, _ -> null }, shown = {}, nowWall = { 0L }, openReference = {},
         )
         compose.setContent { MaterialTheme { TranscriptList(items.value, atConversationEnd = true, zone, paging, {}, Modifier.fillMaxSize()) } }
         compose.waitForIdle()
@@ -206,6 +207,7 @@ class ConversationViewsTest {
         var asked = 0
         val paging = TranscriptActions(
             toggle = {}, copy = {}, openLink = {}, nearStart = {}, nearEnd = { asked++ }, screenshot = { _, _ -> null }, shown = {}, nowWall = { 0L },
+            openReference = {},
         )
         compose.setContent { MaterialTheme { TranscriptList(items.value, atEnd.value, zone, paging, {}, Modifier.fillMaxSize()) } }
         compose.onNodeWithTag(TRANSCRIPT_TAG).performScrollToIndex(first.lastIndex)

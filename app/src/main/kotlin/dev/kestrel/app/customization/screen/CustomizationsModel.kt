@@ -139,6 +139,24 @@ internal class CustomizationsModel(
         }
     }
 
+    /**
+     * A reference that the transcript opened (spec 22.2.1 item 2; plan 8C): the file that the command used, found by
+     * [revision]'s item, also after a rename, or by [path] once the store let that revision go; with a sentence when its
+     * approved revision is no longer [revision], or when it is gone.
+     */
+    suspend fun openReference(path: String, revision: String) {
+        refresh()
+        val items = mutable.value.view?.items.orEmpty()
+        val item = store.itemOfRevision(revision)?.let { id -> items.firstOrNull { it.id == id } } ?: items.firstOrNull { it.path == path }
+        mutable.update { it.copy(tab = CustomizationsTab.INSTRUCTIONS, open = null) }
+        if (item == null) {
+            say(CustomizationTexts.REFERENCE_GONE)
+            return
+        }
+        openItem(item.id)
+        if (item.approved != revision && mutable.value.open is OpenPart.Item) say(CustomizationTexts.REFERENCE_CHANGED)
+    }
+
     suspend fun openCandidate(id: String) {
         val review = store.review(id)
         if (review == null) {

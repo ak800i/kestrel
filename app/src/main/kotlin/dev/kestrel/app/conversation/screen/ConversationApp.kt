@@ -14,6 +14,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import dev.kestrel.agent.guidance.GuidanceReference
 import dev.kestrel.conversation.model.InputIntent
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -33,6 +34,7 @@ internal fun ConversationApp(
     onSettings: () -> Unit,
     onSetup: () -> Unit,
     onCustomizations: () -> Unit,
+    onReference: (GuidanceReference) -> Unit,
     onShowApp: () -> Unit,
 ) {
     val state by screen.model.state.collectAsState()
@@ -51,6 +53,7 @@ internal fun ConversationApp(
             copy = { text -> SensitiveClip.copy(context, text) },
             openLink = { address -> openInBrowser(context, address) },
             screenshot = { run, call -> screen.screenshot(run, call)?.bytes },
+            openReference = onReference,
         )
     }
 

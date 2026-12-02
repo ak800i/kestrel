@@ -125,7 +125,37 @@ class CustomizationsScreenTest {
         assertEquals(emptyList<String>(), failures)
     }
 
+    // Spec 22.3.7 and 22.3.4 (plan 8C): a reference opens its file rendered and as source, and the review shows a candidate
+    // rendered on its "Rendered".
+    @Test
+    fun aFileShowsRenderedAndAsSourceAndACandidateRendered() {
+        val saved = runBlocking { store.save(OwnEdit(null, TRAVEL, TRIPS, base = null)) } as ChangeResult.Done
+        runBlocking { store.stage("c.zip", listOf(StagedFile(PACKING, PACKING_TEXT.encodeToByteArray()))) }
+        val model = CustomizationsModel(store, ShareCache(shareFolder, System::currentTimeMillis, scope), log)
+        runBlocking { model.openReference(TRAVEL, saved.revision) }
+        compose.setContent {
+            MaterialTheme {
+                val state by model.state.collectAsState()
+                CustomizationsApp(state, actions(model))
+            }
+        }
+
+        compose.onNodeWithText("Trips with Ana").assertIsDisplayed()
+        compose.onNodeWithText(TRIPS).assertExists()
+        compose.onNodeWithText(text(R.string.customizations_all_files)).performClick()
+        compose.onNodeWithText(text(R.string.customizations_review, 1)).performClick()
+        compose.onNodeWithText(PACKING).performClick()
+        compose.waitUntil(5_000) { model.state.value.open is OpenPart.Candidate }
+        compose.onNodeWithText(text(R.string.customizations_rendered)).performClick()
+
+        compose.onNodeWithText("Packing list").assertIsDisplayed()
+        assertEquals(emptyList<String>(), failures)
+    }
+
     private companion object {
+        const val PACKING = "instructions/packing.instructions.md"
+        const val TRIPS = "---\ndescription: Trips.\n---\n# Trips with Ana\n\nBook the train first.\n"
+        const val PACKING_TEXT = "---\ndescription: Packing.\n---\n# Packing list\n\nTake a charger.\n"
         const val TRAVEL = "instructions/travel.instructions.md"
         const val A = "---\ndescription: a\n---\nA\n"
         const val B = "---\ndescription: a\n---\nB\n"

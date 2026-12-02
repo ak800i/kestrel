@@ -44,7 +44,7 @@ class TranscriptPaneTest {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val id = ConversationId("0123456789abcdef0123456789abcdef")
     private val card = OwnerCard(4, "Which one?", listOf(CardChoice.Yes, CardChoice.No), question = 4, kind = QuestionKind.YES_NO)
-    private val host = TranscriptHost(copy = {}, openLink = {}, screenshot = { _, _ -> null })
+    private val host = TranscriptHost(copy = {}, openLink = {}, screenshot = { _, _ -> null }, openReference = {})
 
     @After
     fun end() = scope.cancel()
