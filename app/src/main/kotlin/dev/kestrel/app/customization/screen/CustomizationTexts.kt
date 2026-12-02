@@ -56,10 +56,14 @@ internal object CustomizationTexts {
     const val FILES_STAY = "The files in your folder stay. Delete them in your file manager if you want them gone."
     const val DELETED_ALL = "Kestrel deleted all customizations. $FILES_STAY"
     const val DELETE_ALL_FAILED = "Kestrel could not delete all customizations. Try again."
-    const val NO_FOLDER = "Kestrel keeps your customizations only in its encrypted store. Choose a folder to see and edit them as files."
+    const val NO_FOLDER = "Kestrel has no folder yet."
+    const val NO_FOLDER_WHY = "Kestrel keeps your customizations only in its encrypted store. Choose a folder to see and edit them as files."
     const val CHOOSE_HOW = "Open Documents, make a folder called Kestrel with 'New folder' if it isn't there, open it, and tap 'Use this folder' and 'Allow'."
     const val READABLE = "Other apps that can read your files, such as a sync app, and a computer over USB can read this folder. Kestrel never writes a secret there."
     const val SYNC_APP = "If you choose a folder that a sync app keeps, that app copies the files off the phone by its own rules, not Kestrel's."
+
+    /** "How to choose a folder" (spec 22.4.1 and 22.4.2): what the folder is for, how to choose one, and what it is for others. */
+    val CHOOSING = listOf(NO_FOLDER_WHY, CHOOSE_HOW, READABLE, SYNC_APP)
     const val READY = "Kestrel's folder is ready."
     const val NOT_YET = "Kestrel writes this file into the folder at its next scan."
     const val IN_FILE = "Your folder's file holds this version."

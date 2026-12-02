@@ -428,6 +428,20 @@ class CustomizationsModelTest {
         assertEquals(listOf(IllegalStateException::class), log.failures.map { it::class })
     }
 
+    // Fix round after Task 9, F: where the folder picker opens is resolved as every action is: a failure is logged by its
+    // classes and said, and the picker opens at Documents; a start that resolves is used as it is.
+    @Test
+    fun aPickerStartThatFailsIsLoggedAndOpensAtDocuments() = runTest {
+        assertEquals("Documents/Kestrel", model.pickerStart { "Documents/Kestrel" })
+        assertTrue(log.failures.isEmpty())
+
+        val start = model.pickerStart { throw IllegalStateException("settings") }
+
+        assertEquals("Documents", start)
+        assertEquals(CustomizationTexts.FAILED, model.state.value.message)
+        assertEquals(listOf(IllegalStateException::class), log.failures.map { it::class })
+    }
+
     // Spec 22.4.2 and 22.4.5: the screen shows the folder's state and which file holds each approved revision.
     @Test
     fun aRefreshReadsTheFoldersStatus() = runTest {
@@ -443,9 +457,10 @@ class CustomizationsModelTest {
     }
 
     // Spec 22.4.5, "Deletion", and 22.3.8: a deletion ignores the folder's bytes for its path, and "Delete all customizations"
-    // then ignores every file that is in the folder.
+    // runs through the folder, after the deletion. That Delete all then ignores every file in the folder is the folder's
+    // rule, which FolderSyncTest.deleteAllIgnoresEveryFileThatIsInTheFolderThen checks.
     @Test
-    fun aDeletionIgnoresTheFoldersBytesAndDeleteAllIgnoresItsFiles() = runTest {
+    fun aDeletionIgnoresTheFoldersBytesAndDeleteAllRunsThroughTheFolder() = runTest {
         val done = store.save(OwnEdit(null, TRAVEL, "One.\n", null)) as ChangeResult.Done
         folder.bytes = setOf(Fingerprint.of("Two.\n".encodeToByteArray()))
         model.refresh()

@@ -2,13 +2,18 @@ package dev.kestrel.app.customization.screen
 
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.Density
 import androidx.room.Room
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.kestrel.agent.guidance.CustomizationContext
@@ -97,8 +102,7 @@ class CustomizationsScreenTest {
         compose.onNodeWithText(TRAVEL).performClick()
         compose.waitUntil(5_000) { model.state.value.open is OpenPart.Candidate }
         val meanwhile = runBlocking { store.save(OwnEdit(first.item, TRAVEL, C, base = first.revision)) } as ChangeResult.Done
-        // Kestrel's folder's line above the tabs (plan 8D) leaves the candidate's buttons below the fold.
-        compose.onNodeWithText(text(R.string.customizations_approve)).performScrollTo().performClick()
+        compose.onNodeWithText(text(R.string.customizations_approve)).performClick()
         compose.waitUntil(5_000) { model.state.value.message != null }
 
         compose.onNodeWithText(CustomizationTexts.CHANGED).assertIsDisplayed()
@@ -107,10 +111,10 @@ class CustomizationsScreenTest {
 
         // The screen shows the candidate again against the approved revision now, and "Approve" sends the ref that it
         // shows: a screen that sent the list's staged ref, whose base is the old revision, would be refused again.
-        compose.onNodeWithText(CustomizationTexts.BASE_OUTDATED).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(CustomizationTexts.BASE_OUTDATED).assertIsDisplayed()
         compose.onNodeWithText(text(R.string.customizations_ok)).performClick()
         compose.waitUntil(5_000) { model.state.value.message == null }
-        compose.onNodeWithText(text(R.string.customizations_approve)).performScrollTo().performClick()
+        compose.onNodeWithText(text(R.string.customizations_approve)).performClick()
         compose.waitUntil(5_000) { model.state.value.open == null }
 
         val after = runBlocking { store.view() }
@@ -147,6 +151,33 @@ class CustomizationsScreenTest {
         assertEquals(emptyList<String>(), failures)
     }
 
+    // Plan 8D, the fix round after Task 9, D: with the font at twice its size and no folder chosen, the folder's one line
+    // leaves the room for the list, and the review's "Approve" is on the screen once the page scrolls to it.
+    @Test
+    fun withTheFontAtTwiceItsSizeTheListAndApproveAreReachable() {
+        runBlocking { store.save(OwnEdit(null, TRAVEL, A, base = null)) }
+        runBlocking { store.stage("b.zip", listOf(StagedFile(TRAVEL, B.encodeToByteArray()))) }
+        val model = CustomizationsModel(store, ShareCache(shareFolder, System::currentTimeMillis, scope), log, CustomizationsFolder.NONE)
+        runBlocking { model.refresh() }
+        compose.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = 2f)) {
+                MaterialTheme {
+                    val state by model.state.collectAsState()
+                    CustomizationsApp(state, actions(model))
+                }
+            }
+        }
+
+        compose.onAllNodesWithText(TRAVEL).onFirst().assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.customizations_review, 1)).performClick()
+        compose.onNodeWithText(TRAVEL).performClick()
+        compose.waitUntil(5_000) { model.state.value.open is OpenPart.Candidate }
+        compose.onNodeWithText(text(R.string.customizations_approve)).performScrollTo().assertIsDisplayed().performClick()
+        compose.waitUntil(5_000) { model.state.value.open == null }
+
+        assertEquals(B, runBlocking { store.itemDetail(store.view().items.single().id) }?.text)
+        assertEquals(emptyList<String>(), failures)
+    }
     private companion object {
         const val PACKING = "instructions/packing.instructions.md"
         const val TRIPS = "---\ndescription: Trips.\n---\n# Trips with Ana\n\nBook the train first.\n"

@@ -34,6 +34,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
@@ -285,6 +286,6 @@ private const val MAX_FIELD_LINES = 4
 internal fun ChangesToReview(count: Int, onOpen: () -> Unit) {
     if (count <= 0) return
     TextButton(onClick = onOpen, modifier = Modifier.padding(horizontal = 8.dp)) {
-        Text(if (count == 1) stringResource(R.string.conversation_change_to_review) else stringResource(R.string.conversation_changes_to_review, count))
+        Text(pluralStringResource(R.plurals.conversation_changes_to_review, count, count))
     }
 }

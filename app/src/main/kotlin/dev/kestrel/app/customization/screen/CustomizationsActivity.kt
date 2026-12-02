@@ -2,7 +2,6 @@ package dev.kestrel.app.customization.screen
 
 import android.app.Activity
 import android.content.ClipData
-import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -96,9 +95,9 @@ class CustomizationsActivity : ComponentActivity() {
         }
     }
 
-    // Spec 22.4.1: the picker opens where the extra asks, else at the folder in use, Documents/Kestrel or Documents.
+    // Spec 22.4.1: the picker opens at the folder in use, Documents/Kestrel or Documents.
     private fun chooseFolder() {
-        lifecycleScope.launch { chooseFolderPicker.launch(intent.getStringExtra(EXTRA_START) ?: screen.pickerStart()) }
+        lifecycleScope.launch { chooseFolderPicker.launch(screen.pickerStart()) }
     }
 
     // Spec 22.3.8: a read grant on the one zip for the receiver that the owner picks, and no other.
@@ -116,22 +115,15 @@ class CustomizationsActivity : ComponentActivity() {
         private const val EXTRA_CHOOSE = "choose"
 
         /**
-         * Where the picker opens, below the primary storage: a hint only. The activity is not exported, so only Kestrel's
-         * own code sets it, as its device tests do.
-         */
-        internal const val EXTRA_START = "start"
-
-        /**
          * Opens the screen, or with [reference] (plan 8C) the file that a command used, with [review] its Review tab, and
          * with [choose] the picker of Kestrel's folder (plan 8D); an extra only opens, never changes.
          */
-        internal fun open(context: Context, reference: GuidanceReference? = null, review: Boolean = false, choose: Boolean = false) {
-            val intent = Intent(context, CustomizationsActivity::class.java)
+        internal fun open(activity: Activity, reference: GuidanceReference? = null, review: Boolean = false, choose: Boolean = false) {
+            val intent = Intent(activity, CustomizationsActivity::class.java)
             reference?.let { intent.putExtra(EXTRA_PATH, it.path).putExtra(EXTRA_REVISION, it.revision) }
             if (review) intent.putExtra(EXTRA_REVIEW, true)
             if (choose) intent.putExtra(EXTRA_CHOOSE, true)
-            if (context !is Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            context.startActivity(intent)
+            activity.startActivity(intent)
         }
     }
 }

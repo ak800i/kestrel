@@ -55,11 +55,14 @@ internal class CustomizationsViewModel(private val graph: AppGraph, private val 
 
     /**
      * Where the picker opens (spec 22.4.1): the folder in use, when there is one; else `Documents/Kestrel`, when Kestrel
-     * made it through MediaStore (spike S11); else `Documents`.
+     * made it through MediaStore (spike S11); else `Documents`. Resolved through the model's guarded path, so that a
+     * setting that cannot be read opens the picker at `Documents` and never ends the process.
      */
-    suspend fun pickerStart(): String = withContext(Dispatchers.IO) {
-        graph.settings.get(SettingKeys.CUSTOMIZATION_FOLDER).record?.tree?.root?.substringAfter("primary:", "Documents")
-            ?: if (KestrelFolderSeed.seed(app.contentResolver)) KestrelFolderSeed.FOLDER else "Documents"
+    suspend fun pickerStart(): String = model.pickerStart {
+        withContext(Dispatchers.IO) {
+            graph.settings.get(SettingKeys.CUSTOMIZATION_FOLDER).record?.tree?.root?.substringAfter("primary:", CustomizationsModel.PICKER_FALLBACK)
+                ?: if (KestrelFolderSeed.seed(app.contentResolver)) KestrelFolderSeed.FOLDER else CustomizationsModel.PICKER_FALLBACK
+        }
     }
 
     /** Reads what the owner picked, a zip or a folder ([tree]), and stages its files (spec 22.3.8). */

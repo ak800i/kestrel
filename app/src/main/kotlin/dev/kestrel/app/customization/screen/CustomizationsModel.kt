@@ -134,6 +134,16 @@ internal class CustomizationsModel(
         }
     }
 
+    /**
+     * Where the folder picker opens (spec 22.4.1), as [resolve] answers it: a failure of it is handled as every action's
+     * ([guarded]), and the picker then opens at [PICKER_FALLBACK] (plan 8D, the fix round after Task 9, F).
+     */
+    suspend fun pickerStart(resolve: suspend () -> String): String {
+        var start = PICKER_FALLBACK
+        guarded { start = resolve() }
+        return start
+    }
+
     suspend fun refresh() {
         val view = store.view()
         val status = folder.status()
@@ -390,4 +400,9 @@ internal class CustomizationsModel(
     }
 
     override fun toString(): String = "CustomizationsModel(${mutable.value})"
+
+    companion object {
+        /** Where the folder picker opens when nothing better is known (spec 22.4.1). */
+        const val PICKER_FALLBACK = "Documents"
+    }
 }
