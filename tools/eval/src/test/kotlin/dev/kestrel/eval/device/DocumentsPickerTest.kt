@@ -8,13 +8,20 @@ import org.junit.Test
 
 /** The picker's buttons in a uiautomator dump (main spec 22.9.1; plan 8D), by the ids and labels that spike S11 recorded. */
 class DocumentsPickerTest {
-    private val picker = """<hierarchy><node text="Use this folder" resource-id="com.google.android.documentsui:id/action_menu_select" clickable="true" bounds="[700,2200][1040,2320]" /></hierarchy>"""
+    // The picker and its dialog as spike S11 recorded them on kestrel-api37 (spec 19.1): both buttons are android:id/button1.
+    private val picker = """<hierarchy><node package="com.google.android.documentsui" text="USE THIS FOLDER" resource-id="android:id/button1" clickable="true" bounds="[700,2200][1040,2320]" /></hierarchy>"""
     private val dialog = """<hierarchy><node text="Cancel" resource-id="android:id/button2" clickable="true" bounds="[500,1200][740,1300]" />""" +
         """<node text="Allow" resource-id="android:id/button1" clickable="true" bounds="[760,1200][1000,1300]" /></hierarchy>"""
 
+    // The node with the step's id and its label is tapped at its centre, also when a node with the label alone, such as the
+    // toolbar's action, comes first in the dump.
     @Test
-    fun thePickersButtonIsFoundByItsIdAtItsCentre() {
+    fun theNodeWithTheStepsIdAndLabelWinsOverAnEarlierNodeWithTheLabelAlone() {
+        val both = """<hierarchy><node package="com.google.android.documentsui" text="Use this folder" resource-id="com.google.android.documentsui:id/action_menu_select" """ +
+            """clickable="true" bounds="[900,100][1060,200]" />""" + picker.removePrefix("<hierarchy>")
+
         assertEquals(870 to 2260, DocumentsPicker.centre(picker, DocumentsPicker.Step.USE))
+        assertEquals(870 to 2260, DocumentsPicker.centre(both, DocumentsPicker.Step.USE))
     }
 
     @Test

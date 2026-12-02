@@ -95,8 +95,8 @@ class FakeAdb(
 
     /**
      * Answers a command that matches [pattern] (the newest rule wins) with its output, or null for a failed command: a
-     * shell command, or the arguments of `adb exec-out` after `exec-out`, such as `uiautomator dump /dev/tty`, which
-     * [hostOut] answers when no rule matches.
+     * shell command, or the arguments of `adb exec-out` after `exec-out`, such as `uiautomator dump /dev/tty`, which fails
+     * the same way; [hostOut] answers an `exec-out` that no rule matches.
      */
     fun on(pattern: String, reply: (MatchResult) -> String?) {
         handlers.add(0, Regex(pattern) to reply)
@@ -182,7 +182,9 @@ class FakeAdb(
         return when {
             args == listOf("get-state") -> ShellResult(0, "$state\n", "")
             args == listOf("emu", "avd", "name") -> ShellResult(0, "$consoleName\r\nOK\r\n", "")
-            args.firstOrNull() == "exec-out" -> ShellResult(0, handled(args.drop(1).joinToString(" "))?.let { it.output.orEmpty() } ?: hostOut(args), "")
+            args.firstOrNull() == "exec-out" -> handled(args.drop(1).joinToString(" "))
+                ?.let { rule -> rule.output?.let { ShellResult(0, it, "") } ?: ShellResult(1, "", "the command failed") }
+                ?: ShellResult(0, hostOut(args), "")
             else -> ShellResult(0, hostOut(args), "")
         }
     }

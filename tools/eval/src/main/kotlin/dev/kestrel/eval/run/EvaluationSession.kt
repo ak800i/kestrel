@@ -127,7 +127,6 @@ class EvaluationSession private constructor(
             "Run: scripts\\hook.ps1 customization-eval -Do folder-reserve -Text Documents/KestrelEval/<the session's id>, and only when it " +
                 "answers reserved=yes: adb shell \"rm -rf -- '/sdcard/Documents/KestrelEval/<the session's id>'\", then -Do folder-unreserve with the same -Text"
         private const val APPOPS = "the fixture app's All-files access put back"
-        private val APPOPS_MODE = Regex("MANAGE_EXTERNAL_STORAGE: (\\w+)")
         private val PICK = 30.seconds
         private val POLL = 500.milliseconds
 
@@ -173,7 +172,7 @@ class EvaluationSession private constructor(
             val journal = SeriesJournal(work)
             val sessionFolders = SessionFolders(device, hooks, journal)
             journal.appopsBaseline()?.let { baseline ->
-                device.idempotent(appopsSet(baseline))
+                device.idempotent(FolderWrite.setAllFiles(baseline))
                 journal.clearAppops()
             }
             sessionFolders.clearLeft()
@@ -207,11 +206,10 @@ class EvaluationSession private constructor(
                 }
                 // The fixture app's All-files access: its mode now is recorded before any setup changes it (FolderWrite), and
                 // put back at the session's end, or at the next open when the series dies (review round 3, C3).
-                val baseline = APPOPS_MODE.find(device.read("appops get --uid ${FolderWrite.TESTAPP} MANAGE_EXTERNAL_STORAGE || true").joinToString(" "))
-                    ?.groupValues?.get(1) ?: "default"
+                val baseline = FolderWrite.allFilesMode(device)
                 journal.recordAppops(baseline)
-                restores.push(APPOPS, "Run: adb shell ${appopsSet(baseline)}") {
-                    device.idempotent(appopsSet(baseline))
+                restores.push(APPOPS, "Run: adb shell ${FolderWrite.setAllFiles(baseline)}") {
+                    device.idempotent(FolderWrite.setAllFiles(baseline))
                     journal.clearAppops()
                 }
             }
@@ -270,8 +268,6 @@ class EvaluationSession private constructor(
             if (restores.stopping) throw Stopping("The restores are running because :tools:eval is stopping; the session is being put back.")
             return result
         }
-
-        private fun appopsSet(mode: String): String = "appops set --uid ${FolderWrite.TESTAPP} MANAGE_EXTERNAL_STORAGE $mode"
 
         // The owner's customizations, memory, safety settings and folder (plan 8D: OwnerFolderEvidence's hash, which a build
         // without plan 8D does not answer, so the series refuses to run rather than compare less than it says).

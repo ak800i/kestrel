@@ -1,5 +1,7 @@
 package dev.kestrel.eval.task
 
+import dev.kestrel.eval.device.Device
+import dev.kestrel.eval.device.Dumps
 import dev.kestrel.eval.hook.HookAnswer
 import dev.kestrel.eval.run.EvaluationSession
 import java.security.MessageDigest
@@ -27,13 +29,11 @@ data class FolderWrite(val relative: String, val name: String, val text: String,
         if (via == Via.FILES) {
             // The mode before this run, put back after it; the session recorded the series' own baseline in its journal
             // before any run changed it, and puts that back at its end or at the next open (review round 3, C3).
-            val before = mode(scope)
-            val byHand = "Run: adb shell appops set --uid $TESTAPP MANAGE_EXTERNAL_STORAGE $before"
-            scope.restores.push(ACCESS, byHand) {
-                scope.device.idempotent("appops set --uid $TESTAPP MANAGE_EXTERNAL_STORAGE $before")
-            }
+            val before = allFilesMode(scope.device)
+            val byHand = "Run: adb shell ${setAllFiles(before)}"
+            scope.restores.push(ACCESS, byHand) { scope.device.idempotent(setAllFiles(before)) }
             // Review round 4, I1: through Restores.change, so that no grant is made after a shutdown put the mode back.
-            scope.restores.change(ACCESS, byHand) { scope.device.idempotent("appops set --uid $TESTAPP MANAGE_EXTERNAL_STORAGE allow") }
+            scope.restores.change(ACCESS, byHand) { scope.device.idempotent(setAllFiles("allow")) }
         }
         // The writer's file is the session's folder's, which the session's own restores remove: one of the session's
         // guarded operations (review round 5, 4), which starts only while no shutdown is under way.
@@ -44,15 +44,21 @@ data class FolderWrite(val relative: String, val name: String, val text: String,
         return SetupResult.Ready
     }
 
-    private fun mode(scope: RunScope): String =
-        MODE.find(scope.device.read("appops get --uid $TESTAPP MANAGE_EXTERNAL_STORAGE || true").joinToString(" "))?.groupValues?.get(1) ?: "default"
-
     override fun toString(): String = "FolderWrite($via)"
 
     companion object {
         const val TESTAPP = "dev.kestrel.testapp"
         private const val ACCESS = "the fixture app's All-files access put back"
-        private val MODE = Regex("MANAGE_EXTERNAL_STORAGE: (\\w+)")
+        private const val ALL_FILES = "MANAGE_EXTERNAL_STORAGE"
+
+        /**
+         * The fixture app's All-files access mode on [device], such as `allow`, or `default` when it has none, by the one rule
+         * of an app op's mode ([Dumps.appOpMode]).
+         */
+        fun allFilesMode(device: Device): String = Dumps.appOpMode(device.read("appops get --uid $TESTAPP $ALL_FILES || true"), ALL_FILES)
+
+        /** The device's shell command that sets the fixture app's All-files access to [mode]. */
+        fun setAllFiles(mode: String): String = "appops set --uid $TESTAPP $ALL_FILES $mode"
 
         fun sha256(text: String): String = MessageDigest.getInstance("SHA-256").digest(text.encodeToByteArray()).joinToString("") { "%02x".format(it) }
     }

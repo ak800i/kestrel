@@ -30,6 +30,20 @@ class DeviceTest {
         )
     }
 
+    // The fake's own rule (plan 8D's final fix round): a rule that answers an `adb exec-out` read with null fails it as it
+    // fails a shell command; only a read that no rule answers goes to hostOut.
+    @Test
+    fun theFakesExecOutFailsWhenItsRuleAnswersNull() {
+        adb.hostOut = { "from hostOut" }
+        adb.on("^uiautomator dump /dev/tty$") { null }
+
+        val failed = adb.host(listOf("exec-out", "uiautomator", "dump", "/dev/tty"), 5.seconds)
+        val unanswered = adb.host(listOf("exec-out", "screencap", "-p"), 5.seconds)
+
+        assertEquals(ShellResult(1, "", "the command failed"), failed)
+        assertEquals(ShellResult(0, "from hostOut", ""), unanswered)
+    }
+
     @Test
     fun anInstallIsSyncedToTheDisk() {
         var installedBeforeSync = false

@@ -603,7 +603,7 @@ class EvaluationSessionTest {
         const val GENERATION = "0123456789abcdef"
 
         // The two screens of DocumentsPickerTest: the picker's "Use this folder", and the dialog's "Allow" beside its Cancel.
-        const val PICKER = """<hierarchy><node text="Use this folder" resource-id="com.google.android.documentsui:id/action_menu_select" clickable="true" bounds="[700,2200][1040,2320]" /></hierarchy>"""
+        const val PICKER = """<hierarchy><node package="com.google.android.documentsui" text="USE THIS FOLDER" resource-id="android:id/button1" clickable="true" bounds="[700,2200][1040,2320]" /></hierarchy>"""
         const val DIALOG = """<hierarchy><node text="Cancel" resource-id="android:id/button2" clickable="true" bounds="[500,1200][740,1300]" />""" +
             """<node text="Allow" resource-id="android:id/button1" clickable="true" bounds="[760,1200][1000,1300]" /></hierarchy>"""
     }
