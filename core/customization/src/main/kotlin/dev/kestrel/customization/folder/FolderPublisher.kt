@@ -21,8 +21,9 @@ data class PublishReport(val written: Int = 0, val failed: Int = 0)
  * file holds another version (a file whose bytes no scan could read waits: [Present.Unread]); and Kestrel's README when
  * the folder has none, recorded in the folder's setting ([ReadmeWrite]). Each write is recorded before it starts,
  * by a compare and set on the approved revision ([FolderOperations.startWrite]), then made, then read back: equal bytes
- * complete it; other bytes abandon it as an incomplete copy, which the next publish replaces under a new name; a read-back
- * that fails leaves it open for the next scan to settle.
+ * complete it, and the cursor keeps the read-back as what Kestrel last read of the document; other bytes abandon it as an
+ * incomplete copy, which the next publish replaces under a new name; a read-back that fails leaves it open for the next
+ * scan to settle.
  */
 class FolderPublisher(
     private val port: FolderPort,
@@ -100,6 +101,7 @@ class FolderPublisher(
         }
         if (back is DocumentBytes.Whole && back.bytes.contentEquals(file.bytes)) {
             operations.written(folder, item.id)
+            readBack(created, fingerprint, file.bytes.size)
             return Write.DONE
         }
         val found = (back as? DocumentBytes.Whole)?.bytes ?: ByteArray(0)
@@ -134,16 +136,26 @@ class FolderPublisher(
         } catch (e: FolderFailure) {
             throw e
         } catch (e: IOException) {
-            return Write.FAILED
+            return Write.FAILED.also { recordReadme(ReadmeWrite(created.id, incomplete = true)) }
         }
         return when (FolderReadme.judge(back)) {
             ReadmeBytes.KESTRELS -> Write.DONE.also { recordReadme(null) }
             ReadmeBytes.OWNERS -> Write.SKIPPED.also { recordReadme(null) }
-            ReadmeBytes.INCOMPLETE -> Write.FAILED
+            ReadmeBytes.INCOMPLETE -> Write.FAILED.also { recordReadme(ReadmeWrite(created.id, incomplete = true)) }
         }
     }
 
     private suspend fun recordReadme(write: ReadmeWrite?) = settings.setSetting(settings.setting().copy(readme = write))
+
+    // A read-back that held the written bytes is a read of the document, so the cursor keeps it as a scan keeps its reads
+    // (plan 8D, the fix round after Task 9, D): what holds each item's approved revision is then known at once
+    // (FolderSync.status). The provider's time is not known here, so the next scan reads the document again (spec
+    // 22.4.3: missing metadata never counts as unchanged) and its view replaces this one.
+    private suspend fun readBack(created: Created, fingerprint: String, size: Int) {
+        val cursor = settings.cursor().of(folder)
+        val seen = SeenFile(created.id, size.toLong(), modified = null, fingerprint, ReadOutcome.READ, cursor.scans)
+        settings.setCursor(cursor.copy(files = cursor.files + (created.path to seen)))
+    }
 
     private fun mimeOf(path: String): String = when {
         path.endsWith(".md") -> MARKDOWN

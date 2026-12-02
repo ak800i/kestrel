@@ -28,6 +28,7 @@ import dev.kestrel.app.voice.VoiceTests
 import dev.kestrel.customization.folder.FolderChoice
 import dev.kestrel.customization.folder.FolderState
 import dev.kestrel.customization.folder.FolderSync
+import dev.kestrel.customization.folder.Holding
 import dev.kestrel.customization.store.ChangeResult
 import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.customization.store.OwnEdit
@@ -155,9 +156,9 @@ class CustomizationsFolderTest {
         compose.onNodeWithText(compose.activity.getString(R.string.customizations_choose_folder)).performClick()
         assertTrue("Ready", VoiceTests.waitUntil(30_000) { settings.value.state == FolderState.READY })
         assertTrue("published", VoiceTests.waitUntil(30_000) { folders.shell("cat /sdcard/$path/$PATH 2>/dev/null").contains("Kestrel test lamp.") })
-        // The folder's file holds the approved revision once a scan read it there (FolderSync.status): the next scan, as the
-        // owner's scheduler runs it.
-        runBlocking { sync.sync() }
+        // The write's read-back says that the folder's file holds the approved revision at once, with no scan after it (fix
+        // round after Task 9, D): the status says so once the publish that wrote the file has ended.
+        assertTrue("holds", VoiceTests.waitUntil(30_000) { Holding.InFile in runBlocking { sync.status() }.holdings.values })
         runBlocking { model.refresh() }
         compose.waitUntil(30_000) { shows("Your folder's file holds this version.") }
     }

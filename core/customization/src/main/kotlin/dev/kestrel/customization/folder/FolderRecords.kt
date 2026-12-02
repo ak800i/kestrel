@@ -85,14 +85,15 @@ data class FolderSetting(
 /**
  * Kestrel's write of its README into this record's folder (spec 22.4.4; plan 8D, Task 6's re-check), recorded before the
  * create, as the store records an item's write before it (`FolderOperations.startWrite`), with the document's [id] once
- * the provider made it. Kestrel never writes into a README again and never deletes one (D38): while the record stays, the
- * README is Kestrel's incomplete one as far as it knows, and the screen asks the owner to delete it
- * ([FolderStatus.readmeIncomplete]); the read-back after the write and each later scan settle it by [FolderReadme.judge].
- * toString prints only whether the id is known.
+ * the provider made it. Kestrel never writes into a README again and never deletes one (D38). The read-back after the
+ * write and each later scan settle it by [FolderReadme.judge]; a README that holds a part of Kestrel's text, or one whose
+ * read failed, keeps the record as [incomplete], and only then does the screen ask the owner to delete it
+ * ([FolderStatus.readmeIncomplete]): a write under way, or one that a cancellation cut, is not known to be incomplete
+ * (plan 8D, the fix round after Task 9, C). toString prints only whether the id is known and whether it is incomplete.
  */
 @Serializable
-data class ReadmeWrite(val id: String? = null) {
-    override fun toString(): String = "ReadmeWrite(made=${id != null})"
+data class ReadmeWrite(val id: String? = null, val incomplete: Boolean = false) {
+    override fun toString(): String = "ReadmeWrite(made=${id != null}, incomplete=$incomplete)"
 }
 
 /**

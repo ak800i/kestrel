@@ -143,6 +143,9 @@ class FolderPublishTest {
         runCurrent()
         job.cancelAndJoin()
         val recorded = settings.value.readme
+        // A cut write whose README is whole is not known to be incomplete: no notice until a read says so (fix round after
+        // Task 9, C).
+        assertFalse(sync.status().readmeIncomplete)
         folder.onRead = {}
         val next = sync.sync()
 

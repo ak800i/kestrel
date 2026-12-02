@@ -158,9 +158,9 @@ class FolderScan(private val port: FolderPort) {
         } catch (e: FolderFailure) {
             throw e
         } catch (e: IOException) {
-            return ReadmeWrite(file.entry.id)
+            return ReadmeWrite(file.entry.id, incomplete = true)
         }
-        return ReadmeWrite(file.entry.id).takeIf { FolderReadme.judge(read) == ReadmeBytes.INCOMPLETE }
+        return ReadmeWrite(file.entry.id, incomplete = true).takeIf { FolderReadme.judge(read) == ReadmeBytes.INCOMPLETE }
     }
 
     /**

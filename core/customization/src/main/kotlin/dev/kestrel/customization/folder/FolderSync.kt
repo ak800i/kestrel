@@ -63,8 +63,9 @@ class FolderSync(
         val record = setting.record ?: return FolderStatus(setting.state, unreachable = false, holdings = emptyMap(), notUsed = emptyList(), left = 0, readmeIncomplete = false)
         val cursor = settings.cursor().of(record.id)
         val holdings = store.folder.snapshot(record.id).items.mapNotNull { item -> holding(item, cursor)?.let { item.id to it } }.toMap()
-        // A README write without a document yet is no README of Kestrel's in the folder; the next scan settles it.
-        return FolderStatus(setting.state, setting.health.longFailing(clock()), holdings, cursor.notUsed, cursor.left, setting.readme?.id != null)
+        // Only a README that a read found incomplete shows the notice; a write under way, or one that a cancellation cut,
+        // waits for the read that settles it.
+        return FolderStatus(setting.state, setting.health.longFailing(clock()), holdings, cursor.notUsed, cursor.left, setting.readme?.incomplete == true)
     }
 
     /**
@@ -199,6 +200,7 @@ class FolderSync(
     private fun holding(item: FolderItem, cursor: ScanCursor): Holding? {
         val file = item.file ?: return null
         if (!file.passes) return Holding.StoreOnly
+        // The cursor holds what Kestrel last read of each file: a scan's read, or a write's read-back (FolderPublisher).
         if (cursor.files[item.path]?.fingerprint == item.approvedFingerprint) return Holding.InFile
         val document = item.record?.document
         // Any outstanding document that is not at the item's path is a copy for the owner: Kestrel's copy, or a write at the

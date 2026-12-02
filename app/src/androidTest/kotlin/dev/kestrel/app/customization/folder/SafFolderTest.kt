@@ -99,7 +99,11 @@ class SafFolderTest {
         val copy = store.folder.snapshot(settings.value.record!!.id).items.single().record!!.document!!.name!!
         assertTrue("$names", copy.substringAfterLast('/') in names && copy != "instructions/a.instructions.kestrel.md")
         assertEquals("---\ndescription: a\n---\nOne.\n", folders.shell("cat /sdcard/$path/instructions/a.instructions.md"))
-        assertTrue(settings.scan.files.values.all { it.size != null && it.modified != null })
+        // S11 (3), by the provider's own listing: the cursor also keeps the write's read-back, which knows no time until
+        // the next scan lists the document (fix round after Task 9, D).
+        val port = SafFolder(resolver, settings.value.record!!.tree)
+        val instructions = port.children(null).single { it.directory && it.name == "instructions" }
+        assertTrue((port.children(null) + port.children(instructions.id)).all { it.directory || (it.size != null && it.modifiedMillis != null) })
     }
 
     // Spec 22.3.6 and 22.4.3: more than 500 new files on the real provider: 500 a scan, the rest at the next.

@@ -103,6 +103,20 @@ class FolderSyncTest {
         assertEquals(0, second.staged + second.written)
     }
 
+    // Fix round after Task 9, D: the write's read-back is a read of the file at the item's path, which the cursor keeps, so
+    // the status says that the file holds the approved version right after the sync that published it, before any scan
+    // has listed the file; the next scan reads it again, because the read-back knew no time.
+    @Test
+    fun aFileThatTheSyncJustWroteHoldsItsVersionAtOnce() = runTest {
+        val a = item(A, onDemand("a", "One."))
+
+        sync.sync()
+
+        assertEquals(onDemand("a", "One."), folder.text(A))
+        assertEquals(Holding.InFile, sync.status().holdings[a.item])
+        assertEquals(null, settings.cursor().of(RECORD.id).files.getValue(A).modified)
+    }
+
     // Spec 22.4.5: the screen shows which file holds each item's approved revision, and the files that Kestrel does not use.
     @Test
     fun theStatusNamesWhichFileHoldsEachApprovedRevision() = runTest {
