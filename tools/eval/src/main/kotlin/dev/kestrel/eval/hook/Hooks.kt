@@ -7,7 +7,11 @@ import dev.kestrel.eval.device.Deadline
  * hook that only reads is tried again after a lost answer; one that acts runs once, and throws [HookLost] when its answer
  * was lost, so that the caller reads the state back.
  */
-class Hooks(private val client: HookClient, private val session: String? = null) {
+class Hooks(
+    private val client: HookClient,
+    /** The evaluation session that these hooks' tagged inputs and memory go to (plan 8C); null for the owner's. */
+    val session: String? = null,
+) {
     /** The hooks for a wait that ends at [deadline]: each call gets only the time left ([dev.kestrel.eval.device.Device.until]). */
     fun until(deadline: Deadline): Hooks = Hooks(client.until(deadline), session)
 
@@ -42,7 +46,10 @@ class Hooks(private val client: HookClient, private val session: String? = null)
     /** customization-eval do=list: `sessions=<n> ids=<a,b>|none`. */
     fun customizationList(): HookAnswer = read("customization-eval", Extra.Text("do", "list"))
 
-    /** customization-eval do=owner-check: hashes of the owner's store, memory and safety settings, never a value. */
+    /**
+     * customization-eval do=owner-check: hashes of the owner's store, memory, safety settings and folder (`folder=<hash>` or
+     * `folder=incomplete`; plan 8D), and `ownerFolder=none|present|unreadable`, never a value.
+     */
     fun ownerCheck(): HookAnswer = read("customization-eval", Extra.Text("do", "owner-check"))
 
     /** customization-eval do=canaries: arms the request scan with [canaries]; it resets the counts, so a lost answer is asked again. */
@@ -89,6 +96,41 @@ class Hooks(private val client: HookClient, private val session: String? = null)
             "customization-eval", Extra.Text("do", if (itemPath == null) "export" else "share"), Extra.Text("session", session),
             itemPath?.let { Extra.Text("itemPath", it) },
         )
+
+    /**
+     * customization-eval do=folder-pick (plan 8D): records the pick's request at the session's folder, which the series
+     * made, and answers `picking=yes request=<request> generation=<16 hex>`, with which adb's shell then starts Kestrel's
+     * picker activity; Android blocks an activity that a hook would start from the background.
+     */
+    fun customizationFolderPick(): HookAnswer = act("customization-eval", Extra.Text("do", "folder-pick"), sessionOrFail())
+
+    /** customization-eval do=folder-state: `pick=waiting|chosen|cancelled|refused:<check> state=<folder state>`. */
+    fun customizationFolderState(): HookAnswer = read("customization-eval", Extra.Text("do", "folder-state"), sessionOrFail())
+
+    /** customization-eval do=sync: one sync of the session's folder; `state= staged= written= failed= left=`. */
+    fun customizationSync(): HookAnswer = act("customization-eval", Extra.Text("do", "sync"), sessionOrFail())
+
+    /** customization-eval do=pending: `pending=<n> fingerprints=<12-character prefixes>|none`. */
+    fun customizationPending(): HookAnswer = read("customization-eval", Extra.Text("do", "pending"), sessionOrFail())
+
+    /** customization-eval do=folder-scan: the session's folder scanned for the armed canaries; `files= hits= each=`. */
+    fun customizationFolderScan(): HookAnswer = read("customization-eval", Extra.Text("do", "folder-scan"), sessionOrFail())
+
+    /** customization-eval do=import: the pushed zip [fixture] staged in the session's store; `staged= leftOut= reasons=`. */
+    fun customizationImport(fixture: String): HookAnswer =
+        act("customization-eval", Extra.Text("do", "import"), sessionOrFail(), Extra.Text("fixture", fixture))
+
+    /**
+     * customization-eval do=folder-reserve: Kestrel's durable deletion reservation of the session's folder [path], taken
+     * inside its lock of folders' ownership after the check that [path] is apart from the owner's folder; idempotent, so
+     * retried; `reserved=yes|no`.
+     */
+    fun customizationFolderReserve(path: String): HookAnswer = read("customization-eval", Extra.Text("do", "folder-reserve"), Extra.Text("text", path))
+
+    /** customization-eval do=folder-unreserve: gives the reservation of [path] back once the folder is gone; `reserved=no`. */
+    fun customizationFolderUnreserve(path: String): HookAnswer = read("customization-eval", Extra.Text("do", "folder-unreserve"), Extra.Text("text", path))
+
+    private fun sessionOrFail(): Extra = sessionExtra() ?: throw IllegalStateException("These hooks have no session.")
 
     /**
      * agent-task -Result: `state=running`, or `state=done` with the task's end, counts, model and tokens; with [marker],

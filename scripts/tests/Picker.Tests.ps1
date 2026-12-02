@@ -32,3 +32,20 @@ Describe 'Get-PickerTap' {
         Get-PickerTap -Dump $dialogDump -Step Use | Should -BeNullOrEmpty
     }
 }
+
+Describe 'Get-PickerPackage and Test-PickerClosed' {
+    # Plan 8D, Task 10's device run: Back first goes up one folder in the picker, so a cancel knows the picker by the
+    # package of its "Use this folder" and presses Back until a whole dump shows no node of that package.
+    It 'know the picker by its package until a whole dump shows it gone, and take a failed dump for no proof' {
+        $shown = '<hierarchy><node package="com.google.android.documentsui" text="USE THIS FOLDER" resource-id="android:id/button1" bounds="[37,2211][1043,2337]" /></hierarchy>'
+        $launcher = '<hierarchy><node package="com.google.android.apps.nexuslauncher" text="" resource-id="" bounds="[0,0][1080,2400]" /></hierarchy>'
+
+        $package = Get-PickerPackage -Dump $shown
+
+        $package | Should -Be 'com.google.android.documentsui'
+        Get-PickerPackage -Dump $launcher | Should -BeNullOrEmpty
+        Test-PickerClosed -Dump $shown -Package $package | Should -BeFalse
+        Test-PickerClosed -Dump $launcher -Package $package | Should -BeTrue
+        Test-PickerClosed -Dump 'ERROR: could not get idle state.' -Package $package | Should -BeFalse
+    }
+}

@@ -32,7 +32,10 @@ class FakeAdb(
 
     private class Slowness(val clock: FakeClock, val latency: Duration, val only: (String) -> Boolean)
 
-    /** The output of a host command other than `get-state` and `emu avd name`, such as `exec-out uiautomator dump /dev/tty`. */
+    /**
+     * The output of a host command other than `get-state` and `emu avd name`, such as `exec-out uiautomator dump /dev/tty`
+     * when no rule of [on] answers it.
+     */
     var hostOut: (List<String>) -> String = { "" }
     val settings = mutableMapOf<String, String>()
 
@@ -90,7 +93,11 @@ class FakeAdb(
     private val lost = mutableListOf<Regex>()
     private val dying = mutableListOf<Regex>()
 
-    /** Answers a command that matches [pattern] (the newest rule wins) with its output, or null for a failed command. */
+    /**
+     * Answers a command that matches [pattern] (the newest rule wins) with its output, or null for a failed command: a
+     * shell command, or the arguments of `adb exec-out` after `exec-out`, such as `uiautomator dump /dev/tty`, which
+     * [hostOut] answers when no rule matches.
+     */
     fun on(pattern: String, reply: (MatchResult) -> String?) {
         handlers.add(0, Regex(pattern) to reply)
     }
@@ -175,6 +182,7 @@ class FakeAdb(
         return when {
             args == listOf("get-state") -> ShellResult(0, "$state\n", "")
             args == listOf("emu", "avd", "name") -> ShellResult(0, "$consoleName\r\nOK\r\n", "")
+            args.firstOrNull() == "exec-out" -> ShellResult(0, handled(args.drop(1).joinToString(" "))?.let { it.output.orEmpty() } ?: hostOut(args), "")
             else -> ShellResult(0, hostOut(args), "")
         }
     }
@@ -213,11 +221,19 @@ class FakeAdb(
         handler.addLast { writeFontScale(scale) }
     }
 
-    private fun answer(command: String): String? {
+    // The answer of the newest rule that matches [command], or null when none does; a rule's own answer may be null.
+    private fun handled(command: String): Handled? {
         for ((regex, reply) in handlers) {
             val match = regex.find(command) ?: continue
-            return reply(match)
+            return Handled(reply(match))
         }
+        return null
+    }
+
+    private class Handled(val output: String?)
+
+    private fun answer(command: String): String? {
+        handled(command)?.let { return it.output }
         GETPROP.matchEntire(command)?.let { return props[it.groupValues[1]].orEmpty() }
         if (command == "wm density") return "Physical density: 420" + (density?.let { "\nOverride density: $it" } ?: "")
         WM_DENSITY.matchEntire(command)?.let { match ->
@@ -295,12 +311,21 @@ class FakeAdb(
         "list" -> "sessions=0 ids=none"
         "open" -> "session=$EVALUATION_SESSION fixture=${extras["fixture"]} approved=${if (extras["fixture"] == "none") 0 else fixtureFiles}"
         "close" -> "closed=yes"
-        "owner-check" -> "store=0 memory=0 settings=0"
+        "owner-check" -> "store=0 memory=0 settings=0 folder=0 ownerFolder=none"
         "owner-canaries" -> "present=4"
         "owner-lease" -> "renewed=yes"
         "routine-match" -> "match=${if (extras["session"] == null) "yes" else "no"}"
         "clear-canaries" -> "removed=0 left=0"
         "scan" -> evaluationScan
+        // Plan 8D: a session's folder, picked through Kestrel's picker activity, ready, and empty.
+        "folder-pick" -> "picking=yes request=session:${extras["session"]} generation=$PICK_GENERATION"
+        "folder-state" -> "pick=chosen state=ready"
+        "sync" -> "state=ready staged=0 written=0 failed=0 left=0"
+        "pending" -> "pending=0 fingerprints=none"
+        "folder-scan" -> "files=0 hits=0 each=none"
+        "import" -> "staged=0 leftOut=0 reasons=none"
+        "folder-reserve" -> "reserved=yes"
+        "folder-unreserve" -> "reserved=no"
         else -> error("customization-eval has no default answer for do=${extras["do"]}")
     }
 
@@ -310,6 +335,9 @@ class FakeAdb(
 
         /** conversation-control do=delete-typed's answer when none of the hooks' own conversations is left (plan 7F). */
         const val NOTHING_DELETED = "deleted=0 open=0 failed=0"
+
+        /** The generation of a pick's request that customization-eval do=folder-pick answers by default (plan 8D). */
+        const val PICK_GENERATION = "0123456789abcdef"
 
         /** The session that customization-eval do=open answers by default (plan 8C). */
         const val EVALUATION_SESSION = "fedcba9876543210fedcba9876543210"
