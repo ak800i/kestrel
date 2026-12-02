@@ -95,6 +95,7 @@ class SessionStore private constructor(private val context: Context, val session
     }
 
     override fun toString(): String = "SessionStore(session=$session)"
+
     companion object {
         private const val PREFIX = "eval-"
         private const val SUFFIX = ".db"

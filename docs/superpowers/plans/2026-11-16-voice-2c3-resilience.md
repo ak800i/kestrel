@@ -2728,4 +2728,3 @@ git commit -m "fix(app): check a session's events on the controller's thread, as
 - No test compares an exception instance that crossed a coroutine boundary: `BoostWordSourceTest` compares the description and the class (review 2, I1). `SetupChecklistTest.aModelCheckThatFailsIsReportedAndSaysSo` still compares the instance, because `checkModelFiles` calls the check directly in the same coroutine, with no `withContext` or other resumption in between, so the error is never copied.
 - Every device command checks the emulator in the same command, and each task stops Gradle before its commit (the review's M3 and M7). "Before you start" asks for `git status --short` before each task, so that no commit takes changes that are not its own (M8).
 - `ListeningTexts`' KDoc names plan 2C-4 instead of 2C-3, after the split.
-

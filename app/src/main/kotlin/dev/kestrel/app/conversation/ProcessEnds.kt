@@ -12,4 +12,3 @@ import dev.kestrel.conversation.model.ProcessEnd
  */
 internal fun processEndOf(record: ExitRecord?): ProcessEnd =
     record?.takeIf { it.reason == ExitReason.OWNER_STOPPED }?.let { ProcessEnd.OwnerStopped(it.timestamp) } ?: ProcessEnd.Other
-

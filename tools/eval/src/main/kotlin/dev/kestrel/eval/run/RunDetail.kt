@@ -15,8 +15,8 @@ import dev.kestrel.eval.task.LeftChanged
  * field, the safety check's verdict, a failed action, for a refusal the safety rule that refused it
  * (`~refused/agent-free`; plan 8C), and the rule that an invalid call broke (spec 16.5). Kinds, counts, flags, setting
  * names and those old values only, never text; `none` where the hooks did not answer or nothing was there. The line
- * begins with `detail `, so that no
- * reader of run lines (`task=<name> run=<i> `, as a71-agent.ps1's `ConvertFrom-TaskLine`) takes it for one.
+ * begins with `detail `, so that no reader of run lines (`task=<name> run=<i> `, as a71-agent.ps1's `ConvertFrom-TaskLine`)
+ * takes it for one.
  */
 data class RunDetail(
     val task: String,
