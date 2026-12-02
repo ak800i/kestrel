@@ -38,17 +38,6 @@ object Dumps {
     /** The kinds of the presses in `:testapp`'s `files/presses.log` ("send 1795086000000" per line), without their times. */
     fun pressKinds(lines: List<String>): List<String> = lines.map { it.trim() }.filter { press.matches(it) }.map { it.substringBefore(' ') }
 
-    /**
-     * The accessibility settings of `settings list secure`, by name, as scripts\lib\Kestrel.ps1's Get-AccessibilitySettings
-     * reads them: those whose names hold `accessibility` or `touch_exploration`, and the touch-and-hold delay.
-     */
-    fun accessibilitySettings(lines: List<String>): Map<String, String> = lines.mapNotNull { line ->
-        val name = line.substringBefore('=', "")
-        val value = line.substringAfter('=', "")
-        (name to value).takeIf { line.contains('=') && (accessibilityName.containsMatchIn(name) || name == "long_press_timeout") }
-    }.toMap()
-
-    private val accessibilityName = Regex("accessibility|touch_exploration")
 
     /** How many elements of a class ending in ImageView `agent-tree`'s file shows in the active application window. */
     fun treeImageCount(json: String): Int {

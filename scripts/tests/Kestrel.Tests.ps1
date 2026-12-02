@@ -197,6 +197,39 @@ Describe 'The settings helpers' {
     }
 
     Context 'Restore-AccessibilitySettings' {
+        # Plan 8C: :tools:eval saves and puts back the settings through scripts\accessibility-settings.ps1, by this rule.
+        It 'puts back the changed settings that Save-AccessibilitySettingsFile saved to a file, the list of services first' {
+            $reader = 'com.example.reader/com.example.reader.ReaderService'
+            Set-FakeDevice -Settings ([ordered]@{
+                accessibility_button_targets   = $reader
+                accessibility_enabled          = '1'
+                enabled_accessibility_services = $reader
+                long_press_timeout             = '400'
+            })
+            $file = Join-Path $TestDrive 'accessibility.json'
+            Save-AccessibilitySettingsFile -Serial emulator-5554 -Path $file
+            Set-FakeDevice -Settings ([ordered]@{
+                accessibility_button_targets   = ''
+                accessibility_enabled          = '0'
+                accessibility_qs_targets       = $reader
+                enabled_accessibility_services = 'null'
+                long_press_timeout             = '1500'
+            })
+
+            $saved = Read-AccessibilitySettingsFile -Path $file
+            Restore-AccessibilitySettings -Serial emulator-5554 -Saved $saved | Should -BeExactly $true
+
+            @($saved.Keys) | Should -BeExactly @('accessibility_button_targets', 'accessibility_enabled', 'enabled_accessibility_services', 'long_press_timeout')
+            $device = Get-FakeDevice
+            $device.settings.enabled_accessibility_services | Should -BeExactly $reader
+            $device.settings.accessibility_button_targets | Should -BeExactly $reader
+            $device.settings.accessibility_enabled | Should -BeExactly '1'
+            $device.settings.long_press_timeout | Should -BeExactly '400'
+            $device.settings.PSObject.Properties.Name | Should -Not -Contain 'accessibility_qs_targets'
+            $written = @($device.calls | Where-Object { $_ -match '^settings (put|delete) ' } | ForEach-Object { ($_ -split ' ')[3] })
+            $written[0] | Should -BeExactly 'enabled_accessibility_services'
+        }
+
         It 'writes back only the changed settings, the list of services first, and returns $true' {
             $reader = 'com.example.reader/com.example.reader.ReaderService'
             $kestrel = 'dev.kestrel/dev.kestrel.app.KestrelAccessibilityService'

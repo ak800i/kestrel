@@ -52,15 +52,30 @@ class DeviceFixturePush(private val device: Device) : FixturePush {
  * the scan could not keep its counts, before the clear disarms it; the canaries' removal by `clear-canaries`; and the
  * comparison of the owner's hashes with those before the series, which no run may change. The canaries' set and the
  * session's open are [Restores.change]s, so that Ctrl+C during either waits for it, and its restore runs after it.
+ *
+ * The canaries hold a lease, which Kestrel ends an hour after its last renewal by taking them out, so that a series that
+ * never comes back leaves none behind (review N1 of the re-check of plan 8C's Task 12); the series renews it before each
+ * run ([renew]).
  */
 class EvaluationSession private constructor(
     private val base: Hooks,
     private val restores: Restores,
     private val mark: Int,
+    private val token: String,
     val session: String,
     val fixture: String,
 ) {
     val hooks: Hooks = base.inSession(session)
+
+    /**
+     * Renews the lease of the owner's canaries; a lease that ran out stops the series with a [Refusal], because Kestrel
+     * took the canaries out and the series' rounds since prove nothing.
+     */
+    fun renew() {
+        if (base.renewOwnerCanaries(token)["renewed"] != "yes") {
+            throw Refusal("The owner's canaries' lease ran out, so Kestrel took them out of his memory: the series proves nothing.")
+        }
+    }
 
     /**
      * Ends the series' session by its restores, reports each one that failed with what to do by hand, and stops the series
@@ -143,7 +158,7 @@ class EvaluationSession private constructor(
             if (hooks.routineMatch(OWNER_ROUTINE)["match"] != "yes" || hooks.routineMatch(OWNER_ROUTINE, session)["match"] != "no") {
                 throw Refusal("The owner's canary routine does not match only in his memory.")
             }
-            return EvaluationSession(hooks, restores, mark, session, fixture)
+            return EvaluationSession(hooks, restores, mark, token, session, fixture)
         }
 
         private fun ownerHashes(hooks: Hooks): String = hooks.ownerCheck().let { "${it["store"]} ${it["memory"]} ${it["settings"]}" }

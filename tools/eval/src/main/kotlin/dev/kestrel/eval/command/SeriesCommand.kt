@@ -178,7 +178,7 @@ class SeriesCommand(
             }
             val evaluation = session.evaluation(fixture)
             session.console.line("customizations=$fixture")
-            val runner = session.runner(RunOptions(live), writer, evaluation.hooks)
+            val runner = session.runner(RunOptions(live), writer, evaluation)
             var failures = 0
             var model = resumed?.folder?.models?.singleOrNull()
             for ((task, first) in todo.map { byName.getValue(it.first) to it.second }) {

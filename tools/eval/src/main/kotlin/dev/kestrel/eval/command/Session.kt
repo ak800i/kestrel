@@ -12,6 +12,7 @@ import dev.kestrel.eval.run.Console
 import dev.kestrel.eval.run.ConversationGuard
 import dev.kestrel.eval.run.DeviceFixturePush
 import dev.kestrel.eval.run.EvaluationSession
+import dev.kestrel.eval.run.HostScripts
 import dev.kestrel.eval.run.Installer
 import dev.kestrel.eval.run.LineWriter
 import dev.kestrel.eval.run.LiveGate
@@ -20,6 +21,7 @@ import dev.kestrel.eval.run.Preflight
 import dev.kestrel.eval.run.PrintConsole
 import dev.kestrel.eval.run.Restores
 import dev.kestrel.eval.run.RunOptions
+import dev.kestrel.eval.run.ScriptAccessibilitySettings
 import dev.kestrel.eval.run.Runner
 import dev.kestrel.eval.run.ScriptCheck
 import dev.kestrel.eval.run.ScriptInstaller
@@ -39,6 +41,7 @@ class Session(private val environment: Environment, serial: String) {
     val device: Device = environment.adb(serial).let { adb -> Device(adb, DeviceGuard(environment.clock).accept(adb), environment.clock) }
     val hooks = Hooks(HookClient(device))
     val work: Path = environment.root.resolve("build").resolve("eval").resolve(serial)
+    val accessibility = ScriptAccessibilitySettings(HostScripts(environment.root, environment.processes), device.serial, work, console)
 
     // The series' guard of Kestrel's conversation: its runs tell it their commands, and the preflight's cleanup reads them.
     val conversations = ConversationGuard(hooks, environment.clock)
@@ -62,9 +65,12 @@ class Session(private val environment: Environment, serial: String) {
     fun evaluation(fixture: String, mode: String? = null, agentFree: List<String> = emptyList()): EvaluationSession =
         EvaluationSession.open(hooks, restores, console, DeviceFixturePush(device), environment.root, work, fixture, mode, agentFree)
 
-    /** The runner of the series, whose commands and memory aliases go through [hooks], the session's. */
-    fun runner(options: RunOptions, writer: LineWriter, hooks: Hooks): Runner =
-        Runner(device, hooks, restores, environment.clock, console, config, work, writer, options, preflight::waitListening, conversations)
+    /**
+     * The runner of the series, whose commands and memory aliases go through [evaluation]'s hooks, and which renews the
+     * lease of the owner's canaries before each run.
+     */
+    fun runner(options: RunOptions, writer: LineWriter, evaluation: EvaluationSession): Runner =
+        Runner(device, evaluation.hooks, restores, environment.clock, console, config, work, writer, options, preflight::waitListening, conversations, evaluation::renew, accessibility)
 
     /**
      * Runs [body], then the restores, then on kestrel-api37 the check of its accounts and profile. When the body threw, a

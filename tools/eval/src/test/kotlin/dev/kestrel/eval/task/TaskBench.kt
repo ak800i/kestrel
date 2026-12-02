@@ -54,7 +54,7 @@ class TaskBench(kind: DeviceKind = DeviceKind.EMULATOR, config: LocalConfig = Lo
     fun run(task: Task): RunLine {
         val runner = Runner(
             run.device, run.hooks, run.restores, run.clock, run.console, run.scope.config, run.scope.work, LineWriter(run.console, null),
-            RunOptions(live), {}, ConversationGuard(run.hooks, run.clock), Markers(),
+            RunOptions(live), {}, ConversationGuard(run.hooks, run.clock), {}, run.accessibility, Markers(),
         )
         return runner.run(task, if (live) null else DryScripts.of(task.dryRun!!.scripts), 1, "maple heron")
     }

@@ -5,6 +5,7 @@ import dev.kestrel.eval.config.Redactions
 import dev.kestrel.eval.device.DeviceChanged
 import dev.kestrel.eval.device.DeviceKind
 import dev.kestrel.eval.device.FakeAdb
+import dev.kestrel.eval.device.Refusal
 import dev.kestrel.eval.hook.HookAnswer
 import dev.kestrel.eval.task.Answers
 import dev.kestrel.eval.task.AtLimit
@@ -42,6 +43,8 @@ class RunnerTest {
     private val writer = LineWriter(run.console, null)
     private var tagNumber = 0
     private var listening: () -> Unit = {}
+    private var leases = 0
+    private var lease: () -> Unit = { leases++ }
     private val done = "state=done end=FINISHED steps=3 workMs=9000 credits=0.00 confirmed=0 unconfirmed=0 shareItems=0 beforeTestMode=0 " +
         "model=scripted in=10 out=2 cacheRead=0 cacheWrite=0"
 
@@ -51,7 +54,7 @@ class RunnerTest {
         conversations: ConversationGuard = ConversationGuard(run.hooks, run.clock),
     ) = Runner(
         run.device, run.hooks, restores, run.clock, run.console, run.scope.config, run.scope.work, writer, RunOptions(live),
-        { listening() }, conversations, Markers(Random(1)), { "t${++tagNumber}" },
+        { listening() }, conversations, { lease() }, run.accessibility, Markers(Random(1)), { "t${++tagNumber}" },
     )
 
     private fun task(
@@ -608,6 +611,29 @@ class RunnerTest {
         assertEquals(listOf("1 fail setup", "2 pass ok"), writer.lines.map { "${it.run} ${it.result.wire} ${it.reason.wire}" })
         assertEquals(listOf("Kestrel, turn on hotspot"), run.adb.hookCalls("VOICE").map { it["text"] })
         assertTrue(run.console.warnings.single().startsWith("Task stand-in-hotspot, run 1: the setup failed (error: the script is refused (InvalidScript): Reply 2"))
+    }
+
+    // Review N1 of the re-check of plan 8C's Task 12: each run first renews the lease of the owner's canaries, and a lease
+    // that ran out stops the runs before the next run's command, with that run and those after it stopped.
+    @Test
+    fun eachRunRenewsTheOwnersCanariesLeaseFirst() {
+        run.adb.hook("AGENT_TASK") { done }
+
+        assertEquals(0, runner().runAll(task(), DryScripts("[]"), 2))
+
+        assertEquals(2, leases)
+        assertEquals(2, run.adb.hookCalls("VOICE").size)
+    }
+
+    @Test
+    fun aLeaseThatRanOutStopsTheRunsBeforeTheNextCommand() {
+        run.adb.hook("AGENT_TASK") { done }
+        lease = { if (++leases == 2) throw Refusal("the lease ran out") }
+
+        assertThrows(Refusal::class.java) { runner().runAll(task(), DryScripts("[]"), 3) }
+
+        assertEquals(1, run.adb.hookCalls("VOICE").size)
+        assertEquals(listOf("1 pass ok", "2 fail stopped", "3 fail stopped"), writer.lines.map { "${it.run} ${it.result.wire} ${it.reason.wire}" })
     }
 
     // Plan 7G: the owner's conversation, open past its quiet time before a run, stops the runs (OwnerBusy). The run under way

@@ -63,6 +63,13 @@ class Hooks(private val client: HookClient, private val session: String? = null)
     fun ownerCanaries(token: String): HookAnswer = read("customization-eval", Extra.Text("do", "owner-canaries"), Extra.Text("text", token))
 
     /**
+     * customization-eval do=owner-lease (spec 18.8; review N1 of the re-check of plan 8C's Task 12): renews the lease of
+     * the owner's canaries with [token], without which Kestrel takes them out an hour after the last renewal; `renewed=yes`,
+     * or `renewed=no` when their lease ran out. It is idempotent, so a lost answer is asked again.
+     */
+    fun renewOwnerCanaries(token: String): HookAnswer = read("customization-eval", Extra.Text("do", "owner-lease"), Extra.Text("text", token))
+
+    /**
      * customization-eval do=clear-canaries (spec 18.8; review I4 of plan 8C's Task 12): takes every canary out of the
      * owner's memory by its fixed shape, whatever its token, and disarms the owner's scan; `removed=<n> left=<n>`. It needs
      * no token, so a series clears what an interrupted one left, and it is idempotent.

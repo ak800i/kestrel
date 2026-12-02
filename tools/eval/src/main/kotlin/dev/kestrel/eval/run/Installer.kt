@@ -10,14 +10,13 @@ import kotlin.time.Duration.Companion.minutes
  * sub-project 6): Kestrel's debug build, or `:testapp` with `-TestApp`. install.ps1 runs Gradle, so the daemon is
  * stopped afterwards with `scripts\gradle.ps1 --stop`, as AGENTS.md asks.
  */
-class Installer(private val root: Path, private val processes: Processes) {
+class Installer(root: Path, processes: Processes) {
+    private val scripts = HostScripts(root, processes)
+
     fun install(serial: String, testApp: Boolean) {
         val arguments = listOf("-Serial", serial) + if (testApp) listOf("-TestApp") else emptyList()
-        val result = processes.run(powershell("install.ps1") + arguments, 30.minutes)
-        processes.run(powershell("gradle.ps1") + "--stop", 5.minutes)
+        val result = scripts.run("install.ps1", arguments, 30.minutes)
+        scripts.run("gradle.ps1", listOf("--stop"), 5.minutes)
         if (result.exitCode != 0) throw Refusal("scripts\\install.ps1 ${arguments.joinToString(" ")} failed with exit code ${result.exitCode}.")
     }
-
-    private fun powershell(script: String): List<String> =
-        listOf("powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", root.resolve("scripts").resolve(script).toString())
 }

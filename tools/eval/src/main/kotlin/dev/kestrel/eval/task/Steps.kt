@@ -6,6 +6,7 @@ import dev.kestrel.eval.device.Deadline
 import dev.kestrel.eval.device.Device
 import dev.kestrel.eval.hook.HookAnswer
 import dev.kestrel.eval.hook.Hooks
+import dev.kestrel.eval.run.AccessibilitySettings
 import dev.kestrel.eval.run.Asked
 import dev.kestrel.eval.run.Console
 import dev.kestrel.eval.run.ConversationGuard
@@ -58,7 +59,10 @@ value class Request(val text: String) {
     fun fill(values: RunValues): String = values.fill(text)
 }
 
-/** What one run's steps work with: the device, its hooks, the run's restores, the clock, the console and its values. */
+/**
+ * What one run's steps work with: the device, its hooks, the run's restores, the clock, the console, its values, and the
+ * device's accessibility settings by the scripts' one rule.
+ */
 class RunScope(
     val device: Device,
     val hooks: Hooks,
@@ -71,6 +75,8 @@ class RunScope(
     val values: RunValues,
     /** The series' guard of Kestrel's conversation, which a turn uses to close the open one ([ConversationGuard.close]). */
     val conversations: ConversationGuard,
+    /** The device's accessibility settings, saved and put back by the one rule of every script ([AccessibilitySettings]). */
+    val accessibility: AccessibilitySettings,
     /** What a setup read for the run's checks, such as the Wi-Fi page's activity or the alarms before the run. */
     val notes: MutableMap<String, String> = mutableMapOf(),
     /** The settings that a restore found changed by the run and put back, which the run's detail line names (T6). */
@@ -93,7 +99,8 @@ class RunScope(
      * now, so that a check reads through it as through the run's scope and no read outlives the wait.
      */
     fun until(deadline: Deadline): RunScope =
-        RunScope(device.until(deadline), hooks.until(deadline), restores, clock, console, config, work, values, conversations, notes, putBack, commands).also { it.tag = tag }
+        RunScope(device.until(deadline), hooks.until(deadline), restores, clock, console, config, work, values, conversations, accessibility, notes, putBack, commands)
+            .also { it.tag = tag }
 }
 
 /** What a setup step found: the device is ready, or it cannot run the task ([Untestable], which skips the run). */

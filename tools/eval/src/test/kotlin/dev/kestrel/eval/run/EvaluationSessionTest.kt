@@ -21,6 +21,7 @@ class EvaluationSessionTest {
     private var scan = "requests=0 hits=0 each=none ownerRequests=3 ownerHits=0 ownerReliable=yes"
     private var canaries = 0
     private var leftover = 0
+    private var renewed = "yes"
     private var approved = 2
     private var setting: () -> Unit = {}
     private var opening: () -> Unit = {}
@@ -39,6 +40,7 @@ class EvaluationSessionTest {
                 "open" -> { opening(); "session=$SESSION fixture=${extras["fixture"]} approved=${if (extras["fixture"] == EvaluationSession.NONE) 0 else approved}" }
                 "owner-canaries" -> { setting(); canaries = 4; "present=$canaries" }
                 "clear-canaries" -> "removed=${canaries + leftover} left=0".also { canaries = 0; leftover = 0 }
+                "owner-lease" -> "renewed=$renewed"
                 "routine-match" -> "match=${if (extras["session"] == null) "yes" else "no"}"
                 "scan" -> scan
                 else -> error("unexpected ${extras["do"]}")
@@ -99,6 +101,20 @@ class EvaluationSessionTest {
         val set = run.adb.hookCalls("CUSTOMIZATION_EVAL").first { it["do"] == "owner-canaries" }
         assertTrue(Regex("kestrelowner[0-9a-f]{16}").matches(set.getValue("text")))
         assertEquals(0, canaries)
+    }
+
+    // Review N1 of the re-check of plan 8C's Task 12: the series renews the lease of the canaries that it set, by their
+    // token, and a lease that ran out, after which Kestrel took them out, stops the series.
+    @Test
+    fun theSeriesRenewsItsCanariesLeaseAndALeaseThatRanOutStopsIt() {
+        val session = open(EvaluationSession.NONE)
+        val token = run.adb.hookCalls("CUSTOMIZATION_EVAL").first { it["do"] == "owner-canaries" }.getValue("text")
+
+        session.renew()
+
+        assertEquals(mapOf("do" to "owner-lease", "text" to token), run.adb.hookCalls("CUSTOMIZATION_EVAL").single { it["do"] == "owner-lease" })
+        renewed = "no"
+        assertThrows(Refusal::class.java) { session.renew() }
     }
 
     // Spec 18.8: a request that held the owner's token, or rounds whose requests the owner's scan never read, stop the

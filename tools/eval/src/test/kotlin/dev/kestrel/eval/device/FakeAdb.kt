@@ -297,6 +297,7 @@ class FakeAdb(
         "close" -> "closed=yes"
         "owner-check" -> "store=0 memory=0 settings=0"
         "owner-canaries" -> "present=4"
+        "owner-lease" -> "renewed=yes"
         "routine-match" -> "match=${if (extras["session"] == null) "yes" else "no"}"
         "clear-canaries" -> "removed=0 left=0"
         "scan" -> evaluationScan

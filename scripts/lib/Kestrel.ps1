@@ -198,6 +198,23 @@ function Restore-AccessibilitySettings([string]$Serial, $Saved) {
     $back
 }
 
+# Saves the accessibility settings that Get-AccessibilitySettings reads into the file $Path, as a JSON object of their
+# names and values, for a program that is not PowerShell: :tools:eval saves and puts them back through
+# scripts\accessibility-settings.ps1, so that this file's two functions stay their one rule (plan 8C). Returns nothing.
+function Save-AccessibilitySettingsFile([string]$Serial, [string]$Path) {
+    $settings = Get-AccessibilitySettings -Serial $Serial
+    $json = if ($settings.Count -eq 0) { '{}' } else { ConvertTo-Json -InputObject $settings -Compress }
+    [IO.File]::WriteAllText($Path, $json, (New-Object Text.UTF8Encoding $false))
+}
+
+# The settings that Save-AccessibilitySettingsFile wrote to $Path, in their order, as Restore-AccessibilitySettings takes them.
+function Read-AccessibilitySettingsFile([string]$Path) {
+    $settings = [ordered]@{}
+    $read = [IO.File]::ReadAllText($Path) | ConvertFrom-Json
+    foreach ($property in $read.PSObject.Properties) { $settings[$property.Name] = [string]$property.Value }
+    $settings
+}
+
 # The device shell's filter for the answer of 'dumpsys accessibility' that succeeds when the accessibility manager lists
 # the component as enabled, binding or crashed. It reads only those lines, because the lines of the shortcut targets
 # name the component in the same form.

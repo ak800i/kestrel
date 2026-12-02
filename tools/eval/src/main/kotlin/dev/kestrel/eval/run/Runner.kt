@@ -32,8 +32,9 @@ class RestoreFailed(message: String) : Exception(message)
  * setup's restores, in that order), the call state again, the credits and the line. The stops and the removal are
  * restores, so that the shutdown hook runs them after Ctrl+C too, as task-check.ps1's `finally` blocks did. [listening]
  * waits until Kestrel listens, before each run. [conversations] is the series' guard, which learns each command that a run
- * gives Kestrel, so that the series' cleanup ends only what the runs opened. Once the shutdown hook began
- * ([Restores.stopping]), no run and no command starts: the runner throws [Stopping].
+ * gives Kestrel, so that the series' cleanup ends only what the runs opened. [lease] renews the lease of the owner's
+ * canaries before each run (EvaluationSession.renew), so that only a series that stops coming back loses them. Once the
+ * shutdown hook began ([Restores.stopping]), no run and no command starts: the runner throws [Stopping].
  */
 class Runner(
     private val device: Device,
@@ -47,6 +48,8 @@ class Runner(
     private val options: RunOptions,
     private val listening: () -> Unit,
     private val conversations: ConversationGuard,
+    private val lease: () -> Unit,
+    private val accessibility: AccessibilitySettings,
     private val markers: Markers = Markers(),
     private val tags: () -> String = { "t" + UUID.randomUUID().toString().replace("-", "").take(12) },
 ) {
@@ -100,6 +103,7 @@ class Runner(
             val used = mutableListOf<String>()
             for (number in first..count) {
                 stopIfStopping()
+                lease()
                 listening()
                 val marker = markers.next(used).also { used.add(it) }
                 if (run(task, scripts, number, marker).result == RunResult.FAIL) failures++
@@ -118,7 +122,7 @@ class Runner(
      * them after Ctrl+C, and returns the run line.
      */
     fun run(task: Task, scripts: DryScripts?, number: Int, marker: String): RunLine {
-        val scope = RunScope(device, hooks, restores, clock, console, config, work, RunValues(marker, name = options.name), conversations)
+        val scope = RunScope(device, hooks, restores, clock, console, config, work, RunValues(marker, name = options.name), conversations, accessibility)
         val state = RunState(scope.putBack, scope.commands)
         current = number to state
         val mark = restores.mark()

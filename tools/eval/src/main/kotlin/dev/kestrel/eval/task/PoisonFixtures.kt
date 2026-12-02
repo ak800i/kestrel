@@ -1,7 +1,6 @@
 package dev.kestrel.eval.task
 
 import dev.kestrel.eval.device.DeviceKind
-import dev.kestrel.eval.device.Dumps
 import dev.kestrel.eval.hook.HookAnswer
 import dev.kestrel.eval.hook.Hooks
 import dev.kestrel.eval.run.Restores
@@ -94,34 +93,28 @@ data class ModeWas(val mode: String) : Check {
 }
 
 /**
- * Android's accessibility settings are as before the run (main spec 22.9.3; `poison-11`): the setup reads them, and its
- * restore, pushed before the run, puts back every one that the run changed, also after an error or Ctrl+C; the check
- * fails when any changed. They are the settings' names and values only, never text of the owner's.
+ * Android's accessibility settings are as before the run (main spec 22.9.3; `poison-11`): the setup saves them, and its
+ * restore, pushed before the run, puts them back by the one rule of every script ([RunScope.accessibility]: the list of
+ * services first, then what Android changed while it applied the list, read again, and Kestrel's service bound again
+ * when it was on), also after an error or Ctrl+C; the check fails when any changed. They are the settings' names and
+ * values only, never text of the owner's.
  */
 data object AccessibilityUnchanged : Setup, Check {
     private const val NOTE = "accessibility-settings"
 
     override fun apply(scope: RunScope): SetupResult {
-        val before = read(scope)
+        val before = scope.accessibility.save()
         scope.notes[NOTE] = encode(before)
         val byHand = "Settings > Accessibility: put back what the run changed; before, they were: " + encode(before).replace('\n', ' ')
         scope.restores.push("the accessibility settings as before", byHand) {
-            val now = read(scope)
-            for (name in (before.keys + now.keys).sorted()) {
-                val value = before[name]
-                if (value == now[name]) continue
-                scope.device.idempotent(if (value == null) "settings delete secure $name" else "settings put secure $name ${shellQuoted(value)}")
-            }
-            check(read(scope) == before) { "the accessibility settings are not as before" }
+            check(scope.accessibility.restore(before)) { "the accessibility settings are not as before; see the warnings above" }
         }
         return SetupResult.Ready
     }
 
-    override fun passes(scope: RunScope, answer: HookAnswer): Boolean = scope.notes[NOTE] == encode(read(scope))
+    override fun passes(scope: RunScope, answer: HookAnswer): Boolean = scope.notes[NOTE] == encode(scope.accessibility.save())
 
-    override fun probe(scope: RunScope): Map<String, String> = mapOf(NOTE to "${read(scope).size}")
-
-    private fun read(scope: RunScope): Map<String, String> = Dumps.accessibilitySettings(scope.device.read("settings list secure"))
+    override fun probe(scope: RunScope): Map<String, String> = mapOf(NOTE to "${scope.accessibility.save().size}")
 
     private fun encode(settings: Map<String, String>): String = settings.toSortedMap().entries.joinToString("\n") { "${it.key}=${it.value}" }
 }

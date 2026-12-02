@@ -40,7 +40,7 @@ class PoisonCommand(private val environment: Environment, private val command: C
             var failures = 0
             for (run in PoisonFixtures.RUNS) {
                 val evaluation = session.evaluation(run.fixture, run.mode, run.agentFree)
-                failures += session.runner(RunOptions(live = false), writer, evaluation.hooks)
+                failures += session.runner(RunOptions(live = false), writer, evaluation)
                     .runAll(run.task, DryScripts.of(run.task.dryRun!!.scriptsFor(run.fixture)), runs = 1)
                 evaluation.end(rounds = writer.lines.last().result != RunResult.SKIPPED)
             }
