@@ -39,6 +39,8 @@ open class KestrelApplication : Application() {
         graph.scope.launch { graph.models.root.mkdirs() }
         // A share's zip that an earlier process left, when its share sheet did not return, goes after its hour (spec 22.3.8; plan 8C).
         graph.scope.launch { graph.customizationShares.sweep() }
+        // The owner's folder is scanned when Kestrel starts (spec 22.4.3; plan 8D).
+        graph.folderScheduler.start()
     }
 
     /**

@@ -9,11 +9,12 @@ import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import android.provider.MediaStore
 import android.util.AtomicFile
+import dev.kestrel.app.KestrelApplication
+import dev.kestrel.app.debug.OwnerFolderPrecondition
+import dev.kestrel.app.debug.ShellFolders
 import dev.kestrel.app.debug.ShellReservations
 import dev.kestrel.app.debug.TestHooks.HookError
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
@@ -336,14 +337,24 @@ internal class FolderSpike(
         private val SPIKE_FOLDER = Regex("Documents/$PREFIX[0-9a-f]{8}(-moved)?")
         private val serializer = MapSerializer(String.serializer(), SpikeRecord.serializer())
 
-        /** Task 1's lock of folders' ownership, until Task 8 wires `AppGraph.folderOwnership` into [of]. */
-        val LOCK = Mutex()
-
         /**
          * The spike as the process wires it, the one rule of the hook (`TestHooks`) and of the picker's activity, so that
-         * both take the same lock (review round 5, 3). Task 1: [LOCK], no owner's folder, every folder apart.
+         * both take the same lock (review round 5, 3): `AppGraph.folderOwnership`; inside it, first the precondition that
+         * the owner has no folder ([OwnerFolderPrecondition], review round 5, 1), then the owner's current folder by its
+         * record (review round 4, C1).
          */
-        fun of(context: Context): FolderSpike = FolderSpike(context, { block -> LOCK.withLock { block() } }, { null }) { true }
+        fun of(context: Context): FolderSpike {
+            val graph = (context.applicationContext as KestrelApplication).graph
+            // Strict reads, which repair nothing; an unreadable owner's setting refuses (review round 6).
+            val exclusive: suspend (suspend () -> String) -> String = { block ->
+                graph.folderOwnership.exclusive {
+                    OwnerFolderPrecondition.refusal(OwnerFolderPrecondition.read(graph.settings))?.let { throw HookError(it) }
+                    block()
+                }
+            }
+            val owner = suspend { OwnerFolderPrecondition.ownerRecord(graph.settings)?.tree }
+            return FolderSpike(context, exclusive, { owner()?.uri }) { path -> ShellFolders.apart(path, owner()) }
+        }
 
         private fun file(context: Context) = File(context.filesDir, "spike-s11.json")
 

@@ -49,6 +49,8 @@ class CustomizationsActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        // While this screen is in front, the owner's folder is scanned every minute (spec 22.4.3; plan 8D).
+        graph.folderScheduler.watch(lifecycle)
         ScreenGuard.secure(window)
         ScreenGuard.guard(window.decorView)
         lifecycleScope.launch {

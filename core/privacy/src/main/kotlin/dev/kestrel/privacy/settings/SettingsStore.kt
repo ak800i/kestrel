@@ -17,6 +17,17 @@ import javax.crypto.AEADBadTagException
 
 /** Names a setting, its JSON serializer and the value to use until the owner changes it. */
 class SettingKey<T>(val name: String, val serializer: KSerializer<T>, val default: T)
+/** What a strict read of a setting found ([SettingsStore.read]): nothing stored, a value, or a row that cannot be read. */
+sealed interface StoredSetting<out T> {
+    data object Absent : StoredSetting<Nothing>
+
+    data class Value<T>(val value: T) : StoredSetting<T>
+
+    /** A stored row that fails authentication ([Reason.AUTHENTICATION]) or that this version cannot decode ([Reason.FORMAT]). */
+    data class Unreadable(val reason: Reason) : StoredSetting<Nothing>
+
+    enum class Reason { AUTHENTICATION, FORMAT }
+}
 
 /**
  * Settings stored as encrypted JSON in Room (design spec, section 13.4).
@@ -36,6 +47,21 @@ class SettingsStore(
     private val reported = ConcurrentHashMap.newKeySet<String>()
 
     suspend fun <T> get(key: SettingKey<T>): T = withContext(dispatcher) { valueOf(key, dao.get(key.name)) }
+    /**
+     * Reads [key] as it is stored, and changes nothing (plan 8D, review round 6): a row that fails authentication or
+     * cannot be decoded is answered as [StoredSetting.Unreadable] and left byte for byte, and nothing is reported; for
+     * diagnostics and preconditions, which must never repair or erase what they check.
+     */
+    suspend fun <T> read(key: SettingKey<T>): StoredSetting<T> = withContext(dispatcher) {
+        val row = dao.get(key.name) ?: return@withContext StoredSetting.Absent
+        try {
+            StoredSetting.Value(json.decodeFromString(key.serializer, cipher.decrypt(row.payload, associatedData(key.name)).decodeToString()))
+        } catch (e: AEADBadTagException) {
+            StoredSetting.Unreadable(StoredSetting.Reason.AUTHENTICATION)
+        } catch (e: IllegalArgumentException) {
+            StoredSetting.Unreadable(StoredSetting.Reason.FORMAT)
+        }
+    }
 
     fun <T> observe(key: SettingKey<T>): Flow<T> =
         dao.observe(key.name).map { row -> valueOf(key, row) }.flowOn(dispatcher).distinctUntilChanged()

@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -93,7 +94,21 @@ class SettingsStoreTest {
         assertTrue(dao.rows.value.containsKey("volume"))
         assertEquals(listOf("volume"), unreadable)
     }
-}
+
+    // Plan 8D (review round 6): the strict read answers what is stored and repairs nothing: a row that fails
+    // authentication stays byte for byte and is reported to nobody, until get, the owner's own read, deletes it.
+    @Test
+    fun theStrictReadLeavesAnUnreadableRowAsItIs() = runTest {
+        assertEquals(StoredSetting.Absent, store.read(volume))
+        store.set(volume, Volume(level = 9))
+        assertEquals(StoredSetting.Value(Volume(9)), store.read(volume))
+        val damaged = dao.rows.value.getValue("volume").payload.copyOf().also { it[it.size - 1] = (it[it.size - 1] + 1).toByte() }
+        dao.rows.value += "volume" to SettingRow("volume", damaged)
+
+        assertEquals(StoredSetting.Unreadable(StoredSetting.Reason.AUTHENTICATION), store.read(volume))
+        assertArrayEquals(damaged, dao.rows.value.getValue("volume").payload)
+        assertTrue(unreadable.isEmpty())
+    }}
 
 /** Mimics the SQL in [SettingsDao]; KestrelDatabaseTest checks the real queries on a device. */
 private class FakeSettingsDao : SettingsDao {

@@ -3,6 +3,7 @@ package dev.kestrel.app.debug
 import android.os.SystemClock
 import dev.kestrel.app.AppGraph
 import dev.kestrel.app.KestrelApplication
+import dev.kestrel.customization.folder.FolderTree
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -15,10 +16,17 @@ import java.io.File
  * boot of the phone only (`Settings.Global.BOOT_COUNT`, which Android counts up at every boot). A phone without a boot
  * count starts as usual: its claims then stay in one process, and send-later refuses ([ButtonClaims.bootCount]). It also
  * installs the evaluation's sessions ([EvaluationSessions]) and the owner's scan ([OwnerScan]), and removes the owner's
- * canaries that an earlier series left, and later those whose lease ran out (plan 8C). Release builds have neither this class nor the rule.
+ * canaries that an earlier series left, and later those whose lease ran out (plan 8C). It also releases the grants that a
+ * device test whose process died recorded in its lease, and keeps the owner's choice away from the shell's reserved
+ * folders (plan 8D). Release builds have neither this class nor the rule.
  */
 class DebugKestrelApplication : KestrelApplication() {
     override fun graphBuilt(graph: AppGraph) {
+        // Plan 8D: the grants of a device test whose process died go back now, and the owner's choice keeps away from every
+        // folder that a device test holds in its lease and every folder that the shell is deleting (ShellReservations), also
+        // when the process that made or deletes it died (review round 4, C1).
+        TestLease.recover(graph, filesDir, contentResolver)
+        graph.ownerApart = { testsFolders() }
         HookConversations.watch(noBackupFilesDir, VoiceHooks.tags) { steps -> graph.conversationSteps = steps }
         ButtonClaims.start(noBackupFilesDir, VoiceHooks.tags, SystemClock::elapsedRealtime, ButtonClaims.bootCount(contentResolver)) { acts ->
             graph.buttonActs = acts
@@ -37,6 +45,9 @@ class DebugKestrelApplication : KestrelApplication() {
         RequestScans.owner = scan
         graph.roundModels.requestWatch = RequestScans::watch
         graph.scope.launch { OwnerCanaries.keepLease(graph.memory, scan, System::currentTimeMillis) { error -> graph.report("The owner's canaries", error) } }
-
     }
+
+    // The folders of the device tests and of the shell's deletions, which the owner's choice keeps apart (plan 8D).
+    private fun testsFolders(): List<FolderTree> =
+        (ShellReservations.paths(filesDir) + TestLease.read(filesDir)?.let { it.folders + it.prepared }.orEmpty()).distinct().map(ShellFolders::tree)
 }

@@ -69,6 +69,13 @@ import dev.kestrel.app.customization.CustomizationSpace
 import dev.kestrel.app.customization.RoomCustomizationRows
 import dev.kestrel.app.customization.RoundCustomizations
 import dev.kestrel.app.customization.RoundOverrides
+import dev.kestrel.app.customization.folder.ContextFolder
+import dev.kestrel.app.customization.folder.FolderPass
+import dev.kestrel.app.customization.folder.FolderScheduler
+import dev.kestrel.app.customization.folder.SafFolder
+import dev.kestrel.app.customization.folder.SafGrants
+import dev.kestrel.app.customization.folder.SafTreeRelations
+import dev.kestrel.app.customization.folder.SettingsFolderStore
 import dev.kestrel.app.customization.screen.CustomizationNote
 import dev.kestrel.app.customization.screen.CustomizationsLog
 import dev.kestrel.app.customization.transfer.ShareCache
@@ -128,7 +135,12 @@ import dev.kestrel.conversation.model.ConversationSettings
 import dev.kestrel.conversation.store.ArchiveNote
 import dev.kestrel.conversation.store.ArchivedConversationStore
 import dev.kestrel.conversation.store.Retention
+import dev.kestrel.customization.folder.FolderChoice
+import dev.kestrel.customization.folder.FolderOwnership
+import dev.kestrel.customization.folder.FolderSync
+import dev.kestrel.customization.folder.FolderTree
 import dev.kestrel.customization.store.CustomizationStore
+import dev.kestrel.customization.store.Ids
 import dev.kestrel.privacy.PrivacyStore
 import dev.kestrel.privacy.logs.ActivityEvent
 import dev.kestrel.privacy.logs.ActivityKind
@@ -186,6 +198,7 @@ import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import java.io.File
+import java.security.SecureRandom
 
 /** Every setting that Kestrel stores. */
 object SettingKeys {
@@ -249,6 +262,12 @@ object SettingKeys {
 
     /** The names of the contacts that the last tasks found, for the boost words (design D32 item 44 of sub-project 5). */
     val FOUND_CONTACTS = SettingKey("found-contacts", ListSerializer(String.serializer()), emptyList())
+
+    /** The owner's folder: its grant, state and backoff (spec 22.3.2, `CUSTOMIZATION_FOLDER`; plan 8D). */
+    val CUSTOMIZATION_FOLDER = SettingsFolderStore.FOLDER
+
+    /** The scan's cursor of the owner's folder (spec 22.9.1; plan 8D). */
+    val CUSTOMIZATION_SCAN = SettingsFolderStore.SCAN
 
     /** Which of Copilot's cache fields the requests carry (design D5 of sub-project 5); only the hook `agent-cache` changes it. */
     val AGENT_CACHE_FIELDS = SettingKey("agent-cache-fields", CacheFields.serializer(), CacheFields.ALL)
@@ -457,6 +476,51 @@ class AppGraph(context: Context) {
     internal val customizations: CustomizationStore by lazy {
         CustomizationStore(CustomizationContext.Owner, RoomCustomizationRows(store.customizations), System::currentTimeMillis)
     }
+    /**
+     * The folders that the owner's must stay apart from (spec 22.4.2): none in a release build; a debug build installs the
+     * open evaluation sessions' folders (Task 10 of plan 8D).
+     */
+    @Volatile
+    internal var ownerApart: suspend () -> List<FolderTree> = { emptyList() }
+
+    /**
+     * The one lock of every folder's ownership in this process (plan 8D, review I5): the owner's choice here, and in a
+     * debug build every evaluation session's choice and cleanup, run inside it.
+     */
+    internal val folderOwnership = FolderOwnership()
+
+    private val folderGrants by lazy { SafGrants(appContext.contentResolver) }
+
+    private val ownerFolderSync: FolderSync by lazy {
+        FolderSync(customizations, SettingsFolderStore(settings), folderGrants, { SafFolder(appContext.contentResolver, it.tree) }, System::currentTimeMillis)
+    }
+
+    private val ownerFolderChoice: FolderChoice by lazy {
+        val random = SecureRandom()
+        FolderChoice(
+            ownerFolderSync, SettingsFolderStore(settings), folderGrants, { SafFolder(appContext.contentResolver, it.tree) },
+            SafTreeRelations(appContext.contentResolver), { ownerApart() }, { emptySet() }, Ids::random,
+            { size -> ByteArray(size).also(random::nextBytes) }, folderOwnership,
+        )
+    }
+
+    /**
+     * The one body of every sync of the owner's folder (plan 8D; review round 3, I2): the grant changes that a process's
+     * end left first ([FolderChoice.recover]), so the first sync after a start does it before anything else; then the
+     * sync; then [afterOwnerSync], which Task 9 fills. Later tasks change only [afterOwnerSync], never this order.
+     */
+    private val ownerFolderPass: FolderPass by lazy { FolderPass(ownerFolderChoice::recover, ownerFolderSync::sync, ::afterOwnerSync) }
+
+    /** What follows each sync of the owner's folder; nothing yet (Task 9 adds the review count and the screen's refresh). */
+    private suspend fun afterOwnerSync() = Unit
+
+    /** When the owner's folder is scanned (spec 22.4.3; plan 8D). */
+    internal val folderScheduler: FolderScheduler by lazy {
+        FolderScheduler(scope, ownerFolderPass::run, reportFailure)
+    }
+
+    /** The owner's folder (spec 22.4; plan 8D): the Customizations screen and the setup step use it. */
+    internal val ownerFolder: ContextFolder by lazy { ContextFolder(ownerFolderSync, ownerFolderChoice, folderScheduler::changed) }
 
     /** Which customizations each round reads (spec 22.5.2 and 22.9.1); a debug build's hooks install the evaluation's sessions. */
     internal val roundCustomizations: RoundCustomizations by lazy {

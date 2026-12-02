@@ -61,5 +61,10 @@
             android:exported="true"
             android:permission="android.permission.DUMP"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <!-- Plan 8D: the folder picker of the device tests and the evaluation's sessions; not exported. -->
+        <activity
+            android:name=".debug.PickerActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
     </application>
 </manifest>

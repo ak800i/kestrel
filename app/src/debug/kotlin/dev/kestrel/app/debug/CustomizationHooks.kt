@@ -30,7 +30,9 @@ import java.io.File
  * - `do=close --es session s`: ends the session, idempotent: `closed=yes` when its file was there, `closed=no` when
  *   it was not, which makes nothing; `do=list`: the sessions whose files exist.
  * - `do=owner-check`: hashes of the owner's store (its fingerprints), of his memory's settings and of his safety
- *   settings, which the series compares before and after it (spec 22.9.1).
+ *   settings, which the series compares before and after it (spec 22.9.1), and `ownerFolder=none|present|unreadable`,
+ *   the precondition of every device run of plan 8D ([OwnerFolderPrecondition], read strictly, which repairs nothing):
+ *   `none` only while the owner has no folder and no change of it is under way.
  * - `do=canaries --es text a|b`: arms the request scan; `do=scan`: its counts, `each=` for each canary in its order, and
  *   `ownerRequests=`, `ownerHits=` and `ownerReliable=yes|no`, the owner's scan since his canaries were set, and whether
  *   its counts are whole.
@@ -120,7 +122,7 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
         val memory = MEMORY_KEYS.map { encoded(it) }
         val settings = SETTINGS_KEYS.map { encoded(it) }
         return "store=${CustomizationHookAnswers.hash(files + pending)} memory=${CustomizationHookAnswers.hash(memory)} " +
-            "settings=${CustomizationHookAnswers.hash(settings)}"
+            "settings=${CustomizationHookAnswers.hash(settings)} ownerFolder=${OwnerFolderPrecondition.word(OwnerFolderPrecondition.read(graph.settings))}"
     }
 
     // A setting's stored form, by its name; the keys are of different types, so each is read through its own serializer.
