@@ -53,14 +53,7 @@ class SettingsStore(
      * diagnostics and preconditions, which must never repair or erase what they check.
      */
     suspend fun <T> read(key: SettingKey<T>): StoredSetting<T> = withContext(dispatcher) {
-        val row = dao.get(key.name) ?: return@withContext StoredSetting.Absent
-        try {
-            StoredSetting.Value(json.decodeFromString(key.serializer, cipher.decrypt(row.payload, associatedData(key.name)).decodeToString()))
-        } catch (e: AEADBadTagException) {
-            StoredSetting.Unreadable(StoredSetting.Reason.AUTHENTICATION)
-        } catch (e: IllegalArgumentException) {
-            StoredSetting.Unreadable(StoredSetting.Reason.FORMAT)
-        }
+        decode(key, dao.get(key.name))
     }
 
     fun <T> observe(key: SettingKey<T>): Flow<T> =
@@ -78,18 +71,26 @@ class SettingsStore(
      * A value that fails authentication can never be read again, so it is deleted. A value in a format
      * that this version cannot decode is kept, because a later version of Kestrel may read it.
      */
-    private suspend fun <T> valueOf(key: SettingKey<T>, row: SettingRow?): T {
-        if (row == null) return key.default
-        return try {
-            json.decodeFromString(key.serializer, cipher.decrypt(row.payload, associatedData(key.name)).decodeToString())
-        } catch (e: AEADBadTagException) {
-            dao.delete(key.name)
+    private suspend fun <T> valueOf(key: SettingKey<T>, row: SettingRow?): T = when (val stored = decode(key, row)) {
+        StoredSetting.Absent -> key.default
+        is StoredSetting.Value -> stored.value
+        is StoredSetting.Unreadable -> {
+            if (stored.reason == StoredSetting.Reason.AUTHENTICATION) dao.delete(key.name)
             report(key.name)
             key.default
+        }
+    }
+
+    // The one decoding of a stored row, which changes nothing: what [read] answers and what [valueOf] repairs.
+    private fun <T> decode(key: SettingKey<T>, row: SettingRow?): StoredSetting<T> {
+        if (row == null) return StoredSetting.Absent
+        return try {
+            StoredSetting.Value(json.decodeFromString(key.serializer, cipher.decrypt(row.payload, associatedData(key.name)).decodeToString()))
+        } catch (e: AEADBadTagException) {
+            StoredSetting.Unreadable(StoredSetting.Reason.AUTHENTICATION)
         } catch (e: IllegalArgumentException) {
             // Also covers kotlinx.serialization's SerializationException, which extends IllegalArgumentException.
-            report(key.name)
-            key.default
+            StoredSetting.Unreadable(StoredSetting.Reason.FORMAT)
         }
     }
 

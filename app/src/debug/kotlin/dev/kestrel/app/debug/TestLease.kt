@@ -7,8 +7,10 @@ import android.provider.DocumentsContract
 import android.util.AtomicFile
 import dev.kestrel.app.AppGraph
 import dev.kestrel.customization.folder.FolderTree
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -54,6 +56,30 @@ internal data class TestLease(val folders: List<String> = emptyList(), val prepa
          * (review round 3, C1).
          */
         suspend fun releaseGrants(graph: AppGraph, resolver: ContentResolver, lease: TestLease) = graph.folderOwnership.exclusive {
+            releaseOwnedGrants(graph, resolver, lease)
+        }
+
+        /**
+         * Kestrel's start in a debug build: the grants of a lease that a test whose process died left go now, in the
+         * graph's scope and inside the lock of folders' ownership, so that the start never waits for it (plan 8D, the fix
+         * round after Task 9, B). A lease that cannot be read, or an owner's setting that cannot be read, is reported by
+         * its class only and changes nothing: the lease stays as it is, so that the next test's start fails closed on it.
+         */
+        fun recover(graph: AppGraph, dir: File, resolver: ContentResolver): Job = graph.scope.launch {
+            try {
+                graph.folderOwnership.exclusive {
+                    val lease = read(dir) ?: return@exclusive
+                    releaseOwnedGrants(graph, resolver, lease)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                graph.report("The test lease's recovery", e)
+            }
+        }
+
+        // The release itself; the caller holds the lock of folders' ownership.
+        private suspend fun releaseOwnedGrants(graph: AppGraph, resolver: ContentResolver, lease: TestLease) {
             val owner = OwnerFolderPrecondition.ownerRecord(graph.settings)?.tree?.uri
             withContext(Dispatchers.IO) {
                 resolver.persistedUriPermissions
@@ -64,12 +90,6 @@ internal data class TestLease(val folders: List<String> = emptyList(), val prepa
                         resolver.releasePersistableUriPermission(grant.uri, flags)
                     }
             }
-        }
-
-        /** Kestrel's start in a debug build: the grants of a lease that a test whose process died left go now. */
-        fun recover(graph: AppGraph, dir: File, resolver: ContentResolver) {
-            val lease = read(dir) ?: return
-            runBlocking(Dispatchers.IO) { releaseGrants(graph, resolver, lease) }
         }
 
         private fun tree(uri: Uri): FolderTree? =

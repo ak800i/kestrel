@@ -7,7 +7,9 @@ import dev.kestrel.app.debug.ShellReservations
 import dev.kestrel.app.debug.TestLease
 import kotlinx.coroutines.runBlocking
 import org.junit.After
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -15,6 +17,7 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.File
 
 /** The device tests' lease (plan 8D, Global Constraints): what a run that died left is put back, and only that. */
 @RunWith(AndroidJUnit4::class)
@@ -46,11 +49,12 @@ class TestFoldersTest {
         // Review round 5, 2: the folder and its rename destination are reserved from before the folder was made.
         assertEquals(listOf(path, "$path-moved"), ShellReservations.paths(context.filesDir).filter { it.startsWith(path) })
 
-        TestLease.recover(graph, context.filesDir, context.contentResolver)
+        runBlocking { TestLease.recover(graph, context.filesDir, context.contentResolver).join() }
+        // Kestrel's start alone releases the grant, before any test's start (fix round after Task 9, B).
+        assertTrue(context.contentResolver.persistedUriPermissions.none { it.uri.toString() == taken.uri })
         TestFolders(context).start()
 
-        assertTrue(context.contentResolver.persistedUriPermissions.none { it.uri.toString() == taken.uri })
-        assertEquals("", folders.shell("ls -d /sdcard/$path 2>/dev/null").trim())
+        assertEquals("", folders.shell("ls -d '/sdcard/$path' 2>/dev/null").trim())
         assertNull(TestLease.read(context.filesDir))
         assertTrue(ShellReservations.paths(context.filesDir).none { it.startsWith(path) })
     }
@@ -88,5 +92,25 @@ class TestFoldersTest {
         assertEquals(listOf(made, "$made-moved"), ShellReservations.paths(context.filesDir).filter { it.startsWith(made) })
         // The operator's resolution: the folder is the test's, so the test's end deletes it.
         folders.adopt(made)
+    }
+
+    // Fix round after Task 9, B: a damaged lease neither stops Kestrel's start nor crashes it. Its recovery runs in the
+    // graph's scope, reports the failure by its class only, and keeps the lease byte for byte, so that the next test's
+    // start fails on it instead of taking it for none.
+    @Test
+    fun aDamagedLeaseIsReportedAndKeptAndTheNextStartFailsOnIt() {
+        val file = File(context.filesDir, "test-lease.json")
+        val damaged = "{ not a lease".encodeToByteArray()
+        file.writeBytes(damaged)
+        try {
+            val recovery = TestLease.recover(graph, context.filesDir, context.contentResolver)
+            runBlocking { recovery.join() }
+
+            assertFalse(recovery.isCancelled)
+            assertArrayEquals(damaged, file.readBytes())
+            assertThrows(Exception::class.java) { TestFolders(context).start() }
+        } finally {
+            file.delete()
+        }
     }
 }
