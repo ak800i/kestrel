@@ -57,29 +57,37 @@ internal class AccessibilityNodeData(val info: AccessibilityNodeInfo) : NodeData
     override val childCount: Int get() = info.childCount
 
     // The locations of all the text's characters (the texts asked are a few characters long), in screen coordinates; a
-    // character that is not on the screen has no box.
-    override fun textBounds(): IntRect? {
-        val length = info.text?.length ?: return null
-        if (length == 0 || AccessibilityNodeInfo.EXTRA_DATA_TEXT_CHARACTER_LOCATION_KEY !in info.availableExtraData) return null
+    // character that is not on the screen has no box. An answer without the locations' key did not answer (TextBox.Unanswered).
+    override fun textBox(): TextBox {
+        val length = info.text?.length ?: return TextBox.None
+        if (length == 0 || LOCATIONS !in info.availableExtraData) return TextBox.None
         val arguments = Bundle().apply {
             putInt(AccessibilityNodeInfo.EXTRA_DATA_TEXT_CHARACTER_LOCATION_ARG_START_INDEX, 0)
             putInt(AccessibilityNodeInfo.EXTRA_DATA_TEXT_CHARACTER_LOCATION_ARG_LENGTH, length)
         }
-        if (!info.refreshWithExtraData(AccessibilityNodeInfo.EXTRA_DATA_TEXT_CHARACTER_LOCATION_KEY, arguments)) return null
+        if (!info.refreshWithExtraData(LOCATIONS, arguments)) return TextBox.None
         val boxes = try {
-            info.extras.getParcelableArray(AccessibilityNodeInfo.EXTRA_DATA_TEXT_CHARACTER_LOCATION_KEY, RectF::class.java)
+            val extras = info.extras
+            if (!extras.containsKey(LOCATIONS)) return TextBox.Unanswered
+            extras.getParcelableArray(LOCATIONS, RectF::class.java)
         } catch (e: RuntimeException) {
             // The extras come from the app, and reading them can fail.
             null
-        } ?: return null
+        } ?: return TextBox.None
         val union = RectF()
         for (box in boxes) if (box != null && !box.isEmpty) union.union(box)
-        return if (union.isEmpty) null else IntRect(floor(union.left).toInt(), floor(union.top).toInt(), ceil(union.right).toInt(), ceil(union.bottom).toInt())
+        return if (union.isEmpty) {
+            TextBox.None
+        } else {
+            TextBox.Found(IntRect(floor(union.left).toInt(), floor(union.top).toInt(), ceil(union.right).toInt(), ceil(union.bottom).toInt()))
+        }
     }
 
     override fun child(index: Int): NodeData? = info.getChild(index)?.let(::AccessibilityNodeData)
 
     private companion object {
+        const val LOCATIONS = AccessibilityNodeInfo.EXTRA_DATA_TEXT_CHARACTER_LOCATION_KEY
+
         val STANDARD_ACTIONS = mapOf(
             AccessibilityAction.ACTION_CLICK.id to ElementAction.CLICK,
             AccessibilityAction.ACTION_LONG_CLICK.id to ElementAction.LONG_CLICK,

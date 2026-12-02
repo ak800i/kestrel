@@ -66,9 +66,10 @@ class SnapshotBuilder(
      * [elements] with the text boxes of the candidates ([TextBounds.candidates]), asked after the walk, in reading order,
      * until [TextBounds.MAX_REQUESTS] requests or [TextBounds.BUDGET_MILLIS] have passed (spec 12.6). Each request is one
      * round trip to the app's UI thread, which Android itself waits for up to its own timeout, so a request under way at
-     * the budget's end still ends first; no further one starts. An element without a text box keeps its view's box for
-     * the gap rule, which can only join more. A box of one side of an adjacent pair alone is sound too: it can only widen
-     * the measured gap towards the real one.
+     * the budget's end still ends first; no further one starts. A request that the app did not answer
+     * ([TextBox.Unanswered]) is asked once more, as a request of its own. An element without a text box keeps its view's
+     * box for the gap rule, which can only join more. A box of one side of an adjacent pair alone is sound too: it can
+     * only widen the measured gap towards the real one.
      */
     private fun withTextBounds(elements: List<ScreenElement>, drafts: List<Draft>): Pair<List<ScreenElement>, TextBoxCost> {
         val candidates = TextBounds.candidates(elements)
@@ -77,10 +78,17 @@ class SnapshotBuilder(
         val budget = TextBounds.BUDGET_MILLIS * NANOS_PER_MILLI
         val boxes = HashMap<Int, IntRect>()
         var requests = 0
-        for (index in candidates) {
-            if (requests >= TextBounds.MAX_REQUESTS || elapsedNanos() - started >= budget) break
-            requests++
-            drafts[index].node.textBounds()?.let { boxes[index] = it }
+        candidates@ for (index in candidates) {
+            for (ask in 1..ASKS_PER_TEXT) {
+                if (requests >= TextBounds.MAX_REQUESTS || elapsedNanos() - started >= budget) break@candidates
+                requests++
+                when (val box = drafts[index].node.textBox()) {
+                    is TextBox.Found -> boxes[index] = box.bounds
+                    TextBox.None -> Unit
+                    TextBox.Unanswered -> continue
+                }
+                break
+            }
         }
         val measured = elements.mapIndexed { index, element -> boxes[index]?.let { element.copy(textBounds = it) } ?: element }
         return measured to TextBoxCost(requests, (elapsedNanos() - started) / NANOS_PER_MILLI)
@@ -213,5 +221,8 @@ class SnapshotBuilder(
         const val KEY_LABEL_LENGTH = 40
         const val MAX_ANCHORS = 3
         const val NANOS_PER_MILLI = 1_000_000L
+
+        // A text box's request and, when the app did not answer it, the one more ([TextBox.Unanswered]).
+        const val ASKS_PER_TEXT = 2
     }
 }

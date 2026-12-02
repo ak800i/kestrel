@@ -67,6 +67,21 @@ class SnapshotBuilderTest {
         assertEquals(4, result.textBoxes.requests)
     }
 
+    // Plan 8C's fix round (SnapshotTest's text box that came and went): an answer without the character locations, which
+    // Android gives a request that it answers from a prefetch still under way in the app, is asked once more, as a request
+    // of its own; a second such answer leaves the view's box.
+    @Test
+    fun aTextBoxThatTheAppDidNotAnswerIsAskedOnceMore() {
+        val once = FakeNode(text = "2023", bounds = IntRect(0, 300, 270, 400), characterBounds = IntRect(65, 320, 205, 380), unansweredRequests = 1)
+        val twice = FakeNode(text = "2024", bounds = IntRect(270, 300, 540, 400), characterBounds = IntRect(335, 320, 475, 380), unansweredRequests = 2)
+
+        val result = build(FakeWindow(FakeNode(className = "android.widget.LinearLayout", children = listOf(once, twice))))
+
+        assertEquals(listOf(IntRect(65, 320, 205, 380), null), result.snapshot.elements.map { it.textBounds })
+        assertEquals(listOf(2, 2), listOf(once, twice).map { it.textBoundsRequests })
+        assertEquals(4, result.textBoxes.requests)
+    }
+
     // Re-check of the twelfth safety fix, F1: a feed's counts, each beside a word, ask for no text box.
     @Test
     fun aFeedOfCountsAsksForNoTextBox() {

@@ -34,10 +34,12 @@ class FakeNode(
     override val tooltip: String? = null,
     override val scrollAxis: ScrollAxis? = null,
     override val sliderPercent: Int? = null,
-    /** The box of the node's text that [textBounds] gives, as an app's character locations would. */
+    /** The box of the node's text that [textBox] gives, as an app's character locations would. */
     val characterBounds: IntRect? = null,
-    /** How long [textBounds] takes, as an app whose UI thread is stalled answers late. */
+    /** How long [textBox] takes, as an app whose UI thread is stalled answers late. */
     val textBoundsDelayMillis: Long = 0,
+    /** How many of the first requests the app answers without the character locations ([TextBox.Unanswered]). */
+    val unansweredRequests: Int = 0,
     val children: List<FakeNode> = emptyList(),
 ) : NodeData {
     /** How often the snapshot asked for the text's box, each a round trip to the app on a phone. */
@@ -48,10 +50,11 @@ class FakeNode(
 
     override fun child(index: Int): NodeData = children[index]
 
-    override fun textBounds(): IntRect? {
+    override fun textBox(): TextBox {
         textBoundsRequests++
         if (textBoundsDelayMillis > 0) Thread.sleep(textBoundsDelayMillis)
-        return characterBounds
+        if (textBoundsRequests <= unansweredRequests) return TextBox.Unanswered
+        return characterBounds?.let(TextBox::Found) ?: TextBox.None
     }
 }
 

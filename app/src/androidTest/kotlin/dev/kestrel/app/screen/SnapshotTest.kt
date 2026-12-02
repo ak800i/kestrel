@@ -97,11 +97,12 @@ class SnapshotTest {
     fun aTextViewsTextBoxIsReadFromItsCharacterLocations() = runBlocking {
         screen.open("ColumnsActivity", "Columns fixture")
 
-        val snapshot = screen.session.snapshots.current().snapshot
+        val live = screen.session.snapshots.current()
+        val snapshot = live.snapshot
 
         val years = listOf("2023", "2024", "2025", "2026").map { year -> snapshot.elements.single { it.packageName == FIXTURES && it.text == year } }
         for (year in years) {
-            val text = year.textBounds ?: throw AssertionError("No text box for ${year.text}")
+            val text = year.textBounds ?: throw AssertionError("No text box for ${year.text}; the snapshot's ${live.textBoxes}")
             // The text's lines may reach a pixel above or below the view, so only its width is compared.
             val inside = text.left >= year.bounds.left && text.right <= year.bounds.right
             assertTrue("${year.text}: $text in ${year.bounds}", inside && text.width * 2 < year.bounds.width)

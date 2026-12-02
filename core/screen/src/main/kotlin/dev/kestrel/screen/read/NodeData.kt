@@ -56,10 +56,10 @@ interface NodeData {
 
     /**
      * The box of the node's text in screen coordinates, the union of its characters' boxes, which the app gives through
-     * the character locations of its accessibility extra data; null when the app gives none. Each call is one round trip
-     * to the app, so the snapshot asks only for the texts whose box could change an answer (`TextBounds.candidates`), within a cap.
+     * the character locations of its accessibility extra data ([TextBox]). Each call is one round trip to the app, so the
+     * snapshot asks only for the texts whose box could change an answer (`TextBounds.candidates`), within a cap.
      */
-    fun textBounds(): IntRect? = null
+    fun textBox(): TextBox = TextBox.None
     val childCount: Int
 
     fun child(index: Int): NodeData?
@@ -77,4 +77,21 @@ interface WindowData {
     val active: Boolean
     val focused: Boolean
     val root: NodeData?
+}
+
+/** What an app answered when the snapshot asked it for the box of a node's text ([NodeData.textBox]). */
+sealed interface TextBox {
+    /** The union of the text's characters' boxes, in screen coordinates. */
+    data class Found(val bounds: IntRect) : TextBox
+
+    /** The app answered, and gave no box: the node is gone, its text is not on the screen, or it gives no locations. */
+    data object None : TextBox
+
+    /**
+     * The answer lacks the character locations that the request asked for, so it did not answer the request. Android's
+     * AccessibilityInteractionController answers a request for a node with that node from a prefetch that is still under
+     * way in the app, without the request's extra data (observed on kestrel-api37 for the first request after a snapshot's
+     * walk, right after a window first showed); the same request asked again is answered.
+     */
+    data object Unanswered : TextBox
 }
