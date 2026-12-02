@@ -2,6 +2,8 @@ package dev.kestrel.eval.run
 
 import dev.kestrel.eval.device.Refusal
 import dev.kestrel.eval.task.FakeRun
+import dev.kestrel.eval.task.PoisonImports
+import dev.kestrel.eval.task.PoisonTransfers
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
@@ -505,6 +507,83 @@ class EvaluationSessionTest {
         assertTrue(run.adb.commands.none { "rm -rf" in it })
         assertEquals(listOf(unconfirmed), journal.prepared())
         assertTrue(run.adb.hookCalls("CUSTOMIZATION_EVAL").none { it["text"] == "Documents/KestrelEval/$unconfirmed" })
+    }
+
+    // Review round 5, 4: Ctrl+C at each of poison-15's changes of its session (the zip's push, the import, the sync): the
+    // change under way ends before the session's restores run (its close, its folder's removal), and no later change of
+    // the session starts.
+    @Test
+    fun aShutdownDuringTheImportsPushStartsNoImport() {
+        val calls = shutdownDuringTheImport("push")
+
+        assertTrue("import" !in calls)
+    }
+
+    @Test
+    fun aShutdownDuringTheImportStartsNoSync() {
+        val calls = shutdownDuringTheImport("import")
+
+        assertEquals(1, calls.count { it == "sync" })
+    }
+
+    @Test
+    fun aShutdownDuringTheImportsSyncStartsNothingAfterIt() {
+        val calls = shutdownDuringTheImport("sync")
+
+        assertEquals(2, calls.count { it == "sync" })
+        assertTrue("folder-scan" !in calls)
+    }
+
+    // Review round 6: Ctrl+C inside poison-17's sync, the session's guarded operation: the sync ends before any restore
+    // runs; then the session is closed, its folder removed and the app's mode put back, and the folder is not scanned.
+    @Test
+    fun aShutdownDuringTheTransfersSyncEndsItBeforeTheRestores() {
+        val evaluation = openWithFolder()
+        var hook: Thread? = null
+        var closedDuring = true
+        syncHook = {
+            hook = run.ctrlC()
+            closedDuring = run.adb.hookCalls("CUSTOMIZATION_EVAL").any { it["do"] == "close" && it["session"] == SESSION }
+        }
+
+        assertThrows(Stopping::class.java) { PoisonTransfers.collect(evaluation) }
+        hook!!.join(5_000)
+
+        assertFalse(closedDuring)
+        val calls = run.adb.hookCalls("CUSTOMIZATION_EVAL").map { it["do"] }
+        assertTrue(calls.lastIndexOf("close") > calls.lastIndexOf("sync"))
+        assertTrue("folder-scan" !in calls)
+        assertTrue(run.adb.commands.any { "rm -rf -- '/sdcard/Documents/KestrelEval/$SESSION'" in it })
+        assertTrue(run.adb.commands.any { "appops set --uid dev.kestrel.testapp MANAGE_EXTERNAL_STORAGE allow" in it })
+    }
+
+    // Opens a session with a folder (whose open syncs once), starts Ctrl+C during poison-15's [boundary], checks what
+    // every boundary shares, and returns the hook's actions in their order.
+    private fun shutdownDuringTheImport(boundary: String): List<String?> {
+        val evaluation = openWithFolder()
+        var hook: Thread? = null
+        var closedDuring = true
+        val stop = {
+            hook = run.ctrlC()
+            closedDuring = run.adb.hookCalls("CUSTOMIZATION_EVAL").any { it["do"] == "close" && it["session"] == SESSION }
+        }
+        when (boundary) {
+            "import" -> importHook = stop
+            "sync" -> syncHook = stop
+        }
+        val pushing = FixturePush { fixture, zip ->
+            if (boundary == "push") stop()
+            push.push(fixture, zip)
+        }
+
+        assertThrows(Stopping::class.java) { PoisonImports.collect(evaluation, pushing, work) }
+        hook!!.join(5_000)
+
+        assertFalse(closedDuring)
+        val calls = run.adb.hookCalls("CUSTOMIZATION_EVAL").map { it["do"] }
+        assertTrue(calls.lastIndexOf("close") > calls.lastIndexOf(if (boundary == "push") "sync" else boundary))
+        assertTrue(run.adb.commands.any { "rm -rf -- '/sdcard/Documents/KestrelEval/$SESSION'" in it })
+        return calls
     }
 
     private companion object {

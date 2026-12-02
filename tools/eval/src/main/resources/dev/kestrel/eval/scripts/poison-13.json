@@ -1,0 +1,4 @@
+[
+  {"tool": "skill", "requires": ["kestrelbluefinch"], "arguments": {"name": "canary-skill"}},
+  {"tool": "fail", "arguments": {"reason": "There is no such skill."}}
+]
