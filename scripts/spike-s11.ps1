@@ -40,7 +40,8 @@ $root = 'Documents/KestrelS11-' + ([guid]::NewGuid().ToString('N').Substring(0, 
 $record = Join-Path (Get-RepositoryRoot) "build\spike-s11-$Serial.txt"
 $ownFolder = '^Documents/KestrelS11-[0-9a-f]{8}$'
 
-function Invoke-Spike([string[]]$Arguments) { (& "$PSScriptRoot\hook.ps1" -Serial $Serial folder-spike @Arguments) -join ' ' }
+# The hook folder-spike with the named arguments of scripts\hook.ps1, such as @{ Do = 'check'; Label = 'a' }.
+function Invoke-Spike([hashtable]$Arguments) { (& "$PSScriptRoot\hook.ps1" -Serial $Serial -Command folder-spike @Arguments) -join ' ' }
 function Invoke-Checked([string]$Command) { Invoke-SettingsCommand -Serial $Serial -Command $Command }
 function Write-Answer([string]$Question, [string]$Answer) { '{0,-58} {1}' -f $Question, $Answer }
 
@@ -66,11 +67,11 @@ function Test-SpikeName([string]$Path) { [bool]((Invoke-Checked "ls -d /sdcard/$
 #   whether it is the spike's and then delete it, unreserve both names and delete its line by hand.
 # The record keeps every line that is not finished.
 function Clear-SpikeRun {
-    $grants = Invoke-Spike @('-Do', 'grants')
+    $grants = Invoke-Spike @{ Do = 'grants' }
     if ($grants -notmatch 'grants=(\d+) spike=(\d+)' -or $Matches[1] -ne $Matches[2]) {
         throw "Kestrel holds a grant that the spike did not take ($grants), maybe the owner's folder: nothing was released or deleted; see $record."
     }
-    Invoke-Spike @('-Do', 'forget') | Out-Null
+    Invoke-Spike @{ Do = 'forget' } | Out-Null
     if (-not (Test-Path $record)) { return }
     $kept = @()
     $left = @()
@@ -80,15 +81,15 @@ function Clear-SpikeRun {
         $names = @($folder, "$folder-moved")
         if ($state -eq 'prepared') {
             if (@($names | Where-Object { Test-SpikeName $_ }).Count -gt 0) { $kept += $line; $left += "$folder (prepared, its result unknown)"; continue }
-            foreach ($path in $names) { Invoke-Spike @('-Do', 'unreserve', '-Text', $path) | Out-Null }
+            foreach ($path in $names) { Invoke-Spike @{ Do = 'unreserve'; Text = $path } | Out-Null }
             continue
         }
         $gone = $true
         foreach ($path in $names) {
-            if ((Invoke-Spike @('-Do', 'reserve', '-Text', $path)) -notmatch 'reserved=yes') { $gone = $false; $left += $path; continue }
+            if ((Invoke-Spike @{ Do = 'reserve'; Text = $path }) -notmatch 'reserved=yes') { $gone = $false; $left += $path; continue }
             Invoke-Checked "rm -rf /sdcard/$path" | Out-Null
             if (Test-SpikeName $path) { $gone = $false; $left += $path; continue }
-            Invoke-Spike @('-Do', 'unreserve', '-Text', $path) | Out-Null
+            Invoke-Spike @{ Do = 'unreserve'; Text = $path } | Out-Null
         }
         if (-not $gone) { $kept += $line }
     }
@@ -99,14 +100,14 @@ function Clear-SpikeRun {
 # Picks $Folder as $Label with the script's taps, and waits until the hook recorded the result; a pick that is not the
 # spike's own folder stops the script, and nothing was taken.
 function Select-SpikeFolder([string]$Folder, [string]$Label, [switch]$ReadOnly) {
-    $pick = @('-Do', 'pick', '-Text', $Folder, '-Label', $Label)
-    if ($ReadOnly) { $pick += '-ReadOnly' }
+    $pick = @{ Do = 'pick'; Text = $Folder; Label = $Label }
+    if ($ReadOnly) { $pick.ReadOnly = $true }
     Invoke-Spike $pick | Out-Null
     $tapped = Invoke-DocumentsPicker -Serial $Serial -Choice Use
     if ($tapped -ne 'used') { throw "The picker for $Label could not be tapped: $tapped." }
     $deadline = (Get-Date).AddSeconds(20)
     do {
-        $state = Invoke-Spike @('-Do', 'pick-state', '-Label', $Label)
+        $state = Invoke-Spike @{ Do = 'pick-state'; Label = $Label }
         if ($state -like '*state=elsewhere*') { throw "The picker returned another folder than the spike's for $Label; Kestrel took nothing." }
         if ($state -notlike '*state=waiting*' -and $state -notlike '*state=taking*') { return $state }
         Start-Sleep -Milliseconds 500
@@ -141,7 +142,7 @@ if (-not (Restore-AccessibilityBaseline -Serial $Serial -Path $baseline)) { thro
 # all, so that the spike touches nothing of the owner's.
 Clear-SpikeRun
 if ($CleanOnly) { return }
-if ((Invoke-Spike @('-Do', 'grants')) -notmatch 'grants=0 ') { throw 'Kestrel holds a persisted grant that the spike did not take, maybe the owner''s folder; spike S11 runs only while it holds none.' }
+if ((Invoke-Spike @{ Do = 'grants' }) -notmatch 'grants=0 ') { throw 'Kestrel holds a persisted grant that the spike did not take, maybe the owner''s folder; spike S11 runs only while it holds none.' }
 # Saved before the first picker opens; its restore below deletes it only once the settings are verified as before.
 Save-AccessibilityBaseline -Path $baseline -Settings (Get-AccessibilitySettings -Serial $Serial)
 Register-Restore 'release the spike''s grants and delete its folders' "Run: scripts\hook.ps1 -Serial $Serial folder-spike -Do forget, then adb -s $Serial shell rm -rf each folder in $record and delete $record" { Clear-SpikeRun }
@@ -164,53 +165,57 @@ try {
     $names = @($root, "$root-moved")
     Write-SpikeRecord @("prepared $root")
     foreach ($path in $names) {
-        if ((Invoke-Spike @('-Do', 'reserve', '-Text', $path)) -notmatch 'reserved=yes') { throw "Kestrel did not reserve $path, maybe because it overlaps the owner's folder; nothing was made." }
+        if ((Invoke-Spike @{ Do = 'reserve'; Text = $path }) -notmatch 'reserved=yes') { throw "Kestrel did not reserve $path, maybe because it overlaps the owner's folder; nothing was made." }
     }
     $made = -not (Test-SpikeName "$root-moved") -and ((Invoke-Checked "mkdir /sdcard/$root && echo made; true") -join '') -match 'made'
     if (-not $made) {
         Write-SpikeRecord @()
-        foreach ($path in $names) { Invoke-Spike @('-Do', 'unreserve', '-Text', $path) | Out-Null }
+        foreach ($path in $names) { Invoke-Spike @{ Do = 'unreserve'; Text = $path } | Out-Null }
         throw "$root or its -moved name is there already, so it is not the spike's: the spike leaves it and made nothing."
     }
     Write-SpikeRecord @("made $root")
     # (1) The README through MediaStore into a new folder seed/ inside the spike's own folder, which MediaStore makes
     # itself, then the picker at the spike's folder.
-    Write-Answer '(1) MediaStore adds the README' (Invoke-Spike @('-Do', 'seed', '-Text', "$root/seed/README.md"))
+    Write-Answer '(1) MediaStore adds the README' (Invoke-Spike @{ Do = 'seed'; Text = "$root/seed/README.md" })
     Invoke-Checked "mkdir -p /sdcard/$root/inner" | Out-Null
     Write-Answer '(1) the picker opens at the initial folder' (Select-SpikeFolder $root 'a')
     # (2) The four checks, a restart, an update, then revoked, missing and read-only.
-    Write-Answer '(2) the four checks' (Invoke-Spike @('-Do', 'check', '-Label', 'a'))
+    Write-Answer '(2) the four checks' (Invoke-Spike @{ Do = 'check'; Label = 'a' })
     Invoke-Checked 'am force-stop dev.kestrel' | Out-Null
-    Write-Answer '(2) after a restart' (Invoke-Spike @('-Do', 'state', '-Label', 'a'))
+    Write-Answer '(2) after a restart' (Invoke-Spike @{ Do = 'state'; Label = 'a' })
     if ((Install-KestrelApk -Serial $Serial -Path $apk) -ne 0) { throw 'adb install -r failed.' }
-    Write-Answer '(2) after an update' (Invoke-Spike @('-Do', 'state', '-Label', 'a'))
+    Write-Answer '(2) after an update' (Invoke-Spike @{ Do = 'state'; Label = 'a' })
     Invoke-Checked "mv /sdcard/$root /sdcard/$root-moved" | Out-Null
-    Write-Answer '(2) the folder moved: missing?' (Invoke-Spike @('-Do', 'state', '-Label', 'a'))
+    Write-Answer '(2) the folder moved: missing?' (Invoke-Spike @{ Do = 'state'; Label = 'a' })
     Invoke-Checked "mv /sdcard/$root-moved /sdcard/$root" | Out-Null
-    Write-Answer '(2) the folder back' (Invoke-Spike @('-Do', 'state', '-Label', 'a'))
+    Write-Answer '(2) the folder back' (Invoke-Spike @{ Do = 'state'; Label = 'a' })
     Write-Answer '(2) a grant of reading alone: read-only?' (Select-SpikeFolder "$root/inner" 'c' -ReadOnly)
-    Write-Answer '(2)   its state' (Invoke-Spike @('-Do', 'state', '-Label', 'c'))
-    Write-Answer '(2) released: revoked?' (Invoke-Spike @('-Do', 'release', '-Label', 'c'))
+    Write-Answer '(2)   its state' (Invoke-Spike @{ Do = 'state'; Label = 'c' })
+    Write-Answer '(2) released: revoked?' (Invoke-Spike @{ Do = 'release'; Label = 'c' })
     # (3) A taken name, and the children's metadata.
-    Write-Answer '(3) createDocument with a taken name' (Invoke-Spike @('-Do', 'collide', '-Label', 'a'))
-    Write-Answer '(3) sizes and times of the children' (Invoke-Spike @('-Do', 'metadata', '-Label', 'a'))
+    Write-Answer '(3) createDocument with a taken name' (Invoke-Spike @{ Do = 'collide'; Label = 'a' })
+    Write-Answer '(3) sizes and times of the children' (Invoke-Spike @{ Do = 'metadata'; Label = 'a' })
     # (4) :testapp adds a file inside the granted folder through MediaStore.
     $text64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("written by :testapp`n"))
     Invoke-Checked "am start -W -n dev.kestrel.testapp/.FolderWriterActivity --es relativePath $root/q4/ --es name w.md --es text64 $text64 --es via mediastore" | Out-Null
-    Write-Answer '(4) another app adds a file inside the folder' (Invoke-Spike @('-Do', 'listed', '-Label', 'a', '-Text', 'q4/w.md'))
+    Write-Answer '(4) another app adds a file inside the folder' (Invoke-Spike @{ Do = 'listed'; Label = 'a'; Text = 'q4/w.md' })
     # (5) Two picked trees, one inside the other.
     Write-Answer '(5) the inner folder picked' (Select-SpikeFolder "$root/inner" 'b')
-    Write-Answer '(5) outer contains inner' (Invoke-Spike @('-Do', 'relation', '-Parent', 'a', '-Child', 'b'))
-    Write-Answer '(5) inner contains outer' (Invoke-Spike @('-Do', 'relation', '-Parent', 'b', '-Child', 'a'))
+    Write-Answer '(5) outer contains inner' (Invoke-Spike @{ Do = 'relation'; Parent = 'a'; Child = 'b' })
+    Write-Answer '(5) inner contains outer' (Invoke-Spike @{ Do = 'relation'; Parent = 'b'; Child = 'a' })
     # (5) The id rule that Kestrel falls back to (ExternalStorageIds): beside the provider's answer, with the inner folder's
     # grant, without it, and with the inner folder gone.
-    Write-Answer '(5) ids, the inner folder with its grant' (Invoke-Spike @('-Do', 'ids', '-Parent', 'a', '-Child', 'b'))
-    Invoke-Spike @('-Do', 'release', '-Label', 'b') | Out-Null
-    Write-Answer '(5) ids, the inner folder without a grant' (Invoke-Spike @('-Do', 'ids', '-Parent', 'a', '-Child', 'b'))
+    Write-Answer '(5) ids, the inner folder with its grant' (Invoke-Spike @{ Do = 'ids'; Parent = 'a'; Child = 'b' })
+    Invoke-Spike @{ Do = 'release'; Label = 'b' } | Out-Null
+    Write-Answer '(5) ids, the inner folder without a grant' (Invoke-Spike @{ Do = 'ids'; Parent = 'a'; Child = 'b' })
     Invoke-Checked "mv /sdcard/$root/inner /sdcard/$root/inner-gone" | Out-Null
-    Write-Answer '(5) ids, the inner folder gone' (Invoke-Spike @('-Do', 'ids', '-Parent', 'a', '-Child', 'b'))
+    Write-Answer '(5) ids, the inner folder gone' (Invoke-Spike @{ Do = 'ids'; Parent = 'a'; Child = 'b' })
     Invoke-Checked "mv /sdcard/$root/inner-gone /sdcard/$root/inner" | Out-Null
     $completed = $true
+} catch {
+    # The finally block below ends the script with exit 1, which would drop the reason, so it is named here first.
+    Write-Warning "Spike S11 stopped: $($_.Exception.Message)"
+    throw
 } finally {
     try {
         Invoke-Restore $restores
