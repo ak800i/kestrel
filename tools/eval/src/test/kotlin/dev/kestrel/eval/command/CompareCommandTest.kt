@@ -15,6 +15,7 @@ import dev.kestrel.eval.report.TaskReport
 import dev.kestrel.eval.report.Tokens
 import dev.kestrel.eval.report.Totals
 import dev.kestrel.eval.task.FakeConversation
+import dev.kestrel.eval.task.StandIns
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -149,8 +150,8 @@ class CompareCommandTest {
         baseline("kestrel-api37")
         val fell = folder("kestrel-api37-20261124-100000", report("kestrel-api37", "m1", mapOf("j" to 1)).copy(datamarking = true))
         val asked = mutableListOf<Boolean?>()
-        val rerun = CompareCommand(fake.environment, Command.Compare(listOf(fell), rerun = true, device = "emulator-5554")) { _, tasks, marking ->
-            asked.add(marking)
+        val rerun = CompareCommand(fake.environment, Command.Compare(listOf(fell), rerun = true, device = "emulator-5554")) { _, tasks, first ->
+            asked.add(first.datamarking)
             report("kestrel-api37", "m1", tasks = tasks)
         }
 
@@ -289,5 +290,33 @@ class CompareCommandTest {
         val folder = fake.root.resolve("eval-results").resolve("kestrel-api37-multi-turn-20261123-120000")
         assertEquals(true, Report.read(folder.resolve("report.json")).datamarking)
         assertEquals(true, SuiteCall.read(folder)!!.datamarking)
+    }
+
+    // Review I3 of plan 8C's Task 13: a series is judged only against a part of the same fixture, its re-runs run with its
+    // fixture, and a baseline is Kestrel without the owner's files, so --record-baseline refuses a fixture.
+    @Test
+    fun aSeriesIsJudgedAndReRunOnlyWithItsOwnFixture() {
+        baseline("kestrel-api37")
+        val assisted = folder("kestrel-api37-20261124-100000", report("kestrel-api37", "m1").copy(customizations = "assist"))
+
+        assertEquals(Cli.EXIT_REFUSED, fake.cli("compare", assisted))
+        assertTrue(fake.output, fake.output.contains("kestrel-api37's results ran with the customizations assist, and its baseline part with none"))
+
+        val file = fake.root.resolve("eval").resolve("baseline.json")
+        Baseline().with("kestrel-api37", BaselinePart("b".repeat(40), "m1", names.associateWith { BaselineTask(3, 3) }, customizations = "assist")).write(file)
+        assertEquals("assist", Baseline.read(file).devices.getValue("kestrel-api37").customizations)
+        val fell = folder("kestrel-api37-20261124-110000", report("kestrel-api37", "m1", mapOf("j" to 1)).copy(customizations = "assist"))
+        val asked = mutableListOf<String>()
+        val rerun = CompareCommand(fake.environment, Command.Compare(listOf(fell), rerun = true, device = "emulator-5554")) { _, tasks, first ->
+            asked.add(first.customizations)
+            report("kestrel-api37", "m1", tasks = tasks).copy(customizations = first.customizations)
+        }
+        assertEquals(Cli.EXIT_PASSED, rerun.execute())
+        assertEquals(listOf("assist"), asked)
+
+        val record = SeriesCommand(fake.environment, SeriesCommand.SUITE, live = true, runs = 3, recordBaseline = true, customizations = "assist") { listOf(StandIns.HOTSPOT) }
+        val refusal = assertThrows(Refusal::class.java) { record.execute("emulator-5554") {} }
+        assertTrue(refusal.message!!, refusal.message!!.startsWith("--record-baseline records Kestrel without the owner's files"))
+        assertTrue(fake.adb.hookCalls("CUSTOMIZATION_EVAL").isEmpty())
     }
 }

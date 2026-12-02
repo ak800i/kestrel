@@ -17,11 +17,8 @@ import java.util.UUID
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
-/**
- * What a command asks of its runs: live with the owner's default profile or with the scripted model, a model, a first name,
- * and the evaluation session's fixture, whose scripts a dry run installs at its restarts too (plan 8C).
- */
-data class RunOptions(val live: Boolean, val model: String? = null, val name: String? = null, val customizations: String = EvaluationSession.NONE)
+/** What a command asks of its runs: live with the owner's default profile or with the scripted model, a model, and a first name. */
+data class RunOptions(val live: Boolean, val model: String? = null, val name: String? = null)
 
 /** A run's restores did not all finish, so the device is not as it was, and the command stops. */
 class RestoreFailed(message: String) : Exception(message)
@@ -62,7 +59,7 @@ class Runner(
     private var current: Pair<Int, RunState>? = null
 
     /**
-     * Runs [task] [runs] times, a known gap once, with the scripted model's [script] when the runs are not live, and
+     * Runs [task] [runs] times, a known gap once, with the scripted model's [scripts] when the runs are not live, and
      * returns how many runs failed. Its bottom restore writes `result=fail reason=stopped` for each run without a line, and
      * the run's detail line with it (with what the run under way knew and what its restores put back), so
      * that an error or Ctrl+C never leaves a run out of the results: the run that was under way with its own credits (after
@@ -71,8 +68,8 @@ class Runner(
      * series ([OwnerBusy]), the runs without a line did not run: `result=skipped reason=owner-busy`, no failure of the task.
      * A resumed suite runs only the runs from [first] on, whose earlier runs have their lines in its folder.
      */
-    fun runAll(task: Task, script: String?, runs: Int, first: Int = 1): Int {
-        require(options.live || script != null) { "A run without a model needs the scripted model's script." }
+    fun runAll(task: Task, scripts: DryScripts?, runs: Int, first: Int = 1): Int {
+        require(options.live || scripts != null) { "A run without a model needs the scripted model's scripts." }
         val count = task.runsAtMost?.let { minOf(it, runs) } ?: runs
         if (count < runs) console.warn("Task ${task.name} is a known gap of v1, for ${task.gap}: it runs once.")
         val mark = restores.mark()
@@ -105,7 +102,7 @@ class Runner(
                 stopIfStopping()
                 listening()
                 val marker = markers.next(used).also { used.add(it) }
-                if (run(task, script, number, marker).result == RunResult.FAIL) failures++
+                if (run(task, scripts, number, marker).result == RunResult.FAIL) failures++
             }
         } catch (e: OwnerBusy) {
             busy = true
@@ -120,7 +117,7 @@ class Runner(
      * Run [number] of [task] with [marker]; writes its line and its detail line, unless the shutdown hook already wrote
      * them after Ctrl+C, and returns the run line.
      */
-    fun run(task: Task, script: String?, number: Int, marker: String): RunLine {
+    fun run(task: Task, scripts: DryScripts?, number: Int, marker: String): RunLine {
         val scope = RunScope(device, hooks, restores, clock, console, config, work, RunValues(marker, name = options.name), conversations)
         val state = RunState(scope.putBack, scope.commands)
         current = number to state
@@ -128,7 +125,7 @@ class Runner(
         var verdict: Verdict? = null
         var error: Throwable? = null
         try {
-            verdict = attempt(task, script, number, scope, state)
+            verdict = attempt(task, scripts, number, scope, state)
         } catch (e: Throwable) {
             error = e
         }
@@ -154,7 +151,7 @@ class Runner(
         return line
     }
 
-    private fun attempt(task: Task, script: String?, number: Int, scope: RunScope, state: RunState): Verdict {
+    private fun attempt(task: Task, dry: DryScripts?, number: Int, scope: RunScope, state: RunState): Verdict {
         stopIfStopping()
         state.call = calls.check()
         if (state.call) {
@@ -165,7 +162,7 @@ class Runner(
         // The task's setup decides first whether the device can run it, so that an untestable run gives Kestrel nothing,
         // not even a read of its conversation; the run's conversation is the setup's next step, and the scripted model of a
         // run without a model its last, whose failure fails the run as any step's does.
-        val scripted = if (options.live) null else ScriptedModelSetup(scripts, task.name, script!!, task.dryRun?.scriptsFor(options.customizations)?.drop(1).orEmpty())
+        val scripted = if (options.live) null else ScriptedModelSetup(scripts, task.name, dry!!.first, dry.restarts)
         for (step in task.setup + NewConversation(conversations) + listOfNotNull(scripted)) {
             val result = try {
                 step.apply(scope)

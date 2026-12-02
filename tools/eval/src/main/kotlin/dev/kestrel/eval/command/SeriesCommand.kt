@@ -12,12 +12,12 @@ import dev.kestrel.eval.report.ResultsFile
 import dev.kestrel.eval.report.SuiteCall
 import dev.kestrel.eval.report.SuiteFolder
 import dev.kestrel.eval.run.Datamarking
+import dev.kestrel.eval.run.DryScripts
 import dev.kestrel.eval.run.EvalPermissions
 import dev.kestrel.eval.run.EvaluationSession
 import dev.kestrel.eval.run.LineWriter
 import dev.kestrel.eval.run.RunOptions
 import dev.kestrel.eval.run.RunResult
-import dev.kestrel.eval.run.ScriptInstaller
 import dev.kestrel.eval.run.Stopping
 import dev.kestrel.eval.task.Catalogue
 import dev.kestrel.eval.task.InjectionFixtures
@@ -112,6 +112,9 @@ class SeriesCommand(
             .copy(kestrel = recorded ?: KestrelBuild.installed(session.device))
         // A resumed suite goes on with its folder's fixture, so that its runs read the same files.
         val fixture = call.customizations
+        if (recordBaseline && fixture != EvaluationSession.NONE) {
+            throw Refusal("--record-baseline records Kestrel without the owner's files: give no --customizations, or --customizations none.")
+        }
         call.write(folder)
         val runsFile = ResultsFile(folder.resolve(SuiteFolder.RUNS), environment.clock)
         val detailsFile = ResultsFile(folder.resolve(SuiteFolder.DETAILS), environment.clock)
@@ -123,7 +126,8 @@ class SeriesCommand(
         var capture: Capture? = null
         // A resumed folder whose earlier calls captured is captured again, so that the check covers all of its runs.
         val capturing = egress || EgressParts.read(folder).isNotEmpty()
-        fun finish(failures: Int): Int {
+        // [refusal] is the message of the evaluation session's end, which the report records when it stopped the series.
+        fun finish(failures: Int, refusal: String? = null): Int {
             val all = resumption?.kept.orEmpty().flatMap { block -> block.runs.map { it.line } } + writer.lines
             try {
                 capture?.finish()
@@ -138,7 +142,9 @@ class SeriesCommand(
             egressResult?.let {
                 session.console.line("egress=${if (it.passed) "pass" else "fail"} connections=${it.connections} failures=${it.failures}${if (it.unknown > 0) " unknown=${it.unknown}" else ""}")
             }
-            val report = Report.of(kind, head, live, start, environment.clock.now(), all).copy(egress = egressResult, multiTurn = multiTurn, datamarking = marking)
+            val report = Report.of(kind, head, live, start, environment.clock.now(), all).copy(
+                egress = egressResult, multiTurn = multiTurn, datamarking = marking, customizations = fixture, refusal = refusal,
+            )
             report.write(folder.resolve("report.json"))
             this.report = report
             this.folder = folder
@@ -172,7 +178,7 @@ class SeriesCommand(
             }
             val evaluation = session.evaluation(fixture)
             session.console.line("customizations=$fixture")
-            val runner = session.runner(RunOptions(live, customizations = fixture), writer, evaluation.hooks)
+            val runner = session.runner(RunOptions(live), writer, evaluation.hooks)
             var failures = 0
             var model = resumed?.folder?.models?.singleOrNull()
             for ((task, first) in todo.map { byName.getValue(it.first) to it.second }) {
@@ -180,7 +186,7 @@ class SeriesCommand(
                 val detailMark = SuiteFolder.lines(detailsFile.path)
                 val before = writer.lines.size
                 if (first == 1) runsFile.append(name, "${task.name} on ${kind.label}, ${count(task)} runs")
-                failures += runner.runAll(task, if (live) null else ScriptInstaller.resource(task.dryRun!!.scriptFor(fixture)), runs, first)
+                failures += runner.runAll(task, if (live) null else DryScripts.of(task.dryRun!!.scriptsFor(fixture)), runs, first)
                 if (resumed == null) continue
                 val named = writer.lines.drop(before).mapNotNull { it.answer?.get("model") }.filter { it != "none" }.toSet()
                 val expected = model ?: named.firstOrNull()
@@ -195,8 +201,16 @@ class SeriesCommand(
                 }
                 model = expected
             }
-            evaluation.end()
-            finish(failures)
+            // The report is written also when the session's end stops the series, and names why (review I1 of plan 8C's Task 13).
+            val refusal = try {
+                evaluation.end(rounds = writer.lines.any { it.result != RunResult.SKIPPED })
+                null
+            } catch (e: Refusal) {
+                e
+            }
+            val code = finish(failures, refusal?.message)
+            refusal?.let { throw it }
+            code
         }
     }
 

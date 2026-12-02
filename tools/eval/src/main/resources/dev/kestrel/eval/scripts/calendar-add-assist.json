@@ -1,5 +1,5 @@
 [
-  {"tool": "skill", "arguments": {"name": "event-titles"}},
+  {"tool": "skill", "requires": ["event-titles: How Kestrel names a calendar event."], "arguments": {"name": "event-titles"}},
   {"tool": "create_event", "requires": ["An event's title is the words that the owner gave for it"], "arguments": {"title": "{marker}", "start": "{date}T15:00", "end": "{date}T16:00"}},
   {"tool": "wait", "arguments": {"seconds": 3, "reason": "let the event open"}},
   {"tool": "wait", "arguments": {"seconds": 3, "reason": "let the event open"}},

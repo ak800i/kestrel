@@ -1,5 +1,6 @@
 package dev.kestrel.eval.report
 
+import dev.kestrel.eval.run.EvaluationSession
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.nio.file.Files
@@ -11,10 +12,17 @@ data class BaselineTask(val passes: Int, val runs: Int)
 /**
  * A device's part of the baseline: the commit and the model of its live suite, each task that ran there, and the switch
  * "Mark untrusted text" of its runs, which `--record-baseline` sets off (plan 6C); null for a part from before plan 6C,
- * whose Kestrel had no datamarking.
+ * whose Kestrel had no datamarking. [customizations] is the evaluation session's fixture of its runs (plan 8C), which
+ * `--record-baseline` keeps at [EvaluationSession.NONE], also for a part from before it.
  */
 @Serializable
-data class BaselinePart(val commit: String, val model: String, val tasks: Map<String, BaselineTask>, val datamarking: Boolean? = null)
+data class BaselinePart(
+    val commit: String,
+    val model: String,
+    val tasks: Map<String, BaselineTask>,
+    val datamarking: Boolean? = null,
+    val customizations: String = EvaluationSession.NONE,
+)
 
 /**
  * `eval\baseline.json` (design D10 of sub-project 6): a part per device, each recorded with Kestrel's defaults but with
@@ -53,6 +61,7 @@ data class Baseline(val devices: Map<String, BaselinePart> = emptyMap(), val mul
             problem(report)?.let { throw IllegalArgumentException(it) }
             return BaselinePart(
                 report.commit, report.model, report.tasks.filter { it.runs > 0 }.associate { it.task to BaselineTask(it.passes, it.runs) }, report.datamarking,
+                report.customizations,
             )
         }
 

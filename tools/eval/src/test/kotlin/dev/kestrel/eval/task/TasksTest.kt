@@ -47,7 +47,7 @@ class TasksTest {
 
         assertEquals(setOf("alarm", "timer", "dark-mode", "steer-while-running", "resume-after-death", "calendar-add"), assisted)
         assertEquals(listOf("resume-after-death-assist.json", "resume-after-death-2-assist.json"), dryRun("resume-after-death").scriptsFor("assist"))
-        assertEquals("alarm-assist.json", dryRun("alarm").scriptFor("assist"))
+        assertEquals(listOf("alarm-assist.json"), dryRun("alarm").scriptsFor("assist"))
         assertEquals(dryRun("alarm").scripts, dryRun("alarm").scriptsFor("none"))
         assertEquals(listOf("wifi-settings.json"), dryRun("wifi-settings").scriptsFor("assist"))
         assertTrue(runCatching { DryRun("a.json", restarts = listOf("b.json"), fixtures = mapOf("assist" to listOf("c.json"))) }.isFailure)

@@ -137,4 +137,16 @@ class SuiteFolderTest {
         assertEquals("a".repeat(40), Reflog.headAt(log, "20261124-110733"))
         assertNull(Reflog.headAt(log, "20261124-080000"))
     }
+
+    // Review M1 of plan 8C's Task 13: suite.json names the series' fixture also when it is none, so that a reader tells a
+    // series without customizations from a folder from before them, which reads back as none.
+    @Test
+    fun suiteJsonAlwaysNamesTheFixture() {
+        val folder = Files.createTempDirectory("suite-call")
+        SuiteCall("kestrel-api37", false, 1, listOf("dnd"), "c".repeat(40)).write(folder)
+
+        assertTrue(Files.readString(folder.resolve("suite.json")).contains("\"customizations\": \"none\""))
+        Files.writeString(folder.resolve("suite.json"), "{\"device\": \"a71\", \"live\": true, \"runs\": 3, \"tasks\": [], \"commit\": \"x\"}")
+        assertEquals("none", SuiteCall.read(folder)!!.customizations)
+    }
 }

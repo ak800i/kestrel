@@ -3,13 +3,13 @@ package dev.kestrel.eval.command
 import dev.kestrel.eval.device.Refusal
 import dev.kestrel.eval.report.ResultsFile
 import dev.kestrel.eval.run.CheckResult
+import dev.kestrel.eval.run.DryScripts
 import dev.kestrel.eval.run.LineWriter
 import dev.kestrel.eval.run.Reason
 import dev.kestrel.eval.run.RunDetail
 import dev.kestrel.eval.run.RunLine
 import dev.kestrel.eval.run.RunOptions
 import dev.kestrel.eval.run.RunResult
-import dev.kestrel.eval.run.ScriptInstaller
 import dev.kestrel.eval.task.Catalogue
 import java.nio.file.Paths
 
@@ -45,16 +45,15 @@ class RunCommand(private val environment: Environment, private val command: Comm
             session.console.line("Task ${executed.name} does not run on ${session.device.kind.label}; scripts\\eval.ps1 list --device ${session.device.serial} shows the tasks that it runs.")
             return 0
         }
-        val script = if (command.live) null else ScriptInstaller.resource(dryRun!!.scriptFor(command.customizations))
-        // Every script that the runs install: the task's, then those after the restarts of the task that runs, for the fixture.
-        val scripts = if (command.live) emptyList() else listOf(dryRun!!.scriptFor(command.customizations)) + executed.dryRun?.scriptsFor(command.customizations)?.drop(1).orEmpty()
+        // Every script that the runs install for the fixture: the first, then one for each restart.
+        val scripts = if (command.live) emptyList() else dryRun!!.scriptsFor(command.customizations)
         val runs = if (command.dryRun) 1 else command.runs
         return session.guarded {
             session.prepare(listOf(executed), command.live, scripts)
             val evaluation = session.evaluation(command.customizations)
-            val options = RunOptions(command.live, command.model, command.name, command.customizations)
-            val failures = session.runner(options, writer, evaluation.hooks).runAll(executed, script, runs)
-            evaluation.end()
+            val options = RunOptions(command.live, command.model, command.name)
+            val failures = session.runner(options, writer, evaluation.hooks).runAll(executed, scripts.takeIf { !command.live }?.let(DryScripts::of), runs)
+            evaluation.end(rounds = writer.lines.any { it.result != RunResult.SKIPPED })
             if (failures > 0) 1 else 0
         }
     }

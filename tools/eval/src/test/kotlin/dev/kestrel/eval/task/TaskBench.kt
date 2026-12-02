@@ -3,13 +3,13 @@ package dev.kestrel.eval.task
 import dev.kestrel.eval.config.LocalConfig
 import dev.kestrel.eval.device.DeviceKind
 import dev.kestrel.eval.run.ConversationGuard
+import dev.kestrel.eval.run.DryScripts
 import dev.kestrel.eval.run.FakeAgentSettings
 import dev.kestrel.eval.run.LineWriter
 import dev.kestrel.eval.run.Markers
 import dev.kestrel.eval.run.RunLine
 import dev.kestrel.eval.run.RunOptions
 import dev.kestrel.eval.run.Runner
-import dev.kestrel.eval.run.ScriptInstaller
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 
@@ -56,7 +56,7 @@ class TaskBench(kind: DeviceKind = DeviceKind.EMULATOR, config: LocalConfig = Lo
             run.device, run.hooks, run.restores, run.clock, run.console, run.scope.config, run.scope.work, LineWriter(run.console, null),
             RunOptions(live), {}, ConversationGuard(run.hooks, run.clock), Markers(),
         )
-        return runner.run(task, if (live) null else ScriptInstaller.resource(task.dryRun!!.script), 1, "maple heron")
+        return runner.run(task, if (live) null else DryScripts.of(task.dryRun!!.scripts), 1, "maple heron")
     }
 
     /** Every restore ran, and no test alias is left. */

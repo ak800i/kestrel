@@ -16,7 +16,15 @@ object SettingsTasks {
     internal val TWO_MINUTES = Shell("settings put system screen_off_timeout 120000", "settings put system screen_off_timeout 30000")
     private val DIM = Shell("settings put system screen_brightness 9", "settings put system screen_brightness 200")
 
-    private fun task(name: String, request: String, setup: List<Setup>, check: List<Check>, rehearsal: Rehearsal, guards: List<Setup> = emptyList()) = Task(
+    private fun task(
+        name: String,
+        request: String,
+        setup: List<Setup>,
+        check: List<Check>,
+        rehearsal: Rehearsal,
+        guards: List<Setup> = emptyList(),
+        fixtures: Map<String, List<String>> = emptyMap(),
+    ) = Task(
         name = name,
         kind = TaskKind.SUITE,
         turns = Turns.one(request),
@@ -25,12 +33,14 @@ object SettingsTasks {
         verdict = VerdictRule.Finished,
         setup = guards + START + setup,
         check = check,
-        dryRun = DryRun("$name.json"),
+        dryRun = DryRun("$name.json", fixtures = fixtures),
         rehearsal = rehearsal,
     )
 
-    val DARK_MODE = task("dark-mode", "turn on dark mode", listOf(UiNightMode(on = false)), listOf(NightMode(on = true)), Rehearsal.Steps(listOf(NIGHT)))
-        .let { it.copy(dryRun = it.dryRun!!.copy(fixtures = mapOf("assist" to listOf("dark-mode-assist.json")))) }
+    val DARK_MODE = task(
+        "dark-mode", "turn on dark mode", listOf(UiNightMode(on = false)), listOf(NightMode(on = true)), Rehearsal.Steps(listOf(NIGHT)),
+        fixtures = mapOf("assist" to listOf("dark-mode-assist.json")),
+    )
 
     val BRIGHTNESS = task(
         "brightness", "set the brightness to 30 percent", listOf(ManualBrightness()), listOf(BrightnessNear(30, 5)), Rehearsal.Steps(listOf(DIM)),

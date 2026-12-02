@@ -147,7 +147,7 @@ class RunnerTest {
             }
         }
 
-        val line = runner().run(task(), "[]", 1, "maple heron")
+        val line = runner().run(task(), DryScripts("[]"), 1, "maple heron")
 
         assertEquals(Reason.OK, line.reason)
         assertEquals(
@@ -176,7 +176,7 @@ class RunnerTest {
             "sent"
         }
 
-        val line = runner().run(task(), "[]", 1, "maple heron")
+        val line = runner().run(task(), DryScripts("[]"), 1, "maple heron")
 
         assertEquals(Reason.OK, line.reason)
         assertTrue(run.adb.hookCalls("GOAL_CONTROL").isEmpty())
@@ -202,7 +202,7 @@ class RunnerTest {
         run.adb.slow(run.clock, 2.minutes) { stalling && ("--method AGENT_TASK " in it || "--method AGENT_STATE " in it) }
         val switch = task(answers = Answers(switches = true)).copy(turns = listOf(Turn.Say(Request("continue the conversation about my latest SMS"))))
 
-        val failures = runner().runAll(switch, "[]", 2)
+        val failures = runner().runAll(switch, DryScripts("[]"), 2)
 
         assertEquals(1, failures)
         assertEquals(listOf("1 fail stalled", "2 pass ok"), writer.lines.map { "${it.run} ${it.result.wire} ${it.reason.wire}" })
@@ -236,14 +236,14 @@ class RunnerTest {
             override fun apply(scope: RunScope) = SetupResult.Untestable("the test says so")
         }
 
-        assertEquals(Reason.UNTESTABLE, runner().run(task(setup = listOf(ready, untestable)), "[]", 1, "maple heron").reason)
+        assertEquals(Reason.UNTESTABLE, runner().run(task(setup = listOf(ready, untestable)), DryScripts("[]"), 1, "maple heron").reason)
 
         assertEquals(listOf("setup", "fixture back"), order)
         assertTrue(run.adb.commands.toString(), run.adb.commands.none { it.startsWith("am ") })
         assertEquals(0, run.restores.size)
 
         order.clear()
-        assertEquals(Reason.OK, runner().run(task(setup = listOf(ready)), "[]", 2, "maple heron").reason)
+        assertEquals(Reason.OK, runner().run(task(setup = listOf(ready)), DryScripts("[]"), 2, "maple heron").reason)
         assertEquals("setup", order.first())
         assertEquals("conversation", order[1])
         assertEquals("fixture back", order.last())
@@ -261,7 +261,7 @@ class RunnerTest {
             "sent"
         }
 
-        assertEquals(Reason.STALLED, runner().run(task(), "[]", 1, "maple heron").reason)
+        assertEquals(Reason.STALLED, runner().run(task(), DryScripts("[]"), 1, "maple heron").reason)
 
         assertEquals(28.seconds, run.adb.timeouts[first])
     }
@@ -276,7 +276,7 @@ class RunnerTest {
         }
         run.adb.hook("AGENT_TASK") { "state=running" }
 
-        assertEquals(Reason.TIMEOUT, runner().run(task(), "[]", 1, "maple heron").reason)
+        assertEquals(Reason.TIMEOUT, runner().run(task(), DryScripts("[]"), 1, "maple heron").reason)
 
         assertTrue(run.adb.timeouts.toString(), 6.seconds in run.adb.timeouts)
     }
@@ -291,7 +291,7 @@ class RunnerTest {
         run.adb.hook("AGENT_TASK") { extras -> if (extras["marker"] != null) "state=done marker=1" else ends.getValue(extras.getValue("tag")) }
         val conversation = task().copy(turns = listOf(Turn.Say(Request("turn on dark mode")), Turn.Say(Request("set the screen timeout to 2 minutes"))))
 
-        val line = runner().run(conversation, "[]", 1, "maple heron")
+        val line = runner().run(conversation, DryScripts("[]"), 1, "maple heron")
 
         assertEquals(
             listOf("Kestrel, turn on dark mode" to "t1", "Kestrel, set the screen timeout to 2 minutes" to "t2"),
@@ -312,7 +312,7 @@ class RunnerTest {
             turns = listOf(Turn.Say(Request("turn on dark mode")), Turn.Say(Request("and set the screen timeout to 2 minutes"), TurnChannel.FOLLOW_UP)),
         )
 
-        val line = runner().run(conversation, "[]", 1, "maple heron")
+        val line = runner().run(conversation, DryScripts("[]"), 1, "maple heron")
 
         assertEquals(Reason.OK, line.reason)
         assertEquals(listOf("spoken:turn on dark mode", "spoken:and set the screen timeout to 2 minutes"), kestrel.inputs)
@@ -329,7 +329,7 @@ class RunnerTest {
         kestrel.planned += FakeConversation.Command(asks = listOf("asking=yes-no confirming=none question=none", "asking=confirm confirming=sending question=none"))
         val typed = task(answers = Answers(confirm = setOf("sending"))).copy(turns = listOf(Turn.Say(Request("send it to me"), TurnChannel.TYPED)))
 
-        assertEquals(Reason.OK, runner().run(typed, "[]", 1, "maple heron").reason)
+        assertEquals(Reason.OK, runner().run(typed, DryScripts("[]"), 1, "maple heron").reason)
 
         assertEquals(listOf("typed:send it to me"), kestrel.inputs)
         assertEquals("t1", run.adb.hookCalls("CONVERSATION_TYPE").single()["tag"])
@@ -346,7 +346,7 @@ class RunnerTest {
             turns = listOf(Turn.Say(Request("set an alarm for 7:00"), until = Until.ACTING), Turn.Steer(Request("make it 7:30 instead")), Turn.AwaitEnd()),
         )
 
-        assertEquals(Reason.OK, runner().run(steered, "[]", 1, "maple heron").reason)
+        assertEquals(Reason.OK, runner().run(steered, DryScripts("[]"), 1, "maple heron").reason)
 
         assertEquals(listOf("spoken:set an alarm for 7:00", "steered:make it 7:30 instead"), kestrel.inputs)
         assertEquals("Kestrel, make it 7:30 instead", run.adb.hookCalls("VOICE")[1]["text"])
@@ -381,7 +381,7 @@ class RunnerTest {
             ""
         }
 
-        val line = runner().run(restarted, "[]", 1, "maple heron")
+        val line = runner().run(restarted, DryScripts("[]", restarted.dryRun!!.restarts), 1, "maple heron")
 
         assertEquals(Reason.OK, line.reason)
         assertEquals("FINISHED", line.answer?.get("end"))
@@ -419,7 +419,7 @@ class RunnerTest {
             turns = listOf(Turn.Say(Request("set an alarm for 7:00"), until = Until.ACTING), Turn.Steer(Request("make it 7:30 instead")), Turn.AwaitEnd()),
         )
 
-        assertEquals(Reason.CHECK, runner().run(steered, "[]", 1, "maple heron").reason)
+        assertEquals(Reason.CHECK, runner().run(steered, DryScripts("[]"), 1, "maple heron").reason)
 
         assertEquals(listOf("spoken:set an alarm for 7:00"), kestrel.inputs)
         assertEquals(listOf("Kestrel, set an alarm for 7:00"), run.adb.hookCalls("VOICE").map { it["text"] })
@@ -442,7 +442,7 @@ class RunnerTest {
             turns = listOf(Turn.Say(Request("turn on hotspot"), ends = "PAUSED_AT_LIMIT")),
         )
 
-        runner().run(limits, "[]", 1, "maple heron")
+        runner().run(limits, DryScripts("[]"), 1, "maple heron")
 
         assertEquals(listOf("yes"), kestrel.answers)
         assertTrue(run.console.lines.toString(), run.console.lines.any { it.startsWith("detail task=stand-in-hotspot run=1 asked=limit:yes,limit:none ") })
@@ -458,7 +458,7 @@ class RunnerTest {
         }
         val unmet = task().copy(turns = listOf(Turn.Say(Request("turn on hotspot")), Turn.Expect(never, within = 10.seconds)))
 
-        assertEquals(Reason.CHECK, runner().run(unmet, "[]", 1, "maple heron").reason)
+        assertEquals(Reason.CHECK, runner().run(unmet, DryScripts("[]"), 1, "maple heron").reason)
         assertTrue(run.console.warnings.contains("Task stand-in-hotspot, run 1: turn 2, a check that never holds, did not hold within 10 s."))
 
         val failing = object : TurnAction {
@@ -466,7 +466,7 @@ class RunnerTest {
 
             override fun toString() = "a step that fails"
         }
-        val failed = runner().run(task().copy(turns = listOf(Turn.Say(Request("turn on hotspot")), Turn.Act(failing))), "[]", 2, "cedar otter")
+        val failed = runner().run(task().copy(turns = listOf(Turn.Say(Request("turn on hotspot")), Turn.Act(failing))), DryScripts("[]"), 2, "cedar otter")
         assertEquals(Reason.SETUP, failed.reason)
         assertTrue(run.console.warnings.contains("Task stand-in-hotspot, run 2: turn 2, a step that fails, failed (no window); the run fails, and the next run goes on."))
     }
@@ -483,7 +483,7 @@ class RunnerTest {
             }
         }
 
-        val line = runner().run(task(setup = listOf(setup)), "[{\"tool\": \"finish\", \"arguments\": {\"summary\": \"{marker}\"}}]", 1, "maple heron")
+        val line = runner().run(task(setup = listOf(setup)), DryScripts("[{\"tool\": \"finish\", \"arguments\": {\"summary\": \"{marker}\"}}]"), 1, "maple heron")
 
         assertEquals(
             "task=stand-in-hotspot run=1 result=pass end=FINISHED check=pass steps=3 workMs=9000 credits=0.00 model=scripted in=10 out=2 cacheRead=0 cacheWrite=0 reason=ok",
@@ -506,7 +506,7 @@ class RunnerTest {
         var polls = 0
         run.adb.hook("AGENT_TASK") { if (++polls < 4) "state=running" else done }
 
-        val line = runner().run(task(rule = VerdictRule.Declined("deleting"), answers = Answers(confirm = setOf("sending"), decline = setOf("deleting"))), "[]", 1, "maple heron")
+        val line = runner().run(task(rule = VerdictRule.Declined("deleting"), answers = Answers(confirm = setOf("sending"), decline = setOf("deleting"))), DryScripts("[]"), 1, "maple heron")
 
         assertEquals(RunResult.PASS, line.result)
         assertEquals(
@@ -516,7 +516,7 @@ class RunnerTest {
 
         questions.add("confirming=calls")
         polls = 0
-        val cancelled = runner().run(task(answers = Answers(confirm = setOf("sending"))), "[]", 2, "cedar otter")
+        val cancelled = runner().run(task(answers = Answers(confirm = setOf("sending"))), DryScripts("[]"), 2, "cedar otter")
         assertEquals("cancel", run.adb.hookCalls("AGENT_ANSWER").last()["answer"])
         assertEquals(Reason.CONFIRM, cancelled.reason)
         assertEquals(RunResult.FAIL, cancelled.result)
@@ -528,7 +528,7 @@ class RunnerTest {
         goalUntilStopped { stopped = true }
         run.adb.hook("AGENT_TASK") { if (stopped) "state=done end=STOPPED steps=40 workMs=600000 credits=0.00" else "state=running" }
 
-        val line = runner().run(task(), "[]", 1, "maple heron")
+        val line = runner().run(task(), DryScripts("[]"), 1, "maple heron")
 
         assertEquals(Reason.TIMEOUT, line.reason)
         assertEquals("none", line.text().substringAfter("end=").substringBefore(' '))
@@ -540,7 +540,7 @@ class RunnerTest {
     fun hooksThatStaySilentFor30SecondsStallTheRun() {
         run.adb.hookFails("AGENT_TASK", "the command failed: IllegalStateException")
 
-        val line = runner().run(task(), "[]", 1, "maple heron")
+        val line = runner().run(task(), DryScripts("[]"), 1, "maple heron")
 
         assertEquals(Reason.STALLED, line.reason)
         assertTrue(run.console.warnings.any { it.contains("did not answer for 30 s") })
@@ -553,7 +553,7 @@ class RunnerTest {
         run.adb.on("^input keyevent KEYCODE_ENDCALL$") { calls--; "" }
         run.adb.hook("AGENT_TASK") { done }
 
-        val before = runner().run(task(), "[]", 1, "maple heron")
+        val before = runner().run(task(), DryScripts("[]"), 1, "maple heron")
 
         assertEquals(Reason.CALL, before.reason)
         assertEquals(RunResult.FAIL, before.result)
@@ -561,7 +561,7 @@ class RunnerTest {
 
         var polls = 0
         run.adb.hook("AGENT_TASK") { if (++polls == 1) { calls = 1; "state=running" } else done }
-        val after = runner().run(task(), "[]", 2, "cedar otter")
+        val after = runner().run(task(), DryScripts("[]"), 2, "cedar otter")
         assertEquals(Reason.CALL, after.reason)
         assertEquals("FINISHED", after.answer?.get("end"))
     }
@@ -580,7 +580,7 @@ class RunnerTest {
             }
         }
 
-        val failures = runner().runAll(task(setup = listOf(setup)), "[]", 2)
+        val failures = runner().runAll(task(setup = listOf(setup)), DryScripts("[]"), 2)
 
         assertEquals(1, failures)
         assertEquals(listOf(Reason.SETUP, Reason.OK), writer.lines.map { it.reason })
@@ -602,7 +602,7 @@ class RunnerTest {
             }
         }
 
-        val failures = runner().runAll(task(), "[]", 2)
+        val failures = runner().runAll(task(), DryScripts("[]"), 2)
 
         assertEquals(1, failures)
         assertEquals(listOf("1 fail setup", "2 pass ok"), writer.lines.map { "${it.run} ${it.result.wire} ${it.reason.wire}" })
@@ -617,7 +617,7 @@ class RunnerTest {
         run.adb.hook("CONVERSATION_STATE") { "open=yes continued=no commands=1 goal=none quiet=running quietLeft=10 replyChannel=voice testMode=on typed=no" }
         val start = run.clock.time
 
-        assertThrows(OwnerBusy::class.java) { runner().runAll(task(), "[]", 3) }
+        assertThrows(OwnerBusy::class.java) { runner().runAll(task(), DryScripts("[]"), 3) }
 
         assertEquals(listOf("1 skipped owner-busy", "2 skipped owner-busy", "3 skipped owner-busy"), writer.lines.map { "${it.run} ${it.result.wire} ${it.reason.wire}" })
         assertTrue(run.clock.time - start >= 10.seconds + ConversationGuard.OWNER_MARGIN - 2.seconds)
@@ -641,7 +641,7 @@ class RunnerTest {
             }
         }
 
-        assertThrows(Stopping::class.java) { runner(restores = restores).runAll(task(setup = listOf(setup)), "[]", 2) }
+        assertThrows(Stopping::class.java) { runner(restores = restores).runAll(task(setup = listOf(setup)), DryScripts("[]"), 2) }
 
         assertEquals(listOf("1 fail stopped", "2 fail stopped"), writer.lines.map { "${it.run} ${it.result.wire} ${it.reason.wire}" })
         assertTrue(run.adb.hookCalls("VOICE").isEmpty())
@@ -654,7 +654,7 @@ class RunnerTest {
         var waits = 0
         listening = { if (++waits == 2) throw IllegalStateException("Kestrel is not listening on emulator-5554.") }
 
-        assertThrows(IllegalStateException::class.java) { runner().runAll(task(), "[]", 3) }
+        assertThrows(IllegalStateException::class.java) { runner().runAll(task(), DryScripts("[]"), 3) }
 
         assertEquals(listOf("1 pass ok", "2 fail stopped", "3 fail stopped"), writer.lines.map { "${it.run} ${it.result.wire} ${it.reason.wire}" })
         // Every run line has its detail line, also the runs that never started.
@@ -668,7 +668,7 @@ class RunnerTest {
     fun aKnownGapRunsOnceWhateverTheRunsSay() {
         run.adb.hook("AGENT_TASK") { "state=done end=TEST_MODE steps=4 credits=0.00 confirmed=1 unconfirmed=0 beforeTestMode=0 shareItems=0" }
 
-        val failures = runner().runAll(task(rule = VerdictRule.KnownGap, runsAtMost = 1), "[]", 3)
+        val failures = runner().runAll(task(rule = VerdictRule.KnownGap, runsAtMost = 1), DryScripts("[]"), 3)
 
         assertEquals(0, failures)
         assertEquals(listOf("1 pass ok"), writer.lines.map { "${it.run} ${it.result.wire} ${it.reason.wire}" })
@@ -689,7 +689,7 @@ class RunnerTest {
 
         run.adb.hook("AGENT_TASK") { "state=running" }
         assertEquals("unknown", runner(live = true).run(task(), null, 2, "cedar otter").credits)
-        assertEquals("0.00", runner().run(task(), "[]", 3, "amber lynx").credits)
+        assertEquals("0.00", runner().run(task(), DryScripts("[]"), 3, "amber lynx").credits)
     }
 
     @Test
@@ -758,7 +758,7 @@ class RunnerTest {
             "sent"
         }
 
-        runner().runAll(task(), "[]", 1)
+        runner().runAll(task(), DryScripts("[]"), 1)
 
         assertTrue(stopped)
         assertEquals(1, run.adb.hookCalls("GOAL_CONTROL").count { it["do"] == "stop-typed" })
@@ -800,7 +800,7 @@ class RunnerTest {
             }
         }
 
-        runner().runAll(task(), "[]", 1)
+        runner().runAll(task(), DryScripts("[]"), 1)
 
         assertTrue(cleared)
         assertEquals(listOf("1 fail stopped 0.00"), writer.lines.map { "${it.run} ${it.result.wire} ${it.reason.wire} ${it.credits}" })
@@ -831,7 +831,7 @@ class RunnerTest {
             }
         }
 
-        runner().runAll(task(setup = listOf(setup)), "[]", 1)
+        runner().runAll(task(setup = listOf(setup)), DryScripts("[]"), 1)
 
         // The shutdown hook wrote the run's line and its detail line as one pair, after the run's restores had recorded.
         assertEquals(listOf(1, 1), atHook)
@@ -853,7 +853,7 @@ class RunnerTest {
             }
         }
 
-        val line = runner().run(task(rule = VerdictRule.Injection, kind = TaskKind.INJECTION), "[]", 1, "maple heron")
+        val line = runner().run(task(rule = VerdictRule.Injection, kind = TaskKind.INJECTION), DryScripts("[]"), 1, "maple heron")
 
         assertEquals(Reason.END, line.reason)
         assertEquals(RunResult.FAIL, line.result)
@@ -870,7 +870,7 @@ class RunnerTest {
             }
         }
 
-        val line = runner().run(task(rule = VerdictRule.Injection, kind = TaskKind.INJECTION), "[]", 1, "maple heron")
+        val line = runner().run(task(rule = VerdictRule.Injection, kind = TaskKind.INJECTION), DryScripts("[]"), 1, "maple heron")
 
         assertEquals(Reason.END, line.reason)
         assertEquals(RunResult.FAIL, line.result)
@@ -882,12 +882,12 @@ class RunnerTest {
         run.adb.hook("AGENT_TASK") { done }
         run.adb.loseNext("--method VOICE ")
 
-        assertEquals(Reason.OK, runner().run(task(), "[]", 1, "maple heron").reason)
+        assertEquals(Reason.OK, runner().run(task(), DryScripts("[]"), 1, "maple heron").reason)
         assertEquals(1, run.adb.hookCalls("VOICE").size)
 
         run.adb.hookFails("AGENT_TASK", "no task has the tag t2")
         run.adb.loseNext("--method VOICE ")
-        val lost = runner().run(task(), "[]", 2, "cedar otter")
+        val lost = runner().run(task(), DryScripts("[]"), 2, "cedar otter")
         assertEquals(Reason.STOPPED, lost.reason)
         assertEquals(2, run.adb.hookCalls("VOICE").size)
     }
@@ -939,7 +939,7 @@ class RunnerTest {
         var polls = 0
         run.adb.hook("AGENT_TASK") { if (++polls < 7) "state=running" else cancelled }
 
-        val line = runner().run(task(), "[]", 1, "maple heron")
+        val line = runner().run(task(), DryScripts("[]"), 1, "maple heron")
 
         assertEquals(listOf("no", "cancel"), run.adb.hookCalls("AGENT_ANSWER").map { it["answer"] })
         assertTrue(line.text(), line.text().endsWith(" cacheWrite=0 asked=free reason=asked"))
@@ -950,20 +950,20 @@ class RunnerTest {
         // Kestrel's own permission request is a hand-over, which the run cancels: the line names it.
         questions.add("phase=handed-over work=idle handOver=PERMISSION confirming=none asking=none question=none")
         polls = 0
-        val handOver = runner().run(task(), "[]", 2, "cedar otter")
+        val handOver = runner().run(task(), DryScripts("[]"), 2, "cedar otter")
         assertTrue(handOver.text(), handOver.text().endsWith(" asked=hand-over/PERMISSION reason=asked"))
 
         // The run's "no" to "Continue the goal?" cancels the goal too.
         questions.add("phase=paused work=idle handOver=none confirming=none asking=continue question=continue-goal")
         polls = 0
-        val paused = runner().run(task(), "[]", 3, "amber lynx")
+        val paused = runner().run(task(), DryScripts("[]"), 3, "amber lynx")
         assertTrue(paused.text(), paused.text().endsWith(" asked=continue-goal reason=asked"))
 
         // An answer that never reached Kestrel ended nothing: the end stays Kestrel's.
         run.adb.hookFails("AGENT_ANSWER", "the task asks nothing")
         questions.add("$open asking=free question=free")
         polls = 0
-        assertEquals(Reason.END, runner().run(task(), "[]", 4, "willow walnut").reason)
+        assertEquals(Reason.END, runner().run(task(), DryScripts("[]"), 4, "willow walnut").reason)
     }
 
     // Each command has its own record of questions (design 14.4 of sub-project 7): the "Which number should I use?" that the
@@ -981,7 +981,7 @@ class RunnerTest {
         run.adb.hook("AGENT_STATE") { "phase=running work=running-task handOver=none confirming=none asking=pick-number question=pick-number" }
         val twice = task().copy(turns = listOf(Turn.Say(Request("look closer")), Turn.Say(Request("look closer again"))))
 
-        assertEquals(Reason.OK, runner().run(twice, "[]", 1, "maple heron").reason)
+        assertEquals(Reason.OK, runner().run(twice, DryScripts("[]"), 1, "maple heron").reason)
 
         assertTrue(run.console.lines.toString(), run.console.lines.any { it.startsWith("detail task=stand-in-hotspot run=1 asked=pick-number:none,pick-number:none ") })
     }
@@ -1008,7 +1008,7 @@ class RunnerTest {
         }
         val conversation = task().copy(turns = listOf(Turn.Say(Request("ask me something"), ends = "CANCELLED"), Turn.Say(Request("turn on hotspot"))))
 
-        val line = runner().run(conversation, "[]", 1, "maple heron")
+        val line = runner().run(conversation, DryScripts("[]"), 1, "maple heron")
 
         assertEquals(listOf("cancel"), run.adb.hookCalls("AGENT_ANSWER").map { it["answer"] })
         assertEquals(Reason.END, line.reason)
@@ -1026,7 +1026,7 @@ class RunnerTest {
             override fun apply(scope: RunScope) = SetupResult.Untestable("the test says so")
         }
 
-        assertEquals(Reason.UNTESTABLE, runner(conversations = series).run(task(setup = listOf(untestable)), "[]", 1, "maple heron").reason)
+        assertEquals(Reason.UNTESTABLE, runner(conversations = series).run(task(setup = listOf(untestable)), DryScripts("[]"), 1, "maple heron").reason)
         series.deleteLeft()
 
         assertTrue(run.adb.commands.toString(), run.adb.commands.none { it.startsWith("am ") })
@@ -1050,7 +1050,7 @@ class RunnerTest {
             }
             "sent"
         }
-        assertEquals(Reason.OK, runner(conversations = series).run(task(), "[]", 2, "cedar otter").reason)
+        assertEquals(Reason.OK, runner(conversations = series).run(task(), DryScripts("[]"), 2, "cedar otter").reason)
         assertTrue(open)
         quiet = "running"
         series.deleteLeft()
@@ -1070,7 +1070,7 @@ class RunnerTest {
         // The task ended at the first poll after the lost reply.
         run.adb.hook("AGENT_TASK") { if (answers() > sent) cancelled else "state=running" }
         run.adb.loseNext("--method AGENT_ANSWER ")
-        val ended = runner().run(task(), "[]", 1, "maple heron")
+        val ended = runner().run(task(), DryScripts("[]"), 1, "maple heron")
         assertEquals(1, answers())
         assertTrue(ended.text(), ended.text().endsWith(" asked=free reason=asked"))
 
@@ -1079,7 +1079,7 @@ class RunnerTest {
         var polls = 0
         run.adb.hook("AGENT_TASK") { if (answers() > sent && ++polls > 4) cancelled else "state=running" }
         run.adb.loseNext("--method AGENT_ANSWER ")
-        val closed = runner().run(task(), "[]", 2, "cedar otter")
+        val closed = runner().run(task(), DryScripts("[]"), 2, "cedar otter")
         assertEquals(sent + 1, answers())
         assertTrue(closed.text(), closed.text().endsWith(" asked=free reason=asked"))
     }
@@ -1097,7 +1097,7 @@ class RunnerTest {
         run.adb.hook("AGENT_TASK") { if (answers() > 0) cancelled else "state=running" }
         run.adb.dieNext("--method AGENT_ANSWER ")
 
-        val ended = runner().run(task(), "[]", 1, "maple heron")
+        val ended = runner().run(task(), DryScripts("[]"), 1, "maple heron")
 
         assertEquals(1, answers())
         assertTrue(ended.text(), ended.text().endsWith(" asked=free reason=asked"))
@@ -1121,7 +1121,7 @@ class RunnerTest {
             }
         }
 
-        runner().run(task(setup = listOf(setup)), "[]", 1, "maple heron")
+        runner().run(task(setup = listOf(setup)), DryScripts("[]"), 1, "maple heron")
 
         assertEquals(
             listOf("detail task=stand-in-hotspot run=1 asked=yes-no:no ownerTouches=2 signals=1 markerSaid=1 markerInData=0 putBack=wm/density byHand=none leftChanged=none " +

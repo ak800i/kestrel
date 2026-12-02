@@ -2,18 +2,24 @@ package dev.kestrel.eval.command
 
 import dev.kestrel.eval.Cli
 import dev.kestrel.eval.device.FakeAdb
+import dev.kestrel.eval.device.Refusal
 import dev.kestrel.eval.report.Report
 import dev.kestrel.eval.report.SuiteCall
 import dev.kestrel.eval.run.EvalAccess
 import dev.kestrel.eval.run.EvalPermissions
+import dev.kestrel.eval.task.RunScope
+import dev.kestrel.eval.task.Setup
+import dev.kestrel.eval.task.SetupResult
 import dev.kestrel.eval.task.StandIns
 import dev.kestrel.eval.task.ZenDump
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.nio.file.Files
+import java.nio.file.Paths
 
 /** The commands, their exit codes and their results files (design D2, D6 and D10 of sub-project 6), on a scripted kestrel-api37. */
 class CommandsTest {
@@ -427,5 +433,68 @@ class CommandsTest {
         assertEquals(EvalAccess.entries.associate { it.id to true }, call.permissions)
         assertEquals(EvalAccess.NOTIFICATION_LISTENER.id, fake.adb.settings["secure/enabled_notification_listeners"])
         assertTrue(fake.adb.commands.none { it.startsWith("pm revoke dev.kestrel ") || it.startsWith("cmd notification disallow_listener") })
+    }
+
+    // Review M7 of plan 8C's Task 13: a suite with a fixture opens one session with it, gives every command of its runs the
+    // session, installs the fixture's script of each task, and records the fixture in suite.json and report.json.
+    @Test
+    fun aSuiteWithAFixtureRunsItsCommandsInTheSessionWithTheFixturesScripts() {
+        val instructions = Files.createDirectories(fake.root.resolve("eval").resolve("customizations").resolve("assist").resolve("instructions"))
+        Files.writeString(instructions.resolve("kestrel-instructions.md"), "Answer briefly.\n")
+        val task = StandIns.HOTSPOT.let { it.copy(dryRun = it.dryRun!!.copy(fixtures = mapOf("assist" to listOf("timer-assist.json")))) }
+        val pushed = mutableListOf<String>()
+        fake.adb.hostOut = { args ->
+            if (args.first() == "push" && args.last().endsWith(".json")) pushed += Files.readString(Paths.get(args[1]))
+            ""
+        }
+        val series = SeriesCommand(fake.environment, SeriesCommand.SUITE, live = false, runs = 1, customizations = "assist") { listOf(task) }
+
+        assertEquals(Cli.EXIT_PASSED, series.execute("emulator-5554") {})
+
+        assertEquals(listOf(mapOf("do" to "open", "fixture" to "assist")), fake.adb.hookCalls("CUSTOMIZATION_EVAL").filter { it["do"] == "open" })
+        val heard = fake.adb.hookCalls("VOICE").filter { it["event"] == "heard" }
+        assertTrue(heard.isNotEmpty() && heard.all { it["session"] == FakeAdb.EVALUATION_SESSION })
+        assertTrue(pushed.isNotEmpty() && pushed.all { it.contains("Not run yet: first read the owner's instructions for alarms.") })
+        assertTrue(fake.output.lines().contains("customizations=assist"))
+        assertEquals("assist", SuiteCall.read(series.folder!!)!!.customizations)
+        assertEquals("assist", Report.read(series.folder!!.resolve("report.json")).customizations)
+    }
+
+    // Review M7: a run of one task opens a session too, with none, and gives its commands the session.
+    @Test
+    fun aRunOfOneTaskRunsInASessionWithoutCustomizations() {
+        assertEquals(Cli.EXIT_PASSED, fake.cli("run", "--device", "emulator-5554", "--task", "stand-in-hotspot", "--runs", "1"))
+
+        assertEquals(listOf(mapOf("do" to "open", "fixture" to "none")), fake.adb.hookCalls("CUSTOMIZATION_EVAL").filter { it["do"] == "open" })
+        assertTrue(fake.adb.hookCalls("VOICE").filter { it["event"] == "heard" }.all { it["session"] == FakeAdb.EVALUATION_SESSION })
+    }
+
+    // Review M3: a series whose every run was skipped sent no request, which is no failure of the owner's scan.
+    @Test
+    fun aSeriesWhoseRunsWereAllSkippedNeedsNoScannedRequest() {
+        fake.adb.evaluationScan = "requests=0 hits=0 each=none ownerRequests=0 ownerHits=0 ownerReliable=yes"
+        val untestable = object : Setup {
+            override fun apply(scope: RunScope) = SetupResult.Untestable("the device has no such app")
+        }
+        val task = StandIns.HOTSPOT.copy(setup = listOf(untestable))
+
+        assertEquals(Cli.EXIT_PASSED, SeriesCommand(fake.environment, SeriesCommand.SUITE, live = false, runs = 1) { listOf(task) }.execute("emulator-5554") {})
+
+        val ran = SeriesCommand(fake.environment, SeriesCommand.SUITE, live = false, runs = 1) { listOf(StandIns.HOTSPOT) }
+        assertThrows(Refusal::class.java) { ran.execute("emulator-5554") {} }
+    }
+
+    // Review I1: a refusal at the series' end still writes its report, which names the refusal.
+    @Test
+    fun aRefusalAtTheSeriesEndStillWritesItsReport() {
+        fake.adb.evaluationScan = "requests=0 hits=0 each=none ownerRequests=2 ownerHits=1 ownerReliable=yes"
+        val series = SeriesCommand(fake.environment, SeriesCommand.SUITE, live = false, runs = 1) { listOf(StandIns.HOTSPOT) }
+
+        val refusal = assertThrows(Refusal::class.java) { series.execute("emulator-5554") {} }
+
+        val report = Report.read(series.folder!!.resolve("report.json"))
+        assertEquals(refusal.message, report.refusal)
+        assertEquals(1, report.totals.runs)
+        assertTrue(fake.output.contains("The results are in "))
     }
 }

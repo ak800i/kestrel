@@ -36,11 +36,11 @@ data class DryRun(
     /** Every script that a run of the task installs: [script], then [restarts]. */
     val scripts: List<String> get() = listOf(script) + restarts
 
-    /** Every script that a run with [fixture]'s customizations installs: its own, or else [scripts]. */
+    /**
+     * Every script that a run with [fixture]'s customizations installs, the first and then one for each restart: its own,
+     * or else [scripts]. The one place that chooses a run's scripts (plan 8C).
+     */
     fun scriptsFor(fixture: String): List<String> = fixtures[fixture] ?: scripts
-
-    /** The first script of a run with [fixture]'s customizations. */
-    fun scriptFor(fixture: String): String = scriptsFor(fixture).first()
 }
 
 /** How a rehearsal makes a task's end state without Kestrel (design D7 of sub-project 6). */

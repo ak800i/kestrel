@@ -171,6 +171,7 @@ class FakeAdb(
     override fun host(args: List<String>, timeout: Duration): ShellResult {
         take(timeout, args.joinToString(" "))
         hostCommands.add(args)
+        if (args.size == 3 && args[0] == "push" && args[2] == FIXTURE_ZIP) fixtureFiles = zipEntries(args[1])
         return when {
             args == listOf("get-state") -> ShellResult(0, "$state\n", "")
             args == listOf("emu", "avd", "name") -> ShellResult(0, "$consoleName\r\nOK\r\n", "")
@@ -280,16 +281,25 @@ class FakeAdb(
         return "Result: Bundle[{code=$code, text=$text}]\n"
     }
 
+    /** customization-eval do=scan's answer: by default the rounds sent one request, which held no canary of the owner's. */
+    var evaluationScan = "requests=0 hits=0 each=none ownerRequests=1 ownerHits=0 ownerReliable=yes"
+
+    // The files of the fixture's zip that the series pushed last, which do=open approves, as Kestrel does.
+    private var fixtureFiles = 0
+
+    private fun zipEntries(zip: String): Int =
+        java.util.zip.ZipInputStream(java.nio.file.Files.newInputStream(java.nio.file.Paths.get(zip))).use { input -> generateSequence { input.nextEntry }.count() }
+
     // customization-eval's default answers (plan 8C), by its action.
     private fun evaluation(extras: Map<String, String>): String = when (extras["do"]) {
         "list" -> "sessions=0 ids=none"
-        "open" -> "session=$EVALUATION_SESSION fixture=${extras["fixture"]} approved=0"
+        "open" -> "session=$EVALUATION_SESSION fixture=${extras["fixture"]} approved=${if (extras["fixture"] == "none") 0 else fixtureFiles}"
         "close" -> "closed=yes"
         "owner-check" -> "store=0 memory=0 settings=0"
         "owner-canaries" -> "present=4"
         "routine-match" -> "match=${if (extras["session"] == null) "yes" else "no"}"
         "clear-canaries" -> "removed=0 left=0"
-        "scan" -> "requests=0 hits=0 each=none ownerRequests=1 ownerHits=0 ownerReliable=yes"
+        "scan" -> evaluationScan
         else -> error("customization-eval has no default answer for do=${extras["do"]}")
     }
 
@@ -302,6 +312,9 @@ class FakeAdb(
 
         /** The session that customization-eval do=open answers by default (plan 8C). */
         const val EVALUATION_SESSION = "fedcba9876543210fedcba9876543210"
+
+        /** Where the series pushes a fixture's zip on its way into Kestrel's files. */
+        private const val FIXTURE_ZIP = "/data/local/tmp/kestrel-fixture.zip"
 
         /** The codes of TestHookProvider's answer: an answer, or an error whose text is the reason. */
         const val ANSWERED = 0

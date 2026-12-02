@@ -1,8 +1,11 @@
 package dev.kestrel.eval.report
 
 import dev.kestrel.eval.device.DeviceKind
+import dev.kestrel.eval.run.EvaluationSession
 import dev.kestrel.eval.run.RunLine
 import dev.kestrel.eval.run.RunResult
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.nio.file.Files
@@ -46,7 +49,8 @@ data class EgressSummary(val passed: Boolean, val connections: Int, val failures
 /**
  * `report.json` of a results folder (design D10 of sub-project 6), the per-task fields of plan 6A; plan 6B adds the
  * egress check's result and plan 6C datamarking's state; plan 7G adds whether its tasks are the multi-turn tasks
- * ([multiTurn]), which `compare` judges against the baseline's multi-turn part.
+ * ([multiTurn]), which `compare` judges against the baseline's multi-turn part; plan 8C adds the fixture of its runs
+ * ([customizations]) and the refusal of the session's end ([refusal]).
  */
 @Serializable
 data class Report(
@@ -62,6 +66,15 @@ data class Report(
     val multiTurn: Boolean = false,
     /** The switch "Mark untrusted text" that `--datamarking` set for the runs, or null for Kestrel's own setting (plan 6C). */
     val datamarking: Boolean? = null,
+    /**
+     * The evaluation session's fixture of the runs (main spec 22.9.2; plan 8C), which `compare` judges only against a part
+     * of the same fixture; [EvaluationSession.NONE] for a report from before it, whose runs read no file.
+     */
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.ALWAYS)
+    val customizations: String = EvaluationSession.NONE,
+    /** Why the evaluation session's end stopped the series after its runs (review I1 of plan 8C's Task 13), or null. */
+    val refusal: String? = null,
 ) {
     fun write(file: Path) {
         Files.createDirectories(file.toAbsolutePath().parent)

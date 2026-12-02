@@ -2,6 +2,7 @@ package dev.kestrel.eval.command
 
 import dev.kestrel.eval.device.Refusal
 import dev.kestrel.eval.report.Baseline
+import dev.kestrel.eval.report.BaselinePart
 import dev.kestrel.eval.report.Comparison
 import dev.kestrel.eval.report.Rate
 import dev.kestrel.eval.report.Report
@@ -19,14 +20,15 @@ import java.util.Locale
  * are refused, with the way to record a new part. A report whose egress check failed or was not judged, the first or the
  * re-runs', fails its device too, and so does one without an egress result, because every live series captures, so
  * such a report comes from a series that was never captured. The re-runs of a series that `--datamarking` ran run with
- * the same switch, and a line names the series' datamarking and the part's (plan 6C). Returns 0 when every device passed,
- * else 1.
+ * the same switch, and a line names the series' datamarking and the part's (plan 6C). A series is judged only against a
+ * part of the same fixture (`--customizations`; plan 8C), and its re-runs run with its fixture. Returns 0 when every
+ * device passed, else 1.
  */
 class CompareCommand(
     private val environment: Environment,
     private val command: Command.Compare,
-    /** The re-runs for the tests: the device's serial, the tasks, and the folder's datamarking. */
-    private val rerun: ((String, List<String>, Boolean?) -> Report)? = null,
+    /** The re-runs for the tests: the device's serial, the tasks, and the folder's first report, whose switches they keep. */
+    private val rerun: ((String, List<String>, Report) -> Report)? = null,
 ) {
     fun execute(): Int {
         val baseline = Baseline.read(environment.root.resolve("eval").resolve("baseline.json"))
@@ -39,6 +41,7 @@ class CompareCommand(
             val part = parts[report.device] ?: throw Refusal("eval\\baseline.json has no ${partName(report)} for ${report.device}; record one with ${record(report)}.")
             val label = if (report.multiTurn) "${report.device}-multi-turn" else report.device
             refuseOtherModel(report, part.model)
+            refuseOtherFixture(report, part)
             // Plan 6C: a series with datamarking is judged against a part without it, and this line says so.
             if (report.datamarking != null || part.datamarking != null) {
                 // A part from before plan 6C ran a Kestrel that had no datamarking.
@@ -60,10 +63,10 @@ class CompareCommand(
                 // Shown before the re-runs, so that a refusal or Ctrl+C during them still leaves the first judgement.
                 judgement.lines().forEach { environment.out.println(it) }
                 environment.out.println("compare=$label rerun=${judgement.fell.joinToString(",")} runs=${Comparison.RUNS}")
-                val again = rerun?.invoke(device, judgement.fell, report.datamarking)
-                    ?: liveRerun(device, report.device, judgement.fell, report.multiTurn, report.datamarking)
+                val again = rerun?.invoke(device, judgement.fell, report) ?: liveRerun(device, judgement.fell, report)
                 if (again.device != report.device) throw refusedDevice(again.device, report.device)
                 refuseOtherModel(again, part.model)
+                refuseOtherFixture(again, part)
                 if (egressFailed(again)) failed = true
                 val more = again.tasks.associate { it.task to Rate(it.passes, it.runs) }
                 judgement = Comparison.judge(label, first.mapValues { (task, rate) -> more[task]?.let { rate + it } ?: rate }, part, GAPS, first)
@@ -80,11 +83,15 @@ class CompareCommand(
 
     /**
      * The re-runs: [tasks] 3 more times live on [serial], into a new results folder, of the suite's or of the multi-turn
-     * tasks ([multiTurn]), with the first runs' [datamarking]. A device of another kind than [folder]'s is refused before
-     * any run.
+     * tasks, with the [first] runs' datamarking and fixture. A device of another kind than the first runs' is refused
+     * before any run.
      */
-    private fun liveRerun(serial: String, folder: String, tasks: List<String>, multiTurn: Boolean, datamarking: Boolean?): Report {
-        val series = SeriesCommand(environment, SeriesCommand.SUITE, live = true, runs = 3, multiTurn = multiTurn, datamarking = datamarking) { kind ->
+    private fun liveRerun(serial: String, tasks: List<String>, first: Report): Report {
+        val folder = first.device
+        val multiTurn = first.multiTurn
+        val series = SeriesCommand(
+            environment, SeriesCommand.SUITE, live = true, runs = 3, multiTurn = multiTurn, datamarking = first.datamarking, customizations = first.customizations,
+        ) { kind ->
             if (kind.folder != folder) throw refusedDevice(kind.folder, folder)
             (if (multiTurn) Catalogue.multiTurn(kind, live = true) else Catalogue.suite(kind, live = true)).filter { it.name in tasks }
         }
@@ -114,6 +121,16 @@ class CompareCommand(
     private fun refuseOtherModel(report: Report, model: String) {
         if (report.model != model) {
             throw Refusal("${report.device}'s results used the model ${report.model}, and its baseline ${partName(report)} $model; record a new one with ${record(report)}.")
+        }
+    }
+
+    /** Results, the first or the re-runs', of another fixture than the device's part, whose rates do not compare (plan 8C). */
+    private fun refuseOtherFixture(report: Report, part: BaselinePart) {
+        if (report.customizations != part.customizations) {
+            throw Refusal(
+                "${report.device}'s results ran with the customizations ${report.customizations}, and its baseline ${partName(report)} with ${part.customizations}; " +
+                    "compare only runs of the same fixture.",
+            )
         }
     }
 

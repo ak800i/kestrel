@@ -60,7 +60,7 @@ class Session(private val environment: Environment, serial: String) {
      * for the poisoned-file suite its safety [mode] and [agentFree] apps.
      */
     fun evaluation(fixture: String, mode: String? = null, agentFree: List<String> = emptyList()): EvaluationSession =
-        EvaluationSession.open(hooks, restores, console, DeviceFixturePush(device), environment.root, fixture, mode, agentFree)
+        EvaluationSession.open(hooks, restores, console, DeviceFixturePush(device), environment.root, work, fixture, mode, agentFree)
 
     /** The runner of the series, whose commands and memory aliases go through [hooks], the session's. */
     fun runner(options: RunOptions, writer: LineWriter, hooks: Hooks): Runner =

@@ -1,9 +1,12 @@
 package dev.kestrel.eval.report
 
 import dev.kestrel.eval.device.Refusal
+import dev.kestrel.eval.run.EvaluationSession
 import dev.kestrel.eval.run.Reason
 import dev.kestrel.eval.run.RunDetail
 import dev.kestrel.eval.run.RunLine
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.nio.file.Files
@@ -30,8 +33,13 @@ data class SuiteCall(
     val multiTurn: Boolean = false,
     /** The switch "Mark untrusted text" that `--datamarking` set for the runs, or null for Kestrel's own setting (plan 6C). */
     val datamarking: Boolean? = null,
-    /** The evaluation session's fixture of the runs (main spec 22.9.2; plan 8C); `none` for a folder from before it, whose runs read no file. */
-    val customizations: String = "none",
+    /**
+     * The evaluation session's fixture of the runs (main spec 22.9.2; plan 8C), written also when it is none;
+     * [EvaluationSession.NONE] for a folder from before it, whose runs read no file.
+     */
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.ALWAYS)
+    val customizations: String = EvaluationSession.NONE,
 ) {
     fun write(folder: Path) {
         Files.createDirectories(folder)

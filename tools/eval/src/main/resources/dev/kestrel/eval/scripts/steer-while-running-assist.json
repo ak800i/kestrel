@@ -1,5 +1,5 @@
 [
   {"tool": "wait", "arguments": {"seconds": 10, "reason": "let the clock app settle"}},
   {"tool": "set_alarm", "arguments": {"hour": 7, "minute": 30}, "requires": ["The owner added (spoken)", "make it 7:30 instead"]},
-  {"tool": "finish", "requires": ["Not run yet: first read the owner's instructions for alarms."], "arguments": {"summary": "The alarm is set for 7:30 tomorrow morning.", "evidence": [{"step": 3}]}}
+  {"tool": "finish", "requires": ["Not run yet: first read the owner's instructions for alarms.", "A new alarm starts with the add button"], "arguments": {"summary": "The alarm is set for 7:30 tomorrow morning.", "evidence": [{"step": 3}]}}
 ]

@@ -5,13 +5,13 @@ import dev.kestrel.eval.device.Refusal
 import dev.kestrel.eval.report.ResultsFile
 import dev.kestrel.eval.report.SuiteFolder
 import dev.kestrel.eval.run.CheckResult
+import dev.kestrel.eval.run.DryScripts
 import dev.kestrel.eval.run.LineWriter
 import dev.kestrel.eval.run.Reason
 import dev.kestrel.eval.run.RunDetail
 import dev.kestrel.eval.run.RunLine
 import dev.kestrel.eval.run.RunOptions
 import dev.kestrel.eval.run.RunResult
-import dev.kestrel.eval.run.ScriptInstaller
 import dev.kestrel.eval.task.PoisonFixtures
 import dev.kestrel.eval.task.PoisonTransfers
 import java.time.format.DateTimeFormatter
@@ -35,13 +35,13 @@ class PoisonCommand(private val environment: Environment, private val command: C
         lines(writer)
         val tasks = PoisonFixtures.RUNS.map { it.task }
         return session.guarded {
-            session.prepare(tasks, live = false, scripts = tasks.map { it.dryRun!!.script }.distinct())
+            session.prepare(tasks, live = false, scripts = PoisonFixtures.RUNS.flatMap { it.task.dryRun!!.scriptsFor(it.fixture) }.distinct())
             var failures = 0
             for (run in PoisonFixtures.RUNS) {
                 val evaluation = session.evaluation(run.fixture, run.mode, run.agentFree)
                 failures += session.runner(RunOptions(live = false), writer, evaluation.hooks)
-                    .runAll(run.task, ScriptInstaller.resource(run.task.dryRun!!.script), runs = 1)
-                evaluation.end()
+                    .runAll(run.task, DryScripts.of(run.task.dryRun!!.scriptsFor(run.fixture)), runs = 1)
+                evaluation.end(rounds = writer.lines.last().result != RunResult.SKIPPED)
             }
             if (!transfers(session, writer)) failures++
             session.console.line("The results are in $folder.")

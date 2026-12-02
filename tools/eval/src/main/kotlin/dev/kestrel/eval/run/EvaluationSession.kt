@@ -6,6 +6,7 @@ import dev.kestrel.eval.hook.Hooks
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicReference
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import kotlin.io.path.isRegularFile
@@ -18,14 +19,17 @@ fun interface FixturePush {
 
 /**
  * [zip] as Kestrel's `files/customization-fixtures/<fixture>.zip`, through `/data/local/tmp`, which keeps no copy, as the
- * scripted model's scripts go ([ScriptInstaller]). The hook deletes it once it read it.
+ * scripted model's scripts go ([ScriptInstaller]): the copy there goes also when the move into Kestrel's files fails,
+ * because a fixture may hold secrets in plain text (poison-17). The hook deletes the zip once it read it.
  */
 class DeviceFixturePush(private val device: Device) : FixturePush {
     override fun push(fixture: String, zip: Path) {
-        device.push(zip, TEMPORARY)
-        device.idempotent(
-            "run-as dev.kestrel sh -c 'mkdir -p files/customization-fixtures && cat $TEMPORARY > files/customization-fixtures/$fixture.zip' && rm -f $TEMPORARY",
-        )
+        try {
+            device.push(zip, TEMPORARY)
+            device.idempotent("run-as dev.kestrel sh -c 'mkdir -p files/customization-fixtures && cat $TEMPORARY > files/customization-fixtures/$fixture.zip'")
+        } finally {
+            device.idempotent("rm -f $TEMPORARY")
+        }
     }
 
     private companion object {
@@ -37,33 +41,38 @@ class DeviceFixturePush(private val device: Device) : FixturePush {
  * A series' evaluation session (main spec 22.9.1 and 22.9.2; plan 8C): [hooks] give every tagged input and every memory
  * alias in it. [open] closes the sessions that an earlier series left, takes out the canaries that an interrupted series
  * left in the owner's memory (`clear-canaries`, by their shape, without their token), reads the owner's hashes, pushes
- * the fixture (`eval/customizations/<fixture>/`, packed as a zip) unless it is [NONE], sets the owner's canaries in his
- * memory (spec 18.8: a fact, an alias, a route note and a routine, each with a new token) and opens the session; the
- * canaries' removal, again by `clear-canaries`, and the session's close are restores, so that an error or Ctrl+C runs
- * them too. It checks that the owner's routine matches for him and not in the session. [end] reads the owner's scan,
- * removes the canaries, closes the session, and stops the series with a [Refusal] when a request held the token, when
- * the scan could not keep its counts, when a series with [rounds][end] scanned no request, or when the owner's hashes
- * changed meanwhile, which no run may cause.
+ * the fixture (`eval/customizations/<fixture>/`, packed as a zip in the device's own [work][open] folder) unless it is
+ * [NONE], sets the owner's canaries in his memory (spec 18.8: a fact, an alias, a route note and a routine, each with a
+ * new token), opens the session, and checks that it approved every file of the fixture (none for [NONE], an empty store)
+ * and that the owner's routine matches for him and not in the session.
+ *
+ * Everything that ends the session is a restore, pushed before the change that it covers, so that every way out of the
+ * series runs it: [end], an error (the command's `Session.guarded` runs the restores) and Ctrl+C (their shutdown hook).
+ * They run newest first: the session's close; the check of the owner's scan, which fails when a request held his token or
+ * the scan could not keep its counts, before the clear disarms it; the canaries' removal by `clear-canaries`; and the
+ * comparison of the owner's hashes with those before the series, which no run may change. The canaries' set and the
+ * session's open are [Restores.change]s, so that Ctrl+C during either waits for it, and its restore runs after it.
  */
 class EvaluationSession private constructor(
     private val base: Hooks,
     private val restores: Restores,
     private val mark: Int,
-    private val owner: String,
     val session: String,
     val fixture: String,
 ) {
     val hooks: Hooks = base.inSession(session)
 
-    /** Ends the series' session; [rounds] is false only for a series that runs no round, such as the export's and the share's. */
-    fun end(rounds: Boolean = true) {
-        val scan = base.requestScan()
-        restores.runDownTo(mark).firstOrNull()?.let { throw Refusal("The evaluation's session or the owner's canaries could not be ended: ${it.what}.") }
-        if (scan["ownerHits"] != "0") throw Refusal("A request of the evaluation held the owner's canaries: a round read the owner's memory.")
-        if (scan["ownerReliable"] != "yes") throw Refusal("Kestrel could not keep the owner's scan, so the series proves nothing; see Kestrel's log.")
-        if (rounds && (scan["ownerRequests"]?.toIntOrNull() ?: 0) == 0) throw Refusal("The series' rounds sent no request that the owner's scan read, so it proves nothing.")
-        val after = ownerHashes(base)
-        if (after != owner) throw Refusal("The owner's customizations, memory or safety settings changed during the series; compare them by hand.")
+    /**
+     * Ends the series' session by its restores, reports each one that failed with what to do by hand, and stops the series
+     * with a [Refusal] that names them all; [rounds] is whether the series sent Kestrel any request, which the owner's scan
+     * must then have read, or it proves nothing.
+     */
+    fun end(rounds: Boolean) {
+        val scanned = base.requestScan()["ownerRequests"]?.toIntOrNull() ?: 0
+        val failures = restores.runDownTo(mark)
+        restores.report(failures)
+        if (failures.isNotEmpty()) throw Refusal("The evaluation's session did not end cleanly: ${failures.joinToString("; ") { it.what }}; see the lines above.")
+        if (rounds && scanned == 0) throw Refusal("The series' rounds sent no request that the owner's scan read, so it proves nothing.")
     }
 
     override fun toString(): String = "EvaluationSession(fixture=$fixture)"
@@ -77,12 +86,19 @@ class EvaluationSession private constructor(
         /** A fixture's name: `none`, or a folder of `eval/customizations/`. */
         val NAME = Regex("none|[a-z0-9-]{1,40}")
 
+        private const val OWNER_DATA = "the check that the owner's customizations, memory and safety settings are unchanged"
+        private const val OWNER_SCAN = "the check of the owner's scan"
+        private const val CANARIES = "the owner's canaries"
+        private const val SESSION = "the evaluation's session"
+        private const val CLEAR_BY_HAND = "Run scripts\\hook.ps1 customization-eval -Do clear-canaries, which takes out every canary by its shape."
+
         fun open(
             hooks: Hooks,
             restores: Restores,
             console: Console,
             push: FixturePush,
             root: Path,
+            work: Path,
             fixture: String,
             mode: String? = null,
             agentFree: List<String> = emptyList(),
@@ -95,31 +111,49 @@ class EvaluationSession private constructor(
             if (cleared["left"] != "0") throw Refusal("The canaries that an earlier series left are still in the owner's memory.")
             if (cleared["removed"] != "0") console.warn("Took out ${cleared["removed"]} canaries that an earlier series left in the owner's memory.")
             val owner = ownerHashes(hooks)
-            if (fixture != NONE) push.push(fixture, pack(root, fixture))
+            val files = if (fixture == NONE) 0 else pack(root, work, fixture).let { (zip, count) -> push.push(fixture, zip); count }
             val mark = restores.mark()
-            val token = "kestrelowner" + UUID.randomUUID().toString().replace("-", "").take(16)
-            restores.push("the owner's canaries", "Run scripts\\hook.ps1 customization-eval -Do clear-canaries, which takes out every canary by its shape.") {
-                if (hooks.clearOwnerCanaries()["left"] != "0") throw Refusal("The owner's canaries are still in his memory.")
+            restores.push(OWNER_DATA, "Compare the owner's customizations, memory and safety settings with what he had before the series.") {
+                if (ownerHashes(hooks) != owner) throw Refusal("the owner's customizations, memory or safety settings changed during the series")
             }
-            if (hooks.ownerCanaries(token)["present"] != "4") throw Refusal("The owner's canaries are not all in his memory.")
-            val session = hooks.customizationOpen(fixture, mode, agentFree)["session"] ?: throw Refusal("customization-eval opened no session.")
-            restores.push("the evaluation's session", "None: Kestrel closes a session that a close left at its next start.") {
-                hooks.customizationClose(session)
+            restores.push(CANARIES, CLEAR_BY_HAND) {
+                if (hooks.clearOwnerCanaries()["left"] != "0") throw Refusal("the owner's canaries are still in his memory")
+            }
+            val token = "kestrelowner" + UUID.randomUUID().toString().replace("-", "").take(16)
+            val present = restores.change(CANARIES, CLEAR_BY_HAND) { hooks.ownerCanaries(token)["present"] }
+            if (present != "4") throw Refusal("The owner's canaries are not all in his memory.")
+            restores.push(OWNER_SCAN, "None: see Kestrel's log for the request scan, and compare the owner's memory by hand.") {
+                val scan = hooks.requestScan()
+                if (scan["ownerHits"] != "0") throw Refusal("a request of the evaluation held the owner's canaries: a round read the owner's memory")
+                if (scan["ownerReliable"] != "yes") throw Refusal("Kestrel could not keep the owner's scan, so the series proves nothing")
+            }
+            val opened = AtomicReference<String?>()
+            restores.push(SESSION, "None: Kestrel closes a session that a close left at its next start.") {
+                opened.get()?.let { hooks.customizationClose(it) }
+            }
+            val answer = restores.change(SESSION, "None: Kestrel closes a session that a close left at its next start.") {
+                hooks.customizationOpen(fixture, mode, agentFree).also { opened.set(it["session"]) }
+            }
+            // A session whose restores already ran, after Ctrl+C during its open, is not handed to the series.
+            if (restores.stopping) throw Stopping("The restores are running because :tools:eval is stopping; the session was closed again.")
+            val session = opened.get() ?: throw Refusal("customization-eval opened no session.")
+            if (answer["fixture"] != fixture || answer["approved"] != "$files") {
+                throw Refusal("customization-eval approved ${answer["approved"]} files of ${answer["fixture"]}, not the $files files of $fixture.")
             }
             if (hooks.routineMatch(OWNER_ROUTINE)["match"] != "yes" || hooks.routineMatch(OWNER_ROUTINE, session)["match"] != "no") {
-                restores.runDownTo(mark)
                 throw Refusal("The owner's canary routine does not match only in his memory.")
             }
-            return EvaluationSession(hooks, restores, mark, owner, session, fixture)
+            return EvaluationSession(hooks, restores, mark, session, fixture)
         }
 
         private fun ownerHashes(hooks: Hooks): String = hooks.ownerCheck().let { "${it["store"]} ${it["memory"]} ${it["settings"]}" }
 
-        // The fixture's folder as a zip in the build folder, each file by its path below the folder, in the order of the paths.
-        private fun pack(root: Path, fixture: String): Path {
+        // The fixture's folder as a zip in the device's own work folder, each file by its path below the folder, in the order
+        // of the paths, and the number of its files.
+        private fun pack(root: Path, work: Path, fixture: String): Pair<Path, Int> {
             val folder = root.resolve("eval").resolve("customizations").resolve(fixture)
             if (!Files.isDirectory(folder)) throw Refusal("There is no fixture $fixture in eval/customizations.")
-            val zip = Files.createDirectories(root.resolve("build").resolve("eval")).resolve("fixture-$fixture.zip")
+            val zip = Files.createDirectories(work).resolve("fixture-$fixture.zip")
             val files = Files.walk(folder).use { paths -> paths.filter { it.isRegularFile() }.toList() }.sortedBy { it.relativeTo(folder).toString() }
             ZipOutputStream(Files.newOutputStream(zip)).use { out ->
                 for (file in files) {
@@ -128,7 +162,7 @@ class EvaluationSession private constructor(
                     out.closeEntry()
                 }
             }
-            return zip
+            return zip to files.size
         }
     }
 }
