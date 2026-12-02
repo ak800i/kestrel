@@ -113,6 +113,29 @@ class FolderScan(private val port: FolderPort) {
         )
     }
 
+    /**
+     * Every item and copy file of the folder with the fingerprint of its bytes, by the path that a scan would stage it at
+     * (an item's path, or the item's of a copy), for "Delete all customizations" (spec 22.3.8). A file that is too large or
+     * unreadable is left out: a scan never stages such a file either.
+     */
+    suspend fun fingerprints(snapshot: FolderSnapshot): Map<String, Set<String>> {
+        val listed = mutableListOf<Listed>()
+        walk(null, "", listed, mutableListOf())
+        val owned = snapshot.owned()
+        val byPath = mutableMapOf<String, MutableSet<String>>()
+        for (file in listed) {
+            // A document of Kestrel's is its item's by its id, whatever its name is now (review I4).
+            val stagedAt = owned[file.entry.id]?.path ?: when (val place = file.place) {
+                is FolderPath.Item -> place.path
+                is FolderPath.Copy -> place.of
+                else -> continue
+            }
+            val bytes = (readOne(file) as? Read.Bytes)?.bytes ?: continue
+            byPath.getOrPut(stagedAt) { mutableSetOf() } += Fingerprint.of(bytes)
+        }
+        return byPath
+    }
+
     // The listing, down to the layout's depth: a hidden or too deep folder is listed as not used, never opened.
     private suspend fun walk(folderId: String?, prefix: String, files: MutableList<Listed>, notUsed: MutableList<NotUsedFile>) {
         for (entry in port.children(folderId).sortedBy { it.name }) {

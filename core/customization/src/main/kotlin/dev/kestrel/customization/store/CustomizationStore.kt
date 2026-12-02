@@ -318,16 +318,12 @@ class CustomizationStore(
         return ChangeResult.Done(itemId, revision)
     }
 
-    // The one rule of deleting an item, the owner's and an approved deletion in the folder: its candidates go, and every
-    // version that the store holds for it becomes an ignored version of its path (spec 22.4.3): the versions ignored for
-    // it, the bytes of the folder's candidates that go with it, Kestrel's own versions and the folder's bytes that the
-    // caller read; then it is marked deleted.
+    // The one rule of deleting an item, the owner's and an approved deletion in the folder: every version that the store
+    // holds for it ([Decoded.held]) and the folder's bytes that the caller read become ignored versions of its path (spec
+    // 22.4.3); then its candidates go, and it is marked deleted.
     private fun deleteIn(read: Decoded, tables: CustomizationTables, item: Item, folderFingerprints: Set<String>) {
-        val dropped = read.candidates().filter { it.item == item.id }
-        dropped.forEach { tables.deleteCandidate(it.id) }
-        // A deletion's empty bytes are no version of the file, as its "Ignore this version" records none.
-        val folderVersions = dropped.filter { it.origin == Origin.Folder && it.kind != CandidateKind.DELETION }.map { it.fingerprint }
-        val held = read.ignored(item, item.path) + folderVersions + item.folder?.kestrels().orEmpty() + folderFingerprints
+        val held = read.held(item) + folderFingerprints
+        read.candidates().filter { it.item == item.id }.forEach { tables.deleteCandidate(it.id) }
         held.forEach { read.ignore(null, item.path, it) }
         tables.putItem(read.itemRow(read.item(item.id) ?: item, state = ItemState.DELETED, changed = clock()))
     }
@@ -391,6 +387,17 @@ internal class Decoded(private val tables: CustomizationTables) {
 
     /** The ignored versions of a file at [path]: [item]'s, or while no item has the path, the path's. */
     fun ignored(item: Item?, path: String): Set<String> = if (item != null) ignoredOf(item.id) else newPaths()[path].orEmpty().toSet()
+
+    /**
+     * The one rule of every version that the store holds for [item] (spec 22.4.3), which a deletion and "Delete all
+     * customizations" keep as ignored versions of its path: the versions ignored for it, the bytes of the folder's
+     * candidates that go with it, and every version that Kestrel wrote for it into a folder. A deletion's empty bytes are
+     * no version of the file, as its "Ignore this version" records none.
+     */
+    fun held(item: Item): Set<String> {
+        val folderVersions = candidates().filter { it.item == item.id && it.origin == Origin.Folder && it.kind != CandidateKind.DELETION }.map { it.fingerprint }
+        return ignored(item, item.path) + folderVersions + item.folder?.kestrels().orEmpty()
+    }
 
     /** Keeps [fingerprint] among the ignored versions of [item], or of [path] while no item has it. */
     fun ignore(item: Item?, path: String, fingerprint: String) {

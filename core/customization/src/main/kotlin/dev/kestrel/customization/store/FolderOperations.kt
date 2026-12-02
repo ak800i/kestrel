@@ -15,6 +15,11 @@ class FolderItem(
     val record: ItemFolder?,
     /** The bytes that need nothing when a scan reads them for this item, by the one rule [FolderItem.known]. */
     val known: Set<String>,
+    /**
+     * Every version that the store holds for it, by the one rule that a deletion keeps as ignored versions of its path
+     * (`Decoded.held`), which "Delete all customizations"' manifest keeps too.
+     */
+    val held: Set<String>,
 ) {
     override fun toString(): String = "FolderItem(approved=${approved != null}, record=$record)"
 
@@ -107,7 +112,7 @@ class FolderOperations internal constructor(
             FolderItem(
                 item.id, item.path, approved?.id, approved?.fingerprint,
                 approved?.let { ApprovedFile.checked(gate, item.id, item.path, it.content, it.private) },
-                record, FolderItem.known(approved?.fingerprint, record),
+                record, FolderItem.known(approved?.fingerprint, record), read.held(item),
             )
         }
         FolderSnapshot(items, read.candidates().map { PendingFolderFile(it.path, it.fingerprint, it.kind, it.item) })
