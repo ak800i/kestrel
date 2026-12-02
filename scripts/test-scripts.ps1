@@ -1,6 +1,7 @@
 # Tests and checks Kestrel's PowerShell scripts. It runs the Pester tests in scripts\tests in Windows PowerShell 5.1 and
-# in PowerShell 7, then checks every script with PSScriptAnalyzer and scripts\PSScriptAnalyzerSettings.psd1, and exits
-# with 1 if anything failed. CI runs it on every push. It needs these modules, installed once for the current user:
+# in PowerShell 7, then checks every script with PSScriptAnalyzer and scripts\PSScriptAnalyzerSettings.psd1, and every
+# text file of the repository with the rule for line endings of scripts\lib\TextFiles.ps1, and exits with 1 if anything
+# failed. CI runs it on every push. It needs these modules, installed once for the current user:
 #   in powershell and in pwsh:  Install-Module Pester -RequiredVersion 6.2.0 -Scope CurrentUser -SkipPublisherCheck -Force
 #   in pwsh:                    Install-Module PSScriptAnalyzer -RequiredVersion 1.25.0 -Scope CurrentUser -Force
 # Example: scripts\test-scripts.ps1
@@ -8,7 +9,7 @@
     Justification = 'The script loads Pester 6.2.0; the 5.1 profile knows only the Pester 3.4 that comes with Windows PowerShell.')]
 param(
     # The script runs each part in a shell of its own, by starting itself with -Part.
-    [ValidateSet('All', 'Tests', 'Analysis')][string]$Part = 'All'
+    [ValidateSet('All', 'Tests', 'Analysis', 'Text')][string]$Part = 'All'
 )
 $ErrorActionPreference = 'Stop'
 
@@ -51,11 +52,20 @@ if ($Part -eq 'Analysis') {
     exit $(if ($findings.Count -gt 0) { 1 } else { 0 })
 }
 
+if ($Part -eq 'Text') {
+    . (Join-Path $PSScriptRoot 'lib\TextFiles.ps1')
+    $problems = @(Get-TextFileProblem -Root ([IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))))
+    $problems
+    "The line-ending check found $($problems.Count) problems."
+    exit $(if ($problems.Count -gt 0) { 1 } else { 0 })
+}
+
 $failed = $false
 foreach ($run in @(
         @{ Shell = 'powershell'; Part = 'Tests' }
         @{ Shell = 'pwsh'; Part = 'Tests' }
-        @{ Shell = 'pwsh'; Part = 'Analysis' })) {
+        @{ Shell = 'pwsh'; Part = 'Analysis' }
+        @{ Shell = 'pwsh'; Part = 'Text' })) {
     "== $($run.Part) in $($run.Shell)"
     & $run.Shell -NoProfile -ExecutionPolicy Bypass -File $PSCommandPath -Part $run.Part
     if ($LASTEXITCODE -ne 0) { $failed = $true }

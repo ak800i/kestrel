@@ -12,3 +12,9 @@ tools/eval/** kestrel-neutral
 eval/baseline.json kestrel-neutral
 docs/** kestrel-neutral
 *.md kestrel-neutral
+
+# The files that a tool writes exactly as it writes them, and that must stay so byte for byte: Room's schemas, which it
+# writes without a final line break, and their frozen copies. The line-ending check (scripts\lib\TextFiles.ps1) leaves
+# them out; this is its one list.
+core/privacy/schemas/** kestrel-generated
+core/privacy/src/test/resources/released-schemas/** kestrel-generated
