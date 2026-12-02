@@ -1,6 +1,5 @@
 package dev.kestrel.customization.folder
 
-import dev.kestrel.customization.format.Layout
 import dev.kestrel.customization.format.Limits
 import dev.kestrel.customization.store.CandidateKind
 import dev.kestrel.customization.store.DocumentChange
@@ -12,9 +11,35 @@ import dev.kestrel.customization.store.PublishTarget
 import dev.kestrel.customization.store.WriteState
 import java.io.IOException
 
-/** A file of the folder as a scan saw it: its document's [id], and the [fingerprint] of its bytes when Kestrel knows them. */
-data class Present(val id: String, val fingerprint: String?) {
-    override fun toString(): String = "Present(known=${fingerprint != null})"
+/**
+ * A file of the folder as a scan saw it, by its document's [id] and what Kestrel knows of its bytes (spec 22.4.5; plan 8D,
+ * Task 5's review): it read them whole ([Read]), they are larger than their limit ([TooLarge]), or it does not know them
+ * ([Unread]: the last read failed, or none was tried yet). A publish writes a copy only beside a file that holds another
+ * version, so never beside an [Unread] one. toString prints only the kind.
+ */
+sealed interface Present {
+    val id: String
+
+    data class Read(override val id: String, val fingerprint: String) : Present {
+        override fun toString(): String = "Present.Read"
+    }
+
+    data class TooLarge(override val id: String) : Present {
+        override fun toString(): String = "Present.TooLarge"
+    }
+
+    data class Unread(override val id: String) : Present {
+        override fun toString(): String = "Present.Unread"
+    }
+
+    companion object {
+        /** What the cursor's [file] says: the fingerprint of the bytes that Kestrel read, else how its last read went. */
+        fun of(file: SeenFile): Present = when {
+            file.fingerprint != null -> Read(file.id, file.fingerprint)
+            file.outcome == ReadOutcome.TOO_LARGE -> TooLarge(file.id)
+            else -> Unread(file.id)
+        }
+    }
 }
 
 /**
@@ -29,7 +54,7 @@ class ScanResult(
     val cursor: ScanCursor,
     val present: Map<String, Present>,
     val readme: Boolean,
-    val listed: Set<String> = emptySet(),
+    val listed: Set<String>,
 ) {
     override fun toString(): String = "ScanResult(findings=${findings.size}, documents=${documents.size}, $cursor)"
 }
@@ -54,7 +79,7 @@ class FolderScan(private val port: FolderPort) {
         data object Failed : Read
     }
 
-    suspend fun scan(record: FolderRecord, previous: ScanCursor, snapshot: FolderSnapshot, ignored: List<IgnoredDocument> = emptyList()): ScanResult {
+    suspend fun scan(record: FolderRecord, previous: ScanCursor, snapshot: FolderSnapshot, ignored: List<IgnoredDocument>): ScanResult {
         val old = previous.of(record.id)
         val number = old.scans + 1
         val owned = snapshot.owned()
@@ -65,7 +90,8 @@ class FolderScan(private val port: FolderPort) {
         // now, so it is resolved before its name is classified, and never listed as not used.
         listed.filter { it.entry.id !in owned }.mapNotNull { it.place as? FolderPath.NotUsed }.forEach { notUsed += NotUsedFile(it.path, it.kind) }
         val files = listed.filter { it.entry.id in owned || it.place is FolderPath.Item || it.place is FolderPath.Copy }
-        val (known, unknown) = files.partition { isKnown(it, snapshot, old) }
+        val unfinished = files.mapNotNull { file -> unfinishedWrite(file, snapshot, old)?.let { file.path to it } }.toMap()
+        val (known, unknown) = files.partition { isKnown(it, snapshot, owned, unfinished) }
         val discovery = Discovery(unknown, old)
         val rotation = rotation(known.filterNot { changed(it, old) }, old.rotation)
         val outcomes = mutableMapOf<String, ReadOutcome>()
@@ -102,12 +128,15 @@ class FolderScan(private val port: FolderPort) {
                 else -> Unit
             }
         }
-        val judged = Judgement(snapshot, old, owned, ignored.associateBy { it.id })
+        val judged = Judgement(snapshot, old, owned, unfinished, ignored.associateBy { it.id })
         files.forEach { file -> read[file.path]?.let { judged.file(file, it) } }
         judged.ends(listed.map { it.entry.id }.toSet(), files.map { it.path }.toSet())
-        val cursor = ScanCursor(record.id, seen, rotation.lastOrNull()?.path ?: old.rotation, notUsed.distinct().sortedBy { it.path }, discovery.left, number)
+        // Task 5's review, M1: an unfinished write's document that this scan did not read whole stays out of the cursor, so
+        // that the next scan meets it as new at the write's target again, reads it, and settles the write.
+        val kept = seen.filterKeys { it !in unfinished || it in read }
+        val cursor = ScanCursor(record.id, kept, rotation.lastOrNull()?.path ?: old.rotation, notUsed.distinct().sortedBy { it.path }, discovery.left, number)
         return ScanResult(
-            judged.findings, judged.documents, cursor, seen.mapValues { (_, file) -> Present(file.id, file.fingerprint) },
+            judged.findings, judged.documents, cursor, seen.mapValues { (_, file) -> Present.of(file) },
             listed.any { it.place is FolderPath.Readme },
             listed.map { it.entry.id }.toSet(),
         )
@@ -136,29 +165,38 @@ class FolderScan(private val port: FolderPort) {
         return byPath
     }
 
-    // The listing, down to the layout's depth: a hidden or too deep folder is listed as not used, never opened.
+    // The listing, down to the layout's depth: a folder that FolderPaths does not walk is listed as not used, never opened.
     private suspend fun walk(folderId: String?, prefix: String, files: MutableList<Listed>, notUsed: MutableList<NotUsedFile>) {
         for (entry in port.children(folderId).sortedBy { it.name }) {
             val path = prefix + entry.name
             if (!entry.directory) {
                 files += Listed(path, entry, FolderPaths.of(path))
-            } else if (FolderPaths.walks(path)) {
-                walk(entry.id, "$path/", files, notUsed)
-            } else {
-                notUsed += NotUsedFile(path, if (path.split('/').any(Layout::hidden)) NotUsedKind.HIDDEN else NotUsedKind.TOO_DEEP)
+                continue
+            }
+            when (val reason = FolderPaths.unwalked(path)) {
+                null -> walk(entry.id, "$path/", files, notUsed)
+                else -> notUsed += NotUsedFile(path, reason)
             }
         }
     }
 
-    // Spec 22.4.3: the known files are the items' paths and the documents that their records name, and a new document at
-    // an item's copy name while that item's write has no id yet.
-    private fun isKnown(file: Listed, snapshot: FolderSnapshot, old: ScanCursor): Boolean {
-        if (snapshot.items.any { it.record?.document?.id == file.entry.id }) return true
-        return when (val place = file.place) {
-            is FolderPath.Item -> snapshot.itemAt(file.path) != null
-            is FolderPath.Copy -> snapshot.itemAt(place.of)?.record?.document?.let { it.id == null && it.state == WriteState.WRITING && file.path !in old.files } == true
-            else -> false
+    // Spec 22.4.3: the known files are the items' paths, the documents that their records name ([owned]), and the new
+    // documents of the writes that a process did not finish before it recorded their ids ([unfinished]).
+    private fun isKnown(file: Listed, snapshot: FolderSnapshot, owned: Map<String, FolderItem>, unfinished: Map<String, FolderItem>): Boolean =
+        file.entry.id in owned || file.path in unfinished || (file.place is FolderPath.Item && snapshot.itemAt(file.path) != null)
+
+    // Spec 22.4.5: the item whose write the process did not finish before it recorded the new document's id, when [file] is
+    // that document: one that the last scan did not record, at the write's target (the item's path, or its copy's name).
+    // A write whose id is recorded is the item's by that id ([FolderSnapshot.owned]), never by a name.
+    private fun unfinishedWrite(file: Listed, snapshot: FolderSnapshot, old: ScanCursor): FolderItem? {
+        if (file.path in old.files) return null
+        val (item, target) = when (val place = file.place) {
+            is FolderPath.Item -> snapshot.itemAt(place.path) to PublishTarget.PATH
+            is FolderPath.Copy -> snapshot.itemAt(place.of) to PublishTarget.COPY
+            else -> return null
         }
+        val document = item?.record?.document ?: return null
+        return item.takeIf { document.id == null && document.state == WriteState.WRITING && document.target == target }
     }
 
     /**
@@ -197,16 +235,20 @@ class FolderScan(private val port: FolderPort) {
         }
     }
 
-    // Spec 22.4.3: missing metadata never counts as unchanged, and a file whose bytes Kestrel did not read is read again.
+    // Spec 22.4.3: missing metadata never counts as unchanged, and a file whose bytes Kestrel did not read is read again,
+    // except one that was too large for its limit with the same id, size and time, as the discovery takes it (Task 5's
+    // review, M5): only the rotation reads that one again.
     private fun changed(file: Listed, old: ScanCursor): Boolean {
         val before = old.files[file.path] ?: return true
         val entry = file.entry
-        return entry.size == null || entry.modifiedMillis == null || before.fingerprint == null ||
+        val knownBytes = before.fingerprint != null || before.outcome == ReadOutcome.TOO_LARGE
+        return entry.size == null || entry.modifiedMillis == null || !knownBytes ||
             before.id != entry.id || before.size != entry.size || before.modified != entry.modifiedMillis
     }
 
     // The unchanged known files that this scan reads again: by path from after [after], around to the start, until they
-    // hold Limits.ROTATION_BYTES, at least one, so that every known file is read again in turn.
+    // hold Limits.ROTATION_BYTES, at least one, so that every known file is read again in turn. A file counts with the
+    // bytes that its bounded read takes, at most its limit and one byte.
     private fun rotation(unchanged: List<Listed>, after: String?): List<Listed> {
         val sorted = unchanged.sortedBy { it.path }
         if (sorted.isEmpty()) return emptyList()
@@ -214,7 +256,7 @@ class FolderScan(private val port: FolderPort) {
         val chosen = mutableListOf<Listed>()
         var bytes = 0L
         for (file in sorted.drop(start) + sorted.take(start)) {
-            val size = file.entry.size ?: 0
+            val size = minOf(file.entry.size ?: 0, Limits.forPath(file.path) + 1L)
             if (chosen.isNotEmpty() && bytes + size > Limits.ROTATION_BYTES) break
             chosen += file
             bytes += size
@@ -238,6 +280,7 @@ class FolderScan(private val port: FolderPort) {
         private val snapshot: FolderSnapshot,
         private val old: ScanCursor,
         private val owned: Map<String, FolderItem>,
+        private val unfinished: Map<String, FolderItem>,
         private val ignored: Map<String, IgnoredDocument>,
     ) {
         val findings = mutableListOf<FolderFinding>()
@@ -249,6 +292,7 @@ class FolderScan(private val port: FolderPort) {
             // Review round 3, I3: a document whose bytes a deletion ignored needs nothing while it holds them, whatever its
             // name is now; other bytes in it are the owner's new content.
             if (ignored[file.entry.id]?.fingerprints?.contains(Fingerprint.of(bytes)) == true) return
+            unfinished[file.path]?.let { return settle(it, file, bytes) }
             when (val place = file.place) {
                 is FolderPath.Item -> itemFile(file, bytes)
                 is FolderPath.Copy -> copy(file, place.of, bytes)
@@ -273,11 +317,14 @@ class FolderScan(private val port: FolderPort) {
         }
 
         // Every item's record that this scan did not settle: a recorded document that is gone is released; a write whose
-        // document never appeared is abandoned. Then each item whose file held its approved content and is gone is a deletion.
+        // document never appeared is abandoned, but not one whose new document this scan found and could not read whole
+        // (Task 5's review, M1): the next scan reads it and settles it. Then each item whose file held its approved content
+        // and is gone is a deletion.
         fun ends(listedIds: Set<String>, paths: Set<String>) {
+            val waiting = unfinished.values.map { it.id }.toSet()
             for (item in snapshot.items) {
                 val document = item.record?.document ?: continue
-                if (item.id in settled || (document.id != null && document.id in listedIds)) continue
+                if (item.id in settled || item.id in waiting || (document.id != null && document.id in listedIds)) continue
                 documents += if (document.state == WriteState.WRITTEN) DocumentChange.Released(item.id) else DocumentChange.Abandoned(item.id)
             }
             for (item in snapshot.items) {
@@ -288,42 +335,23 @@ class FolderScan(private val port: FolderPort) {
             }
         }
 
+        // An item's file that no record names: bytes that need nothing for its item are none of the owner's changes.
         private fun itemFile(file: Listed, bytes: ByteArray) {
             val item = snapshot.itemAt(file.path)
-            val document = item?.record?.document
-            if (item != null && document != null && document.state == WriteState.WRITING && writes(item, file, PublishTarget.PATH)) return settle(item, file, bytes)
-            // A provider that keeps a document's id when it moves: the owner moved Kestrel's copy over the item's file.
-            if (item != null && document != null && document.target == PublishTarget.COPY && document.id == file.entry.id && settled.add(item.id)) {
-                documents += DocumentChange.Released(item.id)
-            }
             if (item != null && Fingerprint.of(bytes) in item.known) return
             findings += FolderFinding.Changed(file.path, bytes)
         }
 
+        // A copy that no record names: one that holds bytes that Kestrel published for its item becomes that item's
+        // outstanding copy while it has none; other bytes are the owner's change of the item.
         private fun copy(file: Listed, of: String, bytes: ByteArray) {
             val item = snapshot.itemAt(of)
             val fingerprint = Fingerprint.of(bytes)
-            val document = item?.record?.document
-            if (item != null && document != null && writes(item, file, PublishTarget.COPY)) {
-                if (document.state == WriteState.WRITING) return settle(item, file, bytes)
-                settled += item.id
-                if (fingerprint != document.fingerprint) findings += FolderFinding.Changed(of, bytes, CandidateKind.CHANGE, file.path)
-                return
-            }
             if (item != null && fingerprint in item.known) {
-                if (document == null && settled.add(item.id)) documents += DocumentChange.Adopted(item.id, file.entry.id, file.path, fingerprint)
+                if (item.record?.document == null && settled.add(item.id)) documents += DocumentChange.Adopted(item.id, file.entry.id, file.path, fingerprint)
                 return
             }
             findings += FolderFinding.Changed(of, bytes, CandidateKind.CHANGE, file.path)
-        }
-
-        // Whether [file] is the outstanding document of [item]'s record for [target]: the one that it names, or, for a
-        // write whose process ended before its id was recorded, a document new since the last scan at the write's target.
-        private fun writes(item: FolderItem, file: Listed, target: PublishTarget): Boolean {
-            val document = item.record?.document ?: return false
-            if (document.target != target) return false
-            if (document.id != null) return document.id == file.entry.id
-            return document.state == WriteState.WRITING && file.path !in old.files
         }
 
         // A write that the process did not finish: equal bytes complete it, other bytes abandon it as an incomplete copy.

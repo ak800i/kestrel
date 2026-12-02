@@ -18,7 +18,8 @@ data class PublishReport(val written: Int = 0, val failed: Int = 0)
  * Publishing into Kestrel's folder without writing over a file (spec 22.4.5; D38; plan 8D), after a scan: for each active
  * item whose approved revision passes the write gate and is not private, with no outstanding document and no pending
  * deletion, a new document at its path when the folder has no file there, or a published copy beside its file when the
- * file holds another version; and Kestrel's README when the folder has none. Each write is recorded before it starts,
+ * file holds another version (a file whose bytes no scan could read waits: [Present.Unread]); and Kestrel's README when
+ * the folder has none. Each write is recorded before it starts,
  * by a compare and set on the approved revision ([FolderOperations.startWrite]), then made, then read back: equal bytes
  * complete it; other bytes abandon it as an incomplete copy, which the next publish replaces under a new name; a read-back
  * that fails leaves it open for the next scan to settle.
@@ -41,14 +42,20 @@ class FolderPublisher(private val port: FolderPort, private val operations: Fold
         return PublishReport(written, failed)
     }
 
-    // Where item [item]'s approved revision goes, or null when it needs nothing or must not leave the store.
+    // Where item [item]'s approved revision goes, or null when it needs nothing, must not leave the store, or waits: a copy
+    // goes only beside a file that holds another version, so never beside one whose bytes no scan could read (spec 22.4.5;
+    // Task 5's review, I1).
     private fun target(item: FolderItem, snapshot: FolderSnapshot, present: Map<String, Present>): Pair<PublishTarget, String>? {
         val file = item.file ?: return null
         if (!file.passes || item.record?.document != null) return null
         if (snapshot.pending.any { it.item == item.id && it.kind == CandidateKind.DELETION }) return null
-        val own = present[item.path] ?: return PublishTarget.PATH to item.path
-        if (own.fingerprint == item.approvedFingerprint) return null
-        return PublishTarget.COPY to Layout.copyPath(item.path)
+        val copy = PublishTarget.COPY to Layout.copyPath(item.path)
+        return when (val own = present[item.path]) {
+            null -> PublishTarget.PATH to item.path
+            is Present.Read -> copy.takeIf { own.fingerprint != item.approvedFingerprint }
+            is Present.TooLarge -> copy
+            is Present.Unread -> null
+        }
     }
 
     private suspend fun write(item: FolderItem, target: PublishTarget, path: String): Write {

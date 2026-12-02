@@ -58,15 +58,17 @@ class FolderPathsTest {
         assertEquals(NotUsedKind.TOO_DEEP, (FolderPaths.of("instructions/a/b/c/d/x.instructions.md") as FolderPath.NotUsed).kind)
     }
 
-    // Spec 22.3.6 and 22.4.4: a scan lists a folder while a file in it is at most one level too deep, and never a hidden one.
+    // Spec 22.3.6 and 22.4.4: a scan lists a folder while a file in it is at most one level too deep, and never a hidden one,
+    // and names the reason of each folder that it does not list.
     @Test
     fun theScanWalksIntoAFolderOnlyWhileItsFilesCanBeNamed() {
-        assertTrue(FolderPaths.walks("instructions"))
-        assertTrue(FolderPaths.walks("instructions/a/b/c"))
-        assertTrue(FolderPaths.walks("instructions/a/b/c/d"))
-        assertFalse(FolderPaths.walks("instructions/a/b/c/d/e"))
-        assertFalse(FolderPaths.walks(".stversions"))
-        assertFalse(FolderPaths.walks("instructions/.trash"))
+        assertNull(FolderPaths.unwalked("instructions"))
+        assertNull(FolderPaths.unwalked("instructions/a/b/c"))
+        assertNull(FolderPaths.unwalked("instructions/a/b/c/d"))
+        assertEquals(NotUsedKind.TOO_DEEP, FolderPaths.unwalked("instructions/a/b/c/d/e"))
+        assertEquals(NotUsedKind.HIDDEN, FolderPaths.unwalked(".stversions"))
+        assertEquals(NotUsedKind.HIDDEN, FolderPaths.unwalked("instructions/.trash"))
+        assertEquals(NotUsedKind.HIDDEN, FolderPaths.unwalked("instructions/a/b/c/d/.e"))
     }
 
     // One rule for an import and a scan: a published copy is no instructions file, so an import never stages one.

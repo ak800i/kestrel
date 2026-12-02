@@ -18,8 +18,8 @@ enum class ReadOutcome {
  * What the last scan saw of one file (spec 22.4.3), by its path below the folder: its document [id], its [size] and
  * [modified] time as the provider reported them (each null when it did not), the [fingerprint] of the bytes that Kestrel
  * last read (null when it read none: a file too large, unreadable, or not yet read), how its last bounded read went
- * ([outcome], null when Kestrel never tried it) and the number of the scan that tried it ([attempt]). toString prints none
- * of them.
+ * ([outcome], null when Kestrel never tried it) and the number of the scan that tried it ([attempt]). toString prints only
+ * kinds: whether Kestrel read its bytes, and the outcome.
  */
 @Serializable
 data class SeenFile(

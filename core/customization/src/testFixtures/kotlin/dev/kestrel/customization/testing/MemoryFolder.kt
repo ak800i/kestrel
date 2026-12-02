@@ -102,14 +102,17 @@ class MemoryFolder(var canCreate: Boolean = true) : FolderPort {
     }
 
     override suspend fun read(id: String, limit: Int): DocumentBytes {
-        val path = files.entries.firstOrNull { it.value.id == id }?.key ?: throw IOException("No such document")
-        onRead(path)
+        onRead(pathOf(id) ?: throw IOException("No such document"))
         currentCoroutineContext().ensureActive()
+        // The test may move or delete the document while the read waits, so it is found again by its id.
+        val path = pathOf(id) ?: throw IOException("The document is gone")
         if (path in unreadable) throw IOException("The provider refused the read")
         reads++
         val bytes = files.getValue(path).bytes
         return if (bytes.size > limit) DocumentBytes.TooLarge else DocumentBytes.Whole(bytes.copyOf())
     }
+
+    private fun pathOf(id: String): String? = files.entries.firstOrNull { it.value.id == id }?.key
 
     override suspend fun create(path: String, mime: String): Created {
         failure?.let { throw it }

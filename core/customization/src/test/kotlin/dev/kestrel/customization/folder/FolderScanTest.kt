@@ -36,7 +36,7 @@ class FolderScanTest {
 
     // One scan whose result the store takes in one transaction, then its cursor, as FolderSync does.
     private suspend fun scan(): ScanResult {
-        val result = FolderScan(folder).scan(record, cursor, store.folder.snapshot(record.id))
+        val result = FolderScan(folder).scan(record, cursor, store.folder.snapshot(record.id), emptyList())
         store.folder.apply(record.id, result.findings, result.documents)
         cursor = result.cursor
         return result
@@ -212,6 +212,68 @@ class FolderScanTest {
         assertEquals(listOf(numbered("b", 29)), pending().map { it.path })
     }
 
+    // Plan 8D (Task 5's review, M5): a known file that was too large at its last read, with the same id, size and time, is
+    // unchanged, as the discovery takes it, so only the rotation reads it again, in its turn.
+    @Test
+    fun aKnownFileThatIsTooLargeIsReadAgainOnlyInTheRotationsTurn() = runTest {
+        val big = "x".repeat(60 * 1024)
+        repeat(40) { i ->
+            val text = onDemand("big $i", big + i.toString().padStart(2, '0'))
+            item(numbered("b", i), text)
+            folder.put(numbered("b", i), text)
+        }
+        item(Z, onDemand("z", "Z."))
+        folder.put(Z, ByteArray(Limits.forPath(Z) + 1) { 'x'.code.toByte() })
+        scan()
+        var readsOfZ = 0
+        folder.onRead = { path -> if (path == Z) readsOfZ++ }
+
+        scan()
+        scan()
+
+        assertEquals(0, readsOfZ)
+        assertEquals(NotUsedKind.TOO_LARGE, cursor.notUsed.single { it.path == Z }.kind)
+    }
+
+    // Spec 22.4.5 (Task 5's review, M1): the new document of a write that the process did not finish, which this scan
+    // cannot read, keeps the write open, and the scan that reads it settles it.
+    @Test
+    fun anUnfinishedWritesDocumentThatCannotBeReadWaitsForTheScanThatReadsIt() = runTest {
+        val text = onDemand("a", "One.")
+        val a = item(A, text)
+        val copy = Layout.copyPath(A)
+        store.folder.startWrite(record.id, a.item, a.revision, fp(text), PublishTarget.COPY)
+        folder.put(copy, text)
+        folder.unreadable += copy
+
+        scan()
+        val waiting = store.folder.snapshot(record.id).item(a.item)!!.record!!.document
+        folder.unreadable.clear()
+        scan()
+
+        assertEquals(WriteState.WRITING, waiting?.state)
+        val settled = store.folder.snapshot(record.id).item(a.item)!!.record!!.document!!
+        assertEquals(Triple(WriteState.WRITTEN, folder.idOf(copy), copy), Triple(settled.state, settled.id, settled.name))
+        assertEquals(emptyList<CandidateSummary>(), pending())
+    }
+
+    // Spec 22.4.5 (Task 5's review, I1): a file in sync whose read fails in the rotation is one whose bytes Kestrel does not
+    // know, never one that holds another version; a file over its limit is too large.
+    @Test
+    fun theScanSaysWhatKestrelKnowsOfEachFilesBytes() = runTest {
+        val text = onDemand("a", "One.")
+        item(A, text)
+        folder.put(A, text)
+        folder.put(BIG, "x".repeat(Limits.FILE + 1))
+        scan()
+        folder.unreadable += A
+
+        val result = scan()
+
+        assertEquals(Present.Unread(folder.idOf(A)!!), result.present[A])
+        assertEquals(Present.TooLarge(folder.idOf(BIG)!!), result.present[BIG])
+    }
+
     // Spec 22.4.3: a scan can be cancelled at any read and leaves nothing behind.
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
@@ -323,5 +385,6 @@ class FolderScanTest {
         const val B = "instructions/b.instructions.md"
         const val C = "instructions/c.instructions.md"
         const val BIG = "instructions/big.instructions.md"
+        const val Z = "instructions/z.instructions.md"
     }
 }

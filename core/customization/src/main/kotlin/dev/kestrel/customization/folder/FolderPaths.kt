@@ -66,13 +66,18 @@ object FolderPaths {
     }
 
     /**
-     * Whether a scan lists the folder at [folder] (a path below the root, without a slash at its end): never a hidden
-     * one, and only while a file in it is at most one level too deep, so that the scan names every file one level too
-     * deep and opens no deeper folder, as the import does (`ImportChecks.tooDeep`).
+     * Why a scan does not list the folder at [folder] (a path below the root, without a slash at its end), or null when it
+     * lists it: [NotUsedKind.HIDDEN] for a hidden one, and [NotUsedKind.TOO_DEEP] once a file in it would be more than one
+     * level too deep, so that the scan names every file one level too deep and opens no deeper folder, as the import does
+     * (`ImportChecks.tooDeep`).
      */
-    fun walks(folder: String): Boolean {
+    fun unwalked(folder: String): NotUsedKind? {
         val segments = folder.split('/')
-        return segments.none(Layout::hidden) && segments.size <= Layout.DEPTH + 1
+        return when {
+            segments.any(Layout::hidden) -> NotUsedKind.HIDDEN
+            segments.size > Layout.DEPTH + 1 -> NotUsedKind.TOO_DEEP
+            else -> null
+        }
     }
 
     private fun refused(path: String, reason: PathRefusal): FolderPath = when (reason) {

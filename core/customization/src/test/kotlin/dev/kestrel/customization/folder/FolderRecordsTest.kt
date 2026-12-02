@@ -14,9 +14,12 @@ class FolderRecordsTest {
     @Test
     fun theFoldersSettingIsStoredByFixedWordsAndReadBack() {
         val setting = FolderSetting(FolderRecord("r1", FolderTree("content://t", "auth", "primary:Documents/Kestrel")), FolderState.READ_ONLY, FolderHealth(10, 2, 70))
-        val cursor = ScanCursor("r1", mapOf("README.md" to SeenFile("d1", 3, null, "f")), "README.md", listOf(NotUsedFile(".stfolder", NotUsedKind.HIDDEN)), 4)
+        val cursor = ScanCursor(
+            "r1", mapOf("README.md" to SeenFile("d1", 3, null, "f", ReadOutcome.READ, 2)), "README.md", listOf(NotUsedFile(".stfolder", NotUsedKind.HIDDEN)), 4, 5,
+        )
 
         val stored = json.encodeToString(FolderSetting.serializer(), setting)
+        val storedCursor = json.encodeToString(ScanCursor.serializer(), cursor)
 
         assertEquals(
             """{"record":{"id":"r1","tree":{"uri":"content://t","authority":"auth","root":"primary:Documents/Kestrel"}},"state":"read-only",""" +
@@ -24,8 +27,14 @@ class FolderRecordsTest {
             stored,
         )
         assertEquals(setting, json.decodeFromString(FolderSetting.serializer(), stored))
-        assertEquals(cursor, json.decodeFromString(ScanCursor.serializer(), json.encodeToString(ScanCursor.serializer(), cursor)))
+        assertEquals(
+            """{"folder":"r1","files":{"README.md":{"id":"d1","size":3,"modified":null,"fingerprint":"f","outcome":"read","attempt":2}},""" +
+                """"rotation":"README.md","notUsed":[{"path":".stfolder","kind":"hidden"}],"left":4,"scans":5}""",
+            storedCursor,
+        )
+        assertEquals(cursor, json.decodeFromString(ScanCursor.serializer(), storedCursor))
         assertEquals(listOf("none", "ready", "read-only", "revoked", "missing", "unavailable"), FolderState.entries.map { json.encodeToString(FolderState.serializer(), it).trim('"') })
+        assertEquals(listOf("read", "too-large", "failed"), ReadOutcome.entries.map { json.encodeToString(ReadOutcome.serializer(), it).trim('"') })
     }
 
     // Spec 22.4.3: a failure retries after 1 minute, then 2, 4 and so on up to an hour; spec 22.4.2: an hour of failures is said.

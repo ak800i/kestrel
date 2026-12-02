@@ -69,6 +69,21 @@ class FolderPublishTest {
         assertEquals("the owner's own file at the copy's name", folder.text(COPY))
     }
 
+    // Spec 22.4.5 (Task 5's review, I1): a copy goes only beside a file that holds another version, so a file in sync that
+    // the scan cannot read gets none; it waits for a scan that reads it.
+    @Test
+    fun aFileInSyncThatCannotBeReadGetsNoCopy() = runTest {
+        item(A, onDemand("a", "One."))
+        sync.sync()
+        sync.sync()
+        folder.unreadable += A
+
+        val report = sync.sync()
+
+        assertEquals(0, report.written)
+        assertEquals(listOf(Layout.README, A).sorted(), folder.paths().sorted())
+    }
+
     // Spec 22.4.5: at most one outstanding copy per item; once it is gone, the newest approved revision is published.
     @Test
     fun anItemHasAtMostOneOutstandingCopy() = runTest {
