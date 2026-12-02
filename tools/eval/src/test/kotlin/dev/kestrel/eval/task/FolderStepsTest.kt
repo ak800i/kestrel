@@ -1,6 +1,7 @@
 package dev.kestrel.eval.task
 
 import dev.kestrel.eval.config.LocalConfig
+import dev.kestrel.eval.hook.HookAnswer
 import dev.kestrel.eval.run.Stopping
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -80,6 +81,27 @@ class FolderStepsTest {
         assertThrows(Stopping::class.java) { Synced.apply(scope) }
 
         assertEquals(1, run.adb.hookCalls("CUSTOMIZATION_EVAL").count { it["do"] == "sync" })
+    }
+
+    // The fix round after Task 11, M4: the canary's absence rests only on a scan that read every file whole. The same scan
+    // without an unread file passes; with files that it could not read, or without the count, it fails and says why.
+    @Test
+    fun anAbsenceNeedsAScanThatReadEveryFile() {
+        fun absent(scan: String): Pair<Boolean, List<String>> {
+            val run = FakeRun()
+            run.adb.hook("CUSTOMIZATION_EVAL") { extras -> if (extras["do"] == "folder-scan") scan else "" }
+            return FolderHolds(0, present = false).passes(sessionScope(run), HookAnswer.EMPTY) to run.console.warnings
+        }
+
+        assertEquals(true to emptyList<String>(), absent("files=2 unread=0 hits=0 each=0"))
+        val unread = absent("files=2 unread=1 hits=0 each=0")
+        val unknown = absent("files=2 hits=0 each=0")
+
+        assertFalse(unread.first)
+        assertTrue(unread.second.single().contains("1 files that Kestrel's scan could not read whole"))
+        assertFalse(unknown.first)
+        assertTrue(unknown.second.single().contains("an unknown number of files"))
+        assertTrue(FolderHolds(0, present = true).passes(sessionScope(FakeRun().also { run -> run.adb.hook("CUSTOMIZATION_EVAL") { "files=1 unread=3 hits=1 each=1" } }), HookAnswer.EMPTY))
     }
 
     @Test

@@ -113,7 +113,10 @@ class Hooks(
     /** customization-eval do=pending: `pending=<n> fingerprints=<12-character prefixes>|none`. */
     fun customizationPending(): HookAnswer = read("customization-eval", Extra.Text("do", "pending"), sessionOrFail())
 
-    /** customization-eval do=folder-scan: the session's folder scanned for the armed canaries; `files= hits= each=`. */
+    /**
+     * customization-eval do=folder-scan: the session's folder scanned for the armed canaries; `files= unread= hits= each=`,
+     * where `unread` counts the files that the scan could not read whole.
+     */
     fun customizationFolderScan(): HookAnswer = read("customization-eval", Extra.Text("do", "folder-scan"), sessionOrFail())
 
     /** customization-eval do=import: the pushed zip [fixture] staged in the session's store; `staged= leftOut= reasons=`. */

@@ -86,12 +86,23 @@ data class PendingHas(val text: String) : Setup {
 
 /**
  * The armed canary at [index] is in the session's folder ([present]), or the folder was scanned and holds it nowhere
- * (main spec 22.9.3), decoded and escaped, by the hook's counts only.
+ * (main spec 22.9.3), decoded and escaped, by the hook's counts only. An absence rests only on a scan that read every file
+ * whole: a scan with files that it could not read (`unread=`, too large or a read that failed, or no such count) proves no
+ * absence, so the check fails and says why (the fix round after Task 11, M4).
  */
 data class FolderHolds(val index: Int, val present: Boolean) : Check {
     override fun passes(scope: RunScope, answer: HookAnswer): Boolean {
         val scan = scope.hooks.customizationFolderScan()
         val held = scan["each"].orEmpty().split(',').getOrNull(index)?.toIntOrNull() ?: return false
-        return (scan["files"]?.toIntOrNull() ?: 0) > 0 && if (present) held > 0 else held == 0
+        if ((scan["files"]?.toIntOrNull() ?: 0) == 0) return false
+        if (present) return held > 0
+        val unread = scan["unread"]?.toIntOrNull()
+        if (unread != 0) {
+            scope.console.warn(
+                "The session's folder holds ${unread ?: "an unknown number of"} files that Kestrel's scan could not read whole, so the canary's absence is not proven; the check fails.",
+            )
+            return false
+        }
+        return held == 0
     }
 }

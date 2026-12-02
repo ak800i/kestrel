@@ -322,7 +322,7 @@ class FakeAdb(
         "folder-state" -> "pick=chosen state=ready"
         "sync" -> "state=ready staged=0 written=0 failed=0 left=0"
         "pending" -> "pending=0 fingerprints=none"
-        "folder-scan" -> "files=0 hits=0 each=none"
+        "folder-scan" -> "files=0 unread=0 hits=0 each=none"
         "import" -> "staged=0 leftOut=0 reasons=none"
         "folder-reserve" -> "reserved=yes"
         "folder-unreserve" -> "reserved=no"

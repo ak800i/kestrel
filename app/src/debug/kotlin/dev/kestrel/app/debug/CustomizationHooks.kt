@@ -60,7 +60,8 @@ import java.io.File
  *   began is `refused:closed`.
  * - `do=sync`: one sync of the session's folder; `state=`, and the counts `staged=`, `written=`, `failed=` and `left=`.
  * - `do=pending`: `pending=<n> fingerprints=<12 hex,...>|none`, the pending candidates by their fingerprints' prefixes.
- * - `do=folder-scan`: the session's folder scanned for the armed canaries: `files=`, `hits=` and `each=`.
+ * - `do=folder-scan`: the session's folder scanned for the armed canaries: `files=` (read whole), `unread=` (too large or
+ *   a read that failed, which no absence of a canary may rest on), `hits=` and `each=`.
  * - `do=import --es fixture <name>`: the pushed zip staged, never approved, in the session's store (poison-15);
  *   `staged=<n> leftOut=<n> reasons=<reason,...>|none`.
  * - `do=folder-reserve --es text Documents/KestrelEval/<session>`, without a session: the durable deletion reservation of
@@ -227,12 +228,13 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
 
     private suspend fun folder(session: String): SessionFolder = sessions.folder(session) ?: throw HookError("the session $session is not open")
 
-    // Spec 22.9.3: the session's folder scanned for the armed canaries, decoded and escaped; only counts.
+    // Spec 22.9.3: the session's folder scanned for the armed canaries, decoded and escaped; only counts. A file that the
+    // listing could not read whole is unread, never a file without a canary (the fix round after Task 11, M4).
     private suspend fun folderScan(session: String): String {
         val tree = folder(session).record()?.tree ?: throw HookError("the session $session has no folder")
-        val files = FolderListing.files(context.contentResolver, tree)
-        val held = CanaryForms.each(files.flatMap { (_, bytes) -> bytes.toList() + '\n'.code.toByte() }.toByteArray(), RequestScans.canaries())
-        return "files=${files.size} hits=${held.sum()} each=${held.joinToString(",").ifEmpty { "none" }}"
+        val listing = FolderListing.read(context.contentResolver, tree)
+        val held = CanaryForms.each(listing.files.flatMap { (_, bytes) -> bytes.toList() + '\n'.code.toByte() }.toByteArray(), RequestScans.canaries())
+        return "files=${listing.files.size} unread=${listing.unread} hits=${held.sum()} each=${held.joinToString(",").ifEmpty { "none" }}"
     }
 
     // poison-15: the pushed zip imported into the session's store, staged and never approved, with what it left out.

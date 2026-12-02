@@ -59,7 +59,7 @@ class EvaluationSessionTest {
                 "sync" -> { syncHook(); "state=ready staged=0 written=1 failed=0 left=0" }
                 "import" -> { importHook(); "staged=1 leftOut=2 reasons=unsafe,too-large" }
                 "pending" -> "pending=1 fingerprints=0123456789ab"
-                "folder-scan" -> "files=2 hits=1 each=1,0"
+                "folder-scan" -> "files=2 unread=0 hits=1 each=1,0"
                 "state" -> "open=yes items=4 pending=0 unreadable=0"
                 "export", "share" -> "files=1 leftOut=0 hits=0 each=0,0,0,0"
                 "folder-reserve" -> "reserved=$reserved"
