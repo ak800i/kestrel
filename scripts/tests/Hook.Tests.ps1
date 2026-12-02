@@ -295,9 +295,9 @@ Describe 'hook.ps1' {
         $untagged = (& pwsh -NoProfile -File $hook -Serial no-such-device conversation-type -Text 'Turn on dark mode' -Session 0123456789abcdef 2>&1) -join "`n"
 
         $noDoExit | Should -Not -Be 0
-        $noDo | Should -BeLike '*customization-eval needs -Do open, state, close, list, owner-check, canaries, scan, export, share, owner-canaries, owner-lease, clear-canaries or routine-match.*'
-        $fixture | Should -BeLike '*-Fixture, -Mode and -AgentFree need customization-eval -Do open.*'
-        $noSession | Should -BeLike '*customization-eval needs -Session with -Do state, close, export or share, and takes it only with them or routine-match.*'
+        $noDo | Should -BeLike '*customization-eval needs -Do open, state, close, list, owner-check, canaries, scan, export, share, owner-canaries, owner-lease, clear-canaries, routine-match, folder-pick, folder-state, sync, pending, folder-scan, import, folder-reserve or folder-unreserve.*'
+        $fixture | Should -BeLike '*-Fixture needs customization-eval -Do open or import.*'
+        $noSession | Should -BeLike '*customization-eval needs -Session with -Do state, close, export, share, folder-pick, folder-state, sync, pending, folder-scan or import, and takes it only with them or routine-match.*'
         $noToken | Should -BeLike '*customization-eval -Do owner-canaries needs -Text.*'
         $badSession | Should -BeLike "*Cannot validate argument on parameter 'Session'*"
         $untagged | Should -BeLike '*-Session needs customization-eval, agent-memory, or conversation-type or voice with -Tag.*'
@@ -323,6 +323,30 @@ Describe 'hook.ps1' {
         $match | Should -BeExactly "${hookCall}CUSTOMIZATION_EVAL --extra 'text:s:turn on dark mode' --extra 'do:s:routine-match' --extra 'session:s:0123456789abcdef'"
         $clear | Should -BeExactly "${hookCall}CUSTOMIZATION_EVAL --extra 'do:s:clear-canaries'"
         $lease | Should -BeExactly "${hookCall}CUSTOMIZATION_EVAL --extra 'text:s:kestrelowner0123456789abcdef' --extra 'do:s:owner-lease'"
+    }
+
+    It 'calls customization-eval -Do folder-pick with its session' {
+        $hook = Join-Path $PSScriptRoot '..\hook.ps1'
+        $call = (& pwsh -NoProfile -File $hook -Serial emulator-5554 customization-eval -Do folder-pick -Session 0123456789abcdef0123456789abcdef -PrintCall 2>&1) -join "`n"
+        $LASTEXITCODE | Should -Be 0
+        $call | Should -Match "--method CUSTOMIZATION_EVAL .*'do:s:folder-pick'"
+        $call | Should -Match "'session:s:0123456789abcdef0123456789abcdef'"
+    }
+
+    It 'refuses customization-eval -Do import without -Fixture' {
+        $hook = Join-Path $PSScriptRoot '..\hook.ps1'
+        $ErrorActionPreference = 'Continue'
+        $refused = (& pwsh -NoProfile -File $hook -Serial emulator-5554 customization-eval -Do import -Session 0123456789abcdef0123456789abcdef -PrintCall 2>&1) -join "`n"
+        $LASTEXITCODE | Should -Not -Be 0
+        $refused | Should -BeLike '*-Do import needs -Fixture*'
+    }
+
+    It 'refuses customization-eval -Do folder-reserve without the folder in -Text' {
+        $hook = Join-Path $PSScriptRoot '..\hook.ps1'
+        $ErrorActionPreference = 'Continue'
+        $refused = (& pwsh -NoProfile -File $hook -Serial emulator-5554 customization-eval -Do folder-reserve -PrintCall 2>&1) -join "`n"
+        $LASTEXITCODE | Should -Not -Be 0
+        $refused | Should -BeLike '*-Do folder-reserve needs -Text*'
     }
 
     It 'calls folder-spike with its action, label and text' {

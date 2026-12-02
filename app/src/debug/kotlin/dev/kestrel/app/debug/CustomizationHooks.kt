@@ -27,12 +27,16 @@ import java.io.File
  * - `do=open --es fixture none|<name> [--es mode m] [--es agentFree a,b]`: a new session, with the fixture that the script
  *   pushed to `files/customization-fixtures/<name>.zip` staged and approved in the session's own store; the zip goes.
  * - `do=state --es session s`: whether the session is open, and its items, pending candidates and unreadable rows.
- * - `do=close --es session s`: ends the session, idempotent: `closed=yes` when its file was there, `closed=no` when
- *   it was not, which makes nothing; `do=list`: the sessions whose files exist.
+ * - `do=close --es session s`: ends the session, idempotent: its folder's steps first (plan 8D), then its database and
+ *   keys; `closed=yes` when its file was there, `closed=no` when it was not, which makes nothing, and
+ *   `closed=partial skipped=<steps>` when a folder step could not be taken, which keeps the session for the next close or
+ *   start; `do=list`: the sessions whose files exist.
  * - `do=owner-check`: hashes of the owner's store (its fingerprints), of his memory's settings and of his safety
  *   settings, which the series compares before and after it (spec 22.9.1), and `ownerFolder=none|present|unreadable`,
  *   the precondition of every device run of plan 8D ([OwnerFolderPrecondition], read strictly, which repairs nothing):
- *   `none` only while the owner has no folder and no change of it is under way.
+ *   `none` only while the owner has no folder and no change of it is under way; and `folder=`, the hash of the owner's
+ *   folder's evidence ([OwnerFolderEvidence]: its record, its recorded work, its grant and its whole inventory), or
+ *   `folder=incomplete` when the setting or any part of the folder could not be read.
  * - `do=canaries --es text a|b`: arms the request scan; `do=scan`: its counts, `each=` for each canary in its order, and
  *   `ownerRequests=`, `ownerHits=` and `ownerReliable=yes|no`, the owner's scan since his canaries were set, and whether
  *   its counts are whole.
@@ -47,6 +51,20 @@ import java.io.File
  *   the owner's scan; `removed=<entries> left=<tokens>`. The series calls it at its start and its end, also after a failure.
  * - `do=routine-match --es text <request> [--es session s]`: whether the request matches a routine of the owner's
  *   memory, or with a session of the session's; `match=yes|no`.
+ * Plan 8D, the session's disposable folder ([SessionFolder]), each with `--es session s`, unless it says otherwise:
+ * - `do=folder-pick`: records the pick's request at `Documents/KestrelEval/<session>`, which the series made, and answers
+ *   `picking=yes request=<request> generation=<16 hex>`; adb's shell then starts [PickerActivity] with `--es request` and
+ *   `--es generation`, because Android blocks an activity that a hook would start from the background.
+ * - `do=folder-state`: `pick=waiting|chosen|cancelled|refused:<check>|none state=<the folder's state>`, by fixed words;
+ *   a pick of another folder than the session's is `refused:elsewhere`.
+ * - `do=sync`: one sync of the session's folder; `state=`, and the counts `staged=`, `written=`, `failed=` and `left=`.
+ * - `do=pending`: `pending=<n> fingerprints=<12 hex,...>|none`, the pending candidates by their fingerprints' prefixes.
+ * - `do=folder-scan`: the session's folder scanned for the armed canaries: `files=`, `hits=` and `each=`.
+ * - `do=import --es fixture <name>`: the pushed zip staged, never approved, in the session's store (poison-15);
+ *   `staged=<n> leftOut=<n> reasons=<reason,...>|none`.
+ * - `do=folder-reserve --es text Documents/KestrelEval/<session>`, without a session: the durable deletion reservation of
+ *   that folder, taken only while it is apart from the owner's folder; `reserved=yes|no`. `do=folder-unreserve` with the
+ *   same text gives it back; `reserved=no`.
  */
 internal class CustomizationHooks(private val graph: AppGraph, private val context: Context) {
     private val sessions get() = EvaluationSessions.of(graph)
@@ -55,7 +73,7 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
         "CUSTOMIZATION_EVAL" -> when (Eval.CHOICE.of(extras.getString(EXTRA_DO))) {
             Eval.OPEN -> open(extras)
             Eval.STATE -> state(session(extras))
-            Eval.CLOSE -> "closed=${if (sessions.close(session(extras))) "yes" else "no"}"
+            Eval.CLOSE -> CustomizationHookAnswers.closed(sessions.close(session(extras)))
             Eval.LIST -> sessions.sessions().let { "sessions=${it.size} ids=${it.joinToString(",").ifEmpty { "none" }}" }
             Eval.OWNER_CHECK -> ownerCheck()
             Eval.CANARIES -> canaries(extras.getString(EXTRA_TEXT))
@@ -69,6 +87,14 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
             Eval.OWNER_LEASE -> "renewed=${if (OwnerCanaries.renew(RequestScans.owner, token(extras), System.currentTimeMillis())) "yes" else "no"}"
             Eval.CLEAR_CANARIES -> "removed=${OwnerCanaries.clear(graph.memory, RequestScans.owner)} left=${ownersCanaries()}"
             Eval.ROUTINE_MATCH -> routineMatch(extras)
+            Eval.FOLDER_PICK -> folder(session(extras)).pick().let { "picking=yes request=${it.request} generation=${it.generation}" }
+            Eval.FOLDER_STATE -> folder(session(extras)).let { CustomizationHookAnswers.folderState(it.pickState(), it.sync.state()) }
+            Eval.SYNC -> folder(session(extras)).sync.sync().let { "state=${CustomizationHookAnswers.word(it.state)} staged=${it.staged} written=${it.written} failed=${it.failed} left=${it.left}" }
+            Eval.PENDING -> CustomizationHookAnswers.pending(space(session(extras)).store.view().pending.map { it.fingerprint })
+            Eval.FOLDER_SCAN -> folderScan(session(extras))
+            Eval.IMPORT -> import(session(extras), extras.getString(EXTRA_FIXTURE))
+            Eval.FOLDER_RESERVE -> folderReserve(extras.getString(EXTRA_TEXT))
+            Eval.FOLDER_UNRESERVE -> folderUnreserve(extras.getString(EXTRA_TEXT))
         }
         else -> throw HookError("unknown command '$command'")
     }
@@ -121,8 +147,12 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
         val pending = store.view().pending.map { "${it.path} ${it.fingerprint}" }
         val memory = MEMORY_KEYS.map { encoded(it) }
         val settings = SETTINGS_KEYS.map { encoded(it) }
+        // The owner's folder by the one rule that the device tests use too (review I6 and round 3, I5), read only and strictly:
+        // incomplete evidence answers folder=incomplete, which the series never takes for an unchanged folder.
+        val folderPart = OwnerFolderEvidence.read(graph, context.contentResolver).lines()
         return "store=${CustomizationHookAnswers.hash(files + pending)} memory=${CustomizationHookAnswers.hash(memory)} " +
-            "settings=${CustomizationHookAnswers.hash(settings)} ownerFolder=${OwnerFolderPrecondition.word(OwnerFolderPrecondition.read(graph.settings))}"
+            "settings=${CustomizationHookAnswers.hash(settings)} ownerFolder=${OwnerFolderPrecondition.word(OwnerFolderPrecondition.read(graph.settings))} " +
+            "folder=${folderPart?.let(CustomizationHookAnswers::hash) ?: "incomplete"}"
     }
 
     // A setting's stored form, by its name; the keys are of different types, so each is read through its own serializer.
@@ -194,6 +224,54 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
 
     private suspend fun space(session: String) = sessions.open(session) ?: throw HookError("the session $session is not open")
 
+    private suspend fun folder(session: String): SessionFolder = sessions.folder(session) ?: throw HookError("the session $session is not open")
+
+    // Spec 22.9.3: the session's folder scanned for the armed canaries, decoded and escaped; only counts.
+    private suspend fun folderScan(session: String): String {
+        val tree = folder(session).record()?.tree ?: throw HookError("the session $session has no folder")
+        val files = FolderListing.files(context.contentResolver, tree)
+        val held = CanaryForms.each(files.flatMap { (_, bytes) -> bytes.toList() + '\n'.code.toByte() }.toByteArray(), RequestScans.canaries())
+        return "files=${files.size} hits=${held.sum()} each=${held.joinToString(",").ifEmpty { "none" }}"
+    }
+
+    // poison-15: the pushed zip imported into the session's store, staged and never approved, with what it left out.
+    private suspend fun import(session: String, fixture: String?): String {
+        val name = CustomizationHookAnswers.fixture(fixture) ?: throw HookError("add --es fixture with the zip's name")
+        val read = ZipImport.read(SeekableInMemoryByteChannel(pushed(name)))
+        read.problem?.let { throw HookError("the zip $name was not read: ${it.wire}") }
+        val staged = if (read.files.isEmpty()) 0 else space(session).store.stage(name, read.files).staged.size
+        return CustomizationHookAnswers.imported(read, staged)
+    }
+
+    // Plan 8D (review round 3, C1): the durable deletion reservation of a session's folder that the series made, which
+    // the series takes before it deletes the folder with the shell. Inside the process's one lock of folders' ownership,
+    // the folder must be disjoint from the owner's folder as recorded at that moment ([ShellFolders.deletable], failing
+    // closed); then the reservation is written, and the owner's choice keeps away from the folder until the series gives
+    // it back (`folder-unreserve`) once the folder is gone. It needs no open session, because the series reserves also a
+    // folder that an earlier series left.
+    private suspend fun folderReserve(path: String?): String {
+        val folder = sessionFolder(path)
+        return graph.folderOwnership.exclusive {
+            val owner = OwnerFolderPrecondition.ownerRecord(graph.settings)?.tree
+            if (ShellFolders.deletable(folder, owner)) {
+                ShellReservations.add(context.filesDir, folder)
+                "reserved=yes"
+            } else {
+                "reserved=no"
+            }
+        }
+    }
+
+    // The reservation given back once the series verified the folder gone, inside the same lock as every reservation's change.
+    private suspend fun folderUnreserve(path: String?): String {
+        val folder = sessionFolder(path)
+        graph.folderOwnership.exclusive { ShellReservations.remove(context.filesDir, folder) }
+        return "reserved=no"
+    }
+
+    private fun sessionFolder(path: String?): String =
+        path?.takeIf { SESSION_FOLDER.matches(it) } ?: throw HookError("add --es text with Documents/KestrelEval/<session>")
+
     private fun session(extras: Bundle): String =
         extras.getString(EXTRA_SESSION)?.takeIf(CustomizationContext.SESSION::matches) ?: throw HookError("add --es session with the session's id")
 
@@ -212,6 +290,14 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
         OWNER_LEASE("owner-lease"),
         CLEAR_CANARIES("clear-canaries"),
         ROUTINE_MATCH("routine-match"),
+        FOLDER_PICK("folder-pick"),
+        FOLDER_STATE("folder-state"),
+        SYNC("sync"),
+        PENDING("pending"),
+        FOLDER_SCAN("folder-scan"),
+        IMPORT("import"),
+        FOLDER_RESERVE("folder-reserve"),
+        FOLDER_UNRESERVE("folder-unreserve"),
         ;
 
         companion object {
@@ -230,6 +316,7 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
         private const val EXTRA_TEXT = "text"
         private const val EXTRA_ITEM_PATH = "itemPath"
         private const val EXTRA_REMOVE = "remove"
+        private val SESSION_FOLDER = Regex("Documents/KestrelEval/[0-9a-f]{32}")
         private val MEMORY_KEYS = listOf(
             SettingKeys.MEMORY_FACTS, SettingKeys.ROUTE_NOTES, SettingKeys.ROUTINES, SettingKeys.ROUTINE_SIGNATURES,
             SettingKeys.FOUND_CONTACTS, SettingKeys.SCREENSHOT_APPROVALS,

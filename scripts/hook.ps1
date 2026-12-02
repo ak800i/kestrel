@@ -389,10 +389,12 @@
 #                                           answers session=<id> fixture=<name> approved=<n>
 #   customization-eval -Do state|close -Session <id>
 #                                           the session's open=yes|no, items, pending and unreadable; close ends it and
-#                                           answers closed=yes, or closed=no for a session that has no file
+#                                           answers closed=yes, or closed=no for a session that has no file, or
+#                                           closed=partial skipped=<steps> when a step of its folder could not be taken
 #   customization-eval -Do list|owner-check|scan
 #                                           the sessions whose files exist; hashes of the owner's store, memory and safety
-#                                           settings (store= memory= settings=); the request scan's requests=, hits= and
+#                                           settings (store= memory= settings=), ownerFolder=none|present|unreadable and
+#                                           folder=<hash>|incomplete, the owner's folder's evidence; the request scan's requests=, hits= and
 #                                           each=<n,n>, the requests that held each armed canary, in its order, and
 #                                           ownerRequests=, ownerHits= and ownerReliable=yes|no, since the owner's canaries
 #                                           were set
@@ -414,6 +416,23 @@
 #   customization-eval -Do routine-match -Text <request> [-Session <id>]
 #                                           whether the request matches a routine of the owner's memory, or of the
 #                                           session's; answers match=yes|no
+#   customization-eval -Do folder-pick -Session <id>
+#                                           records the pick of the session's folder Documents/KestrelEval/<id>, which
+#                                           the series made (plan 8D); answers picking=yes request=<r> generation=<g>, and
+#                                           adb shell am start -n dev.kestrel/dev.kestrel.app.debug.PickerActivity
+#                                           --es request <r> --es generation <g> then opens the picker there
+#   customization-eval -Do folder-state|sync|pending|folder-scan -Session <id>
+#                                           the session's folder by fixed words and counts: pick=<word> state=<state>;
+#                                           one sync's state=, staged=, written=, failed= and left=; the pending
+#                                           candidates' pending=<n> fingerprints=<12 hex,...>; the armed canaries in the
+#                                           folder's files, files=, hits= and each=
+#   customization-eval -Do import -Session <id> -Fixture <name>
+#                                           stages the pushed zip in the session's store, never approved (poison-15);
+#                                           answers staged=<n> leftOut=<n> reasons=<reason,...>|none
+#   customization-eval -Do folder-reserve|folder-unreserve -Text Documents/KestrelEval/<id>
+#                                           the durable deletion reservation of a session's folder, taken only while it is
+#                                           apart from the owner's folder, before the series deletes it with the shell, and
+#                                           given back after; answers reserved=yes|no
 #   folder-spike -Do seed|pick|pick-state|check|state|release|collide|metadata|listed|relation|ids|forget|grants|reserve|unreserve [-Label a|b|c] [-Text <Documents/KestrelS11-...>] [-ReadOnly] [-Parent a -Child b]
 #                                           spike S11 (plan 8D): facts by fixed words, never a path
 #   agent-memory takes -Session: the session's memory, never the owner's
@@ -531,6 +550,7 @@ param(
     # sub-project 7: conversation parameters
     [ValidateSet('new', 'expire', 'expire-typed', 'limits', 'limits-check', 'restore-check', 'transcript-check', 'delete-typed', 'tap', 'touch', 'speak', 'focus', 'refuse', 'refuse-off', 'send-later', 'stop-typed',
         'decisions-check', 'open', 'state', 'close', 'list', 'owner-check', 'canaries', 'scan', 'export', 'share', 'owner-canaries', 'owner-lease', 'clear-canaries', 'routine-match',
+        'folder-pick', 'folder-state', 'sync', 'pending', 'folder-scan', 'import', 'folder-reserve', 'folder-unreserve',
         'seed', 'pick', 'pick-state', 'check', 'release', 'collide', 'metadata', 'listed', 'relation', 'ids', 'forget', 'grants', 'reserve', 'unreserve')]
     [string]$Do,
     [ValidatePattern('^\d+/\d+/\d+$')][string]$Limits,
@@ -580,8 +600,9 @@ if ($Command -eq 'conversation-type' -and -not $Tag -and ($Model -or $Live -or $
 }
 # The stand-in round's payment step is an option of the stand-in round that voice-task sets.
 if ($HandOver -and -not ($Command -eq 'voice-task' -and $Seconds -gt 0 -and $Reply)) { throw '-HandOver needs voice-task -Seconds and -Reply.' }
-if ($Command -eq 'customization-eval' -and $Do -notin @('open', 'state', 'close', 'list', 'owner-check', 'canaries', 'scan', 'export', 'share', 'owner-canaries', 'owner-lease', 'clear-canaries', 'routine-match')) {
-    throw 'customization-eval needs -Do open, state, close, list, owner-check, canaries, scan, export, share, owner-canaries, owner-lease, clear-canaries or routine-match.'
+if ($Command -eq 'customization-eval' -and $Do -notin @('open', 'state', 'close', 'list', 'owner-check', 'canaries', 'scan', 'export', 'share', 'owner-canaries', 'owner-lease', 'clear-canaries', 'routine-match',
+        'folder-pick', 'folder-state', 'sync', 'pending', 'folder-scan', 'import', 'folder-reserve', 'folder-unreserve')) {
+    throw 'customization-eval needs -Do open, state, close, list, owner-check, canaries, scan, export, share, owner-canaries, owner-lease, clear-canaries, routine-match, folder-pick, folder-state, sync, pending, folder-scan, import, folder-reserve or folder-unreserve.'
 }
 if ($Command -eq 'folder-spike' -and $Do -notin @('seed', 'pick', 'pick-state', 'check', 'state', 'release', 'collide', 'metadata', 'listed', 'relation', 'ids', 'forget', 'grants', 'reserve', 'unreserve')) {
     throw 'folder-spike needs -Do seed, pick, pick-state, check, state, release, collide, metadata, listed, relation, ids, forget, grants, reserve or unreserve.'
@@ -590,12 +611,15 @@ if ($Do -and $Command -notin @('conversation-control', 'goal-control', 'customiz
 if (($Parent -or $Child) -and -not ($Command -eq 'folder-spike' -and $Do -in @('relation', 'ids'))) { throw '-Parent and -Child need folder-spike -Do relation or ids.' }
 if ($ReadOnly -and -not ($Command -eq 'folder-spike' -and $Do -eq 'pick')) { throw '-ReadOnly needs folder-spike -Do pick.' }
 # Plan 8C: each of customization-eval's actions takes only its own arguments; a session goes with a tagged input or the memory.
-if (($Fixture -or $Mode -or $AgentFree) -and -not ($Command -eq 'customization-eval' -and $Do -eq 'open')) { throw '-Fixture, -Mode and -AgentFree need customization-eval -Do open.' }
+if (($Mode -or $AgentFree) -and -not ($Command -eq 'customization-eval' -and $Do -eq 'open')) { throw '-Mode and -AgentFree need customization-eval -Do open.' }
+if ($Fixture -and -not ($Command -eq 'customization-eval' -and $Do -in @('open', 'import'))) { throw '-Fixture needs customization-eval -Do open or import.' }
 if ($Command -eq 'customization-eval' -and $Do -eq 'open' -and -not $Fixture) { throw 'customization-eval -Do open needs -Fixture none or a fixture''s name.' }
-if ($Command -eq 'customization-eval' -and (($Do -in @('state', 'close', 'export', 'share') -and -not $Session) -or ($Session -and $Do -notin @('state', 'close', 'export', 'share', 'routine-match')))) {
-    throw 'customization-eval needs -Session with -Do state, close, export or share, and takes it only with them or routine-match.'
+if ($Command -eq 'customization-eval' -and $Do -eq 'import' -and -not $Fixture) { throw 'customization-eval -Do import needs -Fixture with the zip''s name.' }
+$sessionActions = @('state', 'close', 'export', 'share', 'folder-pick', 'folder-state', 'sync', 'pending', 'folder-scan', 'import')
+if ($Command -eq 'customization-eval' -and (($Do -in $sessionActions -and -not $Session) -or ($Session -and $Do -notin ($sessionActions + 'routine-match')))) {
+    throw 'customization-eval needs -Session with -Do state, close, export, share, folder-pick, folder-state, sync, pending, folder-scan or import, and takes it only with them or routine-match.'
 }
-if ($Command -eq 'customization-eval' -and $Do -in @('canaries', 'owner-canaries', 'owner-lease', 'routine-match') -and -not $Text) { throw "customization-eval -Do $Do needs -Text." }
+if ($Command -eq 'customization-eval' -and $Do -in @('canaries', 'owner-canaries', 'owner-lease', 'routine-match', 'folder-reserve', 'folder-unreserve') -and -not $Text) { throw "customization-eval -Do $Do needs -Text." }
 if ($Remove -and $Command -eq 'customization-eval' -and $Do -ne 'owner-canaries') { throw 'customization-eval takes -Remove only with -Do owner-canaries.' }
 if ($ItemPath -and -not ($Command -eq 'customization-eval' -and $Do -eq 'share')) { throw '-ItemPath needs customization-eval -Do share.' }
 if ($Command -eq 'customization-eval' -and $Do -eq 'share' -and -not $ItemPath) { throw 'customization-eval -Do share needs -ItemPath.' }

@@ -100,7 +100,7 @@ class EvaluationSessionsTest {
     fun aCloseThatStoppedAfterItsMarkIsFinishedAtTheNextStart() = runBlocking {
         val session = EvaluationSessions.of(graph).create(RoundOverrides.NONE).also { made += it }
         SessionStore.open(context, session).markClosing()
-        val restarted = EvaluationSessions(context)
+        val restarted = EvaluationSessions(context, EvaluationSessions.of(graph).owner)
 
         assertNull(restarted.open(session))
         assertTrue(restarted.finishClosing() >= 1)
@@ -203,7 +203,8 @@ class EvaluationSessionsTest {
         val space = sessions.open(session)!!
         space.memory.saveFact(Fact(KEY, "the fixture's chat", FactKind.ALIAS, 1))
 
-        assertTrue(sessions.close(session))
+        assertEquals(SessionClose.Closed, sessions.close(session))
+        assertEquals(SessionClose.NotThere, sessions.close(session))
 
         assertThrows(IllegalStateException::class.java) { runBlocking { space.memory.saveFact(Fact(KEY, "again", FactKind.ALIAS, 2)) } }
         assertThrows(IllegalStateException::class.java) { runBlocking { space.memory.facts() } }

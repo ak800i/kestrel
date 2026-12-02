@@ -2,7 +2,6 @@ package dev.kestrel.app.customization.folder
 
 import android.app.UiAutomation
 import android.content.Context
-import android.content.Intent
 import android.os.ParcelFileDescriptor
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.kestrel.app.KestrelApplication
@@ -115,7 +114,7 @@ internal class TestFolders(private val context: Context) {
         assertTrue("A test picks only a folder that it made", path in lease().folders)
         val request = UUID.randomUUID().toString()
         val result = CompletableDeferred<T>()
-        DebugPicks.expect(request) { pick ->
+        val asked = DebugPicks.expect(request, path) { pick ->
             when {
                 pick == null -> result.complete(chosen(null))
                 pick.tree?.let { ShellFolders.owns(listOf(path), it) } != true ->
@@ -123,10 +122,7 @@ internal class TestFolders(private val context: Context) {
                 else -> result.complete(chosen(pick))
             }
         }
-        context.startActivity(
-            Intent(context, PickerActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                .putExtra(PickerActivity.EXTRA_REQUEST, request).putExtra(PickerActivity.EXTRA_INITIAL, path),
-        )
+        context.startActivity(PickerActivity.intent(context, asked))
         if (cancel) DocumentsPicker.cancel() else DocumentsPicker.use()
         return runBlocking { withTimeout(30_000) { result.await() } }
     }

@@ -7,6 +7,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.kestrel.app.voice.VoiceTests
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 
 /**
  * Android's folder picker, tapped by the device tests (main spec 18.8, "The owner"; plan 8D): through the
@@ -21,6 +22,8 @@ internal object DocumentsPicker {
 
     private val USE = Step(listOf("android:id/button1"), listOf("Use this folder"))
     private val ALLOW = Step(listOf("android:id/button1"), listOf("Allow"))
+    private const val MAX_BACKS = 8
+    private const val BACK_MILLIS = 2_000L
 
     private val automation: UiAutomation
         get() = InstrumentationRegistry.getInstrumentation().getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES).apply {
@@ -34,10 +37,20 @@ internal object DocumentsPicker {
         tap(ALLOW, timeoutMillis)
     }
 
-    /** Leaves the picker with Back, as the owner's cancel does. */
+    /**
+     * Leaves the picker with Back, as the owner's cancel does. Back first goes up one folder for each folder that the
+     * picker opened below its storage's root (plan 8D, Task 10's device run: three presses from `Documents/KestrelEval`),
+     * so it is pressed until the picker's window is gone, at most [MAX_BACKS] times.
+     */
     fun cancel(timeoutMillis: Long = 20_000) {
-        assertTrue("The picker did not show", VoiceTests.waitUntil(timeoutMillis) { find(USE) != null })
-        automation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+        var shown: AccessibilityNodeInfo? = null
+        assertTrue("The picker did not show", VoiceTests.waitUntil(timeoutMillis) { find(USE).also { shown = it } != null })
+        val picker = shown!!.packageName
+        repeat(MAX_BACKS) {
+            automation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+            if (VoiceTests.waitUntil(BACK_MILLIS) { automation.rootInActiveWindow?.let { it.packageName != picker } == true }) return
+        }
+        fail("The picker did not close after $MAX_BACKS presses of Back")
     }
 
     private fun tap(step: Step, timeoutMillis: Long) {

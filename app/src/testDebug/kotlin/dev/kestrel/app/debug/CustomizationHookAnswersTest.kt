@@ -8,6 +8,11 @@ import dev.kestrel.app.agent.MemoryEntries
 import dev.kestrel.app.agent.MemorySettings
 import dev.kestrel.app.agent.SettingsMemoryStore
 import dev.kestrel.app.customization.RoundOverrides
+import dev.kestrel.customization.folder.FolderState
+import dev.kestrel.customization.store.StagedFile
+import dev.kestrel.customization.transfer.ImportRead
+import dev.kestrel.customization.transfer.LeftOut
+import dev.kestrel.customization.transfer.LeftOutReason
 import dev.kestrel.providers.chat.AssistantPart
 import dev.kestrel.providers.chat.ChatMessage
 import dev.kestrel.providers.chat.ChatRequest
@@ -268,6 +273,31 @@ class CustomizationHookAnswersTest {
         // scan disarmed, which takes the canaries out and leaves the series no request to prove anything with.
         assertFalse(file.exists())
         assertNull(OwnerScan(file).token)
+    }
+
+    // Plan 8D: a session's folder by fixed words, its pending candidates by their fingerprints' prefixes, never a path.
+    @Test
+    fun aSessionsFolderIsAnsweredByFixedWordsAndPrefixes() {
+        assertEquals("pick=chosen state=ready", CustomizationHookAnswers.folderState("chosen", FolderState.READY))
+        assertEquals("pick=refused:disjoint state=none", CustomizationHookAnswers.folderState("refused:disjoint", FolderState.NONE))
+        assertEquals("pending=2 fingerprints=0123456789ab,ba9876543210", CustomizationHookAnswers.pending(listOf("0123456789abcdef" + "0".repeat(48), "ba9876543210ffff" + "0".repeat(48))))
+        assertEquals("pending=0 fingerprints=none", CustomizationHookAnswers.pending(emptyList()))
+    }
+
+    // Plan 8D: an import of the session answers what it staged and the reasons of what it left out, by their fixed words.
+    @Test
+    fun anImportIsAnsweredByCountsAndReasons() {
+        val read = ImportRead(listOf(StagedFile("instructions/a.instructions.md", ByteArray(1))), listOf(LeftOut("../x", LeftOutReason.UNSAFE), LeftOut("b", LeftOutReason.TOO_LARGE)))
+
+        assertEquals("staged=1 leftOut=2 reasons=unsafe,too-large", CustomizationHookAnswers.imported(read, staged = 1))
+    }
+
+    // Plan 8D: a close whose folder steps were skipped keeps the session and names the steps.
+    @Test
+    fun aPartialCloseNamesItsSkippedSteps() {
+        assertEquals("closed=yes", CustomizationHookAnswers.closed(SessionClose.Closed))
+        assertEquals("closed=no", CustomizationHookAnswers.closed(SessionClose.NotThere))
+        assertEquals("closed=partial skipped=folder,grant", CustomizationHookAnswers.closed(SessionClose.Partial(listOf("folder", "grant"))))
     }
 
     private fun memoryWith(entries: MemoryEntries): SettingsMemoryStore = runBlocking {

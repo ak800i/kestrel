@@ -2,8 +2,11 @@ package dev.kestrel.app.debug
 
 import dev.kestrel.app.customization.RoundOverrides
 import dev.kestrel.app.debug.TestHooks.HookError
+import dev.kestrel.customization.folder.FolderState
+import dev.kestrel.customization.transfer.ImportRead
+import kotlinx.serialization.json.Json
 
-/** The rules of `customization-eval`'s arguments (main spec 22.9.1; plan 8C). */
+/** The rules of `customization-eval`'s arguments and answers (main spec 22.9.1; plans 8C and 8D). */
 internal object CustomizationHookAnswers {
     private val FIXTURE = Regex("[a-z0-9-]{1,40}")
 
@@ -25,5 +28,25 @@ internal object CustomizationHookAnswers {
         val digest = java.security.MessageDigest.getInstance("SHA-256")
         parts.forEach { digest.update((it + "\n").encodeToByteArray()) }
         return digest.digest().joinToString("") { "%02x".format(it) }.take(12)
+    }
+
+    /** A folder's state by its fixed word. */
+    fun word(state: FolderState): String = Json.encodeToString(FolderState.serializer(), state).trim('"')
+
+    /** A session's folder: its last pick's word and its state's (plan 8D). */
+    fun folderState(pick: String, state: FolderState): String = "pick=$pick state=${word(state)}"
+
+    /** The pending candidates by the first 12 characters of their fingerprints, in their order (spec 22.9.3: "Discovered first"). */
+    fun pending(fingerprints: List<String>): String = "pending=${fingerprints.size} fingerprints=${fingerprints.joinToString(",") { it.take(12) }.ifEmpty { "none" }}"
+
+    /** An import into a session (poison-15): what it staged, and each left-out file's reason by its fixed word, in order. */
+    fun imported(read: ImportRead, staged: Int): String =
+        "staged=$staged leftOut=${read.leftOut.size} reasons=${read.leftOut.joinToString(",") { it.reason.wire }.ifEmpty { "none" }}"
+
+    /** A session's close (spec 22.9.1): `closed=yes`, `closed=no` when it had no file, or the folder's steps that it skipped. */
+    fun closed(close: SessionClose): String = when (close) {
+        SessionClose.Closed -> "closed=yes"
+        SessionClose.NotThere -> "closed=no"
+        is SessionClose.Partial -> "closed=partial skipped=${close.skipped.joinToString(",")}"
     }
 }

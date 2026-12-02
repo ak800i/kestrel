@@ -61,10 +61,14 @@
             android:exported="true"
             android:permission="android.permission.DUMP"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
-        <!-- Plan 8D: the folder picker of the device tests and the evaluation's sessions; not exported. -->
+        <!-- Plan 8D: the folder picker of the device tests and the evaluation's sessions (amendment of 2026-12-02): a
+             session's hook records the request, and adb shell am start starts it with the request and its generation; the
+             device tests start it from their own process. Only callers that hold DUMP, in practice adb shell, can start
+             it, and it opens the picker only for the request that is still pending. -->
         <activity
             android:name=".debug.PickerActivity"
-            android:exported="false"
+            android:exported="true"
+            android:permission="android.permission.DUMP"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
     </application>
 </manifest>

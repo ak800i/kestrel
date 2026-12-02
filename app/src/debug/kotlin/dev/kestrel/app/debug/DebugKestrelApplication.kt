@@ -17,23 +17,25 @@ import java.io.File
  * count starts as usual: its claims then stay in one process, and send-later refuses ([ButtonClaims.bootCount]). It also
  * installs the evaluation's sessions ([EvaluationSessions]) and the owner's scan ([OwnerScan]), and removes the owner's
  * canaries that an earlier series left, and later those whose lease ran out (plan 8C). It also releases the grants that a
- * device test whose process died recorded in its lease, and keeps the owner's choice away from the shell's reserved
- * folders (plan 8D). Release builds have neither this class nor the rule.
+ * device test whose process died recorded in its lease, and keeps the owner's choice away from the evaluation's sessions'
+ * folders, the device tests' folders and the shell's reserved folders (plan 8D). Release builds have neither this class
+ * nor the rule.
  */
 class DebugKestrelApplication : KestrelApplication() {
     override fun graphBuilt(graph: AppGraph) {
-        // Plan 8D: the grants of a device test whose process died go back now, and the owner's choice keeps away from every
-        // folder that a device test holds in its lease and every folder that the shell is deleting (ShellReservations), also
-        // when the process that made or deletes it died (review round 4, C1).
+        // Plan 8D: the grants of a device test whose process died go back now (review round 4, C1).
         TestLease.recover(graph, filesDir, contentResolver)
-        graph.ownerApart = { testsFolders() }
         HookConversations.watch(noBackupFilesDir, VoiceHooks.tags) { steps -> graph.conversationSteps = steps }
         ButtonClaims.start(noBackupFilesDir, VoiceHooks.tags, SystemClock::elapsedRealtime, ButtonClaims.bootCount(contentResolver)) { acts ->
             graph.buttonActs = acts
         }
         // Plan 8C: the evaluation's sessions, before the restore resumes a held goal whose pin names one; a close that
         // stopped part-way is finished now (main spec 22.9.1).
-        val sessions = EvaluationSessions(this)
+        val sessions = EvaluationSessions(this, OwnerFolderAccess(graph.folderOwnership) { OwnerFolderPrecondition.ownerRecord(graph.settings) })
+        // Spec 22.4.2 (plan 8D): in a debug build, the owner's new folder must be disjoint from the open sessions' folders, from
+        // every folder that a device test holds in its lease and from every folder that the shell is deleting (ShellReservations),
+        // also when the process that made or deletes it died (review round 4, C1).
+        graph.ownerApart = { sessions.folderTrees() + testsFolders() }
         graph.roundCustomizations.evaluations = sessions
         graph.scope.launch { sessions.finishClosing() }
         // Plan 8C (spec 18.8): the owner's scan goes on across a restart of Kestrel during a series, and canaries that an
