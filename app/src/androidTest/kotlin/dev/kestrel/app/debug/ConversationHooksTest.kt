@@ -68,7 +68,7 @@ class ConversationHooksTest {
 
             val restored = hook("CONVERSATION_CONTROL", "do" to "restore-check")
             assertTrue(restored, Regex("restored=(nothing|open|closed|goal-held|goal-ended)").matches(restored))
-            assertEquals("error: add --es do with one of new, expire, expire-typed, limits, limits-check, restore-check, transcript-check or delete-typed", hook("CONVERSATION_CONTROL", "do" to "other"))
+            assertEquals(HookReply.failed(ConversationHooks.Control.CHOICE.missing).text, hook("CONVERSATION_CONTROL", "do" to "other"))
         } finally {
             runBlocking { settings.set(SettingKeys.CONVERSATIONS, stored) }
         }

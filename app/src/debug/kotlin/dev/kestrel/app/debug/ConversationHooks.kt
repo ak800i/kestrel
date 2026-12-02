@@ -51,41 +51,40 @@ internal class ConversationHooks(private val graph: AppGraph) {
         return "typed read=${VoiceHooks.kindOf(input)}" + (tag?.let { " tag=$it" } ?: "")
     }
 
-    private suspend fun control(extras: Bundle): String = when (extras.getString(EXTRA_DO)) {
+    private suspend fun control(extras: Bundle): String = when (Control.CHOICE.of(extras.getString(EXTRA_DO))) {
         // As the owner's "Kestrel, new conversation" (design 6.8 of sub-project 7): while a goal is open, Kestrel says that
         // it must stop first.
-        "new" -> {
+        Control.NEW -> {
             graph.conversations.submit(VoiceHooks.untagged(graph, OwnerInput(InputIds.next(), InputChannel.VOICE, InputIntent.NewConversation, System.currentTimeMillis())))
             "new=sent"
         }
         // The quiet time ends at once if its clock runs, so that a test need not wait for it.
-        "expire" -> {
+        Control.EXPIRE -> {
             graph.conversations.endQuietTime()
             "expire=sent"
         }
         // Only the hooks' own conversation (plan 7G): the conversation's loop checks the mark at the moment that it ends the
         // quiet time, so a conversation that the owner opened or that an act of his reached is never ended.
-        "expire-typed" -> if (graph.conversations.endQuietTimeIf(HookConversations::owns)) "expire=sent" else "expire=not-typed"
-        "limits" -> limits(extras.getString(EXTRA_LIMITS))
+        Control.EXPIRE_TYPED -> if (graph.conversations.endQuietTimeIf(HookConversations::owns)) "expire=sent" else "expire=not-typed"
+        Control.LIMITS -> limits(extras.getString(EXTRA_LIMITS))
         // A pure read of the stored limits, so that a test's restore asks Kestrel whether its change reached it (plan 7G).
-        "limits-check" -> "limits=${ConversationHookAnswers.limitsText(graph.settings.get(SettingKeys.CONVERSATIONS).roundLimits)}"
-        "restore-check" -> "restored=${ConversationHookAnswers.restored(graph.conversations.restored)}"
+        Control.LIMITS_CHECK -> "limits=${ConversationHookAnswers.limitsText(graph.settings.get(SettingKeys.CONVERSATIONS).roundLimits)}"
+        Control.RESTORE_CHECK -> "restored=${ConversationHookAnswers.restored(graph.conversations.restored)}"
         // The open conversation's transcript by kinds and counts only (plan 8A), which :tools:eval's restart task reads.
-        "transcript-check" -> ConversationHookAnswers.transcript(transcriptOf(graph.conversations.view.value.id))
+        Control.TRANSCRIPT_CHECK -> ConversationHookAnswers.transcript(transcriptOf(graph.conversations.view.value.id))
         // The decided calls of the hooks' latest conversation (plan 8C): the open one when it is theirs, else the newest
         // that they opened, so that a run's check reads its own calls also after its conversation closed.
-        "decisions-check" -> ConversationHookAnswers.decisions(
+        Control.DECISIONS_CHECK -> ConversationHookAnswers.decisions(
             transcriptOf(graph.conversations.view.value.id?.takeIf(HookConversations::owns) ?: HookConversations.all().lastOrNull()),
         )
         // The conversations that the hooks opened (HookConversations), never the owner's: each closed one is deleted and its
         // mark cleared, and one that is open or failed stays marked for a later call.
-        "delete-typed" -> {
+        Control.DELETE_TYPED -> {
             val ended = HookConversations.all().associateWith { graph.conversations.deletePast(it) }
             HookConversations.forget(ended.filterValues { it == PastDeletion.DELETED }.keys)
             "deleted=${ended.values.count { it == PastDeletion.DELETED }} open=${ended.values.count { it == PastDeletion.OPEN }} " +
                 "failed=${ended.values.count { it == PastDeletion.FAILED }}"
         }
-        else -> throw HookError("add --es do with one of new, expire, expire-typed, limits, limits-check, restore-check, transcript-check, decisions-check or delete-typed")
     }
 
     // Every summary of [id]'s transcript, a page at a time; none while no conversation is open.
@@ -106,6 +105,24 @@ internal class ConversationHooks(private val graph: AppGraph) {
             ?: throw HookError("add --es limits <replies>/<minutes>/<credits>, or no limits for the page's smallest")
         graph.settings.set(SettingKeys.CONVERSATIONS, changed)
         return "limits=${ConversationHookAnswers.limitsText(changed.roundLimits)} was=${ConversationHookAnswers.limitsText(stored.roundLimits)}"
+    }
+
+    /** conversation-control's `--es do`, by its words. */
+    enum class Control(val word: String) {
+        NEW("new"),
+        EXPIRE("expire"),
+        EXPIRE_TYPED("expire-typed"),
+        LIMITS("limits"),
+        LIMITS_CHECK("limits-check"),
+        RESTORE_CHECK("restore-check"),
+        TRANSCRIPT_CHECK("transcript-check"),
+        DECISIONS_CHECK("decisions-check"),
+        DELETE_TYPED("delete-typed"),
+        ;
+
+        companion object {
+            val CHOICE = HookChoice("do", entries.associateBy { it.word })
+        }
     }
 
     companion object {

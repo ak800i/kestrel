@@ -54,38 +54,37 @@ internal class GoalServiceHooks(private val graph: AppGraph, private val context
         else -> throw HookError("unknown command '$command'")
     }
 
-    private suspend fun control(extras: Bundle): String = when (val wanted = extras.getString(EXTRA_DO)) {
-        "tap" -> tap(extras.getString(EXTRA_ACTION))
-        "touch" -> {
+    private suspend fun control(extras: Bundle): String = when (val wanted = Control.CHOICE.of(extras.getString(EXTRA_DO))) {
+        Control.TAP -> tap(extras.getString(EXTRA_ACTION))
+        Control.TOUCH -> {
             graph.conversations.touched()
             "touch=sent"
         }
-        "speak", "focus" -> {
+        Control.SPEAK, Control.FOCUS -> {
             FocusProbe.requests.asked()
             // After the hook's call has returned, so that the standing that the call gives Kestrel does not count.
             graph.scope.launch {
                 delay(FocusProbe.DELAY_MILLIS)
-                FocusProbe.requests.answered(FocusProbe.request(context, graph.goalForeground, speaking = wanted == "speak"))
+                FocusProbe.requests.answered(FocusProbe.request(context, graph.goalForeground, speaking = wanted == Control.SPEAK))
             }
-            "$wanted=sent"
+            "${wanted.word}=sent"
         }
         // The next start of the goal service is refused as Android refuses it, once (plan 7E, Task 8, Step 8a); refuse-off
         // takes an armed refusal back when a check stops before that start.
-        "refuse" -> {
+        Control.REFUSE -> {
             GoalStartRefusal.of(graph).arm()
             "refuse=armed"
         }
-        "refuse-off" -> GoalServiceAnswers.refuseOff(GoalStartRefusal.of(graph).take())
-        "send-later" -> sendLater(extras.getString(EXTRA_ACTION))
+        Control.REFUSE_OFF -> GoalServiceAnswers.refuseOff(GoalStartRefusal.of(graph).take())
+        Control.SEND_LATER -> sendLater(extras.getString(EXTRA_ACTION))
         // Only the goal or Kestrel's own request of the hooks' own conversation, or the hooks' own request while no
         // conversation is open (plan 7G): the conversation's loop checks their mark at the moment that it takes the stop, so
         // the work of a conversation that the owner opened or that an act of his reached is never stopped. `stop=none` when
         // no such work runs.
-        "stop-typed" -> {
+        Control.STOP_TYPED -> {
             val stop = VoiceHooks.untagged(graph, OwnerInput(InputIds.next(), InputChannel.VOICE, InputIntent.Stop, System.currentTimeMillis()))
             if (graph.conversations.stopIf(stop, HookConversations::ownsWork)) "stop=sent" else "stop=none"
         }
-        else -> throw HookError("add --es do with one of tap, touch, speak, focus, refuse, refuse-off, send-later or stop-typed")
     }
 
     private suspend fun tap(name: String?): String {
@@ -213,8 +212,7 @@ internal class GoalServiceHooks(private val graph: AppGraph, private val context
         return "send=scheduled"
     }
 
-    private fun actionOf(name: String?): GoalAction = GoalAction.entries.firstOrNull { it.name.equals(name, ignoreCase = true) }
-        ?: throw HookError("add --es action with one of stop, open, continue or cancel")
+    private fun actionOf(name: String?): GoalAction = ACTION.of(name?.lowercase())
 
     // The shade opens with an animation, and a notification shows its buttons only once its row, and the row of the group
     // that Android put it in, are expanded: the search asks for those expansions, one in each snapshot, the group's first,
@@ -248,8 +246,28 @@ internal class GoalServiceHooks(private val graph: AppGraph, private val context
         var tilesKnown = false
     }
 
+    /** goal-control's `--es do`, by its words. */
+    enum class Control(val word: String) {
+        TAP("tap"),
+        TOUCH("touch"),
+        SPEAK("speak"),
+        FOCUS("focus"),
+        REFUSE("refuse"),
+        REFUSE_OFF("refuse-off"),
+        SEND_LATER("send-later"),
+        STOP_TYPED("stop-typed"),
+        ;
+
+        companion object {
+            val CHOICE = HookChoice("do", entries.associateBy { it.word })
+        }
+    }
+
     companion object {
         val COMMANDS = setOf("GOAL_SERVICE_STATE", "GOAL_CONTROL")
+
+        /** goal-control's `--es action`: a button of the goal notification by its name, in any case. */
+        val ACTION = HookChoice("action", GoalAction.entries.associateBy { it.name.lowercase() })
         private const val EXTRA_DO = "do"
         private const val EXTRA_ACTION = "action"
         private const val SHADE_TRIES = 5
