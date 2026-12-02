@@ -4,6 +4,7 @@ import dev.kestrel.agent.EndReason
 import dev.kestrel.agent.goal.Checklist
 import dev.kestrel.agent.goal.TraceEntry
 import dev.kestrel.agent.observe.ScreenText
+import dev.kestrel.commands.text.Normalizer
 import dev.kestrel.conversation.model.AppUse
 import dev.kestrel.conversation.model.CommandRecord
 import dev.kestrel.conversation.model.DataNote
@@ -94,7 +95,7 @@ object RecordBuilder {
      */
     private fun note(text: String): String {
         if (text.length <= TEXT_LIMIT) return text
-        val lines = text.split('\n')
+        val lines = Normalizer.lines(text)
         // Room for the count line in its longest form, which counts every line.
         val room = TEXT_LIMIT - leftOut(lines.size).length - 1
         val kept = mutableListOf<String>()

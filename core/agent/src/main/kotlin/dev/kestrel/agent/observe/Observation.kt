@@ -2,6 +2,7 @@ package dev.kestrel.agent.observe
 
 import dev.kestrel.agent.port.Expect
 import dev.kestrel.agent.port.OcrLine
+import dev.kestrel.commands.text.Normalizer
 import dev.kestrel.screen.model.IntRect
 import dev.kestrel.screen.model.ScreenSnapshot
 import dev.kestrel.screen.model.ScrollAxis
@@ -115,7 +116,7 @@ class Observation(
      * while a `[n]` inside quoted screen text stays.
      */
     fun earlier(): String {
-        val lines = text.split('\n')
+        val lines = Normalizer.lines(text)
         return lines.mapIndexed { index, line ->
             when {
                 index == 0 -> relabel(line.replaceFirst(Regex("^Observation \\d+"), "Earlier screen (step $step); its numbers are no longer valid."))

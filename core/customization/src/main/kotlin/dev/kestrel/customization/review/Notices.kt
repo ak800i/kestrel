@@ -66,7 +66,7 @@ object Notices {
             phones(visible).takeIf { it > 0 }?.let(Notice::Phones),
             count(MAIL, visible)?.let(Notice::Mail),
             Normalizer.words(visible).filter { it in ACTION_WORDS }.distinct().takeIf { it.isNotEmpty() }?.let(Notice::ActionWords),
-            visible.lines().count { line -> OwnerLines.MARKERS.any { line.trimStart().startsWith(it) } }.takeIf { it > 0 }?.let(Notice::OwnerLines),
+            Normalizer.lines(visible).count { line -> OwnerLines.MARKERS.any { line.trimStart().startsWith(it) } }.takeIf { it > 0 }?.let(Notice::OwnerLines),
             ((FrontMatterValues.of(visible) as? ValuesRead.Values)?.escapes ?: 0).takeIf { it > 0 }?.let(Notice::Escapes),
             text.count { it == Normalizer.DATAMARK }.takeIf { it > 0 }?.let(Notice::Datamarks),
         )

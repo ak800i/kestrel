@@ -101,6 +101,7 @@ internal object CustomizationTexts {
         }
         is NotUsedReason.FrontMatter -> "its front matter" + (reason.line?.let { " on line $it" } ?: "") + ": " + frontMatter(reason.problem)
         is NotUsedReason.Field -> "its field ${reason.name} is no text, or too long"
+        is NotUsedReason.MultiLine -> "its field ${reason.name} has more than one line"
         is NotUsedReason.Scope -> "Kestrel cannot read the scope \"${reason.scope}\" of applyTo"
         NotUsedReason.NoScope -> "it has neither applyTo nor a description"
         is NotUsedReason.Path -> when (reason.refusal) {

@@ -1,5 +1,7 @@
 package dev.kestrel.customization.format
 
+import dev.kestrel.commands.text.Normalizer
+
 /** Why a path is no item's path (spec 22.3.8 and 22.4.4): each is its fixed word. */
 enum class PathRefusal(val wire: String) {
     /** Absolute, with `..`, a backslash, an empty segment or a control character: a zip slip or a broken name. */
@@ -58,12 +60,14 @@ object Layout {
 
     /**
      * Whether [path] could leave its root or is no name (a zip slip, spec 22.3.8): absolute, a drive, `..` or `.`, a
-     * backslash, an empty segment or a control character. The import checks a zip's own paths by it too.
+     * backslash, an empty segment, a control character or a line break of the one line rule ([Normalizer.isLineBreak],
+     * U+2028 and U+2029 too), because a path enters the model's request in a file's header and as a default name. The
+     * import checks a zip's own paths by it too.
      */
     fun unsafe(path: String): Boolean {
         val segments = path.split('/')
         return path.startsWith("/") || '\\' in path || segments.any { it.isEmpty() || it == "." || it == ".." } ||
-            path.any { it.isISOControl() } || segments.first().endsWith(":")
+            path.any { it.isISOControl() || Normalizer.isLineBreak(it.code) } || segments.first().endsWith(":")
     }
 }
 

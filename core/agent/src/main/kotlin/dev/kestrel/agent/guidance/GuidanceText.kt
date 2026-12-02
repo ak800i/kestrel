@@ -3,6 +3,7 @@ package dev.kestrel.agent.guidance
 import dev.kestrel.agent.loop.Redacted
 import dev.kestrel.agent.observe.ScreenText
 import dev.kestrel.agent.port.ModelInfo
+import dev.kestrel.commands.text.Normalizer
 import dev.kestrel.safety.Redactor
 
 /**
@@ -72,11 +73,13 @@ object GuidanceText {
     fun header(path: String): String = "The owner's instructions ($path):"
 
     /**
-     * [text] under [path]'s header, each line indented; line ends become LF, and trailing lines that are blank or hold only
-     * spaces go, so that a body with nothing in it (a file of front matter alone) is its header alone.
+     * [text] under [path]'s header, each line indented; its lines are those of the one line rule ([Normalizer.lines]: LF,
+     * CR, CR LF, U+2028 and U+2029), each ended by LF, so that no line of the file is read as one of Kestrel's own (spec
+     * 22.5.4), and trailing lines that are blank or hold only spaces go, so that a body with nothing in it (a file of
+     * front matter alone) is its header alone.
      */
     fun file(path: String, text: String): String =
-        (listOf(header(path)) + text.replace("\r\n", "\n").replace('\r', '\n').lines().dropLastWhile { it.isBlank() }.map { INDENT + it }).joinToString("\n")
+        (listOf(header(path)) + Normalizer.lines(text).dropLastWhile { it.isBlank() }.map { INDENT + it }).joinToString("\n")
 
     fun tokens(text: String): Int = ScreenText.tokens(text)
 

@@ -1,6 +1,7 @@
 package dev.kestrel.customization.format
 
 import dev.kestrel.agent.guidance.Applies
+import dev.kestrel.commands.text.Normalizer
 
 /** Why a file is "Not used" (spec 22.3.5 and 22.5.3), which the Customizations screen says in Kestrel's words. */
 sealed interface NotUsedReason {
@@ -10,6 +11,12 @@ sealed interface NotUsedReason {
 
     /** The front matter's field [name] is no text, or too long. */
     data class Field(val name: String) : NotUsedReason
+
+    /**
+     * The front matter's field [name], which the model reads on one line (a file's name in the index, a search and the
+     * line of the files left out), holds a line break of the one line rule ([Normalizer.isLineBreak]).
+     */
+    data class MultiLine(val name: String) : NotUsedReason
 
     /** A scope of `applyTo` that Kestrel cannot read. toString prints only its length. */
     data class Scope(val scope: String) : NotUsedReason {
@@ -61,6 +68,7 @@ object InstructionsFormat {
             is FrontMatterRead.Fields -> front
         }
         val name = field(fields.fields, "name", NAME_LIMIT) ?: return InstructionsRead.NotUsed(NotUsedReason.Field("name"))
+        if (name.value?.any { Normalizer.isLineBreak(it.code) } == true) return InstructionsRead.NotUsed(NotUsedReason.MultiLine("name"))
         val description = field(fields.fields, "description", DESCRIPTION_LIMIT) ?: return InstructionsRead.NotUsed(NotUsedReason.Field("description"))
         val applyTo = field(fields.fields, "applyTo", null) ?: return InstructionsRead.NotUsed(NotUsedReason.Field("applyTo"))
         return used(fileName, name.value, description.value?.trim(), path, fields.body, fields.fields, applyTo.value)

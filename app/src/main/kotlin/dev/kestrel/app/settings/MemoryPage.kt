@@ -33,6 +33,7 @@ import dev.kestrel.agent.memory.FactKind
 import dev.kestrel.agent.memory.RouteNote
 import dev.kestrel.agent.memory.Routine
 import dev.kestrel.app.R
+import dev.kestrel.commands.text.Normalizer
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 
@@ -191,7 +192,7 @@ private fun NoteCard(note: RouteNote, onSave: (RouteNote) -> Unit, onDelete: () 
 private fun RoutineCard(routine: Routine, onSave: (Routine) -> Unit, onDelete: () -> Unit) {
     var name by rememberSaveable(routine.name) { mutableStateOf(routine.name) }
     var phrasings by rememberSaveable(routine.name) { mutableStateOf(routine.phrasings.joinToString("\n")) }
-    val lines = phrasings.lines().map { it.trim() }.filter { it.isNotEmpty() }
+    val lines = Normalizer.lines(phrasings).map { it.trim() }.filter { it.isNotEmpty() }
     Card(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
         Column(Modifier.padding(12.dp)) {
             OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.memory_routine_name)) })

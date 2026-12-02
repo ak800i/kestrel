@@ -202,6 +202,29 @@ object Normalizer {
     }
 
     /**
+     * [text]'s lines, split at every line break of [lineBreakAt] (CR LF as one): the one line rule for a text that the
+     * model reads, so that a line that the model would read as its own is never left inside another (plan 8C). As
+     * Kotlin's `lines()`, a text that ends with a line break ends with an empty line.
+     */
+    fun lines(text: CharSequence): List<String> {
+        val lines = mutableListOf<String>()
+        var start = 0
+        var index = 0
+        while (index < text.length) {
+            val width = lineBreakAt(text, index)
+            if (width == 0) {
+                index++
+            } else {
+                lines += text.substring(start, index)
+                index += width
+                start = index
+            }
+        }
+        lines += text.substring(start)
+        return lines
+    }
+
+    /**
      * Whether [codePoint] is a dash: Unicode's dash punctuation (Pd, such as "-", the non-breaking hyphen U+2011 and the
      * en dash U+2013) or the minus sign U+2212. This is the one set of dashes, which a phone number and a secret's groups
      * both read.

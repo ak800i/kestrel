@@ -267,10 +267,11 @@ internal class RunGuidance(
     // text that the run leaves out never puts its secrets into the vault, which holds only what the model saw.
     private fun trial(make: (Redactor) -> String): String = make(Redactor(redactor.vault.copy()))
 
-    // The kept files' texts, apart by a blank line, and the line of those left out; null when there are neither.
+    // The kept files' texts, apart by a blank line, and the line of those left out, whose names are shown as everywhere
+    // else ([shownName]: on one line, redacted), so that no name starts a line of its own; null when there are neither.
     private fun joined(kept: List<Entering>, left: List<InstructionFile>): String? {
         val texts = kept.joinToString("\n\n") { it.text.text }
-        val line = left.takeIf { it.isNotEmpty() }?.let { files -> redactor.redact(GuidanceText.leftOut(files.map { it.name })) }
+        val line = left.takeIf { it.isNotEmpty() }?.let { files -> GuidanceText.leftOut(files.map { shownName(it, redactor) }) }
         return listOf(texts, line.orEmpty()).filter { it.isNotEmpty() }.joinToString("\n").takeIf { it.isNotEmpty() }
     }
 
@@ -307,13 +308,13 @@ internal class RunGuidance(
     // A file's name as the index, a search and a load's line show it: on one line, redacted by [with].
     private fun shownName(file: InstructionFile, with: Redactor): String = with.redact(oneLine(file.name))
 
-    // [text] with each line break as a space, so that an entry of the index or a search stays one line.
-    private fun oneLine(text: String): String = text.replace(LINE_BREAK, " ")
+    // [text] with each line break of the one line rule ([Normalizer.lines]) as a space, so that an entry of the index, a
+    // search's or a name stays one line.
+    private fun oneLine(text: String): String = Normalizer.lines(text).joinToString(" ")
 
     override fun toString(): String = "RunGuidance(files=${files.size}, entered=${entered.size})"
 
     private companion object {
         const val MAX_MATCHES = 10
-        val LINE_BREAK = Regex("\r\n|[\r\n]")
     }
 }

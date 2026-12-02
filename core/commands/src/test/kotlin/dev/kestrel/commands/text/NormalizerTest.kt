@@ -219,4 +219,13 @@ class NormalizerTest {
         assertEquals(null, Normalizer.asciiDigit('\u00B2'.code))
         assertEquals(null, Normalizer.asciiDigit('a'.code))
     }
+
+    // Plan 8C's whole-plan review, I1: one line rule for a text's lines, the one that lineBreakAt gives: LF, CR, CR LF as
+    // one, U+2028 and U+2029, so that no file's line starts a line of Kestrel's own unindented.
+    @Test
+    fun linesSplitAtEveryLineBreakAndReadCrLfAsOne() {
+        assertEquals(listOf("a", "b", "c", "d", "e", ""), Normalizer.lines("a\r\nb\rc\u2028d\u2029e\n"))
+        assertEquals(listOf("one line"), Normalizer.lines("one line"))
+        assertEquals(listOf(""), Normalizer.lines(""))
+    }
 }

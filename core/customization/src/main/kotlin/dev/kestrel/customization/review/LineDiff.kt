@@ -2,6 +2,7 @@ package dev.kestrel.customization.review
 
 import com.github.difflib.DiffUtils
 import com.github.difflib.patch.DeltaType
+import dev.kestrel.commands.text.Normalizer
 
 enum class DiffKind { SAME, ADDED, REMOVED }
 
@@ -32,6 +33,7 @@ object LineDiff {
         return out
     }
 
+    // The file's lines by the one line rule ([Normalizer.lines]), without the empty line after a final line break.
     private fun lines(text: String): List<String> =
-        if (text.isEmpty()) emptyList() else text.replace("\r\n", "\n").replace('\r', '\n').removeSuffix("\n").split('\n')
+        if (text.isEmpty()) emptyList() else Normalizer.lines(text).let { if (it.last().isEmpty()) it.dropLast(1) else it }
 }
