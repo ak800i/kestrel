@@ -165,7 +165,7 @@ class FolderChoice(
             null
         }
         val deleted = try {
-            port.deleteCreated(probe.created)
+            port.deleteProbe(probe)
         } catch (e: IOException) {
             false
         }

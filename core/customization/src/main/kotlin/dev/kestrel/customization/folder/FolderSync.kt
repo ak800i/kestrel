@@ -53,10 +53,11 @@ class FolderSync(
 
     suspend fun status(): FolderStatus {
         val setting = settings.setting()
-        val record = setting.record ?: return FolderStatus(setting.state, unreachable = false, holdings = emptyMap(), notUsed = emptyList(), left = 0)
+        val record = setting.record ?: return FolderStatus(setting.state, unreachable = false, holdings = emptyMap(), notUsed = emptyList(), left = 0, readmeIncomplete = false)
         val cursor = settings.cursor().of(record.id)
         val holdings = store.folder.snapshot(record.id).items.mapNotNull { item -> holding(item, cursor)?.let { item.id to it } }.toMap()
-        return FolderStatus(setting.state, setting.health.longFailing(clock()), holdings, cursor.notUsed, cursor.left)
+        // A README write without a document yet is no README of Kestrel's in the folder; the next scan settles it.
+        return FolderStatus(setting.state, setting.health.longFailing(clock()), holdings, cursor.notUsed, cursor.left, setting.readme?.id != null)
     }
 
     /**
@@ -162,12 +163,13 @@ class FolderSync(
         return try {
             val port = open(record)
             val writable = grant.write && port.flags().canCreate
-            val scan = FolderScan(port).scan(record, settings.cursor(), store.folder.snapshot(record.id), setting.ignored)
+            val scan = FolderScan(port).scan(record, settings.cursor(), store.folder.snapshot(record.id), setting.ignored, setting.readme)
             val staged = store.folder.apply(record.id, scan.findings, scan.documents)
             settings.setCursor(scan.cursor)
+            if (scan.readmeWrite != setting.readme) settings.setSetting(settings.setting().copy(readme = scan.readmeWrite))
             // An ignored document that the folder no longer lists is gone for good: a document id is never given again.
             settings.setting().let { current -> if (current.ignored.any { it.id !in scan.listed }) settings.setSetting(current.copy(ignored = current.ignored.filter { it.id in scan.listed })) }
-            val published = if (writable) FolderPublisher(port, store.folder, record.id).publish(store.folder.snapshot(record.id), scan.present, scan.readme) else PublishReport()
+            val published = if (writable) FolderPublisher(port, store.folder, record.id, settings).publish(store.folder.snapshot(record.id), scan.present, scan.readme) else PublishReport()
             val state = settle(if (writable) FolderState.READY else FolderState.READ_ONLY, FolderHealth())
             SyncReport(state, staged.staged, published.written, published.failed, scan.cursor.left)
         } catch (e: FolderFailure.Revoked) {

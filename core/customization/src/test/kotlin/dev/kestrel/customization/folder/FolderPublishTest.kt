@@ -12,6 +12,11 @@ import dev.kestrel.customization.testing.MemoryFolder
 import dev.kestrel.customization.testing.MemoryFolderSettings
 import dev.kestrel.customization.testing.MemoryGrants
 import dev.kestrel.customization.testing.MemoryRows
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -84,34 +89,68 @@ class FolderPublishTest {
         assertEquals(listOf(Layout.README, A).sorted(), folder.paths().sorted())
     }
 
-    // Spec 22.4.4 (Task 6's review, M1): Kestrel's README is read back like an item's write; one whose write failed or
-    // stored other bytes is deleted, as a document that Kestrel made in this publish, so the next sync writes it whole.
+    // Spec 22.4.4 and D38 (Task 6's re-check): Kestrel's README is written once and never written over or deleted. One whose
+    // write failed stays as it is, and the screen asks the owner to delete it; then the next sync writes it whole.
     @Test
-    fun aReadmeWhoseWriteFailsIsDeletedAndTheNextSyncWritesIt() = runTest {
+    fun anIncompleteReadmeIsKeptAndWrittenAgainOnlyAfterTheOwnerDeletesIt() = runTest {
         folder.failWrite = true
 
         val first = sync.sync()
-        val afterFirst = folder.paths()
         folder.failWrite = false
+        val second = sync.sync()
+        val kept = folder.text(Layout.README)
+        val notice = sync.status().readmeIncomplete
+        folder.delete(Layout.README)
         sync.sync()
 
-        assertEquals(1, first.failed)
-        assertEquals(emptyList<String>(), afterFirst)
+        assertEquals(1 to 0, first.failed to second.written)
+        assertEquals("" to true, kept to notice)
         assertEquals(FolderReadme.TEXT, folder.text(Layout.README))
+        assertFalse(sync.status().readmeIncomplete)
+        assertNull(settings.value.readme)
     }
 
+    // Task 6's re-check: a README that holds a part of Kestrel's text is Kestrel's incomplete one; bytes that are no part of
+    // it are the owner's README, which Kestrel keeps, with no notice of its own.
     @Test
-    fun aReadmeThatHoldsOtherBytesIsDeletedAndTheNextSyncWritesIt() = runTest {
+    fun aReadmeThatHoldsOtherBytesIsTheOwnersAndNoNoticeShows() = runTest {
         folder.cutWrite = true
-
-        val first = sync.sync()
-        val afterFirst = folder.paths()
+        sync.sync()
         folder.cutWrite = false
+        val cut = sync.status().readmeIncomplete
+        folder.delete(Layout.README)
+        folder.onRead = { path -> if (path == Layout.README) folder.put(Layout.README, "The owner's own README.") }
+
+        sync.sync()
+        folder.onRead = {}
         sync.sync()
 
-        assertEquals(1, first.failed)
-        assertEquals(emptyList<String>(), afterFirst)
+        assertTrue(cut)
+        assertEquals("The owner's own README.", folder.text(Layout.README))
+        assertFalse(sync.status().readmeIncomplete)
+        assertNull(settings.value.readme)
+    }
+
+    // Task 6's re-check: the README's write is recorded before its create, so a sync cancelled between the create and the
+    // read-back leaves the record, and the next scan settles it from the folder without writing the README again.
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun aReadmeWriteThatACancellationCutIsSettledByTheNextScan() = runTest {
+        val held = CompletableDeferred<Unit>()
+        folder.onRead = { path -> if (path == Layout.README) held.await() }
+
+        val job = launch { sync.sync() }
+        runCurrent()
+        job.cancelAndJoin()
+        val recorded = settings.value.readme
+        folder.onRead = {}
+        val next = sync.sync()
+
+        assertEquals(folder.idOf(Layout.README), recorded?.id)
+        assertEquals(0, next.written)
         assertEquals(FolderReadme.TEXT, folder.text(Layout.README))
+        assertNull(settings.value.readme)
+        assertFalse(sync.status().readmeIncomplete)
     }
 
     // Spec 22.4.5: at most one outstanding copy per item; once it is gone, the newest approved revision is published.

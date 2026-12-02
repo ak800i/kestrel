@@ -75,9 +75,24 @@ data class FolderSetting(
     val releasing: List<String> = emptyList(),
     val deleting: DeleteManifest? = null,
     val ignored: List<IgnoredDocument> = emptyList(),
+    val readme: ReadmeWrite? = null,
 ) {
     override fun toString(): String =
-        "FolderSetting(record=${record != null}, state=$state, failures=${health.failures}, taking=${taking != null}, releasing=${releasing.size}, deleting=${deleting != null}, ignored=${ignored.size})"
+        "FolderSetting(record=${record != null}, state=$state, failures=${health.failures}, taking=${taking != null}, releasing=${releasing.size}, " +
+            "deleting=${deleting != null}, ignored=${ignored.size}, readme=${readme != null})"
+}
+
+/**
+ * Kestrel's write of its README into this record's folder (spec 22.4.4; plan 8D, Task 6's re-check), recorded before the
+ * create, as the store records an item's write before it (`FolderOperations.startWrite`), with the document's [id] once
+ * the provider made it. Kestrel never writes into a README again and never deletes one (D38): while the record stays, the
+ * README is Kestrel's incomplete one as far as it knows, and the screen asks the owner to delete it
+ * ([FolderStatus.readmeIncomplete]); the read-back after the write and each later scan settle it by [FolderReadme.judge].
+ * toString prints only whether the id is known.
+ */
+@Serializable
+data class ReadmeWrite(val id: String? = null) {
+    override fun toString(): String = "ReadmeWrite(made=${id != null})"
 }
 
 /**

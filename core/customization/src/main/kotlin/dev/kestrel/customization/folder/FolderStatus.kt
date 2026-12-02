@@ -25,7 +25,8 @@ sealed interface Holding {
 /**
  * What the Customizations screen shows of the folder (spec 22.4.2, 22.4.4 and 22.4.5): its [state]; whether its queries
  * have failed for an hour ([unreachable]); which file holds each item's approved revision, by the item's id ([holdings]);
- * the files that Kestrel does not use; and how many new files wait for the next scan ([left]).
+ * the files that Kestrel does not use; how many new files wait for the next scan ([left]); and whether Kestrel's README is
+ * incomplete ([readmeIncomplete]: "README.md is incomplete. Delete it and Kestrel writes a new one."; Task 6's re-check).
  */
 class FolderStatus(
     val state: FolderState,
@@ -33,10 +34,12 @@ class FolderStatus(
     val holdings: Map<String, Holding>,
     val notUsed: List<NotUsedFile>,
     val left: Int,
+    val readmeIncomplete: Boolean,
 ) {
-    override fun toString(): String = "FolderStatus($state, unreachable=$unreachable, holdings=${holdings.size}, notUsed=${notUsed.size}, left=$left)"
+    override fun toString(): String =
+        "FolderStatus($state, unreachable=$unreachable, holdings=${holdings.size}, notUsed=${notUsed.size}, left=$left, readmeIncomplete=$readmeIncomplete)"
 
     companion object {
-        val NONE = FolderStatus(FolderState.NONE, unreachable = false, holdings = emptyMap(), notUsed = emptyList(), left = 0)
+        val NONE = FolderStatus(FolderState.NONE, unreachable = false, holdings = emptyMap(), notUsed = emptyList(), left = 0, readmeIncomplete = false)
     }
 }

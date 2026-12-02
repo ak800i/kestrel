@@ -23,7 +23,7 @@ class FolderRecordsTest {
 
         assertEquals(
             """{"record":{"id":"r1","tree":{"uri":"content://t","authority":"auth","root":"primary:Documents/Kestrel"}},"state":"read-only",""" +
-                """"health":{"failingSince":10,"failures":2,"nextTry":70},"taking":null,"releasing":[],"deleting":null,"ignored":[]}""",
+                """"health":{"failingSince":10,"failures":2,"nextTry":70},"taking":null,"releasing":[],"deleting":null,"ignored":[],"readme":null}""",
             stored,
         )
         assertEquals(setting, json.decodeFromString(FolderSetting.serializer(), stored))

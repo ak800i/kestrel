@@ -18,4 +18,21 @@ and edit them on the phone or on a computer.
 - Other apps that may read your files, such as a sync app, and a computer over USB can read this folder. Kestrel never
   writes a secret here: what looks like a code, a card number or a token stays only in its encrypted store.
 """
+
+    private val BYTES = TEXT.encodeToByteArray()
+
+    /**
+     * The one rule of whose a README is by what it holds (plan 8D, Task 6's re-check): Kestrel's text whole
+     * ([ReadmeBytes.KESTRELS]); a part of its start, also none, as a write that went wrong leaves it
+     * ([ReadmeBytes.INCOMPLETE]); or other bytes, also more than its limit, which are the owner's ([ReadmeBytes.OWNERS]).
+     */
+    fun judge(read: DocumentBytes): ReadmeBytes = when {
+        read !is DocumentBytes.Whole -> ReadmeBytes.OWNERS
+        read.bytes.contentEquals(BYTES) -> ReadmeBytes.KESTRELS
+        read.bytes.size < BYTES.size && BYTES.copyOf(read.bytes.size).contentEquals(read.bytes) -> ReadmeBytes.INCOMPLETE
+        else -> ReadmeBytes.OWNERS
+    }
 }
+
+/** Whose a README is by what it holds ([FolderReadme.judge]). */
+enum class ReadmeBytes { KESTRELS, INCOMPLETE, OWNERS }

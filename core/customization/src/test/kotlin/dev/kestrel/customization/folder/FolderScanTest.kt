@@ -36,7 +36,7 @@ class FolderScanTest {
 
     // One scan whose result the store takes in one transaction, then its cursor, as FolderSync does.
     private suspend fun scan(): ScanResult {
-        val result = FolderScan(folder).scan(record, cursor, store.folder.snapshot(record.id), emptyList())
+        val result = FolderScan(folder).scan(record, cursor, store.folder.snapshot(record.id), emptyList(), null)
         store.folder.apply(record.id, result.findings, result.documents)
         cursor = result.cursor
         return result
@@ -228,10 +228,13 @@ class FolderScanTest {
         var readsOfZ = 0
         folder.onRead = { path -> if (path == Z) readsOfZ++ }
 
+        // Forty files of about 60 KiB fill a 1 MiB rotation in about 17 files, so the third rotation reaches Z.
         scan()
+        scan()
+        val beforeItsTurn = readsOfZ
         scan()
 
-        assertEquals(0, readsOfZ)
+        assertEquals(0 to 1, beforeItsTurn to readsOfZ)
         assertEquals(NotUsedKind.TOO_LARGE, cursor.notUsed.single { it.path == Z }.kind)
     }
 

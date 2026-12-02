@@ -45,8 +45,9 @@ sealed interface Present {
 /**
  * What one scan found (spec 22.4.3; plan 8D): the [findings] to stage and the [documents]' changes, which the store takes
  * in one transaction; the [cursor] to keep after that; every item or copy file that it saw by its path ([present]), which
- * the publishing reads; whether the folder has Kestrel's README ([readme]); and the document id of every listed file
- * ([listed]), by which the sync drops the ignored documents that are gone.
+ * the publishing reads; whether the folder has a README ([readme]); the document id of every listed file ([listed]), by
+ * which the sync drops the ignored documents that are gone; and Kestrel's README write as this scan settled it
+ * ([readmeWrite], null once it is settled), which the sync keeps.
  */
 class ScanResult(
     val findings: List<FolderFinding>,
@@ -55,6 +56,7 @@ class ScanResult(
     val present: Map<String, Present>,
     val readme: Boolean,
     val listed: Set<String>,
+    val readmeWrite: ReadmeWrite?,
 ) {
     override fun toString(): String = "ScanResult(findings=${findings.size}, documents=${documents.size}, $cursor)"
 }
@@ -79,7 +81,7 @@ class FolderScan(private val port: FolderPort) {
         data object Failed : Read
     }
 
-    suspend fun scan(record: FolderRecord, previous: ScanCursor, snapshot: FolderSnapshot, ignored: List<IgnoredDocument>): ScanResult {
+    suspend fun scan(record: FolderRecord, previous: ScanCursor, snapshot: FolderSnapshot, ignored: List<IgnoredDocument>, readme: ReadmeWrite?): ScanResult {
         val old = previous.of(record.id)
         val number = old.scans + 1
         val owned = snapshot.owned()
@@ -142,7 +144,23 @@ class FolderScan(private val port: FolderPort) {
             judged.findings, judged.documents, cursor, seen.mapValues { (_, file) -> Present.of(file) },
             listed.any { it.place is FolderPath.Readme },
             listed.map { it.entry.id }.toSet(),
+            readme?.let { settle(it, listed) },
         )
+    }
+
+    // Task 6's re-check: Kestrel's recorded README write, by the README that the folder holds now: the recorded document,
+    // or for a write whose process ended before its id was recorded, the README at the root. Gone, Kestrel's text whole,
+    // or the owner's bytes settle it; a part of Kestrel's text, or a read that failed, keeps it, with the document's id.
+    private suspend fun settle(write: ReadmeWrite, listed: List<Listed>): ReadmeWrite? {
+        val file = listed.firstOrNull { it.place is FolderPath.Readme && (write.id == null || it.entry.id == write.id) } ?: return null
+        val read = try {
+            port.read(file.entry.id, Limits.forPath(file.path))
+        } catch (e: FolderFailure) {
+            throw e
+        } catch (e: IOException) {
+            return ReadmeWrite(file.entry.id)
+        }
+        return ReadmeWrite(file.entry.id).takeIf { FolderReadme.judge(read) == ReadmeBytes.INCOMPLETE }
     }
 
     /**

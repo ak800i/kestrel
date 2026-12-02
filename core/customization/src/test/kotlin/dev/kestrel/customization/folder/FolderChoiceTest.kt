@@ -100,7 +100,7 @@ class FolderChoiceTest {
     @Test
     fun aProbeThatCannotBeDeletedStillPasses() = runTest {
         opened = object : FolderPort by folder {
-            override suspend fun deleteCreated(created: Created): Boolean = false
+            override suspend fun deleteProbe(probe: Probe): Boolean = false
         }
 
         val chosen = choice.chosen(pick("primary:Documents/Kestrel")) as Choice.Chosen
