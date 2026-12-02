@@ -80,9 +80,12 @@ internal class SessionFolder(
 
     private val cleanup = FolderCleanup(owner.ownership, grants, relations, log, owner.record) { setOfNotNull(owner.record()?.tree?.uri) }
 
-    /** A step to stop after, as a process's end there: the device tests' seam for a cleanup that resumes from its checkpoint. */
-    @Volatile
-    internal var endAfter: String? = null
+    /**
+     * A step after which the session's cleanup stops, as a process's end there: the device tests' seam for a cleanup that
+     * resumes from its checkpoint. It is kept in the session's own settings, so that the storage that the next start's
+     * registry opens on the session's file sees it as this one does; it stops one cleanup and is cleared when it does.
+     */
+    internal suspend fun endAfter(step: String) = storage.settings.set(END_AFTER, step)
 
     // Where the session is in its life, changed only inside the ownership's lock: a pick's result that returns once the
     // close began changes nothing (the fix round after Task 11, M3).
@@ -165,10 +168,10 @@ internal class SessionFolder(
         }
 
         override suspend fun delete(): Boolean {
-            if (endAfter == FolderCleanup.FOLDER) {
+            if (storage.settings.get(END_AFTER) == FolderCleanup.FOLDER) {
                 // The device tests' seam, outside the provider's answer: the folder goes, and the process "ends" before the
                 // step is recorded.
-                endAfter = null
+                storage.settings.set(END_AFTER, NO_STEP)
                 withContext(Dispatchers.IO) { DocumentsContract.deleteDocument(resolver, document) }
                 throw IllegalStateException("the process ended after the folder's deletion")
             }
@@ -189,6 +192,8 @@ internal class SessionFolder(
         const val CLOSED = "closed"
         private val PICK = SettingKey("evaluation-folder-pick", String.serializer(), "none")
         private val CLEANUP = SettingKey("evaluation-folder-cleanup", CleanupRecord.serializer(), CleanupRecord())
+        private const val NO_STEP = "none"
+        private val END_AFTER = SettingKey("evaluation-folder-end-after", String.serializer(), NO_STEP)
 
         /** Where a session's folder lies below the primary storage, which the script makes before the pick. */
         fun start(session: String): String = "Documents/KestrelEval/$session"

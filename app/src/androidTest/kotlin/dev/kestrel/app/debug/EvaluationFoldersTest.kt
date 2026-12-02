@@ -34,6 +34,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 
 /**
@@ -250,7 +251,7 @@ class EvaluationFoldersTest {
         assertEquals("chosen", pickSessionFolder(session))
         val folder = runBlocking { sessions.folder(session)!! }
         val uri = runBlocking { folder.record()!!.tree.uri }
-        folder.endAfter = SessionFolder.FOLDER
+        runBlocking { folder.endAfter(SessionFolder.FOLDER) }
 
         val ended = runCatching { runBlocking { sessions.close(session) } }
         assertTrue(ended.isFailure)
@@ -268,13 +269,16 @@ class EvaluationFoldersTest {
     }
 
     // The fix round after Task 11, I1 and M1: a partial close keeps the session's one storage, and the owner's choice still
-    // keeps its folder apart, read through that storage; the close that ends the session reuses it, ends only after the use
-    // in flight, and then the session gate refuses that storage's next use. No second storage is ever opened on the file.
+    // keeps its folder apart, read through that storage; the close that ends the session reuses it and waits for the use in
+    // flight: once it is inside its steps (it forgot the session's pick request, its first step), it has not ended while
+    // the use holds the storage, and it ends after the use. Then the session gate refuses that storage's next use. No second
+    // storage is ever opened on the file.
     @Test
     fun aPartialCloseKeepsItsOneStorageAndTheCloseThatEndsItWaitsForItsUse() {
         val session = session()
         assertEquals("chosen", pickSessionFolder(session))
-        val tree = runBlocking { sessions.folder(session)!!.record()!!.tree }
+        val folder = runBlocking { sessions.folder(session)!! }
+        val tree = runBlocking { folder.record()!!.tree }
         val storage = runBlocking { sessions.kept(session)!! }
         standInFolder(SessionFolder.start(session))
 
@@ -283,29 +287,36 @@ class EvaluationFoldersTest {
         assertTrue(tree in runBlocking { sessions.folderTrees() })
         assertSame(storage, runBlocking { sessions.kept(session) })
 
+        val asked = runBlocking { folder.pick() }
+        assertEquals(SessionFolder.start(session), DebugPicks.pending(asked.request, asked.generation))
         val order = mutableListOf<String>()
         val inUse = CountDownLatch(1)
         val release = CountDownLatch(1)
         val use = thread { runBlocking { storage.customizations.read { inUse.countDown(); release.await(); synchronized(order) { order += "use" } } } }
         assertTrue(inUse.await(30, TimeUnit.SECONDS))
         standIn = null
-        var closed: SessionClose? = null
-        val ending = thread { closed = runBlocking { sessions.close(session) }.also { synchronized(order) { order += "close" } } }
+        val closed = AtomicReference<SessionClose?>()
+        val ending = thread { closed.set(runBlocking { sessions.close(session) }.also { synchronized(order) { order += "close" } }) }
+        assertTrue(VoiceTests.waitUntil(30_000) { DebugPicks.pending(asked.request, asked.generation) == null })
+        assertTrue(ending.isAlive)
+        assertNull(closed.get())
         release.countDown()
         ending.join(60_000)
         use.join(60_000)
         opened -= session
 
-        assertEquals(SessionClose.Closed, closed)
+        assertEquals(SessionClose.Closed, closed.get())
         assertEquals(listOf("use", "close"), synchronized(order) { order.toList() })
         val refused = assertThrows(IllegalStateException::class.java) { runBlocking { storage.customizations.read { } } }
         assertEquals("This evaluation session's storage is closed", refused.message)
         assertFalse(session in SessionStore.sessions(context))
     }
 
-    // The fix round after Task 11, M2: the start's finishClosing reports a session's close that fails, by its classes, and
-    // still runs the next session's close: both sessions' folders went (each stopped by the session's own seam after its
-    // deletion), and both failures are reported.
+    // The fix round after Task 11, M2, and plan 8D's final fix round: the start's own path, a new registry over the
+    // sessions' files as DebugKestrelApplication builds it, finishes every close that a mark left, reports one that fails
+    // by its classes, and still runs the next session's close: both sessions' folders went, each close stopped after its
+    // deletion by the seam that its session's own storage holds, which the new registry's storage reads, and both failures
+    // are reported.
     @Test
     fun theStartFinishesEveryCloseAndReportsOneThatFails() {
         val first = session()
@@ -314,11 +325,12 @@ class EvaluationFoldersTest {
         assertEquals("chosen", pickSessionFolder(second))
         for (session in listOf(first, second)) {
             runBlocking {
-                sessions.folder(session)!!.endAfter = SessionFolder.FOLDER
+                sessions.folder(session)!!.endAfter(SessionFolder.FOLDER)
                 sessions.kept(session)!!.markClosing()
             }
         }
 
+        sessions = EvaluationSessions(context, owner, report)
         val finished = runBlocking { sessions.finishClosing() }
 
         assertEquals(0, finished)
