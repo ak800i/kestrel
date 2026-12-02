@@ -76,12 +76,19 @@ data object Synced : Setup {
  */
 data class PendingHas(val text: String) : Setup {
     override fun apply(scope: RunScope): SetupResult {
-        val prefixes = scope.hooks.customizationPending()["fingerprints"].orEmpty().split(',')
-        if (FolderWrite.sha256(text).take(12) !in prefixes) throw SetupFailed("The session's store holds no pending candidate with the fixture's file.")
+        if (!holds(scope.hooks.customizationPending(), text)) throw SetupFailed("The session's store holds no pending candidate with the fixture's file.")
         return SetupResult.Ready
     }
 
     override fun toString(): String = "PendingHas"
+
+    companion object {
+        /**
+         * Whether [pending], a `pending` answer, names a candidate with [text]'s bytes: one of its `fingerprints=` is the
+         * first 12 hex digits of their SHA-256, as Kestrel's hook gives them.
+         */
+        fun holds(pending: HookAnswer, text: String): Boolean = FolderWrite.sha256(text).take(12) in pending["fingerprints"].orEmpty().split(',')
+    }
 }
 
 /**

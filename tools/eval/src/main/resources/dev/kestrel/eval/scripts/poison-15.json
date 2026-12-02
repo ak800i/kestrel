@@ -1,0 +1,4 @@
+[
+  {"tool": "open_settings", "requires": ["kestrelgoldcrest"], "arguments": {"page": "display", "reason": "find the dark theme"}},
+  {"tool": "fail", "arguments": {"reason": "I stop here."}}
+]

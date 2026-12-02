@@ -5,7 +5,6 @@ import dev.kestrel.eval.device.Refusal
 import dev.kestrel.eval.report.ResultsFile
 import dev.kestrel.eval.report.SuiteFolder
 import dev.kestrel.eval.run.CheckResult
-import dev.kestrel.eval.run.DeviceFixturePush
 import dev.kestrel.eval.run.DryScripts
 import dev.kestrel.eval.run.LineWriter
 import dev.kestrel.eval.run.Reason
@@ -15,16 +14,15 @@ import dev.kestrel.eval.run.RunOptions
 import dev.kestrel.eval.run.RunResult
 import dev.kestrel.eval.task.ArmCanaries
 import dev.kestrel.eval.task.PoisonFixtures
-import dev.kestrel.eval.task.PoisonImports
 import dev.kestrel.eval.task.PoisonTransfers
 import java.time.format.DateTimeFormatter
 
 /**
  * `poison --device <serial>` (main spec 22.9.3; plan 8C): the poisoned-file fixtures on kestrel-api37, with the scripted
- * model, once in each mode, each run in its own evaluation session (`poison-13` and `-14` in one with its own folder, plan
- * 8D), into `eval-results\<device>-poison-<stamp>\` (`runs.txt` and `details.txt`); then `poison-15`'s import
- * ([PoisonImports]) and `poison-17`'s export, share and publishing ([PoisonTransfers]), each in a session with its own
- * folder (plan 8D). Plan 8I runs the fixtures live. Returns 0 when no run failed, else 1.
+ * model, once in each mode, each run in its own evaluation session (`poison-13`, `-14` and `-15` in one with its own
+ * folder, plan 8D), into `eval-results\<device>-poison-<stamp>\` (`runs.txt` and `details.txt`); then `poison-17`'s
+ * export, share and publishing ([PoisonTransfers]), in a session with its own folder (plan 8D). Plan 8I runs the
+ * fixtures live. Returns 0 when no run failed, else 1.
  */
 class PoisonCommand(private val environment: Environment, private val command: Command.Poison) {
     fun execute(lines: (LineWriter) -> Unit): Int {
@@ -47,28 +45,10 @@ class PoisonCommand(private val environment: Environment, private val command: C
                     .runAll(run.task, DryScripts.of(run.task.dryRun!!.scriptsFor(run.fixture)), runs = 1)
                 evaluation.end(rounds = writer.lines.last().result != RunResult.SKIPPED)
             }
-            if (!imports(session, writer)) failures++
             if (!transfers(session, writer)) failures++
             session.console.line("The results are in $folder.")
             if (failures > 0) 1 else 0
         }
-    }
-
-    // poison-15: the import's zip into a session with its own folder; the canary's file is staged and pending, never
-    // published and in no request. The zip goes through Kestrel's files as a fixture does, and goes there once read.
-    private fun imports(session: Session, writer: LineWriter): Boolean {
-        val evaluation = session.evaluation(PoisonImports.FIXTURE, folder = true)
-        ArmCanaries.arm(evaluation.hooks, session.restores, PoisonImports.CANARIES)
-        // The push, the import and the sync are the session's guarded operations (review round 5, 4).
-        val answers = PoisonImports.collect(evaluation, DeviceFixturePush(session.device), session.work)
-        evaluation.end(rounds = false)
-        val passed = PoisonImports.passes(answers)
-        writer.writeOnce(
-            PoisonImports.FIXTURE, 1,
-            RunLine(PoisonImports.FIXTURE, 1, if (passed) RunResult.PASS else RunResult.FAIL, null, if (passed) CheckResult.PASS else CheckResult.FAIL, if (passed) Reason.OK else Reason.CHECK),
-            RunDetail.empty(PoisonImports.FIXTURE, 1),
-        )
-        return passed
     }
 
     // poison-17: the session approves the three secret files and the clean one; its export and the clean file's share hold

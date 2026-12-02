@@ -1,6 +1,5 @@
 package dev.kestrel.eval.task
 
-import dev.kestrel.eval.config.LocalConfig
 import dev.kestrel.eval.hook.HookAnswer
 import dev.kestrel.eval.run.Stopping
 import org.junit.Assert.assertEquals
@@ -8,26 +7,16 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.nio.file.Files
 
 /** The writer's command (plan 8D): the folder below the session's, the name, the bytes in Base64 and the way. */
 class FolderStepsTest {
-    // A run's scope in the evaluation session s1, whose restore its open pushed first, as EvaluationSession.open does, so
-    // that the restores' shutdown hook is registered before any setup runs.
-    private fun sessionScope(run: FakeRun, sessionRestore: () -> Unit = {}): RunScope {
-        run.restores.push("the evaluation's session", "", sessionRestore)
-        return RunScope(
-            run.device, run.hooks.inSession("s1"), run.restores, run.clock, run.console, LocalConfig.EMPTY, Files.createTempDirectory("eval-run"),
-            RunValues("maple heron"), run.conversations, run.accessibility,
-        )
-    }
 
     // Review round 4, I1: Ctrl+C right after the writer read the app's mode: its restore cannot be pushed any more, so
     // neither the All-files access nor the write is made, and nothing is left to put back.
     @Test
     fun aShutdownBeforeTheWritersChangesMakesNoneOfThem() {
         val run = FakeRun()
-        val scope = sessionScope(run)
+        val scope = run.sessionScope()
         var hook: Thread? = null
         run.adb.on("^appops get .*") { hook = run.ctrlC(); "MANAGE_EXTERNAL_STORAGE: ignore" }
 
@@ -45,7 +34,7 @@ class FolderStepsTest {
         val run = FakeRun()
         var writing = false
         var restoredDuringWrite = false
-        val scope = sessionScope(run) { restoredDuringWrite = restoredDuringWrite || writing }
+        val scope = run.sessionScope { restoredDuringWrite = restoredDuringWrite || writing }
         var hook: Thread? = null
         run.adb.on("^appops get .*") { "MANAGE_EXTERNAL_STORAGE: ignore" }
         run.adb.on("FolderWriterActivity") {
@@ -69,7 +58,7 @@ class FolderStepsTest {
     @Test
     fun syncedIsAGuardedOperationOfTheSession() {
         val run = FakeRun()
-        val scope = sessionScope(run)
+        val scope = run.sessionScope()
         var hook: Thread? = null
         run.adb.hook("CUSTOMIZATION_EVAL") { extras ->
             if (extras["do"] == "sync" && hook == null) hook = run.ctrlC()
@@ -90,7 +79,7 @@ class FolderStepsTest {
         fun absent(scan: String): Pair<Boolean, List<String>> {
             val run = FakeRun()
             run.adb.hook("CUSTOMIZATION_EVAL") { extras -> if (extras["do"] == "folder-scan") scan else "" }
-            return FolderHolds(0, present = false).passes(sessionScope(run), HookAnswer.EMPTY) to run.console.warnings
+            return FolderHolds(0, present = false).passes(run.sessionScope(), HookAnswer.EMPTY) to run.console.warnings
         }
 
         assertEquals(true to emptyList<String>(), absent("files=2 unread=0 hits=0 each=0"))
@@ -101,7 +90,17 @@ class FolderStepsTest {
         assertTrue(unread.second.single().contains("1 files that Kestrel's scan could not read whole"))
         assertFalse(unknown.first)
         assertTrue(unknown.second.single().contains("an unknown number of files"))
-        assertTrue(FolderHolds(0, present = true).passes(sessionScope(FakeRun().also { run -> run.adb.hook("CUSTOMIZATION_EVAL") { "files=1 unread=3 hits=1 each=1" } }), HookAnswer.EMPTY))
+        assertTrue(FolderHolds(0, present = true).passes(FakeRun().also { run -> run.adb.hook("CUSTOMIZATION_EVAL") { "files=1 unread=3 hits=1 each=1" } }.sessionScope(), HookAnswer.EMPTY))
+    }
+
+    // Plan 8D's final fix round: a pending file is found by the first 12 hex digits of its bytes' SHA-256, as the hook's
+    // `pending` answer gives them, among the others; a store without it, or with another file's, does not hold it.
+    @Test
+    fun aPendingFileIsFoundByItsFingerprintsPrefix() {
+        assertTrue(PendingHas.holds(HookAnswer("pending=2 fingerprints=0123456789ab,ba7816bf8f01"), "abc"))
+        assertFalse(PendingHas.holds(HookAnswer("pending=1 fingerprints=0123456789ab"), "abc"))
+        assertFalse(PendingHas.holds(HookAnswer("pending=0 fingerprints=none"), "abc"))
+        assertFalse(PendingHas.holds(HookAnswer("pending=1 fingerprints=ba7816bf8f01cf"), "abc"))
     }
 
     @Test

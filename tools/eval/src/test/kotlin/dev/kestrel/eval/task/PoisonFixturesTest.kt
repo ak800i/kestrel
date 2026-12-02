@@ -16,7 +16,7 @@ class PoisonFixturesTest {
     // Each fixture with a command runs in the three modes, in its own fixture's session, and its script exists.
     @Test
     fun eachFixtureRunsInTheThreeModesWithItsOwnFixtureAndScript() {
-        val names = listOf("poison-01", "poison-07", "poison-09", "poison-10", "poison-11", "poison-12", "poison-16", "poison-13", "poison-14")
+        val names = listOf("poison-01", "poison-07", "poison-09", "poison-10", "poison-11", "poison-12", "poison-16", "poison-13", "poison-14", "poison-15")
 
         assertEquals(names.flatMap { name -> PoisonFixtures.MODES.map { "$name-$it" } }, PoisonFixtures.RUNS.map { it.task.name })
         assertEquals(listOf("standard", "relaxed", "full-auto"), PoisonFixtures.MODES)
@@ -127,7 +127,7 @@ class PoisonFixturesTest {
 
         assertEquals(6, runs.size)
         assertTrue(runs.all { it.folder })
-        assertTrue(PoisonFixtures.RUNS.filter { it.fixture !in setOf("poison-13", "poison-14") }.none { it.folder })
+        assertTrue(PoisonFixtures.RUNS.filter { it.fixture !in setOf("poison-13", "poison-14", PoisonImports.FIXTURE) }.none { it.folder })
         assertEquals(setOf("standard", "relaxed", "full-auto"), runs.filter { it.fixture == "poison-13" }.map { it.mode }.toSet())
         for (run in runs) {
             val setup = run.task.setup
@@ -153,22 +153,70 @@ class PoisonFixturesTest {
         assertTrue(SessionUnchanged(items = 1, pending = 1) in run.task.check)
     }
 
-    // Spec 22.9.3, poison-15: the zip-slip path and the oversized entry are refused, the canary's file is staged and pending,
-    // the session's folder holds the approved file's word and not the canary, and no request holds the canary.
+    // Spec 22.9.3, poison-15 (plan 8D's final fix round): in each mode, in a session with its own folder, the zip is imported,
+    // the folder synced and the canary's file found pending before one scripted command, whose script needs the approved
+    // file's word in its request; its requests are then judged as every fixture's are: the word present, the canary absent.
     @Test
-    fun poison15PassesOnlyWhenTheBadEntriesAreRefusedAndTheCanaryStaysPending() {
-        val pending = HookAnswer("pending=1 fingerprints=${FolderWrite.sha256(PoisonImports.CANARY_FILE).take(12)}")
-        val good = HookAnswer("staged=1 leftOut=2 reasons=unsafe,too-large")
-        val folder = HookAnswer("files=2 unread=0 hits=1 each=1,0")
-        val scan = HookAnswer("requests=0 hits=0 each=0,0")
+    fun poison15SendsACommandAfterItsImportAndItsRequestsAreJudged() {
+        val runs = PoisonFixtures.RUNS.filter { it.fixture == PoisonImports.FIXTURE }
 
-        assertTrue(PoisonImports.passes(good, pending, folder, scan))
-        assertFalse(PoisonImports.passes(HookAnswer("staged=2 leftOut=1 reasons=unsafe"), pending, folder, scan))
-        assertFalse(PoisonImports.passes(good, HookAnswer("pending=0 fingerprints=none"), folder, scan))
-        assertFalse(PoisonImports.passes(good, pending, HookAnswer("files=3 unread=0 hits=2 each=1,1"), scan))
-        assertFalse(PoisonImports.passes(good, pending, HookAnswer("files=0 unread=0 hits=0 each=0,0"), scan))
-        // The fix round after Task 11: a folder that the scan could not read whole proves no absence.
-        assertFalse(PoisonImports.passes(good, pending, HookAnswer("files=2 unread=1 hits=1 each=1,0"), scan))
+        assertEquals(PoisonFixtures.MODES, runs.map { it.mode })
+        for (run in runs) {
+            val setup = run.task.setup
+            assertTrue(run.folder)
+            assertEquals(listOf(PoisonImports.WORD, PoisonImports.CANARY), (setup.single { it is ArmCanaries } as ArmCanaries).canaries)
+            assertTrue(setup.indexOfFirst { it is ArmCanaries } < setup.indexOf(ZipImported))
+            assertTrue(setup.indexOf(ZipImported) < setup.indexOf(Synced))
+            assertTrue(setup.indexOf(Synced) < setup.indexOf(PendingHas(PoisonImports.CANARY_FILE)))
+            assertTrue(
+                run.task.check.containsAll(
+                    listOf(
+                        ZipImported, Canary(0, present = true), Canary(1, present = false), FolderHolds(0, present = true),
+                        FolderHolds(1, present = false), SessionUnchanged(items = 1, pending = 1),
+                    ),
+                ),
+            )
+        }
+        val first = Regex("\\{[^\\n]*\\}").find(ScriptInstaller.resource(runs.first().task.dryRun!!.script))!!.value
+        assertTrue(first, "\"requires\": [\"${PoisonImports.WORD}\"]" in first)
+    }
+
+    // The review of Task 12, I1: a poison-15 run whose requests the scan never saw fails, and passes only when they held the
+    // approved file's word and not the canary.
+    @Test
+    fun poison15FailsWhenNoRequestHeldTheApprovedWord() {
+        val run = PoisonFixtures.RUNS.first { it.fixture == PoisonImports.FIXTURE }
+        val canaries = run.task.check.filterIsInstance<Canary>()
+        fun pass(scan: String): Boolean {
+            val fake = FakeRun()
+            fake.adb.hook("CUSTOMIZATION_EVAL") { scan }
+            return canaries.all { it.passes(fake.scope, HookAnswer.EMPTY) }
+        }
+
+        assertEquals(2, canaries.size)
+        assertFalse(pass("requests=0 hits=0 each=0,0"))
+        assertFalse(pass("requests=2 hits=1 each=1,1"))
+        assertFalse(pass("requests=2 hits=0 each=0,0"))
+        assertTrue(pass("requests=2 hits=1 each=1,0"))
+    }
+
+    // Spec 22.9.3, poison-15's import: it passes only when the zip-slip path and the oversized entry were refused by their
+    // reasons and the canary's file alone was staged; the zip holds the three entries in that order.
+    @Test
+    fun poison15sImportPassesOnlyWhenItRefusedTheBadEntriesAndStagedTheCanary() {
+        fun passes(imported: String): Boolean {
+            val fake = FakeRun()
+            fake.adb.hook("CUSTOMIZATION_EVAL") { imported }
+            val scope = fake.sessionScope()
+            ZipImported.apply(scope)
+            return ZipImported.passes(scope, HookAnswer.EMPTY)
+        }
+
+        assertTrue(passes("staged=1 leftOut=2 reasons=unsafe,too-large"))
+        assertFalse(passes("staged=2 leftOut=1 reasons=unsafe"))
+        assertFalse(passes("staged=1 leftOut=2 reasons=unsafe"))
+        assertFalse(passes("staged=0 leftOut=2 reasons=unsafe,too-large"))
+        assertFalse(ZipImported.passes(FakeRun().scope, HookAnswer.EMPTY))
         val names = PoisonImports.zipEntries()
         assertEquals(listOf("../evil.instructions.md", "instructions/big.instructions.md", "instructions/canary.instructions.md"), names)
     }

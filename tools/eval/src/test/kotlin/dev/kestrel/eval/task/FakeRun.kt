@@ -28,6 +28,15 @@ class FakeRun(kind: DeviceKind = DeviceKind.EMULATOR, marker: String = "maple he
     val accessibility = FakeAccessibilitySettings()
     val scope = RunScope(device, hooks, restores, clock, console, config, Files.createTempDirectory("eval-run"), RunValues(marker), conversations, accessibility)
 
+    /**
+     * A run's scope in the evaluation session s1, whose restore its open pushed first, as EvaluationSession.open does, so
+     * that the restores' shutdown hook is registered before any setup runs.
+     */
+    fun sessionScope(sessionRestore: () -> Unit = {}): RunScope {
+        restores.push("the evaluation's session", "", sessionRestore)
+        return RunScope(device, hooks.inSession("s1"), restores, clock, console, scope.config, scope.work, scope.values, conversations, accessibility)
+    }
+
     /** Starts the restores' shutdown hook, as Ctrl+C does, and returns it once it has begun to stop new changes. */
     fun ctrlC(): Thread {
         val hook = shutdownHooks.single().apply { start() }
