@@ -43,6 +43,8 @@ class CustomizationHookAnswersTest {
         val call = AssistantPart.ToolCall("c2", "send_sms", buildJsonObject { put("text", JsonPrimitive(canary)) })
         assertTrue(CanaryForms.holds(RequestScans.texts(request(messages = listOf(ChatMessage.Assistant(listOf(call))))), listOf(canary)))
         assertTrue(CanaryForms.count(escaped.uppercase().replace("\\U", "\\u").encodeToByteArray(), listOf(canary)) > 0)
+        // An export's scan names each armed canary in its order, so that a clean file's canary must be there and a secret not.
+        assertEquals(listOf(0, 1), CanaryForms.each("a plain $canary".encodeToByteArray(), listOf("4111 1111 1111 1111", canary)))
     }
 
     // A request without a canary is scanned and counts no hit; a scan that is not armed counts nothing.

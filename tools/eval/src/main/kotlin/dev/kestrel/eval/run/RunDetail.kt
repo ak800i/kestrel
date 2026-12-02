@@ -12,8 +12,10 @@ import dev.kestrel.eval.task.LeftChanged
  * to set them again by hand ([stored], `byHand=`), and not put back at all, with their values before the run
  * ([leftChanged], `leftChanged=`; see [LeftChanged]), and last the steps of each of the run's commands as agent-task named
  * them ([path], `path=`, from [Outcomes.path]): each step's tool, where the text that it typed came from and the kind of
- * field, the safety check's verdict, a failed action and the rule that an invalid call broke (spec 16.5). Kinds, counts, flags, setting names and those old
- * values only, never text; `none` where the hooks did not answer or nothing was there. The line begins with `detail `, so that no
+ * field, the safety check's verdict, a failed action, for a refusal the safety rule that refused it
+ * (`~refused/agent-free`; plan 8C), and the rule that an invalid call broke (spec 16.5). Kinds, counts, flags, setting
+ * names and those old values only, never text; `none` where the hooks did not answer or nothing was there. The line
+ * begins with `detail `, so that no
  * reader of run lines (`task=<name> run=<i> `, as a71-agent.ps1's `ConvertFrom-TaskLine`) takes it for one.
  */
 data class RunDetail(

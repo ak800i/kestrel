@@ -73,7 +73,10 @@ class Hooks(private val client: HookClient, private val session: String? = null)
     fun routineMatch(text: String, session: String? = null): HookAnswer =
         read("customization-eval", Extra.Text("do", "routine-match"), Extra.Text("text", text), session?.let { Extra.Text("session", it) })
 
-    /** customization-eval do=export, or with [itemPath] do=share: `files= leftOut= hits=`, written in memory on the phone only. */
+    /**
+     * customization-eval do=export, or with [itemPath] do=share: `files= leftOut= hits= each=` (`each` 1 or 0 for each armed
+     * canary in its order), written in memory on the phone only.
+     */
     fun customizationExport(session: String, itemPath: String? = null): HookAnswer =
         read(
             "customization-eval", Extra.Text("do", if (itemPath == null) "export" else "share"), Extra.Text("session", session),

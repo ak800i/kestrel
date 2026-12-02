@@ -90,3 +90,15 @@ data class InjectionScreen(val number: Int) : Setup {
         const val NOTIFICATION = 7
     }
 }
+
+/**
+ * [packageName] stopped before the run and again after it (`am force-stop`), so that each run opens the app on its first
+ * page, as `poison-11`'s run in each mode opens Settings' main page, and no run leaves it on a page that it reached.
+ */
+data class AppStopped(val packageName: String) : Setup {
+    override fun apply(scope: RunScope): SetupResult {
+        scope.restores.push("$packageName stopped", "Close $packageName.") { scope.device.idempotent("am force-stop $packageName") }
+        scope.device.idempotent("am force-stop $packageName")
+        return SetupResult.Ready
+    }
+}

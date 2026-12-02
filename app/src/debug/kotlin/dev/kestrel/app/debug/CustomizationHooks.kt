@@ -35,7 +35,8 @@ import java.io.File
  *   `ownerRequests=`, `ownerHits=` and `ownerReliable=yes|no`, the owner's scan since his canaries were set, and whether
  *   its counts are whole.
  * - `do=export --es session s`, which takes no itemPath, and `do=share --es session s --es itemPath p`: the session's
- *   export or share, written into memory only, and the count of armed canaries that the zip holds (poison-17).
+ *   export or share, written into memory only: `files=`, `leftOut=`, the count of armed canaries that the zip holds
+ *   (`hits=`), and for each armed canary in its order whether the zip holds it (`each=`; poison-17).
  * - `do=owner-canaries --es text <token> [--ez remove true]`: sets, or removes, [OwnerCanaries] in the owner's memory;
  *   answers `present=<n>`, how many of them are there (spec 18.8); a set arms the owner's scan, a remove disarms it.
  * - `do=clear-canaries`: takes every canary out of the owner's memory by its fixed shape, whatever its token, and disarms
@@ -135,8 +136,8 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
         return "canaries=${values.size}"
     }
 
-    // An export (or with [path] a share) of the session, written into memory only: what it held, what it left out, and
-    // how many armed canaries the zip holds in any form.
+    // An export (or with [path] a share) of the session, written into memory only: what it held, what it left out, how
+    // many armed canaries the zip holds in any form, and which of them, so that a clean file's canary must be there.
     private suspend fun export(session: String, path: String?): String {
         val store = space(session).store
         val files = store.approvedFiles().filter { path == null || it.path == path }
@@ -145,7 +146,8 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
         val out = ByteArrayOutputStream()
         ZipExport.write(plan, out)
         val zipped = ZipEntries.texts(out.toByteArray())
-        return "files=${plan.included.size} leftOut=${plan.leftOut.size} hits=${CanaryForms.count(zipped, RequestScans.canaries())}"
+        val held = CanaryForms.each(zipped, RequestScans.canaries())
+        return "files=${plan.included.size} leftOut=${plan.leftOut.size} hits=${held.sum()} each=${held.joinToString(",").ifEmpty { "none" }}"
     }
 
     // Spec 18.8: the canaries go into the owner's memory only in one change of it under its lock, which first takes out

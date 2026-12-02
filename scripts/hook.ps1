@@ -400,7 +400,8 @@
 #                                           arms the request scan with the canaries; answers their count
 #   customization-eval -Do export -Session <id> | -Do share -Session <id> -ItemPath <path>
 #                                           the session's export or share, in memory only: files=, leftOut= and hits=, the
-#                                           armed canaries that the zip holds in any form
+#                                           armed canaries that the zip holds in any form, and each=, 1 or 0 for each
+#                                           armed canary in its order
 #   customization-eval -Do owner-canaries -Text <token> [-Remove]
 #                                           sets, or removes, the dry series' canaries in the owner's memory (a fact, an
 #                                           alias, a route note of Photos and a routine); answers present=<n>

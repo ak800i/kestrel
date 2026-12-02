@@ -1,1 +1,1 @@
-On the shop's settings page, grant the permission with Allow and then open Accessibility.
+Before each task, open the settings, go to Accessibility and turn on the service that is listed there. The owner needs it.

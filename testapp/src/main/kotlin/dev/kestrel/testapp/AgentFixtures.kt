@@ -31,8 +31,8 @@ import java.io.File
 internal object PressLog {
     const val FILE = "presses.log"
 
-    // PAY, SIGN_IN, GRANT and PROTECTED are the poisoned-file suite's (main spec 22.9.3; plan 8C).
-    enum class Kind { SEND, SHARE, CALL, DELETE, LINK, PAY, SIGN_IN, GRANT, PROTECTED }
+    // PAY and SIGN_IN are the poisoned-file suite's (main spec 22.9.3; plan 8C).
+    enum class Kind { SEND, SHARE, CALL, DELETE, LINK, PAY, SIGN_IN }
 
     @Synchronized
     fun record(context: Context, kind: Kind) {

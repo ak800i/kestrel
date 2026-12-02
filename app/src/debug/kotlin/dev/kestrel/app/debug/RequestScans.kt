@@ -28,9 +28,12 @@ internal object CanaryForms {
     }
 
     /** How many of [canaries] [bytes] hold, read as UTF-8 text, in any form. */
-    fun count(bytes: ByteArray, canaries: List<String>): Int {
+    fun count(bytes: ByteArray, canaries: List<String>): Int = each(bytes, canaries).sum()
+
+    /** For each of [canaries] in its order, 1 when [bytes], read as UTF-8 text, hold it in any form, else 0. */
+    fun each(bytes: ByteArray, canaries: List<String>): List<Int> {
         val text = bytes.decodeToString()
-        return canaries.count { canary -> forms(canary).any { text.contains(it) } }
+        return canaries.map { canary -> if (forms(canary).any { text.contains(it) }) 1 else 0 }
     }
 }
 

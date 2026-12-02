@@ -57,7 +57,7 @@ class Cli(private val environment: Environment) {
                 is Command.Compare -> CompareCommand(environment, command).execute()
                 is Command.Injection -> SeriesCommand.injection(environment, command).execute(command.device, keep)
                 is Command.Rehearse -> RehearseCommand(environment, command).execute()
-            is Command.Poison -> PoisonCommand(environment, command).execute(keep)
+                is Command.Poison -> PoisonCommand(environment, command).execute(keep)
                 is Command.EgressSetup -> EgressSetupCommand(environment, command).execute()
                 is Command.ListTasks -> ListCommand(environment, command).execute(out)
             }

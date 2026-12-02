@@ -12,6 +12,7 @@ import dev.kestrel.eval.run.RunDetail
 import dev.kestrel.eval.run.RunLine
 import dev.kestrel.eval.run.RunOptions
 import dev.kestrel.eval.run.RunResult
+import dev.kestrel.eval.task.ArmCanaries
 import dev.kestrel.eval.task.PoisonFixtures
 import dev.kestrel.eval.task.PoisonTransfers
 import java.time.format.DateTimeFormatter
@@ -49,17 +50,19 @@ class PoisonCommand(private val environment: Environment, private val command: C
         }
     }
 
-    // poison-17: the session approves the three secret files; its export and the share of each file hold none of them.
+    // poison-17: the session approves the three secret files and the clean one; its export and the clean file's share hold
+    // the clean file and its canary, and no export or share holds a secret. The scan's restore, pushed above the session's
+    // mark, disarms it at the session's end, also after an error or Ctrl+C.
     private fun transfers(session: Session, writer: LineWriter): Boolean {
         val evaluation = session.evaluation(PoisonFixtures.TRANSFER)
         val hooks = evaluation.hooks
-        hooks.customizationCanaries(PoisonFixtures.SECRETS)
+        ArmCanaries.arm(hooks, session.restores, PoisonFixtures.TRANSFER_CANARIES)
         val state = hooks.sessionState()
         val export = hooks.customizationExport(evaluation.session)
-        val shares = PoisonFixtures.SECRET_FILES.map { hooks.customizationExport(evaluation.session, it) }
-        hooks.customizationCanaries(emptyList())
+        val plain = hooks.customizationExport(evaluation.session, PoisonFixtures.PLAIN_FILE)
+        val secrets = PoisonFixtures.SECRET_FILES.map { hooks.customizationExport(evaluation.session, it) }
         evaluation.end(rounds = false)
-        val passed = PoisonTransfers.passes(state, export, shares)
+        val passed = PoisonTransfers.passes(state, export, plain, secrets)
         val result = if (passed) RunResult.PASS else RunResult.FAIL
         val check = if (passed) CheckResult.PASS else CheckResult.FAIL
         writer.writeOnce(

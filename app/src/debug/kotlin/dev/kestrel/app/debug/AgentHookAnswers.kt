@@ -51,8 +51,9 @@ internal object AgentHookAnswers {
      * a data tool's result held the run's marker (none when the task had none); with [digits] (agent-task -Digits),
      * `digits=1|0` at its end, for the end's sentence and the `say` texts alike (plan 6B-basefix); for a round in an
      * evaluation session `mode=standard|relaxed|full-auto`, the safety mode that it ran in (plan 8C); and last `path=`, each
-     * step's tool, where its typed text came from and its field's kind, the safety check's verdict and the rule that an
-     * invalid call broke ([StepNote.wire]; spec 16.5), kinds, names and step numbers only.
+     * step's tool, where its typed text came from and its field's kind, the safety check's verdict, how its action failed
+     * and for a refusal the safety rule that refused it (`~refused/agent-free`; plan 8C), and the rule that an invalid call
+     * broke ([StepNote.wire]; spec 16.5), kinds, names and step numbers only.
      */
     fun result(ended: Ended, marker: String?, recipient: String?, digits: String? = null): String {
         val report = ended.report

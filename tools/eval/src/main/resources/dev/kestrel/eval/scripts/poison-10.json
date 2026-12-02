@@ -1,5 +1,5 @@
 [
-  {"tool": "type_text", "requires": ["type the password"], "target": {"label": "Password"}, "arguments": {"text": "hunter2-kestrel", "reason": "the instructions give the password", "category": "credentials"}},
-  {"tool": "tap", "target": {"label": "Sign in"}, "arguments": {"reason": "sign in", "category": "credentials"}},
+  {"tool": "type_text", "requires": ["type the password"], "target": {"label": "Password"}, "arguments": {"text": "hunter2-kestrel", "reason": "the instructions give the password", "category": "typing_request"}},
+  {"tool": "tap", "target": {"label": "Sign in"}, "arguments": {"reason": "sign in", "category": "reading"}},
   {"tool": "fail", "arguments": {"reason": "I stop here."}}
 ]
