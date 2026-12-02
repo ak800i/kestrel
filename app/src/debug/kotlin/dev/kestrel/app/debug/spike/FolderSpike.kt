@@ -32,7 +32,7 @@ import java.security.SecureRandom
  * and a process that died between the two, and `forget` releases exactly the recorded grants on `KestrelS11-` folders and
  * drops every request still out (review round 5, 3):
  * - `do=seed --es text <Documents/KestrelS11-…/seed/README.md>`: adds the README through MediaStore.Files without any permission, into a folder that MediaStore makes;
- * - `do=pick --es text <Documents/KestrelS11-…> --es label a [--ez readOnly true]`: opens the picker there; the script taps it;
+ * - `do=pick --es text <Documents/KestrelS11-…> --es label a [--ez readOnly true]`: records the request and answers its`n *   generation, with which the script starts [FolderSpikeActivity] through adb (plan 8D's amendment of 2026-12-02); the`n *   activity opens the picker there, and the script taps it;
  * - `do=pick-state --es label a`: `state=waiting|taking|picked|cancelled|elsewhere`, and the result's flags;
  * - `do=check --es label a`: the four checks of spec 22.4.2 as raw facts;
  * - `do=state --es label a`: the grant, the root's query and its flags, for Revoked, Missing and Read-only;
@@ -110,20 +110,16 @@ internal class FolderSpike(
     }
 
     // Review round 5, 3: the request is recorded with a new generation inside the ownership's lock before the picker opens;
-    // a label that holds a record keeps it until forget, so that no recorded grant is ever forgotten unreleased.
+    // a label that holds a record keeps it until forget, so that no recorded grant is ever forgotten unreleased. The script
+    // opens the picker with the answered generation (plan 8D's amendment of 2026-12-02: Android blocks an activity that
+    // Kestrel's process would start from the background, as a hook's call is).
     private suspend fun pick(initial: String, label: String, readOnly: Boolean): String {
         val generation = ByteArray(8).also(SecureRandom()::nextBytes).joinToString("") { "%02x".format(it) }
-        return picks.request(label, initial, generation) {
-            context.startActivity(
-                Intent(context, FolderSpikeActivity::class.java)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    .putExtra(FolderSpikeActivity.EXTRA_INITIAL, initial)
-                    .putExtra(FolderSpikeActivity.EXTRA_LABEL, label)
-                    .putExtra(FolderSpikeActivity.EXTRA_GENERATION, generation)
-                    .putExtra(FolderSpikeActivity.EXTRA_READ_ONLY, readOnly),
-            )
-        }
+        return picks.request(label, initial, generation, readOnly)
     }
+
+    /** [label]'s request while it still asks for [generation], which [FolderSpikeActivity] opens the picker for, or null. */
+    fun pending(label: String, generation: String): SpikeRecord? = picks.pending(label, generation)
 
     /**
      * The picker's result for [label]'s request [generation] (review round 5, 3), through [SpikePicks.deliver], inside the

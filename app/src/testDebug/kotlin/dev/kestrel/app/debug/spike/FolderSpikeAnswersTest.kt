@@ -9,6 +9,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -25,11 +26,11 @@ class FolderSpikeAnswersTest {
     @Test
     fun aResultIsTakenOnlyWhileItsRequestIsStillAsked() = runTest {
         val taken = mutableListOf<String>()
-        picks.request("a", "Documents/KestrelS11-0a1b2c3d", "g1") {}
+        picks.request("a", "Documents/KestrelS11-0a1b2c3d", "g1", readOnly = false)
         picks.forget { 0 }
 
         assertEquals(SpikePicks.DROPPED, picks.deliver("a", "g1", "t1", "rwp", own) { taken += it })
-        picks.request("a", "Documents/KestrelS11-0a1b2c3d", "g2") {}
+        picks.request("a", "Documents/KestrelS11-0a1b2c3d", "g2", readOnly = false)
         assertEquals(SpikePicks.DROPPED, picks.deliver("a", "g1", "t1", "rwp", own) { taken += it })
         assertEquals(SpikePicks.PICKED, picks.deliver("a", "g2", "t2", "rwp", own) { taken += it })
         assertEquals(SpikePicks.DROPPED, picks.deliver("a", "g2", "t3", "rwp", own) { taken += it })
@@ -44,7 +45,7 @@ class FolderSpikeAnswersTest {
     fun forgetWaitsForAResultUnderWayAndReleasesItsGrant() = runTest {
         val taking = CompletableDeferred<Unit>()
         val released = mutableListOf<String>()
-        picks.request("a", "Documents/KestrelS11-0a1b2c3d", "g1") {}
+        picks.request("a", "Documents/KestrelS11-0a1b2c3d", "g1", readOnly = false)
 
         val delivery = launch { picks.deliver("a", "g1", "t1", "rwp", own) { taking.await() } }
         runCurrent()
@@ -58,6 +59,23 @@ class FolderSpikeAnswersTest {
 
         assertEquals(listOf("t1"), released)
         assertTrue(records.isEmpty())
+    }
+
+    // Plan 8D's amendment of 2026-12-02: the script opens the picker through adb with the generation that the request
+    // answered; the activity opens it only for the request that is still asked, never for an older, a forgotten or an
+    // answered one.
+    @Test
+    fun thePickerOpensOnlyForTheRequestThatIsStillAsked() = runTest {
+        assertEquals("picking=a generation=g1", picks.request("a", "Documents/KestrelS11-0a1b2c3d", "g1", readOnly = true))
+
+        assertEquals("Documents/KestrelS11-0a1b2c3d", picks.pending("a", "g1")?.initial)
+        assertTrue(picks.pending("a", "g1")!!.readOnly)
+        assertNull(picks.pending("a", "g0"))
+        assertNull(picks.pending("b", "g1"))
+        picks.deliver("a", "g1", null, "", own) {}
+        assertNull(picks.pending("a", "g1"))
+        picks.forget { 0 }
+        assertNull(picks.pending("a", "g1"))
     }
 
     @Test

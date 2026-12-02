@@ -7,7 +7,8 @@
 # missing (the folder moved) and read-only (a grant of reading alone); (3) which name createDocument gives a taken name, and
 # whether the provider reports a size and a time for every child; (4) whether :testapp adds a file inside the granted
 # folder through MediaStore; (5) whether isChildDocument and findDocumentPath answer for two picked trees, one inside the
-# other. It works only in a folder Documents/KestrelS11-<8 hex>/, which it makes and deletes, and only with the grants that
+# other. Its hook records each request of the picker, and the script starts the picker's activity through adb with that
+# request's generation (plan 8D's amendment of 2026-12-02). It works only in a folder Documents/KestrelS11-<8 hex>/, which it makes and deletes, and only with the grants that
 # its hook takes and releases; its hook takes a pick only when it is that folder, by the provider's tree document id. It
 # records its folder in build\spike-s11-<serial>.txt before it makes it, and a run that died is cleaned up at the next start
 # from that record before anything else. It runs only while Kestrel holds no persisted grant that the spike did not take,
@@ -39,6 +40,7 @@ if (-not (Test-Path $apk)) { throw "Build and install Kestrel with scripts\insta
 $root = 'Documents/KestrelS11-' + ([guid]::NewGuid().ToString('N').Substring(0, 8))
 $record = Join-Path (Get-RepositoryRoot) "build\spike-s11-$Serial.txt"
 $ownFolder = '^Documents/KestrelS11-[0-9a-f]{8}$'
+$spikeActivity = 'dev.kestrel/dev.kestrel.app.debug.spike.FolderSpikeActivity'
 
 # The hook folder-spike with the named arguments of scripts\hook.ps1, such as @{ Do = 'check'; Label = 'a' }.
 function Invoke-Spike([hashtable]$Arguments) { (& "$PSScriptRoot\hook.ps1" -Serial $Serial -Command folder-spike @Arguments) -join ' ' }
@@ -98,11 +100,16 @@ function Clear-SpikeRun {
 }
 
 # Picks $Folder as $Label with the script's taps, and waits until the hook recorded the result; a pick that is not the
-# spike's own folder stops the script, and nothing was taken.
+# spike's own folder stops the script, and nothing was taken. The hook records the request and answers its generation;
+# the script then starts the picker's activity itself through adb, because Android blocks an activity that Kestrel's
+# process would start from the background, as a hook's call is (plan 8D's amendment of 2026-12-02). The activity opens the
+# picker only while the spike's record still asks for that generation.
 function Select-SpikeFolder([string]$Folder, [string]$Label, [switch]$ReadOnly) {
     $pick = @{ Do = 'pick'; Text = $Folder; Label = $Label }
     if ($ReadOnly) { $pick.ReadOnly = $true }
-    Invoke-Spike $pick | Out-Null
+    $request = Invoke-Spike $pick
+    if ($request -notmatch "picking=$Label generation=([0-9a-f]{16})") { throw "The hook did not record the picker's request for $Label ($request)." }
+    Invoke-Checked "am start -W -n $spikeActivity --es label $Label --es generation $($Matches[1])" | Out-Null
     $tapped = Invoke-DocumentsPicker -Serial $Serial -Choice Use
     if ($tapped -ne 'used') { throw "The picker for $Label could not be tapped: $tapped." }
     $deadline = (Get-Date).AddSeconds(20)
