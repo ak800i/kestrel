@@ -5,8 +5,10 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.lifecycle.lifecycleScope
+import dev.kestrel.app.KestrelApplication
 import dev.kestrel.app.customization.folder.ChooseFolder
 import dev.kestrel.customization.folder.PickResult
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.security.SecureRandom
 import java.util.concurrent.ConcurrentHashMap
@@ -26,7 +28,8 @@ class PickerActivity : ComponentActivity() {
     private val picker = registerForActivityResult(ChooseFolder()) { pick ->
         lifecycleScope.launch {
             try {
-                DebugPicks.deliver(request(), generation(), pick)
+                // A consumer's failure is reported by its classes only, and never ends Kestrel's process.
+                DebugPicks.deliver(request(), generation(), pick) { error -> (application as KestrelApplication).graph.report(CONSUMER, error) }
             } finally {
                 finish()
             }
@@ -47,6 +50,7 @@ class PickerActivity : ComponentActivity() {
     companion object {
         const val EXTRA_REQUEST = "request"
         const val EXTRA_GENERATION = "generation"
+        private const val CONSUMER = "A debug folder pick's consumer"
 
         /** The picker for [asked], started from Kestrel's own process, as the device tests start it. */
         fun intent(context: Context, asked: DebugPicks.Asked): Intent =
@@ -83,9 +87,28 @@ object DebugPicks {
     /** The folder to open the picker at, while [request] still asks for [generation]; null otherwise. */
     fun pending(request: String, generation: String): String? = waiting[request]?.takeIf { it.generation == generation }?.initial
 
-    /** Runs the consumer of [request] with [pick], once, and only while the request still asks for [generation]. */
-    suspend fun deliver(request: String, generation: String, pick: PickResult?) {
+    /**
+     * Runs the consumer of [request] with [pick], once, and only while the request still asks for [generation]. A failure
+     * of the consumer goes to [failed] and is never thrown, because the caller is [PickerActivity]'s lifecycle scope,
+     * where a throw would end Kestrel's process (the fix round after Task 11, M3); a cancellation is thrown.
+     */
+    suspend fun deliver(request: String, generation: String, pick: PickResult?, failed: (Throwable) -> Unit) {
         val asked = waiting[request]?.takeIf { it.generation == generation } ?: return
-        if (waiting.remove(request, asked)) asked.consumer(pick)
+        if (!waiting.remove(request, asked)) return
+        try {
+            asked.consumer(pick)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            failed(e)
+        }
+    }
+
+    /**
+     * Forgets [request] whatever its generation: the picker no longer opens for it, and a result that returns for it
+     * later runs nothing. A session's close calls it before its folder's steps (the fix round after Task 11, M3).
+     */
+    fun forget(request: String) {
+        waiting.remove(request)
     }
 }

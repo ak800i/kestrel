@@ -1,5 +1,6 @@
 package dev.kestrel.app.debug
 
+import android.provider.DocumentsContract
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.kestrel.app.KestrelApplication
@@ -11,17 +12,29 @@ import dev.kestrel.app.voice.VoiceTests
 import dev.kestrel.customization.folder.Choice
 import dev.kestrel.customization.folder.FolderState
 import dev.kestrel.customization.folder.GrantCheck
+import dev.kestrel.customization.folder.PickResult
 import dev.kestrel.customization.store.ChangeResult
 import dev.kestrel.customization.store.OwnEdit
 import dev.kestrel.privacy.SessionStore
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 
 /**
  * The evaluation's disposable folder beside an owner's folder (main spec 22.9.1's tests; plan 8D), on kestrel-api37 with
@@ -40,10 +53,12 @@ class EvaluationFoldersTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private val graph = (context.applicationContext as KestrelApplication).graph
     private val folders = TestFolders(context)
-    private val standIns = EvaluationSessions(context, EvaluationSessions.of(graph).owner)
+    private val reports = mutableListOf<Pair<String, Throwable>>()
+    private val report: (String, Throwable) -> Unit = { what, error -> synchronized(reports) { reports += what to error } }
+    private val standIns = EvaluationSessions(context, EvaluationSessions.of(graph).owner, report)
     private var standIn: SessionFolder? = null
     private val owner = OwnerFolderAccess(graph.folderOwnership) { standIn?.record() }
-    private var sessions = EvaluationSessions(context, owner)
+    private var sessions = EvaluationSessions(context, owner, report)
     private val opened = mutableListOf<String>()
     private val standInIds = mutableListOf<String>()
     private lateinit var realOwner: OwnerFolderEvidence
@@ -156,7 +171,7 @@ class EvaluationFoldersTest {
         val session = session()
         assertEquals("chosen", pickSessionFolder(session))
 
-        sessions = EvaluationSessions(context, owner)
+        sessions = EvaluationSessions(context, owner, report)
         val record = runBlocking { sessions.folder(session)!!.record() }
         val state = runBlocking { sessions.folder(session)!!.sync.sync().state }
 
@@ -209,7 +224,7 @@ class EvaluationFoldersTest {
         standInFolder(SessionFolder.start(session))
         val before = standInState()
 
-        sessions = EvaluationSessions(context, owner)
+        sessions = EvaluationSessions(context, owner, report)
         val finished = runBlocking { sessions.finishClosing() }
         val again = runBlocking { sessions.close(session) }
 
@@ -224,9 +239,11 @@ class EvaluationFoldersTest {
 
     // Spec 22.9.1 (review I6): a close that ended right after the folder's deletion, before its checkpoint was stored: the
     // real close ran, through the session's own seam, and the next start's code path, finishClosing on a new registry as
-    // DebugKestrelApplication runs it, resumes from the stored checkpoint and ends the session. The documents provider
-    // revokes every grant on a document that it deletes, so the session's grant went with its folder, and the resumed
-    // folder step finds no grant to reach the folder with (plan 8D, Task 10's device run).
+    // DebugKestrelApplication runs it, ends the session. What it proves on the real provider: the provider revoked the
+    // session's grant with the document that it deleted, so the resumed folder step finds no grant to reach the folder
+    // with, and the close still ends (plan 8D, Task 10's device run). The reuse of the evidence of disjointness after a
+    // restart is FolderCleanup's own rule, which its JVM test proves (FolderCleanupTest's
+    // theEvidenceRecordedBeforeTheDeletionIsReusedForTheSameOwner).
     @Test
     fun aCleanupThatStoppedBetweenItsStepsIsFinishedAtTheNextStart() {
         val session = session()
@@ -241,13 +258,139 @@ class EvaluationFoldersTest {
         assertTrue(context.contentResolver.persistedUriPermissions.none { it.uri.toString() == uri })
         assertTrue(session in SessionStore.sessions(context))
 
-        sessions = EvaluationSessions(context, owner)
+        sessions = EvaluationSessions(context, owner, report)
         val finished = runBlocking { sessions.finishClosing() }
         opened -= session
 
         assertEquals(1, finished)
         assertTrue(context.contentResolver.persistedUriPermissions.none { it.uri.toString() == uri })
         assertTrue(session !in SessionStore.sessions(context))
+    }
+
+    // The fix round after Task 11, I1 and M1: a partial close keeps the session's one storage, and the owner's choice still
+    // keeps its folder apart, read through that storage; the close that ends the session reuses it, ends only after the use
+    // in flight, and then the session gate refuses that storage's next use. No second storage is ever opened on the file.
+    @Test
+    fun aPartialCloseKeepsItsOneStorageAndTheCloseThatEndsItWaitsForItsUse() {
+        val session = session()
+        assertEquals("chosen", pickSessionFolder(session))
+        val tree = runBlocking { sessions.folder(session)!!.record()!!.tree }
+        val storage = runBlocking { sessions.kept(session)!! }
+        standInFolder(SessionFolder.start(session))
+
+        assertEquals(SessionClose.Partial(listOf(SessionFolder.FOLDER, SessionFolder.GRANT)), runBlocking { sessions.close(session) })
+        assertSame(storage, runBlocking { sessions.kept(session) })
+        assertTrue(tree in runBlocking { sessions.folderTrees() })
+        assertSame(storage, runBlocking { sessions.kept(session) })
+
+        val order = mutableListOf<String>()
+        val inUse = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val use = thread { runBlocking { storage.customizations.read { inUse.countDown(); release.await(); synchronized(order) { order += "use" } } } }
+        assertTrue(inUse.await(30, TimeUnit.SECONDS))
+        standIn = null
+        var closed: SessionClose? = null
+        val ending = thread { closed = runBlocking { sessions.close(session) }.also { synchronized(order) { order += "close" } } }
+        release.countDown()
+        ending.join(60_000)
+        use.join(60_000)
+        opened -= session
+
+        assertEquals(SessionClose.Closed, closed)
+        assertEquals(listOf("use", "close"), synchronized(order) { order.toList() })
+        val refused = assertThrows(IllegalStateException::class.java) { runBlocking { storage.customizations.read { } } }
+        assertEquals("This evaluation session's storage is closed", refused.message)
+        assertFalse(session in SessionStore.sessions(context))
+    }
+
+    // The fix round after Task 11, M2: the start's finishClosing reports a session's close that fails, by its classes, and
+    // still runs the next session's close: both sessions' folders went (each stopped by the session's own seam after its
+    // deletion), and both failures are reported.
+    @Test
+    fun theStartFinishesEveryCloseAndReportsOneThatFails() {
+        val first = session()
+        val second = session()
+        assertEquals("chosen", pickSessionFolder(first))
+        assertEquals("chosen", pickSessionFolder(second))
+        for (session in listOf(first, second)) {
+            runBlocking {
+                sessions.folder(session)!!.endAfter = SessionFolder.FOLDER
+                sessions.kept(session)!!.markClosing()
+            }
+        }
+
+        val finished = runBlocking { sessions.finishClosing() }
+
+        assertEquals(0, finished)
+        for (session in listOf(first, second)) assertEquals("", folders.shell("ls -d /sdcard/${SessionFolder.start(session)} 2>/dev/null").trim())
+        val reported = synchronized(reports) { reports.toList() }
+        assertEquals(listOf(EvaluationSessions.FINISH, EvaluationSessions.FINISH), reported.map { it.first })
+        assertTrue(reported.all { it.second is IllegalStateException })
+        assertEquals(SessionClose.Closed, runBlocking { sessions.close(first) })
+        assertEquals(SessionClose.Closed, runBlocking { sessions.close(second) })
+        opened -= listOf(first, second)
+    }
+
+    // The fix round after Task 11, M3: a session's close forgets its pick's request, so the picker no longer opens for it
+    // and a result that returns later is taken by nothing.
+    @Test
+    fun aSessionsCloseForgetsItsPicksRequest() {
+        val session = session()
+        val asked = runBlocking { sessions.folder(session)!!.pick() }
+        assertEquals(SessionFolder.start(session), DebugPicks.pending(asked.request, asked.generation))
+
+        assertEquals(SessionClose.Closed, runBlocking { sessions.close(session) })
+        opened -= session
+
+        assertNull(DebugPicks.pending(asked.request, asked.generation))
+    }
+
+    // The fix round after Task 11, M3: a pick's result that waited for the session's close, which began first and stopped
+    // part-way, is refused as closed inside the ownership's lock; it takes no grant and runs no choice.
+    @Test
+    fun aPicksResultThatWaitedForAPartialCloseIsRefusedAsClosed() {
+        val session = session()
+        assertEquals("chosen", pickSessionFolder(session))
+        val folder = runBlocking { sessions.folder(session)!! }
+        val tree = runBlocking { folder.record()!!.tree }
+        standInFolder(SessionFolder.start(session))
+        val asked = runBlocking { folder.pick() }
+        assertEquals("waiting", runBlocking { folder.pickState() })
+
+        val closed = runBlocking {
+            val hold = CompletableDeferred<Unit>()
+            val holder = launch(start = CoroutineStart.UNDISPATCHED) { owner.ownership.exclusive { hold.await() } }
+            // In this order on the ownership's fair lock: the close first, then the pick's result.
+            val closing = async(start = CoroutineStart.UNDISPATCHED) { sessions.close(session) }
+            val delivered = launch(start = CoroutineStart.UNDISPATCHED) {
+                DebugPicks.deliver(asked.request, asked.generation, PickResult(tree.uri, tree, read = true, write = true, persistable = true)) { throw AssertionError("the pick failed", it) }
+            }
+            hold.complete(Unit)
+            holder.join()
+            closing.await().also { delivered.join() }
+        }
+
+        assertEquals(SessionClose.Partial(listOf(SessionFolder.FOLDER, SessionFolder.GRANT)), closed)
+        assertEquals("refused:${SessionFolder.CLOSED}", runBlocking { folder.pickState() })
+        standIn = null
+        assertEquals(SessionClose.Closed, runBlocking { sessions.close(session) })
+        opened -= session
+    }
+
+    // The fix round after Task 11, M5: the session's pick returns another folder than the session's, a second test folder
+    // that the picker was opened at through TestFolders: it is refused:elsewhere, and no grant is persisted for it.
+    @Test
+    fun aPickOfAnotherFolderIsRefusedAsElsewhereAndTakesNoGrant() {
+        val session = session()
+        folders.make(SessionFolder.start(session))
+        val other = folders.make()
+        val asked = runBlocking { sessions.folder(session)!!.pick() }
+
+        folders.pick(other) { pick -> DebugPicks.deliver(asked.request, asked.generation, pick) { throw AssertionError("the pick failed", it) } }
+
+        assertEquals("refused:${SessionFolder.ELSEWHERE}", runBlocking { sessions.folder(session)!!.pickState() })
+        assertEquals(null, runBlocking { sessions.folder(session)!!.record() })
+        assertTrue(context.contentResolver.persistedUriPermissions.none { DocumentsContract.getTreeDocumentId(it.uri) == "primary:$other" })
     }
 
     private companion object {

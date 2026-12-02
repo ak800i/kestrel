@@ -31,6 +31,9 @@ internal data class TestLease(val folders: List<String> = emptyList(), val prepa
     companion object {
         private const val FILE = "test-lease.json"
 
+        /** What [recover] names when it reports a failure. */
+        const val RECOVERY = "The test lease's recovery"
+
         fun read(dir: File): TestLease? {
             val file = AtomicFile(File(dir, FILE))
             return if (file.baseFile.exists()) Json.decodeFromString(serializer(), file.readFully().decodeToString()) else null
@@ -63,9 +66,10 @@ internal data class TestLease(val folders: List<String> = emptyList(), val prepa
          * Kestrel's start in a debug build: the grants of a lease that a test whose process died left go now, in the
          * graph's scope and inside the lock of folders' ownership, so that the start never waits for it (plan 8D, the fix
          * round after Task 9, B). A lease that cannot be read, or an owner's setting that cannot be read, is reported by
-         * its class only and changes nothing: the lease stays as it is, so that the next test's start fails closed on it.
+         * its class only through [report] and changes nothing: the lease stays as it is, so that the next test's start
+         * fails closed on it.
          */
-        fun recover(graph: AppGraph, dir: File, resolver: ContentResolver): Job = graph.scope.launch {
+        fun recover(graph: AppGraph, dir: File, resolver: ContentResolver, report: (String, Throwable) -> Unit = graph::report): Job = graph.scope.launch {
             try {
                 graph.folderOwnership.exclusive {
                     val lease = read(dir) ?: return@exclusive
@@ -74,7 +78,7 @@ internal data class TestLease(val folders: List<String> = emptyList(), val prepa
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                graph.report("The test lease's recovery", e)
+                report(RECOVERY, e)
             }
         }
 

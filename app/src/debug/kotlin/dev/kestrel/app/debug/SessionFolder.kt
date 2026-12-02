@@ -20,10 +20,12 @@ import dev.kestrel.customization.folder.FolderRecord
 import dev.kestrel.customization.folder.FolderSetting
 import dev.kestrel.customization.folder.FolderSync
 import dev.kestrel.customization.folder.FolderTree
+import dev.kestrel.customization.folder.PickResult
 import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.customization.store.Ids
 import dev.kestrel.privacy.SessionStore
 import dev.kestrel.privacy.settings.SettingKey
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.serializer
@@ -82,6 +84,13 @@ internal class SessionFolder(
     @Volatile
     internal var endAfter: String? = null
 
+    // Where the session is in its life, changed only inside the ownership's lock: a pick's result that returns once the
+    // close began changes nothing (the fix round after Task 11, M3).
+    private enum class Phase { OPEN, CLOSING, CLOSED }
+
+    @Volatile
+    private var phase = Phase.OPEN
+
     suspend fun record(): FolderRecord? = settings.setting().record
 
     /** The session's whole folder setting, which a device test compares when the session stands in for the owner. */
@@ -95,12 +104,21 @@ internal class SessionFolder(
      * answers it with its generation, which the starter of [PickerActivity] passes on (plan 8D's amendment of 2026-12-02:
      * adb's shell, or a device test's own process). The session's choice runs with the pick while the picker's activity
      * holds its grant (B76), and sees only that folder: a pick of any other, identified by the provider and the tree
-     * document id, is `refused:elsewhere`, and its transient grant is never taken.
+     * document id, is `refused:elsewhere`, and its transient grant is never taken. The result is taken inside the
+     * ownership's lock, so a close either ends before it or starts after it: a result that returns once the close began is
+     * `refused:closed` while the session's storage stays (a partial close), and changes nothing once it is closed (the fix
+     * round after Task 11, M3).
      */
     suspend fun pick(): DebugPicks.Asked {
         storage.settings.set(PICK, "waiting")
-        return DebugPicks.expect(request(session), start(session)) { pick ->
-            val word = when {
+        return DebugPicks.expect(request(session), start(session), ::picked)
+    }
+
+    private suspend fun picked(pick: PickResult?) = owner.ownership.exclusive {
+        val word = when (phase) {
+            Phase.CLOSED -> return@exclusive
+            Phase.CLOSING -> "refused:$CLOSED"
+            Phase.OPEN -> when {
                 pick == null -> "cancelled"
                 pick.tree?.let { ShellFolders.owns(listOf(start(session)), it) } != true -> "refused:$ELSEWHERE"
                 else -> when (val chosen = choice.chosen(pick)) {
@@ -108,20 +126,28 @@ internal class SessionFolder(
                     is Choice.Refused -> "refused:${chosen.check.wire}"
                 }
             }
-            storage.settings.set(PICK, word)
         }
+        storage.settings.set(PICK, word)
     }
 
     /**
-     * The folder's steps of the session's end (spec 22.9.1): the grant changes that a choice cut off by a process's end
-     * left are finished first ([FolderChoice.recover]), and then [FolderCleanup] deletes the session's folder and releases
-     * its grant, each recorded in the session's settings when it is done. Runs inside the ownership's lock, which the caller
+     * The folder's steps of the session's end (spec 22.9.1): the session's pick request is forgotten first, so that no
+     * picker opens for it and no result is taken after it; the grant changes that a choice cut off by a process's end
+     * left are finished ([FolderChoice.recover]); and then [FolderCleanup] deletes the session's folder and releases its
+     * grant, each recorded in the session's settings when it is done. Runs inside the ownership's lock, which the caller
      * may hold already.
      */
     suspend fun end(): CleanupEnd = owner.ownership.exclusive {
+        if (phase == Phase.OPEN) phase = Phase.CLOSING
+        DebugPicks.forget(request(session))
         choice.recover()
         val record = record() ?: return@exclusive CleanupEnd.Done
         cleanup.end(record.tree, disposable(record.tree))
+    }
+
+    /** The session's storage is closed: a pick's result that still returns changes nothing. The caller holds the ownership's lock. */
+    fun closed() {
+        phase = Phase.CLOSED
     }
 
     // The session's folder through the documents provider, only ever for a session's own tree. Whether it is there is
@@ -138,18 +164,15 @@ internal class SessionFolder(
             null
         }
 
-        override suspend fun delete(): Boolean = withContext(Dispatchers.IO) {
+        override suspend fun delete(): Boolean {
             if (endAfter == FolderCleanup.FOLDER) {
-                // The device tests' seam: the folder goes, and the process "ends" before the step is recorded.
+                // The device tests' seam, outside the provider's answer: the folder goes, and the process "ends" before the
+                // step is recorded.
                 endAfter = null
-                DocumentsContract.deleteDocument(resolver, document)
+                withContext(Dispatchers.IO) { DocumentsContract.deleteDocument(resolver, document) }
                 throw IllegalStateException("the process ended after the folder's deletion")
             }
-            try {
-                DocumentsContract.deleteDocument(resolver, document)
-            } catch (e: FileNotFoundException) {
-                true
-            }
+            return deleted { withContext(Dispatchers.IO) { DocumentsContract.deleteDocument(resolver, document) } }
         }
     }
 
@@ -161,6 +184,9 @@ internal class SessionFolder(
 
         /** A pick's refusal before the grant's checks: the picker returned another folder than the session's (plan 8D). */
         const val ELSEWHERE = "elsewhere"
+
+        /** A pick's refusal: its result returned once the session's close began (the fix round after Task 11, M3). */
+        const val CLOSED = "closed"
         private val PICK = SettingKey("evaluation-folder-pick", String.serializer(), "none")
         private val CLEANUP = SettingKey("evaluation-folder-cleanup", CleanupRecord.serializer(), CleanupRecord())
 
@@ -168,5 +194,22 @@ internal class SessionFolder(
         fun start(session: String): String = "Documents/KestrelEval/$session"
 
         private fun request(session: String): String = "session:$session"
+
+        /**
+         * What the provider's deletion of a session's folder answers to its cleanup (the fix round after Task 11, M2):
+         * the provider's own answer; true when it no longer finds the folder ([FileNotFoundException]); false for every
+         * other failure of the provider (such as `SecurityException`, `UnsupportedOperationException` or
+         * `IllegalArgumentException`), a deletion that did not happen, so that the step waits and the close is partial
+         * instead of an error. A cancellation is thrown.
+         */
+        suspend fun deleted(delete: suspend () -> Boolean): Boolean = try {
+            delete()
+        } catch (e: FileNotFoundException) {
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            false
+        }
     }
 }

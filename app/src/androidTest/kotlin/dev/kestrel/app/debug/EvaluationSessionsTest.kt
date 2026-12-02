@@ -100,7 +100,7 @@ class EvaluationSessionsTest {
     fun aCloseThatStoppedAfterItsMarkIsFinishedAtTheNextStart() = runBlocking {
         val session = EvaluationSessions.of(graph).create(RoundOverrides.NONE).also { made += it }
         SessionStore.open(context, session).markClosing()
-        val restarted = EvaluationSessions(context, EvaluationSessions.of(graph).owner)
+        val restarted = EvaluationSessions(context, EvaluationSessions.of(graph).owner, graph::report)
 
         assertNull(restarted.open(session))
         assertTrue(restarted.finishClosing() >= 1)

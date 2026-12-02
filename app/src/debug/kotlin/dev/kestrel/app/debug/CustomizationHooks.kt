@@ -56,7 +56,8 @@ import java.io.File
  *   `picking=yes request=<request> generation=<16 hex>`; adb's shell then starts [PickerActivity] with `--es request` and
  *   `--es generation`, because Android blocks an activity that a hook would start from the background.
  * - `do=folder-state`: `pick=waiting|chosen|cancelled|refused:<check>|none state=<the folder's state>`, by fixed words;
- *   a pick of another folder than the session's is `refused:elsewhere`.
+ *   a pick of another folder than the session's is `refused:elsewhere`, and one that returns after the session's close
+ *   began is `refused:closed`.
  * - `do=sync`: one sync of the session's folder; `state=`, and the counts `staged=`, `written=`, `failed=` and `left=`.
  * - `do=pending`: `pending=<n> fingerprints=<12 hex,...>|none`, the pending candidates by their fingerprints' prefixes.
  * - `do=folder-scan`: the session's folder scanned for the armed canaries: `files=`, `hits=` and `each=`.

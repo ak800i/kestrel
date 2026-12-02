@@ -15,6 +15,7 @@ import dev.kestrel.customization.folder.FolderTree
 import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.privacy.SessionStore
 import dev.kestrel.privacy.settings.SettingKey
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -40,15 +41,26 @@ internal sealed interface SessionClose {
  * process's start, every close that stopped part-way, and erases every session's key whose file is gone. A space keeps its
  * session's stores, which SessionStore guards: a round that still holds the space when its session closes fails at its
  * next use of them, and nothing makes the session's file or keys again. Each session has its disposable folder
- * ([SessionFolder], plan 8D), whose steps a close runs before the database and keys end. Every close and inishClosing
+ * ([SessionFolder], plan 8D), whose steps a close runs before the database and keys end. Every close and finishClosing
  * takes the process's one lock of folders' ownership ([OwnerFolderAccess.ownership]) before its own, the order that every
  * caller keeps (plan 8D, review I5).
+ *
+ * The registry keeps one instance of each session's storage from its first use until its storage's close ended: an
+ * open session in `opened`, and a session whose close began, also one that stopped part-way ([SessionClose.Partial]), in
+ * `closing`, which every later close, [finishClosing], [folderTrees] and [open] reuse. So no second database and no
+ * second session gate is ever opened on a session's file, and the close that ends it waits for every use in flight of the
+ * one instance (the fix round after Task 11, I1). [report] takes a failure that this registry handled, by its classes only.
  */
-internal class EvaluationSessions(private val context: Context, internal val owner: OwnerFolderAccess) : EvaluationSpaces {
+internal class EvaluationSessions(
+    private val context: Context,
+    internal val owner: OwnerFolderAccess,
+    internal val report: (String, Throwable) -> Unit,
+) : EvaluationSpaces {
     private class Opened(val storage: SessionStore, val space: CustomizationSpace, val folder: SessionFolder)
 
     private val lock = Mutex()
     private val opened = mutableMapOf<String, Opened>()
+    private val closing = mutableMapOf<String, Opened>()
 
     /** A new session with [overrides]; its first write makes its file. */
     suspend fun create(overrides: RoundOverrides): String = lock.withLock {
@@ -78,10 +90,19 @@ internal class EvaluationSessions(private val context: Context, internal val own
     /** Session [session]'s folder (plan 8D); null for a session that is not open. */
     suspend fun folder(session: String): SessionFolder? = lock.withLock { openLocked(session)?.folder }
 
-    /** The folders that the open sessions recorded, which the owner's pick must stay apart from (spec 22.4.2). */
+    /**
+     * The folders that the sessions recorded, the open ones' and those whose close has not ended, which the owner's pick
+     * must stay apart from (spec 22.4.2), each read through the session's kept storage (the fix round after Task 11, M1).
+     */
     suspend fun folderTrees(): List<FolderTree> = lock.withLock {
-        SessionStore.sessions(context).mapNotNull { openLocked(it)?.folder?.record()?.tree }
+        SessionStore.sessions(context).mapNotNull { keptLocked(it)?.folder?.record()?.tree }
     }
+
+    /**
+     * The storage that this registry keeps for [session], open or closing, without opening one; null when it keeps none.
+     * The device tests check with it that a close reuses the one instance.
+     */
+    suspend fun kept(session: String): SessionStore? = lock.withLock { (opened[session] ?: closing[session])?.storage }
 
     /**
      * Ends [session] in order (spec 22.9.1), each step idempotent: it is marked closing, so that no round opens it again;
@@ -90,26 +111,34 @@ internal class EvaluationSessions(private val context: Context, internal val own
      */
     suspend fun close(session: String): SessionClose = owner.ownership.exclusive {
         lock.withLock {
-            val entry = opened.remove(session)
-            val storage = entry?.storage ?: if (session in SessionStore.sessions(context)) SessionStore.open(context, session) else null
-            if (storage == null) {
+            val entry = keptLocked(session)
+            if (entry == null) {
                 SessionStore.eraseOrphanKeys(context)
                 return@withLock SessionClose.NotThere
             }
-            ended(session, storage, entry?.folder)
+            ended(session, entry)
         }
     }
 
     fun sessions(): List<String> = SessionStore.sessions(context)
 
-    /** At the process's start: finishes each close that stopped after its mark, and erases the keys whose files are gone. */
+    /**
+     * At the process's start: finishes each close that began and did not end, and erases the keys whose files are gone. A
+     * session whose close fails is reported, and the next session's close still runs (the fix round after Task 11, M2).
+     * Answers how many sessions it ended.
+     */
     suspend fun finishClosing(): Int = owner.ownership.exclusive {
         lock.withLock {
             var finished = 0
             for (session in SessionStore.sessions(context)) {
-                val storage = SessionStore.open(context, session)
-                if (storage.closing()) {
-                    if (ended(session, storage, null) == SessionClose.Closed) finished++
+                try {
+                    val entry = keptLocked(session) ?: continue
+                    if (session !in closing && !entry.storage.closing()) continue
+                    if (ended(session, entry) == SessionClose.Closed) finished++
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    report(FINISH, e)
                 }
             }
             SessionStore.eraseOrphanKeys(context)
@@ -117,21 +146,31 @@ internal class EvaluationSessions(private val context: Context, internal val own
         }
     }
 
-    // The close's order after the mark: the folder's steps, then the database and keys, only when the steps are done.
-    private suspend fun ended(session: String, storage: SessionStore, folder: SessionFolder?): SessionClose {
-        if (!storage.closing()) storage.markClosing()
-        val steps = (folder ?: SessionFolder(session, storage, CustomizationStore(CustomizationContext.Evaluation(session), RoomCustomizationRows(storage.customizations), System::currentTimeMillis), context.contentResolver, owner)).end()
+    // The close's order after the mark: the folder's steps, then the database and keys, only when the steps are done. The
+    // session is kept as closing from here until its storage's close ended, also when a step throws.
+    private suspend fun ended(session: String, entry: Opened): SessionClose {
+        opened.remove(session)
+        closing[session] = entry
+        if (!entry.storage.closing()) entry.storage.markClosing()
+        val steps = entry.folder.end()
         if (steps is CleanupEnd.Skipped) return SessionClose.Partial(steps.steps)
-        storage.close()
+        entry.storage.close()
+        entry.folder.closed()
+        closing.remove(session)
         return SessionClose.Closed
     }
 
-    private suspend fun openLocked(session: String): Opened? {
+    private suspend fun openLocked(session: String): Opened? = keptLocked(session)?.takeIf { session in opened }
+
+    // The session's one kept instance: this registry's, or else its storage opened once from its file and kept as open or
+    // as closing, by its mark; null when its file is not there.
+    private suspend fun keptLocked(session: String): Opened? {
         opened[session]?.let { return it }
+        closing[session]?.let { return it }
         if (session !in SessionStore.sessions(context)) return null
-        val storage = SessionStore.open(context, session)
-        if (storage.closing()) return null
-        return opened(session, storage).also { opened[session] = it }
+        val entry = opened(session, SessionStore.open(context, session))
+        if (entry.storage.closing()) closing[session] = entry else opened[session] = entry
+        return entry
     }
 
     private fun opened(session: String, storage: SessionStore): Opened {
@@ -149,11 +188,14 @@ internal class EvaluationSessions(private val context: Context, internal val own
         ) { storage.settings.get(OVERRIDES) }
     }
 
-    override fun toString(): String = "EvaluationSessions(opened=${opened.size})"
+    override fun toString(): String = "EvaluationSessions(opened=${opened.size}, closing=${closing.size})"
 
     companion object {
         /** A session's safety overrides, in its own settings table only. */
         val OVERRIDES = SettingKey("evaluation-overrides", RoundOverrides.serializer(), RoundOverrides.NONE)
+
+        /** What [finishClosing] names when it reports a session's close that failed. */
+        const val FINISH = "An evaluation session's close at the start"
 
         private val random = SecureRandom()
 

@@ -31,7 +31,7 @@ class DebugKestrelApplication : KestrelApplication() {
         }
         // Plan 8C: the evaluation's sessions, before the restore resumes a held goal whose pin names one; a close that
         // stopped part-way is finished now (main spec 22.9.1).
-        val sessions = EvaluationSessions(this, OwnerFolderAccess(graph.folderOwnership) { OwnerFolderPrecondition.ownerRecord(graph.settings) })
+        val sessions = EvaluationSessions(this, OwnerFolderAccess(graph.folderOwnership) { OwnerFolderPrecondition.ownerRecord(graph.settings) }, graph::report)
         // Spec 22.4.2 (plan 8D): in a debug build, the owner's new folder must be disjoint from the open sessions' folders, from
         // every folder that a device test holds in its lease and from every folder that the shell is deleting (ShellReservations),
         // also when the process that made or deletes it died (review round 4, C1).

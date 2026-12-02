@@ -6,6 +6,7 @@ import dev.kestrel.app.KestrelApplication
 import dev.kestrel.app.debug.ShellReservations
 import dev.kestrel.app.debug.TestLease
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.SerializationException
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -95,20 +96,23 @@ class TestFoldersTest {
     }
 
     // Fix round after Task 9, B: a damaged lease neither stops Kestrel's start nor crashes it. Its recovery runs in the
-    // graph's scope, reports the failure by its class only, and keeps the lease byte for byte, so that the next test's
-    // start fails on it instead of taking it for none.
+    // graph's scope, reports the failure by its class (a serialization failure), and keeps the lease byte for byte, so that
+    // the next test's start fails on it instead of taking it for none.
     @Test
     fun aDamagedLeaseIsReportedAndKeptAndTheNextStartFailsOnIt() {
         val file = File(context.filesDir, "test-lease.json")
         val damaged = "{ not a lease".encodeToByteArray()
         file.writeBytes(damaged)
+        val reports = mutableListOf<Pair<String, Throwable>>()
         try {
-            val recovery = TestLease.recover(graph, context.filesDir, context.contentResolver)
+            val recovery = TestLease.recover(graph, context.filesDir, context.contentResolver) { what, error -> synchronized(reports) { reports += what to error } }
             runBlocking { recovery.join() }
 
             assertFalse(recovery.isCancelled)
+            assertEquals(listOf(TestLease.RECOVERY), synchronized(reports) { reports.map { it.first } })
+            assertTrue(synchronized(reports) { reports.single().second } is SerializationException)
             assertArrayEquals(damaged, file.readBytes())
-            assertThrows(Exception::class.java) { TestFolders(context).start() }
+            assertThrows(SerializationException::class.java) { TestFolders(context).start() }
         } finally {
             file.delete()
         }
