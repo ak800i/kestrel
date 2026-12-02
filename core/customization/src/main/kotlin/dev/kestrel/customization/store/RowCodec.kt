@@ -22,13 +22,21 @@ internal object RowCodec {
     }
 
     @Serializable
-    class ItemPayload(val path: String, val approved: String? = null, val previous: String? = null)
+    class ItemPayload(val path: String, val approved: String? = null, val previous: String? = null, val folder: ItemFolder? = null)
 
     @Serializable
     private class RevisionHeader(val fingerprint: String, val origin: Origin, val private: Boolean, val base: String? = null, val path: String)
 
     @Serializable
-    private class CandidateHeader(val fingerprint: String, val origin: Origin, val base: String? = null, val path: String, val gate: GateResult)
+    private class CandidateHeader(
+        val fingerprint: String,
+        val origin: Origin,
+        val base: String? = null,
+        val path: String,
+        val gate: GateResult,
+        val kind: CandidateKind = CandidateKind.CHANGE,
+        val source: String? = null,
+    )
 
     /**
      * A usage row's payloads, one type for each meaning, none with a default, so that a row of one kind is never read as
@@ -50,7 +58,7 @@ internal object RowCodec {
 
     class RevisionPart(val content: ByteArray, val fingerprint: String, val origin: Origin, val private: Boolean, val base: String?, val path: String)
 
-    class CandidatePart(val bytes: ByteArray, val fingerprint: String, val origin: Origin, val base: String?, val path: String, val gate: GateResult)
+    class CandidatePart(val bytes: ByteArray, val fingerprint: String, val origin: Origin, val base: String?, val path: String, val gate: GateResult, val kind: CandidateKind, val source: String?)
 
     fun itemPayload(payload: ItemPayload): ByteArray = json.encodeToString(ItemPayload.serializer(), payload).encodeToByteArray()
 
@@ -79,11 +87,20 @@ internal object RowCodec {
         decoding { json.decodeFromString(RevisionHeader.serializer(), header) }?.let { RevisionPart(content, it.fingerprint, it.origin, it.private, it.base, it.path) }
     }
 
-    fun candidatePayload(bytes: ByteArray, fingerprint: String, origin: Origin, base: String?, path: String, gate: GateResult): ByteArray =
-        frame(json.encodeToString(CandidateHeader.serializer(), CandidateHeader(fingerprint, origin, base, path, gate)), bytes)
+    fun candidatePayload(
+        bytes: ByteArray,
+        fingerprint: String,
+        origin: Origin,
+        base: String?,
+        path: String,
+        gate: GateResult,
+        kind: CandidateKind = CandidateKind.CHANGE,
+        source: String? = null,
+    ): ByteArray = frame(json.encodeToString(CandidateHeader.serializer(), CandidateHeader(fingerprint, origin, base, path, gate, kind, source)), bytes)
 
     fun candidate(bytes: ByteArray): CandidatePart? = unframe(bytes)?.let { (header, content) ->
-        decoding { json.decodeFromString(CandidateHeader.serializer(), header) }?.let { CandidatePart(content, it.fingerprint, it.origin, it.base, it.path, it.gate) }
+        decoding { json.decodeFromString(CandidateHeader.serializer(), header) }
+            ?.let { CandidatePart(content, it.fingerprint, it.origin, it.base, it.path, it.gate, it.kind, it.source) }
     }
 
     private fun <T> encode(serializer: KSerializer<T>, value: T): ByteArray = json.encodeToString(serializer, value).encodeToByteArray()

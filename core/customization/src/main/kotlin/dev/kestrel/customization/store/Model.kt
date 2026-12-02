@@ -43,12 +43,28 @@ sealed interface Origin {
     @SerialName("owner-editor")
     data object OwnerEditor : Origin
 
+    /** A file of Kestrel's folder that the scan read (plan 8D): a change, a new file, an edited copy or a deletion. */
+    @Serializable
+    @SerialName("folder")
+    data object Folder : Origin
+
     /** An import, by its number in this store and the name of the file or folder that the owner picked. */
     @Serializable
     @SerialName("import")
     data class Import(val number: Int, val name: String) : Origin {
         override fun toString(): String = "Import(number=$number, name=${name.length} chars)"
     }
+}
+
+/**
+ * What a candidate proposes (plan 8D): a [CHANGE] of an item or a new file, the [DELETION] of an item whose file left the
+ * folder, or an [INCOMPLETE_COPY] that Kestrel was writing when the write went wrong; each is its fixed word.
+ */
+@Serializable
+enum class CandidateKind {
+    @SerialName("change") CHANGE,
+    @SerialName("deletion") DELETION,
+    @SerialName("incomplete-copy") INCOMPLETE_COPY,
 }
 
 /** One customization (spec 22.3.1): its stable [id], whose [path] may change, and its approved and previous revisions. */
@@ -60,8 +76,9 @@ class Item(
     val path: String,
     val approved: String?,
     val previous: String?,
+    val folder: ItemFolder? = null,
 ) {
-    override fun toString(): String = "Item(kind=$kind, state=$state, approved=${approved != null}, previous=${previous != null})"
+    override fun toString(): String = "Item(kind=$kind, state=$state, approved=${approved != null}, previous=${previous != null}, folder=${folder != null})"
 }
 
 /** One immutable version of an item (spec 22.3.1). toString prints only sizes and kinds. */
@@ -96,8 +113,12 @@ class Candidate(
     val base: String?,
     val path: String,
     val gate: GateResult,
+    /** What it proposes. */
+    val kind: CandidateKind = CandidateKind.CHANGE,
+    /** The folder's file that it was read from, when that is not [path], such as a published copy that the owner edited. */
+    val source: String? = null,
 ) {
-    override fun toString(): String = "Candidate(bytes=${bytes.size}, origin=$origin, gate=$gate, new=${item == null})"
+    override fun toString(): String = "Candidate(bytes=${bytes.size}, origin=$origin, gate=$gate, kind=$kind, new=${item == null})"
 }
 
 /** A revision's or candidate's fingerprint: SHA-256, in lower-case hexadecimal (spec 22.3.1). */

@@ -34,6 +34,9 @@ class CustomizationStore(
     private val newId: () -> String = Ids::random,
     private val gate: WriteGate = WriteGate(),
 ) {
+    /** The folder's transactions (plan 8D), over the same rows. */
+    val folder: FolderOperations = FolderOperations(rows, clock, newId, gate)
+
     suspend fun view(): StoreView = rows.read { tables ->
         val read = Decoded(tables)
         val items = read.active().map { item ->
@@ -74,7 +77,7 @@ class CustomizationStore(
             diff = text?.let { LineDiff.of(base?.let { b -> text(b.content) }, it) }.orEmpty(),
             notices = Notices.of(text.orEmpty(), candidate.gate),
             read = InstructionsFormat.read(path, candidate.bytes),
-            fits = fits(read, path, candidate.bytes, item?.id),
+            fits = candidate.kind == CandidateKind.DELETION || fits(read, path, candidate.bytes, item?.id),
             ref = CandidateRef(candidate.id, candidate.path, candidate.fingerprint, base?.id),
         )
     }
@@ -139,7 +142,8 @@ class CustomizationStore(
     suspend fun ignore(ref: CandidateRef): Boolean = rows.write { tables ->
         val read = Decoded(tables)
         val candidate = shown(read, ref) ?: return@write false
-        read.ignore(itemOf(read, candidate), candidate.path, candidate.fingerprint)
+        // A deletion's "Ignore this version" keeps the item and records no version (plan 8D).
+        if (candidate.kind != CandidateKind.DELETION) read.ignore(itemOf(read, candidate), candidate.path, candidate.fingerprint)
         tables.deleteCandidate(candidate.id)
         true
     }
@@ -182,13 +186,14 @@ class CustomizationStore(
 
     /**
      * Deletes item [item] (spec 22.3.8 and 22.4.5) when its approved revision is still [approved]: it leaves every list
-     * at once, with its pending candidates; its revisions stay until the command that may have pinned them ends.
+     * at once, with its pending candidates; its revisions stay until the command that may have pinned them ends. The
+     * folder's bytes for it, [folderFingerprints] that the last scan read at its path and every version that Kestrel wrote
+     * for it, are kept as ignored versions of its path, so that the next scan does not offer them back.
      */
-    suspend fun delete(item: String, approved: String?): Boolean = rows.write { tables ->
+    suspend fun delete(item: String, approved: String?, folderFingerprints: Set<String> = emptySet()): Boolean = rows.write { tables ->
         val read = Decoded(tables)
         val found = read.item(item)?.takeIf { it.state == ItemState.ACTIVE && it.approved == approved } ?: return@write false
-        read.candidates().filter { it.item == found.id }.forEach { tables.deleteCandidate(it.id) }
-        tables.putItem(read.itemRow(found, state = ItemState.DELETED, changed = clock()))
+        deleteIn(read, tables, found, folderFingerprints)
         true
     }
 
@@ -271,6 +276,11 @@ class CustomizationStore(
         val item = itemOf(read, candidate)
         if (candidate.item != null && item == null) return ChangeResult.Changed
         if (item?.approved != ref.base) return ChangeResult.Changed
+        if (candidate.kind == CandidateKind.DELETION) {
+            if (item == null) return ChangeResult.Changed
+            deleteIn(read, tables, item, emptySet())
+            return ChangeResult.Deleted(item.id)
+        }
         val path = item?.path ?: candidate.path
         admits(read, item, path, candidate.bytes)?.let { return it }
         tables.deleteCandidate(candidate.id)
@@ -307,6 +317,14 @@ class CustomizationStore(
         return ChangeResult.Done(itemId, revision)
     }
 
+    // The one rule of deleting an item, the owner's and an approved deletion in the folder: its candidates go, its folder's
+    // bytes and Kestrel's own versions become ignored versions of its path, and it is marked deleted.
+    private fun deleteIn(read: Decoded, tables: CustomizationTables, item: Item, folderFingerprints: Set<String>) {
+        read.candidates().filter { it.item == item.id }.forEach { tables.deleteCandidate(it.id) }
+        (folderFingerprints + item.folder?.kestrels().orEmpty()).forEach { read.ignore(null, item.path, it) }
+        tables.putItem(read.itemRow(read.item(item.id) ?: item, state = ItemState.DELETED, changed = clock()))
+    }
+
     // The item that a candidate belongs to now: its own, or for a new file the active item that took its path meanwhile.
     private fun itemOf(read: Decoded, candidate: Candidate): Item? =
         if (candidate.item != null) read.item(candidate.item)?.takeIf { it.state == ItemState.ACTIVE } else read.activeAt(candidate.path)
@@ -326,7 +344,7 @@ class CustomizationStore(
     private fun summary(candidate: Candidate) =
         CandidateSummary(
             candidate.id, candidate.item, candidate.path, candidate.origin, candidate.importId, candidate.gate, candidate.createdMillis,
-            candidate.fingerprint, candidate.base,
+            candidate.fingerprint, candidate.base, candidate.kind, candidate.source,
         )
 
     private fun text(bytes: ByteArray): String? = (TextFile.read(bytes) as? TextRead.Text)?.text
@@ -414,7 +432,7 @@ internal class Decoded(private val tables: CustomizationTables) {
         }
     }
 
-    /** [item]'s row with the changes given; its kind and its path's payload stay. */
+    /** [item]'s row with the changes given; its kind, and its folder's record unless [folder] replaces it, stay. */
     fun itemRow(
         item: Item,
         path: String = item.path,
@@ -422,14 +440,15 @@ internal class Decoded(private val tables: CustomizationTables) {
         previous: String? = item.previous,
         state: ItemState = item.state,
         changed: Long = item.changedMillis,
-    ) = ItemRow(item.id, item.kind.wire, state.wire, changed, RowCodec.itemPayload(RowCodec.ItemPayload(path, approved, previous)))
+        folder: ItemFolder? = item.folder,
+    ) = ItemRow(item.id, item.kind.wire, state.wire, changed, RowCodec.itemPayload(RowCodec.ItemPayload(path, approved, previous, folder)))
 
     private fun item(row: ItemRow): Item? {
         val payload = row.payload?.let(RowCodec::item)
         val kind = ItemKind.of(row.kind)
         val state = ItemState.of(row.state)
         if (payload == null || kind == null || state == null) return null.also { unreadable++ }
-        return Item(row.id, kind, state, row.changedMillis, payload.path, payload.approved, payload.previous)
+        return Item(row.id, kind, state, row.changedMillis, payload.path, payload.approved, payload.previous, payload.folder)
     }
 
     private fun revision(row: RevisionRow): Revision? {
@@ -439,6 +458,6 @@ internal class Decoded(private val tables: CustomizationTables) {
 
     private fun candidate(row: CandidateRow): Candidate? {
         val part = row.payload?.let(RowCodec::candidate) ?: return null.also { unreadable++ }
-        return Candidate(row.id, row.item, row.importId, row.createdMillis, part.bytes, part.fingerprint, part.origin, part.base, part.path, part.gate)
+        return Candidate(row.id, row.item, row.importId, row.createdMillis, part.bytes, part.fingerprint, part.origin, part.base, part.path, part.gate, part.kind, part.source)
     }
 }

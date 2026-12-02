@@ -47,6 +47,7 @@ internal object CustomizationTexts {
 
     fun change(result: ChangeResult): String? = when (result) {
         is ChangeResult.Done -> null
+        is ChangeResult.Deleted -> null
         ChangeResult.Changed -> CHANGED
         ChangeResult.DoesNotFit -> DOES_NOT_FIT
         ChangeResult.PathTaken -> PATH_TAKEN
@@ -128,6 +129,7 @@ internal object CustomizationTexts {
     /** A group of the review (spec 22.3.4): one per import, by the name of the pick. */
     fun group(origin: Origin, count: Int): String = when (origin) {
         is Origin.Import -> "Imported from ${origin.name}, ${files(count)}"
+        Origin.Folder -> "Changed in the folder, ${files(count)}"
         Origin.Kestrel, Origin.OwnerEditor -> "Other, ${files(count)}"
     }
 

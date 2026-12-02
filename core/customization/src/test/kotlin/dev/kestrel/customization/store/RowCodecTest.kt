@@ -6,6 +6,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.nio.ByteBuffer
 
 /** The rows' payloads (main spec 22.3.2; plan 8C): fixed words for every kind, and an unknown frame read as none. */
 class RowCodecTest {
@@ -50,5 +51,22 @@ class RowCodecTest {
         assertNull(RowCodec.pins(imports))
         assertNull(RowCodec.imports(newPaths))
         assertNull(RowCodec.newPaths(ignored))
+    }
+
+    // Plan 8D: a row that plan 8C stored, without a candidate's kind or an item's folder, reads as a change without a folder.
+    @Test
+    fun aRowOfPlan8CReadsAsAChangeWithoutAFolder() {
+        val header = """{"fingerprint":"f","origin":{"type":"import","number":1,"name":"a.zip"},"base":null,"path":"instructions/x.instructions.md","gate":{"type":"passes"}}"""
+            .encodeToByteArray()
+        val frame = ByteBuffer.allocate(5 + header.size + 2).put(1).putInt(header.size).put(header).put("ab".encodeToByteArray()).array()
+
+        val candidate = RowCodec.candidate(frame)!!
+        val item = RowCodec.item("""{"path":"instructions/x.instructions.md","approved":"r1"}""".encodeToByteArray())!!
+
+        assertEquals(CandidateKind.CHANGE, candidate.kind)
+        assertNull(candidate.source)
+        assertEquals(GateResult.Passes, candidate.gate)
+        assertNull(item.folder)
+        assertEquals("r1", item.approved)
     }
 }

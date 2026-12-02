@@ -319,6 +319,8 @@ internal class CustomizationsModel(
         refresh()
         when (result) {
             is ChangeResult.Done -> done(result)
+            // An approved deletion in the folder (plan 8D): the item is gone, so the screen returns to its list.
+            is ChangeResult.Deleted -> close()
             else -> {
                 again()
                 say(CustomizationTexts.change(result))

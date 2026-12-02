@@ -37,10 +37,12 @@ data class CandidateSummary(
     val createdMillis: Long,
     val fingerprint: String,
     val base: String?,
+    val kind: CandidateKind = CandidateKind.CHANGE,
+    val source: String? = null,
 ) {
     val ref: CandidateRef get() = CandidateRef(id, path, fingerprint, base)
 
-    override fun toString(): String = "CandidateSummary(origin=$origin, gate=$gate, new=${item == null})"
+    override fun toString(): String = "CandidateSummary(origin=$origin, gate=$gate, kind=$kind, new=${item == null})"
 }
 
 /** An item's approved and previous revisions, and its approved text when it is text, for the screen and the editor. */
@@ -129,6 +131,9 @@ sealed interface ChangeResult {
     /** Item [item]'s approved revision is now [revision]. */
     data class Done(val item: String, val revision: String) : ChangeResult
 
+    /** A deletion in the folder was approved (plan 8D): item [item] is deleted in the store. */
+    data class Deleted(val item: String) : ChangeResult
+
     /** What the screen showed no longer holds: "This file changed while you looked at it. Review it again." */
     data object Changed : ChangeResult
 
@@ -141,3 +146,6 @@ sealed interface ChangeResult {
     /** A path that is no instructions file's. */
     data object BadPath : ChangeResult
 }
+
+/** What a scan's staging did (plan 8D): how many findings became candidates, and how many needed nothing. */
+data class FolderStaged(val staged: Int, val skipped: Int)
