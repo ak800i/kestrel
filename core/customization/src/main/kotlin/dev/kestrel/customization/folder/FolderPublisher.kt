@@ -96,15 +96,35 @@ class FolderPublisher(private val port: FolderPort, private val operations: Fold
         return Write.FAILED
     }
 
-    // Kestrel's README (spec 22.4.4), created only when the folder has none; never written again.
-    private suspend fun readme(): Boolean = try {
-        val created = port.create(Layout.README, MARKDOWN)
-        port.write(created, FolderReadme.TEXT.encodeToByteArray())
-        true
-    } catch (e: FolderFailure) {
-        throw e
-    } catch (e: IOException) {
-        false
+    // Kestrel's README (spec 22.4.4), created only when the folder has none, and read back as an item's write is. One whose
+    // write failed or that holds other bytes is deleted, as a document that this publish made and that holds nothing of
+    // the owner's, so that the folder has no README and the next publish writes it again (Task 6's review, M1).
+    private suspend fun readme(): Boolean {
+        val bytes = FolderReadme.TEXT.encodeToByteArray()
+        val created = try {
+            port.create(Layout.README, MARKDOWN)
+        } catch (e: FolderFailure) {
+            throw e
+        } catch (e: IOException) {
+            return false
+        }
+        val whole = try {
+            port.write(created, bytes)
+            (port.read(created.id, Limits.forPath(created.path)) as? DocumentBytes.Whole)?.bytes?.contentEquals(bytes) == true
+        } catch (e: FolderFailure) {
+            throw e
+        } catch (e: IOException) {
+            false
+        }
+        if (whole) return true
+        try {
+            port.deleteCreated(created)
+        } catch (e: FolderFailure) {
+            throw e
+        } catch (e: IOException) {
+            // A README that stays is Kestrel's own file at the root: the next scan finds it, and nothing stages it.
+        }
+        return false
     }
 
     private fun mimeOf(path: String): String = when {

@@ -322,8 +322,9 @@ class CustomizationStore(
     // holds for it ([Decoded.held]) and the folder's bytes that the caller read become ignored versions of its path (spec
     // 22.4.3); then its candidates go, and it is marked deleted.
     private fun deleteIn(read: Decoded, tables: CustomizationTables, item: Item, folderFingerprints: Set<String>) {
-        val held = read.held(item) + folderFingerprints
-        read.candidates().filter { it.item == item.id }.forEach { tables.deleteCandidate(it.id) }
+        val candidates = read.candidates()
+        val held = read.held(item, candidates) + folderFingerprints
+        candidates.filter { it.item == item.id }.forEach { tables.deleteCandidate(it.id) }
         held.forEach { read.ignore(null, item.path, it) }
         tables.putItem(read.itemRow(read.item(item.id) ?: item, state = ItemState.DELETED, changed = clock()))
     }
@@ -392,10 +393,11 @@ internal class Decoded(private val tables: CustomizationTables) {
      * The one rule of every version that the store holds for [item] (spec 22.4.3), which a deletion and "Delete all
      * customizations" keep as ignored versions of its path: the versions ignored for it, the bytes of the folder's
      * candidates that go with it, and every version that Kestrel wrote for it into a folder. A deletion's empty bytes are
-     * no version of the file, as its "Ignore this version" records none.
+     * no version of the file, as its "Ignore this version" records none. [candidates] are the transaction's, which the
+     * caller reads once for every item that it asks about.
      */
-    fun held(item: Item): Set<String> {
-        val folderVersions = candidates().filter { it.item == item.id && it.origin == Origin.Folder && it.kind != CandidateKind.DELETION }.map { it.fingerprint }
+    fun held(item: Item, candidates: List<Candidate>): Set<String> {
+        val folderVersions = candidates.filter { it.item == item.id && it.origin == Origin.Folder && it.kind != CandidateKind.DELETION }.map { it.fingerprint }
         return ignored(item, item.path) + folderVersions + item.folder?.kestrels().orEmpty()
     }
 

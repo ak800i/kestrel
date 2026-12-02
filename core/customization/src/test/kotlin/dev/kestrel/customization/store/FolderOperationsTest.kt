@@ -167,6 +167,24 @@ class FolderOperationsTest {
         }
     }
 
+    // Task 6's review, I1: a snapshot, which every sync and the folder's status read, reads the candidates once, whatever
+    // the number of items; each candidate costs a decryption in the app. The versions that the store holds for each item,
+    // which only Delete all's manifest needs, are read apart, with the candidates read once too.
+    @Test
+    fun aSnapshotReadsTheCandidatesOnce() = runTest {
+        val travel = approvedItem(TRAVEL, "One.\n")
+        approvedItem(OTHER, "---\ndescription: x\n---\nTwo.\n")
+        folder.apply(FOLDER, listOf(changed(TRAVEL, "Three.\n")), emptyList())
+        val before = rows.candidateReads
+
+        folder.snapshot(FOLDER)
+        val bySnapshot = rows.candidateReads - before
+        val held = folder.held()
+
+        assertEquals(1 to 2, bySnapshot to rows.candidateReads - before)
+        assertEquals(setOf(Fingerprint.of("Three.\n".encodeToByteArray())), held[travel.item])
+    }
+
     // Spec 22.4.5: a document at the item's path is the item's file once written; its bytes stay Kestrel's own.
     @Test
     fun aNewDocumentAtThePathIsTheItemsFileOnceWritten() = runTest {

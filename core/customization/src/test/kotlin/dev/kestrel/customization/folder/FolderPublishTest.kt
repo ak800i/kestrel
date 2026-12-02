@@ -84,6 +84,36 @@ class FolderPublishTest {
         assertEquals(listOf(Layout.README, A).sorted(), folder.paths().sorted())
     }
 
+    // Spec 22.4.4 (Task 6's review, M1): Kestrel's README is read back like an item's write; one whose write failed or
+    // stored other bytes is deleted, as a document that Kestrel made in this publish, so the next sync writes it whole.
+    @Test
+    fun aReadmeWhoseWriteFailsIsDeletedAndTheNextSyncWritesIt() = runTest {
+        folder.failWrite = true
+
+        val first = sync.sync()
+        val afterFirst = folder.paths()
+        folder.failWrite = false
+        sync.sync()
+
+        assertEquals(1, first.failed)
+        assertEquals(emptyList<String>(), afterFirst)
+        assertEquals(FolderReadme.TEXT, folder.text(Layout.README))
+    }
+
+    @Test
+    fun aReadmeThatHoldsOtherBytesIsDeletedAndTheNextSyncWritesIt() = runTest {
+        folder.cutWrite = true
+
+        val first = sync.sync()
+        val afterFirst = folder.paths()
+        folder.cutWrite = false
+        sync.sync()
+
+        assertEquals(1, first.failed)
+        assertEquals(emptyList<String>(), afterFirst)
+        assertEquals(FolderReadme.TEXT, folder.text(Layout.README))
+    }
+
     // Spec 22.4.5: at most one outstanding copy per item; once it is gone, the newest approved revision is published.
     @Test
     fun anItemHasAtMostOneOutstandingCopy() = runTest {

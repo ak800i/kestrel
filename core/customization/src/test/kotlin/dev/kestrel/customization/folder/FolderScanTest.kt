@@ -274,6 +274,23 @@ class FolderScanTest {
         assertEquals(Present.TooLarge(folder.idOf(BIG)!!), result.present[BIG])
     }
 
+    // Spec 22.4.5 (the controller's decision on Task 5's review): Kestrel's own bytes always fit their limit, so a document at
+    // an unfinished write's target that is too large is not Kestrel's write: the write ends, and the file is too large.
+    @Test
+    fun anUnfinishedWritesDocumentThatIsTooLargeEndsTheWrite() = runTest {
+        val text = onDemand("a", "One.")
+        val a = item(A, text)
+        val copy = Layout.copyPath(A)
+        store.folder.startWrite(record.id, a.item, a.revision, fp(text), PublishTarget.COPY)
+        folder.put(copy, "x".repeat(Limits.FILE + 1))
+
+        scan()
+
+        assertNull(store.folder.snapshot(record.id).item(a.item)!!.record!!.document)
+        assertEquals(listOf(copy to NotUsedKind.TOO_LARGE), cursor.notUsed.map { it.path to it.kind })
+        assertEquals(emptyList<CandidateSummary>(), pending())
+    }
+
     // Spec 22.4.3: a scan can be cancelled at any read and leaves nothing behind.
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test

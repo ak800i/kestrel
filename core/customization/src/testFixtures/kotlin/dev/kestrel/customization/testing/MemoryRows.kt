@@ -13,6 +13,7 @@ import kotlinx.coroutines.sync.withLock
  * The store's rows in memory, for the JVM tests (plan 8C): each write works on a copy and commits it only when its block
  * returns, as a transaction does; deleting an item deletes its revisions and candidates, as the foreign keys do.
  * [damage] makes a row fail its check, and [erased] says that "Delete all customizations" erased the key.
+ * [candidateReads] counts the reads of the candidates' table, each of which decrypts every candidate in the app.
  */
 class MemoryRows : CustomizationRows {
     private class State(
@@ -28,6 +29,10 @@ class MemoryRows : CustomizationRows {
     private var state = State()
 
     var erased = false
+        private set
+
+    /** How many times a transaction read the candidates' table. */
+    var candidateReads = 0
         private set
 
     /** How many rows the four tables hold. */
@@ -57,7 +62,7 @@ class MemoryRows : CustomizationRows {
         true
     }
 
-    private class Tables(private val s: State, private val writable: Boolean) : CustomizationTables {
+    private inner class Tables(private val s: State, private val writable: Boolean) : CustomizationTables {
         private fun writing() = check(writable) { "A read transaction writes nothing" }
 
         override fun items(): List<ItemRow> = s.items.values.toList()
@@ -91,7 +96,10 @@ class MemoryRows : CustomizationRows {
             s.revisions.remove(id)
         }
 
-        override fun candidates(): List<CandidateRow> = s.candidates.values.toList()
+        override fun candidates(): List<CandidateRow> {
+            candidateReads++
+            return s.candidates.values.toList()
+        }
 
         override fun candidate(id: String): CandidateRow? = s.candidates[id]
 

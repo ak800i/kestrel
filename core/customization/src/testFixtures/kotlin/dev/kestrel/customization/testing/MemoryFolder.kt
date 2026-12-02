@@ -14,7 +14,7 @@ import java.io.IOException
 /**
  * A document provider's folder in memory, for the JVM tests (plan 8D). The owner's side changes it as a file manager
  * would ([put], [delete], [move]); Kestrel's side is the [FolderPort], which keeps its rules: [create] gives a taken
- * name the provider's " (1)", [write] takes only this folder's new documents, once, and [deleteProbe] only its probes.
+ * name the provider's " (1)", [write] takes only this folder's new documents, once, and [deleteCreated] only deletes them.
  * The seams make a test's race or failure happen at a known point:
  * - [metadata]: false makes every listing report no size and no time;
  * - [failure]: the failure of the root's query and every listing;
@@ -22,6 +22,7 @@ import java.io.IOException
  * - [onRead]: runs before each read with its path, and may suspend, so that a test cancels a scan half-way;
  * - [onCreate]: runs after each create with its path, so that a test changes a file while Kestrel publishes beside it;
  * - [cutWrite]: a write that stores only the first half of its bytes, as a write that went wrong;
+ * - [failWrite]: a write that fails with an [IOException] and stores nothing;
  * - [endAfterCreate]: a create that throws right after the document is made, as a process that ended there.
  * Each change of a file gives it the next time of a counter, so that a changed file has a new time.
  */
@@ -32,7 +33,6 @@ class MemoryFolder(var canCreate: Boolean = true) : FolderPort {
     private val folders = sortedSetOf<String>()
     private val written = mutableSetOf<String>()
     private val made = mutableSetOf<String>()
-    private val probes = mutableSetOf<String>()
     private var next = 0
     private var time = 0L
 
@@ -42,6 +42,7 @@ class MemoryFolder(var canCreate: Boolean = true) : FolderPort {
     var onRead: suspend (String) -> Unit = {}
     var onCreate: (String) -> Unit = {}
     var cutWrite = false
+    var failWrite = false
     var endAfterCreate = false
 
     /** How many reads this folder answered. */
@@ -140,6 +141,7 @@ class MemoryFolder(var canCreate: Boolean = true) : FolderPort {
         check(created.id in made) { "Only a document that this folder made is written" }
         check(written.add(created.id)) { "A new document is written once" }
         val document = files.values.firstOrNull { it.id == created.id } ?: throw IOException("The document is gone")
+        if (failWrite) throw IOException("The provider refused the write")
         document.bytes = if (cutWrite) bytes.copyOf(bytes.size / 2) else bytes.copyOf()
         document.time = ++time
     }
@@ -147,13 +149,12 @@ class MemoryFolder(var canCreate: Boolean = true) : FolderPort {
     override suspend fun createProbe(bytes: ByteArray): Probe {
         val created = create(".kestrel-probe-${next + 1}.tmp", "application/octet-stream")
         write(created, bytes)
-        probes += created.id
-        return Probe(created.id, bytes)
+        return Probe(created, bytes)
     }
 
-    override suspend fun deleteProbe(probe: Probe): Boolean {
-        check(probe.id in probes) { "Only a probe that this folder made is deleted" }
-        return files.entries.removeIf { it.value.id == probe.id }
+    override suspend fun deleteCreated(created: Created): Boolean {
+        check(created.id in made) { "Only a document that this folder made is deleted" }
+        return files.entries.removeIf { it.value.id == created.id }
     }
 
     private fun addFolders(path: String) {

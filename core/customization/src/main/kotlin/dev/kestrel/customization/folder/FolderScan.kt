@@ -128,12 +128,15 @@ class FolderScan(private val port: FolderPort) {
                 else -> Unit
             }
         }
-        val judged = Judgement(snapshot, old, owned, unfinished, ignored.associateBy { it.id })
+        // Task 5's review, M1, and the controller's decision on it: an unfinished write's document whose read failed keeps
+        // the write open and stays out of the cursor, so that the next scan meets it as new at the write's target again,
+        // reads it, and settles the write. Kestrel's own bytes always fit their limit, so a document that is too large is
+        // not Kestrel's write: the write ends, and the file is judged as any other file at its path.
+        val unread = unfinished.filterKeys { outcomes[it] == ReadOutcome.FAILED }
+        val judged = Judgement(snapshot, old, owned, unfinished, unread.values.map { it.id }.toSet(), ignored.associateBy { it.id })
         files.forEach { file -> read[file.path]?.let { judged.file(file, it) } }
         judged.ends(listed.map { it.entry.id }.toSet(), files.map { it.path }.toSet())
-        // Task 5's review, M1: an unfinished write's document that this scan did not read whole stays out of the cursor, so
-        // that the next scan meets it as new at the write's target again, reads it, and settles the write.
-        val kept = seen.filterKeys { it !in unfinished || it in read }
+        val kept = seen.filterKeys { it !in unread }
         val cursor = ScanCursor(record.id, kept, rotation.lastOrNull()?.path ?: old.rotation, notUsed.distinct().sortedBy { it.path }, discovery.left, number)
         return ScanResult(
             judged.findings, judged.documents, cursor, seen.mapValues { (_, file) -> Present.of(file) },
@@ -281,6 +284,7 @@ class FolderScan(private val port: FolderPort) {
         private val old: ScanCursor,
         private val owned: Map<String, FolderItem>,
         private val unfinished: Map<String, FolderItem>,
+        private val waiting: Set<String>,
         private val ignored: Map<String, IgnoredDocument>,
     ) {
         val findings = mutableListOf<FolderFinding>()
@@ -317,11 +321,10 @@ class FolderScan(private val port: FolderPort) {
         }
 
         // Every item's record that this scan did not settle: a recorded document that is gone is released; a write whose
-        // document never appeared is abandoned, but not one whose new document this scan found and could not read whole
-        // (Task 5's review, M1): the next scan reads it and settles it. Then each item whose file held its approved content
-        // and is gone is a deletion.
+        // document never appeared, or is too large to be Kestrel's, is abandoned, but not one whose new document this scan
+        // found and could not read ([waiting]; Task 5's review, M1): the next scan reads it and settles it. Then each item
+        // whose file held its approved content and is gone is a deletion.
         fun ends(listedIds: Set<String>, paths: Set<String>) {
-            val waiting = unfinished.values.map { it.id }.toSet()
             for (item in snapshot.items) {
                 val document = item.record?.document ?: continue
                 if (item.id in settled || item.id in waiting || (document.id != null && document.id in listedIds)) continue

@@ -87,7 +87,7 @@ class FolderSync(
      * that no scan or publish runs between the capture and the ignored versions. In order: the ignore manifest (every
      * fingerprint of the folder's item and copy files by the path that a scan stages them at, read now, joined with every
      * fingerprint of each item's documents, every version that the store holds for each item by the rule of a deletion
-     * ([FolderItem.held]) and its approved one, and every one of those documents by its id) is written into
+     * (`FolderOperations.held`) and its approved one, and every one of those documents by its id) is written into
      * the folder's setting, which lives outside the erased key; then [erase] runs; then the manifest is installed (the paths'
      * fingerprints as ignored versions under the new key, the documents as the setting's ignored documents) and cleared, and
      * the cursor starts again. When the folder cannot be read, the manifest holds what Kestrel knows, and a file that it
@@ -110,6 +110,7 @@ class FolderSync(
     internal suspend fun manifest(record: FolderRecord): DeleteManifest {
         val byPath = mutableMapOf<String, MutableSet<String>>()
         val snapshot = store.folder.snapshot(record.id)
+        val held = store.folder.held()
         val read = try {
             FolderScan(open(record)).fingerprints(snapshot)
         } catch (e: IOException) {
@@ -121,7 +122,7 @@ class FolderSync(
         for (item in snapshot.items) {
             val owned = documentsOf(item, cursor)
             documents += owned
-            byPath.getOrPut(item.path) { mutableSetOf() } += owned.flatMap { it.fingerprints } + item.held + item.known
+            byPath.getOrPut(item.path) { mutableSetOf() } += owned.flatMap { it.fingerprints } + held[item.id].orEmpty() + item.known
         }
         return DeleteManifest(byPath.mapValues { it.value.sorted() }, merged(emptyList(), documents))
     }
