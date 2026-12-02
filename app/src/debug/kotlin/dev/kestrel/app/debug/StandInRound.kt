@@ -20,7 +20,6 @@ import dev.kestrel.agent.tools.Tools
 import dev.kestrel.app.agent.AgentTexts
 import dev.kestrel.app.customization.RoundCustomizations
 import dev.kestrel.app.settings.AdvancedSettings
-import dev.kestrel.conversation.ConversationTexts
 import dev.kestrel.conversation.goal.GoalEnvironment
 import dev.kestrel.conversation.goal.RoundGuidance
 import dev.kestrel.conversation.goal.RoundSetup
@@ -44,16 +43,18 @@ import kotlinx.coroutines.flow.emptyFlow
  * Continue or Cancel, or its 3 minutes), so that a check can answer a hand-over's card (plan 7F's Task 14, Step 8a); the
  * tap itself never runs, and after the owner's Continue the round finishes as without it.
  *
- * Its rounds use Kestrel's defaults, datamarking's ([AdvancedSettings.DATAMARKING_DEFAULT]) included.
+ * Its rounds use Kestrel's defaults, datamarking's ([AdvancedSettings.DATAMARKING_DEFAULT]) included. It reads no
+ * customizations, so it pins nothing, but its round runs in the context that its start names, by [customizations]' rule
+ * for every round, and a session that is not open refuses it as it refuses a real one.
  */
-internal class StandInRound(private val seconds: Int, private val reply: String, private val handOver: Boolean = false) : GoalEnvironment {
+internal class StandInRound(
+    private val customizations: RoundCustomizations,
+    private val seconds: Int,
+    private val reply: String,
+    private val handOver: Boolean = false,
+) : GoalEnvironment {
     override suspend fun prepare(start: RoundStart): RoundSetup {
-        // It reads no customizations, so it pins nothing; its round runs in the context that its start names, as a real one.
-        val context = when (val guidance = start.guidance) {
-            RoundGuidance.PinFirst -> RoundCustomizations.contextOf(start.options) ?: return RoundSetup.Refused(ConversationTexts.SESSION_ENDED, EndReason.KESTREL_ERROR)
-            is RoundGuidance.Pinned -> guidance.pin.context
-            is RoundGuidance.Routine -> guidance.context
-        }
+        val context = customizations.openContext(start.guidance, start.options) ?: return RoundCustomizations.SESSION_ENDED
         val paying = ScriptedModel.call(Tools.TAP, PAY, null, null, "reason" to PAYING, "category" to PAYMENTS)
         val finishing = ScriptedModel.call(Tools.FINISH, null, null, null, "summary" to SUMMARY, "evidence" to listOf(mapOf("target" to mapOf("label" to HOME))))
         val model = ScriptedModel(listOfNotNull(paying.takeIf { handOver }, finishing))

@@ -31,6 +31,7 @@ import dev.kestrel.customization.testing.MemoryRows
 import dev.kestrel.safety.AgentFreeApps
 import dev.kestrel.safety.Mode
 import dev.kestrel.safety.SafetySettings
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.emptyFlow
@@ -65,6 +66,14 @@ class RoundCustomizationsTest {
 
     // The store's open pins as they are stored; null before the store gave any pin.
     private suspend fun openPins(rows: MemoryRows): List<Byte>? = rows.read { it.usage(UsageIds.PINS)?.payload?.toList() }
+
+    // The stored open pins of a store that gave a pin and ended it: none, as the store writes that.
+    private suspend fun noOpenPins(): List<Byte> {
+        val rows = MemoryRows()
+        val store = CustomizationStore(CustomizationContext.Owner, rows, { 1_000L })
+        store.commandEnded(store.pin())
+        return openPins(rows)!!
+    }
 
     // A goal round's own preparation, as AppGoalEnvironment's: it takes the space's memory into the round's ports and
     // makes the round ready with the pin and the guidance that it is given.
@@ -196,6 +205,65 @@ class RoundCustomizationsTest {
         assertEquals(1, round.released)
     }
 
+    // Review m5 of the re-check of plan 8C's fix rounds: a first round whose pin was made but that cannot be made ready
+    // with it ends that pin, so that the store holds no open pin of it, and lets go of what its preparation started.
+    @Test
+    fun aFirstRoundThatCannotBeMadeReadyWithItsPinEndsThePinAndIsReleased() = runTest {
+        save(ownerStore, ALWAYS, "Answer in English.\n")
+        val customizations = customizations()
+        var released = 0
+        var pinned: GuidancePin? = null
+        val failing: suspend (CustomizationSpace) -> RoundCustomizations.Preparation = {
+            RoundCustomizations.Preparation.Pending({ released++ }) { pin, _ ->
+                pinned = pin
+                throw IllegalStateException("the round's ports")
+            }
+        }
+
+        val thrown = runCatching { customizations.goal(null, emptyMap(), failing) }.exceptionOrNull()
+        runCurrent()
+
+        assertTrue(thrown is IllegalStateException)
+        assertTrue(pinned!!.revisions.isNotEmpty())
+        assertEquals(1, released)
+        assertEquals(noOpenPins(), openPins(ownerRows))
+    }
+
+    // Review m5: a first round that is cancelled while the store writes its pin, which that write finishes, ends the pin
+    // that it made and lets go of what its preparation started.
+    @Test
+    fun aFirstRoundCancelledWhileItsPinIsWrittenEndsThePinAndIsReleased() = runTest {
+        save(ownerStore, ALWAYS, "Answer in English.\n")
+        val gate = CompletableDeferred<Unit>()
+        var writes = 0
+        val gated = object : CustomizationRows by ownerRows {
+            override suspend fun <T> write(block: (CustomizationTables) -> T): T {
+                writes++
+                gate.await()
+                return ownerRows.write(block)
+            }
+        }
+        val store = CustomizationStore(CustomizationContext.Owner, gated, { 1_000L })
+        val customizations = RoundCustomizations(CustomizationSpace(CustomizationContext.Owner, store, FakeMemory()) { RoundOverrides.NONE }, backgroundScope) { what, _ -> failures += what }
+        val round = Round()
+        var result: RoundSetup? = null
+        val cancelled = launch { result = customizations.goal(null, emptyMap(), round::pending) }
+        runCurrent()
+        assertEquals(1, writes)
+
+        cancelled.cancel()
+        runCurrent()
+        gate.complete(Unit)
+        runCurrent()
+
+        assertTrue(cancelled.isCancelled)
+        assertNull(result)
+        assertEquals(2, writes)
+        assertEquals(1, round.released)
+        assertEquals(noOpenPins(), openPins(ownerRows))
+        assertEquals(emptyList<String>(), failures)
+    }
+
     // Spec 22.9.1, review M1 of Task 9: "save that as" writes the memory of the saved goal's context, a session's too, and a
     // session that is not open refuses it; it never falls back to the owner's memory.
     @Test
@@ -212,6 +280,7 @@ class RoundCustomizationsTest {
         customizations.routine(CustomizationContext.Owner) { made(it) }
         assertSame(owner.memory, memory)
     }
+
     // Spec 22.9.1: Kestrel's own "remember" and "forget" write the memory of the context that their input names, and "save
     // that as" the memory of the saved goal's context; a session that is not open names none, so that such a request never
     // falls back to the owner's memory.

@@ -255,7 +255,7 @@ internal class SessionHooks(private val graph: AppGraph, private val context: Co
         VoiceHooks.install(graph)
         // --ez handover true: the round first hands the owner a payment step (plan 7F's Task 14, Step 8a).
         val handOver = extras.getBoolean(EXTRA_HANDOVER, false)
-        graph.goalEnvironment.standIn = StandInRound(seconds, reply, handOver)
+        graph.goalEnvironment.standIn = StandInRound(graph.roundCustomizations, seconds, reply, handOver)
         return StandInRound.answer(seconds, reply.length, handOver)
     }
 

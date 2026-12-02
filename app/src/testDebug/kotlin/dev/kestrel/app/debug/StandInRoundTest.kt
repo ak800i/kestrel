@@ -6,17 +6,26 @@ import dev.kestrel.agent.TaskReport
 import dev.kestrel.agent.TaskRequest
 import dev.kestrel.agent.goal.NoGoal
 import dev.kestrel.agent.goal.NoHistory
+import dev.kestrel.agent.guidance.CustomizationContext
 import dev.kestrel.agent.port.HandOverEnd
 import dev.kestrel.agent.port.ModelChoice
 import dev.kestrel.agent.port.ScreenAction
+import dev.kestrel.agent.testing.FakeMemory
 import dev.kestrel.agent.testing.FakeScreen
 import dev.kestrel.agent.testing.FakeOwner
+import dev.kestrel.app.customization.CustomizationSpace
+import dev.kestrel.app.customization.EvaluationSpaces
+import dev.kestrel.app.customization.RoundCustomizations
+import dev.kestrel.app.customization.RoundOverrides
 import dev.kestrel.app.settings.AdvancedSettings
 import dev.kestrel.conversation.goal.RoundGuidance
 import dev.kestrel.conversation.goal.RoundSetup
 import dev.kestrel.conversation.goal.RoundStart
+import dev.kestrel.customization.store.CustomizationStore
+import dev.kestrel.customization.testing.MemoryRows
 import dev.kestrel.safety.HandOverKind
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -31,7 +40,7 @@ class StandInRoundTest {
         // As long as the A71 session's story, far beyond what a model may give as its summary or a failure's reason.
         val reply = "Once upon a time a kestrel hovered over a quiet field. ".repeat(9).trimEnd().take(STORY)
         assertEquals(STORY, reply.length)
-        val standIn = StandInRound(seconds = 3, reply = reply)
+        val standIn = StandInRound(customizations(), seconds = 3, reply = reply)
 
         val setup = standIn.prepare(RoundStart(1, emptyMap(), FakeOwner(), NoGoal, NoHistory, ModelChoice.Auto, RoundGuidance.PinFirst)) as RoundSetup.Ready
         // Plan 6C's whole-plan review, Minor 2: its rounds mark untrusted text as Kestrel's default says.
@@ -51,7 +60,7 @@ class StandInRoundTest {
     // touches nothing on the phone, and after his Continue the round finishes with the reply as without it.
     @Test
     fun aStandInRoundWithAHandOverHandsTheOwnerAPaymentStepAndFinishesAfterHisContinue() = runTest {
-        val standIn = StandInRound(seconds = 2, reply = "Done.", handOver = true)
+        val standIn = StandInRound(customizations(), seconds = 2, reply = "Done.", handOver = true)
         val owner = FakeOwner().apply { handOverEnds += HandOverEnd.CONTINUED }
 
         val setup = standIn.prepare(RoundStart(1, emptyMap(), owner, NoGoal, NoHistory, ModelChoice.Auto, RoundGuidance.PinFirst)) as RoundSetup.Ready
@@ -62,6 +71,27 @@ class StandInRoundTest {
         assertEquals(EndReason.FINISHED, report!!.end)
         assertEquals(emptyList<ScreenAction>(), (setup.ports.screen as FakeScreen).actions)
         assertEquals("Done.", standIn.sentence(report!!))
+    }
+
+    // Review m7 of the re-check of plan 8C's fix rounds: the stand-in round takes its context by the rule of every round,
+    // so a session that is not open refuses it, for a command's first round and for "save that as" alike, and an open
+    // session's round runs in that session.
+    @Test
+    fun aStandInRoundOfASessionThatIsNotOpenIsRefusedAsARealOne() = runTest {
+        val customizations = customizations()
+        val standIn = StandInRound(customizations, seconds = 1, reply = "Done.")
+        val named = mapOf(RoundCustomizations.OPTION to SESSION)
+        fun start(guidance: RoundGuidance, options: Map<String, String> = emptyMap()) =
+            RoundStart(1, options, FakeOwner(), NoGoal, NoHistory, ModelChoice.Auto, guidance)
+
+        assertEquals(RoundCustomizations.SESSION_ENDED, standIn.prepare(start(RoundGuidance.PinFirst, named)))
+        assertEquals(RoundCustomizations.SESSION_ENDED, standIn.prepare(start(RoundGuidance.Routine(CustomizationContext.Evaluation(SESSION)))))
+        assertEquals(RoundCustomizations.SESSION_ENDED, standIn.prepare(start(RoundGuidance.PinFirst, mapOf(RoundCustomizations.OPTION to "../owner"))))
+        val session = CustomizationContext.Evaluation(SESSION)
+        customizations.evaluations = EvaluationSpaces { id -> space(session).takeIf { id == SESSION } }
+
+        assertEquals(session, (standIn.prepare(start(RoundGuidance.PinFirst, named)) as RoundSetup.Ready).context)
+        assertEquals(CustomizationContext.Owner, (standIn.prepare(start(RoundGuidance.PinFirst)) as RoundSetup.Ready).context)
     }
 
     // voice-task's answer names the payment step only when the round hands one over, and never the reply's words.
@@ -79,7 +109,13 @@ class StandInRoundTest {
         )
     }
 
+    private fun space(context: CustomizationContext) =
+        CustomizationSpace(context, CustomizationStore(context, MemoryRows(), { 0L }), FakeMemory()) { RoundOverrides.NONE }
+
+    private fun TestScope.customizations() = RoundCustomizations(space(CustomizationContext.Owner), backgroundScope) { _, _ -> }
+
     private companion object {
         const val STORY = 478
+        const val SESSION = "0123456789abcdef"
     }
 }

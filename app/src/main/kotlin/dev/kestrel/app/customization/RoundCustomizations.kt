@@ -7,6 +7,7 @@ import dev.kestrel.agent.guidance.GuidancePin
 import dev.kestrel.agent.guidance.GuidancePort
 import dev.kestrel.agent.port.MemoryStore
 import dev.kestrel.conversation.ConversationTexts
+import dev.kestrel.conversation.goal.RoundGuidance
 import dev.kestrel.conversation.goal.RoundSetup
 import dev.kestrel.customization.guidance.StoreGuidance
 import dev.kestrel.customization.store.CustomizationStore
@@ -15,6 +16,8 @@ import dev.kestrel.safety.Mode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -118,6 +121,8 @@ internal class RoundCustomizations(
         var made: GuidancePin? = null
         try {
             val roundPin = pin ?: firstPin(space).also { made = it }
+            // The pin's write is never cancelled half-way, so a cancellation that came during it ends the round here.
+            currentCoroutineContext().ensureActive()
             return pending.ready(roundPin, StoreGuidance(space.store, roundPin))
         } catch (e: Throwable) {
             made?.let(::ended)
@@ -129,6 +134,21 @@ internal class RoundCustomizations(
     /** "Save that as": [prepare] makes the round with the memory of [context], the saved goal's; a session that is not open refuses it. */
     suspend fun routine(context: CustomizationContext, prepare: suspend (MemoryStore) -> RoundSetup): RoundSetup =
         space(context)?.let { prepare(it.memory) } ?: SESSION_ENDED
+
+    /**
+     * The context that a round of [guidance] runs in, without a pin or a read: its pin's, the saved goal's for "save that
+     * as", or for a command's first round the one that [options] name; null when that is a session that is not open, or
+     * no context, which refuses the round with [SESSION_ENDED], as [goal] and [routine] refuse it. The debug build's
+     * stand-in round, which reads no customizations, takes its context by this rule.
+     */
+    suspend fun openContext(guidance: RoundGuidance, options: Map<String, String>): CustomizationContext? {
+        val context = when (guidance) {
+            RoundGuidance.PinFirst -> contextOf(options)
+            is RoundGuidance.Pinned -> guidance.pin.context
+            is RoundGuidance.Routine -> guidance.context
+        }
+        return context?.takeIf { space(it) != null }
+    }
 
     /** The memory of the context that [options] name, for Kestrel's own requests (spec 22.9.1); null for a session that is not open. */
     suspend fun memory(options: Map<String, String>): MemoryStore? = contextOf(options)?.let { space(it) }?.memory
@@ -169,7 +189,8 @@ internal class RoundCustomizations(
         /** The round's option that names an evaluation session (spec 22.9.1), which only the debug hooks set. */
         const val OPTION = "customizations"
 
-        private val SESSION_ENDED = RoundSetup.Refused(ConversationTexts.SESSION_ENDED, EndReason.KESTREL_ERROR)
+        /** A round whose session is not open, or that names no context, is refused with this. */
+        val SESSION_ENDED = RoundSetup.Refused(ConversationTexts.SESSION_ENDED, EndReason.KESTREL_ERROR)
 
         /**
          * The context that a command's [options] name: the owner's without [OPTION], else the session's; null for a value
