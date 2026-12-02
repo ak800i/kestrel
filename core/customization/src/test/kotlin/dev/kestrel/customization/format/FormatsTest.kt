@@ -66,6 +66,18 @@ class FormatsTest {
         assertEquals(3, broken.line)
     }
 
+    // Fenced.NotClosed: a text whose first fence no line closes has no front matter for any reader, so its body is the
+    // whole text, which the screen's rendered view shows, as Markdown reads a lone "---" as a thematic break.
+    @Test
+    fun aFrontMatterThatNoLineClosesLeavesTheWholeTextAsItsBody() {
+        val text = "---\n\n# Steps\n\nOpen the app.\n"
+
+        val read = FrontMatter.read(text) as FrontMatterRead.Refused
+
+        assertEquals(FrontMatterProblem.NOT_CLOSED, read.problem)
+        assertEquals(text, read.body)
+    }
+
     @Test
     fun theLayoutKnowsTheInstructionsFilesAndRefusesEveryOtherPathWithItsReason() {
         assertEquals(PathCheck.Instructions("kestrel-instructions"), Layout.check("instructions/kestrel-instructions.md"))

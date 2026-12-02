@@ -89,7 +89,7 @@ object FrontMatter {
     fun read(text: String): FrontMatterRead {
         val block = when (val fenced = fenced(text)) {
             Fenced.None -> return FrontMatterRead.None(text)
-            Fenced.NotClosed -> return FrontMatterRead.Refused(1, FrontMatterProblem.NOT_CLOSED, "")
+            Fenced.NotClosed -> return FrontMatterRead.Refused(1, FrontMatterProblem.NOT_CLOSED, text)
             is Fenced.Block -> fenced
         }
         val body = block.body
