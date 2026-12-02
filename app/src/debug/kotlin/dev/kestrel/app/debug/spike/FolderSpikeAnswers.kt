@@ -106,9 +106,12 @@ internal class SpikePicks(
         read().getValue(label).outcome
     }
 
-    /** Releases with [release] the trees that the records name, which counts what it released, and then forgets every record. */
+    /**
+     * Releases with [release] the trees that the records name, each once also when two labels picked it, which counts what
+     * it released, and then forgets every record.
+     */
     suspend fun forget(release: suspend (List<String>) -> Int): String = exclusive {
-        val released = release(read().values.mapNotNull { it.tree })
+        val released = release(read().values.mapNotNull { it.tree }.distinct())
         write(emptyMap())
         "released=$released"
     }

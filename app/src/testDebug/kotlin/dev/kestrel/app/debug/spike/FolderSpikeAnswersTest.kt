@@ -61,6 +61,20 @@ class FolderSpikeAnswersTest {
         assertTrue(records.isEmpty())
     }
 
+    // Fix round after Task 9, E: two labels that picked the same tree name one grant, which forget releases once.
+    @Test
+    fun forgetReleasesATreeThatTwoLabelsNameOnce() = runTest {
+        val released = mutableListOf<String>()
+        for (label in listOf("a", "b")) {
+            picks.request(label, "Documents/KestrelS11-0a1b2c3d", "g-$label", readOnly = false)
+            picks.deliver(label, "g-$label", "t1", "rwp", own) { }
+        }
+
+        picks.forget { trees -> released += trees; trees.size }
+
+        assertEquals(listOf("t1"), released)
+    }
+
     // Plan 8D's amendment of 2026-12-02: the script opens the picker through adb with the generation that the request
     // answered; the activity opens it only for the request that is still asked, never for an older, a forgotten or an
     // answered one.

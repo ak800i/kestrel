@@ -33,7 +33,9 @@ import java.security.SecureRandom
  * and a process that died between the two, and `forget` releases exactly the recorded grants on `KestrelS11-` folders and
  * drops every request still out (review round 5, 3):
  * - `do=seed --es text <Documents/KestrelS11-…/seed/README.md>`: adds the README through MediaStore.Files without any permission, into a folder that MediaStore makes;
- * - `do=pick --es text <Documents/KestrelS11-…> --es label a [--ez readOnly true]`: records the request and answers its`n *   generation, with which the script starts [FolderSpikeActivity] through adb (plan 8D's amendment of 2026-12-02); the`n *   activity opens the picker there, and the script taps it;
+ * - `do=pick --es text <Documents/KestrelS11-…> --es label a [--ez readOnly true]`: records the request and answers its
+ *   generation, with which the script starts [FolderSpikeActivity] through adb (plan 8D's amendment of 2026-12-02); the
+ *   activity opens the picker there, and the script taps it;
  * - `do=pick-state --es label a`: `state=waiting|taking|picked|cancelled|elsewhere`, and the result's flags;
  * - `do=check --es label a`: the four checks of spec 22.4.2 as raw facts;
  * - `do=state --es label a`: the grant, the root's query and its flags, for Revoked, Missing and Read-only;
