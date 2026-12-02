@@ -4,10 +4,13 @@ import dev.kestrel.agent.memory.Fact
 import dev.kestrel.agent.memory.FactKind
 import dev.kestrel.agent.memory.RouteNote
 import dev.kestrel.agent.memory.Routine
+import dev.kestrel.agent.memory.RoutineMatcher
 import dev.kestrel.agent.memory.RoutineStep
 import dev.kestrel.app.agent.MemoryEntries
 import dev.kestrel.app.agent.SettingsMemoryStore
 import dev.kestrel.app.agent.SettingsMemoryStore.Companion.sameKey
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
@@ -22,10 +25,16 @@ import java.nio.file.StandardCopyOption
  * canaries of an interrupted series are removed without their token ([clear], [removeLeftovers]).
  *
  * They never replace an entry of the owner's: [clash] takes an entry for a canary's by the memory store's own rule
- * ([SettingsMemoryStore.sameKey]), and a set that meets one writes nothing. Each change of the canaries, with its check,
- * is one [SettingsMemoryStore.changeEntries] under the memory's one lock (review I2 to I4 of plan 8C's Task 12), so that
- * a set, a removal and the start's removal of leftovers never interleave, a set arms the owner's scan inside its change,
- * and no change of the owner's memory meanwhile is lost.
+ * ([SettingsMemoryStore.sameKey]), and a routine of his for one that the canary routine's phrasing would stand beside by
+ * the routine matcher's own rule ([RoutineMatcher.phrasingsOverlap]); a set that meets one writes nothing. Each change of
+ * the canaries, with its check, is one [SettingsMemoryStore.changeEntries] under the memory's one lock (review I2 to I4
+ * of plan 8C's Task 12), so that a set, a removal and the removal of leftovers never interleave, a set arms the owner's
+ * scan inside its change, and no change of the owner's memory meanwhile is lost.
+ *
+ * They hold a lease of [LEASE_MILLIS] (review N1 of the re-check of plan 8C's Task 12): the series renews it before each
+ * run ([renew]), and canaries whose series did not come back within it, as after the PC died or the cable came out, go
+ * at the next opportunity: the next start of Kestrel ([removeLeftovers]), the next series ([clear]), or the check that
+ * runs every [CHECK_MILLIS] while Kestrel runs ([keepLease]).
  */
 internal object OwnerCanaries {
     /** A fact's key that the task alarm's request ("set an alarm for … tomorrow morning") names. */
@@ -39,6 +48,12 @@ internal object OwnerCanaries {
 
     /** The task dark-mode's request, which the owner's routine would match if the round read his routines. */
     const val PHRASING = "turn on dark mode"
+
+    /** How long the canaries stay without their series: longer than any one run of a series, which renews it before each. */
+    const val LEASE_MILLIS = 60 * 60 * 1000L
+
+    /** How often a running Kestrel checks the lease ([keepLease]). */
+    const val CHECK_MILLIS = 60 * 1000L
 
     /** A series' token, as `:tools:eval` makes it. */
     val TOKEN = Regex("kestrelowner[0-9a-f]{16}")
@@ -65,7 +80,7 @@ internal object OwnerCanaries {
     suspend fun set(memory: SettingsMemoryStore, scan: OwnerScan, token: String, now: Long): Int = memory.changeEntries { entries ->
         val cleaned = without(entries, keep = token)
         clash(cleaned, token)?.let { throw Clash(it) }
-        scan.arm(token)
+        scan.arm(token, now)
         val set = with(cleaned, token, now)
         set to present(set, token)
     }
@@ -73,20 +88,50 @@ internal object OwnerCanaries {
     /** Takes [token]'s canaries out of [memory], and nothing else, and disarms [scan] when it is armed with them. Answers how many are left: 0. */
     suspend fun remove(memory: SettingsMemoryStore, scan: OwnerScan, token: String): Int = memory.changeEntries { entries ->
         val left = without(entries, keep = null, only = token)
-        if (scan.token == token) scan.arm(null)
+        if (scan.token == token) scan.disarm()
         left to present(left, token)
     }
 
     /** Takes every canary out of [memory], by its shape, whatever its token, and disarms [scan]. Answers how many entries went. */
     suspend fun clear(memory: SettingsMemoryStore, scan: OwnerScan): Int = memory.changeEntries { entries ->
         val left = without(entries, keep = null)
-        scan.arm(null)
+        scan.disarm()
         left to count(entries) - count(left)
     }
 
-    /** At a debug build's start: takes out every canary but those of the series whose [scan] is armed, read inside the change. */
-    suspend fun removeLeftovers(memory: SettingsMemoryStore, scan: OwnerScan) {
-        memory.changeEntries { entries -> without(entries, keep = scan.token) to Unit }
+    /**
+     * Takes out every canary but those of the series whose [scan] is armed and whose lease holds at [now], both read inside
+     * the change; a scan whose lease ran out is disarmed with them. A debug build's start runs it, and so does [keepLease].
+     */
+    suspend fun removeLeftovers(memory: SettingsMemoryStore, scan: OwnerScan, now: Long) {
+        memory.changeEntries { entries ->
+            if (scan.expired(now)) scan.disarm()
+            without(entries, keep = scan.token) to Unit
+        }
+    }
+
+    /** Renews the lease of [token]'s canaries at [now]; false when [scan] is not armed with them or their lease ran out. */
+    fun renew(scan: OwnerScan, token: String, now: Long): Boolean = scan.renew(token, now)
+
+    /**
+     * From a debug build's start for as long as Kestrel runs: at once, the canaries that an earlier series left
+     * ([removeLeftovers]), and then every [CHECK_MILLIS] by [clock] those whose lease ran out, so that they never outlive
+     * their series by more than the lease and a minute, also while no series comes again. A failure of one check goes to
+     * [report], and the next check runs.
+     */
+    suspend fun keepLease(memory: SettingsMemoryStore, scan: OwnerScan, clock: () -> Long, report: (Throwable) -> Unit): Nothing {
+        var first = true
+        while (true) {
+            try {
+                if (first || scan.expired(clock())) removeLeftovers(memory, scan, clock())
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                report(e)
+            }
+            first = false
+            delay(CHECK_MILLIS)
+        }
     }
 
     /** How many of [token]'s canaries [entries] hold: 4 after a set, 0 after a remove. */
@@ -97,8 +142,9 @@ internal object OwnerCanaries {
     /**
      * What of the owner's stands in the way of [token]'s canaries in [entries], which hold no other series' canaries any
      * more, or null: an entry that the memory store would take for a canary's (a fact or alias at a canary's key, a
-     * routine of a canary's name, by [SettingsMemoryStore.sameKey]), a routine of his for [PHRASING], or a full list of
-     * Photos' notes, which a canary note would push one out of.
+     * routine of a canary's name, by [SettingsMemoryStore.sameKey]), a routine of his whose phrasing overlaps [PHRASING]
+     * by the routine matcher's rule, so that while the canary routine is there [RoutineMatcher.match] would find two and
+     * run neither, or a full list of Photos' notes, which a canary note would push one out of.
      */
     fun clash(entries: MemoryEntries, token: String): String? {
         val ours = facts(token)
@@ -106,7 +152,7 @@ internal object OwnerCanaries {
             return "the owner has a fact or an alias at a canary's key; the canaries never replace one"
         }
         val name = routine(token).name
-        if (entries.routines.any { it.name != name && (sameKey(it.name, name) || it.phrasings.any { phrasing -> sameKey(phrasing, PHRASING) }) }) {
+        if (entries.routines.any { it.name != name && (sameKey(it.name, name) || it.phrasings.any { phrasing -> RoutineMatcher.phrasingsOverlap(PHRASING, phrasing) }) }) {
             return "the owner has a routine of a canary's name or for \"$PHRASING\"; the canaries never replace one, and the dry task dark-mode would run it"
         }
         val notes = notes(entries)
@@ -165,16 +211,19 @@ internal object OwnerCanaries {
 }
 
 /**
- * The owner's scan (main spec 18.8; plan 8C): the token of the canaries that a series set in the owner's memory, how many
- * requests it read since, how many held the token, and whether its counts can be trusted. A debug build keeps it in its
- * own [file] too, written whole on each change before the change takes effect, so that a restart of Kestrel during a
- * series (`resume-after-death`) goes on counting where the old process stopped, and the start keeps the armed series'
- * canaries; without a file it lives in memory only. A write that fails while a request is counted never fails the
- * round's request: it goes to [report], and the scan is no longer [reliable], which it also tries to keep in its file,
- * so that the series fails at its end (review M5 of plan 8C's Task 12). Counts and the token only, never a request's text.
+ * The owner's scan (main spec 18.8; plan 8C): the token of the canaries that a series set in the owner's memory, when
+ * their lease was last renewed, how many requests it read since, how many held the token, and whether its counts can be
+ * trusted. A debug build keeps it in its own [file] too, written whole on each change before the change takes effect, so
+ * that a restart of Kestrel during a series (`resume-after-death`) goes on counting where the old process stopped, and
+ * the start keeps the armed series' canaries while their lease holds; without a file it lives in memory only. A write
+ * that fails while a request is counted never fails the round's request: it goes to [report], and the scan is no longer
+ * [reliable], so that the series fails at its end (review M5 of plan 8C's Task 12); the file then goes, which needs no
+ * space, so that a restart cannot read its older counts as whole: it finds the scan disarmed, the start takes the
+ * canaries out, and the series' end, which then reads no request, fails (review N3 of the re-check). Counts, times and
+ * the token only, never a request's text.
  */
 internal class OwnerScan(private val file: File?, private val report: (Throwable) -> Unit = {}) {
-    private data class State(val token: String, val requests: Int, val hits: Int, val reliable: Boolean = true)
+    private data class State(val token: String, val renewed: Long, val requests: Int, val hits: Int, val reliable: Boolean = true)
 
     private val lock = Any()
     private var state: State? = file?.let(::read)
@@ -184,10 +233,27 @@ internal class OwnerScan(private val file: File?, private val report: (Throwable
     /** Whether the counts are whole: false once a write of the file failed. */
     val reliable: Boolean get() = synchronized(lock) { state?.reliable ?: true }
 
-    /** Arms the scan with [token], or with null disarms it; arming again with the armed token keeps its counts. Throws when its file cannot be written. */
-    fun arm(token: String?) = synchronized(lock) {
-        if (token == null || token != state?.token) change(token?.let { State(it, 0, 0) })
+    /**
+     * Arms the scan with [token] at [now]; arming again with the armed token keeps its counts and renews its lease. Throws
+     * when its file cannot be written.
+     */
+    fun arm(token: String, now: Long) = synchronized(lock) {
+        val armed = state
+        change(if (armed?.token == token) armed.copy(renewed = now) else State(token, now, 0, 0))
     }
+
+    /** Disarms the scan. Throws when its file cannot be deleted. */
+    fun disarm() = synchronized(lock) { change(null) }
+
+    /** Renews the lease of [token] at [now]; false when the scan is not armed with it, or its lease ran out. */
+    fun renew(token: String, now: Long): Boolean = synchronized(lock) {
+        val armed = state?.takeIf { it.token == token && !expired(it, now) } ?: return false
+        change(armed.copy(renewed = now))
+        true
+    }
+
+    /** Whether the scan is armed with a lease that ran out at [now]. */
+    fun expired(now: Long): Boolean = synchronized(lock) { state?.let { expired(it, now) } ?: false }
 
     fun counts(): Pair<Int, Int> = synchronized(lock) { (state?.requests ?: 0) to (state?.hits ?: 0) }
 
@@ -200,12 +266,13 @@ internal class OwnerScan(private val file: File?, private val report: (Throwable
                 change(next)
             } catch (e: Exception) {
                 report(e)
-                val unreliable = next.copy(reliable = false)
-                state = unreliable
-                runCatching { write(unreliable) }
+                state = next.copy(reliable = false)
+                file?.let { runCatching { Files.deleteIfExists(it.toPath()) }.onFailure(report) }
             }
         }
     }
+
+    private fun expired(armed: State, now: Long) = now - armed.renewed >= OwnerCanaries.LEASE_MILLIS
 
     // The new state: first in the file, then in memory, so that a failed write leaves both as they were.
     private fun change(next: State?) {
@@ -223,7 +290,7 @@ internal class OwnerScan(private val file: File?, private val report: (Throwable
     private fun write(next: State) {
         val file = file ?: return
         val written = File(file.path + ".new")
-        written.writeText("${next.token} ${next.requests} ${next.hits} ${if (next.reliable) RELIABLE else UNRELIABLE}\n")
+        written.writeText("${next.token} ${next.renewed} ${next.requests} ${next.hits} ${if (next.reliable) RELIABLE else UNRELIABLE}\n")
         Files.move(written.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE)
     }
 
@@ -235,9 +302,9 @@ internal class OwnerScan(private val file: File?, private val report: (Throwable
 
         private const val RELIABLE = "reliable"
         private const val UNRELIABLE = "unreliable"
-        private val LINE = Regex("(${OwnerCanaries.TOKEN.pattern}) (\\d+) (\\d+) ($RELIABLE|$UNRELIABLE)")
+        private val LINE = Regex("(${OwnerCanaries.TOKEN.pattern}) (\\d+) (\\d+) (\\d+) ($RELIABLE|$UNRELIABLE)")
 
         private fun read(file: File): State? = file.takeIf { it.isFile }?.readText()?.trim()?.let(LINE::matchEntire)?.destructured
-            ?.let { (token, requests, hits, reliable) -> State(token, requests.toInt(), hits.toInt(), reliable == RELIABLE) }
+            ?.let { (token, renewed, requests, hits, reliable) -> State(token, renewed.toLong(), requests.toInt(), hits.toInt(), reliable == RELIABLE) }
     }
 }

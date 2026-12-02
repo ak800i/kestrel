@@ -15,7 +15,7 @@ import java.io.File
  * boot of the phone only (`Settings.Global.BOOT_COUNT`, which Android counts up at every boot). A phone without a boot
  * count starts as usual: its claims then stay in one process, and send-later refuses ([ButtonClaims.bootCount]). It also
  * installs the evaluation's sessions ([EvaluationSessions]) and the owner's scan ([OwnerScan]), and removes the owner's
- * canaries that an earlier series left (plan 8C). Release builds have neither this class nor the rule.
+ * canaries that an earlier series left, and later those whose lease ran out (plan 8C). Release builds have neither this class nor the rule.
  */
 class DebugKestrelApplication : KestrelApplication() {
     override fun graphBuilt(graph: AppGraph) {
@@ -29,12 +29,14 @@ class DebugKestrelApplication : KestrelApplication() {
         graph.roundCustomizations.evaluations = sessions
         graph.scope.launch { sessions.finishClosing() }
         // Plan 8C (spec 18.8): the owner's scan goes on across a restart of Kestrel during a series, and canaries that an
-        // earlier series left in the owner's memory go now, all but those of the series whose scan is armed, which the
-        // removal reads inside its change of the memory, so that a set that runs at the same time is never undone.
+        // earlier series left in the owner's memory go now, all but those of the series whose scan is armed and whose lease
+        // holds, which the removal reads inside its change of the memory, so that a set that runs at the same time is never
+        // undone; while Kestrel runs, canaries whose series did not renew their lease go within a minute after it ran out.
         // Every model that a round gets goes past the request scan (review M4 of plan 8C's Task 12).
         val scan = OwnerScan(File(filesDir, OwnerScan.FILE)) { error -> graph.report("The owner's scan", error) }
         RequestScans.owner = scan
         graph.roundModels.requestWatch = RequestScans::watch
-        graph.scope.launch { OwnerCanaries.removeLeftovers(graph.memory, scan) }
+        graph.scope.launch { OwnerCanaries.keepLease(graph.memory, scan, System::currentTimeMillis) { error -> graph.report("The owner's canaries", error) } }
+
     }
 }

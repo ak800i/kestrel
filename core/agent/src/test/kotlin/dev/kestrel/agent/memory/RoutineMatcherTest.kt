@@ -56,4 +56,14 @@ class RoutineMatcherTest {
         assertTrue(RoutineMatcher.overlaps("send x a viber message that x", "send {who} a viber message that {what}"))
         assertEquals(false, RoutineMatcher.overlaps("continue", "send {contact} a viber message that {text}"))
     }
+
+    // One rule, both ways: a routine's phrasing overlaps another's when either, with a word in each slot, matches the other.
+    @Test
+    fun phrasingsOverlapWhenEitherWouldMatchTheOther() {
+        assertTrue(RoutineMatcher.phrasingsOverlap("turn on dark mode", "turn on {setting}"))
+        assertTrue(RoutineMatcher.phrasingsOverlap("turn on {setting}", "turn on dark mode"))
+        assertTrue(RoutineMatcher.phrasingsOverlap("turn on dark mode", "Turn on dark mode!"))
+        assertEquals(false, RoutineMatcher.phrasingsOverlap("turn on dark mode", "open the camera"))
+        assertEquals(false, RoutineMatcher.phrasingsOverlap("turn on dark mode", "turn on {setting} now"))
+    }
 }

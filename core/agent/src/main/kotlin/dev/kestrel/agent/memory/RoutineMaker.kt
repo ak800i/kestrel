@@ -162,8 +162,7 @@ class RoutineMaker(
             if (fixed.size < MIN_FIXED_WORDS) return null
             if (opened.isNotEmpty() && opened.none { app -> Normalizer.words(app).all { it in fixed } }) return null
             if (OWN_PHRASES.any { RoutineMatcher.overlaps(it, phrasing) }) return null
-            val sample = { text: String -> text.replace(Regex("""\{[a-z0-9_]+\}"""), "x") }
-            if (others.any { other -> other.phrasings.any { RoutineMatcher.overlaps(sample(it), phrasing) || RoutineMatcher.overlaps(sample(phrasing), it) } }) return null
+            if (others.any { other -> other.phrasings.any { RoutineMatcher.phrasingsOverlap(it, phrasing) } }) return null
         }
         return Routine(name, phrasings, slots, steps, nowMillis())
     }

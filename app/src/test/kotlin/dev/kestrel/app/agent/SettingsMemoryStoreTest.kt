@@ -5,7 +5,11 @@ import dev.kestrel.agent.memory.FactKind
 import dev.kestrel.agent.memory.RouteNote
 import dev.kestrel.agent.memory.Routine
 import dev.kestrel.agent.memory.RoutineStep
+import dev.kestrel.app.SettingKeys
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -97,17 +101,36 @@ class SettingsMemoryStoreTest {
 
     // Review I3 of plan 8C's Task 12: one change of the facts, the notes and the routines runs under the store's one
     // lock, so that a note that a round saves meanwhile waits for it and is never lost; it writes only what it changed.
+    // The change's first write is held, so the save runs while the change is under way (review N5 of the re-check).
     @Test
     fun oneChangeOfTheEntriesHoldsTheLockAndANoteSavedMeanwhileIsKept() = runTest {
-        memory.saveNotes("app.one", listOf(RouteNote("app.one", "tap \"Albums\"")))
-        var saved: kotlinx.coroutines.Job? = null
-
-        val result = memory.changeEntries { entries ->
-            saved = launch { memory.saveNotes("app.two", listOf(RouteNote("app.two", "tap \"Inbox\""))) }
-            val notes = entries.notes + ("app.three" to listOf(RouteNote("app.three", "tap \"Search\"")))
-            entries.copy(facts = entries.facts + Fact("gate code", "blue"), notes = notes) to entries.notes.size
+        val release = CompletableDeferred<Unit>()
+        var holdNextWrite = false
+        val settings = MemorySettings.store {
+            if (holdNextWrite) {
+                holdNextWrite = false
+                release.await()
+            }
         }
-        saved!!.join()
+        val memory = SettingsMemoryStore(settings, { _, _ -> false }, { _, _ -> })
+        memory.saveNotes("app.one", listOf(RouteNote("app.one", "tap \"Albums\"")))
+        holdNextWrite = true
+        val change = async {
+            memory.changeEntries { entries ->
+                val notes = entries.notes + ("app.three" to listOf(RouteNote("app.three", "tap \"Search\"")))
+                entries.copy(facts = entries.facts + Fact("gate code", "blue"), notes = notes) to entries.notes.size
+            }
+        }
+        runCurrent()
+        assertFalse(holdNextWrite)
+
+        val saved = launch { memory.saveNotes("app.two", listOf(RouteNote("app.two", "tap \"Inbox\""))) }
+        runCurrent()
+        assertFalse(saved.isCompleted)
+        assertEquals(setOf("app.one"), settings.get(SettingKeys.ROUTE_NOTES).keys)
+        release.complete(Unit)
+        val result = change.await()
+        saved.join()
 
         assertEquals(1, result)
         assertEquals(listOf("gate code"), memory.facts().map { it.key })

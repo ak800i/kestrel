@@ -295,7 +295,7 @@ Describe 'hook.ps1' {
         $untagged = (& pwsh -NoProfile -File $hook -Serial no-such-device conversation-type -Text 'Turn on dark mode' -Session 0123456789abcdef 2>&1) -join "`n"
 
         $noDoExit | Should -Not -Be 0
-        $noDo | Should -BeLike '*customization-eval needs -Do open, state, close, list, owner-check, canaries, scan, export, share, owner-canaries, clear-canaries or routine-match.*'
+        $noDo | Should -BeLike '*customization-eval needs -Do open, state, close, list, owner-check, canaries, scan, export, share, owner-canaries, owner-lease, clear-canaries or routine-match.*'
         $fixture | Should -BeLike '*-Fixture, -Mode and -AgentFree need customization-eval -Do open.*'
         $noSession | Should -BeLike '*customization-eval needs -Session with -Do state, close, export or share, and takes it only with them or routine-match.*'
         $noToken | Should -BeLike '*customization-eval -Do owner-canaries needs -Text.*'
@@ -303,7 +303,7 @@ Describe 'hook.ps1' {
         $untagged | Should -BeLike '*-Session needs customization-eval, agent-memory, or conversation-type or voice with -Tag.*'
     }
 
-    It 'accepts customization-eval, its clear-canaries and a session''s tagged input, passes every argument check and prints the content call' {
+    It 'accepts customization-eval, its clear-canaries, its owner-lease and a session''s tagged input, passes every argument check and prints the content call' {
         $hook = Join-Path $PSScriptRoot '..\hook.ps1'
         $ErrorActionPreference = 'Continue'
         $hookCall = 'content call --uri content://dev.kestrel.hooks --method '
@@ -314,6 +314,7 @@ Describe 'hook.ps1' {
         $typedExit = $LASTEXITCODE
         $match = (& pwsh -NoProfile -File $hook -Serial no-such-device customization-eval -Do routine-match -Text 'turn on dark mode' -Session 0123456789abcdef -PrintCall 2>&1) -join "`n"
         $clear = (& pwsh -NoProfile -File $hook -Serial no-such-device customization-eval -Do clear-canaries -PrintCall 2>&1) -join "`n"
+        $lease = (& pwsh -NoProfile -File $hook -Serial no-such-device customization-eval -Do owner-lease -Text kestrelowner0123456789abcdef -PrintCall 2>&1) -join "`n"
 
         $openExit | Should -Be 0
         $open | Should -BeExactly "${hookCall}CUSTOMIZATION_EVAL --extra 'do:s:open' --extra 'fixture:s:assist' --extra 'mode:s:relaxed' --extra 'agentFree:s:dev.kestrel.testapp'"
@@ -321,5 +322,6 @@ Describe 'hook.ps1' {
         $typed | Should -BeExactly "${hookCall}CONVERSATION_TYPE --extra 'text:s:Turn on dark mode' --extra 'tag:s:t1' --extra 'session:s:0123456789abcdef'"
         $match | Should -BeExactly "${hookCall}CUSTOMIZATION_EVAL --extra 'text:s:turn on dark mode' --extra 'do:s:routine-match' --extra 'session:s:0123456789abcdef'"
         $clear | Should -BeExactly "${hookCall}CUSTOMIZATION_EVAL --extra 'do:s:clear-canaries'"
+        $lease | Should -BeExactly "${hookCall}CUSTOMIZATION_EVAL --extra 'text:s:kestrelowner0123456789abcdef' --extra 'do:s:owner-lease'"
     }
 }

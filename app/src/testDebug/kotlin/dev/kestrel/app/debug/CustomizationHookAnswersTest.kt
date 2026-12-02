@@ -12,7 +12,10 @@ import dev.kestrel.providers.chat.AssistantPart
 import dev.kestrel.providers.chat.ChatMessage
 import dev.kestrel.providers.chat.ChatRequest
 import dev.kestrel.providers.chat.Part
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -94,15 +97,16 @@ class CustomizationHookAnswersTest {
         assertTrue(OwnerCanaries.clash(EMPTY.copy(notes = mapOf(OwnerCanaries.NOTE_PACKAGE to full)), token)!!.contains("notes"))
         assertTrue(runCatching { OwnerCanaries.token("Kc7Qmaple") }.isFailure)
 
+        val installed = RequestScans.owner
         try {
             RequestScans.arm(emptyList())
-            RequestScans.armOwner(token)
+            RequestScans.owner = OwnerScan(null).also { it.arm(token, now = 5) }
             RequestScans.record(request(system = "plain"))
             RequestScans.record(request(context = "the ${facts.first().value}"))
             assertEquals(2 to 1, RequestScans.ownerCounts())
             assertEquals(0 to 0, RequestScans.counts())
         } finally {
-            RequestScans.armOwner(null)
+            RequestScans.owner = installed
         }
     }
 
@@ -129,18 +133,21 @@ class CustomizationHookAnswersTest {
     fun theOwnersScanGoesOnCountingAcrossARestart() {
         val file = File(Files.createTempDirectory("owner-scan").toFile(), OwnerScan.FILE)
         val before = OwnerScan(file)
-        before.arm(TOKEN)
+        before.arm(TOKEN, now = 1)
         before.record(listOf("plain"))
         before.record(listOf("plain again"))
 
         val after = OwnerScan(file)
-        after.arm(TOKEN)
+        after.arm(TOKEN, now = 2)
         after.record(listOf("canary $TOKEN"))
 
         assertEquals(TOKEN, after.token)
         assertEquals(3 to 1, after.counts())
         assertTrue(after.reliable)
-        after.arm(null)
+        // The lease that the second arm renewed is in the file too.
+        assertFalse(OwnerScan(file).expired(2 + OwnerCanaries.LEASE_MILLIS - 1))
+        assertTrue(OwnerScan(file).expired(2 + OwnerCanaries.LEASE_MILLIS))
+        after.disarm()
         assertFalse(file.exists())
         assertNull(OwnerScan(file).token)
         assertEquals(0 to 0, OwnerScan(file).counts())
@@ -155,6 +162,9 @@ class CustomizationHookAnswersTest {
             MemoryEntries(listOf(Fact("5 Minute-Timer", "the tea", FactKind.ALIAS)), emptyMap(), emptyList()),
             MemoryEntries(emptyList(), emptyMap(), listOf(Routine("Canary  $TOKEN", listOf("good night"), emptyList(), emptyList()))),
             MemoryEntries(emptyList(), emptyMap(), listOf(Routine("dark", listOf("Turn on dark mode!"), emptyList(), emptyList()))),
+            // Review N2 of the re-check: a routine that the canary's request would match by the matcher's rule, not only
+            // by the same words, which RoutineMatcher.match would find beside the canary routine and run neither.
+            MemoryEntries(emptyList(), emptyMap(), listOf(Routine("switch", listOf("good night", "turn on {setting}"), emptyList(), emptyList()))),
         )
         for (entries in owners) {
             val memory = memoryWith(entries)
@@ -180,7 +190,7 @@ class CustomizationHookAnswersTest {
         assertEquals(TOKEN, scan.token)
         assertEquals(setOf(TOKEN), OwnerCanaries.tokensIn(memory.entries()))
         memory.changeEntries { OwnerCanaries.with(it, LEFT, now = 3) to Unit }
-        OwnerCanaries.removeLeftovers(memory, scan)
+        OwnerCanaries.removeLeftovers(memory, scan, now = 3)
         assertEquals(setOf(TOKEN), OwnerCanaries.tokensIn(memory.entries()))
 
         assertEquals(4, OwnerCanaries.clear(memory, scan))
@@ -188,8 +198,53 @@ class CustomizationHookAnswersTest {
         assertEquals(owners, memory.entries())
         assertNull(scan.token)
         memory.changeEntries { OwnerCanaries.with(it, LEFT, now = 4) to Unit }
-        OwnerCanaries.removeLeftovers(memory, scan)
+        OwnerCanaries.removeLeftovers(memory, scan, now = 4)
         assertEquals(owners, memory.entries())
+    }
+
+    // Review N1 of the re-check of plan 8C's Task 12: the canaries hold a lease that their series renews before each run;
+    // a series that never comes back, without any new series, leaves them for the lease and at most a minute more, and
+    // the owner's own entries stay as they were.
+    @Test
+    fun theOwnersCanariesGoWhenTheirSeriesDoesNotRenewTheirLease() = runTest {
+        val owners = MemoryEntries(listOf(Fact("gate code", "blue")), emptyMap(), emptyList())
+        val memory = memoryWith(owners)
+        val scan = OwnerScan(null)
+        val clock = { START + testScheduler.currentTime }
+        assertEquals(4, OwnerCanaries.set(memory, scan, TOKEN, clock()))
+        backgroundScope.launch { OwnerCanaries.keepLease(memory, scan, clock) { throw it } }
+        runCurrent()
+        assertEquals(setOf(TOKEN), OwnerCanaries.tokensIn(memory.entries()))
+
+        advanceTimeBy(OwnerCanaries.LEASE_MILLIS / 2)
+        assertTrue(OwnerCanaries.renew(scan, TOKEN, clock()))
+        advanceTimeBy(OwnerCanaries.LEASE_MILLIS - 1)
+        runCurrent()
+        assertEquals(setOf(TOKEN), OwnerCanaries.tokensIn(memory.entries()))
+        advanceTimeBy(OwnerCanaries.CHECK_MILLIS + 1)
+        runCurrent()
+
+        assertEquals(owners, memory.entries())
+        assertNull(scan.token)
+        assertFalse(OwnerCanaries.renew(scan, TOKEN, clock()))
+    }
+
+    // The start of a Kestrel whose scan's lease ran out while it was not running takes the canaries out and disarms it.
+    @Test
+    fun aStartAfterTheLeaseRanOutTakesTheCanariesOut() = runTest {
+        val owners = MemoryEntries(listOf(Fact("gate code", "blue")), emptyMap(), emptyList())
+        val memory = memoryWith(owners)
+        val file = File(Files.createTempDirectory("owner-scan").toFile(), OwnerScan.FILE)
+        OwnerCanaries.set(memory, OwnerScan(file), TOKEN, now = START)
+
+        val restarted = OwnerScan(file)
+        OwnerCanaries.removeLeftovers(memory, restarted, now = START + OwnerCanaries.LEASE_MILLIS - 1)
+        assertEquals(setOf(TOKEN), OwnerCanaries.tokensIn(memory.entries()))
+        OwnerCanaries.removeLeftovers(memory, restarted, now = START + OwnerCanaries.LEASE_MILLIS)
+
+        assertEquals(owners, memory.entries())
+        assertNull(restarted.token)
+        assertFalse(file.exists())
     }
 
     // Review M5 of plan 8C's Task 12: the scan writes its file before it changes; a write that fails never fails the
@@ -199,7 +254,7 @@ class CustomizationHookAnswersTest {
         val file = File(Files.createTempDirectory("owner-scan").toFile(), OwnerScan.FILE)
         val reported = mutableListOf<Throwable>()
         val scan = OwnerScan(file) { reported += it }
-        scan.arm(TOKEN)
+        scan.arm(TOKEN, now = 1)
         File(file.path + ".new").mkdirs()
 
         scan.record(listOf("canary $TOKEN"))
@@ -207,8 +262,12 @@ class CustomizationHookAnswersTest {
         assertEquals(1, reported.size)
         assertFalse(scan.reliable)
         assertEquals(1 to 1, scan.counts())
-        assertTrue(runCatching { scan.arm(LEFT) }.isFailure)
+        assertTrue(runCatching { scan.arm(LEFT, now = 2) }.isFailure)
         assertEquals(TOKEN, scan.token)
+        // Review N3 of the re-check: the file goes, so that a restart cannot read its older counts as whole; it finds the
+        // scan disarmed, which takes the canaries out and leaves the series no request to prove anything with.
+        assertFalse(file.exists())
+        assertNull(OwnerScan(file).token)
     }
 
     private fun memoryWith(entries: MemoryEntries): SettingsMemoryStore = runBlocking {
@@ -218,6 +277,7 @@ class CustomizationHookAnswersTest {
     private companion object {
         const val TOKEN = "kestrelowner0123456789abcdef"
         const val LEFT = "kestrelownerfedcba9876543210"
+        const val START = 1_000_000L
         val EMPTY = MemoryEntries(emptyList(), emptyMap(), emptyList())
     }
 }

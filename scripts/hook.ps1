@@ -405,6 +405,9 @@
 #   customization-eval -Do owner-canaries -Text <token> [-Remove]
 #                                           sets, or removes, the dry series' canaries in the owner's memory (a fact, an
 #                                           alias, a route note of Photos and a routine); answers present=<n>
+#   customization-eval -Do owner-lease -Text <token>
+#                                           renews the lease of the owner's canaries, without which Kestrel takes them out
+#                                           an hour after the last renewal; answers renewed=yes|no
 #   customization-eval -Do clear-canaries
 #                                           takes every canary out of the owner's memory by its fixed shape, whatever its
 #                                           token, and disarms the owner's scan; answers removed=<n> left=<n>
@@ -525,7 +528,7 @@ param(
     [switch]$Restore,
     # sub-project 7: conversation parameters
     [ValidateSet('new', 'expire', 'expire-typed', 'limits', 'limits-check', 'restore-check', 'transcript-check', 'delete-typed', 'tap', 'touch', 'speak', 'focus', 'refuse', 'refuse-off', 'send-later', 'stop-typed',
-        'decisions-check', 'open', 'state', 'close', 'list', 'owner-check', 'canaries', 'scan', 'export', 'share', 'owner-canaries', 'clear-canaries', 'routine-match')]
+        'decisions-check', 'open', 'state', 'close', 'list', 'owner-check', 'canaries', 'scan', 'export', 'share', 'owner-canaries', 'owner-lease', 'clear-canaries', 'routine-match')]
     [string]$Do,
     [ValidatePattern('^\d+/\d+/\d+$')][string]$Limits,
     [ValidateSet('voice', 'text', 'card')][string]$Channel,
@@ -570,8 +573,8 @@ if ($Command -eq 'conversation-type' -and -not $Tag -and ($Model -or $Live -or $
 }
 # The stand-in round's payment step is an option of the stand-in round that voice-task sets.
 if ($HandOver -and -not ($Command -eq 'voice-task' -and $Seconds -gt 0 -and $Reply)) { throw '-HandOver needs voice-task -Seconds and -Reply.' }
-if ($Command -eq 'customization-eval' -and $Do -notin @('open', 'state', 'close', 'list', 'owner-check', 'canaries', 'scan', 'export', 'share', 'owner-canaries', 'clear-canaries', 'routine-match')) {
-    throw 'customization-eval needs -Do open, state, close, list, owner-check, canaries, scan, export, share, owner-canaries, clear-canaries or routine-match.'
+if ($Command -eq 'customization-eval' -and $Do -notin @('open', 'state', 'close', 'list', 'owner-check', 'canaries', 'scan', 'export', 'share', 'owner-canaries', 'owner-lease', 'clear-canaries', 'routine-match')) {
+    throw 'customization-eval needs -Do open, state, close, list, owner-check, canaries, scan, export, share, owner-canaries, owner-lease, clear-canaries or routine-match.'
 }
 if ($Do -and $Command -notin @('conversation-control', 'goal-control', 'customization-eval')) { throw '-Do needs conversation-control, goal-control or customization-eval.' }
 # Plan 8C: each of customization-eval's actions takes only its own arguments; a session goes with a tagged input or the memory.
@@ -580,7 +583,7 @@ if ($Command -eq 'customization-eval' -and $Do -eq 'open' -and -not $Fixture) { 
 if ($Command -eq 'customization-eval' -and (($Do -in @('state', 'close', 'export', 'share') -and -not $Session) -or ($Session -and $Do -notin @('state', 'close', 'export', 'share', 'routine-match')))) {
     throw 'customization-eval needs -Session with -Do state, close, export or share, and takes it only with them or routine-match.'
 }
-if ($Command -eq 'customization-eval' -and $Do -in @('canaries', 'owner-canaries', 'routine-match') -and -not $Text) { throw "customization-eval -Do $Do needs -Text." }
+if ($Command -eq 'customization-eval' -and $Do -in @('canaries', 'owner-canaries', 'owner-lease', 'routine-match') -and -not $Text) { throw "customization-eval -Do $Do needs -Text." }
 if ($Remove -and $Command -eq 'customization-eval' -and $Do -ne 'owner-canaries') { throw 'customization-eval takes -Remove only with -Do owner-canaries.' }
 if ($ItemPath -and -not ($Command -eq 'customization-eval' -and $Do -eq 'share')) { throw '-ItemPath needs customization-eval -Do share.' }
 if ($Command -eq 'customization-eval' -and $Do -eq 'share' -and -not $ItemPath) { throw 'customization-eval -Do share needs -ItemPath.' }

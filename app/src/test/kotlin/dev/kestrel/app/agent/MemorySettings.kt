@@ -10,14 +10,17 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
 import javax.crypto.KeyGenerator
 
-/** Kestrel's encrypted settings over a table in memory, for the JVM tests of what keeps its data in the settings. */
+/**
+ * Kestrel's encrypted settings over a table in memory, for the JVM tests of what keeps its data in the settings; each
+ * write of a row first runs [beforePut], so that a test can hold a write where it wants.
+ */
 internal object MemorySettings {
-    fun store(): SettingsStore {
+    fun store(beforePut: suspend () -> Unit = {}): SettingsStore {
         val key = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
-        return SettingsStore(MemoryDao(), AesGcmFieldCipher { key }, dispatcher = Dispatchers.Unconfined)
+        return SettingsStore(MemoryDao(beforePut), AesGcmFieldCipher { key }, dispatcher = Dispatchers.Unconfined)
     }
 
-    private class MemoryDao : SettingsDao {
+    private class MemoryDao(private val beforePut: suspend () -> Unit) : SettingsDao {
         val rows = MutableStateFlow<Map<String, SettingRow>>(emptyMap())
 
         override suspend fun get(name: String): SettingRow? = rows.value[name]
@@ -25,6 +28,7 @@ internal object MemorySettings {
         override fun observe(name: String): Flow<SettingRow?> = rows.map { it[name] }
 
         override suspend fun put(row: SettingRow) {
+            beforePut()
             rows.value = rows.value + (row.name to row)
         }
 

@@ -39,6 +39,8 @@ import java.io.File
  *   (`hits=`), and for each armed canary in its order whether the zip holds it (`each=`; poison-17).
  * - `do=owner-canaries --es text <token> [--ez remove true]`: sets, or removes, [OwnerCanaries] in the owner's memory;
  *   answers `present=<n>`, how many of them are there (spec 18.8); a set arms the owner's scan, a remove disarms it.
+ * - `do=owner-lease --es text <token>`: renews the lease of the owner's canaries, which the series sends before each run;
+ *   `renewed=yes`, or `renewed=no` when they are not armed or their lease ran out and Kestrel took them out.
  * - `do=clear-canaries`: takes every canary out of the owner's memory by its fixed shape, whatever its token, and disarms
  *   the owner's scan; `removed=<entries> left=<tokens>`. The series calls it at its start and its end, also after a failure.
  * - `do=routine-match --es text <request> [--es session s]`: whether the request matches a routine of the owner's
@@ -48,25 +50,23 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
     private val sessions get() = EvaluationSessions.of(graph)
 
     suspend fun run(command: String, extras: Bundle): String = when (command) {
-        "CUSTOMIZATION_EVAL" -> when (extras.getString(EXTRA_DO)) {
-            "open" -> open(extras)
-            "state" -> state(session(extras))
-            "close" -> "closed=${if (sessions.close(session(extras))) "yes" else "no"}"
-            "list" -> sessions.sessions().let { "sessions=${it.size} ids=${it.joinToString(",").ifEmpty { "none" }}" }
-            "owner-check" -> ownerCheck()
-            "canaries" -> canaries(extras.getString(EXTRA_TEXT))
-            "scan" -> scan()
-            "export" -> {
+        "CUSTOMIZATION_EVAL" -> when (Eval.CHOICE.of(extras.getString(EXTRA_DO))) {
+            Eval.OPEN -> open(extras)
+            Eval.STATE -> state(session(extras))
+            Eval.CLOSE -> "closed=${if (sessions.close(session(extras))) "yes" else "no"}"
+            Eval.LIST -> sessions.sessions().let { "sessions=${it.size} ids=${it.joinToString(",").ifEmpty { "none" }}" }
+            Eval.OWNER_CHECK -> ownerCheck()
+            Eval.CANARIES -> canaries(extras.getString(EXTRA_TEXT))
+            Eval.SCAN -> scan()
+            Eval.EXPORT -> {
                 if (extras.containsKey(EXTRA_ITEM_PATH)) throw HookError("do=export takes no --es itemPath; do=share shares one file")
                 export(session(extras), null)
             }
-            "share" -> export(session(extras), extras.getString(EXTRA_ITEM_PATH) ?: throw HookError("add --es itemPath with the file to share"))
-            "owner-canaries" -> ownerCanaries(extras)
-            "clear-canaries" -> "removed=${OwnerCanaries.clear(graph.memory, RequestScans.owner)} left=${ownersCanaries()}"
-            "routine-match" -> routineMatch(extras)
-            else -> throw HookError(
-                "add --es do with one of open, state, close, list, owner-check, canaries, scan, export, share, owner-canaries, clear-canaries or routine-match",
-            )
+            Eval.SHARE -> export(session(extras), extras.getString(EXTRA_ITEM_PATH) ?: throw HookError("add --es itemPath with the file to share"))
+            Eval.OWNER_CANARIES -> ownerCanaries(extras)
+            Eval.OWNER_LEASE -> "renewed=${if (OwnerCanaries.renew(RequestScans.owner, token(extras), System.currentTimeMillis())) "yes" else "no"}"
+            Eval.CLEAR_CANARIES -> "removed=${OwnerCanaries.clear(graph.memory, RequestScans.owner)} left=${ownersCanaries()}"
+            Eval.ROUTINE_MATCH -> routineMatch(extras)
         }
         else -> throw HookError("unknown command '$command'")
     }
@@ -155,7 +155,7 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
     // exactly what a set put in, so his hashes are as before. A set again with the armed token (a lost answer asked
     // again) keeps the scan's counts.
     private suspend fun ownerCanaries(extras: Bundle): String {
-        val token = runCatching { OwnerCanaries.token(extras.getString(EXTRA_TEXT)) }.getOrElse { throw HookError("add --es text with a token: kestrelowner and 16 hexadecimal digits") }
+        val token = token(extras)
         val present = if (extras.getBoolean(EXTRA_REMOVE, false)) {
             OwnerCanaries.remove(graph.memory, RequestScans.owner, token)
         } else {
@@ -167,6 +167,9 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
         }
         return "present=$present"
     }
+
+    private fun token(extras: Bundle): String =
+        runCatching { OwnerCanaries.token(extras.getString(EXTRA_TEXT)) }.getOrElse { throw HookError("add --es text with a token: kestrelowner and 16 hexadecimal digits") }
 
     // How many canaries of any token the owner's memory holds, by their shape.
     private suspend fun ownersCanaries(): Int = OwnerCanaries.tokensIn(graph.memory.entries()).size
@@ -191,6 +194,28 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
 
     private fun session(extras: Bundle): String =
         extras.getString(EXTRA_SESSION)?.takeIf(CustomizationContext.SESSION::matches) ?: throw HookError("add --es session with the session's id")
+
+    /** customization-eval's `--es do`, by its words. */
+    enum class Eval(val word: String) {
+        OPEN("open"),
+        STATE("state"),
+        CLOSE("close"),
+        LIST("list"),
+        OWNER_CHECK("owner-check"),
+        CANARIES("canaries"),
+        SCAN("scan"),
+        EXPORT("export"),
+        SHARE("share"),
+        OWNER_CANARIES("owner-canaries"),
+        OWNER_LEASE("owner-lease"),
+        CLEAR_CANARIES("clear-canaries"),
+        ROUTINE_MATCH("routine-match"),
+        ;
+
+        companion object {
+            val CHOICE = HookChoice("do", entries.associateBy { it.word })
+        }
+    }
 
     companion object {
         val COMMANDS = setOf("CUSTOMIZATION_EVAL")

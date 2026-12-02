@@ -78,9 +78,6 @@ internal object RequestScans {
     /** The requests scanned since the scan was armed, and those that held a canary. */
     fun counts(): Pair<Int, Int> = requests.get() to hits.get()
 
-    /** Arms the owner's scan with the owner's canaries' [token], or with null disarms it ([OwnerScan.arm]). */
-    fun armOwner(token: String?) = owner.arm(token)
-
     /** The requests scanned since the owner's canaries were set, and those that held their token, across restarts. */
     fun ownerCounts(): Pair<Int, Int> = owner.counts()
 

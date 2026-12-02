@@ -25,6 +25,7 @@ data class RoutineMatch(val routine: Routine, val values: Map<String, String>) {
 object RoutineMatcher {
     private val TIME = Regex("""^(\d{1,2})([:.](\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)?$""", RegexOption.IGNORE_CASE)
     private val MARKER = Regex("""\{([a-z][a-z0-9_]*)\}""")
+    private val SLOT = Regex("""\{[a-z0-9_]+\}""")
 
     fun match(request: String, routines: List<Routine>, aliases: Set<String>, contactNames: Set<String>): RoutineMatch? {
         val matches = routines.mapNotNull { routine ->
@@ -41,6 +42,14 @@ object RoutineMatcher {
         val words = folded.words.map { folded.text.substring(it) }
         return bind(tokens, 0, words, 0, mutableMapOf()) != null
     }
+
+    /**
+     * Whether two routines' phrasings [a] and [b] can match one request, either way, with each slot standing for a word:
+     * the one rule by which the maker refuses a phrasing that another routine's overlaps, so that [match] never finds two.
+     */
+    fun phrasingsOverlap(a: String, b: String): Boolean = overlaps(sample(a), b) || overlaps(sample(b), a)
+
+    private fun sample(phrasing: String): String = phrasing.replace(SLOT, "x")
 
     private fun matchPhrasing(request: String, phrasing: String, routine: Routine, aliases: Set<String>, contactNames: Set<String>): Map<String, String>? {
         val tokens = tokens(phrasing)
