@@ -8,11 +8,13 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.room.Room
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.kestrel.agent.guidance.CustomizationContext
 import dev.kestrel.app.R
 import dev.kestrel.app.customization.RoomCustomizationRows
+import dev.kestrel.app.customization.folder.CustomizationsFolder
 import dev.kestrel.app.customization.transfer.ShareCache
 import dev.kestrel.customization.store.ChangeResult
 import dev.kestrel.customization.store.CustomizationStore
@@ -76,13 +78,13 @@ class CustomizationsScreenTest {
     private fun actions(model: CustomizationsModel) = CustomizationsActions.of(
         model,
         { action -> scope.launch { model.guarded(action) } },
-        CustomizationsPlatform(back = {}, share = {}, importZip = {}, importFolder = {}, export = {}),
+        CustomizationsPlatform(back = {}, share = {}, importZip = {}, importFolder = {}, export = {}, chooseFolder = {}),
     )
     @Test
     fun anApprovalOfAFileWhoseBaseChangedWhileItWasShownChangesNothing() {
         val first = runBlocking { store.save(OwnEdit(null, TRAVEL, A, base = null)) } as ChangeResult.Done
         runBlocking { store.stage("b.zip", listOf(StagedFile(TRAVEL, B.encodeToByteArray()))) }
-        val model = CustomizationsModel(store, ShareCache(shareFolder, System::currentTimeMillis, scope), log)
+        val model = CustomizationsModel(store, ShareCache(shareFolder, System::currentTimeMillis, scope), log, CustomizationsFolder.NONE)
         runBlocking { model.refresh() }
         compose.setContent {
             MaterialTheme {
@@ -95,7 +97,8 @@ class CustomizationsScreenTest {
         compose.onNodeWithText(TRAVEL).performClick()
         compose.waitUntil(5_000) { model.state.value.open is OpenPart.Candidate }
         val meanwhile = runBlocking { store.save(OwnEdit(first.item, TRAVEL, C, base = first.revision)) } as ChangeResult.Done
-        compose.onNodeWithText(text(R.string.customizations_approve)).performClick()
+        // Kestrel's folder's line above the tabs (plan 8D) leaves the candidate's buttons below the fold.
+        compose.onNodeWithText(text(R.string.customizations_approve)).performScrollTo().performClick()
         compose.waitUntil(5_000) { model.state.value.message != null }
 
         compose.onNodeWithText(CustomizationTexts.CHANGED).assertIsDisplayed()
@@ -104,10 +107,10 @@ class CustomizationsScreenTest {
 
         // The screen shows the candidate again against the approved revision now, and "Approve" sends the ref that it
         // shows: a screen that sent the list's staged ref, whose base is the old revision, would be refused again.
-        compose.onNodeWithText(CustomizationTexts.BASE_OUTDATED).assertIsDisplayed()
+        compose.onNodeWithText(CustomizationTexts.BASE_OUTDATED).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText(text(R.string.customizations_ok)).performClick()
         compose.waitUntil(5_000) { model.state.value.message == null }
-        compose.onNodeWithText(text(R.string.customizations_approve)).performClick()
+        compose.onNodeWithText(text(R.string.customizations_approve)).performScrollTo().performClick()
         compose.waitUntil(5_000) { model.state.value.open == null }
 
         val after = runBlocking { store.view() }
@@ -123,7 +126,7 @@ class CustomizationsScreenTest {
     fun aFileShowsRenderedAndAsSourceAndACandidateRendered() {
         val saved = runBlocking { store.save(OwnEdit(null, TRAVEL, TRIPS, base = null)) } as ChangeResult.Done
         runBlocking { store.stage("c.zip", listOf(StagedFile(PACKING, PACKING_TEXT.encodeToByteArray()))) }
-        val model = CustomizationsModel(store, ShareCache(shareFolder, System::currentTimeMillis, scope), log)
+        val model = CustomizationsModel(store, ShareCache(shareFolder, System::currentTimeMillis, scope), log, CustomizationsFolder.NONE)
         runBlocking { model.openReference(TRAVEL, saved.revision) }
         compose.setContent {
             MaterialTheme {

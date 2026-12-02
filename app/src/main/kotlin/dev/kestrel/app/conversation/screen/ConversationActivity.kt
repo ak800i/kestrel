@@ -8,6 +8,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -53,7 +54,10 @@ class ConversationActivity : ComponentActivity() {
         lifecycleScope.launch { repeatOnLifecycle(Lifecycle.State.STARTED) { screen.leaves.collect { moveTaskToBack(true) } } }
         setContent {
             MaterialTheme {
-                ConversationApp(screen, setupNeeded, ::openSettings, ::openChecklist, ::openCustomizations, ::openReference) { moveTaskToBack(true) }
+                val reviewCount by graph.reviewCount.collectAsState()
+                ConversationApp(screen, setupNeeded, ::openSettings, ::openChecklist, ::openCustomizations, reviewCount, ::openReview, ::openReference) {
+                    moveTaskToBack(true)
+                }
             }
         }
     }
@@ -62,6 +66,12 @@ class ConversationActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         question(intent.extras)?.let(screen::reply)
+    }
+
+    // Spec 22.4.3: "N changes to review" counts the candidates that wait now, also after a scan while the screen was away.
+    override fun onStart() {
+        super.onStart()
+        lifecycleScope.launch(graph.errors) { graph.refreshReviewCount() }
     }
 
     override fun onResume() {
@@ -89,6 +99,11 @@ class ConversationActivity : ComponentActivity() {
     // Spec 22.3.7: the menu's "Customizations", Kestrel's own screen, which is agent-free like the rest of Kestrel's app.
     private fun openCustomizations() {
         CustomizationsActivity.open(this)
+    }
+
+    // Spec 22.4.3 (plan 8D): "N changes to review" opens the Customizations screen's Review tab.
+    private fun openReview() {
+        CustomizationsActivity.open(this, review = true)
     }
 
     // Spec 22.2.1 item 2 (plan 8C): a reference in the transcript opens its file on the Customizations screen.

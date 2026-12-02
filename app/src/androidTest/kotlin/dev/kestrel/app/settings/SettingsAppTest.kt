@@ -85,7 +85,7 @@ class SettingsAppTest {
     private fun toggled(on: Boolean) = if (on) isOn() else isOff()
 
     private fun progress(done: Int): String =
-        compose.activity.resources.getQuantityString(R.plurals.settings_checklist_progress, 11, done, 11)
+        compose.activity.resources.getQuantityString(R.plurals.settings_checklist_progress, SetupStep.entries.size, done, SetupStep.entries.size)
 
     private fun openChecklist() {
         compose.onNodeWithText(text(R.string.settings_checklist)).performClick()
@@ -96,8 +96,8 @@ class SettingsAppTest {
     fun theHomePageCountsTheStepsDone() {
         show(NOTHING_SET_UP.copy(serviceOn = true))
 
-        // Installing, the service, and Voice Access being off.
-        compose.onNodeWithText(progress(3)).assertIsDisplayed()
+        // Installing, the service, Voice Access being off, and Kestrel's folder, which the fake data has chosen.
+        compose.onNodeWithText(progress(4)).assertIsDisplayed()
     }
 
     @Test
@@ -166,7 +166,7 @@ class SettingsAppTest {
     @Test
     fun theBackButtonAndAndroidsBackReturnHome() {
         show(NOTHING_SET_UP)
-        val progress = progress(2)
+        val progress = progress(3)
 
         openChecklist()
         compose.onNodeWithText(text(R.string.settings_back)).performClick()
@@ -315,7 +315,7 @@ class SettingsAppTest {
         compose.onNodeWithText(text(R.string.settings_back)).performClick()
         compose.onNodeWithText(text(R.string.about_version, "9.9.9 (99)")).assertIsDisplayed()
         compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
-        compose.onNodeWithText(progress(2)).assertIsDisplayed()
+        compose.onNodeWithText(progress(3)).assertIsDisplayed()
     }
 
     @Test
@@ -372,7 +372,7 @@ class SettingsAppTest {
         assertEquals(1, checks)
 
         compose.onNodeWithText(text(R.string.settings_back)).performClick()
-        compose.onNodeWithText(progress(2)).assertIsDisplayed()
+        compose.onNodeWithText(progress(3)).assertIsDisplayed()
         assertEquals(1, checks)
 
         compose.onNodeWithText(text(R.string.settings_about_summary, "9.9.9 (99)")).performScrollTo().performClick()
@@ -733,9 +733,9 @@ class SettingsAppTest {
     @Test
     fun theAgentFreeStepOpensTheSafetyPageAndCountsOnceTheSuggestionsWereReviewed() {
         show(NOTHING_SET_UP)
-        compose.onNodeWithText(progress(2)).assertIsDisplayed()
-        data.agentFreeReviewed.value = true
         compose.onNodeWithText(progress(3)).assertIsDisplayed()
+        data.agentFreeReviewed.value = true
+        compose.onNodeWithText(progress(4)).assertIsDisplayed()
         data.agentFreeReviewed.value = false
         openChecklist()
 
@@ -932,6 +932,7 @@ class SettingsAppTest {
 
         // sub-project 5B: fake safety and memory
         override val agentFreeReviewed = MutableStateFlow(false)
+        override val folderChosen = MutableStateFlow(true)
         override val safety = MutableStateFlow(SafetySettings())
         override val agentFree = MutableStateFlow(AgentFreeChanges())
         var apps = emptyList<LauncherApp>()
@@ -1099,6 +1100,7 @@ class SettingsAppTest {
             voiceAccessOn = false,
             models = ModelCheck.Done(listOf(READY_VOICE)),
             callsAllowed = true,
+            folderChosen = true,
         )
     }
 }

@@ -36,6 +36,7 @@ import dev.kestrel.app.R
 import dev.kestrel.app.conversation.markdown.MarkdownBlocks
 import dev.kestrel.app.conversation.markdown.MarkdownView
 import dev.kestrel.app.conversation.screen.GuardWindow
+import dev.kestrel.customization.folder.FolderState
 import dev.kestrel.customization.format.FrontMatter
 import dev.kestrel.customization.format.Layout
 import dev.kestrel.customization.review.DiffKind
@@ -43,13 +44,14 @@ import dev.kestrel.customization.store.CandidateRef
 import dev.kestrel.customization.store.CandidateReview
 import dev.kestrel.customization.store.OwnEdit
 
-/** What only the activity can do for the screen: leave it, open Android's pickers, and offer a file's share. */
+/** What only the activity can do for the screen: leave it, open Android's pickers (the folder's own picker too), and offer a file's share. */
 internal class CustomizationsPlatform(
     val back: () -> Unit,
     val share: (item: String) -> Unit,
     val importZip: () -> Unit,
     val importFolder: () -> Unit,
     val export: () -> Unit,
+    val chooseFolder: () -> Unit,
 )
 
 /** What the screen's buttons do; [of] is their one binding to the model and to the activity's [CustomizationsPlatform]. */
@@ -73,6 +75,7 @@ internal class CustomizationsActions(
     val importZip: () -> Unit,
     val importFolder: () -> Unit,
     val export: () -> Unit,
+    val chooseFolder: () -> Unit,
     val deleteAll: () -> Unit,
 ) {
     companion object {
@@ -101,14 +104,15 @@ internal class CustomizationsActions(
             importZip = platform.importZip,
             importFolder = platform.importFolder,
             export = platform.export,
+            chooseFolder = platform.chooseFolder,
             deleteAll = { act { deleteAll() } },
         )
     }
 }
 
 /**
- * The Customizations screen (spec 22.3.7): "Import" and "Export" above the tabs Instructions and Review (the Memory and
- * Skills tabs arrive with their domains, the folder's line with plan 8D), the open item or candidate over its list, and
+ * The Customizations screen (spec 22.3.7): "Import" and "Export", and the folder's line (plan 8D), above the tabs Instructions
+ * and Review (the Memory and Skills tabs arrive with their domains), the open item or candidate over its list, and
  * the last message. A file's text shows rendered with plan 8B's renderer, whose links open nothing here, and as source in
  * a monospace font. Back over an open
  * file returns to the list, as Back over a past conversation does on the conversation screen; its unsaved edit stays.
@@ -126,6 +130,7 @@ internal fun CustomizationsApp(state: CustomizationsState, actions: Customizatio
             OutlinedButton(onClick = actions.importFolder) { Text(stringResource(R.string.customizations_import_folder)) }
             OutlinedButton(onClick = actions.export) { Text(stringResource(R.string.customizations_export)) }
         }
+        FolderLine(state.folder, actions.chooseFolder)
         PrimaryTabRow(selectedTabIndex = state.tab.ordinal) {
             Tab(state.tab == CustomizationsTab.INSTRUCTIONS, onClick = { actions.select(CustomizationsTab.INSTRUCTIONS) }, text = {
                 Text(stringResource(R.string.customizations_instructions))
@@ -171,9 +176,13 @@ private fun InstructionsList(state: CustomizationsState, actions: Customizations
                 Text(item.path, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
                 Text(CustomizationTexts.use(item.read), style = MaterialTheme.typography.bodyMedium)
                 if (item.private) Text(CustomizationTexts.PRIVATE, style = MaterialTheme.typography.bodySmall)
+                state.folder.holdings[item.id]?.takeIf { state.folder.state != FolderState.NONE }?.let {
+                    Text(CustomizationTexts.holding(it, item.path), style = MaterialTheme.typography.bodySmall)
+                }
             }
         }
     }
+    NotUsedList(state.folder)
     Button(onClick = actions.newFile) { Text(stringResource(R.string.customizations_new_file)) }
     DeleteAll(actions)
 }
@@ -242,6 +251,7 @@ private fun ReviewList(state: CustomizationsState, actions: CustomizationsAction
                 Column(Modifier.padding(12.dp)) {
                     Text(candidate.path, style = MaterialTheme.typography.bodyMedium, fontFamily = FontFamily.Monospace)
                     if (candidate.item == null) Text(CustomizationTexts.NEW_FILE, style = MaterialTheme.typography.bodySmall)
+                    CustomizationTexts.candidate(candidate)?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                     if (!candidate.gate.passes) Text(CustomizationTexts.gate(candidate.gate), style = MaterialTheme.typography.bodySmall)
                 }
             }
@@ -264,6 +274,7 @@ private fun CandidatePage(review: CandidateReview, actions: CustomizationsAction
     Text(review.path, style = MaterialTheme.typography.titleSmall, fontFamily = FontFamily.Monospace)
     if (review.path != review.candidate.path) Text(CustomizationTexts.RENAMED, style = MaterialTheme.typography.bodySmall)
     Text(CustomizationTexts.group(review.candidate.origin, 1), style = MaterialTheme.typography.bodySmall)
+    CustomizationTexts.candidate(review.candidate)?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
     Text(CustomizationTexts.NOTICED, style = MaterialTheme.typography.titleSmall)
     for (notice in review.notices) Text("• " + CustomizationTexts.notice(notice), style = MaterialTheme.typography.bodyMedium)
     Text(CustomizationTexts.use(review.read), style = MaterialTheme.typography.bodyMedium)

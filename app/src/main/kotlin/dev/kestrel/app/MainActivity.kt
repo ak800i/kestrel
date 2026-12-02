@@ -19,6 +19,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.lifecycleScope
+import dev.kestrel.app.customization.screen.CustomizationsActivity
 import dev.kestrel.app.providers.AndroidLocalNetworkAccess
 import dev.kestrel.app.settings.ModelCheck
 import dev.kestrel.app.settings.PageRequest
@@ -149,6 +150,8 @@ class MainActivity : ComponentActivity() {
             SetupAction.DEFAULT_APPS -> startActivity(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS))
             // Design D26 of sub-project 5: Android's page for Kestrel's notification listener.
             SetupAction.NOTIFICATION_ACCESS -> startActivity(KestrelNotificationListener.accessSettings(this))
+            // Spec 22.4.1: the setup step opens the one picker of Kestrel's folder, on the Customizations screen.
+            SetupAction.CHOOSE_FOLDER -> CustomizationsActivity.open(this, choose = true)
         }
     }
 

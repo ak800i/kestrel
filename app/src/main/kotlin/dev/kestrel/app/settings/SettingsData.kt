@@ -179,6 +179,9 @@ interface SettingsData {
     /** Whether the owner has reviewed the suggested agent-free apps once, for the checklist (design D26 of sub-project 5). */
     val agentFreeReviewed: Flow<Boolean> get() = flowOf(false)
 
+    /** Whether the owner has chosen Kestrel's folder, for the checklist (spec 22.4.1; plan 8D). */
+    val folderChosen: Flow<Boolean> get() = flowOf(false)
+
     // sub-project 5C: screenshot approvals
 
     /** The apps that may send screenshots to a provider without asking (design D20 and D26 of sub-project 5), with names. */
@@ -308,6 +311,8 @@ class StoredSettingsData(private val graph: AppGraph, private val context: Conte
     // sub-project 5B: stored safety and memory
 
     override val agentFreeReviewed: Flow<Boolean> = graph.settings.observe(SettingKeys.AGENT_FREE_REVIEWED)
+
+    override val folderChosen: Flow<Boolean> = graph.settings.observe(SettingKeys.CUSTOMIZATION_FOLDER).map { it.record != null }
 
     override val safety: Flow<SafetySettings> = graph.settings.observe(SettingKeys.SAFETY)
 

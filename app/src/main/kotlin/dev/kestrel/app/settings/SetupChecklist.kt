@@ -18,6 +18,7 @@ enum class SetupStep {
     NOTIFICATION_ACCESS,
     AGENT_FREE_APPS,
     VOICE_ACCESS,
+    FOLDER,
 }
 
 /** Where a step of the setup checklist stands. */
@@ -58,7 +59,8 @@ sealed interface ModelCheck {
  * exists, its credential exists, and its borrowed sign-in is not switched off (design D18 of sub-project 4).
  * [notificationAccess]: Kestrel's notification listener has Android's notification access, and [agentFreeReviewed]: the
  * owner has reviewed the suggested agent-free apps once (design D26 of sub-project 5). [kokoroWanted]: the owner chose
- * Kokoro for the download of the models, so its files must be on the phone too (release plan).
+ * Kokoro for the download of the models, so its files must be on the phone too (release plan). [folderChosen]: the owner has
+ * chosen Kestrel's folder (spec 22.4.1).
  */
 data class SetupStatus(
     val serviceOn: Boolean,
@@ -78,6 +80,7 @@ data class SetupStatus(
     val notificationAccess: Boolean = false,
     val agentFreeReviewed: Boolean = false,
     val kokoroWanted: Boolean = false,
+    val folderChosen: Boolean = false,
 )
 
 /** Decides the state of each step of the setup checklist (design spec, section 15). */
@@ -94,6 +97,8 @@ object SetupChecklist {
             SetupStep.AGENT_FREE_APPS -> if (status.agentFreeReviewed) StepState.DONE else StepState.OPTIONAL
             SetupStep.DEFAULT_ASSISTANT -> if (status.assistantRole) StepState.DONE else StepState.OPTIONAL
             SetupStep.CALLS -> if (status.callsAllowed) StepState.DONE else StepState.OPTIONAL
+            // Spec 22.4.1: Kestrel works with its encrypted store alone; the folder only shows the files.
+            SetupStep.FOLDER -> if (status.folderChosen) StepState.DONE else StepState.OPTIONAL
             SetupStep.ACCESSIBILITY_SERVICE -> when {
                 status.serviceOn -> StepState.DONE
                 // Android's setting names the service, but Android does not run it, as after "Stop app" (prototype P2).

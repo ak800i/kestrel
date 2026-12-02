@@ -179,10 +179,14 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
@@ -511,8 +515,11 @@ class AppGraph(context: Context) {
      */
     private val ownerFolderPass: FolderPass by lazy { FolderPass(ownerFolderChoice::recover, ownerFolderSync::sync, ::afterOwnerSync) }
 
-    /** What follows each sync of the owner's folder; nothing yet (Task 9 adds the review count and the screen's refresh). */
-    private suspend fun afterOwnerSync() = Unit
+    /** What follows each sync of the owner's folder: the review count, and the screen's refresh (plan 8D). */
+    private suspend fun afterOwnerSync() {
+        refreshReviewCount()
+        synced.emit(Unit)
+    }
 
     /** When the owner's folder is scanned (spec 22.4.3; plan 8D). */
     internal val folderScheduler: FolderScheduler by lazy {
@@ -521,6 +528,21 @@ class AppGraph(context: Context) {
 
     /** The owner's folder (spec 22.4; plan 8D): the Customizations screen and the setup step use it. */
     internal val ownerFolder: ContextFolder by lazy { ContextFolder(ownerFolderSync, ownerFolderChoice, folderScheduler::changed) }
+
+    private val pendingReviews = MutableStateFlow(0)
+
+    /** How many candidates wait for the owner's review (spec 22.4.3: "2 changes to review" on the conversation screen). */
+    internal val reviewCount: StateFlow<Int> = pendingReviews.asStateFlow()
+
+    private val synced = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+
+    /** Each end of a sync of the owner's folder, which an open Customizations screen reads again (plan 8D). */
+    internal val folderSynced: SharedFlow<Unit> = synced.asSharedFlow()
+
+    /** Reads the count again: after each scan of the owner's folder and each change on the Customizations screen. */
+    internal suspend fun refreshReviewCount() {
+        pendingReviews.value = customizations.view().pending.size
+    }
 
     /** Which customizations each round reads (spec 22.5.2 and 22.9.1); a debug build's hooks install the evaluation's sessions. */
     internal val roundCustomizations: RoundCustomizations by lazy {

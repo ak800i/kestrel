@@ -1,5 +1,6 @@
 package dev.kestrel.app.customization.screen
 
+import android.app.Activity
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
@@ -24,6 +25,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import dev.kestrel.agent.guidance.GuidanceReference
 import dev.kestrel.app.KestrelApplication
 import dev.kestrel.app.conversation.screen.ScreenGuard
+import dev.kestrel.app.customization.folder.ChooseFolder
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 
@@ -32,7 +34,8 @@ import java.time.LocalDate
  * intent filter: a file reaches Kestrel only through the owner's pick here (spec 22.3.8). Its window is secured and
  * guarded by the conversation screen's one rule ([ScreenGuard]). The activity holds only what needs it: the pickers, the
  * export's document picker and the share sheet; every action runs in [CustomizationsViewModel], so that a rotation stops
- * none. Kestrel takes no persistable grant. Kestrel's app is agent-free, so the agent can never open this screen or
+ * none. Kestrel takes no persistable grant for an import; the folder's grant comes from the picker of "Choose a folder" and
+ * its checks (plan 8D). Kestrel's app is agent-free, so the agent can never open this screen or
  * press its buttons (spec 22.3.4).
  */
 class CustomizationsActivity : ComponentActivity() {
@@ -42,6 +45,9 @@ class CustomizationsActivity : ComponentActivity() {
     private val pickZip = registerForActivityResult(OpenDocument()) { uri -> uri?.let { screen.import(it, tree = false) } }
     private val pickFolder = registerForActivityResult(OpenDocumentTree()) { uri -> uri?.let { screen.import(it, tree = true) } }
     private val exportTo = registerForActivityResult(CreateDocument(ZIP)) { uri -> uri?.let(screen::export) }
+
+    // Kestrel's folder (spec 22.4.2): the pick is checked while this screen still holds its transient grant.
+    private val chooseFolderPicker = registerForActivityResult(ChooseFolder()) { pick -> screen.chooseFolder(pick) }
 
     // The result reaches whichever instance Android recreated meanwhile; the zips that wait are the cache's, not its.
     private val shareSheet = registerForActivityResult(StartActivityForResult()) { screen.shareReturned() }
@@ -65,6 +71,11 @@ class CustomizationsActivity : ComponentActivity() {
             val revision = intent.getStringExtra(EXTRA_REVISION)
             if (path != null && revision != null) screen.act { openReference(path, revision) }
         }
+        // The setup step "Choose Kestrel's folder" and the conversation screen's "N changes to review" open this screen.
+        if (savedInstanceState == null) {
+            if (intent.getBooleanExtra(EXTRA_REVIEW, false)) screen.model.select(CustomizationsTab.REVIEW)
+            if (intent.getBooleanExtra(EXTRA_CHOOSE, false)) chooseFolder()
+        }
         val actions = CustomizationsActions.of(
             screen.model,
             screen::act,
@@ -74,6 +85,7 @@ class CustomizationsActivity : ComponentActivity() {
                 importZip = { pickZip.launch(arrayOf(ZIP, "application/x-zip-compressed", "application/octet-stream")) },
                 importFolder = { pickFolder.launch(null) },
                 export = { exportTo.launch("kestrel-customizations-${LocalDate.now()}.zip") },
+                chooseFolder = ::chooseFolder,
             ),
         )
         setContent {
@@ -82,6 +94,11 @@ class CustomizationsActivity : ComponentActivity() {
                 CustomizationsApp(state, actions)
             }
         }
+    }
+
+    // Spec 22.4.1: the picker opens where the extra asks, else at the folder in use, Documents/Kestrel or Documents.
+    private fun chooseFolder() {
+        lifecycleScope.launch { chooseFolderPicker.launch(intent.getStringExtra(EXTRA_START) ?: screen.pickerStart()) }
     }
 
     // Spec 22.3.8: a read grant on the one zip for the receiver that the owner picks, and no other.
@@ -95,11 +112,25 @@ class CustomizationsActivity : ComponentActivity() {
         private const val ZIP = "application/zip"
         private const val EXTRA_PATH = "path"
         private const val EXTRA_REVISION = "revision"
+        private const val EXTRA_REVIEW = "review"
+        private const val EXTRA_CHOOSE = "choose"
 
-        /** Opens the screen, or with [reference] (plan 8C) the file that a command used; an extra only opens, never changes. */
-        internal fun open(context: Context, reference: GuidanceReference? = null) {
+        /**
+         * Where the picker opens, below the primary storage: a hint only. The activity is not exported, so only Kestrel's
+         * own code sets it, as its device tests do.
+         */
+        internal const val EXTRA_START = "start"
+
+        /**
+         * Opens the screen, or with [reference] (plan 8C) the file that a command used, with [review] its Review tab, and
+         * with [choose] the picker of Kestrel's folder (plan 8D); an extra only opens, never changes.
+         */
+        internal fun open(context: Context, reference: GuidanceReference? = null, review: Boolean = false, choose: Boolean = false) {
             val intent = Intent(context, CustomizationsActivity::class.java)
             reference?.let { intent.putExtra(EXTRA_PATH, it.path).putExtra(EXTRA_REVISION, it.revision) }
+            if (review) intent.putExtra(EXTRA_REVIEW, true)
+            if (choose) intent.putExtra(EXTRA_CHOOSE, true)
+            if (context !is Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             context.startActivity(intent)
         }
     }

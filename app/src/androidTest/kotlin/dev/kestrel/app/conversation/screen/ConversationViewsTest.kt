@@ -68,6 +68,7 @@ class ConversationViewsTest {
         settings = { done += "settings" },
         past = { done += "past" },
         customizations = { done += "customizations" },
+        review = { done += "review" },
         setup = { done += "setup" },
         showApp = { done += "show app" },
         choose = { card, choice -> done += "choose ${card.key} $choice" },
@@ -106,12 +107,26 @@ class ConversationViewsTest {
             var words by remember { mutableStateOf("") }
             CompositionLocalProvider(LocalScreenVisit provides visit.value) {
                 MaterialTheme {
-                    ConversationScreen(ui.value, words, { words = it }, setupNeeded, total, choices, actions, reply = null, onReplied = {}) { modifier, raiseKeyboard ->
+                    ConversationScreen(ui.value, words, { words = it }, setupNeeded, 0, total, choices, actions, reply = null, onReplied = {}) { modifier, raiseKeyboard ->
                         TranscriptList(items, atConversationEnd = true, zone, transcriptActions, { card -> CardRow(card, onReply = raiseKeyboard, actions = actions) }, modifier)
                     }
                 }
             }
         }
+    }
+
+    // Spec 22.4.3: "1 change to review" while one candidate waits, which opens the review; nothing while none waits.
+    @Test
+    fun changesToReviewShowsTheCountAndOpensTheReview() {
+        var opened = 0
+        var count by mutableStateOf(0)
+        compose.setContent { ChangesToReview(count) { opened++ } }
+        assertTrue(compose.onAllNodesWithText("1 change to review").fetchSemanticsNodes().isEmpty())
+
+        count = 1
+        compose.onNodeWithText("1 change to review").performClick()
+
+        assertEquals(1, opened)
     }
 
     @Test

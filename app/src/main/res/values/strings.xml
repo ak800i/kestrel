@@ -415,6 +415,15 @@
     <string name="customizations_drop_import">Drop this import</string>
     <string name="customizations_delete_all">Delete all customizations</string>
     <string name="customizations_delete_all_confirm">Delete all</string>
+    <string name="customizations_folder">Kestrel\'s folder</string>
+    <string name="customizations_choose_folder">Choose a folder</string>
+    <string name="customizations_not_used">Files that Kestrel does not use</string>
+    <string name="customizations_folder_left">Kestrel looks at %1$d more new files at its next scan.</string>
+    <string name="conversation_changes_to_review">%1$d changes to review</string>
+    <string name="conversation_change_to_review">1 change to review</string>
+    <string name="setup_folder_title">Choose Kestrel\'s folder</string>
+    <string name="setup_folder_detail">Optional. Kestrel keeps your instructions in its encrypted store; a folder lets you see and edit them as files on the phone or a computer. Open Documents, make a folder called Kestrel with \'New folder\' if it isn\'t there, open it, and tap \'Use this folder\' and \'Allow\'. Other apps that can read your files, such as a sync app, and a computer over USB can read this folder; Kestrel never writes a secret there. If you choose a folder that a sync app keeps, that app copies the files off the phone by its own rules, not Kestrel\'s.</string>
+    <string name="setup_choose_folder">Choose a folder</string>
     <string name="providers_bedrock_application_profile">Kestrel can\'t use Bedrock application inference profiles yet. Choose the model by its own ID.</string>
     <string name="logs_newest" tools:ignore="PluralsCandidate">Showing the newest %1$d entries.</string>
     <string name="log_kind_prompt">Prompt</string>

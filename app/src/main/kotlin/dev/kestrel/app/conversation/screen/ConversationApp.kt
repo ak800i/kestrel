@@ -34,6 +34,8 @@ internal fun ConversationApp(
     onSettings: () -> Unit,
     onSetup: () -> Unit,
     onCustomizations: () -> Unit,
+    reviewCount: Int,
+    openReview: () -> Unit,
     onReference: (GuidanceReference) -> Unit,
     onShowApp: () -> Unit,
 ) {
@@ -75,6 +77,7 @@ internal fun ConversationApp(
         settings = onSettings,
         past = screen::openPast,
         customizations = onCustomizations,
+        review = openReview,
         setup = onSetup,
         showApp = onShowApp,
         choose = screen::choose,
@@ -105,7 +108,7 @@ internal fun ConversationApp(
             val shownTranscript = open?.takeIf { it.id == ui.shown }
             val runs by remember(shownTranscript) { shownTranscript?.pager?.window?.map { it.runs } ?: flowOf(emptyList()) }.collectAsState(emptyList())
             val total = remember(runs) { TranscriptItems.total(runs) }
-            ConversationScreen(ui, field, { field = it }, setupNeeded, total, choices, actions, replying, screen::replied) { modifier, raiseKeyboard ->
+            ConversationScreen(ui, field, { field = it }, setupNeeded, reviewCount, total, choices, actions, replying, screen::replied) { modifier, raiseKeyboard ->
                 TranscriptPane(
                     open = shownTranscript,
                     records = ui.records,

@@ -36,9 +36,17 @@ class SetupChecklistTest {
                 SetupStep.NOTIFICATION_ACCESS to StepState.OPTIONAL,
                 SetupStep.AGENT_FREE_APPS to StepState.OPTIONAL,
                 SetupStep.VOICE_ACCESS to StepState.DONE,
+                SetupStep.FOLDER to StepState.OPTIONAL,
             ),
             SetupChecklist.states(nothingSetUp),
         )
+    }
+
+    // Section 15, step 12 (spec 22.4.1): choosing Kestrel's folder is optional.
+    @Test
+    fun choosingKestrelsFolderIsOptional() {
+        assertEquals(StepState.OPTIONAL, SetupChecklist.states(nothingSetUp).getValue(SetupStep.FOLDER))
+        assertEquals(StepState.DONE, SetupChecklist.states(nothingSetUp.copy(folderChosen = true)).getValue(SetupStep.FOLDER))
     }
 
     @Test

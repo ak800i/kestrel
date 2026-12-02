@@ -6,9 +6,12 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.kestrel.app.AppGraph
+import dev.kestrel.app.SettingKeys
+import dev.kestrel.app.customization.folder.KestrelFolderSeed
 import dev.kestrel.app.customization.transfer.ExportFile
 import dev.kestrel.app.customization.transfer.PickReader
 import dev.kestrel.app.customization.transfer.ShareCache
+import dev.kestrel.customization.folder.PickResult
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -31,17 +34,32 @@ internal class CustomizationsViewModel(private val graph: AppGraph, private val 
     private val resolver = app.contentResolver
     private val shares = graph.customizationShares
 
-    val model = CustomizationsModel(graph.customizations, shares, graph.customizationsLog)
+    val model = CustomizationsModel(graph.customizations, shares, graph.customizationsLog, graph.ownerFolder)
 
     /** Each share that waits for the activity to open its sheet. */
     val readyShares: Flow<PendingShare.Ready> = model.state.map { it.share }.distinctUntilChanged().filterIsInstance()
 
     init {
         act { shares.sweep() }
+        // An open screen shows each scan's result, and the conversation screen's count follows the screen's changes (plan 8D).
+        viewModelScope.launch { graph.folderSynced.collect { model.guarded { refresh() } } }
+        viewModelScope.launch { model.state.map { it.view }.distinctUntilChanged { a, b -> a === b }.collect { model.guarded { graph.refreshReviewCount() } } }
     }
 
     fun act(action: suspend CustomizationsModel.() -> Unit) {
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) { model.guarded(action) }
+    }
+
+    /** The owner's pick of a folder (spec 22.4.2), checked while the screen that received it still holds its grant. */
+    fun chooseFolder(pick: PickResult?) = act { chooseFolder(pick) }
+
+    /**
+     * Where the picker opens (spec 22.4.1): the folder in use, when there is one; else `Documents/Kestrel`, when Kestrel
+     * made it through MediaStore (spike S11); else `Documents`.
+     */
+    suspend fun pickerStart(): String = withContext(Dispatchers.IO) {
+        graph.settings.get(SettingKeys.CUSTOMIZATION_FOLDER).record?.tree?.root?.substringAfter("primary:", "Documents")
+            ?: if (KestrelFolderSeed.seed(app.contentResolver)) KestrelFolderSeed.FOLDER else "Documents"
     }
 
     /** Reads what the owner picked, a zip or a folder ([tree]), and stages its files (spec 22.3.8). */

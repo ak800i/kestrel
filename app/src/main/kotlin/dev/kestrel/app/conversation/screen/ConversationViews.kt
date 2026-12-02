@@ -63,6 +63,7 @@ internal class ConversationActions(
     val settings: () -> Unit,
     val past: () -> Unit,
     val customizations: () -> Unit,
+    val review: () -> Unit,
     val setup: () -> Unit,
     val showApp: () -> Unit,
     val choose: (OwnerCard, CardChoice) -> Unit,
@@ -73,7 +74,8 @@ internal class ConversationActions(
 /**
  * The conversation screen (design 10.1 of sub-project 7; spec 22.2), drawn from [ui]: the top bar with "New conversation"
  * (or "Stop and start new"), Settings and the menu; the model picker with the conversation's choice and its [total]; the
- * banner while the setup checklist is not done; the [transcript], whose last item is the open question's or hand-over's
+ * banner while the setup checklist is not done; "N changes to review" while [reviewCount] candidates wait (plan 8D); the
+ * [transcript], whose last item is the open question's or hand-over's
  * card; the goal's Stop or its hold's way to go on with Continue and Cancel; and the field with Send and Speak. Every
  * button is a Material button with its own label, so that Voice Access and TalkBack can name it.
  *
@@ -89,6 +91,7 @@ internal fun ConversationScreen(
     field: String,
     onField: (String) -> Unit,
     setupNeeded: Boolean,
+    reviewCount: Int,
     total: String?,
     choices: PickerChoices,
     actions: ConversationActions,
@@ -120,6 +123,7 @@ internal fun ConversationScreen(
                 Text(stringResource(R.string.conversation_setup), Modifier.padding(16.dp), style = MaterialTheme.typography.titleMedium)
             }
         }
+        ChangesToReview(reviewCount, actions.review)
         transcript(Modifier.weight(1f).fillMaxWidth(), focus.raiseKeyboard)
         GoalRow(ui.goal, actions)
         Row(
@@ -275,3 +279,12 @@ private fun labelOf(card: OwnerCard, choice: CardButton): String = when (choice)
 private const val ROW_BUTTONS = 3
 
 private const val MAX_FIELD_LINES = 4
+
+/** "2 changes to review" (spec 22.4.3), while candidates wait; a tap opens the Customizations screen's Review tab. */
+@Composable
+internal fun ChangesToReview(count: Int, onOpen: () -> Unit) {
+    if (count <= 0) return
+    TextButton(onClick = onOpen, modifier = Modifier.padding(horizontal = 8.dp)) {
+        Text(if (count == 1) stringResource(R.string.conversation_change_to_review) else stringResource(R.string.conversation_changes_to_review, count))
+    }
+}

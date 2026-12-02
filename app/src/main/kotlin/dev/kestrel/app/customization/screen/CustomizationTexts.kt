@@ -3,6 +3,12 @@ package dev.kestrel.app.customization.screen
 import dev.kestrel.agent.guidance.Applies
 import dev.kestrel.agent.guidance.GuidanceScope
 import dev.kestrel.app.customization.transfer.PickReader
+import dev.kestrel.customization.folder.Choice
+import dev.kestrel.customization.folder.FolderState
+import dev.kestrel.customization.folder.FolderStatus
+import dev.kestrel.customization.folder.GrantCheck
+import dev.kestrel.customization.folder.Holding
+import dev.kestrel.customization.folder.NotUsedKind
 import dev.kestrel.customization.format.FrontMatterProblem
 import dev.kestrel.customization.format.InstructionsRead
 import dev.kestrel.customization.format.NotUsedReason
@@ -10,6 +16,8 @@ import dev.kestrel.customization.format.PathRefusal
 import dev.kestrel.customization.format.TextRefusal
 import dev.kestrel.customization.gate.GateResult
 import dev.kestrel.customization.review.Notice
+import dev.kestrel.customization.store.CandidateKind
+import dev.kestrel.customization.store.CandidateSummary
 import dev.kestrel.customization.store.ChangeResult
 import dev.kestrel.customization.store.ItemSummary
 import dev.kestrel.customization.store.Origin
@@ -20,8 +28,8 @@ import dev.kestrel.customization.transfer.ImportRead
 import dev.kestrel.customization.transfer.LeftOutReason
 
 /**
- * Every sentence that the Customizations screen composes (spec 22.3.3, 22.3.4, 22.3.7 and 22.3.8; plan 8C). The fixed
- * labels of its buttons and tabs are string resources.
+ * Every sentence that the Customizations screen composes (spec 22.3.3, 22.3.4, 22.3.7, 22.3.8 and 22.4; plans 8C and 8D). The
+ * fixed labels of its buttons and tabs are string resources.
  */
 internal object CustomizationTexts {
     const val CHANGED = "This file changed while you looked at it. Review it again."
@@ -33,9 +41,9 @@ internal object CustomizationTexts {
     const val EXPORT_FAILED = "The export failed, so Kestrel emptied the file."
     const val SHARE_FAILED = "Kestrel could not prepare the share."
     const val NOTHING_TO_SHARE = "Kestrel keeps this file only in its encrypted store, so it cannot be shared."
-    const val DELETED_ALL = "Kestrel deleted all customizations."
     const val DELETE_ALL_QUESTION = "Delete every instructions file, every file that waits for your review and every ignored version? This " +
-        "cannot be undone. The aliases, facts, route notes and routines stay: \"Delete all memory\" on the settings' Memory page deletes them."
+        "cannot be undone. The aliases, facts, route notes and routines stay: \"Delete all memory\" on the settings' Memory page deletes them. " +
+        "The files in your folder stay."
     const val NOTICED = "Kestrel noticed:"
     const val BASE_OUTDATED = "The file that this one was compared with at the import has changed since. The changes below are against the file in use now."
     const val RENAMED = "You renamed this file after the import."
@@ -43,6 +51,21 @@ internal object CustomizationTexts {
     const val NOT_TEXT = "This file is no text that Kestrel can show."
     const val NEW_FILE = "A new file."
     const val FAILED = "Kestrel could not finish this. Try again."
+    const val DELETED_IN_FOLDER = "Deleted in the folder"
+    const val INCOMPLETE_COPY = "An incomplete copy that Kestrel was writing; delete it in your file manager"
+    const val FILES_STAY = "The files in your folder stay. Delete them in your file manager if you want them gone."
+    const val DELETED_ALL = "Kestrel deleted all customizations. $FILES_STAY"
+    const val DELETE_ALL_FAILED = "Kestrel could not delete all customizations. Try again."
+    const val NO_FOLDER = "Kestrel keeps your customizations only in its encrypted store. Choose a folder to see and edit them as files."
+    const val CHOOSE_HOW = "Open Documents, make a folder called Kestrel with 'New folder' if it isn't there, open it, and tap 'Use this folder' and 'Allow'."
+    const val READABLE = "Other apps that can read your files, such as a sync app, and a computer over USB can read this folder. Kestrel never writes a secret there."
+    const val SYNC_APP = "If you choose a folder that a sync app keeps, that app copies the files off the phone by its own rules, not Kestrel's."
+    const val READY = "Kestrel's folder is ready."
+    const val NOT_YET = "Kestrel writes this file into the folder at its next scan."
+    const val IN_FILE = "Your folder's file holds this version."
+
+    /** Kestrel's README whose write went wrong, which Kestrel keeps as it is (plan 8D, Task 6's re-check). */
+    const val README_INCOMPLETE = "README.md is incomplete. Delete it and Kestrel writes a new one."
     private const val STORE_ONLY = "Kestrel will keep it only in its encrypted store."
 
     fun change(result: ChangeResult): String? = when (result) {
@@ -125,6 +148,69 @@ internal object CustomizationTexts {
         FrontMatterProblem.TOO_DEEP -> "it nests more than two levels"
         FrontMatterProblem.NOT_A_MAP -> "it is no list of keys and values"
         FrontMatterProblem.KEY -> "a key is no text"
+    }
+
+    /** What the screen says of the folder's state (spec 22.4.2's table); null when it has nothing to say yet. */
+    fun state(status: FolderStatus): String? = when (status.state) {
+        FolderState.NONE -> NO_FOLDER
+        FolderState.READY -> READY
+        FolderState.READ_ONLY -> "Kestrel can't write to this folder. Choose it again or choose another."
+        FolderState.REVOKED -> "Choose the folder again."
+        FolderState.MISSING -> "Kestrel's folder is missing. Your approved files still work."
+        FolderState.UNAVAILABLE -> if (status.unreachable) "Kestrel can't reach its folder right now." else null
+    }
+
+    /** Which file holds item [path]'s approved revision (spec 22.4.5). */
+    fun holding(holding: Holding, path: String): String = when (holding) {
+        Holding.InFile -> IN_FILE
+        is Holding.InCopy -> "A newer version of $path is in ${holding.copy}. Replace the old file with it in your file manager."
+        is Holding.OlderCopy -> "${holding.copy} holds an older version. Delete it, and Kestrel will put the newest one there."
+        Holding.NotYet -> NOT_YET
+        Holding.StoreOnly -> PRIVATE
+    }
+
+    /** Why Kestrel does not use a file of its folder (spec 22.4.4); a conflict copy is named so that the owner can merge it. */
+    fun notUsed(kind: NotUsedKind): String = when (kind) {
+        NotUsedKind.UNSAFE -> "Not used: its name is not safe"
+        NotUsedKind.HIDDEN -> "Not used: a hidden file"
+        NotUsedKind.TOO_DEEP -> "Not used: more than four folders deep"
+        NotUsedKind.NOT_INSTRUCTIONS -> "Not used: its name does not end in .instructions.md"
+        NotUsedKind.OTHER_DOMAIN -> "Not used: Kestrel reads only instructions files in this version"
+        NotUsedKind.CONFLICT_COPY -> "Not used: a sync app's conflict copy. Merge it into its file in your file manager."
+        NotUsedKind.TOO_LARGE -> "Not used: larger than 64 KB"
+        NotUsedKind.UNREADABLE -> "Not used: Kestrel could not read it; it tries again at the next scan"
+    }
+
+    /**
+     * What a candidate of the folder is (spec 22.4.3 and 22.4.5), and, for a file that holds a secret, what to do (spec
+     * 22.3.3); null for any other candidate.
+     */
+    fun candidate(summary: CandidateSummary): String? {
+        val gate = summary.gate
+        return when {
+            summary.origin != Origin.Folder -> null
+            summary.kind == CandidateKind.DELETION -> DELETED_IN_FOLDER
+            summary.kind == CandidateKind.INCOMPLETE_COPY -> INCOMPLETE_COPY
+            gate is GateResult.Secret -> "This file holds what looks like ${gate.secret?.spoken ?: "a secret"}. Delete it in your file manager."
+            summary.source != null -> "Changed in ${summary.source}"
+            else -> null
+        }
+    }
+
+    /** A deletion in Kestrel (spec 22.4.5): the plain copy in the folder stays until the owner deletes it. */
+    fun deletePlainCopy(path: String): String = "Delete $path in your file manager to remove the plain copy."
+
+    /** A chosen folder (spec 22.4.2), or the check that refused it. */
+    fun chosen(choice: Choice): String = when (choice) {
+        is Choice.Chosen -> if (choice.probeLeft) "$READY Kestrel could not delete its test file; it is hidden, and Kestrel does not use it." else READY
+        is Choice.Refused -> when (choice.check) {
+            GrantCheck.TREE -> "Android gave Kestrel a file, not a folder. Choose a folder."
+            GrantCheck.DISJOINT -> "This folder overlaps a folder that Kestrel keeps apart. Choose another."
+            GrantCheck.FLAGS, GrantCheck.PERSISTED -> "Android lets Kestrel read this folder but not write it."
+            GrantCheck.CREATE -> "Kestrel can't create files in this folder. Choose another."
+            GrantCheck.CHILDREN -> "Kestrel can't list this folder's files. Choose another."
+            GrantCheck.PROBE -> "Kestrel could not write a test file into this folder and read it back. Choose another."
+        }
     }
 
     /** A group of the review (spec 22.3.4): one per import, by the name of the pick. */

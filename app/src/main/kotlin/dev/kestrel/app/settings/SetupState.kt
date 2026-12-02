@@ -12,12 +12,16 @@ import kotlinx.coroutines.flow.first
  * screen's banner reads it whole ([read]).
  */
 internal object SetupState {
-    /** [status] with the stored settings' part: a ready provider, the safety review, and the voice that the download wants. */
-    fun stored(status: SetupStatus, providerReady: Boolean, agentFreeReviewed: Boolean, downloadChoice: DownloadChoice?): SetupStatus =
+    /**
+     * [status] with the stored settings' part: a ready provider, the safety review, the voice that the download wants, and
+     * whether the owner chose Kestrel's folder.
+     */
+    fun stored(status: SetupStatus, providerReady: Boolean, agentFreeReviewed: Boolean, downloadChoice: DownloadChoice?, folderChosen: Boolean): SetupStatus =
         status.copy(
             providerReady = providerReady,
             agentFreeReviewed = agentFreeReviewed,
             kokoroWanted = downloadChoice?.voice == VoiceChoice.KOKORO,
+            folderChosen = folderChosen,
         )
 
     /** The model files' check. A failure goes to [report], which logs it by its classes only (section 13.5). */
@@ -27,6 +31,6 @@ internal object SetupState {
     suspend fun read(graph: AppGraph, context: Context, report: (Exception) -> Unit): Map<SetupStep, StepState> {
         val data = StoredSettingsData(graph, context)
         val status = SetupStatusReader(context).read().copy(models = models(graph, report))
-        return SetupChecklist.states(stored(status, data.providerReady.first(), data.agentFreeReviewed.first(), data.downloadChoice.first()))
+        return SetupChecklist.states(stored(status, data.providerReady.first(), data.agentFreeReviewed.first(), data.downloadChoice.first(), data.folderChosen.first()))
     }
 }

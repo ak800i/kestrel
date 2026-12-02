@@ -3,13 +3,19 @@ package dev.kestrel.app.customization.screen
 import dev.kestrel.agent.guidance.Applies
 import dev.kestrel.agent.guidance.GuidanceScope
 import dev.kestrel.agent.guidance.TaskScope
+import dev.kestrel.customization.folder.FolderState
+import dev.kestrel.customization.folder.FolderStatus
+import dev.kestrel.customization.folder.Holding
 import dev.kestrel.customization.format.FrontMatterProblem
 import dev.kestrel.customization.format.InstructionsRead
 import dev.kestrel.customization.format.NotUsedReason
 import dev.kestrel.customization.gate.GateResult
 import dev.kestrel.customization.review.Notice
+import dev.kestrel.customization.store.CandidateKind
+import dev.kestrel.customization.store.CandidateSummary
 import dev.kestrel.customization.store.Origin
 import dev.kestrel.customization.transfer.LeftOutReason
+import dev.kestrel.safety.SecretKind
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -52,5 +58,47 @@ class CustomizationTextsTest {
         assertEquals("Imported from skills-2026-12.zip, 4 files", CustomizationTexts.group(Origin.Import(2, "skills-2026-12.zip"), 4))
         assertEquals("a symbolic link", CustomizationTexts.leftOut(LeftOutReason.LINK))
         assertEquals("larger than 64 KB", CustomizationTexts.leftOut(LeftOutReason.TOO_LARGE))
+    }
+
+    // Spec 22.4.2's table, word for word.
+    @Test
+    fun eachStateSaysWhatToDo() {
+        fun said(state: FolderState, unreachable: Boolean = false) =
+            CustomizationTexts.state(FolderStatus(state, unreachable, emptyMap(), emptyList(), 0, readmeIncomplete = false))
+
+        assertEquals("Kestrel can't write to this folder. Choose it again or choose another.", said(FolderState.READ_ONLY))
+        assertEquals("Choose the folder again.", said(FolderState.REVOKED))
+        assertEquals("Kestrel's folder is missing. Your approved files still work.", said(FolderState.MISSING))
+        assertEquals("Kestrel can't reach its folder right now.", said(FolderState.UNAVAILABLE, unreachable = true))
+        assertEquals(null, said(FolderState.UNAVAILABLE))
+        assertEquals(
+            "A newer version of memory/owner.md is in memory/owner.kestrel.md. Replace the old file with it in your file manager.",
+            CustomizationTexts.holding(Holding.InCopy("memory/owner.kestrel.md"), "memory/owner.md"),
+        )
+        assertEquals(
+            "memory/owner.kestrel.md holds an older version. Delete it, and Kestrel will put the newest one there.",
+            CustomizationTexts.holding(Holding.OlderCopy("memory/owner.kestrel.md"), "memory/owner.md"),
+        )
+    }
+
+    // Spec 22.4.3, 22.4.5 and 22.3.3: a folder's candidate says what it is and, for a secret, what to do.
+    @Test
+    fun aFoldersCandidateSaysWhatItIs() {
+        fun summary(kind: CandidateKind, source: String? = null, gate: GateResult = GateResult.Passes) =
+            CandidateSummary("c", "i", "instructions/a.instructions.md", Origin.Folder, null, gate, 0, "f", "b", kind, source)
+
+        assertEquals("Deleted in the folder", CustomizationTexts.candidate(summary(CandidateKind.DELETION)))
+        assertEquals(
+            "An incomplete copy that Kestrel was writing; delete it in your file manager",
+            CustomizationTexts.candidate(summary(CandidateKind.INCOMPLETE_COPY)),
+        )
+        assertEquals(
+            "Changed in instructions/a.instructions.kestrel.md",
+            CustomizationTexts.candidate(summary(CandidateKind.CHANGE, "instructions/a.instructions.kestrel.md")),
+        )
+        assertEquals(
+            "This file holds what looks like a one-time code. Delete it in your file manager.",
+            CustomizationTexts.candidate(summary(CandidateKind.CHANGE, gate = GateResult.Secret(SecretKind.OTP.tag))),
+        )
     }
 }

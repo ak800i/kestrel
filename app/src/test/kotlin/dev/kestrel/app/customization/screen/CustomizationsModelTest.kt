@@ -1,11 +1,22 @@
 package dev.kestrel.app.customization.screen
 
 import dev.kestrel.agent.guidance.CustomizationContext
+import dev.kestrel.app.customization.folder.CustomizationsFolder
 import dev.kestrel.app.customization.transfer.ShareCache
+import dev.kestrel.customization.folder.Choice
+import dev.kestrel.customization.folder.FolderState
+import dev.kestrel.customization.folder.FolderStatus
+import dev.kestrel.customization.folder.FolderTree
+import dev.kestrel.customization.folder.GrantCheck
+import dev.kestrel.customization.folder.Holding
+import dev.kestrel.customization.folder.PickResult
 import dev.kestrel.customization.store.ChangeResult
 import dev.kestrel.customization.store.CustomizationRows
 import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.customization.store.CustomizationTables
+import dev.kestrel.customization.store.Fingerprint
+import dev.kestrel.customization.store.FolderFinding
+import dev.kestrel.customization.store.FolderStaged
 import dev.kestrel.customization.store.OwnEdit
 import dev.kestrel.customization.store.StagedFile
 import dev.kestrel.customization.testing.MemoryRows
@@ -56,7 +67,35 @@ class CustomizationsModelTest {
     private val sharesScope = CoroutineScope(Job())
     private val shares by lazy { ShareCache(temporary.newFolder(ShareCache.FOLDER), { now }, sharesScope, Dispatchers.Unconfined) }
     private val log = RecordingLog()
-    private val model by lazy { CustomizationsModel(store, shares, log) }
+
+    // Plan 8D: a context's folder that records what the model asked of it.
+    private class RecordingFolder(var status: FolderStatus = FolderStatus.NONE, var choice: Choice = Choice.Refused(GrantCheck.TREE)) : CustomizationsFolder {
+        val asked = mutableListOf<String>()
+        var bytes = setOf<String>()
+        var failDeleteAll = false
+
+        override suspend fun status(): FolderStatus = status.also { asked += "status" }
+
+        override suspend fun deleting(item: String, delete: suspend (Set<String>) -> Boolean): Boolean {
+            asked += "deleting $item"
+            return delete(bytes)
+        }
+
+        override suspend fun deletingAll(erase: suspend () -> Boolean): Boolean {
+            asked += "deletingAll"
+            if (failDeleteAll) throw java.io.IOException("the folder cannot be read")
+            return erase()
+        }
+
+        override suspend fun choose(pick: PickResult): Choice = choice.also { asked += "choose" }
+
+        override fun changed() {
+            asked += "changed"
+        }
+    }
+
+    private val folder = RecordingFolder()
+    private val model by lazy { CustomizationsModel(store, shares, log, folder) }
     private val state get() = model.state.value
 
     @After
@@ -340,7 +379,7 @@ class CustomizationsModelTest {
                 return false
             }
         }, { now++ }, { "id${++ids}" })
-        val model = CustomizationsModel(keeping, shares, log)
+        val model = CustomizationsModel(keeping, shares, log, folder)
         val plain = saved(TRAVEL, A)
         val waiting = shares.write(ZipExport.plan(listOf(store.approvedFile(plain.item)!!)), "travel")
         assertTrue(waiting.exists())
@@ -381,12 +420,88 @@ class CustomizationsModelTest {
         val failing = CustomizationStore(CustomizationContext.Owner, object : CustomizationRows by rows {
             override suspend fun <T> read(block: (CustomizationTables) -> T): T = throw IllegalStateException("store")
         }, { now++ }, { "id${++ids}" })
-        val model = CustomizationsModel(failing, shares, log)
+        val model = CustomizationsModel(failing, shares, log, folder)
 
         model.guarded { refresh() }
 
         assertEquals(CustomizationTexts.FAILED, model.state.value.message)
         assertEquals(listOf(IllegalStateException::class), log.failures.map { it::class })
+    }
+
+    // Spec 22.4.2 and 22.4.5: the screen shows the folder's state and which file holds each approved revision.
+    @Test
+    fun aRefreshReadsTheFoldersStatus() = runTest {
+        folder.status = FolderStatus(
+            FolderState.READ_ONLY, unreachable = false, holdings = mapOf("i1" to Holding.InFile), notUsed = emptyList(), left = 3, readmeIncomplete = false,
+        )
+
+        model.refresh()
+
+        assertEquals(FolderState.READ_ONLY, model.state.value.folder.state)
+        assertEquals(Holding.InFile, model.state.value.folder.holdings["i1"])
+        assertEquals(3, model.state.value.folder.left)
+    }
+
+    // Spec 22.4.5, "Deletion", and 22.3.8: a deletion ignores the folder's bytes for its path, and "Delete all customizations"
+    // then ignores every file that is in the folder.
+    @Test
+    fun aDeletionIgnoresTheFoldersBytesAndDeleteAllIgnoresItsFiles() = runTest {
+        val done = store.save(OwnEdit(null, TRAVEL, "One.\n", null)) as ChangeResult.Done
+        folder.bytes = setOf(Fingerprint.of("Two.\n".encodeToByteArray()))
+        model.refresh()
+
+        model.delete(done.item, done.revision)
+        val staged = store.folder.apply("any", listOf(FolderFinding.Changed(TRAVEL, "Two.\n".encodeToByteArray())), emptyList())
+        model.deleteAll()
+
+        assertTrue("deleting ${done.item}" in folder.asked)
+        assertEquals(FolderStaged(0, 1), staged)
+        assertTrue(folder.asked.indexOf("deletingAll") > folder.asked.indexOf("deleting ${done.item}"))
+    }
+
+    // Review I3: a Delete all whose folder fails still clears the shares' cache and the drafts, and reports the failure.
+    @Test
+    fun aDeleteAllWhoseFolderFailsStillClearsTheSharesAndDrafts() = runTest {
+        model.newFile()
+        model.edit(DraftKey(null, null), Draft("instructions/x.instructions.md", "Draft.\n"))
+        folder.failDeleteAll = true
+
+        model.deleteAll()
+
+        assertTrue(model.state.value.drafts.isEmpty())
+        assertEquals(null, model.state.value.share)
+        assertEquals(CustomizationTexts.DELETE_ALL_FAILED, model.state.value.message)
+    }
+
+    // Spec 22.4.5: an approved change commits in the store first, and then asks for a sync that publishes it; a change that
+    // the store refused asks for nothing.
+    @Test
+    fun anApprovedChangeAsksForASyncAndARefusedOneDoesNot() = runTest {
+        val done = store.save(OwnEdit(null, TRAVEL, "One.\n", null)) as ChangeResult.Done
+        folder.asked.clear()
+
+        model.save(OwnEdit(done.item, TRAVEL, "Two.\n", done.revision))
+        val afterSave = folder.asked.count { it == "changed" }
+        model.save(OwnEdit(done.item, TRAVEL, "Three.\n", done.revision))
+
+        assertEquals(1, afterSave)
+        assertEquals(1, folder.asked.count { it == "changed" })
+    }
+
+    // Spec 22.4.2: a chosen folder is said, a refused one by its check, and a cancelled pick says nothing.
+    @Test
+    fun aPickedFolderIsSaidByItsResult() = runTest {
+        val pick = PickResult("content://t", FolderTree("content://t", "external", "primary:Documents/Kestrel"), read = true, write = false, persistable = true)
+        folder.choice = Choice.Refused(GrantCheck.FLAGS)
+
+        model.chooseFolder(pick)
+        val refused = model.state.value.message
+        model.dismiss()
+        model.chooseFolder(null)
+        val cancelled = model.state.value.message
+
+        assertEquals("Android lets Kestrel read this folder but not write it.", refused)
+        assertNull(cancelled)
     }
 
     private companion object {

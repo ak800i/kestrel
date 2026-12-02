@@ -41,7 +41,7 @@ enum class SettingsPage { HOME, CHECKLIST, LISTENING, VOICE, COMMANDS, SAFETY, A
 class PageRequest(val page: SettingsPage, val resumeAdd: Boolean = false)
 
 /** What the button of a checklist step does. */
-enum class SetupAction { ACCESSIBILITY_SETTINGS, PERMISSIONS, APP_SETTINGS, CALL_PERMISSIONS, DEFAULT_APPS, NOTIFICATION_ACCESS }
+enum class SetupAction { ACCESSIBILITY_SETTINGS, PERMISSIONS, APP_SETTINGS, CALL_PERMISSIONS, DEFAULT_APPS, NOTIFICATION_ACCESS, CHOOSE_FOLDER }
 
 /**
  * Kestrel's settings app. Every page has a Back button, because a voice user cannot easily use the back gesture.
@@ -90,9 +90,11 @@ fun SettingsApp(
     val providerReady by data.providerReady.collectAsState(initial = false)
     // Design D26 of sub-project 5: the flag is stored encrypted, and the Safety page sets it.
     val agentFreeReviewed by data.agentFreeReviewed.collectAsState(initial = false)
+    // Spec 22.4.1: the folder's step is done once the owner chose Kestrel's folder.
+    val folderChosen by data.folderChosen.collectAsState(initial = false)
     // Release plan: the model step waits for Kokoro's files when the owner chose Kokoro for the download.
     val downloadChoice by data.downloadChoice.collectAsState(initial = null)
-    val states = SetupChecklist.states(SetupState.stored(status, providerReady, agentFreeReviewed, downloadChoice))
+    val states = SetupChecklist.states(SetupState.stored(status, providerReady, agentFreeReviewed, downloadChoice, folderChosen))
     val home = { page = SettingsPage.HOME }
     Box(Modifier.fillMaxSize().safeDrawingPadding()) {
         when (page) {

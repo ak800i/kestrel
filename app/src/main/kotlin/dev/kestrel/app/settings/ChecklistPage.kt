@@ -158,6 +158,7 @@ private fun texts(step: SetupStep, samsung: Boolean): StepTexts = when (step) {
         R.string.setup_open_accessibility,
         R.string.setup_voice_access_warning,
     )
+    SetupStep.FOLDER -> StepTexts(R.string.setup_folder_title, R.string.setup_folder_detail, SetupAction.CHOOSE_FOLDER, R.string.setup_choose_folder)
 }
 
 @StringRes
