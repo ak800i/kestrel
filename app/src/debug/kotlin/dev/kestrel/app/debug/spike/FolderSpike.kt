@@ -10,6 +10,7 @@ import android.provider.DocumentsContract.Document
 import android.provider.MediaStore
 import android.util.AtomicFile
 import dev.kestrel.app.KestrelApplication
+import dev.kestrel.app.customization.folder.SafGrants
 import dev.kestrel.app.debug.OwnerFolderPrecondition
 import dev.kestrel.app.debug.ShellFolders
 import dev.kestrel.app.debug.ShellReservations
@@ -138,9 +139,12 @@ internal class FolderSpike(
             Intent.FLAG_GRANT_WRITE_URI_PERMISSION to "w",
             Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION to "p",
         ).filter { (flag, _) -> granted and flag != 0 }.joinToString("") { it.second }
-        val wanted = if (readOnly) Intent.FLAG_GRANT_READ_URI_PERMISSION else Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        // The production rule of taking a grant (SafGrants.take, B76): only the flags that the result returned, and for a
+        // read-only pick read alone.
+        val read = granted and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0
+        val write = !readOnly && granted and Intent.FLAG_GRANT_WRITE_URI_PERMISSION != 0
         return picks.deliver(label, generation, data?.data?.toString(), flags, { tree, initial -> identified(Uri.parse(tree), initial) }) { tree ->
-            withContext(Dispatchers.IO) { resolver.takePersistableUriPermission(Uri.parse(tree), granted and wanted) }
+            SafGrants(resolver).take(tree, read, write)
         }
     }
 
