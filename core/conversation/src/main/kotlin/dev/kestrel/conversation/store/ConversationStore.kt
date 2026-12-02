@@ -57,13 +57,13 @@ interface ConversationStore {
 
     /**
      * "Delete all past conversations" (design 9.5; plan 7F): deletes every closed conversation that [keep] does not name,
-     * also one in a format that this version cannot read, and returns how many went. The open conversation, those that
-     * [keep] names, the logs and the archive's key stay, and no body is read. [keep] gives the conversations that were open
-     * at some moment since the owner asked; the store reads it under its lock, right before the archive's transaction, so
-     * that no write comes between. It waits while the index is read or rebuilt; while the index cannot be read, it throws
-     * [PastUnavailableException] and deletes nothing.
+     * also one in a format that this version cannot read, and says how many went and which conversation is the open row
+     * that stays. The open conversation, those that [keep] names, the logs and the archive's key stay, and no body is
+     * read. [keep] gives the conversations that were open at some moment since the owner asked; the store reads it under
+     * its lock, right before the archive's transaction, so that no write comes between. It waits while the index is read or
+     * rebuilt; while the index cannot be read, it throws [PastUnavailableException] and deletes nothing.
      */
-    suspend fun deleteClosed(keep: () -> Set<ConversationId>): Int
+    suspend fun deleteClosed(keep: () -> Set<ConversationId>): ClosedDeletion
 
     /**
      * Deletes the closed conversations older than [retentionDays], or dated more than a day ahead, by the table's own last
@@ -111,3 +111,12 @@ sealed interface Searchable {
  * conversation.
  */
 class PastUnavailableException(cause: Throwable) : Exception("The index of past conversations cannot be read now", cause)
+
+/**
+ * What "Delete all past conversations" did ([ConversationStore.deleteClosed]): [count] conversations went, and afterwards
+ * the store holds no conversation but those that its keep-set named and [open], the id of the open row that stays, null
+ * when there is none or this version cannot read it (plan 8C: the commands whose pins wait end by it).
+ */
+class ClosedDeletion(val count: Int, val open: ConversationId?) {
+    override fun toString(): String = "ClosedDeletion(count=$count, open=${open != null})"
+}

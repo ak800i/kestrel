@@ -14,9 +14,12 @@ import kotlinx.coroutines.CancellationException
  * a switch that closes it, [take]s the conversation's noted commands, and the writer says how that write went
  * ([written]): when it stored the conversation, those commands end, with every command of that conversation whose earlier
  * write failed; when it failed, they wait for a later write. A write that the loop sent before a command's end never
- * ends it, because it never took it. A deletion ends every waiting command of the conversations that it deleted
- * ([deleted]). The loop, the writer and the deletions beside them call it, so it keeps its commands under its own lock,
- * and it ends each pin outside that lock, with [end]; [report] gets a failure by its class.
+ * ends it, because it never took it. A deletion ends exactly the waiting commands whose goals it took out of the store:
+ * those of the conversations that the store no longer holds after it ([deleted] with a rule of the conversations), or,
+ * for "Delete history", which deletes every conversation, those that waited when it started ([waitingNow], then
+ * [deleted] with them), and never one of a conversation that a command after the request opened, which stays (review m1
+ * of the re-check of plan 8C's fix rounds). The loop, the writer and the deletions beside them call it, so it keeps its
+ * commands under its own lock, and it ends each pin outside that lock, with [end]; [report] gets a failure by its class.
  */
 internal class CommandEnds(private val end: (CommandRecord) -> Unit, private val report: (String, Throwable) -> Unit) {
     /** A command that ended in [conversation], with its [record], which names its pin. */
@@ -54,9 +57,18 @@ internal class CommandEnds(private val end: (CommandRecord) -> Unit, private val
         release(done)
     }
 
-    /** The store deleted the conversations that [gone] names, and with them every goal that waited to be stored as ended. */
+    /** The store no longer holds the conversations that [gone] names, nor any goal of them that waited to be stored as ended. */
     fun deleted(gone: (ConversationId) -> Boolean) {
         val done = synchronized(waiting) { waiting.keys.filter { gone(it.conversation) }.onEach { waiting.remove(it) } }
+        release(done)
+    }
+
+    /** The commands that wait now, which a deletion of every conversation that starts now takes out of the store. */
+    fun waitingNow(): List<Ended> = synchronized(waiting) { waiting.keys.toList() }
+
+    /** A deletion of every conversation, which started when [before] ([waitingNow]) waited, is done: those of them that still wait end. */
+    fun deleted(before: List<Ended>) {
+        val done = synchronized(waiting) { before.filter { it in waiting }.onEach { waiting.remove(it) } }
         release(done)
     }
 

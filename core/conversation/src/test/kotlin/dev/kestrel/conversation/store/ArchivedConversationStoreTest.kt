@@ -196,7 +196,10 @@ class ArchivedConversationStoreTest {
         val generation = fresh.generation
         archive.calls.clear()
 
-        assertEquals(2, fresh.deleteClosed { setOf(id(2)) })
+        val deletion = fresh.deleteClosed { setOf(id(2)) }
+
+        assertEquals(2, deletion.count)
+        assertEquals(id(4), deletion.open)
 
         assertEquals(listOf("deleteClosed"), archive.calls)
         assertEquals(setOf(id(2).value, id(4).value), archive.rows.keys)

@@ -782,6 +782,8 @@ class ConversationEngine(
             owner
         }
         owner.startWork()
+        // A request that deletes every conversation ends the commands that waited when it started (CommandEnds.waitingNow).
+        val waiting = ends.waitingNow()
         localJob = scope.launch(start = CoroutineStart.ATOMIC) {
             val outcome = try {
                 currentCoroutineContext().ensureActive()
@@ -793,14 +795,10 @@ class ConversationEngine(
                 report("A local request", e)
                 LocalOutcome.Reply(ConversationTexts.COULD_NOT)
             }
-            if (outcome is LocalOutcome.Deleted) historyDeleted()
+            if (outcome is LocalOutcome.Deleted) ends.deleted(waiting)
             post(ConversationEvent.LocalEnded(effect.command, outcome))
         }
     }
-
-    // "Delete history", by voice or on the settings page, deleted every conversation, and with them every goal that waited
-    // to be stored as ended (plan 8C).
-    private fun historyDeleted() = ends.deleted { true }
 
     private fun endQuietTimeIf(message: Message.EndQuietTimeIf) {
         val id = state.id
@@ -835,10 +833,13 @@ class ConversationEngine(
 
     // While the index of past conversations cannot be read, the store deletes nothing and says so; it is no failure. A failure
     // of the archive is reported by its class.
+    // The store then holds no conversation but the kept ones and its open row, so the commands of every other conversation
+    // end: their goals went with it, or the store never held them because each of their writes failed. A command of the
+    // open row, which a failed close left open with its goal, waits (review m1 of the re-check of plan 8C's fix rounds).
     private suspend fun deleteAllPastNow(keep: () -> Set<ConversationId>): PastDeletion = try {
-        store.deleteClosed(keep)
+        val deletion = store.deleteClosed(keep)
         val kept = keep()
-        ends.deleted { it !in kept }
+        ends.deleted { it !in kept && it != deletion.open }
         PastDeletion.DELETED
     } catch (e: PastUnavailableException) {
         PastDeletion.UNAVAILABLE
@@ -896,13 +897,16 @@ class ConversationEngine(
         }
         try {
             val closing = state.id?.takeIf { it == recordsOf }?.let { snapshot(state, open = false) }
+            // Only the commands that wait now end with the deletion: one that a command after the request ends belongs to
+            // a conversation that stays, whose held write stores it (plan 8C).
+            val waiting = ends.waitingNow()
             process(ConversationEvent.HistoryDeleted)
             deletions++
             scope.launch(start = CoroutineStart.ATOMIC) {
                 var deleted = false
                 try {
                     deleted = local.deleteAll(::stored)
-                    if (deleted) historyDeleted()
+                    if (deleted) ends.deleted(waiting)
                 } finally {
                     inbox.trySend(Message.HistoryDeletionEnded(deleted, closing, done))
                 }

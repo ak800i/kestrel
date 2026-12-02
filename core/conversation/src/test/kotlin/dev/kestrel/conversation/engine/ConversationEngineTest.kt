@@ -1097,10 +1097,11 @@ class ConversationEngineTest {
         assertEquals(listOf(environment.pin), environment.ended)
     }
 
-    // Review N2: such a command ends when "Delete all past conversations" deletes its closed conversation, and a command
-    // of the open conversation, which it keeps, waits.
+    // Review N2: such a command ends when "Delete all past conversations" leaves the store without its conversation, here
+    // one that the store never held because each of its writes failed, and a command of the open conversation, which it
+    // keeps, waits.
     @Test
-    fun aCommandWhoseSaveFailedEndsWhenDeleteAllPastDeletesItsConversation() = scope.runTest {
+    fun aCommandWhoseSaveFailedEndsWhenDeleteAllPastLeavesTheStoreWithoutItsConversation() = scope.runTest {
         val environment = environment(listSms, finish(1), listSms, finish(1))
         val engine = engine(environment, report = { _, error -> failures += error })
         engine.restore()
@@ -1118,6 +1119,64 @@ class ConversationEngineTest {
         runCurrent()
 
         assertEquals(listOf(environment.pin), environment.ended)
+    }
+
+    // Review m1 of the re-check of plan 8C's fix rounds: a goal that the store holds in its open row, because the writes
+    // of its end and of its conversation's close failed, keeps its command's pin through "Delete all past conversations",
+    // which never deletes the open row, so that a restart can still resume it with every pinned revision.
+    @Test
+    fun aGoalThatTheStoreStillHoldsOpenKeepsItsPinThroughDeleteAllPast() = scope.runTest {
+        val environment = offering()
+        val engine = engine(environment, report = { _, error -> failures += error })
+        engine.restore()
+        engine.submit(typed("Open it"))
+        runCurrent()
+        val held = store.open()!!
+        assertNotNull(held.goal)
+        archive.failures["write"] = IOException("The disk is full")
+        engine.submit(input(InputChannel.TEXT, InputIntent.Answer(ChannelAnswer.No)))
+        runCurrent()
+        engine.endQuietTime()
+        runCurrent()
+        assertNull(engine.view.value.id)
+        assertEquals(emptyList<GuidancePin>(), environment.ended)
+
+        archive.failures.clear()
+        assertEquals(PastDeletion.DELETED, engine.deleteAllPast())
+        runCurrent()
+
+        assertEquals(held.id, store.open()!!.id)
+        assertNotNull(store.open()!!.goal)
+        assertEquals(emptyList<GuidancePin>(), environment.ended)
+    }
+
+    // Review m1 of the re-check of plan 8C's fix rounds: the settings page's "Delete history" ends only the commands that
+    // waited when it started. A command after the request ends in a conversation that stays, so its pin waits for the
+    // write that stores that conversation, which fails here, and not for the deletion.
+    @Test
+    fun theSettingsPagesDeleteHistoryEndsOnlyTheCommandsThatWaitedWhenItStarted() = scope.runTest {
+        val gated = GatedStore(store)
+        val environment = environment(listSms, finish(1), listSms, finish(1))
+        val engine = engine(environment, gated, report = { _, error -> failures += error })
+        engine.restore()
+        engine.submit(typed("Read my latest SMS"))
+        runCurrent()
+        assertEquals(1, environment.ended.size)
+        val deleting = CompletableDeferred<Unit>()
+        gated.deleting = deleting
+        var deletion: HistoryDeletion? = null
+        launch { deletion = engine.deleteHistory() }
+        runCurrent()
+
+        engine.submit(typed("Read my newest SMS"))
+        runCurrent()
+        assertEquals(EndReason.FINISHED, engine.view.value.records.single().end)
+        archive.failures["write"] = IOException("The disk is full")
+        deleting.complete(Unit)
+        runCurrent()
+
+        assertEquals(HistoryDeletion.DELETED, deletion)
+        assertEquals(1, environment.ended.size)
     }
 
     @Test
