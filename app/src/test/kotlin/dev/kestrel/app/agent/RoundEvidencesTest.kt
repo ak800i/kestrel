@@ -2,7 +2,6 @@ package dev.kestrel.app.agent
 
 import dev.kestrel.agent.AgentSettings
 import dev.kestrel.agent.port.DataPort
-import dev.kestrel.agent.port.ModelPort
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -16,8 +15,6 @@ class RoundEvidencesTest {
             override fun said(text: String) = Unit
 
             override fun watch(data: DataPort): DataPort = data
-
-            override fun watch(model: ModelPort): ModelPort = model
 
             override fun settings(settings: AgentSettings) = Unit
 

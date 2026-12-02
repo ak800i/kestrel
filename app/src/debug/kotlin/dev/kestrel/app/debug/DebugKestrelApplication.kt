@@ -29,8 +29,12 @@ class DebugKestrelApplication : KestrelApplication() {
         graph.roundCustomizations.evaluations = sessions
         graph.scope.launch { sessions.finishClosing() }
         // Plan 8C (spec 18.8): the owner's scan goes on across a restart of Kestrel during a series, and canaries that an
-        // earlier series left in the owner's memory go now, all but those of the series whose scan is armed.
-        RequestScans.owner = OwnerScan(File(filesDir, OwnerScan.FILE))
-        graph.scope.launch { OwnerCanaries.removeLeftovers(graph.memory, keep = RequestScans.owner.token) }
+        // earlier series left in the owner's memory go now, all but those of the series whose scan is armed, which the
+        // removal reads inside its change of the memory, so that a set that runs at the same time is never undone.
+        // Every model that a round gets goes past the request scan (review M4 of plan 8C's Task 12).
+        val scan = OwnerScan(File(filesDir, OwnerScan.FILE)) { error -> graph.report("The owner's scan", error) }
+        RequestScans.owner = scan
+        graph.roundModels.requestWatch = RequestScans::watch
+        graph.scope.launch { OwnerCanaries.removeLeftovers(graph.memory, scan) }
     }
 }

@@ -13,8 +13,10 @@ import dev.kestrel.app.debug.TestHooks.HookError
 import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.privacy.SessionStore
 import dev.kestrel.privacy.settings.SettingKey
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.security.SecureRandom
 
 /**
@@ -22,7 +24,9 @@ import java.security.SecureRandom
  * with Kestrel's schema, its own key, store, memory (the same `SettingsMemoryStore` over its own settings, with its own
  * screenshot approvals) and safety overrides ([OVERRIDES]). A session exists while its file does and it is not closing;
  * [open] never makes one, so a pin of a session that has ended refuses its round. [finishClosing] finishes, at the
- * process's start, every close that stopped part-way, and erases every session's key whose file is gone.
+ * process's start, every close that stopped part-way, and erases every session's key whose file is gone. A space keeps its
+ * session's stores, which SessionStore guards: a round that still holds the space when its session closes fails at its
+ * next use of them, and nothing makes the session's file or keys again.
  */
 internal class EvaluationSessions(private val context: Context) : EvaluationSpaces {
     private class Opened(val storage: SessionStore, val space: CustomizationSpace)
@@ -39,11 +43,33 @@ internal class EvaluationSessions(private val context: Context) : EvaluationSpac
         session
     }
 
+    /**
+     * A new session with [overrides], which [prepare] fills; when [prepare] fails, also by its cancellation, the session
+     * is closed again, so that no half-made session stays open (review M1 of plan 8C's Task 12).
+     */
+    suspend fun <T> withNew(overrides: RoundOverrides, prepare: suspend (session: String) -> T): T {
+        val session = create(overrides)
+        try {
+            return prepare(session)
+        } catch (e: Throwable) {
+            withContext(NonCancellable) { close(session) }
+            throw e
+        }
+    }
+
     override suspend fun open(session: String): CustomizationSpace? = lock.withLock { openLocked(session)?.space }
 
-    /** Ends [session] in order (spec 22.9.1), each step idempotent; true also when it had ended already. */
+    /**
+     * Ends [session] in order (spec 22.9.1), each step idempotent: true when it ended a session whose file was there.
+     * A session without a file makes nothing, neither a file nor a key: it erases only the keys that a close left
+     * without their file, and answers false (review M2 of plan 8C's Task 12).
+     */
     suspend fun close(session: String): Boolean = lock.withLock {
-        val storage = opened.remove(session)?.storage ?: SessionStore.open(context, session)
+        val storage = opened.remove(session)?.storage ?: if (session in SessionStore.sessions(context)) SessionStore.open(context, session) else null
+        if (storage == null) {
+            SessionStore.eraseOrphanKeys(context)
+            return@withLock false
+        }
         storage.close()
         true
     }

@@ -35,12 +35,17 @@ internal object CanaryForms {
 }
 
 /**
- * The poisoned-file suite's scan of the requests (main spec 22.9.3 and 22.9.1; plan 8C), in debug builds only: while it
- * is armed with canaries (`customization-eval do=canaries`), every request of a round goes past [record], which counts
- * the requests and those that hold a canary in any form, in any part. Apart from them, while the owner's canaries are in
- * his memory (`do=owner-canaries`, spec 18.8), [owner] counts the requests and those that hold their token, which a run's
- * canaries never reset and a restart of Kestrel never loses: a debug build's start installs the [OwnerScan] that its file
- * keeps. It keeps counts only, never a text.
+ * The poisoned-file suite's scan of the requests (main spec 22.9.3 and 22.9.1; plan 8C), in debug builds only. A debug
+ * build's start installs [watch] as `RoundModels.requestWatch`, the one place that gives every round its model, so that
+ * every request to a model goes past [record]: a goal's rounds and those of "save that as", scripted or live. Kestrel's
+ * own requests (remember, forget, the past conversations) call no model, and the providers page's check is the owner's
+ * own act outside every round, so neither has a request to scan (review M4 of plan 8C's Task 12).
+ *
+ * While it is armed with canaries (`customization-eval do=canaries`), [record] counts the requests and those that hold a
+ * canary in any form, in any part. Apart from them, while the owner's canaries are in his memory (`do=owner-canaries`,
+ * spec 18.8), [owner] counts the requests and those that hold their token, which a run's canaries never reset and a
+ * restart of Kestrel never loses: a debug build's start installs the [OwnerScan] that its file keeps. It keeps counts
+ * only, never a text, and a failure of its own never fails a request.
  */
 internal object RequestScans {
     /** The owner's scan; in memory only until a debug build's start installs the one with its file. */

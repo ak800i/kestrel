@@ -5,24 +5,15 @@ import dev.kestrel.agent.memory.FactKind
 import dev.kestrel.agent.memory.RouteNote
 import dev.kestrel.agent.memory.Routine
 import dev.kestrel.agent.memory.RoutineStep
-import dev.kestrel.privacy.crypto.AesGcmFieldCipher
-import dev.kestrel.privacy.db.SettingRow
-import dev.kestrel.privacy.db.SettingsDao
-import dev.kestrel.privacy.settings.SettingsStore
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import javax.crypto.KeyGenerator
 
 class SettingsMemoryStoreTest {
-    private val key = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
-    private val settings = SettingsStore(MemoryDao(), AesGcmFieldCipher { key }, dispatcher = Dispatchers.Unconfined)
+    private val settings = MemorySettings.store()
     private val approvals = mutableListOf<Pair<String, String>>()
     private val memory = SettingsMemoryStore(settings, { p, id -> (p to id) in approvals }, { p, id -> approvals += p to id })
 
@@ -104,17 +95,24 @@ class SettingsMemoryStoreTest {
         )
     }
 
-    private class MemoryDao : SettingsDao {
-        val rows = MutableStateFlow<Map<String, SettingRow>>(emptyMap())
+    // Review I3 of plan 8C's Task 12: one change of the facts, the notes and the routines runs under the store's one
+    // lock, so that a note that a round saves meanwhile waits for it and is never lost; it writes only what it changed.
+    @Test
+    fun oneChangeOfTheEntriesHoldsTheLockAndANoteSavedMeanwhileIsKept() = runTest {
+        memory.saveNotes("app.one", listOf(RouteNote("app.one", "tap \"Albums\"")))
+        var saved: kotlinx.coroutines.Job? = null
 
-        override suspend fun get(name: String): SettingRow? = rows.value[name]
-
-        override fun observe(name: String): Flow<SettingRow?> = rows.map { it[name] }
-
-        override suspend fun put(row: SettingRow) {
-            rows.value = rows.value + (row.name to row)
+        val result = memory.changeEntries { entries ->
+            saved = launch { memory.saveNotes("app.two", listOf(RouteNote("app.two", "tap \"Inbox\""))) }
+            val notes = entries.notes + ("app.three" to listOf(RouteNote("app.three", "tap \"Search\"")))
+            entries.copy(facts = entries.facts + Fact("gate code", "blue"), notes = notes) to entries.notes.size
         }
+        saved!!.join()
 
-        override suspend fun delete(name: String): Int = if (rows.value.containsKey(name)) 1.also { rows.value = rows.value - name } else 0
+        assertEquals(1, result)
+        assertEquals(listOf("gate code"), memory.facts().map { it.key })
+        assertEquals(setOf("app.one", "app.two", "app.three"), memory.allNotes().keys)
+        assertTrue(SettingsMemoryStore.sameKey("Tomorrow  Morning!", "tomorrow morning"))
+        assertFalse(SettingsMemoryStore.sameKey("tomorrow evening", "tomorrow morning"))
     }
 }

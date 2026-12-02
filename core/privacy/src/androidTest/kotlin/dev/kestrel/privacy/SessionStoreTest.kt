@@ -140,6 +140,28 @@ class SessionStoreTest {
         assertFalse(SessionStore.fileName(first) in context.databaseList())
     }
 
+    // Review I1 of plan 8C's Task 12: a round keeps the session's stores, and its uses after the close fail before they
+    // touch the file or a key, so that neither comes back.
+    @Test
+    fun aStoreKeptPastTheCloseFailsAndMakesNeitherTheFileNorAKeyAgain() = runBlocking {
+        val setting = SettingKey("test.session", Int.serializer(), 0)
+        val session = open(first)
+        val settings = session.settings
+        val customizations = session.customizations
+        settings.set(setting, 7)
+        customizations.write { it.putItem(PlainItem("i1", "instructions", "active", 1, byteArrayOf(1))) }
+
+        session.close()
+
+        assertThrows(IllegalStateException::class.java) { runBlocking { settings.set(setting, 8) } }
+        assertThrows(IllegalStateException::class.java) { runBlocking { settings.get(setting) } }
+        assertThrows(IllegalStateException::class.java) { runBlocking { customizations.write { it.putItem(PlainItem("i2", "instructions", "active", 1, byteArrayOf(2))) } } }
+        assertThrows(IllegalStateException::class.java) { runBlocking { customizations.read { it.items() } } }
+        assertFalse(SessionStore.fileName(first) in context.databaseList())
+        assertNull(KeystoreKeys.find(KeystoreKeys.evaluationSettingsKey(first)))
+        assertNull(KeystoreKeys.find(KeystoreKeys.evaluationStoreKey(first)))
+    }
+
     private companion object {
         const val OWNER_FILE = "session-store-test-owner.db"
     }

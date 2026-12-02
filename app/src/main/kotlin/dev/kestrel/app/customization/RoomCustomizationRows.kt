@@ -7,7 +7,7 @@ import dev.kestrel.customization.store.ItemRow
 import dev.kestrel.customization.store.RevisionRow
 import dev.kestrel.customization.store.UsageRow
 import dev.kestrel.privacy.crypto.KeyErasure
-import dev.kestrel.privacy.customizations.CustomizationArchiveStore
+import dev.kestrel.privacy.customizations.CustomizationArchive
 import dev.kestrel.privacy.customizations.PlainCandidate
 import dev.kestrel.privacy.customizations.PlainItem
 import dev.kestrel.privacy.customizations.PlainRevision
@@ -17,14 +17,14 @@ import dev.kestrel.privacy.customizations.PlainUsage
  * The store's rows in `:core:privacy`'s encrypted tables (main spec 22.3.2 and 22.10; plan 8C): the owner's under
  * kestrel.customizations, or an evaluation session's in its own database. Each call is one transaction of [archive].
  */
-internal class RoomCustomizationRows(private val archive: CustomizationArchiveStore) : CustomizationRows {
+internal class RoomCustomizationRows(private val archive: CustomizationArchive) : CustomizationRows {
     override suspend fun <T> read(block: (CustomizationTables) -> T): T = archive.read { block(Tables(it)) }
 
     override suspend fun <T> write(block: (CustomizationTables) -> T): T = archive.write { block(Tables(it)) }
 
     override suspend fun deleteAll(): Boolean = archive.deleteAll() == KeyErasure.ERASED
 
-    private class Tables(private val plain: CustomizationArchiveStore.Tables) : CustomizationTables {
+    private class Tables(private val plain: CustomizationArchive.Tables) : CustomizationTables {
         override fun items(): List<ItemRow> = plain.items().map(::item)
 
         override fun item(id: String): ItemRow? = plain.item(id)?.let(::item)

@@ -2,7 +2,6 @@ package dev.kestrel.app.agent
 
 import dev.kestrel.agent.AgentSettings
 import dev.kestrel.agent.port.DataPort
-import dev.kestrel.agent.port.ModelPort
 
 /**
  * What a debug build observes of one round of a goal for its hooks (design D28 of sub-project 5; plan 6B-basefix): the
@@ -17,9 +16,6 @@ internal interface TaskWitness {
     /** The data tools that the round uses: [data] itself, or a view of it that observes their results. */
     fun watch(data: DataPort): DataPort
 
-    /** The round's model: [model] itself, or a view of it that observes its requests (main spec 22.9.3; plan 8C). */
-    fun watch(model: ModelPort): ModelPort
-
     /** The settings that the round runs with, its session's overrides applied (main spec 22.9.3; plan 8C). */
     fun settings(settings: AgentSettings)
 
@@ -32,8 +28,6 @@ internal interface TaskWitness {
             override fun said(text: String) = Unit
 
             override fun watch(data: DataPort): DataPort = data
-
-            override fun watch(model: ModelPort): ModelPort = model
 
             override fun settings(settings: AgentSettings) = Unit
 

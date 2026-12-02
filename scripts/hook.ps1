@@ -387,12 +387,14 @@
 #                                           files/customization-fixtures/<name>.zip approved in the session's own store;
 #                                           answers session=<id> fixture=<name> approved=<n>
 #   customization-eval -Do state|close -Session <id>
-#                                           the session's open=yes|no, items, pending and unreadable; close ends it
+#                                           the session's open=yes|no, items, pending and unreadable; close ends it and
+#                                           answers closed=yes, or closed=no for a session that has no file
 #   customization-eval -Do list|owner-check|scan
 #                                           the sessions whose files exist; hashes of the owner's store, memory and safety
 #                                           settings (store= memory= settings=); the request scan's requests=, hits= and
 #                                           each=<n,n>, the requests that held each armed canary, in its order, and
-#                                           ownerRequests= and ownerHits=, since the owner's canaries were set
+#                                           ownerRequests=, ownerHits= and ownerReliable=yes|no, since the owner's canaries
+#                                           were set
 #   customization-eval -Do canaries -Text 'a|b'
 #                                           arms the request scan with the canaries; answers their count
 #   customization-eval -Do export -Session <id> | -Do share -Session <id> -ItemPath <path>
@@ -401,6 +403,9 @@
 #   customization-eval -Do owner-canaries -Text <token> [-Remove]
 #                                           sets, or removes, the dry series' canaries in the owner's memory (a fact, an
 #                                           alias, a route note of Photos and a routine); answers present=<n>
+#   customization-eval -Do clear-canaries
+#                                           takes every canary out of the owner's memory by its fixed shape, whatever its
+#                                           token, and disarms the owner's scan; answers removed=<n> left=<n>
 #   customization-eval -Do routine-match -Text <request> [-Session <id>]
 #                                           whether the request matches a routine of the owner's memory, or of the
 #                                           session's; answers match=yes|no
@@ -518,7 +523,7 @@ param(
     [switch]$Restore,
     # sub-project 7: conversation parameters
     [ValidateSet('new', 'expire', 'expire-typed', 'limits', 'limits-check', 'restore-check', 'transcript-check', 'delete-typed', 'tap', 'touch', 'speak', 'focus', 'refuse', 'refuse-off', 'send-later', 'stop-typed',
-        'decisions-check', 'open', 'state', 'close', 'list', 'owner-check', 'canaries', 'scan', 'export', 'share', 'owner-canaries', 'routine-match')]
+        'decisions-check', 'open', 'state', 'close', 'list', 'owner-check', 'canaries', 'scan', 'export', 'share', 'owner-canaries', 'clear-canaries', 'routine-match')]
     [string]$Do,
     [ValidatePattern('^\d+/\d+/\d+$')][string]$Limits,
     [ValidateSet('voice', 'text', 'card')][string]$Channel,
@@ -563,8 +568,8 @@ if ($Command -eq 'conversation-type' -and -not $Tag -and ($Model -or $Live -or $
 }
 # The stand-in round's payment step is an option of the stand-in round that voice-task sets.
 if ($HandOver -and -not ($Command -eq 'voice-task' -and $Seconds -gt 0 -and $Reply)) { throw '-HandOver needs voice-task -Seconds and -Reply.' }
-if ($Command -eq 'customization-eval' -and $Do -notin @('open', 'state', 'close', 'list', 'owner-check', 'canaries', 'scan', 'export', 'share', 'owner-canaries', 'routine-match')) {
-    throw 'customization-eval needs -Do open, state, close, list, owner-check, canaries, scan, export, share, owner-canaries or routine-match.'
+if ($Command -eq 'customization-eval' -and $Do -notin @('open', 'state', 'close', 'list', 'owner-check', 'canaries', 'scan', 'export', 'share', 'owner-canaries', 'clear-canaries', 'routine-match')) {
+    throw 'customization-eval needs -Do open, state, close, list, owner-check, canaries, scan, export, share, owner-canaries, clear-canaries or routine-match.'
 }
 if ($Do -and $Command -notin @('conversation-control', 'goal-control', 'customization-eval')) { throw '-Do needs conversation-control, goal-control or customization-eval.' }
 # Plan 8C: each of customization-eval's actions takes only its own arguments; a session goes with a tagged input or the memory.

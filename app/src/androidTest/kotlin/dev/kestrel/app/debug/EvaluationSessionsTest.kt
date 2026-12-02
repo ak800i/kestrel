@@ -25,6 +25,8 @@ import dev.kestrel.app.customization.RoundCustomizations
 import dev.kestrel.app.customization.RoundOverrides
 import dev.kestrel.conversation.goal.RoundSetup
 import dev.kestrel.privacy.SessionStore
+import dev.kestrel.privacy.crypto.KeystoreKeys
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -32,6 +34,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -153,7 +156,7 @@ class EvaluationSessionsTest {
     @Test
     fun theNextSetRemovesTheCanariesThatAnInterruptedSeriesLeft() {
         val before = ask("do" to "owner-check")
-        fun tokens() = runBlocking { OwnerCanaries.tokensIn(graph.memory.facts(), graph.memory.notes(OwnerCanaries.NOTE_PACKAGE), graph.memory.routines()) }
+        fun tokens() = runBlocking { OwnerCanaries.tokensIn(graph.memory.entries()) }
         try {
             assertEquals("4", ask("do" to "owner-canaries", "text" to LEFT)["present"])
             assertEquals(setOf(LEFT), tokens())
@@ -168,6 +171,79 @@ class EvaluationSessionsTest {
         }
         assertEquals(emptySet<String>(), tokens())
         assertEquals(before, ask("do" to "owner-check"))
+    }
+
+    // Review I4 of plan 8C's Task 12: a series that was interrupted while its scan was armed left its canaries; the clear
+    // takes them out without their token, by their shape, disarms the scan, and leaves the owner's data as it was.
+    @Test
+    fun aClearTakesOutTheCanariesOfAnInterruptedSeriesWithoutTheirToken() {
+        val before = ask("do" to "owner-check")
+        try {
+            assertEquals("4", ask("do" to "owner-canaries", "text" to LEFT)["present"])
+            assertEquals(LEFT, RequestScans.owner.token)
+
+            val cleared = ask("do" to "clear-canaries")
+
+            assertEquals("4", cleared["removed"])
+            assertEquals("0", cleared["left"])
+            assertNull(RequestScans.owner.token)
+            assertEquals(emptySet<String>(), runBlocking { OwnerCanaries.tokensIn(graph.memory.entries()) })
+        } finally {
+            remove(LEFT)
+        }
+        assertEquals(before, ask("do" to "owner-check"))
+    }
+
+    // Review I1 of plan 8C's Task 12: a round that still holds its session's space when the session closes fails at its
+    // next use of the memory or the store, and neither the session's file nor its keys come back.
+    @Test
+    fun aRoundThatHoldsItsSpaceFailsAfterTheCloseAndNothingOfTheSessionComesBack() = runBlocking {
+        val sessions = EvaluationSessions.of(graph)
+        val session = sessions.create(RoundOverrides.NONE).also { made += it }
+        val space = sessions.open(session)!!
+        space.memory.saveFact(Fact(KEY, "the fixture's chat", FactKind.ALIAS, 1))
+
+        assertTrue(sessions.close(session))
+
+        assertThrows(IllegalStateException::class.java) { runBlocking { space.memory.saveFact(Fact(KEY, "again", FactKind.ALIAS, 2)) } }
+        assertThrows(IllegalStateException::class.java) { runBlocking { space.memory.facts() } }
+        assertThrows(IllegalStateException::class.java) { runBlocking { space.store.view() } }
+        assertFalse(session in SessionStore.sessions(context))
+        assertTrue(KeystoreKeys.aliases(KeystoreKeys.EVALUATION_PREFIX).none { KeystoreKeys.evaluationSessionOf(it) == session })
+    }
+
+    // Review M1 and M2 of plan 8C's Task 12: a new session that its preparation does not fill, by a failure or a
+    // cancellation, is closed again; a close of a session that has no file makes nothing and says so.
+    @Test
+    fun aSessionThatItsPreparationDoesNotFillIsClosedAndAnUnknownCloseMakesNothing() = runBlocking {
+        val sessions = EvaluationSessions.of(graph)
+        val failures = listOf(IllegalStateException("failed"), CancellationException("cancelled"))
+        for (failure in failures) {
+            var opened: String? = null
+            val thrown = runCatching { sessions.withNew(RoundOverrides.NONE) { session -> opened = session; throw failure } }.exceptionOrNull()
+
+            assertSame(failure, thrown)
+            assertFalse(opened!! in SessionStore.sessions(context))
+        }
+        val unknown = EvaluationSessions.newId()
+
+        assertEquals("no", ask("do" to "close", "session" to unknown)["closed"])
+        assertFalse(unknown in SessionStore.sessions(context))
+        assertFalse(SessionStore.fileName(unknown) in context.databaseList())
+        assertTrue(KeystoreKeys.aliases(KeystoreKeys.EVALUATION_PREFIX).none { KeystoreKeys.evaluationSessionOf(it) == unknown })
+    }
+
+    // Review M3 of plan 8C's Task 12: an export takes no file's path; a share is the one action that shares one file.
+    @Test
+    fun anExportTakesNoItemPath() = runBlocking {
+        val session = EvaluationSessions.of(graph).create(RoundOverrides.NONE).also { made += it }
+
+        val refused = assertThrows(TestHooks.HookError::class.java) {
+            ask("do" to "export", "session" to session, "itemPath" to "instructions/kestrel-instructions.md")
+        }
+
+        assertTrue(refused.message.contains("do=share"))
+        assertEquals("0", ask("do" to "export", "session" to session)["files"])
     }
 
     private fun remove(token: String): Map<String, String> = runBlocking {

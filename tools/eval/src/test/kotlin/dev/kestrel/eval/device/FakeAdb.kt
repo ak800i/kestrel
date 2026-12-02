@@ -286,9 +286,10 @@ class FakeAdb(
         "open" -> "session=$EVALUATION_SESSION fixture=${extras["fixture"]} approved=0"
         "close" -> "closed=yes"
         "owner-check" -> "store=0 memory=0 settings=0"
-        "owner-canaries" -> "present=${if (extras["remove"] == "true") 0 else 4}"
+        "owner-canaries" -> "present=4"
         "routine-match" -> "match=${if (extras["session"] == null) "yes" else "no"}"
-        "scan" -> "requests=0 hits=0 each=none ownerRequests=1 ownerHits=0"
+        "clear-canaries" -> "removed=0 left=0"
+        "scan" -> "requests=0 hits=0 each=none ownerRequests=1 ownerHits=0 ownerReliable=yes"
         else -> error("customization-eval has no default answer for do=${extras["do"]}")
     }
 

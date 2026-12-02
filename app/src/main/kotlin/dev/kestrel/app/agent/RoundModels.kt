@@ -33,6 +33,13 @@ internal class RoundModels(
     @Volatile
     internal var modelOverride: ModelPort? = null
 
+    /**
+     * Debug builds only: the view of every model that [choose] gives, goal rounds' and "save that as"'s alike, which the
+     * debug build's request scan installs (main spec 22.9.3; plan 8C). Null in a release build, whose rounds get the model itself.
+     */
+    @Volatile
+    internal var requestWatch: ((ModelPort) -> ModelPort)? = null
+
     /** The model of a round whose input carried the debug hook's [options], for the conversation's [choice]. */
     suspend fun choose(options: Map<String, String>, choice: ModelChoice): Choice {
         val override = modelOverride
@@ -42,7 +49,8 @@ internal class RoundModels(
             override != null -> Installed(override, resolve(choice))
             else -> return Choice.Refused(AgentTexts.couldNotStart(AgentTexts.TEST_BUILD), EndReason.NO_PROFILE)
         }
-        return port?.let { Choice.Model(it) } ?: Choice.Refused(AgentTexts.NO_PROFILE, EndReason.NO_PROFILE)
+        val watch = requestWatch
+        return port?.let { Choice.Model(watch?.invoke(it) ?: it) } ?: Choice.Refused(AgentTexts.NO_PROFILE, EndReason.NO_PROFILE)
     }
 
     override fun toString(): String = "RoundModels(debuggable=$debuggable, override=${modelOverride != null})"

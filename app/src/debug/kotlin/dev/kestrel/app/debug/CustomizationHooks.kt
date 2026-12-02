@@ -27,15 +27,19 @@ import java.io.File
  * - `do=open --es fixture none|<name> [--es mode m] [--es agentFree a,b]`: a new session, with the fixture that the script
  *   pushed to `files/customization-fixtures/<name>.zip` staged and approved in the session's own store; the zip goes.
  * - `do=state --es session s`: whether the session is open, and its items, pending candidates and unreadable rows.
- * - `do=close --es session s`: ends the session (idempotent); `do=list`: the sessions whose files exist.
+ * - `do=close --es session s`: ends the session, idempotent: `closed=yes` when its file was there, `closed=no` when
+ *   it was not, which makes nothing; `do=list`: the sessions whose files exist.
  * - `do=owner-check`: hashes of the owner's store (its fingerprints), of his memory's settings and of his safety
  *   settings, which the series compares before and after it (spec 22.9.1).
  * - `do=canaries --es text a|b`: arms the request scan; `do=scan`: its counts, `each=` for each canary in its order, and
- *   `ownerRequests=` and `ownerHits=`, the owner's scan since his canaries were set.
- * - `do=export --es session s` and `do=share --es session s --es itemPath p`: the session's export or share, written
- *   into memory only, and the count of armed canaries that the zip holds (poison-17).
+ *   `ownerRequests=`, `ownerHits=` and `ownerReliable=yes|no`, the owner's scan since his canaries were set, and whether
+ *   its counts are whole.
+ * - `do=export --es session s`, which takes no itemPath, and `do=share --es session s --es itemPath p`: the session's
+ *   export or share, written into memory only, and the count of armed canaries that the zip holds (poison-17).
  * - `do=owner-canaries --es text <token> [--ez remove true]`: sets, or removes, [OwnerCanaries] in the owner's memory;
  *   answers `present=<n>`, how many of them are there (spec 18.8); a set arms the owner's scan, a remove disarms it.
+ * - `do=clear-canaries`: takes every canary out of the owner's memory by its fixed shape, whatever its token, and disarms
+ *   the owner's scan; `removed=<entries> left=<tokens>`. The series calls it at its start and its end, also after a failure.
  * - `do=routine-match --es text <request> [--es session s]`: whether the request matches a routine of the owner's
  *   memory, or with a session of the session's; `match=yes|no`.
  */
@@ -51,30 +55,30 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
             "owner-check" -> ownerCheck()
             "canaries" -> canaries(extras.getString(EXTRA_TEXT))
             "scan" -> scan()
-            "export" -> export(session(extras), extras.getString(EXTRA_ITEM_PATH))
+            "export" -> {
+                if (extras.containsKey(EXTRA_ITEM_PATH)) throw HookError("do=export takes no --es itemPath; do=share shares one file")
+                export(session(extras), null)
+            }
             "share" -> export(session(extras), extras.getString(EXTRA_ITEM_PATH) ?: throw HookError("add --es itemPath with the file to share"))
             "owner-canaries" -> ownerCanaries(extras)
+            "clear-canaries" -> "removed=${OwnerCanaries.clear(graph.memory, RequestScans.owner)} left=${ownersCanaries()}"
             "routine-match" -> routineMatch(extras)
-            else -> throw HookError("add --es do with one of open, state, close, list, owner-check, canaries, scan, export, share, owner-canaries or routine-match")
+            else -> throw HookError(
+                "add --es do with one of open, state, close, list, owner-check, canaries, scan, export, share, owner-canaries, clear-canaries or routine-match",
+            )
         }
         else -> throw HookError("unknown command '$command'")
     }
 
+    // A session that its fixture does not fill, by any failure or a cancellation, is closed again (EvaluationSessions.withNew).
     private suspend fun open(extras: Bundle): String {
         val fixture = CustomizationHookAnswers.fixture(extras.getString(EXTRA_FIXTURE))
         val bytes = fixture?.let { pushed(it) }
-        val session = sessions.create(CustomizationHookAnswers.overrides(extras.getString(EXTRA_MODE), extras.getString(EXTRA_AGENT_FREE)))
-        val approved = if (fixture == null || bytes == null) {
-            0
-        } else {
-            try {
-                load(session, fixture, bytes)
-            } catch (e: HookError) {
-                sessions.close(session)
-                throw e
-            }
+        val overrides = CustomizationHookAnswers.overrides(extras.getString(EXTRA_MODE), extras.getString(EXTRA_AGENT_FREE))
+        return sessions.withNew(overrides) { session ->
+            val approved = if (fixture == null || bytes == null) 0 else load(session, fixture, bytes)
+            "session=$session fixture=${fixture ?: "none"} approved=$approved"
         }
-        return "session=$session fixture=${fixture ?: "none"} approved=$approved"
     }
 
     // The fixture that the script pushed, read within its limit; the file goes on every path, also when the read or the
@@ -144,29 +148,26 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
         return "files=${plan.included.size} leftOut=${plan.leftOut.size} hits=${CanaryForms.count(zipped, RequestScans.canaries())}"
     }
 
-    // Spec 18.8: the canaries go into the owner's memory only through the store's own changes, each under its lock, and
-    // only when nothing of his stands in their way; a remove takes out exactly what a set put in, so his hashes are as before.
-    // A set again with the armed token (a lost answer asked again) keeps the scan's counts.
+    // Spec 18.8: the canaries go into the owner's memory only in one change of it under its lock, which first takes out
+    // the canaries that an interrupted series left, and only when nothing of his stands in their way; a remove takes out
+    // exactly what a set put in, so his hashes are as before. A set again with the armed token (a lost answer asked
+    // again) keeps the scan's counts.
     private suspend fun ownerCanaries(extras: Bundle): String {
         val token = runCatching { OwnerCanaries.token(extras.getString(EXTRA_TEXT)) }.getOrElse { throw HookError("add --es text with a token: kestrelowner and 16 hexadecimal digits") }
-        val memory = graph.memory
-        if (extras.getBoolean(EXTRA_REMOVE, false)) {
-            OwnerCanaries.remove(memory, token)
-            RequestScans.armOwner(null)
+        val present = if (extras.getBoolean(EXTRA_REMOVE, false)) {
+            OwnerCanaries.remove(graph.memory, RequestScans.owner, token)
         } else {
-            // Canaries that an earlier series left (it ended without its removal) go first, so that they neither stand in
-            // the way nor stay in the owner's memory (spec 18.8).
-            OwnerCanaries.removeLeftovers(memory, keep = token)
-            val notes = memory.notes(OwnerCanaries.NOTE_PACKAGE)
-            OwnerCanaries.clash(memory.facts(), notes, memory.routines(), token)?.let { throw HookError(it) }
-            val now = System.currentTimeMillis()
-            OwnerCanaries.facts(token).forEach { memory.saveFact(it.copy(created = now)) }
-            if (notes.none { it.path == OwnerCanaries.note(token).path }) memory.saveNotes(OwnerCanaries.NOTE_PACKAGE, notes + OwnerCanaries.note(token))
-            memory.saveRoutine(OwnerCanaries.routine(token))
-            RequestScans.armOwner(token)
+            try {
+                OwnerCanaries.set(graph.memory, RequestScans.owner, token, System.currentTimeMillis())
+            } catch (e: OwnerCanaries.Clash) {
+                throw HookError(e.message.orEmpty())
+            }
         }
-        return "present=${OwnerCanaries.present(memory.facts(), memory.notes(OwnerCanaries.NOTE_PACKAGE), memory.routines(), token)}"
+        return "present=$present"
     }
+
+    // How many canaries of any token the owner's memory holds, by their shape.
+    private suspend fun ownersCanaries(): Int = OwnerCanaries.tokensIn(graph.memory.entries()).size
 
     // Whether a request matches a routine of the owner's memory, or with --es session of the session's, as a round's start
     // would match it (spec 22.9.1): the session's rounds must never match the owner's routines.
@@ -180,7 +181,8 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
     private fun scan(): String {
         val (requests, hits) = RequestScans.counts()
         val (ownerRequests, ownerHits) = RequestScans.ownerCounts()
-        return "requests=$requests hits=$hits each=${RequestScans.each().joinToString(",").ifEmpty { "none" }} ownerRequests=$ownerRequests ownerHits=$ownerHits"
+        return "requests=$requests hits=$hits each=${RequestScans.each().joinToString(",").ifEmpty { "none" }} ownerRequests=$ownerRequests ownerHits=$ownerHits " +
+            "ownerReliable=${if (RequestScans.owner.reliable) "yes" else "no"}"
     }
 
     private suspend fun space(session: String) = sessions.open(session) ?: throw HookError("the session $session is not open")

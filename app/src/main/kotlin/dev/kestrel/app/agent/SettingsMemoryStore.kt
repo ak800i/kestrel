@@ -27,11 +27,11 @@ internal class SettingsMemoryStore(
 
     override suspend fun facts(): List<Fact> = settings.get(SettingKeys.MEMORY_FACTS)
 
-    override suspend fun saveFact(fact: Fact) = change(SettingKeys.MEMORY_FACTS) { facts -> facts.filterNot { same(it.key, fact.key) } + fact }
+    override suspend fun saveFact(fact: Fact) = change(SettingKeys.MEMORY_FACTS) { facts -> facts.filterNot { sameKey(it.key, fact.key) } + fact }
 
     override suspend fun deleteFact(key: String): Boolean {
         var found = false
-        change(SettingKeys.MEMORY_FACTS) { facts -> facts.filterNot { same(it.key, key) }.also { found = it.size < facts.size } }
+        change(SettingKeys.MEMORY_FACTS) { facts -> facts.filterNot { sameKey(it.key, key) }.also { found = it.size < facts.size } }
         return found
     }
 
@@ -50,7 +50,7 @@ internal class SettingsMemoryStore(
     override suspend fun routines(): List<Routine> = settings.get(SettingKeys.ROUTINES)
 
     override suspend fun saveRoutine(routine: Routine) =
-        change(SettingKeys.ROUTINES) { routines -> routines.filterNot { same(it.name, routine.name) } + routine }
+        change(SettingKeys.ROUTINES) { routines -> routines.filterNot { sameKey(it.name, routine.name) } + routine }
 
     override suspend fun countSignature(signature: String): Int {
         var count = 0
@@ -93,15 +93,15 @@ internal class SettingsMemoryStore(
      * name gives way to it, as a save does. A routine that is gone meanwhile is stored as [routine].
      */
     suspend fun replaceRoutine(oldName: String, routine: Routine) = change(SettingKeys.ROUTINES) { routines ->
-        val stored = routines.firstOrNull { same(it.name, oldName) }
+        val stored = routines.firstOrNull { sameKey(it.name, oldName) }
         val edited = stored?.copy(name = routine.name, phrasings = routine.phrasings) ?: routine
-        val kept = routines.filter { it === stored || (!same(it.name, oldName) && !same(it.name, routine.name)) }
+        val kept = routines.filter { it === stored || (!sameKey(it.name, oldName) && !sameKey(it.name, routine.name)) }
         if (stored != null) kept.map { if (it === stored) edited else it } else kept + edited
     }
 
     suspend fun deleteRoutine(name: String): Boolean {
         var found = false
-        change(SettingKeys.ROUTINES) { routines -> routines.filterNot { same(it.name, name) }.also { found = it.size < routines.size } }
+        change(SettingKeys.ROUTINES) { routines -> routines.filterNot { sameKey(it.name, name) }.also { found = it.size < routines.size } }
         return found
     }
 
@@ -118,14 +118,41 @@ internal class SettingsMemoryStore(
 
     private suspend fun <T> reset(key: SettingKey<T>) = settings.set(key, key.default)
 
-    private suspend fun <T> change(key: SettingKey<T>, update: (T) -> T) = writes.withLock { settings.set(key, update(settings.get(key))) }
+    /**
+     * One change of the facts, the route notes and the routines together, under the store's one lock, so that no other
+     * change of the memory runs between its read and its writes (review I3 of plan 8C's Task 12): [update] gets them as
+     * they are and returns them as they should be, with a result. Only the parts that changed are written; when [update]
+     * throws, nothing changes. The parts are written as [update] gives them, so it keeps the store's rules itself: one
+     * fact per key and one routine per name by [sameKey], and at most [MAX_NOTES] notes per app.
+     */
+    suspend fun <T> changeEntries(update: (MemoryEntries) -> Pair<MemoryEntries, T>): T = writes.withLock {
+        val now = readEntries()
+        val (next, result) = update(now)
+        if (next.facts != now.facts) settings.set(SettingKeys.MEMORY_FACTS, next.facts)
+        if (next.notes != now.notes) settings.set(SettingKeys.ROUTE_NOTES, next.notes)
+        if (next.routines != now.routines) settings.set(SettingKeys.ROUTINES, next.routines)
+        result
+    }
 
-    private fun same(a: String, b: String): Boolean = Normalizer.normalize(a) == Normalizer.normalize(b)
+    /** The facts, the route notes and the routines as one value, read under the store's lock, so that no change is half in it. */
+    suspend fun entries(): MemoryEntries = writes.withLock { readEntries() }
+
+    private suspend fun readEntries() = MemoryEntries(settings.get(SettingKeys.MEMORY_FACTS), settings.get(SettingKeys.ROUTE_NOTES), settings.get(SettingKeys.ROUTINES))
+
+    private suspend fun <T> change(key: SettingKey<T>, update: (T) -> T) = writes.withLock { settings.set(key, update(settings.get(key))) }
 
     override fun toString(): String = "SettingsMemoryStore"
 
     companion object {
         const val MAX_NOTES = 20
         const val MAX_FOUND = 20
+
+        /** The one rule by which the memory takes two keys of facts, or two names of routines, for the same: after `Normalizer`. */
+        fun sameKey(a: String, b: String): Boolean = Normalizer.normalize(a) == Normalizer.normalize(b)
     }
+}
+
+/** The facts, the route notes per app and the routines, as one value of [SettingsMemoryStore.changeEntries]. toString prints only counts. */
+internal data class MemoryEntries(val facts: List<Fact>, val notes: Map<String, List<RouteNote>>, val routines: List<Routine>) {
+    override fun toString(): String = "MemoryEntries(facts=${facts.size}, apps=${notes.size}, routines=${routines.size})"
 }

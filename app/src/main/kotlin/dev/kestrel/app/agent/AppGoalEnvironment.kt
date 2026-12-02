@@ -162,7 +162,7 @@ internal class AppGoalEnvironment(
                 eyes(),
                 data,
                 GoalOwner(start.owner, watcher, witness),
-                witness.watch(model),
+                model,
                 apps,
                 space.memory,
                 log,

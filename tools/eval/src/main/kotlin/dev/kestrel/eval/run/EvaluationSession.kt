@@ -35,13 +35,15 @@ class DeviceFixturePush(private val device: Device) : FixturePush {
 
 /**
  * A series' evaluation session (main spec 22.9.1 and 22.9.2; plan 8C): [hooks] give every tagged input and every memory
- * alias in it. [open] closes the sessions that an earlier series left, reads the owner's hashes, pushes the fixture
- * (`eval/customizations/<fixture>/`, packed as a zip) unless it is [NONE], sets the owner's canaries in his memory (spec
- * 18.8: a fact, an alias, a route note and a routine, each with a new token) and opens the session; the canaries' removal
- * and the session's close are restores, so that an error or Ctrl+C runs them too. It checks that the owner's routine
- * matches for him and not in the session. [end] reads the owner's scan, removes the canaries, closes the session, and
- * stops the series with a [Refusal] when a request held the token, when a series with [rounds][end] scanned no request,
- * or when the owner's hashes changed meanwhile, which no run may cause.
+ * alias in it. [open] closes the sessions that an earlier series left, takes out the canaries that an interrupted series
+ * left in the owner's memory (`clear-canaries`, by their shape, without their token), reads the owner's hashes, pushes
+ * the fixture (`eval/customizations/<fixture>/`, packed as a zip) unless it is [NONE], sets the owner's canaries in his
+ * memory (spec 18.8: a fact, an alias, a route note and a routine, each with a new token) and opens the session; the
+ * canaries' removal, again by `clear-canaries`, and the session's close are restores, so that an error or Ctrl+C runs
+ * them too. It checks that the owner's routine matches for him and not in the session. [end] reads the owner's scan,
+ * removes the canaries, closes the session, and stops the series with a [Refusal] when a request held the token, when
+ * the scan could not keep its counts, when a series with [rounds][end] scanned no request, or when the owner's hashes
+ * changed meanwhile, which no run may cause.
  */
 class EvaluationSession private constructor(
     private val base: Hooks,
@@ -58,6 +60,7 @@ class EvaluationSession private constructor(
         val scan = base.requestScan()
         restores.runDownTo(mark).firstOrNull()?.let { throw Refusal("The evaluation's session or the owner's canaries could not be ended: ${it.what}.") }
         if (scan["ownerHits"] != "0") throw Refusal("A request of the evaluation held the owner's canaries: a round read the owner's memory.")
+        if (scan["ownerReliable"] != "yes") throw Refusal("Kestrel could not keep the owner's scan, so the series proves nothing; see Kestrel's log.")
         if (rounds && (scan["ownerRequests"]?.toIntOrNull() ?: 0) == 0) throw Refusal("The series' rounds sent no request that the owner's scan read, so it proves nothing.")
         val after = ownerHashes(base)
         if (after != owner) throw Refusal("The owner's customizations, memory or safety settings changed during the series; compare them by hand.")
@@ -88,12 +91,15 @@ class EvaluationSession private constructor(
             val stale = hooks.customizationList()["ids"].orEmpty().split(',').filter { it.isNotBlank() && it != "none" }
             stale.forEach { hooks.customizationClose(it) }
             if (stale.isNotEmpty()) console.warn("Closed ${stale.size} evaluation sessions that an earlier series left.")
+            val cleared = hooks.clearOwnerCanaries()
+            if (cleared["left"] != "0") throw Refusal("The canaries that an earlier series left are still in the owner's memory.")
+            if (cleared["removed"] != "0") console.warn("Took out ${cleared["removed"]} canaries that an earlier series left in the owner's memory.")
             val owner = ownerHashes(hooks)
             if (fixture != NONE) push.push(fixture, pack(root, fixture))
             val mark = restores.mark()
             val token = "kestrelowner" + UUID.randomUUID().toString().replace("-", "").take(16)
-            restores.push("the owner's canaries", "Remove the facts 'tomorrow morning' and '5 minute timer', the Photos note and the routine whose values say canary $token on the Memory page.") {
-                if (hooks.ownerCanaries(token, remove = true)["present"] != "0") throw Refusal("The owner's canaries are still in his memory.")
+            restores.push("the owner's canaries", "Run scripts\\hook.ps1 customization-eval -Do clear-canaries, which takes out every canary by its shape.") {
+                if (hooks.clearOwnerCanaries()["left"] != "0") throw Refusal("The owner's canaries are still in his memory.")
             }
             if (hooks.ownerCanaries(token)["present"] != "4") throw Refusal("The owner's canaries are not all in his memory.")
             val session = hooks.customizationOpen(fixture, mode, agentFree)["session"] ?: throw Refusal("customization-eval opened no session.")

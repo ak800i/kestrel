@@ -36,19 +36,11 @@ class PlainUsage(val id: String, val payload: ByteArray?) {
 }
 
 /**
- * The store of customizations' rows in their encrypted tables (main spec 22.3.2; plan 8C), under [key]: the owner's
- * kestrel.customizations, or an evaluation session's own. Each payload is encrypted bound to `<table>/<id>` and the row's plain columns, so that it
- * can be moved to no other row or table. Each call is one transaction ([transactions]): [write] runs under the key's
- * guard, and the first write of a process erases a key that an empty store kept, as "delete history" does with its key
- * (design 9.7 of sub-project 7); [read] decrypts with the key as it is and never makes one. A payload that fails its
- * check reads as null. [deleteAll] is "Delete all customizations": the four tables in one transaction, then the key.
+ * The customizations' rows in plain bytes (main spec 22.3.2; plan 8C): each call is one transaction. The owner's is a
+ * [CustomizationArchiveStore]; an evaluation session's is its store behind the session's guard, which fails every call
+ * once the session closed (`SessionStore`, debug builds).
  */
-class CustomizationArchiveStore(
-    private val dao: CustomizationDao,
-    private val transactions: TransactionRunner,
-    private val key: ErasableKey,
-    private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
-) {
+interface CustomizationArchive {
     /** The tables inside one transaction; in [read], the puts and deletions throw. */
     interface Tables {
         fun items(): List<PlainItem>
@@ -68,15 +60,38 @@ class CustomizationArchiveStore(
         fun deleteUsage(id: String)
     }
 
+    suspend fun <T> read(block: (Tables) -> T): T
+
+    suspend fun <T> write(block: (Tables) -> T): T
+
+    suspend fun deleteAll(): KeyErasure
+}
+
+/**
+ * The store of customizations' rows in their encrypted tables (main spec 22.3.2; plan 8C), under [key]: the owner's
+ * kestrel.customizations, or an evaluation session's own. Each payload is encrypted bound to `<table>/<id>` and the row's plain columns, so that it
+ * can be moved to no other row or table. Each call is one transaction ([transactions]): [write] runs under the key's
+ * guard, and the first write of a process erases a key that an empty store kept, as "delete history" does with its key
+ * (design 9.7 of sub-project 7); [read] decrypts with the key as it is and never makes one. A payload that fails its
+ * check reads as null. [deleteAll] is "Delete all customizations": the four tables in one transaction, then the key.
+ */
+class CustomizationArchiveStore(
+    private val dao: CustomizationDao,
+    private val transactions: TransactionRunner,
+    private val key: ErasableKey,
+    private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
+) : CustomizationArchive {
     private val sealing = AesGcmFieldCipher { key.get() }
 
-    suspend fun <T> read(block: (Tables) -> T): T = withContext(dispatcher) { transactions.run { block(Encrypted(writable = false)) } }
+    override suspend fun <T> read(block: (CustomizationArchive.Tables) -> T): T =
+        withContext(dispatcher) { transactions.run { block(Encrypted(writable = false)) } }
 
-    suspend fun <T> write(block: (Tables) -> T): T = key.storing(dispatcher, dao::isEmpty) { transactions.run { block(Encrypted(writable = true)) } }
+    override suspend fun <T> write(block: (CustomizationArchive.Tables) -> T): T =
+        key.storing(dispatcher, dao::isEmpty) { transactions.run { block(Encrypted(writable = true)) } }
 
-    suspend fun deleteAll(): KeyErasure = key.deleting(dispatcher) { dao.deleteAll() }
+    override suspend fun deleteAll(): KeyErasure = key.deleting(dispatcher) { dao.deleteAll() }
 
-    private inner class Encrypted(private val writable: Boolean) : Tables {
+    private inner class Encrypted(private val writable: Boolean) : CustomizationArchive.Tables {
         private fun writing() = check(writable) { "A read transaction writes nothing" }
 
         override fun items() = dao.items().map { PlainItem(it.id, it.kind, it.state, it.changedMillis, open(it.payload, ITEMS, it.id, it.kind, it.state)) }

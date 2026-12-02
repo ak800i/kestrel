@@ -44,16 +44,23 @@ class Hooks(private val client: HookClient, private val session: String? = null)
 
     /**
      * customization-eval do=scan: `requests=<n> hits=<n> each=<n,n>` since the scan was armed, `each` per canary in its
-     * order, and `ownerRequests=<n> ownerHits=<n>` since the owner's canaries were set.
+     * order, `ownerRequests=<n> ownerHits=<n>` since the owner's canaries were set, and `ownerReliable=yes|no`, whether
+     * those counts are whole.
      */
     fun requestScan(): HookAnswer = read("customization-eval", Extra.Text("do", "scan"))
 
     /**
-     * customization-eval do=owner-canaries (spec 18.8): sets the owner's canaries with [token] in his memory, or with
-     * [remove] takes them out; `present=<n>`. Both are idempotent, so a lost answer is asked again.
+     * customization-eval do=owner-canaries (spec 18.8): sets the owner's canaries with [token] in his memory and arms the
+     * owner's scan; `present=<n>`. It is idempotent, so a lost answer is asked again; [clearOwnerCanaries] takes them out.
      */
-    fun ownerCanaries(token: String, remove: Boolean = false): HookAnswer =
-        read("customization-eval", Extra.Text("do", "owner-canaries"), Extra.Text("text", token), Extra.Flag("remove", true).takeIf { remove })
+    fun ownerCanaries(token: String): HookAnswer = read("customization-eval", Extra.Text("do", "owner-canaries"), Extra.Text("text", token))
+
+    /**
+     * customization-eval do=clear-canaries (spec 18.8; review I4 of plan 8C's Task 12): takes every canary out of the
+     * owner's memory by its fixed shape, whatever its token, and disarms the owner's scan; `removed=<n> left=<n>`. It needs
+     * no token, so a series clears what an interrupted one left, and it is idempotent.
+     */
+    fun clearOwnerCanaries(): HookAnswer = read("customization-eval", Extra.Text("do", "clear-canaries"))
 
     /** customization-eval do=routine-match: whether [text] matches a routine of the owner's memory, or of [session]'s; `match=yes|no`. */
     fun routineMatch(text: String, session: String? = null): HookAnswer =

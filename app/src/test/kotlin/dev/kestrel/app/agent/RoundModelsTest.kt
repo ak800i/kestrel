@@ -70,4 +70,24 @@ class RoundModelsTest {
 
         assertEquals(RunChoice.FELL_BACK, (debug.choose(emptyMap(), pin) as RoundModels.Choice.Model).port.model.choice)
     }
+
+    // Review M4 of plan 8C's Task 12: every model that a round gets, a goal's or "save that as"'s, scripted or live, goes
+    // past the request watch that a debug build installs; without one it is the model itself.
+    @Test
+    fun everyChosenModelGoesPastTheRequestWatch() = runTest {
+        val debug = models(debuggable = true)
+        val script = ScriptedModel(emptyList())
+        debug.modelOverride = script
+        val watched = mutableListOf<ModelPort>()
+        debug.requestWatch = { port -> port.also { watched += it } }
+
+        val scripted = (debug.choose(emptyMap(), ModelChoice.Auto) as RoundModels.Choice.Model).port
+        live = true
+        val profiled = (debug.choose(mapOf(RoundModels.LIVE to "true"), ModelChoice.Auto) as RoundModels.Choice.Model).port
+
+        assertEquals(listOf(scripted, profiled), watched)
+        assertSame(profileModel, profiled)
+        debug.requestWatch = null
+        assertSame(profileModel, (debug.choose(mapOf(RoundModels.LIVE to "true"), ModelChoice.Auto) as RoundModels.Choice.Model).port)
+    }
 }

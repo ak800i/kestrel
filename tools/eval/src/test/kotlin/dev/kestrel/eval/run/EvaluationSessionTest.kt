@@ -17,8 +17,9 @@ class EvaluationSessionTest {
     private val pushed = mutableListOf<Pair<String, List<String>>>()
     private val push = FixturePush { fixture, zip -> pushed += fixture to ZipInputStream(Files.newInputStream(zip)).use { input -> generateSequence { input.nextEntry?.name }.toList() } }
     private var owner = "store=a1 memory=b2 settings=c3"
-    private var scan = "requests=0 hits=0 each=none ownerRequests=3 ownerHits=0"
+    private var scan = "requests=0 hits=0 each=none ownerRequests=3 ownerHits=0 ownerReliable=yes"
     private var canaries = 0
+    private var leftover = 0
 
     init {
         val folder = Files.createDirectories(root.resolve("eval/customizations/assist/instructions"))
@@ -30,7 +31,8 @@ class EvaluationSessionTest {
                 "close" -> "closed=yes"
                 "owner-check" -> owner
                 "open" -> "session=$SESSION fixture=${extras["fixture"]} approved=2"
-                "owner-canaries" -> { canaries = if (extras["remove"] == "true") 0 else 4; "present=$canaries" }
+                "owner-canaries" -> { canaries = 4; "present=$canaries" }
+                "clear-canaries" -> "removed=${canaries + leftover} left=0".also { canaries = 0; leftover = 0 }
                 "routine-match" -> "match=${if (extras["session"] == null) "yes" else "no"}"
                 "scan" -> scan
                 else -> error("unexpected ${extras["do"]}")
@@ -87,7 +89,7 @@ class EvaluationSessionTest {
         val calls = run.adb.hookCalls("CUSTOMIZATION_EVAL").map { it["do"] }
         assertTrue(calls.indexOf("owner-canaries") < calls.indexOf("open"))
         assertEquals(listOf("routine-match", "routine-match"), calls.filter { it == "routine-match" })
-        assertTrue(calls.lastIndexOf("scan") < calls.lastIndexOf("owner-canaries"))
+        assertTrue(calls.lastIndexOf("scan") < calls.lastIndexOf("clear-canaries"))
         val set = run.adb.hookCalls("CUSTOMIZATION_EVAL").first { it["do"] == "owner-canaries" }
         assertTrue(Regex("kestrelowner[0-9a-f]{16}").matches(set.getValue("text")))
         assertEquals(0, canaries)
@@ -97,13 +99,40 @@ class EvaluationSessionTest {
     // series; the canaries are taken out all the same.
     @Test
     fun aRequestWithTheOwnersTokenOrNoScannedRequestStopsTheSeries() {
-        scan = "requests=0 hits=0 each=none ownerRequests=3 ownerHits=1"
+        scan = "requests=0 hits=0 each=none ownerRequests=3 ownerHits=1 ownerReliable=yes"
         assertThrows(Refusal::class.java) { EvaluationSession.open(run.hooks, run.restores, run.console, push, root, EvaluationSession.NONE).end() }
         assertEquals(0, canaries)
 
-        scan = "requests=0 hits=0 each=none ownerRequests=0 ownerHits=0"
+        scan = "requests=0 hits=0 each=none ownerRequests=0 ownerHits=0 ownerReliable=yes"
         assertThrows(Refusal::class.java) { EvaluationSession.open(run.hooks, run.restores, run.console, push, root, EvaluationSession.NONE).end() }
         EvaluationSession.open(run.hooks, run.restores, run.console, push, root, EvaluationSession.NONE).end(rounds = false)
+        assertEquals(0, canaries)
+    }
+
+    // Review I4 of plan 8C's Task 12: a series first takes out the canaries that an interrupted series left, without
+    // their token, before it reads the owner's hashes, and its end and Ctrl+C take out its own the same way.
+    @Test
+    fun aSeriesTakesOutTheCanariesThatAnInterruptedOneLeftBeforeItReadsTheOwnersHashes() {
+        leftover = 4
+
+        EvaluationSession.open(run.hooks, run.restores, run.console, push, root, EvaluationSession.NONE).end()
+
+        val calls = run.adb.hookCalls("CUSTOMIZATION_EVAL").map { it["do"] }
+        assertTrue(calls.indexOf("clear-canaries") < calls.indexOf("owner-check"))
+        assertEquals(2, calls.count { it == "clear-canaries" })
+        assertTrue(run.adb.hookCalls("CUSTOMIZATION_EVAL").none { it["remove"] != null })
+        assertEquals(0, leftover)
+        assertEquals(0, canaries)
+    }
+
+    // Review M5 of plan 8C's Task 12: a scan that could not keep its counts proves nothing, so the series stops; the
+    // canaries are taken out all the same.
+    @Test
+    fun anOwnersScanThatCouldNotKeepItsCountsStopsTheSeries() {
+        scan = "requests=0 hits=0 each=none ownerRequests=3 ownerHits=0 ownerReliable=no"
+
+        assertThrows(Refusal::class.java) { EvaluationSession.open(run.hooks, run.restores, run.console, push, root, EvaluationSession.NONE).end() }
+
         assertEquals(0, canaries)
     }
 
