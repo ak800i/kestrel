@@ -19,6 +19,7 @@
 # Example: scripts\eval.ps1 run --device emulator-5554 --task stand-in-hotspot --dry-run
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\lib\Kestrel.ps1"
+. "$PSScriptRoot\lib\Session.ps1"
 . "$PSScriptRoot\lib\DeviceGuard.ps1"
 
 # The serial that the arguments give with --device, which every command that uses a device takes; $null without one.
@@ -107,7 +108,8 @@ function Invoke-Java([string]$Java, [string[]]$Arguments, [string]$Directory) {
 # checks it (Assert-TestDevice), whose failure is a refusal too, and on kestrel-api37 that the emulator is healthy
 # (Get-EmulatorHealthRefusal), whose refusal ends with 4 for a degraded emulator, 5 for a busy one and 6 for one that is
 # not set up for a run, so that a caller such as scripts\a71-agent.ps1 can tell the cold boot, the wait or the setup that
-# it needs from a refusal.
+# it needs from a refusal. A device on which the owner has a folder, or on which Kestrel cannot tell, is a refusal too, with
+# 2 (Assert-NoOwnerFolder; plan 8D).
 function Invoke-EvalScript([string]$Root, [string[]]$Arguments) {
     try {
         if (-not (Update-EvalTool $Root)) {
@@ -132,6 +134,13 @@ function Invoke-EvalScript([string]$Root, [string[]]$Arguments) {
         if ($refusal) {
             Write-Warning "scripts\eval.ps1 did not run :tools:eval: $($refusal.Message)"
             return $(switch ($refusal.Kind) { 'Busy' { 5 } 'Misconfigured' { 6 } default { 4 } })
+        }
+        # Plan 8D: before the series' preparation, the owner's folder must be unchosen on kestrel-api37 (AGENTS.md).
+        try {
+            Assert-NoOwnerFolder -Serial $device
+        } catch {
+            Write-Warning "scripts\eval.ps1 did not run :tools:eval: $($_.Exception.Message)"
+            return 2
         }
     }
     $library = Join-Path $Root 'tools\eval\build\install\eval\lib\*'

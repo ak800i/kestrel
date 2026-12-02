@@ -100,6 +100,7 @@ Describe 'connected-test.ps1' {
         Mock Read-EmulatorSetup { [pscustomobject]@{ Cpus = 6; CpusAnswer = '6'; Process = $true; Gpu = 'swiftshader' } }
         Mock Read-EmulatorHealth { [pscustomobject]@{ SensorsCpuPercent = 1.2; BusyCpus = 0.05; Cpus = 6; Seconds = 10.0 } }
         Mock Write-Host {}
+        Mock Read-OwnerFolderAnswer { 'store=a1 memory=b2 settings=c3 ownerFolder=none' }
     }
 
     AfterAll {
@@ -271,7 +272,8 @@ Describe 'connected-test.ps1' {
             Should -Throw -ExpectedMessage 'Refusing to start on emulator-5554: kestrel-api37 has degraded: the sensors HAL*scripts\cold-boot.ps1 -Serial emulator-5554*'
 
         $arguments | Should -Not -Exist
-        ([IO.File]::ReadAllText($env:KESTREL_FAKE_ADB) | ConvertFrom-Json).calls | Should -BeNullOrEmpty
+        # Plan 8D: only the precondition's read of the owner's folder (Assert-NoOwnerFolder) comes before the health check.
+        @(([IO.File]::ReadAllText($env:KESTREL_FAKE_ADB) | ConvertFrom-Json).calls | Where-Object { $_ -notmatch '^pm list packages ' }) | Should -BeNullOrEmpty
     }
 
     It 'stops before Gradle runs, with the advice to set it up, when kestrel-api37 runs with the graphics card' {
@@ -293,5 +295,15 @@ Describe 'connected-test.ps1' {
         (Invoke-ConnectedTest -Arguments @(':app:connectedDebugAndroidTest') -Serial R58N66RVD7Z).Code | Should -Be 0
         Should -Invoke Read-EmulatorSetup -Times 1 -Exactly
         Should -Invoke Read-EmulatorHealth -Times 1 -Exactly
+    }
+
+    It 'refuses, before Gradle and before any change of the device, when the owner has a folder on kestrel-api37' {
+        Mock Read-OwnerFolderAnswer { 'store=a1 memory=b2 settings=c3 ownerFolder=present' }
+
+        { & $connectedTest -Serial emulator-5554 ':app:connectedDebugAndroidTest' } | Should -Throw '*unchosen on kestrel-api37*'
+
+        $arguments | Should -Not -Exist
+        @(([IO.File]::ReadAllText($env:KESTREL_FAKE_ADB) | ConvertFrom-Json).calls | Where-Object { $_ -notmatch '^pm list packages ' }) |
+            Should -BeNullOrEmpty
     }
 }

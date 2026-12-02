@@ -20,6 +20,7 @@ BeforeAll {
     function Use-KestrelToolchain { }
     function Assert-TestDevice([string]$Serial) { }
     function Get-EmulatorHealthRefusal([string]$Serial) { }
+    function Assert-NoOwnerFolder([string]$Serial) { }
 
     # A repository with the tool's sources, its build output, the installed copy and the stamp of its build, every file
     # written at $Time.
@@ -182,6 +183,18 @@ Describe 'scripts\eval.ps1' {
         Invoke-EvalScript (New-Repository $built) @('suite', '--device', 'emulator-5554') 3>$null | Should -Be 6
 
         Should -Invoke Get-EmulatorHealthRefusal -Times 3 -Exactly -ParameterFilter { $Serial -eq 'emulator-5554' }
+        Should -Invoke Invoke-Java -Times 0 -Exactly
+    }
+
+    It 'refuses with exit code 2, without running the tool, when the owner has a folder on the device' {
+        Mock Invoke-Java { 0 }
+        Mock Assert-TestDevice {}
+        Mock Get-EmulatorHealthRefusal {}
+        Mock Assert-NoOwnerFolder { throw 'The owner has a folder chosen on emulator-5554 (Present): nothing ran.' }
+
+        Invoke-EvalScript (New-Repository $built) @('suite', '--device', 'emulator-5554') 3>$null | Should -Be 2
+
+        Should -Invoke Assert-NoOwnerFolder -Times 1 -Exactly -ParameterFilter { $Serial -eq 'emulator-5554' }
         Should -Invoke Invoke-Java -Times 0 -Exactly
     }
 

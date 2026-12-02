@@ -5,7 +5,8 @@
 # that kestrel-api37 keeps. It also keeps the gates from running on a kestrel-api37 that has degraded, and cold-boots it
 # with the owner's data checked around the boot. Dot-source it after scripts\lib\Kestrel.ps1; the functions about the
 # owner's data, and the cold boot, also need scripts\lib\Session.ps1, and those about the database's version
-# scripts\lib\Repository.ps1.
+# scripts\lib\Repository.ps1. Every device test, series, install and spike on kestrel-api37 first checks that the owner's
+# folder is unchosen there (Assert-NoOwnerFolder, Assert-InstallOwnerFolder; plan 8D).
 
 # Gradle's command line ---------------------------------------------------------------------------------------------
 
@@ -463,6 +464,80 @@ function Get-KestrelProfiles([string]$Serial) {
     if ($run.ExitCode -ne 0) { throw "scripts\hook.ps1 provider-standin ended with exit code $($run.ExitCode)" }
     $answer = ConvertFrom-StandInAnswer $run.Output
     [pscustomobject]@{ Profile = "$($answer['profile'])"; Copilot = [int]$answer['copilot']; Id = "$($answer['id'])"; Credential = "$($answer['credential'])" }
+}
+
+# Plan 8D: every device test, series, install and spike runs on kestrel-api37 only while the owner's folder is unchosen
+# there (AGENTS.md). Kestrel answers it by its one rule (OwnerFolderPrecondition, with the strict read that repairs
+# nothing) as 'customization-eval -Do owner-check''s ownerFolder=none, present or unreadable, from plan 8D's Task 8 on.
+# Read-OwnerFolderAnswer asks it, which changes nothing; it starts Kestrel's process, which runs the owner's own startup
+# work, as any start does. Throws when Kestrel does not answer.
+function Read-OwnerFolderAnswer([string]$Serial) {
+    $pwsh = Get-Command pwsh -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $pwsh) { throw 'PowerShell 7 (pwsh), which scripts\hook.ps1 needs, is not installed' }
+    $hook = Join-Path $PSScriptRoot '..\hook.ps1'
+    $run = Invoke-TimedProcess -FilePath $pwsh.Source -TimeoutSeconds 60 -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $hook,
+        '-Serial', $Serial, '-Command', 'customization-eval', '-Do', 'owner-check')
+    if (-not $run.Completed) { throw 'scripts\hook.ps1 customization-eval -Do owner-check did not end within 60 s' }
+    if ($run.ExitCode -ne 0) { throw "scripts\hook.ps1 customization-eval -Do owner-check ended with exit code $($run.ExitCode)" }
+    $run.Output
+}
+
+# What an owner-check's answer says of the owner's folder: None (ownerFolder=none), Present (present, or any other word),
+# Unreadable (his folder setting cannot be read), NoFolderBuild (a valid owner-check without ownerFolder=, from a build
+# before plan 8D's Task 8, which has no folder at all), or Unanswered (an answer of another form, also one that is not
+# made of name=value pairs).
+function ConvertTo-OwnerFolderState([string]$Text) {
+    try { $pairs = ConvertFrom-HookPairs $Text } catch { return 'Unanswered' }
+    if ($pairs.Contains('ownerFolder')) {
+        switch ("$($pairs['ownerFolder'])") { 'none' { return 'None' } 'unreadable' { return 'Unreadable' } default { return 'Present' } }
+    }
+    if ($pairs.Contains('store')) { return 'NoFolderBuild' }
+    'Unanswered'
+}
+
+# The owner's folder on $Serial: State as ConvertTo-OwnerFolderState says, or NotInstalled when Kestrel is not installed
+# (then there is no owner's data at all) or Unanswered when Kestrel did not answer; Reason says why in words.
+function Get-OwnerFolderState([string]$Serial) {
+    if ((Get-KestrelPackageNames -Serial $Serial) -notcontains 'dev.kestrel') {
+        return [pscustomobject]@{ State = 'NotInstalled'; Reason = 'Kestrel is not installed' }
+    }
+    try {
+        $state = ConvertTo-OwnerFolderState (Read-OwnerFolderAnswer -Serial $Serial)
+        [pscustomobject]@{ State = $state; Reason = "the owner-check answers $state" }
+    } catch {
+        [pscustomobject]@{ State = 'Unanswered'; Reason = $_.Exception.Message }
+    }
+}
+
+# The precondition of scripts\connected-test.ps1, scripts\eval.ps1 and scripts\spike-s11.ps1, on kestrel-api37 only
+# (Test-OwnerDataDevice): it passes when Kestrel is not installed, answers ownerFolder=none, or is a build without a
+# folder; it throws, before anything runs, when the owner has a folder or a change of it under way, when his folder
+# setting cannot be read, and when Kestrel cannot tell (then install the current debug build with scripts\install.ps1).
+function Assert-NoOwnerFolder([string]$Serial) {
+    if (-not (Test-OwnerDataDevice -Serial $Serial)) { return }
+    $folder = Get-OwnerFolderState -Serial $Serial
+    if ($folder.State -in 'None', 'NoFolderBuild', 'NotInstalled') { return }
+    if ($folder.State -eq 'Unanswered') {
+        throw "Could not tell whether the owner has a folder on $Serial ($($folder.Reason)): nothing ran. Install the current debug build with scripts\install.ps1."
+    }
+    throw "The owner has a folder chosen on $Serial, a change of it is under way, or his folder setting cannot be read ($($folder.State)): plan 8D's steps run only while the owner's folder is unchosen on kestrel-api37 (AGENTS.md), so nothing ran. Nothing of plan 8D chooses, clears or repairs it."
+}
+
+# scripts\install.ps1's rule, on kestrel-api37 only: it refuses, before it builds anything, when the installed Kestrel
+# answers that the owner has a folder or a change of it under way, or that his folder setting cannot be read, as every
+# entry point does. When the installed Kestrel cannot tell (Unanswered: a release build, which has no hooks, or one whose
+# process did not answer), it warns and installs, because an install changes no folder, the precondition then belongs to
+# the build that is installed, and the next scripts\connected-test.ps1, scripts\eval.ps1 or scripts\spike-s11.ps1 checks
+# that build, which answers. Not installed, None and NoFolderBuild install without a word.
+function Assert-InstallOwnerFolder([string]$Serial) {
+    if (-not (Test-OwnerDataDevice -Serial $Serial)) { return }
+    $folder = Get-OwnerFolderState -Serial $Serial
+    if ($folder.State -in 'Present', 'Unreadable') {
+        throw "The owner has a folder chosen on $Serial, a change of it is under way, or his folder setting cannot be read ($($folder.State)): plan 8D installs on kestrel-api37 only while the owner's folder is unchosen (AGENTS.md), so nothing was installed."
+    }
+    if ($folder.State -eq 'Unanswered') {
+        Write-Warning "Could not tell whether the owner has a folder on $Serial ($($folder.Reason)); the install goes on, and the next device test, series or spike checks the new build."
+    }
 }
 
 # Reads, and changes nothing, what AGENTS.md asks to compare before and after a run on kestrel-api37: the number of

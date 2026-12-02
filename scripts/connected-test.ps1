@@ -49,6 +49,9 @@ $ErrorActionPreference = 'Stop'
 $gradleArguments = Get-ConnectedTestArguments -Arguments $Tasks
 Use-KestrelToolchain
 Assert-TestDevice -Serial $Serial
+# Plan 8D: the first device action: the owner's folder must be unchosen on kestrel-api37 (AGENTS.md), before anything that
+# the tests change.
+Assert-NoOwnerFolder -Serial $Serial
 # A degraded kestrel-api37 would fail the tests for reasons that are not Kestrel's, so the tests do not start on it.
 Assert-EmulatorHealthy -Serial $Serial
 # :app's connected tests install the repository's Kestrel, which must not have an older database than the device's.

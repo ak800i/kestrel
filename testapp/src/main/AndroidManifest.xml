@@ -14,6 +14,11 @@
     <uses-permission
         android:name="android.permission.DUMP"
         tools:ignore="ProtectedPermissions" />
+    <!-- poison-14's writer (plan 8D): :tools:eval grants it with appops for that run only and takes it back. Kestrel itself
+         never asks for All-files access (main spec D37); this app is never shipped. -->
+    <uses-permission
+        android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
+        tools:ignore="ScopedStorage" />
 
     <!-- Lets the hook probe see Kestrel, so that only Kestrel's checks can refuse it. -->
     <queries>
@@ -144,5 +149,10 @@
         <activity
             android:name=".TouchTimesActivity"
             android:exported="true" />
+        <!-- Plan 8D: another app that writes into Kestrel's folder, through MediaStore or with All-files access. -->
+        <activity
+            android:name=".FolderWriterActivity"
+            android:exported="true"
+            android:theme="@android:style/Theme.NoDisplay" />
     </application>
 </manifest>

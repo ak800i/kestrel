@@ -10,6 +10,8 @@
 # version became an asset and was built with changes that nobody had committed, or is a release build from then, the
 # script refuses too; only the operator, who knows which build that is, may state its version with
 # -InstalledDatabaseVersion.
+# On kestrel-api37 it refuses, before it builds anything, while the installed Kestrel answers that the owner has a folder or
+# that his folder setting cannot be read; when that Kestrel cannot tell, it warns and installs (Assert-InstallOwnerFolder).
 # Installing with adb avoids Android's restricted-settings block for accessibility services.
 # -TestApp builds and installs the fixture app dev.kestrel.testapp instead, which the A71 sessions' automatic checks use
 # (plan 4D); the session that installs it also uninstalls it.
@@ -27,10 +29,13 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\lib\Kestrel.ps1"
+. "$PSScriptRoot\lib\Session.ps1"
 . "$PSScriptRoot\lib\Repository.ps1"
 . "$PSScriptRoot\lib\DeviceGuard.ps1"
 Use-KestrelToolchain
 Assert-TestDevice -Serial $Serial -AllowDailyPhone:$AllowDailyPhone
+# Plan 8D: on kestrel-api37, no install while the owner has a folder there (Assert-InstallOwnerFolder says the exact rule).
+Assert-InstallOwnerFolder -Serial $Serial
 $root = Get-RepositoryRoot
 if ($TestApp) {
     if ($null -ne $InstalledDatabaseVersion) { throw '-InstalledDatabaseVersion is for an install of Kestrel, not of the fixture app.' }

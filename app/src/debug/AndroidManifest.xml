@@ -51,5 +51,11 @@
             android:name="androidx.activity.ComponentActivity"
             android:exported="false"
             tools:replace="android:exported" />
+
+        <!-- Spike S11's picker (plan 8D): not exported; only Kestrel's own hook starts it. -->
+        <activity
+            android:name=".debug.spike.FolderSpikeActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
     </application>
 </manifest>

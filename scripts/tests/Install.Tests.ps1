@@ -10,12 +10,13 @@ Describe 'install.ps1' {
     BeforeAll {
         $ErrorActionPreference = 'Stop'
         . "$PSScriptRoot\..\lib\Kestrel.ps1"
+        . "$PSScriptRoot\..\lib\Session.ps1"
         . "$PSScriptRoot\..\lib\Repository.ps1"
         . "$PSScriptRoot\..\lib\DeviceGuard.ps1"
         $root = Join-Path $TestDrive 'repository'
         New-Item -ItemType Directory -Path (Join-Path $root 'scripts\lib') | Out-Null
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\install.ps1') -Destination (Join-Path $root 'scripts')
-        foreach ($library in 'Kestrel.ps1', 'Repository.ps1', 'DeviceGuard.ps1') {
+        foreach ($library in 'Kestrel.ps1', 'Session.ps1', 'Repository.ps1', 'DeviceGuard.ps1') {
             Copy-Item -LiteralPath (Join-Path $PSScriptRoot "..\lib\$library") -Destination (Join-Path $root 'scripts\lib')
         }
         $install = Join-Path $root 'scripts\install.ps1'
@@ -74,6 +75,7 @@ Describe 'install.ps1' {
         $env:KESTREL_FAKE_APK_VERSION = '6'
         Remove-Item -LiteralPath $gradleCall -ErrorAction SilentlyContinue
         Mock Write-Host {}
+        Mock Read-OwnerFolderAnswer { 'store=a1 memory=b2 settings=c3 ownerFolder=none' }
     }
 
     AfterAll {
@@ -114,5 +116,14 @@ Describe 'install.ps1' {
 
         $LASTEXITCODE | Should -Be 0
         Get-FakeInstall | Should -BeExactly @("install -r $apk")
+    }
+
+    It 'refuses, before it builds anything, when the owner has a folder on kestrel-api37' {
+        Mock Read-OwnerFolderAnswer { 'store=a1 memory=b2 settings=c3 ownerFolder=present' }
+
+        { & $install -Serial emulator-5554 } | Should -Throw '*nothing was installed*'
+
+        $gradleCall | Should -Not -Exist
+        Get-FakeInstall | Should -BeNullOrEmpty
     }
 }

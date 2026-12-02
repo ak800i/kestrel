@@ -203,7 +203,7 @@ Describe 'hook.ps1' {
         $handOver | Should -BeLike '*-HandOver needs voice-task -Seconds and -Reply.*'
         $options | Should -BeLike '*conversation-type takes -Model, -Live and -Marker only with -Tag.*'
         $typed | Should -BeLike '*conversation-type needs -Text with the words to type.*'
-        $doElsewhere | Should -BeLike '*-Do needs conversation-control, goal-control or customization-eval.*'
+        $doElsewhere | Should -BeLike '*-Do needs conversation-control, goal-control, customization-eval or folder-spike.*'
         $channelElsewhere | Should -BeLike '*-Channel needs agent-answer.*'
     }
 
@@ -323,5 +323,12 @@ Describe 'hook.ps1' {
         $match | Should -BeExactly "${hookCall}CUSTOMIZATION_EVAL --extra 'text:s:turn on dark mode' --extra 'do:s:routine-match' --extra 'session:s:0123456789abcdef'"
         $clear | Should -BeExactly "${hookCall}CUSTOMIZATION_EVAL --extra 'do:s:clear-canaries'"
         $lease | Should -BeExactly "${hookCall}CUSTOMIZATION_EVAL --extra 'text:s:kestrelowner0123456789abcdef' --extra 'do:s:owner-lease'"
+    }
+
+    It 'calls folder-spike with its action, label and text' {
+        $hook = Join-Path $PSScriptRoot '..\hook.ps1'
+        $call = (& pwsh -NoProfile -File $hook -Serial emulator-5554 folder-spike -Do check -Label a -PrintCall 2>&1) -join "`n"
+        $LASTEXITCODE | Should -Be 0
+        $call | Should -BeExactly "content call --uri content://dev.kestrel.hooks --method FOLDER_SPIKE --extra 'label:s:a' --extra 'do:s:check'"
     }
 }

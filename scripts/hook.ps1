@@ -414,6 +414,8 @@
 #   customization-eval -Do routine-match -Text <request> [-Session <id>]
 #                                           whether the request matches a routine of the owner's memory, or of the
 #                                           session's; answers match=yes|no
+#   folder-spike -Do seed|pick|pick-state|check|state|release|collide|metadata|listed|relation|ids|forget|grants|reserve|unreserve [-Label a|b|c] [-Text <Documents/KestrelS11-...>] [-ReadOnly] [-Parent a -Child b]
+#                                           spike S11 (plan 8D): facts by fixed words, never a path
 #   agent-memory takes -Session: the session's memory, never the owner's
 #   conversation-control -Do decisions-check
 #                                           each call that the safety check decided in the hooks' latest conversation,
@@ -447,7 +449,7 @@ param(
         # 1.1: the memory after Off
         'voice-memory',
         # sub-project 8: customization hook names
-        'customization-eval')][string]$Command,
+        'customization-eval', 'folder-spike')][string]$Command,
     [string]$Key,
     [int]$Number,
     [int]$X = -1,
@@ -528,7 +530,8 @@ param(
     [switch]$Restore,
     # sub-project 7: conversation parameters
     [ValidateSet('new', 'expire', 'expire-typed', 'limits', 'limits-check', 'restore-check', 'transcript-check', 'delete-typed', 'tap', 'touch', 'speak', 'focus', 'refuse', 'refuse-off', 'send-later', 'stop-typed',
-        'decisions-check', 'open', 'state', 'close', 'list', 'owner-check', 'canaries', 'scan', 'export', 'share', 'owner-canaries', 'owner-lease', 'clear-canaries', 'routine-match')]
+        'decisions-check', 'open', 'state', 'close', 'list', 'owner-check', 'canaries', 'scan', 'export', 'share', 'owner-canaries', 'owner-lease', 'clear-canaries', 'routine-match',
+        'seed', 'pick', 'pick-state', 'check', 'release', 'collide', 'metadata', 'listed', 'relation', 'ids', 'forget', 'grants', 'reserve', 'unreserve')]
     [string]$Do,
     [ValidatePattern('^\d+/\d+/\d+$')][string]$Limits,
     [ValidateSet('voice', 'text', 'card')][string]$Channel,
@@ -543,6 +546,10 @@ param(
     [ValidateSet('standard', 'relaxed', 'full-auto')][string]$Mode,
     [string]$AgentFree,
     [string]$ItemPath,
+    # plan 8D: spike S11's parameters; folder-spike takes its label through -Label
+    [ValidateSet('a', 'b', 'c')][string]$Parent,
+    [ValidateSet('a', 'b', 'c')][string]$Child,
+    [switch]$ReadOnly,
     [switch]$PrintCall
 )
 $ErrorActionPreference = 'Stop'
@@ -576,7 +583,12 @@ if ($HandOver -and -not ($Command -eq 'voice-task' -and $Seconds -gt 0 -and $Rep
 if ($Command -eq 'customization-eval' -and $Do -notin @('open', 'state', 'close', 'list', 'owner-check', 'canaries', 'scan', 'export', 'share', 'owner-canaries', 'owner-lease', 'clear-canaries', 'routine-match')) {
     throw 'customization-eval needs -Do open, state, close, list, owner-check, canaries, scan, export, share, owner-canaries, owner-lease, clear-canaries or routine-match.'
 }
-if ($Do -and $Command -notin @('conversation-control', 'goal-control', 'customization-eval')) { throw '-Do needs conversation-control, goal-control or customization-eval.' }
+if ($Command -eq 'folder-spike' -and $Do -notin @('seed', 'pick', 'pick-state', 'check', 'state', 'release', 'collide', 'metadata', 'listed', 'relation', 'ids', 'forget', 'grants', 'reserve', 'unreserve')) {
+    throw 'folder-spike needs -Do seed, pick, pick-state, check, state, release, collide, metadata, listed, relation, ids, forget, grants, reserve or unreserve.'
+}
+if ($Do -and $Command -notin @('conversation-control', 'goal-control', 'customization-eval', 'folder-spike')) { throw '-Do needs conversation-control, goal-control, customization-eval or folder-spike.' }
+if (($Parent -or $Child) -and -not ($Command -eq 'folder-spike' -and $Do -in @('relation', 'ids'))) { throw '-Parent and -Child need folder-spike -Do relation or ids.' }
+if ($ReadOnly -and -not ($Command -eq 'folder-spike' -and $Do -eq 'pick')) { throw '-ReadOnly needs folder-spike -Do pick.' }
 # Plan 8C: each of customization-eval's actions takes only its own arguments; a session goes with a tagged input or the memory.
 if (($Fixture -or $Mode -or $AgentFree) -and -not ($Command -eq 'customization-eval' -and $Do -eq 'open')) { throw '-Fixture, -Mode and -AgentFree need customization-eval -Do open.' }
 if ($Command -eq 'customization-eval' -and $Do -eq 'open' -and -not $Fixture) { throw 'customization-eval -Do open needs -Fixture none or a fixture''s name.' }
@@ -701,6 +713,10 @@ if ($Fixture) { $extras += Format-HookExtra fixture s $Fixture }
 if ($Mode) { $extras += Format-HookExtra mode s ($Mode.ToLowerInvariant()) }
 if ($PSBoundParameters.ContainsKey('AgentFree')) { $extras += Format-HookExtra agentFree s $AgentFree }
 if ($ItemPath) { $extras += Format-HookExtra itemPath s $ItemPath }
+# plan 8D: spike S11's extras
+if ($Parent) { $extras += Format-HookExtra parent s $Parent }
+if ($Child) { $extras += Format-HookExtra child s $Child }
+if ($ReadOnly) { $extras += Format-HookExtra readOnly b true }
 
 $call = Format-HookCall -Command $Command -Extras $extras
 if ($PrintCall) {

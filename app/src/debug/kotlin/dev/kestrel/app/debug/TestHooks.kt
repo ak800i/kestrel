@@ -9,6 +9,7 @@ import android.os.Looper
 import android.os.UserManager
 import dev.kestrel.app.AppGraph
 import dev.kestrel.app.SettingKeys
+import dev.kestrel.app.debug.spike.FolderSpike
 import dev.kestrel.app.debug.spike.SpikeHooks
 import dev.kestrel.screen.ScreenSession
 import dev.kestrel.screen.act.ActionResult
@@ -53,6 +54,8 @@ internal class TestHooks(private val graph: AppGraph, private val context: Conte
         if (command == "TEST_MODE") return testMode(extras)
         if (command == "CRASH") return crash(extras.requiredText())
         if (command in SpikeHooks.COMMANDS) return SpikeHooks(context, graph).run(command, extras)
+        // Plan 8D, Task 1: no owner's folder can exist yet; Task 8 wires AppGraph.folderOwnership and the owner's record into FolderSpike.of.
+        if (command in FolderSpike.COMMANDS) return FolderSpike.of(context).run(extras)
         if (command in VoiceHooks.COMMANDS) return VoiceHooks(graph).run(command, extras)
         if (command in ExpectHooks.COMMANDS) return ExpectHooks(graph).run(command, extras)
         if (command in ScreenHooks.COMMANDS) return ScreenHooks(graph).run(command, extras)

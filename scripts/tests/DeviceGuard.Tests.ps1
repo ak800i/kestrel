@@ -559,6 +559,31 @@ Describe 'The helpers that read and change the device' {
             Compare-OwnerData -Serial emulator-5554 -Before $before -During 'the tests' |
                 Should -BeLike 'The owner''s data on emulator-5554 could not be read after the tests (Not an answer of provider-standin*), so it was not checked there.'
         }
+
+        # Plan 8D (review rounds 5 and 6, 1): what an owner-check's answer says of the owner's folder.
+        It 'reads the owner''s folder from an owner-check''s answer, and a build without ownerFolder= as one without a folder' {
+            ConvertTo-OwnerFolderState 'store=a1 memory=b2 settings=c3 ownerFolder=none' | Should -BeExactly 'None'
+            ConvertTo-OwnerFolderState 'store=a1 memory=b2 settings=c3 ownerFolder=present' | Should -BeExactly 'Present'
+            ConvertTo-OwnerFolderState 'store=a1 memory=b2 settings=c3 ownerFolder=unreadable' | Should -BeExactly 'Unreadable'
+            ConvertTo-OwnerFolderState 'store=a1 memory=b2 settings=c3' | Should -BeExactly 'NoFolderBuild'
+            ConvertTo-OwnerFolderState 'no such hook' | Should -BeExactly 'Unanswered'
+        }
+
+        It 'lets a run start only when the owner has no folder, and an install also when Kestrel cannot tell' {
+            Mock Test-OwnerDataDevice { $true }
+            Mock Get-KestrelPackageNames { @('dev.kestrel') }
+            Mock Read-OwnerFolderAnswer { 'store=a1 ownerFolder=present' }
+            { Assert-NoOwnerFolder -Serial emulator-5554 } | Should -Throw '*unchosen on kestrel-api37*'
+            { Assert-InstallOwnerFolder -Serial emulator-5554 } | Should -Throw '*nothing was installed*'
+            Mock Read-OwnerFolderAnswer { 'store=a1 ownerFolder=unreadable' }
+            { Assert-NoOwnerFolder -Serial emulator-5554 } | Should -Throw '*cannot be read (Unreadable)*'
+            { Assert-InstallOwnerFolder -Serial emulator-5554 } | Should -Throw '*nothing was installed*'
+            Mock Read-OwnerFolderAnswer { throw 'no answer' }
+            { Assert-NoOwnerFolder -Serial emulator-5554 } | Should -Throw '*Could not tell*'
+            Assert-InstallOwnerFolder -Serial emulator-5554 3>&1 | Should -BeLike '*the install goes on*'
+            Mock Read-OwnerFolderAnswer { 'store=a1 ownerFolder=none' }
+            { Assert-NoOwnerFolder -Serial emulator-5554 } | Should -Not -Throw
+        }
     }
 }
 
