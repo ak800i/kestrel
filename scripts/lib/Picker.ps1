@@ -1,31 +1,30 @@
 # Android's folder picker, tapped by a script on kestrel-api37 (main spec 18.8, "The owner": no plan needs his hands;
 # plan 8D). It reads the screen with 'uiautomator dump' through 'adb exec-out', which writes no file on the device and
-# keeps nothing of the dump, and taps with 'input tap'. The picker's buttons are found by their ids first and by their
-# labels only when the id is not there, as spike S11 recorded them in spec 19.1; a screen without the step's button is
-# never tapped. Kestrel's accessibility service is unbound while uiautomator reads the screen, so a caller that needs it
-# waits for its binding again afterwards.
+# keeps nothing of the dump, and taps with 'input tap'. A button is the node that has one of its step's ids and one of its
+# labels, in any letter case; only when no node has both, the label alone finds it. The id alone is never enough: spike
+# S11 found (spec 19.1) that "Use this folder" and the dialog's "Allow" share the id android:id/button1, so the id cannot
+# tell the picker from its dialog. A screen without the step's button is never tapped. Kestrel's accessibility service is
+# unbound while uiautomator reads the screen, so a caller that needs it waits for its binding again afterwards.
 
-# The ids and labels of each step, from spike S11 (spec 19.1): the picker's "Use this folder" and the dialog's "Allow".
+# The ids and labels of each step, as spike S11 recorded them on kestrel-api37 (spec 19.1): the picker's "USE THIS FOLDER"
+# and the dialog's "ALLOW", both android:id/button1.
 $PickerSteps = @{
-    Use   = @{ Ids = @('com.google.android.documentsui:id/action_menu_select', 'com.android.documentsui:id/action_menu_select'); Labels = @('Use this folder') }
+    Use   = @{ Ids = @('android:id/button1'); Labels = @('Use this folder') }
     Allow = @{ Ids = @('android:id/button1'); Labels = @('Allow') }
 }
 
 # The centre of the step's button in a 'uiautomator dump', as 'x y', or nothing when the screen does not show it.
 function Get-PickerTap([string]$Dump, [ValidateSet('Use', 'Allow')][string]$Step) {
-    $nodes = [regex]::Matches($Dump, '<node [^>]*>') | ForEach-Object { $_.Value }
-    $match = $null
-    foreach ($id in $PickerSteps[$Step].Ids) {
-        $match = $nodes | Where-Object { $_ -match "resource-id=`"$([regex]::Escape($id))`"" } | Select-Object -First 1
-        if ($match) { break }
-    }
-    if (-not $match) {
-        foreach ($label in $PickerSteps[$Step].Labels) {
-            $match = $nodes | Where-Object { $_ -match "text=`"$([regex]::Escape($label))`"" -or $_ -cmatch "text=`"$([regex]::Escape($label.ToUpperInvariant()))`"" } | Select-Object -First 1
-            if ($match) { break }
+    $nodes = foreach ($node in [regex]::Matches($Dump, '<node [^>]*>')) {
+        [pscustomobject]@{
+            Id     = if ($node.Value -match 'resource-id="([^"]*)"') { $Matches[1] } else { '' }
+            Text   = if ($node.Value -match '\stext="([^"]*)"') { $Matches[1] } else { '' }
+            Bounds = if ($node.Value -match 'bounds="([^"]*)"') { $Matches[1] } else { '' }
         }
     }
-    if (-not $match -or $match -notmatch 'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"') { return }
+    $labelled = @($nodes | Where-Object { $PickerSteps[$Step].Labels -contains $_.Text })
+    $match = @($labelled | Where-Object { $PickerSteps[$Step].Ids -contains $_.Id }) + $labelled | Select-Object -First 1
+    if (-not $match -or $match.Bounds -notmatch '^\[(\d+),(\d+)\]\[(\d+),(\d+)\]$') { return }
     "$(([int]$Matches[1] + [int]$Matches[3]) / 2) $(([int]$Matches[2] + [int]$Matches[4]) / 2)"
 }
 
