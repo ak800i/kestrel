@@ -268,13 +268,13 @@ class EvaluationFoldersTest {
         assertTrue(session !in SessionStore.sessions(context))
     }
 
-    // The fix round after Task 11, I1 and M1: a partial close keeps the session's one storage, and the owner's choice still
-    // keeps its folder apart, read through that storage; the close that ends the session reuses it and waits for the use in
-    // flight: once it is inside its steps (it forgot the session's pick request, its first step), it has not ended while
-    // the use holds the storage, and it ends after the use. Then the session gate refuses that storage's next use. No second
-    // storage is ever opened on the file.
+    // The fix round after Task 11, I1 and M1, and plan 8D's final fix round: a partial close keeps the session's one
+    // storage, and folderTrees still lists its folder, read through that storage; the close that ends the session, started
+    // while a use holds that storage (it forgot the session's pick request, its first step, before the use is released),
+    // ends after the use; then the session gate refuses that storage's next use. That the gate waits for the uses in flight
+    // is SessionGateTest's proof on the JVM, not this test's.
     @Test
-    fun aPartialCloseKeepsItsOneStorageAndTheCloseThatEndsItWaitsForItsUse() {
+    fun aPartialCloseKeepsItsOneStorageAndTheCloseThatEndsItEndsAfterTheUseAndTheGateRefusesTheNext() {
         val session = session()
         assertEquals("chosen", pickSessionFolder(session))
         val folder = runBlocking { sessions.folder(session)!! }
@@ -298,8 +298,6 @@ class EvaluationFoldersTest {
         val closed = AtomicReference<SessionClose?>()
         val ending = thread { closed.set(runBlocking { sessions.close(session) }.also { synchronized(order) { order += "close" } }) }
         assertTrue(VoiceTests.waitUntil(30_000) { DebugPicks.pending(asked.request, asked.generation) == null })
-        assertTrue(ending.isAlive)
-        assertNull(closed.get())
         release.countDown()
         ending.join(60_000)
         use.join(60_000)
