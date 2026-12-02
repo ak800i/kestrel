@@ -48,8 +48,15 @@ class FolderSync(
     /** Whether this context has a folder, and in which state the last sync found it. */
     suspend fun state(): FolderState = settings.setting().state
 
-    /** Runs [block] while no sync runs, for a change of the record (Task 7's grant choice). */
-    suspend fun <T> exclusive(block: suspend () -> T): T = lock.withLock { block() }
+    /**
+     * Runs [block] while no sync runs, for a change of the record (Task 7's grant choice and its recovery), after it
+     * finished a Delete all that a process's end left ([finishDeleting]) while the record that it belongs to is still
+     * current (Task 7's review): a choice that replaces the record drops the old folder's setting, never that work.
+     */
+    suspend fun <T> exclusive(block: suspend () -> T): T = lock.withLock {
+        finishDeleting()
+        block()
+    }
 
     suspend fun status(): FolderStatus {
         val setting = settings.setting()

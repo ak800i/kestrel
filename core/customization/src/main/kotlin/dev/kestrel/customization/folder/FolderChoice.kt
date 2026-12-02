@@ -70,7 +70,8 @@ class FolderChoice(
 
     /**
      * Finishes the grant changes that a choice cut off by a process's end left ([FolderSetting.taking] and
-     * [FolderSetting.releasing]); Kestrel's start runs it before the first sync, and a session's cleanup before its steps.
+     * [FolderSetting.releasing]), and a Delete all's manifest ([FolderSetting.deleting], by [FolderSync.exclusive]);
+     * Kestrel's start runs it before the first sync, and a session's cleanup before its steps.
      */
     suspend fun recover() = ownership.exclusive { sync.exclusive { finishGrants() } }
 
@@ -134,6 +135,9 @@ class FolderChoice(
     private suspend fun chosen(pick: PickResult, record: FolderRecord, old: FolderRecord?, probeLeft: Boolean): Choice = withContext(NonCancellable) {
         if (record != old) {
             val release = listOfNotNull(old?.tree?.uri?.takeIf { it != pick.uri && it !in keep() })
+            // A new folder's setting starts clean. The old folder's pending Delete all is finished already
+            // (FolderSync.exclusive); its ignored documents and its README write name documents of the old folder, which
+            // Kestrel no longer uses.
             settings.setSetting(FolderSetting(record, releasing = release))
             settings.setCursor(ScanCursor(record.id))
             finishGrants()

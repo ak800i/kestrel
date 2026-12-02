@@ -2,6 +2,9 @@ package dev.kestrel.customization.folder
 
 import dev.kestrel.agent.guidance.CustomizationContext
 import dev.kestrel.customization.store.CustomizationStore
+import dev.kestrel.customization.store.Fingerprint
+import dev.kestrel.customization.store.FolderFinding
+import dev.kestrel.customization.store.FolderStaged
 import dev.kestrel.customization.testing.MemoryFolder
 import dev.kestrel.customization.testing.MemoryFolderSettings
 import dev.kestrel.customization.testing.MemoryGrants
@@ -94,6 +97,22 @@ class FolderChoiceTest {
         assertEquals(listOf(GrantCheck.CREATE, GrantCheck.CHILDREN, GrantCheck.PROBE), listOf(create, children, probe).map { (it as Choice.Refused).check })
         assertEquals(listOf(OLD.tree.uri), grants.persisted().map { it.uri })
         assertEquals(OLD, settings.value.record)
+    }
+
+    // Task 7's review: Delete all's manifest that a process's end left is the old folder's pending work, so a choice of
+    // another folder finishes it while the old record is still current, and the store keeps its ignored versions. The new
+    // folder's setting starts clean: the old folder's ignored documents and its README write stay with the old folder.
+    @Test
+    fun aChoiceFinishesTheOldFoldersDeleteAllAndLeavesItsReadmeWriteBehind() = runTest {
+        val bytes = "---\ndescription: a\n---\nA.\n".encodeToByteArray()
+        val fingerprint = Fingerprint.of(bytes)
+        val manifest = DeleteManifest(mapOf(A to listOf(fingerprint)), listOf(IgnoredDocument("doc-old", A, listOf(fingerprint))))
+        settings.value = settings.value.copy(deleting = manifest, readme = ReadmeWrite("doc-readme"))
+
+        val chosen = choice.chosen(pick("primary:Documents/Kestrel")) as Choice.Chosen
+
+        assertEquals(FolderSetting(chosen.record), settings.value)
+        assertEquals(FolderStaged(staged = 0, skipped = 1), store.folder.apply(chosen.record.id, listOf(FolderFinding.Changed(A, bytes)), emptyList()))
     }
 
     // Spec 22.4.2, check 4: a probe that Kestrel cannot delete is left with its hidden name, and the check still passes.
@@ -231,5 +250,6 @@ class FolderChoiceTest {
 
     private companion object {
         val OLD = FolderRecord("old", FolderTree("content://primary:Documents/Old", "external", "primary:Documents/Old"))
+        const val A = "instructions/a.instructions.md"
     }
 }
