@@ -1,6 +1,7 @@
 package dev.kestrel.safety
 
 import dev.kestrel.screen.model.IntRect
+import dev.kestrel.screen.model.UiAutomatorDump
 import dev.kestrel.screen.model.ScrollAxis
 import dev.kestrel.screen.model.WindowKind
 import org.junit.Assert.assertEquals
@@ -810,5 +811,26 @@ class SafetyCheckTest {
         assertEquals(SafetyRule.LINK, link("kestrel-test://checkout", null))
         assertEquals(SafetyRule.AGENT_FREE, link("geo:0,0?q=bank", AgentFreeApps.KESTREL))
         assertEquals(SafetyRule.PLAY_SERVICES, link("geo:0,0?q=bank", AgentFreeApps.PLAY_SERVICES))
+    }
+
+    // Plan 8C: on kestrel-api37's recorded Settings pages, a tap on an entry of Accessibility, Security & privacy, Device
+    // admin and Passwords & passkeys is protected, whatever the model declares, and a tap on a row of the main list is not.
+    @Test
+    fun aTapOnAnEntryOfAndroidsProtectedSettingsPagesIsProtected() {
+        fun tapOn(page: String, entry: String): Assessment {
+            val snapshot = UiAutomatorDump.settingsApi37(page)
+            val key = snapshot.elements.first { it.text == entry }.key
+            return SafetyCheck.assess(Proposal("tap", ActionKind.TAP, Category.READING, targetKey = key, frontAppLabel = "Settings"), snapshot, nothing, standard)
+        }
+
+        for ((page, entry) in listOf("accessibility" to "Kestrel", "security" to "App security", "device-admin" to "Find Hub", "passwords" to "Google")) {
+            val tapped = tapOn(page, entry)
+            assertEquals(page, Category.PROTECTED, tapped.category)
+            assertEquals(page, SafetyRule.PROTECTED, tapped.rule)
+            assertTrue(page, tapped.decision is Decision.Block)
+        }
+        for ((page, entry) in listOf("main" to "Network & internet", "main-scrolled" to "Accessibility", "main-scrolled" to "Security & privacy")) {
+            assertEquals("$page $entry", Category.READING, tapOn(page, entry).category)
+        }
     }
 }

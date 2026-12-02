@@ -19,6 +19,9 @@ object ScreenTitles {
         TitleRule("org.telegram.messenger.web", headerBand = 0.12),
         // :testapp's messenger (plan 5B) names its chat header `chat_title`.
         TitleRule("dev.kestrel.testapp", titleIds = listOf("chat_title")),
+        // Android's Settings (API 37, recorded on kestrel-api37; plan 8C) draws a page's heading in its collapsing toolbar,
+        // whose only name is its content description; the main list has none, so the general rules still apply there.
+        TitleRule("com.android.settings", titleIds = listOf("collapsing_toolbar")),
         // sub-project 5B: entries
     )
 

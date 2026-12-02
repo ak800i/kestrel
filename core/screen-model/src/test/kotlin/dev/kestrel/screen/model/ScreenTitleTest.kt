@@ -2,6 +2,7 @@ package dev.kestrel.screen.model
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ScreenTitleTest {
@@ -78,5 +79,32 @@ class ScreenTitleTest {
         val window = TestScreen(packageName = "com.viber.voip", windowTitle = "Ana")
         window.add(1500, text = "Hello", clickable = true)
         assertEquals("Ana", title(window, "Viber", withRule3 = false))
+    }
+
+    // Plan 8C: Android's Settings on API 37 draws each page's heading in its collapsing toolbar, whose only name is its
+    // content description; the Settings rule reads it, from recordings of kestrel-api37's pages.
+    @Test
+    fun androidSettingsPagesAreNamedByTheirCollapsingToolbar() {
+        val headings = mapOf(
+            "accessibility" to "Accessibility", "security" to "Security & privacy", "device-admin" to "Device admin",
+            "passwords" to "Passwords & passkeys",
+        )
+        for ((page, heading) in headings) {
+            val snapshot = UiAutomatorDump.settingsApi37(page)
+            assertEquals(page, heading, ScreenTitle.of(snapshot, snapshot.windows.single(), appLabel = null))
+            assertEquals(page, heading, ScreenTitle.of(snapshot, snapshot.windows.single(), appLabel = null, withRule3 = false))
+        }
+    }
+
+    // The main Settings list has no collapsing toolbar, so its title is not one of its rows' names, scrolled or not.
+    @Test
+    fun theMainSettingsListIsNotNamedByARow() {
+        for (page in listOf("main", "main-scrolled")) {
+            val snapshot = UiAutomatorDump.settingsApi37(page)
+            val title = ScreenTitle.of(snapshot, snapshot.windows.single(), appLabel = null)
+            val rows = snapshot.elements.filter { ScreenTree.idName(it.viewId) == "title" }.mapNotNull { it.text }
+            assertTrue("$page has rows", rows.isNotEmpty())
+            assertTrue("$page: $title", title == null || title !in rows)
+        }
     }
 }

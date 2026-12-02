@@ -11,4 +11,6 @@ dependencies {
     implementation(project(":core:commands"))
     api(libs.kotlinx.serialization.json)
     testImplementation(libs.junit)
+    // Recorded screens of Android's own apps (plan 8C), which the protected rule's tests read.
+    testImplementation(testFixtures(project(":core:screen-model")))
 }
