@@ -56,7 +56,7 @@ function Write-SpikeRecord([string[]]$Lines) {
     Write-AtomicFile -Path $record -Text (($Lines -join "`n") + "`n")
 }
 
-function Test-SpikeName([string]$Path) { [bool]((Invoke-Checked "ls -d /sdcard/$Path 2>/dev/null; true") -join '') }
+function Test-SpikeName([string]$Path) { [bool]((Invoke-Checked "ls -d -- '/sdcard/$Path' 2>/dev/null; true") -join '') }
 
 # The cleanup of a run, each mutation checked at its moment (review round 3, C1): first that Kestrel holds no grant but
 # the spike's, so that no owner's folder exists; then the hook's own release, which checks again inside the ownership's
@@ -89,7 +89,7 @@ function Clear-SpikeRun {
         $gone = $true
         foreach ($path in $names) {
             if ((Invoke-Spike @{ Do = 'reserve'; Text = $path }) -notmatch 'reserved=yes') { $gone = $false; $left += $path; continue }
-            Invoke-Checked "rm -rf /sdcard/$path" | Out-Null
+            Invoke-Checked "rm -rf -- '/sdcard/$path'" | Out-Null
             if (Test-SpikeName $path) { $gone = $false; $left += $path; continue }
             Invoke-Spike @{ Do = 'unreserve'; Text = $path } | Out-Null
         }
@@ -174,7 +174,7 @@ try {
     foreach ($path in $names) {
         if ((Invoke-Spike @{ Do = 'reserve'; Text = $path }) -notmatch 'reserved=yes') { throw "Kestrel did not reserve $path, maybe because it overlaps the owner's folder; nothing was made." }
     }
-    $made = -not (Test-SpikeName "$root-moved") -and ((Invoke-Checked "mkdir /sdcard/$root && echo made; true") -join '') -match 'made'
+    $made = -not (Test-SpikeName "$root-moved") -and ((Invoke-Checked "mkdir -- '/sdcard/$root' && echo made; true") -join '') -match 'made'
     if (-not $made) {
         Write-SpikeRecord @()
         foreach ($path in $names) { Invoke-Spike @{ Do = 'unreserve'; Text = $path } | Out-Null }

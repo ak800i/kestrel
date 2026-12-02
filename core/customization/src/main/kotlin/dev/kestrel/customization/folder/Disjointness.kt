@@ -54,6 +54,9 @@ object ExternalStorageIds {
         return parentVolume == childVolume && childPath != parentPath && (parentPath.isEmpty() || childPath.startsWith("$parentPath/"))
     }
 
+    /** Whether [id] is a document id in the provider's canonical form; the one rule of a canonical path below a volume. */
+    fun isCanonical(id: String): Boolean = canonical(id) != null
+
     // The id's volume and path, or null when it is not in the provider's canonical form.
     private fun canonical(id: String): Pair<String, String>? {
         val parts = id.split(':', limit = 2).takeIf { it.size == 2 } ?: return null

@@ -42,6 +42,43 @@ class ShellFoldersTest {
         assertTrue(ShellFolders.deletable("Documents/KestrelTest-0123abcd-moved", null))
     }
 
+    // A dot segment anywhere in a shell path would name another folder than the path's shape says, up to the shared
+    // storage itself, so no such path is a shell path, apart or deletable, whether the owner has a folder or not, and the
+    // shell gets no deletion command for it (fix round after Task 9, A).
+    @Test
+    fun aPathWithADotSegmentIsNeverAShellPathNorDeletable() = runTest {
+        val dotted = listOf(
+            "Documents/KestrelTest-0123abcd/..",
+            "Documents/KestrelTest-0123abcd/../..",
+            "Documents/KestrelTest-0123abcd/.",
+            "Documents/KestrelTest-0123abcd/../Kestrel",
+            "Documents/KestrelTest-0123abcd/./y",
+            "Documents/KestrelEval/0123456789abcdef0123456789abcdef/../..",
+        )
+        val owners = listOf(null, ShellFolders.tree("Documents/Kestrel"))
+
+        assertTrue(ShellFolders.isShellPath("Documents/KestrelTest-0123abcd/y"))
+        assertTrue(ShellFolders.deletion("Documents/KestrelTest-0123abcd/y", null) != null)
+        for (path in dotted) {
+            assertFalse(path, ShellFolders.isShellPath(path))
+            for (owner in owners) {
+                assertFalse(path, ShellFolders.apart(path, owner))
+                assertFalse(path, ShellFolders.deletable(path, owner))
+                assertEquals(path, null, ShellFolders.deletion(path, owner))
+            }
+        }
+    }
+
+    // The shell's deletion command quotes its path and stops the options at `--`, and is given only for a deletable path.
+    @Test
+    fun theDeletionCommandQuotesItsPath() = runTest {
+        val session = "Documents/KestrelEval/0123456789abcdef0123456789abcdef"
+
+        assertEquals("rm -rf -- '/sdcard/$session'", ShellFolders.deletion(session, null))
+        assertEquals(null, ShellFolders.deletion(session, ShellFolders.tree(session)))
+        assertEquals(null, ShellFolders.deletion("Documents/Kestrel", null))
+    }
+
     // A grant is a lease's only by the external storage provider and its folder's root document id, never another
     // provider's or another folder's, also one whose path starts the same (review round 3, C1).
     @Test

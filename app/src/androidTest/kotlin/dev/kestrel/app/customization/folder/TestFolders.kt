@@ -52,7 +52,7 @@ internal class TestFolders(private val context: Context) {
 
     /**
      * A new empty folder, by its path below the primary storage: `Documents/KestrelTest-<8 hex>` unless [path] names another
-     * of [ShellFolders.PATH] whose parent is `Documents`, `Documents/KestrelEval` or a folder that this test made. Review
+     * shell path ([ShellFolders.isShellPath]) whose parent is `Documents`, `Documents/KestrelEval` or a folder that this test made. Review
      * rounds 5 and 6, 2: inside the process's one lock of folders' ownership, the folder and its `-moved` name, the one
      * rename destination of the tests, are checked apart from the owner's folder as recorded at that moment, recorded in
      * the lease as prepared and reserved ([ShellReservations]); the owner's choice keeps away from both until [end]
@@ -63,7 +63,7 @@ internal class TestFolders(private val context: Context) {
      */
     fun make(path: String = "Documents/KestrelTest-${UUID.randomUUID().toString().take(8)}", until: Stage = Stage.CONFIRMED): String {
         val parent = path.substringBeforeLast('/')
-        require(ShellFolders.PATH.matches(path) && !path.endsWith("-moved")) { "A test makes only folders of its own kinds" }
+        require(ShellFolders.isShellPath(path) && !path.endsWith("-moved")) { "A test makes only folders of its own kinds" }
         require(parent in SHARED_PARENTS || parent in lease().folders) { "A test makes a folder only below Documents, Documents/KestrelEval or a folder that it made" }
         val names = listOf(path, "$path-moved")
         val leased = runBlocking {
@@ -79,9 +79,9 @@ internal class TestFolders(private val context: Context) {
         }
         assertTrue("The test's folder $path is not apart from the owner's folder; nothing was made", leased)
         if (until == Stage.PREPARED) return path
-        if (parent in SHARED_PARENTS) shell("mkdir -p /sdcard/$parent")
+        if (parent in SHARED_PARENTS) shell("mkdir -p ${ShellFolders.quoted(parent)}")
         val made = shell(
-            "if [ -e /sdcard/$path ] || [ -e /sdcard/$path-moved ]; then echo there; elif mkdir /sdcard/$path; then echo made; else echo failed; fi",
+            "if [ -e ${ShellFolders.quoted(path)} ] || [ -e ${ShellFolders.quoted("$path-moved")} ]; then echo there; elif mkdir ${ShellFolders.quoted(path)}; then echo made; else echo failed; fi",
         ).trim()
         when (made) {
             "made" -> Unit
@@ -160,7 +160,7 @@ internal class TestFolders(private val context: Context) {
         // A prepared folder whose names are both absent was never made: its line and its reservations go; one that is
         // there stays prepared and reserved, and is never deleted (review round 6, 2).
         for (path in left.prepared) {
-            if (shell("ls -d /sdcard/$path /sdcard/$path-moved 2>/dev/null").isBlank()) {
+            if (shell("ls -d ${ShellFolders.quoted(path)} ${ShellFolders.quoted("$path-moved")} 2>/dev/null").isBlank()) {
                 runBlocking { graph.folderOwnership.exclusive { forget(path) } }
             }
         }
@@ -185,19 +185,19 @@ internal class TestFolders(private val context: Context) {
         listOf(path, "$path-moved").forEach { ShellReservations.remove(dir, it) }
     }
 
-    // One shell deletion (review round 3, C1): the reservation is taken inside the ownership's lock, only after the check
-    // there that the folder is apart from the owner's folder as recorded at that moment; the shell deletes; the reservation
-    // is given back only once the folder is gone, so a deletion that did not finish keeps the owner's choice away from it.
+    // One shell deletion (review round 3, C1): the command is given, and the reservation taken, inside the ownership's lock,
+    // only after the check there that the folder is a shell path apart from the owner's folder as recorded at that moment
+    // ([ShellFolders.deletion]); the shell deletes; the reservation is given back only once the folder is gone, so a
+    // deletion that did not finish keeps the owner's choice away from it.
     private fun shellDelete(path: String): Boolean {
-        val reserved = runBlocking {
+        val command = runBlocking {
             graph.folderOwnership.exclusive {
                 val owner = OwnerFolderPrecondition.ownerRecord(graph.settings)?.tree
-                ShellFolders.deletable(path, owner).also { if (it) ShellReservations.add(dir, path) }
+                ShellFolders.deletion(path, owner)?.also { ShellReservations.add(dir, path) }
             }
-        }
-        if (!reserved) return false
-        shell("rm -rf /sdcard/$path")
-        if (shell("ls -d /sdcard/$path 2>/dev/null").isNotBlank()) return false
+        } ?: return false
+        shell(command)
+        if (shell("ls -d ${ShellFolders.quoted(path)} 2>/dev/null").isNotBlank()) return false
         ShellReservations.remove(dir, path)
         return true
     }
