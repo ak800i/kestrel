@@ -98,14 +98,15 @@ object ImportChecks {
                 leftOut += LeftOut(entry.path, LeftOutReason.OVER_TOTAL)
                 continue
             }
-            val limit = minOf(Limits.FILE.toLong(), Limits.IMPORT_BYTES - read).toInt()
+            val fileLimit = Limits.forPath(below(entry.path, root))
+            val limit = minOf(fileLimit.toLong(), Limits.IMPORT_BYTES - read).toInt()
             opened++
             val result = readAtMost(entry.open, limit)
             read += result.count
             when (result) {
                 is Read.Whole -> files += StagedFile(below(entry.path, root), result.bytes)
                 is Read.Failed -> leftOut += LeftOut(entry.path, LeftOutReason.UNREADABLE)
-                is Read.Over -> leftOut += LeftOut(entry.path, if (limit < Limits.FILE) LeftOutReason.OVER_TOTAL else LeftOutReason.TOO_LARGE)
+                is Read.Over -> leftOut += LeftOut(entry.path, if (limit < fileLimit) LeftOutReason.OVER_TOTAL else LeftOutReason.TOO_LARGE)
             }
         }
         return ImportRead(files, leftOut)
@@ -125,7 +126,7 @@ object ImportChecks {
         if (entry.path.startsWith(FINDER)) return LeftOutReason.HIDDEN
         if (tooDeep(entry.path)) return LeftOutReason.TOO_DEEP
         return when (val check = Layout.check(below(entry.path, root))) {
-            is PathCheck.Instructions -> null
+            is PathCheck.Item -> null
             is PathCheck.Refused -> when (check.reason) {
                 PathRefusal.UNSAFE -> LeftOutReason.UNSAFE
                 PathRefusal.HIDDEN -> LeftOutReason.HIDDEN

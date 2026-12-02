@@ -22,8 +22,14 @@ enum class PathRefusal(val wire: String) {
 
 /** A path's place in the layout. toString prints only lengths. */
 sealed interface PathCheck {
+    /**
+     * A path of an item that Kestrel reads (plan 8D): the import, the folder's scan and the store take every one, so that
+     * plans 8E and 8F add their domains beside [Instructions] by [Layout] alone.
+     */
+    sealed interface Item : PathCheck
+
     /** An instructions file whose name, without `.instructions.md` or `.md`, is [name]. */
-    data class Instructions(val name: String) : PathCheck {
+    data class Instructions(val name: String) : Item {
         override fun toString(): String = "Instructions(${name.length} chars)"
     }
 
@@ -43,6 +49,42 @@ object Layout {
 
     /** At most this many folders below the root (spec 22.3.6). */
     const val DEPTH = 4
+
+    /** Kestrel's own file at the folder's root (spec 22.4.4): what the folder is; never read into a prompt and never staged. */
+    const val README = "README.md"
+
+    private const val COPY_MARK = ".kestrel"
+
+    // A published copy's name: the item's name, `.kestrel`, perhaps a provider's " (n)" for a taken name, and its extension.
+    private val COPY_NAME = Regex("""^(.+)\.kestrel(?: \(\d+\))?(\.[^./ ]+)$""")
+
+    // A sync app's conflict copy (spec 22.4.4): Syncthing's, and Dropbox's and Nextcloud's.
+    private val CONFLICT_MARKS = listOf(".sync-conflict-", "conflicted copy")
+
+    /**
+     * The path of the published copy of the item at [path] (spec 22.4.5): `.kestrel` before the name's last extension, so
+     * `memory/owner.md` has `memory/owner.kestrel.md`. The provider may give the copy another name when this one is taken;
+     * Kestrel records the name that it got.
+     */
+    fun copyPath(path: String): String {
+        val folder = path.substringBeforeLast('/', "")
+        val name = path.substringAfterLast('/')
+        val dot = name.lastIndexOf('.')
+        val copy = if (dot <= 0) name + COPY_MARK else name.substring(0, dot) + COPY_MARK + name.substring(dot)
+        return if (folder.isEmpty()) copy else "$folder/$copy"
+    }
+
+    /** The item's path that [path] is a published copy of, also with a provider's " (n)"; null for any other path. */
+    fun copyOf(path: String): String? {
+        val match = COPY_NAME.matchEntire(path.substringAfterLast('/')) ?: return null
+        val folder = path.substringBeforeLast('/', "")
+        val name = match.groupValues[1] + match.groupValues[2]
+        val original = if (folder.isEmpty()) name else "$folder/$name"
+        return original.takeIf { check(it) is PathCheck.Item }
+    }
+
+    /** Whether [name] is a sync app's conflict copy, which the screen names so that the owner can merge it (spec 22.4.4). */
+    fun conflictCopy(name: String): Boolean = CONFLICT_MARKS.any { it in name }
 
     fun check(path: String): PathCheck {
         if (unsafe(path)) return PathCheck.Refused(PathRefusal.UNSAFE)
@@ -71,7 +113,7 @@ object Layout {
     }
 }
 
-/** The limits of what comes from outside, an import or (plan 8D) the folder (spec 22.3.6). */
+/** The limits of what comes from outside, an import or the folder (spec 22.3.6). */
 object Limits {
     /** An instructions, memory or `SKILL.md` file. */
     const val FILE = 64 * 1024
@@ -81,4 +123,17 @@ object Limits {
 
     /** The files of one import. */
     const val IMPORT_FILES = 200
+
+    /** New files, no item's path and no published copy, that one scan of the folder reads and stages (plan 8D). */
+    const val NEW_FILES_PER_SCAN = 500
+
+    /** Unchanged known files that one scan reads again, in bytes (spec 22.4.3). */
+    const val ROTATION_BYTES = 1024 * 1024
+
+    /**
+     * The read limit of a file of the folder or an import by its [path] (spec 22.3.6): [FILE] for this plan's files; plan
+     * 8F adds `routine.json`'s 256 KB and a skill's other files' 128 KB here.
+     */
+    @Suppress("UNUSED_PARAMETER") // Plan 8F's paths have limits of their own.
+    fun forPath(path: String): Int = FILE
 }

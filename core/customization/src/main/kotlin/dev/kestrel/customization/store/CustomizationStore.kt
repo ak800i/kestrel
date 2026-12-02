@@ -94,7 +94,7 @@ class CustomizationStore(
         val skipped = mutableListOf<SkippedFile>()
         val pending = read.candidates().map { it.path to it.fingerprint }.toMutableSet()
         for (file in files) {
-            require(Layout.check(file.path) is PathCheck.Instructions) { "Only an instructions file is staged" }
+            require(Layout.check(file.path) is PathCheck.Item) { "Only an item's path is staged" }
             val fingerprint = Fingerprint.of(file.bytes)
             val item = read.activeAt(file.path)
             val approved = item?.approved?.let(read::revision)
@@ -153,7 +153,7 @@ class CustomizationStore(
 
     /** The owner's edit in Kestrel's editor (spec 22.3.4): Kestrel's own revision, approved at once, if its base still holds. */
     suspend fun save(edit: OwnEdit): ChangeResult = rows.write { tables ->
-        if (Layout.check(edit.path) !is PathCheck.Instructions) return@write ChangeResult.BadPath
+        if (Layout.check(edit.path) !is PathCheck.Item) return@write ChangeResult.BadPath
         val read = Decoded(tables)
         val bytes = edit.text.encodeToByteArray()
         val item = when (edit.item) {
@@ -296,12 +296,13 @@ class CustomizationStore(
         val itemId = item?.id ?: newId()
         val revision = newId()
         val now = clock()
+        val kind = item?.kind ?: ItemKinds.of(Layout.check(path) as PathCheck.Item)
         if (item == null) {
-            tables.putItem(ItemRow(itemId, ItemKind.INSTRUCTIONS.wire, ItemState.ACTIVE.wire, now, RowCodec.itemPayload(RowCodec.ItemPayload(path))))
+            tables.putItem(ItemRow(itemId, kind.wire, ItemState.ACTIVE.wire, now, RowCodec.itemPayload(RowCodec.ItemPayload(path))))
         }
         read.takePath(itemId, path)
         tables.putRevision(RevisionRow(revision, itemId, now, RowCodec.revisionPayload(bytes, fingerprint, origin, private, item?.approved, path)))
-        val current = item ?: Item(itemId, ItemKind.INSTRUCTIONS, ItemState.ACTIVE, now, path, null, null)
+        val current = item ?: Item(itemId, kind, ItemState.ACTIVE, now, path, null, null)
         tables.putItem(read.itemRow(current, path = path, approved = revision, previous = current.approved, changed = now))
         return ChangeResult.Done(itemId, revision)
     }

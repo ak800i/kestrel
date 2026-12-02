@@ -1,0 +1,89 @@
+package dev.kestrel.customization.folder
+
+import dev.kestrel.customization.format.Layout
+import dev.kestrel.customization.format.PathCheck
+import dev.kestrel.customization.format.PathRefusal
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+
+/** Why Kestrel does not use a file of its folder (spec 22.4.4), as the Customizations screen names it; each is its fixed word. */
+@Serializable
+enum class NotUsedKind {
+    @SerialName("unsafe") UNSAFE,
+    @SerialName("hidden") HIDDEN,
+    @SerialName("too-deep") TOO_DEEP,
+    @SerialName("not-instructions") NOT_INSTRUCTIONS,
+    @SerialName("other-domain") OTHER_DOMAIN,
+    @SerialName("conflict-copy") CONFLICT_COPY,
+
+    /** Larger than its limit (spec 22.3.6): Kestrel stopped reading at the limit plus one byte. */
+    @SerialName("too-large") TOO_LARGE,
+
+    /** Its provider would not give its bytes at the last scan; the next scan reads it again (plan 8D). */
+    @SerialName("unreadable") UNREADABLE,
+}
+
+/** A file of the folder by its place in the layout (spec 22.4.4). toString prints only kinds. */
+sealed interface FolderPath {
+    val path: String
+
+    /** An item's file, which a scan reads and stages. */
+    data class Item(override val path: String, val check: PathCheck.Item) : FolderPath {
+        override fun toString(): String = "Item"
+    }
+
+    /** A published copy of the item at [of] (spec 22.4.5). */
+    data class Copy(override val path: String, val of: String) : FolderPath {
+        override fun toString(): String = "Copy"
+    }
+
+    /** Kestrel's own README, never read into a prompt and never staged. */
+    data class Readme(override val path: String) : FolderPath {
+        override fun toString(): String = "Readme"
+    }
+
+    /** A file that Kestrel lists as "Not used" and never stages. */
+    data class NotUsed(override val path: String, val kind: NotUsedKind) : FolderPath {
+        override fun toString(): String = "NotUsed($kind)"
+    }
+}
+
+/**
+ * The one rule of where a file of Kestrel's folder belongs (spec 22.4.4; plan 8D), over [Layout], which the import uses
+ * too: Kestrel's README at the root; a hidden name anywhere, such as a sync app's `.stfolder` or Kestrel's own probe; a
+ * sync app's conflict copy; a published copy of an item; an item's path; and every other file with the reason that
+ * [Layout] gives it.
+ */
+object FolderPaths {
+    fun of(path: String): FolderPath {
+        if (path == Layout.README) return FolderPath.Readme(path)
+        if (path.split('/').any(::hiddenName)) return FolderPath.NotUsed(path, NotUsedKind.HIDDEN)
+        if (Layout.conflictCopy(path.substringAfterLast('/'))) return FolderPath.NotUsed(path, NotUsedKind.CONFLICT_COPY)
+        Layout.copyOf(path)?.let { return FolderPath.Copy(path, it) }
+        return when (val check = Layout.check(path)) {
+            is PathCheck.Item -> FolderPath.Item(path, check)
+            is PathCheck.Refused -> FolderPath.NotUsed(path, kindOf(check.reason))
+        }
+    }
+
+    /**
+     * Whether a scan lists the folder at [folder] (a path below the root, without a slash at its end): never a hidden
+     * one, and only while a file in it is at most one level too deep, so that the scan names every file one level too
+     * deep and opens no deeper folder, as the import does (`ImportChecks.tooDeep`).
+     */
+    fun walks(folder: String): Boolean {
+        val segments = folder.split('/')
+        return segments.none(::hiddenName) && segments.size <= Layout.DEPTH + 1
+    }
+
+    /** A name that starts with a dot. */
+    fun hiddenName(name: String): Boolean = name.startsWith(".")
+
+    private fun kindOf(reason: PathRefusal): NotUsedKind = when (reason) {
+        PathRefusal.UNSAFE -> NotUsedKind.UNSAFE
+        PathRefusal.HIDDEN -> NotUsedKind.HIDDEN
+        PathRefusal.TOO_DEEP -> NotUsedKind.TOO_DEEP
+        PathRefusal.NOT_INSTRUCTIONS -> NotUsedKind.NOT_INSTRUCTIONS
+        PathRefusal.OTHER_DOMAIN -> NotUsedKind.OTHER_DOMAIN
+    }
+}
