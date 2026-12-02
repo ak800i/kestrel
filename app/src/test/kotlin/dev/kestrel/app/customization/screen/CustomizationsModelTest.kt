@@ -28,6 +28,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.io.File
+import java.util.zip.ZipInputStream
 
 /** The Customizations screen's rules (spec 22.3.4, 22.3.7 and 22.3.8; plan 8C), on a store in memory. */
 class CustomizationsModelTest {
@@ -117,6 +119,11 @@ class CustomizationsModelTest {
         model.openReference(TRAVEL, first.revision)
         assertEquals(renamed.revision, (state.open as OpenPart.Item).summary.approved)
         assertEquals(THIRD, (state.open as OpenPart.Item).summary.path)
+
+        // A revision that the store let go is found by its path.
+        model.openReference(THIRD, "r-gone")
+        assertEquals(renamed.item, (state.open as OpenPart.Item).summary.id)
+        assertEquals(CustomizationTexts.REFERENCE_CHANGED, state.message)
 
         model.openReference(OTHER, "r9")
         assertNull(state.open)
@@ -232,20 +239,79 @@ class CustomizationsModelTest {
         assertEquals(CustomizationTexts.EXPORT_FAILED, state.message)
     }
 
-    // Spec 22.3.8: a share holds one file when the gate passes it; a private file has nothing to share.
+    // Spec 22.3.8: a share holds one file when the gate passes it, in a zip named after it; a private file has nothing to share.
     @Test
     fun aShareSendsOnlyAFileThatTheGatePasses() = runTest {
         val plain = saved(TRAVEL, A)
         val secret = saved(OTHER, SECRET)
-        var sent: Pair<ExportPlan, String>? = null
+        val zips = mutableListOf<File>()
 
-        model.share(secret.item) { plan, name -> sent = plan to name; true }
-        assertNull(sent)
+        model.share(secret.item) { zip -> zips += zip; "address" }
+        assertEquals(emptyList<File>(), zips)
         assertEquals(CustomizationTexts.NOTHING_TO_SHARE, state.message)
-        model.share(plain.item) { plan, name -> sent = plan to name; true }
+        assertNull(state.share)
+        model.share(plain.item) { zip -> zips += zip; "address" }
 
-        assertEquals(listOf(TRAVEL), sent!!.first.included.map { it.path })
-        assertEquals("travel", sent.second)
+        val zip = zips.single()
+        assertTrue(zip.name.startsWith("travel-"))
+        val names = ZipInputStream(zip.inputStream()).use { input -> generateSequence { input.nextEntry }.map { it.name }.toList() }
+        assertEquals(listOf(TRAVEL), names)
+        assertEquals(zip, (state.share as PendingShare.Ready).file)
+    }
+
+    // Spec 22.3.8: one share waits at a time, so a second tap before its sheet returns makes no second zip, whose sheet
+    // the first one's return would leave without its file; the sheet opens once, and its return ends the share.
+    @Test
+    fun aShareWaitsAloneUntilItsSheetReturns() = runTest {
+        val plain = saved(TRAVEL, A)
+        val zips = mutableListOf<File>()
+        model.share(plain.item) { zip -> zips += zip; "address-${zips.size}" }
+
+        model.share(plain.item) { zip -> zips += zip; "address-${zips.size}" }
+
+        assertEquals(1, zips.size)
+        assertEquals("address-1", model.openShare())
+        assertTrue(state.share is PendingShare.Open)
+        assertNull(model.openShare())
+        model.share(plain.item) { zip -> zips += zip; "again" }
+        assertEquals(1, zips.size)
+
+        model.shareReturned()
+
+        assertNull(state.share)
+        assertFalse(zips.single().exists())
+        model.share(plain.item) { zip -> zips += zip; "address-${zips.size}" }
+        assertEquals(2, zips.size)
+        assertTrue(zips.last().exists())
+    }
+
+    // Spec 22.3.8: a share whose zip went before the screen opened its sheet, as after its hour while the screen was away,
+    // offers nothing: it ends, and the screen says that the share failed.
+    @Test
+    fun aShareWhoseZipWentBeforeItsSheetOpenedEndsAndSaysSo() = runTest {
+        val plain = saved(TRAVEL, A)
+        var zip: File? = null
+        model.share(plain.item) { file -> zip = file; "address" }
+        assertTrue(zip!!.exists())
+        shares.clear()
+
+        assertNull(model.openShare())
+
+        assertNull(state.share)
+        assertEquals(CustomizationTexts.SHARE_FAILED, state.message)
+    }
+
+    // A zip that gets no address leaves nothing behind, and the share ends.
+    @Test
+    fun aShareWhoseZipGetsNoAddressDeletesItAndEnds() = runTest {
+        val plain = saved(TRAVEL, A)
+        var zip: File? = null
+
+        model.share(plain.item) { file -> zip = file; null }
+
+        assertFalse(zip!!.exists())
+        assertNull(state.share)
+        assertEquals(CustomizationTexts.SHARE_FAILED, state.message)
     }
 
     // Spec 22.3.8: "Delete all customizations" empties both tabs.

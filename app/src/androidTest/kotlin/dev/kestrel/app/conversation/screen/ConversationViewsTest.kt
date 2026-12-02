@@ -30,6 +30,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextInput
 import dev.kestrel.agent.goal.ItemState
+import dev.kestrel.agent.guidance.GuidanceReference
 import dev.kestrel.agent.port.ModelChoice
 import dev.kestrel.app.R
 import dev.kestrel.app.agent.PickerModel
@@ -137,6 +138,17 @@ class ConversationViewsTest {
         compose.onNodeWithText("GPT-6 Luna · 2 steps · 4.0 s · 0.60 credits").assertIsDisplayed()
         compose.onNodeWithText("Total: 0.60 credits · 2 steps").assertIsDisplayed()
         compose.onNodeWithText(text(R.string.conversation_ended, "18:05")).assertIsDisplayed()
+    }
+
+    // Spec 22.2.1 item 2 (plan 8C): a reference row of the owner's instructions opens its file.
+    @Test
+    fun aTapOnAReferenceRowOpensItsFile() {
+        val path = "instructions/travel.instructions.md"
+        show(mutableStateOf(ui()), listOf(TranscriptItem.Reference("input/1/reference-0", GuidanceReference(path, "r1"))))
+
+        compose.onNodeWithText(TranscriptWords.reference(path)).performClick()
+
+        compose.runOnIdle { assertEquals(listOf("reference $path"), done) }
     }
 
     // Spec 22.2.1 and 22.2.4: a step row names its number, words, time and cost with its status for TalkBack, a tap expands
@@ -379,7 +391,7 @@ class ConversationViewsTest {
         show(mutableStateOf(ui()))
 
         compose.onNodeWithText(text(R.string.conversation_more)).performClick()
-        compose.onNodeWithText(text(R.string.conversation_customizations)).performClick()
+        compose.onNodeWithText(text(R.string.customizations_title)).performClick()
 
         assertEquals(listOf("customizations"), done)
     }

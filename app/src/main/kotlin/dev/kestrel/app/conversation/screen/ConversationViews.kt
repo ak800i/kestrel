@@ -192,7 +192,7 @@ private fun MoreMenu(actions: ConversationActions) {
                 },
             )
             DropdownMenuItem(
-                text = { Text(stringResource(R.string.conversation_customizations)) },
+                text = { Text(stringResource(R.string.customizations_title)) },
                 onClick = {
                     open = false
                     actions.customizations()

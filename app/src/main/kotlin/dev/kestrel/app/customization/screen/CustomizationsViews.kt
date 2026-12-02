@@ -43,7 +43,16 @@ import dev.kestrel.customization.store.CandidateRef
 import dev.kestrel.customization.store.CandidateReview
 import dev.kestrel.customization.store.OwnEdit
 
-/** What the screen's buttons do; the activity binds them to the view model and to Android's pickers. */
+/** What only the activity can do for the screen: leave it, open Android's pickers, and offer a file's share. */
+internal class CustomizationsPlatform(
+    val back: () -> Unit,
+    val share: (item: String) -> Unit,
+    val importZip: () -> Unit,
+    val importFolder: () -> Unit,
+    val export: () -> Unit,
+)
+
+/** What the screen's buttons do; [of] is their one binding to the model and to the activity's [CustomizationsPlatform]. */
 internal class CustomizationsActions(
     val back: () -> Unit,
     val select: (CustomizationsTab) -> Unit,
@@ -65,7 +74,37 @@ internal class CustomizationsActions(
     val importFolder: () -> Unit,
     val export: () -> Unit,
     val deleteAll: () -> Unit,
-)
+) {
+    companion object {
+        /**
+         * The screen's buttons bound to [model]: what changes the store runs through [act], which runs it guarded in a scope
+         * that outlives the composition (the activity's view model's), what only moves the screen runs at once, and the
+         * rest goes to [platform].
+         */
+        fun of(model: CustomizationsModel, act: (suspend CustomizationsModel.() -> Unit) -> Unit, platform: CustomizationsPlatform) = CustomizationsActions(
+            back = platform.back,
+            select = model::select,
+            openItem = { id -> act { openItem(id) } },
+            openCandidate = { id -> act { openCandidate(id) } },
+            newFile = model::newFile,
+            close = model::close,
+            dismiss = model::dismiss,
+            edit = model::edit,
+            save = { edit -> act { save(edit) } },
+            undo = { item, approved -> act { undo(item, approved) } },
+            delete = { item, approved -> act { delete(item, approved) } },
+            share = platform.share,
+            approve = { ref -> act { approve(ref) } },
+            ignore = { ref -> act { ignore(ref) } },
+            approveAll = { group -> act { approveAll(group) } },
+            dropImport = { group -> act { dropImport(group) } },
+            importZip = platform.importZip,
+            importFolder = platform.importFolder,
+            export = platform.export,
+            deleteAll = { act { deleteAll() } },
+        )
+    }
+}
 
 /**
  * The Customizations screen (spec 22.3.7): "Import" and "Export" above the tabs Instructions and Review (the Memory and
@@ -169,20 +208,26 @@ private fun ItemPage(open: OpenPart.Item, drafts: Map<DraftKey, Draft>, actions:
 }
 
 // The owner's editor (spec 22.3.4): its save is approved at once, against the approved revision that it showed ([base]).
-// It starts from the file's unsaved draft, and gives the model each change, so that the draft outlives the editor.
+// The file's unsaved text has one home, the model's draft, which outlives the editor and a rotation and never enters the
+// saved state's Bundle, which Android writes outside Kestrel's encrypted store. The fields keep a copy of the draft while
+// they are composed, made from it, because a text field must take each change at once (Compose's rule for text fields),
+// and they give the model every change.
 @Composable
 private fun Editor(item: String?, path: String, text: String, base: String?, drafts: Map<DraftKey, Draft>, actions: CustomizationsActions) {
     val key = DraftKey(item, base)
-    var editedPath by rememberSaveable(item, base) { mutableStateOf(drafts[key]?.path ?: path) }
-    var edited by rememberSaveable(item, base) { mutableStateOf(drafts[key]?.text ?: text) }
+    var draft by remember(key) { mutableStateOf(drafts[key] ?: Draft(path, text)) }
+    fun change(next: Draft) {
+        draft = next
+        actions.edit(key, next)
+    }
     val monospace = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace)
-    OutlinedTextField(editedPath, { editedPath = it; actions.edit(key, Draft(it, edited)) }, Modifier.fillMaxWidth(), label = {
+    OutlinedTextField(draft.path, { change(draft.copy(path = it)) }, Modifier.fillMaxWidth(), label = {
         Text(stringResource(R.string.customizations_path))
     }, singleLine = true, textStyle = monospace)
-    OutlinedTextField(edited, { edited = it; actions.edit(key, Draft(editedPath, it)) }, Modifier.fillMaxWidth(), label = {
+    OutlinedTextField(draft.text, { change(draft.copy(text = it)) }, Modifier.fillMaxWidth(), label = {
         Text(stringResource(R.string.customizations_text))
     }, textStyle = monospace, minLines = 6)
-    Button(onClick = { actions.save(OwnEdit(item, editedPath, edited, base)) }, enabled = item == null || edited != text || editedPath != path) {
+    Button(onClick = { actions.save(OwnEdit(item, draft.path, draft.text, base)) }, enabled = item == null || draft.text != text || draft.path != path) {
         Text(stringResource(R.string.customizations_save))
     }
 }

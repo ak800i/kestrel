@@ -39,12 +39,16 @@ class CustomizationsActivityTest {
         assertTrue(compose.activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0)
         compose.waitUntil(5_000) { compose.onAllNodesWithText(deleteAll).fetchSemanticsNodes().isNotEmpty() }
 
+        // The dialog's window is the one that the click adds, known by its identity, so that no other window of the
+        // process can stand in for it.
+        val before = windows().toSet()
         compose.onNodeWithText(deleteAll).performScrollTo().performClick()
-        compose.waitUntil(5_000) { windows().size >= 2 }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText(text(R.string.customizations_cancel)).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(5_000) { windows().any { it !in before } }
 
-        val flags = windows().map { (it.layoutParams as WindowManager.LayoutParams).flags }
-        assertTrue(flags.size >= 2)
-        assertTrue(flags.all { it and WindowManager.LayoutParams.FLAG_SECURE != 0 })
+        val dialog = windows().filter { it !in before }.single()
+        assertTrue(secure(dialog))
+        assertTrue(windows().all(::secure))
         compose.onNodeWithText(text(R.string.customizations_cancel)).performClick()
     }
 
@@ -101,6 +105,8 @@ class CustomizationsActivityTest {
         }
         return shown
     }
+
+    private fun secure(window: View): Boolean = (window.layoutParams as WindowManager.LayoutParams).flags and WindowManager.LayoutParams.FLAG_SECURE != 0
 
     private fun windows(): List<View> {
         var views = emptyList<View>()

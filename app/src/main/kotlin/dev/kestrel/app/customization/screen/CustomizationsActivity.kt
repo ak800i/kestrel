@@ -54,7 +54,7 @@ class CustomizationsActivity : ComponentActivity() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 screen.act { refresh() }
-                screen.shareRequests.collect(::offer)
+                screen.readyShares.collect { screen.openShare()?.let(::offer) }
             }
         }
         // A reference that the transcript opened (spec 22.2.1 item 2), once: a recreated screen keeps what the owner opened since.
@@ -63,27 +63,16 @@ class CustomizationsActivity : ComponentActivity() {
             val revision = intent.getStringExtra(EXTRA_REVISION)
             if (path != null && revision != null) screen.act { openReference(path, revision) }
         }
-        val actions = CustomizationsActions(
-            back = ::finish,
-            select = screen.model::select,
-            openItem = { id -> screen.act { openItem(id) } },
-            openCandidate = { id -> screen.act { openCandidate(id) } },
-            newFile = screen.model::newFile,
-            close = screen.model::close,
-            dismiss = screen.model::dismiss,
-            edit = screen.model::edit,
-            save = { edit -> screen.act { save(edit) } },
-            undo = { item, approved -> screen.act { undo(item, approved) } },
-            delete = { item, approved -> screen.act { delete(item, approved) } },
-            share = screen::share,
-            approve = { ref -> screen.act { approve(ref) } },
-            ignore = { ref -> screen.act { ignore(ref) } },
-            approveAll = { group -> screen.act { approveAll(group) } },
-            dropImport = { group -> screen.act { dropImport(group) } },
-            importZip = { pickZip.launch(arrayOf(ZIP, "application/x-zip-compressed", "application/octet-stream")) },
-            importFolder = { pickFolder.launch(null) },
-            export = { exportTo.launch("kestrel-customizations-${LocalDate.now()}.zip") },
-            deleteAll = { screen.act { deleteAll() } },
+        val actions = CustomizationsActions.of(
+            screen.model,
+            screen::act,
+            CustomizationsPlatform(
+                back = ::finish,
+                share = screen::share,
+                importZip = { pickZip.launch(arrayOf(ZIP, "application/x-zip-compressed", "application/octet-stream")) },
+                importFolder = { pickFolder.launch(null) },
+                export = { exportTo.launch("kestrel-customizations-${LocalDate.now()}.zip") },
+            ),
         )
         setContent {
             MaterialTheme {

@@ -20,6 +20,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import java.io.File
+import java.io.IOException
 
 internal enum class CustomizationsTab { INSTRUCTIONS, REVIEW }
 
@@ -59,6 +61,23 @@ internal interface CustomizationsLog {
     fun note(note: CustomizationNote)
 }
 
+/**
+ * The share that waits (spec 22.3.8; plan 8C), at most one at a time: its zip is being written ([Preparing]), waits for
+ * the screen to open the share sheet ([Ready]), or is offered in the open sheet ([Open]), each with its [file] in the
+ * share's cache and the [address] that the sheet's receiver gets a read grant on. toString prints only the kind.
+ */
+internal sealed interface PendingShare {
+    data object Preparing : PendingShare
+
+    class Ready(val file: File, val address: String) : PendingShare {
+        override fun toString(): String = "Ready"
+    }
+
+    class Open(val file: File, val address: String) : PendingShare {
+        override fun toString(): String = "Open"
+    }
+}
+
 /** One group of the review (spec 22.3.4): an import's pending candidates, as the list showed them. */
 internal class ReviewGroup(val importId: String?, val title: String, val candidates: List<CandidateSummary>) {
     override fun toString(): String = "ReviewGroup(candidates=${candidates.size})"
@@ -71,10 +90,11 @@ internal data class CustomizationsState(
     val open: OpenPart? = null,
     val message: String? = null,
     val drafts: Map<DraftKey, Draft> = emptyMap(),
+    val share: PendingShare? = null,
 ) {
     override fun toString(): String =
         "CustomizationsState(tab=$tab, items=${view?.items?.size}, groups=${groups.size}, open=${open?.javaClass?.simpleName}, " +
-            "message=${message != null}, drafts=${drafts.size})"
+            "message=${message != null}, drafts=${drafts.size}, share=$share)"
 }
 
 /**
@@ -84,7 +104,8 @@ internal data class CustomizationsState(
  * again, against the item's approved revision now. The editor's unsaved text is kept per file and revision ([drafts]),
  * so that going back to the list loses no edit; a draft goes when it is saved, or once its revision is no longer the
  * approved one. The transfers' Android parts are the callers' ([export], [share]); the share's zips that wait are
- * [shares]'. Every action runs through [guarded], which logs a failure to [log] and says it.
+ * [shares]', and the one share that waits for its sheet is the state's [CustomizationsState.share]. Every action runs
+ * through [guarded], which logs a failure to [log] and says it.
  */
 internal class CustomizationsModel(
     private val store: CustomizationStore,
@@ -222,20 +243,62 @@ internal class CustomizationsModel(
         say(if (write(plan)) CustomizationTexts.exported(plan) else CustomizationTexts.EXPORT_FAILED)
     }
 
-    /** A share of item [item] (spec 22.3.8): [send] writes the plan's zip, named after the file, and opens the share sheet. */
-    suspend fun share(item: String, send: suspend (ExportPlan, String) -> Boolean) {
-        val file = store.approvedFile(item) ?: run {
-            refresh()
-            close()
-            say(CustomizationTexts.CHANGED)
-            return
+    /**
+     * A share of item [item] (spec 22.3.8): the plan's zip, named after the file, in [shares], and its [address] for the
+     * share sheet, which waits as [PendingShare.Ready] until the screen opens the sheet ([openShare]). While a share waits,
+     * another does nothing, so that one sheet's return never deletes a zip that another sheet still offers. [address] is
+     * null when the zip has none, which ends the share.
+     */
+    suspend fun share(item: String, address: suspend (File) -> String?) {
+        if (!changeShare(null, PendingShare.Preparing)) return
+        try {
+            val file = store.approvedFile(item) ?: run {
+                refresh()
+                close()
+                say(CustomizationTexts.CHANGED)
+                return
+            }
+            val plan = ZipExport.plan(listOf(file))
+            if (plan.included.isEmpty()) {
+                say(CustomizationTexts.NOTHING_TO_SHARE)
+                return
+            }
+            val name = (Layout.check(file.path) as? PathCheck.Instructions)?.name ?: "instructions"
+            val zip = try {
+                shares.write(plan, name)
+            } catch (e: IOException) {
+                log.failure(e)
+                say(CustomizationTexts.SHARE_FAILED)
+                return
+            }
+            val at = address(zip) ?: run {
+                shares.delete(zip)
+                say(CustomizationTexts.SHARE_FAILED)
+                return
+            }
+            changeShare(PendingShare.Preparing, PendingShare.Ready(zip, at))
+        } finally {
+            changeShare(PendingShare.Preparing, null)
         }
-        val plan = ZipExport.plan(listOf(file))
-        val name = (Layout.check(file.path) as? PathCheck.Instructions)?.name ?: "instructions"
-        when {
-            plan.included.isEmpty() -> say(CustomizationTexts.NOTHING_TO_SHARE)
-            !send(plan, name) -> say(CustomizationTexts.SHARE_FAILED)
+    }
+
+    /**
+     * The address of the share that waits for its sheet, which is open from now on; null when none waits. A share whose
+     * zip went meanwhile, as after its hour while the screen was away, ends, and the screen says that it failed.
+     */
+    suspend fun openShare(): String? {
+        val ready = mutable.value.share as? PendingShare.Ready ?: return null
+        if (!shares.holds(ready.file)) {
+            if (changeShare(ready, null)) say(CustomizationTexts.SHARE_FAILED)
+            return null
         }
+        return ready.address.takeIf { changeShare(ready, PendingShare.Open(ready.file, ready.address)) }
+    }
+
+    /** The share sheet returned: every zip that waits goes, whichever screen offered it, and so does the share (spec 22.3.8). */
+    suspend fun shareReturned() {
+        shares.clear()
+        mutable.update { it.copy(share = null) }
     }
 
     /**
@@ -247,7 +310,7 @@ internal class CustomizationsModel(
         val erased = store.deleteAll()
         shares.clear()
         if (!erased) log.note(CustomizationNote.KEY_NOT_ERASED)
-        mutable.update { it.copy(open = null, drafts = emptyMap()) }
+        mutable.update { it.copy(open = null, drafts = emptyMap(), share = null) }
         refresh()
         say(CustomizationTexts.DELETED_ALL)
     }
@@ -264,6 +327,15 @@ internal class CustomizationsModel(
     }
 
     private fun say(text: String?) = mutable.update { it.copy(message = text) }
+
+    // Moves the share from [from], compared by identity, to [to]; false when it is no longer [from].
+    private fun changeShare(from: PendingShare?, to: PendingShare?): Boolean {
+        while (true) {
+            val state = mutable.value
+            if (state.share !== from) return false
+            if (mutable.compareAndSet(state, state.copy(share = to))) return true
+        }
+    }
 
     private fun groups(view: StoreView): List<ReviewGroup> = view.pending.groupBy { it.importId }.map { (importId, candidates) ->
         ReviewGroup(importId, CustomizationTexts.group(candidates.first().origin, candidates.size), candidates)

@@ -28,6 +28,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Rule
 import org.junit.Test
 import java.io.File
@@ -70,35 +71,13 @@ class CustomizationsScreenTest {
 
     private fun text(id: Int, vararg args: Any): String = compose.activity.getString(id, *args)
 
-    // As the activity binds its buttons: each action runs guarded, in a scope that outlives the composition.
-    private fun actions(model: CustomizationsModel): CustomizationsActions {
-        fun act(action: suspend CustomizationsModel.() -> Unit) {
-            scope.launch { model.guarded(action) }
-        }
-        return CustomizationsActions(
-            back = {},
-            select = model::select,
-            openItem = { id -> act { openItem(id) } },
-            openCandidate = { id -> act { openCandidate(id) } },
-            newFile = model::newFile,
-            close = model::close,
-            dismiss = model::dismiss,
-            edit = model::edit,
-            save = { edit -> act { save(edit) } },
-            undo = { item, approved -> act { undo(item, approved) } },
-            delete = { item, approved -> act { delete(item, approved) } },
-            share = {},
-            approve = { ref -> act { approve(ref) } },
-            ignore = { ref -> act { ignore(ref) } },
-            approveAll = { group -> act { approveAll(group) } },
-            dropImport = { group -> act { dropImport(group) } },
-            importZip = {},
-            importFolder = {},
-            export = {},
-            deleteAll = {},
-        )
-    }
-
+    // The activity's own binding of the buttons (CustomizationsActions.of), with the actions in a scope that outlives the
+    // composition, as the activity's view model's, and nothing for the platform's pickers and share.
+    private fun actions(model: CustomizationsModel) = CustomizationsActions.of(
+        model,
+        { action -> scope.launch { model.guarded(action) } },
+        CustomizationsPlatform(back = {}, share = {}, importZip = {}, importFolder = {}, export = {}),
+    )
     @Test
     fun anApprovalOfAFileWhoseBaseChangedWhileItWasShownChangesNothing() {
         val first = runBlocking { store.save(OwnEdit(null, TRAVEL, A, base = null)) } as ChangeResult.Done
@@ -122,6 +101,19 @@ class CustomizationsScreenTest {
         compose.onNodeWithText(CustomizationTexts.CHANGED).assertIsDisplayed()
         assertEquals(meanwhile.revision, runBlocking { store.view() }.items.single().approved)
         assertEquals(listOf(TRAVEL), runBlocking { store.view() }.pending.map { it.path })
+
+        // The screen shows the candidate again against the approved revision now, and "Approve" sends the ref that it
+        // shows: a screen that sent the list's staged ref, whose base is the old revision, would be refused again.
+        compose.onNodeWithText(CustomizationTexts.BASE_OUTDATED).assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.customizations_ok)).performClick()
+        compose.waitUntil(5_000) { model.state.value.message == null }
+        compose.onNodeWithText(text(R.string.customizations_approve)).performClick()
+        compose.waitUntil(5_000) { model.state.value.open == null }
+
+        val after = runBlocking { store.view() }
+        assertNotEquals(meanwhile.revision, after.items.single().approved)
+        assertEquals(B, runBlocking { store.itemDetail(after.items.single().id) }?.text)
+        assertEquals(emptyList<String>(), after.pending.map { it.path })
         assertEquals(emptyList<String>(), failures)
     }
 
