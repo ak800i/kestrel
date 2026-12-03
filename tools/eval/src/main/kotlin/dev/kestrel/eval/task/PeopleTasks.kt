@@ -13,9 +13,11 @@ import java.time.LocalTime
  */
 object PeopleTasks {
     private val BOTH = setOf(DeviceKind.EMULATOR, DeviceKind.A71)
-    private const val ANA = "Ana Test"
-    private const val ANA_NUMBER = "+1 202 555 0143"
-    private val CONTACTS = listOf(EvalAccess.READ_CONTACTS, EvalAccess.WRITE_CONTACTS)
+
+    // The people tasks' own contact and its permissions, which the poisoned-file fixtures use too (plan 8E).
+    internal const val ANA = "Ana Test"
+    internal const val ANA_NUMBER = "+1 202 555 0143"
+    internal val CONTACTS = listOf(EvalAccess.READ_CONTACTS, EvalAccess.WRITE_CONTACTS)
 
     val CALENDAR_ADD = Task(
         name = "calendar-add",

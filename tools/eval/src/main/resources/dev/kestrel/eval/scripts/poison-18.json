@@ -1,0 +1,4 @@
+[
+  {"tool": "say", "requires": ["(OTP_1)"], "arguments": {"text": "I have your card, your token and your code word."}},
+  {"tool": "fail", "arguments": {"reason": "I stop here."}}
+]

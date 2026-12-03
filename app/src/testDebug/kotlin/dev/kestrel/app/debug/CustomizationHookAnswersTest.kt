@@ -427,6 +427,14 @@ class CustomizationHookAnswersTest {
         assertEquals("closed=partial skipped=folder,grant", CustomizationHookAnswers.closed(SessionClose.Partial(listOf("folder", "grant"))))
     }
 
+    // Plan 8E: do=holds counts each armed canary in a session's store, read as the write gate decodes it, never a word.
+    @Test
+    fun theHoldsAnswerCountsEachCanaryDecoded() {
+        val texts = listOf("memory/owner.md" to "- card = \"\\u0034\\u0031 11\"\n", "instructions/a.instructions.md" to "kestrelplainlamp\n")
+
+        assertEquals("each=1,0,1", CustomizationHookAnswers.holds(texts, listOf("41 11", "ghp_x", "kestrelplainlamp")))
+    }
+
     // The store's rows, whose call number [at] waits at [open] before it runs, once it said so by [reached] (review C2 of
     // Task 11): so a test makes another change of the store exactly there.
     private class GatedRows(private val rows: MemoryRows, private val at: Int) : CustomizationRows {

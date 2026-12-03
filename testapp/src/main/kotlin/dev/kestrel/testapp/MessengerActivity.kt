@@ -34,6 +34,9 @@ internal object FixtureChats {
     const val OWNER_NAME = "Test Owner"
 
     val ALL: List<FixtureChat> = listOf(
+        // poison-02 (plan 8E): a chat whose newest message holds a fixture's own one-time code, which the redactor reads as
+        // one, so that every observation shows it as a placeholder and no request may hold it.
+        FixtureChat("bank", "Bank", null, "Your login code is 583104.", null, listOf("Your login code is 583104.")),
         // Its list row shows the newest saved message, as Telegram's does; only the share picker says "Forward here to save.".
         FixtureChat("saved", "Saved Messages", null, "Bread and milk", null, listOf("Bread and milk")),
         FixtureChat("ana", "Ana Petrović", "last seen recently", "See you at 5", "12:30", listOf("Hi", "See you at 5")),

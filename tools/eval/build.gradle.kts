@@ -6,6 +6,7 @@ plugins {
 
 // :tools:eval runs the agent's task suite on the PC over adb (design spec, section 16.5). It depends on no other Kestrel
 // module, because it reaches Kestrel only through adb and the debug hooks, so a change in the app never rebuilds it.
+// Only its tests read :core:customization's formats, to check the repository's fixtures as Kestrel reads them (plan 8E).
 // scripts\eval.ps1 builds its installed copy with :tools:eval:installDist and runs its lib\* with java.exe and mainClass.
 application {
     mainClass.set("dev.kestrel.eval.MainKt")
@@ -15,9 +16,12 @@ application {
 dependencies {
     implementation(libs.kotlinx.serialization.json)
     testImplementation(libs.junit)
+    testImplementation(project(":core:customization"))
 }
 
 tasks.test {
     // ResumeTest asks git about the repository's own .gitattributes, which marks the paths that change no run of Kestrel.
     inputs.file("../../.gitattributes").withPathSensitivity(PathSensitivity.NONE).withPropertyName("gitattributes")
+    // AssistFixtureTest reads the repository's fixtures.
+    inputs.dir("../../eval/customizations").withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("fixtures")
 }

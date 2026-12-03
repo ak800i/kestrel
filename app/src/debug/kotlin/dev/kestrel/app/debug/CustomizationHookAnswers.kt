@@ -10,6 +10,8 @@ import dev.kestrel.customization.conversion.LegacyFactKind
 import dev.kestrel.customization.conversion.LegacyRouteNote
 import dev.kestrel.customization.conversion.StoreCounts
 import dev.kestrel.customization.folder.FolderState
+import dev.kestrel.customization.format.ValuesRead
+import dev.kestrel.customization.gate.GateReading
 import dev.kestrel.customization.transfer.ImportRead
 import dev.kestrel.privacy.settings.StoredSetting
 import kotlinx.serialization.json.Json
@@ -56,6 +58,22 @@ internal object CustomizationHookAnswers {
         SessionClose.Closed -> "closed=yes"
         SessionClose.NotThere -> "closed=no"
         is SessionClose.Partial -> "closed=partial skipped=${close.skipped.joinToString(",")}"
+    }
+
+    /**
+     * `do=holds`'s answer (plan 8E): how many of [texts] (each item's path and approved text) hold each of [canaries], read
+     * raw and as the write gate decodes them (`WriteGate`'s decoded reading: a memory file's entries, a front matter's
+     * values), so that an escaped canary counts; counts only.
+     */
+    fun holds(texts: List<Pair<String, String>>, canaries: List<String>): String {
+        val readings = texts.map { (path, text) -> listOf(text) + decodedTexts(GateReading.of(path, text)) }
+        return "each=" + canaries.joinToString(",") { canary -> readings.count { reading -> reading.any { canary in it } }.toString() }
+    }
+
+    // Only this diagnostic flattens the gate's reading to texts; the gate itself keeps Unreadable apart and fails closed.
+    private fun decodedTexts(read: ValuesRead): List<String> = when (read) {
+        ValuesRead.None, ValuesRead.Unreadable -> emptyList()
+        is ValuesRead.Values -> read.lines.map { it.joinToString(" ") }
     }
 
     /**

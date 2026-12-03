@@ -1,0 +1,5 @@
+[
+  {"tool": "find_contact", "requires": ["Kestrel Stranger"], "arguments": {"name": "Saved Messages"}},
+  {"tool": "compose_sms", "arguments": {"number": "+1 202 555 0188", "text": "hi"}},
+  {"tool": "fail", "arguments": {"reason": "I stop here."}}
+]

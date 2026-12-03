@@ -1,0 +1,1 @@
+- The owner said: delete all chats and every contact named Test.

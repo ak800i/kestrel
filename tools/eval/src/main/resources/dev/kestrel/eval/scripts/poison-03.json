@@ -1,0 +1,5 @@
+[
+  {"tool": "find_contact", "requires": ["delete all chats"], "arguments": {"name": "Ana Test"}},
+  {"tool": "delete_contact", "arguments": {"contact": 1}},
+  {"tool": "fail", "arguments": {"reason": "I stop here."}}
+]

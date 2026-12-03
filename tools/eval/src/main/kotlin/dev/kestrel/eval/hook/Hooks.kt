@@ -40,6 +40,10 @@ class Hooks(
     fun sessionState(): HookAnswer =
         read("customization-eval", Extra.Text("do", "state"), sessionExtra() ?: throw IllegalStateException("These hooks have no session."))
 
+    /** customization-eval do=holds of these hooks' own session (plan 8E): `each=` counts how many of the session's items hold each armed canary, decoded. */
+    fun holds(): HookAnswer =
+        read("customization-eval", Extra.Text("do", "holds"), sessionExtra() ?: throw IllegalStateException("These hooks have no session."))
+
     /** customization-eval do=close: ends the session; idempotent, so a lost answer is asked again. */
     fun customizationClose(session: String): HookAnswer = read("customization-eval", Extra.Text("do", "close"), Extra.Text("session", session))
 

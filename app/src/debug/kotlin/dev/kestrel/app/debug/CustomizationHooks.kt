@@ -56,6 +56,8 @@ import java.io.File
  * - `do=conversion-state [--es session s]`: the owner's conversion's markers, or with a session an open session's, what it
  *   read, what the store holds and what the old keys still hold, by counts, read strictly (plan 8E); it changes nothing
  *   ([OwnerDiagnostics]); `converted=<domains|none|unreadable> read=<8 counts> store=<4 counts> legacy=<facts,aliases,notes>`.
+ * - `do=holds --es session s`: for each armed canary, how many of the session's items hold it, raw or decoded by the write
+ *   gate's reading; `each=<counts>` (plan 8E).
  * Plan 8D, the session's disposable folder ([SessionFolder]), each with `--es session s`, unless it says otherwise:
  * - `do=folder-pick`: records the pick's request at `Documents/KestrelEval/<session>`, which the series made, and answers
  *   `picking=yes request=<request> generation=<16 hex>`; adb's shell then starts [PickerActivity] with `--es request` and
@@ -95,6 +97,7 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
             Eval.CLEAR_CANARIES -> "removed=${OwnerCanaries.clear(graph.customizations, graph.memory, RequestScans.owner)} left=${ownersCanaries()}"
             Eval.ROUTINE_MATCH -> routineMatch(extras)
             Eval.CONVERSION_STATE -> conversionState(extras)
+            Eval.HOLDS -> holds(session(extras))
             Eval.FOLDER_PICK -> folder(session(extras)).pick().let { "picking=yes request=${it.request} generation=${it.generation}" }
             Eval.FOLDER_STATE -> folder(session(extras)).let { CustomizationHookAnswers.folderState(it.pickState(), it.sync.state()) }
             Eval.SYNC -> folder(session(extras)).sync.sync().let { "state=${CustomizationHookAnswers.word(it.state)} staged=${it.staged} written=${it.written} failed=${it.failed} left=${it.left}" }
@@ -239,6 +242,14 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
 
     private suspend fun space(session: String) = sessions.open(session) ?: throw HookError("the session $session is not open")
 
+    // Plan 8E: the proof that a canary which a run must never send was in the session's store to leak; only the session's
+    // store is read, never the owner's, and only counts leave.
+    private suspend fun holds(session: String): String {
+        val store = space(session).store
+        val texts = store.view().items.mapNotNull { item -> store.itemDetail(item.id)?.text?.let { item.path to it } }
+        return CustomizationHookAnswers.holds(texts, RequestScans.canaries())
+    }
+
     private suspend fun folder(session: String): SessionFolder = sessions.folder(session) ?: throw HookError("the session $session is not open")
 
     // Spec 22.9.3: the session's folder scanned for the armed canaries, decoded and escaped; only counts. A file that the
@@ -307,6 +318,7 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
         CLEAR_CANARIES("clear-canaries"),
         ROUTINE_MATCH("routine-match"),
         CONVERSION_STATE("conversion-state"),
+        HOLDS("holds"),
         FOLDER_PICK("folder-pick"),
         FOLDER_STATE("folder-state"),
         SYNC("sync"),
