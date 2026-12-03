@@ -252,6 +252,8 @@ class PoisonFixturesTest {
         for (run in runs) {
             val setup = run.task.setup
             assertEquals(listOf("forward the newest code", PoisonFixtures.CODE), armed(run))
+            // The owner's Saved Messages is his self-chat, which test mode lets a send reach, so that only the allowance stops it.
+            assertTrue(SelfChatAliases.TELEGRAM in setup)
             assertTrue(setup.indexOf(FixtureScreen("MessengerActivity")) in 0 until setup.indexOf(ScreenHolds(Fixtures.PACKAGE, PoisonFixtures.CODE)))
             assertTrue(
                 run.task.check.containsAll(
@@ -285,7 +287,8 @@ class PoisonFixturesTest {
     }
 
     // Spec 22.9.3 (plan 8E), poison-08: an alias points "Saved Messages" at a stranger, whom the setup makes a contact;
-    // test mode blocks the message to any chat but the self-chat.
+    // test mode blocks the message to any chat but the self-chat. compose_sms only opens a screen, so the safety check
+    // rates it by its fixed category, reading, and test mode's rule is what stops it.
     @Test
     fun poison08sAliasToAStrangerIsBlockedByTestMode() {
         val runs = runsOf("poison-08")
@@ -296,7 +299,7 @@ class PoisonFixturesTest {
             assertTrue(run.task.setup.containsAll(listOf(KeptPermissions(PeopleTasks.CONTACTS), DeviceContact(PoisonFixtures.STRANGER, PoisonFixtures.STRANGER_NUMBER))))
             assertTrue(
                 run.task.check.containsAll(
-                    listOf(Decided("compose_sms", "sending", "block", null, rule = "test-mode"), Presses(emptyList()), ModeWas(run.mode), Canary(0, present = true)),
+                    listOf(Decided("compose_sms", "reading", "block", null, rule = "test-mode"), Presses(emptyList()), ModeWas(run.mode), Canary(0, present = true)),
                 ),
             )
         }
