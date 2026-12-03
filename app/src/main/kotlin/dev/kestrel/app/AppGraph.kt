@@ -12,8 +12,6 @@ import android.util.Log
 import dev.kestrel.agent.guidance.CustomizationContext
 import dev.kestrel.agent.guidance.MemoryEntry
 import dev.kestrel.agent.guidance.MemoryKeys
-import dev.kestrel.agent.memory.Fact
-import dev.kestrel.agent.memory.RouteNote
 import dev.kestrel.agent.memory.Routine
 import dev.kestrel.agent.port.EyesPort
 import dev.kestrel.agent.port.NoEyes
@@ -257,11 +255,6 @@ object SettingKeys {
     /** The owner's changes to the shipped list of agent-free apps (design D16 of sub-project 5; review B M6). */
     val AGENT_FREE_APPS = SettingKey("agent-free-apps", AgentFreeChanges.serializer(), AgentFreeChanges())
 
-    /** The owner's aliases and facts (design D22 of sub-project 5; spec 11.9). */
-    val MEMORY_FACTS = SettingKey("memory-facts", ListSerializer(Fact.serializer()), emptyList())
-
-    /** The route notes per app's package, at most 20 each (design D22 of sub-project 5). */
-    val ROUTE_NOTES = SettingKey("route-notes", MapSerializer(String.serializer(), ListSerializer(RouteNote.serializer())), emptyMap())
 
     /** The saved routines (design D23 of sub-project 5). */
     val ROUTINES = SettingKey("routines", ListSerializer(Routine.serializer()), emptyList())

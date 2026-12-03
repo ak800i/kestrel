@@ -325,6 +325,6 @@ class AgentScenariosTest {
         assertEquals(EndReason.FINISHED, report.end)
         assertEquals("Remember this: 'bank PIN = 1234'?", harness.owner.asked.single().first)
         assertTrue(harness.guidance.writes.applied.isEmpty())
-        assertTrue(harness.memory.notes.isEmpty())
+        assertTrue(harness.guidance.learning.proposed.isEmpty())
     }
 }

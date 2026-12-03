@@ -1,8 +1,5 @@
 package dev.kestrel.app.agent
 
-import dev.kestrel.agent.memory.Fact
-import dev.kestrel.agent.memory.FactKind
-import dev.kestrel.agent.memory.RouteNote
 import dev.kestrel.agent.memory.Routine
 import dev.kestrel.agent.memory.RoutineStep
 import dev.kestrel.app.SettingKeys
@@ -22,18 +19,6 @@ class SettingsMemoryStoreTest {
     private val memory = SettingsMemoryStore(settings, { p, id -> (p to id) in approvals }, { p, id -> approvals += p to id })
 
     @Test
-    fun aFactWithTheSameKeyReplacesTheOldOneAndForgettingFindsItTheSameWay() = runTest {
-        memory.saveFact(Fact("the gate code", "blue"))
-        memory.saveFact(Fact("The Gate Code", "red", FactKind.FACT, created = 5))
-        memory.saveFact(Fact("mom", "contact Mama", FactKind.ALIAS))
-
-        assertEquals(listOf("red", "contact Mama"), memory.facts().map { it.value })
-        assertTrue(memory.deleteFact("the gate code"))
-        assertFalse(memory.deleteFact("the gate code"))
-        assertEquals(listOf("mom"), memory.facts().map { it.key })
-    }
-
-    @Test
     fun theSignaturesCountAndTheFoundContactsKeepTheNewestTwenty() = runTest {
         assertEquals(1, memory.countSignature("open-viber"))
         assertEquals(2, memory.countSignature("open-viber"))
@@ -47,41 +32,18 @@ class SettingsMemoryStoreTest {
 
     @Test
     fun deleteAllEmptiesEveryStoreOfMemoryAndTheApprovalsAreTheGraphs() = runTest {
-        memory.saveFact(Fact("the gate code", "blue"))
+        memory.saveRoutine(Routine("morning", listOf("good morning"), emptyList(), emptyList()))
         memory.countSignature("open-viber")
         memory.addFoundContacts(listOf("Ana"))
         memory.approveScreenshots("org.mozilla.firefox", "github-copilot")
+        assertEquals(1, memory.routines().size)
 
         memory.deleteAll()
 
-        assertEquals(emptyList<Fact>(), memory.facts())
+        assertEquals(emptyList<Routine>(), memory.routines())
         assertEquals(emptyMap<String, Int>(), memory.signatures())
         assertEquals(emptyList<String>(), memory.foundContacts())
         assertTrue(memory.screenshotApproved("org.mozilla.firefox", "github-copilot"))
-    }
-
-    @Test
-    fun anEditedNoteKeepsWhatATaskChangedMeanwhileAndATaskRemovingItDoesNotDropTheEdit() = runTest {
-        val app = "org.telegram.messenger"
-        val shown = RouteNote(app, "open \"Chats\"", proposals = 1)
-        val other = RouteNote(app, "tap \"Search\"", proposals = 2)
-        memory.saveNotes(app, listOf(shown, other))
-        // A task confirms the note while the Memory page shows its old version.
-        memory.saveNotes(app, listOf(shown.copy(proposals = 2), other))
-
-        memory.replaceNote(shown, shown.copy(path = "open \"Chats\" → tap \"New chat\""))
-
-        assertEquals(listOf(RouteNote(app, "open \"Chats\" → tap \"New chat\"", proposals = 2), other), memory.notes(app))
-
-        // A task removed the note meanwhile: the owner's edit is stored as a new note.
-        memory.saveNotes(app, listOf(other))
-        memory.replaceNote(shown, shown.copy(path = "open \"Archive\""))
-        assertEquals(listOf(other, shown.copy(path = "open \"Archive\"")), memory.notes(app))
-
-        // A delete finds the note by its path, also after a task struck it.
-        memory.saveNotes(app, listOf(other.copy(strikes = 1)))
-        memory.deleteNote(other)
-        assertEquals(emptyList<RouteNote>(), memory.notes(app))
     }
 
     @Test
@@ -99,11 +61,11 @@ class SettingsMemoryStoreTest {
         )
     }
 
-    // Review I3 of plan 8C's Task 12: one change of the facts, the notes and the routines runs under the store's one
-    // lock, so that a note that a round saves meanwhile waits for it and is never lost; it writes only what it changed.
-    // The change's first write is held, so the save runs while the change is under way (review N5 of the re-check).
+    // Review I3 of plan 8C's Task 12: one change of the routines runs under the store's one lock, so that a routine that a
+    // round saves meanwhile waits for it and is never lost. The change's write is held, so the save runs while the change
+    // is under way (review N5 of the re-check).
     @Test
-    fun oneChangeOfTheEntriesHoldsTheLockAndANoteSavedMeanwhileIsKept() = runTest {
+    fun oneChangeOfTheEntriesHoldsTheLockAndARoutineSavedMeanwhileIsKept() = runTest {
         val release = CompletableDeferred<Unit>()
         var holdNextWrite = false
         val settings = MemorySettings.store {
@@ -113,29 +75,27 @@ class SettingsMemoryStoreTest {
             }
         }
         val memory = SettingsMemoryStore(settings, { _, _ -> false }, { _, _ -> })
-        memory.saveNotes("app.one", listOf(RouteNote("app.one", "tap \"Albums\"")))
+        memory.saveRoutine(routine("one"))
         holdNextWrite = true
         val change = async {
-            memory.changeEntries { entries ->
-                val notes = entries.notes + ("app.three" to listOf(RouteNote("app.three", "tap \"Search\"")))
-                entries.copy(facts = entries.facts + Fact("gate code", "blue"), notes = notes) to entries.notes.size
-            }
+            memory.changeEntries { entries -> entries.copy(routines = entries.routines + routine("three")) to entries.routines.size }
         }
         runCurrent()
         assertFalse(holdNextWrite)
 
-        val saved = launch { memory.saveNotes("app.two", listOf(RouteNote("app.two", "tap \"Inbox\""))) }
+        val saved = launch { memory.saveRoutine(routine("two")) }
         runCurrent()
         assertFalse(saved.isCompleted)
-        assertEquals(setOf("app.one"), settings.get(SettingKeys.ROUTE_NOTES).keys)
+        assertEquals(listOf("one"), settings.get(SettingKeys.ROUTINES).map { it.name })
         release.complete(Unit)
         val result = change.await()
         saved.join()
 
         assertEquals(1, result)
-        assertEquals(listOf("gate code"), memory.facts().map { it.key })
-        assertEquals(setOf("app.one", "app.two", "app.three"), memory.allNotes().keys)
+        assertEquals(listOf("one", "three", "two"), memory.routines().map { it.name })
         assertTrue(SettingsMemoryStore.sameKey("Tomorrow  Morning!", "tomorrow morning"))
         assertFalse(SettingsMemoryStore.sameKey("tomorrow evening", "tomorrow morning"))
     }
+
+    private fun routine(name: String) = Routine(name, listOf("run $name"), emptyList(), emptyList())
 }

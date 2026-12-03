@@ -31,3 +31,8 @@ object RoutePath {
     fun format(steps: List<RouteStep>): String =
         steps.joinToString(ARROW) { if (it.label == null) it.verb else "${it.verb} \"${it.label}\"" }
 }
+
+/** One step of a route note's path: a fixed verb and, except for `back`, the label of the element it acts on. */
+data class RouteStep(val verb: String, val label: String?) {
+    override fun toString(): String = "RouteStep(verb=$verb, labelLength=${label?.length})"
+}

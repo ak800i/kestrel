@@ -4,6 +4,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.kestrel.app.KestrelApplication
 import dev.kestrel.app.SettingKeys
+import dev.kestrel.app.customization.RoundOverrides
 import dev.kestrel.app.screen.ScreenServiceRule
 import dev.kestrel.app.screen.ScreenServiceRule.Companion.FIXTURES
 import dev.kestrel.app.screen.ScreenServiceRule.Companion.KESTREL
@@ -15,6 +16,7 @@ import dev.kestrel.screen.act.TouchSource
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -200,17 +202,22 @@ class AgentHooksTest {
         }
     }
 
+    // Plan 8E: the test alias goes into an evaluation session's store only; a call without a session is refused, so that no
+    // test alias ever reaches the owner's store.
     @Test
     fun agentMemoryAddsAndRemovesATestAliasByItsKey() = runBlocking {
+        assertNotEquals(HookReply.OK, hook("AGENT_MEMORY", "add" to true, "key" to "hooks-test", "text" to "Saved").code)
+        val sessions = EvaluationSessions.of(graph)
+        val session = sessions.create(RoundOverrides.NONE)
         try {
-            assertTrue(answer(hook("AGENT_MEMORY", "add" to true, "key" to "hooks-test", "text" to "Saved")).endsWith(" added=hooks-test"))
-            assertTrue(graph.memory.facts().any { it.key == "hooks-test" })
+            assertTrue(answer(hook("AGENT_MEMORY", "session" to session, "add" to true, "key" to "hooks-test", "text" to "Saved")).endsWith(" added=hooks-test"))
+            assertEquals("has=yes", answer(hook("AGENT_MEMORY", "session" to session, "has" to true, "key" to "hooks-test")))
 
-            answer(hook("AGENT_MEMORY", "remove" to true, "key" to "hooks-test"))
+            answer(hook("AGENT_MEMORY", "session" to session, "remove" to true, "key" to "hooks-test"))
 
-            assertFalse(graph.memory.facts().any { it.key == "hooks-test" })
+            assertEquals("has=no", answer(hook("AGENT_MEMORY", "session" to session, "has" to true, "key" to "hooks-test")))
         } finally {
-            graph.memory.deleteFact("hooks-test")
+            sessions.close(session)
         }
     }
 

@@ -23,9 +23,7 @@ import dev.kestrel.agent.loop.ResultText
 import dev.kestrel.agent.loop.Step
 import dev.kestrel.agent.loop.StepResult
 import dev.kestrel.agent.loop.Verdict
-import dev.kestrel.agent.memory.Fact
 import dev.kestrel.agent.memory.Recording
-import dev.kestrel.agent.memory.RouteNote
 import dev.kestrel.agent.memory.RouteStep
 import dev.kestrel.agent.memory.Routine
 import dev.kestrel.agent.memory.RoutineMatch
@@ -90,8 +88,6 @@ class ToStringTest {
             ConfirmedSend(listOf(marker), marker, share = false),
             Verdict.Missing(marker, CallRule.FINISH_GONE),
             Reply.Act("c", Tools.SAY, AgentCall.Say(marker), emptyList(), buildJsonObject { put("text", marker) }),
-            Fact(marker, marker),
-            RouteNote(marker, marker, marker, marker),
             RouteStep("tap", marker),
             step,
             routine,

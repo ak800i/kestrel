@@ -9,9 +9,11 @@ import dev.kestrel.agent.goal.NoGoal
 import dev.kestrel.agent.goal.NoHistory
 import dev.kestrel.agent.guidance.CustomizationContext
 import dev.kestrel.agent.guidance.GuidancePin
+import dev.kestrel.agent.guidance.MemoryAuthor
+import dev.kestrel.agent.guidance.MemoryChange
+import dev.kestrel.agent.guidance.MemoryCheck
 import dev.kestrel.agent.guidance.MemoryEntry
-import dev.kestrel.agent.memory.Fact
-import dev.kestrel.agent.memory.FactKind
+import dev.kestrel.agent.guidance.MemoryWrite
 import dev.kestrel.agent.testing.FakeApps
 import dev.kestrel.agent.testing.FakeClock
 import dev.kestrel.agent.testing.FakeData
@@ -29,6 +31,8 @@ import dev.kestrel.app.customization.RoundOverrides
 import dev.kestrel.conversation.goal.RoundSetup
 import dev.kestrel.customization.conversion.LegacyFact
 import dev.kestrel.customization.conversion.LegacyFactKind
+import dev.kestrel.customization.memory.EntryText
+import dev.kestrel.customization.memory.MemoryWriter
 import dev.kestrel.privacy.SessionStore
 import dev.kestrel.privacy.crypto.KeystoreKeys
 import dev.kestrel.privacy.settings.SettingKey
@@ -179,7 +183,7 @@ class EvaluationSessionsTest {
     }
 
     // Spec 22.9.1: a command that names the session reads the session's memory and store; the owner's command between two
-    // of them reads the owner's, and the session's fact never reaches the owner's memory. The owner's round is refused by
+    // of them reads the owner's, and the session's alias never reaches the owner's memory. The owner's round is refused by
     // its own preparation, so that it reads his space without pinning his store.
     @Test
     fun aSessionsCommandsReadItsSpaceAndAnOwnersCommandBetweenThemReadsTheOwners() = runBlocking {
@@ -187,16 +191,16 @@ class EvaluationSessionsTest {
         val sessions = EvaluationSessions.of(graph)
         val session = sessions.create(RoundOverrides("full-auto", listOf("dev.kestrel.testapp"))).also { made += it }
         val named = mapOf(RoundCustomizations.OPTION to session)
-        sessions.open(session)!!.memory.saveFact(Fact(KEY, "the fixture's chat", FactKind.ALIAS, 1))
+        remember(sessions.open(session)!!, "the fixture's chat")
 
         val first = round(null, named)
         val owners = refusedSpace(emptyMap())
         val second = round(first.pin, emptyMap())
         try {
             assertEquals(CustomizationContext.Evaluation(session), first.pin.context)
-            assertTrue(first.space.memory.facts().any { it.key == KEY })
+            assertTrue(holdsKey(first.space))
             assertSame(graph.roundCustomizations.owner, owners)
-            assertFalse(owners.memory.facts().any { it.key == KEY })
+            assertFalse(holdsKey(owners))
             assertEquals(first.pin, second.pin)
             assertEquals(RoundOverrides("full-auto", listOf("dev.kestrel.testapp")), second.space.overrides())
         } finally {
@@ -277,13 +281,15 @@ class EvaluationSessionsTest {
         val sessions = EvaluationSessions.of(graph)
         val session = sessions.create(RoundOverrides.NONE).also { made += it }
         val space = sessions.open(session)!!
-        space.memory.saveFact(Fact(KEY, "the fixture's chat", FactKind.ALIAS, 1))
+        remember(space, "the fixture's chat")
+        assertTrue(holdsKey(space))
 
         assertEquals(SessionClose.Closed, sessions.close(session))
         assertEquals(SessionClose.NotThere, sessions.close(session))
 
-        assertThrows(IllegalStateException::class.java) { runBlocking { space.memory.saveFact(Fact(KEY, "again", FactKind.ALIAS, 2)) } }
-        assertThrows(IllegalStateException::class.java) { runBlocking { space.memory.facts() } }
+        assertThrows(IllegalStateException::class.java) { runBlocking { remember(space, "again") } }
+        assertThrows(IllegalStateException::class.java) { runBlocking { space.store.memory() } }
+        assertThrows(IllegalStateException::class.java) { runBlocking { space.memory.routines() } }
         assertThrows(IllegalStateException::class.java) { runBlocking { space.store.view() } }
         assertFalse(session in SessionStore.sessions(context))
         assertTrue(KeystoreKeys.aliases(KeystoreKeys.EVALUATION_PREFIX).none { KeystoreKeys.evaluationSessionOf(it) == session })
@@ -331,6 +337,16 @@ class EvaluationSessionsTest {
         }
         hooks.run("CUSTOMIZATION_EVAL", bundle).split(' ').associate { it.substringBefore('=') to it.substringAfter('=') }
     }
+
+    // The test alias at [KEY] with [value] in [space]'s store, by the memory's writer as Kestrel's own revision (plan 8E).
+    private suspend fun remember(space: CustomizationSpace, value: String) {
+        val writer = MemoryWriter(space.store)
+        val ready = writer.check(MemoryChange.Add(EntryText.written(MemoryEntry.Alias(KEY, value)))) as MemoryCheck.Ready
+        assertTrue(writer.apply(ready, MemoryAuthor.KESTREL) is MemoryWrite.Done)
+    }
+
+    // Whether [space]'s store holds an entry at the test alias's key.
+    private suspend fun holdsKey(space: CustomizationSpace): Boolean = space.store.memory().any { file -> file.entries.any { it.key == KEY } }
 
     private class Round(val space: CustomizationSpace, val pin: GuidancePin)
 
