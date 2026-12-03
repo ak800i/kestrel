@@ -30,6 +30,7 @@ import dev.kestrel.customization.folder.FolderChoice
 import dev.kestrel.customization.folder.FolderState
 import dev.kestrel.customization.folder.FolderSync
 import dev.kestrel.customization.folder.Holding
+import dev.kestrel.customization.routes.SuggestionDesk
 import dev.kestrel.customization.store.ChangeResult
 import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.customization.store.OwnEdit
@@ -103,7 +104,7 @@ class CustomizationsFolderTest {
 
         override fun note(note: CustomizationNote) = Unit
     }
-    private val model = CustomizationsModel(store, ShareCache(shareFolder, System::currentTimeMillis, scope), log, folder)
+    private val model = CustomizationsModel(store, SuggestionDesk(store), ShareCache(shareFolder, System::currentTimeMillis, scope), log, folder)
     private var path = ""
 
     @Before

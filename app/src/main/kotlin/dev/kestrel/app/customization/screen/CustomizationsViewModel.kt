@@ -35,7 +35,7 @@ internal class CustomizationsViewModel(private val graph: AppGraph, private val 
     private val resolver = app.contentResolver
     private val shares = graph.customizationShares
 
-    val model = CustomizationsModel(graph.customizations, shares, graph.customizationsLog, graph.ownerFolder)
+    val model = CustomizationsModel(graph.customizations, graph.suggestions, shares, graph.customizationsLog, graph.ownerFolder)
 
     /** Each share that waits for the activity to open its sheet. */
     val readyShares: Flow<PendingShare.Ready> = model.state.map { it.share }.distinctUntilChanged().filterIsInstance()

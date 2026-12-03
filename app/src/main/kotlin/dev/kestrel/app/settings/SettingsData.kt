@@ -3,8 +3,6 @@ package dev.kestrel.app.settings
 import android.content.Context
 import android.content.pm.LauncherApps
 import android.os.Process
-import dev.kestrel.agent.memory.Fact
-import dev.kestrel.agent.memory.RouteNote
 import dev.kestrel.agent.memory.Routine
 import dev.kestrel.agent.port.LauncherApp
 import dev.kestrel.app.AppGraph
@@ -145,25 +143,8 @@ interface SettingsData {
     /** Notes that the owner has reviewed the suggested agent-free apps, which completes the checklist's step (design D26). */
     suspend fun setAgentFreeReviewed() {}
 
-    /** What Kestrel's memory holds, for the Memory page (design D22, D23 and D26 of sub-project 5). */
+    /** What Kestrel's settings still hold of its memory, for the Memory page (design D22, D23 and D26 of sub-project 5; plan 8E). */
     suspend fun memory(): MemoryView = MemoryView()
-
-    /** Stores [fact], replacing the fact with the same key. */
-    suspend fun saveFact(fact: Fact) {}
-
-    suspend fun deleteFact(key: String) {}
-
-    /**
-     * Replaces route note [old] of its app with [new], which keeps the path form: the stored note with [old]'s path takes
-     * [new]'s path and keeps the counts that a task may have changed meanwhile; when a task removed it, [new] is stored.
-     */
-    suspend fun replaceNote(old: RouteNote, new: RouteNote) {}
-
-    /** Deletes the route note with [note]'s path. */
-    suspend fun deleteNote(note: RouteNote) {}
-
-    /** Deletes every route note of the app [packageName]. */
-    suspend fun deleteNotes(packageName: String) {}
 
     /**
      * Gives the routine called [oldName] [routine]'s name and phrasings; it keeps its steps. A routine with the new name
@@ -173,7 +154,7 @@ interface SettingsData {
 
     suspend fun deleteRoutine(name: String) {}
 
-    /** Deletes the facts, route notes, routines, signatures and found contacts (design D22; spec 5.1 goal 4). */
+    /** Deletes the routines, the signatures and the found contacts (design D22; plan 8E: the memory's entries and routes are the store's). */
     suspend fun deleteAllMemory() {}
 
     /** Whether the owner has reviewed the suggested agent-free apps once, for the checklist (design D26 of sub-project 5). */
@@ -340,21 +321,8 @@ class StoredSettingsData(private val graph: AppGraph, private val context: Conte
 
     override suspend fun memory(): MemoryView = withContext(Dispatchers.IO) {
         val memory = graph.memory
-        val notes = memory.allNotes()
-        val labels = launcherApps().associate { it.packageName to it.label }.filterKeys { it in notes }
-        MemoryView(memory.facts(), notes, memory.routines(), memory.signatures(), memory.foundContacts(), labels)
+        MemoryView(memory.routines(), memory.signatures(), memory.foundContacts())
     }
-
-    override suspend fun saveFact(fact: Fact) = write { graph.memory.saveFact(fact) }
-
-    override suspend fun deleteFact(key: String) = write { graph.memory.deleteFact(key) }
-
-    // In one change of the memory store each, under its lock, so that a task's change between a read and a write is kept.
-    override suspend fun replaceNote(old: RouteNote, new: RouteNote) = write { graph.memory.replaceNote(old, new) }
-
-    override suspend fun deleteNote(note: RouteNote) = write { graph.memory.deleteNote(note) }
-
-    override suspend fun deleteNotes(packageName: String) = write { graph.memory.deleteNotes(packageName) }
 
     override suspend fun replaceRoutine(oldName: String, routine: Routine) = write { graph.memory.replaceRoutine(oldName, routine) }
 

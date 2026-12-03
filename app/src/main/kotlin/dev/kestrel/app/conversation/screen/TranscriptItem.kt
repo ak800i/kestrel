@@ -160,6 +160,14 @@ internal sealed interface TranscriptItem {
     /** The open question's card, inline at the transcript's end (spec 22.2.4). */
     data class Card(override val key: String, val card: OwnerCard) : TranscriptItem
 
+    /**
+     * A turn's suggestions (spec 22.8.1; plan 8E), one card after its final answer, by their ids only: the card reads which
+     * of them still wait, with their words, from the owner's suggestions.
+     */
+    data class Suggestions(override val key: String, val ids: List<String>) : TranscriptItem {
+        override fun toString(): String = "Suggestions(key=$key, ids=${ids.size})"
+    }
+
     /** A file of the owner's that a run used or that arrived during it (spec 22.2.1; plan 8C), which a tap opens. */
     data class Reference(override val key: String, val reference: GuidanceReference) : TranscriptItem {
         override fun toString(): String = "Reference(key=$key)"

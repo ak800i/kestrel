@@ -120,6 +120,12 @@ internal class ConversationScreenViewModel(private val graph: AppGraph) : ViewMo
      */
     val pickerChoices: StateFlow<PickerChoices> get() = picker.choices
 
+    /**
+     * The owner's suggestions that the transcript's Suggestions cards show and answer (spec 22.8.1; plan 8E); an accepted
+     * route tells the owner's folder, as the Customizations screen's approved changes do.
+     */
+    val suggestions = SuggestionReads(viewModelScope, graph.suggestions, graph.ownerFolder::changed, graph::report)
+
     /** The wall clock of the conversation's times, which the transcript's seconds count on. */
     val nowWall: () -> Long = AndroidConversationClock::wallMillis
 

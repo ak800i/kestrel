@@ -142,6 +142,7 @@ import dev.kestrel.customization.folder.FolderChoice
 import dev.kestrel.customization.folder.FolderOwnership
 import dev.kestrel.customization.folder.FolderSync
 import dev.kestrel.customization.folder.FolderTree
+import dev.kestrel.customization.routes.SuggestionDesk
 import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.customization.store.Ids
 import dev.kestrel.privacy.PrivacyStore
@@ -490,6 +491,9 @@ class AppGraph(context: Context) {
     internal val customizations: CustomizationStore by lazy {
         CustomizationStore(CustomizationContext.Owner, RoomCustomizationRows(store.customizations), System::currentTimeMillis)
     }
+
+    /** The owner's route suggestions (spec 22.5.7 and 22.8.1; plan 8E), which the transcript's card and the Review tab answer. */
+    internal val suggestions: SuggestionDesk by lazy { SuggestionDesk(customizations) }
     /**
      * The folders that the owner's must stay apart from (spec 22.4.2): none in a release build; a debug build installs the
      * open evaluation sessions' folders (Task 10 of plan 8D).

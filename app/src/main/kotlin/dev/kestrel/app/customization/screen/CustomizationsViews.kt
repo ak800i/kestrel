@@ -78,6 +78,14 @@ internal class CustomizationsActions(
     val export: () -> Unit,
     val chooseFolder: () -> Unit,
     val deleteAll: () -> Unit,
+    val draftEntry: (EntryKey, String?) -> Unit,
+    val addEntry: (file: String, text: String, draft: EntryKey) -> Unit,
+    val changeEntry: (path: String, entry: String, text: String, draft: EntryKey) -> Unit,
+    val removeEntry: (path: String, entry: String) -> Unit,
+    val newMemoryFile: (name: String) -> Unit,
+    val acceptSuggestion: (String) -> Unit,
+    val editSuggestion: (String) -> Unit,
+    val rejectSuggestion: (String) -> Unit,
 ) {
     companion object {
         /**
@@ -107,13 +115,21 @@ internal class CustomizationsActions(
             export = platform.export,
             chooseFolder = platform.chooseFolder,
             deleteAll = { act { deleteAll() } },
+            draftEntry = model::draftEntry,
+            addEntry = { file, text, key -> act { addEntry(file, text, key) } },
+            changeEntry = { path, entry, text, key -> act { changeEntry(path, entry, text, key) } },
+            removeEntry = { path, entry -> act { removeEntry(path, entry) } },
+            newMemoryFile = model::newMemoryFile,
+            acceptSuggestion = { id -> act { accept(id) } },
+            editSuggestion = { id -> act { editSuggestion(id) } },
+            rejectSuggestion = { id -> act { reject(id) } },
         )
     }
 }
 
 /**
- * The Customizations screen (spec 22.3.7): "Import" and "Export", and the folder's line (plan 8D), above the tabs Instructions
- * and Review (the Memory and Skills tabs arrive with their domains), the open item or candidate over its list, and
+ * The Customizations screen (spec 22.3.7): "Import" and "Export", and the folder's line (plan 8D), above the tabs Instructions,
+ * Memory (plan 8E) and Review (the Skills tab arrives with its domain), the open item or candidate over its list, and
  * the last message. A file's text shows rendered with plan 8B's renderer, whose links open nothing here, and as source in
  * a monospace font. Back over an open
  * file returns to the list, as Back over a past conversation does on the conversation screen; its unsaved edit stays.
@@ -136,8 +152,11 @@ internal fun CustomizationsApp(state: CustomizationsState, actions: Customizatio
             Tab(state.tab == CustomizationsTab.INSTRUCTIONS, onClick = { actions.select(CustomizationsTab.INSTRUCTIONS) }, text = {
                 Text(stringResource(R.string.customizations_instructions))
             })
+            Tab(state.tab == CustomizationsTab.MEMORY, onClick = { actions.select(CustomizationsTab.MEMORY) }, text = {
+                Text(stringResource(R.string.customizations_tab_memory))
+            })
             Tab(state.tab == CustomizationsTab.REVIEW, onClick = { actions.select(CustomizationsTab.REVIEW) }, text = {
-                Text(stringResource(R.string.customizations_review, state.view?.pending?.size ?: 0))
+                Text(stringResource(R.string.customizations_review, (state.view?.pending?.size ?: 0) + state.suggestions.size))
             })
         }
         state.message?.let { message ->
@@ -150,7 +169,11 @@ internal fun CustomizationsApp(state: CustomizationsState, actions: Customizatio
         }
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             when (val open = state.open) {
-                null -> if (state.tab == CustomizationsTab.INSTRUCTIONS) InstructionsList(state, actions) else ReviewList(state, actions)
+                null -> when (state.tab) {
+                    CustomizationsTab.INSTRUCTIONS -> InstructionsList(state, actions)
+                    CustomizationsTab.MEMORY -> MemoryTab(state, actions)
+                    CustomizationsTab.REVIEW -> ReviewList(state, actions)
+                }
                 is OpenPart.Item -> ItemPage(open, state.drafts, actions)
                 is OpenPart.Candidate -> CandidatePage(open.review, actions)
                 OpenPart.NewFile -> {
@@ -246,7 +269,9 @@ private fun Editor(item: String?, path: String, text: String, base: String?, dra
 
 @Composable
 private fun ReviewList(state: CustomizationsState, actions: CustomizationsActions) {
-    if (state.groups.isEmpty()) Text(stringResource(R.string.customizations_review_none), style = MaterialTheme.typography.bodyMedium)
+    if (state.groups.isEmpty() && state.suggestions.isEmpty()) Text(stringResource(R.string.customizations_review_none), style = MaterialTheme.typography.bodyMedium)
+    // Spec 22.3.7: the learning loop's suggestions come first, before the candidates' groups (plan 8E).
+    if (state.suggestions.isNotEmpty()) SuggestionList(state.suggestions, actions.acceptSuggestion, actions.editSuggestion, actions.rejectSuggestion)
     for (group in state.groups) {
         Text(group.title, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleMedium)
         for (candidate in group.candidates) {

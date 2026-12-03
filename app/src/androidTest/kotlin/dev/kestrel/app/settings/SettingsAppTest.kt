@@ -28,8 +28,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
-import dev.kestrel.agent.memory.Fact
-import dev.kestrel.agent.memory.FactKind
+import dev.kestrel.agent.memory.Routine
 import dev.kestrel.agent.port.LauncherApp
 import dev.kestrel.safety.AgentFreeChanges
 import dev.kestrel.safety.Mode
@@ -781,22 +780,26 @@ class SettingsAppTest {
         compose.onNodeWithText("Moja Banka").performScrollTo().assertIsDisplayed()
     }
 
+    // Plan 8E: the page says where the aliases, facts, notes and learned routes went, lists the routines, and deletes all
+    // that it still holds only after the question.
     @Test
-    fun theMemoryPageListsAFactAndDeletesAllMemoryOnlyAfterTheQuestion() {
-        data.memoryView = MemoryView(facts = listOf(Fact("home", "Main Street 1", FactKind.ALIAS)))
+    fun theMemoryPageSaysWhereTheMemoryWentListsARoutineAndDeletesAllMemoryOnlyAfterTheQuestion() {
+        data.memoryView = MemoryView(routines = listOf(Routine("Morning news", listOf("morning news"), emptyList(), emptyList())))
         show(NOTHING_SET_UP)
         openFromHome(R.string.settings_memory)
-        compose.onNodeWithText("home").assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.memory_moved)).assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.memory_routines)).assertIsDisplayed()
+        compose.onNodeWithText("Morning news").performScrollTo().assertIsDisplayed()
 
         compose.onNodeWithText(text(R.string.memory_delete_all)).performScrollTo().performClick()
         compose.onNodeWithText(text(R.string.memory_cancel)).performClick()
-        assertEquals(1, data.memoryView.facts.size)
+        assertEquals(1, data.memoryView.routines.size)
         compose.onNodeWithText(text(R.string.memory_delete_all)).performScrollTo().performClick()
         compose.onNodeWithText(text(R.string.memory_delete_all_confirm)).performClick()
         compose.waitForIdle()
 
-        assertEquals(0, data.memoryView.facts.size)
-        compose.onAllNodesWithText("home").assertCountEquals(0)
+        assertEquals(0, data.memoryView.routines.size)
+        compose.onAllNodesWithText("Morning news").assertCountEquals(0)
     }
 
     @Test

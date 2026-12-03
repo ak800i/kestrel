@@ -1,0 +1,75 @@
+package dev.kestrel.app.conversation.screen
+
+import dev.kestrel.agent.guidance.SuggestionAnswer
+import dev.kestrel.agent.guidance.SuggestionOutcome
+import dev.kestrel.agent.guidance.SuggestionRef
+import dev.kestrel.customization.routes.SuggestionDesk
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+
+/**
+ * What the transcript's Suggestions cards read and do (spec 22.8.1; plan 8E): the owner's suggestions that wait ([waiting],
+ * null until the first read ends), a new read of them, and Accept, Edit and Reject by a suggestion's id. [NONE] has none.
+ */
+internal class TranscriptSuggestions(
+    val waiting: StateFlow<List<SuggestionRef>?>,
+    val read: () -> Unit,
+    val accept: (String) -> Unit,
+    val edit: (String) -> Unit,
+    val reject: (String) -> Unit,
+) {
+    override fun toString(): String = "TranscriptSuggestions(waiting=${waiting.value?.size})"
+
+    companion object {
+        val NONE = TranscriptSuggestions(MutableStateFlow(emptyList()), {}, {}, {}, {})
+    }
+}
+
+/**
+ * The owner's suggestions for the conversation screen's Suggestions cards (spec 22.8.1; plan 8E): [read] reads those that
+ * wait from [desk] in [scope], whose store reads off the main thread, and a newer read replaces one that has not ended, so
+ * that none lands late. [answer] answers one through the desk and reads again; an accepted route is a change of the
+ * owner's store that his folder may publish ([changed], as the Customizations screen's approved changes do). A failure is
+ * reported to [report] by its class, and the cards keep what they showed; the next read tries again. Only the main thread
+ * calls [read] and [answer].
+ */
+internal class SuggestionReads(
+    private val scope: CoroutineScope,
+    private val desk: SuggestionDesk,
+    private val changed: () -> Unit,
+    private val report: (String, Throwable) -> Unit,
+) {
+    private val state = MutableStateFlow<List<SuggestionRef>?>(null)
+    private var newest: Job? = null
+
+    val waiting: StateFlow<List<SuggestionRef>?> = state.asStateFlow()
+
+    fun read() {
+        newest?.cancel()
+        newest = scope.launch { guarded("Reading the suggestions") { state.value = desk.pending() } }
+    }
+
+    fun answer(id: String, answer: SuggestionAnswer) {
+        scope.launch {
+            guarded("Answering a suggestion") { if (desk.answer(id, answer) is SuggestionOutcome.Accepted) changed() }
+            read()
+        }
+    }
+
+    private suspend fun guarded(what: String, block: suspend () -> Unit) {
+        try {
+            block()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            report(what, e)
+        }
+    }
+
+    override fun toString(): String = "SuggestionReads(waiting=${state.value?.size})"
+}

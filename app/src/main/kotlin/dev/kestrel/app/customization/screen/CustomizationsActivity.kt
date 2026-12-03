@@ -2,6 +2,7 @@ package dev.kestrel.app.customization.screen
 
 import android.app.Activity
 import android.content.ClipData
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -70,6 +71,8 @@ class CustomizationsActivity : ComponentActivity() {
             val revision = intent.getStringExtra(EXTRA_REVISION)
             if (path != null && revision != null) screen.act { openReference(path, revision) }
         }
+        // "Edit" on the transcript's Suggestions card (spec 22.8.1; plan 8E), once: the suggestion goes into the editor.
+        if (savedInstanceState == null) intent.getStringExtra(EXTRA_SUGGESTION)?.let { id -> screen.act { editSuggestion(id) } }
         // The setup step "Choose Kestrel's folder" and the conversation screen's "N changes to review" open this screen.
         if (savedInstanceState == null) {
             if (intent.getBooleanExtra(EXTRA_REVIEW, false)) screen.model.select(CustomizationsTab.REVIEW)
@@ -114,6 +117,9 @@ class CustomizationsActivity : ComponentActivity() {
         private const val EXTRA_REVIEW = "review"
         private const val EXTRA_CHOOSE = "choose"
 
+        /** The id of the suggestion whose "Edit" opened the screen (plan 8E); the id names no words. */
+        internal const val EXTRA_SUGGESTION = "suggestion"
+
         /**
          * Opens the screen, or with [reference] (plan 8C) the file that a command used, with [review] its Review tab, and
          * with [choose] the picker of Kestrel's folder (plan 8D); an extra only opens, never changes.
@@ -125,5 +131,9 @@ class CustomizationsActivity : ComponentActivity() {
             if (choose) intent.putExtra(EXTRA_CHOOSE, true)
             activity.startActivity(intent)
         }
+
+        /** The screen with suggestion [id] taken into Kestrel's editor (spec 22.8.1; plan 8E): an explicit intent that names no words. */
+        internal fun editSuggestion(context: Context, id: String): Intent =
+            Intent(context, CustomizationsActivity::class.java).putExtra(EXTRA_SUGGESTION, id)
     }
 }

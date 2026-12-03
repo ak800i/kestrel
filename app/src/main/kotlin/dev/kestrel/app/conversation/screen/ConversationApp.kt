@@ -15,6 +15,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import dev.kestrel.agent.guidance.GuidanceReference
+import dev.kestrel.agent.guidance.SuggestionAnswer
+import dev.kestrel.app.customization.screen.CustomizationsActivity
 import dev.kestrel.conversation.model.InputIntent
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -56,6 +58,14 @@ internal fun ConversationApp(
             openLink = { address -> openInBrowser(context, address) },
             screenshot = { run, call -> screen.screenshot(run, call)?.bytes },
             openReference = onReference,
+            suggestions = TranscriptSuggestions(
+                waiting = screen.suggestions.waiting,
+                read = screen.suggestions::read,
+                accept = { id -> screen.suggestions.answer(id, SuggestionAnswer.ACCEPT) },
+                // Spec 22.8.1: "Edit" takes the suggestion into Kestrel's editor on the Customizations screen.
+                edit = { id -> context.startActivity(CustomizationsActivity.editSuggestion(context, id)) },
+                reject = { id -> screen.suggestions.answer(id, SuggestionAnswer.REJECT) },
+            ),
         )
     }
 

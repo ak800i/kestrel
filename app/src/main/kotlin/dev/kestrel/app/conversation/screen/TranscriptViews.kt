@@ -47,6 +47,8 @@ import dev.kestrel.agent.guidance.GuidanceReference
 import dev.kestrel.app.R
 import dev.kestrel.app.conversation.OwnerCard
 import dev.kestrel.app.conversation.markdown.MarkdownView
+import dev.kestrel.app.customization.screen.CustomizationTexts
+import dev.kestrel.app.customization.screen.SuggestionList
 import dev.kestrel.conversation.ConversationTexts
 import dev.kestrel.conversation.model.CommandRecord
 import dev.kestrel.conversation.model.InputChannel
@@ -74,8 +76,9 @@ internal const val CARD_BELOW_TAG = "card-below"
 /**
  * What the transcript's items do (plan 8B): expand or collapse a row by its key, copy a block's text, open a link that the
  * owner confirmed, load the page before or after the window, read a live screenshot's bytes, say which items are on the
- * screen ([shown], whose rows' details the cache keeps), read the wall clock from which a waiting row counts, and open a
- * file of the owner's that a run used on the Customizations screen ([openReference]; plan 8C).
+ * screen ([shown], whose rows' details the cache keeps), read the wall clock from which a waiting row counts, open a
+ * file of the owner's that a run used on the Customizations screen ([openReference]; plan 8C), and read and answer the
+ * owner's suggestions on a turn's Suggestions card ([suggestions]; plan 8E).
  */
 internal class TranscriptActions(
     val toggle: (String) -> Unit,
@@ -87,18 +90,20 @@ internal class TranscriptActions(
     val shown: (List<String>) -> Unit,
     val nowWall: () -> Long,
     val openReference: (GuidanceReference) -> Unit,
+    val suggestions: TranscriptSuggestions = TranscriptSuggestions.NONE,
 )
 
 /**
  * What a transcript does outside its list (plan 8B): copy a block marked sensitive ([SensitiveClip]), open a web address
- * that the owner confirmed, read a live screenshot's bytes from the conversation, and open a file of the owner's on the
- * Customizations screen (plan 8C).
+ * that the owner confirmed, read a live screenshot's bytes from the conversation, open a file of the owner's on the
+ * Customizations screen (plan 8C), and read and answer the owner's suggestions (plan 8E).
  */
 internal class TranscriptHost(
     val copy: (String) -> Unit,
     val openLink: (String) -> Unit,
     val screenshot: (run: String, call: String) -> ByteArray?,
     val openReference: (GuidanceReference) -> Unit,
+    val suggestions: TranscriptSuggestions = TranscriptSuggestions.NONE,
 )
 
 /**
@@ -127,7 +132,7 @@ internal fun TranscriptPane(
         val listed = Modifier.weight(1f).fillMaxWidth()
         val inline = if (open == null) {
             val items = remember(card) { listOfNotNull(card?.let { TranscriptItem.Card(TranscriptItems.cardKey(it), it) }) }
-            val actions = remember(host, nowWall) { TranscriptActions({}, host.copy, host.openLink, {}, {}, host.screenshot, {}, nowWall, host.openReference) }
+            val actions = remember(host, nowWall) { TranscriptActions({}, host.copy, host.openLink, {}, {}, host.screenshot, {}, nowWall, host.openReference, host.suggestions) }
             TranscriptList(items, atConversationEnd = true, zone, actions, cardRow, listed)
         } else {
             OpenTranscriptList(open, records, continuedAtWall, endedAtWall, card, live, zone, nowWall, host, cardRow, listed)
@@ -179,6 +184,7 @@ private fun OpenTranscriptList(
             shown = { keys -> pageNow?.let { open.cache.show(it.seqs(keys)) } },
             nowWall = nowWall,
             openReference = host.openReference,
+            suggestions = host.suggestions,
         )
     }
     if (!window.loaded || page == null) {
@@ -347,7 +353,28 @@ private fun Item(
         }
         is TranscriptItem.Screenshot -> ScreenshotView(item, actions.screenshot, inside)
         is TranscriptItem.Footer -> Text(item.text, tagged, style = MaterialTheme.typography.labelSmall)
+        is TranscriptItem.Suggestions -> SuggestionsCard(item, actions.suggestions, tagged)
         is TranscriptItem.Card -> CardSlot(item.card, cardInView(), cardRow, tagged)
+    }
+}
+
+// Spec 22.8.1 (plan 8E): a turn's suggestions that still wait, each with Accept, Edit and Reject, or that all are answered.
+// The card reads the owner's suggestions when it comes and on each of the screen's visits in front, so that an answer given
+// elsewhere (the Review tab, the editor, the voice) shows here; TalkBack reads how many wait (spec 22.2.4).
+@Composable
+private fun SuggestionsCard(item: TranscriptItem.Suggestions, suggestions: TranscriptSuggestions, modifier: Modifier) {
+    val visit = LocalScreenVisit.current
+    LaunchedEffect(item.key, visit) { suggestions.read() }
+    val all by suggestions.waiting.collectAsState()
+    val waiting = all?.filter { it.id in item.ids }
+    Card(modifier.semantics { contentDescription = CustomizationTexts.suggestionsWaiting(waiting?.size ?: 0) }) {
+        Column(Modifier.padding(12.dp)) {
+            when {
+                waiting == null -> Text(TranscriptWords.LOADING, style = MaterialTheme.typography.bodyMedium)
+                waiting.isEmpty() -> Text(CustomizationTexts.SUGGESTIONS_DONE, style = MaterialTheme.typography.bodyMedium)
+                else -> SuggestionList(waiting, suggestions.accept, suggestions.edit, suggestions.reject)
+            }
+        }
     }
 }
 

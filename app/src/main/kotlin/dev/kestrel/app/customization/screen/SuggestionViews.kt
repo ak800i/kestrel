@@ -1,0 +1,38 @@
+package dev.kestrel.app.customization.screen
+
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Card
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import dev.kestrel.agent.guidance.MemoryTexts
+import dev.kestrel.agent.guidance.SuggestionRef
+
+/**
+ * The suggestions that wait for the owner (spec 22.8.1; plan 8E), each with Accept, Edit and Reject, on the Review tab and
+ * on the transcript's card alike. A route's labels came from a screen, which the line says.
+ */
+@Composable
+internal fun SuggestionList(suggestions: List<SuggestionRef>, onAccept: (String) -> Unit, onEdit: (String) -> Unit, onReject: (String) -> Unit) {
+    Column {
+        Text(CustomizationTexts.SUGGESTIONS, style = MaterialTheme.typography.titleSmall)
+        for (suggestion in suggestions) {
+            Card(Modifier.padding(vertical = 4.dp)) {
+                Column(Modifier.padding(12.dp)) {
+                    Text(MemoryTexts.suggestion(suggestion), style = MaterialTheme.typography.bodyMedium)
+                    Text(CustomizationTexts.FROM_SCREEN, style = MaterialTheme.typography.labelSmall)
+                    Row {
+                        TextButton(onClick = { onAccept(suggestion.id) }) { Text(CustomizationTexts.ACCEPT) }
+                        TextButton(onClick = { onEdit(suggestion.id) }) { Text(CustomizationTexts.EDIT) }
+                        TextButton(onClick = { onReject(suggestion.id) }) { Text(CustomizationTexts.REJECT) }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -549,4 +549,19 @@ class TranscriptItemsTest {
         assertEquals("Total: 1.20 credits · \$0.0300 · 9 steps", TranscriptItems.total(runs))
         assertEquals(null, TranscriptItems.total(emptyList()))
     }
+
+    // Spec 22.8.1 (plan 8E): a turn's suggestions are one card after its final answer, keyed by their event, in the order
+    // that the engine stores them (the answer first, then the suggestions).
+    @Test
+    fun aTurnsSuggestionsAreOneCardAfterItsAnswer() {
+        val turn = listOf(request(), started(), kestrel(KestrelLineKind.ANSWER, "Done."), ended(0.3, 1, 2_100))
+        seq = 8
+        val suggested = event(EventKind.SUGGESTED, TurnSummary.of(TranscriptEvent.Suggested(listOf("s1", "s2")), 0), runId = null)
+
+        val items = items(source(turn + suggested))
+
+        assertEquals(9L, suggested.seq)
+        assertEquals(listOf("OwnerWords", "Answer", "Footer", "Suggestions"), items.map { it::class.simpleName })
+        assertEquals(TranscriptItem.Suggestions(key = "9", ids = listOf("s1", "s2")), items.last())
+    }
 }

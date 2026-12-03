@@ -2,6 +2,7 @@ package dev.kestrel.app.customization.screen
 
 import dev.kestrel.agent.guidance.Applies
 import dev.kestrel.agent.guidance.GuidanceScope
+import dev.kestrel.agent.guidance.MemoryRefusal
 import dev.kestrel.agent.guidance.TaskScope
 import dev.kestrel.customization.folder.FolderState
 import dev.kestrel.customization.folder.FolderStatus
@@ -20,6 +21,8 @@ import dev.kestrel.customization.store.Origin
 import dev.kestrel.customization.transfer.LeftOutReason
 import dev.kestrel.safety.SecretKind
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** The screen's sentences (spec 22.3.3, 22.3.4 and 22.3.8; plan 8C). */
@@ -118,5 +121,24 @@ class CustomizationTextsTest {
             "This file holds what looks like a one-time code. Delete it in your file manager.",
             CustomizationTexts.candidate(summary(CandidateKind.CHANGE, gate = GateResult.Secret(SecretKind.OTP.tag))),
         )
+    }
+
+    // Plan 8E: the facts item's title, and a refusal in the owner's words.
+    @Test
+    fun theFactsItemsTitleAndARefusalsWords() {
+        assertEquals("Saved before 1.2.0", CustomizationTexts.SAVED_BEFORE)
+        assertEquals("Kestrel did not change it: an entry is one line.", CustomizationTexts.memoryRefused(MemoryRefusal.NOT_ONE_LINE))
+    }
+
+    // Review round 2: once the memory is in the store, "Delete all customizations" deletes it with the learned routes; only
+    // the domains that have not moved stay, and the folder's files stay (plan 8D).
+    @Test
+    fun theDeleteAllQuestionNamesTheMemoryAndTheRoutes() {
+        val question = CustomizationTexts.DELETE_ALL_QUESTION
+
+        assertTrue("every memory file" in question && "the routes that Kestrel learned" in question)
+        assertTrue("Only the routines, the counts of finished tasks and the contacts that tasks found stay" in question)
+        assertTrue(question.endsWith("The files in your folder stay."))
+        assertFalse("The aliases, facts, route notes and routines stay" in question)
     }
 }

@@ -360,19 +360,9 @@
     <string name="safety_no_suggestions">No other app on this phone has a name that sounds like money or passwords.</string>
     <string name="memory_loading">Reading memory…</string>
     <string name="memory_none">Nothing yet.</string>
-    <string name="memory_facts">Aliases and facts</string>
-    <string name="memory_alias">Alias</string>
-    <string name="memory_alias_check">It names a contact, a chat, a place or an app</string>
-    <string name="memory_key">Name</string>
-    <string name="memory_value">What it means</string>
-    <string name="memory_add">Add</string>
     <string name="memory_save">Save</string>
     <string name="memory_delete">Delete</string>
-    <string name="memory_notes">Route notes</string>
-    <string name="memory_note_version">written for version %1$s</string>
-    <string name="memory_note_new">new: not used until a second task finds the same route</string>
-    <string name="memory_note_bad">A note is a path such as: open \"Chats\" → tap \"New chat\".</string>
-    <string name="memory_delete_app_notes">Delete all notes of this app</string>
+    <string name="memory_moved">Your aliases, facts and notes, and the routes that Kestrel learned, are in Customizations: open it from the conversation screen\'s menu.</string>
     <string name="memory_routines">Routines</string>
     <string name="memory_routine_name">Name</string>
     <string name="memory_routine_phrasings">What you say, one phrasing on each line</string>
@@ -383,7 +373,7 @@
     </plurals>
     <string name="memory_found_contacts">Contacts that recent tasks found</string>
     <string name="memory_delete_all">Delete all memory</string>
-    <string name="memory_delete_all_question">Delete every alias, fact, route note and routine, and the lists of finished tasks and found contacts? This cannot be undone. Instructions files stay: \"Delete all customizations\" on the Customizations screen deletes them.</string>
+    <string name="memory_delete_all_question">Delete the routines, the counts of finished tasks and the contacts that tasks found? Your memory entries and routes are deleted with \"Delete all customizations\" in Customizations.</string>
     <string name="memory_delete_all_confirm">Delete all</string>
     <string name="memory_cancel">Cancel</string>
     <string name="customizations_title">Customizations</string>
@@ -393,6 +383,7 @@
     <string name="customizations_import_folder">Import a folder</string>
     <string name="customizations_export">Export</string>
     <string name="customizations_instructions">Instructions</string>
+    <string name="customizations_tab_memory">Memory</string>
     <string name="customizations_review">Review (%1$d)</string>
     <string name="customizations_loading">Reading customizations…</string>
     <string name="customizations_none">No instructions file yet.</string>

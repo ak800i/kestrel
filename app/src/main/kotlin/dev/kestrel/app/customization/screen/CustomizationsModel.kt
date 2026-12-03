@@ -1,5 +1,13 @@
 package dev.kestrel.app.customization.screen
 
+import dev.kestrel.agent.guidance.MemoryAuthor
+import dev.kestrel.agent.guidance.MemoryChange
+import dev.kestrel.agent.guidance.MemoryCheck
+import dev.kestrel.agent.guidance.MemoryKeys
+import dev.kestrel.agent.guidance.MemoryWrite
+import dev.kestrel.agent.guidance.SuggestionAnswer
+import dev.kestrel.agent.guidance.SuggestionOutcome
+import dev.kestrel.agent.guidance.SuggestionRef
 import dev.kestrel.app.customization.folder.CustomizationsFolder
 import dev.kestrel.app.customization.transfer.ShareCache
 import dev.kestrel.customization.folder.FolderState
@@ -7,6 +15,8 @@ import dev.kestrel.customization.folder.FolderStatus
 import dev.kestrel.customization.folder.PickResult
 import dev.kestrel.customization.format.Layout
 import dev.kestrel.customization.format.PathCheck
+import dev.kestrel.customization.memory.MemoryWriter
+import dev.kestrel.customization.routes.SuggestionDesk
 import dev.kestrel.customization.store.CandidateRef
 import dev.kestrel.customization.store.CandidateReview
 import dev.kestrel.customization.store.CandidateSummary
@@ -27,7 +37,7 @@ import kotlinx.coroutines.flow.update
 import java.io.File
 import java.io.IOException
 
-internal enum class CustomizationsTab { INSTRUCTIONS, REVIEW }
+internal enum class CustomizationsTab { INSTRUCTIONS, MEMORY, REVIEW }
 
 /** What the screen has open over its list: an item with its editor, a candidate's review, or a new file's editor. */
 internal sealed interface OpenPart {
@@ -50,6 +60,15 @@ internal data class Draft(val path: String, val text: String) {
 /** Whose edit a [Draft] is: item [item]'s (null for a new file) against its approved revision [base] that the editor showed. */
 internal data class DraftKey(val item: String?, val base: String?) {
     override fun toString(): String = "DraftKey(new=${item == null})"
+}
+
+/**
+ * The target of an unsaved text on the Memory tab (plan 8E): entry [index] of item [item] at its approved revision
+ * [base], a new entry of that item when [index] is null, or a new memory file's name when [item] is null. Like
+ * [DraftKey], it names no text, so that it may be kept anywhere; the text itself is only the model's.
+ */
+internal data class EntryKey(val item: String?, val base: String?, val index: Int?) {
+    override fun toString(): String = "EntryKey(new=${index == null}, index=$index)"
 }
 
 /** What the screen notes in Kestrel's activity log. */
@@ -96,10 +115,14 @@ internal data class CustomizationsState(
     val drafts: Map<DraftKey, Draft> = emptyMap(),
     val folder: FolderStatus = FolderStatus.NONE,
     val share: PendingShare? = null,
+    val shadowed: Set<Pair<String, Int>> = emptySet(),
+    val suggestions: List<SuggestionRef> = emptyList(),
+    val entryDrafts: Map<EntryKey, String> = emptyMap(),
 ) {
     override fun toString(): String =
         "CustomizationsState(tab=$tab, items=${view?.items?.size}, groups=${groups.size}, open=${open?.javaClass?.simpleName}, " +
-            "message=${message != null}, drafts=${drafts.size}, share=$share, folder=${folder.state})"
+            "message=${message != null}, drafts=${drafts.size}, share=$share, folder=${folder.state}, " +
+            "suggestions=${suggestions.size}, entryDrafts=${entryDrafts.size})"
 }
 
 /**
@@ -110,15 +133,19 @@ internal data class CustomizationsState(
  * again, against the item's approved revision now. The editor's unsaved text is kept per file and revision ([drafts]),
  * so that going back to the list loses no edit; a draft goes when it is saved, or once its revision is no longer the
  * approved one. The transfers' Android parts are the callers' ([export], [share]); the share's zips that wait are
- * [shares]', and the one share that waits for its sheet is the state's [CustomizationsState.share]. Every action runs
- * through [guarded], which logs a failure to [log] and says it.
+ * [shares]', and the one share that waits for its sheet is the state's [CustomizationsState.share]. The Memory tab's
+ * changes go through the memory's writer as the owner's own revisions, with no question, and the suggestions through
+ * [desk] (plan 8E); each approved change tells [folder]. Every action runs through [guarded], which logs a failure to
+ * [log] and says it.
  */
 internal class CustomizationsModel(
     private val store: CustomizationStore,
+    private val desk: SuggestionDesk,
     private val shares: ShareCache,
     private val log: CustomizationsLog,
     private val folder: CustomizationsFolder,
 ) {
+    private val writer = MemoryWriter(store)
     private val mutable = MutableStateFlow(CustomizationsState())
     val state: StateFlow<CustomizationsState> = mutable.asStateFlow()
 
@@ -146,13 +173,18 @@ internal class CustomizationsModel(
 
     suspend fun refresh() {
         val view = store.view()
+        val shadowed = MemoryKeys.shadowed(store.memory())
+        val suggestions = desk.pending()
         val status = folder.status()
         mutable.update { state ->
             state.copy(
                 view = view,
                 groups = groups(view),
                 drafts = state.drafts.filterKeys { key -> key.item == null || view.items.any { it.id == key.item && it.approved == key.base } },
+                entryDrafts = state.entryDrafts.filterKeys { key -> key.item == null || view.items.any { it.id == key.item && it.approved == key.base } },
                 folder = status,
+                shadowed = shadowed,
+                suggestions = suggestions,
             )
         }
     }
@@ -368,6 +400,60 @@ internal class CustomizationsModel(
         say(CustomizationTexts.DELETED_ALL)
     }
 
+    /**
+     * The Memory tab's unsaved [text] for [key], or none when [text] is null (review round 2): kept in the model, which
+     * outlives the tab and a rotation, and never in the saved state's Bundle, which Android writes outside Kestrel's
+     * encrypted store.
+     */
+    fun draftEntry(key: EntryKey, text: String?) = mutable.update {
+        it.copy(entryDrafts = if (text == null) it.entryDrafts - key else it.entryDrafts + (key to text))
+    }
+
+    /** The Memory tab's new entry [text] in memory file [file] (spec 22.3.7): the owner's own revision, by the writer's checks. */
+    suspend fun addEntry(file: String, text: String, draft: EntryKey? = null) = memoryChanged(MemoryChange.Add(text, file), draft)
+
+    /** The Memory tab's edit of [entry] in the item at [path] into [text]. */
+    suspend fun changeEntry(path: String, entry: String, text: String, draft: EntryKey? = null) = memoryChanged(MemoryChange.Change(entry, text, path), draft)
+
+    /** The Memory tab's deletion of [entry] in the item at [path]. */
+    suspend fun removeEntry(path: String, entry: String) = memoryChanged(MemoryChange.Remove(entry, path), null)
+
+    /** A new memory file `memory/<name>.md` in Kestrel's editor; the name's draft goes. */
+    fun newMemoryFile(name: String) = mutable.update {
+        it.copy(
+            open = OpenPart.NewFile,
+            drafts = it.drafts + (DraftKey(null, null) to Draft(Layout.memoryFile(name), "")),
+            entryDrafts = it.entryDrafts - EntryKey(null, null, null),
+        )
+    }
+
+    /** "Accept" on a suggestion (spec 22.8.1). */
+    suspend fun accept(id: String) {
+        val outcome = desk.answer(id, SuggestionAnswer.ACCEPT)
+        if (outcome is SuggestionOutcome.Accepted) folder.changed()
+        refresh()
+        if (outcome !is SuggestionOutcome.Accepted) say(CustomizationTexts.SUGGESTION_GONE)
+    }
+
+    /** "Reject" on a suggestion: never suggested again (spec 22.8.1). */
+    suspend fun reject(id: String) {
+        desk.answer(id, SuggestionAnswer.REJECT)
+        refresh()
+    }
+
+    /** "Edit" on a suggestion (spec 22.8.1): the suggestion goes, and Kestrel's editor opens the app's file with its line, unsaved. */
+    suspend fun editSuggestion(id: String) {
+        val edit = desk.edit(id) ?: run {
+            refresh()
+            say(CustomizationTexts.SUGGESTION_GONE)
+            return
+        }
+        refresh()
+        val item = edit.item
+        mutable.update { it.copy(drafts = it.drafts + (DraftKey(item, edit.base) to Draft(edit.path, edit.text))) }
+        if (item == null) mutable.update { it.copy(open = OpenPart.NewFile) } else openItem(item)
+    }
+
     /** The folder that the owner picked (spec 22.4.2): its checks run in [folder]; a cancelled pick ([pick] null) says nothing. */
     suspend fun chooseFolder(pick: PickResult?) {
         pick ?: return
@@ -390,6 +476,23 @@ internal class CustomizationsModel(
                 say(CustomizationTexts.change(result))
             }
         }
+    }
+
+    // The owner's change of the memory on the Memory tab: checked by the writer, written as his own revision, no question.
+    // Its draft goes only when the change is written; a refusal keeps it, so that the owner can correct it.
+    private suspend fun memoryChanged(change: MemoryChange, draft: EntryKey?) {
+        var written = false
+        val message = when (val check = writer.check(change)) {
+            is MemoryCheck.Refused -> CustomizationTexts.memoryRefused(check.reason)
+            is MemoryCheck.Ready -> when (writer.apply(check, MemoryAuthor.OWNER)) {
+                is MemoryWrite.Done -> null.also { written = true; folder.changed() }
+                MemoryWrite.Changed -> CustomizationTexts.CHANGED
+                is MemoryWrite.Refused -> CustomizationTexts.FAILED
+            }
+        }
+        if (written && draft != null) draftEntry(draft, null)
+        refresh()
+        mutable.update { it.copy(tab = CustomizationsTab.MEMORY, message = message) }
     }
 
     private fun say(text: String?) = mutable.update { it.copy(message = text) }

@@ -235,8 +235,8 @@ private class Builder(private val source: TranscriptSource) {
         when (kind) {
             EventKind.OWNER_LINE -> owner(event, summary)
             EventKind.KESTREL_LINE -> kestrel(event, summary)
-            // Plan 8E's Task 12 draws a turn's suggestions as their card.
-            EventKind.SUGGESTED -> Unit
+            // Spec 22.8.1 (plan 8E): the engine stores a turn's suggestions after its final answer, where their card stands.
+            EventKind.SUGGESTED -> if (summary.suggestions.isNotEmpty()) add(TranscriptItem.Suggestions("${event.seq}", summary.suggestions))
             EventKind.RUN_STARTED -> started(event, summary)
             EventKind.RUN_INPUT -> expandable(event, TranscriptWords.input(summary.references.size)) { key, out ->
                 input(key, event, out)

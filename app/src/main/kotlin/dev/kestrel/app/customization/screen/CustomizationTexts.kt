@@ -2,6 +2,7 @@ package dev.kestrel.app.customization.screen
 
 import dev.kestrel.agent.guidance.Applies
 import dev.kestrel.agent.guidance.GuidanceScope
+import dev.kestrel.agent.guidance.MemoryRefusal
 import dev.kestrel.app.customization.transfer.PickReader
 import dev.kestrel.customization.folder.Choice
 import dev.kestrel.customization.folder.FolderState
@@ -45,9 +46,10 @@ internal object CustomizationTexts {
     const val EXPORT_FAILED = "The export failed, so Kestrel emptied the file."
     const val SHARE_FAILED = "Kestrel could not prepare the share."
     const val NOTHING_TO_SHARE = "Kestrel keeps this file only in its encrypted store, so it cannot be shared."
-    const val DELETE_ALL_QUESTION = "Delete every instructions file, every file that waits for your review and every ignored version? This " +
-        "cannot be undone. The aliases, facts, route notes and routines stay: \"Delete all memory\" on the settings' Memory page deletes them. " +
-        "The files in your folder stay."
+    const val DELETE_ALL_QUESTION = "Delete every instructions file, every memory file, the facts saved before 1.2.0, the routes that Kestrel " +
+        "learned and its suggestions, every file that waits for your review and every ignored version? This cannot be undone. Only " +
+        "the routines, the counts of finished tasks and the contacts that tasks found stay: \"Delete all memory\" on the settings' " +
+        "Memory page deletes them. The files in your folder stay."
     const val NOTICED = "Kestrel noticed:"
     const val BASE_OUTDATED = "The file that this one was compared with at the import has changed since. The changes below are against the file in use now."
     const val RENAMED = "You renamed this file after the import."
@@ -135,6 +137,28 @@ internal object CustomizationTexts {
 
     /** The conversion's facts item's title (spec 22.5.6). */
     const val SAVED_BEFORE = "Saved before 1.2.0"
+
+    /** The Memory tab's and a suggestion's words (plan 8E). */
+    fun memoryRefused(reason: MemoryRefusal): String = "Kestrel did not change it: ${reason.reason}."
+
+    const val SUGGESTION_GONE = "That suggestion is no longer there."
+    const val SHADOWED = "Shadowed: an earlier file defines this key"
+    const val SUGGESTIONS = "Suggestions"
+    const val SUGGESTIONS_DONE = "All suggestions answered."
+    const val FROM_SCREEN = "The quoted labels came from the app's screen."
+    const val ACCEPT = "Accept"
+    const val EDIT = "Edit"
+    const val REJECT = "Reject"
+    const val NO_MEMORY = "No memory yet."
+    const val NEW_MEMORY_FILE = "New memory file (its name)"
+    const val ADD_ENTRY = "New entry: name → what it names, key = value, or a note"
+    const val ADD = "Add"
+    const val SAVE = "Save"
+    const val CANCEL = "Cancel"
+    const val DELETE = "Delete"
+
+    /** The transcript's Suggestions card's description (spec 22.2.4's rule for every row). */
+    fun suggestionsWaiting(count: Int): String = "Suggestions, $count waiting"
 
     // A memory file's use: its notes always or in its scopes, its aliases and facts when a command names them, and what it could not read.
     private fun memoryUse(read: MemoryRead.Used): String {

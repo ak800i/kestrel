@@ -1,6 +1,9 @@
 package dev.kestrel.app.customization.screen
 
 import dev.kestrel.agent.guidance.CustomizationContext
+import dev.kestrel.agent.guidance.MemoryEntry
+import dev.kestrel.agent.guidance.MemoryRefusal
+import dev.kestrel.agent.guidance.RouteDraft
 import dev.kestrel.app.customization.folder.CustomizationsFolder
 import dev.kestrel.app.customization.transfer.ShareCache
 import dev.kestrel.customization.folder.Choice
@@ -11,6 +14,7 @@ import dev.kestrel.customization.folder.GrantCheck
 import dev.kestrel.customization.folder.Holding
 import dev.kestrel.customization.folder.PickResult
 import dev.kestrel.customization.format.Layout
+import dev.kestrel.customization.routes.SuggestionDesk
 import dev.kestrel.customization.store.ChangeResult
 import dev.kestrel.customization.store.CustomizationRows
 import dev.kestrel.customization.store.CustomizationStore
@@ -18,6 +22,7 @@ import dev.kestrel.customization.store.CustomizationTables
 import dev.kestrel.customization.store.Fingerprint
 import dev.kestrel.customization.store.FolderFinding
 import dev.kestrel.customization.store.FolderStaged
+import dev.kestrel.customization.store.Origin
 import dev.kestrel.customization.store.OwnEdit
 import dev.kestrel.customization.store.StagedFile
 import dev.kestrel.customization.testing.MemoryRows
@@ -96,7 +101,7 @@ class CustomizationsModelTest {
     }
 
     private val folder = RecordingFolder()
-    private val model by lazy { CustomizationsModel(store, shares, log, folder) }
+    private val model by lazy { CustomizationsModel(store, SuggestionDesk(store), shares, log, folder) }
     private val state get() = model.state.value
 
     @After
@@ -394,7 +399,7 @@ class CustomizationsModelTest {
                 return false
             }
         }, { now }, { "id${++ids}" })
-        val model = CustomizationsModel(keeping, shares, log, folder)
+        val model = CustomizationsModel(keeping, SuggestionDesk(keeping), shares, log, folder)
         val plain = saved(TRAVEL, A)
         val waiting = shares.write(ZipExport.plan(listOf(store.approvedFile(plain.item)!!)), "travel")
         assertTrue(waiting.exists())
@@ -435,7 +440,7 @@ class CustomizationsModelTest {
         val failing = CustomizationStore(CustomizationContext.Owner, object : CustomizationRows by rows {
             override suspend fun <T> read(block: (CustomizationTables) -> T): T = throw IllegalStateException("store")
         }, { now }, { "id${++ids}" })
-        val model = CustomizationsModel(failing, shares, log, folder)
+        val model = CustomizationsModel(failing, SuggestionDesk(failing), shares, log, folder)
 
         model.guarded { refresh() }
 
@@ -561,6 +566,101 @@ class CustomizationsModelTest {
 
         assertEquals("Android lets Kestrel read this folder but not write it.", refused)
         assertNull(cancelled)
+    }
+
+    // Spec 22.3.7: the Memory tab adds an entry to a file as the owner's own revision, with no question.
+    @Test
+    fun theMemoryTabAddsAnEntryAsTheOwnersRevision() = runTest {
+        model.addEntry("owner", "mom → contact Mama")
+
+        val item = store.view().items.single()
+        assertEquals("memory/owner.md", item.path)
+        assertEquals(Origin.OwnerEditor, store.itemDetail(item.id)!!.approved!!.origin)
+        assertEquals(CustomizationsTab.MEMORY, model.state.value.tab)
+        assertTrue("changed" in folder.asked)
+    }
+
+    // Spec 22.3.7: an entry is edited and deleted in its own file.
+    @Test
+    fun anEntryIsEditedAndDeletedInItsFile() = runTest {
+        store.save(OwnEdit(null, "memory/owner.md", "- gate = blue\n- mom → contact Mama\n", null))
+
+        model.changeEntry("memory/owner.md", "gate = blue", "gate = red")
+        model.removeEntry("memory/owner.md", "mom → contact Mama")
+
+        assertEquals(listOf<MemoryEntry>(MemoryEntry.Fact("gate", "red")), store.memory().single().entries)
+    }
+
+    // Kestrel's code refuses what a memory file must never hold, also from the owner's editor, and the screen says why.
+    @Test
+    fun anEntryThatKestrelsCodeRefusesIsNotWrittenAndTheScreenSaysWhy() = runTest {
+        model.addEntry("owner", "card = 4111 1111 1111 1111")
+
+        assertTrue(store.view().items.isEmpty())
+        assertEquals(CustomizationTexts.memoryRefused(MemoryRefusal.SECRET), model.state.value.message)
+    }
+
+    // Spec 22.3.5: the tab shows which entries a key earlier in the store's order shadows.
+    @Test
+    fun theTabKnowsTheShadowedEntries() = runTest {
+        store.save(OwnEdit(null, "memory/alpha.md", "- home → Main Street 1\n", null))
+        store.save(OwnEdit(null, "memory/zeta.md", "- Home → Fixture Street 2\n", null))
+
+        model.refresh()
+
+        assertEquals(setOf("memory/zeta.md" to 0), model.state.value.shadowed)
+    }
+
+    // Spec 22.8.1: the Review tab's suggestions: Accept adds the route, Reject removes it, both read the list again.
+    @Test
+    fun aSuggestionIsAcceptedOrRejectedFromTheReviewTab() = runTest {
+        val desk = SuggestionDesk(store)
+        val draft = RouteDraft("org.telegram.messenger", "Telegram", "tap \"Chats\"", null, null)
+        desk.proposeRoutes(listOf(draft))
+        val first = desk.proposeRoutes(listOf(draft)).single()
+        model.refresh()
+        assertEquals(listOf(first.id), model.state.value.suggestions.map { it.id })
+
+        model.accept(first.id)
+
+        assertTrue(model.state.value.suggestions.isEmpty())
+        assertEquals(listOf("instructions/apps/org.telegram.messenger.instructions.md"), store.view().items.map { it.path })
+    }
+
+    // Spec 22.8.1: Edit opens Kestrel's editor with the app's file and the line, unsaved.
+    @Test
+    fun editOpensTheEditorWithTheLine() = runTest {
+        val desk = SuggestionDesk(store)
+        val draft = RouteDraft("org.telegram.messenger", "Telegram", "tap \"Chats\"", null, null)
+        desk.proposeRoutes(listOf(draft))
+        val id = desk.proposeRoutes(listOf(draft)).single().id
+
+        model.editSuggestion(id)
+
+        val state = model.state.value
+        assertEquals(OpenPart.NewFile, state.open)
+        assertTrue(state.drafts.getValue(DraftKey(null, null)).text.endsWith("- tap \"Chats\"\n"))
+        assertTrue(store.view().items.isEmpty())
+    }
+
+    // Review round 2: the Memory tab's unsaved text has one home, the model, keyed to its target: a refused save keeps it,
+    // a done save drops it, a draft whose item changed goes, and the key prints no text.
+    @Test
+    fun anEntrysDraftIsTheModelsKeyedToItsTarget() = runTest {
+        val saved = store.save(OwnEdit(null, "memory/owner.md", "- gate = blue\n", null)) as ChangeResult.Done
+        model.refresh()
+        val key = EntryKey(saved.item, saved.revision, 0)
+
+        model.draftEntry(key, "card = 4111 1111 1111 1111")
+        model.changeEntry("memory/owner.md", "gate = blue", "card = 4111 1111 1111 1111", key)
+        assertEquals("card = 4111 1111 1111 1111", model.state.value.entryDrafts[key])
+        model.changeEntry("memory/owner.md", "gate = blue", "gate = red", key)
+        assertNull(model.state.value.entryDrafts[key])
+        model.draftEntry(EntryKey(saved.item, saved.revision, null), "mom → contact Mama")
+        model.refresh()
+
+        assertTrue(model.state.value.entryDrafts.isEmpty())
+        assertEquals("EntryKey(new=false, index=0)", key.toString())
     }
 
     private companion object {
