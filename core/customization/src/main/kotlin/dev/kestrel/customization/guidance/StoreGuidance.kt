@@ -7,9 +7,9 @@ import dev.kestrel.agent.guidance.Learning
 import dev.kestrel.agent.guidance.MemoryFile
 import dev.kestrel.agent.guidance.MemoryWrites
 import dev.kestrel.agent.guidance.NoLearning
-import dev.kestrel.agent.guidance.NoMemoryWrites
 import dev.kestrel.customization.format.InstructionsFormat
 import dev.kestrel.customization.format.InstructionsRead
+import dev.kestrel.customization.memory.MemoryWriter
 import dev.kestrel.customization.store.CustomizationStore
 
 /**
@@ -26,7 +26,7 @@ class StoreGuidance(private val store: CustomizationStore, private val pin: Guid
 
     override suspend fun memory(): List<MemoryFile> = store.pinnedMemory(pin)
 
-    override val writes: MemoryWrites get() = NoMemoryWrites
+    override val writes: MemoryWrites = MemoryWriter(store)
 
     override val learning: Learning get() = NoLearning
 
