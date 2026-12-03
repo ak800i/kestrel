@@ -8,9 +8,11 @@ import dev.kestrel.agent.goal.GoalPort
 import dev.kestrel.agent.goal.Steer
 import dev.kestrel.agent.goal.TraceEntry
 import dev.kestrel.agent.guidance.GuidancePin
+import dev.kestrel.agent.guidance.SuggestionRef
 import dev.kestrel.agent.port.ModelChoice
 import dev.kestrel.agent.transcript.TurnEvent
 import dev.kestrel.conversation.context.SteeringMessage
+import dev.kestrel.conversation.model.InputChannel
 import dev.kestrel.conversation.model.RoundEnd
 import dev.kestrel.safety.Category
 import kotlinx.coroutines.Job
@@ -59,6 +61,12 @@ interface GoalListener {
 
     /** The round could not use the pinned model [choice] and runs as Auto (spec 22.2.6; plan 8B). Must not block. */
     fun modelFellBack(choice: ModelChoice.Pinned)
+
+    /** A verified round made [suggestions] (spec 22.8.1; plan 8E): the turn's transcript takes them. Must not block. */
+    fun suggested(suggestions: List<SuggestionRef>)
+
+    /** The channel that the conversation's replies follow now (D30), which decides whether a suggestion is asked by voice. */
+    fun replyChannel(): InputChannel
 
     fun ended(end: RoundEnd)
 }

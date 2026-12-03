@@ -16,7 +16,12 @@ import dev.kestrel.agent.goal.SteerChannel
 import dev.kestrel.agent.goal.TraceEntry
 import dev.kestrel.agent.guidance.CustomizationContext
 import dev.kestrel.agent.guidance.GuidancePin
+import dev.kestrel.agent.guidance.MemoryTexts
+import dev.kestrel.agent.guidance.SuggestionAnswer
+import dev.kestrel.agent.guidance.SuggestionKind
+import dev.kestrel.agent.guidance.SuggestionRef
 import dev.kestrel.agent.port.Answer
+import dev.kestrel.agent.port.AnswerKind
 import dev.kestrel.agent.port.DataField
 import dev.kestrel.agent.port.DataLine
 import dev.kestrel.agent.port.DataResult
@@ -25,6 +30,7 @@ import dev.kestrel.agent.port.ModelChoice
 import dev.kestrel.agent.port.OwnerPort
 import dev.kestrel.agent.port.TaskLog
 import dev.kestrel.agent.prompt.SystemPrompt
+import dev.kestrel.agent.testing.FakeGuidance
 import dev.kestrel.agent.testing.FakeOwner
 import dev.kestrel.agent.testing.ScreenBuilder
 import dev.kestrel.agent.testing.ScriptedModel
@@ -63,6 +69,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -80,6 +87,8 @@ class GoalRunnerTest {
         var touches = 0
         val waits = mutableListOf<Boolean>()
         val fellBack = mutableListOf<ModelChoice.Pinned>()
+        val suggested = mutableListOf<List<SuggestionRef>>()
+        var channel = InputChannel.VOICE
 
         /** Runs as the round's pin comes, before the listener keeps it as a trace. */
         var onPinned: (GuidancePin) -> Unit = {}
@@ -125,6 +134,12 @@ class GoalRunnerTest {
             this.waits += waits
         }
 
+        override fun suggested(suggestions: List<SuggestionRef>) {
+            this.suggested.add(suggestions)
+        }
+
+        override fun replyChannel(): InputChannel = channel
+
         override fun ended(end: RoundEnd) {
             ends += end
         }
@@ -156,20 +171,56 @@ class GoalRunnerTest {
 
     private fun environment(vararg replies: kotlinx.serialization.json.JsonObject) = FakeGoalEnvironment(replies.toList()).apply { data.answer("list_sms", sms) }
 
-    // A goal whose finish offers a routine (design D23 of sub-project 5): a finish with its signature came once before.
-    private fun offering(): FakeGoalEnvironment {
+    // A goal whose finish offers a routine (design D23 of sub-project 5): a finish with its signature came once before,
+    // unless not [offers]; its finish notes [routes] in the fixtures' app (plan 8E).
+    private fun offering(offers: Boolean = true, routes: List<String> = emptyList()): FakeGoalEnvironment {
         val start = ScreenBuilder.screen("dev.kestrel.testapp", "Kestrel fixtures") { button("Open", 300) }
         val opened = ScreenBuilder.screen("dev.kestrel.testapp", "Kestrel fixtures") { text("Opened", 300) }
         val tap = ScriptedModel.call("tap", "Open", null, null, "reason" to "open it", "category" to "reading")
-        val done = ScriptedModel.call(
-            "finish", null, null, null,
+        val finish = listOf(
             "summary" to "Opened.", "evidence" to listOf(mapOf("target" to mapOf("label" to "Opened"))), "signature" to "fixtures.open.button",
-        )
+        ) + listOfNotNull(routes.takeIf { it.isNotEmpty() }?.let { notes -> "notes" to notes.map { mapOf("app" to "Kestrel fixtures", "note" to it) } })
+        val done = ScriptedModel.call("finish", null, null, null, *finish.toTypedArray())
         return FakeGoalEnvironment(listOf(tap, done), first = start).apply {
-            offersRoutines = true
             screen.onTap("Open", opened)
-            memory.signatures["fixtures.open.button"] = 1
+            if (offers) memory.signatures["fixtures.open.button"] = 1
         }
+    }
+
+    // The owner and the guidance of runRound's latest round.
+    private val owner = FakeOwner()
+    private lateinit var guidance: FakeGuidance
+
+    // One round of a goal that finishes verified after a tap in the fixtures' app, whose route its learning answers with
+    // [suggestions] (plan 8E); with [offerRoutine], its finish offers a routine too. The listener's reply channel is
+    // [channel], and a [stopped] round is stopped right after its report, as aRoundStoppedAfterItsReportOffersNoRoutine
+    // stops it. Returns the round's end.
+    private suspend fun TestScope.runRound(
+        suggestions: List<SuggestionRef>,
+        channel: InputChannel,
+        stopped: Boolean = false,
+        offerRoutine: Boolean = false,
+    ): RoundEnd {
+        val environment = offering(offers = offerRoutine, routes = listOf("tap \"Open\""))
+        environment.guidance.learning.suggestions = suggestions
+        guidance = environment.guidance
+        listener.channel = channel
+        val goal = RunningGoal(1, 1, emptyMap(), emptyList(), listener)
+        val round = if (!stopped) environment else Changed(environment) { ready ->
+            ready.with(
+                log = object : TaskLog {
+                    override suspend fun write(kind: TaskLog.Kind, text: String) {
+                        environment.log.write(kind, text)
+                        if (kind == TaskLog.Kind.END) goal.cancel(EndReason.CANCELLED)
+                    }
+                },
+            )
+        }
+
+        runner(round).run(this, goal, plan(record()), owner)
+        advanceUntilIdle()
+
+        return listener.ends.last()
     }
 
     // The fake environment, with each round's ports or release changed by [change].
@@ -182,7 +233,7 @@ class GoalRunnerTest {
 
     private fun RoundSetup.Ready.with(log: TaskLog = ports.log, pin: GuidancePin? = this.pin, release: suspend () -> Unit = this.release) = RoundSetup.Ready(
         AgentPorts(ports.screen, ports.eyes, ports.data, ports.owner, ports.model, ports.apps, ports.memory, log, ports.clock, ports.goal, ports.history, ports.guidance),
-        settings, taskId, knownNames, touches, offersRoutines, pin?.context ?: context, pin, release,
+        settings, taskId, knownNames, touches, asksAfterReport, pin?.context ?: context, pin, release,
     )
 
     // Spec 22.5.2 (plan 8C): a command's first round pins, and the pin goes to its record before the run.
@@ -544,6 +595,58 @@ class GoalRunnerTest {
         assertEquals(FakeGoalEnvironment.sentenceOf(end.report), end.answer)
         assertNull(end.reply)
         assertEquals(end.answer, owner.said.last())
+    }
+
+    // Spec 22.5.7: a verified round's suggestions join its turn, on every channel.
+    @Test
+    fun aVerifiedRoundsSuggestionsJoinItsTurn() = runTest {
+        val ref = SuggestionRef("s1", SuggestionKind.ROUTE, "org.telegram.messenger", "Telegram", "tap \"Chats\"")
+        val end = runRound(listOf(ref), channel = InputChannel.TEXT)
+
+        assertEquals(EndReason.FINISHED, end.report.end)
+        assertEquals(listOf(listOf(ref)), listener.suggested)
+        assertTrue(owner.asked.isEmpty())
+        assertNotNull(end.reply)
+    }
+
+    // Spec 22.8.1: by voice, Kestrel asks one suggestion after its report, and the owner's yes accepts it.
+    @Test
+    fun byVoiceKestrelAsksTheFirstSuggestionAfterItsReport() = runTest {
+        val first = SuggestionRef("s1", SuggestionKind.ROUTE, "org.telegram.messenger", "Telegram", "tap \"Chats\"")
+        val second = SuggestionRef("s2", SuggestionKind.ROUTE, "org.telegram.messenger", "Telegram", "tap \"Calls\"")
+        owner.answers += Answer.Yes
+
+        val end = runRound(listOf(first, second), channel = InputChannel.VOICE)
+
+        assertEquals(listOf(MemoryTexts.suggestion(first) to AnswerKind.YES_NO), owner.asked)
+        assertEquals(listOf("s1" to SuggestionAnswer.ACCEPT), guidance.learning.answers)
+        assertEquals(ConversationTexts.ROUTE_ADDED, end.reply)
+        assertEquals(1, owner.said.size)
+    }
+
+    // Spec 22.8.1: an unanswered suggestion waits on the Review tab; a stopped round and a held one ask nothing.
+    @Test
+    fun noAnswerLeavesTheSuggestionWaitingAndAStoppedRoundAsksNothing() = runTest {
+        val ref = SuggestionRef("s1", SuggestionKind.ROUTE, "org.telegram.messenger", "Telegram", "tap \"Chats\"")
+
+        runRound(listOf(ref), channel = InputChannel.VOICE)
+        assertEquals(1, owner.asked.size)
+        assertTrue(guidance.learning.answers.isEmpty())
+
+        runRound(listOf(ref), channel = InputChannel.VOICE, stopped = true)
+        assertEquals(1, owner.asked.size)
+    }
+
+    // Plan 8E: after a routine offer, the suggestions wait on the Review tab, so that a turn ends with one question at most.
+    @Test
+    fun aRoutineOfferLeavesTheSuggestionsToTheReviewTab() = runTest {
+        val ref = SuggestionRef("s1", SuggestionKind.ROUTE, "org.telegram.messenger", "Telegram", "tap \"Chats\"")
+
+        val end = runRound(listOf(ref), channel = InputChannel.VOICE, offerRoutine = true)
+
+        assertTrue(end.report.offerRoutine)
+        assertTrue(owner.asked.none { it.first == MemoryTexts.suggestion(ref) })
+        assertEquals(listOf(listOf(ref)), listener.suggested)
     }
 
     // "Stop", a touch or the call backstop ends the offer too; the end keeps the report, which was said already.

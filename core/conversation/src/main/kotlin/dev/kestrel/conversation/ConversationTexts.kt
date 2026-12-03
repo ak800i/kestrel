@@ -1,5 +1,6 @@
 package dev.kestrel.conversation
 
+import dev.kestrel.agent.guidance.MemoryRefusal
 import dev.kestrel.conversation.context.RecordText
 import dev.kestrel.conversation.context.SteeringMessage
 import dev.kestrel.conversation.model.GoalHold
@@ -87,12 +88,18 @@ object ConversationTexts {
     /** What Kestrel says at once to a steering message that came after the goal had given its final words. */
     fun cameTooLate(message: SteeringMessage): String = tooLate(listOf(message)).trimStart()
 
-    fun remember(key: String, value: String): String = "Remember that $key is $value?"
-
-    fun forget(key: String): String = "Forget $key?"
-
     /** The answer to "forget" a fact that does not exist, which its record keeps: the owner's [key] in its record's form. */
     fun noFact(key: String): String = "There's no fact named ${RecordText.of(key)}."
+
+    /** Kestrel's own memory request that Kestrel's code refused (spec 22.5.5). */
+    fun memoryRefused(reason: MemoryRefusal): String = "I didn't change your memory: ${reason.reason}."
+
+    const val MEMORY_CHANGED = "Your memory changed meanwhile, so I changed nothing."
+
+    /** A route suggestion's answers by voice (spec 22.8.1). */
+    const val ROUTE_ADDED = "I added the route to the app's instructions."
+    const val ROUTE_REJECTED = "OK, I won't suggest it again."
+    const val ROUTE_GONE = "That suggestion is no longer there."
 
     /** "Friday, 20 November". */
     fun day(wall: Long, zone: ZoneId): String = DAY.format(Instant.ofEpochMilli(wall).atZone(zone))

@@ -11,9 +11,15 @@ import dev.kestrel.agent.goal.HistoryResult
 import dev.kestrel.agent.goal.NoGoal
 import dev.kestrel.agent.goal.NoHistory
 import dev.kestrel.agent.guidance.CustomizationContext
+import dev.kestrel.agent.guidance.MemoryTexts
+import dev.kestrel.agent.guidance.SuggestionAnswer
+import dev.kestrel.agent.guidance.SuggestionOutcome
+import dev.kestrel.agent.guidance.SuggestionRef
 import dev.kestrel.agent.memory.Recording
 import dev.kestrel.agent.memory.RoutineMaker
 import dev.kestrel.agent.memory.SaveResult
+import dev.kestrel.agent.port.Answer
+import dev.kestrel.agent.port.AnswerKind
 import dev.kestrel.agent.port.ModelChoice
 import dev.kestrel.agent.port.OwnerPort
 import dev.kestrel.agent.transcript.RunChoice
@@ -23,6 +29,7 @@ import dev.kestrel.conversation.context.SteeringMessage
 import dev.kestrel.conversation.engine.ConversationClock
 import dev.kestrel.conversation.model.CommandRecord
 import dev.kestrel.conversation.model.GoalHold
+import dev.kestrel.conversation.model.InputChannel
 import dev.kestrel.conversation.model.RoundEnd
 import dev.kestrel.conversation.store.HistorySearch
 import dev.kestrel.safety.Redactor
@@ -49,7 +56,8 @@ import kotlinx.coroutines.withContext
  * for good names the steering that came too late, in its record's form; a round whose end holds the goal (`GoalHold.of`)
  * keeps it for the next round, and when the conversation ends such a goal instead ("stop" overtook the hold), [endHeld]
  * names it. A finished goal's recording is kept for "save that as" for [RECORDING_MILLIS], and the routine offer of design
- * D23 of sub-project 5 is made after its report was said, when the environment allows it and the round was not stopped.
+ * D23 of sub-project 5 is made after its report was said, when the environment allows it and the round was not stopped;
+ * without it, a verified round's suggestions join its turn, and by voice the first is asked after the report (plan 8E).
  * A command's first round pins its customizations and its record keeps the pin, which every later round reads; the
  * conversation tells [commandEnded] once it has stored the command's end (spec 22.5.2; plan 8C).
  * [run] and the goal's `interrupt` and `cancel` are called from one coroutine, the conversation engine's. [report] gets a
@@ -231,8 +239,9 @@ class GoalRunner(
     // The one exit of every round. It lets go of the screen before its end reaches the listener (design D19 of
     // sub-project 5): the end can start the next round at once, and a release after it would stop that round's touch
     // watcher. The listener gets the end exactly once, in the finally: when Kestrel's words for it fail,
-    // ConversationTexts.COULD_NOT stands in for them, and when the routine offer fails or a stop cancels it, the end keeps
-    // what was said. A round that was [stopped] makes no routine offer; the offer itself stays cancellable.
+    // ConversationTexts.COULD_NOT stands in for them, and when the routine offer or a suggestion's question fails or a stop
+    // cancels it, the end keeps what was said. A round that was [stopped] asks nothing after its report; its question stays
+    // cancellable.
     private suspend fun finish(goal: RunningGoal, ready: RoundSetup.Ready?, owner: OwnerPort, result: TaskReport, refused: String?, stopped: Boolean) {
         var end = RoundEnd(goal.command, result, ConversationTexts.COULD_NOT, ConversationTexts.COULD_NOT)
         try {
@@ -241,16 +250,27 @@ class GoalRunner(
             } finally {
                 ready?.let { release(it) }
             }
+            if (GoalHold.of(result) != null || ready == null) return
             val recording = result.recording
             // Only a round that ran has steps to keep, in the context that it ran in.
-            if (GoalHold.of(result) != null || recording == null || ready == null) return
-            kept = Kept(recording, clock.wallMillis(), ready.context)
-            if (stopped || !ready.offersRoutines || !result.offerRoutine) return
-            // The offer follows the report, so the report is said first and is not said again; the record keeps it as the
-            // goal's answer (D3).
-            owner.say(answer)
-            end = end.copy(reply = null)
-            offered(ready, owner, recording)?.let { end = end.copy(reply = it) }
+            if (recording != null) kept = Kept(recording, clock.wallMillis(), ready.context)
+            // Spec 22.5.7 and 22.8.1 (plan 8E): a verified round's suggestions join its turn, on every channel.
+            if (!stopped && result.suggestions.isNotEmpty()) goal.listener.suggested(result.suggestions)
+            if (stopped || !ready.asksAfterReport) return
+            // One question at most follows the report, which is said first and not again; the record keeps it as the goal's
+            // answer (D3): the routine offer, or else by voice the first suggestion, whose others wait on the Review tab.
+            when {
+                recording != null && result.offerRoutine -> {
+                    owner.say(answer)
+                    end = end.copy(reply = null)
+                    offered(ready, owner, recording)?.let { end = end.copy(reply = it) }
+                }
+                result.suggestions.isNotEmpty() && goal.listener.replyChannel() == InputChannel.VOICE -> {
+                    owner.say(answer)
+                    end = end.copy(reply = null)
+                    suggestion(ready, owner, result.suggestions.first())?.let { end = end.copy(reply = it) }
+                }
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -286,6 +306,22 @@ class GoalRunner(
             throw e
         } catch (e: Exception) {
             report("Offering a routine", e)
+            null
+        }
+
+    // Spec 22.8.1: one suggestion asked after the report; yes accepts it, no rejects it, and no answer leaves it on the Review tab.
+    private suspend fun suggestion(ready: RoundSetup.Ready, owner: OwnerPort, ref: SuggestionRef): String? =
+        try {
+            val learning = ready.ports.guidance.learning
+            when (owner.ask(MemoryTexts.suggestion(ref), AnswerKind.YES_NO)) {
+                Answer.Yes -> if (learning.answer(ref.id, SuggestionAnswer.ACCEPT) is SuggestionOutcome.Accepted) ConversationTexts.ROUTE_ADDED else ConversationTexts.ROUTE_GONE
+                Answer.No -> ConversationTexts.ROUTE_REJECTED.takeIf { learning.answer(ref.id, SuggestionAnswer.REJECT) == SuggestionOutcome.Rejected } ?: ConversationTexts.ROUTE_GONE
+                else -> null
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            report("Asking about a suggestion", e)
             null
         }
 

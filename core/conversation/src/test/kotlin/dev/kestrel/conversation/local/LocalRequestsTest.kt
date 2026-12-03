@@ -2,11 +2,14 @@ package dev.kestrel.conversation.local
 
 import dev.kestrel.agent.goal.HistoryQuery
 import dev.kestrel.agent.goal.TraceEntry
-import dev.kestrel.agent.memory.Fact
-import dev.kestrel.agent.memory.FactKind
+import dev.kestrel.agent.guidance.MemoryAuthor
+import dev.kestrel.agent.guidance.MemoryChange
+import dev.kestrel.agent.guidance.MemoryCheck
+import dev.kestrel.agent.guidance.MemoryRefusal
 import dev.kestrel.agent.observe.ScreenText
 import dev.kestrel.agent.port.Answer
-import dev.kestrel.agent.testing.FakeMemory
+import dev.kestrel.agent.port.AnswerKind
+import dev.kestrel.agent.testing.FakeMemoryWrites
 import dev.kestrel.agent.testing.FakeOwner
 import dev.kestrel.conversation.ConversationTexts
 import dev.kestrel.conversation.channel.Dialogue
@@ -49,7 +52,8 @@ class LocalRequestsTest {
     private val scope = TestScope()
     private val store = ArchivedConversationStore(archive, scope.backgroundScope) {}
     private val search = HistorySearch(store, { 30 }, clock)
-    private val memory = FakeMemory()
+    private val memory = FakeMemoryWrites()
+    private val session = FakeMemoryWrites()
     private val owner = FakeOwner()
     private val dialogue = FakeDialogue()
     private val local = LocalRequests({ memory }, store, search, { _, _ -> null }, clock) { _, error -> throw error }
@@ -62,32 +66,38 @@ class LocalRequestsTest {
     }
 
     // The answer to forgetting a fact that does not exist is the record's answer: the owner's key is in its record's form
-    // (review of plan 7B: C1).
+    // (review of plan 7B: C1); the memory's writes find no such entry (plan 8E).
     @Test
     fun forgettingAFactThatDoesNotExistNamesItsKeyInItsRecordsForm() = scope.runTest {
+        memory.decide = { MemoryCheck.Refused(MemoryRefusal.NO_SUCH_ENTRY) }
+
         val outcome = local.run(LocalRequest.Forget("the code 482913"), owner, dialogue, emptyMap()) {}
 
+        assertEquals(LocalOutcome.Reply(ConversationTexts.noFact("the code 482913")), outcome)
         assertFalse(outcome.sentence!!.contains("482913"))
         assertTrue(outcome.sentence!!.contains("a one-time code"))
+        assertTrue(owner.asked.isEmpty())
     }
 
+    // Spec 22.5.5 (plan 8E): "remember" asks the memory tool's question and writes Kestrel's own revision only after a yes.
     @Test
     fun rememberAsksAndSavesOnlyAfterYes() = scope.runTest {
         owner.answers += Answer.Yes
         assertEquals(LocalOutcome.Reply(ConversationTexts.REMEMBERED), local.run(LocalRequest.Remember("the gate code", "4321"), owner, dialogue, emptyMap()) {})
-        assertEquals("Remember that the gate code is 4321?", owner.asked.single().first)
-        assertEquals(listOf(Fact("the gate code", "4321", FactKind.FACT, clock.wallMillis())), memory.facts)
+        assertEquals("Remember this: 'the gate code = 4321'?" to AnswerKind.MEMORY, owner.asked.single())
+        assertEquals(listOf(MemoryChange.Remember("the gate code", "4321")), memory.applied.map { it.first.change })
+        assertEquals(MemoryAuthor.KESTREL, memory.applied.single().second)
 
         owner.answers += Answer.No
         assertEquals(LocalOutcome.Reply(ConversationTexts.NOTHING_CHANGED), local.run(LocalRequest.Remember("the door", "blue"), owner, dialogue, emptyMap()) {})
-        assertEquals(1, memory.facts.size)
+        assertEquals(2, memory.checks.size)
+        assertEquals(1, memory.applied.size)
     }
 
     // Main spec 22.9.1 (plan 8C): "remember" writes the memory of its input's context, an evaluation session's here, never
     // the owner's; a session that has ended changes nothing.
     @Test
     fun rememberWritesTheMemoryOfItsInputsContext() = scope.runTest {
-        val session = FakeMemory()
         val named = mapOf("customizations" to "0123456789abcdef")
         val local = LocalRequests({ options -> if (options == named) session else null }, store, search, { _, _ -> null }, clock) { _, error -> throw error }
         owner.answers += Answer.Yes
@@ -95,40 +105,64 @@ class LocalRequestsTest {
         assertEquals(LocalOutcome.Reply(ConversationTexts.REMEMBERED), local.run(LocalRequest.Remember("the gate code", "4321"), owner, dialogue, named) {})
         assertEquals(LocalOutcome.Reply(ConversationTexts.SESSION_ENDED), local.run(LocalRequest.Remember("the door", "blue"), owner, dialogue, emptyMap()) {})
 
-        assertEquals(listOf("the gate code"), session.facts.map { it.key })
-        assertTrue(memory.facts.isEmpty())
+        assertEquals(listOf(MemoryChange.Remember("the gate code", "4321")), session.checks)
+        assertEquals(1, session.applied.size)
+        assertTrue(memory.checks.isEmpty())
     }
 
     // "Forget" deletes from its input's context's memory only, and after the session has ended it fails clearly and deletes
     // nothing, also when the owner's memory holds the same fact.
     @Test
     fun forgetDeletesFromTheMemoryOfItsInputsContextOnly() = scope.runTest {
-        val session = FakeMemory()
-        session.facts += Fact("the gate code", "4321", FactKind.FACT, 0)
-        memory.facts += Fact("the gate code", "1234", FactKind.FACT, 0)
         val named = mapOf("customizations" to "0123456789abcdef")
         val open = LocalRequests({ options -> if (options == named) session else null }, store, search, { _, _ -> null }, clock) { _, error -> throw error }
         owner.answers += Answer.Yes
 
         assertEquals(LocalOutcome.Reply(ConversationTexts.FORGOTTEN), open.run(LocalRequest.Forget("the gate code"), owner, dialogue, named) {})
-        session.facts += Fact("the gate code", "4321", FactKind.FACT, 0)
         val ended = LocalRequests({ null }, store, search, { _, _ -> null }, clock) { _, error -> throw error }
         assertEquals(LocalOutcome.Reply(ConversationTexts.SESSION_ENDED), ended.run(LocalRequest.Forget("the gate code"), owner, dialogue, named) {})
 
-        assertEquals(listOf("the gate code"), session.facts.map { it.key })
-        assertEquals(listOf("1234"), memory.facts.map { it.value })
+        assertEquals(listOf(MemoryChange.Remove("the gate code")), session.checks)
+        assertEquals(listOf(MemoryChange.Remove("the gate code")), session.applied.map { it.first.change })
+        assertTrue(memory.checks.isEmpty())
+        assertTrue(memory.applied.isEmpty())
         assertEquals(1, owner.asked.size)
     }
 
+    // The key reaches the memory's writes as the owner said it: the writer finds it folded (plan 8E's MemoryWriter).
     @Test
     fun forgetFindsTheFactByItsFoldedKey() = scope.runTest {
-        memory.facts += Fact("Đorđe birthday", "May 5", FactKind.FACT, 0)
         owner.answers += Answer.Yes
 
-        assertEquals(LocalOutcome.Reply(ConversationTexts.FORGOTTEN), local.run(LocalRequest.Forget("djordje BIRTHDAY"), owner, dialogue, emptyMap()) {})
-        assertEquals("Forget Đorđe birthday?", owner.asked.single().first)
-        assertTrue(memory.facts.isEmpty())
-        assertEquals(LocalOutcome.Reply(ConversationTexts.noFact("the gate")), local.run(LocalRequest.Forget("the gate"), owner, dialogue, emptyMap()) {})
+        assertEquals(LocalOutcome.Reply(ConversationTexts.FORGOTTEN), local.run(LocalRequest.Forget("đorđe birthday"), owner, dialogue, emptyMap()) {})
+        assertEquals(listOf(MemoryChange.Remove("đorđe birthday")), memory.checks)
+        assertEquals("Forget 'đorđe birthday'?", owner.asked.single().first)
+        assertEquals(1, memory.applied.size)
+    }
+
+    // Spec 22.5.5: a change that Kestrel's code refuses asks the owner nothing, and Kestrel says why.
+    @Test
+    fun aRememberThatKestrelsCodeRefusesAsksNothingAndSaysWhy() = scope.runTest {
+        memory.decide = { MemoryCheck.Refused(MemoryRefusal.SECRET) }
+
+        val outcome = local.run(LocalRequest.Remember("my card", "4111 1111 1111 1111"), owner, dialogue, emptyMap()) {}
+
+        assertTrue(owner.asked.isEmpty())
+        assertEquals(LocalOutcome.Reply(ConversationTexts.memoryRefused(MemoryRefusal.SECRET)), outcome)
+    }
+
+    // Plan 8E: the text channel's "Edit…" gives the entry as the owner wants it, which is asked about again.
+    @Test
+    fun anEditedEntryIsAskedAboutAgain() = scope.runTest {
+        owner.answers += listOf(Answer.Text("the gate code = 4322"), Answer.Yes)
+
+        local.run(LocalRequest.Remember("the gate code", "4321"), owner, dialogue, emptyMap()) {}
+
+        assertEquals(
+            listOf(MemoryChange.Remember("the gate code", "4321"), MemoryChange.Edited("the gate code = 4322", "memory/owner.md", null)),
+            memory.checks,
+        )
+        assertEquals("the gate code = 4322", memory.applied.single().first.shown)
     }
 
     @Test
@@ -241,8 +275,8 @@ class LocalRequestsTest {
 
         local.run(LocalRequest.Remember("the gate code", "482913"), RecordedOwner(owner) { traces += it }, dialogue, emptyMap()) {}
 
-        assertEquals(listOf(TraceEntry.Asked(RecordText.of("Remember that the gate code is 482913?")), TraceEntry.Answered("yes")), traces)
+        assertEquals(listOf(TraceEntry.Asked(RecordText.of("Remember this: 'the gate code = 482913'?")), TraceEntry.Answered("yes")), traces)
         assertFalse((traces.first() as TraceEntry.Asked).text.contains("482913"))
-        assertEquals("482913", memory.facts.single().value)
+        assertEquals(MemoryChange.Remember("the gate code", "482913"), memory.applied.single().first.change)
     }
 }

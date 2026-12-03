@@ -176,6 +176,21 @@ class TranscriptCodecTest {
         assertEquals(TurnSummary(ownerLine = OwnerLineKind.TOO_LATE, channel = InputChannel.VOICE, text = "x"), TranscriptCodec.summary(owner.encodeToByteArray()))
     }
 
+    // Spec 22.2.2 and 22.8.1 (plan 8E): a turn's suggestions are stored by their ids under the fixed word "suggested".
+    @Test
+    fun aTurnsSuggestionsAreStoredByTheirIds() {
+        val json = Json { encodeDefaults = true }
+        val event = TranscriptEvent.Suggested(listOf("s1", "s2"))
+
+        val encoded = TranscriptCodec.encode(event)
+
+        assertEquals(EventKind.SUGGESTED, event.kind)
+        assertEquals("suggested", event.kind.wire)
+        assertTrue(json.encodeToString(TranscriptEvent.serializer(), event).contains("\"type\":\"suggested\""))
+        assertEquals(listOf("s1", "s2"), TranscriptCodec.summary(encoded.summary)!!.suggestions)
+        assertEquals(event, TranscriptCodec.details(encoded.details)!!.event)
+    }
+
     // Plan 8C's amendment of 2026-12-02: a decided call stores the rule that decided it by its fixed word, in its details and
     // its summary, and a call decided before the rule was recorded reads back without one.
     @Test

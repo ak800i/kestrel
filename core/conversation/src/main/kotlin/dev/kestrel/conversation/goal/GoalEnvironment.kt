@@ -83,9 +83,9 @@ sealed interface RoundSetup {
     /**
      * Everything that the round's agent needs: its [ports] and [settings], its [taskId] for the logs, the contact names
      * that the allowance may read ([knownNames]), the owner's [touches] while the watcher runs, whether a finished goal
-     * may offer a routine ([offersRoutines]: never in a debuggable build), the customization [context] that the round
-     * runs in, whose memory its ports hold, the [pin] that the round reads, as its start's [RoundGuidance] says, which is
-     * of that context, and [release], which stops the watcher.
+     * may ask after its report, its routine offer or a suggestion ([asksAfterReport]: never in a debuggable build, plan 8E),
+     * the customization [context] that the round runs in, whose memory its ports hold, the [pin] that the round reads, as
+     * its start's [RoundGuidance] says, which is of that context, and [release], which stops the watcher.
      */
     class Ready(
         val ports: AgentPorts,
@@ -93,7 +93,7 @@ sealed interface RoundSetup {
         val taskId: String,
         val knownNames: Set<String>,
         val touches: Flow<Unit>,
-        val offersRoutines: Boolean,
+        val asksAfterReport: Boolean,
         val context: CustomizationContext,
         val pin: GuidancePin?,
         val release: suspend () -> Unit,
@@ -102,7 +102,7 @@ sealed interface RoundSetup {
             require(pin == null || pin.context == context) { "A round's pin is of the round's context" }
         }
 
-        override fun toString(): String = "Ready(knownNames=${knownNames.size}, offersRoutines=$offersRoutines, context=${context::class.simpleName}, pin=$pin)"
+        override fun toString(): String = "Ready(knownNames=${knownNames.size}, asksAfterReport=$asksAfterReport, context=${context::class.simpleName}, pin=$pin)"
     }
 
     /** The round cannot start: [sentence] is what Kestrel says, and [end] the goal's end, as `NO_PROFILE` or `MODEL_UNUSABLE`. */

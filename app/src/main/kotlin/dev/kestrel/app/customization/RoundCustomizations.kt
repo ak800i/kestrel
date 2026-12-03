@@ -5,11 +5,13 @@ import dev.kestrel.agent.EndReason
 import dev.kestrel.agent.guidance.CustomizationContext
 import dev.kestrel.agent.guidance.GuidancePin
 import dev.kestrel.agent.guidance.GuidancePort
+import dev.kestrel.agent.guidance.MemoryWrites
 import dev.kestrel.agent.port.MemoryStore
 import dev.kestrel.conversation.ConversationTexts
 import dev.kestrel.conversation.goal.RoundGuidance
 import dev.kestrel.conversation.goal.RoundSetup
 import dev.kestrel.customization.guidance.StoreGuidance
+import dev.kestrel.customization.memory.MemoryWriter
 import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.safety.AgentFreeApps
 import dev.kestrel.safety.Mode
@@ -150,8 +152,11 @@ internal class RoundCustomizations(
         return context?.takeIf { space(it) != null }
     }
 
-    /** The memory of the context that [options] name, for Kestrel's own requests (spec 22.9.1); null for a session that is not open. */
-    suspend fun memory(options: Map<String, String>): MemoryStore? = contextOf(options)?.let { space(it) }?.memory
+    /**
+     * The memory's writes of the context that [options] name, for Kestrel's own "remember" and "forget" (spec 22.5.5 and
+     * 22.9.1; plan 8E); null for a session that is not open.
+     */
+    suspend fun memoryWrites(options: Map<String, String>): MemoryWrites? = contextOf(options)?.let { space(it) }?.let { MemoryWriter(it.store) }
 
     /** The space of [context]; null for a session that is not open. */
     suspend fun space(context: CustomizationContext): CustomizationSpace? = when (context) {

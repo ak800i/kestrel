@@ -268,7 +268,7 @@ class EvaluationSessionsTest {
                     FakeScreen(null), FakeEyes(), FakeData(), FakeOwner(), ScriptedModel(emptyList()), FakeApps(), space.memory,
                     FakeLog(), FakeClock(), NoGoal, NoHistory, guidance,
                 )
-                RoundSetup.Ready(ports, AgentSettings(datamarking = false), "task-1-0a1b2c3d", emptySet(), emptyFlow(), offersRoutines = false, context = space.context, pin = roundPin) {}
+                RoundSetup.Ready(ports, AgentSettings(datamarking = false), "task-1-0a1b2c3d", emptySet(), emptyFlow(), asksAfterReport = false, context = space.context, pin = roundPin) {}
             }
         } as RoundSetup.Ready
         return Round(prepared!!, setup.pin!!)

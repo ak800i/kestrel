@@ -235,6 +235,8 @@ private class Builder(private val source: TranscriptSource) {
         when (kind) {
             EventKind.OWNER_LINE -> owner(event, summary)
             EventKind.KESTREL_LINE -> kestrel(event, summary)
+            // Plan 8E's Task 12 draws a turn's suggestions as their card.
+            EventKind.SUGGESTED -> Unit
             EventKind.RUN_STARTED -> started(event, summary)
             EventKind.RUN_INPUT -> expandable(event, TranscriptWords.input(summary.references.size)) { key, out ->
                 input(key, event, out)

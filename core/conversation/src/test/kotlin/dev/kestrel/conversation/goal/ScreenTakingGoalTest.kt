@@ -3,8 +3,10 @@ package dev.kestrel.conversation.goal
 import dev.kestrel.agent.goal.Checklist
 import dev.kestrel.agent.goal.TraceEntry
 import dev.kestrel.agent.guidance.GuidancePin
+import dev.kestrel.agent.guidance.SuggestionRef
 import dev.kestrel.agent.port.ModelChoice
 import dev.kestrel.agent.transcript.TurnEvent
+import dev.kestrel.conversation.model.InputChannel
 import dev.kestrel.conversation.model.RoundEnd
 import dev.kestrel.conversation.testing.FakeScreenTurn
 import dev.kestrel.safety.Category
@@ -45,6 +47,10 @@ class ScreenTakingGoalTest {
         override fun waitsBehindCommand(waits: Boolean) = Unit
 
         override fun modelFellBack(choice: ModelChoice.Pinned) = Unit
+
+        override fun suggested(suggestions: List<SuggestionRef>) = Unit
+
+        override fun replyChannel(): InputChannel = InputChannel.TEXT
 
         override fun ended(end: RoundEnd) = Unit
     }

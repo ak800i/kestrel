@@ -59,7 +59,7 @@ class FakeGoalEnvironment(
     val starts = mutableListOf<RoundStart>()
     var refusal: RoundSetup.Refused? = null
     var knownNames: Set<String> = emptySet()
-    var offersRoutines = false
+    var asksAfterReport = true
     var released = 0
     var beforeCall: suspend (Int) -> Unit = {}
     var afterCall: (Int) -> Unit = {}
@@ -83,7 +83,7 @@ class FakeGoalEnvironment(
             is RoundGuidance.Pinned -> guidance.pin.context to guidance.pin
             is RoundGuidance.Routine -> guidance.context to null
         }
-        return RoundSetup.Ready(ports, settings, "task-${starts.size}-0a1b2c3d", knownNames, touches, offersRoutines, context, roundPin) { released++ }
+        return RoundSetup.Ready(ports, settings, "task-${starts.size}-0a1b2c3d", knownNames, touches, asksAfterReport, context, roundPin) { released++ }
     }
 
     override fun sentence(report: TaskReport): String = sentenceOf(report)

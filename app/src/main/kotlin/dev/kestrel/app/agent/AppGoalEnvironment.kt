@@ -171,7 +171,7 @@ internal class AppGoalEnvironment(
                 start.history,
                 guidance,
             )
-            RoundSetup.Ready(ports, agentSettings, taskId, names, touches, offersRoutines = !debuggable, context = space.context, pin = pin, release = release)
+            RoundSetup.Ready(ports, agentSettings, taskId, names, touches, asksAfterReport = !debuggable, context = space.context, pin = pin, release = release)
         }
     }
 
@@ -188,7 +188,7 @@ internal class AppGoalEnvironment(
         val data = AndroidDataPort(context, agentSettings.agentFree::isAgentFree)
         val screen = AppScreenPort.create(session, context.packageManager, showBadges, hideBadges) {}
         val ports = AgentPorts(screen, NoEyes, data, start.owner, model, apps, memory, log, AndroidAgentClock, start.goal, start.history, NoGuidance)
-        return RoundSetup.Ready(ports, agentSettings, taskId, emptySet(), emptyFlow(), offersRoutines = false, context = saved, pin = null) {}
+        return RoundSetup.Ready(ports, agentSettings, taskId, emptySet(), emptyFlow(), asksAfterReport = false, context = saved, pin = null) {}
     }
 
     // The round's model for the conversation's choice (spec 22.2.6), whose provider names it in an error's sentence.

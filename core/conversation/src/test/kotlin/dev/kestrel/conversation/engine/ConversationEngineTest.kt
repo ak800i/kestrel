@@ -138,7 +138,7 @@ class ConversationEngineTest {
     ): ConversationEngine {
         val search = HistorySearch(store, { settings.value.keptDays }, clock)
         val goals = GoalRunner(environment, screen, search, clock) { _, error -> throw error }
-        val local = LocalRequests({ environment.memory }, store, search, goals::saveRoutine, clock) { _, error -> throw error }
+        val local = LocalRequests({ environment.guidance.writes }, store, search, goals::saveRoutine, clock) { _, error -> throw error }
         val engine = ConversationEngine(
             engineScope, store, transcript, goals, local, mapOf(InputChannel.VOICE to voice, InputChannel.TEXT to text), { PermissionEnd.GRANTED },
             settings, testMode, kestrelOn, clock, report, onStep = onStep, timers = timers,
@@ -954,7 +954,6 @@ class ConversationEngineTest {
             "summary" to "Opened.", "evidence" to listOf(mapOf("target" to mapOf("label" to "Opened"))), "signature" to "fixtures.open.button",
         )
         return FakeGoalEnvironment(listOf(tap, done), first = start).apply {
-            offersRoutines = true
             screen.onTap("Open", opened)
             memory.signatures["fixtures.open.button"] = 1
         }
@@ -1626,7 +1625,6 @@ class ConversationEngineTest {
             "summary" to "Opened.", "evidence" to listOf(mapOf("target" to mapOf("label" to "Opened"))), "signature" to "fixtures.open.button",
         )
         val environment = FakeGoalEnvironment(listOf(tap, done), first = start).apply {
-            offersRoutines = true
             screen.onTap("Open", opened)
             memory.signatures["fixtures.open.button"] = 1
         }
@@ -2098,7 +2096,7 @@ class ConversationEngineTest {
         engine.submit(input(InputChannel.TEXT, InputIntent.Remember("the gate code", "4321")))
         runCurrent()
         val id = engine.view.value.id!!
-        assertEquals(QuestionKind.YES_NO, text.asked.last().kind)
+        assertEquals(QuestionKind.MEMORY, text.asked.last().kind)
 
         testMode.value = true
         runCurrent()

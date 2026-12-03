@@ -119,6 +119,7 @@ internal class DetailsCache(
             val chars = when (event) {
                 is TranscriptEvent.OwnerLine -> event.text.length
                 is TranscriptEvent.KestrelLine -> event.text.length
+                is TranscriptEvent.Suggested -> 0
                 is TranscriptEvent.Run -> when (val run = event.event) {
                     is TurnEvent.RunInput -> run.parts.sumOf { it.text.length }
                     is TurnEvent.ResponseReceived ->

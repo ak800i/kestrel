@@ -53,6 +53,19 @@ sealed interface TranscriptEvent {
 
         override fun toString(): String = "KestrelLine(line=$line, text=${text.length} chars)"
     }
+
+    /**
+     * The suggestions that a verified task's turn made (spec 22.8.1; plan 8E), by their random ids only: their texts and
+     * states are the store's, which the transcript's card reads, so that an answer on the Review tab shows on the card too.
+     */
+    @Serializable
+    @SerialName("suggested")
+    data class Suggested(val suggestions: List<String>) : TranscriptEvent {
+        override val kind: EventKind get() = EventKind.SUGGESTED
+        override val runId: String? get() = null
+
+        override fun toString(): String = "Suggested(${suggestions.size})"
+    }
 }
 
 /** An event's kind, as the table's plain column `kind` names it ([wire]). */
@@ -69,6 +82,7 @@ enum class EventKind(val wire: String) {
     RUN_ENDED("run-ended"),
     OWNER_LINE("owner-line"),
     KESTREL_LINE("kestrel-line"),
+    SUGGESTED("suggested"),
     ;
 
     companion object {

@@ -78,7 +78,7 @@ internal class StandInRound(
             NoGuidance,
         )
         val settings = AgentSettings(datamarking = AdvancedSettings.DATAMARKING_DEFAULT)
-        return RoundSetup.Ready(ports, settings, "task-${start.command}-standin", emptySet(), emptyFlow(), offersRoutines = false, context = context, pin = (start.guidance as? RoundGuidance.Pinned)?.pin) {}
+        return RoundSetup.Ready(ports, settings, "task-${start.command}-standin", emptySet(), emptyFlow(), asksAfterReport = false, context = context, pin = (start.guidance as? RoundGuidance.Pinned)?.pin) {}
     }
 
     // The stand-in reads no customizations, so it pins nothing and has nothing to let go of.

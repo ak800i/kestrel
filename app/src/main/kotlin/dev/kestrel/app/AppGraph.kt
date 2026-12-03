@@ -796,7 +796,7 @@ class AppGraph(context: Context) {
             transcript = conversationTranscript,
             goals = goalRunner,
             local = LocalRequests(
-                { options -> roundCustomizations.memory(options) },
+                { options -> roundCustomizations.memoryWrites(options) },
                 conversationStore,
                 conversationSearch,
                 goalRunner::saveRoutine,

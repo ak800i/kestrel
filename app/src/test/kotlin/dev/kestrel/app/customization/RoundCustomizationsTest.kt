@@ -8,6 +8,9 @@ import dev.kestrel.agent.goal.NoHistory
 import dev.kestrel.agent.guidance.CustomizationContext
 import dev.kestrel.agent.guidance.GuidancePin
 import dev.kestrel.agent.guidance.GuidancePort
+import dev.kestrel.agent.guidance.MemoryAuthor
+import dev.kestrel.agent.guidance.MemoryChange
+import dev.kestrel.agent.guidance.MemoryCheck
 import dev.kestrel.agent.guidance.NoGuidance
 import dev.kestrel.agent.port.MemoryStore
 import dev.kestrel.agent.testing.FakeApps
@@ -281,22 +284,36 @@ class RoundCustomizationsTest {
         assertSame(owner.memory, memory)
     }
 
-    // Spec 22.9.1: Kestrel's own "remember" and "forget" write the memory of the context that their input names, and "save
-    // that as" the memory of the saved goal's context; a session that is not open names none, so that such a request never
-    // falls back to the owner's memory.
+    // Spec 22.9.1 (plan 8E): Kestrel's own "remember" and "forget" write the memory of the context that their input names;
+    // a session that is not open names none, so that such a request never falls back to the owner's memory.
     @Test
-    fun aRequestsMemoryIsThatOfItsInputsContext() = runTest {
+    fun aRequestsMemoryWritesAreThoseOfItsInputsContext() = runTest {
         val customizations = customizations()
         val named = mapOf(RoundCustomizations.OPTION to SESSION)
+        val writes = customizations.memoryWrites(emptyMap())!!
 
-        assertSame(owner.memory, customizations.memory(emptyMap()))
-        assertEquals(null, customizations.memory(named))
+        writes.apply(writes.check(MemoryChange.Remember("gate", "blue")) as MemoryCheck.Ready, MemoryAuthor.KESTREL)
+
+        assertEquals(1, ownerStore.memory().single().entries.size)
+        assertNull(customizations.memoryWrites(named))
         assertSame(owner, customizations.space(CustomizationContext.Owner))
         assertEquals(null, customizations.space(session))
         customizations.evaluations = EvaluationSpaces { id -> sessionSpace.takeIf { id == SESSION } }
-        assertSame(sessionSpace.memory, customizations.memory(named))
         assertSame(sessionSpace, customizations.space(session))
-        assertEquals(null, customizations.memory(mapOf(RoundCustomizations.OPTION to "../owner")))
+        assertNull(customizations.memoryWrites(mapOf(RoundCustomizations.OPTION to "../owner")))
+    }
+
+    // Spec 22.9.1 (plan 8E): Kestrel's own memory requests write the store of their input's context only.
+    @Test
+    fun theMemoryWritesOfASessionChangeOnlyTheSessionsStore() = runTest {
+        val customizations = customizations().apply { evaluations = EvaluationSpaces { id -> sessionSpace.takeIf { id == SESSION } } }
+        val writes = customizations.memoryWrites(mapOf(RoundCustomizations.OPTION to SESSION))!!
+        val ready = writes.check(MemoryChange.Remember("gate", "blue")) as MemoryCheck.Ready
+        writes.apply(ready, MemoryAuthor.KESTREL)
+
+        assertEquals(1, sessionStore.memory().single().entries.size)
+        assertTrue(ownerStore.memory().isEmpty())
+        assertNull(customizations.memoryWrites(mapOf(RoundCustomizations.OPTION to "nosuchsession0000")))
     }
 
     // Spec 22.5.2: the store lets go of a revision only when its command ends, in the pin's own context.
@@ -338,7 +355,7 @@ class RoundCustomizationsTest {
         // A round's setup with fake ports but [memory] and [guidance], as the environment would give it.
         fun ready(context: CustomizationContext, memory: MemoryStore, pin: GuidancePin?, guidance: GuidancePort?) = RoundSetup.Ready(
             AgentPorts(FakeScreen(null), FakeEyes(), FakeData(), FakeOwner(), ScriptedModel(emptyList()), FakeApps(), memory, FakeLog(), FakeClock(), NoGoal, NoHistory, guidance ?: NoGuidance),
-            AgentSettings(datamarking = false), "task-1-0a1b2c3d", emptySet(), emptyFlow(), offersRoutines = false, context = context, pin = pin,
+            AgentSettings(datamarking = false), "task-1-0a1b2c3d", emptySet(), emptyFlow(), asksAfterReport = false, context = context, pin = pin,
         ) {}
 
         const val SESSION = "0123456789abcdef"

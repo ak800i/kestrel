@@ -36,6 +36,7 @@ import kotlinx.serialization.Serializable
  * - a message that Kestrel added: its kind ([message]) and the step after which it went ([afterStep]);
  * - the owner's instructions (plan 8C): the files that a run's input used, and those that arrived during a run after the
  *   step [afterStep], by their paths and revisions ([references]), which the screen lists and opens;
+ * - a turn's suggestions (plan 8E): their ids ([suggestions]);
  * - a run's end: [end], whether it [handedToAgent], and its totals of [requests] and [steps];
  * - time and cost: [millis] (a response's latency, an action's time, or a run's working time, which the turn's footer shows), [credits], [usd], whether the cost was
  *   [costEstimated], and the tokens in, out and cached, and whether they were [tokensEstimated];
@@ -94,16 +95,19 @@ data class TurnSummary(
     val tools: List<String> = emptyList(),
     val models: List<String> = emptyList(),
     val references: List<GuidanceReference> = emptyList(),
+    /** A turn's suggestions by their ids (plan 8E). */
+    val suggestions: List<String> = emptyList(),
 ) {
     override fun toString(): String =
         "TurnSummary(ownerLine=$ownerLine, kestrelLine=$kestrelLine, runKind=$runKind, cause=$cause, status=$status, " +
             "decision=$decision, failure=$failure, message=$message, text=${text?.length}, end=$end, cut=$cut, choice=$choice, " +
-            "tools=${tools.size}, models=${models.size}, references=${references.size})"
+            "tools=${tools.size}, models=${models.size}, references=${references.size}, suggestions=${suggestions.size})"
 
     companion object {
         fun of(event: TranscriptEvent, cut: Int): TurnSummary = when (event) {
             is TranscriptEvent.OwnerLine -> TurnSummary(ownerLine = event.line, channel = event.channel, text = short(event.text), cut = cut)
             is TranscriptEvent.KestrelLine -> TurnSummary(kestrelLine = event.line, text = short(event.text), cut = cut)
+            is TranscriptEvent.Suggested -> TurnSummary(suggestions = event.suggestions, cut = cut)
             is TranscriptEvent.Run -> of(event.event, cut)
         }
 

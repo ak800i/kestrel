@@ -6,6 +6,7 @@ import dev.kestrel.agent.goal.Checklist
 import dev.kestrel.agent.goal.ResumeCause
 import dev.kestrel.agent.goal.TraceEntry
 import dev.kestrel.agent.guidance.GuidancePin
+import dev.kestrel.agent.guidance.SuggestionRef
 import dev.kestrel.agent.port.ModelChoice
 import dev.kestrel.agent.port.OwnerPort
 import dev.kestrel.agent.port.PermissionEnd
@@ -1162,6 +1163,12 @@ class ConversationEngine(
         }
 
         override fun modelFellBack(choice: ModelChoice.Pinned) = post(ConversationEvent.ModelFellBack(conversation, choice))
+
+        override fun suggested(suggestions: List<SuggestionRef>) {
+            inbox.trySend(Message.Turn(conversation, record, TranscriptEvent.Suggested(suggestions.map { it.id }), done = null))
+        }
+
+        override fun replyChannel(): InputChannel = view.value.replyChannel
 
         // The round's report holds every ledger line of the round, also those that its traces missed (plan 7A); the record
         // takes them before the machine sees the end.

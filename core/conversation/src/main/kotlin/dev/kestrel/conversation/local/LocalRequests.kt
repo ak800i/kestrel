@@ -1,13 +1,14 @@
 package dev.kestrel.conversation.local
 
-import dev.kestrel.agent.memory.Fact
-import dev.kestrel.agent.memory.FactKind
+import dev.kestrel.agent.guidance.MemoryAuthor
+import dev.kestrel.agent.guidance.MemoryChange
+import dev.kestrel.agent.guidance.MemoryDialogue
+import dev.kestrel.agent.guidance.MemoryOutcome
+import dev.kestrel.agent.guidance.MemoryRefusal
+import dev.kestrel.agent.guidance.MemoryWrites
 import dev.kestrel.agent.observe.ScreenText
-import dev.kestrel.agent.port.Answer
 import dev.kestrel.agent.port.AnswerKind
-import dev.kestrel.agent.port.MemoryStore
 import dev.kestrel.agent.port.OwnerPort
-import dev.kestrel.commands.text.Normalizer
 import dev.kestrel.conversation.ConversationTexts
 import dev.kestrel.conversation.channel.Dialogue
 import dev.kestrel.conversation.channel.RequestQuestion
@@ -19,18 +20,18 @@ import dev.kestrel.conversation.store.HistorySearch
 import kotlinx.coroutines.CancellationException
 
 /**
- * The memory that a request of Kestrel's own reads and writes (main spec 22.9.1; plan 8C): that of its input's context,
- * which [of] resolves from the input's options; null when they name an evaluation session that is not open, so that such
- * a request changes nothing and never falls back to the owner's memory.
+ * The memory's writes that a request of Kestrel's own uses (main spec 22.9.1; plans 8C and 8E): those of its input's
+ * context, which [of] resolves from the input's options; null when they name an evaluation session that is not open, so
+ * that such a request changes nothing and never falls back to the owner's memory.
  */
 fun interface RequestMemory {
-    suspend fun of(options: Map<String, String>): MemoryStore?
+    suspend fun of(options: Map<String, String>): MemoryWrites?
 }
 
 /**
- * Kestrel's own requests, answered without a goal (design 5.2 of sub-project 7). "Remember", "forget" and "save that
- * as" ask through [OwnerPort] and change nothing without the owner's yes (design D22 and D23 of sub-project 5); "save
- * that as" is [routines], the goal runner's. "Delete history" (design 9.7) asks first and then deletes, through the
+ * Kestrel's own requests, answered without a goal (design 5.2 of sub-project 7). "Remember" and "forget" ask through
+ * [OwnerPort] by the memory tool's own dialogue and change nothing without the owner's yes (spec 22.5.5; plan 8E); "save
+ * that as" asks as design D23 of sub-project 5 says, and is [routines], the goal runner's. "Delete history" (design 9.7) asks first and then deletes, through the
  * store, the logs, every conversation and the index of past conversations in the archive's one transaction, and the
  * archive's key. "Continue the conversation about X" (design 9.6) finds the best closed conversation within retention,
  * asks whether to switch to it, and gives the switch after a yes; no or no answer changes nothing, and while the index
@@ -58,25 +59,27 @@ class LocalRequests(
         options: Map<String, String>,
         stored: suspend () -> Unit,
     ): LocalOutcome = when (request) {
-        is LocalRequest.Remember -> memory.of(options)?.let { remember(request, owner, it) } ?: LocalOutcome.Reply(ConversationTexts.SESSION_ENDED)
-        is LocalRequest.Forget -> memory.of(options)?.let { forget(request, owner, it) } ?: LocalOutcome.Reply(ConversationTexts.SESSION_ENDED)
+        is LocalRequest.Remember -> memory.of(options)?.let { changed(MemoryChange.Remember(request.key, request.value), owner, it, ConversationTexts.REMEMBERED, missing = null) }
+            ?: LocalOutcome.Reply(ConversationTexts.SESSION_ENDED)
+        is LocalRequest.Forget -> memory.of(options)?.let { changed(MemoryChange.Remove(request.key), owner, it, ConversationTexts.FORGOTTEN, ConversationTexts.noFact(request.key)) }
+            ?: LocalOutcome.Reply(ConversationTexts.SESSION_ENDED)
         is LocalRequest.SaveRoutine -> routines(request.name, owner)?.let { LocalOutcome.Reply(it) } ?: LocalOutcome.Quiet
         LocalRequest.DeleteHistory -> deleteHistory(dialogue, stored)
         is LocalRequest.ContinuePast -> continuePast(request.topic, dialogue, stored)
     }
 
-    private suspend fun remember(request: LocalRequest.Remember, owner: OwnerPort, memory: MemoryStore): LocalOutcome {
-        if (owner.ask(ConversationTexts.remember(request.key, request.value), AnswerKind.YES_NO) != Answer.Yes) return LocalOutcome.Reply(ConversationTexts.NOTHING_CHANGED)
-        memory.saveFact(Fact(request.key, request.value, FactKind.FACT, clock.wallMillis()))
-        return LocalOutcome.Reply(ConversationTexts.REMEMBERED)
-    }
-
-    private suspend fun forget(request: LocalRequest.Forget, owner: OwnerPort, memory: MemoryStore): LocalOutcome {
-        val wanted = Normalizer.normalize(request.key)
-        val fact = memory.facts().firstOrNull { Normalizer.normalize(it.key) == wanted } ?: return LocalOutcome.Reply(ConversationTexts.noFact(request.key))
-        if (owner.ask(ConversationTexts.forget(fact.key), AnswerKind.YES_NO) != Answer.Yes) return LocalOutcome.Reply(ConversationTexts.NOTHING_CHANGED)
-        memory.deleteFact(fact.key)
-        return LocalOutcome.Reply(ConversationTexts.FORGOTTEN)
+    // Spec 22.5.5: the memory tool's own dialogue (MemoryDialogue), through the owner's channel, Kestrel's own revision after his yes.
+    private suspend fun changed(change: MemoryChange, owner: OwnerPort, writes: MemoryWrites, done: String, missing: String?): LocalOutcome {
+        // The question goes whole (D44): the owner's yes authorizes exactly what he heard or read.
+        val outcome = MemoryDialogue.ask(writes, change, MemoryAuthor.KESTREL) { question -> owner.ask(question, AnswerKind.MEMORY) }
+        return LocalOutcome.Reply(
+            when (outcome) {
+                is MemoryOutcome.Written -> done
+                MemoryOutcome.Declined -> ConversationTexts.NOTHING_CHANGED
+                MemoryOutcome.Changed -> ConversationTexts.MEMORY_CHANGED
+                is MemoryOutcome.Refused -> missing?.takeIf { outcome.reason == MemoryRefusal.NO_SUCH_ENTRY } ?: ConversationTexts.memoryRefused(outcome.reason)
+            },
+        )
     }
 
     private suspend fun deleteHistory(dialogue: Dialogue, stored: suspend () -> Unit): LocalOutcome {
