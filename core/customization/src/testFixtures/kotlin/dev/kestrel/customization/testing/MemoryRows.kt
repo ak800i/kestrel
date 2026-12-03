@@ -90,7 +90,10 @@ class MemoryRows : CustomizationRows {
             state.notes = value
         }
 
-    /** The domains whose old key cannot be read (`facts`, `route-notes`), as a damaged settings row is. */
+    /**
+     * The settings that cannot be read, as a damaged settings row is: a domain's old key by its word (`facts`,
+     * `route-notes`), and the conversion's markers by [MARKERS].
+     */
     var legacyUnreadable: Set<String> = emptySet()
 
     /** The conversion's markers. */
@@ -190,7 +193,7 @@ class MemoryRows : CustomizationRows {
             else -> LegacyRead.Value(value)
         }
 
-        override fun converted(): LegacyRead<List<ConvertedDomain>> = LegacyRead.Value(s.converted)
+        override fun converted(): LegacyRead<List<ConvertedDomain>> = if (MARKERS in legacyUnreadable) LegacyRead.Unreadable else LegacyRead.Value(s.converted)
 
         override fun markConverted(domain: ConvertedDomain) {
             step("markConverted")
@@ -213,4 +216,9 @@ class MemoryRows : CustomizationRows {
     }
 
     override fun toString(): String = "MemoryRows(size=$size, erased=$erased)"
+
+    companion object {
+        /** [legacyUnreadable]'s word for the conversion's markers. */
+        const val MARKERS = "markers"
+    }
 }

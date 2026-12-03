@@ -21,18 +21,22 @@ import dev.kestrel.customization.format.ValuesRead
 sealed interface MemoryRead {
     /**
      * A file that Kestrel uses: its [name] (the front matter's, or the file's), its [description], which is only shown,
-     * where it [applies] (always without `applyTo`), its [entries] in order, how many entry lines it could not read
-     * ([unreadable]) or left out as longer than an entry may be ([tooLong]), and the front matter's other keys.
+     * where it [applies] (always without `applyTo`), its decoded [text] and its entry [lines] by their index, from which
+     * its [entries] in order, how many entry lines it could not read ([unreadable]) and how many it left out as longer
+     * than an entry may be ([tooLong]) follow, and the front matter's other keys.
      */
     data class Used(
         val name: String,
         val description: String?,
         val applies: Applies,
-        val entries: List<MemoryEntry>,
-        val unreadable: Int,
-        val tooLong: Int,
+        val text: String,
+        val lines: List<EntryLine>,
         val unknownKeys: List<String>,
     ) : MemoryRead {
+        val entries: List<MemoryEntry> get() = lines.mapNotNull { it.entry }
+        val unreadable: Int get() = lines.count { it.problem == EntryProblem.UNREADABLE }
+        val tooLong: Int get() = lines.count { it.problem == EntryProblem.TOO_LONG }
+
         override fun toString(): String = "Used(applies=$applies, entries=${entries.size}, unreadable=$unreadable, tooLong=$tooLong)"
     }
 
@@ -46,7 +50,7 @@ enum class EntryProblem(val wire: String) {
 }
 
 /** One entry line of a memory file's text: its [index] among the text's lines, and its [entry] or its [problem]. */
-class EntryLine(val index: Int, val entry: MemoryEntry?, val problem: EntryProblem?) {
+data class EntryLine(val index: Int, val entry: MemoryEntry?, val problem: EntryProblem?) {
     override fun toString(): String = "EntryLine(index=$index, entry=$entry, problem=$problem)"
 }
 
@@ -89,14 +93,12 @@ object MemoryFormat {
                 is ScopeRead.Unreadable -> return MemoryRead.NotUsed(NotUsedReason.Scope(scopes.scope))
             }
         }
-        val lines = entryLines(text)
         return MemoryRead.Used(
             name = name.value?.trim()?.takeIf { it.isNotEmpty() } ?: fileName,
             description = description.value?.trim()?.takeIf { it.isNotEmpty() },
             applies = applies,
-            entries = lines.mapNotNull { it.entry },
-            unreadable = lines.count { it.problem == EntryProblem.UNREADABLE },
-            tooLong = lines.count { it.problem == EntryProblem.TOO_LONG },
+            text = text,
+            lines = entryLines(text),
             unknownKeys = fields.keys.filter { it !in KNOWN },
         )
     }

@@ -50,9 +50,10 @@ import java.io.File
  *   the owner's scan; `removed=<entries> left=<tokens>`. The series calls it at its start and its end, also after a failure.
  * - `do=routine-match --es text <request> [--es session s]`: whether the request matches a routine of the owner's
  *   memory, or with a session of the session's; `match=yes|no`.
- * - `do=conversion-state [--es session s]`: the conversion's markers, what it read, what the store holds and what the old
- *   keys still hold, by counts, read strictly (plan 8E); it changes nothing ([OwnerDiagnostics]). Task 11 of plan 8E adds
- *   the session's form; `converted=<domains|none|unreadable> read=<8 counts> store=<4 counts> legacy=<facts,aliases,notes>`.
+ * - `do=conversion-state`: the owner's conversion's markers, what it read, what the store holds and what the old keys
+ *   still hold, by counts, read strictly (plan 8E); it changes nothing ([OwnerDiagnostics]). It refuses a session until
+ *   Task 11 of plan 8E adds the session's form;
+ *   `converted=<domains|none|unreadable> read=<8 counts> store=<4 counts> legacy=<facts,aliases,notes>`.
  * Plan 8D, the session's disposable folder ([SessionFolder]), each with `--es session s`, unless it says otherwise:
  * - `do=folder-pick`: records the pick's request at `Documents/KestrelEval/<session>`, which the series made, and answers
  *   `picking=yes request=<request> generation=<16 hex>`; adb's shell then starts [PickerActivity] with `--es request` and
@@ -91,7 +92,10 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
             Eval.OWNER_LEASE -> "renewed=${if (OwnerCanaries.renew(RequestScans.owner, token(extras), System.currentTimeMillis())) "yes" else "no"}"
             Eval.CLEAR_CANARIES -> "removed=${OwnerCanaries.clear(graph.memory, RequestScans.owner)} left=${ownersCanaries()}"
             Eval.ROUTINE_MATCH -> routineMatch(extras)
-            Eval.CONVERSION_STATE -> OwnerDiagnostics.conversionState(graph.customizations, graph.settings)
+            Eval.CONVERSION_STATE -> {
+                if (extras.containsKey(EXTRA_SESSION)) throw HookError("conversion-state takes no session until plan 8E's Task 11")
+                OwnerDiagnostics.conversionState(graph.customizations, graph.settings)
+            }
             Eval.FOLDER_PICK -> folder(session(extras)).pick().let { "picking=yes request=${it.request} generation=${it.generation}" }
             Eval.FOLDER_STATE -> folder(session(extras)).let { CustomizationHookAnswers.folderState(it.pickState(), it.sync.state()) }
             Eval.SYNC -> folder(session(extras)).sync.sync().let { "state=${CustomizationHookAnswers.word(it.state)} staged=${it.staged} written=${it.written} failed=${it.failed} left=${it.left}" }

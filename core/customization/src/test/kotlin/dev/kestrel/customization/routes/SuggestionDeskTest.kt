@@ -122,6 +122,51 @@ class SuggestionDeskTest {
         assertNull(desk.edit(id))
     }
 
+    // Review of Task 5: an accepted route whose version holds parentheses and a comma is a route of the file, never offered again.
+    @Test
+    fun anAcceptedRouteWhoseVersionHoldsParenthesesIsNeverSuggestedAgain() = runTest {
+        val versioned = RouteDraft(TELEGRAM, "Telegram", chats.path, "24.05.13 (190400-1), beta", "en-US")
+        desk.proposeRoutes(listOf(versioned))
+        desk.answer(desk.proposeRoutes(listOf(versioned)).single().id, SuggestionAnswer.ACCEPT)
+
+        assertTrue(file()!!.endsWith("- ${chats.path} (version 24.05.13 (190400-1), beta, en-US)\n"))
+        assertEquals(emptyList<Any>(), desk.proposeRoutes(listOf(versioned)))
+        assertEquals(emptyList<Any>(), desk.proposeRoutes(listOf(versioned)))
+        assertEquals(emptyList<Any>(), desk.pending())
+    }
+
+    // Review of Task 5: a route that the owner wrote into the file while its suggestion waited is accepted without a second line.
+    @Test
+    fun acceptOfARouteThatTheOwnerAddedMeanwhileAddsNoSecondLine() = runTest {
+        desk.proposeRoutes(listOf(chats))
+        val id = desk.proposeRoutes(listOf(chats)).single().id
+        val own = "---\napplyTo: 'app:$TELEGRAM'\n---\n## Routes\n- ${chats.path}\n"
+        store.save(OwnEdit(null, RouteLines.path(TELEGRAM), own, null))
+
+        assertEquals(SuggestionOutcome.Accepted(RouteLines.path(TELEGRAM)), desk.answer(id, SuggestionAnswer.ACCEPT))
+
+        assertEquals(own, file())
+        assertEquals(emptyMap<String, Any>(), store.reading { read -> EntryRows.of(read.tables) })
+        assertEquals(emptyList<Any>(), desk.pending())
+    }
+
+    // Review of Task 5: Undo of an accepted line takes its usage with it, so that a new acceptance has one row.
+    @Test
+    fun undoOfAnAcceptedLineTakesItsUsageWithIt() = runTest {
+        store.save(OwnEdit(null, RouteLines.path(TELEGRAM), "---\napplyTo: 'app:$TELEGRAM'\n---\nUse Saved Messages.\n", null))
+        desk.proposeRoutes(listOf(chats))
+        desk.answer(desk.proposeRoutes(listOf(chats)).single().id, SuggestionAnswer.ACCEPT)
+        assertEquals(1, store.reading { read -> EntryRows.of(read.tables) }.size)
+        val item = store.view().items.single()
+
+        store.undo(item.id, item.approved!!)
+
+        assertEquals(emptyMap<String, Any>(), store.reading { read -> EntryRows.of(read.tables) })
+        desk.proposeRoutes(listOf(chats))
+        desk.answer(desk.proposeRoutes(listOf(chats)).single().id, SuggestionAnswer.ACCEPT)
+        assertEquals(1, store.reading { read -> EntryRows.of(read.tables) }.size)
+    }
+
     // Section 11.9: at most 20 first proposals per app, the oldest going.
     @Test
     fun atMostTwentyFirstProposalsPerAppTheOldestGoing() = runTest {

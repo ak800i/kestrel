@@ -100,7 +100,7 @@ class FolderOperations internal constructor(
     private val gate: WriteGate,
 ) {
     suspend fun snapshot(folder: String): FolderSnapshot = rows.read { tables ->
-        val read = Decoded(tables)
+        val read = Decoded(tables, clock())
         val items = read.active().map { item ->
             val approved = item.approved?.let(read::revision)
             val record = item.folder?.takeIf { it.folder == folder }
@@ -119,7 +119,7 @@ class FolderOperations internal constructor(
      * every sync and the folder's status read, leaves them out (Task 6's review, I1). It reads the candidates once.
      */
     suspend fun held(): Map<String, Set<String>> = rows.read { tables ->
-        val read = Decoded(tables)
+        val read = Decoded(tables, clock())
         val candidates = read.candidates()
         read.active().associate { it.id to read.held(it, candidates) }
     }
@@ -130,7 +130,7 @@ class FolderOperations internal constructor(
      * same path, or an ignored version. A deletion is staged once, and only for an active item that still has [Deleted.path].
      */
     suspend fun apply(folder: String, findings: List<FolderFinding>, documents: List<DocumentChange>): FolderStaged = rows.write { tables ->
-        val read = Decoded(tables)
+        val read = Decoded(tables, clock())
         documents.forEach { record(read, tables, folder, it) }
         val pending = read.candidates().map { it.path to it.fingerprint }.toMutableSet()
         var staged = 0
@@ -149,7 +149,7 @@ class FolderOperations internal constructor(
      * item [item]'s approved revision and no other document of the item is outstanding. False when either changed.
      */
     suspend fun startWrite(folder: String, item: String, revision: String, fingerprint: String, target: PublishTarget): Boolean = rows.write { tables ->
-        val read = Decoded(tables)
+        val read = Decoded(tables, clock())
         val found = read.item(item)?.takeIf { it.state == ItemState.ACTIVE && it.approved == revision } ?: return@write false
         val record = found.folder?.takeIf { it.folder == folder } ?: ItemFolder(folder)
         if (record.document != null) return@write false
@@ -166,7 +166,7 @@ class FolderOperations internal constructor(
      * because the name was taken meanwhile, stays the item's outstanding document by its id ([settled]).
      */
     suspend fun written(folder: String, item: String) = rows.write { tables ->
-        val read = Decoded(tables)
+        val read = Decoded(tables, clock())
         val found = read.item(item) ?: return@write
         val record = found.folder?.takeIf { it.folder == folder } ?: return@write
         val document = record.document ?: return@write
@@ -178,7 +178,7 @@ class FolderOperations internal constructor(
      * the read-back found, if any, are staged as an incomplete copy, in one transaction.
      */
     suspend fun abandoned(folder: String, item: String, incomplete: FolderFinding.Changed?) = rows.write { tables ->
-        val read = Decoded(tables)
+        val read = Decoded(tables, clock())
         record(read, tables, folder, DocumentChange.Abandoned(item))
         incomplete?.let { stage(read, tables, folder, it, read.candidates().map { c -> c.path to c.fingerprint }.toMutableSet()) }
     }
@@ -188,12 +188,12 @@ class FolderOperations internal constructor(
      * ignored version of its path, so that the next scan offers none of the files that were in the folder.
      */
     suspend fun ignoreFiles(byPath: Map<String, Set<String>>) = rows.write { tables ->
-        val read = Decoded(tables)
+        val read = Decoded(tables, clock())
         for ((path, fingerprints) in byPath) fingerprints.forEach { read.ignore(read.activeAt(path), path, it) }
     }
 
     private suspend fun changeDocument(folder: String, item: String, change: (PublishedDocument) -> PublishedDocument) = rows.write { tables ->
-        val read = Decoded(tables)
+        val read = Decoded(tables, clock())
         val found = read.item(item) ?: return@write
         val record = found.folder?.takeIf { it.folder == folder } ?: return@write
         val document = record.document ?: return@write

@@ -53,4 +53,18 @@ class RouteLinesTest {
         assertEquals("- tap  \"A\" (version 1)", RouteLines.lineOf(text, "tap \"A\""))
         assertEquals(null, RouteLines.lineOf(text, "tap \"C\""))
     }
+
+    // Review of Task 5: Android's version names hold parentheses and commas, and a label may hold " ("; the line's tail
+    // starts after the path's last step, so every line that Kestrel writes reads back as its route.
+    @Test
+    fun aLineReadsBackAsItsRouteWhateverItsVersionHolds() {
+        val labelled = "open \"Settings (beta)\" → back → tap \"Done\""
+        for ((route, version) in listOf(path to "24.05.13 (190400-1)", path to "2.0, beta", labelled to "1 (2), 3")) {
+            val line = RouteLines.line(route, version, "en-US")
+            val text = RouteLines.withRoute(null, "x", line)
+
+            assertEquals(setOf(route), RouteLines.routes(text))
+            assertEquals(line, RouteLines.lineOf(text, route))
+        }
+    }
 }

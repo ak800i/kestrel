@@ -13,11 +13,9 @@ import dev.kestrel.customization.gate.WriteGate
  * plan 8D's record of the item's folder stays, and its privacy is [Privacy]'s rule. The callers check their own rules
  * first (the compare and set, the item's kind, the path, the always-on budget); [put]'s check of the kind is an invariant.
  */
-internal class StoreWrite(val tables: CustomizationTables, private val clock: () -> Long, private val newId: () -> String, private val gate: WriteGate) {
-    val read = Decoded(tables)
-
-    /** The time of this transaction, by the store's clock. */
-    val now: Long = clock()
+internal class StoreWrite(val tables: CustomizationTables, clock: () -> Long, private val newId: () -> String, private val gate: WriteGate) {
+    /** This transaction's decoded rows, at its one time by the store's clock ([Decoded.now]). */
+    val read = Decoded(tables, clock())
 
     /** A new random id, by the store's rule. */
     fun newId(): String = newId.invoke()
@@ -59,8 +57,7 @@ internal class StoreWrite(val tables: CustomizationTables, private val clock: ()
     fun undone(item: Item, previous: Revision): ChangeResult.Done {
         val private = previous.private || approvedOf(item)?.private == true || !gate.check(previous.path, previous.content).passes
         if (private != previous.private) return put(item, previous.path, previous.content, previous.fingerprint, previous.origin, private, keepPrevious = false)
-        move(item, previous.path)
-        tables.putItem(read.itemRow(read.item(item.id) ?: item, path = previous.path, approved = previous.id, previous = null, changed = clock()))
+        approve(item, previous.path, previous.id, null, previous.content)
         return ChangeResult.Done(item.id, previous.id)
     }
 
@@ -77,14 +74,19 @@ internal class StoreWrite(val tables: CustomizationTables, private val clock: ()
         require(item == null || item.kind == kind) { "An item keeps its kind" }
         val itemId = item?.id ?: newId()
         val revision = newId()
-        val current = item ?: Item(itemId, kind, ItemState.ACTIVE, now, path, null, null).also { tables.putItem(read.itemRow(it)) }
-        move(current, path)
-        tables.putRevision(RevisionRow(revision, itemId, now, RowCodec.revisionPayload(bytes, fingerprint, origin, private, current.approved, path)))
-        val previous = if (keepPrevious) current.approved else null
-        tables.putItem(read.itemRow(read.item(itemId) ?: current, path = path, approved = revision, previous = previous, changed = now))
-        // The lines' usage follows the lines that the new revision still holds (plan 8E).
-        EntryRows.carry(tables, itemId, (TextFile.read(bytes) as? TextRead.Text)?.text)
+        val current = item ?: Item(itemId, kind, ItemState.ACTIVE, read.now, path, null, null).also { tables.putItem(read.itemRow(it)) }
+        tables.putRevision(RevisionRow(revision, itemId, read.now, RowCodec.revisionPayload(bytes, fingerprint, origin, private, current.approved, path)))
+        approve(current, path, revision, if (keepPrevious) current.approved else null, bytes)
         return ChangeResult.Done(itemId, revision)
+    }
+
+    // The one step of a revision that becomes approved, a new one ([put]) or an undone one ([undone]): [item] takes [path]
+    // ([move]), its row names [approved] and [previous], and the lines' usage follows the lines that [bytes] still hold
+    // (plan 8E), so that no usage row outlives its line.
+    private fun approve(item: Item, path: String, approved: String, previous: String?, bytes: ByteArray) {
+        move(item, path)
+        tables.putItem(read.itemRow(read.item(item.id) ?: item, path = path, approved = approved, previous = previous, changed = read.now))
+        EntryRows.carry(tables, item.id, (TextFile.read(bytes) as? TextRead.Text)?.text)
     }
 
     // [item] has [path] now: an item that moves leaves its old path by the store's one rule (plan 8D), and takes the new one.

@@ -1,6 +1,7 @@
 package dev.kestrel.customization.routes
 
 import dev.kestrel.agent.memory.RoutePath
+import dev.kestrel.agent.memory.RouteStep
 
 /**
  * The one rule of a route's line (spec 22.5.7; plan 8E): `- <path> (version <version>, <language>)` under the heading
@@ -10,14 +11,20 @@ import dev.kestrel.agent.memory.RoutePath
 object RouteLines {
     const val HEADING = "## Routes"
     private const val ITEM = "- "
-    private val TAIL = Regex("""\s+\((?:version [^,()]+)?(?:, )?(?:[A-Za-z0-9-]+)?\)$""")
+    private const val TAIL_START = " ("
+    private const val TAIL_END = ")"
 
     fun path(packageName: String): String = "instructions/apps/$packageName.instructions.md"
 
-    /** A route's line: [path], and its [version] and [language] in parentheses, each left out when it is missing. */
+    /**
+     * A route's line: [path], in its one written form, and its [version] and [language] in parentheses, each left out
+     * when it is missing. The version is written as it is, parentheses and commas included, because [routes] finds the
+     * tail by the path's structure ([split]), never by what the tail holds.
+     */
     fun line(path: String, version: String?, language: String?): String {
+        require(RoutePath.parse(path)?.let(RoutePath::format) == path) { "A route's line holds a path in its one written form" }
         val tail = listOfNotNull(version?.let { "version $it" }, language).joinToString(", ")
-        return ITEM + path + if (tail.isEmpty()) "" else " ($tail)"
+        return ITEM + path + if (tail.isEmpty()) "" else TAIL_START + tail + TAIL_END
     }
 
     /** [text] with [line] after the last line under "Routes"; the app's new file for a null [text]. */
@@ -55,6 +62,20 @@ object RouteLines {
         val heading = lines.indexOfFirst { it.trim() == HEADING }
         if (heading < 0) return emptyList()
         return lines.drop(heading + 1).takeWhile { !it.startsWith("#") }.filter { it.startsWith(ITEM) }
-            .mapNotNull { line -> RoutePath.parse(line.removePrefix(ITEM).replace(TAIL, ""))?.let { line to RoutePath.format(it) } }
+            .mapNotNull { line -> split(line.removePrefix(ITEM))?.let { line to RoutePath.format(it) } }
+    }
+
+    // The one reading of a line's content, the inverse of [line]: its route's steps, followed by nothing or by a tail in
+    // parentheses. A step ends with a quote or is `back`, and a label holds no quote, so the tail starts at the first " ("
+    // whose text before it is a whole path; the tail may hold anything, as a version name does.
+    private fun split(content: String): List<RouteStep>? {
+        RoutePath.parse(content)?.let { return it }
+        if (!content.endsWith(TAIL_END)) return null
+        var start = content.indexOf(TAIL_START)
+        while (start >= 0) {
+            RoutePath.parse(content.substring(0, start))?.let { return it }
+            start = content.indexOf(TAIL_START, start + 1)
+        }
+        return null
     }
 }

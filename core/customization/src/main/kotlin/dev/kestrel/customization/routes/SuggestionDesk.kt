@@ -39,7 +39,7 @@ class SuggestionEdit(val item: String?, val path: String, val base: String?, val
 class SuggestionDesk(private val store: CustomizationStore) : Learning {
     override suspend fun proposeRoutes(drafts: List<RouteDraft>): List<SuggestionRef> = store.writing { write ->
         val proposals = proposals(write.read).toMutableList()
-        val suggestions = live(write).toMutableList()
+        val suggestions = live(write.read).toMutableList()
         val rejected = rejected(write.read)
         val made = mutableListOf<SuggestionRef>()
         for (draft in drafts.distinctBy { it.packageName to it.path }) {
@@ -51,13 +51,13 @@ class SuggestionDesk(private val store: CustomizationStore) : Learning {
             if (earlier >= 0) {
                 val first = proposals.removeAt(earlier)
                 val suggestion = RowCodec.Suggestion(
-                    write.newId(), SuggestionKind.ROUTE.wire, draft.packageName, draft.appLabel, path, draft.version, draft.language, write.now,
+                    write.newId(), SuggestionKind.ROUTE.wire, draft.packageName, draft.appLabel, path, draft.version, draft.language, write.read.now,
                     proposals = first.proposals + 1, strikes = first.strikes,
                 )
                 suggestions += suggestion
                 made += ref(suggestion)
             } else {
-                proposals += RowCodec.RouteProposal(draft.packageName, draft.appLabel, path, draft.version, draft.language, write.now)
+                proposals += RowCodec.RouteProposal(draft.packageName, draft.appLabel, path, draft.version, draft.language, write.read.now)
                 val ofApp = proposals.filter { it.packageName == draft.packageName }
                 if (ofApp.size > MAX_PROPOSALS_PER_APP) proposals.remove(ofApp.minBy { it.created })
             }
@@ -68,7 +68,7 @@ class SuggestionDesk(private val store: CustomizationStore) : Learning {
     }
 
     override suspend fun answer(id: String, answer: SuggestionAnswer): SuggestionOutcome = store.writing { write ->
-        val suggestions = live(write).toMutableList()
+        val suggestions = live(write.read).toMutableList()
         val suggestion = suggestions.firstOrNull { it.id == id } ?: return@writing SuggestionOutcome.Gone.also { keepSuggestions(write, suggestions) }
         suggestions.remove(suggestion)
         keepSuggestions(write, suggestions)
@@ -84,12 +84,12 @@ class SuggestionDesk(private val store: CustomizationStore) : Learning {
 
     /** The suggestions that wait now, oldest first, for the Review tab. */
     suspend fun pending(): List<SuggestionRef> = store.reading { read ->
-        suggestions(read).filter { it.created + LIFETIME_MILLIS >= clockOf(read) }.sortedBy { it.created }.map(::ref)
+        live(read).sortedBy { it.created }.map(::ref)
     }
 
     /** "Edit" (spec 22.8.1): takes suggestion [id] and gives the app's file with its line, for Kestrel's editor; null when it is gone. */
     suspend fun edit(id: String): SuggestionEdit? = store.writing { write ->
-        val suggestions = live(write).toMutableList()
+        val suggestions = live(write.read).toMutableList()
         val suggestion = suggestions.firstOrNull { it.id == id } ?: return@writing null
         suggestions.remove(suggestion)
         keepSuggestions(write, suggestions)
@@ -103,6 +103,9 @@ class SuggestionDesk(private val store: CustomizationStore) : Learning {
         val path = RouteLines.path(suggestion.packageName)
         val item = write.read.activeAt(path)
         val current = if (item == null) null else textOf(write.read, path) ?: return SuggestionOutcome.Gone
+        // The owner may have written the route into the file while it waited: the file holds it, which is what Accept
+        // asks, so the suggestion is used up as accepted, and no second line and no learned usage are added.
+        if (current != null && suggestion.path in RouteLines.routes(current)) return SuggestionOutcome.Accepted(path)
         val line = line(suggestion)
         val bytes = RouteLines.withRoute(current, suggestion.packageName, line).encodeToByteArray()
         // Plan 8E: a new app file that a suggestion makes is private; an existing one keeps its own privacy (the store's one rule).
@@ -129,7 +132,7 @@ class SuggestionDesk(private val store: CustomizationStore) : Learning {
     private fun rejected(read: Decoded) = read.tables.usage(UsageIds.REJECTED)?.payload?.let(RowCodec::rejected)?.rejected.orEmpty().toSet()
 
     // The suggestions that have not passed their 7 days at this transaction's time.
-    private fun live(write: StoreWrite) = suggestions(write.read).filter { it.created + LIFETIME_MILLIS >= write.now }
+    private fun live(read: Decoded) = suggestions(read).filter { it.created + LIFETIME_MILLIS >= read.now }
 
     private fun keepProposals(write: StoreWrite, proposals: List<RowCodec.RouteProposal>) {
         if (proposals.isEmpty()) write.tables.deleteUsage(UsageIds.ROUTE_PROPOSALS)
@@ -141,8 +144,6 @@ class SuggestionDesk(private val store: CustomizationStore) : Learning {
         else write.tables.putUsage(UsageRow(UsageIds.SUGGESTIONS, RowCodec.suggestionsPayload(RowCodec.Suggestions(suggestions))))
     }
 
-    // A read transaction's time is the store's clock too.
-    private fun clockOf(read: Decoded): Long = read.now
 
     override fun toString(): String = "SuggestionDesk"
 

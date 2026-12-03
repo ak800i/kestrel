@@ -5,8 +5,6 @@ import dev.kestrel.agent.guidance.MemoryEntry
 import dev.kestrel.agent.guidance.MemoryFile
 import dev.kestrel.customization.format.Layout
 import dev.kestrel.customization.format.PathCheck
-import dev.kestrel.customization.format.TextFile
-import dev.kestrel.customization.format.TextRead
 import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.customization.store.Decoded
 import dev.kestrel.customization.store.Item
@@ -67,8 +65,7 @@ object MemoryFiles {
         }
         if (Layout.check(path) !is PathCheck.Memory) return null
         val read = MemoryFormat.read(path, revision.content) as? MemoryRead.Used ?: return null
-        val text = (TextFile.read(revision.content) as? TextRead.Text)?.text ?: return null
-        val entries = MemoryFormat.entryLines(text).mapNotNull { line -> line.entry?.let { IndexedEntry(line.index, it) } }
-        return MemoryRevision(path, revision, read.name, read.applies, entries, text = text, facts = null)
+        val entries = read.lines.mapNotNull { line -> line.entry?.let { IndexedEntry(line.index, it) } }
+        return MemoryRevision(path, revision, read.name, read.applies, entries, text = read.text, facts = null)
     }
 }

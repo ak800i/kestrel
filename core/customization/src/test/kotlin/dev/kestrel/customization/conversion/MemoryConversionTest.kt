@@ -176,6 +176,24 @@ class MemoryConversionTest {
         assertTrue(store.memory().isEmpty())
     }
 
+    // Review of Task 6: markers that cannot be read tell no domain whether it was converted, so neither converts, both
+    // keys stay and the store stays empty.
+    @Test
+    fun unreadableMarkersConvertNothingAndKeepBothKeys() = runTest {
+        rows.legacyFacts = listOf(LegacyFact("a", "b"))
+        rows.legacyNotes = mapOf(telegram to listOf(note("tap \"Chats\"", proposals = 2)))
+        rows.legacyUnreadable = setOf(MemoryRows.MARKERS)
+
+        val report = conversion.run()
+
+        assertEquals(listOf(Domains.FACTS, Domains.ROUTE_NOTES), report.unreadable)
+        assertEquals(emptyList<ConvertedDomain>(), report.converted)
+        assertEquals(listOf(LegacyFact("a", "b")), rows.legacyFacts)
+        assertEquals(1, rows.legacyNotes!!.size)
+        assertEquals(emptyList<ConvertedDomain>(), rows.converted)
+        assertEquals(0, rows.size)
+    }
+
     // Spec 22.5.6: a second start after a conversion changes nothing.
     @Test
     fun aSecondRunChangesNothing() = runTest {

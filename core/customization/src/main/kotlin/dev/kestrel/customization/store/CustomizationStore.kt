@@ -42,7 +42,7 @@ class CustomizationStore(
     val folder: FolderOperations = FolderOperations(rows, clock, newId, gate)
 
     suspend fun view(): StoreView = rows.read { tables ->
-        val read = Decoded(tables)
+        val read = Decoded(tables, clock())
         val items = read.active().map { item ->
             val approved = item.approved?.let(read::revision)
             ItemSummary(
@@ -58,7 +58,7 @@ class CustomizationStore(
     suspend fun itemOfRevision(revision: String): String? = rows.read { tables -> tables.revision(revision)?.item }
 
     suspend fun itemDetail(id: String): ItemDetail? = rows.read { tables ->
-        val read = Decoded(tables)
+        val read = Decoded(tables, clock())
         val item = read.item(id)?.takeIf { it.state == ItemState.ACTIVE } ?: return@read null
         val approved = item.approved?.let(read::revision)
         ItemDetail(item, approved, item.previous?.let(read::revision), approved?.let { text(it.content) })
@@ -66,7 +66,7 @@ class CustomizationStore(
 
     /** What the review shows of candidate [id], against its item's approved revision now; null once it is no longer pending. */
     suspend fun review(id: String): CandidateReview? = rows.read { tables ->
-        val read = Decoded(tables)
+        val read = Decoded(tables, clock())
         val candidate = read.candidate(id) ?: return@read null
         val item = itemOf(read, candidate)
         val path = item?.path ?: candidate.path
@@ -93,7 +93,7 @@ class CustomizationStore(
      * gets the next number of the store's count of imports, also when an earlier import was dropped.
      */
     suspend fun stage(name: String, files: List<StagedFile>): StageResult = rows.write { tables ->
-        val read = Decoded(tables)
+        val read = Decoded(tables, clock())
         val number = read.importsSeen() + 1
         val importId = newId()
         val origin = Origin.Import(number, name)
@@ -134,7 +134,7 @@ class CustomizationStore(
     /** "Approve all" of import [importId] (spec 22.3.4): each candidate of [refs] that is still pending, by its own compare and set. */
     suspend fun approveAll(importId: String, refs: List<CandidateRef>): List<ChangeResult> = refs.map { ref ->
         rows.write { tables ->
-            val candidate = Decoded(tables).candidate(ref.id)
+            val candidate = Decoded(tables, clock()).candidate(ref.id)
             if (candidate == null || candidate.importId != importId) ChangeResult.Changed else approveIn(tables, ref)
         }
     }
@@ -144,7 +144,7 @@ class CustomizationStore(
      * its item, or for its path while no item has that path, and the candidate goes.
      */
     suspend fun ignore(ref: CandidateRef): Boolean = rows.write { tables ->
-        val read = Decoded(tables)
+        val read = Decoded(tables, clock())
         val candidate = shown(read, ref) ?: return@write false
         // A deletion's "Ignore this version" keeps the item and records no version (plan 8D).
         if (candidate.kind != CandidateKind.DELETION) read.ignore(itemOf(read, candidate), candidate.path, candidate.fingerprint)
@@ -154,7 +154,7 @@ class CustomizationStore(
 
     /** "Drop this import" (spec 22.3.4): the candidates of [importId] that are still pending; returns how many. */
     suspend fun dropImport(importId: String): Int = rows.write { tables ->
-        val dropped = Decoded(tables).candidates().filter { it.importId == importId }
+        val dropped = Decoded(tables, clock()).candidates().filter { it.importId == importId }
         dropped.forEach { tables.deleteCandidate(it.id) }
         dropped.size
     }
@@ -189,7 +189,7 @@ class CustomizationStore(
     }
 
     /** The owner's memory as approved now (spec 22.5.5), in the store's order, for the Memory tab, the boost words and Kestrel's own requests. */
-    suspend fun memory(): List<MemoryFile> = rows.read { tables -> MemoryFiles.active(Decoded(tables)).map { it.memory.file() } }
+    suspend fun memory(): List<MemoryFile> = rows.read { tables -> MemoryFiles.active(Decoded(tables, clock())).map { it.memory.file() } }
 
     /** The memory that [pin] holds (spec 22.5.2), in the store's order ([pinned]'s), each revision at the path that it was made at. */
     suspend fun pinnedMemory(pin: GuidancePin): List<MemoryFile> = MemoryFiles.of(pinned(pin))
@@ -224,7 +224,7 @@ class CustomizationStore(
      * 22.4.3).
      */
     suspend fun delete(item: String, approved: String?, folderFingerprints: Set<String> = emptySet()): Boolean = rows.write { tables ->
-        val read = Decoded(tables)
+        val read = Decoded(tables, clock())
         val found = read.item(item)?.takeIf { it.state == ItemState.ACTIVE && it.approved == approved } ?: return@write false
         deleteIn(read, tables, found, folderFingerprints)
         true
@@ -238,7 +238,7 @@ class CustomizationStore(
      * among the open pins (at most [MAX_OPEN_PINS], the oldest going first), whose revisions it keeps until [commandEnded].
      */
     suspend fun pin(): GuidancePin = rows.write { tables ->
-        val read = Decoded(tables)
+        val read = Decoded(tables, clock())
         val pin = GuidancePin(context, read.active().mapNotNull { it.approved }.sorted())
         read.keepPins((read.openPins() + listOf(pin.revisions)).takeLast(MAX_OPEN_PINS))
         pin
@@ -250,7 +250,7 @@ class CustomizationStore(
      */
     suspend fun pinned(pin: GuidancePin): List<Pair<String, Revision>> = rows.read { tables ->
         require(pin.context == context) { "A pin is read in its own context" }
-        val read = Decoded(tables)
+        val read = Decoded(tables, clock())
         pin.revisions.mapNotNull { id -> read.revision(id)?.let { it.path to it } }.sortedWith(compareBy(ORDER) { it.first })
     }
 
@@ -262,7 +262,7 @@ class CustomizationStore(
      */
     suspend fun commandEnded(pin: GuidancePin): Int = rows.write { tables ->
         require(pin.context == context) { "A pin is released in its own context" }
-        val read = Decoded(tables)
+        val read = Decoded(tables, clock())
         val open = read.openPins().toMutableList().apply { remove(pin.revisions) }
         read.keepPins(open)
         val held = open.flatten().toSet()
@@ -288,13 +288,13 @@ class CustomizationStore(
 
     /** Every active item's approved revision, for an export (spec 22.3.8), with the write gate's result. */
     suspend fun approvedFiles(): List<ApprovedFile> = rows.read { tables ->
-        val read = Decoded(tables)
+        val read = Decoded(tables, clock())
         read.active().mapNotNull { item -> item.approved?.let(read::revision)?.let { approvedFile(item, it) } }.sortedWith(compareBy(ORDER) { it.path })
     }
 
     /** Item [item]'s approved revision, for a share (spec 22.3.8); null when it has none. */
     suspend fun approvedFile(item: String): ApprovedFile? = rows.read { tables ->
-        val read = Decoded(tables)
+        val read = Decoded(tables, clock())
         val found = read.item(item)?.takeIf { it.state == ItemState.ACTIVE } ?: return@read null
         found.approved?.let(read::revision)?.let { approvedFile(found, it) }
     }
@@ -305,7 +305,7 @@ class CustomizationStore(
 
     // A candidate applies at its item's path now, which the review showed: a rename of the item meanwhile stays.
     private fun approveIn(tables: CustomizationTables, ref: CandidateRef): ChangeResult {
-        val read = Decoded(tables)
+        val read = Decoded(tables, clock())
         val candidate = shown(read, ref) ?: return ChangeResult.Changed
         val item = itemOf(read, candidate)
         if (candidate.item != null && item == null) return ChangeResult.Changed
@@ -340,7 +340,7 @@ class CustomizationStore(
     // at an item's path, while its base still holds, by the rules of every change of what is approved ([admits]).
     private fun edit(tables: CustomizationTables, edit: OwnEdit, origin: Origin, privacy: Privacy): ChangeResult {
         if (Layout.check(edit.path) !is PathCheck.Item) return ChangeResult.BadPath
-        val read = Decoded(tables)
+        val read = Decoded(tables, clock())
         val item = when (edit.item) {
             null -> null
             else -> read.item(edit.item)?.takeIf { it.state == ItemState.ACTIVE } ?: return ChangeResult.Changed
@@ -361,7 +361,7 @@ class CustomizationStore(
         val candidates = read.candidates()
         read.leave(item, candidates, folderFingerprints)
         candidates.filter { it.item == item.id }.forEach { tables.deleteCandidate(it.id) }
-        tables.putItem(read.itemRow(read.item(item.id) ?: item, state = ItemState.DELETED, changed = clock()))
+        tables.putItem(read.itemRow(read.item(item.id) ?: item, state = ItemState.DELETED, changed = read.now))
     }
 
     // The item that a candidate belongs to now: its own, or for a new file the active item that took its path meanwhile.
@@ -406,7 +406,7 @@ class CustomizationStore(
  * The rows of one transaction, decoded (plan 8C): each row whose payload, kind or state this version cannot read is
  * counted in [unreadable] and left out.
  */
-internal class Decoded(val tables: CustomizationTables, val now: Long = 0) {
+internal class Decoded(val tables: CustomizationTables, val now: Long) {
     var unreadable = 0
         private set
 

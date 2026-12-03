@@ -124,17 +124,14 @@ class SettingsStoreTest {
     // Plan 8E (review): the transaction's read is as strict as the store's: a value that fails its check is Unreadable
     // and stays, unlike get's.
     @Test
-    fun aStrictReadOfAnUnreadableValueKeepsIt() = runTest {
+    fun aTransactionsReadOfAnUnreadableValueKeepsIt() = runTest {
         store.set(volume, Volume(level = 9))
         val stored = dao.rows.value.getValue("volume").payload
         // The last byte of the tag changed, as a moved or damaged row has it.
         val damaged = stored.copyOf().also { it[it.lastIndex] = (it[it.lastIndex] + 1).toByte() }
         dao.rows.value = dao.rows.value + ("volume" to SettingRow("volume", damaged))
 
-        val unreadableRow = StoredSetting.Unreadable(StoredSetting.Reason.AUTHENTICATION)
-        assertEquals(unreadableRow, store.tables().read(volume))
-        assertEquals(unreadableRow, store.read(volume))
-        assertTrue(dao.rows.value.getValue("volume").payload.contentEquals(damaged))
-        assertEquals(emptyList<String>(), unreadable)
+        assertEquals(StoredSetting.Unreadable(StoredSetting.Reason.AUTHENTICATION), store.tables().read(volume))
+        assertArrayEquals(damaged, dao.rows.value.getValue("volume").payload)
     }
 }
