@@ -27,7 +27,11 @@ open class KestrelApplication : Application() {
         graph.previousExit.launchEach(
             graph.scope,
             { exit -> graph.unboundServiceCheck.afterStart(exit) },
-            { exit -> graph.conversations.restore(processEndOf(exit)) },
+            // Spec 22.5.6 (plan 8E): the old memory moves into the store before the restore, so before any input.
+            { exit ->
+                graph.convertMemory()
+                graph.conversations.restore(processEndOf(exit))
+            },
         )
         graph.scope.launch { graph.logs.purgeExpired() }
         // A network entry that is still open from an earlier process is a request that Android ended with that process

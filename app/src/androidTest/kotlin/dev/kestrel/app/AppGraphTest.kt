@@ -2,12 +2,14 @@ package dev.kestrel.app
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import dev.kestrel.app.customization.LegacyKeys
 import dev.kestrel.conversation.model.ConversationId
 import dev.kestrel.privacy.db.KestrelDatabase
 import dev.kestrel.privacy.logs.NetworkOutcome
 import dev.kestrel.privacy.network.BlockedRequestException
 import dev.kestrel.privacy.network.PolicyDecision
 import dev.kestrel.privacy.settings.SettingKey
+import dev.kestrel.privacy.settings.StoredSetting
 import dev.kestrel.providers.catalog.AuthMethod
 import dev.kestrel.providers.catalog.LocalServerKind
 import dev.kestrel.providers.profiles.Profile
@@ -223,6 +225,17 @@ class AppGraphTest {
     @Test
     fun theGraphsStoreOfCustomizationsReadsItsTablesInKestrelsDatabase() = runBlocking {
         assertEquals(0, graph.customizations.view().unreadable)
+    }
+
+    // Plan 8E: the start converted the owner's memory before the restore: both domains are marked, and no old key is left.
+    @Test
+    fun theStartConvertedTheOwnersMemory() = runBlocking {
+        // Strict reads, which never repair: a marker or a key that fails its check is reported, never deleted by this check.
+        val markers = graph.settings.read(SettingKeys.CUSTOMIZATION_CONVERTED)
+        assertTrue(markers is StoredSetting.Value)
+        assertEquals(setOf("facts", "route-notes"), (markers as StoredSetting.Value).value.map { it.domain }.toSet())
+        assertEquals(StoredSetting.Absent, graph.settings.read(LegacyKeys.FACTS))
+        assertEquals(StoredSetting.Absent, graph.settings.read(LegacyKeys.ROUTE_NOTES))
     }
 
     // Plan 7C: the install of this build migrates Kestrel's own database to the build's version (version 3 from plan 7C,

@@ -9,6 +9,7 @@ import dev.kestrel.agent.goal.NoGoal
 import dev.kestrel.agent.goal.NoHistory
 import dev.kestrel.agent.guidance.CustomizationContext
 import dev.kestrel.agent.guidance.GuidancePin
+import dev.kestrel.agent.guidance.MemoryEntry
 import dev.kestrel.agent.memory.Fact
 import dev.kestrel.agent.memory.FactKind
 import dev.kestrel.agent.testing.FakeApps
@@ -20,12 +21,17 @@ import dev.kestrel.agent.testing.FakeOwner
 import dev.kestrel.agent.testing.FakeScreen
 import dev.kestrel.agent.testing.ScriptedModel
 import dev.kestrel.app.KestrelApplication
+import dev.kestrel.app.SettingKeys
 import dev.kestrel.app.customization.CustomizationSpace
+import dev.kestrel.app.customization.LegacyKeys
 import dev.kestrel.app.customization.RoundCustomizations
 import dev.kestrel.app.customization.RoundOverrides
 import dev.kestrel.conversation.goal.RoundSetup
+import dev.kestrel.customization.conversion.LegacyFact
+import dev.kestrel.customization.conversion.LegacyFactKind
 import dev.kestrel.privacy.SessionStore
 import dev.kestrel.privacy.crypto.KeystoreKeys
+import dev.kestrel.privacy.settings.StoredSetting
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.runBlocking
@@ -93,6 +99,36 @@ class EvaluationSessionsTest {
         assertEquals("yes", ask("do" to "close", "session" to session)["closed"])
         assertEquals("no", ask("do" to "state", "session" to session)["open"])
         assertFalse(session in SessionStore.sessions(context))
+    }
+
+    // Plan 8E: a session that an earlier build left with the old memory's keys is converted when it is opened. The session
+    // is made in a registry of the test's own, whose storages go before a new registry opens the same file, as a process's
+    // end and Kestrel's next start do (plan 8E's amendment "8D as built", 2).
+    @Test
+    fun aSessionWithTheOldKeysIsConvertedWhenItIsOpened() = runBlocking {
+        val owner = EvaluationSessions.of(graph).owner
+        val first = EvaluationSessions(context, owner, graph::report)
+        val id = first.create(RoundOverrides.NONE)
+        var holder = first
+        try {
+            // The old keys, as an 8C or 8D build's session holds them, written into the session's own settings, and its
+            // markers as such a build left them (none).
+            val settings = requireNotNull(first.settings(id))
+            settings.set(LegacyKeys.FACTS, listOf(LegacyFact("gate", "blue", LegacyFactKind.FACT, 1)))
+            settings.set(SettingKeys.CUSTOMIZATION_CONVERTED, emptyList())
+            assertTrue(settings.read(LegacyKeys.FACTS) is StoredSetting.Value)
+            assertEquals(emptyList<MemoryEntry>(), first.open(id)!!.store.memory().flatMap { it.entries })
+
+            // Kestrel's next start: the first registry's storages go, and a new registry opens the session's file again.
+            first.release()
+            val restarted = EvaluationSessions(context, owner, graph::report).also { holder = it }
+            val reopened = requireNotNull(restarted.open(id))
+
+            assertEquals(listOf<MemoryEntry>(MemoryEntry.Fact("gate", "blue")), reopened.store.memory().single().entries)
+            assertEquals(StoredSetting.Absent, requireNotNull(restarted.settings(id)).read(LegacyKeys.FACTS))
+        } finally {
+            holder.close(id)
+        }
     }
 
     // Spec 22.9.1: a close that stopped after its mark is finished at the next start, and the session is gone at once.

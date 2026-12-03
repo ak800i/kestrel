@@ -10,8 +10,9 @@ import android.os.Build
 import android.os.SystemClock
 import android.util.Log
 import dev.kestrel.agent.guidance.CustomizationContext
+import dev.kestrel.agent.guidance.MemoryEntry
+import dev.kestrel.agent.guidance.MemoryKeys
 import dev.kestrel.agent.memory.Fact
-import dev.kestrel.agent.memory.FactKind
 import dev.kestrel.agent.memory.RouteNote
 import dev.kestrel.agent.memory.Routine
 import dev.kestrel.agent.port.EyesPort
@@ -65,6 +66,7 @@ import dev.kestrel.app.commands.ScreenTargets
 import dev.kestrel.app.conversation.AndroidConversationClock
 import dev.kestrel.app.conversation.RoomRecordArchive
 import dev.kestrel.app.conversation.RoomTranscriptArchive
+import dev.kestrel.app.customization.ConversionStart
 import dev.kestrel.app.customization.CustomizationSpace
 import dev.kestrel.app.customization.RoomCustomizationRows
 import dev.kestrel.app.customization.RoundCustomizations
@@ -557,6 +559,14 @@ class AppGraph(context: Context) {
     }
 
     /**
+     * Converts the owner's old memory into his store before its first use (spec 22.5.6; plan 8E); `KestrelApplication`
+     * calls it right before the conversation's restore, so before any input.
+     */
+    internal suspend fun convertMemory() {
+        ConversionStart(RoomCustomizationRows(store.customizations), System::currentTimeMillis, { logs.post(it, scope) }, reportFailure).run()
+    }
+
+    /**
      * The share's zips in Kestrel's cache (spec 22.3.8), which the Customizations screen writes; each goes when its share
      * sheet returns, or an hour later in [scope], and each start of Kestrel sweeps those that an earlier process left.
      */
@@ -1018,7 +1028,8 @@ class AppGraph(context: Context) {
      */
     private val ownerNames = dev.kestrel.app.listen.OwnerNames(
         contacts,
-        aliases = { memory.facts().filter { it.kind == FactKind.ALIAS }.map { it.key } },
+        // The owner's aliases as approved now (spec 22.5.5; plan 8E): the recogniser's boost words serve his listening, never a command's pin.
+        aliases = { MemoryKeys.byKey(customizations.memory()).values.filterIsInstance<MemoryEntry.Alias>().map { it.key } },
         found = { memory.foundContacts() },
     )
 

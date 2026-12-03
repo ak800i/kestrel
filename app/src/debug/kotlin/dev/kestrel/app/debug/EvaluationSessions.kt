@@ -10,11 +10,13 @@ import dev.kestrel.app.customization.EvaluationSpaces
 import dev.kestrel.app.customization.RoomCustomizationRows
 import dev.kestrel.app.customization.RoundOverrides
 import dev.kestrel.app.debug.TestHooks.HookError
+import dev.kestrel.customization.conversion.MemoryConversion
 import dev.kestrel.customization.folder.CleanupEnd
 import dev.kestrel.customization.folder.FolderTree
 import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.privacy.SessionStore
 import dev.kestrel.privacy.settings.SettingKey
+import dev.kestrel.privacy.settings.SettingsStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
@@ -89,6 +91,9 @@ internal class EvaluationSessions(
 
     /** Session [session]'s folder (plan 8D); null for a session that is not open. */
     suspend fun folder(session: String): SessionFolder? = lock.withLock { openLocked(session)?.folder }
+
+    /** The settings of open session [session] (plan 8E), which the hooks read without opening its database a second time; null when it is not open. */
+    suspend fun settings(session: String): SettingsStore? = lock.withLock { openLocked(session)?.storage?.settings }
 
     /**
      * The folders that the sessions recorded, the open ones' and those whose close has not ended, which the owner's pick
@@ -184,9 +189,26 @@ internal class EvaluationSessions(
         return entry
     }
 
-    private fun opened(session: String, storage: SessionStore): Opened {
+    private suspend fun opened(session: String, storage: SessionStore): Opened {
+        if (!storage.closing()) {
+            try {
+                convert(storage)
+            } catch (e: Throwable) {
+                // No instance stays open beside the registry's: the next use opens the file once again.
+                withContext(NonCancellable) { storage.release() }
+                throw e
+            }
+        }
         val space = space(session, storage)
         return Opened(storage, space, SessionFolder(session, storage, space.store, context.contentResolver, owner))
+    }
+
+    // Plan 8E: a session's old memory moves into its own store before its first use, as the owner's does at the start; a
+    // session that is closing is never used again, so it is not converted. A session whose old key cannot be read is not
+    // used: the hook's open fails and names the domain, and its file stays.
+    private suspend fun convert(storage: SessionStore) {
+        val report = MemoryConversion(RoomCustomizationRows(storage.customizations), System::currentTimeMillis).run()
+        check(report.unreadable.isEmpty()) { "the session's ${report.unreadable.joinToString(" and ")} cannot be read" }
     }
 
     private fun space(session: String, storage: SessionStore): CustomizationSpace {
