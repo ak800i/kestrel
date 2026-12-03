@@ -87,6 +87,23 @@ class SessionStoreTest {
         assertTrue(first !in SessionStore.sessions(context))
     }
 
+    // The whole-plan review of plan 8D, M6: a release lets an instance go as a process's end does: its next use is refused,
+    // and its close does nothing, while the session's file, its data and its keys stay for the next instance.
+    @Test
+    fun aReleasedInstanceIsRefusedAndTheNextInstanceReadsTheSameSession() = runBlocking {
+        val setting = SettingKey("test.session", Int.serializer(), 0)
+        val before = open(first)
+        before.settings.set(setting, 7)
+
+        before.release()
+        val refused = assertThrows(IllegalStateException::class.java) { runBlocking { before.settings.get(setting) } }
+        before.close()
+
+        assertEquals("This evaluation session's storage is closed", refused.message)
+        assertTrue(first in SessionStore.sessions(context))
+        assertEquals(7, open(first).settings.get(setting))
+    }
+
     // Main spec 22.9.1: a close that stopped after the file went and before its key was erased is finished at the next start.
     @Test
     fun aKeyWhoseSessionsFileIsGoneIsErasedAtTheNextStartAndALiveSessionsKeyStays() = runBlocking {

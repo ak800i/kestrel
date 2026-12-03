@@ -3,6 +3,7 @@ package dev.kestrel.app.customization.folder
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.kestrel.app.KestrelApplication
+import dev.kestrel.app.debug.ShellFolders
 import dev.kestrel.app.debug.ShellReservations
 import dev.kestrel.app.debug.TestLease
 import kotlinx.coroutines.runBlocking
@@ -55,7 +56,7 @@ class TestFoldersTest {
         assertTrue(context.contentResolver.persistedUriPermissions.none { it.uri.toString() == taken.uri })
         TestFolders(context).start()
 
-        assertEquals("", folders.shell("ls -d '/sdcard/$path' 2>/dev/null").trim())
+        assertEquals("", folders.shell("ls -d ${ShellFolders.quoted(path)} 2>/dev/null").trim())
         assertNull(TestLease.read(context.filesDir))
         assertTrue(ShellReservations.paths(context.filesDir).none { it.startsWith(path) })
     }
@@ -66,11 +67,11 @@ class TestFoldersTest {
     @Test
     fun aFolderThatIsThereAlreadyIsNeverTheTests() {
         val own = folders.make()
-        folders.shell("mkdir /sdcard/$own/inner && echo planted > /sdcard/$own/inner/f.txt")
+        folders.shell("mkdir ${ShellFolders.quoted("$own/inner")} && echo planted > ${ShellFolders.quoted("$own/inner/f.txt")}")
 
         assertThrows(AssertionError::class.java) { folders.make("$own/inner") }
 
-        assertEquals("planted", folders.shell("cat /sdcard/$own/inner/f.txt").trim())
+        assertEquals("planted", folders.shell("cat ${ShellFolders.quoted("$own/inner/f.txt")}").trim())
         assertEquals(TestLease(listOf(own)), TestLease.read(context.filesDir))
         assertTrue(ShellReservations.paths(context.filesDir).none { it.startsWith("$own/inner") })
     }
@@ -88,7 +89,7 @@ class TestFoldersTest {
         val made = folders.make(until = TestFolders.Stage.CREATED)
         assertThrows(AssertionError::class.java) { TestFolders(context).start() }
 
-        assertEquals("/sdcard/$made", folders.shell("ls -d /sdcard/$made 2>/dev/null").trim())
+        assertEquals("/sdcard/$made", folders.shell("ls -d ${ShellFolders.quoted(made)} 2>/dev/null").trim())
         assertEquals(TestLease(prepared = listOf(made)), TestLease.read(context.filesDir))
         assertEquals(listOf(made, "$made-moved"), ShellReservations.paths(context.filesDir).filter { it.startsWith(made) })
         // The operator's resolution: the folder is the test's, so the test's end deletes it.

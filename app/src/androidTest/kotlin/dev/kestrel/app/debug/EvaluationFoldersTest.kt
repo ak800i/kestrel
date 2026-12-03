@@ -10,6 +10,7 @@ import dev.kestrel.app.customization.folder.NoOwnerFolder
 import dev.kestrel.app.customization.folder.TestFolders
 import dev.kestrel.app.voice.VoiceTests
 import dev.kestrel.customization.folder.Choice
+import dev.kestrel.customization.folder.ExternalStorageIds
 import dev.kestrel.customization.folder.FolderState
 import dev.kestrel.customization.folder.GrantCheck
 import dev.kestrel.customization.folder.PickResult
@@ -43,7 +44,8 @@ import kotlin.concurrent.thread
  * in for the owner (review round 3): its folder is a test folder that it chose through the production choice, and the
  * test's sessions keep it apart as they keep the owner's (`OwnerFolderAccess`). The owner's real folder, grants and store
  * are only read: their evidence is the same after each test as before it. A "restart" is a new [EvaluationSessions] over
- * the same files, as Kestrel's next process makes it. Every folder that a test makes is in its lease ([TestFolders]).
+ * the same files, as Kestrel's next process makes it, after the old registry let its storages go
+ * ([EvaluationSessions.release]), as the process's end does. Every folder that a test makes is in its lease ([TestFolders]).
  */
 @RunWith(AndroidJUnit4::class)
 class EvaluationFoldersTest {
@@ -110,7 +112,7 @@ class EvaluationFoldersTest {
         assertTrue("$chosen", chosen is Choice.Chosen)
         runBlocking {
             folder.sync.exclusive {
-                folders.shell("mkdir -p /sdcard/$path/instructions && echo 'The owner wrote this.' > /sdcard/$path/$OWN")
+                folders.shell("mkdir -p ${ShellFolders.quoted("$path/instructions")} && echo 'The owner wrote this.' > ${ShellFolders.quoted("$path/$OWN")}")
             }
             folder.sync.sync()
         }
@@ -119,6 +121,13 @@ class EvaluationFoldersTest {
     }
 
     private fun session(): String = runBlocking { sessions.create(RoundOverrides.NONE) }.also { opened += it }
+
+    // A restart as Kestrel's next process makes it: this process's instances of the sessions' storages go first, as the
+    // process's end takes them, and a new registry opens the same files.
+    private fun restart() {
+        runBlocking { sessions.release() }
+        sessions = EvaluationSessions(context, owner, report)
+    }
 
     // The session's own pick, by the script's way: the folder made by the shell, the hook's request, the picker started
     // for that request (adb's shell in the series, the test's own process here), and the picker's taps.
@@ -142,13 +151,13 @@ class EvaluationFoldersTest {
 
         assertEquals("chosen", pickSessionFolder(session))
         runBlocking { sessions.folder(session)!!.sync.sync() }
-        assertTrue(folders.shell("cat /sdcard/${SessionFolder.start(session)}/instructions/eval.instructions.md").contains("Eval."))
+        assertTrue(folders.shell("cat ${ShellFolders.quoted("${SessionFolder.start(session)}/instructions/eval.instructions.md")}").contains("Eval."))
         val sessionUri = runBlocking { sessions.folder(session)!!.record()!!.tree.uri }
         val closed = runBlocking { sessions.close(session) }
         opened -= session
 
         assertEquals(SessionClose.Closed, closed)
-        assertEquals("", folders.shell("ls -d /sdcard/${SessionFolder.start(session)} 2>/dev/null").trim())
+        assertEquals("", folders.shell("ls -d ${ShellFolders.quoted(SessionFolder.start(session))} 2>/dev/null").trim())
         assertTrue(context.contentResolver.persistedUriPermissions.none { it.uri.toString() == sessionUri })
         assertEquals(before, standInState())
     }
@@ -172,7 +181,7 @@ class EvaluationFoldersTest {
         val session = session()
         assertEquals("chosen", pickSessionFolder(session))
 
-        sessions = EvaluationSessions(context, owner, report)
+        restart()
         val record = runBlocking { sessions.folder(session)!!.record() }
         val state = runBlocking { sessions.folder(session)!!.sync.sync().state }
 
@@ -221,11 +230,11 @@ class EvaluationFoldersTest {
         val session = session()
         assertEquals("chosen", pickSessionFolder(session))
         // The close stopped right after its mark: the process ended before the folder's steps.
-        runBlocking { SessionStore.open(context, session).markClosing() }
+        runBlocking { sessions.kept(session)!!.markClosing() }
         standInFolder(SessionFolder.start(session))
         val before = standInState()
 
-        sessions = EvaluationSessions(context, owner, report)
+        restart()
         val finished = runBlocking { sessions.finishClosing() }
         val again = runBlocking { sessions.close(session) }
 
@@ -255,11 +264,11 @@ class EvaluationFoldersTest {
 
         val ended = runCatching { runBlocking { sessions.close(session) } }
         assertTrue(ended.isFailure)
-        assertEquals("", folders.shell("ls -d /sdcard/${SessionFolder.start(session)} 2>/dev/null").trim())
+        assertEquals("", folders.shell("ls -d ${ShellFolders.quoted(SessionFolder.start(session))} 2>/dev/null").trim())
         assertTrue(context.contentResolver.persistedUriPermissions.none { it.uri.toString() == uri })
         assertTrue(session in SessionStore.sessions(context))
 
-        sessions = EvaluationSessions(context, owner, report)
+        restart()
         val finished = runBlocking { sessions.finishClosing() }
         opened -= session
 
@@ -328,11 +337,11 @@ class EvaluationFoldersTest {
             }
         }
 
-        sessions = EvaluationSessions(context, owner, report)
+        restart()
         val finished = runBlocking { sessions.finishClosing() }
 
         assertEquals(0, finished)
-        for (session in listOf(first, second)) assertEquals("", folders.shell("ls -d /sdcard/${SessionFolder.start(session)} 2>/dev/null").trim())
+        for (session in listOf(first, second)) assertEquals("", folders.shell("ls -d ${ShellFolders.quoted(SessionFolder.start(session))} 2>/dev/null").trim())
         val reported = synchronized(reports) { reports.toList() }
         assertEquals(listOf(EvaluationSessions.FINISH, EvaluationSessions.FINISH), reported.map { it.first })
         assertTrue(reported.all { it.second is IllegalStateException })
@@ -400,7 +409,7 @@ class EvaluationFoldersTest {
 
         assertEquals("refused:${SessionFolder.ELSEWHERE}", runBlocking { sessions.folder(session)!!.pickState() })
         assertEquals(null, runBlocking { sessions.folder(session)!!.record() })
-        assertTrue(context.contentResolver.persistedUriPermissions.none { DocumentsContract.getTreeDocumentId(it.uri) == "primary:$other" })
+        assertTrue(context.contentResolver.persistedUriPermissions.none { DocumentsContract.getTreeDocumentId(it.uri) == ExternalStorageIds.primaryId(other) })
     }
 
     private companion object {

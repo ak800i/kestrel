@@ -1,11 +1,15 @@
 package dev.kestrel.customization.folder
 
+import dev.kestrel.agent.guidance.CustomizationContext
+import dev.kestrel.customization.store.CustomizationStore
+import dev.kestrel.customization.testing.MemoryFolder
+import dev.kestrel.customization.testing.MemoryFolderSettings
 import dev.kestrel.customization.testing.MemoryGrants
+import dev.kestrel.customization.testing.MemoryRows
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -14,7 +18,14 @@ class FolderCleanupTest {
     private val session = FolderTree("content://s", "external", "primary:Documents/KestrelEval/s1")
     private val grants = MemoryGrants(PersistedGrant(session.uri, read = true, write = true))
     private val ownership = FolderOwnership()
-    private var owner: FolderRecord? = FolderRecord("owner-1", FolderTree("content://o", "external", "primary:Documents/Kestrel"))
+    private val ownerSettings = MemoryFolderSettings(FolderSetting(FolderRecord("owner-1", FolderTree("content://o", "external", "primary:Documents/Kestrel")), FolderState.READY))
+
+    // The owner's folder as his record names it now, which the cleanup checks and his choice replaces.
+    private var owner: FolderRecord?
+        get() = ownerSettings.value.record
+        set(value) {
+            ownerSettings.value = ownerSettings.value.copy(record = value)
+        }
     private var answer: suspend () -> Boolean? = { false }
     private val relations = object : TreeRelations {
         override suspend fun contains(parent: FolderTree, child: FolderTree): Boolean? = answer()
@@ -90,25 +101,32 @@ class FolderCleanupTest {
         assertEquals(listOf(session.uri), grants.persisted().map { it.uri })
     }
 
-    // A change of the owner's folder waits for a cleanup that is checking it: both take the ownership's one lock.
+    // The owner's choice waits for a cleanup that is checking his folder: both take the ownership's one lock, so his record
+    // and his grants stay as the cleanup checked them until it ended, and then the choice replaces his folder.
     @Test
     fun theOwnersChoiceWaitsForACleanupInProgress() = runTest {
+        val ownerFolder = MemoryFolder()
+        val ownerSync = FolderSync(CustomizationStore(CustomizationContext.Owner, MemoryRows(), { 0L }), ownerSettings, grants, { ownerFolder }, { 0L })
+        val choice = FolderChoice(
+            ownerSync, ownerSettings, grants, { ownerFolder }, relations, { emptyList() }, { emptySet() }, { "owner-2" }, { ByteArray(it) { 7 } }, ownership,
+        )
+        val picked = FolderTree("content://o2", "external", "primary:Documents/Kestrel2")
         val asked = CompletableDeferred<Unit>()
         val gate = CompletableDeferred<Boolean?>()
         answer = { asked.complete(Unit); gate.await() }
-        var changed = false
         val ending = launch { cleanup.end(session, folder) }
         asked.await()
-        val choosing = launch { ownership.exclusive { changed = true } }
+        var chosen: Choice? = null
+        val choosing = launch { chosen = choice.chosen(PickResult(picked.uri, picked, read = true, write = true, persistable = true)) }
         testScheduler.runCurrent()
-        val changedDuringCleanup = changed
+        val duringCleanup = owner?.id to grants.calls.toList()
 
         gate.complete(false)
         ending.join()
         choosing.join()
 
-        assertFalse(changedDuringCleanup)
-        assertTrue(changed)
+        assertEquals("owner-1" to emptyList<String>(), duringCleanup)
+        assertEquals(Choice.Chosen(FolderRecord("owner-2", picked), probeLeft = false), chosen)
         assertEquals(false, folder.there)
     }
 }

@@ -6,6 +6,7 @@ import dev.kestrel.agent.guidance.CustomizationContext
 import dev.kestrel.app.KestrelApplication
 import dev.kestrel.app.debug.EvaluationSessions
 import dev.kestrel.app.debug.OwnerFolderPrecondition
+import dev.kestrel.app.debug.ShellFolders
 import dev.kestrel.customization.folder.Choice
 import dev.kestrel.customization.folder.FolderChoice
 import dev.kestrel.customization.folder.FolderState
@@ -79,7 +80,7 @@ class SafFolderTest {
 
         val grant = grants.persisted().single { it.uri == settings.value.record!!.tree.uri }
         assertTrue(grant.read && grant.write)
-        assertEquals("", folders.shell("ls -A /sdcard/$path").trim())
+        assertEquals("", folders.shell("ls -A ${ShellFolders.quoted(path)}").trim())
     }
 
     // Spec 22.4.5 and S11 (3): Kestrel publishes into a new document, records the name that the provider gave a taken name,
@@ -89,16 +90,16 @@ class SafFolderTest {
         val path = chosen()
         val first = store.save(OwnEdit(null, "instructions/a.instructions.md", "---\ndescription: a\n---\nOne.\n", null)) as ChangeResult.Done
         sync.sync()
-        folders.shell("echo 'the owner wrote this' > '/sdcard/$path/instructions/a.instructions.kestrel.md'")
+        folders.shell("echo 'the owner wrote this' > ${ShellFolders.quoted("$path/instructions/a.instructions.kestrel.md")}")
         store.save(OwnEdit(first.item, "instructions/a.instructions.md", "---\ndescription: a\n---\nTwo.\n", first.revision))
 
         val report = sync.sync()
 
         assertEquals(FolderState.READY, report.state)
-        val names = folders.shell("ls /sdcard/$path/instructions").lines().filter { it.isNotBlank() }.toSet()
+        val names = folders.shell("ls ${ShellFolders.quoted("$path/instructions")}").lines().filter { it.isNotBlank() }.toSet()
         val copy = store.folder.snapshot(settings.value.record!!.id).items.single().record!!.document!!.name!!
         assertTrue("$names", copy.substringAfterLast('/') in names && copy != "instructions/a.instructions.kestrel.md")
-        assertEquals("---\ndescription: a\n---\nOne.\n", folders.shell("cat /sdcard/$path/instructions/a.instructions.md"))
+        assertEquals("---\ndescription: a\n---\nOne.\n", folders.shell("cat ${ShellFolders.quoted("$path/instructions/a.instructions.md")}"))
         // S11 (3), by the provider's own listing: the cursor also keeps the write's read-back, which knows no time until
         // the next scan lists the document (fix round after Task 9, D).
         val port = SafFolder(resolver, settings.value.record!!.tree)
@@ -110,7 +111,7 @@ class SafFolderTest {
     @Test
     fun moreThanFiveHundredNewFilesAreStagedOverTwoScans() = runBlocking {
         val path = chosen()
-        folders.shell("mkdir -p /sdcard/$path/instructions && cd /sdcard/$path/instructions && for i in \$(seq 1 600); do echo \"New \$i.\" > n\$i.instructions.md; done")
+        folders.shell("mkdir -p ${ShellFolders.quoted("$path/instructions")} && cd ${ShellFolders.quoted("$path/instructions")} && for i in \$(seq 1 600); do echo \"New \$i.\" > n\$i.instructions.md; done")
 
         val first = sync.sync()
         val second = sync.sync()
@@ -134,9 +135,9 @@ class SafFolderTest {
     @Test
     fun aRenamedFolderIsMissingUntilItIsBack() = runBlocking {
         val path = chosen()
-        folders.shell("mv /sdcard/$path /sdcard/$path-moved")
+        folders.shell("mv ${ShellFolders.quoted(path)} ${ShellFolders.quoted("$path-moved")}")
         val moved = sync.sync()
-        folders.shell("mv /sdcard/$path-moved /sdcard/$path")
+        folders.shell("mv ${ShellFolders.quoted("$path-moved")} ${ShellFolders.quoted(path)}")
 
         assertEquals(FolderState.MISSING, moved.state)
         assertEquals(FolderState.READY, sync.sync().state)
@@ -151,6 +152,6 @@ class SafFolderTest {
 
         assertEquals(FolderState.MISSING, sync.sync().state)
         assertEquals(1, store.view().items.size)
-        assertEquals("", folders.shell("ls -d /sdcard/$path 2>/dev/null").trim())
+        assertEquals("", folders.shell("ls -d ${ShellFolders.quoted(path)} 2>/dev/null").trim())
     }
 }

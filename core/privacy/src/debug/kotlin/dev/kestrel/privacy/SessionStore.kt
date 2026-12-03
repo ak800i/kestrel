@@ -89,6 +89,19 @@ class SessionStore private constructor(private val context: Context, val session
         ended = true
     }
 
+    /**
+     * Lets this instance go without ending the session, as the process's end does: it refuses every later use and waits
+     * for those in flight, and closes the database; the file, its mark and the keys stay for the instance that the next
+     * [open] makes. A later [close] of this instance does nothing. The device tests' restart runs it before a new registry
+     * opens the same file, so that no two databases are open on it.
+     */
+    suspend fun release() = lifecycle.withLock {
+        if (ended) return@withLock
+        withContext(Dispatchers.IO) { gate.close() }
+        database.close()
+        ended = true
+    }
+
     private fun <T> whileOpen(store: T): T {
         gate.ensureOpen()
         return store

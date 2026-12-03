@@ -24,6 +24,7 @@ import dev.kestrel.app.customization.screen.CustomizationsPlatform
 import dev.kestrel.app.customization.transfer.ShareCache
 import dev.kestrel.app.debug.EvaluationSessions
 import dev.kestrel.app.debug.OwnerFolderPrecondition
+import dev.kestrel.app.debug.ShellFolders
 import dev.kestrel.app.voice.VoiceTests
 import dev.kestrel.customization.folder.FolderChoice
 import dev.kestrel.customization.folder.FolderState
@@ -155,7 +156,7 @@ class CustomizationsFolderTest {
 
         compose.onNodeWithText(compose.activity.getString(R.string.customizations_choose_folder)).performClick()
         assertTrue("Ready", VoiceTests.waitUntil(30_000) { settings.value.state == FolderState.READY })
-        assertTrue("published", VoiceTests.waitUntil(30_000) { folders.shell("cat /sdcard/$path/$PATH 2>/dev/null").contains("Kestrel test lamp.") })
+        assertTrue("published", VoiceTests.waitUntil(30_000) { folders.shell("cat ${ShellFolders.quoted("$path/$PATH")} 2>/dev/null").contains("Kestrel test lamp.") })
         // The write's read-back says that the folder's file holds the approved revision at once, with no scan after it (fix
         // round after Task 9, D): the status says so once the publish that wrote the file has ended.
         assertTrue("holds", VoiceTests.waitUntil(30_000) { Holding.InFile in runBlocking { sync.status() }.holdings.values })
@@ -169,7 +170,7 @@ class CustomizationsFolderTest {
         show()
         compose.onNodeWithText(compose.activity.getString(R.string.customizations_choose_folder)).performClick()
         assertTrue("Ready", VoiceTests.waitUntil(30_000) { settings.value.state == FolderState.READY })
-        folders.shell("mkdir -p /sdcard/$path/instructions && echo 'Added by a PC.' > /sdcard/$path/$PC")
+        folders.shell("mkdir -p ${ShellFolders.quoted("$path/instructions")} && echo 'Added by a PC.' > ${ShellFolders.quoted("$path/$PC")}")
 
         runBlocking { sync.sync() }
         runBlocking { model.refresh() }

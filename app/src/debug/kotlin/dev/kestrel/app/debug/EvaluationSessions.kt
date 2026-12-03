@@ -105,6 +105,17 @@ internal class EvaluationSessions(
     suspend fun kept(session: String): SessionStore? = lock.withLock { (opened[session] ?: closing[session])?.storage }
 
     /**
+     * Lets every storage that this registry keeps go without ending its session ([SessionStore.release]), as the process's
+     * end does; the device tests' restart runs it before a new registry opens the same files, so that no session's file
+     * has two databases open on it.
+     */
+    suspend fun release() = lock.withLock {
+        (opened.values + closing.values).forEach { it.storage.release() }
+        opened.clear()
+        closing.clear()
+    }
+
+    /**
      * Ends [session] in order (spec 22.9.1), each step idempotent: it is marked closing, so that no round opens it again;
      * its folder's steps run, each after the disjointness check; and only when both are done are its database and keys
      * ended (plan 8C). A session without a file makes nothing: it erases only the keys that a close left without their file.
