@@ -111,6 +111,27 @@ class MemoryConversionTest {
         assertEquals(listOf(Triple("13.3.1", 2, 1)), joined.converted.map { Triple(it.version, it.proposals, it.strikes) })
     }
 
+    // Plan 8E (Task 16's gate): 1.1.0 stored a chat row's route by the row's element label ("A B"); the owner's line names
+    // the row as the observation shows it ("A · B"). They are one route, so the note joins his line, and two old notes of
+    // the row in either form are one line.
+    @Test
+    fun anOldNoteOfARowJoinsTheLineThatNamesTheRowAsTheModelSeesIt() = runTest {
+        val own = "---\napplyTo: 'app:$telegram'\n---\n## Routes\n- tap \"Saved Messages · Bread and milk\"\n"
+        store.save(OwnEdit(null, app, own, null))
+        rows.legacyNotes = mapOf(
+            telegram to listOf(
+                note("tap \"Saved Messages Bread and milk\"", proposals = 2, created = 1),
+                note("tap \"Saved Messages · Bread and milk\"", proposals = 3, created = 2),
+            ),
+        )
+
+        val converted = conversion.run().converted.first { it.domain == Domains.ROUTE_NOTES }
+
+        assertEquals(1 to 0, converted.counts["merged"] to converted.counts["lines"])
+        assertEquals(own, text(app).text)
+        assertEquals(5, usages().single().proposals)
+    }
+
     // Review: an app file whose every route joined the owner's lines still gets the conversion's private revision.
     @Test
     fun anEntirelyMergedAppFileTurnsPrivate() = runTest {

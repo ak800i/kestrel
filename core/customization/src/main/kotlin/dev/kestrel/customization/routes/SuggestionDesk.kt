@@ -46,7 +46,7 @@ class SuggestionEdit internal constructor(
      * [draft], the owner's unsaved text of the same file, with the line added under "Routes" (Task 12's review M1): never
      * in place of what he typed; a draft that holds the route already stays as it is.
      */
-    fun onto(draft: String?): String = if (draft != null && route in RouteLines.routes(draft)) draft else RouteLines.withRoute(draft, packageName, line)
+    fun onto(draft: String?): String = if (draft != null && RouteLines.holds(draft, route)) draft else RouteLines.withRoute(draft, packageName, line)
 
     override fun toString(): String = "SuggestionEdit(new=${item == null}, privacy=$privacy, text=${text.length})"
 }
@@ -87,11 +87,13 @@ class SuggestionDesk(private val store: CustomizationStore) : Learning {
         val rejected = rejected(write.read)
         val made = mutableListOf<SuggestionRef>()
         for (draft in drafts.distinctBy { it.packageName to it.path }) {
-            val path = RoutePath.parse(draft.path)?.let(RoutePath::format) ?: continue
-            val known = fingerprint(draft.packageName, path)
-            val held = textOf(write.read, RouteLines.path(draft.packageName))?.let(RouteLines::routes).orEmpty()
-            if (known in rejected || path in held || suggestions.any { it.packageName == draft.packageName && it.path == path }) continue
-            val earlier = proposals.indexOfFirst { it.packageName == draft.packageName && it.path == path }
+            val steps = RoutePath.parse(draft.path) ?: continue
+            val path = RoutePath.format(steps)
+            val key = RoutePath.key(steps)
+            val known = fingerprint(draft.packageName, key)
+            val held = textOf(write.read, RouteLines.path(draft.packageName))?.let { RouteLines.holds(it, path) } == true
+            if (known in rejected || held || suggestions.any { it.packageName == draft.packageName && RoutePath.key(it.path) == key }) continue
+            val earlier = proposals.indexOfFirst { it.packageName == draft.packageName && RoutePath.key(it.path) == key }
             if (earlier >= 0) {
                 val first = proposals.removeAt(earlier)
                 val suggestion = RowCodec.Suggestion(
@@ -118,7 +120,7 @@ class SuggestionDesk(private val store: CustomizationStore) : Learning {
         keepSuggestions(write, suggestions)
         when (answer) {
             SuggestionAnswer.REJECT -> {
-                val rejected = rejected(write.read) + fingerprint(suggestion.packageName, suggestion.path)
+                val rejected = rejected(write.read) + fingerprint(suggestion.packageName, RoutePath.key(suggestion.path) ?: suggestion.path)
                 write.tables.putUsage(UsageRow(UsageIds.REJECTED, RowCodec.rejectedPayload(RowCodec.RejectedSuggestions(rejected.sorted()))))
                 SuggestionOutcome.Rejected
             }
@@ -154,7 +156,7 @@ class SuggestionDesk(private val store: CustomizationStore) : Learning {
         val current = if (item == null) null else textOf(write.read, path) ?: return SuggestionOutcome.Gone
         // The owner may have written the route into the file while it waited: the file holds it, which is what Accept
         // asks, so the suggestion is used up as accepted, and no second line and no learned usage are added.
-        if (current != null && suggestion.path in RouteLines.routes(current)) return SuggestionOutcome.Accepted(path)
+        if (current != null && RouteLines.holds(current, suggestion.path)) return SuggestionOutcome.Accepted(path)
         val line = line(suggestion)
         val bytes = RouteLines.withRoute(current, suggestion.packageName, line).encodeToByteArray()
         val done = write.commit(item, path, bytes, Origin.Kestrel, privacyOf(item))
@@ -171,8 +173,8 @@ class SuggestionDesk(private val store: CustomizationStore) : Learning {
     private fun ref(suggestion: RowCodec.Suggestion) =
         SuggestionRef(suggestion.id, SuggestionKind.of(suggestion.kind) ?: SuggestionKind.ROUTE, suggestion.packageName, suggestion.appLabel, suggestion.path)
 
-    // A route's identity for the rejected ones: its app and its path, never a plain id.
-    private fun fingerprint(packageName: String, path: String) = Fingerprint.of("$packageName\n$path".encodeToByteArray())
+    // A route's identity for the rejected ones: its app and its key (RoutePath.key), never a plain id.
+    private fun fingerprint(packageName: String, key: String) = Fingerprint.of("$packageName\n$key".encodeToByteArray())
 
     private fun textOf(read: Decoded, path: String): String? =
         read.activeAt(path)?.approved?.let(read::revision)?.let { (TextFile.read(it.content) as? TextRead.Text)?.text }

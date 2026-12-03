@@ -521,7 +521,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         val call = reply.call
         if (call is AgentCall.TypeText && Vault.PLACEHOLDER.containsMatchIn(call.text)) typedSecret = true
         if (failed || reply.name in UNRECORDED) return
-        memory.acted(target?.packageName, target?.label)
+        memory.acted(target?.packageName, target?.viewLabel)
         target?.packageName?.let { trace.acted(it) }
         // As Kestrel read them, without datamarking's marks (design D13 of sub-project 6).
         val arguments = reply.arguments

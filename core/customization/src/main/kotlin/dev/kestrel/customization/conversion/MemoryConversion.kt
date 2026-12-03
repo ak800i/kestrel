@@ -111,7 +111,11 @@ class MemoryConversion(
             val active = ordered.indices.filter { ordered[it].proposals >= 2 && routes[it] != null }
             ordered.indices.filter { it !in active }.forEach { waiting += proposal(packageName, routes[it] ?: ordered[it].path, ordered[it]) }
             if (active.isEmpty()) continue
-            val groups = active.groupBy({ routes[it]!! }, { ordered[it] })
+            // Notes of one route are one line, by the route's identity (RoutePath.key): 1.1.0 stored a row's element label,
+            // and the line is written in the newest note's form.
+            val groups = active.groupBy({ RoutePath.key(routes[it]!!)!! }, { ordered[it] }).values.associateBy { group ->
+                RoutePath.parse(group.maxBy { it.created }.path)!!.let(RoutePath::format)
+            }
             val path = RouteLines.path(packageName)
             val item = write.read.activeAt(path)
             val text = item?.let { usableText(write, it) }

@@ -64,7 +64,7 @@ class TaskMemory(private val store: MemoryStore, private val redactor: Redactor)
         return alias.value.removePrefix("contact ").removePrefix("Contact ").trim()
     }
 
-    /** The run's own step acted on an element labelled [label] in [packageName] (section 11.9's admission rule). */
+    /** The run's own step acted on an element that the model saw named [label] (`TableEntry.viewLabel`) in [packageName] (section 11.9's admission rule). */
     fun acted(packageName: String?, label: String?) {
         if (packageName == null || label.isNullOrBlank()) return
         acted.getOrPut(packageName) { mutableSetOf() } += label
@@ -72,8 +72,9 @@ class TaskMemory(private val store: MemoryStore, private val redactor: Redactor)
 
     /**
      * The routes of a `FINISHED` run whose completion check passed (section 11.9; spec 22.5.7): at most
-     * [MAX_ROUTES_PER_TASK] per app, each a path of the fixed verbs whose every label the run's own steps acted on in that
-     * app, unchanged by the redactor and without a phone number or an e-mail address, in its one written form.
+     * [MAX_ROUTES_PER_TASK] per app, each a path of the fixed verbs whose every label names, by [RoutePath.names], an
+     * element that the run's own steps acted on in that app as the model saw it (or the app), unchanged by the redactor and
+     * without a phone number or an e-mail address, in its one written form; one draft per route ([RoutePath.key]).
      */
     fun admitted(drafts: List<NoteDraft>): List<RouteDraft> = drafts.groupBy { it.app }.flatMap { (app, notes) ->
         val target = appFor(app) ?: return@flatMap emptyList()
@@ -81,10 +82,10 @@ class TaskMemory(private val store: MemoryStore, private val redactor: Redactor)
         notes.take(MAX_ROUTES_PER_TASK).mapNotNull { draft ->
             val steps = RoutePath.parse(draft.note) ?: return@mapNotNull null
             val path = RoutePath.format(steps)
-            val allActed = steps.all { step -> step.label == null || step.label in labels }
+            val allActed = steps.all { step -> step.label == null || labels.any { RoutePath.names(step.label, it) } }
             val clean = redactor.redact(path) == path && !PHONE.containsMatchIn(path) && !EMAIL.containsMatchIn(path)
             if (allActed && clean) RouteDraft(target.packageName, target.label, path, target.versionName, Locale.getDefault().toLanguageTag()) else null
-        }.distinctBy { it.path }
+        }.distinctBy { RoutePath.key(it.path) }
     }
 
     /** The contacts that a `find_contact` result named (D32 item 44), which `DataSteps` records as before plan 8E. */

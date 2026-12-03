@@ -44,6 +44,12 @@ data class TableEntry(
     val key: String?,
     val label: String?,
     val shownLabel: String,
+    /**
+     * What names the element as the model sees it, unredacted (plan 8E): the rule that renders [shownLabel], such as a row's
+     * texts joined by " · ", where [label] is the screen layer's name of the element. A model-written label, such as a
+     * route's, is matched against it, never against [label].
+     */
+    val viewLabel: String?,
     val className: String?,
     val packageName: String?,
     val windowId: Int,

@@ -100,6 +100,25 @@ class SuggestionDeskTest {
         assertTrue(desk.proposeRoutes(listOf(chats)).isEmpty())
     }
 
+    // Plan 8E (Task 16's gate): a row's label as the model sees it ("A · B") and as 1.1.0 stored the row's element label
+    // ("A B") are one route: an old line of the app's file holds it, an old first proposal counts toward it, and a rejection
+    // of either form keeps both away.
+    @Test
+    fun aRouteAsTheModelSawItIsTheSameRouteAsTheOldLineOrProposalOfItsRow() = runTest {
+        val seen = RouteDraft(TELEGRAM, "Telegram", "tap \"Saved Messages · Bread and milk\"", "13.3.1", "en-US")
+        val stored = RouteDraft(TELEGRAM, "Telegram", "tap \"Saved Messages Bread and milk\"", "13.2", "en-US")
+        store.save(OwnEdit(null, RouteLines.path(TELEGRAM), "---\napplyTo: 'app:$TELEGRAM'\n---\n## Routes\n- ${stored.path} (version 13.2, en-US)\n", null))
+        repeat(2) { assertEquals(emptyList<Any>(), desk.proposeRoutes(listOf(seen))) }
+        assertEquals(emptyList<Any>(), desk.pending())
+
+        val viber = "com.viber.voip"
+        desk.proposeRoutes(listOf(RouteDraft(viber, "Viber", stored.path, null, null)))
+        val made = desk.proposeRoutes(listOf(RouteDraft(viber, "Viber", seen.path, null, null)))
+        assertEquals(1, made.size)
+        assertEquals(SuggestionOutcome.Rejected, desk.answer(made.single().id, SuggestionAnswer.REJECT))
+        repeat(2) { assertEquals(emptyList<Any>(), desk.proposeRoutes(listOf(RouteDraft(viber, "Viber", stored.path, null, null)))) }
+    }
+
     // Spec 22.8.1: Reject stores the suggestion's fingerprint, and Kestrel never suggests the same route again.
     @Test
     fun aRejectedRouteIsNeverSuggestedAgain() = runTest {

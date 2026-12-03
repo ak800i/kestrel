@@ -10,7 +10,7 @@ import org.junit.Test
 /** Design D6 of sub-project 5: the result line, the one-line summary and the `Last:` line of a step. */
 class StepResultTest {
     private fun entry(shown: String, className: String = "android.widget.Button") = TableEntry(
-        number = 15, key = "send", label = "raw label", shownLabel = shown, className = className, packageName = "com.viber.voip", windowId = 1,
+        number = 15, key = "send", label = "raw label", shownLabel = shown, viewLabel = "raw label", className = className, packageName = "com.viber.voip", windowId = 1,
         bounds = IntRect(0, 0, 10, 10), editable = false, password = false, checkable = false, checked = false, scrollable = false, scrollAxis = null, ocr = false,
     )
 

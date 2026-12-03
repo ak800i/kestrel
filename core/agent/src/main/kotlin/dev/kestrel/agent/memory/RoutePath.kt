@@ -1,5 +1,7 @@
 package dev.kestrel.agent.memory
 
+import dev.kestrel.commands.text.Normalizer
+
 /**
  * A route's path (section 11.9; spec 22.5.7): a short path of fixed verbs and quoted labels, such as
  * `open "Chats" → tap "New chat" → tap "Search"`, at most [MAX_STEPS] steps and [MAX_LENGTH] characters, each label at
@@ -30,6 +32,21 @@ object RoutePath {
     /** The one written form of [steps], which two tasks must both propose before the route is suggested. */
     fun format(steps: List<RouteStep>): String =
         steps.joinToString(ARROW) { if (it.label == null) it.verb else "${it.verb} \"${it.label}\"" }
+
+    /**
+     * A route's identity (plan 8E): its verbs, and its labels folded by the one rule by which Kestrel compares screen text
+     * ([Normalizer], design spec section 9.6). So a row's label as the observation shows it to the model ("Saved Messages ·
+     * Bread and milk") and as 1.1.0's route notes stored the row's element label ("Saved Messages Bread and milk") are
+     * one route. Every comparison of two routes, or of a written label with a label on the screen, goes through it.
+     */
+    fun key(steps: List<RouteStep>): String =
+        steps.joinToString(ARROW) { if (it.label == null) it.verb else "${it.verb} \"${Normalizer.normalize(it.label)}\"" }
+
+    /** The identity ([key]) of the route that [text] writes; null when it is not a path of the fixed verbs. */
+    fun key(text: String): String? = parse(text)?.let(::key)
+
+    /** Whether a label that a route writes names the element whose label the model saw as [seen], by [key]'s folding. */
+    fun names(label: String, seen: String): Boolean = Normalizer.normalize(label).let { it.isNotEmpty() && it == Normalizer.normalize(seen) }
 }
 
 /** One step of a route note's path: a fixed verb and, except for `back`, the label of the element it acts on. */

@@ -36,6 +36,7 @@ import dev.kestrel.agent.port.TaskLog
 import dev.kestrel.agent.testing.FakeApps
 import dev.kestrel.agent.testing.FakeLearning
 import dev.kestrel.agent.testing.FakeMemory
+import dev.kestrel.agent.testing.ScreenBuilder
 import dev.kestrel.agent.testing.ScriptedModel.Companion.call
 import dev.kestrel.agent.tools.NoteDraft
 import dev.kestrel.providers.chat.ChatMessage
@@ -95,6 +96,17 @@ class MemoryTest {
         assertNull(RoutePath.parse(List(9) { "back" }.joinToString(" → ")))
     }
 
+    // Plan 8E: a route's identity folds its labels by the one rule of comparing screen text, so a row's label as the model
+    // sees it and as 1.1.0 stored the row's element label are one route, and other labels or verbs stay apart.
+    @Test
+    fun aRoutesKeyIsTheSameForARowAsTheModelSawItAndAs110StoredIt() {
+        val seen = RoutePath.key("tap \"Saved Messages · Bread and milk\" → back")
+        assertEquals(seen, RoutePath.key("tap \"Saved Messages Bread and milk\" -> back"))
+        assertTrue(seen != RoutePath.key("tap \"Saved Messages\" → back"))
+        assertTrue(seen != RoutePath.key("long press \"Saved Messages · Bread and milk\" → back"))
+        assertNull(RoutePath.key("press \"Send\""))
+    }
+
     @Test
     fun aRouteIsProposedAfterAVerifiedFinishOnlyWithLabelsThatTheTaskActedOn() = runTest {
         val first = noteTask("tap \"Ana Petrović\"", "tap \"Settings\"")
@@ -107,6 +119,27 @@ class MemoryTest {
         val second = noteTask("tap \"Ana Petrović\"")
         assertEquals(EndReason.FINISHED, second.run("Open Ana's chat in Kestrel fixtures").end)
         assertEquals(listOf(expected), second.guidance.learning.proposed.map(::fields))
+    }
+
+    // Plan 8E (Task 16's gate): a chat row that the screen layer names after all its texts, joined by spaces, is shown to
+    // the model as its first three texts joined by " · "; the model's note names the row as it saw it, and the route is
+    // admitted on its first proposal.
+    @Test
+    fun aRouteThroughARowNamedByItsTextsIsAdmittedAsTheModelSawIt() = runTest {
+        val shown = "Saved Messages · Bread and milk · Pinned"
+        val chats = ScreenBuilder.screen(fixtures, "Kestrel fixtures") {
+            text("Chats", 100, viewId = "chat_title")
+            namedRow(listOf("Saved Messages", "Bread and milk", "Pinned", "3"), 320, list("Chats", 300, 2200, viewId = "chat_list"), viewId = "chat_row")
+        }
+        val harness = Harness(chats, listOf(
+            call("tap", shown, null, null, "reason" to "open the chat", "category" to "reading"),
+            call("finish", null, null, null, "summary" to "Opened.", "evidence" to listOf(mapOf("target" to mapOf("label" to "Hi"))),
+                "notes" to listOf(mapOf("app" to "Kestrel fixtures", "note" to "tap \"$shown\""))),
+        )).apply { screen.onTap("Saved Messages Bread and milk Pinned 3", Screens.chat("Saved Messages", "Hi")) }
+
+        assertEquals(EndReason.FINISHED, harness.run("Open Saved Messages in Kestrel fixtures").end)
+
+        assertEquals(listOf("tap \"$shown\""), harness.guidance.learning.proposed.map { it.path })
     }
 
     @Test

@@ -57,6 +57,18 @@ class ScreenBuilder(private val packageName: String, private val windowTitle: St
         add(label, top, viewId, parent, "android.view.ViewGroup", clickable = true, checkable = checked != null, checked = checked == true,
             actions = setOf(ElementAction.CLICK))
 
+    /**
+     * A clickable row without text of its own, such as a messenger's chat row, with each of [texts] as a child: the screen
+     * layer names such a row after the texts inside it, joined by spaces (`Labels.join` in `:core:screen`), while the
+     * observation shows the model its texts joined by " · ".
+     */
+    fun namedRow(texts: List<String>, top: Int, parent: Int, viewId: String? = null): Int {
+        val row = add(texts.joinToString(" "), top, viewId, parent, "android.view.ViewGroup", clickable = true, ownText = false,
+            actions = setOf(ElementAction.CLICK))
+        texts.forEachIndexed { index, text -> add(text, top + 10 + index * 50, null, row, "android.widget.TextView", bottom = top + 50 + index * 50) }
+        return row
+    }
+
     /** A container without a label or an action, such as a toolbar, from [top] to [bottom]. */
     fun group(viewId: String, top: Int, bottom: Int, parent: Int? = null, className: String = "android.view.ViewGroup"): Int =
         add(null, top, viewId, parent, className, bottom = bottom)
@@ -93,6 +105,7 @@ class ScreenBuilder(private val packageName: String, private val windowTitle: St
         actions: Set<ElementAction> = emptySet(),
         slider: Boolean = false,
         sliderPercent: Int? = null,
+        ownText: Boolean = true,
     ): Int {
         val id = viewId?.let { "$packageName:id/$it" }
         elements += ScreenElement(
@@ -101,7 +114,11 @@ class ScreenBuilder(private val packageName: String, private val windowTitle: St
             parent = parent,
             packageName = packageName,
             className = className,
-            text = if (editable) text else label.takeIf { description == null },
+            text = when {
+                editable -> text
+                !ownText -> null
+                else -> label.takeIf { description == null }
+            },
             contentDescription = description,
             hint = hint,
             viewId = id,

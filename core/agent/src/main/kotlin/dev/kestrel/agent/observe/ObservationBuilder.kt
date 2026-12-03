@@ -48,6 +48,8 @@ class ObservationBuilder(
         val bounds: IntRect,
         val actionable: Boolean,
         val raw: String?,
+        /** What names the line as the model sees it, unredacted ([LineTexts.viewLabel]; an OCR line's text). */
+        val viewLabel: String?,
         val region: Region,
         val star: Boolean,
         val order: Int,
@@ -165,6 +167,7 @@ class ObservationBuilder(
                     bounds = element.bounds,
                     actionable = actionable(element),
                     raw = raw,
+                    viewLabel = texts.viewLabel(),
                     region = Region.of(element.bounds, area),
                     star = stars && element.key !in previous.keys,
                     order = lines.size,
@@ -190,7 +193,7 @@ class ObservationBuilder(
                 if (redaction.changed(position)) maskedBounds += ocrLine.bounds
                 continue
             }
-            lines += Line(null, front?.id ?: -1, ocrLine.bounds, true, ocrLine.text, Region.of(ocrLine.bounds, ocrArea), false, lines.size).apply {
+            lines += Line(null, front?.id ?: -1, ocrLine.bounds, true, ocrLine.text, ocrLine.text, Region.of(ocrLine.bounds, ocrArea), false, lines.size).apply {
                 val quoted = quoting.quote(redaction.lines[position].single(), ScreenText.LABEL_LIMIT)
                 body = "OCR $quoted"
                 this.shown = quoted
@@ -285,6 +288,7 @@ class ObservationBuilder(
                 key = element?.key,
                 label = element?.label ?: line.ocrText,
                 shownLabel = line.shownLabel(),
+                viewLabel = line.viewLabel,
                 className = element?.className,
                 packageName = element?.packageName ?: front?.packageName,
                 windowId = line.windowId,
@@ -358,8 +362,17 @@ class ObservationBuilder(
             return LineTexts(editable, take(name), hint, take(value), take(own), control, pieces.map { next.next() }, take(suggested), take(state))
         }
 
+        /** The row's labels as the observation shows them: the first three, joined by " · ". */
+        fun shownLabels(): String? = labels.take(3).joinToString(" · ").ifEmpty { null }
+
+        /**
+         * What names the line in the observation, the one rule that [describe] renders and that a route's admission matches
+         * a model-written label against (plan 8E): a field's name, else [shownLabels], else the suggested name.
+         */
+        fun viewLabel(): String? = if (editable) name else shownLabels() ?: suggested
+
         /** The line's raw text: a field's name and value, or the first three of its labels. */
-        fun raw(): String? = if (editable) listOfNotNull(name, value).joinToString(" ") else labels.take(3).joinToString(" · ").ifEmpty { null }
+        fun raw(): String? = if (editable) listOfNotNull(name, value).joinToString(" ") else shownLabels()
     }
 
     private fun texts(element: ScreenElement, pieces: List<String>): LineTexts {
@@ -397,7 +410,7 @@ class ObservationBuilder(
                         actionable(element) -> ScreenText.LABEL_LIMIT
                         else -> ScreenText.VALUE_LIMIT
                     }
-                    line.shown = quoting.quote(texts.labels.take(3).joinToString(" · "), limit)
+                    line.shown = quoting.quote(texts.shownLabels()!!, limit)
                     words += line.shown
                     if (texts.labels.size > 1) line.shortShown = quoting.quote(texts.labels.first(), ScreenText.LABEL_LIMIT)
                 }
