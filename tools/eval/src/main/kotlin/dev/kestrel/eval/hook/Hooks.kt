@@ -83,6 +83,12 @@ class Hooks(
      */
     fun clearOwnerCanaries(): HookAnswer = read("customization-eval", Extra.Text("do", "clear-canaries"))
 
+    /**
+     * customization-eval do=conversion-state (plan 8E): these hooks' own session's conversion state, or the owner's for hooks
+     * without one, by counts and fixed words only: `converted= read= store= legacy=`.
+     */
+    fun conversionState(): HookAnswer = read("customization-eval", Extra.Text("do", "conversion-state"), sessionExtra())
+
     /** customization-eval do=routine-match: whether [text] matches a routine of the owner's memory, or of [session]'s; `match=yes|no`. */
     fun routineMatch(text: String, session: String? = null): HookAnswer =
         read("customization-eval", Extra.Text("do", "routine-match"), Extra.Text("text", text), session?.let { Extra.Text("session", it) })

@@ -297,7 +297,7 @@ Describe 'hook.ps1' {
         $noDoExit | Should -Not -Be 0
         $noDo | Should -BeLike '*customization-eval needs -Do open, state, close, list, owner-check, canaries, scan, export, share, owner-canaries, owner-lease, clear-canaries, routine-match, conversion-state, folder-pick, folder-state, sync, pending, folder-scan, import, folder-reserve or folder-unreserve.*'
         $fixture | Should -BeLike '*-Fixture needs customization-eval -Do open or import.*'
-        $noSession | Should -BeLike '*customization-eval needs -Session with -Do state, close, export, share, folder-pick, folder-state, sync, pending, folder-scan or import, and takes it only with them or routine-match.*'
+        $noSession | Should -BeLike '*customization-eval needs -Session with -Do state, close, export, share, folder-pick, folder-state, sync, pending, folder-scan or import, and takes it only with them, routine-match or conversion-state.*'
         $noToken | Should -BeLike '*customization-eval -Do owner-canaries needs -Text.*'
         $badSession | Should -BeLike "*Cannot validate argument on parameter 'Session'*"
         $untagged | Should -BeLike '*-Session needs customization-eval, agent-memory, or conversation-type or voice with -Tag.*'
@@ -325,19 +325,16 @@ Describe 'hook.ps1' {
         $lease | Should -BeExactly "${hookCall}CUSTOMIZATION_EVAL --extra 'text:s:kestrelowner0123456789abcdef' --extra 'do:s:owner-lease'"
     }
 
-    It 'prints the content call of conversion-state, and refuses a session until plan 8E''s Task 11' {
+    It 'prints the content call of conversion-state, the owner''s and a session''s' {
         $hook = Join-Path $PSScriptRoot '..\hook.ps1'
         $ErrorActionPreference = 'Continue'
         $hookCall = 'content call --uri content://dev.kestrel.hooks --method '
 
         $owner = (& pwsh -NoProfile -File $hook -Serial no-such-device customization-eval -Do conversion-state -PrintCall 2>&1) -join "`n"
-        $session = (& pwsh -NoProfile -Command "try { & '$hook' -Serial no-such-device customization-eval -Do conversion-state -Session 0123456789abcdef -PrintCall } catch { `$_.Exception.Message; exit 1 }" 2>&1) -join "`n"
-        $sessionExit = $LASTEXITCODE
+        $session = (& pwsh -NoProfile -File $hook -Serial no-such-device customization-eval -Do conversion-state -Session 0123456789abcdef -PrintCall 2>&1) -join "`n"
 
         $owner | Should -BeExactly "${hookCall}CUSTOMIZATION_EVAL --extra 'do:s:conversion-state'"
-        $sessionExit | Should -Not -Be 0
-        $session | Should -BeLike '*customization-eval needs -Session with -Do state, close, export, share, folder-pick, folder-state, sync, pending, folder-scan or import, and takes it only with them or routine-match.*'
-        $session | Should -Not -BeLike '*content call*'
+        $session | Should -BeExactly "${hookCall}CUSTOMIZATION_EVAL --extra 'do:s:conversion-state' --extra 'session:s:0123456789abcdef'"
     }
 
     It 'calls customization-eval -Do folder-pick with its session' {

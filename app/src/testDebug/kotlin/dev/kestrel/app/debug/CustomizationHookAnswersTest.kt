@@ -1,10 +1,8 @@
 package dev.kestrel.app.debug
 
-import dev.kestrel.agent.memory.Fact
-import dev.kestrel.agent.memory.FactKind
-import dev.kestrel.agent.memory.RouteNote
+import dev.kestrel.agent.guidance.CustomizationContext
+import dev.kestrel.agent.guidance.MemoryEntry
 import dev.kestrel.agent.memory.Routine
-import dev.kestrel.app.agent.MemoryEntries
 import dev.kestrel.app.agent.MemorySettings
 import dev.kestrel.app.agent.SettingsMemoryStore
 import dev.kestrel.app.customization.RoundOverrides
@@ -13,7 +11,12 @@ import dev.kestrel.customization.conversion.LegacyFact
 import dev.kestrel.customization.conversion.LegacyFactKind
 import dev.kestrel.customization.conversion.StoreCounts
 import dev.kestrel.customization.folder.FolderState
+import dev.kestrel.customization.store.ChangeResult
+import dev.kestrel.customization.store.CustomizationStore
+import dev.kestrel.customization.store.OwnEdit
+import dev.kestrel.customization.store.Privacy
 import dev.kestrel.customization.store.StagedFile
+import dev.kestrel.customization.testing.MemoryRows
 import dev.kestrel.customization.transfer.ImportRead
 import dev.kestrel.customization.transfer.LeftOut
 import dev.kestrel.customization.transfer.LeftOutReason
@@ -90,29 +93,53 @@ class CustomizationHookAnswersTest {
         )
     }
 
-    // Spec 22.9.1 and 18.8: the owner's canaries hold the token in every entry, count only themselves, and never replace an
-    // entry of the owner's: a fact of his at a canary's key, or a full list of his notes, refuses them.
+    // Plan 8E: the owner's canaries are items of his store by their fixed paths, and only a canary's shape is taken for one.
     @Test
-    fun theOwnersCanariesCountOnlyThemselvesAndNeverReplaceHisEntries() {
-        val token = OwnerCanaries.token(TOKEN)
-        val ours = OwnerCanaries.with(EMPTY, token, now = 5)
-        val facts = OwnerCanaries.facts(token)
+    fun theCanariesPathsHoldTheirTokenAndNothingElseIsTakenForOne() {
+        val token = "kestrelowner0123456789abcdef"
 
-        assertTrue(facts.all { it.value.contains(token) } && OwnerCanaries.note(token).path.contains(token) && OwnerCanaries.routine(token).name.contains(token))
-        assertEquals(4, OwnerCanaries.present(ours, token))
-        assertEquals(0, OwnerCanaries.present(OwnerCanaries.with(EMPTY, LEFT, now = 5), token))
-        assertNull(OwnerCanaries.clash(ours, token))
-        assertTrue(OwnerCanaries.clash(EMPTY.copy(facts = listOf(Fact(OwnerCanaries.ALARM_KEY, "his own", FactKind.FACT))), token)!!.contains("fact"))
-        val full = (1..SettingsMemoryStore.MAX_NOTES).map { RouteNote(OwnerCanaries.NOTE_PACKAGE, "tap \"his $it\"") }
-        assertTrue(OwnerCanaries.clash(EMPTY.copy(notes = mapOf(OwnerCanaries.NOTE_PACKAGE to full)), token)!!.contains("notes"))
+        assertEquals("memory/canary-$token.md", OwnerCanaries.memoryPath(token))
+        assertEquals("instructions/canary-$token.instructions.md", OwnerCanaries.routesPath(token))
+        assertEquals(token, OwnerCanaries.tokenOfPath(OwnerCanaries.memoryPath(token)))
+        assertEquals(token, OwnerCanaries.tokenOfPath(OwnerCanaries.routesPath(token)))
+        assertEquals(null, OwnerCanaries.tokenOfPath("memory/owner.md"))
+        assertEquals(null, OwnerCanaries.tokenOfPath("memory/canary-kestrelownerXYZ.md"))
+    }
+
+    // Spec 22.9.1 and 18.8 (plan 8E): the owner's canaries hold the token in each of their entries and count only
+    // themselves: a set writes the fact's and alias's item and the route's item, both private, and the routine; the
+    // owner's own item keeps its revision, and a remove takes exactly the canaries out again.
+    @Test
+    fun theOwnersCanariesCountOnlyThemselvesAndNeverReplaceHisEntries() = runTest {
+        val token = OwnerCanaries.token(TOKEN)
+        val owner = owner(memory = "- gate code = blue\n")
+        val before = owner.state()
+        val scan = OwnerScan(null)
+
+        assertEquals(4, OwnerCanaries.set(owner.store, owner.memory, scan, token, now = 5))
+
+        val canaries = owner.store.view().items.filter { OwnerCanaries.tokenOfPath(it.path) == token }
+        assertEquals(setOf(OwnerCanaries.memoryPath(token), OwnerCanaries.routesPath(token)), canaries.map { it.path }.toSet())
+        assertTrue(canaries.all { it.private })
+        assertEquals(
+            listOf(MemoryEntry.Fact(OwnerCanaries.ALARM_KEY, "canary $token"), MemoryEntry.Alias(OwnerCanaries.TIMER_KEY, "canary $token")),
+            owner.store.memory().single { it.path == OwnerCanaries.memoryPath(token) }.entries,
+        )
+        assertTrue(owner.memory.entries().routines.any { it.name == OwnerCanaries.routine(token).name && it.name.contains(token) })
+        assertEquals(before.items.single(), owner.store.view().items.single { it.path == OWNERS }.let { it.path to it.approved })
+        assertEquals(token, scan.token)
         assertTrue(runCatching { OwnerCanaries.token("Kc7Qmaple") }.isFailure)
 
+        assertEquals(0, OwnerCanaries.remove(owner.store, owner.memory, scan, token))
+
+        assertEquals(before, owner.state())
+        assertNull(scan.token)
         val installed = RequestScans.owner
         try {
             RequestScans.arm(emptyList())
             RequestScans.owner = OwnerScan(null).also { it.arm(token, now = 5) }
             RequestScans.record(request(system = "plain"))
-            RequestScans.record(request(context = "the ${facts.first().value}"))
+            RequestScans.record(request(context = "the canary $token"))
             assertEquals(2 to 1, RequestScans.ownerCounts())
             assertEquals(0 to 0, RequestScans.counts())
         } finally {
@@ -120,21 +147,24 @@ class CustomizationHookAnswersTest {
         }
     }
 
-    // Spec 18.8: a canary that an earlier series left is found by its fixed shape, with its own token, beside the owner's
-    // own entries, which are never taken for one.
+    // Spec 18.8 (plan 8E): a canary that an earlier series left is found by its item's path, with its own token, beside
+    // the owner's own items and routines, which are never taken for one, also when they name a canary's key or words.
     @Test
-    fun aLeftoverCanaryIsFoundByItsShapeAndTheOwnersEntriesAreNot() {
-        val owners = MemoryEntries(
-            listOf(Fact(OwnerCanaries.ALARM_KEY, "canary practice at 7", FactKind.FACT), Fact("gate code", "canary $LEFT", FactKind.FACT)),
-            mapOf(OwnerCanaries.NOTE_PACKAGE to listOf(RouteNote(OwnerCanaries.NOTE_PACKAGE, "tap \"Albums\""))),
-            emptyList(),
+    fun aLeftoverCanaryIsFoundByItsShapeAndTheOwnersEntriesAreNot() = runTest {
+        val owner = owner(
+            memory = "- ${OwnerCanaries.ALARM_KEY} = canary practice at 7\n- gate code = canary $LEFT\n",
+            routines = listOf(Routine("canary practice", listOf("good night"), emptyList(), emptyList())),
         )
-        val both = OwnerCanaries.with(OwnerCanaries.with(owners, LEFT, now = 1), TOKEN, now = 2)
+        assertTrue(owner.store.save(OwnEdit(null, "memory/canary-notes.md", "- swim = canary $LEFT\n", null)) is ChangeResult.Done)
+        val before = owner.state()
+        assertEquals(emptySet<String>(), OwnerCanaries.tokensIn(owner.store, owner.memory))
 
-        assertEquals(setOf(LEFT, TOKEN), OwnerCanaries.tokensIn(both))
-        assertEquals(emptySet<String>(), OwnerCanaries.tokensIn(owners))
-        assertEquals(owners, OwnerCanaries.without(both, keep = null))
-        assertEquals(setOf(TOKEN), OwnerCanaries.tokensIn(OwnerCanaries.without(both, keep = TOKEN)))
+        leave(owner, LEFT)
+
+        assertEquals(setOf(LEFT), OwnerCanaries.tokensIn(owner.store, owner.memory))
+        assertEquals(4, OwnerCanaries.clear(owner.store, owner.memory, OwnerScan(null)))
+        assertEquals(emptySet<String>(), OwnerCanaries.tokensIn(owner.store, owner.memory))
+        assertEquals(before, owner.state())
     }
 
     // Spec 18.8: a restart of Kestrel during a series (resume-after-death) loses nothing of the owner's scan: the new
@@ -163,53 +193,55 @@ class CustomizationHookAnswersTest {
         assertEquals(0 to 0, OwnerScan(file).counts())
     }
 
-    // Review I2 of plan 8C's Task 12: the canaries take an entry for the same by the memory store's own rule, so an owner's
-    // fact, alias or routine that the store would replace with a canary refuses the set, and nothing is written or armed.
+    // Review I2 of plan 8C's Task 12 and plan 8E: the canaries take an entry for the same by the shared key rule
+    // (MemoryKeys, the rule that a run uses), so an owner's fact or alias at a canary's key, or a routine of his that the
+    // canary routine would stand beside, refuses the set, and nothing is written or armed.
     @Test
     fun anEntryThatTheStoreTakesForACanarysRefusesTheSetAndNothingChanges() = runTest {
         val owners = listOf(
-            MemoryEntries(listOf(Fact("Tomorrow  Morning", "the gym", FactKind.FACT)), emptyMap(), emptyList()),
-            MemoryEntries(listOf(Fact("5 Minute-Timer", "the tea", FactKind.ALIAS)), emptyMap(), emptyList()),
-            MemoryEntries(emptyList(), emptyMap(), listOf(Routine("Canary  $TOKEN", listOf("good night"), emptyList(), emptyList()))),
-            MemoryEntries(emptyList(), emptyMap(), listOf(Routine("dark", listOf("Turn on dark mode!"), emptyList(), emptyList()))),
+            owner(memory = "- Tomorrow  Morning = the gym\n"),
+            owner(memory = "- 5 Minute-Timer → the tea\n"),
+            owner(routines = listOf(Routine("Canary  $TOKEN", listOf("good night"), emptyList(), emptyList()))),
+            owner(routines = listOf(Routine("dark", listOf("Turn on dark mode!"), emptyList(), emptyList()))),
             // Review N2 of the re-check: a routine that the canary's request would match by the matcher's rule, not only
             // by the same words, which RoutineMatcher.match would find beside the canary routine and run neither.
-            MemoryEntries(emptyList(), emptyMap(), listOf(Routine("switch", listOf("good night", "turn on {setting}"), emptyList(), emptyList()))),
+            owner(routines = listOf(Routine("switch", listOf("good night", "turn on {setting}"), emptyList(), emptyList()))),
         )
-        for (entries in owners) {
-            val memory = memoryWith(entries)
+        for (owner in owners) {
+            val before = owner.state()
             val scan = OwnerScan(null)
 
-            assertThrows(OwnerCanaries.Clash::class.java) { runBlocking { OwnerCanaries.set(memory, scan, TOKEN, now = 9) } }
+            assertThrows(OwnerCanaries.Clash::class.java) { runBlocking { OwnerCanaries.set(owner.store, owner.memory, scan, TOKEN, now = 9) } }
 
-            assertEquals(entries, memory.entries())
+            assertEquals(before, owner.state())
             assertNull(scan.token)
         }
     }
 
-    // Review I3 and I4 of plan 8C's Task 12: a set removes the canaries that an interrupted series left and arms its scan in
-    // the same change; the start's removal keeps the armed series' canaries and the owner's own entries; a clear needs no
-    // token, takes every canary out and disarms the scan.
+    // Review I3 and I4 of plan 8C's Task 12: a set removes the canaries that an interrupted series left and arms its scan;
+    // the start's removal keeps the armed series' canaries and the owner's own entries; a clear needs no token, takes every
+    // canary out and disarms the scan.
     @Test
     fun theStartKeepsTheArmedSeriesAndAClearTakesEveryCanaryWithoutItsToken() = runTest {
-        val owners = MemoryEntries(listOf(Fact("gate code", "blue")), mapOf(OwnerCanaries.NOTE_PACKAGE to listOf(RouteNote(OwnerCanaries.NOTE_PACKAGE, "tap \"Albums\""))), emptyList())
-        val memory = memoryWith(OwnerCanaries.with(owners, LEFT, now = 1))
+        val owner = owner(memory = "- gate code = blue\n")
+        val before = owner.state()
+        leave(owner, LEFT)
         val scan = OwnerScan(null)
 
-        assertEquals(4, OwnerCanaries.set(memory, scan, TOKEN, now = 2))
+        assertEquals(4, OwnerCanaries.set(owner.store, owner.memory, scan, TOKEN, now = 2))
         assertEquals(TOKEN, scan.token)
-        assertEquals(setOf(TOKEN), OwnerCanaries.tokensIn(memory.entries()))
-        memory.changeEntries { OwnerCanaries.with(it, LEFT, now = 3) to Unit }
-        OwnerCanaries.removeLeftovers(memory, scan, now = 3)
-        assertEquals(setOf(TOKEN), OwnerCanaries.tokensIn(memory.entries()))
+        assertEquals(setOf(TOKEN), OwnerCanaries.tokensIn(owner.store, owner.memory))
+        leave(owner, LEFT)
+        OwnerCanaries.removeLeftovers(owner.store, owner.memory, scan, now = 3)
+        assertEquals(setOf(TOKEN), OwnerCanaries.tokensIn(owner.store, owner.memory))
 
-        assertEquals(4, OwnerCanaries.clear(memory, scan))
+        assertEquals(4, OwnerCanaries.clear(owner.store, owner.memory, scan))
 
-        assertEquals(owners, memory.entries())
+        assertEquals(before, owner.state())
         assertNull(scan.token)
-        memory.changeEntries { OwnerCanaries.with(it, LEFT, now = 4) to Unit }
-        OwnerCanaries.removeLeftovers(memory, scan, now = 4)
-        assertEquals(owners, memory.entries())
+        leave(owner, LEFT)
+        OwnerCanaries.removeLeftovers(owner.store, owner.memory, scan, now = 4)
+        assertEquals(before, owner.state())
     }
 
     // Review N1 of the re-check of plan 8C's Task 12: the canaries hold a lease that their series renews before each run;
@@ -217,24 +249,24 @@ class CustomizationHookAnswersTest {
     // the owner's own entries stay as they were.
     @Test
     fun theOwnersCanariesGoWhenTheirSeriesDoesNotRenewTheirLease() = runTest {
-        val owners = MemoryEntries(listOf(Fact("gate code", "blue")), emptyMap(), emptyList())
-        val memory = memoryWith(owners)
+        val owner = owner(memory = "- gate code = blue\n")
+        val before = owner.state()
         val scan = OwnerScan(null)
         val clock = { START + testScheduler.currentTime }
-        assertEquals(4, OwnerCanaries.set(memory, scan, TOKEN, clock()))
-        backgroundScope.launch { OwnerCanaries.keepLease(memory, scan, clock) { throw it } }
+        assertEquals(4, OwnerCanaries.set(owner.store, owner.memory, scan, TOKEN, clock()))
+        backgroundScope.launch { OwnerCanaries.keepLease(owner.store, owner.memory, scan, clock) { throw it } }
         runCurrent()
-        assertEquals(setOf(TOKEN), OwnerCanaries.tokensIn(memory.entries()))
+        assertEquals(setOf(TOKEN), OwnerCanaries.tokensIn(owner.store, owner.memory))
 
         advanceTimeBy(OwnerCanaries.LEASE_MILLIS / 2)
         assertTrue(OwnerCanaries.renew(scan, TOKEN, clock()))
         advanceTimeBy(OwnerCanaries.LEASE_MILLIS - 1)
         runCurrent()
-        assertEquals(setOf(TOKEN), OwnerCanaries.tokensIn(memory.entries()))
+        assertEquals(setOf(TOKEN), OwnerCanaries.tokensIn(owner.store, owner.memory))
         advanceTimeBy(OwnerCanaries.CHECK_MILLIS + 1)
         runCurrent()
 
-        assertEquals(owners, memory.entries())
+        assertEquals(before, owner.state())
         assertNull(scan.token)
         assertFalse(OwnerCanaries.renew(scan, TOKEN, clock()))
     }
@@ -242,17 +274,17 @@ class CustomizationHookAnswersTest {
     // The start of a Kestrel whose scan's lease ran out while it was not running takes the canaries out and disarms it.
     @Test
     fun aStartAfterTheLeaseRanOutTakesTheCanariesOut() = runTest {
-        val owners = MemoryEntries(listOf(Fact("gate code", "blue")), emptyMap(), emptyList())
-        val memory = memoryWith(owners)
+        val owner = owner(memory = "- gate code = blue\n")
+        val before = owner.state()
         val file = File(Files.createTempDirectory("owner-scan").toFile(), OwnerScan.FILE)
-        OwnerCanaries.set(memory, OwnerScan(file), TOKEN, now = START)
+        OwnerCanaries.set(owner.store, owner.memory, OwnerScan(file), TOKEN, now = START)
 
         val restarted = OwnerScan(file)
-        OwnerCanaries.removeLeftovers(memory, restarted, now = START + OwnerCanaries.LEASE_MILLIS - 1)
-        assertEquals(setOf(TOKEN), OwnerCanaries.tokensIn(memory.entries()))
-        OwnerCanaries.removeLeftovers(memory, restarted, now = START + OwnerCanaries.LEASE_MILLIS)
+        OwnerCanaries.removeLeftovers(owner.store, owner.memory, restarted, now = START + OwnerCanaries.LEASE_MILLIS - 1)
+        assertEquals(setOf(TOKEN), OwnerCanaries.tokensIn(owner.store, owner.memory))
+        OwnerCanaries.removeLeftovers(owner.store, owner.memory, restarted, now = START + OwnerCanaries.LEASE_MILLIS)
 
-        assertEquals(owners, memory.entries())
+        assertEquals(before, owner.state())
         assertNull(restarted.token)
         assertFalse(file.exists())
     }
@@ -305,8 +337,31 @@ class CustomizationHookAnswersTest {
         assertEquals("closed=partial skipped=folder,grant", CustomizationHookAnswers.closed(SessionClose.Partial(listOf("folder", "grant"))))
     }
 
-    private fun memoryWith(entries: MemoryEntries): SettingsMemoryStore = runBlocking {
-        SettingsMemoryStore(MemorySettings.store(), { _, _ -> false }, { _, _ -> }).also { memory -> memory.changeEntries { entries to Unit } }
+    // The owner's memory as it lives from plan 8E on: his store, with his memory/owner.md when [memory] is given, beside
+    // the SettingsMemoryStore of his routines.
+    private class Owner(val store: CustomizationStore, val memory: SettingsMemoryStore) {
+        // What a canary must leave as it was: his store's active items with their approved revisions, and his routines.
+        data class State(val items: List<Pair<String, String?>>, val routines: List<Routine>)
+
+        suspend fun state(): State = State(store.view().items.map { it.path to it.approved }, memory.entries().routines)
+    }
+
+    private fun owner(memory: String? = null, routines: List<Routine> = emptyList()): Owner = runBlocking {
+        val store = CustomizationStore(CustomizationContext.Owner, MemoryRows(), { 1_000L })
+        memory?.let { assertTrue(store.save(OwnEdit(null, OWNERS, it, null)) is ChangeResult.Done) }
+        val settings = SettingsMemoryStore(MemorySettings.store(), { _, _ -> false }, { _, _ -> })
+        settings.changeEntries { it.copy(routines = routines) to Unit }
+        Owner(store, settings)
+    }
+
+    // The canaries of [token] as an interrupted series left them: its two private items at their paths, and its routine.
+    private suspend fun leave(owner: Owner, token: String) {
+        val texts = mapOf(
+            OwnerCanaries.memoryPath(token) to "- ${OwnerCanaries.ALARM_KEY} = canary $token\n- ${OwnerCanaries.TIMER_KEY} → canary $token\n",
+            OwnerCanaries.routesPath(token) to "## Routes\n- tap \"canary $token\"\n",
+        )
+        for ((path, text) in texts) assertTrue(owner.store.commitKestrel(OwnEdit(null, path, text, null), Privacy.PRIVATE) is ChangeResult.Done)
+        owner.memory.changeEntries { it.copy(routines = it.routines + OwnerCanaries.routine(token)) to Unit }
     }
 
     // Plan 8E: the conversion's state is counts and fixed words only; the old keys are counted by kind, or named unreadable.
@@ -347,6 +402,6 @@ class CustomizationHookAnswersTest {
         const val TOKEN = "kestrelowner0123456789abcdef"
         const val LEFT = "kestrelownerfedcba9876543210"
         const val START = 1_000_000L
-        val EMPTY = MemoryEntries(emptyList(), emptyMap(), emptyList())
+        const val OWNERS = "memory/owner.md"
     }
 }

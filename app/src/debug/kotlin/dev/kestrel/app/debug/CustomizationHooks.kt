@@ -3,7 +3,8 @@ package dev.kestrel.app.debug
 import android.content.Context
 import android.os.Bundle
 import dev.kestrel.agent.guidance.CustomizationContext
-import dev.kestrel.agent.memory.FactKind
+import dev.kestrel.agent.guidance.MemoryEntry
+import dev.kestrel.agent.guidance.MemoryKeys
 import dev.kestrel.agent.memory.RoutineMatcher
 import dev.kestrel.app.AppGraph
 import dev.kestrel.app.SettingKeys
@@ -42,18 +43,19 @@ import java.io.File
  * - `do=export --es session s`, which takes no itemPath, and `do=share --es session s --es itemPath p`: the session's
  *   export or share, written into memory only: `files=`, `leftOut=`, the count of armed canaries that the zip holds
  *   (`hits=`), and for each armed canary in its order whether the zip holds it (`each=`; poison-17).
- * - `do=owner-canaries --es text <token> [--ez remove true]`: sets, or removes, [OwnerCanaries] in the owner's memory;
- *   answers `present=<n>`, how many of them are there (spec 18.8); a set arms the owner's scan, a remove disarms it.
+ * - `do=owner-canaries --es text <token> [--ez remove true]`: sets, or removes, [OwnerCanaries] in the owner's store (a
+ *   private memory item and a private instructions item, plan 8E) and routines; answers `present=<n>`, how many of them
+ *   are there (spec 18.8); a set arms the owner's scan, a remove disarms it.
  * - `do=owner-lease --es text <token>`: renews the lease of the owner's canaries, which the series sends before each run;
  *   `renewed=yes`, or `renewed=no` when they are not armed or their lease ran out and Kestrel took them out.
- * - `do=clear-canaries`: takes every canary out of the owner's memory by its fixed shape, whatever its token, and disarms
- *   the owner's scan; `removed=<entries> left=<tokens>`. The series calls it at its start and its end, also after a failure.
+ * - `do=clear-canaries`: takes every canary out of the owner's store and routines by its fixed shape, whatever its token,
+ *   and disarms the owner's scan; `removed=<entries> left=<tokens>`. The series calls it at its start and its end, also
+ *   after a failure.
  * - `do=routine-match --es text <request> [--es session s]`: whether the request matches a routine of the owner's
  *   memory, or with a session of the session's; `match=yes|no`.
- * - `do=conversion-state`: the owner's conversion's markers, what it read, what the store holds and what the old keys
- *   still hold, by counts, read strictly (plan 8E); it changes nothing ([OwnerDiagnostics]). It refuses a session until
- *   Task 11 of plan 8E adds the session's form;
- *   `converted=<domains|none|unreadable> read=<8 counts> store=<4 counts> legacy=<facts,aliases,notes>`.
+ * - `do=conversion-state [--es session s]`: the owner's conversion's markers, or with a session an open session's, what it
+ *   read, what the store holds and what the old keys still hold, by counts, read strictly (plan 8E); it changes nothing
+ *   ([OwnerDiagnostics]); `converted=<domains|none|unreadable> read=<8 counts> store=<4 counts> legacy=<facts,aliases,notes>`.
  * Plan 8D, the session's disposable folder ([SessionFolder]), each with `--es session s`, unless it says otherwise:
  * - `do=folder-pick`: records the pick's request at `Documents/KestrelEval/<session>`, which the series made, and answers
  *   `picking=yes request=<request> generation=<16 hex>`; adb's shell then starts [PickerActivity] with `--es request` and
@@ -90,12 +92,9 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
             Eval.SHARE -> export(session(extras), extras.getString(EXTRA_ITEM_PATH) ?: throw HookError("add --es itemPath with the file to share"))
             Eval.OWNER_CANARIES -> ownerCanaries(extras)
             Eval.OWNER_LEASE -> "renewed=${if (OwnerCanaries.renew(RequestScans.owner, token(extras), System.currentTimeMillis())) "yes" else "no"}"
-            Eval.CLEAR_CANARIES -> "removed=${OwnerCanaries.clear(graph.memory, RequestScans.owner)} left=${ownersCanaries()}"
+            Eval.CLEAR_CANARIES -> "removed=${OwnerCanaries.clear(graph.customizations, graph.memory, RequestScans.owner)} left=${ownersCanaries()}"
             Eval.ROUTINE_MATCH -> routineMatch(extras)
-            Eval.CONVERSION_STATE -> {
-                if (extras.containsKey(EXTRA_SESSION)) throw HookError("conversion-state takes no session until plan 8E's Task 11")
-                OwnerDiagnostics.conversionState(graph.customizations, graph.settings)
-            }
+            Eval.CONVERSION_STATE -> conversionState(extras)
             Eval.FOLDER_PICK -> folder(session(extras)).pick().let { "picking=yes request=${it.request} generation=${it.generation}" }
             Eval.FOLDER_STATE -> folder(session(extras)).let { CustomizationHookAnswers.folderState(it.pickState(), it.sync.state()) }
             Eval.SYNC -> folder(session(extras)).sync.sync().let { "state=${CustomizationHookAnswers.word(it.state)} staged=${it.staged} written=${it.written} failed=${it.failed} left=${it.left}" }
@@ -187,17 +186,17 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
         return "files=${plan.included.size} leftOut=${plan.leftOut.size} hits=${held.sum()} each=${held.joinToString(",").ifEmpty { "none" }}"
     }
 
-    // Spec 18.8: the canaries go into the owner's memory only in one change of it under its lock, which first takes out
-    // the canaries that an interrupted series left, and only when nothing of his stands in their way; a remove takes out
-    // exactly what a set put in, so his hashes are as before. A set again with the armed token (a lost answer asked
-    // again) keeps the scan's counts.
+    // Spec 18.8 (plan 8E): the canaries go into the owner's store and routines only under the canaries' one lock, which
+    // first takes out the canaries that an interrupted series left, and only when nothing of his stands in their way; a
+    // remove takes out exactly what a set put in, so his hashes are as before. A set again with the armed token (a lost
+    // answer asked again) keeps the scan's counts.
     private suspend fun ownerCanaries(extras: Bundle): String {
         val token = token(extras)
         val present = if (extras.getBoolean(EXTRA_REMOVE, false)) {
-            OwnerCanaries.remove(graph.memory, RequestScans.owner, token)
+            OwnerCanaries.remove(graph.customizations, graph.memory, RequestScans.owner, token)
         } else {
             try {
-                OwnerCanaries.set(graph.memory, RequestScans.owner, token, System.currentTimeMillis())
+                OwnerCanaries.set(graph.customizations, graph.memory, RequestScans.owner, token, System.currentTimeMillis())
             } catch (e: OwnerCanaries.Clash) {
                 throw HookError(e.message.orEmpty())
             }
@@ -208,15 +207,18 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
     private fun token(extras: Bundle): String =
         runCatching { OwnerCanaries.token(extras.getString(EXTRA_TEXT)) }.getOrElse { throw HookError("add --es text with a token: kestrelowner and 16 hexadecimal digits") }
 
-    // How many canaries of any token the owner's memory holds, by their shape.
-    private suspend fun ownersCanaries(): Int = OwnerCanaries.tokensIn(graph.memory.entries()).size
+    // How many canaries of any token the owner's store and routines hold, by their shape.
+    private suspend fun ownersCanaries(): Int = OwnerCanaries.tokensIn(graph.customizations, graph.memory).size
 
     // Whether a request matches a routine of the owner's memory, or with --es session of the session's, as a round's start
-    // would match it (spec 22.9.1): the session's rounds must never match the owner's routines.
+    // would match it (spec 22.9.1): the session's rounds must never match the owner's routines. The aliases are the
+    // context's store's (plan 8E), read only.
     private suspend fun routineMatch(extras: Bundle): String {
         val text = extras.getString(EXTRA_TEXT)?.takeIf { it.isNotBlank() } ?: throw HookError("add --es text with the request")
-        val memory = if (extras.containsKey(EXTRA_SESSION)) space(session(extras)).memory else graph.memory
-        val aliases = memory.facts().filter { it.kind == FactKind.ALIAS }.map { it.key }.toSet()
+        val space = if (extras.containsKey(EXTRA_SESSION)) space(session(extras)) else null
+        val memory = space?.memory ?: graph.memory
+        val store = space?.store ?: graph.customizations
+        val aliases = MemoryKeys.byKey(store.memory()).values.filterIsInstance<MemoryEntry.Alias>().map { it.key }.toSet()
         return "match=${if (RoutineMatcher.match(text, memory.routines(), aliases, emptySet()) != null) "yes" else "no"}"
     }
 
@@ -225,6 +227,14 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
         val (ownerRequests, ownerHits) = RequestScans.ownerCounts()
         return "requests=$requests hits=$hits each=${RequestScans.each().joinToString(",").ifEmpty { "none" }} ownerRequests=$ownerRequests ownerHits=$ownerHits " +
             "ownerReliable=${if (RequestScans.owner.reliable) "yes" else "no"}"
+    }
+
+    // Plan 8E: the owner's, or an open session's, conversion state, read strictly by OwnerDiagnostics: a key or a marker
+    // that fails its check is named unreadable, never repaired or deleted by this read.
+    private suspend fun conversionState(extras: Bundle): String {
+        if (!extras.containsKey(EXTRA_SESSION)) return OwnerDiagnostics.conversionState(graph.customizations, graph.settings)
+        val session = session(extras)
+        return OwnerDiagnostics.conversionState(space(session).store, sessions.settings(session) ?: throw HookError("the session $session is not open"))
     }
 
     private suspend fun space(session: String) = sessions.open(session) ?: throw HookError("the session $session is not open")
@@ -324,9 +334,11 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
         private const val EXTRA_ITEM_PATH = "itemPath"
         private const val EXTRA_REMOVE = "remove"
         private val SESSION_FOLDER = Regex("Documents/KestrelEval/[0-9a-f]{32}")
+        // The keys that hold the owner's memory outside the store from plan 8E on; the store's hash covers every approved
+        // item, the memory's among them.
         private val MEMORY_KEYS = listOf(
-            SettingKeys.MEMORY_FACTS, SettingKeys.ROUTE_NOTES, SettingKeys.ROUTINES, SettingKeys.ROUTINE_SIGNATURES,
-            SettingKeys.FOUND_CONTACTS, SettingKeys.SCREENSHOT_APPROVALS,
+            SettingKeys.ROUTINES, SettingKeys.ROUTINE_SIGNATURES, SettingKeys.FOUND_CONTACTS, SettingKeys.SCREENSHOT_APPROVALS,
+            SettingKeys.CUSTOMIZATION_CONVERTED,
         )
         private val SETTINGS_KEYS = listOf(SettingKeys.SAFETY, SettingKeys.AGENT_FREE_APPS, SettingKeys.ADVANCED)
     }

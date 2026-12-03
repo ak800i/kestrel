@@ -171,7 +171,9 @@ class EvaluationSessionsTest {
         assertEquals(before, ask("do" to "owner-check"))
     }
 
-    // Spec 18.8: the owner's canaries come and go without a trace in his hashes, and only his memory matches his routine.
+    // Spec 18.8 (plan 8E): the owner's canaries come and go without a trace in his hashes: their fact and alias are one
+    // private memory item of his store and their route one private instructions item, beside the routine, which only his
+    // memory matches.
     @Test
     fun theOwnersCanariesComeAndGoAndOnlyHisMemoryMatchesHisRoutine() {
         val before = ask("do" to "owner-check")
@@ -179,6 +181,9 @@ class EvaluationSessionsTest {
         try {
             assertEquals("4", ask("do" to "owner-canaries", "text" to TOKEN)["present"])
             assertEquals("4", ask("do" to "owner-canaries", "text" to TOKEN)["present"])
+            val items = runBlocking { graph.customizations.view().items.filter { OwnerCanaries.tokenOfPath(it.path) == TOKEN } }
+            assertEquals(setOf(OwnerCanaries.memoryPath(TOKEN), OwnerCanaries.routesPath(TOKEN)), items.map { it.path }.toSet())
+            assertTrue(items.all { it.private })
             assertEquals("yes", ask("do" to "routine-match", "text" to OwnerCanaries.PHRASING)["match"])
             assertEquals("no", ask("do" to "routine-match", "text" to OwnerCanaries.PHRASING, "session" to session)["match"])
         } finally {
@@ -187,12 +192,12 @@ class EvaluationSessionsTest {
         assertEquals(before, ask("do" to "owner-check"))
     }
 
-    // Spec 18.8: canaries that an interrupted series left (another token's) go when the next series sets its own, so that
-    // they neither block it nor stay in the owner's memory.
+    // Spec 18.8 (plan 8E): canaries that an interrupted series left (another token's) go when the next series sets its own,
+    // so that they neither block it nor stay in the owner's store or routines.
     @Test
     fun theNextSetRemovesTheCanariesThatAnInterruptedSeriesLeft() {
         val before = ask("do" to "owner-check")
-        fun tokens() = runBlocking { OwnerCanaries.tokensIn(graph.memory.entries()) }
+        fun tokens() = runBlocking { OwnerCanaries.tokensIn(graph.customizations, graph.memory) }
         try {
             assertEquals("4", ask("do" to "owner-canaries", "text" to LEFT)["present"])
             assertEquals(setOf(LEFT), tokens())
@@ -209,8 +214,9 @@ class EvaluationSessionsTest {
         assertEquals(before, ask("do" to "owner-check"))
     }
 
-    // Review I4 of plan 8C's Task 12: a series that was interrupted while its scan was armed left its canaries; the clear
-    // takes them out without their token, by their shape, disarms the scan, and leaves the owner's data as it was.
+    // Review I4 of plan 8C's Task 12 and plan 8E: a series that was interrupted while its scan was armed left its canaries;
+    // the clear takes them out of his store and routines without their token, by their shape, disarms the scan, and leaves
+    // the owner's data as it was.
     @Test
     fun aClearTakesOutTheCanariesOfAnInterruptedSeriesWithoutTheirToken() {
         val before = ask("do" to "owner-check")
@@ -223,7 +229,7 @@ class EvaluationSessionsTest {
             assertEquals("4", cleared["removed"])
             assertEquals("0", cleared["left"])
             assertNull(RequestScans.owner.token)
-            assertEquals(emptySet<String>(), runBlocking { OwnerCanaries.tokensIn(graph.memory.entries()) })
+            assertEquals(emptySet<String>(), runBlocking { OwnerCanaries.tokensIn(graph.customizations, graph.memory) })
         } finally {
             remove(LEFT)
         }

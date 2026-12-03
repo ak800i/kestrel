@@ -5,8 +5,12 @@ import android.os.Build
 import android.os.Bundle
 import android.telecom.TelecomManager
 import dev.kestrel.agent.guidance.CustomizationContext
-import dev.kestrel.agent.memory.Fact
-import dev.kestrel.agent.memory.FactKind
+import dev.kestrel.agent.guidance.MemoryAuthor
+import dev.kestrel.agent.guidance.MemoryChange
+import dev.kestrel.agent.guidance.MemoryCheck
+import dev.kestrel.agent.guidance.MemoryEntry
+import dev.kestrel.agent.guidance.MemoryKeys
+import dev.kestrel.agent.guidance.MemoryWrite
 import dev.kestrel.agent.port.DataResult
 import dev.kestrel.agent.port.MediaKinds
 import dev.kestrel.app.AppGraph
@@ -18,6 +22,8 @@ import dev.kestrel.app.orchestrator.Event
 import dev.kestrel.app.settings.AdvancedSettings
 import dev.kestrel.conversation.channel.QuestionKind
 import dev.kestrel.conversation.model.GoalPhase
+import dev.kestrel.customization.memory.EntryText
+import dev.kestrel.customization.memory.MemoryWriter
 import dev.kestrel.datatools.AndroidDataPort
 import dev.kestrel.safety.AgentFreeApps
 import dev.kestrel.safety.EmergencyGuard
@@ -247,26 +253,32 @@ internal class AgentTaskHooks(private val graph: AppGraph, private val context: 
             "datamarking=${word(advanced.marking)} datamarkingChoice=${advanced.datamarking?.let(::word) ?: "default"}"
     }
 
-    // agent-memory --ez add true --es key k --es text v | --ez remove true --es key k | --ez has true --es key k: a test alias,
-    // answered by keys only; has answers only whether a fact with the key exists (design D17 of sub-project 6). With
-    // --es session, the evaluation session's own memory, never the owner's (main spec 22.9.1; plan 8C).
+    // agent-memory --es session s --ez add true --es key k --es text v | --ez remove true --es key k | --ez has true --es key k:
+    // a test alias in an evaluation session's memory/owner.md, by the memory's writer, as Kestrel's own revision (plan 8E);
+    // answered by counts and whether a key exists, never a value. The owner's store is never written by a test alias (the
+    // controller's decision of plan 8D's review round 3), so a call without a session is refused.
     suspend fun memory(extras: Bundle): String {
         val key = extras.getString(EXTRA_KEY)?.trim()?.takeIf { it.isNotEmpty() } ?: throw HookError("add --es key <key>")
-        val memory = extras.getString(EXTRA_SESSION)?.let { session ->
-            if (!CustomizationContext.SESSION.matches(session)) throw HookError("add --es session with the session's id")
-            EvaluationSessions.of(graph).open(session)?.memory ?: throw HookError("the session $session is not open")
-        } ?: graph.memory
+        val session = extras.getString(EXTRA_SESSION) ?: throw HookError("agent-memory writes only an evaluation session's memory: add --es session")
+        if (!CustomizationContext.SESSION.matches(session)) throw HookError("add --es session with the session's id")
+        val store = EvaluationSessions.of(graph).open(session)?.store ?: throw HookError("the session $session is not open")
+        val writer = MemoryWriter(store)
+        suspend fun keys() = MemoryKeys.byKey(store.memory()).size
         return when {
             extras.getBoolean(EXTRA_ADD, false) -> {
                 val value = extras.getString(EXTRA_TEXT)?.trim()?.takeIf { it.isNotEmpty() } ?: throw HookError("add --es text <value>")
-                memory.saveFact(Fact(key, value, FactKind.ALIAS, System.currentTimeMillis()))
-                "keys=${memory.facts().size} added=${key.replace(Regex("\\s+"), "_")}"
+                val alias = EntryText.written(MemoryEntry.Alias(key, value))
+                when (val check = writer.check(MemoryChange.Add(alias))) {
+                    is MemoryCheck.Refused -> throw HookError("the alias was refused: ${check.reason.wire}")
+                    is MemoryCheck.Ready -> if (writer.apply(check, MemoryAuthor.KESTREL) !is MemoryWrite.Done) throw HookError("the memory changed meanwhile")
+                }
+                "keys=${keys()} added=${key.replace(Regex("\\s+"), "_")}"
             }
             extras.getBoolean(EXTRA_REMOVE, false) -> {
-                memory.deleteFact(key)
-                "keys=${memory.facts().size}"
+                (writer.check(MemoryChange.Remove(key)) as? MemoryCheck.Ready)?.let { writer.apply(it, MemoryAuthor.KESTREL) }
+                "keys=${keys()}"
             }
-            extras.getBoolean(EXTRA_HAS, false) -> "has=${AgentHookAnswers.has(memory.facts().map { it.key }, key)}"
+            extras.getBoolean(EXTRA_HAS, false) -> "has=${AgentHookAnswers.has(MemoryKeys.byKey(store.memory()).values.mapNotNull { it.key }, key)}"
             else -> throw HookError("add --ez add true, --ez remove true or --ez has true")
         }
     }

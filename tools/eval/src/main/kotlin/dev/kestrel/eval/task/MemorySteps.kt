@@ -4,16 +4,16 @@ import dev.kestrel.eval.hook.HookError
 import dev.kestrel.eval.hook.HookLost
 
 /**
- * A test alias in Kestrel's memory (hook agent-memory), such as "Ana = the Telegram chat 'Saved Messages'", whose [key]
- * and [text] may hold the run's placeholders. agent-memory cannot read a fact back, so the step first asks whether the
- * key exists (`agent-memory -Has`, design D4 and D17 of sub-project 6) and fails the run when it does: its restore, which
- * removes the key, then never removes a fact of the owner's.
+ * A test alias in the session's memory (hook agent-memory; plan 8E: an entry `Ana → the Telegram chat 'Saved Messages'`
+ * of its `memory/owner.md`), whose [key] and [text] may hold the run's placeholders. agent-memory cannot read a fact
+ * back, so the step first asks whether the key exists (`agent-memory -Has`, design D4 and D17 of sub-project 6) and fails
+ * the run when it does: its restore, which removes the key, then never removes a fact of the owner's.
  */
 data class MemoryAlias(val key: String, val text: String) : Setup {
     override fun apply(scope: RunScope): SetupResult {
         val name = scope.values.fill(key)
         if (has(scope, name)) throw SetupFailed("Kestrel's memory already has a fact with the run's key, which the run does not touch.")
-        val byHand = "Kestrel's settings > Memory: delete the alias of the test name."
+        val byHand = "Kestrel's Customizations > Memory: delete the alias of the test name."
         scope.restores.push("the test alias in Kestrel's memory", byHand) {
             try {
                 scope.hooks.agentMemoryRemove(name)

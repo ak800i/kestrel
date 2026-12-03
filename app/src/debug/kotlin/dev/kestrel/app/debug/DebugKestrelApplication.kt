@@ -39,14 +39,16 @@ class DebugKestrelApplication : KestrelApplication() {
         graph.roundCustomizations.evaluations = sessions
         graph.scope.launch { sessions.finishClosing() }
         // Plan 8C (spec 18.8): the owner's scan goes on across a restart of Kestrel during a series, and canaries that an
-        // earlier series left in the owner's memory go now, all but those of the series whose scan is armed and whose lease
-        // holds, which the removal reads inside its change of the memory, so that a set that runs at the same time is never
-        // undone; while Kestrel runs, canaries whose series did not renew their lease go within a minute after it ran out.
-        // Every model that a round gets goes past the request scan (review M4 of plan 8C's Task 12).
+        // earlier series left in the owner's store and routines (plan 8E) go now, all but those of the series whose scan is
+        // armed and whose lease holds, which the removal reads under the canaries' one lock, so that a set that runs at the
+        // same time is never undone; while Kestrel runs, canaries whose series did not renew their lease go within a minute
+        // after it ran out. Every model that a round gets goes past the request scan (review M4 of plan 8C's Task 12).
         val scan = OwnerScan(File(filesDir, OwnerScan.FILE)) { error -> graph.report("The owner's scan", error) }
         RequestScans.owner = scan
         graph.roundModels.requestWatch = RequestScans::watch
-        graph.scope.launch { OwnerCanaries.keepLease(graph.memory, scan, System::currentTimeMillis) { error -> graph.report("The owner's canaries", error) } }
+        graph.scope.launch {
+            OwnerCanaries.keepLease(graph.customizations, graph.memory, scan, System::currentTimeMillis) { error -> graph.report("The owner's canaries", error) }
+        }
     }
 
     // The folders of the device tests and of the shell's deletions, which the owner's choice keeps apart (plan 8D).
