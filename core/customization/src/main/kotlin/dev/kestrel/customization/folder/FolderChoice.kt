@@ -37,7 +37,8 @@ sealed interface Choice {
  * Whether a picked folder replaces a context's folder (spec 22.4.2 and 22.9.1; plan 8D), inside [ownership], the one lock
  * of every folder's ownership in the process (the owner's choice, every session's choice and every session's cleanup),
  * and then the sync's lock ([FolderSync.exclusive]): the tree check; the disjointness from every folder of [apart] (the
- * owner's folder for a session's pick, the open sessions' folders for the owner's in a debug build), before anything is
+ * owner's folder for a session's pick, the open sessions' folders for the owner's in a debug build; read before the sync's
+ * lock, see [chosen]), before anything is
  * taken or written; the result's flags, and the grant taken with only them and read back from the persisted grants with
  * both; the folder's flags and its children; and a probe of [random] bytes written, read back and deleted.
  *
@@ -61,10 +62,15 @@ class FolderChoice(
     private val random: (Int) -> ByteArray,
     private val ownership: FolderOwnership,
 ) {
+    /**
+     * [apart] is read under [ownership] alone, before the sync's lock: in a debug build it reads the evaluation's sessions
+     * under their lock, which [FolderOwnership]'s order puts before the sync's (the whole-plan review, M1).
+     */
     suspend fun chosen(pick: PickResult): Choice = ownership.exclusive {
+        val apart = apart()
         sync.exclusive {
             finishGrants()
-            check(pick)
+            check(pick, apart)
         }
     }
 
@@ -85,9 +91,9 @@ class FolderChoice(
         settings.setSetting(settings.setting().copy(taking = null, releasing = emptyList()))
     }
 
-    private suspend fun check(pick: PickResult): Choice {
+    private suspend fun check(pick: PickResult, apart: List<FolderTree>): Choice {
         val tree = pick.tree ?: return Choice.Refused(GrantCheck.TREE)
-        if (apart().any { Disjointness.of(tree, it, relations) != Relation.DISJOINT }) return Choice.Refused(GrantCheck.DISJOINT)
+        if (apart.any { Disjointness.of(tree, it, relations) != Relation.DISJOINT }) return Choice.Refused(GrantCheck.DISJOINT)
         if (!(pick.read && pick.write && pick.persistable)) return Choice.Refused(GrantCheck.FLAGS)
         val old = settings.setting().record
         val record = old?.takeIf { it.tree == tree } ?: FolderRecord(newId(), tree)

@@ -13,6 +13,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -36,6 +37,27 @@ class FolderChoiceTest {
 
     private fun pick(root: String, read: Boolean = true, write: Boolean = true, persistable: Boolean = true) =
         PickResult("content://$root", FolderTree("content://$root", "external", root), read, write, persistable)
+
+    // The whole-plan review, M1: FolderOwnership's order puts the evaluation's sessions' lock before a context's sync lock,
+    // and in a debug build the owner's folders to keep apart are read under the sessions' lock, so a choice reads them
+    // under the ownership alone, while the sync's lock is free; a sync could not run then if it were held.
+    @Test
+    fun aChoiceReadsTheFoldersToKeepApartWhileTheSyncsLockIsFree() = runTest {
+        var syncFree: Boolean? = null
+        val readsApart = FolderChoice(
+            sync, settings, grants, { opened }, relations,
+            {
+                syncFree = withTimeoutOrNull(1_000) { sync.exclusive { true } } ?: false
+                listOf(FolderTree("content://primary:Documents/Other", "external", "primary:Documents/Other"))
+            },
+            { emptySet() }, { "r" }, { ByteArray(it) { 7 } }, ownership,
+        )
+
+        val chosen = readsApart.chosen(pick("primary:Documents/Kestrel"))
+
+        assertTrue(chosen is Choice.Chosen)
+        assertEquals(true, syncFree)
+    }
 
     // Spec 22.4.2: only when all four pass is the new grant stored and the old one released; the probe goes.
     @Test
