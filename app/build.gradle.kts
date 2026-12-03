@@ -22,6 +22,12 @@ android {
     }
     // sherpa-onnx and onnxruntime-android both ship an x86 libonnxruntime.so; the ABI filter keeps x86 out of the APK, but the merge checks duplicates first.
     packaging.jniLibs.excludes += "lib/x86/**"
+    sourceSets {
+        getByName("androidTest") {
+            // Room's MigrationTestHelper reads each version's schema from the test APK's own assets (plan 8E).
+            assets.directories.add(project(":core:privacy").layout.projectDirectory.dir("schemas").asFile.path)
+        }
+    }
 }
 
 dependencies {
@@ -48,6 +54,8 @@ dependencies {
     testImplementation(testFixtures(project(":core:agent")))
     // LogExportFileTest exports a store of its own, in a database in memory (design D32 item 47 of sub-project 5).
     androidTestImplementation(libs.androidx.room.runtime)
+    // Plan 8E: the conversions' device test builds 1.1.0's database with Room's helper, from :core:privacy's schemas.
+    androidTestImplementation(libs.androidx.room.testing)
     // sub-project 5C: dependencies
     implementation(project(":core:perception"))
     implementation(platform(libs.androidx.compose.bom))
