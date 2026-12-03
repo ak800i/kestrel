@@ -136,7 +136,7 @@ class GuidanceTypesTest {
         )
 
         assertEquals(GuidanceBudgets.DEFAULT, GuidanceBudgets.of(ScriptedModel.INFO))
-        assertEquals(GuidanceBudgets(1_500, 1_000, 1_500, 800, 2_000, 2_000, 2_000, 600, 2_000), GuidanceBudgets.of(local))
+        assertEquals(GuidanceBudgets(1_500, 500, 1_000, 1_500, 800, 2_000, 2_000, 2_000, 600, 2_000), GuidanceBudgets.of(local))
         assertEquals(GuidanceBudgets.DEFAULT, GuidanceBudgets.of(unknown))
     }
 

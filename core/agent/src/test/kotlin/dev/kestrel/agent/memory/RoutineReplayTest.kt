@@ -5,6 +5,9 @@ import dev.kestrel.agent.Harness
 import dev.kestrel.agent.OwnerLines
 import dev.kestrel.agent.Screens
 import dev.kestrel.agent.goal.TraceEntry
+import dev.kestrel.agent.guidance.Applies
+import dev.kestrel.agent.guidance.MemoryEntry
+import dev.kestrel.agent.guidance.MemoryFile
 import dev.kestrel.agent.port.CheckedLaunch
 import dev.kestrel.agent.port.ConfirmEnd
 import dev.kestrel.agent.port.DataField
@@ -190,7 +193,7 @@ class RoutineReplayTest {
 
     @Test
     fun aContactAliasReplaysByTheContactThatItNames() = runTest {
-        val harness = harness().apply { memory.facts += Fact("my brother", "contact John Smith", FactKind.ALIAS) }
+        val harness = harness().apply { guidance.memory = listOf(MemoryFile("memory/owner.md", "r1", "owner", Applies.Always, false, false, listOf(MemoryEntry.Alias("my brother", "contact John Smith")))) }
 
         val report = harness.run("Send my brother a fixtures message that I'm on my way", knownNames = setOf("Ana Petrović", "John Smith"))
 
@@ -213,7 +216,7 @@ class RoutineReplayTest {
         )
         val harness = Harness(search, listOf(call("fail", null, null, null, "reason" to "The agent took over."))).apply {
             memory.routines += places
-            memory.facts += Fact("the office", "Fixture Street 12", FactKind.ALIAS)
+            guidance.memory = listOf(MemoryFile("memory/owner.md", "r1", "owner", Applies.Always, false, false, listOf(MemoryEntry.Alias("the office", "Fixture Street 12"))))
         }
 
         val report = harness.run("Find the office in fixtures search")

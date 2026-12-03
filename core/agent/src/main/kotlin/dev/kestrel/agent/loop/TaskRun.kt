@@ -9,8 +9,12 @@ import dev.kestrel.agent.Interruption
 import dev.kestrel.agent.Ledger
 import dev.kestrel.agent.TaskReport
 import dev.kestrel.agent.TaskRequest
+import dev.kestrel.agent.goal.GoalPort
+import dev.kestrel.agent.goal.TraceEntry
 import dev.kestrel.agent.guidance.GuidanceBudgets
 import dev.kestrel.agent.guidance.GuidanceText
+import dev.kestrel.agent.guidance.MemoryGuidance
+import dev.kestrel.agent.guidance.SuggestionRef
 import dev.kestrel.agent.guidance.TaskScope
 import dev.kestrel.agent.memory.Recording
 import dev.kestrel.agent.memory.RoutineMatcher
@@ -198,7 +202,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
 
     /** What the run says to the owner and asks him, whose questions share one count of interruptions (D2). */
     val talk = OwnerTalk(this)
-    val memory = TaskMemory(ports.memory, ports.apps, ports.clock, redactor, quoting) { settings.closed(it) }
+    val memory = TaskMemory(ports.memory, redactor)
     private val recorded = mutableListOf<RoutineStep>()
 
     // The run's steps for the evaluation's record (spec 16.5).
@@ -207,7 +211,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     private var routineNote: String? = null
     private var finished: Recording? = null
     private var offerRoutine = false
-    private var pausedAtFinish = false
+    private var suggestions: List<SuggestionRef> = emptyList()
 
     var safety = TaskSafety(TaskAllowance.NONE)
 
@@ -263,7 +267,6 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         @Suppress("UNREACHABLE_CODE")
         throw IllegalStateException()
     } catch (e: Ended) {
-        if (e.reason in STRIKING && !pausedAtFinish) remembering { memory.strike() }
         report(e.reason, e.detail, e.error, e.summary, e.interruption)
     }
 
@@ -277,7 +280,10 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         // Spec 22.5.1: the standing block passes the run's redactor before anything else of the run, so that its
         // placeholders depend on the pinned files alone and it is the same for every command.
         val launcher = advisory("apps", emptyList()) { ports.apps.launcherApps() }.filter { !settings.closed(it.packageName) }
-        guidance = RunGuidance(advisory("guidance", emptyList()) { ports.guidance.instructions() }, GuidanceBudgets.of(ports.model.model), redactor, launcher)
+        // Spec 22.5.5 (plan 8E): the command's pinned memory, its aliases and facts for the run and its notes and scoped files as guidance.
+        memory.load(advisory("guidance", emptyList()) { ports.guidance.memory() }, launcher)
+        val pinned = advisory("guidance", emptyList()) { ports.guidance.instructions() } + MemoryGuidance.files(memory.files)
+        guidance = RunGuidance(pinned, GuidanceBudgets.of(ports.model.model), redactor, launcher)
         val standing = guidance.standing()
         checklists.start(task.checklist)
         request = TaskText.request(task, redactor)
@@ -285,8 +291,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         // A resumed goal's request is in its record already (design 7.6 of sub-project 7).
         if (task.resume == null) trace.requested(request)
         val first = frontCheck.checked(fresh())
-        remembering { memory.load() }
-        val context = recalled(null) { memory.context(task.text) }
+        val facts = memory.context(task.text)
         names = task.knownNames + memory.aliasKeys
         safety = OwnerWords.seeded(task, names, memory.usedValues)
         observation = observe(first, last = null, targetKey = null)
@@ -305,7 +310,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         // Spec 22.5.3: the app in front of the run's own first checked observation, after a routine's replay too.
         val front = ScreenTree.frontWindow(snapshot)?.packageName
         val scoped = guidance.atStart(task.text, front, safety.allowance.categories.mapNotNull(TaskScope::ofCategory).toSet())
-        val shared = TaskText.context(task, settings.safety.testMode, context, redactor, standing?.text, scoped?.text)
+        val shared = TaskText.context(task, settings.safety.testMode, facts, redactor, standing?.text, scoped?.text)
         val message = TaskText.message(task, request, today(), safety.allowance, routineNote, quoting)
         // The records block's quoted texts, the route notes' and a resumed goal's are texts that the model reads, as a screen is.
         safety = safety.withRead(task.conversationQuoted)
@@ -398,6 +403,14 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         }
         path.started(reply.name, typed(reply.call), (reply.call as? AgentCall.TypeText)?.let { field(target) })
         // Spec 22.5.3: a data tool's kind is held here; an action's kind, which the safety check rates, in [decide].
+        // Plan 8E (review round 3): typing that holds a vault value is recorded in the goal's encrypted record before it is
+        // dispatched, and the record is saved first (GoalPort.traced returns then), so that no later round of the goal,
+        // also after Kestrel's process ended and the goal was restored, learns a route; the mark never goes back.
+        val call = reply.call
+        if (call is AgentCall.TypeText && Vault.PLACEHOLDER.containsMatchIn(call.text) && !typedSecret) {
+            typedSecret = true
+            ports.goal.traced(TraceEntry.SecretTyped)
+        }
         val done = TaskScope.ofTool(reply.name)?.let(::held)?.let { Done(reply.name, held = it, executed = false) } ?: execute(reply.call)
         done.held?.let { held ->
             path.ended()
@@ -867,13 +880,9 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         // unverified while an item is open (design 7.2 of sub-project 7).
         checklists.finishRefusal()?.let { return finishFailed(call, it, CallFault(CallRule.FINISH_OPEN_ITEMS), after = null) }
         // A lock or a call while the model answered: the check cannot run on the screen that the model saw (D21).
-        if (gate()) {
-            // The pause says nothing about the route notes, so it gives them no strike (D22).
-            pausedAtFinish = true
-            throw Ended(EndReason.UNVERIFIED, summary = spoken(call.summary))
-        }
+        if (gate()) throw Ended(EndReason.UNVERIFIED, summary = spoken(call.summary))
         // Kestrel's own screen in front is waited for as before every observation; when it stays, the task ends as
-        // interrupted, which is no failure of the route notes and gives them no strike (design 10.2 of sub-project 7).
+        // interrupted (design 10.2 of sub-project 7).
         val fresh = frontCheck.pastKestrel(ports.screen.snapshot()) { ports.screen.snapshot() }
         val front = fresh?.let { ScreenTree.frontWindow(it)?.packageName }
         if (fresh == null || settings.agentFree.isAgentFree(front) || PlayServices.handsOver(fresh)) {
@@ -884,7 +893,9 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
             Verdict.Unverifiable -> throw Ended(EndReason.UNVERIFIED, summary = spoken(call.summary))
             is Verdict.Missing -> return finishFailed(call, verdict.what, CallFault(verdict.rule, step = verdict.step), after = fresh)
         }
-        remembering { memory.admit(call.notes) }
+        // Spec 22.5.7: the verified task's routes go to the context's learning, which returns the suggestions that they made;
+        // a command that typed a vault value, in this round or an earlier one of its goal, learns nothing (review round 2).
+        if (learnsRoutes()) suggestions = recalled(emptyList()) { ports.guidance.learning.proposeRoutes(memory.admitted(call.notes)) }
         val signature = call.signature
         val recording = recording(signature)
         finished = recording
@@ -899,6 +910,13 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         val what = "finish failed: $reason"
         return Done(call.tool, result = "$what.", summary = "Step $replies: $what.", last = what, after = after, fault = fault)
     }
+
+    /**
+     * Whether this round may give its routes to the learning (spec 22.5.7; design D23 of sub-project 5; plan 8E): never
+     * after a vault value was typed, in this round or in an earlier round of the goal ([GoalPort.secretTyped]), also one
+     * before a restart of Kestrel's process, the rule that "save that as" follows for its recording.
+     */
+    private fun learnsRoutes(): Boolean = !typedSecret && !ports.goal.secretTyped
 
     /** The task's steps for "Kestrel, save that as <name>", or null when it typed a vault value or did nothing (D23). */
     private fun recording(signature: String?): Recording? =
@@ -956,6 +974,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         modelId = ports.model.model.lightweight.id,
         recording = finished.takeIf { reason == EndReason.FINISHED },
         offerRoutine = offerRoutine && reason == EndReason.FINISHED,
+        suggestions = suggestions.takeIf { reason == EndReason.FINISHED }.orEmpty(),
         checklist = checklists.checklist,
         path = path.notes,
     )
@@ -976,7 +995,10 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         recalled(Unit, write)
     }
 
-    /** Reads memory, which is only advice (D22): a failure of its store is logged by class, and the task goes on with [fallback]. */
+    /**
+     * Reads or writes the memory's store through a port, which is only advice (D22): a failure is logged by class, and the
+     * task goes on with [fallback].
+     */
     suspend fun <T> recalled(fallback: T, read: suspend () -> T): T = advisory("memory", fallback, read)
 
     /**
@@ -1030,7 +1052,6 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         private val PRESSING = setOf(ActionKind.TAP, ActionKind.LONG_PRESS, ActionKind.TAP_AT)
         private const val OFFER_AT = 2
         private val WATCHED = setOf(Category.SENDING, Category.CALLS, Category.DELETING)
-        private val STRIKING = setOf(EndReason.FAILED_BY_MODEL, EndReason.UNVERIFIED, EndReason.STUCK)
         private val UNRECORDED = setOf(
             Tools.ASK_USER, Tools.SAY, Tools.FINISH, Tools.FAIL, Tools.REMEMBER, Tools.FORGET, Tools.LOOK_CLOSER, Tools.UPDATE_CHECKLIST,
             Tools.SEARCH_CONVERSATIONS, Tools.SKILL,

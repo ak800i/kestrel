@@ -449,6 +449,14 @@ class FakeGoal : GoalPort {
     var eventFailure: Exception? = null
     var onTake: () -> Unit = {}
 
+    /** An earlier round of the goal, or the record that a restore read, typed a vault value (plan 8E). */
+    var earlierSecret = false
+
+    /** Runs first on every trace, before the goal keeps it. */
+    var onTraced: (TraceEntry) -> Unit = {}
+
+    override val secretTyped: Boolean get() = earlierSecret || TraceEntry.SecretTyped in traces
+
     /** Answers each of the goal's screen turns: true when it waited for an instant command (design 6.5 of sub-project 7). */
     var screenTurn: suspend () -> Boolean = { false }
     var screenTurns = 0
@@ -472,6 +480,7 @@ class FakeGoal : GoalPort {
     }
 
     override suspend fun traced(entry: TraceEntry) {
+        onTraced(entry)
         traces += entry
     }
 

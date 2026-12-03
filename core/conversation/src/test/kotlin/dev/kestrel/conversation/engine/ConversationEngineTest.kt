@@ -831,8 +831,33 @@ class ConversationEngineTest {
         assertEquals(EndReason.FINISHED, engine.view.value.records.single().end)
     }
 
-    // Plan 7E: a tap on the goal notification can start Kestrel's process; the receiver waits until the conversation is
-    // restored, and then reads the restored goal, which the view names by its conversation and its record.
+    // Plan 8E (review round 3): a goal whose round typed a vault value before Kestrel's process ended is restored with the
+    // mark from its record, so that its next round, which finishes verified, learns no route; a goal without it has none.
+    @Test
+    fun aRestoredGoalKeepsTheMarkOfATypedVaultValue() = scope.runTest {
+        val now = ManualConversationClock.BASE
+        for (typed in listOf(true, false)) {
+            val id = ConversationId(if (typed) "0123456789abcdef0123456789abcdef" else "fedcba9876543210fedcba9876543210")
+            val record = CommandRecord(1, now - 60_000, InputChannel.TEXT, "Read my latest SMS", secretTyped = typed)
+            // Each round of the loop restores from an archive of its own, as each start of Kestrel reads its one store.
+            val own = MemoryArchive()
+            ArchivedConversationStore(own, backgroundScope) {}
+                .save(ConversationSnapshot(id, now - 60_000, now - 30_000, open = true, testMode = false, records = listOf(record), goal = GoalState(1, GoalPhase.ACTING, now - 30_000)))
+            val environment = environment(listSms, finish(1))
+            val engine = engine(environment, ArchivedConversationStore(own, backgroundScope) {})
+            assertEquals(RestoreResult.GOAL_HELD, engine.restore())
+
+            engine.submit(input(InputChannel.TEXT, InputIntent.Continue))
+            runCurrent()
+
+            assertEquals(EndReason.FINISHED, engine.view.value.records.single().end)
+            assertEquals(typed, environment.starts.single().goal.secretTyped)
+            assertEquals(typed, engine.view.value.records.single().secretTyped)
+            assertTrue(environment.guidance.learning.proposed.isEmpty())
+        }
+    }
+
+    // Plan 7E: a tap on the goal notification can start Kestrel's process; the receiver waits until the conversation is    // restored, and then reads the restored goal, which the view names by its conversation and its record.
     @Test
     fun awaitRestoredReturnsOnceTheRestoreHasRunWithTheRestoredGoalInTheView() = scope.runTest {
         val now = ManualConversationClock.BASE

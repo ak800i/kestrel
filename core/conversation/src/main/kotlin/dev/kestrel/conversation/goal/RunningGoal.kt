@@ -75,6 +75,7 @@ class RunningGoal(
     options: Map<String, String>,
     steering: List<SteeringMessage>,
     val listener: GoalListener,
+    secretTyped: Boolean = false,
 ) : GoalPort {
     @Volatile
     var command: Int = command
@@ -131,7 +132,17 @@ class RunningGoal(
 
     override suspend fun checklistChanged(checklist: Checklist) = listener.checklist(checklist)
 
-    override suspend fun traced(entry: TraceEntry) = listener.traced(entry)
+    // A round of this goal typed a vault value (plan 8E): from the goal's record, and from this process's rounds, for good.
+    @Volatile
+    private var typed = secretTyped
+
+    override val secretTyped: Boolean get() = typed
+
+    // The mark is this goal's at once, and the record keeps it before the round dispatches the typing (TaskRun.act).
+    override suspend fun traced(entry: TraceEntry) {
+        if (entry == TraceEntry.SecretTyped) typed = true
+        listener.traced(entry)
+    }
 
     override suspend fun event(event: TurnEvent) = listener.event(event)
 

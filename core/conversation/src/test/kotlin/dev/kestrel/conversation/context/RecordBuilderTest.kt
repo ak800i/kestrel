@@ -45,9 +45,22 @@ class RecordBuilderTest {
         assertNull(Json.decodeFromString(CommandRecord.serializer(), """{"number":1,"atWall":0,"channel":"TEXT","request":"x"}""").pin)
     }
 
+    // Plan 8E (review round 3): a typed vault value marks the record for good, and the mark survives the record's stored form;
+    // a record of an earlier build, without the field, has none.
     @Test
-    fun eachTraceLandsInItsPartOfTheRecord() {
-        val entries = listOf(
+    fun aTypedVaultValueMarksTheRecordForGood() {
+        val marked = RecordBuilder.traced(started(), TraceEntry.SecretTyped, InputChannel.TEXT)
+        val later = RecordBuilder.traced(marked, TraceEntry.Did("opened Gmail"), InputChannel.TEXT)
+
+        assertFalse(started().secretTyped)
+        assertTrue(later.secretTyped)
+        assertTrue(Json.decodeFromString(CommandRecord.serializer(), Json.encodeToString(CommandRecord.serializer(), later)).secretTyped)
+        val older = Json.encodeToString(CommandRecord.serializer(), started()).replace(",\"secretTyped\":false", "")
+        assertFalse(Json.decodeFromString(CommandRecord.serializer(), older).secretTyped)
+    }
+
+    @Test
+    fun eachTraceLandsInItsPartOfTheRecord() {        val entries = listOf(
             TraceEntry.Requested("Read Mila's last message"),
             TraceEntry.Said("Looking."),
             TraceEntry.Asked("Which Mila?"),

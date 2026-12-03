@@ -319,6 +319,8 @@ enum class InputPartKind(val wire: String, val inContext: Boolean) {
     TEST_MODE("test-mode", true),
     RECORDS("records", true),
     FACTS("facts", true),
+
+    /** 1.1.0's route notes, which only events stored before plan 8E hold; no run makes this part any more. */
     ROUTE_NOTES("route-notes", true),
     GUIDANCE("guidance", true),
     TASK("task", false),

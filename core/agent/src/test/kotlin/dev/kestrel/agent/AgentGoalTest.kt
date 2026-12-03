@@ -12,9 +12,11 @@ import dev.kestrel.agent.goal.ResumeNote
 import dev.kestrel.agent.goal.Steer
 import dev.kestrel.agent.goal.SteerChannel
 import dev.kestrel.agent.goal.TraceEntry
+import dev.kestrel.agent.guidance.Applies
+import dev.kestrel.agent.guidance.MemoryEntry
+import dev.kestrel.agent.guidance.MemoryFile
 import dev.kestrel.agent.loop.Redacted
 import dev.kestrel.agent.loop.TaskText
-import dev.kestrel.agent.memory.Fact
 import dev.kestrel.agent.memory.Routine
 import dev.kestrel.agent.observe.ScreenText
 import dev.kestrel.agent.port.ActionOutcome
@@ -192,7 +194,7 @@ class AgentGoalTest {
     @Test
     fun theContextHoldsTheTestModeNoteThenTheConversationThenTheMemory() = runTest {
         val harness = Harness(Screens.chats(), listOf(fail()), settings = AgentSettings(safety = SafetySettings(testMode = true), datamarking = false))
-        harness.memory.facts += Fact("gate code", "blue")
+        harness.guidance.memory = listOf(MemoryFile("memory/owner.md", "r1", "owner", Applies.Always, false, false, listOf(MemoryEntry.Fact("gate code", "blue"))))
         val records = Redacted.kestrel("This conversation so far:\nCommand 1: The owner said: \"Turn on Wi-Fi\"")
 
         harness.run(TaskRequest(Harness.ID, "What is the gate code?", conversation = records))

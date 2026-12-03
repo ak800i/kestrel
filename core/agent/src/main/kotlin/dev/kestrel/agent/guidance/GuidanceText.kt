@@ -8,11 +8,13 @@ import dev.kestrel.safety.Redactor
 
 /**
  * The budgets of the guidance in tokens (spec 22.5.1), counted as section 11.3 counts ([GuidanceText.tokens]): the
- * standing block's instructions and index, the scoped guidance of a run's start, the guidance at one point and in one
- * run, a loaded file, a search, and the texts that one run holds loaded.
+ * standing block's instructions, the memory's notes and the index, the scoped guidance of a run's start, the guidance at
+ * one point and in one run, a loaded file, a search, and the texts that one run holds loaded.
  */
 data class GuidanceBudgets(
     val instructions: Int,
+    /** The memory's notes in the standing block (spec 22.5.1; plan 8E). */
+    val notes: Int,
     val index: Int,
     val scoped: Int,
     val point: Int,
@@ -23,13 +25,13 @@ data class GuidanceBudgets(
     val loaded: Int,
 ) {
     private fun capped(cap: Int) = GuidanceBudgets(
-        minOf(instructions, cap), minOf(index, cap), minOf(scoped, cap), minOf(point, cap), minOf(run, cap),
+        minOf(instructions, cap), minOf(notes, cap), minOf(index, cap), minOf(scoped, cap), minOf(point, cap), minOf(run, cap),
         minOf(skill, cap), minOf(file, cap), minOf(search, cap), minOf(loaded, cap),
     )
 
     companion object {
         val DEFAULT = GuidanceBudgets(
-            instructions = 1_500, index = 1_000, scoped = 1_500, point = 800, run = 3_000,
+            instructions = 1_500, notes = 500, index = 1_000, scoped = 1_500, point = 800, run = 3_000,
             skill = 5_000, file = 3_000, search = 600, loaded = 12_000,
         )
 
@@ -69,6 +71,9 @@ object GuidanceText {
 
     /** The line that names the files that a part's budget left out, which skill loads by name (spec 22.5.1). */
     fun leftOut(names: List<String>): String = "Left out to fit: ${names.joinToString(", ")}. Load them with skill by name if the task needs them."
+
+    /** The line that names the memory files whose notes the standing block left out, which `memory` recalls (plan 8E). */
+    fun leftOutNotes(names: List<String>): String = "Notes left out to fit: ${names.joinToString(", ")}. Recall them with memory if the task needs them."
 
     /** The header of a file of [kind] (spec 22.5.4), which the system prompt names. */
     fun header(path: String, kind: GuidanceKind = GuidanceKind.INSTRUCTIONS): String = when (kind) {

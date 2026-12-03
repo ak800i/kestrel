@@ -4,7 +4,6 @@ import dev.kestrel.agent.goal.TraceEntry
 import dev.kestrel.agent.loop.ScreenSteps
 import dev.kestrel.agent.loop.TaskRun
 import dev.kestrel.agent.loop.TaskText
-import dev.kestrel.agent.memory.RouteNote
 import dev.kestrel.agent.port.ActionOutcome
 import dev.kestrel.agent.port.Answer
 import dev.kestrel.agent.observe.Quoting
@@ -777,15 +776,13 @@ class AgentTest {
 
     // Kestrel's own screen in front of the finish's fresh look is waited for as before every observation, also again when it
     // comes back, at most three times: when it stays, or is still in front after the last wait, the task stops as
-    // interrupted, not unverified, and its route notes get no strike; when it leaves, the finish is checked on the screen
-    // behind it (design 10.2 of sub-project 7).
+    // interrupted, not unverified; when it leaves, the finish is checked on the screen behind it (design 10.2 of
+    // sub-project 7).
     @Test
-    fun kestrelsOwnScreenAtTheFinishIsWaitedForAndInterruptsTheTaskWithoutAStrike() = runTest {
-        val note = RouteNote(Screens.MESSENGER, "tap \"Ana Petrović\"", "0.9", "en", proposals = 2)
-
-        // The run's report, the route note's strikes and the waits, when the screen behind Kestrel's own shows after the
-        // wait numbered [leftAt] (none: Kestrel's own screen stays in front) and [leaves] are the port's answers.
-        data class Finished(val report: TaskReport, val strikes: Int, val waits: Int)
+    fun kestrelsOwnScreenAtTheFinishIsWaitedForAndInterruptsTheTask() = runTest {
+        // The run's report and the waits, when the screen behind Kestrel's own shows after the wait numbered [leftAt] (none:
+        // Kestrel's own screen stays in front) and [leaves] are the port's answers.
+        data class Finished(val report: TaskReport, val waits: Int)
         suspend fun finishBehindKestrel(vararg leaves: Boolean, leftAt: Int? = null): Finished {
             val harness = Harness(Screens.chats(), listOf(
                 call("tap", "Ana Petrović", null, null, "reason" to "open the chat", "category" to "reading"),
@@ -793,25 +790,22 @@ class AgentTest {
                 finish("Opened.", "Hi"),
             ))
             harness.screen.onTap("Ana Petrović", Screens.chat("Ana Petrović", "Hi"))
-            harness.memory.notes[Screens.MESSENGER] = listOf(note)
             harness.owner.onSay = { harness.screen.current = Screens.app(AgentFreeApps.KESTREL, "Safety") }
             harness.owner.leaves += leaves.toList()
             var waits = 0
             harness.owner.onLeave = { if (++waits == leftAt) harness.screen.current = Screens.chat("Ana Petrović", "Hi") }
             val report = harness.run("Open Ana's chat in Kestrel fixtures")
-            return Finished(report, harness.memory.notes[Screens.MESSENGER]!!.single().strikes, waits)
+            return Finished(report, waits)
         }
 
         val stayed = finishBehindKestrel()
         assertEquals(EndReason.INTERRUPTED, stayed.report.end)
         assertEquals(Interruption.KESTREL_SCREEN, stayed.report.interruption)
-        assertEquals(0, stayed.strikes)
         assertEquals(1, stayed.waits)
 
         val keptComingBack = finishBehindKestrel(true, true, true)
         assertEquals(EndReason.INTERRUPTED, keptComingBack.report.end)
         assertEquals(Interruption.KESTREL_SCREEN, keptComingBack.report.interruption)
-        assertEquals(0, keptComingBack.strikes)
         assertEquals(3, keptComingBack.waits)
 
         val cameBackOnce = finishBehindKestrel(true, true, leftAt = 2)

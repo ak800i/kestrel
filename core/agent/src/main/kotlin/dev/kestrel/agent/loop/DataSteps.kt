@@ -106,10 +106,9 @@ internal class DataSteps(private val run: TaskRun) {
                 null
             }
             val outcome = if (ok.lines.isEmpty()) Outcome.DataEmpty else Outcome.DataOk(ok.lines.size)
-            val notes = sharePackage?.let { run.recalled(null) { run.memory.notesFor(it) } }
             // add_contact adds nothing when the contact already has that number, and the report must not say it did.
             val unchanged = call is AgentCall.AddContact && ok.lines.any { it.fixed == DataPort.ADDED_NOTHING }
-            return Done(call.tool, outcome, detail = detail(call), data = DataResultText.of(ok, run.redactor, run.quoting), after = after, extra = notes, unchanged = unchanged)
+            return Done(call.tool, outcome, detail = detail(call), data = DataResultText.of(ok, run.redactor, run.quoting), after = after, unchanged = unchanged)
         }
     }
 

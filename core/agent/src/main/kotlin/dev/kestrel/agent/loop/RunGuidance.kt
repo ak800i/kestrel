@@ -2,12 +2,13 @@ package dev.kestrel.agent.loop
 
 import dev.kestrel.agent.guidance.Applies
 import dev.kestrel.agent.guidance.GuidanceBudgets
+import dev.kestrel.agent.guidance.GuidanceKind
 import dev.kestrel.agent.guidance.GuidanceReference
 import dev.kestrel.agent.guidance.GuidanceScope
 import dev.kestrel.agent.guidance.GuidanceText
 import dev.kestrel.agent.guidance.InstructionFile
+import dev.kestrel.agent.guidance.MemoryKeys
 import dev.kestrel.agent.guidance.TaskScope
-import dev.kestrel.agent.memory.TaskMemory
 import dev.kestrel.agent.observe.ScreenText
 import dev.kestrel.agent.port.LauncherApp
 import dev.kestrel.commands.text.Normalizer
@@ -17,14 +18,16 @@ import dev.kestrel.safety.Redactor
  * The owner's instructions in one run (spec 22.5; D42 and D43; plan 8C), from the command's pinned [files] in the store's
  * order. Each file enters the run at most once, under Kestrel's header with its lines indented ([GuidanceText.file]),
  * redacted once by the run's [redactor] as it enters, so that its hidden characters go and a literal placeholder becomes
- * `(OTP_1)`; its words are never the owner's. Only a text that enters is redacted by the run's redactor: what a budget
- * leaves out is measured by a trial with a copy of its vault, so that the vault holds only what the model saw. Each part
- * fills in the files' order within its budget ([budgets]) and leaves out whole files, which its last line names
+ * `(OTP_1)`; its words are never the owner's. The memory's files enter as guidance of the kind `MEMORY`
+ * ([MemoryGuidance]): the notes of the files without `applyTo` in the standing block within their own budget, and a
+ * scoped file at its points. Only a text that enters is redacted by the run's redactor: what a budget leaves out is
+ * measured by a trial with a copy of its vault, so that the vault holds only what the model saw. Each part fills in the
+ * files' order within its budget ([budgets]) and leaves out whole files, which its last line names
  * ([GuidanceText.leftOut]). The standing block ([standing]) holds the always-on files and the index; the run makes it
  * before anything else passes its redactor, so that its placeholders depend on the pinned files alone. The context holds
  * the scoped guidance of the run's start ([atStart]): the apps that the request names among the [launcher]'s, the app in
- * front, the kinds that the allowance holds and the contacts that the request names, each matched as route notes and the
- * contact matcher match (`TaskMemory.names`). Later points add only what is new to the run ([afterStep], [steered], and
+ * front, the kinds that the allowance holds and the contacts that the request names, each matched as the memory's keys and
+ * the contact matcher match (`MemoryKeys.names`). Later points add only what is new to the run ([afterStep], [steered], and
  * the gate before a kind's first call, [beforeCall]), each within a point's budget and what is left of the run's; the
  * index's files load through `skill` ([search], [load]).
  */
@@ -68,11 +71,15 @@ internal class RunGuidance(
      * approves a change.
      */
     fun standing(): Part? {
-        val always = files.filter { it.applies == Applies.Always }
+        val always = files.filter { it.applies == Applies.Always && it.kind == GuidanceKind.INSTRUCTIONS }
         val (kept, left) = fill(always, budgets.instructions)
         leftOutAlways = left
-        val text = listOfNotNull(joined(kept, left), index()).joinToString("\n\n").takeIf { it.isNotEmpty() } ?: return null
-        return Part(Redacted.kestrel(text), kept.map { it.file.reference })
+        // Spec 22.5.1: the notes of the memory files without applyTo, within their own budget, after the instructions.
+        val notes = files.filter { it.applies == Applies.Always && it.kind == GuidanceKind.MEMORY }
+        val (keptNotes, leftNotes) = fill(notes, budgets.notes)
+        val text = listOfNotNull(joined(kept, left), joined(keptNotes, leftNotes, GuidanceText::leftOutNotes), index()).joinToString("\n\n").takeIf { it.isNotEmpty() }
+            ?: return null
+        return Part(Redacted.kestrel(text), (kept + keptNotes).map { it.file.reference })
     }
 
     /**
@@ -82,14 +89,14 @@ internal class RunGuidance(
      */
     fun atStart(request: String, front: String?, kinds: Set<TaskScope>): Part? {
         val words = Normalizer.words(request)
-        val apps = launcher.filter { TaskMemory.names(words, it.label) }.map { it.packageName } + listOfNotNull(front)
+        val apps = launcher.filter { MemoryKeys.names(words, it.label) }.map { it.packageName } + listOfNotNull(front)
         appsSeen += apps
         kindsSeen += kinds
         return part(scoped { scope ->
             when (scope) {
                 is GuidanceScope.App -> apps.any(scope::matches)
                 is GuidanceScope.Task -> scope.scope in kinds
-                is GuidanceScope.Contact -> TaskMemory.names(words, scope.name)
+                is GuidanceScope.Contact -> MemoryKeys.names(words, scope.name)
             }
         }, budgets.scoped)
     }
@@ -106,7 +113,7 @@ internal class RunGuidance(
         return arriving { scope ->
             when (scope) {
                 is GuidanceScope.App -> app != null && scope.matches(app)
-                is GuidanceScope.Contact -> words != null && TaskMemory.names(words, scope.name)
+                is GuidanceScope.Contact -> words != null && MemoryKeys.names(words, scope.name)
                 is GuidanceScope.Task -> false
             }
         }
@@ -118,14 +125,14 @@ internal class RunGuidance(
      */
     fun steered(words: String, kinds: Set<TaskScope>): Part? {
         val folded = Normalizer.words(words)
-        val apps = launcher.filter { TaskMemory.names(folded, it.label) }.map { it.packageName }.filter { appsSeen.add(it) }
+        val apps = launcher.filter { MemoryKeys.names(folded, it.label) }.map { it.packageName }.filter { appsSeen.add(it) }
         val added = kinds - kindsSeen
         kindsSeen += added
         return arriving { scope ->
             when (scope) {
                 is GuidanceScope.App -> apps.any(scope::matches)
                 is GuidanceScope.Task -> scope.scope in added
-                is GuidanceScope.Contact -> TaskMemory.names(folded, scope.name)
+                is GuidanceScope.Contact -> MemoryKeys.names(folded, scope.name)
             }
         }
     }
@@ -140,10 +147,14 @@ internal class RunGuidance(
     }
 
     /** The index's files (spec 22.6.2): those that load on demand and the always-on files that the standing block left out. */
-    fun indexed(): List<InstructionFile> = files.filter { it.applies == Applies.OnDemand } + leftOutAlways
+    fun indexed(): List<InstructionFile> = files.filter { it.applies == Applies.OnDemand && it.kind == GuidanceKind.INSTRUCTIONS } + leftOutAlways
 
-    /** The pinned file of [name], its letter case, diacritics and script folded as the matcher folds them; null when none. */
-    fun named(name: String): InstructionFile? = files.firstOrNull { Normalizer.normalize(it.name) == Normalizer.normalize(name) }
+    /**
+     * The pinned instructions file of [name], its letter case, diacritics and script folded as the matcher folds them; null
+     * when none. A memory file is never loaded by `skill` (plan 8E): `memory recall` reads the memory.
+     */
+    fun named(name: String): InstructionFile? =
+        files.firstOrNull { it.kind == GuidanceKind.INSTRUCTIONS && Normalizer.normalize(it.name) == Normalizer.normalize(name) }
 
     /**
      * Whether [file] is in the request (spec 22.6.2): it entered by the standing block, the context or a message that every
@@ -214,7 +225,7 @@ internal class RunGuidance(
     // [file] as a load brings it with [with]: redacted whole as it enters, then cut at the load's budget, so that no part
     // of a secret across the cut is left readable. A cut of the redacted text is Kestrel's own text.
     private fun loading(file: InstructionFile, with: Redactor): Redacted {
-        val entering = GuidanceText.entering(file.path, file.text, with)
+        val entering = GuidanceText.entering(file.path, file.text, with, file.kind)
         val whole = entering.text
         if (GuidanceText.tokens(whole) <= budgets.skill) return entering
         var low = 0
@@ -251,9 +262,9 @@ internal class RunGuidance(
         val kept = mutableListOf<Entering>()
         val left = mutableListOf<InstructionFile>()
         for (file in candidates) {
-            val tokens = GuidanceText.tokens(trial { GuidanceText.entering(file.path, file.text, it).text })
+            val tokens = GuidanceText.tokens(trial { GuidanceText.entering(file.path, file.text, it, file.kind).text })
             if (used + tokens <= budget) {
-                kept += Entering(file, GuidanceText.entering(file.path, file.text, redactor))
+                kept += Entering(file, GuidanceText.entering(file.path, file.text, redactor, file.kind))
                 used += tokens
                 entered += file.path
             } else {
@@ -267,11 +278,12 @@ internal class RunGuidance(
     // text that the run leaves out never puts its secrets into the vault, which holds only what the model saw.
     private fun trial(make: (Redactor) -> String): String = make(Redactor(redactor.vault.copy()))
 
-    // The kept files' texts, apart by a blank line, and the line of those left out, whose names are shown as everywhere
-    // else ([shownName]: on one line, redacted), so that no name starts a line of its own; null when there are neither.
-    private fun joined(kept: List<Entering>, left: List<InstructionFile>): String? {
+    // The kept files' texts, apart by a blank line, and the line ([leftOut]'s) of those left out, whose names are shown as
+    // everywhere else ([shownName]: on one line, redacted), so that no name starts a line of its own; null when there are
+    // neither.
+    private fun joined(kept: List<Entering>, left: List<InstructionFile>, leftOut: (List<String>) -> String = GuidanceText::leftOut): String? {
         val texts = kept.joinToString("\n\n") { it.text.text }
-        val line = left.takeIf { it.isNotEmpty() }?.let { files -> GuidanceText.leftOut(files.map { shownName(it, redactor) }) }
+        val line = left.takeIf { it.isNotEmpty() }?.let { files -> leftOut(files.map { shownName(it, redactor) }) }
         return listOf(texts, line.orEmpty()).filter { it.isNotEmpty() }.joinToString("\n").takeIf { it.isNotEmpty() }
     }
 

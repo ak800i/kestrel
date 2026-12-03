@@ -8,7 +8,6 @@ import dev.kestrel.agent.goal.ChecklistRules
 import dev.kestrel.agent.goal.ChecklistText
 import dev.kestrel.agent.goal.ResumeNote
 import dev.kestrel.agent.goal.Steer
-import dev.kestrel.agent.memory.MemoryContext
 import dev.kestrel.agent.observe.Quoting
 import dev.kestrel.agent.observe.WrittenBy
 import dev.kestrel.agent.transcript.InputPart
@@ -18,7 +17,7 @@ import dev.kestrel.safety.TaskAllowance
 
 /**
  * A run's context in its parts, each as it entered the run (spec 22.2.1; plan 8A): the standing block of the owner's
- * instructions, the test-mode note, the records block, the memory's facts and its route notes, and the scoped guidance of
+ * instructions, the test-mode note, the records block, the memory's facts, and the scoped guidance of
  * the run's start (plan 8C), and nothing else. [text] is the request's context, joined by [InputPart.context], the one rule
  * that the run's input gives it back by.
  */
@@ -50,18 +49,17 @@ internal object TaskText {
     /**
      * The context of [task] (spec 22.5.1): the [standing] block first, the same for every command, so that the providers'
      * caches keep it beside the system prompt; then the test-mode note when [testMode] is on, the records block as it came
-     * (each of its parts was redacted once, when it entered its run), and [memory]: its facts, redacted here, and its route
-     * notes, which `TaskMemory` redacted and marked already; and last the scoped [guidance] of the run's start. The standing
-     * block and the guidance were redacted as they entered (`RunGuidance`). Null when there is none. It never names the
-     * owner's agent-free apps (review B M6 of sub-project 5).
+     * (each of its parts was redacted once, when it entered its run), and the [facts] that the command names, redacted here
+     * (plan 8E: an app's routes are lines of its instructions file, which the scoped guidance brings); and last the scoped
+     * [guidance] of the run's start. The standing block and the guidance were redacted as they entered (`RunGuidance`). Null
+     * when there is none. It never names the owner's agent-free apps (review B M6 of sub-project 5).
      */
-    fun context(task: TaskRequest, testMode: Boolean, memory: MemoryContext?, redactor: Redactor, standing: Redacted?, guidance: Redacted?): RunContext? {
+    fun context(task: TaskRequest, testMode: Boolean, facts: String?, redactor: Redactor, standing: Redacted?, guidance: Redacted?): RunContext? {
         val parts = listOfNotNull(
             standing?.let { InputPart(InputPartKind.STANDING, it.text) },
             TEST_MODE_NOTE.takeIf { testMode }?.let { InputPart(InputPartKind.TEST_MODE, it) },
             task.conversation?.let { InputPart(InputPartKind.RECORDS, it.text) },
-            memory?.facts?.let { InputPart(InputPartKind.FACTS, redactor.redact(it)) },
-            memory?.notes?.let { InputPart(InputPartKind.ROUTE_NOTES, it.text) },
+            facts?.let { InputPart(InputPartKind.FACTS, redactor.redact(it)) },
             guidance?.let { InputPart(InputPartKind.GUIDANCE, it.text) },
         )
         return RunContext.of(parts)

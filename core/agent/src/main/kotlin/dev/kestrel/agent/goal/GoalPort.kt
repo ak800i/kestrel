@@ -50,6 +50,12 @@ interface GoalPort {
      * that his instant commands can run while he has the phone. A run without a goal around it holds no turn.
      */
     fun releaseScreen() = Unit
+
+    /**
+     * Whether a round of this goal typed a vault value (plan 8E), which the goal's record keeps ([TraceEntry.SecretTyped]):
+     * a goal that did gives no route to the learning (spec 22.5.7). A run without a goal around it knows none.
+     */
+    val secretTyped: Boolean get() = false
 }
 
 /** How the owner gave a steering message (design 7.3 and D9 of sub-project 7): spoken after "Kestrel", or typed. */
@@ -111,6 +117,9 @@ sealed interface TraceEntry {
     data class Pinned(val pin: GuidancePin) : TraceEntry {
         override fun toString(): String = "Pinned($pin)"
     }
+
+    /** A round typed a vault value (plan 8E): the record keeps it for good, and no later round of the goal learns a route. */
+    data object SecretTyped : TraceEntry
 }
 
 /** The goal of a round that serves no goal, as "save that as" (plan 7D): no steering, and nothing kept or shown. */

@@ -354,14 +354,7 @@ internal class ScreenSteps(private val run: TaskRun) {
             is Launches.Launch.Stop -> return Done(call.tool, checked.outcome)
             is Launches.Launch.Go -> checked.launch
         }
-        val done = open(call, launch, app.label)
-        // The notes come only with an app that is in front now: not after a failure, a refusal, a pause or a hand-over,
-        // so that a task never sees, and never strikes, the notes of an app that did not open (D22).
-        val opened = done.executed && done.result == null && done.outcome !is Outcome.Failed && done.outcome !is Outcome.Refused &&
-            done.after?.let { ScreenTree.frontWindow(it)?.packageName } == app.packageName
-        if (!opened) return done
-        val notes = run.recalled(null) { run.memory.notesFor(app.packageName) } ?: return done
-        return Done(done.tool, done.outcome, detail = done.detail, after = done.after, extra = notes, result = done.result, summary = done.summary, last = done.last, progress = done.progress)
+        return open(call, launch, app.label)
     }
 
     suspend fun openLink(call: AgentCall): Done {

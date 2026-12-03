@@ -47,6 +47,7 @@ object RecordBuilder {
         is TraceEntry.AppUsed -> used(record, AppUse(cut(entry.label), entry.packageName))
         is TraceEntry.Did -> record.copy(ledger = record.ledger + cut(entry.line))
         is TraceEntry.Pinned -> record.copy(pin = entry.pin)
+        TraceEntry.SecretTyped -> record.copy(secretTyped = true)
     }
 
     /** [record] with one more line; the oldest go past [MAX_LINES]. */
