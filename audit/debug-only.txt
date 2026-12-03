@@ -1,3 +1,0 @@
-# The packages of the debug source sets (plan 8E; design spec, section 16.1): a release build holds no class of them, so
-# that no test hook and no debug-only switch, such as an evaluation session's learning switch, ships.
-dev/kestrel/app/debug/

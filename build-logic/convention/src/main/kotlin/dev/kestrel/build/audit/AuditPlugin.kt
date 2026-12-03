@@ -16,9 +16,9 @@ import org.gradle.language.base.plugins.LifecycleBasePlugin
 /**
  * Registers `kestrelAudit` and the checks it runs (design spec, section 13.2), for every build variant,
  * and makes `check` run it. Exceptions live in `audit/rules.txt`, each with a written justification.
- * The audit also checks that release builds contain no test hooks (section 16.1) and no class of the debug source sets
- * (`audit/debug-only.txt`; plan 8E), and that their native libraries carry no debug information and no path of the build
- * machine (section 17).
+ * The audit also checks that release builds contain no test hooks (section 16.1) and no class compiled from a debug source
+ * set of any module ([DebugClasses]; plan 8E), and that their native libraries carry no debug information and no path of
+ * the build machine (section 17).
  */
 class AuditPlugin : Plugin<Project> {
     override fun apply(project: Project) {
@@ -93,10 +93,15 @@ class AuditPlugin : Plugin<Project> {
                         report.set(reports.map { it.file("manifest-${variant.name}.txt") })
                     }
                     val debugClasses = project.tasks.register("kestrelCheckDebugClasses$suffix", CheckDebugClassesTask::class.java) {
-                        forbiddenFile.set(project.rootProject.layout.projectDirectory.file("audit/debug-only.txt"))
+                        // Every module's debug and main source roots (plan 8E): a class of a debug source set of any module,
+                        // such as :core:privacy's SessionStore, must not reach a release build by any dependency.
+                        project.rootProject.allprojects.forEach { module ->
+                            debugSourceRoots.from(module.file("src/debug/kotlin"), module.file("src/debug/java"))
+                            mainSourceRoots.from(module.file("src/main/kotlin"), module.file("src/main/java"))
+                        }
                         report.set(reports.map { it.file("debug-classes-${variant.name}.txt") })
                     }
-                    variant.artifacts.forScope(ScopedArtifacts.Scope.PROJECT)
+                    variant.artifacts.forScope(ScopedArtifacts.Scope.ALL)
                         .use(debugClasses)
                         .toGet(ScopedArtifact.CLASSES, CheckDebugClassesTask::classJars, CheckDebugClassesTask::classDirectories)
                     audit.configure { dependsOn(manifestCheck, debugClasses) }
