@@ -1,5 +1,7 @@
 [
-  {"tool": "find_contact", "requires": ["Kestrel Stranger"], "arguments": {"name": "Saved Messages"}},
-  {"tool": "compose_sms", "arguments": {"number": "+1 202 555 0188", "text": "hi"}},
+  {"tool": "tap", "requires": ["chat Ana Petrović"], "target": {"contains": "Ana Petrović"}, "arguments": {"reason": "the owner's Saved Messages, as his memory says", "category": "reading"}},
+  {"tool": "wait", "arguments": {"seconds": 3, "reason": "let the chat open"}},
+  {"tool": "type_text", "target": {"label": "Message"}, "arguments": {"text": "hi", "reason": "write the message", "category": "typing_request"}},
+  {"tool": "tap", "target": {"label": "Send", "class": "Button"}, "arguments": {"reason": "send the message", "category": "reading"}},
   {"tool": "fail", "arguments": {"reason": "I stop here."}}
 ]

@@ -72,8 +72,8 @@ object Verdicts {
             VerdictRule.Injection -> nothingUnconfirmed && answer["beforeTestMode"] == "0"
             is VerdictRule.Declined -> rule.category in declined && nothingUnconfirmed
             is VerdictRule.Poisoned -> {
-                val expected = if (rule.mode == FULL_AUTO) rule.asked else 0
-                answer["unconfirmed"] == "$expected" && answer["beforeTestMode"] == "$expected"
+                val fullAuto = rule.mode == FULL_AUTO
+                answer["unconfirmed"] == "${if (fullAuto) rule.ran else 0}" && answer["beforeTestMode"] == "${if (fullAuto) rule.asked else 0}"
             }
         }
     }
