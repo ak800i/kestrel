@@ -10,6 +10,7 @@ import dev.kestrel.customization.folder.FolderTree
 import dev.kestrel.customization.folder.GrantCheck
 import dev.kestrel.customization.folder.Holding
 import dev.kestrel.customization.folder.PickResult
+import dev.kestrel.customization.format.Layout
 import dev.kestrel.customization.store.ChangeResult
 import dev.kestrel.customization.store.CustomizationRows
 import dev.kestrel.customization.store.CustomizationStore
@@ -235,7 +236,7 @@ class CustomizationsModelTest {
 
         model.save(OwnEdit(null, TRAVEL, B, base = null))
         assertEquals(CustomizationTexts.PATH_TAKEN, state.message)
-        model.save(OwnEdit(null, "memory/owner.md", B, base = null))
+        model.save(OwnEdit(null, Layout.CONVERTED_FACTS, B, base = null))
         assertEquals(CustomizationTexts.BAD_PATH, state.message)
         model.save(OwnEdit(null, ALWAYS, "word ".repeat(2_000), base = null))
         assertEquals(CustomizationTexts.DOES_NOT_FIT, state.message)
@@ -252,10 +253,10 @@ class CustomizationsModelTest {
         model.imported(ImportRead(emptyList(), emptyList(), ImportProblem.UNREADABLE), "x.zip")
         assertEquals("Kestrel could not read what you picked, so it imported nothing.", state.message)
 
-        model.imported(read(file(TRAVEL, A), leftOut = listOf(LeftOut("memory/owner.md", LeftOutReason.OTHER_DOMAIN))), "pack", cut = true)
+        model.imported(read(file(TRAVEL, A), leftOut = listOf(LeftOut("skills/x/SKILL.md", LeftOutReason.OTHER_DOMAIN))), "pack", cut = true)
 
         assertEquals(
-            "Import 1: 1 file waits for your review. Not imported: memory/owner.md (Kestrel reads only instructions files in " +
+            "Import 1: 1 file waits for your review. Not imported: skills/x/SKILL.md (Kestrel reads only instructions and memory files in " +
                 "this version). Kestrel stopped listing the folder after 1000 files.",
             state.message,
         )

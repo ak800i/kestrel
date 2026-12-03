@@ -81,4 +81,47 @@ class WriteGateTest {
         const val PATH = "instructions/travel.instructions.md"
         val ESCAPED_CARD = "4111 1111 1111 1111".map { "\\u%04x".format(it.code) }.joinToString("")
     }
+
+    // Spec 22.3.3: a memory entry's JSON string is read decoded, so escapes hide no card number.
+    @Test
+    fun aMemoryEntrysEscapedCardNumberDoesNotPass() {
+        val card = "\\u0034\\u0031\\u0031\\u0031 1111 1111 1111"
+        val result = WriteGate().check("memory/owner.md", "- card = \"$card\"\n".encodeToByteArray())
+
+        assertTrue(result is GateResult.Secret)
+        assertEquals(GateResult.Passes, WriteGate().check("memory/owner.md", "- card = \"blue\"\n".encodeToByteArray()))
+    }
+
+    // Spec 22.3.3: an escaped placeholder in a key is a placeholder.
+    @Test
+    fun aMemoryKeysEscapedPlaceholderDoesNotPass() {
+        assertEquals(GateResult.Placeholder, WriteGate().check("memory/owner.md", "- \"\\u005BOTP_1]\" = x\n".encodeToByteArray()))
+    }
+
+    // Spec 22.3.3: a keyed entry whose JSON string no reader can decode fails closed, and so does a facts item that cannot be read.
+    @Test
+    fun anUndecodableEntryAndAnUnreadableFactsItemFailClosed() {
+        assertEquals(GateResult.Undecodable, WriteGate().check("memory/owner.md", "- k = \"open\n".encodeToByteArray()))
+        assertEquals(GateResult.Undecodable, WriteGate().check("memory/converted.facts", "not json".encodeToByteArray()))
+        assertEquals(GateResult.Passes, WriteGate().check("memory/converted.facts", dev.kestrel.customization.memory.FactsFormat.write(emptyList())))
+    }
+
+    // Review: an entry longer than a prompt reads is decoded for the gate all the same, so its escapes hide no card number.
+    @Test
+    fun anOversizedEntrysEscapedSecretDoesNotPass() {
+        val card = "\\u0034\\u0031\\u0031\\u0031 1111 1111 1111"
+        val entry = "- card = \"$card ${"x".repeat(1_100)}\"\n"
+
+        assertTrue(entry.length > dev.kestrel.customization.memory.EntryText.LIMIT)
+        assertTrue(WriteGate().check("memory/owner.md", entry.encodeToByteArray()) is GateResult.Secret)
+    }
+
+    // Review: the same for an escaped placeholder in an oversized entry's key, and for one whose string does not decode.
+    @Test
+    fun anOversizedEntrysEscapedPlaceholderOrBrokenStringFailsClosed() {
+        val key = "\"\\u005BOTP_1] ${"y".repeat(1_100)}\""
+
+        assertEquals(GateResult.Placeholder, WriteGate().check("memory/owner.md", "- $key = x\n".encodeToByteArray()))
+        assertEquals(GateResult.Undecodable, WriteGate().check("memory/owner.md", "- k = \"${"z".repeat(1_100)}\\q\"\n".encodeToByteArray()))
+    }
 }

@@ -71,6 +71,8 @@ internal object CustomizationTexts {
     /** Kestrel's README whose write went wrong, which Kestrel keeps as it is (plan 8D, Task 6's re-check). */
     const val README_INCOMPLETE = "README.md is incomplete. Delete it and Kestrel writes a new one."
     private const val STORE_ONLY = "Kestrel will keep it only in its encrypted store."
+    private const val MEMORY_FILE = "a memory file is memory/<name>.md, directly in memory/"
+    private const val OTHER_DOMAIN = "Kestrel reads only instructions and memory files in this version"
 
     fun change(result: ChangeResult): String? = when (result) {
         is ChangeResult.Done -> null
@@ -137,7 +139,9 @@ internal object CustomizationTexts {
             PathRefusal.HIDDEN -> "its path holds a hidden name"
             PathRefusal.TOO_DEEP -> "it is more than four folders deep"
             PathRefusal.NOT_INSTRUCTIONS -> "its name does not end in .instructions.md"
-            PathRefusal.OTHER_DOMAIN -> "Kestrel reads only instructions files in this version"
+            PathRefusal.NOT_MEMORY -> MEMORY_FILE
+            PathRefusal.STORE_ONLY -> STORE_ONLY
+            PathRefusal.OTHER_DOMAIN -> OTHER_DOMAIN
             PathRefusal.PUBLISHED_COPY -> "it is a copy that Kestrel published beside a file"
         }
     }
@@ -179,7 +183,9 @@ internal object CustomizationTexts {
         NotUsedKind.HIDDEN -> "Not used: a hidden file"
         NotUsedKind.TOO_DEEP -> "Not used: more than four folders deep"
         NotUsedKind.NOT_INSTRUCTIONS -> "Not used: its name does not end in .instructions.md"
-        NotUsedKind.OTHER_DOMAIN -> "Not used: Kestrel reads only instructions files in this version"
+        NotUsedKind.OTHER_DOMAIN -> "Not used: $OTHER_DOMAIN"
+        NotUsedKind.NOT_MEMORY -> "Not used: $MEMORY_FILE"
+        NotUsedKind.STORE_ONLY -> "Not used: $STORE_ONLY"
         NotUsedKind.CONFLICT_COPY -> "Not used: a sync app's conflict copy. Merge it into its file in your file manager."
         NotUsedKind.TOO_LARGE -> "Not used: larger than 64 KB"
         NotUsedKind.UNREADABLE -> "Not used: Kestrel could not read it; it tries again at the next scan"
@@ -233,7 +239,9 @@ internal object CustomizationTexts {
         LeftOutReason.HIDDEN -> "a hidden file"
         LeftOutReason.TOO_DEEP -> "more than four folders deep"
         LeftOutReason.NOT_INSTRUCTIONS -> "no instructions file"
-        LeftOutReason.OTHER_DOMAIN -> "Kestrel reads only instructions files in this version"
+        LeftOutReason.NOT_MEMORY -> MEMORY_FILE
+        LeftOutReason.STORE_ONLY -> STORE_ONLY
+        LeftOutReason.OTHER_DOMAIN -> OTHER_DOMAIN
         LeftOutReason.PUBLISHED_COPY -> "a copy that Kestrel published beside a file"
         LeftOutReason.UNSUPPORTED -> "packed in a way that Kestrel does not unpack"
         LeftOutReason.TOO_LARGE -> "larger than 64 KB"

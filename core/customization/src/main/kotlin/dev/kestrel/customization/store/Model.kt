@@ -6,9 +6,15 @@ import kotlinx.serialization.Serializable
 import java.security.MessageDigest
 import java.security.SecureRandom
 
-/** An item's kind (spec 22.3.1), stored in the plain column `kind` by its fixed word; 8E and 8F add theirs. */
+/** An item's kind (spec 22.3.1), stored in the plain column `kind` by its fixed word; plan 8F adds skills and routines. */
 enum class ItemKind(val wire: String) {
     INSTRUCTIONS("instructions"),
+
+    /** A memory file `memory/<name>.md` (plan 8E). */
+    MEMORY("memory"),
+
+    /** A structured `facts` item `memory/<name>.facts`, which only the store holds (spec 22.5.6; plan 8E). */
+    FACTS("facts"),
     ;
 
     companion object {

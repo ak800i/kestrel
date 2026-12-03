@@ -91,7 +91,8 @@ class FormatsTest {
             "instructions/a/b/c/d/e.instructions.md" to PathRefusal.TOO_DEEP,
             "instructions/notes.md" to PathRefusal.NOT_INSTRUCTIONS,
             "instructions/apps/org.telegram.messenger.md" to PathRefusal.NOT_INSTRUCTIONS,
-            "memory/owner.md" to PathRefusal.OTHER_DOMAIN,
+            "memory/notes.txt" to PathRefusal.NOT_MEMORY,
+            "memory/people/owner.md" to PathRefusal.NOT_MEMORY,
             "skills/x/SKILL.md" to PathRefusal.OTHER_DOMAIN,
             "README.md" to PathRefusal.OTHER_DOMAIN,
             "instructions/a\u0007.instructions.md" to PathRefusal.UNSAFE,
@@ -228,5 +229,26 @@ class FormatsTest {
 
     private companion object {
         const val PATH = "instructions/travel.instructions.md"
+    }
+
+    // Plan 8E: memory files are memory/<name>.md, one folder deep, and the facts item's kind is the store's own.
+    @Test
+    fun theLayoutKnowsMemoryFilesAndTheStoresFactsItems() {
+        assertEquals(PathCheck.Memory("owner"), Layout.check("memory/owner.md"))
+        assertEquals(PathCheck.Memory("owner-2"), Layout.check("memory/owner-2.md"))
+        assertTrue(Layout.check("memory/owner.md") is PathCheck.Item)
+        assertEquals(PathCheck.Refused(PathRefusal.HIDDEN), Layout.check("memory/.owner.md"))
+        // Plan 8D's published copy of a memory file is no memory file of its own: the layout's one rule refuses it as a copy.
+        assertEquals(PathCheck.Refused(PathRefusal.PUBLISHED_COPY), Layout.check("memory/owner.kestrel.md"))
+        assertEquals("memory/owner.md", Layout.copyOf("memory/owner.kestrel.md"))
+    }
+
+    // Plan 8E: the store's facts item has a path, which no import, folder or editor takes: it is no item path of the layout.
+    @Test
+    fun aFactsItemsPathIsTheStoresOnly() {
+        assertEquals(PathCheck.Refused(PathRefusal.STORE_ONLY), Layout.check(Layout.CONVERTED_FACTS))
+        assertEquals("converted", Layout.factsName(Layout.CONVERTED_FACTS))
+        assertEquals(null, Layout.factsName("memory/owner.md"))
+        assertEquals(null, Layout.factsName("memory/a/b.facts"))
     }
 }

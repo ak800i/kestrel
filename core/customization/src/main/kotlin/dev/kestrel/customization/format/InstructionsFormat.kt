@@ -56,6 +56,7 @@ object InstructionsFormat {
     fun read(path: String, bytes: ByteArray): InstructionsRead {
         val fileName = when (val check = Layout.check(path)) {
             is PathCheck.Instructions -> check.name
+            is PathCheck.Memory -> return InstructionsRead.NotUsed(NotUsedReason.Path(PathRefusal.NOT_INSTRUCTIONS))
             is PathCheck.Refused -> return InstructionsRead.NotUsed(NotUsedReason.Path(check.reason))
         }
         val text = when (val read = TextFile.read(bytes)) {
@@ -67,20 +68,11 @@ object InstructionsFormat {
             is FrontMatterRead.Refused -> return InstructionsRead.NotUsed(NotUsedReason.FrontMatter(front.line, front.problem))
             is FrontMatterRead.Fields -> front
         }
-        val name = field(fields.fields, "name", NAME_LIMIT) ?: return InstructionsRead.NotUsed(NotUsedReason.Field("name"))
+        val name = FrontMatterField.text(fields.fields, "name", NAME_LIMIT) ?: return InstructionsRead.NotUsed(NotUsedReason.Field("name"))
         if (name.value?.any { Normalizer.isLineBreak(it.code) } == true) return InstructionsRead.NotUsed(NotUsedReason.MultiLine("name"))
-        val description = field(fields.fields, "description", DESCRIPTION_LIMIT) ?: return InstructionsRead.NotUsed(NotUsedReason.Field("description"))
-        val applyTo = field(fields.fields, "applyTo", null) ?: return InstructionsRead.NotUsed(NotUsedReason.Field("applyTo"))
+        val description = FrontMatterField.text(fields.fields, "description", DESCRIPTION_LIMIT) ?: return InstructionsRead.NotUsed(NotUsedReason.Field("description"))
+        val applyTo = FrontMatterField.text(fields.fields, "applyTo", null) ?: return InstructionsRead.NotUsed(NotUsedReason.Field("applyTo"))
         return used(fileName, name.value, description.value?.trim(), path, fields.body, fields.fields, applyTo.value)
-    }
-
-    // A field's text, or null in [Present] for a field that is absent; null itself for one that is no text or too long.
-    private class Present(val value: String?)
-
-    private fun field(fields: Map<String, Any?>, key: String, limit: Int?): Present? {
-        if (key !in fields || fields[key] == null) return Present(null)
-        val value = fields[key] as? String ?: return null
-        return if (limit != null && value.length > limit) null else Present(value)
     }
 
     private fun used(fileName: String, name: String?, description: String?, path: String, body: String, fields: Map<String, Any?>, applyTo: String? = null): InstructionsRead {

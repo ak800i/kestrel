@@ -49,13 +49,21 @@ class FolderPathsTest {
         assertEquals(NotUsedKind.CONFLICT_COPY, (FolderPaths.of("instructions/telegram (conflicted copy).instructions.md") as FolderPath.NotUsed).kind)
     }
 
-    // Plan 8D: the memory and skill folders arrive with plans 8E and 8F, so their files are not used yet, as an import says.
+    // Plan 8E: the skill folders arrive with plan 8F, so their files are not used yet, as an import says; a memory file is memory/<name>.md.
     @Test
     fun otherFilesAreNotUsedWithTheImportsReasons() {
-        assertEquals(NotUsedKind.OTHER_DOMAIN, (FolderPaths.of("memory/owner.md") as FolderPath.NotUsed).kind)
+        assertEquals(NotUsedKind.NOT_MEMORY, (FolderPaths.of("memory/notes/owner.md") as FolderPath.NotUsed).kind)
         assertEquals(NotUsedKind.OTHER_DOMAIN, (FolderPaths.of("skills/telegram-photos/SKILL.md") as FolderPath.NotUsed).kind)
         assertEquals(NotUsedKind.NOT_INSTRUCTIONS, (FolderPaths.of("instructions/notes.txt") as FolderPath.NotUsed).kind)
         assertEquals(NotUsedKind.TOO_DEEP, (FolderPaths.of("instructions/a/b/c/d/x.instructions.md") as FolderPath.NotUsed).kind)
+    }
+
+    // Plan 8E: a memory file is an item of the folder, its published copy a copy, and the store's facts item never comes from a folder.
+    @Test
+    fun memoryFilesAreItemsAndAFactsFileIsNotUsed() {
+        assertEquals(FolderPath.Item("memory/owner.md", PathCheck.Memory("owner")), FolderPaths.of("memory/owner.md"))
+        assertEquals(FolderPath.Copy("memory/owner.kestrel.md", "memory/owner.md"), FolderPaths.of("memory/owner.kestrel.md"))
+        assertEquals(NotUsedKind.STORE_ONLY, (FolderPaths.of("memory/converted.facts") as FolderPath.NotUsed).kind)
     }
 
     // Spec 22.3.6 and 22.4.4: a scan lists a folder while a file in it is at most one level too deep, and never a hidden one,
@@ -97,6 +105,9 @@ class FolderPathsTest {
                 "instructions/apps/org.telegram.messenger.instructions.md",
                 "instructions/a/b/c/x.instructions.md",
             ),
+            ItemKind.MEMORY to listOf("memory/owner.md", "memory/telegram-people.md"),
+            // Plan 8E: the store's own facts item has no item path of the layout, so it has no published copy either.
+            ItemKind.FACTS to emptyList(),
         )
         for (kind in ItemKind.entries) {
             for (path in itemPaths.getValue(kind)) {

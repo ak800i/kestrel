@@ -39,6 +39,8 @@ enum class LeftOutReason(val wire: String) {
     TOO_DEEP("too-deep"),
     NOT_INSTRUCTIONS("not-instructions"),
     OTHER_DOMAIN("other-domain"),
+    NOT_MEMORY("not-memory"),
+    STORE_ONLY("store-only"),
 
     /** A published copy of an item (spec 22.4.5), Kestrel's own file beside it in a folder, never an item of its own. */
     PUBLISHED_COPY("published-copy"),
@@ -136,6 +138,8 @@ object ImportChecks {
                 PathRefusal.HIDDEN -> LeftOutReason.HIDDEN
                 PathRefusal.TOO_DEEP -> LeftOutReason.TOO_DEEP
                 PathRefusal.NOT_INSTRUCTIONS -> LeftOutReason.NOT_INSTRUCTIONS
+                PathRefusal.NOT_MEMORY -> LeftOutReason.NOT_MEMORY
+                PathRefusal.STORE_ONLY -> LeftOutReason.STORE_ONLY
                 PathRefusal.OTHER_DOMAIN -> LeftOutReason.OTHER_DOMAIN
                 PathRefusal.PUBLISHED_COPY -> LeftOutReason.PUBLISHED_COPY
             }

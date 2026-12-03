@@ -16,7 +16,13 @@ enum class PathRefusal(val wire: String) {
     /** In `instructions/`, but neither `kestrel-instructions.md` nor `*.instructions.md`. */
     NOT_INSTRUCTIONS("not-instructions"),
 
-    /** Another domain's folder, or the root: memory, skills and the README arrive with later plans (plan 8C). */
+    /** In `memory/`, but not `memory/<name>.md` directly in it, or a published copy's name (plan 8E). */
+    NOT_MEMORY("not-memory"),
+
+    /** A structured `facts` item's path, `memory/<name>.facts`, which only Kestrel's store holds (spec 22.5.6; plan 8E). */
+    STORE_ONLY("store-only"),
+
+    /** Another domain's folder, or the root: skills arrive with plan 8F. */
     OTHER_DOMAIN("other-domain"),
 
     /**
@@ -39,21 +45,36 @@ sealed interface PathCheck {
         override fun toString(): String = "Instructions(${name.length} chars)"
     }
 
+    /** A memory file `memory/<name>.md` (plan 8E): an item's path, which the import, the folder's scan and the editor take. */
+    data class Memory(val name: String) : Item {
+        override fun toString(): String = "Memory(${name.length} chars)"
+    }
+
     data class Refused(val reason: PathRefusal) : PathCheck
 }
 
 /**
- * The one rule of where a file of Kestrel's folder or of an import belongs (spec 22.4.4; plan 8C): this plan knows the
+ * The one rule of where a file of Kestrel's folder or of an import belongs (spec 22.4.4; plans 8C, 8D and 8E): the
  * instructions files, `instructions/kestrel-instructions.md`, `instructions/<name>.instructions.md` and
- * `instructions/apps/<package>.instructions.md` (and any folder below `instructions/` within [DEPTH]); plans 8E and 8F add
- * `memory/` and `skills/`. A path is relative, with `/` between its segments. A published copy of an item's path
- * ([copyOf]) is no item: [check] refuses it as [PathRefusal.PUBLISHED_COPY], so that every reader of the layout agrees
- * on it (plan 8D).
+ * `instructions/apps/<package>.instructions.md` (and any folder below `instructions/` within [DEPTH]), and the memory
+ * files `memory/<name>.md`, each a [PathCheck.Item]; the store's own `facts` items `memory/<name>.facts` are refused as
+ * [PathRefusal.STORE_ONLY], and only [factsName] names them; plan 8F adds `skills/`. A path is relative, with `/` between
+ * its segments. A published copy of an item's path ([copyOf]) is no item: [check] refuses it as
+ * [PathRefusal.PUBLISHED_COPY], so that every reader of the layout agrees on it (plan 8D).
  */
 object Layout {
     const val INSTRUCTIONS = "instructions/"
     const val ALWAYS_ON = "instructions/kestrel-instructions.md"
     const val SUFFIX = ".instructions.md"
+    const val MEMORY = "memory/"
+    const val MEMORY_SUFFIX = ".md"
+    const val FACTS_SUFFIX = ".facts"
+
+    /** The memory file of `add` and of "remember" when the owner names none (spec 22.5.5). */
+    const val OWNER_MEMORY = "memory/owner.md"
+
+    /** The `facts` item of the conversion (spec 22.5.6). */
+    const val CONVERTED_FACTS = "memory/converted.facts"
 
     /** At most this many folders below the root (spec 22.3.6). */
     const val DEPTH = 4
@@ -115,6 +136,7 @@ object Layout {
     // A sound path's place by its domain and name, without the published copies, which [check] refuses before it and
     // [copyOf] reads it for.
     private fun place(path: String): PathCheck {
+        if (path.startsWith(MEMORY)) return memory(path.split('/'))
         if (!path.startsWith(INSTRUCTIONS)) return PathCheck.Refused(PathRefusal.OTHER_DOMAIN)
         val name = path.substringAfterLast('/')
         return when {
@@ -123,6 +145,34 @@ object Layout {
             else -> PathCheck.Refused(PathRefusal.NOT_INSTRUCTIONS)
         }
     }
+
+    // A memory file directly in memory/ (spec 22.4.4). A facts item's path is the store's own, and a published copy's name
+    // (plan 8D's COPY_NAME) is never a memory file of its own, so that an import or a scan takes it for its original.
+    private fun memory(segments: List<String>): PathCheck {
+        val name = segments.last()
+        return when {
+            segments.size != 2 -> PathCheck.Refused(PathRefusal.NOT_MEMORY)
+            name.endsWith(FACTS_SUFFIX) && name.length > FACTS_SUFFIX.length -> PathCheck.Refused(PathRefusal.STORE_ONLY)
+            COPY_NAME.matches(name) -> PathCheck.Refused(PathRefusal.NOT_MEMORY)
+            name.endsWith(MEMORY_SUFFIX) && name.length > MEMORY_SUFFIX.length -> PathCheck.Memory(name.removeSuffix(MEMORY_SUFFIX))
+            else -> PathCheck.Refused(PathRefusal.NOT_MEMORY)
+        }
+    }
+
+    /**
+     * The name of the store's `facts` item at [path] (`memory/<name>.facts`), or null for any other path (plan 8E): the one
+     * rule that knows a store-only path, which `ItemKinds.ofPath`, the write gate and the conversion read; [check] refuses
+     * it as [PathRefusal.STORE_ONLY] for everyone else.
+     */
+    fun factsName(path: String): String? {
+        val segments = path.split('/')
+        val name = segments.last()
+        val facts = segments.size == 2 && path.startsWith(MEMORY) && name.endsWith(FACTS_SUFFIX) && name.length > FACTS_SUFFIX.length
+        return if (facts) name.removeSuffix(FACTS_SUFFIX) else null
+    }
+
+    /** The memory file of the name that `add` gives ([dev.kestrel.agent.guidance.MemoryChange.FILE_NAME]). */
+    fun memoryFile(name: String): String = "$MEMORY$name$MEMORY_SUFFIX"
 
     /**
      * Whether [path] could leave its root or is no name (a zip slip, spec 22.3.8): absolute, a drive, `..` or `.`, a
@@ -141,6 +191,9 @@ object Layout {
 object Limits {
     /** An instructions, memory or `SKILL.md` file. */
     const val FILE = 64 * 1024
+
+    /** A memory entry in a Markdown file, in characters (spec 22.3.6). */
+    const val ENTRY = 1_000
 
     /** An import, unpacked. */
     const val IMPORT_BYTES = 4 * 1024 * 1024

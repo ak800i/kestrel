@@ -1,7 +1,6 @@
 package dev.kestrel.customization.gate
 
 import dev.kestrel.commands.text.Normalizer
-import dev.kestrel.customization.format.FrontMatterValues
 import dev.kestrel.customization.format.TextFile
 import dev.kestrel.customization.format.TextRead
 import dev.kestrel.customization.format.ValuesRead
@@ -18,11 +17,12 @@ import dev.kestrel.safety.Vault
  * its hidden characters, so that a zero-width character inside a placeholder or between a card number's groups hides
  * nothing. Each check uses a fresh vault, so that no value of a task's vault is involved.
  *
- * The decoded reading of this plan is a Markdown file's front matter ([FrontMatterValues]), which [path] tells, whatever
+ * The decoded reading is [GateReading]'s, by [path]: a Markdown file's front matter (plan 8C), whatever
  * Kestrel's own rules for its prompts say about that front matter, and it fails closed: a front matter that no reader can
  * decode never passes. Its lines go through the redactor's one pass over joined texts, each entry's key beside its value
- * and a list's items side by side, so that a secret split over several values is found as a screen's would be. Plans 8E
- * and 8F add the memory entries' JSON strings and `routine.json`'s strings by their paths.
+ * and a list's items side by side, so that a secret split over several values is found as a screen's would be. Plan
+ * 8E adds the memory entries' JSON strings and the `facts` item's values by their paths (`MemoryFormat.values`,
+ * `FactsFormat.values`); plan 8F adds `routine.json`'s strings.
  */
 class WriteGate {
     fun check(path: String, bytes: ByteArray): GateResult {
@@ -43,9 +43,5 @@ class WriteGate {
         return redacted.firstNotNullOfOrNull { Placeholders.PATTERN.find(it) }?.let { GateResult.Secret(it.groupValues[1]) } ?: GateResult.Passes
     }
 
-    private fun decoded(path: String, text: String): ValuesRead = if (path.endsWith(MARKDOWN)) FrontMatterValues.of(text) else ValuesRead.None
-
-    private companion object {
-        const val MARKDOWN = ".md"
-    }
+    private fun decoded(path: String, text: String): ValuesRead = GateReading.of(path, text)
 }

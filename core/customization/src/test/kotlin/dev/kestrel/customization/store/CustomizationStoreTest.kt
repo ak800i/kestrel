@@ -2,6 +2,7 @@ package dev.kestrel.customization.store
 
 import dev.kestrel.agent.guidance.Applies
 import dev.kestrel.agent.guidance.CustomizationContext
+import dev.kestrel.customization.format.Layout
 import dev.kestrel.customization.gate.GateResult
 import dev.kestrel.customization.guidance.StoreGuidance
 import dev.kestrel.customization.review.DiffKind
@@ -224,7 +225,7 @@ class CustomizationStoreTest {
     fun theOwnersEditIsApprovedAtOnceWithItsCompareAndSet() = runTest {
         val created = store.save(OwnEdit(null, TRAVEL, "---\ndescription: a\n---\nA\n", base = null)) as ChangeResult.Done
         assertEquals(ChangeResult.PathTaken, store.save(OwnEdit(null, TRAVEL, "B\n", base = null)))
-        assertEquals(ChangeResult.BadPath, store.save(OwnEdit(null, "memory/owner.md", "B\n", base = null)))
+        assertEquals(ChangeResult.BadPath, store.save(OwnEdit(null, Layout.CONVERTED_FACTS, "B\n", base = null)))
 
         val edited = store.save(OwnEdit(created.item, TRAVEL, "---\ndescription: a\n---\nB\n", base = created.revision)) as ChangeResult.Done
 

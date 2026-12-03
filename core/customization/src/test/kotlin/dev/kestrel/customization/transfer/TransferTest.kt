@@ -71,7 +71,7 @@ class TransferTest {
 
     // A zip from VS Code or another phone may hold the layout inside one folder; Kestrel reads the layout below it.
     @Test
-    fun aZipStagesItsInstructionsFilesAndNamesEveryOtherFile() {
+    fun aZipStagesItsInstructionsAndMemoryFilesAndNamesEveryOtherFile() {
         val read = ZipImport.read(
             zip(
                 "Kestrel/instructions/kestrel-instructions.md" to text("K\n"),
@@ -83,11 +83,13 @@ class TransferTest {
         )
 
         assertNull(read.problem)
-        assertEquals(listOf("instructions/kestrel-instructions.md", "instructions/apps/org.telegram.messenger.instructions.md"), read.files.map { it.path })
+        assertEquals(
+            listOf("instructions/kestrel-instructions.md", "instructions/apps/org.telegram.messenger.instructions.md", "memory/owner.md"),
+            read.files.map { it.path },
+        )
         assertArrayEquals(text("T\n"), read.files[1].bytes)
         assertEquals(
             listOf(
-                LeftOut("Kestrel/memory/owner.md", LeftOutReason.OTHER_DOMAIN),
                 LeftOut("Kestrel/README.md", LeftOutReason.OTHER_DOMAIN),
                 LeftOut("Kestrel/instructions/notes.md", LeftOutReason.NOT_INSTRUCTIONS),
             ),
@@ -242,13 +244,13 @@ class TransferTest {
         val read = ImportChecks.read(
             listOf(
                 entry("instructions/a.instructions.md", text("a\n")),
-                entry("memory/owner.md", text("m\n")),
+                entry("memory/converted.facts", text("m\n")),
                 entry("instructions/b.instructions.md", ByteArray(Limits.FILE + 1)),
             ),
         )
 
         assertEquals(listOf("instructions/a.instructions.md"), read.files.map { it.path })
-        assertEquals(listOf(LeftOutReason.OTHER_DOMAIN, LeftOutReason.TOO_LARGE), read.leftOut.map { it.reason })
+        assertEquals(listOf(LeftOutReason.STORE_ONLY, LeftOutReason.TOO_LARGE), read.leftOut.map { it.reason })
         // A file outside the layout is never even opened.
         assertEquals(listOf("instructions/a.instructions.md", "instructions/b.instructions.md"), opened)
     }

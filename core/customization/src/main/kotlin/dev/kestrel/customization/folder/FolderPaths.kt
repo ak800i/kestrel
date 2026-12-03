@@ -14,6 +14,10 @@ enum class NotUsedKind {
     @SerialName("too-deep") TOO_DEEP,
     @SerialName("not-instructions") NOT_INSTRUCTIONS,
     @SerialName("other-domain") OTHER_DOMAIN,
+    @SerialName("not-memory") NOT_MEMORY,
+
+    /** A structured `facts` item's name, which only Kestrel's store holds (plan 8E). */
+    @SerialName("store-only") STORE_ONLY,
     @SerialName("conflict-copy") CONFLICT_COPY,
 
     /** Larger than its limit (spec 22.3.6): Kestrel stopped reading at the limit plus one byte. */
@@ -86,6 +90,8 @@ object FolderPaths {
         PathRefusal.HIDDEN -> FolderPath.NotUsed(path, NotUsedKind.HIDDEN)
         PathRefusal.TOO_DEEP -> FolderPath.NotUsed(path, NotUsedKind.TOO_DEEP)
         PathRefusal.NOT_INSTRUCTIONS -> FolderPath.NotUsed(path, NotUsedKind.NOT_INSTRUCTIONS)
+        PathRefusal.NOT_MEMORY -> FolderPath.NotUsed(path, NotUsedKind.NOT_MEMORY)
+        PathRefusal.STORE_ONLY -> FolderPath.NotUsed(path, NotUsedKind.STORE_ONLY)
         PathRefusal.OTHER_DOMAIN -> FolderPath.NotUsed(path, NotUsedKind.OTHER_DOMAIN)
     }
 }
