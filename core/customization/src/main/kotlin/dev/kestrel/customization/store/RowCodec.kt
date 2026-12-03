@@ -42,7 +42,9 @@ internal object RowCodec {
      * A usage row's payloads, one type for each meaning, none with a default, so that a row of one kind is never read as
      * another: an item's ignored versions (the row of the item's id), the ignored versions of paths that no item has yet
      * ([UsageIds.NEW_PATHS]), the store's count of imports ([UsageIds.IMPORTS]) and the open commands' pins
-     * ([UsageIds.PINS]).
+     * ([UsageIds.PINS]), and, from plan 8E, the routes' first proposals ([UsageIds.ROUTE_PROPOSALS]), the waiting
+     * suggestions ([UsageIds.SUGGESTIONS]), the rejected ones ([UsageIds.REJECTED]) and each route line's [EntryUsage], by a
+     * random id.
      */
     @Serializable
     class IgnoredVersions(val fingerprints: List<String>)
@@ -55,6 +57,47 @@ internal object RowCodec {
 
     @Serializable
     class OpenPins(val pins: List<List<String>>)
+
+    /**
+     * A route's first proposal (spec 22.5.7): its app, the path in its one written form, its version and language, its time,
+     * and its counts: one proposal for a run's; a converted note's own [proposals] and [strikes] (plan 8E's lossless
+     * conversion), which its suggestion and its line's usage keep.
+     */
+    @Serializable
+    class RouteProposal(
+        val packageName: String,
+        val appLabel: String,
+        val path: String,
+        val version: String?,
+        val language: String?,
+        val created: Long,
+        val proposals: Int = 1,
+        val strikes: Int = 0,
+    )
+
+    @Serializable
+    class RouteProposals(val proposals: List<RouteProposal>)
+
+    /** A suggestion that waits for the owner (spec 22.8.1): its random id, its kind's fixed word, its route, its time and its counts. */
+    @Serializable
+    class Suggestion(
+        val id: String,
+        val kind: String,
+        val packageName: String,
+        val appLabel: String,
+        val path: String,
+        val version: String?,
+        val language: String?,
+        val created: Long,
+        val proposals: Int = 2,
+        val strikes: Int = 0,
+    )
+
+    @Serializable
+    class Suggestions(val suggestions: List<Suggestion>)
+
+    @Serializable
+    class RejectedSuggestions(val rejected: List<String>)
 
     class RevisionPart(val content: ByteArray, val fingerprint: String, val origin: Origin, val private: Boolean, val base: String?, val path: String)
 
@@ -79,6 +122,22 @@ internal object RowCodec {
     fun pinsPayload(payload: OpenPins): ByteArray = encode(OpenPins.serializer(), payload)
 
     fun pins(bytes: ByteArray): OpenPins? = decode(OpenPins.serializer(), bytes)
+
+    fun proposalsPayload(payload: RouteProposals): ByteArray = encode(RouteProposals.serializer(), payload)
+
+    fun proposals(bytes: ByteArray): RouteProposals? = decode(RouteProposals.serializer(), bytes)
+
+    fun suggestionsPayload(payload: Suggestions): ByteArray = encode(Suggestions.serializer(), payload)
+
+    fun suggestions(bytes: ByteArray): Suggestions? = decode(Suggestions.serializer(), bytes)
+
+    fun rejectedPayload(payload: RejectedSuggestions): ByteArray = encode(RejectedSuggestions.serializer(), payload)
+
+    fun rejected(bytes: ByteArray): RejectedSuggestions? = decode(RejectedSuggestions.serializer(), bytes)
+
+    fun entryPayload(payload: EntryUsage): ByteArray = encode(EntryUsage.serializer(), payload)
+
+    fun entry(bytes: ByteArray): EntryUsage? = decode(EntryUsage.serializer(), bytes)
 
     fun revisionPayload(content: ByteArray, fingerprint: String, origin: Origin, private: Boolean, base: String?, path: String): ByteArray =
         frame(json.encodeToString(RevisionHeader.serializer(), RevisionHeader(fingerprint, origin, private, base, path)), content)

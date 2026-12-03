@@ -52,6 +52,8 @@ internal class RoomCustomizationRows(private val archive: CustomizationArchive) 
 
         override fun usage(id: String): UsageRow? = plain.usage(id)?.let { UsageRow(it.id, it.payload) }
 
+        override fun usages(): List<UsageRow> = plain.usages().map { UsageRow(it.id, it.payload) }
+
         override fun putUsage(row: UsageRow) = plain.putUsage(PlainUsage(row.id, row.payload))
 
         override fun deleteUsage(id: String) = plain.deleteUsage(id)

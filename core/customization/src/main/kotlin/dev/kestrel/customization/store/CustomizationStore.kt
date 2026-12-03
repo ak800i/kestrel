@@ -198,7 +198,7 @@ class CustomizationStore(
     internal suspend fun <T> writing(block: (StoreWrite) -> T): T = rows.write { tables -> block(StoreWrite(tables, clock, newId, gate)) }
 
     /** One read transaction of this store's decoded rows for its own module's readers (plan 8E). */
-    internal suspend fun <T> reading(block: (Decoded) -> T): T = rows.read { tables -> block(Decoded(tables)) }
+    internal suspend fun <T> reading(block: (Decoded) -> T): T = rows.read { tables -> block(Decoded(tables, clock())) }
 
     /**
      * "Undo" (spec 22.3.4): the previous approved revision becomes the approved one again, once, at the path that it was
@@ -272,6 +272,7 @@ class CustomizationStore(
             if (item.state == ItemState.DELETED && revisions.none { it.id in held }) {
                 tables.deleteItem(item.id)
                 tables.deleteUsage(item.id)
+                EntryRows.dropItem(tables, item.id)
                 gone += 1 + revisions.size
                 continue
             }
@@ -405,7 +406,7 @@ class CustomizationStore(
  * The rows of one transaction, decoded (plan 8C): each row whose payload, kind or state this version cannot read is
  * counted in [unreadable] and left out.
  */
-internal class Decoded(private val tables: CustomizationTables) {
+internal class Decoded(val tables: CustomizationTables, val now: Long = 0) {
     var unreadable = 0
         private set
 

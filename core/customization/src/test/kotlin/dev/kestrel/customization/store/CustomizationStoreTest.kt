@@ -558,6 +558,23 @@ class CustomizationStoreTest {
 
     private fun Item.withKind(kind: ItemKind) = Item(id, kind, state, changedMillis, path, approved, previous, folder)
 
+    // Plan 8E: a new revision keeps the usage of each line that it still holds, and a deleted item's goes with it.
+    @Test
+    fun aNewRevisionKeepsTheUsageOfItsLinesAndADeletedItemsGoesWithIt() = runTest {
+        val first = store.save(OwnEdit(null, APP, "## Routes\n- tap \"A\"\n- tap \"B\"\n", null)) as ChangeResult.Done
+        store.writing { write ->
+            EntryRows.put(write.tables, "u1", EntryUsage(first.item, EntryRows.lineFingerprint("- tap \"A\""), Provenance.LEARNED, 2, 1))
+            EntryRows.put(write.tables, "u2", EntryUsage(first.item, EntryRows.lineFingerprint("- tap \"B\""), Provenance.LEARNED, 2, 0))
+        }
+
+        val second = store.save(OwnEdit(first.item, APP, "## Routes\n- tap \"A\"\n", first.revision)) as ChangeResult.Done
+
+        assertEquals(setOf("u1"), store.reading { EntryRows.of(it.tables) }.keys)
+        assertTrue(store.delete(second.item, second.revision))
+        store.commandEnded(store.pin())
+        assertEquals(emptyMap<String, EntryUsage>(), store.reading { EntryRows.of(it.tables) })
+    }
+
     private companion object {
         const val ALWAYS = "instructions/kestrel-instructions.md"
         const val TRAVEL = "instructions/travel.instructions.md"

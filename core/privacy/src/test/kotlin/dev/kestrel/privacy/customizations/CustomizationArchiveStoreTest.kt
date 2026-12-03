@@ -83,6 +83,19 @@ class CustomizationArchiveStoreTest {
         assertFalse(key.exists)
     }
 
+    // Plan 8E: the store lists its usage rows, each decrypted with its id.
+    @Test
+    fun theUsageRowsAreListedDecrypted() = runTest {
+        store.write { tables ->
+            tables.putUsage(PlainUsage("u1", "one".encodeToByteArray()))
+            tables.putUsage(PlainUsage("u2", "two".encodeToByteArray()))
+        }
+
+        store.read { tables ->
+            assertEquals(listOf("u1" to "one", "u2" to "two"), tables.usages().map { it.id to it.payload!!.decodeToString() })
+        }
+    }
+
     // Runs each transaction's block at once: the fake DAO has no transactions of its own.
     private object DirectTransactions : TransactionRunner {
         override fun <T> run(block: () -> T): T = block()
@@ -111,6 +124,7 @@ class CustomizationArchiveStoreTest {
         override fun insertCandidate(row: CustomizationCandidateRow) { candidates[row.id] = row }
         override fun deleteCandidate(id: String): Int = if (candidates.remove(id) != null) 1 else 0
         override fun usage(id: String): CustomizationUsageRow? = usage[id]
+        override fun usages(): List<CustomizationUsageRow> = usage.values.toList()
         override fun putUsage(row: CustomizationUsageRow) { usage[row.id] = row }
         override fun deleteUsage(id: String): Int = if (usage.remove(id) != null) 1 else 0
         override fun isEmpty(): Boolean = items.isEmpty() && candidates.isEmpty() && usage.isEmpty()

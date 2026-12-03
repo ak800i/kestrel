@@ -1,5 +1,6 @@
 package dev.kestrel.customization.guidance
 
+import dev.kestrel.agent.guidance.CustomizationContext
 import dev.kestrel.agent.guidance.GuidancePin
 import dev.kestrel.agent.guidance.GuidancePort
 import dev.kestrel.agent.guidance.InstructionFile
@@ -10,6 +11,7 @@ import dev.kestrel.agent.guidance.NoLearning
 import dev.kestrel.customization.format.InstructionsFormat
 import dev.kestrel.customization.format.InstructionsRead
 import dev.kestrel.customization.memory.MemoryWriter
+import dev.kestrel.customization.routes.SuggestionDesk
 import dev.kestrel.customization.store.CustomizationStore
 
 /**
@@ -29,7 +31,8 @@ class StoreGuidance(private val store: CustomizationStore, private val pin: Guid
 
     override val writes: MemoryWrites = MemoryWriter(store)
 
-    override val learning: Learning get() = NoLearning
+    // Spec 22.8.3: the learning loop is off in the Evaluation context.
+    override val learning: Learning = if (pin.context == CustomizationContext.Owner) SuggestionDesk(store) else NoLearning
 
     override fun toString(): String = "StoreGuidance($pin)"
 }

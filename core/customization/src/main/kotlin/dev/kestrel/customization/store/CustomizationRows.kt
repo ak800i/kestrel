@@ -59,6 +59,9 @@ interface CustomizationTables {
 
     fun usage(id: String): UsageRow?
 
+    /** Every usage row, each with its payload or null when it failed its check (plan 8E). */
+    fun usages(): List<UsageRow>
+
     fun putUsage(row: UsageRow)
 
     fun deleteUsage(id: String)
@@ -98,4 +101,13 @@ object UsageIds {
 
     /** The usage row that keeps the open commands' pins, so that the store itself keeps what they name (spec 22.3.1). */
     const val PINS = "open-pins"
+
+    /** The usage row that keeps the routes' first proposals, which no prompt reads (spec 22.5.7; plan 8E). */
+    const val ROUTE_PROPOSALS = "route-proposals"
+
+    /** The usage row that keeps the suggestions that wait for the owner (spec 22.8.1; plan 8E). */
+    const val SUGGESTIONS = "suggestions"
+
+    /** The usage row that keeps the rejected suggestions' fingerprints (spec 22.8.1; plan 8E). */
+    const val REJECTED = "rejected-suggestions"
 }

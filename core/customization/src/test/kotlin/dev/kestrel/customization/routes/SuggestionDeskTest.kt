@@ -1,0 +1,141 @@
+package dev.kestrel.customization.routes
+
+import dev.kestrel.agent.guidance.CustomizationContext
+import dev.kestrel.agent.guidance.RouteDraft
+import dev.kestrel.agent.guidance.SuggestionAnswer
+import dev.kestrel.agent.guidance.SuggestionOutcome
+import dev.kestrel.customization.guidance.StoreGuidance
+import dev.kestrel.customization.store.CustomizationStore
+import dev.kestrel.customization.store.EntryRows
+import dev.kestrel.customization.store.Origin
+import dev.kestrel.customization.store.OwnEdit
+import dev.kestrel.customization.store.Provenance
+import dev.kestrel.customization.testing.MemoryRows
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** A route's proposals and its suggestion (spec 22.5.7 and 22.8.1; plan 8E). */
+class SuggestionDeskTest {
+    private val rows = MemoryRows()
+    private var now = 1_000L
+    private var ids = 0
+    private val store = CustomizationStore(CustomizationContext.Owner, rows, { now }, { "id${++ids}" })
+    private val desk = SuggestionDesk(store)
+    private val chats = RouteDraft(TELEGRAM, "Telegram", "open \"Chats\" → tap \"New chat\"", "13.3.1", "en-US")
+
+    private suspend fun file(): String? = store.view().items.firstOrNull { it.path == RouteLines.path(TELEGRAM) }?.let { store.itemDetail(it.id)!!.text }
+
+    @Test
+    fun aFirstProposalIsACandidateThatNoPromptSees() = runTest {
+        assertEquals(emptyList<Any>(), desk.proposeRoutes(listOf(chats)))
+
+        assertNull(file())
+        assertEquals(emptyList<Any>(), desk.pending())
+        assertTrue(rows.usageIds.contains("route-proposals"))
+        assertEquals(emptyList<Any>(), StoreGuidance(store, store.pin()).instructions())
+    }
+
+    @Test
+    fun aSecondVerifiedProposalIsASuggestion() = runTest {
+        desk.proposeRoutes(listOf(chats))
+
+        val made = desk.proposeRoutes(listOf(chats))
+
+        assertEquals(1, made.size)
+        assertEquals(listOf(made.single().id), desk.pending().map { it.id })
+        assertEquals("Telegram", made.single().appLabel)
+        // The same route again while it waits makes no second suggestion.
+        assertEquals(emptyList<Any>(), desk.proposeRoutes(listOf(chats)))
+    }
+
+    // Spec 22.8.1: Accept makes Kestrel's own revision, a new app file private, with the line's usage learned.
+    @Test
+    fun acceptAddsTheLineUnderRoutesAsKestrelsPrivateRevision() = runTest {
+        desk.proposeRoutes(listOf(chats))
+        val id = desk.proposeRoutes(listOf(chats)).single().id
+
+        assertEquals(SuggestionOutcome.Accepted(RouteLines.path(TELEGRAM)), desk.answer(id, SuggestionAnswer.ACCEPT))
+
+        assertEquals("---\napplyTo: 'app:$TELEGRAM'\n---\n## Routes\n- ${chats.path} (version 13.3.1, en-US)\n", file())
+        val revision = store.itemDetail(store.view().items.single().id)!!.approved!!
+        assertEquals(Origin.Kestrel, revision.origin)
+        assertTrue(revision.private)
+        val usage = store.reading { read -> EntryRows.of(read.tables) }.values.single()
+        assertEquals(Provenance.LEARNED, usage.provenance)
+        assertEquals(2, usage.proposals)
+        assertEquals(SuggestionOutcome.Gone, desk.answer(id, SuggestionAnswer.ACCEPT))
+        // A route that the file holds is never proposed again.
+        assertEquals(emptyList<Any>(), desk.proposeRoutes(listOf(chats, chats)))
+        assertTrue(desk.proposeRoutes(listOf(chats)).isEmpty())
+    }
+
+    // Spec 22.8.1: Reject stores the suggestion's fingerprint, and Kestrel never suggests the same route again.
+    @Test
+    fun aRejectedRouteIsNeverSuggestedAgain() = runTest {
+        desk.proposeRoutes(listOf(chats))
+        val id = desk.proposeRoutes(listOf(chats)).single().id
+
+        assertEquals(SuggestionOutcome.Rejected, desk.answer(id, SuggestionAnswer.REJECT))
+        repeat(3) { assertEquals(emptyList<Any>(), desk.proposeRoutes(listOf(chats))) }
+        assertNull(file())
+    }
+
+    // Spec 22.8.1: a suggestion without an answer waits for 7 days and then goes.
+    @Test
+    fun aSuggestionWaitsSevenDaysAndThenGoes() = runTest {
+        desk.proposeRoutes(listOf(chats))
+        val id = desk.proposeRoutes(listOf(chats)).single().id
+        now += SuggestionDesk.LIFETIME_MILLIS
+
+        assertEquals(listOf(id), desk.pending().map { it.id })
+        now += 1
+        assertEquals(emptyList<Any>(), desk.pending())
+        assertEquals(SuggestionOutcome.Gone, desk.answer(id, SuggestionAnswer.ACCEPT))
+    }
+
+    // An owner's own app file gets the route under its "Routes", and stays as plain as it was.
+    @Test
+    fun aRouteJoinsTheOwnersAppFileAndKeepsItsPrivacy() = runTest {
+        store.save(OwnEdit(null, RouteLines.path(TELEGRAM), "---\napplyTo: 'app:$TELEGRAM'\n---\nUse Saved Messages.\n", null))
+        desk.proposeRoutes(listOf(chats))
+        desk.answer(desk.proposeRoutes(listOf(chats)).single().id, SuggestionAnswer.ACCEPT)
+
+        assertEquals("---\napplyTo: 'app:$TELEGRAM'\n---\nUse Saved Messages.\n\n## Routes\n- ${chats.path} (version 13.3.1, en-US)\n", file())
+        assertTrue(!store.itemDetail(store.view().items.single().id)!!.approved!!.private)
+    }
+
+    // Spec 22.8.1: Edit takes the suggestion and gives the app's file with the line, for Kestrel's editor.
+    @Test
+    fun editTakesTheSuggestionAndGivesTheFileWithTheLine() = runTest {
+        desk.proposeRoutes(listOf(chats))
+        val id = desk.proposeRoutes(listOf(chats)).single().id
+
+        val edit = desk.edit(id)!!
+
+        assertEquals(RouteLines.path(TELEGRAM), edit.path)
+        assertNull(edit.item)
+        assertTrue(edit.text.endsWith("- ${chats.path} (version 13.3.1, en-US)\n"))
+        assertEquals(emptyList<Any>(), desk.pending())
+        assertNull(desk.edit(id))
+    }
+
+    // Section 11.9: at most 20 first proposals per app, the oldest going.
+    @Test
+    fun atMostTwentyFirstProposalsPerAppTheOldestGoing() = runTest {
+        for (n in 1..21) {
+            now += 1
+            desk.proposeRoutes(listOf(RouteDraft(TELEGRAM, "Telegram", "tap \"R$n\"", null, null)))
+        }
+
+        // The first one went, so its second proposal is a first proposal again; the second one's makes a suggestion.
+        assertEquals(emptyList<Any>(), desk.proposeRoutes(listOf(RouteDraft(TELEGRAM, "Telegram", "tap \"R1\"", null, null))))
+        assertEquals(1, desk.proposeRoutes(listOf(RouteDraft(TELEGRAM, "Telegram", "tap \"R3\"", null, null))).size)
+    }
+
+    private companion object {
+        const val TELEGRAM = "org.telegram.messenger"
+    }
+}

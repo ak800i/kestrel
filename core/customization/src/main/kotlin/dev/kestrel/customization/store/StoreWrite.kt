@@ -1,5 +1,7 @@
 package dev.kestrel.customization.store
 
+import dev.kestrel.customization.format.TextFile
+import dev.kestrel.customization.format.TextRead
 import dev.kestrel.customization.gate.WriteGate
 
 /**
@@ -13,6 +15,12 @@ import dev.kestrel.customization.gate.WriteGate
  */
 internal class StoreWrite(val tables: CustomizationTables, private val clock: () -> Long, private val newId: () -> String, private val gate: WriteGate) {
     val read = Decoded(tables)
+
+    /** The time of this transaction, by the store's clock. */
+    val now: Long = clock()
+
+    /** A new random id, by the store's rule. */
+    fun newId(): String = newId.invoke()
 
     /** [item]'s approved revision, or null. */
     fun approvedOf(item: Item): Revision? = item.approved?.let(read::revision)
@@ -69,12 +77,13 @@ internal class StoreWrite(val tables: CustomizationTables, private val clock: ()
         require(item == null || item.kind == kind) { "An item keeps its kind" }
         val itemId = item?.id ?: newId()
         val revision = newId()
-        val now = clock()
         val current = item ?: Item(itemId, kind, ItemState.ACTIVE, now, path, null, null).also { tables.putItem(read.itemRow(it)) }
         move(current, path)
         tables.putRevision(RevisionRow(revision, itemId, now, RowCodec.revisionPayload(bytes, fingerprint, origin, private, current.approved, path)))
         val previous = if (keepPrevious) current.approved else null
         tables.putItem(read.itemRow(read.item(itemId) ?: current, path = path, approved = revision, previous = previous, changed = now))
+        // The lines' usage follows the lines that the new revision still holds (plan 8E).
+        EntryRows.carry(tables, itemId, (TextFile.read(bytes) as? TextRead.Text)?.text)
         return ChangeResult.Done(itemId, revision)
     }
 

@@ -102,6 +102,10 @@ abstract class CustomizationDao {
     @Query("SELECT * FROM customization_usage WHERE id = :id")
     abstract fun usage(id: String): CustomizationUsageRow?
 
+    /** Every usage row (plan 8E): the store reads its entries' rows among them by their payloads. */
+    @Query("SELECT * FROM customization_usage")
+    abstract fun usages(): List<CustomizationUsageRow>
+
     @Upsert
     abstract fun putUsage(row: CustomizationUsageRow)
 

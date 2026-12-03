@@ -116,6 +116,8 @@ class MemoryRows : CustomizationRows {
 
         override fun usage(id: String): UsageRow? = s.usage[id]
 
+        override fun usages(): List<UsageRow> = s.usage.values.toList()
+
         override fun putUsage(row: UsageRow) {
             writing()
             s.usage[row.id] = row

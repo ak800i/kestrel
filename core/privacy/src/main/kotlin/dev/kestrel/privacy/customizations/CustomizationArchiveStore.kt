@@ -56,6 +56,7 @@ interface CustomizationArchive {
         fun insertCandidate(candidate: PlainCandidate)
         fun deleteCandidate(id: String)
         fun usage(id: String): PlainUsage?
+        fun usages(): List<PlainUsage>
         fun putUsage(usage: PlainUsage)
         fun deleteUsage(id: String)
     }
@@ -139,6 +140,8 @@ class CustomizationArchiveStore(
         }
 
         override fun usage(id: String) = dao.usage(id)?.let { PlainUsage(it.id, open(it.payload, USAGE, it.id)) }
+
+        override fun usages() = dao.usages().map { PlainUsage(it.id, open(it.payload, USAGE, it.id)) }
 
         override fun putUsage(usage: PlainUsage) {
             writing()
