@@ -10,8 +10,9 @@ data class RouteStep(val verb: String, val label: String?) {
 /**
  * A route note (design D22; r61): a short path of fixed verbs and quoted labels, such as
  * `open "Chats" → tap "New chat" → tap "Search"`, kept per app [packageName] with the app's [version] and the phone's
- * [language] as data. 1.1.0's stored route note, which only `SettingsMemoryStore` still reads until plan 8E's Task 13 removes
- * it; its path's grammar is [RoutePath]. Its labels are screen content, so toString prints only counts (D32 item 42).
+ * [language] as data. A note goes into prompts only once two verified tasks proposed the same path ([active]), and two
+ * [strikes] remove it. 1.1.0's stored route note, which plan 8E's Tasks 6, 7 and 13 replace with route lines; its path's
+ * grammar is [RoutePath]. Its labels are screen content, so toString prints only counts (D32 item 42).
  */
 @Serializable
 data class RouteNote(

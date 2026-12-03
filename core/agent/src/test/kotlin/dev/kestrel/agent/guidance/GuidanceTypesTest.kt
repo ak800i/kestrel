@@ -184,16 +184,29 @@ class GuidanceTypesTest {
         val long = "note " + "x".repeat(995)
         val spot = MemorySpot("memory/converted.facts", 0, "r1")
         val replace = MemoryCheck.Ready(
-            MemoryChange.Remember("gate code", "green"), MemoryEffect.REPLACE, spot.path, "gate code = green", "gate code = blue", spot,
+            MemoryChange.Remember("gate code", "green"), MemoryEffect.Replace("gate code = blue", spot), spot.path, "gate code = green",
             "i1", "r1", ByteArray(0),
         )
-        val add = MemoryCheck.Ready(MemoryChange.Add(long), MemoryEffect.ADD, "memory/owner.md", long, null, null, "i2", "r2", ByteArray(0))
+        val add = MemoryCheck.Ready(MemoryChange.Add(long), MemoryEffect.Add, "memory/owner.md", long, "i2", "r2", ByteArray(0))
+        val remove = MemoryCheck.Ready(MemoryChange.Remove("x"), MemoryEffect.Remove(spot), spot.path, "x = y", "i1", "r1", ByteArray(0))
 
         assertEquals("Change 'gate code = blue' to 'gate code = green'?", MemoryTexts.question(replace))
         assertEquals("Remember this: '$long'?", MemoryTexts.question(add))
+        assertEquals("Forget 'x = y'?", MemoryTexts.question(remove))
         assertEquals(MemoryChange.Edited("gate code = red", spot.path, spot), replace.edited("gate code = red"))
         assertEquals(MemoryChange.Edited("mom → contact Mama", "memory/owner.md", null), add.edited("mom → contact Mama"))
-        assertNull(MemoryCheck.Ready(MemoryChange.Remove("x"), MemoryEffect.REMOVE, spot.path, "x = y", null, spot, "i1", "r1", ByteArray(0)).edited("z"))
+        assertNull(remove.edited("z"))
+    }
+
+    // Review of Task 1: an effect's spot is in the item that the check names, and its toString holds no entry's text.
+    @Test
+    fun aCheckedChangesSpotIsInItsItemAndItsEffectPrintsNoText() {
+        val spot = MemorySpot("memory/converted.facts", 0, "r1")
+
+        assertThrows(IllegalArgumentException::class.java) {
+            MemoryCheck.Ready(MemoryChange.Remove("x"), MemoryEffect.Remove(spot), "memory/owner.md", "x = y", "i1", "r1", ByteArray(0))
+        }
+        assertEquals("Replace(previous=16, spot=MemorySpot(index=0))", MemoryEffect.Replace("gate code = blue", spot).toString())
     }
 
     // Spec 22.5.4: a memory file enters under its own header, its lines indented as an instructions file's are.

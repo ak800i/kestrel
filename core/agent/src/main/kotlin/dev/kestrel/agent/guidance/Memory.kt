@@ -158,8 +158,20 @@ data class MemorySpot(val path: String, val index: Int, val base: String) {
     override fun toString(): String = "MemorySpot(index=$index)"
 }
 
-/** What a checked change does (plan 8E): it adds an entry, replaces the entry at its spot, or removes it. */
-enum class MemoryEffect { ADD, REPLACE, REMOVE }
+/**
+ * What a checked change does (plan 8E), with the data that each effect needs and no other: it adds an entry ([Add]),
+ * replaces the entry [Replace.previous] at its [Replace.spot], or removes the entry at its [Remove.spot]. toString prints
+ * no entry's text.
+ */
+sealed interface MemoryEffect {
+    data object Add : MemoryEffect
+
+    data class Replace(val previous: String, val spot: MemorySpot) : MemoryEffect {
+        override fun toString(): String = "Replace(previous=${previous.length}, spot=$spot)"
+    }
+
+    data class Remove(val spot: MemorySpot) : MemoryEffect
+}
 
 /** Why Kestrel's code refused a proposed change of the memory (spec 22.5.5), by a fixed word, with its [reason] for the model. */
 enum class MemoryRefusal(val wire: String, val reason: String) {
@@ -191,28 +203,36 @@ enum class MemoryRefusal(val wire: String, val reason: String) {
  */
 sealed interface MemoryCheck {
     /**
-     * The change [change] of the item at [path], which has the [effect] that the question names: [shown] is the entry as
-     * the question names it (the new entry, or the one that goes), [previous] the entry that a replacement replaces, [spot]
-     * the entry that it replaces or removes, and [bytes] the item's whole new content.
+     * The change [change] of the item at [path], which has the [effect] that the question names, at a spot in that item:
+     * [shown] is the entry as the question names it (the new entry, or the one that goes), and [bytes] the item's whole
+     * new content.
      */
     class Ready(
         val change: MemoryChange,
         val effect: MemoryEffect,
         val path: String,
         val shown: String,
-        val previous: String?,
-        val spot: MemorySpot?,
         val item: String?,
         val base: String?,
         val bytes: ByteArray,
     ) : MemoryCheck {
+        init {
+            val spot = when (effect) {
+                MemoryEffect.Add -> null
+                is MemoryEffect.Replace -> effect.spot
+                is MemoryEffect.Remove -> effect.spot
+            }
+            require(spot == null || spot.path == path) { "a checked change acts in its own item" }
+        }
+
         /**
          * The owner's typed [text] in place of this change (the text channel's "Edit…"), at the same target: the entry at
-         * [spot] for a replacement, the file at [path] for an addition; a removal has no entry to edit, so it is null.
+         * the replacement's spot, or the file at [path] for an addition; a removal has no entry to edit, so it is null.
          */
         fun edited(text: String): MemoryChange? = when (effect) {
-            MemoryEffect.REMOVE -> null
-            MemoryEffect.REPLACE, MemoryEffect.ADD -> MemoryChange.Edited(text, path, spot)
+            MemoryEffect.Add -> MemoryChange.Edited(text, path, null)
+            is MemoryEffect.Replace -> MemoryChange.Edited(text, path, effect.spot)
+            is MemoryEffect.Remove -> null
         }
 
         override fun toString(): String = "Ready($change, effect=$effect, new=${item == null}, shown=${shown.length}, bytes=${bytes.size})"

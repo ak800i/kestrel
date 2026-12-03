@@ -546,20 +546,15 @@ class FakeMemoryWrites : MemoryWrites {
     val applied = mutableListOf<Pair<MemoryCheck.Ready, MemoryAuthor>>()
     var decide: (MemoryChange) -> MemoryCheck = { change ->
         val spot = MemorySpot("memory/owner.md", 0, "r-owner")
-        val (effect, shown) = when (change) {
-            is MemoryChange.Add -> MemoryEffect.ADD to change.entry
-            is MemoryChange.Remember -> MemoryEffect.ADD to "${change.key} = ${change.value}"
-            is MemoryChange.Change -> MemoryEffect.REPLACE to change.replacement
-            is MemoryChange.Remove -> MemoryEffect.REMOVE to change.entry
-            is MemoryChange.Edited -> (if (change.spot == null) MemoryEffect.ADD else MemoryEffect.REPLACE) to change.entry
-        }
         // The entry that a replacement replaces: a change's own words, or for an edit the entry at its spot, by its index.
-        val previous = when (change) {
-            is MemoryChange.Change -> change.entry
-            is MemoryChange.Edited -> change.spot?.let { "entry ${it.index}" }
-            else -> null
+        val (effect, shown) = when (change) {
+            is MemoryChange.Add -> MemoryEffect.Add to change.entry
+            is MemoryChange.Remember -> MemoryEffect.Add to "${change.key} = ${change.value}"
+            is MemoryChange.Change -> MemoryEffect.Replace(change.entry, spot) to change.replacement
+            is MemoryChange.Remove -> MemoryEffect.Remove(spot) to change.entry
+            is MemoryChange.Edited -> (change.spot?.let { MemoryEffect.Replace("entry ${it.index}", spot) } ?: MemoryEffect.Add) to change.entry
         }
-        MemoryCheck.Ready(change, effect, "memory/owner.md", shown, previous, spot.takeIf { effect != MemoryEffect.ADD }, "i-owner", "r-owner", shown.encodeToByteArray())
+        MemoryCheck.Ready(change, effect, "memory/owner.md", shown, "i-owner", "r-owner", shown.encodeToByteArray())
     }
     var write: (MemoryCheck.Ready) -> MemoryWrite = { MemoryWrite.Done(it.path) }
 

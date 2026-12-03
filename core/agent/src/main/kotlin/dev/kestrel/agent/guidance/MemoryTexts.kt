@@ -11,10 +11,10 @@ object MemoryTexts {
      * "Forget '…'?". It is never shortened (D44; review): the owner's yes authorizes exactly this text, the whole new entry
      * (at most 1,000 characters, which the writer checks in its written form) and the whole entry that it replaces or removes.
      */
-    fun question(ready: MemoryCheck.Ready): String = when (ready.effect) {
-        MemoryEffect.ADD -> "Remember this: '${ready.shown}'?"
-        MemoryEffect.REPLACE -> "Change '${ready.previous}' to '${ready.shown}'?"
-        MemoryEffect.REMOVE -> "Forget '${ready.shown}'?"
+    fun question(ready: MemoryCheck.Ready): String = when (val effect = ready.effect) {
+        MemoryEffect.Add -> "Remember this: '${ready.shown}'?"
+        is MemoryEffect.Replace -> "Change '${effect.previous}' to '${ready.shown}'?"
+        is MemoryEffect.Remove -> "Forget '${ready.shown}'?"
     }
 
     /** A route suggestion's question and card line (spec 22.8.1). */
