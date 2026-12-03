@@ -3,6 +3,11 @@ package dev.kestrel.customization.guidance
 import dev.kestrel.agent.guidance.GuidancePin
 import dev.kestrel.agent.guidance.GuidancePort
 import dev.kestrel.agent.guidance.InstructionFile
+import dev.kestrel.agent.guidance.Learning
+import dev.kestrel.agent.guidance.MemoryFile
+import dev.kestrel.agent.guidance.MemoryWrites
+import dev.kestrel.agent.guidance.NoLearning
+import dev.kestrel.agent.guidance.NoMemoryWrites
 import dev.kestrel.customization.format.InstructionsFormat
 import dev.kestrel.customization.format.InstructionsRead
 import dev.kestrel.customization.store.CustomizationStore
@@ -17,6 +22,12 @@ class StoreGuidance(private val store: CustomizationStore, private val pin: Guid
         val read = InstructionsFormat.read(path, revision.content) as? InstructionsRead.Used ?: return@mapNotNull null
         InstructionFile(path, revision.id, read.name, read.description, read.applies, read.body)
     }
+
+    override suspend fun memory(): List<MemoryFile> = emptyList()
+
+    override val writes: MemoryWrites get() = NoMemoryWrites
+
+    override val learning: Learning get() = NoLearning
 
     override fun toString(): String = "StoreGuidance($pin)"
 }

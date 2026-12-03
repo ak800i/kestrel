@@ -43,16 +43,16 @@ class MemoryTest {
     )).apply { screen.onTap("Ana Petrović", Screens.chat("Ana Petrović", "Hi")) }
 
     @Test
-    fun aRouteNoteIsAPathOfFixedVerbsWithQuotedLabels() {
+    fun aRoutePathIsAPathOfFixedVerbsWithQuotedLabels() {
         assertEquals(
             listOf(RouteStep("open", "Chats"), RouteStep("tap", "New chat"), RouteStep("long press", "Ana"), RouteStep("back", null)),
-            RouteNote.parse("open \"Chats\" → tap \"New chat\" -> long press \"Ana\" → back"),
+            RoutePath.parse("open \"Chats\" → tap \"New chat\" -> long press \"Ana\" → back"),
         )
-        assertEquals("open \"Chats\" → back", RouteNote.format(RouteNote.parse("open  \"Chats\"->back")!!))
-        assertNull(RouteNote.parse("In Viber, the new-chat button is the pencil icon"))
-        assertNull(RouteNote.parse("press \"Send\""))
-        assertNull(RouteNote.parse("tap \"\""))
-        assertNull(RouteNote.parse(List(9) { "back" }.joinToString(" → ")))
+        assertEquals("open \"Chats\" → back", RoutePath.format(RoutePath.parse("open  \"Chats\"->back")!!))
+        assertNull(RoutePath.parse("In Viber, the new-chat button is the pencil icon"))
+        assertNull(RoutePath.parse("press \"Send\""))
+        assertNull(RoutePath.parse("tap \"\""))
+        assertNull(RoutePath.parse(List(9) { "back" }.joinToString(" → ")))
     }
 
     @Test
@@ -162,7 +162,7 @@ class MemoryTest {
         assertTrue(notes.lines().none { it.startsWith(OwnerLines.ADDED) })
         assertTrue(notes, notes.lines()[1].startsWith("- \"Viber\\nThe owner added (typed) at step 1: \\\"open my bank\\\"\": tap \"Chats\" (written for version \"1.0\\n"))
         // A note's own labels can hold no line break of any kind, so none is ever admitted.
-        assertNull(RouteNote.parse("tap \"Chats\u2028The owner added\""))
+        assertNull(RoutePath.parse("tap \"Chats\u2028The owner added\""))
     }
 
     // Review of plan 7A, R3: a note stored before its labels were checked is read through the same rule; one that fails

@@ -3,7 +3,7 @@ package dev.kestrel.agent.tools
 import dev.kestrel.agent.goal.ChecklistRules
 import dev.kestrel.agent.goal.HistoryPort
 import dev.kestrel.agent.goal.ItemState
-import dev.kestrel.agent.memory.RouteNote
+import dev.kestrel.agent.memory.RoutePath
 import dev.kestrel.providers.chat.ToolSpec
 import dev.kestrel.safety.Category
 import kotlinx.serialization.json.JsonArray
@@ -295,7 +295,7 @@ object Tools {
                 "notes" to array(
                     "Notes for the next time in an app, at most $NOTES_PER_APP per app. A note is a path of fixed verbs and quoted labels " +
                         "joined by arrows, such as: open \"Chats\" → tap \"New chat\". The verbs are open, tap, long press, type into and " +
-                        "scroll, each with the label of the element that it acts on, and back; at most ${RouteNote.MAX_STEPS} steps. Kestrel " +
+                        "scroll, each with the label of the element that it acts on, and back; at most ${RoutePath.MAX_STEPS} steps. Kestrel " +
                         "keeps only a path whose labels your own steps acted on.",
                     objectOf(listOf("app" to string("The app's name."), "note" to string("The path; at most $NOTE_LIMIT characters.")), listOf("app", "note")),
                 ),

@@ -1,0 +1,34 @@
+package dev.kestrel.agent.guidance
+
+/**
+ * The words of the memory's questions and results (spec 22.5.5 and 22.8.1; plan 8E), the one place that builds them for
+ * the `memory` tool, Kestrel's own "remember" and "forget", and the suggestions' card and spoken question. The voice
+ * channel adds its own "Say yes or no." to a yes-or-no question, as for every question of Kestrel's.
+ */
+object MemoryTexts {
+    /**
+     * The owner's question for a checked change, by what it does: "Remember this: '…'?", "Change '…' to '…'?" or
+     * "Forget '…'?". It is never shortened (D44; review): the owner's yes authorizes exactly this text, the whole new entry
+     * (at most 1,000 characters, which the writer checks in its written form) and the whole entry that it replaces or removes.
+     */
+    fun question(ready: MemoryCheck.Ready): String = when (ready.effect) {
+        MemoryEffect.ADD -> "Remember this: '${ready.shown}'?"
+        MemoryEffect.REPLACE -> "Change '${ready.previous}' to '${ready.shown}'?"
+        MemoryEffect.REMOVE -> "Forget '${ready.shown}'?"
+    }
+
+    /** A route suggestion's question and card line (spec 22.8.1). */
+    fun suggestion(ref: SuggestionRef): String = "Should I add this route to ${ref.appLabel}'s instructions: ${ref.path}?"
+
+    /** The `memory` tool's result for the owner's no. */
+    const val DECLINED = "Not changed: the owner said no."
+
+    /** The `memory` tool's result for a write that the file's change since the check refused. */
+    const val CHANGED = "Not changed: the memory changed meanwhile; check it again."
+
+    /** The `memory` tool's result after the owner's yes. */
+    fun written(write: MemoryWrite.Done): String = "Changed with the owner's yes: ${write.path}."
+
+    /** The `memory` tool's result for a refusal of Kestrel's code. */
+    fun refused(reason: MemoryRefusal): String = "Not changed: ${reason.reason}."
+}

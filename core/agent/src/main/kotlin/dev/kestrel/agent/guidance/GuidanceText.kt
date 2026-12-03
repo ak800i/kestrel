@@ -70,16 +70,20 @@ object GuidanceText {
     /** The line that names the files that a part's budget left out, which skill loads by name (spec 22.5.1). */
     fun leftOut(names: List<String>): String = "Left out to fit: ${names.joinToString(", ")}. Load them with skill by name if the task needs them."
 
-    fun header(path: String): String = "The owner's instructions ($path):"
+    /** The header of a file of [kind] (spec 22.5.4), which the system prompt names. */
+    fun header(path: String, kind: GuidanceKind = GuidanceKind.INSTRUCTIONS): String = when (kind) {
+        GuidanceKind.INSTRUCTIONS -> "The owner's instructions ($path):"
+        GuidanceKind.MEMORY -> "The owner's memory ($path):"
+    }
 
     /**
-     * [text] under [path]'s header, each line indented; its lines are those of the one line rule ([Normalizer.lines]: LF,
-     * CR, CR LF, U+2028 and U+2029), each ended by LF, so that no line of the file is read as one of Kestrel's own (spec
-     * 22.5.4), and trailing lines that are blank or hold only spaces go, so that a body with nothing in it (a file of
-     * front matter alone) is its header alone.
+     * [text] under [path]'s header of [kind], each line indented; its lines are those of the one line rule
+     * ([Normalizer.lines]: LF, CR, CR LF, U+2028 and U+2029), each ended by LF, so that no line of the file is read as one
+     * of Kestrel's own (spec 22.5.4), and trailing lines that are blank or hold only spaces go, so that a body with nothing
+     * in it (a file of front matter alone) is its header alone.
      */
-    fun file(path: String, text: String): String =
-        (listOf(header(path)) + Normalizer.lines(text).dropLastWhile { it.isBlank() }.map { INDENT + it }).joinToString("\n")
+    fun file(path: String, text: String, kind: GuidanceKind = GuidanceKind.INSTRUCTIONS): String =
+        (listOf(header(path, kind)) + Normalizer.lines(text).dropLastWhile { it.isBlank() }.map { INDENT + it }).joinToString("\n")
 
     fun tokens(text: String): Int = ScreenText.tokens(text)
 
@@ -87,7 +91,8 @@ object GuidanceText {
      * A file as it enters a run (spec 22.5.4): under its header, redacted once by [redactor], the run's, as the redact-once
      * type that no one redacts again.
      */
-    fun entering(path: String, text: String, redactor: Redactor): Redacted = Redacted.of(redactor, file(path, text))
+    fun entering(path: String, text: String, redactor: Redactor, kind: GuidanceKind = GuidanceKind.INSTRUCTIONS): Redacted =
+        Redacted.of(redactor, file(path, text, kind))
 
     /**
      * Whether always-on files of (path, decoded text) [files] fit the standing block's budget for instructions together

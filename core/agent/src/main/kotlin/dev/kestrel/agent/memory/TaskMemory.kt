@@ -104,8 +104,8 @@ class TaskMemory(
             val target = appFor(app) ?: continue
             val labels = acted[target.packageName].orEmpty() + target.label
             val paths = notes.take(MAX_NOTES_PER_TASK).mapNotNull { draft ->
-                val steps = RouteNote.parse(draft.note) ?: return@mapNotNull null
-                val path = RouteNote.format(steps)
+                val steps = RoutePath.parse(draft.note) ?: return@mapNotNull null
+                val path = RoutePath.format(steps)
                 val allActed = steps.all { step -> step.label == null || step.label in labels }
                 val clean = redactor.redact(path) == path && !PHONE.containsMatchIn(path) && !EMAIL.containsMatchIn(path)
                 path.takeIf { allActed && clean }
@@ -148,7 +148,7 @@ class TaskMemory(
     // with quoted labels, such as one stored before its labels were checked, is left out and never reaches a request.
     private suspend fun activeNotes(app: LauncherApp): List<ShownNote> = store.notes(app.packageName)
         .filter { it.active && it.strikes < MAX_STRIKES }
-        .mapNotNull { note -> RouteNote.parse(note.path)?.let { ShownNote(note, it) } }
+        .mapNotNull { note -> RoutePath.parse(note.path)?.let { ShownNote(note, it) } }
 
     // A note's line. Its app label, step labels and version are the screen's and the app's words: each is redacted first,
     // then quoted, escaped and marked as every label of a request is (design D13 of sub-project 6).

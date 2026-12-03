@@ -13,12 +13,33 @@ interface GuidancePort {
      * first, then by path), each with its decoded text; files that are "Not used" are left out.
      */
     suspend fun instructions(): List<InstructionFile>
+
+    /**
+     * Every pinned memory item that Kestrel can use (spec 22.5.5; plan 8E), in the store's order: the `facts` items first,
+     * then the memory files by path; a file that is "Not used" is left out.
+     */
+    suspend fun memory(): List<MemoryFile>
+
+    /** The memory's changes, checked by Kestrel's code and made after the owner's yes (spec 22.5.5; plan 8E). */
+    val writes: MemoryWrites
+
+    /** The learning loop of the command's context (spec 22.5.7; plan 8E): [NoLearning] in an evaluation session. */
+    val learning: Learning
 }
 
 /** The guidance of a round without customizations: "save that as", the stand-in round and tests. */
 object NoGuidance : GuidancePort {
     override suspend fun instructions(): List<InstructionFile> = emptyList()
+
+    override suspend fun memory(): List<MemoryFile> = emptyList()
+
+    override val writes: MemoryWrites get() = NoMemoryWrites
+
+    override val learning: Learning get() = NoLearning
 }
+
+/** Which header a pinned file enters a request under (spec 22.5.4): the owner's instructions, or his memory. */
+enum class GuidanceKind { INSTRUCTIONS, MEMORY }
 
 /**
  * One pinned instructions file (spec 22.3.5 and 22.5.3): its [path] and [revision], its [name] (the front matter's, or
@@ -32,6 +53,8 @@ class InstructionFile(
     val description: String?,
     val applies: Applies,
     val text: String,
+    /** A memory file's guidance enters under the memory's header (plan 8E); an instructions file under the instructions'. */
+    val kind: GuidanceKind = GuidanceKind.INSTRUCTIONS,
 ) {
     val reference: GuidanceReference get() = GuidanceReference(path, revision)
 

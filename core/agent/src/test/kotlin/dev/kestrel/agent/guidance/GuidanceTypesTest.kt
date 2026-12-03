@@ -1,11 +1,13 @@
 package dev.kestrel.agent.guidance
 
+import dev.kestrel.agent.memory.RoutePath
 import dev.kestrel.agent.testing.ScriptedModel
 import dev.kestrel.agent.tools.Tools
 import dev.kestrel.commands.text.Normalizer
 import dev.kestrel.safety.Category
 import dev.kestrel.safety.Redactor
 import dev.kestrel.safety.Vault
+import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -147,5 +149,80 @@ class GuidanceTypesTest {
         assertNull(info.localShare)
         assertEquals(2_000, local.localShare)
         assertNull(local.copy(versatile = local.versatile.copy(contextWindow = null)).localShare)
+    }
+
+    // Spec 13.5: a memory entry and a memory file carry the owner's words, so their toString prints only kinds and lengths.
+    @Test
+    fun theMemorysTypesPrintNoWordsOfTheOwners() {
+        val entries = listOf(MemoryEntry.Alias("mom", "contact Mama"), MemoryEntry.Fact("gate colour", "blue"), MemoryEntry.Note("I prefer Waze."))
+        val file = MemoryFile("memory/owner.md", "r1", "Owner", Applies.Always, private = true, structured = false, entries = entries)
+        val printed = (entries + file + MemoryChange.Add("mom → contact Mama") + MemoryChange.Remember("gate colour", "blue")).joinToString(" ")
+
+        for (word in listOf("mom", "Mama", "gate", "blue", "Waze", "owner.md")) assertFalse(word, word in printed)
+        assertEquals(listOf("mom", "gate colour", null), entries.map { it.key })
+        assertEquals(listOf("mom → contact Mama", "gate colour = blue", "I prefer Waze."), entries.map { it.decoded })
+        // Spec 22.3.5: the first definition of a key in the store's order counts, compared after Normalizer.
+        val later = MemoryFile("memory/zeta.md", "r2", "zeta", Applies.Always, private = false, structured = false, entries = listOf(MemoryEntry.Fact("MOM", "x")))
+        assertEquals(entries[0], MemoryKeys.byKey(listOf(file, later)).getValue("mom"))
+        assertEquals(setOf("memory/zeta.md" to 0), MemoryKeys.shadowed(listOf(file, later)))
+        assertTrue(MemoryKeys.names(listOf("call", "mom", "now"), "Mom"))
+    }
+
+    // Spec 22.5.5: the refusals of a memory proposal are stored nowhere but read by the model, each a fixed word with its reason.
+    @Test
+    fun eachRefusalOfAMemoryProposalIsAFixedWordWithItsReason() {
+        assertEquals(MemoryRefusal.entries.size, MemoryRefusal.entries.map { it.wire }.toSet().size)
+        assertEquals(MemoryRefusal.entries, MemoryRefusal.entries.map { MemoryRefusal.of(it.wire) })
+        assertTrue(MemoryRefusal.entries.all { it.reason.isNotBlank() && !it.reason.endsWith(".") })
+        assertEquals("not-one-line", MemoryRefusal.NOT_ONE_LINE.wire)
+        assertEquals("Not changed: an entry is one line.", MemoryTexts.refused(MemoryRefusal.NOT_ONE_LINE))
+    }
+
+    // Spec 22.5.5 and D44 (review): the owner's yes authorizes what the question showed, whole, and an edit keeps its target.
+    @Test
+    fun aQuestionShowsTheWholeChangeAndAnEditKeepsItsTarget() {
+        val long = "note " + "x".repeat(995)
+        val spot = MemorySpot("memory/converted.facts", 0, "r1")
+        val replace = MemoryCheck.Ready(
+            MemoryChange.Remember("gate code", "green"), MemoryEffect.REPLACE, spot.path, "gate code = green", "gate code = blue", spot,
+            "i1", "r1", ByteArray(0),
+        )
+        val add = MemoryCheck.Ready(MemoryChange.Add(long), MemoryEffect.ADD, "memory/owner.md", long, null, null, "i2", "r2", ByteArray(0))
+
+        assertEquals("Change 'gate code = blue' to 'gate code = green'?", MemoryTexts.question(replace))
+        assertEquals("Remember this: '$long'?", MemoryTexts.question(add))
+        assertEquals(MemoryChange.Edited("gate code = red", spot.path, spot), replace.edited("gate code = red"))
+        assertEquals(MemoryChange.Edited("mom → contact Mama", "memory/owner.md", null), add.edited("mom → contact Mama"))
+        assertNull(MemoryCheck.Ready(MemoryChange.Remove("x"), MemoryEffect.REMOVE, spot.path, "x = y", null, spot, "i1", "r1", ByteArray(0)).edited("z"))
+    }
+
+    // Spec 22.5.4: a memory file enters under its own header, its lines indented as an instructions file's are.
+    @Test
+    fun aMemoryFileEntersUnderTheMemorysHeader() {
+        val text = GuidanceText.file("memory/travel.md", "home → Main Street 1\nI prefer Waze.", GuidanceKind.MEMORY)
+
+        assertEquals("The owner's memory (memory/travel.md):\n  home → Main Street 1\n  I prefer Waze.", text)
+        assertEquals("The owner's instructions (instructions/a.instructions.md):", GuidanceText.header("instructions/a.instructions.md", GuidanceKind.INSTRUCTIONS))
+    }
+
+    // Spec 22.10: a round without customizations has no memory, refuses every write and learns nothing.
+    @Test
+    fun noGuidanceHasNoMemoryRefusesEveryWriteAndLearnsNothing() = runTest {
+        assertTrue(NoGuidance.memory().isEmpty())
+        assertEquals(MemoryCheck.Refused(MemoryRefusal.NO_MEMORY), NoGuidance.writes.check(MemoryChange.Remember("gate colour", "blue")))
+        assertTrue(NoGuidance.learning.proposeRoutes(listOf(RouteDraft("org.telegram.messenger", "Telegram", "tap \"Chats\"", "13.3.1", "en-US"))).isEmpty())
+        assertEquals(SuggestionOutcome.Gone, NoGuidance.learning.answer("s1", SuggestionAnswer.ACCEPT))
+    }
+
+    // Spec 22.5.7 and 22.8.1: a suggestion's kind and an answer are stored and sent by fixed words.
+    @Test
+    fun aSuggestionsKindAndItsAnswersAreFixedWords() {
+        assertEquals(listOf("route"), SuggestionKind.entries.map { it.wire })
+        assertEquals(listOf("accept", "reject"), SuggestionAnswer.entries.map { it.wire })
+        assertEquals(SuggestionKind.ROUTE, SuggestionKind.of("route"))
+        assertNull(SuggestionKind.of("skill"))
+        val ref = SuggestionRef("s1", SuggestionKind.ROUTE, "org.telegram.messenger", "Telegram", "open \"Chats\" → tap \"New chat\"")
+        assertEquals("Should I add this route to Telegram's instructions: open \"Chats\" → tap \"New chat\"?", MemoryTexts.suggestion(ref))
+        assertEquals(RoutePath.parse("open \"Chats\" → tap \"New chat\""), RoutePath.parse(ref.path))
     }
 }

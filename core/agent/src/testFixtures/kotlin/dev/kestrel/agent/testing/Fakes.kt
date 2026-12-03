@@ -10,6 +10,19 @@ import dev.kestrel.agent.goal.TraceEntry
 import dev.kestrel.agent.guidance.Applies
 import dev.kestrel.agent.guidance.GuidancePort
 import dev.kestrel.agent.guidance.InstructionFile
+import dev.kestrel.agent.guidance.Learning
+import dev.kestrel.agent.guidance.MemoryAuthor
+import dev.kestrel.agent.guidance.MemoryChange
+import dev.kestrel.agent.guidance.MemoryCheck
+import dev.kestrel.agent.guidance.MemoryEffect
+import dev.kestrel.agent.guidance.MemoryFile
+import dev.kestrel.agent.guidance.MemorySpot
+import dev.kestrel.agent.guidance.MemoryWrite
+import dev.kestrel.agent.guidance.MemoryWrites
+import dev.kestrel.agent.guidance.RouteDraft
+import dev.kestrel.agent.guidance.SuggestionAnswer
+import dev.kestrel.agent.guidance.SuggestionOutcome
+import dev.kestrel.agent.guidance.SuggestionRef
 import dev.kestrel.agent.memory.Fact
 import dev.kestrel.agent.memory.RouteNote
 import dev.kestrel.agent.memory.Routine
@@ -494,10 +507,14 @@ class FakeHistory(var result: HistoryResult = HistoryResult(emptyList())) : Hist
  * The owner's instructions as a test pins them (plan 8C): [files] in the store's order; [reads] counts the run's reads,
  * and while [fails] is true, each read fails, as a store that cannot be read does.
  */
-class FakeGuidance(var files: List<InstructionFile> = emptyList()) : GuidancePort {
+class FakeGuidance(var files: List<InstructionFile> = emptyList(), var memory: List<MemoryFile> = emptyList()) : GuidancePort {
     var reads = 0
         private set
     var fails = false
+
+    override val writes = FakeMemoryWrites()
+
+    override val learning = FakeLearning()
 
     override suspend fun instructions(): List<InstructionFile> {
         reads++
@@ -505,11 +522,69 @@ class FakeGuidance(var files: List<InstructionFile> = emptyList()) : GuidancePor
         return files
     }
 
-    override fun toString(): String = "FakeGuidance(files=${files.size}, reads=$reads)"
+    override suspend fun memory(): List<MemoryFile> {
+        reads++
+        check(!fails) { "The test's store of customizations failed" }
+        return memory
+    }
+
+    override fun toString(): String = "FakeGuidance(files=${files.size}, memory=${memory.size}, reads=$reads)"
 
     companion object {
         /** A file at `instructions/<name>.instructions.md` (or [path]) of revision `r-<name>` with [text]. */
         fun file(name: String, applies: Applies, text: String, description: String? = null, path: String? = null) =
             InstructionFile(path ?: "instructions/$name.instructions.md", "r-$name", name, description, applies, text)
     }
+}
+
+/**
+ * The memory's writes as a test checks them (plan 8E): [checks] and [applied] record what the run asked; [decide] makes
+ * a check's answer, by default ready with the change's entry as [MemoryCheck.Ready.shown]; [write] makes an apply's.
+ */
+class FakeMemoryWrites : MemoryWrites {
+    val checks = mutableListOf<MemoryChange>()
+    val applied = mutableListOf<Pair<MemoryCheck.Ready, MemoryAuthor>>()
+    var decide: (MemoryChange) -> MemoryCheck = { change ->
+        val spot = MemorySpot("memory/owner.md", 0, "r-owner")
+        val (effect, shown) = when (change) {
+            is MemoryChange.Add -> MemoryEffect.ADD to change.entry
+            is MemoryChange.Remember -> MemoryEffect.ADD to "${change.key} = ${change.value}"
+            is MemoryChange.Change -> MemoryEffect.REPLACE to change.replacement
+            is MemoryChange.Remove -> MemoryEffect.REMOVE to change.entry
+            is MemoryChange.Edited -> (if (change.spot == null) MemoryEffect.ADD else MemoryEffect.REPLACE) to change.entry
+        }
+        // The entry that a replacement replaces: a change's own words, or for an edit the entry at its spot, by its index.
+        val previous = when (change) {
+            is MemoryChange.Change -> change.entry
+            is MemoryChange.Edited -> change.spot?.let { "entry ${it.index}" }
+            else -> null
+        }
+        MemoryCheck.Ready(change, effect, "memory/owner.md", shown, previous, spot.takeIf { effect != MemoryEffect.ADD }, "i-owner", "r-owner", shown.encodeToByteArray())
+    }
+    var write: (MemoryCheck.Ready) -> MemoryWrite = { MemoryWrite.Done(it.path) }
+
+    override suspend fun check(change: MemoryChange): MemoryCheck = decide(change).also { checks += change }
+
+    override suspend fun apply(ready: MemoryCheck.Ready, author: MemoryAuthor): MemoryWrite = write(ready).also { applied += ready to author }
+
+    override fun toString(): String = "FakeMemoryWrites(checks=${checks.size}, applied=${applied.size})"
+}
+
+/** The learning loop as a test sees it (plan 8E): [proposed] records the drafts; [suggestions] is what a proposal returns. */
+class FakeLearning : Learning {
+    val proposed = mutableListOf<RouteDraft>()
+    var suggestions: List<SuggestionRef> = emptyList()
+    val answers = mutableListOf<Pair<String, SuggestionAnswer>>()
+
+    override suspend fun proposeRoutes(drafts: List<RouteDraft>): List<SuggestionRef> {
+        proposed += drafts
+        return suggestions
+    }
+
+    override suspend fun answer(id: String, answer: SuggestionAnswer): SuggestionOutcome {
+        answers += id to answer
+        return if (answer == SuggestionAnswer.ACCEPT) SuggestionOutcome.Accepted("instructions/apps/x.instructions.md") else SuggestionOutcome.Rejected
+    }
+
+    override fun toString(): String = "FakeLearning(proposed=${proposed.size})"
 }

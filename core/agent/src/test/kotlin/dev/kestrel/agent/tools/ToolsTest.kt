@@ -1,6 +1,6 @@
 package dev.kestrel.agent.tools
 
-import dev.kestrel.agent.memory.RouteNote
+import dev.kestrel.agent.memory.RoutePath
 import dev.kestrel.agent.prompt.SystemPrompt
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -50,7 +50,7 @@ class ToolsTest {
         val notes = ((properties["notes"] as JsonObject)["description"] as JsonPrimitive).content
         val example = notes.substringAfter("such as: ").substringBefore(". ")
 
-        assertNotNull(example, RouteNote.parse(example))
+        assertNotNull(example, RoutePath.parse(example))
         assertTrue(SystemPrompt.TEXT.contains(example))
     }
 

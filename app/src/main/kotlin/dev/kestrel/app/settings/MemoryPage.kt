@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import dev.kestrel.agent.memory.Fact
 import dev.kestrel.agent.memory.FactKind
 import dev.kestrel.agent.memory.RouteNote
+import dev.kestrel.agent.memory.RoutePath
 import dev.kestrel.agent.memory.Routine
 import dev.kestrel.app.R
 import dev.kestrel.commands.text.Normalizer
@@ -168,7 +169,7 @@ private fun NewFact(onAdd: (Fact) -> Unit) {
 private fun NoteCard(note: RouteNote, onSave: (RouteNote) -> Unit, onDelete: () -> Unit) {
     var path by rememberSaveable(note.packageName, note.path) { mutableStateOf(note.path) }
     // A note keeps its path form: only fixed verbs and quoted labels (design D22, review C M6).
-    val steps = RouteNote.parse(path)
+    val steps = RoutePath.parse(path)
     Card(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
         Column(Modifier.padding(12.dp)) {
             val about = listOfNotNull(
@@ -179,7 +180,7 @@ private fun NoteCard(note: RouteNote, onSave: (RouteNote) -> Unit, onDelete: () 
             OutlinedTextField(path, { path = it }, Modifier.fillMaxWidth(), isError = steps == null)
             if (steps == null) Text(stringResource(R.string.memory_note_bad), style = MaterialTheme.typography.bodySmall)
             Row {
-                TextButton(onClick = { steps?.let { onSave(note.copy(path = RouteNote.format(it))) } }, enabled = steps != null) {
+                TextButton(onClick = { steps?.let { onSave(note.copy(path = RoutePath.format(it))) } }, enabled = steps != null) {
                     Text(stringResource(R.string.memory_save))
                 }
                 TextButton(onClick = onDelete) { Text(stringResource(R.string.memory_delete)) }
