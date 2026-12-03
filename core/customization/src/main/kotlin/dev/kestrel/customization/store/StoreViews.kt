@@ -143,6 +143,9 @@ sealed interface ChangeResult {
     /** The path that the change would give its item belongs to another active item already. */
     data object PathTaken : ChangeResult
 
+    /** The path that the change would give its item makes another kind of item (plan 8E): an item keeps its kind. */
+    data object KindChanged : ChangeResult
+
     /** A path that is no instructions file's. */
     data object BadPath : ChangeResult
 }

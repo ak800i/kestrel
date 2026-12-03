@@ -20,6 +20,7 @@ import dev.kestrel.customization.testing.MemoryRows
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -184,11 +185,13 @@ class MemoryWriterTest {
     // Spec 22.3.4: the owner's edit on the Memory tab is his own revision; a file that is not private stays so when it passes the gate.
     @Test
     fun theOwnersEditIsHisRevisionAndAPlainFileStaysPlainWhenItPassesTheGate() = runTest {
-        store.save(OwnEdit(null, "memory/travel.md", "- home → Main Street 1\n", null))
+        val saved = store.save(OwnEdit(null, "memory/travel.md", "- home → Main Street 1\n", null)) as ChangeResult.Done
 
-        writer.apply(ready(MemoryChange.Add("I prefer Waze.", file = "travel")), MemoryAuthor.OWNER)
+        assertEquals(MemoryWrite.Done("memory/travel.md"), writer.apply(ready(MemoryChange.Add("I prefer Waze.", file = "travel")), MemoryAuthor.OWNER))
 
+        assertEquals(listOf(MemoryEntry.Alias("home", "Main Street 1"), MemoryEntry.Note("I prefer Waze.")), text("memory/travel.md"))
         val revision = store.itemDetail(store.view().items.single().id)!!.approved!!
+        assertNotEquals(saved.revision, revision.id)
         assertEquals(Origin.OwnerEditor, revision.origin)
         assertFalse(revision.private)
     }

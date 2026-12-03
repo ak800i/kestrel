@@ -15,8 +15,9 @@ import dev.kestrel.customization.store.CustomizationStore
 /**
  * The guidance of one command (spec 22.5.2; main spec 22.10): the instructions files and the memory that [pin] names, read
  * from [store] in the store's order, each instructions file that Kestrel can use with its decoded body; a file that is "Not
- * used" is left out. It reads
- * the pinned revisions, never the approved ones, so an approval during the command changes nothing of it.
+ * used" is left out. [instructions] and [memory] read the pinned revisions, never the approved ones, so an approval during
+ * the command changes nothing of what the command reads. [writes] is the memory's writer (spec 22.5.5), which checks a
+ * change against the approved memory and commits it only by a compare and set on what its question showed.
  */
 class StoreGuidance(private val store: CustomizationStore, private val pin: GuidancePin) : GuidancePort {
     override suspend fun instructions(): List<InstructionFile> = store.pinned(pin).mapNotNull { (path, revision) ->

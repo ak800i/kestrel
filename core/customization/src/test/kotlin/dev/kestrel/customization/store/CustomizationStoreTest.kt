@@ -527,6 +527,37 @@ class CustomizationStoreTest {
         assertTrue(ZipExport.plan(store.approvedFiles()).included.none { it.path == APP })
     }
 
+    // Plan 8E, Task 3's review (I1): a save that would give an item a path of another kind is refused with its reason, and
+    // nothing is stored.
+    @Test
+    fun aSaveThatWouldChangeAnItemsKindIsRefused() = runTest {
+        val created = store.save(OwnEdit(null, TRAVEL, "Use the train.\n", null)) as ChangeResult.Done
+
+        assertEquals(ChangeResult.KindChanged, store.save(OwnEdit(created.item, MEMORY, "- a = b\n", created.revision)))
+        assertEquals(ChangeResult.KindChanged, store.commitKestrel(OwnEdit(created.item, MEMORY, "- a = b\n", created.revision), Privacy.PRIVATE))
+
+        assertEquals(listOf(TRAVEL to created.revision), store.view().items.map { it.path to it.approved })
+        assertEquals(ItemKind.INSTRUCTIONS, store.itemDetail(created.item)!!.item.kind)
+    }
+
+    // Plan 8E, Task 3's review (I1): an approval and an undo keep the same rule, for an item whose row has a kind that its
+    // path does not make (a row of another version).
+    @Test
+    fun anApprovalOrAnUndoThatWouldChangeAnItemsKindIsRefused() = runTest {
+        val first = store.save(OwnEdit(null, TRAVEL, "Use the train.\n", null)) as ChangeResult.Done
+        val second = store.save(OwnEdit(first.item, TRAVEL, "Use the bus.\n", first.revision)) as ChangeResult.Done
+        stage(file(TRAVEL, "Use the boat.\n"))
+        store.writing { write -> write.tables.putItem(write.read.itemRow(write.read.item(first.item)!!.withKind(ItemKind.MEMORY))) }
+
+        assertEquals(ChangeResult.KindChanged, store.approve(ref(TRAVEL)))
+        assertEquals(ChangeResult.KindChanged, store.undo(first.item, second.revision))
+
+        assertEquals(TRAVEL to second.revision, store.itemDetail(first.item)!!.item.let { it.path to it.approved })
+        assertEquals(1, store.view().pending.size)
+    }
+
+    private fun Item.withKind(kind: ItemKind) = Item(id, kind, state, changedMillis, path, approved, previous, folder)
+
     private companion object {
         const val ALWAYS = "instructions/kestrel-instructions.md"
         const val TRAVEL = "instructions/travel.instructions.md"

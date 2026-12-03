@@ -26,7 +26,7 @@ class MemoryFilesTest {
     private suspend fun facts(vararg facts: StoredFact) =
         store.writing { it.commit(null, "memory/converted.facts", FactsFormat.write(facts.toList()), dev.kestrel.customization.store.Origin.Conversion("facts"), dev.kestrel.customization.store.Privacy.PRIVATE) }
 
-    // Spec 22.3.5: the structured facts items first, then the memory files by path.
+    // Spec 22.3.5: the structured facts items first, then the memory files by path: the store's one order, also in a pin.
     @Test
     fun theStoresMemoryIsTheFactsItemsFirstThenTheFilesByPath() = runTest {
         save("memory/zeta.md", "- z = 1\n")
@@ -36,6 +36,8 @@ class MemoryFilesTest {
         val memory = store.memory()
 
         assertEquals(listOf("memory/converted.facts", "memory/alpha.md", "memory/zeta.md"), memory.map { it.path })
+        assertEquals(memory.map { it.path }.sortedWith(CustomizationStore.ORDER), memory.map { it.path })
+        assertEquals(memory.map { it.path }, store.pinnedMemory(store.pin()).map { it.path })
         assertEquals(listOf(true, false, false), memory.map { it.structured })
         assertTrue(memory.first().private)
         assertEquals(listOf<MemoryEntry>(MemoryEntry.Fact("f", "1")), memory.first().entries)

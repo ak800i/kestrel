@@ -245,6 +245,18 @@ class CustomizationsModelTest {
         assertEquals(listOf(TRAVEL), store.view().items.map { it.path })
     }
 
+    // Plan 8E, Task 3's review (I1): a rename that would change a file's kind is refused with its reason, not as a failure.
+    @Test
+    fun aRenameThatWouldChangeAFilesKindSaysWhy() = runTest {
+        val created = saved(TRAVEL, A)
+
+        model.guarded { save(OwnEdit(created.item, "memory/owner.md", "- a = b\n", base = created.revision)) }
+
+        assertEquals(CustomizationTexts.KIND_CHANGED, state.message)
+        assertTrue(log.failures.isEmpty())
+        assertEquals(listOf(TRAVEL to created.revision), store.view().items.map { it.path to it.approved })
+    }
+
     // Spec 22.3.8: an import that read nothing says why; one that did names its count and every file that it left out.
     @Test
     fun anImportSaysWhatItStagedAndNamesWhatItLeftOut() = runTest {

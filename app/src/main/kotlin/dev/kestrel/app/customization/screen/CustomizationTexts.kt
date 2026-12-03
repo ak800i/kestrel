@@ -40,6 +40,7 @@ internal object CustomizationTexts {
     const val REFERENCE_GONE = "That file is no longer in your customizations."
     const val DOES_NOT_FIT = "The always-on instructions would no longer fit in a request. Make them shorter first."
     const val PATH_TAKEN = "Another file has this name already."
+    const val KIND_CHANGED = "A file keeps its kind: an instructions file can't become a memory file. Make a new file instead."
     const val BAD_PATH = "An instructions file is instructions/<name>.instructions.md, or instructions/kestrel-instructions.md."
     const val EXPORT_FAILED = "The export failed, so Kestrel emptied the file."
     const val SHARE_FAILED = "Kestrel could not prepare the share."
@@ -84,6 +85,7 @@ internal object CustomizationTexts {
         ChangeResult.Changed -> CHANGED
         ChangeResult.DoesNotFit -> DOES_NOT_FIT
         ChangeResult.PathTaken -> PATH_TAKEN
+        ChangeResult.KindChanged -> KIND_CHANGED
         ChangeResult.BadPath -> BAD_PATH
     }
 

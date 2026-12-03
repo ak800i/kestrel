@@ -9,7 +9,7 @@ import dev.kestrel.customization.gate.WriteGate
  * the item's kind follows its path ([ItemKinds.ofPath]), the path is taken by this item alone (its ignored versions move
  * with it, and an item that moves leaves its old path by [Decoded.leave]), the approved revision becomes the previous one,
  * plan 8D's record of the item's folder stays, and its privacy is [Privacy]'s rule. The callers check their own rules
- * first (the compare and set, the path, the always-on budget).
+ * first (the compare and set, the item's kind, the path, the always-on budget); [put]'s check of the kind is an invariant.
  */
 internal class StoreWrite(val tables: CustomizationTables, private val clock: () -> Long, private val newId: () -> String, private val gate: WriteGate) {
     val read = Decoded(tables)

@@ -163,36 +163,13 @@ class CustomizationStore(
      * The owner's edit in Kestrel's editor (spec 22.3.4): Kestrel's own revision, approved at once, if its base still holds.
      * A new path is a rename, and the item leaves its old path by the rule of every item that leaves one ([Decoded.leave]).
      */
-    suspend fun save(edit: OwnEdit): ChangeResult = rows.write { tables ->
-        if (Layout.check(edit.path) !is PathCheck.Item) return@write ChangeResult.BadPath
-        val read = Decoded(tables)
-        val bytes = edit.text.encodeToByteArray()
-        val item = when (edit.item) {
-            null -> null
-            else -> read.item(edit.item)?.takeIf { it.state == ItemState.ACTIVE } ?: return@write ChangeResult.Changed
-        }
-        if (item?.approved != edit.base) return@write ChangeResult.Changed
-        admits(read, item, edit.path, bytes)?.let { return@write it }
-        commit(tables, item, edit.path, bytes, Fingerprint.of(bytes), Origin.OwnerEditor)
-    }
+    suspend fun save(edit: OwnEdit): ChangeResult = rows.write { tables -> edit(tables, edit, Origin.OwnerEditor, Privacy.INHERIT) }
 
     /**
      * Kestrel's own revision of [edit] (spec 22.3.4), approved at once if its base still holds, by [privacy]: the debug
-     * canaries' files and every revision of the owner's memory that Kestrel makes (plan 8E). By the rules of every change of
-     * what is approved ([admits]).
+     * canaries' files and every revision of the owner's memory that Kestrel makes (plan 8E).
      */
-    suspend fun commitKestrel(edit: OwnEdit, privacy: Privacy): ChangeResult = rows.write { tables ->
-        if (Layout.check(edit.path) !is PathCheck.Item) return@write ChangeResult.BadPath
-        val read = Decoded(tables)
-        val item = when (edit.item) {
-            null -> null
-            else -> read.item(edit.item)?.takeIf { it.state == ItemState.ACTIVE } ?: return@write ChangeResult.Changed
-        }
-        if (item?.approved != edit.base) return@write ChangeResult.Changed
-        val bytes = edit.text.encodeToByteArray()
-        admits(read, item, edit.path, bytes)?.let { return@write it }
-        StoreWrite(tables, clock, newId, gate).commit(item, edit.path, bytes, Origin.Kestrel, privacy)
-    }
+    suspend fun commitKestrel(edit: OwnEdit, privacy: Privacy): ChangeResult = rows.write { tables -> edit(tables, edit, Origin.Kestrel, privacy) }
 
     /**
      * The owner's explicit publication of item [item] (plan 8E), while its approved revision is still [approved]: the one
@@ -211,13 +188,10 @@ class CustomizationStore(
         PublishResult.Done(write.published(found, revision).revision)
     }
 
-    /** The owner's memory as approved now (spec 22.5.5), for the Memory tab, the boost words and Kestrel's own requests. */
-    suspend fun memory(): List<MemoryFile> = rows.read { tables ->
-        val read = Decoded(tables)
-        MemoryFiles.of(read.active().mapNotNull { item -> item.approved?.let(read::revision)?.let { item.path to it } })
-    }
+    /** The owner's memory as approved now (spec 22.5.5), in the store's order, for the Memory tab, the boost words and Kestrel's own requests. */
+    suspend fun memory(): List<MemoryFile> = rows.read { tables -> MemoryFiles.active(Decoded(tables)).map { it.memory.file() } }
 
-    /** The memory that [pin] holds (spec 22.5.2), in the store's order, each revision at the path that it was made at. */
+    /** The memory that [pin] holds (spec 22.5.2), in the store's order ([pinned]'s), each revision at the path that it was made at. */
     suspend fun pinnedMemory(pin: GuidancePin): List<MemoryFile> = MemoryFiles.of(pinned(pin))
 
     /** One write transaction of this store for its own module's writers (plan 8E): the memory's writer, the suggestions, the conversion. */
@@ -352,11 +326,28 @@ class CustomizationStore(
         read.candidate(ref.id)?.takeIf { it.path == ref.path && it.fingerprint == ref.fingerprint }
 
     // The one rule of every change of what is approved, a save, an approval and an undo: [item] (null for a new one) may
-    // have [bytes] at [path] only when no other active item has that path, and the always-on files still fit.
+    // have [bytes] at [path] only when the path makes an item of its kind, no other active item has that path, and the
+    // always-on files still fit.
     private fun admits(read: Decoded, item: Item?, path: String, bytes: ByteArray): ChangeResult? = when {
+        item != null && ItemKinds.ofPath(path) != item.kind -> ChangeResult.KindChanged
         read.activeAt(path).let { it != null && it.id != item?.id } -> ChangeResult.PathTaken
         !fits(read, path, bytes, item?.id) -> ChangeResult.DoesNotFit
         else -> null
+    }
+
+    // An edit approved at once (spec 22.3.4), the owner's in Kestrel's editor or Kestrel's own, from [origin] by [privacy]:
+    // at an item's path, while its base still holds, by the rules of every change of what is approved ([admits]).
+    private fun edit(tables: CustomizationTables, edit: OwnEdit, origin: Origin, privacy: Privacy): ChangeResult {
+        if (Layout.check(edit.path) !is PathCheck.Item) return ChangeResult.BadPath
+        val read = Decoded(tables)
+        val item = when (edit.item) {
+            null -> null
+            else -> read.item(edit.item)?.takeIf { it.state == ItemState.ACTIVE } ?: return ChangeResult.Changed
+        }
+        if (item?.approved != edit.base) return ChangeResult.Changed
+        val bytes = edit.text.encodeToByteArray()
+        admits(read, item, edit.path, bytes)?.let { return it }
+        return StoreWrite(tables, clock, newId, gate).commit(item, edit.path, bytes, origin, privacy)
     }
 
     // A new approved revision of [item], or of a new item at [path], by the store's one commit and its rule of privacy.

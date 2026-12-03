@@ -13,14 +13,11 @@ import dev.kestrel.commands.text.Normalizer
 import dev.kestrel.customization.format.Layout
 import dev.kestrel.customization.format.Limits
 import dev.kestrel.customization.format.PathCheck
-import dev.kestrel.customization.format.TextFile
-import dev.kestrel.customization.format.TextRead
 import dev.kestrel.customization.gate.GateResult
 import dev.kestrel.customization.gate.WriteGate
 import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.customization.store.Decoded
 import dev.kestrel.customization.store.Item
-import dev.kestrel.customization.store.ItemKind
 import dev.kestrel.customization.store.ItemState
 import dev.kestrel.customization.store.Origin
 import dev.kestrel.customization.store.Privacy
@@ -52,9 +49,11 @@ class MemoryWriter(private val store: CustomizationStore, private val gate: Writ
         MemoryWrite.Done(ready.path)
     }
 
-    // An entry of an item's approved revision: its item, the entry, its index (the line's in a file's text, the fact's in a
-    // facts item), and the item's text or facts.
-    private class Found(val item: Item, val entry: MemoryEntry, val index: Int, val text: String?, val facts: List<StoredFact>?) {
+    // An entry of an active item's approved revision, as [MemoryFiles] read it: its item, that revision (the file's text or
+    // the facts item's facts) and the entry by its index.
+    private class Found(val item: Item, val memory: MemoryRevision, val at: IndexedEntry) {
+        val entry: MemoryEntry get() = at.entry
+        val index: Int get() = at.index
         val spot: MemorySpot get() = MemorySpot(item.path, index, requireNotNull(item.approved))
     }
 
@@ -98,8 +97,8 @@ class MemoryWriter(private val store: CustomizationStore, private val gate: Writ
     // The owner's edit of a question (review): at the question's spot while its item is unchanged, else added to its file.
     private fun edited(read: Decoded, change: MemoryChange.Edited, entry: MemoryEntry): MemoryCheck {
         val spot = change.spot ?: return if (Layout.check(change.path) is PathCheck.Memory) added(read, change, change.path, entry) else refused(MemoryRefusal.BAD_FILE)
-        val item = read.activeAt(spot.path)?.takeIf { it.approved == spot.base } ?: return refused(MemoryRefusal.CHANGED)
-        val found = entries(read, item).firstOrNull { it.index == spot.index } ?: return refused(MemoryRefusal.CHANGED)
+        val found = entries(read).firstOrNull { it.item.path == spot.path && it.item.approved == spot.base && it.index == spot.index }
+            ?: return refused(MemoryRefusal.CHANGED)
         return if (found.entry == entry) refused(MemoryRefusal.SAME) else replaced(change, found, entry)
     }
 
@@ -148,25 +147,26 @@ class MemoryWriter(private val store: CustomizationStore, private val gate: Writ
     // [entry] added as the last line of the memory file at [path], a new file when there is none.
     private fun added(read: Decoded, change: MemoryChange, path: String, entry: MemoryEntry): MemoryCheck {
         val item = read.activeAt(path)
-        val text = item?.let { textOf(read, it) ?: return refused(MemoryRefusal.FILE_NOT_USED) }
+        val text = item?.let { MemoryFiles.active(read).firstOrNull { it.item.id == item.id }?.memory?.text ?: return refused(MemoryRefusal.FILE_NOT_USED) }
         val bytes = MemoryFormat.added(text, EntryText.line(entry)).encodeToByteArray()
-        if (bytes.size > Limits.FILE) return refused(MemoryRefusal.FILE_FULL)
+        if (bytes.size > Limits.forPath(path)) return refused(MemoryRefusal.FILE_FULL)
         return MemoryCheck.Ready(change, MemoryEffect.Add, path, EntryText.written(entry), item?.id, item?.approved, bytes)
     }
 
     private fun replaced(change: MemoryChange, found: Found, entry: MemoryEntry): MemoryCheck {
+        val facts = found.memory.facts
         val bytes = when {
-            found.facts != null -> {
+            facts != null -> {
                 val kind = when (entry) {
                     is MemoryEntry.Alias -> FactWord.ALIAS
                     is MemoryEntry.Fact -> FactWord.FACT
                     is MemoryEntry.Note -> return refused(MemoryRefusal.STRUCTURED)
                 }
-                val old = found.facts[found.index]
-                FactsFormat.write(found.facts.toMutableList().also { it[found.index] = StoredFact(requireNotNull(entry.key), valueOf(entry), kind, old.created) })
+                val old = facts[found.index]
+                FactsFormat.write(facts.toMutableList().also { it[found.index] = StoredFact(requireNotNull(entry.key), valueOf(entry), kind, old.created) })
             }
-            else -> MemoryFormat.replaced(requireNotNull(found.text), found.index, EntryText.line(entry)).encodeToByteArray().also {
-                if (it.size > Limits.FILE) return refused(MemoryRefusal.FILE_FULL)
+            else -> MemoryFormat.replaced(requireNotNull(found.memory.text), found.index, EntryText.line(entry)).encodeToByteArray().also {
+                if (it.size > Limits.forPath(found.item.path)) return refused(MemoryRefusal.FILE_FULL)
             }
         }
         return MemoryCheck.Ready(
@@ -176,10 +176,11 @@ class MemoryWriter(private val store: CustomizationStore, private val gate: Writ
     }
 
     private fun removed(change: MemoryChange, found: Found): MemoryCheck {
-        val bytes = if (found.facts != null) {
-            FactsFormat.write(found.facts.filterIndexed { index, _ -> index != found.index })
+        val facts = found.memory.facts
+        val bytes = if (facts != null) {
+            FactsFormat.write(facts.filterIndexed { index, _ -> index != found.index })
         } else {
-            MemoryFormat.removed(requireNotNull(found.text), found.index).encodeToByteArray()
+            MemoryFormat.removed(requireNotNull(found.memory.text), found.index).encodeToByteArray()
         }
         return MemoryCheck.Ready(
             change, MemoryEffect.Remove(found.spot), found.item.path, EntryText.written(found.entry), found.item.id, found.item.approved, bytes,
@@ -192,31 +193,14 @@ class MemoryWriter(private val store: CustomizationStore, private val gate: Writ
         val wanted = text.trim().removePrefix("- ").trim()
         val written = if (keyOnly) null else (EntryText.parse(wanted) as? EntryParse.Entry)?.entry?.let(EntryText::written)
         val key = Normalizer.normalize(wanted)
-        val items = read.active().filter { (it.kind == ItemKind.FACTS || it.kind == ItemKind.MEMORY) && (path == null || it.path == path) }
-            .sortedWith(compareBy<Item> { it.kind != ItemKind.FACTS }.thenBy { it.path })
-        return items.asSequence().flatMap { entries(read, it) }.firstOrNull { found ->
+        return entries(read).filter { path == null || it.item.path == path }.firstOrNull { found ->
             (written != null && EntryText.written(found.entry) == written) || found.entry.key?.let(Normalizer::normalize) == key
         }
     }
 
-    // Every entry of [item]'s approved revision that Kestrel can read, by its index; none for a file that is "Not used".
-    private fun entries(read: Decoded, item: Item): List<Found> {
-        val revision = item.approved?.let(read::revision) ?: return emptyList()
-        if (item.kind == ItemKind.FACTS) {
-            val facts = (FactsFormat.read(revision.content) as? FactsRead.Used)?.facts ?: return emptyList()
-            return FactsFormat.entries(facts).mapIndexed { index, entry -> Found(item, entry, index, null, facts) }
-        }
-        val text = textOf(read, item) ?: return emptyList()
-        return MemoryFormat.entryLines(text).mapNotNull { line -> line.entry?.let { Found(item, it, line.index, text, null) } }
-    }
-
-    // A memory item's approved text, when Kestrel can use it; null for a file that is "Not used" or no text.
-    private fun textOf(read: Decoded, item: Item): String? {
-        val revision = item.approved?.let(read::revision) ?: return null
-        if (MemoryFormat.read(item.path, revision.content) !is MemoryRead.Used) return null
-        return (TextFile.read(revision.content) as? TextRead.Text)?.text
-    }
-
+    // Every entry of the active memory in the store's order, by [MemoryFiles]' one rule; none of a file that is "Not used".
+    private fun entries(read: Decoded): Sequence<Found> =
+        MemoryFiles.active(read).asSequence().flatMap { active -> active.memory.entries.map { Found(active.item, active.memory, it) } }
     private fun valueOf(entry: MemoryEntry): String = when (entry) {
         is MemoryEntry.Alias -> entry.value
         is MemoryEntry.Fact -> entry.value
