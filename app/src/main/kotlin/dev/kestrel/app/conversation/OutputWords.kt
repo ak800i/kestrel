@@ -3,6 +3,7 @@ package dev.kestrel.app.conversation
 import dev.kestrel.app.conversation.markdown.MarkdownBlocks
 import dev.kestrel.conversation.channel.ChannelOutput
 import dev.kestrel.conversation.channel.ChannelQuestion
+import dev.kestrel.conversation.channel.QuestionKind
 
 /**
  * The words of an output as the voice speaks them and the bar shows them: the model's Markdown without its marks, a link by
@@ -20,10 +21,12 @@ internal val ChannelOutput.words: String
 /**
  * A question by the same rule as an output's [words] (spec 22.2.5; plan 8B): its card's text, its choices and its spoken
  * form without the model's Markdown marks, so that no card and no speech shows or says them. Both channels ask every
- * question in this form.
+ * question in this form. A memory question ([QuestionKind.MEMORY]) is the exception: it is shown and spoken literally,
+ * because the owner's yes authorizes exactly the entry that Kestrel writes (D44; plan 8E), so a link's target, emphasis,
+ * backticks and escapes stay.
  */
 internal val ChannelQuestion.words: ChannelQuestion
-    get() = copy(text = plain(text), spoken = plain(spoken), choices = choices.map(::plain))
+    get() = if (kind == QuestionKind.MEMORY) this else copy(text = plain(text), spoken = plain(spoken), choices = choices.map(::plain))
 
 // The one rule of the channels' words.
 private fun plain(text: String): String = MarkdownBlocks.plain(text)

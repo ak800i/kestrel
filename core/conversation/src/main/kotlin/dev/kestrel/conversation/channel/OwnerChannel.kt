@@ -107,9 +107,10 @@ sealed interface ChannelOutput {
 /**
  * A question's kind, which chooses the card's buttons, the waits and the spoken answers that count (design 10.3 and 10.4
  * of sub-project 7). [DELETE_HISTORY] is "Delete the activity log, the network log and past conversations?", which only
- * "yes" answers (plan 7D).
+ * "yes" answers (plan 7D). [MEMORY] is a memory question (spec 22.5.5; plan 8E): yes or no by voice, and Yes, No and
+ * "Edit…" on the text channel, whose typed words are the owner's entry.
  */
-enum class QuestionKind { YES_NO, CONFIRM, FREE, PICK, SCREENSHOT, CONTINUE_GOAL, LIMIT, SWITCH, DELETE_HISTORY }
+enum class QuestionKind { YES_NO, CONFIRM, FREE, PICK, SCREENSHOT, CONTINUE_GOAL, LIMIT, SWITCH, DELETE_HISTORY, MEMORY }
 
 /**
  * A question to the owner: [number] names it, as "Reply…" does (design 12.2); [text] is the card's and the transcript's

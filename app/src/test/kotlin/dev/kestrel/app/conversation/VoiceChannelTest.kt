@@ -191,6 +191,17 @@ class VoiceChannelTest {
         asking.cancel()
     }
 
+    // D44 (review round 2): a memory question is spoken as it is written, never shortened by the Markdown rule.
+    @Test
+    fun aMemoryQuestionIsSpokenLiterally() = runTest {
+        val channel = channel()
+        val asking = async { channel.ask(ChannelQuestion(4, MEMORY_QUESTION, QuestionKind.MEMORY)) }
+        runCurrent()
+
+        assertEquals(listOf(Asked(4, MEMORY_QUESTION, QuestionKind.MEMORY, voice = true)), voice.asked)
+        asking.cancel()
+    }
+
     @Test
     fun aQuestionIsAskedWheneverAVoiceSessionOpensAndLetsTheBarGoOnceWithdrawn() = runTest {
         val channel = channel()
@@ -647,5 +658,8 @@ class VoiceChannelTest {
 
     private companion object {
         const val AUDIO_SETTLE_MILLIS = 500L
+
+        // A question whose Markdown reading would drop the link's target, the marks and the escapes.
+        const val MEMORY_QUESTION = "Remember this: 'homepage = [work](https://other.example/) **bold** `code` \\_x\\_'?"
     }
 }

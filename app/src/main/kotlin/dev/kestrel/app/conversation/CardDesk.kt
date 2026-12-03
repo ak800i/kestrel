@@ -257,10 +257,10 @@ internal class CardDesk(
 
     // The one entry for a tap on the card, the owner's or the debug hook's, with the screen source's status at the tap
     // ([at]). It stamps the tap that answers with its number among the inputs ([act]) as it reaches the desk: the owner's
-    // next number, or the one that the debug hook took for its press (plan 7F; plan 7G). "Reply…" answers nothing and
-    // takes none.
+    // next number, or the one that the debug hook took for its press (plan 7F; plan 7G). "Reply…" and "Edit…" answer
+    // nothing and take none.
     private fun tapped(key: Int, choice: CardChoice, at: ScreenStatus, act: () -> Long): TapEnd = when (choice) {
-        CardChoice.Reply -> {
+        CardChoice.Reply, CardChoice.Edit -> {
             replyOpened(key)
             TapEnd.ANSWERED
         }
@@ -340,7 +340,7 @@ internal class CardDesk(
     }
 
     private fun replyOpened(key: Int) {
-        val asked = synchronized(lock) { callers.filter { it.card.key == key && CardChoice.Reply in it.card.choices } }
+        val asked = synchronized(lock) { callers.filter { it.card.key == key && it.card.choices.any { choice -> choice.opensField } } }
         replied.value = key
         replyWait?.cancel()
         replyWait = scope.launch {

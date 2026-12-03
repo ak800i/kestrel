@@ -8,6 +8,7 @@
     <string name="card_continue">Continue</string>
     <string name="card_stop">Stop</string>
     <string name="card_reply">Reply…</string>
+    <string name="card_edit">Edit…</string>
     <string name="card_ask">Ask</string>
     <string name="card_dismiss">Dismiss</string>
     <string name="card_delete_digit">Delete digit</string>

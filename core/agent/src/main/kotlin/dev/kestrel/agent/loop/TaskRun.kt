@@ -198,6 +198,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     private val checklists = ChecklistSteps(this)
     private val searches = HistorySteps(this)
     private val skills = SkillSteps(this)
+    private val memories = MemorySteps(this)
 
     /** What the run says to the owner and asks him, whose questions share one count of interruptions (D2). */
     val talk = OwnerTalk(this)
@@ -573,8 +574,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         is AgentCall.Say -> dialogue.say(call)
         is AgentCall.Finish -> finish(call)
         is AgentCall.Fail -> throw Ended(EndReason.FAILED_BY_MODEL, detail = spoken(call.reason))
-        is AgentCall.Remember -> dialogue.remember(call)
-        is AgentCall.Forget -> dialogue.forget(call)
+        is AgentCall.Memory -> memories.step(call)
         is AgentCall.UpdateChecklist -> checklists.update(call, actedSteps + okDataSteps + ownerSteps)
         is AgentCall.SearchConversations -> searches.search(call)
         is AgentCall.Skill -> skills.step(call)
@@ -931,6 +931,13 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     /** Model text that Kestrel speaks (D24): placeholders as their kind's words, at most 600 characters. */
     fun spoken(text: String): String = vault.spoken(text).let { if (it.length > SPOKEN_LIMIT) it.take(SPOKEN_LIMIT - 1) + "…" else it }
 
+    /**
+     * Model text that Kestrel asks as a question that authorizes a write of the owner's memory (D44; plan 8E): placeholders as
+     * their kind's words, as [spoken] has them, and never shortened, because the owner's yes authorizes exactly what he
+     * heard or read; the writer bounds it by its entries' limit.
+     */
+    fun spokenWhole(text: String): String = vault.spoken(text)
+
     // --- The ledger and the report ---
 
     private suspend fun ledger(done: Done, outcome: Outcome?) {
@@ -1058,7 +1065,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         private const val OFFER_AT = 2
         private val WATCHED = setOf(Category.SENDING, Category.CALLS, Category.DELETING)
         private val UNRECORDED = setOf(
-            Tools.ASK_USER, Tools.SAY, Tools.FINISH, Tools.FAIL, Tools.REMEMBER, Tools.FORGET, Tools.LOOK_CLOSER, Tools.UPDATE_CHECKLIST,
+            Tools.ASK_USER, Tools.SAY, Tools.FINISH, Tools.FAIL, Tools.MEMORY, Tools.LOOK_CLOSER, Tools.UPDATE_CHECKLIST,
             Tools.SEARCH_CONVERSATIONS, Tools.SKILL,
         )
 

@@ -9,11 +9,14 @@ import dev.kestrel.conversation.model.ChannelAnswer
 
 /**
  * A choice on Kestrel's card (design 10.3 of sub-project 7): one of its buttons ([CardButton]), or a touch elsewhere
- * ([Elsewhere]), which is no button. [answer] is the answer that it gives ("Reply…" gives none, because it opens the field
- * for the owner's words).
+ * ([Elsewhere]), which is no button. [answer] is the answer that it gives ("Reply…" and "Edit…" give none, because they
+ * open the field for the owner's words, [opensField]).
  */
 internal sealed interface CardChoice {
     val answer: ChannelAnswer?
+
+    /** Whether the button opens the conversation's field for the owner's words, as "Reply…" and "Edit…" do (plan 8E). */
+    val opensField: Boolean get() = false
 
     data object Yes : CardWord {
         override val answer: ChannelAnswer = ChannelAnswer.Yes
@@ -48,6 +51,14 @@ internal sealed interface CardChoice {
     data object Reply : CardWord {
         override val answer: ChannelAnswer? = null
         override val label: Int = R.string.card_reply
+        override val opensField: Boolean get() = true
+    }
+
+    /** A memory question's "Edit…" (plan 8E): "Reply…" under its own word, whose typed entry Kestrel checks and asks about again. */
+    data object Edit : CardWord {
+        override val answer: ChannelAnswer? = null
+        override val label: Int = R.string.card_edit
+        override val opensField: Boolean get() = true
     }
 
     /** The "Ask Kestrel?" offer's Ask (design spec, section 22.7.2). */
@@ -135,6 +146,7 @@ internal data class OwnerCard(
             val picks = question.choices.take(OwnerPort.MAX_CHOICES).takeIf { question.kind == QuestionKind.PICK }.orEmpty()
             val choices = when (question.kind) {
                 QuestionKind.YES_NO, QuestionKind.SCREENSHOT -> listOf(CardChoice.Yes, CardChoice.No) + words
+                QuestionKind.MEMORY -> listOf(CardChoice.Yes, CardChoice.No) + listOfNotNull(CardChoice.Edit.takeIf { reply })
                 QuestionKind.CONFIRM -> listOf(CardChoice.Confirm, CardChoice.Cancel)
                 QuestionKind.PICK -> picks.indices.map { CardChoice.Pick(it + 1) } + CardChoice.Cancel
                 QuestionKind.FREE -> words + CardChoice.Cancel

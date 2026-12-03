@@ -8,6 +8,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -22,7 +23,7 @@ class ToolsTest {
                 "tap", "long_press", "type_text", "scroll", "swipe", "back", "home", "open_app", "open_url", "open_deep_link", "open_settings", "wait",
                 "look_closer", "find_contact", "find_media", "share_media", "list_events", "create_event", "set_alarm", "set_timer",
                 "list_notifications", "list_sms", "compose_sms", "list_calls", "get_location", "media_control", "navigate", "ask_user", "say",
-                "finish", "fail", "remember", "forget", "set_slider", "add_contact", "delete_contact", "update_checklist", "search_conversations",
+                "finish", "fail", "memory", "set_slider", "add_contact", "delete_contact", "update_checklist", "search_conversations",
                 "skill",
             ),
             Tools.ALL.map { it.name },
@@ -66,5 +67,22 @@ class ToolsTest {
         val golden = javaClass.getResourceAsStream("/golden/tools.jsonl")!!.bufferedReader().use { it.readText() }.trimEnd('\n')
 
         assertEquals(golden, json)
+    }
+
+    // Spec 22.5.5 and 11.4: memory takes remember's place, forget's goes, and every later tool keeps its order.
+    @Test
+    fun memoryTakesRemembersPlaceAndForgetIsGone() {
+        val names = Tools.ALL.map { it.name }
+
+        assertEquals(names.indexOf("fail") + 1, names.indexOf("memory"))
+        assertEquals(names.indexOf("memory") + 1, names.indexOf("set_slider"))
+        assertFalse("remember" in names || "forget" in names)
+    }
+
+    // Spec 22.5.5: memory's arguments, each action by its fixed word.
+    @Test
+    fun memorysArgumentsAndActions() {
+        assertEquals(setOf("action", "query", "entry", "replacement", "file"), Tools.argumentNames("memory"))
+        assertEquals(listOf("recall", "add", "change", "remove"), MemoryAction.entries.map { it.wire })
     }
 }

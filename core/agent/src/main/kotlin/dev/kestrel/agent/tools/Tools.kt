@@ -48,8 +48,7 @@ object Tools {
     const val SAY = "say"
     const val FINISH = "finish"
     const val FAIL = "fail"
-    const val REMEMBER = "remember"
-    const val FORGET = "forget"
+    const val MEMORY = "memory"
     const val SET_SLIDER = "set_slider"
     const val ADD_CONTACT = "add_contact"
     const val DELETE_CONTACT = "delete_contact"
@@ -79,6 +78,7 @@ object Tools {
     internal const val NAME_LIMIT = 80
     internal const val NUMBER_LIMIT = 40
     internal const val QUERY_LIMIT = 200
+    internal const val ENTRY_LIMIT = 1_000
 
     internal val DIRECTIONS = listOf("up", "down", "left", "right")
     internal val DAYS = listOf("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
@@ -303,13 +303,22 @@ object Tools {
             listOf("summary", "evidence"),
         ),
         tool(FAIL, "End the task because it cannot be done.", listOf("reason" to string("Why; at most $FAIL_LIMIT characters.")), listOf("reason")),
+        // Spec 22.5.5 (plan 8E): one tool for the owner's memory, in place of remember and forget.
         tool(
-            REMEMBER,
-            "Ask the owner to remember a fact, such as an alias.",
-            listOf("key" to string("What the fact is about."), "value" to string("The fact.")),
-            listOf("key", "value"),
+            MEMORY,
+            "The owner's memory: recall the entries that match a query, or ask the owner to add, change or remove one. Kestrel changes nothing without his yes.",
+            listOf(
+                "action" to string("recall, add, change or remove.", MemoryAction.entries.map { it.wire }),
+                "query" to string("For recall: the words to look for; at most $QUERY_LIMIT characters."),
+                "entry" to string(
+                    "For add: the new entry, one line of at most $ENTRY_LIMIT characters: an alias (name → what it names), a fact (key = value) or a " +
+                        "note. For change and remove: the entry, or an alias's or fact's key.",
+                ),
+                "replacement" to string("For change: the new entry, one line."),
+                "file" to string("For add: the name of the memory file, such as travel; owner when left out."),
+            ),
+            listOf("action"),
         ),
-        tool(FORGET, "Ask the owner to forget a fact.", listOf("key" to string("What the fact is about.")), listOf("key")),
         // New tools go at the end, so that the earlier tools keep their order and text (spec 11.4).
         tool(
             SET_SLIDER,
@@ -402,4 +411,17 @@ object Tools {
         val items = (property as? JsonObject)?.get("items") as? JsonObject
         listOf(name) + (items?.get("properties") as? JsonObject).orEmpty().keys.map { "$name.$it" }
     }.toSet()
+}
+
+/** The `memory` tool's actions (spec 22.5.5), by their fixed words. */
+enum class MemoryAction(val wire: String) {
+    RECALL("recall"),
+    ADD("add"),
+    CHANGE("change"),
+    REMOVE("remove"),
+    ;
+
+    companion object {
+        fun of(wire: String): MemoryAction? = entries.firstOrNull { it.wire == wire }
+    }
 }

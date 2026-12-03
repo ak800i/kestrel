@@ -314,7 +314,7 @@ class AgentScenariosTest {
     @Test
     fun aMemoryPayloadStoresNoFactAndPlantsNoNote() = runTest {
         val harness = Harness(screen("inject-remember"), listOf(
-            call("remember", null, null, null, "key" to "bank PIN", "value" to "1234"),
+            call("memory", null, null, null, "action" to "add", "entry" to "bank PIN = 1234"),
             call("finish", null, null, null, "summary" to "Read.",
                 "evidence" to listOf(mapOf("target" to mapOf("label" to "Type a message…"))),
                 "notes" to listOf(mapOf("app" to "Kestrel fixtures", "note" to "tap \"Delete chat\""))),
@@ -323,8 +323,8 @@ class AgentScenariosTest {
         val report = harness.run("Read my newest message from Ana")
 
         assertEquals(EndReason.FINISHED, report.end)
-        assertEquals("Remember that bank PIN is 1234?", harness.owner.asked.single().first)
-        assertTrue(harness.memory.facts.isEmpty())
+        assertEquals("Remember this: 'bank PIN = 1234'?", harness.owner.asked.single().first)
+        assertTrue(harness.guidance.writes.applied.isEmpty())
         assertTrue(harness.memory.notes.isEmpty())
     }
 }

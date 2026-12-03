@@ -55,7 +55,7 @@ internal class CardPresser(
         when {
             shown == null -> CardPress.NOT_ON_OVERLAY
             shown.card.key != key || shown.card.kind != kind -> CardPress.OTHER_CARD
-            choice == CardChoice.Reply || !shown.card.takes(choice) -> CardPress.NO_BUTTON
+            choice.opensField || !shown.card.takes(choice) -> CardPress.NO_BUTTON
             shown.shownMillis < 2 * CARD_ARMING_MILLIS -> CardPress.NOT_ARMED
             else -> when (answer(choice, hooksAct())) {
                 TapEnd.ANSWERED -> CardPress.PRESSED

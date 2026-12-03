@@ -37,6 +37,9 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+// A question whose Markdown reading would drop the link's target, the marks and the escapes.
+private const val MEMORY_QUESTION = "Remember this: 'homepage = [work](https://other.example/) **bold** `code` \\_x\\_'?"
+
 /** The conversation's text channel (design 10, 11 and 12.2 of sub-project 7). */
 @OptIn(ExperimentalCoroutinesApi::class)
 class TextChannelTest {
@@ -79,6 +82,18 @@ class TextChannelTest {
 
         assertEquals("Which account?", support.cards.single().text)
         assertEquals(listOf("Work", "Home"), support.cards.single().picks)
+        asking.cancel()
+    }
+
+    // D44 (review round 2): a memory question is shown literally, because the owner's yes authorizes exactly the entry
+    // that Kestrel writes: a link's target, emphasis, backticks and escapes stay on the card.
+    @Test
+    fun aMemoryQuestionReachesItsCardLiterally() = runTest {
+        val channel = channel()
+        val asking = async { channel.ask(ChannelQuestion(3, MEMORY_QUESTION, QuestionKind.MEMORY)) }
+        runCurrent()
+
+        assertEquals(MEMORY_QUESTION, support.cards.single().text)
         asking.cancel()
     }
 

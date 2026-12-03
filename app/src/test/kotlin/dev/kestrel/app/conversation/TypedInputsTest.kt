@@ -49,6 +49,13 @@ class TypedInputsTest {
         assertEquals(InputIntent.Stop, TypedInputs.read("cancel", asking(QuestionKind.FREE)))
     }
 
+    // Plan 8E: typed words in a memory question are the edited entry, and "yes" and "no" are the answers.
+    @Test
+    fun typedWordsInAMemoryQuestionAreTheEditedEntry() {
+        assertEquals(InputIntent.Answer(ChannelAnswer.Yes, question = 3), TypedInputs.read("Yes", asking(QuestionKind.MEMORY)))
+        assertEquals(InputIntent.Answer(ChannelAnswer.Text("mom → contact Mama"), question = 3), TypedInputs.read("mom → contact Mama", asking(QuestionKind.MEMORY)))
+    }
+
     @Test
     fun aConfirmationIsNeverAnsweredByTypedWords() {
         // A confirmation is always a button (design 10.3): the words reach it as a command, which counts as no.

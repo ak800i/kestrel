@@ -90,8 +90,14 @@ object GuidanceText {
      * of Kestrel's own (spec 22.5.4), and trailing lines that are blank or hold only spaces go, so that a body with nothing
      * in it (a file of front matter alone) is its header alone.
      */
-    fun file(path: String, text: String, kind: GuidanceKind = GuidanceKind.INSTRUCTIONS): String =
-        (listOf(header(path, kind)) + Normalizer.lines(text).dropLastWhile { it.isBlank() }.map { INDENT + it }).joinToString("\n")
+    fun file(path: String, text: String, kind: GuidanceKind = GuidanceKind.INSTRUCTIONS): String = under(header(path, kind), text)
+
+    /** [text] under Kestrel's own [header], each line indented, by the one rule of the owner's texts in a prompt (spec 22.5.4), as [file] has it. */
+    fun under(header: String, text: String): String =
+        (listOf(header) + Normalizer.lines(text).dropLastWhile { it.isBlank() }.map { INDENT + it }).joinToString("\n")
+
+    /** The header of a `memory` recall's matches (spec 22.5.5), which the system prompt's "The owner's memory" names. */
+    const val RECALL_HEADER = "The owner's memory, the entries that match:"
 
     fun tokens(text: String): Int = ScreenText.tokens(text)
 

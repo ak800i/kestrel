@@ -117,7 +117,8 @@ internal class VoiceChannel(
         offVoice.stop()
     }
 
-    // The card and speech take the question's words, without the model's Markdown marks (spec 22.2.5).
+    // The card and speech take the question's words, without the model's Markdown marks (spec 22.2.5), and a memory
+    // question's literally (plan 8E).
     override suspend fun ask(question: ChannelQuestion): CardAnswer = try {
         val asked = question.words
         when (asked.kind) {

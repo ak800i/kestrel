@@ -1,0 +1,70 @@
+package dev.kestrel.agent.loop
+
+import dev.kestrel.agent.guidance.GuidanceBudgets
+import dev.kestrel.agent.guidance.GuidanceText
+import dev.kestrel.agent.guidance.MemoryAuthor
+import dev.kestrel.agent.guidance.MemoryChange
+import dev.kestrel.agent.guidance.MemoryDialogue
+import dev.kestrel.agent.guidance.MemoryOutcome
+import dev.kestrel.agent.guidance.MemoryRecall
+import dev.kestrel.agent.guidance.MemoryTexts
+import dev.kestrel.agent.port.AnswerKind
+import dev.kestrel.agent.tools.AgentCall
+import dev.kestrel.safety.Redactor
+
+/**
+ * The `memory` tool (spec 22.5.5; D44; plan 8E). `recall` reads the command's pinned memory ([TaskRun.memory]), private
+ * entries included, and gives only its matches, as the owner's text under Kestrel's header, within the search's budget,
+ * redacted once as they enter. `add`, `change` and `remove` go through the context's [dev.kestrel.agent.guidance.MemoryWrites]:
+ * Kestrel's code checks the change first, and a change that it refuses asks the owner nothing; otherwise the owner is asked
+ * ([AnswerKind.MEMORY]: yes or no by voice; Yes, No and "Edit…" on the text channel, whose typed entry is checked and asked
+ * about again, at most [MemoryDialogue.MAX_EDITS] times: [MemoryDialogue], which Kestrel's own requests share), and only
+ * his yes writes, as Kestrel's own revision of what the question showed. The result says what happened, in [MemoryTexts]'
+ * words.
+ */
+internal class MemorySteps(private val run: TaskRun) {
+    suspend fun step(call: AgentCall.Memory): Done = when (call) {
+        is AgentCall.Memory.Recall -> recall(call)
+        is AgentCall.Memory.Add -> change(call, MemoryChange.Add(call.entry, call.file))
+        is AgentCall.Memory.Change -> change(call, MemoryChange.Change(call.entry, call.replacement))
+        is AgentCall.Memory.Remove -> change(call, MemoryChange.Remove(call.entry))
+    }
+
+    private fun recall(call: AgentCall.Memory.Recall): Done {
+        val matches = MemoryRecall.matches(run.memory.files, call.query)
+        val budget = GuidanceBudgets.of(run.ports.model.model).search
+        // The most matches whose text fits the budget, measured with a copy of the run's vault, so that what is left out
+        // never puts its secrets into the vault.
+        val shown = (matches.size downTo 1).firstOrNull { n ->
+            GuidanceText.tokens(Redacted.of(Redactor(run.redactor.vault.copy()), MemoryRecall.text(matches, n)).text) <= budget
+        } ?: 0
+        if (shown == 0) return done(call, MemoryRecall.NONE, progress = false, last = "memory recall → none")
+        val text = Redacted.of(run.redactor, MemoryRecall.text(matches, shown))
+        return Done(
+            call.tool,
+            result = "found $shown ${if (shown == 1) "entry" else "entries"} of the owner's memory.",
+            summary = "Step ${run.replies}: memory recall → $shown.",
+            last = "memory recall → $shown",
+            progress = true,
+            extra = text,
+        )
+    }
+
+    // Spec 22.5.5: the one dialogue of a memory change, through the owner's channel; a failure of the store is no write.
+    private suspend fun change(call: AgentCall.Memory, change: MemoryChange): Done {
+        val outcome = run.recalled<MemoryOutcome>(MemoryOutcome.Changed) {
+            MemoryDialogue.ask(run.ports.guidance.writes, change, MemoryAuthor.KESTREL) { question -> run.talk.ask(run.spokenWhole(question), AnswerKind.MEMORY) }
+        }
+        return when (outcome) {
+            is MemoryOutcome.Written -> done(call, MemoryTexts.written(outcome.write), progress = true)
+            MemoryOutcome.Declined -> done(call, MemoryTexts.DECLINED, progress = false)
+            MemoryOutcome.Changed -> done(call, MemoryTexts.CHANGED, progress = false)
+            is MemoryOutcome.Refused -> done(call, MemoryTexts.refused(outcome.reason), progress = false)
+        }
+    }
+
+    private fun done(call: AgentCall.Memory, words: String, progress: Boolean, last: String = "memory → ${words.removeSuffix(".")}"): Done =
+        Done(call.tool, result = words, summary = "Step ${run.replies}: $last.", last = last, progress = progress)
+
+    override fun toString(): String = "MemorySteps"
+}

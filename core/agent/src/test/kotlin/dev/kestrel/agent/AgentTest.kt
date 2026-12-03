@@ -1,6 +1,9 @@
 package dev.kestrel.agent
 
 import dev.kestrel.agent.goal.TraceEntry
+import dev.kestrel.agent.guidance.MemoryChange
+import dev.kestrel.agent.guidance.MemoryCheck
+import dev.kestrel.agent.guidance.MemoryRefusal
 import dev.kestrel.agent.loop.ScreenSteps
 import dev.kestrel.agent.loop.TaskRun
 import dev.kestrel.agent.loop.TaskText
@@ -597,7 +600,7 @@ class AgentTest {
         assertTrue(asked.lastRequestText().contains(TaskRun.RESUMED))
 
         val remembered = Harness(Screens.chats(), listOf(
-            call("remember", null, null, null, "key" to "gate code", "value" to "blue"),
+            call("memory", null, null, null, "action" to "add", "entry" to "gate code = blue"),
             call("fail", null, null, null, "reason" to "Stop."),
         ))
         remembered.owner.gates += listOf(Gate.GO, Gate.RESUMED)
@@ -837,23 +840,26 @@ class AgentTest {
     }
 
     @Test
-    fun rememberAndForgetAskTheOwnerFirst() = runTest {
+    fun memoryChangesAskTheOwnerFirst() = runTest {
         val harness = Harness(Screens.chats(), listOf(
-            call("remember", null, null, null, "key" to "gate code", "value" to "blue"),
-            call("forget", null, null, null, "key" to "parking"),
-            call("forget", null, null, null, "key" to "gate code"),
+            call("memory", null, null, null, "action" to "add", "entry" to "gate code = blue"),
+            call("memory", null, null, null, "action" to "remove", "entry" to "parking"),
+            call("memory", null, null, null, "action" to "remove", "entry" to "gate code"),
             call("fail", null, null, null, "reason" to "Stop."),
         ))
+        val ready = harness.guidance.writes.decide
+        harness.guidance.writes.decide = { change ->
+            if (change == MemoryChange.Remove("parking")) MemoryCheck.Refused(MemoryRefusal.NO_SUCH_ENTRY) else ready(change)
+        }
         harness.owner.answers += listOf(Answer.Yes, Answer.Yes)
 
         harness.run("Remember that the gate code is blue")
 
-        assertEquals(listOf("Remember that gate code is blue?", "Forget gate code?"), harness.owner.asked.map { it.first })
-        assertTrue(harness.memory.facts.isEmpty())
+        assertEquals(listOf("Remember this: 'gate code = blue'?", "Forget 'gate code'?"), harness.owner.asked.map { it.first })
+        assertEquals(2, harness.guidance.writes.applied.size)
         val results = harness.model.requests.last().messages.filterIsInstance<ChatMessage.ToolResult>().map { it.text }
-        assertTrue(results.any { it.startsWith("Step 1: remember → stored") || it.startsWith("Result (step 1): stored.") })
-        assertTrue(results.any { it.contains("no such fact") })
-        assertTrue(results.any { it.contains("deleted") })
+        assertEquals(2, results.count { it.contains("Changed with the owner's yes") })
+        assertTrue(results.any { it.contains("Not changed: the owner's memory holds no such entry.") })
     }
 
     // Plan 7A: one loop asks every question; the third interruption in a row counts as no answer and ends the row, so the
@@ -861,7 +867,7 @@ class AgentTest {
     @Test
     fun aQuestionInterruptedThreeTimesCountsAsNoAnswerAndTheNextStartsAfresh() = runTest {
         val harness = Harness(Screens.chats(), listOf(
-            call("remember", null, null, null, "key" to "gate code", "value" to "blue"),
+            call("memory", null, null, null, "action" to "add", "entry" to "gate code = blue"),
             call("ask_user", null, null, null, "question" to "Which chat?"),
             call("fail", null, null, null, "reason" to "Stop."),
         ))
@@ -870,7 +876,7 @@ class AgentTest {
         harness.run("Remember the gate code")
 
         assertEquals(5, harness.owner.asked.size)
-        assertTrue(harness.requestText(1).contains("Result (step 1): the owner said no."))
+        assertTrue(harness.requestText(1).contains("Result (step 1): Not changed: the owner said no."))
         assertTrue(harness.requestText(2).contains("The owner said: \"Ana's\""))
     }
 }

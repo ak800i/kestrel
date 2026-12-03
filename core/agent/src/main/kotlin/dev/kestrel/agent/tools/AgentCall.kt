@@ -219,16 +219,25 @@ sealed interface AgentCall {
         override fun toString(): String = "Fail(reason=${reason.length} chars)"
     }
 
-    data class Remember(val key: String, val value: String) : AgentCall {
-        override val tool: String get() = Tools.REMEMBER
+    /** The `memory` tool's call, one per action (spec 22.5.5; plan 8E). toString prints only lengths. */
+    sealed interface Memory : AgentCall {
+        override val tool: String get() = Tools.MEMORY
 
-        override fun toString(): String = "Remember(key=${key.length} chars, value=${value.length} chars)"
-    }
+        data class Recall(val query: String) : Memory {
+            override fun toString(): String = "Memory.Recall(query=${query.length} chars)"
+        }
 
-    data class Forget(val key: String) : AgentCall {
-        override val tool: String get() = Tools.FORGET
+        data class Add(val entry: String, val file: String) : Memory {
+            override fun toString(): String = "Memory.Add(entry=${entry.length} chars, file=${file.length} chars)"
+        }
 
-        override fun toString(): String = "Forget(key=${key.length} chars)"
+        data class Change(val entry: String, val replacement: String) : Memory {
+            override fun toString(): String = "Memory.Change(entry=${entry.length} chars, replacement=${replacement.length} chars)"
+        }
+
+        data class Remove(val entry: String) : Memory {
+            override fun toString(): String = "Memory.Remove(entry=${entry.length} chars)"
+        }
     }
 
     /** The checklist's [items] as they were read, before `ChecklistRules` checks the list (design 7.2 of sub-project 7). */

@@ -14,6 +14,14 @@ class OwnerCardTest {
     private fun card(kind: QuestionKind, reply: Boolean = true, picks: List<String> = emptyList()): OwnerCard =
         OwnerCard.of(ChannelQuestion(7, "Question?", kind, choices = picks), reply)
 
+    // Plan 8E: a memory question has Yes and No, and on the text channel "Edit…", which opens the field as "Reply…" does.
+    @Test
+    fun aMemoryQuestionHasYesNoAndEdit() {
+        assertEquals(listOf(CardChoice.Yes, CardChoice.No, CardChoice.Edit), card(QuestionKind.MEMORY).choices)
+        assertTrue(CardChoice.Edit.opensField && CardChoice.Reply.opensField && !CardChoice.Yes.opensField)
+        assertNull(CardChoice.Edit.answer)
+    }
+
     @Test
     fun eachKindHasItsButtonsAndOnlyTheKindsThatTakeWordsHaveReply() {
         assertEquals(listOf(CardChoice.Yes, CardChoice.No, CardChoice.Reply), card(QuestionKind.YES_NO).choices)

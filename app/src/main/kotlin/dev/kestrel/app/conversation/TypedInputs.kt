@@ -5,6 +5,7 @@ import dev.kestrel.app.orchestrator.Requests
 import dev.kestrel.app.orchestrator.VoiceAnswers
 import dev.kestrel.conversation.channel.QuestionKind
 import dev.kestrel.conversation.engine.ConversationView
+import dev.kestrel.conversation.model.ChannelAnswer
 import dev.kestrel.conversation.model.InputIntent
 
 /**
@@ -12,7 +13,7 @@ import dev.kestrel.conversation.model.InputIntent
  * plan 7D's typed reading (`Requests.typed`): only the exact name counts, Kestrel's own requests need no name, and the
  * requests that only the voice reads, such as "never mind", "turn off" and "forget it", stay the owner's words. "Stop" and
  * "cancel" always stop. While [view]'s question waits, the words answer it as the voice reads spoken words
- * (`VoiceAnswers`), and the answer names that question's number, so that it never answers a later one (plan 7D's
+ * (`VoiceAnswers`), a memory question's other words being the owner's edited entry (plan 8E), and the answer names that question's number, so that it never answers a later one (plan 7D's
  * `InputIntent.Answer(answer, question)`); the input's arrival on the text channel tells the conversation that the owner
  * answered on Kestrel's own screen, so the goal looks afresh (design 10.3; plan 7B's `AnswerQuestion`). A confirmation is
  * the exception, because only its card's buttons answer it (design 10.3), so the words reach it as a command, which counts
@@ -26,7 +27,10 @@ internal object TypedInputs {
         if (asking != null && asking != QuestionKind.CONFIRM) {
             // The words after the exact name, as the owner typed them.
             val words = (intent as? InputIntent.Command)?.text ?: text.trim()
-            VoiceAnswers.read(asking, words, named = false, request = Request.Other(words))?.let { return InputIntent.Answer(it, view.question) }
+            val answer = VoiceAnswers.read(asking, words, named = false, request = Request.Other(words))
+                // A memory question's other words are the owner's entry as he wants it, the card's "Edit…" (plan 8E).
+                ?: ChannelAnswer.Text(words).takeIf { asking == QuestionKind.MEMORY }
+            answer?.let { return InputIntent.Answer(it, view.question) }
         }
         return intent
     }

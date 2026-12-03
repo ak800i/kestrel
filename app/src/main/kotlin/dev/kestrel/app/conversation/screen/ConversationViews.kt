@@ -259,7 +259,7 @@ internal fun CardRow(card: OwnerCard, onReply: () -> Unit, actions: Conversation
                     for (choice in row) {
                         TextButton(onClick = {
                             if (armed) {
-                                if (choice == CardChoice.Reply) onReply()
+                                if (choice.opensField) onReply()
                                 actions.choose(card, choice)
                             }
                         }) { Text(labelOf(card, choice)) }

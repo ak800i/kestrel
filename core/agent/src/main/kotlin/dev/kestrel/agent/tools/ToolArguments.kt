@@ -6,6 +6,7 @@ import dev.kestrel.agent.goal.ChecklistDraft
 import dev.kestrel.agent.goal.ChecklistItem
 import dev.kestrel.agent.goal.ChecklistRules
 import dev.kestrel.agent.goal.ItemState
+import dev.kestrel.agent.guidance.MemoryChange
 import dev.kestrel.agent.observe.ObservationTable
 import dev.kestrel.agent.port.Direction
 import dev.kestrel.agent.port.MediaAction
@@ -197,11 +198,10 @@ object ToolArguments {
         Tools.SAY -> AgentCall.Say(r.string("text", Tools.SAY_LIMIT))
         Tools.FINISH -> AgentCall.Finish(r.string("summary", Tools.SUMMARY_LIMIT), evidence(r), r.optionalString("signature"), notes(r))
         Tools.FAIL -> AgentCall.Fail(r.string("reason", Tools.FAIL_LIMIT))
-        Tools.REMEMBER -> AgentCall.Remember(r.string("key"), r.string("value"))
+        Tools.MEMORY -> memory(r)
         Tools.SET_SLIDER -> AgentCall.SetSlider(r.target(slider = true), r.int("percent", 0..100), reason(r), category(r))
         Tools.ADD_CONTACT -> AgentCall.AddContact(r.string("name", Tools.NAME_LIMIT), number(r))
         Tools.DELETE_CONTACT -> AgentCall.DeleteContact(r.int("contact", 1..Tools.LIST_MAX))
-        Tools.FORGET -> AgentCall.Forget(r.string("key"))
         Tools.UPDATE_CHECKLIST -> AgentCall.UpdateChecklist(checklist(r))
         Tools.SEARCH_CONVERSATIONS -> search(r)
         Tools.SKILL -> skill(r)
@@ -209,6 +209,16 @@ object ToolArguments {
     }
 
     private fun reason(r: Reader): String = r.string("reason", Tools.REASON_LIMIT)
+
+    // Spec 22.5.5: each action with its own arguments, within their limits; an unknown action is an invalid choice.
+    private fun memory(r: Reader): AgentCall.Memory = when (r.choice("action", MEMORY_ACTIONS)) {
+        MemoryAction.RECALL -> AgentCall.Memory.Recall(r.string("query", Tools.QUERY_LIMIT))
+        MemoryAction.ADD -> AgentCall.Memory.Add(r.string("entry", Tools.ENTRY_LIMIT), r.optionalString("file", blank = false) ?: MemoryChange.OWNER_FILE)
+        MemoryAction.CHANGE -> AgentCall.Memory.Change(r.string("entry", Tools.ENTRY_LIMIT), r.string("replacement", Tools.ENTRY_LIMIT))
+        MemoryAction.REMOVE -> AgentCall.Memory.Remove(r.string("entry", Tools.ENTRY_LIMIT))
+    }
+
+    private val MEMORY_ACTIONS = MemoryAction.entries.associateBy { it.wire }
 
     /** add_contact's number: digits with a leading `+`, spaces, dashes and brackets, 3 to 20 digits (design D19 of sub-project 6). */
     private fun number(r: Reader): String {
