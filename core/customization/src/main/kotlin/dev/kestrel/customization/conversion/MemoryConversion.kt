@@ -1,0 +1,198 @@
+package dev.kestrel.customization.conversion
+
+import dev.kestrel.agent.memory.RoutePath
+import dev.kestrel.customization.format.InstructionsFormat
+import dev.kestrel.customization.format.InstructionsRead
+import dev.kestrel.customization.format.Layout
+import dev.kestrel.customization.format.TextFile
+import dev.kestrel.customization.format.TextRead
+import dev.kestrel.customization.gate.WriteGate
+import dev.kestrel.customization.memory.FactWord
+import dev.kestrel.customization.memory.FactsFormat
+import dev.kestrel.customization.memory.StoredFact
+import dev.kestrel.customization.routes.RouteLines
+import dev.kestrel.customization.store.ConvertedNote
+import dev.kestrel.customization.store.CustomizationRows
+import dev.kestrel.customization.store.EntryRows
+import dev.kestrel.customization.store.EntryUsage
+import dev.kestrel.customization.store.Ids
+import dev.kestrel.customization.store.Item
+import dev.kestrel.customization.store.Origin
+import dev.kestrel.customization.store.Privacy
+import dev.kestrel.customization.store.Provenance
+import dev.kestrel.customization.store.RowCodec
+import dev.kestrel.customization.store.StoreWrite
+import dev.kestrel.customization.store.UsageIds
+import dev.kestrel.customization.store.UsageRow
+
+/**
+ * The conversion of 1.1.0's memory in one context (spec 22.5.6; D45; plan 8E), one transaction per domain, each with its
+ * marker, so that a crash leaves the old state or the new one and a second run does nothing, also after "Delete all
+ * customizations", whose deletion leaves the markers in the settings. It reads strictly and loses nothing: a domain whose
+ * key or markers cannot be read is left as it is, and reported; every fact and every note is kept whole.
+ *
+ * - **Facts and aliases** become one private structured `facts` item at [Layout.CONVERTED_FACTS], every fact as it was,
+ *   with no limit on their number or length.
+ * - **Route notes**: the active notes (two verified proposals) of each route that is a path of the fixed verbs become one
+ *   line under "Routes" of `instructions/apps/<package>.instructions.md`, a new one or the owner's, whose revision of the
+ *   conversion is private; a route that the owner's file holds joins his line. The line's usage keeps every note whole
+ *   and their sums as its proposals and failed runs. Every other note waits as a first proposal with its counts, and so do
+ *   the routes of an app whose file Kestrel cannot use, so that no note that 1.1.0 kept out of every prompt enters one.
+ */
+class MemoryConversion(
+    private val rows: CustomizationRows,
+    private val clock: () -> Long,
+    private val newId: () -> String = Ids::random,
+    private val gate: WriteGate = WriteGate(),
+) {
+    /** Converts each domain that is not converted yet and whose old state can be read. */
+    suspend fun run(): ConversionReport {
+        val outcomes = listOf(facts(), routeNotes())
+        return ConversionReport(
+            outcomes.filterIsInstance<Outcome.Done>().map { it.domain },
+            outcomes.filterIsInstance<Outcome.Unreadable>().map { it.domain },
+        )
+    }
+
+    private sealed interface Outcome {
+        class Done(val domain: ConvertedDomain) : Outcome
+
+        data object Skipped : Outcome
+
+        class Unreadable(val domain: String) : Outcome
+    }
+
+    private suspend fun facts(): Outcome = rows.converting { tables, legacy ->
+        val markers = markers(legacy) ?: return@converting Outcome.Unreadable(Domains.FACTS)
+        if (markers.any { it.domain == Domains.FACTS }) return@converting Outcome.Skipped
+        val facts = when (val read = legacy.facts()) {
+            LegacyRead.Unreadable -> return@converting Outcome.Unreadable(Domains.FACTS)
+            LegacyRead.Absent -> emptyList()
+            is LegacyRead.Value -> read.value
+        }
+        if (facts.isNotEmpty()) {
+            val write = StoreWrite(tables, clock, newId, gate)
+            val stored = facts.map { StoredFact(it.key, it.value, if (it.kind == LegacyFactKind.ALIAS) FactWord.ALIAS else FactWord.FACT, it.created) }
+            write.commit(null, free(write), FactsFormat.write(stored), Origin.Conversion(Domains.FACTS), Privacy.PRIVATE)
+        }
+        val domain = ConvertedDomain(
+            Domains.FACTS,
+            mapOf(ConversionCounts.FACTS to facts.count { it.kind == LegacyFactKind.FACT }, ConversionCounts.ALIASES to facts.count { it.kind == LegacyFactKind.ALIAS }),
+        )
+        legacy.deleteFacts()
+        legacy.markConverted(domain)
+        Outcome.Done(domain)
+    }
+
+    private suspend fun routeNotes(): Outcome = rows.converting { tables, legacy ->
+        val markers = markers(legacy) ?: return@converting Outcome.Unreadable(Domains.ROUTE_NOTES)
+        if (markers.any { it.domain == Domains.ROUTE_NOTES }) return@converting Outcome.Skipped
+        val byApp = when (val read = legacy.routeNotes()) {
+            LegacyRead.Unreadable -> return@converting Outcome.Unreadable(Domains.ROUTE_NOTES)
+            LegacyRead.Absent -> emptyMap()
+            is LegacyRead.Value -> read.value
+        }
+        val write = StoreWrite(tables, clock, newId, gate)
+        val waiting = mutableListOf<RowCodec.RouteProposal>()
+        var notes = 0
+        var lines = 0
+        var merged = 0
+        var apps = 0
+        var unusable = 0
+        for ((packageName, stored) in byApp.toSortedMap()) {
+            notes += stored.size
+            val ordered = stored.sortedBy { it.created }
+            val routes = ordered.map { note -> RoutePath.parse(note.path)?.let(RoutePath::format) }
+            val active = ordered.indices.filter { ordered[it].proposals >= 2 && routes[it] != null }
+            ordered.indices.filter { it !in active }.forEach { waiting += proposal(packageName, routes[it] ?: ordered[it].path, ordered[it]) }
+            if (active.isEmpty()) continue
+            val groups = active.groupBy({ routes[it]!! }, { ordered[it] })
+            val path = RouteLines.path(packageName)
+            val item = write.read.activeAt(path)
+            val text = item?.let { usableText(write, it) }
+            if (item != null && text == null) {
+                // An owner's file that Kestrel cannot use takes no line: its routes wait whole, and the file stays as it is.
+                unusable++
+                groups.forEach { (route, group) -> group.forEach { waiting += proposal(packageName, route, it) } }
+                continue
+            }
+            var next = text
+            val added = mutableListOf<Pair<String, List<LegacyRouteNote>>>()
+            val joined = mutableListOf<Pair<String, List<LegacyRouteNote>>>()
+            for ((route, group) in groups) {
+                val existing = next?.let { RouteLines.lineOf(it, route) }
+                if (existing != null) {
+                    joined += existing to group
+                    continue
+                }
+                val newest = group.maxBy { it.created }
+                val line = RouteLines.line(route, newest.version, newest.language)
+                next = RouteLines.withRoute(next, packageName, line)
+                added += line to group
+            }
+            // Spec 22.5.6: the file holds the owner's memory now, so it is private, also when every route joined a line of his.
+            val done = write.commit(item, path, requireNotNull(next).encodeToByteArray(), Origin.Conversion(Domains.ROUTE_NOTES), Privacy.PRIVATE)
+            added.forEach { (line, group) -> keep(write, done.item, line, Provenance.LEARNED, group) }
+            joined.forEach { (line, group) -> keep(write, done.item, line, Provenance.OWNER, group) }
+            lines += added.size
+            merged += joined.size
+            apps++
+        }
+        if (waiting.isNotEmpty()) {
+            val earlier = tables.usage(UsageIds.ROUTE_PROPOSALS)?.payload?.let(RowCodec::proposals)?.proposals.orEmpty()
+            tables.putUsage(UsageRow(UsageIds.ROUTE_PROPOSALS, RowCodec.proposalsPayload(RowCodec.RouteProposals(earlier + waiting))))
+        }
+        val domain = ConvertedDomain(
+            Domains.ROUTE_NOTES,
+            mapOf(
+                ConversionCounts.NOTES to notes, ConversionCounts.LINES to lines, ConversionCounts.MERGED to merged,
+                ConversionCounts.WAITING to waiting.size, ConversionCounts.APPS to apps, ConversionCounts.UNUSABLE to unusable,
+            ),
+        )
+        legacy.deleteRouteNotes()
+        legacy.markConverted(domain)
+        Outcome.Done(domain)
+    }
+
+    // The markers, or null when they cannot be read: then no domain can tell whether it was converted, and none converts.
+    private fun markers(legacy: LegacyMemory): List<ConvertedDomain>? = when (val read = legacy.converted()) {
+        LegacyRead.Unreadable -> null
+        LegacyRead.Absent -> emptyList()
+        is LegacyRead.Value -> read.value
+    }
+
+    // The text of the owner's app file when Kestrel can use it: text, and an instructions file that it reads.
+    private fun usableText(write: StoreWrite, item: Item): String? {
+        val revision = write.approvedOf(item) ?: return null
+        if (InstructionsFormat.read(item.path, revision.content) !is InstructionsRead.Used) return null
+        return (TextFile.read(revision.content) as? TextRead.Text)?.text
+    }
+
+    // A note that waits as a first proposal, whole: its route (or its text, when it is no route), counts, version and language.
+    private fun proposal(packageName: String, path: String, note: LegacyRouteNote) =
+        RowCodec.RouteProposal(packageName, packageName, path, note.version, note.language, note.created, note.proposals, note.strikes)
+
+    // The usage of [line] of item [item], which takes the [group]'s notes whole: added to the row that the line has already
+    // (a line that a suggestion added), or a new row of [provenance].
+    private fun keep(write: StoreWrite, item: String, line: String, provenance: Provenance, group: List<LegacyRouteNote>) {
+        val fingerprint = EntryRows.lineFingerprint(line)
+        val notes = group.map { ConvertedNote(it.version, it.language, it.proposals, it.strikes, it.created) }
+        val earlier = EntryRows.of(write.tables).entries.firstOrNull { (_, usage) -> usage.item == item && usage.line == fingerprint }
+        val usage = EntryUsage(
+            item, fingerprint, earlier?.value?.provenance ?: provenance,
+            (earlier?.value?.proposals ?: 0) + group.sumOf { it.proposals },
+            (earlier?.value?.failedRuns ?: 0) + group.sumOf { it.strikes },
+            earlier?.value?.converted.orEmpty() + notes,
+        )
+        EntryRows.put(write.tables, earlier?.key ?: write.newId(), usage)
+    }
+
+    // The conversion's facts item's path, or the first of converted-2.facts, converted-3.facts, … that no active item has.
+    private fun free(write: StoreWrite): String {
+        if (write.read.activeAt(Layout.CONVERTED_FACTS) == null) return Layout.CONVERTED_FACTS
+        val stem = Layout.CONVERTED_FACTS.removeSuffix(Layout.FACTS_SUFFIX)
+        return generateSequence(2) { it + 1 }.map { "$stem-$it${Layout.FACTS_SUFFIX}" }.first { write.read.activeAt(it) == null }
+    }
+
+    override fun toString(): String = "MemoryConversion"
+}

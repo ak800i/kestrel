@@ -16,7 +16,6 @@ import dev.kestrel.privacy.settings.SettingKey
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.Json
 import org.apache.commons.compress.utils.SeekableInMemoryByteChannel
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -51,6 +50,9 @@ import java.io.File
  *   the owner's scan; `removed=<entries> left=<tokens>`. The series calls it at its start and its end, also after a failure.
  * - `do=routine-match --es text <request> [--es session s]`: whether the request matches a routine of the owner's
  *   memory, or with a session of the session's; `match=yes|no`.
+ * - `do=conversion-state [--es session s]`: the conversion's markers, what it read, what the store holds and what the old
+ *   keys still hold, by counts, read strictly (plan 8E); it changes nothing ([OwnerDiagnostics]). Task 11 of plan 8E adds
+ *   the session's form; `converted=<domains|none|unreadable> read=<8 counts> store=<4 counts> legacy=<facts,aliases,notes>`.
  * Plan 8D, the session's disposable folder ([SessionFolder]), each with `--es session s`, unless it says otherwise:
  * - `do=folder-pick`: records the pick's request at `Documents/KestrelEval/<session>`, which the series made, and answers
  *   `picking=yes request=<request> generation=<16 hex>`; adb's shell then starts [PickerActivity] with `--es request` and
@@ -89,6 +91,7 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
             Eval.OWNER_LEASE -> "renewed=${if (OwnerCanaries.renew(RequestScans.owner, token(extras), System.currentTimeMillis())) "yes" else "no"}"
             Eval.CLEAR_CANARIES -> "removed=${OwnerCanaries.clear(graph.memory, RequestScans.owner)} left=${ownersCanaries()}"
             Eval.ROUTINE_MATCH -> routineMatch(extras)
+            Eval.CONVERSION_STATE -> OwnerDiagnostics.conversionState(graph.customizations, graph.settings)
             Eval.FOLDER_PICK -> folder(session(extras)).pick().let { "picking=yes request=${it.request} generation=${it.generation}" }
             Eval.FOLDER_STATE -> folder(session(extras)).let { CustomizationHookAnswers.folderState(it.pickState(), it.sync.state()) }
             Eval.SYNC -> folder(session(extras)).sync.sync().let { "state=${CustomizationHookAnswers.word(it.state)} staged=${it.staged} written=${it.written} failed=${it.failed} left=${it.left}" }
@@ -157,12 +160,8 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
             "folder=${folderPart?.let(CustomizationHookAnswers::hash) ?: "incomplete"}"
     }
 
-    // A setting's stored form, by its name; the keys are of different types, so each is read through its own serializer.
-    private suspend fun encoded(key: SettingKey<*>): String {
-        @Suppress("UNCHECKED_CAST")
-        val typed = key as SettingKey<Any?>
-        return typed.name + "=" + Json.encodeToString(typed.serializer, graph.settings.get(typed))
-    }
+    // A setting's stored form, by its name, read strictly, so that owner-check never deletes a damaged key's row (plan 8E).
+    private suspend fun encoded(key: SettingKey<*>): String = OwnerDiagnostics.encoded(graph.settings, key)
 
     private fun canaries(text: String?): String {
         val values = text.orEmpty().split('|').map { it.trim() }.filter { it.isNotEmpty() }
@@ -293,6 +292,7 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
         OWNER_LEASE("owner-lease"),
         CLEAR_CANARIES("clear-canaries"),
         ROUTINE_MATCH("routine-match"),
+        CONVERSION_STATE("conversion-state"),
         FOLDER_PICK("folder-pick"),
         FOLDER_STATE("folder-state"),
         SYNC("sync"),

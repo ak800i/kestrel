@@ -27,4 +27,16 @@ interface SettingsDao {
 
     @Query("DELETE FROM settings WHERE name = :name")
     suspend fun delete(name: String): Int
+
+    /** [get] inside a transaction of the database, which blocks (plan 8E). */
+    @Query("SELECT * FROM settings WHERE name = :name")
+    fun getNow(name: String): SettingRow?
+
+    /** [put] inside a transaction of the database, which blocks (plan 8E). */
+    @Upsert
+    fun putNow(row: SettingRow)
+
+    /** [delete] inside a transaction of the database, which blocks (plan 8E). */
+    @Query("DELETE FROM settings WHERE name = :name")
+    fun deleteNow(name: String): Int
 }

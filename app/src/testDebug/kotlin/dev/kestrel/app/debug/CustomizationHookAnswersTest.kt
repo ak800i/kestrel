@@ -8,11 +8,16 @@ import dev.kestrel.app.agent.MemoryEntries
 import dev.kestrel.app.agent.MemorySettings
 import dev.kestrel.app.agent.SettingsMemoryStore
 import dev.kestrel.app.customization.RoundOverrides
+import dev.kestrel.customization.conversion.ConvertedDomain
+import dev.kestrel.customization.conversion.LegacyFact
+import dev.kestrel.customization.conversion.LegacyFactKind
+import dev.kestrel.customization.conversion.StoreCounts
 import dev.kestrel.customization.folder.FolderState
 import dev.kestrel.customization.store.StagedFile
 import dev.kestrel.customization.transfer.ImportRead
 import dev.kestrel.customization.transfer.LeftOut
 import dev.kestrel.customization.transfer.LeftOutReason
+import dev.kestrel.privacy.settings.StoredSetting
 import dev.kestrel.providers.chat.AssistantPart
 import dev.kestrel.providers.chat.ChatMessage
 import dev.kestrel.providers.chat.ChatRequest
@@ -302,6 +307,40 @@ class CustomizationHookAnswersTest {
 
     private fun memoryWith(entries: MemoryEntries): SettingsMemoryStore = runBlocking {
         SettingsMemoryStore(MemorySettings.store(), { _, _ -> false }, { _, _ -> }).also { memory -> memory.changeEntries { entries to Unit } }
+    }
+
+    // Plan 8E: the conversion's state is counts and fixed words only; the old keys are counted by kind, or named unreadable.
+    @Test
+    fun theConversionsStateIsCountsOnly() {
+        val answer = CustomizationHookAnswers.conversionState(
+            StoredSetting.Value(
+                listOf(
+                    ConvertedDomain("facts", mapOf("facts" to 2, "aliases" to 1)),
+                    ConvertedDomain("route-notes", mapOf("notes" to 5, "lines" to 3, "merged" to 0, "waiting" to 1, "apps" to 2, "unusable" to 0)),
+                ),
+            ),
+            StoreCounts(3, 4, 1, 3),
+            LegacyCounts(StoredSetting.Absent, StoredSetting.Absent),
+        )
+
+        assertEquals("converted=facts,route-notes read=2,1,5,3,0,1,2,0 store=3,4,1,3 legacy=0,0,0", answer)
+        assertEquals(
+            "converted=none read=0,0,0,0,0,0,0,0 store=0,0,0,0 legacy=3,1,unreadable",
+            CustomizationHookAnswers.conversionState(
+                StoredSetting.Absent, StoreCounts(0, 0, 0, 0),
+                LegacyCounts(
+                    StoredSetting.Value(listOf(LegacyFact("a", "b"), LegacyFact("c", "d"), LegacyFact("e", "f"), LegacyFact("g", "h", LegacyFactKind.ALIAS))),
+                    StoredSetting.Unreadable(StoredSetting.Reason.AUTHENTICATION),
+                ),
+            ),
+        )
+        // A marker that fails its check is named apart from an absent one (review round 2), never read as "none".
+        assertEquals(
+            "converted=unreadable read=0,0,0,0,0,0,0,0 store=0,0,0,0 legacy=0,0,0",
+            CustomizationHookAnswers.conversionState(
+                StoredSetting.Unreadable(StoredSetting.Reason.FORMAT), StoreCounts(0, 0, 0, 0), LegacyCounts(StoredSetting.Absent, StoredSetting.Absent),
+            ),
+        )
     }
 
     private companion object {

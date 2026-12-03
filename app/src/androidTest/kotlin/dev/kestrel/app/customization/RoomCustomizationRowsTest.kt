@@ -9,9 +9,11 @@ import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.customization.store.OwnEdit
 import dev.kestrel.customization.store.StagedFile
 import dev.kestrel.privacy.PrivacyStore
+import dev.kestrel.privacy.crypto.AesGcmFieldCipher
 import dev.kestrel.privacy.crypto.KeystoreErasableKey
 import dev.kestrel.privacy.customizations.CustomizationArchiveStore
 import dev.kestrel.privacy.db.KestrelDatabase
+import dev.kestrel.privacy.settings.SettingsStore
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -29,14 +31,16 @@ import java.security.KeyStore
 class RoomCustomizationRowsTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private val alias = "kestrel.test.customizations.${System.nanoTime()}"
+    private val settingsAlias = "$alias.settings"
     private val database = Room.inMemoryDatabaseBuilder(context, KestrelDatabase::class.java).build()
-    private val archive = CustomizationArchiveStore(database.customizationDao(), PrivacyStore.transactionsOf(database), KeystoreErasableKey.of(alias))
+    private val archive = CustomizationArchiveStore(database.customizationDao(), PrivacyStore.transactionsOf(database), KeystoreErasableKey.of(alias), SettingsStore(database.settingsDao(), AesGcmFieldCipher { KeystoreErasableKey.of(settingsAlias).get() }))
     private val store = CustomizationStore(CustomizationContext.Owner, RoomCustomizationRows(archive), System::currentTimeMillis)
 
     @After
     fun cleanUp() {
         database.close()
         KeystoreErasableKey.of(alias).erase()
+        KeystoreErasableKey.of(settingsAlias).erase()
     }
 
     private fun ByteArray.holds(text: String) = decodeToString(throwOnInvalidSequence = false).contains(text)

@@ -135,6 +135,7 @@ import dev.kestrel.conversation.model.ConversationSettings
 import dev.kestrel.conversation.store.ArchiveNote
 import dev.kestrel.conversation.store.ArchivedConversationStore
 import dev.kestrel.conversation.store.Retention
+import dev.kestrel.customization.conversion.ConvertedDomain
 import dev.kestrel.customization.folder.FolderChoice
 import dev.kestrel.customization.folder.FolderOwnership
 import dev.kestrel.customization.folder.FolderSync
@@ -266,6 +267,12 @@ object SettingKeys {
 
     /** The names of the contacts that the last tasks found, for the boost words (design D32 item 44 of sub-project 5). */
     val FOUND_CONTACTS = SettingKey("found-contacts", ListSerializer(String.serializer()), emptyList())
+
+    /**
+     * The conversion's markers per domain (spec 22.3.2 and 22.5.6; plan 8E): each converted domain by its fixed word with
+     * the counts that it read. An operational setting, which "Delete all customizations" keeps.
+     */
+    val CUSTOMIZATION_CONVERTED = SettingKey("customization-converted", ListSerializer(ConvertedDomain.serializer()), emptyList())
 
     /** The owner's folder: its grant, state and backoff (spec 22.3.2, `CUSTOMIZATION_FOLDER`; plan 8D). */
     val CUSTOMIZATION_FOLDER = SettingsFolderStore.FOLDER

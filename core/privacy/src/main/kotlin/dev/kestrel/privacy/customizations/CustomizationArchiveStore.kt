@@ -8,6 +8,8 @@ import dev.kestrel.privacy.db.CustomizationDao
 import dev.kestrel.privacy.db.CustomizationItemRow
 import dev.kestrel.privacy.db.CustomizationRevisionRow
 import dev.kestrel.privacy.db.CustomizationUsageRow
+import dev.kestrel.privacy.settings.SettingsStore
+import dev.kestrel.privacy.settings.SettingsTables
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -65,6 +67,12 @@ interface CustomizationArchive {
 
     suspend fun <T> write(block: (Tables) -> T): T
 
+    /**
+     * One write of the store's rows and of [SettingsTables] of the same database in one transaction (spec 22.5.6; plan
+     * 8E): the conversion of the old memory, whose keys and markers are settings, commits all of it or nothing.
+     */
+    suspend fun <T> writeWithSettings(block: (Tables, SettingsTables) -> T): T
+
     suspend fun deleteAll(): KeyErasure
 }
 
@@ -75,11 +83,14 @@ interface CustomizationArchive {
  * guard, and the first write of a process erases a key that an empty store kept, as "delete history" does with its key
  * (design 9.7 of sub-project 7); [read] decrypts with the key as it is and never makes one. A payload that fails its
  * check reads as null. [deleteAll] is "Delete all customizations": the four tables in one transaction, then the key.
+ * [writeWithSettings] holds [settings], those of the same database, in the same transaction (plan 8E).
  */
 class CustomizationArchiveStore(
     private val dao: CustomizationDao,
     private val transactions: TransactionRunner,
     private val key: ErasableKey,
+    /** The settings of the same database, which [writeWithSettings] holds in the store's transaction (plan 8E). */
+    private val settings: SettingsStore,
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : CustomizationArchive {
     private val sealing = AesGcmFieldCipher { key.get() }
@@ -89,6 +100,9 @@ class CustomizationArchiveStore(
 
     override suspend fun <T> write(block: (CustomizationArchive.Tables) -> T): T =
         key.storing(dispatcher, dao::isEmpty) { transactions.run { block(Encrypted(writable = true)) } }
+
+    override suspend fun <T> writeWithSettings(block: (CustomizationArchive.Tables, SettingsTables) -> T): T =
+        key.storing(dispatcher, dao::isEmpty) { transactions.run { block(Encrypted(writable = true), settings.tables()) } }
 
     override suspend fun deleteAll(): KeyErasure = key.deleting(dispatcher) { dao.deleteAll() }
 

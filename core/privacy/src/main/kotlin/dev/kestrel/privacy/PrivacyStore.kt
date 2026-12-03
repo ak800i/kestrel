@@ -92,6 +92,7 @@ class PrivacyStore internal constructor(context: Context, private val database: 
         database.customizationDao(),
         transactionsOf(database),
         KeystoreErasableKey.of(KeystoreKeys.CUSTOMIZATIONS_KEY),
+        settings,
     )
 
     /**

@@ -60,10 +60,27 @@ class SettingsStore(
         dao.observe(key.name).map { row -> valueOf(key, row) }.flowOn(dispatcher).distinctUntilChanged()
 
     suspend fun <T> set(key: SettingKey<T>, value: T) {
-        withContext(dispatcher) {
-            val plaintext = json.encodeToString(key.serializer, value).encodeToByteArray()
-            dao.put(SettingRow(key.name, cipher.encrypt(plaintext, associatedData(key.name))))
+        withContext(dispatcher) { dao.put(row(key, value)) }
+    }
+
+    /**
+     * The settings as one transaction of their database reads and writes them (plan 8E): by the same cipher, form and
+     * decoding as [set] and [read], and as strictly as [read]; `CustomizationArchive.writeWithSettings` gives them.
+     */
+    internal fun tables(): SettingsTables = object : SettingsTables {
+        override fun <T> read(key: SettingKey<T>): StoredSetting<T> = decode(key, dao.getNow(key.name))
+
+        override fun <T> set(key: SettingKey<T>, value: T) = dao.putNow(row(key, value))
+
+        override fun delete(key: SettingKey<*>) {
+            dao.deleteNow(key.name)
         }
+    }
+
+    // The one encoding of a value into its stored row, which [set] and [tables] write.
+    private fun <T> row(key: SettingKey<T>, value: T): SettingRow {
+        val plaintext = json.encodeToString(key.serializer, value).encodeToByteArray()
+        return SettingRow(key.name, cipher.encrypt(plaintext, associatedData(key.name)))
     }
 
     /**
@@ -81,7 +98,7 @@ class SettingsStore(
         }
     }
 
-    // The one decoding of a stored row, which changes nothing: what [read] answers and what [valueOf] repairs.
+    // The one decoding of a stored row, which changes nothing: what [read] and [tables] answer and what [valueOf] repairs.
     private fun <T> decode(key: SettingKey<T>, row: SettingRow?): StoredSetting<T> {
         if (row == null) return StoredSetting.Absent
         return try {

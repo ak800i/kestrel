@@ -7,6 +7,7 @@ import dev.kestrel.privacy.crypto.KeyErasure
 import dev.kestrel.privacy.crypto.KeystoreErasableKey
 import dev.kestrel.privacy.crypto.KeystoreKeys
 import dev.kestrel.privacy.customizations.PlainItem
+import dev.kestrel.privacy.customizations.PlainUsage
 import dev.kestrel.privacy.db.KestrelDatabase
 import dev.kestrel.privacy.settings.SettingKey
 import kotlinx.coroutines.runBlocking
@@ -179,7 +180,44 @@ class SessionStoreTest {
         assertNull(KeystoreKeys.find(KeystoreKeys.evaluationStoreKey(first)))
     }
 
+    // Plan 8E: the conversion's write commits the store's rows and the settings together, in the session's own file.
+    @Test
+    fun aWriteWithTheSettingsCommitsBoth() = runBlocking {
+        val session = open(first)
+
+        session.customizations.writeWithSettings { tables, settings ->
+            tables.putUsage(PlainUsage("u1", "x".encodeToByteArray()))
+            settings.set(MARKER, true)
+        }
+
+        assertTrue(session.settings.get(MARKER))
+        session.customizations.read { tables -> assertTrue(tables.usage("u1")?.payload != null) }
+    }
+
+    // Spec 22.5.6: a conversion that ends inside its transaction leaves neither the store's rows nor the settings' changes.
+    @Test
+    fun aWriteWithTheSettingsThatFailsLeavesNeither() = runBlocking {
+        val session = open(first)
+        session.settings.set(OLD, true)
+
+        val failed = runCatching {
+            session.customizations.writeWithSettings { tables, settings ->
+                tables.putUsage(PlainUsage("u1", "x".encodeToByteArray()))
+                settings.delete(OLD)
+                settings.set(MARKER, true)
+                error("the process ended")
+            }
+        }
+
+        assertTrue(failed.isFailure)
+        assertTrue(session.settings.get(OLD))
+        assertFalse(session.settings.get(MARKER))
+        session.customizations.read { tables -> assertNull(tables.usage("u1")) }
+    }
+
     private companion object {
         const val OWNER_FILE = "session-store-test-owner.db"
+        val MARKER = SettingKey("customization-converted-test", Boolean.serializer(), false)
+        val OLD = SettingKey("memory-facts-test", Boolean.serializer(), false)
     }
 }

@@ -2,8 +2,16 @@ package dev.kestrel.app.debug
 
 import dev.kestrel.app.customization.RoundOverrides
 import dev.kestrel.app.debug.TestHooks.HookError
+import dev.kestrel.customization.conversion.ConversionCounts
+import dev.kestrel.customization.conversion.ConvertedDomain
+import dev.kestrel.customization.conversion.Domains
+import dev.kestrel.customization.conversion.LegacyFact
+import dev.kestrel.customization.conversion.LegacyFactKind
+import dev.kestrel.customization.conversion.LegacyRouteNote
+import dev.kestrel.customization.conversion.StoreCounts
 import dev.kestrel.customization.folder.FolderState
 import dev.kestrel.customization.transfer.ImportRead
+import dev.kestrel.privacy.settings.StoredSetting
 import kotlinx.serialization.json.Json
 
 /** The rules of `customization-eval`'s arguments and answers (main spec 22.9.1; plans 8C and 8D). */
@@ -49,4 +57,41 @@ internal object CustomizationHookAnswers {
         SessionClose.NotThere -> "closed=no"
         is SessionClose.Partial -> "closed=partial skipped=${close.skipped.joinToString(",")}"
     }
+
+    /**
+     * `do=conversion-state`'s answer (plan 8E): the converted domains by their fixed words, what they read (facts, aliases,
+     * notes, lines, merged, waiting, apps, unusable), what the store holds (facts entries, converted notes, waiting routes,
+     * converted items), and what the old keys still hold by a strict read (facts, aliases, notes; `unreadable` for a key
+     * that fails its check); counts only. The markers are read strictly too: `converted=unreadable` names a marker row that
+     * fails its check, apart from `none`.
+     */
+    fun conversionState(markers: StoredSetting<List<ConvertedDomain>>, store: StoreCounts, legacy: LegacyCounts): String {
+        val converted = (markers as? StoredSetting.Value)?.value.orEmpty()
+        fun read(domain: String, key: String) = converted.firstOrNull { it.domain == domain }?.counts?.get(key) ?: 0
+        val reads = listOf(
+            read(Domains.FACTS, ConversionCounts.FACTS), read(Domains.FACTS, ConversionCounts.ALIASES),
+            read(Domains.ROUTE_NOTES, ConversionCounts.NOTES), read(Domains.ROUTE_NOTES, ConversionCounts.LINES),
+            read(Domains.ROUTE_NOTES, ConversionCounts.MERGED), read(Domains.ROUTE_NOTES, ConversionCounts.WAITING),
+            read(Domains.ROUTE_NOTES, ConversionCounts.APPS), read(Domains.ROUTE_NOTES, ConversionCounts.UNUSABLE),
+        )
+        val facts = when (val f = legacy.facts) {
+            StoredSetting.Absent -> "0,0"
+            is StoredSetting.Unreadable -> "$UNREADABLE,$UNREADABLE"
+            is StoredSetting.Value -> "${f.value.count { it.kind == LegacyFactKind.FACT }},${f.value.count { it.kind == LegacyFactKind.ALIAS }}"
+        }
+        val notes = when (val n = legacy.notes) {
+            StoredSetting.Absent -> "0"
+            is StoredSetting.Unreadable -> UNREADABLE
+            is StoredSetting.Value -> n.value.values.sumOf { it.size }.toString()
+        }
+        val domains = if (markers is StoredSetting.Unreadable) UNREADABLE else converted.map { it.domain }.joinToString(",").ifEmpty { "none" }
+        return "converted=$domains read=${reads.joinToString(",")} " +
+            "store=${store.factsEntries},${store.convertedNotes},${store.waiting},${store.convertedItems} legacy=$facts,$notes"
+    }
+
+    /** The word of a setting that a strict read could not read (plan 8E), apart from an absent one. */
+    const val UNREADABLE = "unreadable"
 }
+
+/** The old keys as a strict read found them (plan 8E), for the conversion's counts; never their words. */
+internal class LegacyCounts(val facts: StoredSetting<List<LegacyFact>>, val notes: StoredSetting<Map<String, List<LegacyRouteNote>>>)

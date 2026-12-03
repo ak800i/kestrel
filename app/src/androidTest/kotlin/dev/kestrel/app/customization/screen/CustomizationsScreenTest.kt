@@ -26,9 +26,11 @@ import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.customization.store.OwnEdit
 import dev.kestrel.customization.store.StagedFile
 import dev.kestrel.privacy.PrivacyStore
+import dev.kestrel.privacy.crypto.AesGcmFieldCipher
 import dev.kestrel.privacy.crypto.KeystoreErasableKey
 import dev.kestrel.privacy.customizations.CustomizationArchiveStore
 import dev.kestrel.privacy.db.KestrelDatabase
+import dev.kestrel.privacy.settings.SettingsStore
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
@@ -51,10 +53,11 @@ class CustomizationsScreenTest {
 
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private val alias = "kestrel.test.customizations.${System.nanoTime()}"
+    private val settingsAlias = "$alias.settings"
     private val database = Room.inMemoryDatabaseBuilder(context, KestrelDatabase::class.java).build()
     private val store = CustomizationStore(
         CustomizationContext.Owner,
-        RoomCustomizationRows(CustomizationArchiveStore(database.customizationDao(), PrivacyStore.transactionsOf(database), KeystoreErasableKey.of(alias))),
+        RoomCustomizationRows(CustomizationArchiveStore(database.customizationDao(), PrivacyStore.transactionsOf(database), KeystoreErasableKey.of(alias), SettingsStore(database.settingsDao(), AesGcmFieldCipher { KeystoreErasableKey.of(settingsAlias).get() }))),
         System::currentTimeMillis,
     )
     private val scope = MainScope()
@@ -73,6 +76,7 @@ class CustomizationsScreenTest {
         scope.cancel()
         database.close()
         KeystoreErasableKey.of(alias).erase()
+        KeystoreErasableKey.of(settingsAlias).erase()
         shareFolder.deleteRecursively()
     }
 

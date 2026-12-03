@@ -1,5 +1,7 @@
 package dev.kestrel.customization.store
 
+import dev.kestrel.customization.conversion.LegacyMemory
+
 /**
  * A row of `customization_items` (main spec 22.3.2): its plain columns and its payload, decrypted, or null when the row
  * failed its check. toString prints only kinds and sizes.
@@ -77,6 +79,12 @@ interface CustomizationRows {
     suspend fun <T> read(block: (CustomizationTables) -> T): T
 
     suspend fun <T> write(block: (CustomizationTables) -> T): T
+
+    /**
+     * One transaction over the store's rows and the old memory's settings of the same database (spec 22.5.6; plan 8E):
+     * the conversion of one domain, which commits all of it or nothing.
+     */
+    suspend fun <T> converting(block: (CustomizationTables, LegacyMemory) -> T): T
 
     /**
      * "Delete all customizations" (spec 22.3.8): every row of the four tables in one transaction, then the key; true when

@@ -41,11 +41,20 @@ object RouteLines {
     }
 
     /** The paths of the routes under "Routes" in [text], each in its one written form. */
-    fun routes(text: String): Set<String> {
+    fun routes(text: String): Set<String> = routeLines(text).map { it.second }.toSet()
+
+    /**
+     * The line under "Routes" in [text] that holds [route] (in its one written form), as the file writes it; null when none
+     * does (plan 8E: the conversion's merge).
+     */
+    fun lineOf(text: String, route: String): String? = routeLines(text).firstOrNull { it.second == route }?.first
+
+    // Each line under "Routes" in [text] that holds a route, as the file writes it, with its route in its one written form.
+    private fun routeLines(text: String): List<Pair<String, String>> {
         val lines = text.lines().map { it.removeSuffix("\r") }
         val heading = lines.indexOfFirst { it.trim() == HEADING }
-        if (heading < 0) return emptySet()
+        if (heading < 0) return emptyList()
         return lines.drop(heading + 1).takeWhile { !it.startsWith("#") }.filter { it.startsWith(ITEM) }
-            .mapNotNull { line -> RoutePath.parse(line.removePrefix(ITEM).replace(TAIL, ""))?.let(RoutePath::format) }.toSet()
+            .mapNotNull { line -> RoutePath.parse(line.removePrefix(ITEM).replace(TAIL, ""))?.let { line to RoutePath.format(it) } }
     }
 }

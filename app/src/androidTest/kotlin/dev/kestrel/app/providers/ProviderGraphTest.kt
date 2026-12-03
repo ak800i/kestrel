@@ -385,16 +385,22 @@ class ProviderGraphTest {
         @Volatile
         var failing: String? = null
 
-        override suspend fun get(name: String): SettingRow? = rows.value[name]
+        override suspend fun get(name: String): SettingRow? = getNow(name)
 
         override fun observe(name: String): Flow<SettingRow?> = rows.map { it[name] }
 
-        override suspend fun put(row: SettingRow) {
+        override suspend fun put(row: SettingRow) = putNow(row)
+
+        override suspend fun delete(name: String): Int = deleteNow(name)
+
+        override fun getNow(name: String): SettingRow? = rows.value[name]
+
+        override fun putNow(row: SettingRow) {
             if (row.name == failing) throw IOException("test: the write failed")
             rows.value = rows.value + (row.name to row)
         }
 
-        override suspend fun delete(name: String): Int {
+        override fun deleteNow(name: String): Int {
             val had = name in rows.value
             rows.value = rows.value - name
             return if (had) 1 else 0

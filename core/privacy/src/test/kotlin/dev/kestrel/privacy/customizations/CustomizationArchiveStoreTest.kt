@@ -1,14 +1,19 @@
 package dev.kestrel.privacy.customizations
 
 import dev.kestrel.privacy.conversations.MemoryKey
+import dev.kestrel.privacy.crypto.AesGcmFieldCipher
 import dev.kestrel.privacy.crypto.KeyErasure
 import dev.kestrel.privacy.db.CustomizationCandidateRow
 import dev.kestrel.privacy.db.CustomizationDao
 import dev.kestrel.privacy.db.CustomizationItemRow
 import dev.kestrel.privacy.db.CustomizationRevisionRow
 import dev.kestrel.privacy.db.CustomizationUsageRow
+import dev.kestrel.privacy.settings.FakeSettingsDao
+import dev.kestrel.privacy.settings.SettingKey
+import dev.kestrel.privacy.settings.SettingsStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.builtins.serializer
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -20,7 +25,9 @@ import org.junit.Test
 class CustomizationArchiveStoreTest {
     private val dao = FakeCustomizationDao()
     private val key = MemoryKey()
-    private val store = CustomizationArchiveStore(dao, DirectTransactions, key, Dispatchers.Unconfined)
+    private val settingsKey = javax.crypto.KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+    private val settings = SettingsStore(FakeSettingsDao(), AesGcmFieldCipher { settingsKey }, dispatcher = Dispatchers.Unconfined)
+    private val store = CustomizationArchiveStore(dao, DirectTransactions, key, settings, Dispatchers.Unconfined)
 
     @Test
     fun eachPayloadIsBoundToItsTableAndRowSoThatNoneCanBeMoved() = runTest {
@@ -60,7 +67,7 @@ class CustomizationArchiveStoreTest {
 
         assertEquals(KeyErasure.KEPT, store.deleteAll())
         assertTrue(key.exists)
-        val next = CustomizationArchiveStore(dao, DirectTransactions, key.inTheNextProcess(), Dispatchers.Unconfined)
+        val next = CustomizationArchiveStore(dao, DirectTransactions, key.inTheNextProcess(), settings, Dispatchers.Unconfined)
         next.write { tables -> tables.putUsage(PlainUsage("u2", "y".encodeToByteArray())) }
 
         assertEquals(1, key.erased)
@@ -94,6 +101,28 @@ class CustomizationArchiveStoreTest {
         store.read { tables ->
             assertEquals(listOf("u1" to "one", "u2" to "two"), tables.usages().map { it.id to it.payload!!.decodeToString() })
         }
+    }
+
+    // Plan 8E: the conversion's write holds the store's rows and the settings in one transaction of their one database.
+    @Test
+    fun aWriteWithTheSettingsIsOneTransaction() = runTest {
+        var runs = 0
+        val counting = object : TransactionRunner {
+            override fun <T> run(block: () -> T): T {
+                runs++
+                return block()
+            }
+        }
+        val marker = SettingKey("customization-converted-test", Boolean.serializer(), false)
+
+        CustomizationArchiveStore(dao, counting, key, settings, Dispatchers.Unconfined).writeWithSettings { tables, settings ->
+            tables.putUsage(PlainUsage("u1", "x".encodeToByteArray()))
+            settings.set(marker, true)
+        }
+
+        assertEquals(1, runs)
+        assertTrue(settings.get(marker))
+        store.read { tables -> assertTrue(tables.usage("u1") != null) }
     }
 
     // Runs each transaction's block at once: the fake DAO has no transactions of its own.

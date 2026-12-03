@@ -2,13 +2,9 @@ package dev.kestrel.privacy.settings
 
 import dev.kestrel.privacy.crypto.AesGcmFieldCipher
 import dev.kestrel.privacy.db.SettingRow
-import dev.kestrel.privacy.db.SettingsDao
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asCoroutineDispatcher
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -108,23 +104,37 @@ class SettingsStoreTest {
         assertEquals(StoredSetting.Unreadable(StoredSetting.Reason.AUTHENTICATION), store.read(volume))
         assertArrayEquals(damaged, dao.rows.value.getValue("volume").payload)
         assertTrue(unreadable.isEmpty())
-    }}
-
-/** Mimics the SQL in [SettingsDao]; KestrelDatabaseTest checks the real queries on a device. */
-private class FakeSettingsDao : SettingsDao {
-    val rows = MutableStateFlow<Map<String, SettingRow>>(emptyMap())
-
-    override suspend fun get(name: String): SettingRow? = rows.value[name]
-
-    override fun observe(name: String): Flow<SettingRow?> = rows.map { it[name] }
-
-    override suspend fun put(row: SettingRow) {
-        rows.value = rows.value + (row.name to row)
     }
 
-    override suspend fun delete(name: String): Int {
-        val existed = name in rows.value
-        rows.value = rows.value - name
-        return if (existed) 1 else 0
+    // Plan 8E: the settings inside a transaction read, write and delete at once, through the same cipher and form.
+    @Test
+    fun theTablesOfATransactionReadWriteAndDeleteAsTheStoreDoes() = runTest {
+        store.set(volume, Volume(level = 9))
+        val tables = store.tables()
+
+        assertEquals(StoredSetting.Value(Volume(9)), tables.read(volume))
+        assertEquals(StoredSetting.Absent, tables.read(otherVolume))
+        tables.set(otherVolume, Volume(level = 3))
+        tables.delete(volume)
+
+        assertEquals(Volume(5), store.get(volume))
+        assertEquals(Volume(3), store.get(otherVolume))
+    }
+
+    // Plan 8E (review): the transaction's read is as strict as the store's: a value that fails its check is Unreadable
+    // and stays, unlike get's.
+    @Test
+    fun aStrictReadOfAnUnreadableValueKeepsIt() = runTest {
+        store.set(volume, Volume(level = 9))
+        val stored = dao.rows.value.getValue("volume").payload
+        // The last byte of the tag changed, as a moved or damaged row has it.
+        val damaged = stored.copyOf().also { it[it.lastIndex] = (it[it.lastIndex] + 1).toByte() }
+        dao.rows.value = dao.rows.value + ("volume" to SettingRow("volume", damaged))
+
+        val unreadableRow = StoredSetting.Unreadable(StoredSetting.Reason.AUTHENTICATION)
+        assertEquals(unreadableRow, store.tables().read(volume))
+        assertEquals(unreadableRow, store.read(volume))
+        assertTrue(dao.rows.value.getValue("volume").payload.contentEquals(damaged))
+        assertEquals(emptyList<String>(), unreadable)
     }
 }

@@ -47,7 +47,15 @@ class OwnerFolderEvidenceTest {
                 rows.value = rows.value + (row.name to row)
             }
 
-            override suspend fun delete(name: String): Int = if (rows.value.containsKey(name)) 1.also { rows.value = rows.value - name } else 0
+            override suspend fun delete(name: String): Int = deleteNow(name)
+
+            override fun getNow(name: String): SettingRow? = rows.value[name]
+
+            override fun putNow(row: SettingRow) {
+                rows.value = rows.value + (row.name to row)
+            }
+
+            override fun deleteNow(name: String): Int = if (rows.value.containsKey(name)) 1.also { rows.value = rows.value - name } else 0
         }
         val key = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
         val settings = SettingsStore(dao, AesGcmFieldCipher { key }, dispatcher = Dispatchers.Unconfined)

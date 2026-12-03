@@ -44,4 +44,13 @@ class RouteLinesTest {
 
         assertEquals(setOf("tap \"A\""), RouteLines.routes(text))
     }
+
+    // Plan 8E: the line under "Routes" that holds a route, as the file writes it, for the conversion's merge.
+    @Test
+    fun theLineOfARouteIsFoundAsTheFileWritesIt() {
+        val text = "## Routes\n- tap  \"A\" (version 1)\n- tap \"B\"\n## Other\n- tap \"C\"\n"
+
+        assertEquals("- tap  \"A\" (version 1)", RouteLines.lineOf(text, "tap \"A\""))
+        assertEquals(null, RouteLines.lineOf(text, "tap \"C\""))
+    }
 }

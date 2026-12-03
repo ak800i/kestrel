@@ -13,6 +13,7 @@ import dev.kestrel.privacy.db.SettingRow
 import dev.kestrel.privacy.db.SettingsDao
 import dev.kestrel.privacy.settings.SettingKey
 import dev.kestrel.privacy.settings.SettingsStore
+import dev.kestrel.privacy.settings.SettingsTables
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emitAll
@@ -51,7 +52,7 @@ class SessionStore private constructor(private val context: Context, val session
 
     private val settingsStore = SettingsStore(GatedSettingsDao(database.settingsDao(), gate), AesGcmFieldCipher { gate.using { settingsKey.get() } })
     private val customizationStore = GatedArchive(
-        CustomizationArchiveStore(database.customizationDao(), PrivacyStore.transactionsOf(database), storeKey),
+        CustomizationArchiveStore(database.customizationDao(), PrivacyStore.transactionsOf(database), storeKey, settingsStore),
         gate,
     )
 
@@ -201,6 +202,12 @@ private class GatedSettingsDao(private val dao: SettingsDao, private val gate: S
     override suspend fun put(row: SettingRow) = gate.using { dao.put(row) }
 
     override suspend fun delete(name: String): Int = gate.using { dao.delete(name) }
+
+    override fun getNow(name: String): SettingRow? = gate.using { dao.getNow(name) }
+
+    override fun putNow(row: SettingRow) = gate.using { dao.putNow(row) }
+
+    override fun deleteNow(name: String): Int = gate.using { dao.deleteNow(name) }
 }
 
 // The session's store of customizations behind its gate: each call is one use, its transaction and its key inside it.
@@ -208,6 +215,9 @@ private class GatedArchive(private val archive: CustomizationArchive, private va
     override suspend fun <T> read(block: (CustomizationArchive.Tables) -> T): T = gate.using { archive.read(block) }
 
     override suspend fun <T> write(block: (CustomizationArchive.Tables) -> T): T = gate.using { archive.write(block) }
+
+    override suspend fun <T> writeWithSettings(block: (CustomizationArchive.Tables, SettingsTables) -> T): T =
+        gate.using { archive.writeWithSettings(block) }
 
     override suspend fun deleteAll(): KeyErasure = gate.using { archive.deleteAll() }
 

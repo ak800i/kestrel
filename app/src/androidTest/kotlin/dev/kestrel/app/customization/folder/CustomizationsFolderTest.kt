@@ -35,9 +35,11 @@ import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.customization.store.OwnEdit
 import dev.kestrel.customization.testing.MemoryFolderSettings
 import dev.kestrel.privacy.PrivacyStore
+import dev.kestrel.privacy.crypto.AesGcmFieldCipher
 import dev.kestrel.privacy.crypto.KeystoreErasableKey
 import dev.kestrel.privacy.customizations.CustomizationArchiveStore
 import dev.kestrel.privacy.db.KestrelDatabase
+import dev.kestrel.privacy.settings.SettingsStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
@@ -73,11 +75,12 @@ class CustomizationsFolderTest {
     private val graph = (context.applicationContext as KestrelApplication).graph
     private val folders = TestFolders(context)
     private val alias = "kestrel.test.folder-screen.${System.nanoTime()}"
+    private val settingsAlias = "$alias.settings"
     private val database = Room.inMemoryDatabaseBuilder(context, KestrelDatabase::class.java).build()
     private val evaluation = CustomizationContext.Evaluation(EvaluationSessions.newId())
     private val store = CustomizationStore(
         evaluation,
-        RoomCustomizationRows(CustomizationArchiveStore(database.customizationDao(), PrivacyStore.transactionsOf(database), KeystoreErasableKey.of(alias))),
+        RoomCustomizationRows(CustomizationArchiveStore(database.customizationDao(), PrivacyStore.transactionsOf(database), KeystoreErasableKey.of(alias), SettingsStore(database.settingsDao(), AesGcmFieldCipher { KeystoreErasableKey.of(settingsAlias).get() }))),
         System::currentTimeMillis,
     )
     private val settings = MemoryFolderSettings()
@@ -120,6 +123,7 @@ class CustomizationsFolderTest {
             scope.cancel()
             database.close()
             KeystoreErasableKey.of(alias).erase()
+            KeystoreErasableKey.of(settingsAlias).erase()
             shareFolder.deleteRecursively()
         }
     }

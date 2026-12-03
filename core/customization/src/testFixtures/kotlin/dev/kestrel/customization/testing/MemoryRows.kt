@@ -1,5 +1,11 @@
 package dev.kestrel.customization.testing
 
+import dev.kestrel.customization.conversion.ConvertedDomain
+import dev.kestrel.customization.conversion.Domains
+import dev.kestrel.customization.conversion.LegacyFact
+import dev.kestrel.customization.conversion.LegacyMemory
+import dev.kestrel.customization.conversion.LegacyRead
+import dev.kestrel.customization.conversion.LegacyRouteNote
 import dev.kestrel.customization.store.CandidateRow
 import dev.kestrel.customization.store.CustomizationRows
 import dev.kestrel.customization.store.CustomizationTables
@@ -14,6 +20,8 @@ import kotlinx.coroutines.sync.withLock
  * returns, as a transaction does; deleting an item deletes its revisions and candidates, as the foreign keys do.
  * [damage] makes a row fail its check, and [erased] says that "Delete all customizations" erased the key.
  * [candidateReads] counts the reads of the candidates' table, each of which decrypts every candidate in the app.
+ * [legacyFacts], [legacyNotes] and [converted] are the old memory's settings and the conversion's markers (plan 8E), which a
+ * conversion ([converting]) commits with the rows or not at all, and which "Delete all customizations" keeps.
  */
 class MemoryRows : CustomizationRows {
     private class State(
@@ -22,7 +30,19 @@ class MemoryRows : CustomizationRows {
         val candidates: MutableMap<String, CandidateRow> = linkedMapOf(),
         val usage: MutableMap<String, UsageRow> = linkedMapOf(),
     ) {
-        fun copy() = State(LinkedHashMap(items), LinkedHashMap(revisions), LinkedHashMap(candidates), LinkedHashMap(usage))
+        // The old memory's settings and the conversion's markers (plan 8E), which a conversion commits with the rows.
+        var facts: List<LegacyFact>? = null
+        var notes: Map<String, List<LegacyRouteNote>>? = null
+        var converted: List<ConvertedDomain> = emptyList()
+
+        fun copy() = State(LinkedHashMap(items), LinkedHashMap(revisions), LinkedHashMap(candidates), LinkedHashMap(usage)).also { it.keepSettingsOf(this) }
+
+        // The settings stay as they are, also through "Delete all customizations".
+        fun keepSettingsOf(other: State) {
+            facts = other.facts
+            notes = other.notes
+            converted = other.converted
+        }
     }
 
     private val lock = Mutex()
@@ -56,8 +76,39 @@ class MemoryRows : CustomizationRows {
         result
     }
 
+    /** The old key memory-facts (null when it is absent), as the conversion finds it. */
+    var legacyFacts: List<LegacyFact>?
+        get() = state.facts
+        set(value) {
+            state.facts = value
+        }
+
+    /** The old key route-notes (null when it is absent). */
+    var legacyNotes: Map<String, List<LegacyRouteNote>>?
+        get() = state.notes
+        set(value) {
+            state.notes = value
+        }
+
+    /** The domains whose old key cannot be read (`facts`, `route-notes`), as a damaged settings row is. */
+    var legacyUnreadable: Set<String> = emptySet()
+
+    /** The conversion's markers. */
+    val converted: List<ConvertedDomain> get() = state.converted
+
+    /** Called with the name of each step of the old memory in a conversion, which may throw as an ended process would. */
+    var interrupt: ((String) -> Unit)? = null
+
+    override suspend fun <T> converting(block: (CustomizationTables, LegacyMemory) -> T): T = lock.withLock {
+        val copy = state.copy()
+        val result = block(Tables(copy, writable = true), Legacy(copy))
+        state = copy
+        erased = false
+        result
+    }
+
     override suspend fun deleteAll(): Boolean = lock.withLock {
-        state = State()
+        state = State().also { it.keepSettingsOf(state) }
         erased = true
         true
     }
@@ -126,6 +177,38 @@ class MemoryRows : CustomizationRows {
         override fun deleteUsage(id: String) {
             writing()
             s.usage.remove(id)
+        }
+    }
+
+    // The old memory inside a conversion's copy of the state.
+    private inner class Legacy(private val s: State) : LegacyMemory {
+        private fun step(name: String) = interrupt?.invoke(name)
+
+        private fun <T> read(domain: String, value: T?): LegacyRead<T> = when {
+            domain in legacyUnreadable -> LegacyRead.Unreadable
+            value == null -> LegacyRead.Absent
+            else -> LegacyRead.Value(value)
+        }
+
+        override fun converted(): LegacyRead<List<ConvertedDomain>> = LegacyRead.Value(s.converted)
+
+        override fun markConverted(domain: ConvertedDomain) {
+            step("markConverted")
+            s.converted = s.converted.filterNot { it.domain == domain.domain } + domain
+        }
+
+        override fun facts(): LegacyRead<List<LegacyFact>> = read(Domains.FACTS, s.facts)
+
+        override fun deleteFacts() {
+            step("deleteFacts")
+            s.facts = null
+        }
+
+        override fun routeNotes(): LegacyRead<Map<String, List<LegacyRouteNote>>> = read(Domains.ROUTE_NOTES, s.notes)
+
+        override fun deleteRouteNotes() {
+            step("deleteRouteNotes")
+            s.notes = null
         }
     }
 
