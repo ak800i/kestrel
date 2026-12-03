@@ -87,10 +87,11 @@ interface CustomizationRows {
     suspend fun <T> converting(block: (CustomizationTables, LegacyMemory) -> T): T
 
     /**
-     * "Delete all customizations" (spec 22.3.8): every row of the four tables in one transaction, then the key; true when
-     * the key went, false when it is left for the next write to erase. It throws only when the transaction did not commit.
+     * "Delete all customizations" (spec 22.3.8): every row of the four tables and, in the same transaction, [old] over the
+     * same database's old memory (Task 13's review of plan 8E: `MemoryConversion.deleteOld`), then the key; true when the
+     * key went, false when it is left for the next write to erase. It throws only when the transaction did not commit.
      */
-    suspend fun deleteAll(): Boolean
+    suspend fun deleteAll(old: (LegacyMemory) -> Unit): Boolean
 }
 
 /**

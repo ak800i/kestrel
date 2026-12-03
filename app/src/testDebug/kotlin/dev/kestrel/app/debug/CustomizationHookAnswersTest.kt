@@ -242,7 +242,7 @@ class CustomizationHookAnswersTest {
             val rows = GatedRows(MemoryRows(), at = call)
             var time = 0L
             val store = CustomizationStore(CustomizationContext.Owner, rows, { ++time })
-            val memory = SettingsMemoryStore(MemorySettings.store(), { _, _ -> false }, { _, _ -> })
+            val memory = SettingsMemoryStore(MemorySettings.store(), {}, { _, _ -> false }, { _, _ -> })
             val set = async { runCatching { OwnerCanaries.set(store, memory, OwnerScan(null), TOKEN, now = 1) } }
             runCurrent()
             if (!rows.reached.isCompleted) {
@@ -298,7 +298,7 @@ class CustomizationHookAnswersTest {
             override suspend fun <T> converting(block: (CustomizationTables, LegacyMemory) -> T): T = tables.write { block(it, SettingsLegacyMemory(settings)) }
         }
         val store = CustomizationStore(CustomizationContext.Owner, rows, { 1_000L })
-        val memory = SettingsMemoryStore(MemorySettings.store(), { _, _ -> false }, { _, _ -> })
+        val memory = SettingsMemoryStore(MemorySettings.store(), {}, { _, _ -> false }, { _, _ -> })
 
         assertEquals(3, OwnerCanaries.removeFromOldKeys { change -> change(settings) })
         MemoryConversion(rows, { 1_000L }).run()
@@ -446,7 +446,7 @@ class CustomizationHookAnswersTest {
 
         override suspend fun <T> converting(block: (CustomizationTables, LegacyMemory) -> T): T = gate().let { rows.converting(block) }
 
-        override suspend fun deleteAll(): Boolean = gate().let { rows.deleteAll() }
+        override suspend fun deleteAll(old: (LegacyMemory) -> Unit): Boolean = gate().let { rows.deleteAll(old) }
     }
     // The owner's memory as it lives from plan 8E on: his store, with his memory/owner.md when [memory] is given, beside
     // the SettingsMemoryStore of his routines.
@@ -460,7 +460,7 @@ class CustomizationHookAnswersTest {
     private fun owner(memory: String? = null, routines: List<Routine> = emptyList()): Owner = runBlocking {
         val store = CustomizationStore(CustomizationContext.Owner, MemoryRows(), { 1_000L })
         memory?.let { assertTrue(store.save(OwnEdit(null, OWNERS, it, null)) is ChangeResult.Done) }
-        val settings = SettingsMemoryStore(MemorySettings.store(), { _, _ -> false }, { _, _ -> })
+        val settings = SettingsMemoryStore(MemorySettings.store(), {}, { _, _ -> false }, { _, _ -> })
         settings.changeEntries { it.copy(routines = routines) to Unit }
         Owner(store, settings)
     }

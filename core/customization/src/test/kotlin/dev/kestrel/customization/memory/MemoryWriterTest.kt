@@ -8,6 +8,7 @@ import dev.kestrel.agent.guidance.MemoryEffect
 import dev.kestrel.agent.guidance.MemoryEntry
 import dev.kestrel.agent.guidance.MemoryKeys
 import dev.kestrel.agent.guidance.MemoryRefusal
+import dev.kestrel.agent.guidance.MemorySpot
 import dev.kestrel.agent.guidance.MemoryTexts
 import dev.kestrel.agent.guidance.MemoryWrite
 import dev.kestrel.customization.format.Layout
@@ -98,10 +99,27 @@ class MemoryWriterTest {
         assertEquals(listOf<MemoryEntry>(MemoryEntry.Fact("gate code", "green")), text(Layout.CONVERTED_FACTS))
         assertEquals(listOf<MemoryEntry>(MemoryEntry.Fact("Gate Code", "red")), text("memory/owner.md"))
         assertEquals(MemoryCheck.Refused(MemoryRefusal.NO_SUCH_ENTRY), writer.check(MemoryChange.Remove("nothing like it")))
-        // The Memory tab names the file: a key that an earlier item holds too is found in the named file.
         assertEquals(Layout.CONVERTED_FACTS, ready(MemoryChange.Remove("gate code")).path)
-        assertEquals("memory/owner.md", ready(MemoryChange.Remove("gate code", path = "memory/owner.md")).path)
         assertEquals(MemoryCheck.Refused(MemoryRefusal.SAME), writer.check(MemoryChange.Change("Gate Code = red", "Gate Code = red")))
+    }
+
+    // Task 12's review M2: the Memory tab acts at an entry's spot, never by its text or key, so that deleting or editing
+    // the note "Home" never touches the alias "home" before it; a spot of a revision that moved on is refused as CHANGED.
+    @Test
+    fun theMemoryTabsEditAndDeletionActAtTheirSpotOnly() = runTest {
+        val saved = store.save(OwnEdit(null, "memory/owner.md", "# Mine\n- home → Main Street 1\n- Home\n- Office\n", null)) as ChangeResult.Done
+        val home = MemorySpot("memory/owner.md", 2, saved.revision)
+
+        val edited = ready(MemoryChange.Edited("Home is where the cat is", "memory/owner.md", home))
+        assertEquals(home, (edited.effect as MemoryEffect.Replace).spot)
+        val deleted = ready(MemoryChange.Deleted(home))
+        assertEquals(MemoryEffect.Remove(home), deleted.effect)
+        assertEquals("Home", deleted.shown)
+        writer.apply(deleted, MemoryAuthor.OWNER)
+
+        assertEquals(listOf(MemoryEntry.Alias("home", "Main Street 1"), MemoryEntry.Note("Office")), text("memory/owner.md"))
+        assertEquals(MemoryCheck.Refused(MemoryRefusal.CHANGED), writer.check(MemoryChange.Deleted(MemorySpot("memory/owner.md", 3, saved.revision))))
+        assertEquals(MemoryCheck.Refused(MemoryRefusal.CHANGED), writer.check(MemoryChange.Edited("Work", "memory/owner.md", MemorySpot("memory/owner.md", 3, saved.revision))))
     }
 
     // Kestrel's own "forget" (plan 8E): the owner's key finds its entry by the folded key, whatever its case and letters.

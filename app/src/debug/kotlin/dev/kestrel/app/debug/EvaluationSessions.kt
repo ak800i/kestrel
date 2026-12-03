@@ -227,10 +227,11 @@ internal class EvaluationSessions(
     private fun space(session: String, storage: SessionStore): CustomizationSpace {
         val evaluation = CustomizationContext.Evaluation(session)
         val approvals = ScreenshotApprovals(storage.settings)
+        val store = CustomizationStore(evaluation, RoomCustomizationRows(storage.customizations), System::currentTimeMillis)
         return CustomizationSpace(
             evaluation,
-            CustomizationStore(evaluation, RoomCustomizationRows(storage.customizations), System::currentTimeMillis),
-            SettingsMemoryStore(storage.settings, approvals::approved, approvals::approve),
+            store,
+            SettingsMemoryStore(storage.settings, store::deleteOldMemory, approvals::approved, approvals::approve),
         ) { storage.settings.get(OVERRIDES) }
     }
 

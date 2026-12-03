@@ -30,9 +30,10 @@ import dev.kestrel.customization.store.Privacy
  * memory file (no placeholder; the redactor changes nothing in it or its decoded values), and the file stays within 64 KB.
  * [apply] commits that content only while the item is still what the check read (a compare and set), as Kestrel's own
  * revision or the owner's edit, by the store's one rule of privacy: a new memory file that Kestrel makes is private, and
- * any other revision inherits its item's privacy ([Privacy.INHERIT]). An entry is found ([locate]) by its line or its key,
- * first in the store's order, the `facts` items first, whose entries stay aliases or facts; an edit ([MemoryChange.Edited])
- * acts at the spot that its question resolved.
+ * any other revision inherits its item's privacy ([Privacy.INHERIT]). The model's and Kestrel's own words find an entry
+ * ([locate]) by its line or its key, first in the store's order, the `facts` items first, whose entries stay aliases or
+ * facts; the owner's own edit ([MemoryChange.Edited]) and the Memory tab's deletion ([MemoryChange.Deleted]) act at their
+ * spot, while its item's revision holds.
  */
 class MemoryWriter(private val store: CustomizationStore, private val gate: WriteGate = WriteGate()) : MemoryWrites {
     override suspend fun check(change: MemoryChange): MemoryCheck = store.reading { read -> checked(read, change) }
@@ -63,15 +64,16 @@ class MemoryWriter(private val store: CustomizationStore, private val gate: Writ
             else parsed(change.entry) { entry -> added(read, change, Layout.memoryFile(change.file), entry) }
         is MemoryChange.Remember -> remembered(read, change)
         is MemoryChange.Change -> parsed(change.replacement) { entry ->
-            val found = locate(read, change.entry, change.path)
+            val found = locate(read, change.entry)
             when {
                 found == null -> refused(MemoryRefusal.NO_SUCH_ENTRY)
                 found.entry == entry -> refused(MemoryRefusal.SAME)
                 else -> replaced(change, found, entry)
             }
         }
-        is MemoryChange.Remove -> locate(read, change.entry, change.path)?.let { removed(change, it) } ?: refused(MemoryRefusal.NO_SUCH_ENTRY)
+        is MemoryChange.Remove -> locate(read, change.entry)?.let { removed(change, it) } ?: refused(MemoryRefusal.NO_SUCH_ENTRY)
         is MemoryChange.Edited -> parsed(change.entry) { entry -> edited(read, change, entry) }
+        is MemoryChange.Deleted -> at(read, change.spot)?.let { removed(change, it) } ?: refused(MemoryRefusal.CHANGED)
     }
 
     // Kestrel's own "remember that [key] is [value]": a key that the memory has gets its new value where it is, keeping its
@@ -80,7 +82,7 @@ class MemoryWriter(private val store: CustomizationStore, private val gate: Writ
         val key = change.key.trim()
         val value = change.value.trim()
         if (key.isEmpty() || value.isEmpty()) return refused(MemoryRefusal.EMPTY)
-        val found = locate(read, key, null, keyOnly = true)
+        val found = locate(read, key, keyOnly = true)
         val entry = when (val old = found?.entry) {
             is MemoryEntry.Alias -> MemoryEntry.Alias(old.key, value)
             is MemoryEntry.Fact -> MemoryEntry.Fact(old.key, value)
@@ -94,13 +96,17 @@ class MemoryWriter(private val store: CustomizationStore, private val gate: Writ
         }
     }
 
-    // The owner's edit of a question (review): at the question's spot while its item is unchanged, else added to its file.
+    // The owner's own entry (a question's "Edit…", or the Memory tab): at its spot while its item is unchanged, else added
+    // to the memory file at its path, whatever name the layout accepts there.
     private fun edited(read: Decoded, change: MemoryChange.Edited, entry: MemoryEntry): MemoryCheck {
         val spot = change.spot ?: return if (Layout.check(change.path) is PathCheck.Memory) added(read, change, change.path, entry) else refused(MemoryRefusal.BAD_FILE)
-        val found = entries(read).firstOrNull { it.item.path == spot.path && it.item.approved == spot.base && it.index == spot.index }
-            ?: return refused(MemoryRefusal.CHANGED)
+        val found = at(read, spot) ?: return refused(MemoryRefusal.CHANGED)
         return if (found.entry == entry) refused(MemoryRefusal.SAME) else replaced(change, found, entry)
     }
+
+    // The entry at [spot], only while its item's approved revision is still the spot's.
+    private fun at(read: Decoded, spot: MemorySpot): Found? =
+        entries(read).firstOrNull { it.item.path == spot.path && it.item.approved == spot.base && it.index == spot.index }
 
     private sealed interface Parsed {
         class Ok(val entry: MemoryEntry) : Parsed
@@ -187,13 +193,13 @@ class MemoryWriter(private val store: CustomizationStore, private val gate: Writ
         )
     }
 
-    // The first entry in the store's order (only in the item at [path] when it is given) whose key is [text] after
-    // `Normalizer`, or, unless [keyOnly], whose written line is [text].
-    private fun locate(read: Decoded, text: String, path: String?, keyOnly: Boolean = false): Found? {
+    // The first entry in the store's order whose key is [text] after `Normalizer`, or, unless [keyOnly], whose written line
+    // is [text]: the model's and Kestrel's own words, never the Memory tab's, which acts at a spot.
+    private fun locate(read: Decoded, text: String, keyOnly: Boolean = false): Found? {
         val wanted = text.trim().removePrefix("- ").trim()
         val written = if (keyOnly) null else (EntryText.parse(wanted) as? EntryParse.Entry)?.entry?.let(EntryText::written)
         val key = Normalizer.normalize(wanted)
-        return entries(read).filter { path == null || it.item.path == path }.firstOrNull { found ->
+        return entries(read).firstOrNull { found ->
             (written != null && EntryText.written(found.entry) == written) || found.entry.key?.let(Normalizer::normalize) == key
         }
     }

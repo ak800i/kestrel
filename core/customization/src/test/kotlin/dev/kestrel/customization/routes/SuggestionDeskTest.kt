@@ -11,6 +11,7 @@ import dev.kestrel.customization.store.CustomizationTables
 import dev.kestrel.customization.store.EntryRows
 import dev.kestrel.customization.store.Origin
 import dev.kestrel.customization.store.OwnEdit
+import dev.kestrel.customization.store.Privacy
 import dev.kestrel.customization.store.Provenance
 import dev.kestrel.customization.testing.MemoryRows
 import kotlinx.coroutines.test.runTest
@@ -129,13 +130,31 @@ class SuggestionDeskTest {
         desk.proposeRoutes(listOf(chats))
         val id = desk.proposeRoutes(listOf(chats)).single().id
 
-        val edit = desk.edit(id)!!
+        val edit = (desk.edit(id) as SuggestionEditing.Taken).edit
 
         assertEquals(RouteLines.path(TELEGRAM), edit.path)
         assertNull(edit.item)
+        assertEquals(Privacy.PRIVATE, edit.privacy)
         assertTrue(edit.text.endsWith("- ${chats.path} (version 13.3.1, en-US)\n"))
         assertEquals(emptyList<Any>(), desk.pending())
-        assertNull(desk.edit(id))
+        assertEquals(SuggestionEditing.Gone, desk.edit(id))
+    }
+
+    // Task 12's review M1: an editor that cannot take the suggestion leaves it waiting; the line is added to a draft of the
+    // same file, never in place of it, and a draft that holds the route already stays as it is.
+    @Test
+    fun anEditThatTheEditorCannotTakeLeavesTheSuggestionWaitingAndALineJoinsADraft() = runTest {
+        desk.proposeRoutes(listOf(chats))
+        val id = desk.proposeRoutes(listOf(chats)).single().id
+
+        val waits = desk.edit(id) { false } as SuggestionEditing.Waits
+
+        assertEquals(listOf(id), desk.pending().map { it.id })
+        val draft = "---\napplyTo: 'app:$TELEGRAM'\n---\nMy own words.\n"
+        val joined = waits.edit.onto(draft)
+        assertTrue(joined.startsWith(draft.trimEnd()))
+        assertTrue(joined.endsWith("## Routes\n- ${chats.path} (version 13.3.1, en-US)\n"))
+        assertEquals(joined, waits.edit.onto(joined))
     }
 
     // Review of Task 5: an accepted route whose version holds parentheses and a comma is a route of the file, never offered again.

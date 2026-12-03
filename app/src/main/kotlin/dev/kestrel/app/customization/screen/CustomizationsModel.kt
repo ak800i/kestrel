@@ -4,6 +4,7 @@ import dev.kestrel.agent.guidance.MemoryAuthor
 import dev.kestrel.agent.guidance.MemoryChange
 import dev.kestrel.agent.guidance.MemoryCheck
 import dev.kestrel.agent.guidance.MemoryKeys
+import dev.kestrel.agent.guidance.MemorySpot
 import dev.kestrel.agent.guidance.MemoryWrite
 import dev.kestrel.agent.guidance.SuggestionAnswer
 import dev.kestrel.agent.guidance.SuggestionOutcome
@@ -17,6 +18,8 @@ import dev.kestrel.customization.format.Layout
 import dev.kestrel.customization.format.PathCheck
 import dev.kestrel.customization.memory.MemoryWriter
 import dev.kestrel.customization.routes.SuggestionDesk
+import dev.kestrel.customization.routes.SuggestionEdit
+import dev.kestrel.customization.routes.SuggestionEditing
 import dev.kestrel.customization.store.CandidateRef
 import dev.kestrel.customization.store.CandidateReview
 import dev.kestrel.customization.store.CandidateSummary
@@ -25,6 +28,7 @@ import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.customization.store.ItemDetail
 import dev.kestrel.customization.store.ItemSummary
 import dev.kestrel.customization.store.OwnEdit
+import dev.kestrel.customization.store.Privacy
 import dev.kestrel.customization.store.StoreView
 import dev.kestrel.customization.transfer.ExportPlan
 import dev.kestrel.customization.transfer.ImportRead
@@ -52,19 +56,32 @@ internal sealed interface OpenPart {
     data object NewFile : OpenPart
 }
 
-/** The editor's text of a file that the owner has not saved yet: its [path] and [text]. toString prints only lengths. */
-internal data class Draft(val path: String, val text: String) {
-    override fun toString(): String = "Draft(text=${text.length} chars)"
-}
-
-/** Whose edit a [Draft] is: item [item]'s (null for a new file) against its approved revision [base] that the editor showed. */
-internal data class DraftKey(val item: String?, val base: String?) {
-    override fun toString(): String = "DraftKey(new=${item == null})"
+/**
+ * The editor's text of a file that the owner has not saved yet: its [path] and [text], and the [privacy] that its save
+ * commits by: [Privacy.PRIVATE] when the text came from the owner's route notes through a suggestion's "Edit" (Task 12's
+ * review I2 of plan 8E). toString prints only lengths and the privacy.
+ */
+internal data class Draft(val path: String, val text: String, val privacy: Privacy = Privacy.INHERIT) {
+    override fun toString(): String = "Draft(text=${text.length} chars, privacy=$privacy)"
 }
 
 /**
- * The target of an unsaved text on the Memory tab (plan 8E): entry [index] of item [item] at its approved revision
- * [base], a new entry of that item when [index] is null, or a new memory file's name when [item] is null. Like
+ * Whose edit a [Draft] is: item [item]'s (null for a new file) against its approved revision [base] that the editor showed.
+ * The new file's editor has one draft ([NEW]), which the list reaches through "New file"; a new memory file or a
+ * suggestion's new app file never replaces its unsaved text (Task 12's review M1).
+ */
+internal data class DraftKey(val item: String?, val base: String?) {
+    override fun toString(): String = "DraftKey(new=${item == null})"
+
+    companion object {
+        val NEW = DraftKey(null, null)
+    }
+}
+
+/**
+ * The target of an unsaved text on the Memory tab (plan 8E): the entry at [index] (its spot's index, `MemorySpot`) of item
+ * [item] at its approved revision [base], a new entry of that item when [index] is null, or a new memory file's name when
+ * [item] is null. Like
  * [DraftKey], it names no text, so that it may be kept anywhere; the text itself is only the model's.
  */
 internal data class EntryKey(val item: String?, val base: String?, val index: Int?) {
@@ -239,9 +256,11 @@ internal class CustomizationsModel(
         }
     }
 
+    /** The editor's save of [edit], by its draft's privacy (Task 12's review I2 of plan 8E). */
     suspend fun save(edit: OwnEdit) {
         val left = pathOf(edit.item)
-        changed(store.save(edit)) { done ->
+        val privacy = mutable.value.drafts[DraftKey(edit.item, edit.base)]?.privacy ?: Privacy.INHERIT
+        changed(store.save(edit, privacy)) { done ->
             folder.changed()
             mutable.update { it.copy(drafts = it.drafts - DraftKey(edit.item, edit.base)) }
             openItem(done.item)
@@ -409,20 +428,27 @@ internal class CustomizationsModel(
         it.copy(entryDrafts = if (text == null) it.entryDrafts - key else it.entryDrafts + (key to text))
     }
 
-    /** The Memory tab's new entry [text] in memory file [file] (spec 22.3.7): the owner's own revision, by the writer's checks. */
-    suspend fun addEntry(file: String, text: String, draft: EntryKey? = null) = memoryChanged(MemoryChange.Add(text, file), draft)
+    /**
+     * The Memory tab's new entry [text] in the memory file at [path] (spec 22.3.7), whatever name the layout accepts there
+     * (Task 12's review I1): the owner's own revision, by the writer's checks.
+     */
+    suspend fun addEntry(path: String, text: String, draft: EntryKey? = null) = memoryChanged(MemoryChange.Edited(text, path, null), draft)
 
-    /** The Memory tab's edit of [entry] in the item at [path] into [text]. */
-    suspend fun changeEntry(path: String, entry: String, text: String, draft: EntryKey? = null) = memoryChanged(MemoryChange.Change(entry, text, path), draft)
+    /** The Memory tab's edit of the entry at [spot] into [text], only while its item's revision is the spot's (Task 12's review M2). */
+    suspend fun changeEntry(spot: MemorySpot, text: String, draft: EntryKey? = null) = memoryChanged(MemoryChange.Edited(text, spot.path, spot), draft)
 
-    /** The Memory tab's deletion of [entry] in the item at [path]. */
-    suspend fun removeEntry(path: String, entry: String) = memoryChanged(MemoryChange.Remove(entry, path), null)
+    /** The Memory tab's deletion of the entry at [spot], only while its item's revision is the spot's (Task 12's review M2). */
+    suspend fun removeEntry(spot: MemorySpot) = memoryChanged(MemoryChange.Deleted(spot), null)
 
-    /** A new memory file `memory/<name>.md` in Kestrel's editor; the name's draft goes. */
+    /**
+     * A new memory file `memory/<name>.md` in Kestrel's editor; the name's draft goes. When the new file's editor holds
+     * unsaved text, that text stays, the editor opens on it, and the screen says so (Task 12's review M1).
+     */
     fun newMemoryFile(name: String) = mutable.update {
+        if (it.drafts[DraftKey.NEW].unsaved()) return@update it.copy(open = OpenPart.NewFile, message = CustomizationTexts.UNSAVED_NEW_FILE)
         it.copy(
             open = OpenPart.NewFile,
-            drafts = it.drafts + (DraftKey(null, null) to Draft(Layout.memoryFile(name), "")),
+            drafts = it.drafts + (DraftKey.NEW to Draft(Layout.memoryFile(name), "")),
             entryDrafts = it.entryDrafts - EntryKey(null, null, null),
         )
     }
@@ -441,18 +467,46 @@ internal class CustomizationsModel(
         refresh()
     }
 
-    /** "Edit" on a suggestion (spec 22.8.1): the suggestion goes, and Kestrel's editor opens the app's file with its line, unsaved. */
+    /**
+     * "Edit" on a suggestion (spec 22.8.1): the suggestion goes, and Kestrel's editor opens the app's file with its line,
+     * unsaved, by the privacy that its Accept would give (Task 12's review I2). Unsaved text of that file stays, with the
+     * line added to it; while the new file's editor holds another file's unsaved text, the suggestion waits, the editor
+     * opens on that text, and the screen says so (Task 12's review M1).
+     */
     suspend fun editSuggestion(id: String) {
-        val edit = desk.edit(id) ?: run {
-            refresh()
-            say(CustomizationTexts.SUGGESTION_GONE)
-            return
+        val drafts = mutable.value.drafts
+        val edit = when (val editing = desk.edit(id) { edit -> takes(drafts[DraftKey(edit.item, edit.base)], edit) }) {
+            is SuggestionEditing.Taken -> editing.edit
+            is SuggestionEditing.Waits -> {
+                refresh()
+                mutable.update { it.copy(open = OpenPart.NewFile, message = CustomizationTexts.SUGGESTION_WAITS) }
+                return
+            }
+            SuggestionEditing.Gone -> {
+                refresh()
+                say(CustomizationTexts.SUGGESTION_GONE)
+                return
+            }
         }
         refresh()
+        val key = DraftKey(edit.item, edit.base)
+        mutable.update { state ->
+            val unsaved = state.drafts[key]?.takeIf { it.unsaved() }
+            val draft = unsaved?.copy(text = edit.onto(unsaved.text), privacy = stricter(unsaved.privacy, edit.privacy)) ?: Draft(edit.path, edit.text, edit.privacy)
+            state.copy(drafts = state.drafts + (key to draft))
+        }
         val item = edit.item
-        mutable.update { it.copy(drafts = it.drafts + (DraftKey(item, edit.base) to Draft(edit.path, edit.text))) }
         if (item == null) mutable.update { it.copy(open = OpenPart.NewFile) } else openItem(item)
     }
+
+    // Whether the editor can take [edit] beside its [unsaved] draft at the same key: a draft of an item is that file's,
+    // and so is a new file's draft at the same path; a new file's draft of another path is not.
+    private fun takes(unsaved: Draft?, edit: SuggestionEdit): Boolean = !unsaved.unsaved() || edit.item != null || unsaved?.path == edit.path
+
+    private fun stricter(one: Privacy, other: Privacy): Privacy = if (one == Privacy.PRIVATE || other == Privacy.PRIVATE) Privacy.PRIVATE else Privacy.INHERIT
+
+    // Whether a draft holds text that the owner has not saved: only a blank draft may be replaced.
+    private fun Draft?.unsaved(): Boolean = this != null && text.isNotBlank()
 
     /** The folder that the owner picked (spec 22.4.2): its checks run in [folder]; a cancelled pick ([pick] null) says nothing. */
     suspend fun chooseFolder(pick: PickResult?) {

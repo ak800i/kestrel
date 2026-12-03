@@ -21,7 +21,8 @@ import kotlinx.coroutines.sync.withLock
  * [damage] makes a row fail its check, and [erased] says that "Delete all customizations" erased the key.
  * [candidateReads] counts the reads of the candidates' table, each of which decrypts every candidate in the app.
  * [legacyFacts], [legacyNotes] and [converted] are the old memory's settings and the conversion's markers (plan 8E), which a
- * conversion ([converting]) commits with the rows or not at all, and which "Delete all customizations" keeps.
+ * conversion ([converting]) commits with the rows or not at all, and which "Delete all customizations" gives to its
+ * deletion of the old memory ([deleteAll]'s block) in the same transaction.
  */
 class MemoryRows : CustomizationRows {
     private class State(
@@ -34,14 +35,16 @@ class MemoryRows : CustomizationRows {
         var facts: List<LegacyFact>? = null
         var notes: Map<String, List<LegacyRouteNote>>? = null
         var converted: List<ConvertedDomain> = emptyList()
+        var unreadable: Set<String> = emptySet()
 
         fun copy() = State(LinkedHashMap(items), LinkedHashMap(revisions), LinkedHashMap(candidates), LinkedHashMap(usage)).also { it.keepSettingsOf(this) }
 
-        // The settings stay as they are, also through "Delete all customizations".
+        // The settings stay as they are, also through "Delete all customizations", which changes them only by its block.
         fun keepSettingsOf(other: State) {
             facts = other.facts
             notes = other.notes
             converted = other.converted
+            unreadable = other.unreadable
         }
     }
 
@@ -94,7 +97,11 @@ class MemoryRows : CustomizationRows {
      * The settings that cannot be read, as a damaged settings row is: a domain's old key by its word (`facts`,
      * `route-notes`), and the conversion's markers by [MARKERS].
      */
-    var legacyUnreadable: Set<String> = emptySet()
+    var legacyUnreadable: Set<String>
+        get() = state.unreadable
+        set(value) {
+            state.unreadable = value
+        }
 
     /** The conversion's markers. */
     val converted: List<ConvertedDomain> get() = state.converted
@@ -110,8 +117,10 @@ class MemoryRows : CustomizationRows {
         result
     }
 
-    override suspend fun deleteAll(): Boolean = lock.withLock {
-        state = State().also { it.keepSettingsOf(state) }
+    override suspend fun deleteAll(old: (LegacyMemory) -> Unit): Boolean = lock.withLock {
+        val next = State().also { it.keepSettingsOf(state) }
+        old(Legacy(next))
+        state = next
         erased = true
         true
     }
@@ -188,12 +197,12 @@ class MemoryRows : CustomizationRows {
         private fun step(name: String) = interrupt?.invoke(name)
 
         private fun <T> read(domain: String, value: T?): LegacyRead<T> = when {
-            domain in legacyUnreadable -> LegacyRead.Unreadable
+            domain in s.unreadable -> LegacyRead.Unreadable
             value == null -> LegacyRead.Absent
             else -> LegacyRead.Value(value)
         }
 
-        override fun converted(): LegacyRead<List<ConvertedDomain>> = if (MARKERS in legacyUnreadable) LegacyRead.Unreadable else LegacyRead.Value(s.converted)
+        override fun converted(): LegacyRead<List<ConvertedDomain>> = if (MARKERS in s.unreadable) LegacyRead.Unreadable else LegacyRead.Value(s.converted)
 
         override fun markConverted(domain: ConvertedDomain) {
             step("markConverted")
@@ -205,6 +214,7 @@ class MemoryRows : CustomizationRows {
         override fun deleteFacts() {
             step("deleteFacts")
             s.facts = null
+            s.unreadable -= Domains.FACTS
         }
 
         override fun routeNotes(): LegacyRead<Map<String, List<LegacyRouteNote>>> = read(Domains.ROUTE_NOTES, s.notes)
@@ -212,6 +222,7 @@ class MemoryRows : CustomizationRows {
         override fun deleteRouteNotes() {
             step("deleteRouteNotes")
             s.notes = null
+            s.unreadable -= Domains.ROUTE_NOTES
         }
     }
 

@@ -73,7 +73,11 @@ interface CustomizationArchive {
      */
     suspend fun <T> writeWithSettings(block: (Tables, SettingsTables) -> T): T
 
-    suspend fun deleteAll(): KeyErasure
+    /**
+     * "Delete all customizations": every row of the four tables and, in the same transaction, [alsoInSettings] over the
+     * same database's settings (the old memory's keys, plan 8E), then the key.
+     */
+    suspend fun deleteAll(alsoInSettings: (SettingsTables) -> Unit): KeyErasure
 }
 
 /**
@@ -82,7 +86,8 @@ interface CustomizationArchive {
  * can be moved to no other row or table. Each call is one transaction ([transactions]): [write] runs under the key's
  * guard, and the first write of a process erases a key that an empty store kept, as "delete history" does with its key
  * (design 9.7 of sub-project 7); [read] decrypts with the key as it is and never makes one. A payload that fails its
- * check reads as null. [deleteAll] is "Delete all customizations": the four tables in one transaction, then the key.
+ * check reads as null. [deleteAll] is "Delete all customizations": the four tables and its settings' part in one
+ * transaction, then the key.
  * [writeWithSettings] holds [settings], those of the same database, in the same transaction (plan 8E).
  */
 class CustomizationArchiveStore(
@@ -104,7 +109,12 @@ class CustomizationArchiveStore(
     override suspend fun <T> writeWithSettings(block: (CustomizationArchive.Tables, SettingsTables) -> T): T =
         key.storing(dispatcher, dao::isEmpty) { transactions.run { block(Encrypted(writable = true), settings.tables()) } }
 
-    override suspend fun deleteAll(): KeyErasure = key.deleting(dispatcher) { dao.deleteAll() }
+    override suspend fun deleteAll(alsoInSettings: (SettingsTables) -> Unit): KeyErasure = key.deleting(dispatcher) {
+        transactions.run {
+            dao.deleteAll()
+            alsoInSettings(settings.tables())
+        }
+    }
 
     private inner class Encrypted(private val writable: Boolean) : CustomizationArchive.Tables {
         private fun writing() = check(writable) { "A read transaction writes nothing" }

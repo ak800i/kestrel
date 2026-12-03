@@ -30,7 +30,8 @@ import kotlin.coroutines.cancellation.CancellationException
 /**
  * The conversion of 1.1.0's memory in one context (spec 22.5.6; D45; plan 8E), one transaction per domain, each with its
  * marker, so that a crash leaves the old state or the new one and a second run does nothing, also after "Delete all
- * customizations", whose deletion leaves the markers in the settings. It reads strictly and loses nothing: a domain whose
+ * customizations" or "Delete all memory", whose deletion takes the old keys with it and marks each domain ([deleteOld]).
+ * It reads strictly and loses nothing: a domain whose
  * key or markers cannot be read is left as it is, and reported; every fact and every note is kept whole.
  *
  * - **Facts and aliases** become one private structured `facts` item at [Layout.CONVERTED_FACTS], every fact as it was,
@@ -58,10 +59,7 @@ class MemoryConversion(
      * 10): an evaluation session's. Its markers are a conversion's of nothing, and no old key is read.
      */
     suspend fun markNew() {
-        rows.converting { _, legacy ->
-            legacy.markConverted(factsConverted(facts = 0, aliases = 0))
-            legacy.markConverted(routeNotesConverted(notes = 0, lines = 0, merged = 0, waiting = 0, apps = 0, unusable = 0))
-        }
+        rows.converting { _, legacy -> NOTHING.forEach(legacy::markConverted) }
     }
 
     private suspend fun attempt(domain: String, convert: suspend () -> DomainOutcome): DomainOutcome = try {
@@ -155,25 +153,6 @@ class MemoryConversion(
         DomainOutcome.Converted(domain)
     }
 
-    // A domain's marker, by its fixed words: the one form of what a conversion read, also of a conversion of nothing.
-    private fun factsConverted(facts: Int, aliases: Int) =
-        ConvertedDomain(Domains.FACTS, mapOf(ConversionCounts.FACTS to facts, ConversionCounts.ALIASES to aliases))
-
-    private fun routeNotesConverted(notes: Int, lines: Int, merged: Int, waiting: Int, apps: Int, unusable: Int) = ConvertedDomain(
-        Domains.ROUTE_NOTES,
-        mapOf(
-            ConversionCounts.NOTES to notes, ConversionCounts.LINES to lines, ConversionCounts.MERGED to merged,
-            ConversionCounts.WAITING to waiting, ConversionCounts.APPS to apps, ConversionCounts.UNUSABLE to unusable,
-        ),
-    )
-
-    // The markers, or null when they cannot be read: then no domain can tell whether it was converted, and none converts.
-    private fun markers(legacy: LegacyMemory): List<ConvertedDomain>? = when (val read = legacy.converted()) {
-        LegacyRead.Unreadable -> null
-        LegacyRead.Absent -> emptyList()
-        is LegacyRead.Value -> read.value
-    }
-
     // The text of the owner's app file when Kestrel can use it: text, and an instructions file that it reads.
     private fun usableText(write: StoreWrite, item: Item): String? {
         val revision = write.approvedOf(item) ?: return null
@@ -208,4 +187,45 @@ class MemoryConversion(
     }
 
     override fun toString(): String = "MemoryConversion"
+
+    companion object {
+        /**
+         * The owner's deletion of all of a context's memory (Task 13's review of plan 8E): inside the transaction of a
+         * "Delete all customizations" or a "Delete all memory", the old memory's keys go, also a key that cannot be read
+         * (deleting needs no read), and each domain that no conversion marked yet is marked as a conversion of nothing,
+         * so that no later conversion brings back what the owner deleted. A domain marked earlier keeps its marker and
+         * counts; markers that cannot be read stay as they are, strictly, and convert nothing anyway.
+         */
+        fun deleteOld(legacy: LegacyMemory) {
+            legacy.deleteFacts()
+            legacy.deleteRouteNotes()
+            val markers = markers(legacy) ?: return
+            NOTHING.filter { nothing -> markers.none { it.domain == nothing.domain } }.forEach(legacy::markConverted)
+        }
+
+        // A domain's marker, by its fixed words: the one form of what a conversion read, also of a conversion of nothing.
+        private fun factsConverted(facts: Int, aliases: Int) =
+            ConvertedDomain(Domains.FACTS, mapOf(ConversionCounts.FACTS to facts, ConversionCounts.ALIASES to aliases))
+
+        private fun routeNotesConverted(notes: Int, lines: Int, merged: Int, waiting: Int, apps: Int, unusable: Int) = ConvertedDomain(
+            Domains.ROUTE_NOTES,
+            mapOf(
+                ConversionCounts.NOTES to notes, ConversionCounts.LINES to lines, ConversionCounts.MERGED to merged,
+                ConversionCounts.WAITING to waiting, ConversionCounts.APPS to apps, ConversionCounts.UNUSABLE to unusable,
+            ),
+        )
+
+        // The markers, or null when they cannot be read: then no domain can tell whether it was converted, and none converts.
+        private fun markers(legacy: LegacyMemory): List<ConvertedDomain>? = when (val read = legacy.converted()) {
+            LegacyRead.Unreadable -> null
+            LegacyRead.Absent -> emptyList()
+            is LegacyRead.Value -> read.value
+        }
+
+        // Each domain's marker of a conversion of nothing: a new context's (markNew) and a deleted old memory's (deleteOld).
+        private val NOTHING = listOf(
+            factsConverted(facts = 0, aliases = 0),
+            routeNotesConverted(notes = 0, lines = 0, merged = 0, waiting = 0, apps = 0, unusable = 0),
+        )
+    }
 }

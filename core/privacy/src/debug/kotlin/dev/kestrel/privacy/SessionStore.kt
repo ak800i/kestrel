@@ -219,7 +219,7 @@ private class GatedArchive(private val archive: CustomizationArchive, private va
     override suspend fun <T> writeWithSettings(block: (CustomizationArchive.Tables, SettingsTables) -> T): T =
         gate.using { archive.writeWithSettings(block) }
 
-    override suspend fun deleteAll(): KeyErasure = gate.using { archive.deleteAll() }
+    override suspend fun deleteAll(alsoInSettings: (SettingsTables) -> Unit): KeyErasure = gate.using { archive.deleteAll(alsoInSettings) }
 
     override fun toString(): String = "GatedArchive($gate)"
 }

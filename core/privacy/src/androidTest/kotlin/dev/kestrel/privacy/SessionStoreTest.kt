@@ -131,7 +131,7 @@ class SessionStoreTest {
 
         session.customizations.write { it.putItem(PlainItem("i1", "instructions", "active", 1, byteArrayOf(1))) }
         assertEquals(7, session.settings.get(setting))
-        assertEquals(KeyErasure.ERASED, session.customizations.deleteAll())
+        assertEquals(KeyErasure.ERASED, session.customizations.deleteAll {})
 
         assertEquals(7, session.settings.get(setting))
         assertNull(KeystoreKeys.find(KeystoreKeys.evaluationStoreKey(first)))

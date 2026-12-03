@@ -5,6 +5,7 @@ import dev.kestrel.agent.guidance.CustomizationContext
 import dev.kestrel.agent.guidance.GuidancePin
 import dev.kestrel.agent.guidance.GuidanceText
 import dev.kestrel.agent.guidance.MemoryFile
+import dev.kestrel.customization.conversion.MemoryConversion
 import dev.kestrel.customization.format.InstructionsFormat
 import dev.kestrel.customization.format.InstructionsRead
 import dev.kestrel.customization.format.Layout
@@ -164,8 +165,11 @@ class CustomizationStore(
     /**
      * The owner's edit in Kestrel's editor (spec 22.3.4): Kestrel's own revision, approved at once, if its base still holds.
      * A new path is a rename, and the item leaves its old path by the rule of every item that leaves one ([Decoded.leave]).
+     * Its [privacy] is the draft's: [Privacy.PRIVATE] for a draft that a suggestion made from the owner's route notes, as
+     * its Accept would make it (Task 12's review I2 of plan 8E), else [Privacy.INHERIT].
      */
-    suspend fun save(edit: OwnEdit): ChangeResult = rows.write { tables -> edit(transaction(tables), edit, Origin.OwnerEditor, Privacy.INHERIT) }
+    suspend fun save(edit: OwnEdit, privacy: Privacy = Privacy.INHERIT): ChangeResult =
+        rows.write { tables -> edit(transaction(tables), edit, Origin.OwnerEditor, privacy) }
 
     /**
      * Kestrel's own revision of [edit] (spec 22.3.4), approved at once if its base still holds, by [privacy]: every
@@ -257,8 +261,18 @@ class CustomizationStore(
         true
     }
 
-    /** "Delete all customizations" (spec 22.3.8): see [CustomizationRows.deleteAll]. */
-    suspend fun deleteAll(): Boolean = rows.deleteAll()
+    /**
+     * "Delete all customizations" (spec 22.3.8): see [CustomizationRows.deleteAll]. The memory is customizations, so its
+     * old keys and their markers go in the same transaction ([MemoryConversion.deleteOld], Task 13's review of plan 8E).
+     */
+    suspend fun deleteAll(): Boolean = rows.deleteAll(MemoryConversion::deleteOld)
+
+    /**
+     * The owner's "Delete all memory" on the settings' Memory page (Task 13's review of plan 8E): 1.1.0's old memory keys,
+     * which a conversion has not moved yet, go in one transaction, marked so that no later conversion brings them back
+     * ([MemoryConversion.deleteOld]).
+     */
+    suspend fun deleteOldMemory() = rows.converting { _, legacy -> MemoryConversion.deleteOld(legacy) }
 
     /**
      * A command's pin (spec 22.5.2): this context and the approved revision of every active item. The store records it

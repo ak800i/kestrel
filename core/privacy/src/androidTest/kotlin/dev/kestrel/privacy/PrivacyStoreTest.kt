@@ -81,7 +81,7 @@ class PrivacyStoreTest {
 
         assertArrayEquals("Ambar at 8".encodeToByteArray(), store.customizations.read { it.item("test-item") }!!.payload)
 
-        assertEquals(KeyErasure.ERASED, store.customizations.deleteAll())
+        assertEquals(KeyErasure.ERASED, store.customizations.deleteAll {})
 
         assertNull(KeystoreKeys.find(KeystoreKeys.CUSTOMIZATIONS_KEY))
         assertTrue(database.customizationDao().isEmpty())

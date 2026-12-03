@@ -15,22 +15,20 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import dev.kestrel.agent.guidance.MemoryEntry
+import dev.kestrel.agent.guidance.MemorySpot
 import dev.kestrel.customization.format.Layout
 import dev.kestrel.customization.format.PathCheck
 import dev.kestrel.customization.memory.EntryText
-import dev.kestrel.customization.memory.FactsFormat
-import dev.kestrel.customization.memory.FactsRead
-import dev.kestrel.customization.memory.MemoryRead
+import dev.kestrel.customization.memory.MemoryFiles
 import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.customization.store.ItemKind
-import dev.kestrel.customization.store.ItemRead
 import dev.kestrel.customization.store.ItemSummary
 
 /**
  * The Memory tab (spec 22.3.7; plan 8E): the memory items in the store's order, the facts saved before 1.2.0 first, each
- * with its entries, the private ones marked, a shadowed key named; an entry is edited or deleted in place, a file gets a new
- * entry, and "New memory file" opens the editor. Each change goes through the model, which the writer's checks guard.
+ * with its entries, the private ones marked, a shadowed key named; an entry is edited or deleted at its spot, a file gets
+ * a new entry by its path, and "New memory file" opens the editor. Each change goes through the model, which the writer's
+ * checks guard.
  *
  * Every unsaved text has one home, the model's [CustomizationsState.entryDrafts], keyed to its target ([EntryKey]), which
  * outlives the tab and a rotation and never enters the saved state's Bundle, which Android writes outside Kestrel's
@@ -55,16 +53,21 @@ private fun MemoryItem(item: ItemSummary, shadowed: Set<Pair<String, Int>>, draf
             Text(CustomizationTexts.title(item), style = MaterialTheme.typography.titleSmall)
             if (item.private) Text("🔒 " + CustomizationTexts.PRIVATE, style = MaterialTheme.typography.labelSmall)
             Text(CustomizationTexts.use(item.read), style = MaterialTheme.typography.bodySmall)
-            entries(item).forEachIndexed { index, entry ->
-                val key = EntryKey(item.id, item.approved, index)
-                val written = EntryText.written(entry)
-                EntryRow(written, key, drafts[key], (item.path to index) in shadowed, actions, onSave = { actions.changeEntry(item.path, written, it, key) }) {
-                    actions.removeEntry(item.path, written)
+            // Each entry is changed and deleted at its spot (Task 12's review M2 of plan 8E); a shadowed key is named by its
+            // place among the item's entries, as the memory's key rule counts it.
+            item.approved?.let { approved ->
+                item.read?.let(MemoryFiles::entries).orEmpty().forEachIndexed { place, at ->
+                    val key = EntryKey(item.id, approved, at.index)
+                    val spot = MemorySpot(item.path, at.index, approved)
+                    EntryRow(EntryText.written(at.entry), key, drafts[key], (item.path to place) in shadowed, actions, onSave = { actions.changeEntry(spot, it, key) }) {
+                        actions.removeEntry(spot)
+                    }
                 }
             }
-            (Layout.check(item.path) as? PathCheck.Memory)?.let { file ->
+            // A memory file takes a new entry by its path, whatever name the layout accepts (Task 12's review I1).
+            if (Layout.check(item.path) is PathCheck.Memory) {
                 val key = EntryKey(item.id, item.approved, null)
-                NewEntry(CustomizationTexts.ADD_ENTRY, key, drafts, actions) { actions.addEntry(file.name, it, key) }
+                NewEntry(CustomizationTexts.ADD_ENTRY, key, drafts, actions) { actions.addEntry(item.path, it, key) }
             }
         }
     }
@@ -98,11 +101,4 @@ private fun NewEntry(label: String, key: EntryKey, drafts: Map<EntryKey, String>
         OutlinedTextField(text, { text = it; actions.draftEntry(key, it.ifEmpty { null }) }, Modifier.weight(1f), label = { Text(label) }, singleLine = true)
         TextButton(onClick = { onAdd(text) }, enabled = text.isNotBlank()) { Text(CustomizationTexts.ADD) }
     }
-}
-
-// An item's entries as the tab shows them: a memory file's or a facts item's, in their order.
-private fun entries(item: ItemSummary): List<MemoryEntry> = when (val read = item.read) {
-    is ItemRead.Memory -> (read.read as? MemoryRead.Used)?.entries.orEmpty()
-    is ItemRead.Facts -> (read.read as? FactsRead.Used)?.facts?.let(FactsFormat::entries).orEmpty()
-    else -> emptyList()
 }

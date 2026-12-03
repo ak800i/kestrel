@@ -546,6 +546,7 @@ class FakeMemoryWrites : MemoryWrites {
             is MemoryChange.Change -> MemoryEffect.Replace(change.entry, spot) to change.replacement
             is MemoryChange.Remove -> MemoryEffect.Remove(spot) to change.entry
             is MemoryChange.Edited -> (change.spot?.let { MemoryEffect.Replace("entry ${it.index}", spot) } ?: MemoryEffect.Add) to change.entry
+            is MemoryChange.Deleted -> MemoryEffect.Remove(spot) to "entry ${change.spot.index}"
         }
         MemoryCheck.Ready(change, effect, "memory/owner.md", shown, "i-owner", "r-owner", shown.encodeToByteArray())
     }

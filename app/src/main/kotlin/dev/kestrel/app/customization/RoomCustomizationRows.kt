@@ -17,7 +17,8 @@ import dev.kestrel.privacy.customizations.PlainUsage
 /**
  * The store's rows in `:core:privacy`'s encrypted tables (main spec 22.3.2 and 22.10; plan 8C): the owner's under
  * kestrel.customizations, or an evaluation session's in its own database. Each call is one transaction of [archive];
- * [converting] holds the same database's settings in it, through the old memory's keys ([SettingsLegacyMemory], plan 8E).
+ * [converting] and [deleteAll] hold the same database's settings in it, through the old memory's keys
+ * ([SettingsLegacyMemory], plan 8E).
  */
 internal class RoomCustomizationRows(private val archive: CustomizationArchive) : CustomizationRows {
     override suspend fun <T> read(block: (CustomizationTables) -> T): T = archive.read { block(Tables(it)) }
@@ -27,7 +28,8 @@ internal class RoomCustomizationRows(private val archive: CustomizationArchive) 
     override suspend fun <T> converting(block: (CustomizationTables, LegacyMemory) -> T): T =
         archive.writeWithSettings { plain, settings -> block(Tables(plain), SettingsLegacyMemory(settings)) }
 
-    override suspend fun deleteAll(): Boolean = archive.deleteAll() == KeyErasure.ERASED
+    override suspend fun deleteAll(old: (LegacyMemory) -> Unit): Boolean =
+        archive.deleteAll { settings -> old(SettingsLegacyMemory(settings)) } == KeyErasure.ERASED
 
     private class Tables(private val plain: CustomizationArchive.Tables) : CustomizationTables {
         override fun items(): List<ItemRow> = plain.items().map(::item)

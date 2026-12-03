@@ -477,7 +477,7 @@ class AppGraph(context: Context) {
 
     /** Kestrel's memory (design D22 and D23 of sub-project 5), which the agent, the Memory page and the boost words read. */
     internal val memory: SettingsMemoryStore by lazy {
-        SettingsMemoryStore(settings, { app, provider -> screenshotApproved(app, provider) }, { app, provider -> approveScreenshots(app, provider) })
+        SettingsMemoryStore(settings, { customizations.deleteOldMemory() }, { app, provider -> screenshotApproved(app, provider) }, { app, provider -> approveScreenshots(app, provider) })
     }
 
     /** The owner's store of customizations (main spec 22.3; plan 8C): the rounds, the Customizations screen and its transfers use it. */

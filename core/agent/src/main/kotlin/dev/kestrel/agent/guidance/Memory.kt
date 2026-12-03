@@ -117,27 +117,32 @@ sealed interface MemoryChange {
         override fun toString(): String = "Remember(key=${key.length}, value=${value.length})"
     }
 
-    /**
-     * The model's `change`: the entry [entry] (its line, or an alias's or fact's key) becomes [replacement], one line; the
-     * entry is looked for in the item at [path] only when the Memory tab names it, else first in the store's order.
-     */
-    data class Change(val entry: String, val replacement: String, val path: String? = null) : MemoryChange {
-        override fun toString(): String = "Change(entry=${entry.length}, replacement=${replacement.length}, path=${path != null})"
+    /** The model's `change`: the entry [entry] (its line, or an alias's or fact's key), first in the store's order, becomes [replacement], one line. */
+    data class Change(val entry: String, val replacement: String) : MemoryChange {
+        override fun toString(): String = "Change(entry=${entry.length}, replacement=${replacement.length})"
     }
 
-    /** The model's `remove` and Kestrel's own "forget": the entry [entry] (its line, or an alias's or fact's key), in [path] when it is given. */
-    data class Remove(val entry: String, val path: String? = null) : MemoryChange {
-        override fun toString(): String = "Remove(entry=${entry.length}, path=${path != null})"
+    /** The model's `remove` and Kestrel's own "forget": the entry [entry] (its line, or an alias's or fact's key), first in the store's order. */
+    data class Remove(val entry: String) : MemoryChange {
+        override fun toString(): String = "Remove(entry=${entry.length})"
     }
 
     /**
-     * The owner's own entry [entry], typed after the text channel's "Edit…", in place of what a question proposed (plan 8E;
-     * review): it replaces the entry at [spot] when the question would have replaced one, so that an edited "remember" of a
-     * key that the memory has stays a change of that entry, never a second definition that the first one shadows; without a
-     * [spot], it is added to the memory file at [path], the file that the question named.
+     * The owner's own entry [entry] at a target that he chose (plan 8E): typed after the text channel's "Edit…" in place of
+     * what a question proposed, or on the Memory tab. It replaces the entry at [spot] while that item's revision is still
+     * the spot's, so that an edited "remember" of a key that the memory has stays a change of that entry, never a second
+     * definition that the first one shadows; without a [spot], it is added to the memory file at [path].
      */
     data class Edited(val entry: String, val path: String, val spot: MemorySpot?) : MemoryChange {
         override fun toString(): String = "Edited(entry=${entry.length}, spot=${spot != null})"
+    }
+
+    /**
+     * The owner's deletion on the Memory tab of the entry at [spot] (plan 8E, Task 12's review M2), while that item's
+     * revision is still the spot's: never an entry found by its text or key, which could be another entry of that key.
+     */
+    data class Deleted(val spot: MemorySpot) : MemoryChange {
+        override fun toString(): String = "Deleted($spot)"
     }
 
     companion object {

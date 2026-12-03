@@ -65,7 +65,7 @@ class CustomizationArchiveStoreTest {
         store.write { tables -> tables.putUsage(PlainUsage("u1", "x".encodeToByteArray())) }
         key.failingErasures = 1
 
-        assertEquals(KeyErasure.KEPT, store.deleteAll())
+        assertEquals(KeyErasure.KEPT, store.deleteAll {})
         assertTrue(key.exists)
         val next = CustomizationArchiveStore(dao, DirectTransactions, key.inTheNextProcess(), settings, Dispatchers.Unconfined)
         next.write { tables -> tables.putUsage(PlainUsage("u2", "y".encodeToByteArray())) }
@@ -74,17 +74,35 @@ class CustomizationArchiveStoreTest {
         assertEquals(2, key.made)
     }
 
+    // Task 13's review of plan 8E: the settings' part of "Delete all customizations" (the old memory's keys) runs in the
+    // same transaction as the deletion of the four tables.
     @Test
-    fun deleteAllEmptiesTheFourTablesAndErasesTheKey() = runTest {
+    fun deleteAllEmptiesTheFourTablesWithItsSettingsPartInOneTransactionAndErasesTheKey() = runTest {
         store.write { tables ->
             tables.putItem(PlainItem("i1", "instructions", "active", 5, byteArrayOf(1)))
             tables.insertRevision(PlainRevision("r1", "i1", 6, byteArrayOf(2)))
             tables.insertCandidate(PlainCandidate("c1", null, "import-1", 7, byteArrayOf(3)))
             tables.putUsage(PlainUsage("u1", byteArrayOf(4)))
         }
+        val old = SettingKey("memory-facts-test", Boolean.serializer(), false)
+        settings.set(old, true)
+        var inTransaction = false
+        val watching = object : TransactionRunner {
+            override fun <T> run(block: () -> T): T {
+                inTransaction = true
+                return block().also { inTransaction = false }
+            }
+        }
+        var deletedInTransaction = false
 
-        assertEquals(KeyErasure.ERASED, store.deleteAll())
+        val erasure = CustomizationArchiveStore(dao, watching, key, settings, Dispatchers.Unconfined).deleteAll { settings ->
+            deletedInTransaction = inTransaction && dao.isEmpty()
+            settings.delete(old)
+        }
 
+        assertEquals(KeyErasure.ERASED, erasure)
+        assertTrue(deletedInTransaction)
+        assertFalse(settings.get(old))
         assertTrue(dao.isEmpty())
         assertEquals(0, dao.revisions.size)
         assertFalse(key.exists)

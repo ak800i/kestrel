@@ -14,6 +14,7 @@ import dev.kestrel.customization.store.Decoded
 import dev.kestrel.customization.store.EntryRows
 import dev.kestrel.customization.store.EntryUsage
 import dev.kestrel.customization.store.Fingerprint
+import dev.kestrel.customization.store.Item
 import dev.kestrel.customization.store.Origin
 import dev.kestrel.customization.store.Privacy
 import dev.kestrel.customization.store.Provenance
@@ -22,9 +23,46 @@ import dev.kestrel.customization.store.StoreWrite
 import dev.kestrel.customization.store.UsageIds
 import dev.kestrel.customization.store.UsageRow
 
-/** What "Edit" on a suggestion gives Kestrel's editor (spec 22.8.1): the app's file with the line, unsaved. toString prints lengths. */
-class SuggestionEdit(val item: String?, val path: String, val base: String?, val text: String) {
-    override fun toString(): String = "SuggestionEdit(new=${item == null}, text=${text.length})"
+/**
+ * What "Edit" on a suggestion gives Kestrel's editor (spec 22.8.1): the app's file at [path] ([item] at its approved
+ * revision [base], or a new file), with the line, unsaved, as [text]; [privacy] is the one that its Accept would give
+ * (Task 12's review I2 of plan 8E): a new app file of the owner's route notes is private, an existing one keeps its own.
+ * toString prints lengths.
+ */
+class SuggestionEdit internal constructor(
+    val item: String?,
+    val path: String,
+    val base: String?,
+    val privacy: Privacy,
+    private val packageName: String,
+    private val route: String,
+    private val line: String,
+    approved: String?,
+) {
+    /** The file's approved text with the line, or a new app file with it. */
+    val text: String = onto(approved)
+
+    /**
+     * [draft], the owner's unsaved text of the same file, with the line added under "Routes" (Task 12's review M1): never
+     * in place of what he typed; a draft that holds the route already stays as it is.
+     */
+    fun onto(draft: String?): String = if (draft != null && route in RouteLines.routes(draft)) draft else RouteLines.withRoute(draft, packageName, line)
+
+    override fun toString(): String = "SuggestionEdit(new=${item == null}, privacy=$privacy, text=${text.length})"
+}
+
+/** What "Edit" on a suggestion did (spec 22.8.1): [Taken] for the editor, [Waits] when the editor cannot take it now, or [Gone]. */
+sealed interface SuggestionEditing {
+    class Taken(val edit: SuggestionEdit) : SuggestionEditing {
+        override fun toString(): String = "Taken($edit)"
+    }
+
+    /** The caller's editor could not take [edit] without replacing unsaved text, so the suggestion still waits. */
+    class Waits(val edit: SuggestionEdit) : SuggestionEditing {
+        override fun toString(): String = "Waits($edit)"
+    }
+
+    data object Gone : SuggestionEditing
 }
 
 /**
@@ -93,16 +131,21 @@ class SuggestionDesk(private val store: CustomizationStore) : Learning {
         live(read).sortedBy { it.created }.map(::ref)
     }
 
-    /** "Edit" (spec 22.8.1): takes suggestion [id] and gives the app's file with its line, for Kestrel's editor; null when it is gone. */
-    suspend fun edit(id: String): SuggestionEdit? = store.writing { write ->
+    /**
+     * "Edit" (spec 22.8.1): suggestion [id] as the app's file with its line, for Kestrel's editor, taken only when [takes]
+     * accepts it (Task 12's review M1: an editor that holds unsaved text of another new file cannot take it, and then the
+     * suggestion still waits); one transaction, so that the file that [takes] judged is the file that it gets.
+     */
+    suspend fun edit(id: String, takes: (SuggestionEdit) -> Boolean = { true }): SuggestionEditing = store.writing { write ->
         val suggestions = live(write.read).toMutableList()
-        val suggestion = suggestions.firstOrNull { it.id == id } ?: return@writing null
-        suggestions.remove(suggestion)
-        keepSuggestions(write, suggestions)
+        val suggestion = suggestions.firstOrNull { it.id == id } ?: return@writing SuggestionEditing.Gone
         val path = RouteLines.path(suggestion.packageName)
         val item = write.read.activeAt(path)
-        val text = RouteLines.withRoute(textOf(write.read, path), suggestion.packageName, line(suggestion))
-        SuggestionEdit(item?.id, path, item?.approved, text)
+        val edit = SuggestionEdit(item?.id, path, item?.approved, privacyOf(item), suggestion.packageName, suggestion.path, line(suggestion), textOf(write.read, path))
+        if (!takes(edit)) return@writing SuggestionEditing.Waits(edit)
+        suggestions.remove(suggestion)
+        keepSuggestions(write, suggestions)
+        SuggestionEditing.Taken(edit)
     }
 
     private fun accepted(write: StoreWrite, suggestion: RowCodec.Suggestion): SuggestionOutcome {
@@ -114,11 +157,14 @@ class SuggestionDesk(private val store: CustomizationStore) : Learning {
         if (current != null && suggestion.path in RouteLines.routes(current)) return SuggestionOutcome.Accepted(path)
         val line = line(suggestion)
         val bytes = RouteLines.withRoute(current, suggestion.packageName, line).encodeToByteArray()
-        // Plan 8E: a new app file that a suggestion makes is private; an existing one keeps its own privacy (the store's one rule).
-        val done = write.commit(item, path, bytes, Origin.Kestrel, if (item == null) Privacy.PRIVATE else Privacy.INHERIT)
+        val done = write.commit(item, path, bytes, Origin.Kestrel, privacyOf(item))
         EntryRows.put(write.tables, write.newId(), EntryUsage(done.item, EntryRows.lineFingerprint(line), Provenance.LEARNED, suggestion.proposals, suggestion.strikes))
         return SuggestionOutcome.Accepted(path)
     }
+
+    // Plan 8E: a new app file that a suggestion makes, by Accept or by the editor after Edit, is private; an existing one
+    // keeps its own privacy (the store's one rule).
+    private fun privacyOf(item: Item?) = if (item == null) Privacy.PRIVATE else Privacy.INHERIT
 
     private fun line(suggestion: RowCodec.Suggestion) = RouteLines.line(suggestion.path, suggestion.version, suggestion.language)
 

@@ -14,10 +14,13 @@ import kotlinx.coroutines.sync.withLock
  * routines, the counts of `finish` signatures and the names of the contacts that the last tasks found (at most
  * [MAX_FOUND], newest first, for the boost words of D32 item 44). Names of routines match after `Normalizer`, so "Call
  * Mom" replaces "call mom". The screenshot approvals are plan 5C's: [approved] and [approve] read the app graph's
- * functions at each call. One writer at a time.
+ * functions at each call. [deleteOldMemory] is the context's store's deletion of 1.1.0's old memory keys
+ * (`CustomizationStore.deleteOldMemory`), which "Delete all memory" runs too (Task 13's review of plan 8E). One writer at
+ * a time.
  */
 internal class SettingsMemoryStore(
     private val settings: SettingsStore,
+    private val deleteOldMemory: suspend () -> Unit,
     private val approved: suspend (packageName: String, providerId: String) -> Boolean,
     private val approve: suspend (packageName: String, providerId: String) -> Unit,
 ) : MemoryStore {
@@ -67,8 +70,13 @@ internal class SettingsMemoryStore(
 
     suspend fun foundContacts(): List<String> = settings.get(SettingKeys.FOUND_CONTACTS)
 
-    /** "Delete all memory" (spec 5.1 goal 4; design D22): the routines, signatures and found contacts. */
+    /**
+     * "Delete all memory" (spec 5.1 goal 4; design D22): 1.1.0's facts, aliases and route notes that no conversion moved
+     * yet, in one transaction that marks their domains, so that no later conversion brings them back (Task 13's review of
+     * plan 8E); then the routines, signatures and found contacts.
+     */
     suspend fun deleteAll() = writes.withLock {
+        deleteOldMemory()
         for (key in listOf(SettingKeys.ROUTINES, SettingKeys.ROUTINE_SIGNATURES, SettingKeys.FOUND_CONTACTS)) {
             reset(key)
         }

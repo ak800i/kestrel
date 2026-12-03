@@ -1,8 +1,16 @@
 package dev.kestrel.app.agent
 
+import dev.kestrel.agent.guidance.CustomizationContext
 import dev.kestrel.agent.memory.Routine
 import dev.kestrel.agent.memory.RoutineStep
 import dev.kestrel.app.SettingKeys
+import dev.kestrel.customization.conversion.DomainOutcome
+import dev.kestrel.customization.conversion.Domains
+import dev.kestrel.customization.conversion.LegacyFact
+import dev.kestrel.customization.conversion.LegacyFactKind
+import dev.kestrel.customization.conversion.MemoryConversion
+import dev.kestrel.customization.store.CustomizationStore
+import dev.kestrel.customization.testing.MemoryRows
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
@@ -10,13 +18,16 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SettingsMemoryStoreTest {
     private val settings = MemorySettings.store()
     private val approvals = mutableListOf<Pair<String, String>>()
-    private val memory = SettingsMemoryStore(settings, { p, id -> (p to id) in approvals }, { p, id -> approvals += p to id })
+    private val rows = MemoryRows()
+    private val customizations = CustomizationStore(CustomizationContext.Owner, rows, { 1_000L }, { "id" })
+    private val memory = SettingsMemoryStore(settings, customizations::deleteOldMemory, { p, id -> (p to id) in approvals }, { p, id -> approvals += p to id })
 
     @Test
     fun theSignaturesCountAndTheFoundContactsKeepTheNewestTwenty() = runTest {
@@ -44,6 +55,23 @@ class SettingsMemoryStoreTest {
         assertEquals(emptyMap<String, Int>(), memory.signatures())
         assertEquals(emptyList<String>(), memory.foundContacts())
         assertTrue(memory.screenshotApproved("org.mozilla.firefox", "github-copilot"))
+    }
+
+    // Task 13's review of plan 8E: "Delete all memory" before the conversion deletes 1.1.0's facts, aliases and route
+    // notes, also a key that cannot be read, and marks their domains, so that no later conversion brings them back.
+    @Test
+    fun deleteAllDeletesTheOldMemoryThatWaitsForItsConversion() = runTest {
+        rows.legacyFacts = listOf(LegacyFact("mom", "contact Mama", LegacyFactKind.ALIAS))
+        rows.legacyUnreadable = setOf(Domains.ROUTE_NOTES)
+        assertEquals(1, rows.legacyFacts!!.size)
+
+        memory.deleteAll()
+
+        assertNull(rows.legacyFacts)
+        assertEquals(emptySet<String>(), rows.legacyUnreadable)
+        val report = MemoryConversion(rows, { 1_000L }).run()
+        assertEquals(listOf(DomainOutcome.Earlier(Domains.FACTS), DomainOutcome.Earlier(Domains.ROUTE_NOTES)), report.outcomes)
+        assertEquals(emptyList<Any>(), customizations.memory())
     }
 
     @Test
@@ -74,7 +102,7 @@ class SettingsMemoryStoreTest {
                 release.await()
             }
         }
-        val memory = SettingsMemoryStore(settings, { _, _ -> false }, { _, _ -> })
+        val memory = SettingsMemoryStore(settings, {}, { _, _ -> false }, { _, _ -> })
         memory.saveRoutine(routine("one"))
         holdNextWrite = true
         val change = async {

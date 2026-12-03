@@ -8,10 +8,14 @@ import dev.kestrel.customization.format.PathCheck
 import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.customization.store.Decoded
 import dev.kestrel.customization.store.Item
+import dev.kestrel.customization.store.ItemRead
 import dev.kestrel.customization.store.Revision
 
-/** One entry of a memory revision by its [index]: its line's among a memory file's text lines, or its fact's in a `facts` item. */
-internal class IndexedEntry(val index: Int, val entry: MemoryEntry) {
+/**
+ * One entry of a memory revision by its [index]: its line's among a memory file's text lines, or its fact's in a `facts`
+ * item, which a `MemorySpot` names. toString prints only the index and the entry's kind and lengths.
+ */
+class IndexedEntry(val index: Int, val entry: MemoryEntry) {
     override fun toString(): String = "IndexedEntry(index=$index, entry=$entry)"
 }
 
@@ -51,6 +55,16 @@ object MemoryFiles {
     /** The memory items of [revisions] (each at the path that it was made at), given and kept in the store's order, as a pin's are. */
     fun of(revisions: List<Pair<String, Revision>>): List<MemoryFile> = revisions.mapNotNull { (path, revision) -> read(path, revision)?.file() }
 
+    /**
+     * The entries of an item's revision as Kestrel reads it ([ItemRead]), each by the index that its spot names, for the
+     * Memory tab (Task 12's review M2 of plan 8E); none for a read that Kestrel cannot use or that is no memory.
+     */
+    fun entries(read: ItemRead): List<IndexedEntry> = when (read) {
+        is ItemRead.Memory -> (read.read as? MemoryRead.Used)?.let(::indexed).orEmpty()
+        is ItemRead.Facts -> (read.read as? FactsRead.Used)?.facts?.let(::indexed).orEmpty()
+        is ItemRead.Instructions -> emptyList()
+    }
+
     /** The active memory items of [read], each with its approved revision read, in the store's order. */
     internal fun active(read: Decoded): List<ActiveMemory> = read.active().sortedWith(compareBy(CustomizationStore.ORDER) { it.path }).mapNotNull { item ->
         item.approved?.let(read::revision)?.let { read(item.path, it) }?.let { ActiveMemory(item, it) }
@@ -60,12 +74,15 @@ object MemoryFiles {
     private fun read(path: String, revision: Revision): MemoryRevision? {
         Layout.factsName(path)?.let { name ->
             val facts = (FactsFormat.read(revision.content) as? FactsRead.Used)?.facts ?: return null
-            val entries = FactsFormat.entries(facts).mapIndexed(::IndexedEntry)
-            return MemoryRevision(path, revision, name, Applies.Always, entries, text = null, facts = facts)
+            return MemoryRevision(path, revision, name, Applies.Always, indexed(facts), text = null, facts = facts)
         }
         if (Layout.check(path) !is PathCheck.Memory) return null
         val read = MemoryFormat.read(path, revision.content) as? MemoryRead.Used ?: return null
-        val entries = read.lines.mapNotNull { line -> line.entry?.let { IndexedEntry(line.index, it) } }
-        return MemoryRevision(path, revision, read.name, read.applies, entries, text = read.text, facts = null)
+        return MemoryRevision(path, revision, read.name, read.applies, indexed(read), text = read.text, facts = null)
     }
+
+    // The one rule of an entry's index: its line's in a memory file, its fact's in a `facts` item.
+    private fun indexed(read: MemoryRead.Used): List<IndexedEntry> = read.lines.mapNotNull { line -> line.entry?.let { IndexedEntry(line.index, it) } }
+
+    private fun indexed(facts: List<StoredFact>): List<IndexedEntry> = FactsFormat.entries(facts).mapIndexed(::IndexedEntry)
 }

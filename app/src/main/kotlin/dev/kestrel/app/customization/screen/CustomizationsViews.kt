@@ -32,6 +32,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import dev.kestrel.agent.guidance.MemorySpot
 import dev.kestrel.app.R
 import dev.kestrel.app.conversation.markdown.MarkdownBlocks
 import dev.kestrel.app.conversation.markdown.MarkdownView
@@ -79,9 +80,9 @@ internal class CustomizationsActions(
     val chooseFolder: () -> Unit,
     val deleteAll: () -> Unit,
     val draftEntry: (EntryKey, String?) -> Unit,
-    val addEntry: (file: String, text: String, draft: EntryKey) -> Unit,
-    val changeEntry: (path: String, entry: String, text: String, draft: EntryKey) -> Unit,
-    val removeEntry: (path: String, entry: String) -> Unit,
+    val addEntry: (path: String, text: String, draft: EntryKey) -> Unit,
+    val changeEntry: (spot: MemorySpot, text: String, draft: EntryKey) -> Unit,
+    val removeEntry: (spot: MemorySpot) -> Unit,
     val newMemoryFile: (name: String) -> Unit,
     val acceptSuggestion: (String) -> Unit,
     val editSuggestion: (String) -> Unit,
@@ -116,9 +117,9 @@ internal class CustomizationsActions(
             chooseFolder = platform.chooseFolder,
             deleteAll = { act { deleteAll() } },
             draftEntry = model::draftEntry,
-            addEntry = { file, text, key -> act { addEntry(file, text, key) } },
-            changeEntry = { path, entry, text, key -> act { changeEntry(path, entry, text, key) } },
-            removeEntry = { path, entry -> act { removeEntry(path, entry) } },
+            addEntry = { path, text, key -> act { addEntry(path, text, key) } },
+            changeEntry = { spot, text, key -> act { changeEntry(spot, text, key) } },
+            removeEntry = { spot -> act { removeEntry(spot) } },
             newMemoryFile = model::newMemoryFile,
             acceptSuggestion = { id -> act { accept(id) } },
             editSuggestion = { id -> act { editSuggestion(id) } },

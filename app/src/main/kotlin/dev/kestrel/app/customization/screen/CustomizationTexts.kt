@@ -142,6 +142,12 @@ internal object CustomizationTexts {
     fun memoryRefused(reason: MemoryRefusal): String = "Kestrel did not change it: ${reason.reason}."
 
     const val SUGGESTION_GONE = "That suggestion is no longer there."
+
+    /** Task 12's review M1 of plan 8E: a new file's editor holds unsaved text, which a new memory file never replaces. */
+    const val UNSAVED_NEW_FILE = "You have unsaved text in this file. Save it before you start another new file."
+
+    /** Task 12's review M1: a suggestion for an app without a file waits while the new file's editor holds another file's text. */
+    const val SUGGESTION_WAITS = "You have unsaved text in this file. Save it, then edit the suggestion again: it still waits on the Review tab."
     const val SHADOWED = "Shadowed: an earlier file defines this key"
     const val SUGGESTIONS = "Suggestions"
     const val SUGGESTIONS_DONE = "All suggestions answered."

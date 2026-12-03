@@ -272,6 +272,53 @@ class MemoryConversionTest {
         assertNull(rows.legacyFacts)
     }
 
+    // Task 13's review: "Delete all customizations" while the old memory waits for its conversion deletes the old keys in
+    // its own transaction and marks both domains, so that no later conversion brings the deleted memory back.
+    @Test
+    fun deleteAllBeforeTheConversionDeletesTheOldMemoryAndNothingComesBack() = runTest {
+        rows.legacyFacts = listOf(LegacyFact("mom", "contact Mama", LegacyFactKind.ALIAS))
+        rows.legacyNotes = mapOf(telegram to listOf(note("tap \"Chats\"", 2)))
+        assertTrue(rows.converted.isEmpty())
+
+        store.deleteAll()
+
+        assertNull(rows.legacyFacts)
+        assertNull(rows.legacyNotes)
+        assertEquals(listOf(DomainOutcome.Earlier(Domains.FACTS), DomainOutcome.Earlier(Domains.ROUTE_NOTES)), conversion.run().outcomes)
+        assertEquals(emptyList<Any>(), store.memory())
+        assertEquals(emptyList<Any>(), waiting())
+    }
+
+    // Task 13's review: deleting needs no read, so an old key that cannot be read goes too; a domain that a conversion
+    // moved earlier keeps its marker and counts.
+    @Test
+    fun deleteAllDeletesAnOldKeyThatCannotBeReadAndKeepsAnEarlierMarker() = runTest {
+        rows.legacyFacts = listOf(LegacyFact("a", "b"))
+        rows.legacyUnreadable = setOf(Domains.ROUTE_NOTES)
+        val first = conversion.run()
+        assertEquals(listOf(Domains.ROUTE_NOTES), first.unreadable)
+
+        store.deleteAll()
+
+        assertEquals(emptySet<String>(), rows.legacyUnreadable)
+        val nothing = mapOf("notes" to 0, "lines" to 0, "merged" to 0, "waiting" to 0, "apps" to 0, "unusable" to 0)
+        assertEquals(first.converted + ConvertedDomain(Domains.ROUTE_NOTES, nothing), rows.converted)
+        assertEquals(listOf(DomainOutcome.Earlier(Domains.FACTS), DomainOutcome.Earlier(Domains.ROUTE_NOTES)), conversion.run().outcomes)
+    }
+
+    // Task 13's review: markers that cannot be read stay as they are (no read repairs them), while the old keys still go.
+    @Test
+    fun deleteAllLeavesUnreadableMarkersAndStillDeletesTheOldKeys() = runTest {
+        rows.legacyFacts = listOf(LegacyFact("a", "b"))
+        rows.legacyUnreadable = setOf(MemoryRows.MARKERS)
+
+        store.deleteAll()
+
+        assertNull(rows.legacyFacts)
+        assertEquals(setOf(MemoryRows.MARKERS), rows.legacyUnreadable)
+        assertTrue(rows.converted.isEmpty())
+    }
+
     // Spec 22.5.6: 5,000 facts and a fact of more than 1,000 characters with line breaks, =, an arrow and quotes are kept and work.
     @Test
     fun everyFactIsKeptAndWorksWhateverItsSizeOrCount() = runTest {
