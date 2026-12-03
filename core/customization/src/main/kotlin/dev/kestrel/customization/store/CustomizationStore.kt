@@ -4,6 +4,7 @@ import dev.kestrel.agent.guidance.Applies
 import dev.kestrel.agent.guidance.CustomizationContext
 import dev.kestrel.agent.guidance.GuidancePin
 import dev.kestrel.agent.guidance.GuidanceText
+import dev.kestrel.agent.guidance.MemoryFile
 import dev.kestrel.customization.format.InstructionsFormat
 import dev.kestrel.customization.format.InstructionsRead
 import dev.kestrel.customization.format.Layout
@@ -11,17 +12,20 @@ import dev.kestrel.customization.format.PathCheck
 import dev.kestrel.customization.format.TextFile
 import dev.kestrel.customization.format.TextRead
 import dev.kestrel.customization.gate.WriteGate
+import dev.kestrel.customization.memory.MemoryFiles
 import dev.kestrel.customization.review.LineDiff
 import dev.kestrel.customization.review.Notices
 import dev.kestrel.safety.Redactor
 import dev.kestrel.safety.Vault
 
 /**
- * The store of customizations of one [context] (main spec 22.3; D38 and D39; plan 8C). Prompts read only approved
- * revisions, through a command's pin ([pin], [pinned]); a candidate is pending until the owner approves it, and its
- * approval is one transaction that checks that the candidate, its path, its fingerprint and the item's approved revision
- * are still what the screen showed ([approve]); "Approve all" is that check for each candidate of one import
- * ([approveAll]); the owner's own edits are approved at once, with the same check of their base ([save]). Every change of
+ * The store of customizations of one [context] (main spec 22.3; D38 and D39; plans 8C, 8D and 8E): instructions and memory
+ * files, and the structured `facts` items; every approved revision is committed by [StoreWrite]'s one rule, which keeps a
+ * private item private. Prompts read only approved revisions, through a command's pin ([pin], [pinned]); a candidate is
+ * pending until the owner approves it, and its approval is one transaction that checks that the candidate, its path, its
+ * fingerprint and the item's approved revision are still what the screen showed ([approve]); "Approve all" is that check
+ * for each candidate of one import ([approveAll]); the owner's own edits are approved at once, with the same check of their
+ * base ([save]). Every change of
  * what is approved gives an item only a path that no other active item has, and approves an always-on instructions file
  * only when the always-on files still fit their budget ([GuidanceText.alwaysOnFits]). Revisions are deleted only
  * when a command ends ([commandEnded]), and never one that an open pin names: the store records each pin that it gives,
@@ -42,8 +46,8 @@ class CustomizationStore(
         val items = read.active().map { item ->
             val approved = item.approved?.let(read::revision)
             ItemSummary(
-                item.id, item.path, item.approved, approved?.private ?: false,
-                approved?.let { InstructionsFormat.read(item.path, it.content) }, item.previous != null, item.changedMillis,
+                item.id, item.kind, item.path, item.approved, approved?.private ?: false,
+                approved?.let { ItemRead.of(item.path, it.content) }, item.previous != null, item.changedMillis,
             )
         }.sortedWith(compareBy(ORDER) { it.path })
         val pending = read.candidates().map(::summary).sortedWith(compareBy({ it.createdMillis }, { it.path }))
@@ -76,7 +80,7 @@ class CustomizationStore(
             baseOutdated = base?.id != candidate.base,
             diff = text?.let { LineDiff.of(base?.let { b -> text(b.content) }, it) }.orEmpty(),
             notices = Notices.of(text.orEmpty(), candidate.gate),
-            read = InstructionsFormat.read(path, candidate.bytes),
+            read = ItemRead.of(path, candidate.bytes),
             fits = candidate.kind == CandidateKind.DELETION || fits(read, path, candidate.bytes, item?.id),
             ref = CandidateRef(candidate.id, candidate.path, candidate.fingerprint, base?.id),
         )
@@ -157,7 +161,7 @@ class CustomizationStore(
 
     /**
      * The owner's edit in Kestrel's editor (spec 22.3.4): Kestrel's own revision, approved at once, if its base still holds.
-     * A new path is a rename, and the item leaves its old path by the rule of every item that leaves one ([leave]).
+     * A new path is a rename, and the item leaves its old path by the rule of every item that leaves one ([Decoded.leave]).
      */
     suspend fun save(edit: OwnEdit): ChangeResult = rows.write { tables ->
         if (Layout.check(edit.path) !is PathCheck.Item) return@write ChangeResult.BadPath
@@ -169,23 +173,72 @@ class CustomizationStore(
         }
         if (item?.approved != edit.base) return@write ChangeResult.Changed
         admits(read, item, edit.path, bytes)?.let { return@write it }
-        commit(tables, item, edit.path, bytes, Fingerprint.of(bytes), Origin.OwnerEditor, !gate.check(edit.path, bytes).passes)
+        commit(tables, item, edit.path, bytes, Fingerprint.of(bytes), Origin.OwnerEditor)
     }
+
+    /**
+     * Kestrel's own revision of [edit] (spec 22.3.4), approved at once if its base still holds, by [privacy]: the debug
+     * canaries' files and every revision of the owner's memory that Kestrel makes (plan 8E). By the rules of every change of
+     * what is approved ([admits]).
+     */
+    suspend fun commitKestrel(edit: OwnEdit, privacy: Privacy): ChangeResult = rows.write { tables ->
+        if (Layout.check(edit.path) !is PathCheck.Item) return@write ChangeResult.BadPath
+        val read = Decoded(tables)
+        val item = when (edit.item) {
+            null -> null
+            else -> read.item(edit.item)?.takeIf { it.state == ItemState.ACTIVE } ?: return@write ChangeResult.Changed
+        }
+        if (item?.approved != edit.base) return@write ChangeResult.Changed
+        val bytes = edit.text.encodeToByteArray()
+        admits(read, item, edit.path, bytes)?.let { return@write it }
+        StoreWrite(tables, clock, newId, gate).commit(item, edit.path, bytes, Origin.Kestrel, privacy)
+    }
+
+    /**
+     * The owner's explicit publication of item [item] (plan 8E), while its approved revision is still [approved]: the one
+     * operation that makes a private item's approved content public, as a new revision of the same bytes, and only when the
+     * write gate passes them. A `facts` item stays in the store. Plan 8F's "Write to the folder…" calls it, and then plan
+     * 8D's `FolderSync.changed()`, which publishes the revision.
+     */
+    suspend fun publish(item: String, approved: String): PublishResult = rows.write { tables ->
+        val write = StoreWrite(tables, clock, newId, gate)
+        val found = write.read.item(item)?.takeIf { it.state == ItemState.ACTIVE && it.approved == approved } ?: return@write PublishResult.Changed
+        if (found.kind == ItemKind.FACTS) return@write PublishResult.StoreOnly
+        val revision = write.approvedOf(found) ?: return@write PublishResult.Changed
+        if (!revision.private) return@write PublishResult.Changed
+        val result = gate.check(found.path, revision.content)
+        if (!result.passes) return@write PublishResult.Gate(result)
+        PublishResult.Done(write.published(found, revision).revision)
+    }
+
+    /** The owner's memory as approved now (spec 22.5.5), for the Memory tab, the boost words and Kestrel's own requests. */
+    suspend fun memory(): List<MemoryFile> = rows.read { tables ->
+        val read = Decoded(tables)
+        MemoryFiles.of(read.active().mapNotNull { item -> item.approved?.let(read::revision)?.let { item.path to it } })
+    }
+
+    /** The memory that [pin] holds (spec 22.5.2), in the store's order, each revision at the path that it was made at. */
+    suspend fun pinnedMemory(pin: GuidancePin): List<MemoryFile> = MemoryFiles.of(pinned(pin))
+
+    /** One write transaction of this store for its own module's writers (plan 8E): the memory's writer, the suggestions, the conversion. */
+    internal suspend fun <T> writing(block: (StoreWrite) -> T): T = rows.write { tables -> block(StoreWrite(tables, clock, newId, gate)) }
+
+    /** One read transaction of this store's decoded rows for its own module's readers (plan 8E). */
+    internal suspend fun <T> reading(block: (Decoded) -> T): T = rows.read { tables -> block(Decoded(tables)) }
 
     /**
      * "Undo" (spec 22.3.4): the previous approved revision becomes the approved one again, once, at the path that it was
      * made at, so that the screen, the budget's check and a pin read it at one path; by the rules of every change of what
-     * is approved ([admits]). An undo across a rename leaves the path that it undoes ([leave]).
+     * is approved ([admits]). An undo across a rename leaves the path that it undoes ([Decoded.leave]). A private item stays
+     * private: [StoreWrite.undone] applies the commit's rule (plan 8E).
      */
     suspend fun undo(item: String, approved: String): ChangeResult = rows.write { tables ->
-        val read = Decoded(tables)
-        val found = read.item(item)?.takeIf { it.state == ItemState.ACTIVE && it.approved == approved } ?: return@write ChangeResult.Changed
-        val previous = found.previous?.let(read::revision) ?: return@write ChangeResult.Changed
-        admits(read, found, previous.path, previous.content)?.let { return@write it }
-        if (previous.path != found.path) leave(read, found, read.candidates(), emptySet())
-        read.takePath(found.id, previous.path)
-        tables.putItem(read.itemRow(found, path = previous.path, approved = previous.id, previous = null, changed = clock()))
-        ChangeResult.Done(found.id, previous.id)
+        val write = StoreWrite(tables, clock, newId, gate)
+        val found = write.read.item(item)?.takeIf { it.state == ItemState.ACTIVE && it.approved == approved } ?: return@write ChangeResult.Changed
+        val previous = found.previous?.let(write.read::revision) ?: return@write ChangeResult.Changed
+        admits(write.read, found, previous.path, previous.content)?.let { return@write it }
+        // Undo is a change of what is approved like any other: the store's one rule keeps a private item private (review round 2).
+        write.undone(found, previous)
     }
 
     /**
@@ -290,7 +343,7 @@ class CustomizationStore(
         val path = item?.path ?: candidate.path
         admits(read, item, path, candidate.bytes)?.let { return it }
         tables.deleteCandidate(candidate.id)
-        return commit(tables, item, path, candidate.bytes, candidate.fingerprint, candidate.origin, !candidate.gate.passes)
+        return commit(tables, item, path, candidate.bytes, candidate.fingerprint, candidate.origin)
     }
 
     // The candidate of [ref] while it is still what the screen showed: its id, the path that it was staged at, and its
@@ -306,43 +359,17 @@ class CustomizationStore(
         else -> null
     }
 
-    // A new approved revision of [item], or of a new item at [path]; the item's approved revision becomes its previous.
-    private fun commit(tables: CustomizationTables, item: Item?, path: String, bytes: ByteArray, fingerprint: String, origin: Origin, private: Boolean): ChangeResult {
-        val read = Decoded(tables)
-        val itemId = item?.id ?: newId()
-        val revision = newId()
-        val now = clock()
-        val kind = item?.kind ?: ItemKinds.of(Layout.check(path) as PathCheck.Item)
-        if (item == null) {
-            tables.putItem(ItemRow(itemId, kind.wire, ItemState.ACTIVE.wire, now, RowCodec.itemPayload(RowCodec.ItemPayload(path))))
-        } else if (item.path != path) {
-            leave(read, item, read.candidates(), emptySet())
-        }
-        read.takePath(itemId, path)
-        tables.putRevision(RevisionRow(revision, itemId, now, RowCodec.revisionPayload(bytes, fingerprint, origin, private, item?.approved, path)))
-        val current = item ?: Item(itemId, kind, ItemState.ACTIVE, now, path, null, null)
-        tables.putItem(read.itemRow(current, path = path, approved = revision, previous = current.approved, changed = now))
-        return ChangeResult.Done(itemId, revision)
-    }
+    // A new approved revision of [item], or of a new item at [path], by the store's one commit and its rule of privacy.
+    private fun commit(tables: CustomizationTables, item: Item?, path: String, bytes: ByteArray, fingerprint: String, origin: Origin): ChangeResult =
+        StoreWrite(tables, clock, newId, gate).commit(item, path, bytes, origin, Privacy.INHERIT, fingerprint)
 
     // The one rule of deleting an item, the owner's and an approved deletion in the folder: the item leaves its path
-    // ([leave]); then its candidates go, and it is marked deleted.
+    // ([Decoded.leave]); then its candidates go, and it is marked deleted.
     private fun deleteIn(read: Decoded, tables: CustomizationTables, item: Item, folderFingerprints: Set<String>) {
         val candidates = read.candidates()
-        leave(read, item, candidates, folderFingerprints)
+        read.leave(item, candidates, folderFingerprints)
         candidates.filter { it.item == item.id }.forEach { tables.deleteCandidate(it.id) }
         tables.putItem(read.itemRow(read.item(item.id) ?: item, state = ItemState.DELETED, changed = clock()))
-    }
-
-    // The one rule of an item that leaves its path: a deletion, a rename in the editor ([commit]) and an undo across a
-    // rename (spec 22.4.3 and 22.4.5). Kestrel never deletes or renames a file in the folder, so the file at the path stays
-    // there with no item: every version that the store holds for the item ([Decoded.held]), its approved revision's and
-    // [folderFingerprints], the bytes that the caller read at the path, become ignored versions of the path, so that the
-    // next scan does not offer that file back as a new file. [candidates] are the transaction's.
-    private fun leave(read: Decoded, item: Item, candidates: List<Candidate>, folderFingerprints: Set<String>) {
-        val approved = item.approved?.let(read::revision)?.fingerprint
-        val held = read.held(item, candidates) + setOfNotNull(approved) + folderFingerprints
-        held.forEach { read.ignore(null, item.path, it) }
     }
 
     // The item that a candidate belongs to now: its own, or for a new file the active item that took its path meanwhile.
@@ -372,8 +399,11 @@ class CustomizationStore(
     override fun toString(): String = "CustomizationStore(context=${context::class.simpleName})"
 
     companion object {
-        /** The store's order (spec 22.5.1): the always-on file first, then by path. */
-        val ORDER: Comparator<String> = compareBy<String> { it != Layout.ALWAYS_ON }.thenBy { it }
+        /**
+         * The store's order (spec 22.5.1 and 22.3.5): the always-on file first, then the structured `facts` items, then by
+         * path, so that the memory's order puts the `facts` items before the files.
+         */
+        val ORDER: Comparator<String> = compareBy<String> { it != Layout.ALWAYS_ON }.thenBy { Layout.factsName(it) == null }.thenBy { it }
 
         /** How many open pins the store keeps; the conversation holds one goal at a time, so older ones are a lost command's. */
         const val MAX_OPEN_PINS = 16
@@ -415,6 +445,19 @@ internal class Decoded(private val tables: CustomizationTables) {
     fun held(item: Item, candidates: List<Candidate>): Set<String> {
         val folderVersions = candidates.filter { it.item == item.id && it.origin == Origin.Folder && it.kind != CandidateKind.DELETION }.map { it.fingerprint }
         return ignored(item, item.path) + folderVersions + item.folder?.kestrels().orEmpty()
+    }
+
+    /**
+     * The one rule of an item that leaves its path: a deletion, a rename ([StoreWrite]'s commit) and an undo across a
+     * rename (spec 22.4.3 and 22.4.5). Kestrel never deletes or renames a file in the folder, so the file at the path stays
+     * there with no item: every version that the store holds for the item ([held]), its approved revision's and
+     * [folderFingerprints], the bytes that the caller read at the path, become ignored versions of the path, so that the
+     * next scan does not offer that file back as a new file. [candidates] are the transaction's.
+     */
+    fun leave(item: Item, candidates: List<Candidate>, folderFingerprints: Set<String>) {
+        val approved = item.approved?.let(::revision)?.fingerprint
+        val held = held(item, candidates) + setOfNotNull(approved) + folderFingerprints
+        held.forEach { ignore(null, item.path, it) }
     }
 
     /** Keeps [fingerprint] among the ignored versions of [item], or of [path] while no item has it. */

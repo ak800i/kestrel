@@ -54,6 +54,11 @@ sealed interface Origin {
     @SerialName("folder")
     data object Folder : Origin
 
+    /** The conversion of 1.1.0's memory (spec 22.5.6; plan 8E), by its domain's fixed word (`facts`, `route-notes`). */
+    @Serializable
+    @SerialName("conversion")
+    data class Conversion(val domain: String) : Origin
+
     /** An import, by its number in this store and the name of the file or folder that the owner picked. */
     @Serializable
     @SerialName("import")
@@ -61,6 +66,14 @@ sealed interface Origin {
         override fun toString(): String = "Import(number=$number, name=${name.length} chars)"
     }
 }
+
+/**
+ * How a commit sets its revision's privacy (spec 22.5.6 and 22.6.4; plan 8E), the one rule that every change of what is
+ * approved keeps ([StoreWrite.commit]): [INHERIT] makes the revision private when the item's approved revision is private or
+ * the write gate refuses its bytes; [PRIVATE] makes it private whatever they are (the conversion, and a memory or app file
+ * that Kestrel makes). Nothing but [CustomizationStore.publish], the owner's explicit act, makes a private item public.
+ */
+enum class Privacy { INHERIT, PRIVATE }
 
 /**
  * What a candidate proposes (plan 8D): a [CHANGE] of an item or a new file, the [DELETION] of an item whose file left the

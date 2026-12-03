@@ -5,11 +5,17 @@ import dev.kestrel.agent.guidance.CustomizationContext
 import dev.kestrel.customization.format.Layout
 import dev.kestrel.customization.gate.GateResult
 import dev.kestrel.customization.guidance.StoreGuidance
+import dev.kestrel.customization.memory.FactWord
+import dev.kestrel.customization.memory.FactsFormat
+import dev.kestrel.customization.memory.MemoryRead
+import dev.kestrel.customization.memory.StoredFact
 import dev.kestrel.customization.review.DiffKind
 import dev.kestrel.customization.testing.MemoryRows
+import dev.kestrel.customization.transfer.ZipExport
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -390,10 +396,144 @@ class CustomizationStoreTest {
         assertEquals(3, stage(file(TRAVEL, "z\n"), name = "third.zip").number)
     }
 
+    // Spec 22.3.1 and 22.3.4 (plan 8E): a memory file is staged, reviewed and approved as an instructions file is.
+    @Test
+    fun aMemoryFileIsStagedReviewedAndApprovedAsAnInstructionsFileIs() = runTest {
+        stage(file(MEMORY, "# People\n- mom → contact Mama\n"))
+        val review = store.review(store.view().pending.single().id)!!
+
+        assertTrue((review.read as ItemRead.Memory).read is MemoryRead.Used)
+        assertTrue(store.approve(review.ref) is ChangeResult.Done)
+        val item = store.view().items.single()
+        assertEquals(ItemKind.MEMORY, item.kind)
+        assertEquals(1, ((item.read as ItemRead.Memory).read as MemoryRead.Used).entries.size)
+    }
+
+    // Plan 8E: the store's own facts items never come from outside.
+    @Test
+    fun aFactsItemIsNeverStagedFromAnImportNorSavedInTheEditor() = runTest {
+        val facts = FactsFormat.write(listOf(StoredFact("a", "b", FactWord.FACT, 0)))
+
+        assertTrue(runCatching { store.stage("x.zip", listOf(StagedFile(FACTS, facts))) }.exceptionOrNull() is IllegalArgumentException)
+        assertEquals(ChangeResult.BadPath, store.save(OwnEdit(null, FACTS, "{}", null)))
+        assertEquals(emptyList<ItemSummary>(), store.view().items)
+    }
+
+    // Spec 22.3.4: the owner's edit of a memory file in Kestrel's editor is his own revision, approved at once.
+    @Test
+    fun theOwnersEditOfAMemoryFileIsHisOwnApprovedRevision() = runTest {
+        val done = store.save(OwnEdit(null, MEMORY, "- gate colour = blue\n", null)) as ChangeResult.Done
+
+        val detail = store.itemDetail(done.item)!!
+        assertEquals(ItemKind.MEMORY, detail.item.kind)
+        assertEquals(Origin.OwnerEditor, detail.approved!!.origin)
+    }
+
+    // Plan 8E: a revision of Kestrel's own is private when its caller says so, however clean its bytes are.
+    @Test
+    fun aKestrelRevisionIsPrivateWhenItsCallerSaysSo() = runTest {
+        val done = store.commitKestrel(OwnEdit(null, MEMORY, "- gate colour = blue\n", null), Privacy.PRIVATE) as ChangeResult.Done
+
+        val revision = store.itemDetail(done.item)!!.approved!!
+        assertEquals(Origin.Kestrel, revision.origin)
+        assertTrue(revision.private)
+        assertFalse(store.approvedFile(done.item)!!.passes)
+    }
+
+    // Plan 8E: an item's kind follows its path, which the commit reads, so that a memory file is never an instructions item.
+    @Test
+    fun eachItemsKindFollowsItsPath() = runTest {
+        store.save(OwnEdit(null, ALWAYS, "Answer in English.\n", null))
+        store.save(OwnEdit(null, MEMORY, "- a = b\n", null))
+
+        assertEquals(mapOf(ALWAYS to ItemKind.INSTRUCTIONS, MEMORY to ItemKind.MEMORY), store.view().items.associate { it.path to it.kind })
+        assertEquals(ItemKind.FACTS, ItemKinds.ofPath(FACTS))
+        assertNull(ItemKinds.ofPath("skills/x/SKILL.md"))
+    }
+
+    // Spec 22.5.6 (review): the owner's clean edit of a private item in Kestrel's editor keeps it private.
+    @Test
+    fun aCleanEditOfAPrivateItemKeepsItPrivate() = runTest {
+        val converted = store.commitKestrel(OwnEdit(null, APP, "## Routes\n- tap \"Chats\"\n", null), Privacy.PRIVATE) as ChangeResult.Done
+
+        val edited = store.save(OwnEdit(converted.item, APP, "## Routes\n- tap \"Calls\"\n", converted.revision)) as ChangeResult.Done
+
+        assertTrue(store.itemDetail(edited.item)!!.approved!!.private)
+        assertFalse(store.approvedFile(edited.item)!!.passes)
+    }
+
+    // Spec 22.5.6 (review): an approved candidate of an import or of the folder never makes a private item public.
+    @Test
+    fun anApprovedCandidateKeepsAPrivateItemPrivate() = runTest {
+        val converted = store.commitKestrel(OwnEdit(null, APP, "## Routes\n- tap \"Chats\"\n", null), Privacy.PRIVATE) as ChangeResult.Done
+        stage(file(APP, "## Routes\n- tap \"Search\"\n"))
+        store.folder.apply("folder-1", listOf(FolderFinding.Changed(MEMORY, "- a = b\n".encodeToByteArray())), emptyList())
+        store.commitKestrel(OwnEdit(null, MEMORY, "- a = c\n", null), Privacy.PRIVATE)
+
+        for (pending in store.view().pending) assertTrue(store.approve(store.review(pending.id)!!.ref) is ChangeResult.Done)
+
+        assertTrue(store.view().items.all { it.private })
+        assertTrue(store.itemDetail(converted.item)!!.approved!!.private)
+    }
+
+    // Spec 22.5.6 (review): Kestrel's own change of a private item stays private; of a plain one, it follows the write gate.
+    @Test
+    fun kestrelsChangeInheritsThePrivacyOfTheItem() = runTest {
+        val private = store.commitKestrel(OwnEdit(null, MEMORY, "- a = b\n", null), Privacy.PRIVATE) as ChangeResult.Done
+        val plain = store.save(OwnEdit(null, TRAVEL, "Use the train.\n", null)) as ChangeResult.Done
+
+        store.commitKestrel(OwnEdit(private.item, MEMORY, "- a = c\n", private.revision), Privacy.INHERIT)
+        store.commitKestrel(OwnEdit(plain.item, TRAVEL, "Use the bus.\n", plain.revision), Privacy.INHERIT)
+
+        assertTrue(store.itemDetail(private.item)!!.approved!!.private)
+        assertFalse(store.itemDetail(plain.item)!!.approved!!.private)
+    }
+
+    // Plan 8E: only the explicit publication makes a private item public, and only bytes that pass the gate; never a facts item.
+    @Test
+    fun onlyThePublicationMakesAPrivateItemPublic() = runTest {
+        val clean = store.commitKestrel(OwnEdit(null, MEMORY, "- a = b\n", null), Privacy.PRIVATE) as ChangeResult.Done
+        val secret = store.commitKestrel(OwnEdit(null, "memory/codes.md", "- card = 4111 1111 1111 1111\n", null), Privacy.PRIVATE) as ChangeResult.Done
+        val facts = store.writing { it.commit(null, FACTS, FactsFormat.write(listOf(StoredFact("a", "b", FactWord.FACT, 0))), Origin.Conversion("facts"), Privacy.PRIVATE) }
+
+        val published = store.publish(clean.item, clean.revision)
+
+        assertTrue(published is PublishResult.Done)
+        assertFalse(store.itemDetail(clean.item)!!.approved!!.private)
+        assertTrue(store.approvedFile(clean.item)!!.passes)
+        assertTrue(store.publish(secret.item, secret.revision) is PublishResult.Gate)
+        assertEquals(PublishResult.StoreOnly, store.publish(facts.item, facts.revision))
+        assertEquals(PublishResult.Changed, store.publish(clean.item, clean.revision))
+    }
+
+    // Review round 2: Undo after the conversion keeps the item private: the owner's earlier, public revision comes back as a
+    // private revision, so that no export, share or folder takes it; Undo stays one level deep.
+    @Test
+    fun undoAfterAConversionKeepsTheItemPrivate() = runTest {
+        val own = store.save(OwnEdit(null, APP, "## Routes\n- tap \"Chats\"\n", null)) as ChangeResult.Done
+        assertFalse(store.itemDetail(own.item)!!.approved!!.private)
+        val converted = store.writing { write ->
+            write.commit(write.read.item(own.item), APP, "## Routes\n- tap \"Chats\" (version 1.0, en-US)\n".encodeToByteArray(), Origin.Conversion("route-notes"), Privacy.PRIVATE)
+        }
+
+        val undone = store.undo(own.item, converted.revision) as ChangeResult.Done
+
+        val approved = store.itemDetail(own.item)!!.approved!!
+        assertTrue(approved.private)
+        assertEquals("## Routes\n- tap \"Chats\"\n", store.itemDetail(own.item)!!.text)
+        assertNotEquals(own.revision, undone.revision)
+        assertFalse(store.view().items.single().canUndo)
+        assertFalse(store.approvedFile(own.item)!!.passes)
+        assertTrue(ZipExport.plan(store.approvedFiles()).included.none { it.path == APP })
+    }
+
     private companion object {
         const val ALWAYS = "instructions/kestrel-instructions.md"
         const val TRAVEL = "instructions/travel.instructions.md"
         const val OTHER = "instructions/other.instructions.md"
         const val THIRD = "instructions/third.instructions.md"
+        const val MEMORY = "memory/owner.md"
+        const val FACTS = "memory/converted.facts"
+        const val APP = "instructions/apps/org.telegram.messenger.instructions.md"
     }
 }

@@ -1,6 +1,5 @@
 package dev.kestrel.customization.store
 
-import dev.kestrel.customization.format.InstructionsRead
 import dev.kestrel.customization.gate.GateResult
 import dev.kestrel.customization.gate.WriteGate
 import dev.kestrel.customization.review.DiffLine
@@ -9,13 +8,14 @@ import dev.kestrel.customization.review.Notice
 /** What the Customizations screen lists (spec 22.3.7): the active items, the pending candidates, and how many rows it could not read. */
 data class StoreView(val items: List<ItemSummary>, val pending: List<CandidateSummary>, val unreadable: Int)
 
-/** An active item with its approved revision: [read] says how Kestrel uses it, [private] that it never leaves the store. */
+/** An active item with its approved revision: its [kind], how Kestrel reads it ([read]), [private] that it never leaves the store. */
 data class ItemSummary(
     val id: String,
+    val kind: ItemKind,
     val path: String,
     val approved: String?,
     val private: Boolean,
-    val read: InstructionsRead?,
+    val read: ItemRead?,
     val canUndo: Boolean,
     val changedMillis: Long,
 ) {
@@ -66,7 +66,7 @@ class CandidateReview(
     val baseOutdated: Boolean,
     val diff: List<DiffLine>,
     val notices: List<Notice>,
-    val read: InstructionsRead,
+    val read: ItemRead?,
     val fits: Boolean,
     val ref: CandidateRef,
 ) {

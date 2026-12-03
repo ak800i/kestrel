@@ -15,6 +15,7 @@ import dev.kestrel.customization.gate.GateResult
 import dev.kestrel.customization.review.Notice
 import dev.kestrel.customization.store.CandidateKind
 import dev.kestrel.customization.store.CandidateSummary
+import dev.kestrel.customization.store.ItemRead
 import dev.kestrel.customization.store.Origin
 import dev.kestrel.customization.transfer.LeftOutReason
 import dev.kestrel.safety.SecretKind
@@ -48,7 +49,7 @@ class CustomizationTextsTest {
     fun aStoreOnlyPathSaysWhatKindOfFileItIs() {
         val reason = "a kind of file that only Kestrel's encrypted store holds"
 
-        assertEquals("Not used: $reason", CustomizationTexts.use(InstructionsRead.NotUsed(NotUsedReason.Path(PathRefusal.STORE_ONLY))))
+        assertEquals("Not used: $reason", CustomizationTexts.use(ItemRead.Instructions(InstructionsRead.NotUsed(NotUsedReason.Path(PathRefusal.STORE_ONLY)))))
         assertEquals("Not used: $reason", CustomizationTexts.notUsed(NotUsedKind.STORE_ONLY))
         assertEquals(reason, CustomizationTexts.leftOut(LeftOutReason.STORE_ONLY))
     }
@@ -65,7 +66,7 @@ class CustomizationTextsTest {
         )
         assertEquals(
             "Not used: its front matter on line 3: a key appears twice",
-            CustomizationTexts.use(InstructionsRead.NotUsed(NotUsedReason.FrontMatter(3, FrontMatterProblem.DUPLICATE_KEY))),
+            CustomizationTexts.use(ItemRead.Instructions(InstructionsRead.NotUsed(NotUsedReason.FrontMatter(3, FrontMatterProblem.DUPLICATE_KEY)))),
         )
     }
 

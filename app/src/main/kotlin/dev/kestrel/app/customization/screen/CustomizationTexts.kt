@@ -15,10 +15,13 @@ import dev.kestrel.customization.format.NotUsedReason
 import dev.kestrel.customization.format.PathRefusal
 import dev.kestrel.customization.format.TextRefusal
 import dev.kestrel.customization.gate.GateResult
+import dev.kestrel.customization.memory.FactsRead
+import dev.kestrel.customization.memory.MemoryRead
 import dev.kestrel.customization.review.Notice
 import dev.kestrel.customization.store.CandidateKind
 import dev.kestrel.customization.store.CandidateSummary
 import dev.kestrel.customization.store.ChangeResult
+import dev.kestrel.customization.store.ItemRead
 import dev.kestrel.customization.store.ItemSummary
 import dev.kestrel.customization.store.Origin
 import dev.kestrel.customization.store.StageResult
@@ -103,14 +106,42 @@ internal object CustomizationTexts {
         is Notice.Datamarks -> count(notice.count, "datamarking mark (ˆ)", "datamarking marks (ˆ)") + ", which only Kestrel writes"
     }
 
-    /** A file's title on the list: its name when Kestrel reads it, else its file name. */
-    fun title(item: ItemSummary): String = (item.read as? InstructionsRead.Used)?.name ?: item.path.substringAfterLast('/')
+    /** A file's title on the list: its name when Kestrel reads it, else its file name; the conversion's facts item by its own words. */
+    fun title(item: ItemSummary): String = when (val read = item.read) {
+        is ItemRead.Instructions -> (read.read as? InstructionsRead.Used)?.name
+        is ItemRead.Memory -> (read.read as? MemoryRead.Used)?.name
+        is ItemRead.Facts -> SAVED_BEFORE
+        null -> null
+    } ?: item.path.substringAfterLast('/')
 
-    /** How Kestrel uses a file (spec 22.5.3), or why it does not. */
-    fun use(read: InstructionsRead?): String = when (read) {
-        is InstructionsRead.Used -> applies(read.applies)
-        is InstructionsRead.NotUsed -> "Not used: " + notUsed(read.reason)
+    /** How Kestrel uses a file (spec 22.5.3 and 22.5.5), or why it does not. */
+    fun use(read: ItemRead?): String = when (read) {
+        is ItemRead.Instructions -> when (val instructions = read.read) {
+            is InstructionsRead.Used -> applies(instructions.applies)
+            is InstructionsRead.NotUsed -> "Not used: " + notUsed(instructions.reason)
+        }
+        is ItemRead.Memory -> when (val memory = read.read) {
+            is MemoryRead.Used -> memoryUse(memory)
+            is MemoryRead.NotUsed -> "Not used: " + notUsed(memory.reason)
+        }
+        is ItemRead.Facts -> when (val facts = read.read) {
+            is FactsRead.Used -> count(facts.facts.size, "entry", "entries") + " saved before 1.2.0, kept only in Kestrel's encrypted store"
+            FactsRead.Unreadable -> "Kestrel cannot read these entries in this version."
+        }
         null -> "Kestrel cannot read this file."
+    }
+
+    /** The conversion's facts item's title (spec 22.5.6). */
+    const val SAVED_BEFORE = "Saved before 1.2.0"
+
+    // A memory file's use: its notes always or in its scopes, its aliases and facts when a command names them, and what it could not read.
+    private fun memoryUse(read: MemoryRead.Used): String {
+        val where = if (read.applies == Applies.Always) "Notes always; aliases and facts when a command names them" else applies(read.applies)
+        val problems = listOfNotNull(
+            read.unreadable.takeIf { it > 0 }?.let { count(it, "entry", "entries") + " Kestrel cannot read" },
+            read.tooLong.takeIf { it > 0 }?.let { count(it, "entry", "entries") + " longer than 1,000 characters" },
+        )
+        return (listOf(where) + problems).joinToString("; ")
     }
 
     fun applies(applies: Applies): String = when (applies) {
@@ -231,7 +262,7 @@ internal object CustomizationTexts {
     fun group(origin: Origin, count: Int): String = when (origin) {
         is Origin.Import -> "Imported from ${origin.name}, ${files(count)}"
         Origin.Folder -> "Changed in the folder, ${files(count)}"
-        Origin.Kestrel, Origin.OwnerEditor -> "Other, ${files(count)}"
+        Origin.Kestrel, Origin.OwnerEditor, is Origin.Conversion -> "Other, ${files(count)}"
     }
 
     fun leftOut(reason: LeftOutReason): String = when (reason) {

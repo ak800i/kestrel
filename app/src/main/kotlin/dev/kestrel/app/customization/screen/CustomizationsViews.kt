@@ -42,6 +42,7 @@ import dev.kestrel.customization.format.Layout
 import dev.kestrel.customization.review.DiffKind
 import dev.kestrel.customization.store.CandidateRef
 import dev.kestrel.customization.store.CandidateReview
+import dev.kestrel.customization.store.ItemKind
 import dev.kestrel.customization.store.OwnEdit
 
 /** What only the activity can do for the screen: leave it, open Android's pickers (the folder's own picker too), and offer a file's share. */
@@ -168,8 +169,10 @@ private fun InstructionsList(state: CustomizationsState, actions: Customizations
         return
     }
     if (view.unreadable > 0) Text(CustomizationTexts.unreadable(view.unreadable), style = MaterialTheme.typography.bodyMedium)
-    if (view.items.isEmpty()) Text(stringResource(R.string.customizations_none), style = MaterialTheme.typography.bodyMedium)
-    for (item in view.items) {
+    // The Instructions tab lists the instructions files; the memory has a tab of its own (plan 8E, Task 12).
+    val files = view.items.filter { it.kind == ItemKind.INSTRUCTIONS }
+    if (files.isEmpty()) Text(stringResource(R.string.customizations_none), style = MaterialTheme.typography.bodyMedium)
+    for (item in files) {
         Card(onClick = { actions.openItem(item.id) }, modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(12.dp)) {
                 Text(CustomizationTexts.title(item), style = MaterialTheme.typography.titleSmall)
