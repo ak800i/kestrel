@@ -1493,3 +1493,16 @@ Describe 'Get-DebugSigningEnvironment' {
         }
     }
 }
+
+Describe 'The shared storage paths that the scripts give the device''s shell' {
+    # Plan 8D's whole-plan review, M7: a path below /sdcard that a script builds from a variable is one single-quoted word
+    # of the device's shell, so that no name with a space or a shell character splits it or changes the command.
+    It 'quotes every /sdcard path that holds a variable' {
+        $scripts = @(Get-ChildItem -Path "$PSScriptRoot\..", "$PSScriptRoot\..\lib" -Filter '*.ps1' -File)
+        $quoted = @($scripts | Select-String -Pattern "'/sdcard/[^\s']*\$")
+        $unquoted = @($scripts | Select-String -Pattern "(?<!')/sdcard/[^\s'`"]*\$" | ForEach-Object { "$($_.Filename):$($_.LineNumber)" })
+
+        $quoted.Count | Should -BeGreaterThan 0
+        $unquoted | Should -BeNullOrEmpty
+    }
+}

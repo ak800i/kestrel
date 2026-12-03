@@ -184,7 +184,7 @@ try {
     # (1) The README through MediaStore into a new folder seed/ inside the spike's own folder, which MediaStore makes
     # itself, then the picker at the spike's folder.
     Write-Answer '(1) MediaStore adds the README' (Invoke-Spike @{ Do = 'seed'; Text = "$root/seed/README.md" })
-    Invoke-Checked "mkdir -p /sdcard/$root/inner" | Out-Null
+    Invoke-Checked "mkdir -p -- '/sdcard/$root/inner'" | Out-Null
     Write-Answer '(1) the picker opens at the initial folder' (Select-SpikeFolder $root 'a')
     # (2) The four checks, a restart, an update, then revoked, missing and read-only.
     Write-Answer '(2) the four checks' (Invoke-Spike @{ Do = 'check'; Label = 'a' })
@@ -192,9 +192,9 @@ try {
     Write-Answer '(2) after a restart' (Invoke-Spike @{ Do = 'state'; Label = 'a' })
     if ((Install-KestrelApk -Serial $Serial -Path $apk) -ne 0) { throw 'adb install -r failed.' }
     Write-Answer '(2) after an update' (Invoke-Spike @{ Do = 'state'; Label = 'a' })
-    Invoke-Checked "mv /sdcard/$root /sdcard/$root-moved" | Out-Null
+    Invoke-Checked "mv -- '/sdcard/$root' '/sdcard/$root-moved'" | Out-Null
     Write-Answer '(2) the folder moved: missing?' (Invoke-Spike @{ Do = 'state'; Label = 'a' })
-    Invoke-Checked "mv /sdcard/$root-moved /sdcard/$root" | Out-Null
+    Invoke-Checked "mv -- '/sdcard/$root-moved' '/sdcard/$root'" | Out-Null
     Write-Answer '(2) the folder back' (Invoke-Spike @{ Do = 'state'; Label = 'a' })
     Write-Answer '(2) a grant of reading alone: read-only?' (Select-SpikeFolder "$root/inner" 'c' -ReadOnly)
     Write-Answer '(2)   its state' (Invoke-Spike @{ Do = 'state'; Label = 'c' })
@@ -215,9 +215,9 @@ try {
     Write-Answer '(5) ids, the inner folder with its grant' (Invoke-Spike @{ Do = 'ids'; Parent = 'a'; Child = 'b' })
     Invoke-Spike @{ Do = 'release'; Label = 'b' } | Out-Null
     Write-Answer '(5) ids, the inner folder without a grant' (Invoke-Spike @{ Do = 'ids'; Parent = 'a'; Child = 'b' })
-    Invoke-Checked "mv /sdcard/$root/inner /sdcard/$root/inner-gone" | Out-Null
+    Invoke-Checked "mv -- '/sdcard/$root/inner' '/sdcard/$root/inner-gone'" | Out-Null
     Write-Answer '(5) ids, the inner folder gone' (Invoke-Spike @{ Do = 'ids'; Parent = 'a'; Child = 'b' })
-    Invoke-Checked "mv /sdcard/$root/inner-gone /sdcard/$root/inner" | Out-Null
+    Invoke-Checked "mv -- '/sdcard/$root/inner-gone' '/sdcard/$root/inner'" | Out-Null
     $completed = $true
 } catch {
     # The finally block below ends the script with exit 1, which would drop the reason, so it is named here first.
