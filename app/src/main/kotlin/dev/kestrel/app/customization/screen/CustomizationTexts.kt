@@ -204,6 +204,9 @@ internal object CustomizationTexts {
     /** A deletion in Kestrel (spec 22.4.5): the plain copy in the folder stays until the owner deletes it. */
     fun deletePlainCopy(path: String): String = "Delete $path in your file manager to remove the plain copy."
 
+    /** A rename in Kestrel, or an undo across one (spec 22.4.5): the file at the old path stays until the owner renames or deletes it. */
+    fun renamePlainCopy(path: String): String = "Rename or delete $path in your file manager: Kestrel's file has a new name."
+
     /** A chosen folder (spec 22.4.2), or the check that refused it. */
     fun chosen(choice: Choice): String = when (choice) {
         is Choice.Chosen -> if (choice.probeLeft) "$READY Kestrel could not delete its test file; it is hidden, and Kestrel does not use it." else READY

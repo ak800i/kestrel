@@ -474,6 +474,35 @@ class CustomizationsModelTest {
         assertTrue(folder.asked.indexOf("deletingAll") > folder.asked.indexOf("deleting ${done.item}"))
     }
 
+    // The whole-plan review, I1: Kestrel never renames a file in the folder, so a rename in the editor and an undo across
+    // one say, while the context has a folder, to rename or delete the file at the path that the item left, as a deletion
+    // says to delete it; without a folder they say nothing.
+    @Test
+    fun aRenameAndAnUndoAcrossItSayWhatToDoWithTheOldFile() = runTest {
+        val done = saved(TRAVEL, A)
+        model.refresh()
+        model.save(OwnEdit(done.item, OTHER, A, done.revision))
+        val renameWithoutFolder = state.message
+        folder.status = FolderStatus(FolderState.READY, unreachable = false, holdings = emptyMap(), notUsed = emptyList(), left = 0, readmeIncomplete = false)
+        model.refresh()
+        suspend fun approved() = store.view().items.single().approved!!
+
+        model.undo(done.item, approved())
+        val undoAcrossRename = state.message
+        model.dismiss()
+        model.save(OwnEdit(done.item, TRAVEL, B, approved()))
+        val editInPlace = state.message
+        model.undo(done.item, approved())
+        val undoInPlace = state.message
+        model.save(OwnEdit(done.item, OTHER, A, approved()))
+
+        assertNull(renameWithoutFolder)
+        assertEquals(CustomizationTexts.renamePlainCopy(OTHER), undoAcrossRename)
+        assertNull(editInPlace)
+        assertNull(undoInPlace)
+        assertEquals(CustomizationTexts.renamePlainCopy(TRAVEL), state.message)
+    }
+
     // Review I3: a Delete all whose folder fails still clears the shares' cache and the drafts, and reports the failure.
     @Test
     fun aDeleteAllWhoseFolderFailsStillClearsTheSharesAndDrafts() = runTest {

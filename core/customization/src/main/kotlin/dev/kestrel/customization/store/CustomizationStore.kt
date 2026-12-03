@@ -155,7 +155,10 @@ class CustomizationStore(
         dropped.size
     }
 
-    /** The owner's edit in Kestrel's editor (spec 22.3.4): Kestrel's own revision, approved at once, if its base still holds. */
+    /**
+     * The owner's edit in Kestrel's editor (spec 22.3.4): Kestrel's own revision, approved at once, if its base still holds.
+     * A new path is a rename, and the item leaves its old path by the rule of every item that leaves one ([leave]).
+     */
     suspend fun save(edit: OwnEdit): ChangeResult = rows.write { tables ->
         if (Layout.check(edit.path) !is PathCheck.Item) return@write ChangeResult.BadPath
         val read = Decoded(tables)
@@ -172,13 +175,14 @@ class CustomizationStore(
     /**
      * "Undo" (spec 22.3.4): the previous approved revision becomes the approved one again, once, at the path that it was
      * made at, so that the screen, the budget's check and a pin read it at one path; by the rules of every change of what
-     * is approved ([admits]).
+     * is approved ([admits]). An undo across a rename leaves the path that it undoes ([leave]).
      */
     suspend fun undo(item: String, approved: String): ChangeResult = rows.write { tables ->
         val read = Decoded(tables)
         val found = read.item(item)?.takeIf { it.state == ItemState.ACTIVE && it.approved == approved } ?: return@write ChangeResult.Changed
         val previous = found.previous?.let(read::revision) ?: return@write ChangeResult.Changed
         admits(read, found, previous.path, previous.content)?.let { return@write it }
+        if (previous.path != found.path) leave(read, found, read.candidates(), emptySet())
         read.takePath(found.id, previous.path)
         tables.putItem(read.itemRow(found, path = previous.path, approved = previous.id, previous = null, changed = clock()))
         ChangeResult.Done(found.id, previous.id)
@@ -187,9 +191,10 @@ class CustomizationStore(
     /**
      * Deletes item [item] (spec 22.3.8 and 22.4.5) when its approved revision is still [approved]: it leaves every list
      * at once, with its pending candidates; its revisions stay until the command that may have pinned them ends. Every
-     * version that the store holds for it (its ignored versions, the bytes of the folder's candidates that go with it and
-     * every version that Kestrel wrote for it) and [folderFingerprints] that the last scan read at its path are kept as
-     * ignored versions of its path, so that the next scan does not offer them back (spec 22.4.3).
+     * version that the store holds for it (its ignored versions, its approved revision's, the bytes of the folder's
+     * candidates that go with it and every version that Kestrel wrote for it) and [folderFingerprints] that the last scan
+     * read at its path are kept as ignored versions of its path, so that the next scan does not offer them back (spec
+     * 22.4.3).
      */
     suspend fun delete(item: String, approved: String?, folderFingerprints: Set<String> = emptySet()): Boolean = rows.write { tables ->
         val read = Decoded(tables)
@@ -310,6 +315,8 @@ class CustomizationStore(
         val kind = item?.kind ?: ItemKinds.of(Layout.check(path) as PathCheck.Item)
         if (item == null) {
             tables.putItem(ItemRow(itemId, kind.wire, ItemState.ACTIVE.wire, now, RowCodec.itemPayload(RowCodec.ItemPayload(path))))
+        } else if (item.path != path) {
+            leave(read, item, read.candidates(), emptySet())
         }
         read.takePath(itemId, path)
         tables.putRevision(RevisionRow(revision, itemId, now, RowCodec.revisionPayload(bytes, fingerprint, origin, private, item?.approved, path)))
@@ -318,15 +325,24 @@ class CustomizationStore(
         return ChangeResult.Done(itemId, revision)
     }
 
-    // The one rule of deleting an item, the owner's and an approved deletion in the folder: every version that the store
-    // holds for it ([Decoded.held]) and the folder's bytes that the caller read become ignored versions of its path (spec
-    // 22.4.3); then its candidates go, and it is marked deleted.
+    // The one rule of deleting an item, the owner's and an approved deletion in the folder: the item leaves its path
+    // ([leave]); then its candidates go, and it is marked deleted.
     private fun deleteIn(read: Decoded, tables: CustomizationTables, item: Item, folderFingerprints: Set<String>) {
         val candidates = read.candidates()
-        val held = read.held(item, candidates) + folderFingerprints
+        leave(read, item, candidates, folderFingerprints)
         candidates.filter { it.item == item.id }.forEach { tables.deleteCandidate(it.id) }
-        held.forEach { read.ignore(null, item.path, it) }
         tables.putItem(read.itemRow(read.item(item.id) ?: item, state = ItemState.DELETED, changed = clock()))
+    }
+
+    // The one rule of an item that leaves its path: a deletion, a rename in the editor ([commit]) and an undo across a
+    // rename (spec 22.4.3 and 22.4.5). Kestrel never deletes or renames a file in the folder, so the file at the path stays
+    // there with no item: every version that the store holds for the item ([Decoded.held]), its approved revision's and
+    // [folderFingerprints], the bytes that the caller read at the path, become ignored versions of the path, so that the
+    // next scan does not offer that file back as a new file. [candidates] are the transaction's.
+    private fun leave(read: Decoded, item: Item, candidates: List<Candidate>, folderFingerprints: Set<String>) {
+        val approved = item.approved?.let(read::revision)?.fingerprint
+        val held = read.held(item, candidates) + setOfNotNull(approved) + folderFingerprints
+        held.forEach { read.ignore(null, item.path, it) }
     }
 
     // The item that a candidate belongs to now: its own, or for a new file the active item that took its path meanwhile.

@@ -167,6 +167,24 @@ class FolderOperationsTest {
         }
     }
 
+    // The whole-plan review, I1: a rename leaves the old path by the rule of a deletion (`leave`): every version that the
+    // store held for the item (here one of the folder that the owner ignored) and its approved revision's become ignored
+    // versions of the old path, so that neither is staged there as a new file, while other bytes there are.
+    @Test
+    fun aRenameKeepsEveryVersionThatTheStoreHeldForTheItemAtItsOldPath() = runTest {
+        val done = approvedItem(OTHER, "---\ndescription: x\n---\nOne.\n")
+        val ignored = changed(OTHER, "---\ndescription: x\n---\nIgnored.\n")
+        folder.apply(FOLDER, listOf(ignored), emptyList())
+        assertTrue(store.ignore(store.view().pending.single().ref))
+
+        assertTrue(store.save(OwnEdit(done.item, RENAMED, "---\ndescription: x\n---\nOne.\n", done.revision)) is ChangeResult.Done)
+        val approved = changed(OTHER, "---\ndescription: x\n---\nOne.\n")
+        val other = changed(OTHER, "---\ndescription: x\n---\nOther.\n")
+
+        assertEquals(FolderStaged(1, 2), folder.apply(FOLDER, listOf(approved, ignored, other), emptyList()))
+        assertEquals(listOf(OTHER to null), store.view().pending.map { it.path to it.item })
+    }
+
     // Task 6's review, I1: a snapshot, which every sync and the folder's status read, reads the candidates once, whatever
     // the number of items; each candidate costs a decryption in the app. The versions that the store holds for each item,
     // which only Delete all's manifest needs, are read apart, with the candidates read once too.
@@ -233,5 +251,6 @@ class FolderOperationsTest {
         const val TRAVEL = "instructions/kestrel-instructions.md"
         const val COPY = "instructions/kestrel-instructions.kestrel.md"
         const val OTHER = "instructions/travel.instructions.md"
+        const val RENAMED = "instructions/trips.instructions.md"
     }
 }

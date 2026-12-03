@@ -229,6 +229,35 @@ class FolderSyncTest {
         assertTrue(store.view().pending.isEmpty())
     }
 
+    // The whole-plan review, I1: a rename in the editor moves the item, and Kestrel never deletes or renames a file in the
+    // folder, so the old file stays there with no item. The item leaves its old path by the store's one rule, so a scan
+    // that reads every file again (a provider without metadata) offers the old file as nothing; the same for an undo
+    // across a rename, which leaves the new path.
+    @Test
+    fun aRenameAndAnUndoAcrossItLeaveTheOldFileUnoffered() = runTest {
+        val text = onDemand("a", "One.")
+        val a = item(A, text)
+        sync.sync()
+        sync.sync()
+        val renamed = store.save(OwnEdit(a.item, B, text, a.revision)) as ChangeResult.Done
+        sync.sync()
+        assertEquals(text, folder.text(A))
+        assertEquals(text, folder.text(B))
+        folder.metadata = false
+        sync.sync()
+        val afterRename = store.view().pending
+
+        folder.metadata = true
+        assertTrue(store.undo(a.item, renamed.revision) is ChangeResult.Done)
+        sync.sync()
+        folder.metadata = false
+        sync.sync()
+
+        assertEquals(emptyList<String>(), afterRename.map { it.path })
+        assertEquals(A, store.view().items.single().path)
+        assertEquals(emptyList<String>(), store.view().pending.map { it.path })
+    }
+
     // Review I3 and I4: deleting an item ignores the owner's edit of its copy that the provider named " (1)", so the next
     // scan offers nothing back.
     @Test

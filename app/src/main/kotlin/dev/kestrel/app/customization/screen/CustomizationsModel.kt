@@ -207,15 +207,23 @@ internal class CustomizationsModel(
         }
     }
 
-    suspend fun save(edit: OwnEdit) = changed(store.save(edit)) { done ->
-        folder.changed()
-        mutable.update { it.copy(drafts = it.drafts - DraftKey(edit.item, edit.base)) }
-        openItem(done.item)
+    suspend fun save(edit: OwnEdit) {
+        val left = pathOf(edit.item)
+        changed(store.save(edit)) { done ->
+            folder.changed()
+            mutable.update { it.copy(drafts = it.drafts - DraftKey(edit.item, edit.base)) }
+            openItem(done.item)
+            if (left != edit.path) plainCopyLeft(left, CustomizationTexts::renamePlainCopy)
+        }
     }
 
-    suspend fun undo(item: String, approved: String) = changed(store.undo(item, approved), again = { openItem(item) }) { done ->
-        folder.changed()
-        openItem(done.item)
+    suspend fun undo(item: String, approved: String) {
+        val left = pathOf(item)
+        changed(store.undo(item, approved), again = { openItem(item) }) { done ->
+            folder.changed()
+            openItem(done.item)
+            if (left != pathOf(done.item)) plainCopyLeft(left, CustomizationTexts::renamePlainCopy)
+        }
     }
 
     /**
@@ -223,12 +231,12 @@ internal class CustomizationsModel(
      * versions, so that the next scan does not offer them back, and the screen says to delete the plain copy.
      */
     suspend fun delete(item: String, approved: String?) {
-        val path = mutable.value.view?.items?.firstOrNull { it.id == item }?.path
+        val path = pathOf(item)
         val deleted = folder.deleting(item) { ignore -> store.delete(item, approved, ignore) }
         refresh()
         if (deleted) {
             close()
-            if (path != null && mutable.value.folder.state != FolderState.NONE) say(CustomizationTexts.deletePlainCopy(path))
+            plainCopyLeft(path, CustomizationTexts::deletePlainCopy)
         } else {
             openItem(item)
             say(CustomizationTexts.CHANGED)
@@ -385,6 +393,15 @@ internal class CustomizationsModel(
     }
 
     private fun say(text: String?) = mutable.update { it.copy(message = text) }
+
+    // Item [item]'s path as the list shows it; null for a new file or an item that the list does not show.
+    private fun pathOf(item: String?): String? = item?.let { id -> mutable.value.view?.items?.firstOrNull { it.id == id }?.path }
+
+    // Spec 22.4.5: Kestrel never deletes or renames a file in the folder, so when an item left [path] (a deletion, a rename
+    // or an undo across one) while the context has a folder, the screen says what the owner does with the file there.
+    private fun plainCopyLeft(path: String?, notice: (String) -> String) {
+        if (path != null && mutable.value.folder.state != FolderState.NONE) say(notice(path))
+    }
 
     // Moves the share from [from], compared by identity, to [to]; false when it is no longer [from].
     private fun changeShare(from: PendingShare?, to: PendingShare?): Boolean {
