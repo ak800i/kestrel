@@ -136,8 +136,8 @@ class FolderOperations internal constructor(
         var staged = 0
         for (finding in findings) {
             val done = when (finding) {
-                is FolderFinding.Changed -> stage(read, tables, folder, finding, pending)
-                is FolderFinding.Deleted -> stageDeletion(read, tables, finding)
+                is FolderFinding.Changed -> stage(read, folder, finding, pending, staged)
+                is FolderFinding.Deleted -> stageDeletion(read, finding, staged)
             }
             if (done) staged++
         }
@@ -180,7 +180,7 @@ class FolderOperations internal constructor(
     suspend fun abandoned(folder: String, item: String, incomplete: FolderFinding.Changed?) = rows.write { tables ->
         val read = Decoded(tables, clock())
         record(read, tables, folder, DocumentChange.Abandoned(item))
-        incomplete?.let { stage(read, tables, folder, it, read.candidates().map { c -> c.path to c.fingerprint }.toMutableSet()) }
+        incomplete?.let { stage(read, folder, it, read.candidates().map { c -> c.path to c.fingerprint }.toMutableSet(), index = 0) }
     }
 
     /**
@@ -227,32 +227,33 @@ class FolderOperations internal constructor(
     private fun settled(record: ItemFolder, document: PublishedDocument, itemPath: String): ItemFolder =
         if (document.name == itemPath) record.copy(document = null).publishing(document.fingerprint) else record.copy(document = document).publishing(document.fingerprint)
 
-    private fun stage(read: Decoded, tables: CustomizationTables, folder: String, finding: FolderFinding.Changed, pending: MutableSet<Pair<String, String>>): Boolean {
+    // [index] is the finding's place among what this transaction stages, which the review keeps (plan 8E).
+    private fun stage(read: Decoded, folder: String, finding: FolderFinding.Changed, pending: MutableSet<Pair<String, String>>, index: Int): Boolean {
         val item = read.activeAt(finding.path)
         val fingerprint = Fingerprint.of(finding.bytes)
         val approved = item?.approved?.let(read::revision)
         val known = FolderItem.known(approved?.fingerprint, item?.folder?.takeIf { it.folder == folder })
         val needsNothing = fingerprint in known || (finding.path to fingerprint) in pending || fingerprint in read.ignored(item, finding.path)
         if (needsNothing) return false
-        tables.putCandidate(
+        read.tables.putCandidate(
             CandidateRow(
-                newId(), item?.id, null, clock(),
-                RowCodec.candidatePayload(finding.bytes, fingerprint, Origin.Folder, item?.approved, finding.path, gate.check(finding.path, finding.bytes), finding.kind, finding.source),
+                newId(), item?.id, null, read.now,
+                RowCodec.candidatePayload(finding.bytes, fingerprint, Origin.Folder, item?.approved, finding.path, gate.check(finding.path, finding.bytes), index, finding.kind, finding.source),
             ),
         )
         pending += finding.path to fingerprint
         return true
     }
 
-    private fun stageDeletion(read: Decoded, tables: CustomizationTables, finding: FolderFinding.Deleted): Boolean {
+    private fun stageDeletion(read: Decoded, finding: FolderFinding.Deleted, index: Int): Boolean {
         val item = read.item(finding.item)?.takeIf { it.state == ItemState.ACTIVE && it.path == finding.path } ?: return false
         val approved = item.approved ?: return false
         if (read.candidates().any { it.item == item.id && it.kind == CandidateKind.DELETION }) return false
         val empty = ByteArray(0)
-        tables.putCandidate(
+        read.tables.putCandidate(
             CandidateRow(
-                newId(), item.id, null, clock(),
-                RowCodec.candidatePayload(empty, Fingerprint.of(empty), Origin.Folder, approved, item.path, gate.check(item.path, empty), CandidateKind.DELETION),
+                newId(), item.id, null, read.now,
+                RowCodec.candidatePayload(empty, Fingerprint.of(empty), Origin.Folder, approved, item.path, gate.check(item.path, empty), index, CandidateKind.DELETION),
             ),
         )
         return true

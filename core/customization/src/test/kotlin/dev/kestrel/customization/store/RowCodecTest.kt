@@ -14,7 +14,7 @@ class RowCodecTest {
     fun aRevisionsAndACandidatesPayloadsKeepTheirBytesAndTheirKindsAsFixedWords() {
         val content = byteArrayOf(0, 1, 2, -1)
         val revision = RowCodec.revision(RowCodec.revisionPayload(content, "f1", Origin.Import(3, "trips.zip"), private = true, base = "r0", path = "instructions/a.instructions.md"))!!
-        val candidate = RowCodec.candidate(RowCodec.candidatePayload(content, "f2", Origin.OwnerEditor, "r1", "instructions/a.instructions.md", GateResult.Secret("CARD")))!!
+        val candidate = RowCodec.candidate(RowCodec.candidatePayload(content, "f2", Origin.OwnerEditor, "r1", "instructions/a.instructions.md", GateResult.Secret("CARD"), index = 3))!!
 
         assertArrayEquals(content, revision.content)
         assertEquals(Origin.Import(3, "trips.zip"), revision.origin)
@@ -23,7 +23,8 @@ class RowCodecTest {
         assertEquals("instructions/a.instructions.md", revision.path)
         assertArrayEquals(content, candidate.bytes)
         assertEquals(GateResult.Secret("CARD"), candidate.gate)
-        val stored = String(RowCodec.candidatePayload(content, "f2", Origin.OwnerEditor, null, "p", GateResult.Passes), Charsets.UTF_8)
+        assertEquals(3, candidate.index)
+        val stored = String(RowCodec.candidatePayload(content, "f2", Origin.OwnerEditor, null, "p", GateResult.Passes, index = 0), Charsets.UTF_8)
         assertTrue(stored.contains("\"type\":\"owner-editor\""))
         assertTrue(stored.contains("\"type\":\"passes\""))
     }
@@ -53,7 +54,8 @@ class RowCodecTest {
         assertNull(RowCodec.newPaths(ignored))
     }
 
-    // Plan 8D: a row that plan 8C stored, without a candidate's kind or an item's folder, reads as a change without a folder.
+    // Plan 8D: a row that plan 8C stored, without a candidate's kind or an item's folder, reads as a change without a folder;
+    // plan 8E: and without its index, as the first of its staging.
     @Test
     fun aRowOfPlan8CReadsAsAChangeWithoutAFolder() {
         val header = """{"fingerprint":"f","origin":{"type":"import","number":1,"name":"a.zip"},"base":null,"path":"instructions/x.instructions.md","gate":{"type":"passes"}}"""
@@ -64,6 +66,7 @@ class RowCodecTest {
         val item = RowCodec.item("""{"path":"instructions/x.instructions.md","approved":"r1"}""".encodeToByteArray())!!
 
         assertEquals(CandidateKind.CHANGE, candidate.kind)
+        assertEquals(0, candidate.index)
         assertNull(candidate.source)
         assertEquals(GateResult.Passes, candidate.gate)
         assertNull(item.folder)

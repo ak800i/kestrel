@@ -60,7 +60,8 @@ class RecordBuilderTest {
     }
 
     @Test
-    fun eachTraceLandsInItsPartOfTheRecord() {        val entries = listOf(
+    fun eachTraceLandsInItsPartOfTheRecord() {
+        val entries = listOf(
             TraceEntry.Requested("Read Mila's last message"),
             TraceEntry.Said("Looking."),
             TraceEntry.Asked("Which Mila?"),

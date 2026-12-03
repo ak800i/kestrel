@@ -5,7 +5,9 @@ import dev.kestrel.agent.guidance.RouteDraft
 import dev.kestrel.agent.guidance.SuggestionAnswer
 import dev.kestrel.agent.guidance.SuggestionOutcome
 import dev.kestrel.customization.guidance.StoreGuidance
+import dev.kestrel.customization.store.CustomizationRows
 import dev.kestrel.customization.store.CustomizationStore
+import dev.kestrel.customization.store.CustomizationTables
 import dev.kestrel.customization.store.EntryRows
 import dev.kestrel.customization.store.Origin
 import dev.kestrel.customization.store.OwnEdit
@@ -27,6 +29,20 @@ class SuggestionDeskTest {
     private val chats = RouteDraft(TELEGRAM, "Telegram", "open \"Chats\" → tap \"New chat\"", "13.3.1", "en-US")
 
     private suspend fun file(): String? = store.view().items.firstOrNull { it.path == RouteLines.path(TELEGRAM) }?.let { store.itemDetail(it.id)!!.text }
+
+    // Plan 8E (Task 7's review): a finish without a route writes nothing, so the encrypted usage rows are not written again.
+    @Test
+    fun noRouteMakesNoTransaction() = runTest {
+        var writes = 0
+        val counted = CustomizationStore(CustomizationContext.Owner, object : CustomizationRows by rows {
+            override suspend fun <T> write(block: (CustomizationTables) -> T): T = rows.write(block).also { writes++ }
+        }, { now }, { "id${++ids}" })
+        desk.proposeRoutes(listOf(chats))
+
+        assertEquals(emptyList<Any>(), SuggestionDesk(counted).proposeRoutes(emptyList()))
+
+        assertEquals(0, writes)
+    }
 
     @Test
     fun aFirstProposalIsACandidateThatNoPromptSees() = runTest {

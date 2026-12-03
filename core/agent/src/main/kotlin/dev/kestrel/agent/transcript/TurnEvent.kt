@@ -310,8 +310,8 @@ data class InputPart(val kind: InputPartKind, val text: String) {
 
 /**
  * The parts of a run's input, in their order: the context's ([inContext]: the standing block of the owner's instructions,
- * the test-mode note, the records block, the memory's facts and its route notes, and the scoped guidance of the run's
- * start), then the task message and the first observation (spec 22.5.1).
+ * the test-mode note, the records block, the memory's facts, and the scoped guidance of the run's start; [ROUTE_NOTES]
+ * only in events stored before plan 8E), then the task message and the first observation (spec 22.5.1).
  */
 @Serializable(with = InputPartKind.Words::class)
 enum class InputPartKind(val wire: String, val inContext: Boolean) {

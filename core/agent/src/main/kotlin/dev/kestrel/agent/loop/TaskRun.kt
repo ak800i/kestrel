@@ -10,7 +10,6 @@ import dev.kestrel.agent.Ledger
 import dev.kestrel.agent.TaskReport
 import dev.kestrel.agent.TaskRequest
 import dev.kestrel.agent.goal.GoalPort
-import dev.kestrel.agent.goal.TraceEntry
 import dev.kestrel.agent.guidance.GuidanceBudgets
 import dev.kestrel.agent.guidance.GuidanceText
 import dev.kestrel.agent.guidance.MemoryGuidance
@@ -312,7 +311,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         val scoped = guidance.atStart(task.text, front, safety.allowance.categories.mapNotNull(TaskScope::ofCategory).toSet())
         val shared = TaskText.context(task, settings.safety.testMode, facts, redactor, standing?.text, scoped?.text)
         val message = TaskText.message(task, request, today(), safety.allowance, routineNote, quoting)
-        // The records block's quoted texts, the route notes' and a resumed goal's are texts that the model reads, as a screen is.
+        // The records block's quoted texts and a resumed goal's are texts that the model reads, as a screen is.
         safety = safety.withRead(task.conversationQuoted)
         shared?.let { sent(it.text.text) }
         sent(message.text)
@@ -404,12 +403,14 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         path.started(reply.name, typed(reply.call), (reply.call as? AgentCall.TypeText)?.let { field(target) })
         // Spec 22.5.3: a data tool's kind is held here; an action's kind, which the safety check rates, in [decide].
         // Plan 8E (review round 3): typing that holds a vault value is recorded in the goal's encrypted record before it is
-        // dispatched, and the record is saved first (GoalPort.traced returns then), so that no later round of the goal,
-        // also after Kestrel's process ended and the goal was restored, learns a route; the mark never goes back.
+        // dispatched ([RunTrace.secretTyped]), so that no later round of the goal, also after Kestrel's process ended and the
+        // goal was restored, learns a route; the mark never goes back. The record's save is attempted first; a failure of it
+        // is logged by its class and never ends the task, and the mark still holds in this process, because the goal sets it
+        // before it saves.
         val call = reply.call
         if (call is AgentCall.TypeText && Vault.PLACEHOLDER.containsMatchIn(call.text) && !typedSecret) {
             typedSecret = true
-            ports.goal.traced(TraceEntry.SecretTyped)
+            trace.secretTyped()
         }
         val done = TaskScope.ofTool(reply.name)?.let(::held)?.let { Done(reply.name, held = it, executed = false) } ?: execute(reply.call)
         done.held?.let { held ->
@@ -894,8 +895,12 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
             is Verdict.Missing -> return finishFailed(call, verdict.what, CallFault(verdict.rule, step = verdict.step), after = fresh)
         }
         // Spec 22.5.7: the verified task's routes go to the context's learning, which returns the suggestions that they made;
-        // a command that typed a vault value, in this round or an earlier one of its goal, learns nothing (review round 2).
-        if (learnsRoutes()) suggestions = recalled(emptyList()) { ports.guidance.learning.proposeRoutes(memory.admitted(call.notes)) }
+        // a command that typed a vault value, in this round or an earlier one of its goal, learns nothing (review round 2);
+        // a finish without an admitted route asks nothing of the learning.
+        if (learnsRoutes()) {
+            val routes = memory.admitted(call.notes)
+            if (routes.isNotEmpty()) suggestions = recalled(emptyList()) { ports.guidance.learning.proposeRoutes(routes) }
+        }
         val signature = call.signature
         val recording = recording(signature)
         finished = recording

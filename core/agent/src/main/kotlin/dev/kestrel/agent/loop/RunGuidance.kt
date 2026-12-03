@@ -22,8 +22,9 @@ import dev.kestrel.safety.Redactor
  * ([MemoryGuidance]): the notes of the files without `applyTo` in the standing block within their own budget, and a
  * scoped file at its points. Only a text that enters is redacted by the run's redactor: what a budget leaves out is
  * measured by a trial with a copy of its vault, so that the vault holds only what the model saw. Each part fills in the
- * files' order within its budget ([budgets]) and leaves out whole files, which its last line names
- * ([GuidanceText.leftOut]). The standing block ([standing]) holds the always-on files and the index; the run makes it
+ * files' order within its budget ([budgets]) and leaves out whole files, which its last lines name by their kind
+ * ([GuidanceText.leftOut] for instructions, [GuidanceText.leftOutMemory] for the memory). The standing block ([standing])
+ * holds the always-on files and the index; the run makes it
  * before anything else passes its redactor, so that its placeholders depend on the pinned files alone. The context holds
  * the scoped guidance of the run's start ([atStart]): the apps that the request names among the [launcher]'s, the app in
  * front, the kinds that the allowance holds and the contacts that the request names, each matched as the memory's keys and
@@ -77,7 +78,7 @@ internal class RunGuidance(
         // Spec 22.5.1: the notes of the memory files without applyTo, within their own budget, after the instructions.
         val notes = files.filter { it.applies == Applies.Always && it.kind == GuidanceKind.MEMORY }
         val (keptNotes, leftNotes) = fill(notes, budgets.notes)
-        val text = listOfNotNull(joined(kept, left), joined(keptNotes, leftNotes, GuidanceText::leftOutNotes), index()).joinToString("\n\n").takeIf { it.isNotEmpty() }
+        val text = listOfNotNull(joined(kept, left), joined(keptNotes, leftNotes), index()).joinToString("\n\n").takeIf { it.isNotEmpty() }
             ?: return null
         return Part(Redacted.kestrel(text), (kept + keptNotes).map { it.file.reference })
     }
@@ -278,13 +279,20 @@ internal class RunGuidance(
     // text that the run leaves out never puts its secrets into the vault, which holds only what the model saw.
     private fun trial(make: (Redactor) -> String): String = make(Redactor(redactor.vault.copy()))
 
-    // The kept files' texts, apart by a blank line, and the line ([leftOut]'s) of those left out, whose names are shown as
-    // everywhere else ([shownName]: on one line, redacted), so that no name starts a line of its own; null when there are
-    // neither.
-    private fun joined(kept: List<Entering>, left: List<InstructionFile>, leftOut: (List<String>) -> String = GuidanceText::leftOut): String? {
+    // The kept files' texts, apart by a blank line, and for each kind of the files left out, instructions first, the line
+    // that names them ([leftOut]), whose names are shown as everywhere else ([shownName]: on one line, redacted), so that no
+    // name starts a line of its own; null when there are neither.
+    private fun joined(kept: List<Entering>, left: List<InstructionFile>): String? {
         val texts = kept.joinToString("\n\n") { it.text.text }
-        val line = left.takeIf { it.isNotEmpty() }?.let { files -> leftOut(files.map { shownName(it, redactor) }) }
-        return listOf(texts, line.orEmpty()).filter { it.isNotEmpty() }.joinToString("\n").takeIf { it.isNotEmpty() }
+        val lines = left.groupBy { it.kind }.toSortedMap().map { (kind, files) -> leftOut(kind, files.map { shownName(it, redactor) }) }
+        return (listOf(texts) + lines).filter { it.isNotEmpty() }.joinToString("\n").takeIf { it.isNotEmpty() }
+    }
+
+    // The one rule of the line that names the files of [kind] that a budget left out (plan 8E): instructions load through
+    // skill by name, and the memory, which skill never loads, is read through memory.
+    private fun leftOut(kind: GuidanceKind, names: List<String>): String = when (kind) {
+        GuidanceKind.INSTRUCTIONS -> GuidanceText.leftOut(names)
+        GuidanceKind.MEMORY -> GuidanceText.leftOutMemory(names)
     }
 
     /**

@@ -37,7 +37,13 @@ class SuggestionEdit(val item: String?, val path: String, val base: String?, val
  * [LIFETIME_MILLIS] without an answer. Each call is one transaction of [store].
  */
 class SuggestionDesk(private val store: CustomizationStore) : Learning {
-    override suspend fun proposeRoutes(drafts: List<RouteDraft>): List<SuggestionRef> = store.writing { write ->
+    override suspend fun proposeRoutes(drafts: List<RouteDraft>): List<SuggestionRef> {
+        // No route, no transaction: the usage rows stay as they are.
+        if (drafts.isEmpty()) return emptyList()
+        return proposing(drafts)
+    }
+
+    private suspend fun proposing(drafts: List<RouteDraft>): List<SuggestionRef> = store.writing { write ->
         val proposals = proposals(write.read).toMutableList()
         val suggestions = live(write.read).toMutableList()
         val rejected = rejected(write.read)

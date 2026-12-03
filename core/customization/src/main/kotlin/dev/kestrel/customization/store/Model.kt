@@ -126,6 +126,11 @@ class Candidate(
     val item: String?,
     val importId: String?,
     val createdMillis: Long,
+    /**
+     * Its place in the staging of its import or scan, which the review keeps (plan 8E): the rows of one transaction share
+     * one time, so the time alone gives no order among them.
+     */
+    val index: Int,
     val bytes: ByteArray,
     val fingerprint: String,
     val origin: Origin,

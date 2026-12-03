@@ -514,16 +514,19 @@ class FakeHistory(var result: HistoryResult = HistoryResult(emptyList())) : Hist
 
 /**
  * The owner's instructions as a test pins them (plan 8C): [files] in the store's order; [reads] counts the run's reads,
- * and while [fails] is true, each read fails, as a store that cannot be read does.
+ * and while [fails] is true, each read fails, as a store that cannot be read does. [learning] may be shared by the runs
+ * of several harnesses, as the store's is (plan 8E).
  */
-class FakeGuidance(var files: List<InstructionFile> = emptyList(), var memory: List<MemoryFile> = emptyList()) : GuidancePort {
+class FakeGuidance(
+    var files: List<InstructionFile> = emptyList(),
+    var memory: List<MemoryFile> = emptyList(),
+    override val learning: FakeLearning = FakeLearning(),
+) : GuidancePort {
     var reads = 0
         private set
     var fails = false
 
     override val writes = FakeMemoryWrites()
-
-    override val learning = FakeLearning()
 
     override suspend fun instructions(): List<InstructionFile> {
         reads++
@@ -574,13 +577,19 @@ class FakeMemoryWrites : MemoryWrites {
     override fun toString(): String = "FakeMemoryWrites(checks=${checks.size}, applied=${applied.size})"
 }
 
-/** The learning loop as a test sees it (plan 8E): [proposed] records the drafts; [suggestions] is what a proposal returns. */
+/**
+ * The learning loop as a test sees it (plan 8E): [calls] counts the proposals' calls, [proposed] records their drafts, and
+ * [suggestions] is what a proposal returns.
+ */
 class FakeLearning : Learning {
+    var calls = 0
+        private set
     val proposed = mutableListOf<RouteDraft>()
     var suggestions: List<SuggestionRef> = emptyList()
     val answers = mutableListOf<Pair<String, SuggestionAnswer>>()
 
     override suspend fun proposeRoutes(drafts: List<RouteDraft>): List<SuggestionRef> {
+        calls++
         proposed += drafts
         return suggestions
     }

@@ -13,6 +13,7 @@ import dev.kestrel.customization.memory.StoredFact
 import dev.kestrel.customization.routes.RouteLines
 import dev.kestrel.customization.store.ConvertedNote
 import dev.kestrel.customization.store.CustomizationRows
+import dev.kestrel.customization.store.Decoded
 import dev.kestrel.customization.store.EntryRows
 import dev.kestrel.customization.store.EntryUsage
 import dev.kestrel.customization.store.Ids
@@ -71,7 +72,7 @@ class MemoryConversion(
             is LegacyRead.Value -> read.value
         }
         if (facts.isNotEmpty()) {
-            val write = StoreWrite(tables, clock, newId, gate)
+            val write = StoreWrite(Decoded(tables, clock()), newId, gate)
             val stored = facts.map { StoredFact(it.key, it.value, if (it.kind == LegacyFactKind.ALIAS) FactWord.ALIAS else FactWord.FACT, it.created) }
             write.commit(null, free(write), FactsFormat.write(stored), Origin.Conversion(Domains.FACTS), Privacy.PRIVATE)
         }
@@ -92,7 +93,7 @@ class MemoryConversion(
             LegacyRead.Absent -> emptyMap()
             is LegacyRead.Value -> read.value
         }
-        val write = StoreWrite(tables, clock, newId, gate)
+        val write = StoreWrite(Decoded(tables, clock()), newId, gate)
         val waiting = mutableListOf<RowCodec.RouteProposal>()
         var notes = 0
         var lines = 0

@@ -64,7 +64,7 @@ class CustomizationsModelTest {
     private var now = 1_000L
     private var ids = 0
     private val rows = MemoryRows()
-    private val store = CustomizationStore(CustomizationContext.Owner, rows, { now++ }, { "id${++ids}" })
+    private val store = CustomizationStore(CustomizationContext.Owner, rows, { now }, { "id${++ids}" })
     private val sharesScope = CoroutineScope(Job())
     private val shares by lazy { ShareCache(temporary.newFolder(ShareCache.FOLDER), { now }, sharesScope, Dispatchers.Unconfined) }
     private val log = RecordingLog()
@@ -109,15 +109,17 @@ class CustomizationsModelTest {
     private suspend fun saved(path: String, text: String, item: String? = null, base: String? = null) =
         store.save(OwnEdit(item, path, text, base)) as ChangeResult.Done
 
-    // Spec 22.3.4: the review lists one group per import, with its name and its count, in the order of the imports.
+    // Spec 22.3.4: the review lists one group per import, with its name and its count, in the order of the imports, and
+    // each import's files in the order that it staged them, also when every import has the same time (plan 8E): the
+    // paths' order is the other way round.
     @Test
     fun theReviewListsOneGroupPerImportWithItsNameAndCount() = runTest {
         model.imported(read(file(TRAVEL, A), file(OTHER, B)), "trips.zip")
-        model.imported(read(file(THIRD, C)), "more.zip")
+        model.imported(read(file(ALPHA, C)), "more.zip")
 
         assertEquals(CustomizationsTab.REVIEW, state.tab)
         assertEquals(listOf("Imported from trips.zip, 2 files", "Imported from more.zip, 1 file"), state.groups.map { it.title })
-        assertEquals(listOf(TRAVEL, OTHER), state.groups.first().candidates.map { it.path })
+        assertEquals(listOf(listOf(TRAVEL, OTHER), listOf(ALPHA)), state.groups.map { group -> group.candidates.map { it.path } })
     }
 
     // Spec 22.3.4: "Approve" binds to what the screen showed; a base that changed meanwhile changes nothing, and the
@@ -391,7 +393,7 @@ class CustomizationsModelTest {
                 rows.deleteAll()
                 return false
             }
-        }, { now++ }, { "id${++ids}" })
+        }, { now }, { "id${++ids}" })
         val model = CustomizationsModel(keeping, shares, log, folder)
         val plain = saved(TRAVEL, A)
         val waiting = shares.write(ZipExport.plan(listOf(store.approvedFile(plain.item)!!)), "travel")
@@ -432,7 +434,7 @@ class CustomizationsModelTest {
     fun aFailureIsLoggedAndSaid() = runTest {
         val failing = CustomizationStore(CustomizationContext.Owner, object : CustomizationRows by rows {
             override suspend fun <T> read(block: (CustomizationTables) -> T): T = throw IllegalStateException("store")
-        }, { now++ }, { "id${++ids}" })
+        }, { now }, { "id${++ids}" })
         val model = CustomizationsModel(failing, shares, log, folder)
 
         model.guarded { refresh() }
@@ -566,6 +568,7 @@ class CustomizationsModelTest {
         const val TRAVEL = "instructions/travel.instructions.md"
         const val OTHER = "instructions/other.instructions.md"
         const val THIRD = "instructions/third.instructions.md"
+        const val ALPHA = "instructions/alpha.instructions.md"
         const val A = "---\ndescription: a\n---\nA\n"
         const val B = "---\ndescription: a\n---\nB\n"
         const val C = "---\ndescription: a\n---\nC\n"

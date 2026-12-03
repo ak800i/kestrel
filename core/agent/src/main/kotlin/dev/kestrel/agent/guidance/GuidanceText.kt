@@ -72,8 +72,11 @@ object GuidanceText {
     /** The line that names the files that a part's budget left out, which skill loads by name (spec 22.5.1). */
     fun leftOut(names: List<String>): String = "Left out to fit: ${names.joinToString(", ")}. Load them with skill by name if the task needs them."
 
-    /** The line that names the memory files whose notes the standing block left out, which `memory` recalls (plan 8E). */
-    fun leftOutNotes(names: List<String>): String = "Notes left out to fit: ${names.joinToString(", ")}. Recall them with memory if the task needs them."
+    /**
+     * The line that names the memory files that a part's budget left out, the standing block's notes or a scoped file at its
+     * point, which `memory` recalls and `skill` never loads (plan 8E).
+     */
+    fun leftOutMemory(names: List<String>): String = "Memory files left out to fit: ${names.joinToString(", ")}. Recall them with memory if the task needs them."
 
     /** The header of a file of [kind] (spec 22.5.4), which the system prompt names. */
     fun header(path: String, kind: GuidanceKind = GuidanceKind.INSTRUCTIONS): String = when (kind) {

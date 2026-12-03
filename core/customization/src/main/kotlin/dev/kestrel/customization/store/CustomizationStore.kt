@@ -50,7 +50,7 @@ class CustomizationStore(
                 approved?.let { ItemRead.of(item.path, it.content) }, item.previous != null, item.changedMillis,
             )
         }.sortedWith(compareBy(ORDER) { it.path })
-        val pending = read.candidates().map(::summary).sortedWith(compareBy({ it.createdMillis }, { it.path }))
+        val pending = read.candidates().sortedWith(PENDING_ORDER).map(::summary)
         StoreView(items, pending, read.unreadable)
     }
 
@@ -90,7 +90,8 @@ class CustomizationStore(
      * Stages [files] of one import named [name] as candidates (spec 22.3.8), each against its item's approved revision,
      * in one transaction; bytes equal to the approved revision, to a pending candidate of the same path, or to an ignored
      * version are skipped. Every file is an instructions file that the import's checks passed (`ZipImport`). Each import
-     * gets the next number of the store's count of imports, also when an earlier import was dropped.
+     * gets the next number of the store's count of imports, also when an earlier import was dropped. Its candidates have
+     * the transaction's one time and keep the order of [files] by their index (plan 8E).
      */
     suspend fun stage(name: String, files: List<StagedFile>): StageResult = rows.write { tables ->
         val read = Decoded(tables, clock())
@@ -117,8 +118,8 @@ class CustomizationStore(
             }
             tables.putCandidate(
                 CandidateRow(
-                    newId(), item?.id, importId, clock(),
-                    RowCodec.candidatePayload(file.bytes, fingerprint, origin, item?.approved, file.path, gate.check(file.path, file.bytes)),
+                    newId(), item?.id, importId, read.now,
+                    RowCodec.candidatePayload(file.bytes, fingerprint, origin, item?.approved, file.path, gate.check(file.path, file.bytes), staged.size),
                 ),
             )
             pending += file.path to fingerprint
@@ -129,13 +130,14 @@ class CustomizationStore(
     }
 
     /** "Approve" (spec 22.3.4): one compare and set on what the screen showed ([ref]). */
-    suspend fun approve(ref: CandidateRef): ChangeResult = rows.write { tables -> approveIn(tables, ref) }
+    suspend fun approve(ref: CandidateRef): ChangeResult = rows.write { tables -> approveIn(transaction(tables), ref) }
 
     /** "Approve all" of import [importId] (spec 22.3.4): each candidate of [refs] that is still pending, by its own compare and set. */
     suspend fun approveAll(importId: String, refs: List<CandidateRef>): List<ChangeResult> = refs.map { ref ->
         rows.write { tables ->
-            val candidate = Decoded(tables, clock()).candidate(ref.id)
-            if (candidate == null || candidate.importId != importId) ChangeResult.Changed else approveIn(tables, ref)
+            val write = transaction(tables)
+            val candidate = write.read.candidate(ref.id)
+            if (candidate == null || candidate.importId != importId) ChangeResult.Changed else approveIn(write, ref)
         }
     }
 
@@ -163,13 +165,13 @@ class CustomizationStore(
      * The owner's edit in Kestrel's editor (spec 22.3.4): Kestrel's own revision, approved at once, if its base still holds.
      * A new path is a rename, and the item leaves its old path by the rule of every item that leaves one ([Decoded.leave]).
      */
-    suspend fun save(edit: OwnEdit): ChangeResult = rows.write { tables -> edit(tables, edit, Origin.OwnerEditor, Privacy.INHERIT) }
+    suspend fun save(edit: OwnEdit): ChangeResult = rows.write { tables -> edit(transaction(tables), edit, Origin.OwnerEditor, Privacy.INHERIT) }
 
     /**
      * Kestrel's own revision of [edit] (spec 22.3.4), approved at once if its base still holds, by [privacy]: the debug
      * canaries' files and every revision of the owner's memory that Kestrel makes (plan 8E).
      */
-    suspend fun commitKestrel(edit: OwnEdit, privacy: Privacy): ChangeResult = rows.write { tables -> edit(tables, edit, Origin.Kestrel, privacy) }
+    suspend fun commitKestrel(edit: OwnEdit, privacy: Privacy): ChangeResult = rows.write { tables -> edit(transaction(tables), edit, Origin.Kestrel, privacy) }
 
     /**
      * The owner's explicit publication of item [item] (plan 8E), while its approved revision is still [approved]: the one
@@ -178,7 +180,7 @@ class CustomizationStore(
      * 8D's `FolderSync.changed()`, which publishes the revision.
      */
     suspend fun publish(item: String, approved: String): PublishResult = rows.write { tables ->
-        val write = StoreWrite(tables, clock, newId, gate)
+        val write = transaction(tables)
         val found = write.read.item(item)?.takeIf { it.state == ItemState.ACTIVE && it.approved == approved } ?: return@write PublishResult.Changed
         if (found.kind == ItemKind.FACTS) return@write PublishResult.StoreOnly
         val revision = write.approvedOf(found) ?: return@write PublishResult.Changed
@@ -195,7 +197,7 @@ class CustomizationStore(
     suspend fun pinnedMemory(pin: GuidancePin): List<MemoryFile> = MemoryFiles.of(pinned(pin))
 
     /** One write transaction of this store for its own module's writers (plan 8E): the memory's writer, the suggestions, the conversion. */
-    internal suspend fun <T> writing(block: (StoreWrite) -> T): T = rows.write { tables -> block(StoreWrite(tables, clock, newId, gate)) }
+    internal suspend fun <T> writing(block: (StoreWrite) -> T): T = rows.write { tables -> block(transaction(tables)) }
 
     /** One read transaction of this store's decoded rows for its own module's readers (plan 8E). */
     internal suspend fun <T> reading(block: (Decoded) -> T): T = rows.read { tables -> block(Decoded(tables, clock())) }
@@ -207,7 +209,7 @@ class CustomizationStore(
      * private: [StoreWrite.undone] applies the commit's rule (plan 8E).
      */
     suspend fun undo(item: String, approved: String): ChangeResult = rows.write { tables ->
-        val write = StoreWrite(tables, clock, newId, gate)
+        val write = transaction(tables)
         val found = write.read.item(item)?.takeIf { it.state == ItemState.ACTIVE && it.approved == approved } ?: return@write ChangeResult.Changed
         val previous = found.previous?.let(write.read::revision) ?: return@write ChangeResult.Changed
         admits(write.read, found, previous.path, previous.content)?.let { return@write it }
@@ -226,7 +228,7 @@ class CustomizationStore(
     suspend fun delete(item: String, approved: String?, folderFingerprints: Set<String> = emptySet()): Boolean = rows.write { tables ->
         val read = Decoded(tables, clock())
         val found = read.item(item)?.takeIf { it.state == ItemState.ACTIVE && it.approved == approved } ?: return@write false
-        deleteIn(read, tables, found, folderFingerprints)
+        deleteIn(read, found, folderFingerprints)
         true
     }
 
@@ -304,21 +306,21 @@ class CustomizationStore(
         ApprovedFile.checked(gate, item.id, item.path, revision.content, revision.private)
 
     // A candidate applies at its item's path now, which the review showed: a rename of the item meanwhile stays.
-    private fun approveIn(tables: CustomizationTables, ref: CandidateRef): ChangeResult {
-        val read = Decoded(tables, clock())
+    private fun approveIn(write: StoreWrite, ref: CandidateRef): ChangeResult {
+        val read = write.read
         val candidate = shown(read, ref) ?: return ChangeResult.Changed
         val item = itemOf(read, candidate)
         if (candidate.item != null && item == null) return ChangeResult.Changed
         if (item?.approved != ref.base) return ChangeResult.Changed
         if (candidate.kind == CandidateKind.DELETION) {
             if (item == null) return ChangeResult.Changed
-            deleteIn(read, tables, item, emptySet())
+            deleteIn(read, item, emptySet())
             return ChangeResult.Deleted(item.id)
         }
         val path = item?.path ?: candidate.path
         admits(read, item, path, candidate.bytes)?.let { return it }
-        tables.deleteCandidate(candidate.id)
-        return commit(tables, item, path, candidate.bytes, candidate.fingerprint, candidate.origin)
+        write.tables.deleteCandidate(candidate.id)
+        return write.commit(item, path, candidate.bytes, candidate.origin, Privacy.INHERIT, candidate.fingerprint)
     }
 
     // The candidate of [ref] while it is still what the screen showed: its id, the path that it was staged at, and its
@@ -338,9 +340,9 @@ class CustomizationStore(
 
     // An edit approved at once (spec 22.3.4), the owner's in Kestrel's editor or Kestrel's own, from [origin] by [privacy]:
     // at an item's path, while its base still holds, by the rules of every change of what is approved ([admits]).
-    private fun edit(tables: CustomizationTables, edit: OwnEdit, origin: Origin, privacy: Privacy): ChangeResult {
+    private fun edit(write: StoreWrite, edit: OwnEdit, origin: Origin, privacy: Privacy): ChangeResult {
         if (Layout.check(edit.path) !is PathCheck.Item) return ChangeResult.BadPath
-        val read = Decoded(tables, clock())
+        val read = write.read
         val item = when (edit.item) {
             null -> null
             else -> read.item(edit.item)?.takeIf { it.state == ItemState.ACTIVE } ?: return ChangeResult.Changed
@@ -348,20 +350,20 @@ class CustomizationStore(
         if (item?.approved != edit.base) return ChangeResult.Changed
         val bytes = edit.text.encodeToByteArray()
         admits(read, item, edit.path, bytes)?.let { return it }
-        return StoreWrite(tables, clock, newId, gate).commit(item, edit.path, bytes, origin, privacy)
+        return write.commit(item, edit.path, bytes, origin, privacy)
     }
 
-    // A new approved revision of [item], or of a new item at [path], by the store's one commit and its rule of privacy.
-    private fun commit(tables: CustomizationTables, item: Item?, path: String, bytes: ByteArray, fingerprint: String, origin: Origin): ChangeResult =
-        StoreWrite(tables, clock, newId, gate).commit(item, path, bytes, origin, Privacy.INHERIT, fingerprint)
+    // One write transaction over [tables]: its one [Decoded], at the one time that the store's clock gives it (plan 8E),
+    // which every row that the transaction writes takes.
+    private fun transaction(tables: CustomizationTables): StoreWrite = StoreWrite(Decoded(tables, clock()), newId, gate)
 
     // The one rule of deleting an item, the owner's and an approved deletion in the folder: the item leaves its path
     // ([Decoded.leave]); then its candidates go, and it is marked deleted.
-    private fun deleteIn(read: Decoded, tables: CustomizationTables, item: Item, folderFingerprints: Set<String>) {
+    private fun deleteIn(read: Decoded, item: Item, folderFingerprints: Set<String>) {
         val candidates = read.candidates()
         read.leave(item, candidates, folderFingerprints)
-        candidates.filter { it.item == item.id }.forEach { tables.deleteCandidate(it.id) }
-        tables.putItem(read.itemRow(read.item(item.id) ?: item, state = ItemState.DELETED, changed = read.now))
+        candidates.filter { it.item == item.id }.forEach { read.tables.deleteCandidate(it.id) }
+        read.tables.putItem(read.itemRow(read.item(item.id) ?: item, state = ItemState.DELETED, changed = read.now))
     }
 
     // The item that a candidate belongs to now: its own, or for a new file the active item that took its path meanwhile.
@@ -399,6 +401,16 @@ class CustomizationStore(
 
         /** How many open pins the store keeps; the conversation holds one goal at a time, so older ones are a lost command's. */
         const val MAX_OPEN_PINS = 16
+
+        // The review's order of the pending candidates (spec 22.3.4; plan 8E): by their staging, its time and then its
+        // import's number (a scan's have none), so that one import's candidates stay together in the order of the imports,
+        // and within it by the order in which it staged them; a row of plans 8C and 8D, whose index is 0, by its path.
+        private val PENDING_ORDER: Comparator<Candidate> = compareBy<Candidate>(
+            { it.createdMillis },
+            { (it.origin as? Origin.Import)?.number ?: 0 },
+            { it.index },
+            { it.path },
+        )
     }
 }
 
@@ -525,6 +537,6 @@ internal class Decoded(val tables: CustomizationTables, val now: Long) {
 
     private fun candidate(row: CandidateRow): Candidate? {
         val part = row.payload?.let(RowCodec::candidate) ?: return null.also { unreadable++ }
-        return Candidate(row.id, row.item, row.importId, row.createdMillis, part.bytes, part.fingerprint, part.origin, part.base, part.path, part.gate, part.kind, part.source)
+        return Candidate(row.id, row.item, row.importId, row.createdMillis, part.index, part.bytes, part.fingerprint, part.origin, part.base, part.path, part.gate, part.kind, part.source)
     }
 }

@@ -10,6 +10,7 @@ import dev.kestrel.agent.TaskReport
 import dev.kestrel.agent.TaskRequest
 import dev.kestrel.agent.goal.TraceEntry
 import dev.kestrel.agent.guidance.Applies
+import dev.kestrel.agent.guidance.GuidanceBudgets
 import dev.kestrel.agent.guidance.GuidancePort
 import dev.kestrel.agent.guidance.GuidanceScope
 import dev.kestrel.agent.guidance.GuidanceText
@@ -33,6 +34,7 @@ import dev.kestrel.agent.port.MemoryStore
 import dev.kestrel.agent.port.ScreenAction
 import dev.kestrel.agent.port.TaskLog
 import dev.kestrel.agent.testing.FakeApps
+import dev.kestrel.agent.testing.FakeLearning
 import dev.kestrel.agent.testing.FakeMemory
 import dev.kestrel.agent.testing.ScriptedModel.Companion.call
 import dev.kestrel.agent.tools.NoteDraft
@@ -261,16 +263,21 @@ class MemoryTest {
         assertEquals("Facts the owner saved:\n- \"mom\" = \"contact Mama\"", memory.context("Call mom"))
     }
 
-    // Spec 22.5.5: a scoped memory file's aliases resolve names in every run; its whole text enters when its scope applies.
+    // Spec 22.5.5: a scoped memory file's aliases resolve names in every run, also when its scope does not apply; its whole
+    // text enters only when its scope applies.
     @Test
     fun aScopedMemoryFileEntersWithItsScopeAndItsAliasesAlwaysResolve() = runTest {
         val harness = Harness(Screens.chats(), listOf(
             call("find_contact", null, null, null, "name" to "Ana"),
+            call("find_contact", null, null, null, "name" to "Vera"),
             call("fail", null, null, null, "reason" to "Stop."),
         ))
         harness.guidance.memory = listOf(
             memory("memory/telegram.md", MemoryEntry.Alias("Ana", "contact Ana Petrović"), applies = Applies.Scoped(listOf(GuidanceScope.App(Screens.MESSENGER)))),
-            memory("memory/viber.md", MemoryEntry.Note("Viber only."), applies = Applies.Scoped(listOf(GuidanceScope.App("com.viber.voip")))),
+            memory(
+                "memory/viber.md", MemoryEntry.Alias("Vera", "contact Vera Jovanović"), MemoryEntry.Note("Viber only."),
+                applies = Applies.Scoped(listOf(GuidanceScope.App("com.viber.voip"))),
+            ),
         )
         harness.data.answer("find_contact", DataResult.Ok(emptyList()))
 
@@ -279,7 +286,31 @@ class MemoryTest {
         val context = harness.model.requests.first().context!!
         assertTrue(context.contains("The owner's memory (memory/telegram.md):\n  Ana → contact Ana Petrović"))
         assertFalse(context.contains("Viber only."))
-        assertEquals(listOf("Ana Petrović"), harness.data.names)
+        assertFalse(context.contains("Vera Jovanović"))
+        assertEquals(listOf("Ana Petrović", "Vera Jovanović"), harness.data.names)
+    }
+
+    // Plan 8E (Task 7's review): a scoped memory file that its budget leaves out is named by the memory's line, which
+    // memory recalls, never by the line of the files that skill loads; and skill loads no file by its name.
+    @Test
+    fun aScopedMemoryFileLeftOutIsNamedForMemoryAndSkillLoadsNoFileOfItsName() = runTest {
+        val harness = Harness(Screens.chats(), listOf(
+            call("skill", null, null, null, "name" to "telegram"),
+            call("fail", null, null, null, "reason" to "Stop."),
+        ))
+        val scoped = Applies.Scoped(listOf(GuidanceScope.App(Screens.MESSENGER)))
+        val big = "word ".repeat(GuidanceBudgets.DEFAULT.scoped + GuidanceBudgets.DEFAULT.point).trim()
+        harness.guidance.memory = listOf(memory("memory/telegram.md", MemoryEntry.Note(big), applies = scoped))
+
+        harness.run("Open Ana's chat in Kestrel fixtures")
+
+        val context = harness.model.requests.first().context!!
+        assertTrue(context.contains(GuidanceText.leftOutMemory(listOf("telegram"))))
+        assertFalse(context.contains(GuidanceText.leftOut(listOf("telegram"))))
+        assertFalse(context.contains("word word word"))
+        val skillResult = harness.model.requests[1].messages.filterIsInstance<ChatMessage.ToolResult>().last().text
+        assertFalse(skillResult.contains("memory/telegram.md"))
+        assertFalse(skillResult.contains("word word word"))
     }
 
     // Review round 2 (spec 22.5.7; design D23 of sub-project 5): a command that typed a vault value learns no route, in any
@@ -288,8 +319,10 @@ class MemoryTest {
     @Test
     fun aCommandThatTypedAVaultValueProposesNoRoute() = runTest {
         val ref = SuggestionRef("s1", SuggestionKind.ROUTE, Screens.MESSENGER, "Kestrel fixtures", "tap \"Ana Petrović\"")
+        // One learning for both executions, as the store's is, which would make the second one's route a suggestion.
+        val learning = FakeLearning().apply { suggestions = listOf(ref) }
         repeat(2) {
-            val harness = Harness(Screens.chats(), listOf(
+            val harness = Harness(Screens.chats(), learning = learning, replies = listOf(
                 call("tap", "Ana Petrović", null, null, "reason" to "open the chat", "category" to "reading"),
                 call("type_text", "Type a message…", null, null, "text" to "[OTP_1]", "reason" to "type the code", "category" to "typing_screen_text"),
                 call("finish", null, null, null, "summary" to "Opened.",
@@ -298,7 +331,6 @@ class MemoryTest {
             )).apply { screen.onTap("Ana Petrović", Screens.chat("Ana Petrović", "Hi", "Your verification code: 483920")) }
             // Typing a vault value asks the owner first (D13).
             harness.owner.confirms += ConfirmEnd.YES
-            harness.guidance.learning.suggestions = listOf(ref)
             var typedWhenMarked = -1
             harness.goal.onTraced = { entry -> if (entry == TraceEntry.SecretTyped) typedWhenMarked = harness.screen.actions.count { it is ScreenAction.SetText } }
 
@@ -309,9 +341,9 @@ class MemoryTest {
             assertEquals(0, typedWhenMarked)
             assertEquals(1, harness.goal.traces.count { it == TraceEntry.SecretTyped })
             assertEquals(1, harness.screen.actions.count { it is ScreenAction.SetText })
-            assertTrue(harness.guidance.learning.proposed.isEmpty())
             assertTrue(report.suggestions.isEmpty())
         }
+        assertEquals(0, learning.calls)
 
         val later = noteTask("tap \"Ana Petrović\"")
         later.goal.earlierSecret = true
@@ -356,7 +388,7 @@ class MemoryTest {
         val context = harness.model.requests.first().context!!
         assertTrue(context.contains("The owner's memory (memory/b.md):\n  I prefer Waze to Google Maps."))
         assertFalse(context.contains("word word word"))
-        assertTrue(context.contains(GuidanceText.leftOutNotes(listOf("a"))))
+        assertTrue(context.contains(GuidanceText.leftOutMemory(listOf("a"))))
         // A fact enters only when the command names its key, never as a note of the standing block.
         assertFalse(context.contains("gate code"))
     }
@@ -375,6 +407,38 @@ class MemoryTest {
         assertTrue("I prefer Waze." in harness.model.requests.first().context!!)
         val skillResult = harness.model.requests[1].messages.filterIsInstance<ChatMessage.ToolResult>().last().text
         assertFalse("I prefer Waze." in skillResult)
+    }
+
+    // Plan 8E (Task 7's review): the mark of a typed vault value is saved like every entry of the goal's record, so that a
+    // goal's store that fails logs the failure by its class and never ends the task; the run still learns no route.
+    @Test
+    fun aGoalStoreThatFailsToMarkATypedVaultValueDoesNotEndTheTask() = runTest {
+        val harness = Harness(Screens.chats(), listOf(
+            call("tap", "Ana Petrović", null, null, "reason" to "open the chat", "category" to "reading"),
+            call("type_text", "Type a message…", null, null, "text" to "[OTP_1]", "reason" to "type the code", "category" to "typing_screen_text"),
+            call("finish", null, null, null, "summary" to "Opened.",
+                "evidence" to listOf(mapOf("target" to mapOf("label" to "Hi"))),
+                "notes" to listOf(mapOf("app" to "Kestrel fixtures", "note" to "tap \"Ana Petrović\""))),
+        )).apply { screen.onTap("Ana Petrović", Screens.chat("Ana Petrović", "Hi", "Your verification code: 483920")) }
+        harness.owner.confirms += ConfirmEnd.YES
+        harness.goal.onTraced = { entry -> if (entry == TraceEntry.SecretTyped) throw IOException("the goal's store is full") }
+
+        val report = harness.run("Open Ana's chat in Kestrel fixtures")
+
+        assertEquals(EndReason.FINISHED, report.end)
+        assertEquals(1, harness.screen.actions.count { it is ScreenAction.SetText })
+        assertEquals(listOf("goal: java.io.IOException"), harness.log.texts(TaskLog.Kind.ERROR))
+        assertEquals(0, harness.guidance.learning.calls)
+    }
+
+    // Plan 8E (Task 7's review): a verified finish without an admitted route asks nothing of the learning.
+    @Test
+    fun aFinishWithoutARouteAsksNothingOfTheLearning() = runTest {
+        val harness = noteTask()
+
+        assertEquals(EndReason.FINISHED, harness.run("Open Ana's chat in Kestrel fixtures").end)
+
+        assertEquals(0, harness.guidance.learning.calls)
     }
 
     // Spec 22.5.7: a verified task's route that the store makes a suggestion of reaches the task's report.

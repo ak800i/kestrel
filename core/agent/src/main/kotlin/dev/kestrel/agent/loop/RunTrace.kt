@@ -38,6 +38,13 @@ internal class RunTrace(
     /** The owner's request of a run that is no resume, as the task message carries it, redacted once. */
     suspend fun requested(request: Redacted) = traced(TraceEntry.Requested(vault.spoken(request.text)))
 
+    /**
+     * The run is about to type a vault value (plan 8E): the goal's record takes the mark that no round of the goal learns a
+     * route, before the typing. Its save is attempted like every other entry's; a failure is logged by its class and never
+     * ends the task, and the mark still holds in this process, because the goal sets it before it saves the record.
+     */
+    suspend fun secretTyped() = traced(TraceEntry.SecretTyped)
+
     /** What Kestrel said: a `say`, a hand-over's sentence or a permission request's reason. */
     suspend fun said(text: String) = traced(TraceEntry.Said(recordText(text)))
 

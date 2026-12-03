@@ -36,6 +36,8 @@ internal object RowCodec {
         val gate: GateResult,
         val kind: CandidateKind = CandidateKind.CHANGE,
         val source: String? = null,
+        // Its place in the staging of its import or scan (plan 8E); a row of plans 8C and 8D has none and reads as 0.
+        val index: Int = 0,
     )
 
     /**
@@ -101,7 +103,17 @@ internal object RowCodec {
 
     class RevisionPart(val content: ByteArray, val fingerprint: String, val origin: Origin, val private: Boolean, val base: String?, val path: String)
 
-    class CandidatePart(val bytes: ByteArray, val fingerprint: String, val origin: Origin, val base: String?, val path: String, val gate: GateResult, val kind: CandidateKind, val source: String?)
+    class CandidatePart(
+        val bytes: ByteArray,
+        val fingerprint: String,
+        val origin: Origin,
+        val base: String?,
+        val path: String,
+        val gate: GateResult,
+        val index: Int,
+        val kind: CandidateKind,
+        val source: String?,
+    )
 
     fun itemPayload(payload: ItemPayload): ByteArray = json.encodeToString(ItemPayload.serializer(), payload).encodeToByteArray()
 
@@ -153,13 +165,14 @@ internal object RowCodec {
         base: String?,
         path: String,
         gate: GateResult,
+        index: Int,
         kind: CandidateKind = CandidateKind.CHANGE,
         source: String? = null,
-    ): ByteArray = frame(json.encodeToString(CandidateHeader.serializer(), CandidateHeader(fingerprint, origin, base, path, gate, kind, source)), bytes)
+    ): ByteArray = frame(json.encodeToString(CandidateHeader.serializer(), CandidateHeader(fingerprint, origin, base, path, gate, kind, source, index)), bytes)
 
     fun candidate(bytes: ByteArray): CandidatePart? = unframe(bytes)?.let { (header, content) ->
         decoding { json.decodeFromString(CandidateHeader.serializer(), header) }
-            ?.let { CandidatePart(content, it.fingerprint, it.origin, it.base, it.path, it.gate, it.kind, it.source) }
+            ?.let { CandidatePart(content, it.fingerprint, it.origin, it.base, it.path, it.gate, it.index, it.kind, it.source) }
     }
 
     private fun <T> encode(serializer: KSerializer<T>, value: T): ByteArray = json.encodeToString(serializer, value).encodeToByteArray()

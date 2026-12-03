@@ -9,6 +9,7 @@ import dev.kestrel.agent.testing.FakeEyes
 import dev.kestrel.agent.testing.FakeGoal
 import dev.kestrel.agent.testing.FakeGuidance
 import dev.kestrel.agent.testing.FakeHistory
+import dev.kestrel.agent.testing.FakeLearning
 import dev.kestrel.agent.testing.FakeLog
 import dev.kestrel.agent.testing.FakeMemory
 import dev.kestrel.agent.testing.FakeOwner
@@ -30,6 +31,7 @@ class Harness(
     var settings: AgentSettings = AgentSettings(safety = SafetySettings(testMode = false), datamarking = false),
     model: ModelInfo = ScriptedModel.INFO,
     launcher: List<LauncherApp> = FakeApps.DEFAULT,
+    learning: FakeLearning = FakeLearning(),
 ) {
     val screen = FakeScreen(first).apply { installed = launcher.mapTo(mutableSetOf()) { it.packageName } }
     val owner = FakeOwner()
@@ -41,7 +43,7 @@ class Harness(
     val eyes = FakeEyes()
     val goal = FakeGoal()
     val history = FakeHistory()
-    val guidance = FakeGuidance()
+    val guidance = FakeGuidance(learning = learning)
     val model = ScriptedModel(replies, model)
     val reports = mutableListOf<TaskReport>()
 

@@ -13,9 +13,14 @@ import dev.kestrel.customization.gate.WriteGate
  * plan 8D's record of the item's folder stays, and its privacy is [Privacy]'s rule. The callers check their own rules
  * first (the compare and set, the item's kind, the path, the always-on budget); [put]'s check of the kind is an invariant.
  */
-internal class StoreWrite(val tables: CustomizationTables, clock: () -> Long, private val newId: () -> String, private val gate: WriteGate) {
-    /** This transaction's decoded rows, at its one time by the store's clock ([Decoded.now]). */
-    val read = Decoded(tables, clock())
+internal class StoreWrite(
+    /** This transaction's decoded rows, at its one time by the store's clock ([Decoded.now]), which every row that it writes takes. */
+    val read: Decoded,
+    private val newId: () -> String,
+    private val gate: WriteGate,
+) {
+    /** This transaction's tables, [read]'s. */
+    val tables: CustomizationTables = read.tables
 
     /** A new random id, by the store's rule. */
     fun newId(): String = newId.invoke()

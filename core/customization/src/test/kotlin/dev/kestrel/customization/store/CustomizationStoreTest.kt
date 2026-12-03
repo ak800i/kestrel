@@ -575,6 +575,47 @@ class CustomizationStoreTest {
         assertEquals(emptyMap<String, EntryUsage>(), store.reading { EntryRows.of(it.tables) })
     }
 
+    // Plan 8E: each transaction reads the store's clock once, and every row that it stamps has that one time: an edit, a
+    // staging of several files, an approval that commits and one that deletes, an Undo that leaves a path and approves,
+    // a publication and a scan's staging.
+    @Test
+    fun eachTransactionReadsTheClockOnceAndStampsItsRowsWithThatTime() = runTest {
+        var reads = 0L
+        val counted = CustomizationStore(CustomizationContext.Owner, rows, { ++reads * 1_000L }, { "id${++ids}" })
+        suspend fun <T> once(block: suspend () -> T): Pair<T, Long> {
+            val before = reads
+            val result = block()
+            assertEquals("clock reads", 1L, reads - before)
+            return result to reads * 1_000L
+        }
+        suspend fun itemChanged(item: String) = rows.read { it.item(item)!!.changedMillis }
+        suspend fun revisionMade(revision: String) = rows.read { it.revision(revision)!!.createdMillis }
+        suspend fun shown(path: String) = counted.view().pending.first { it.path == path }.let { counted.review(it.id)!!.ref }
+        val text = "---\ndescription: a\n---\n"
+
+        val (saved, savedAt) = once { counted.save(OwnEdit(null, TRAVEL, "${text}A\n", null)) as ChangeResult.Done }
+        assertEquals(savedAt to savedAt, itemChanged(saved.item) to revisionMade(saved.revision))
+        val (staged, stagedAt) = once { counted.stage("trips.zip", listOf(file(TRAVEL, "${text}B\n"), file(OTHER, "${text}C\n"))) }
+        assertEquals(listOf(stagedAt, stagedAt), rows.read { tables -> tables.candidates().map { it.createdMillis } })
+        val travel = shown(TRAVEL)
+        val other = shown(OTHER)
+        val (changed, changedAt) = once { counted.approve(travel) as ChangeResult.Done }
+        assertEquals(changedAt to changedAt, itemChanged(changed.item) to revisionMade(changed.revision))
+        val (all, allAt) = once { counted.approveAll(staged.importId, listOf(other)).single() as ChangeResult.Done }
+        assertEquals(allAt to allAt, itemChanged(all.item) to revisionMade(all.revision))
+        val (renamed, _) = once { counted.save(OwnEdit(changed.item, THIRD, "${text}D\n", changed.revision)) as ChangeResult.Done }
+        val (_, undoneAt) = once { counted.undo(renamed.item, renamed.revision) as ChangeResult.Done }
+        assertEquals(undoneAt, itemChanged(renamed.item))
+        val (kestrels, _) = once { counted.commitKestrel(OwnEdit(null, MEMORY, "- a = b\n", null), Privacy.PRIVATE) as ChangeResult.Done }
+        val (published, publishedAt) = once { counted.publish(kestrels.item, kestrels.revision) as PublishResult.Done }
+        assertEquals(publishedAt to publishedAt, itemChanged(kestrels.item) to revisionMade(published.revision))
+        val (_, scannedAt) = once { counted.folder.apply("folder", listOf(FolderFinding.Deleted(all.item, OTHER)), emptyList()) }
+        assertEquals(listOf(scannedAt), rows.read { tables -> tables.candidates().map { it.createdMillis } })
+        val deletion = shown(OTHER)
+        val (_, deletedAt) = once { counted.approve(deletion) as ChangeResult.Deleted }
+        assertEquals(deletedAt, itemChanged(all.item))
+    }
+
     private companion object {
         const val ALWAYS = "instructions/kestrel-instructions.md"
         const val TRAVEL = "instructions/travel.instructions.md"
