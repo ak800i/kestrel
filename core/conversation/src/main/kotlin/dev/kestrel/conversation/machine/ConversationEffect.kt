@@ -81,10 +81,17 @@ sealed interface ConversationEffect {
 
     /**
      * Record [record] of conversation [conversation]: its goal or request ended with [end] and its final words [answer]. A
-     * step that ends a goal and closes its conversation gives this before the close, which stores the record ended.
+     * step that ends a goal and closes its conversation gives this before the close, which stores the record ended. A
+     * verified goal's [suggestions] (their ids; spec 22.8.1, plan 8E) end its turn in the transcript, after the answer.
      */
-    data class EndRecord(val conversation: ConversationId, val record: Int, val end: EndReason, val answer: String?) : ConversationEffect {
-        override fun toString(): String = "EndRecord(record=$record, end=$end, answer=${answer?.length})"
+    data class EndRecord(
+        val conversation: ConversationId,
+        val record: Int,
+        val end: EndReason,
+        val answer: String?,
+        val suggestions: List<String> = emptyList(),
+    ) : ConversationEffect {
+        override fun toString(): String = "EndRecord(record=$record, end=$end, answer=${answer?.length}, suggestions=${suggestions.size})"
     }
 
     /** Runs Kestrel's own [request] as [command] for the owner's [input]; [record] is a memory request's new record. */

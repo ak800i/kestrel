@@ -212,7 +212,7 @@ class ConversationMachine(private val ids: () -> ConversationId) {
             val stopping = counted.copy(phase = hold.phase, hold = hold, changedAtWall = now, handOver = null)
             return MachineStep(state.copy(goal = stopping, question = null), listOf(ConversationEffect.EndHeldGoal(stop.reason, stop.sentence)))
         }
-        val recorded = endGoal(state, goal, round.report.end, round.answer)
+        val recorded = endGoal(state, goal, round.report.end, round.answer, round.suggestions)
         val sentence = round.reply
         return when {
             // A command that waited for the stop runs in a new conversation, under the new test mode.
@@ -368,10 +368,11 @@ class ConversationMachine(private val ids: () -> ConversationId) {
 
     // The one way in which a goal leaves the state: its record gets its end and final words first, in the same step, so that
     // a step that also closes the conversation stores the record ended (review of Task 10: I1).
-    private fun endGoal(state: ConversationState, goal: GoalState, end: EndReason, answer: String?): MachineStep = MachineStep(
-        state.withoutContinue().copy(goal = null, question = null, heldWords = null),
-        listOf(ConversationEffect.EndRecord(state.openId, goal.record, end, answer)),
-    )
+    private fun endGoal(state: ConversationState, goal: GoalState, end: EndReason, answer: String?, suggestions: List<String> = emptyList()): MachineStep =
+        MachineStep(
+            state.withoutContinue().copy(goal = null, question = null, heldWords = null),
+            listOf(ConversationEffect.EndRecord(state.openId, goal.record, end, answer, suggestions)),
+        )
 
     // A conversation closes only without a goal or a local request: the end of its work was recorded first (endGoal,
     // localEnded), and the closed conversation is stored with it.

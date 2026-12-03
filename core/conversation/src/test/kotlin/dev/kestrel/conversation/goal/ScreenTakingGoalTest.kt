@@ -3,7 +3,6 @@ package dev.kestrel.conversation.goal
 import dev.kestrel.agent.goal.Checklist
 import dev.kestrel.agent.goal.TraceEntry
 import dev.kestrel.agent.guidance.GuidancePin
-import dev.kestrel.agent.guidance.SuggestionRef
 import dev.kestrel.agent.port.ModelChoice
 import dev.kestrel.agent.transcript.TurnEvent
 import dev.kestrel.conversation.model.InputChannel
@@ -48,7 +47,7 @@ class ScreenTakingGoalTest {
 
         override fun modelFellBack(choice: ModelChoice.Pinned) = Unit
 
-        override fun suggested(suggestions: List<SuggestionRef>) = Unit
+
 
         override fun replyChannel(): InputChannel = InputChannel.TEXT
 

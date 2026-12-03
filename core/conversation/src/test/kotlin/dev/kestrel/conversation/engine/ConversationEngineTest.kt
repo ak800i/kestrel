@@ -17,6 +17,9 @@ import dev.kestrel.agent.port.DataResult
 import dev.kestrel.agent.port.HandOverEnd
 import dev.kestrel.agent.port.ModelChoice
 import dev.kestrel.agent.port.PermissionEnd
+import dev.kestrel.agent.guidance.MemoryTexts
+import dev.kestrel.agent.guidance.SuggestionKind
+import dev.kestrel.agent.guidance.SuggestionRef
 import dev.kestrel.agent.testing.ScreenBuilder
 import dev.kestrel.agent.testing.ScriptedModel
 import dev.kestrel.agent.transcript.RunCause
@@ -316,6 +319,64 @@ class ConversationEngineTest {
         assertEquals(listOf(EventKind.RUN_ENDED, EventKind.KESTREL_LINE), kinds.takeLast(2))
         assertEquals((1L..events.size).toList(), events.map { it.seq })
         assertEquals(1, events.mapNotNull { it.runId }.distinct().size)
+    }
+
+    private val route = SuggestionRef("s1", SuggestionKind.ROUTE, "dev.kestrel.testapp", "Kestrel fixtures", "tap \"Open\"")
+
+    // A goal that finishes verified after a tap in the fixtures' app with a route note, whose learning makes [route] its
+    // suggestion (plan 8E).
+    private fun routed(): FakeGoalEnvironment {
+        val start = ScreenBuilder.screen("dev.kestrel.testapp", "Kestrel fixtures") { button("Open", 300) }
+        val opened = ScreenBuilder.screen("dev.kestrel.testapp", "Kestrel fixtures") { text("Opened", 300) }
+        val tap = ScriptedModel.call("tap", "Open", null, null, "reason" to "open it", "category" to "reading")
+        val done = ScriptedModel.call(
+            "finish", null, null, null, "summary" to "Opened.", "evidence" to listOf(mapOf("target" to mapOf("label" to "Opened"))),
+            "notes" to listOf(mapOf("app" to "Kestrel fixtures", "note" to "tap \"Open\"")),
+        )
+        return FakeGoalEnvironment(listOf(tap, done), first = start).apply {
+            screen.onTap("Open", opened)
+            guidance.learning.suggestions = listOf(route)
+        }
+    }
+
+    private suspend fun lineOf(id: ConversationId, seq: Long): KestrelLineKind? =
+        (((transcript.details(id, seq) as EventDetails.Readable).event) as? TranscriptEvent.KestrelLine)?.line
+
+    // Spec 22.8.1 (plan 8E): the turn ends with its suggestions, after its answer, in the engine's real order of events.
+    @Test
+    fun aVerifiedTurnsSuggestionsAreStoredAfterItsAnswer() = scope.runTest {
+        val engine = engine(routed())
+        engine.restore()
+
+        engine.submit(typed("Open it"))
+        runCurrent()
+
+        val id = engine.view.value.id!!
+        val events = transcript.page(id)
+        assertEquals(EventKind.SUGGESTED, events.last().kind)
+        assertEquals(listOf("s1"), ((transcript.details(id, events.last().seq) as EventDetails.Readable).event as TranscriptEvent.Suggested).suggestions)
+        assertEquals(KestrelLineKind.ANSWER, lineOf(id, events[events.lastIndex - 1].seq))
+    }
+
+    // Spec 22.8.1: by voice the report is said before the suggestion's question, and the record keeps that said report as
+    // the goal's answer (design D3 of sub-project 5); the suggestions follow it and the question.
+    @Test
+    fun byVoiceTheSaidReportComesBeforeTheSuggestions() = scope.runTest {
+        val engine = engine(routed())
+        engine.restore()
+        voice.answers += ChannelAnswer.No
+
+        engine.submit(spoken("Open it"))
+        runCurrent()
+
+        val id = engine.view.value.id!!
+        val events = transcript.page(id)
+        val report = voice.texts().first()
+        assertEquals(MemoryTexts.suggestion(route), voice.asked.single().text)
+        assertEquals(listOf(EventKind.KESTREL_LINE, EventKind.SUGGESTED), events.takeLast(2).map { it.kind })
+        assertEquals(KestrelLineKind.ANSWER, lineOf(id, events[events.lastIndex - 1].seq))
+        assertEquals(report, events[events.lastIndex - 1].summary!!.text)
+        assertEquals(1, events.count { it.kind == EventKind.SUGGESTED })
     }
 
     // Spec 22.9.4; plan 8B: a run that the end of Kestrel's process cut keeps its events, and the restore ends it as

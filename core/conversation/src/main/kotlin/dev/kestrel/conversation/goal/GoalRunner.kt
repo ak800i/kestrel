@@ -238,7 +238,8 @@ class GoalRunner(
 
     // The one exit of every round. It lets go of the screen before its end reaches the listener (design D19 of
     // sub-project 5): the end can start the next round at once, and a release after it would stop that round's touch
-    // watcher. The listener gets the end exactly once, in the finally: when Kestrel's words for it fail,
+    // watcher. A verified round's end, neither stopped nor held, carries its suggestions (plan 8E). The listener gets the
+    // end exactly once, in the finally: when Kestrel's words for it fail,
     // ConversationTexts.COULD_NOT stands in for them, and when the routine offer or a suggestion's question fails or a stop
     // cancels it, the end keeps what was said. A round that was [stopped] asks nothing after its report; its question stays
     // cancellable.
@@ -254,8 +255,9 @@ class GoalRunner(
             val recording = result.recording
             // Only a round that ran has steps to keep, in the context that it ran in.
             if (recording != null) kept = Kept(recording, clock.wallMillis(), ready.context)
-            // Spec 22.5.7 and 22.8.1 (plan 8E): a verified round's suggestions join its turn, on every channel.
-            if (!stopped && result.suggestions.isNotEmpty()) goal.listener.suggested(result.suggestions)
+            // Spec 22.5.7 and 22.8.1 (plan 8E): a verified round's suggestions join its turn, on every channel; the end
+            // carries them, so that the transcript takes them after the turn's answer.
+            if (!stopped) end = end.copy(suggestions = result.suggestions.map { it.id })
             if (stopped || !ready.asksAfterReport) return
             // One question at most follows the report, which is said first and not again; the record keeps it as the goal's
             // answer (D3): the routine offer, or else by voice the first suggestion, whose others wait on the Review tab.

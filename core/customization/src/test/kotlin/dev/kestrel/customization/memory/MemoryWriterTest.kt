@@ -104,6 +104,18 @@ class MemoryWriterTest {
         assertEquals(MemoryCheck.Refused(MemoryRefusal.SAME), writer.check(MemoryChange.Change("Gate Code = red", "Gate Code = red")))
     }
 
+    // Kestrel's own "forget" (plan 8E): the owner's key finds its entry by the folded key, whatever its case and letters.
+    @Test
+    fun removeFindsAnEntryByItsFoldedKey() = runTest {
+        store.save(OwnEdit(null, "memory/owner.md", "- Đorđe birthday = 4 May\n", null))
+
+        val check = ready(MemoryChange.Remove("djordje BIRTHDAY"))
+
+        assertEquals("memory/owner.md", check.path)
+        assertEquals("Đorđe birthday = 4 May", check.shown)
+        assertEquals(0, (check.effect as MemoryEffect.Remove).spot.index)
+    }
+
     // Spec 22.5.6: a facts item keeps its structured form and stays private; an entry there stays an alias or a fact.
     @Test
     fun aFactsItemsEntryStaysAnAliasOrAFactAndPrivate() = runTest {

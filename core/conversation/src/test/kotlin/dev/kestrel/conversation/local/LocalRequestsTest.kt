@@ -148,9 +148,9 @@ class LocalRequestsTest {
         assertEquals(1, owner.asked.size)
     }
 
-    // The key reaches the memory's writes as the owner said it: the writer finds it folded (plan 8E's MemoryWriter).
+    // The key reaches the memory's writes as the owner said it; the writer finds it folded (MemoryWriterTest.removeFindsAnEntryByItsFoldedKey).
     @Test
-    fun forgetFindsTheFactByItsFoldedKey() = scope.runTest {
+    fun forgetPassesTheOwnersKeyToTheWritesAsSaid() = scope.runTest {
         owner.answers += Answer.Yes
 
         assertEquals(LocalOutcome.Reply(ConversationTexts.FORGOTTEN), local.run(LocalRequest.Forget("đorđe birthday"), owner, dialogue, emptyMap()) {})

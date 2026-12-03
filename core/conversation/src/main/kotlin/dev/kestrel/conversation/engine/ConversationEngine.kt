@@ -6,7 +6,6 @@ import dev.kestrel.agent.goal.Checklist
 import dev.kestrel.agent.goal.ResumeCause
 import dev.kestrel.agent.goal.TraceEntry
 import dev.kestrel.agent.guidance.GuidancePin
-import dev.kestrel.agent.guidance.SuggestionRef
 import dev.kestrel.agent.port.ModelChoice
 import dev.kestrel.agent.port.OwnerPort
 import dev.kestrel.agent.port.PermissionEnd
@@ -645,7 +644,7 @@ class ConversationEngine(
             is ConversationEffect.AddLine -> edit(effect.conversation, effect.record) {
                 RecordBuilder.line(it, effect.kind, if (effect.kind.owners) RecordText.of(effect.text) else effect.text, effect.channel)
             }
-            is ConversationEffect.EndRecord -> edit(effect.conversation, effect.record) { RecordBuilder.ended(it, effect.end, effect.answer) }
+            is ConversationEffect.EndRecord -> endRecord(effect)
             is ConversationEffect.RunLocal -> runLocal(effect)
             ConversationEffect.CancelLocal -> localJob?.cancel()
             is ConversationEffect.EndLocal -> remember(CommandOutcome(effect.command, TaskReport(effect.end), effect.answer))
@@ -676,6 +675,13 @@ class ConversationEngine(
     // he started before it cancelled. The act's number is its input's, or his tap's (plan 7F).
     private fun actedFor(act: OwnerAct) {
         act.number?.let { running?.actedFor(it) }
+    }
+
+    // The record's end and answer, and then a verified goal's suggestions, so that the turn ends with them in the transcript
+    // (spec 22.8.1; plan 8E): after the answer and every line said before it.
+    private fun endRecord(effect: ConversationEffect.EndRecord) {
+        edit(effect.conversation, effect.record) { RecordBuilder.ended(it, effect.end, effect.answer) }
+        if (effect.suggestions.isNotEmpty()) turn(Message.Turn(effect.conversation, effect.record, TranscriptEvent.Suggested(effect.suggestions), done = null))
     }
 
     private fun couldNot(command: Int, end: EndReason) = ended(RoundEnd(command, TaskReport(end), ConversationTexts.COULD_NOT, ConversationTexts.COULD_NOT))
@@ -1164,9 +1170,6 @@ class ConversationEngine(
 
         override fun modelFellBack(choice: ModelChoice.Pinned) = post(ConversationEvent.ModelFellBack(conversation, choice))
 
-        override fun suggested(suggestions: List<SuggestionRef>) {
-            inbox.trySend(Message.Turn(conversation, record, TranscriptEvent.Suggested(suggestions.map { it.id }), done = null))
-        }
 
         override fun replyChannel(): InputChannel = view.value.replyChannel
 

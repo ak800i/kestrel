@@ -87,7 +87,6 @@ class GoalRunnerTest {
         var touches = 0
         val waits = mutableListOf<Boolean>()
         val fellBack = mutableListOf<ModelChoice.Pinned>()
-        val suggested = mutableListOf<List<SuggestionRef>>()
         var channel = InputChannel.VOICE
 
         /** Runs as the round's pin comes, before the listener keeps it as a trace. */
@@ -132,10 +131,6 @@ class GoalRunnerTest {
 
         override fun waitsBehindCommand(waits: Boolean) {
             this.waits += waits
-        }
-
-        override fun suggested(suggestions: List<SuggestionRef>) {
-            this.suggested.add(suggestions)
         }
 
         override fun replyChannel(): InputChannel = channel
@@ -604,7 +599,7 @@ class GoalRunnerTest {
         val end = runRound(listOf(ref), channel = InputChannel.TEXT)
 
         assertEquals(EndReason.FINISHED, end.report.end)
-        assertEquals(listOf(listOf(ref)), listener.suggested)
+        assertEquals(listOf("s1"), end.suggestions)
         assertTrue(owner.asked.isEmpty())
         assertNotNull(end.reply)
     }
@@ -633,8 +628,9 @@ class GoalRunnerTest {
         assertEquals(1, owner.asked.size)
         assertTrue(guidance.learning.answers.isEmpty())
 
-        runRound(listOf(ref), channel = InputChannel.VOICE, stopped = true)
+        val stopped = runRound(listOf(ref), channel = InputChannel.VOICE, stopped = true)
         assertEquals(1, owner.asked.size)
+        assertTrue(stopped.suggestions.isEmpty())
     }
 
     // Plan 8E: after a routine offer, the suggestions wait on the Review tab, so that a turn ends with one question at most.
@@ -646,7 +642,7 @@ class GoalRunnerTest {
 
         assertTrue(end.report.offerRoutine)
         assertTrue(owner.asked.none { it.first == MemoryTexts.suggestion(ref) })
-        assertEquals(listOf(listOf(ref)), listener.suggested)
+        assertEquals(listOf("s1"), end.suggestions)
     }
 
     // "Stop", a touch or the call backstop ends the offer too; the end keeps the report, which was said already.
