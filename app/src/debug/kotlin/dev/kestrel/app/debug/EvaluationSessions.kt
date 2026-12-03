@@ -22,6 +22,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.builtins.serializer
 import java.security.SecureRandom
 
 /** What a session's close did (spec 22.9.1; plan 8D). */
@@ -66,30 +67,33 @@ internal class EvaluationSessions(
     private val closing = mutableMapOf<String, Opened>()
 
     /**
-     * A new session with [overrides]; its first write makes its file. A new session holds no old memory, so it is only
+     * A new session with [overrides], and with [learning] the debug-only switch that lets its rounds learn routes (plan
+     * 8E; spec 22.8.3's amendment); its first write makes its file. A new session holds no old memory, so it is only
      * marked as converted, and nothing is converted (review M2 of Task 10); when a write fails, the session's file and keys
      * end again, so that no session is left that no caller knows.
      */
-    suspend fun create(overrides: RoundOverrides): String = lock.withLock {
+    suspend fun create(overrides: RoundOverrides, learning: Boolean = false): String = lock.withLock {
         val session = newId()
         val storage = SessionStore.open(context, session)
-        try {
+        val entry = try {
             MemoryConversion(RoomCustomizationRows(storage.customizations), System::currentTimeMillis).markNew()
             storage.settings.set(OVERRIDES, overrides)
+            storage.settings.set(LEARNING, learning)
+            opened(session, storage, converted = true)
         } catch (e: Throwable) {
             withContext(NonCancellable) { storage.close() }
             throw e
         }
-        opened[session] = opened(session, storage, converted = true)
+        opened[session] = entry
         session
     }
 
     /**
-     * A new session with [overrides], which [prepare] fills; when [prepare] fails, also by its cancellation, the session
-     * is closed again, so that no half-made session stays open (review M1 of plan 8C's Task 12).
+     * A new session with [overrides] and [learning] ([create]), which [prepare] fills; when [prepare] fails, also by its
+     * cancellation, the session is closed again, so that no half-made session stays open (review M1 of plan 8C's Task 12).
      */
-    suspend fun <T> withNew(overrides: RoundOverrides, prepare: suspend (session: String) -> T): T {
-        val session = create(overrides)
+    suspend fun <T> withNew(overrides: RoundOverrides, learning: Boolean = false, prepare: suspend (session: String) -> T): T {
+        val session = create(overrides, learning)
         try {
             return prepare(session)
         } catch (e: Throwable) {
@@ -212,9 +216,10 @@ internal class EvaluationSessions(
         return entry
     }
 
-    // The one builder of a session's instance (plan 8E's amendment "8D as built", 3).
-    private fun opened(session: String, storage: SessionStore, converted: Boolean): Opened {
-        val space = space(session, storage)
+    // The one builder of a session's instance (plan 8E's amendment "8D as built", 3), which create and keptLocked call: the
+    // session's space learns by the switch in its own settings, so a session opened again after a restart keeps it.
+    private suspend fun opened(session: String, storage: SessionStore, converted: Boolean): Opened {
+        val space = space(session, storage, learns = storage.settings.get(LEARNING))
         return Opened(storage, space, SessionFolder(session, storage, space.store, context.contentResolver, owner), converted)
     }
 
@@ -224,7 +229,7 @@ internal class EvaluationSessions(
         check(report.unreadable.isEmpty()) { "the session's ${report.unreadable.joinToString(" and ")} cannot be read" }
     }
 
-    private fun space(session: String, storage: SessionStore): CustomizationSpace {
+    private fun space(session: String, storage: SessionStore, learns: Boolean): CustomizationSpace {
         val evaluation = CustomizationContext.Evaluation(session)
         val approvals = ScreenshotApprovals(storage.settings)
         val store = CustomizationStore(evaluation, RoomCustomizationRows(storage.customizations), System::currentTimeMillis)
@@ -232,6 +237,7 @@ internal class EvaluationSessions(
             evaluation,
             store,
             SettingsMemoryStore(storage.settings, store::deleteOldMemory, approvals::approved, approvals::approve),
+            learns,
         ) { storage.settings.get(OVERRIDES) }
     }
 
@@ -240,6 +246,9 @@ internal class EvaluationSessions(
     companion object {
         /** A session's safety overrides, in its own settings table only. */
         val OVERRIDES = SettingKey("evaluation-overrides", RoundOverrides.serializer(), RoundOverrides.NONE)
+
+        /** The session's debug-only learning switch (plan 8E; spec 22.8.3's amendment): only the `learning` command's session sets it. */
+        val LEARNING = SettingKey("evaluation-learning", Boolean.serializer(), false)
 
         /** What [finishClosing] names when it reports a session's close that failed. */
         const val FINISH = "An evaluation session's close at the start"

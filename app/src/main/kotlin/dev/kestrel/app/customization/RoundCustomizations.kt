@@ -59,13 +59,20 @@ internal class CustomizationSpace(
     val context: CustomizationContext,
     val store: CustomizationStore,
     val memory: MemoryStore,
+    /**
+     * Whether an evaluation session's rounds learn routes (plan 8E): set only by a debug build's `EvaluationSessions`, for a
+     * session opened with its switch; never for the owner's space, whose rounds learn by their context, and never in a
+     * release build, which has no evaluation session.
+     */
+    val learns: Boolean = false,
     val overrides: suspend () -> RoundOverrides,
 ) {
     init {
         require(store.context == context) { "A space's store is of its own context" }
+        require(!learns || context is CustomizationContext.Evaluation) { "Only an evaluation session's space learns by its switch" }
     }
 
-    override fun toString(): String = "CustomizationSpace(${context::class.simpleName})"
+    override fun toString(): String = "CustomizationSpace(${context::class.simpleName}, learns=$learns)"
 }
 
 /** The evaluation sessions' spaces, which a debug build installs (Task 12): null for a session that is not open. */
@@ -125,7 +132,7 @@ internal class RoundCustomizations(
             val roundPin = pin ?: firstPin(space).also { made = it }
             // The pin's write is never cancelled half-way, so a cancellation that came during it ends the round here.
             currentCoroutineContext().ensureActive()
-            return pending.ready(roundPin, StoreGuidance(space.store, roundPin))
+            return pending.ready(roundPin, StoreGuidance(space.store, roundPin, learns = space.context == CustomizationContext.Owner || space.learns))
         } catch (e: Throwable) {
             made?.let(::ended)
             withContext(NonCancellable) { pending.release() }

@@ -329,6 +329,57 @@ class EvaluationSessionsTest {
         assertEquals("0", ask("do" to "export", "session" to session)["files"])
     }
 
+    private fun open(learning: Boolean, fixture: String = "none"): Map<String, String> = runBlocking {
+        val bundle = android.os.Bundle().apply {
+            putString("do", "open")
+            putString("fixture", fixture)
+            if (learning) putBoolean("learning", true)
+        }
+        hooks.run("CUSTOMIZATION_EVAL", bundle).split(' ').associate { it.substringBefore('=') to it.substringAfter('=') }
+    }
+
+    // Plan 8E: the hook's open with --ez learning true gives the session a space that learns; one without does not.
+    @Test
+    fun theHooksOpenWithLearningGivesASpaceThatLearns() = runBlocking {
+        val learning = open(learning = true).getValue("session").also { made += it }
+        val plain = open(learning = false).getValue("session").also { made += it }
+
+        assertTrue(EvaluationSessions.of(graph).open(learning)!!.learns)
+        assertFalse(EvaluationSessions.of(graph).open(plain)!!.learns)
+        assertFalse(graph.roundCustomizations.owner.learns)
+    }
+
+    // Plan 8E: the switch is the session's own setting, so a session opened again after a restart still learns. The session
+    // is made in a registry of the test's own, whose storages go before a new registry opens the same file, as a process's
+    // end and Kestrel's next start do (plan 8E's amendment "8D as built", 2).
+    @Test
+    fun aSessionsLearningSwitchOutlivesARestart() = runBlocking {
+        val owner = EvaluationSessions.of(graph).owner
+        val first = EvaluationSessions(context, owner, graph::report)
+        val session = first.create(RoundOverrides.NONE, learning = true)
+        var holder = first
+        try {
+            assertTrue(first.open(session)!!.learns)
+
+            first.release()
+            val restarted = EvaluationSessions(context, owner, graph::report).also { holder = it }
+
+            assertTrue(restarted.open(session)!!.learns)
+        } finally {
+            holder.close(session)
+        }
+    }
+
+    // Plan 8E: a fixture that does not load closes the learning session again, as every open's does.
+    @Test
+    fun aFixtureThatDoesNotLoadClosesTheLearningSession() {
+        val before = EvaluationSessions.of(graph).sessions().toSet()
+        pushFixture("learning-broken", mapOf("notes.txt" to "Not a customization."))
+
+        assertThrows(TestHooks.HookError::class.java) { open(learning = true, fixture = "learning-broken") }
+        assertEquals(before, EvaluationSessions.of(graph).sessions().toSet())
+    }
+
     private fun remove(token: String): Map<String, String> = runBlocking {
         val bundle = android.os.Bundle().apply {
             putString("do", "owner-canaries")

@@ -150,6 +150,7 @@ class EvaluationSession private constructor(
             mode: String? = null,
             agentFree: List<String> = emptyList(),
             folder: Boolean = false,
+            learning: Boolean = false,
         ): EvaluationSession {
             require(NAME.matches(fixture)) { "A fixture is none or a folder's name of eval/customizations/" }
             // Plan 8D (review round 5, 1): the series runs only while the owner's folder is unchosen on kestrel-api37 and no
@@ -222,7 +223,7 @@ class EvaluationSession private constructor(
                 }
             }
             val answer = restores.change(SESSION, SESSION_BY_HAND) {
-                hooks.customizationOpen(fixture, mode, agentFree).also { opened.set(it["session"]) }
+                hooks.customizationOpen(fixture, mode, agentFree, learning).also { opened.set(it["session"]) }
             }
             // A session whose restores already ran, after Ctrl+C during its open, is not handed to the series.
             if (restores.stopping) throw Stopping("The restores are running because :tools:eval is stopping; the session was closed again.")

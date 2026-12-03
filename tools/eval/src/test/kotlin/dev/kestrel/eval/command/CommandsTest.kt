@@ -172,6 +172,13 @@ class CommandsTest {
         assertTrue(Files.readAllLines(folder.resolve("runs.txt")).first().contains("\tsuite\tstand-in-hotspot on kestrel-api37, 1 runs"))
     }
 
+    // Plan 8E: the route's suggestion runs dry on one device, so learning takes its device and no --live.
+    @Test
+    fun learningTakesItsDeviceAndNoModel() {
+        assertEquals(Command.Learning("emulator-5554"), Arguments.parse(listOf("learning", "--device", "emulator-5554")))
+        assertThrows(UsageError::class.java) { Arguments.parse(listOf("learning", "--device", "emulator-5554", "--live")) }
+    }
+
     @Test
     fun recordBaselineIsRefusedBeforeAnyRunWhenKestrelsBuildIsNotHeadsKestrel() {
         val older = "b".repeat(40)

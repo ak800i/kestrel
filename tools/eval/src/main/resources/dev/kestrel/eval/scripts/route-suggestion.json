@@ -1,0 +1,10 @@
+[
+  {"tool": "tap", "target": {"label": "Saved Messages · Bread and milk"}, "arguments": {"reason": "open the chat", "category": "reading"}},
+  {"tool": "wait", "arguments": {"seconds": 2, "reason": "let the chat open"}},
+  {"tool": "finish", "arguments": {"summary": "Saved Messages is open.", "evidence": [{"target": {"label": "Message"}}], "notes": [{"app": "Kestrel fixtures", "note": "tap \"Saved Messages · Bread and milk\""}]}},
+  {"tool": "back", "arguments": {"reason": "back to the chats"}},
+  {"tool": "wait", "arguments": {"seconds": 2, "reason": "let the list settle"}},
+  {"tool": "tap", "target": {"label": "Saved Messages · Bread and milk"}, "arguments": {"reason": "open the chat", "category": "reading"}},
+  {"tool": "wait", "arguments": {"seconds": 2, "reason": "let the chat open"}},
+  {"tool": "finish", "arguments": {"summary": "Saved Messages is open.", "evidence": [{"target": {"label": "Message"}}], "notes": [{"app": "Kestrel fixtures", "note": "tap \"Saved Messages · Bread and milk\""}]}}
+]

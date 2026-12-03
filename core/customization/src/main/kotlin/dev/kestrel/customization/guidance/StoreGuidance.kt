@@ -21,7 +21,15 @@ import dev.kestrel.customization.store.CustomizationStore
  * the command changes nothing of what the command reads. [writes] is the memory's writer (spec 22.5.5), which checks a
  * change against the approved memory and commits it only by a compare and set on what its question showed.
  */
-class StoreGuidance(private val store: CustomizationStore, private val pin: GuidancePin) : GuidancePort {
+class StoreGuidance(
+    private val store: CustomizationStore,
+    private val pin: GuidancePin,
+    /**
+     * Whether this command's verified routes go to the learning loop (spec 22.8.3: the owner's context; an evaluation
+     * session only by a debug build's switch; plan 8E).
+     */
+    learns: Boolean = pin.context == CustomizationContext.Owner,
+) : GuidancePort {
     override suspend fun instructions(): List<InstructionFile> = store.pinned(pin).mapNotNull { (path, revision) ->
         val read = InstructionsFormat.read(path, revision.content) as? InstructionsRead.Used ?: return@mapNotNull null
         InstructionFile(path, revision.id, read.name, read.description, read.applies, read.body)
@@ -31,8 +39,8 @@ class StoreGuidance(private val store: CustomizationStore, private val pin: Guid
 
     override val writes: MemoryWrites = MemoryWriter(store)
 
-    // Spec 22.8.3: the learning loop is off in the Evaluation context.
-    override val learning: Learning = if (pin.context == CustomizationContext.Owner) SuggestionDesk(store) else NoLearning
+    // Spec 22.8.3: the learning loop is off in the Evaluation context, unless a debug build's switch turned it on (plan 8E).
+    override val learning: Learning = if (learns) SuggestionDesk(store) else NoLearning
 
     override fun toString(): String = "StoreGuidance($pin)"
 }

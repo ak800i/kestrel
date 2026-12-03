@@ -1,6 +1,7 @@
 package dev.kestrel.customization.routes
 
 import dev.kestrel.agent.guidance.CustomizationContext
+import dev.kestrel.agent.guidance.NoLearning
 import dev.kestrel.agent.guidance.RouteDraft
 import dev.kestrel.agent.guidance.SuggestionAnswer
 import dev.kestrel.agent.guidance.SuggestionOutcome
@@ -43,6 +44,16 @@ class SuggestionDeskTest {
         assertEquals(emptyList<Any>(), SuggestionDesk(counted).proposeRoutes(emptyList()))
 
         assertEquals(0, writes)
+    }
+
+    // Spec 22.8.3 (plan 8E): an evaluation session learns nothing, unless its debug switch turns learning on; the owner learns.
+    @Test
+    fun anEvaluationContextLearnsOnlyWithItsSwitch() = runTest {
+        val session = CustomizationStore(CustomizationContext.Evaluation("0123456789abcdef0123456789abcdef"), MemoryRows(), { now }, { "e${++ids}" })
+
+        assertTrue(StoreGuidance(session, session.pin()).learning === NoLearning)
+        assertTrue(StoreGuidance(session, session.pin(), learns = true).learning is SuggestionDesk)
+        assertTrue(StoreGuidance(store, store.pin()).learning is SuggestionDesk)
     }
 
     @Test

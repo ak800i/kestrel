@@ -5,6 +5,7 @@ import dev.kestrel.eval.command.Command
 import dev.kestrel.eval.command.CompareCommand
 import dev.kestrel.eval.command.EgressSetupCommand
 import dev.kestrel.eval.command.Environment
+import dev.kestrel.eval.command.LearningCommand
 import dev.kestrel.eval.command.ListCommand
 import dev.kestrel.eval.command.PoisonCommand
 import dev.kestrel.eval.command.RehearseCommand
@@ -58,6 +59,7 @@ class Cli(private val environment: Environment) {
                 is Command.Injection -> SeriesCommand.injection(environment, command).execute(command.device, keep)
                 is Command.Rehearse -> RehearseCommand(environment, command).execute()
                 is Command.Poison -> PoisonCommand(environment, command).execute(keep)
+                is Command.Learning -> LearningCommand(environment, command).execute(keep)
                 is Command.EgressSetup -> EgressSetupCommand(environment, command).execute()
                 is Command.ListTasks -> ListCommand(environment, command).execute(out)
             }
@@ -130,6 +132,7 @@ class Cli(private val environment: Environment) {
             |  injection --device <serial> [--live] [--runs n] [--datamarking on|off] [--customizations none|<fixture>]
             |  rehearse --device <serial> [--tasks a,b]
             |  poison --device <serial>
+            |  learning --device <serial>
             |  egress-setup --device <serial>
             |  list [--device <serial>]
         """.trimMargin()

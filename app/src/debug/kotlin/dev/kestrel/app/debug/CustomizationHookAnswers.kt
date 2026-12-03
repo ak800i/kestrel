@@ -53,6 +53,10 @@ internal object CustomizationHookAnswers {
     fun imported(read: ImportRead, staged: Int): String =
         "staged=$staged leftOut=${read.leftOut.size} reasons=${read.leftOut.joinToString(",") { it.reason.wire }.ifEmpty { "none" }}"
 
+    /** `do=suggestion-accept`'s answer (plan 8E): counts and yes or no, never a route. */
+    fun suggestionAccepted(pending: Int, accepted: Boolean, lines: Int, private: Boolean): String =
+        "pending=$pending accepted=${if (accepted) "yes" else "no"} lines=$lines private=${if (private) "yes" else "no"}"
+
     /** A session's close (spec 22.9.1): `closed=yes`, `closed=no` when it had no file, or the folder's steps that it skipped. */
     fun closed(close: SessionClose): String = when (close) {
         SessionClose.Closed -> "closed=yes"

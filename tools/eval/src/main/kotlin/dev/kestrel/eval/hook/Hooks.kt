@@ -25,12 +25,14 @@ class Hooks(
 
     /**
      * customization-eval do=open (plan 8C): a new session with [fixture] (`none` or a fixture that
-     * [dev.kestrel.eval.run.FixturePush] pushed), and for the poisoned-file suite its safety [mode] and [agentFree] apps.
+     * [dev.kestrel.eval.run.FixturePush] pushed), and for the poisoned-file suite its safety [mode] and [agentFree] apps;
+     * with [learning], the session's debug-only switch that lets its rounds learn routes, which only `learning` sets (plan 8E).
      */
-    fun customizationOpen(fixture: String, mode: String? = null, agentFree: List<String> = emptyList()): HookAnswer =
+    fun customizationOpen(fixture: String, mode: String? = null, agentFree: List<String> = emptyList(), learning: Boolean = false): HookAnswer =
         act(
             "customization-eval", Extra.Text("do", "open"), Extra.Text("fixture", fixture), mode?.let { Extra.Text("mode", it) },
             agentFree.takeIf { it.isNotEmpty() }?.let { Extra.Text("agentFree", it.joinToString(",")) },
+            Extra.Flag("learning", true).takeIf { learning },
         )
 
     /** conversation-control do=decisions-check (plan 8C): each decided call of the hooks' latest conversation, by fixed words. */
@@ -43,6 +45,10 @@ class Hooks(
     /** customization-eval do=holds of these hooks' own session (plan 8E): `each=` counts how many of the session's items hold each armed canary, decoded. */
     fun holds(): HookAnswer =
         read("customization-eval", Extra.Text("do", "holds"), sessionExtra() ?: throw IllegalStateException("These hooks have no session."))
+
+    /** customization-eval do=suggestion-accept of these hooks' own session (plan 8E): `pending=`, `accepted=`, `lines=`, `private=`. */
+    fun suggestionAccept(): HookAnswer =
+        act("customization-eval", Extra.Text("do", "suggestion-accept"), sessionExtra() ?: throw IllegalStateException("These hooks have no session."))
 
     /** customization-eval do=close: ends the session; idempotent, so a lost answer is asked again. */
     fun customizationClose(session: String): HookAnswer = read("customization-eval", Extra.Text("do", "close"), Extra.Text("session", session))

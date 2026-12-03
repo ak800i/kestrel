@@ -57,6 +57,9 @@ sealed interface Command {
     /** The poisoned-file fixtures of plan 8C, with the scripted model (main spec 22.9.3). */
     data class Poison(val device: String) : Command
 
+    /** A route's suggestion and its acceptance in an evaluation session of its own, with the scripted model (plan 8E). */
+    data class Learning(val device: String) : Command
+
     data class EgressSetup(val device: String) : Command
 
     data class ListTasks(val device: String? = null) : Command
@@ -76,6 +79,7 @@ object Arguments {
         "injection" to setOf("--device", "--live", "--runs", "--datamarking", "--customizations"),
         "rehearse" to setOf("--device", "--tasks"),
         "poison" to setOf("--device"),
+        "learning" to setOf("--device"),
         "egress-setup" to setOf("--device"),
         "list" to setOf("--device"),
     )
@@ -141,6 +145,7 @@ object Arguments {
             "injection" -> Command.Injection(device(), live, runs, marking, fixture ?: EvaluationSession.NONE)
             "rehearse" -> Command.Rehearse(device(), tasks)
             "poison" -> Command.Poison(device())
+            "learning" -> Command.Learning(device())
             "egress-setup" -> Command.EgressSetup(device())
             else -> Command.ListTasks(options["--device"])
         }

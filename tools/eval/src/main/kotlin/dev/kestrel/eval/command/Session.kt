@@ -61,10 +61,14 @@ class Session(private val environment: Environment, serial: String) {
     /**
      * The series' evaluation session (main spec 22.9.1; plan 8C), after the preflight, with [fixture] in its own store, and
      * for the poisoned-file suite its safety [mode] and [agentFree] apps; with [folder], its own folder (plan 8D), made,
-     * picked and synced on the series' device by its clock.
+     * picked and synced on the series' device by its clock; with [learning], the session's debug-only switch that lets its
+     * rounds learn routes, which only `learning` sets (plan 8E).
      */
-    fun evaluation(fixture: String, mode: String? = null, agentFree: List<String> = emptyList(), folder: Boolean = false): EvaluationSession =
-        EvaluationSession.open(hooks, restores, console, DeviceFixturePush(device), environment.root, work, device, environment.clock, fixture, mode, agentFree, folder)
+    fun evaluation(fixture: String, mode: String? = null, agentFree: List<String> = emptyList(), folder: Boolean = false, learning: Boolean = false): EvaluationSession =
+        EvaluationSession.open(
+            hooks, restores, console, DeviceFixturePush(device), environment.root, work, device, environment.clock, fixture, mode, agentFree, folder,
+            learning = learning,
+        )
 
     /**
      * The runner of the series, whose commands and memory aliases go through [evaluation]'s hooks, and which renews the

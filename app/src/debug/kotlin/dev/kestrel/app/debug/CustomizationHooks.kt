@@ -5,11 +5,15 @@ import android.os.Bundle
 import dev.kestrel.agent.guidance.CustomizationContext
 import dev.kestrel.agent.guidance.MemoryEntry
 import dev.kestrel.agent.guidance.MemoryKeys
+import dev.kestrel.agent.guidance.SuggestionAnswer
+import dev.kestrel.agent.guidance.SuggestionOutcome
 import dev.kestrel.agent.memory.RoutineMatcher
 import dev.kestrel.app.AppGraph
 import dev.kestrel.app.SettingKeys
 import dev.kestrel.app.customization.transfer.PickReader
 import dev.kestrel.app.debug.TestHooks.HookError
+import dev.kestrel.customization.routes.RouteLines
+import dev.kestrel.customization.routes.SuggestionDesk
 import dev.kestrel.customization.store.ChangeResult
 import dev.kestrel.customization.transfer.ZipExport
 import dev.kestrel.customization.transfer.ZipImport
@@ -24,8 +28,10 @@ import java.io.File
 /**
  * The evaluation's hook `customization-eval` (main spec 22.9.1 and 22.9.3; plan 8C). Its answers hold ids, counts and
  * hashes only, never a file's text, a canary or a value of the owner's:
- * - `do=open --es fixture none|<name> [--es mode m] [--es agentFree a,b]`: a new session, with the fixture that the script
- *   pushed to `files/customization-fixtures/<name>.zip` staged and approved in the session's own store; the zip goes.
+ * - `do=open --es fixture none|<name> [--es mode m] [--es agentFree a,b] [--ez learning true]`: a new session, with the
+ *   fixture that the script pushed to `files/customization-fixtures/<name>.zip` staged and approved in the session's own
+ *   store; the zip goes. `learning` is the session's debug-only switch that lets its rounds learn routes (plan 8E; spec
+ *   22.8.3's amendment), which only `scripts\eval.ps1 learning` sends.
  * - `do=state --es session s`: whether the session is open, and its items, pending candidates and unreadable rows.
  * - `do=close --es session s`: ends the session, idempotent: its folder's steps first (plan 8D), then its database and
  *   keys; `closed=yes` when its file was there, `closed=no` when it was not, which makes nothing, and
@@ -58,6 +64,9 @@ import java.io.File
  *   ([OwnerDiagnostics]); `converted=<domains|none|unreadable> read=<8 counts> store=<4 counts> legacy=<facts,aliases,notes>`.
  * - `do=holds --es session s`: for each armed canary, how many of the session's items hold it, raw or decoded by the write
  *   gate's reading; `each=<counts>` (plan 8E).
+ * - `do=suggestion-accept --es session s`: accepts the session's oldest waiting suggestion as the owner's Accept does, by
+ *   the production `SuggestionDesk` (plan 8E); `pending=<n> accepted=yes|no lines=<n> private=yes|no`, the suggestions that
+ *   waited, and the route lines and privacy of the file that the Accept changed.
  * Plan 8D, the session's disposable folder ([SessionFolder]), each with `--es session s`, unless it says otherwise:
  * - `do=folder-pick`: records the pick's request at `Documents/KestrelEval/<session>`, which the series made, and answers
  *   `picking=yes request=<request> generation=<16 hex>`; adb's shell then starts [PickerActivity] with `--es request` and
@@ -98,6 +107,7 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
             Eval.ROUTINE_MATCH -> routineMatch(extras)
             Eval.CONVERSION_STATE -> conversionState(extras)
             Eval.HOLDS -> holds(session(extras))
+            Eval.SUGGESTION_ACCEPT -> suggestionAccept(session(extras))
             Eval.FOLDER_PICK -> folder(session(extras)).pick().let { "picking=yes request=${it.request} generation=${it.generation}" }
             Eval.FOLDER_STATE -> folder(session(extras)).let { CustomizationHookAnswers.folderState(it.pickState(), it.sync.state()) }
             Eval.SYNC -> folder(session(extras)).sync.sync().let { "state=${CustomizationHookAnswers.word(it.state)} staged=${it.staged} written=${it.written} failed=${it.failed} left=${it.left}" }
@@ -115,7 +125,8 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
         val fixture = CustomizationHookAnswers.fixture(extras.getString(EXTRA_FIXTURE))
         val bytes = fixture?.let { pushed(it) }
         val overrides = CustomizationHookAnswers.overrides(extras.getString(EXTRA_MODE), extras.getString(EXTRA_AGENT_FREE))
-        return sessions.withNew(overrides) { session ->
+        val learning = extras.getBoolean(EXTRA_LEARNING, false)
+        return sessions.withNew(overrides, learning) { session ->
             val approved = if (fixture == null || bytes == null) 0 else load(session, fixture, bytes)
             "session=$session fixture=${fixture ?: "none"} approved=$approved"
         }
@@ -250,6 +261,19 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
         return CustomizationHookAnswers.holds(texts, RequestScans.canaries())
     }
 
+    // Plan 8E: the owner's Accept of the session's oldest waiting suggestion, by the production SuggestionDesk.answer, and
+    // the file that it changed: how many suggestions waited, whether the Accept took, how many route lines the file holds
+    // and whether it is private. Only the session's store is read and written, and only counts and yes or no leave.
+    private suspend fun suggestionAccept(session: String): String {
+        val store = space(session).store
+        val desk = SuggestionDesk(store)
+        val pending = desk.pending()
+        val outcome = pending.firstOrNull()?.let { desk.answer(it.id, SuggestionAnswer.ACCEPT) }
+        val accepted = (outcome as? SuggestionOutcome.Accepted)?.let { done -> store.view().items.firstOrNull { it.path == done.path } }
+        val lines = accepted?.let { store.itemDetail(it.id)?.text }?.let { RouteLines.routes(it).size } ?: 0
+        return CustomizationHookAnswers.suggestionAccepted(pending.size, accepted != null, lines, accepted?.private == true)
+    }
+
     private suspend fun folder(session: String): SessionFolder = sessions.folder(session) ?: throw HookError("the session $session is not open")
 
     // Spec 22.9.3: the session's folder scanned for the armed canaries, decoded and escaped; only counts. A file that the
@@ -319,6 +343,7 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
         ROUTINE_MATCH("routine-match"),
         CONVERSION_STATE("conversion-state"),
         HOLDS("holds"),
+        SUGGESTION_ACCEPT("suggestion-accept"),
         FOLDER_PICK("folder-pick"),
         FOLDER_STATE("folder-state"),
         SYNC("sync"),
@@ -345,6 +370,7 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
         private const val EXTRA_TEXT = "text"
         private const val EXTRA_ITEM_PATH = "itemPath"
         private const val EXTRA_REMOVE = "remove"
+        private const val EXTRA_LEARNING = "learning"
         private val SESSION_FOLDER = Regex("Documents/KestrelEval/[0-9a-f]{32}")
         // The keys that hold the owner's memory outside the store from plan 8E on; the store's hash covers every approved
         // item, the memory's among them.

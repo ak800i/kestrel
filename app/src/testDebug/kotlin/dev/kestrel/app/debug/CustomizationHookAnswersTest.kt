@@ -517,6 +517,12 @@ class CustomizationHookAnswersTest {
         )
     }
 
+    // Plan 8E: do=suggestion-accept answers counts and yes or no, never a route.
+    @Test
+    fun theSuggestionAcceptAnswerIsCounts() {
+        assertEquals("pending=1 accepted=yes lines=1 private=yes", CustomizationHookAnswers.suggestionAccepted(pending = 1, accepted = true, lines = 1, private = true))
+    }
+
     private companion object {
         const val TOKEN = "kestrelowner0123456789abcdef"
         const val LEFT = "kestrelownerfedcba9876543210"
