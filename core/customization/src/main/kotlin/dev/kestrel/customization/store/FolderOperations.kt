@@ -131,7 +131,7 @@ class FolderOperations internal constructor(
      */
     suspend fun apply(folder: String, findings: List<FolderFinding>, documents: List<DocumentChange>): FolderStaged = rows.write { tables ->
         val read = Decoded(tables, clock())
-        documents.forEach { record(read, tables, folder, it) }
+        documents.forEach { record(read, folder, it) }
         val pending = read.candidates().map { it.path to it.fingerprint }.toMutableSet()
         var staged = 0
         for (finding in findings) {
@@ -179,7 +179,7 @@ class FolderOperations internal constructor(
      */
     suspend fun abandoned(folder: String, item: String, incomplete: FolderFinding.Changed?) = rows.write { tables ->
         val read = Decoded(tables, clock())
-        record(read, tables, folder, DocumentChange.Abandoned(item))
+        record(read, folder, DocumentChange.Abandoned(item))
         incomplete?.let { stage(read, folder, it, read.candidates().map { c -> c.path to c.fingerprint }.toMutableSet(), index = 0) }
     }
 
@@ -200,7 +200,7 @@ class FolderOperations internal constructor(
         tables.putItem(read.itemRow(found, folder = record.copy(document = change(document))))
     }
 
-    private fun record(read: Decoded, tables: CustomizationTables, folder: String, change: DocumentChange) {
+    private fun record(read: Decoded, folder: String, change: DocumentChange) {
         val found = read.item(change.item) ?: return
         val record = found.folder?.takeIf { it.folder == folder } ?: ItemFolder(folder)
         val document = record.document
@@ -219,7 +219,7 @@ class FolderOperations internal constructor(
                 )
             }
         }
-        if (next != found.folder) tables.putItem(read.itemRow(found, folder = next))
+        if (next != found.folder) read.tables.putItem(read.itemRow(found, folder = next))
     }
 
     // The one rule of a finished write (spec 22.4.5; plan 8D): a document at the item's own path is its file and leaves the

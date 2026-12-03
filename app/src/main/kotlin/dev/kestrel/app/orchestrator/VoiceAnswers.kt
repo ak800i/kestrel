@@ -21,7 +21,7 @@ internal object VoiceAnswers {
     /** The answer to a question of [kind] in the transcript [text], which Requests read as [request], or null for none. */
     fun read(kind: QuestionKind, text: String, named: Boolean, request: Request): ChannelAnswer? = when (kind) {
         QuestionKind.CONFIRM -> yesOrNo(text, named, CONFIRM)
-        QuestionKind.YES_NO, QuestionKind.MEMORY, QuestionKind.CONTINUE_GOAL, QuestionKind.LIMIT, QuestionKind.SWITCH -> yesOrNo(text, named, GO_ON)
+        QuestionKind.YES_NO, QuestionKind.MEMORY, QuestionKind.MEMORY_FINAL, QuestionKind.CONTINUE_GOAL, QuestionKind.LIMIT, QuestionKind.SWITCH -> yesOrNo(text, named, GO_ON)
         QuestionKind.DELETE_HISTORY -> yesOrNo(text, named, YES)
         QuestionKind.PICK -> SpokenNumbers.answer(text.trim())?.let { ChannelAnswer.Pick(it) }
         QuestionKind.FREE, QuestionKind.SCREENSHOT -> when (request) {

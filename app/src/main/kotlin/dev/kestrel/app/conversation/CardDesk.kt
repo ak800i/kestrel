@@ -258,13 +258,13 @@ internal class CardDesk(
     // The one entry for a tap on the card, the owner's or the debug hook's, with the screen source's status at the tap
     // ([at]). It stamps the tap that answers with its number among the inputs ([act]) as it reaches the desk: the owner's
     // next number, or the one that the debug hook took for its press (plan 7F; plan 7G). "Reply…" and "Edit…" answer
-    // nothing and take none.
-    private fun tapped(key: Int, choice: CardChoice, at: ScreenStatus, act: () -> Long): TapEnd = when (choice) {
-        CardChoice.Reply, CardChoice.Edit -> {
+    // nothing and take none (CardChoice.opensField).
+    private fun tapped(key: Int, choice: CardChoice, at: ScreenStatus, act: () -> Long): TapEnd = when {
+        choice.opensField -> {
             replyOpened(key)
             TapEnd.ANSWERED
         }
-        CardChoice.Continue -> continueTapped(key, CardTap(choice, act()), at)
+        choice == CardChoice.Continue -> continueTapped(key, CardTap(choice, act()), at)
         else -> {
             deliver(key, CardTap(choice, act()))
             TapEnd.ANSWERED

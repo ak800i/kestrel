@@ -18,9 +18,10 @@ import dev.kestrel.safety.Redactor
  * redacted once as they enter. `add`, `change` and `remove` go through the context's [dev.kestrel.agent.guidance.MemoryWrites]:
  * Kestrel's code checks the change first, and a change that it refuses asks the owner nothing; otherwise the owner is asked
  * ([AnswerKind.MEMORY]: yes or no by voice; Yes, No and "Edit…" on the text channel, whose typed entry is checked and asked
- * about again, at most [MemoryDialogue.MAX_EDITS] times: [MemoryDialogue], which Kestrel's own requests share), and only
- * his yes writes, as Kestrel's own revision of what the question showed. The result says what happened, in [MemoryTexts]'
- * words.
+ * about again, at most [MemoryDialogue.MAX_EDITS] times, the last round without "Edit…" ([AnswerKind.MEMORY_FINAL]):
+ * [MemoryDialogue], which Kestrel's own requests share), and only his yes writes, as Kestrel's own revision of what the
+ * question showed. A store that fails to check or to write is logged and is no write ([MemoryTexts.FAILED]). The result
+ * says what happened, in [MemoryTexts]' words.
  */
 internal class MemorySteps(private val run: TaskRun) {
     suspend fun step(call: AgentCall.Memory): Done = when (call) {
@@ -50,16 +51,21 @@ internal class MemorySteps(private val run: TaskRun) {
         )
     }
 
-    // Spec 22.5.5: the one dialogue of a memory change, through the owner's channel; a failure of the store is no write.
+    // Spec 22.5.5: the one dialogue of a memory change. Only the store's calls are advice, whose failure is logged and is no
+    // write; the owner's question goes through his channel like every other question, and its failure is the run's.
     private suspend fun change(call: AgentCall.Memory, change: MemoryChange): Done {
-        val outcome = run.recalled<MemoryOutcome>(MemoryOutcome.Changed) {
-            MemoryDialogue.ask(run.ports.guidance.writes, change, MemoryAuthor.KESTREL) { question -> run.talk.ask(run.spokenWhole(question), AnswerKind.MEMORY) }
-        }
+        val writes = run.ports.guidance.writes
+        val outcome = MemoryDialogue.ask(
+            change,
+            check = { run.recalled(null) { writes.check(it) } },
+            apply = { run.recalled(null) { writes.apply(it, MemoryAuthor.KESTREL) } },
+        ) { question, editable -> run.talk.ask(run.spokenWhole(question), AnswerKind.memory(editable)) }
         return when (outcome) {
             is MemoryOutcome.Written -> done(call, MemoryTexts.written(outcome.write), progress = true)
             MemoryOutcome.Declined -> done(call, MemoryTexts.DECLINED, progress = false)
             MemoryOutcome.Changed -> done(call, MemoryTexts.CHANGED, progress = false)
             is MemoryOutcome.Refused -> done(call, MemoryTexts.refused(outcome.reason), progress = false)
+            MemoryOutcome.Failed -> done(call, MemoryTexts.FAILED, progress = false)
         }
     }
 

@@ -94,6 +94,25 @@ class LocalRequestsTest {
         assertEquals(1, memory.applied.size)
     }
 
+    // Spec 22.5.5 (plan 8E): a store that fails is said as that, never as a change meanwhile; a failed check asks nothing,
+    // and a failed write follows the owner's one yes. The failure goes to the report.
+    @Test
+    fun aStoreThatFailsIsSaidAsAFailure() = scope.runTest {
+        val reported = mutableListOf<Throwable>()
+        val local = LocalRequests({ memory }, store, search, { _, _ -> null }, clock) { _, error -> reported += error }
+        memory.decide = { throw IOException("check") }
+
+        assertEquals(LocalOutcome.Reply(ConversationTexts.MEMORY_FAILED), local.run(LocalRequest.Forget("the gate code"), owner, dialogue, emptyMap()) {})
+        assertTrue(owner.asked.isEmpty())
+
+        memory.decide = FakeMemoryWrites().decide
+        memory.write = { throw IOException("apply") }
+        owner.answers += Answer.Yes
+        assertEquals(LocalOutcome.Reply(ConversationTexts.MEMORY_FAILED), local.run(LocalRequest.Remember("the gate code", "4321"), owner, dialogue, emptyMap()) {})
+        assertEquals(1, owner.asked.size)
+        assertEquals(listOf("check", "apply"), reported.map { it.message })
+    }
+
     // Main spec 22.9.1 (plan 8C): "remember" writes the memory of its input's context, an evaluation session's here, never
     // the owner's; a session that has ended changes nothing.
     @Test

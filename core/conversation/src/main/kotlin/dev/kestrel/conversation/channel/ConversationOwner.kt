@@ -375,6 +375,7 @@ class ConversationOwner(
             AnswerKind.SCREENSHOT -> QuestionKind.SCREENSHOT
             AnswerKind.LIMIT -> QuestionKind.LIMIT
             AnswerKind.MEMORY -> QuestionKind.MEMORY
+            AnswerKind.MEMORY_FINAL -> QuestionKind.MEMORY_FINAL
         }
 
         /** The agent's answer for the owner's: his words, a number, yes, no, silence or an interruption. */

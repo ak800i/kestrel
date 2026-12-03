@@ -419,9 +419,4 @@ enum class MemoryAction(val wire: String) {
     ADD("add"),
     CHANGE("change"),
     REMOVE("remove"),
-    ;
-
-    companion object {
-        fun of(wire: String): MemoryAction? = entries.firstOrNull { it.wire == wire }
-    }
 }

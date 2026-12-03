@@ -26,6 +26,9 @@ object MemoryTexts {
     /** The `memory` tool's result for a write that the file's change since the check refused. */
     const val CHANGED = "Not changed: the memory changed meanwhile; check it again."
 
+    /** The `memory` tool's result for a store that failed to check or to write the change. */
+    const val FAILED = "Not changed: Kestrel could not write the owner's memory."
+
     /** The `memory` tool's result after the owner's yes. */
     fun written(write: MemoryWrite.Done): String = "Changed with the owner's yes: ${write.path}."
 

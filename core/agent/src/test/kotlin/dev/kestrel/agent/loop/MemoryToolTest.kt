@@ -1,5 +1,6 @@
 package dev.kestrel.agent.loop
 
+import dev.kestrel.agent.EndReason
 import dev.kestrel.agent.Harness
 import dev.kestrel.agent.Screens
 import dev.kestrel.agent.guidance.Applies
@@ -36,8 +37,8 @@ class MemoryToolTest {
     private fun file(path: String, vararg entries: MemoryEntry, private: Boolean = false) =
         MemoryFile(path, "r-$path", path.substringAfterLast('/').substringBefore('.'), Applies.Always, private, structured = false, entries = entries.toList())
 
-    // The model's view of the step's result: the tool result that the second request carried.
-    private fun result(harness: Harness): String = harness.model.requests[1].messages.filterIsInstance<ChatMessage.ToolResult>().last().text
+    // The model's view of a step's result: the tool result that the next request carried (the first step's: the second request's).
+    private fun result(harness: Harness, request: Int = 1): String = harness.model.requests[request].messages.filterIsInstance<ChatMessage.ToolResult>().last().text
 
     @Test
     fun recallGivesTheMatchingEntriesBestFirst() = runTest {
@@ -169,6 +170,67 @@ class MemoryToolTest {
         assertTrue(result(harness).contains(MemoryTexts.CHANGED))
     }
 
+    // A store that fails to write is no change of the file meanwhile: the model reads the honest failure, so that it does not
+    // check again and ask the owner a second time.
+    @Test
+    fun aStoreThatFailsToWriteIsAFailureAfterOneQuestion() = runTest {
+        val harness = harness(memory("action" to "add", "entry" to "mom → contact Mama"))
+        harness.owner.answers += Answer.Yes
+        harness.guidance.writes.write = { throw IllegalStateException("store") }
+
+        harness.run("Remember that mom is Mama")
+
+        assertEquals(1, harness.owner.asked.size)
+        assertTrue(result(harness).contains(MemoryTexts.FAILED))
+    }
+
+    // A store that fails to check asks the owner nothing.
+    @Test
+    fun aStoreThatFailsToCheckAsksNothing() = runTest {
+        val harness = harness(memory("action" to "add", "entry" to "mom → contact Mama"))
+        harness.guidance.writes.decide = { throw IllegalStateException("store") }
+
+        harness.run("Remember that mom is Mama")
+
+        assertTrue(harness.owner.asked.isEmpty())
+        assertTrue(result(harness).contains(MemoryTexts.FAILED))
+    }
+
+    // The owner's question is no store's call: a channel that fails ends the task as it does for ask_user, and nothing is written.
+    @Test
+    fun aChannelThatFailsEndsTheTaskAsForAskUser() = runTest {
+        suspend fun failed(harness: Harness): Pair<Throwable?, EndReason> {
+            harness.owner.onAsk = { throw IllegalStateException("channel") }
+            val thrown = runCatching { harness.run("Remember that mom is Mama") }.exceptionOrNull()
+            return thrown to harness.reports.single().end
+        }
+        val asking = harness("ask_user" to arrayOf<Pair<String, Any>>("question" to "Which Mama?"))
+        val remembering = harness(memory("action" to "add", "entry" to "mom → contact Mama"))
+
+        val asked = failed(asking)
+        val remembered = failed(remembering)
+
+        assertEquals("channel", asked.first?.message)
+        assertEquals(EndReason.KESTREL_ERROR, asked.second)
+        assertEquals(asked.first?.javaClass to asked.first?.message, remembered.first?.javaClass to remembered.first?.message)
+        assertEquals(asked.second, remembered.second)
+        assertTrue(remembering.guidance.writes.applied.isEmpty())
+    }
+
+    // Plan 8E: after the owner's last edit the question offers no "Edit…" any more, so that no edit goes unasked.
+    @Test
+    fun theLastRoundIsAskedWithoutEdit() = runTest {
+        val harness = harness(memory("action" to "add", "entry" to "mom → contact Mama"))
+        harness.owner.answers += listOf(Answer.Text("mom → contact Mama P."), Answer.Text("mom → contact Mama Petrović"), Answer.No)
+
+        harness.run("Remember mom")
+
+        assertEquals(listOf(AnswerKind.MEMORY, AnswerKind.MEMORY, AnswerKind.MEMORY_FINAL), harness.owner.asked.map { it.second })
+        assertEquals("Remember this: 'mom → contact Mama Petrović'?", harness.owner.asked.last().first)
+        assertTrue(harness.guidance.writes.applied.isEmpty())
+        assertTrue(result(harness).contains(MemoryTexts.DECLINED))
+    }
+
     // Spec 22.5.5: each action takes its own arguments; anything else is an invalid call, which the model reads.
     @Test
     fun anActionWithoutItsArgumentsIsAnInvalidCall() = runTest {
@@ -178,5 +240,7 @@ class MemoryToolTest {
 
         assertTrue(harness.guidance.writes.checks.isEmpty())
         assertTrue(harness.owner.asked.isEmpty())
+        assertEquals("The argument entry is missing.", result(harness, request = 1))
+        assertEquals("The argument action must be one of: recall, add, change, remove.", result(harness, request = 2))
     }
 }

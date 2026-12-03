@@ -68,18 +68,35 @@ class LocalRequests(
         is LocalRequest.ContinuePast -> continuePast(request.topic, dialogue, stored)
     }
 
-    // Spec 22.5.5: the memory tool's own dialogue (MemoryDialogue), through the owner's channel, Kestrel's own revision after his yes.
+    // Spec 22.5.5: the memory tool's own dialogue (MemoryDialogue), through the owner's channel, Kestrel's own revision after
+    // his yes. A store that fails to check or to write goes to the report and is said as a failure; the owner's question is
+    // outside it, like every question of his.
     private suspend fun changed(change: MemoryChange, owner: OwnerPort, writes: MemoryWrites, done: String, missing: String?): LocalOutcome {
         // The question goes whole (D44): the owner's yes authorizes exactly what he heard or read.
-        val outcome = MemoryDialogue.ask(writes, change, MemoryAuthor.KESTREL) { question -> owner.ask(question, AnswerKind.MEMORY) }
+        val outcome = MemoryDialogue.ask(
+            change,
+            check = { stored { writes.check(it) } },
+            apply = { stored { writes.apply(it, MemoryAuthor.KESTREL) } },
+        ) { question, editable -> owner.ask(question, AnswerKind.memory(editable)) }
         return LocalOutcome.Reply(
             when (outcome) {
                 is MemoryOutcome.Written -> done
                 MemoryOutcome.Declined -> ConversationTexts.NOTHING_CHANGED
                 MemoryOutcome.Changed -> ConversationTexts.MEMORY_CHANGED
                 is MemoryOutcome.Refused -> missing?.takeIf { outcome.reason == MemoryRefusal.NO_SUCH_ENTRY } ?: ConversationTexts.memoryRefused(outcome.reason)
+                MemoryOutcome.Failed -> ConversationTexts.MEMORY_FAILED
             },
         )
+    }
+
+    // A call of the memory's store: null when it failed, which the report gets.
+    private suspend fun <T : Any> stored(call: suspend () -> T): T? = try {
+        call()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        report("Changing the memory", e)
+        null
     }
 
     private suspend fun deleteHistory(dialogue: Dialogue, stored: suspend () -> Unit): LocalOutcome {

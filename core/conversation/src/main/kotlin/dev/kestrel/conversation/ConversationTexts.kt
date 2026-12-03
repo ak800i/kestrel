@@ -96,6 +96,9 @@ object ConversationTexts {
 
     const val MEMORY_CHANGED = "Your memory changed meanwhile, so I changed nothing."
 
+    /** Kestrel's own memory request whose store failed to check or to write it (plan 8E). */
+    const val MEMORY_FAILED = "I couldn't write your memory, so I changed nothing."
+
     /** A route suggestion's answers by voice (spec 22.8.1). */
     const val ROUTE_ADDED = "I added the route to the app's instructions."
     const val ROUTE_REJECTED = "OK, I won't suggest it again."

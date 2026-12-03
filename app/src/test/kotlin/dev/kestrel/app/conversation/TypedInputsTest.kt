@@ -54,6 +54,9 @@ class TypedInputsTest {
     fun typedWordsInAMemoryQuestionAreTheEditedEntry() {
         assertEquals(InputIntent.Answer(ChannelAnswer.Yes, question = 3), TypedInputs.read("Yes", asking(QuestionKind.MEMORY)))
         assertEquals(InputIntent.Answer(ChannelAnswer.Text("mom → contact Mama"), question = 3), TypedInputs.read("mom → contact Mama", asking(QuestionKind.MEMORY)))
+        // The last round takes no more edits: its other words are a command, as for a yes-or-no question.
+        assertEquals(InputIntent.Answer(ChannelAnswer.No, question = 3), TypedInputs.read("No", asking(QuestionKind.MEMORY_FINAL)))
+        assertEquals(InputIntent.Command("mom → contact Mama"), TypedInputs.read("mom → contact Mama", asking(QuestionKind.MEMORY_FINAL)))
     }
 
     @Test

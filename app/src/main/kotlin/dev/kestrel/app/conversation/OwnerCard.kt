@@ -135,7 +135,8 @@ internal data class OwnerCard(
     companion object {
         /**
          * [question]'s card with its kind's buttons (design 10.3): "Reply…" when [reply] and the kind takes the owner's
-         * words, never for a confirmation, which is always a button. The text channel's cards have "Reply…"; the voice
+         * words, never for a confirmation, which is always a button; a memory question's "Edit…" likewise, but never in its
+         * last round ([QuestionKind.MEMORY_FINAL]; plan 8E). The text channel's cards have "Reply…"; the voice
          * channel's (a confirmation's and the screenshot question's) do not. A pick shows its choices, at most
          * `OwnerPort.MAX_CHOICES`, or a keypad when it has none, and Cancel; its number is entered on the card, never on
          * Kestrel's screen, which would cover the app's numbers. A button that resumes a goal comes last, as on the goal
@@ -147,6 +148,7 @@ internal data class OwnerCard(
             val choices = when (question.kind) {
                 QuestionKind.YES_NO, QuestionKind.SCREENSHOT -> listOf(CardChoice.Yes, CardChoice.No) + words
                 QuestionKind.MEMORY -> listOf(CardChoice.Yes, CardChoice.No) + listOfNotNull(CardChoice.Edit.takeIf { reply })
+                QuestionKind.MEMORY_FINAL -> listOf(CardChoice.Yes, CardChoice.No)
                 QuestionKind.CONFIRM -> listOf(CardChoice.Confirm, CardChoice.Cancel)
                 QuestionKind.PICK -> picks.indices.map { CardChoice.Pick(it + 1) } + CardChoice.Cancel
                 QuestionKind.FREE -> words + CardChoice.Cancel

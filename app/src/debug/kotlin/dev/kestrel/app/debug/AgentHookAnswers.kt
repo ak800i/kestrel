@@ -150,12 +150,12 @@ internal object AgentHookAnswers {
 
     /**
      * agent-state's `asking=`: the open question's kind in sub-project 5's words, which :tools:eval reads (design 14.4 of
-     * sub-project 7): `yes-no` (also a memory question, a limit's "Continue?", the switch to a past conversation and "Delete the history?"),
+     * sub-project 7): `yes-no` (also a memory question in every round, a limit's "Continue?", the switch to a past conversation and "Delete the history?"),
      * `confirm`, `free` (also
      * look_closer's screenshot question), `pick-number` and `continue` ("Continue the goal?").
      */
     fun asking(kind: QuestionKind): String = when (kind) {
-        QuestionKind.YES_NO, QuestionKind.MEMORY, QuestionKind.LIMIT, QuestionKind.SWITCH, QuestionKind.DELETE_HISTORY -> "yes-no"
+        QuestionKind.YES_NO, QuestionKind.MEMORY, QuestionKind.MEMORY_FINAL, QuestionKind.LIMIT, QuestionKind.SWITCH, QuestionKind.DELETE_HISTORY -> "yes-no"
         QuestionKind.CONFIRM -> "confirm"
         QuestionKind.FREE, QuestionKind.SCREENSHOT -> "free"
         QuestionKind.PICK -> "pick-number"
@@ -163,15 +163,15 @@ internal object AgentHookAnswers {
     }
 
     /**
-     * agent-state's `question=`: the kind that the agent asked the open question with, `yes-no`, `free` (the model's
-     * `ask_user`, or a routine's name, and a memory question, which the hooks answer as one), `pick-number` (look_closer's "Which number should I use?"), `screenshot`
+     * agent-state's `question=`: the kind that the agent asked the open question with, `yes-no` (also a memory question, in
+     * every round), `free` (the model's `ask_user`, or a routine's name), `pick-number` (look_closer's "Which number should I use?"), `screenshot`
      * (look_closer's screenshot question, which the voice asks as a free question) or `limit` (a round's "Continue?"), so
      * that :tools:eval answers each as the owner decided (plan 6B-basefix); the conversation's own questions by their kind,
      * `continue-goal`, `switch` (to a past conversation) and `delete-history`, so that :tools:eval tells them from a
      * yes-or-no question of the agent's and answers "Delete the history?" only with no (plan 7G); `none` for a confirmation.
      */
     fun question(kind: QuestionKind): String = when (kind) {
-        QuestionKind.YES_NO, QuestionKind.MEMORY -> "yes-no"
+        QuestionKind.YES_NO, QuestionKind.MEMORY, QuestionKind.MEMORY_FINAL -> "yes-no"
         QuestionKind.FREE -> "free"
         QuestionKind.PICK -> "pick-number"
         QuestionKind.SCREENSHOT -> "screenshot"

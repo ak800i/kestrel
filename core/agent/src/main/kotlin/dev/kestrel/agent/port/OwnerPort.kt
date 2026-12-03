@@ -53,9 +53,24 @@ interface OwnerPort {
  * treats apart, because while another app's audio plays only the card's button may answer it (design D32 item 17;
  * review 4 m7). [LIMIT] is a round's "Continue?" at a limit (design 7.4 of sub-project 7): yes gives another round, and
  * silence, unlike no, leaves a goal open. [MEMORY] is a memory question (spec 22.5.5; plan 8E): yes or no, and on the text
- * channel the owner's typed entry, which the card's "Edit…" asks for.
+ * channel the owner's typed entry, which the card's "Edit…" asks for; [MEMORY_FINAL] is its last round, after the owner's
+ * last edit, which takes yes or no only and has no "Edit…".
  */
-enum class AnswerKind { YES_NO, FREE, PICK_NUMBER, SCREENSHOT, LIMIT, MEMORY }
+enum class AnswerKind {
+    YES_NO,
+    FREE,
+    PICK_NUMBER,
+    SCREENSHOT,
+    LIMIT,
+    MEMORY,
+    MEMORY_FINAL,
+    ;
+
+    companion object {
+        /** A memory question's kind: [MEMORY] while the owner may still edit the entry, else [MEMORY_FINAL]. */
+        fun memory(editable: Boolean): AnswerKind = if (editable) MEMORY else MEMORY_FINAL
+    }
+}
 
 sealed interface Answer {
     data object Yes : Answer

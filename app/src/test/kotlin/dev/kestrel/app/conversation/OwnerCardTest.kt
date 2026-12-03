@@ -22,6 +22,12 @@ class OwnerCardTest {
         assertNull(CardChoice.Edit.answer)
     }
 
+    // Plan 8E: the last round of a memory question, after the owner's last edit, has Yes and No only.
+    @Test
+    fun aMemoryQuestionsLastRoundHasNoEdit() {
+        assertEquals(listOf(CardChoice.Yes, CardChoice.No), card(QuestionKind.MEMORY_FINAL).choices)
+    }
+
     @Test
     fun eachKindHasItsButtonsAndOnlyTheKindsThatTakeWordsHaveReply() {
         assertEquals(listOf(CardChoice.Yes, CardChoice.No, CardChoice.Reply), card(QuestionKind.YES_NO).choices)

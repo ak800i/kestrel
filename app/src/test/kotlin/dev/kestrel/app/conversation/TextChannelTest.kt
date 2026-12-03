@@ -97,6 +97,18 @@ class TextChannelTest {
         asking.cancel()
     }
 
+    // Plan 8E: the text channel's card of a memory question's last round is literal too, with Yes and No and no "Edit…".
+    @Test
+    fun aMemoryQuestionsLastRoundReachesItsCardLiterallyWithoutEdit() = runTest {
+        val channel = channel()
+        val asking = async { channel.ask(ChannelQuestion(3, MEMORY_QUESTION, QuestionKind.MEMORY_FINAL)) }
+        runCurrent()
+
+        assertEquals(MEMORY_QUESTION, support.cards.single().text)
+        assertEquals(listOf(CardChoice.Yes, CardChoice.No), support.cards.single().choices)
+        asking.cancel()
+    }
+
     @Test
     fun aQuestionShowsItsCardOnTheOverlayAndItsButtonAnswersIt() = runTest {
         val channel = channel()
