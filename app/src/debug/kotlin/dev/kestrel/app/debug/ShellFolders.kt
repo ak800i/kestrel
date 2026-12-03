@@ -16,8 +16,6 @@ import dev.kestrel.customization.folder.TreeRelations
  * says (plan 8D, the fix round after Task 9).
  */
 internal object ShellFolders {
-    const val EXTERNAL = ExternalStorageIds.AUTHORITY
-
     // A test's folder `Documents/KestrelTest-<8 hex>`, one below `Documents/KestrelEval/`, a session's
     // `Documents/KestrelEval/<32 hex>`, each also by the `-moved` name that a test's rename gives it, or a folder below one.
     // Its shape only: a dot segment matches it, and [isShellPath] refuses it by the canonical rule.
@@ -27,10 +25,10 @@ internal object ShellFolders {
     fun isShellPath(path: String): Boolean = SHAPE.matches(path) && canonical(path)
 
     /** [path] as the external storage provider names it, by its root document id `primary:<path>`; a shell's folder has no grant, so its address is none. */
-    fun tree(path: String): FolderTree = FolderTree("shell:$path", EXTERNAL, "primary:$path")
+    fun tree(path: String): FolderTree = FolderTree("shell:$path", ExternalStorageIds.AUTHORITY, ExternalStorageIds.primaryId(path))
 
     /** Whether [tree] is one of [folders], by the provider's identity: the external storage provider and the folder's root document id. */
-    fun owns(folders: List<String>, tree: FolderTree): Boolean = tree.authority == EXTERNAL && folders.any { "primary:$it" == tree.root }
+    fun owns(folders: List<String>, tree: FolderTree): Boolean = ExternalStorageIds.primaryPath(tree)?.let { it in folders } == true
 
     /** The external storage provider's ancestry by its document ids ([ExternalStorageIds]); null for another provider. */
     val ancestry = object : TreeRelations {

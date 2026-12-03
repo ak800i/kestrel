@@ -51,4 +51,19 @@ class DisjointnessTest {
         assertEquals(null, ExternalStorageIds.contains(tree("home:Documents"), tree("home:Documents/Kestrel")))
         assertEquals(null, ExternalStorageIds.contains(tree("Documents"), tree("primary:Documents/Kestrel")))
     }
+
+    // The whole-plan review, M2: the one rule of the primary volume's ids, both ways: a path's id, and the path of a tree
+    // only when it is the external storage provider's, on the primary volume, and canonical.
+    @Test
+    fun thePrimaryVolumesIdsAreMadeAndReadByOneRule() {
+        fun tree(root: String, authority: String = ExternalStorageIds.AUTHORITY) = FolderTree("t", authority, root)
+
+        assertEquals("primary:Documents/Kestrel", ExternalStorageIds.primaryId("Documents/Kestrel"))
+        assertEquals("Documents/Kestrel", ExternalStorageIds.primaryPath(tree(ExternalStorageIds.primaryId("Documents/Kestrel"))))
+        assertEquals("", ExternalStorageIds.primaryPath(tree("primary:")))
+        assertEquals(null, ExternalStorageIds.primaryPath(tree("primary:Documents/Kestrel", authority = "a sync app's provider")))
+        assertEquals(null, ExternalStorageIds.primaryPath(tree("1234-5678:Documents/Kestrel")))
+        assertEquals(null, ExternalStorageIds.primaryPath(tree("primary:Documents/../Kestrel")))
+        assertEquals(null, ExternalStorageIds.primaryPath(tree("Documents/Kestrel")))
+    }
 }

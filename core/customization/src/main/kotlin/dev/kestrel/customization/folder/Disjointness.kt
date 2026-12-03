@@ -45,7 +45,8 @@ object Disjointness {
  */
 object ExternalStorageIds {
     const val AUTHORITY = "com.android.externalstorage.documents"
-    private val VOLUME = Regex("primary|[0-9A-F]{4}-[0-9A-F]{4}")
+    private const val PRIMARY = "primary"
+    private val VOLUME = Regex("$PRIMARY|[0-9A-F]{4}-[0-9A-F]{4}")
 
     fun contains(parent: FolderTree, child: FolderTree): Boolean? {
         if (parent.authority != AUTHORITY || child.authority != AUTHORITY) return null
@@ -56,6 +57,19 @@ object ExternalStorageIds {
 
     /** Whether [id] is a document id in the provider's canonical form; the one rule of a canonical path below a volume. */
     fun isCanonical(id: String): Boolean = canonical(id) != null
+
+    /** The document id of [path] below the primary storage volume, `primary:<path>`: the one rule of that id. */
+    fun primaryId(path: String): String = "$PRIMARY:$path"
+
+    /**
+     * The path below the primary storage volume that [tree] names, the reverse of [primaryId]; null for another provider,
+     * another volume, or an id that is not canonical.
+     */
+    fun primaryPath(tree: FolderTree): String? {
+        if (tree.authority != AUTHORITY) return null
+        val (volume, path) = canonical(tree.root) ?: return null
+        return path.takeIf { volume == PRIMARY }
+    }
 
     // The id's volume and path, or null when it is not in the provider's canonical form.
     private fun canonical(id: String): Pair<String, String>? {

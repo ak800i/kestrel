@@ -54,7 +54,7 @@ internal class TestHooks(private val graph: AppGraph, private val context: Conte
         if (command == "TEST_MODE") return testMode(extras)
         if (command == "CRASH") return crash(extras.requiredText())
         if (command in SpikeHooks.COMMANDS) return SpikeHooks(context, graph).run(command, extras)
-        // Plan 8D, Task 1: no owner's folder can exist yet; Task 8 wires AppGraph.folderOwnership and the owner's record into FolderSpike.of.
+        // Plan 8D: spike S11's hook, built by FolderSpike.of, which takes AppGraph.folderOwnership and reads the owner's record.
         if (command in FolderSpike.COMMANDS) return FolderSpike.of(context).run(extras)
         if (command in VoiceHooks.COMMANDS) return VoiceHooks(graph).run(command, extras)
         if (command in ExpectHooks.COMMANDS) return ExpectHooks(graph).run(command, extras)

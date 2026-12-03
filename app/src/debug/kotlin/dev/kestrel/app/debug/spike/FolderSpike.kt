@@ -10,11 +10,13 @@ import android.provider.DocumentsContract.Document
 import android.provider.MediaStore
 import android.util.AtomicFile
 import dev.kestrel.app.KestrelApplication
+import dev.kestrel.app.customization.folder.ChooseFolder
 import dev.kestrel.app.customization.folder.SafGrants
 import dev.kestrel.app.debug.OwnerFolderPrecondition
 import dev.kestrel.app.debug.ShellFolders
 import dev.kestrel.app.debug.ShellReservations
 import dev.kestrel.app.debug.TestHooks.HookError
+import dev.kestrel.customization.folder.ExternalStorageIds
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.MapSerializer
@@ -56,10 +58,9 @@ import java.security.SecureRandom
  * ([ownerUri]), and a folder is reserved only while it is apart from the owner's folder ([apartFromOwner], by the
  * provider's identity and ancestry, failing closed); and nothing is released or reserved while Kestrel holds a grant that
  * the spike did not record (review rounds 3 and 4, C1). The hook and the picker's activity build the spike by one rule,
- * [of], so that both take the same lock: Task 1's [of] builds it before any owner's folder can exist, with a lock of its
- * own, no owner and every folder apart; Task 8's [of] wires `AppGraph.folderOwnership`, the owner's record and the
- * precondition that the owner has no folder ([dev.kestrel.app.debug.OwnerFolderPrecondition], review round 5, 1), and
- * from Task 8 on the owner's choice honours the reservations.
+ * [of], so that both take the same lock: `AppGraph.folderOwnership`, inside which [of] first checks the precondition that
+ * the owner has no folder ([dev.kestrel.app.debug.OwnerFolderPrecondition], review round 5, 1) and then reads the owner's
+ * folder by its record; and the owner's choice honours the reservations.
  */
 internal class FolderSpike(
     private val context: Context,
@@ -196,7 +197,7 @@ internal class FolderSpike(
     private suspend fun release(label: String): String {
         val tree = tree(label)
         if (tree.toString() == ownerUri()) throw HookError("the spike's folder $label is the owner's folder now; nothing was released")
-        resolver.releasePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        SafGrants(resolver).release(tree.toString())
         return "released=$label persisted=${persisted(tree).ifEmpty { "none" }}"
     }
 
@@ -256,14 +257,16 @@ internal class FolderSpike(
     // provider's id rule (`ExternalStorageIds`, Task 7: the child's id continues the parent's by whole segments), for a
     // child with its grant, without it, and gone; the answer names only words.
     private fun ids(parent: Uri, child: Uri): String {
-        val parentId = DocumentsContract.getTreeDocumentId(parent)
         val childId = DocumentsContract.getTreeDocumentId(child)
+        val parentTree = ChooseFolder.tree(parent)
+        val childTree = ChooseFolder.tree(child)
+        val byIds = parentTree != null && childTree != null && ExternalStorageIds.contains(parentTree, childTree) == true
         val queried = try {
             FolderSpikeAnswers.yes(DocumentsContract.isChildDocument(resolver, rootDocument(parent), DocumentsContract.buildDocumentUri(child.authority, childId)))
         } catch (e: Exception) {
             "failed:${e.javaClass.simpleName}"
         }
-        return "queried=$queried ids=${FolderSpikeAnswers.yes(childId.startsWith("$parentId/"))} grant=${if (persisted(child).isEmpty()) "none" else "held"}"
+        return "queried=$queried ids=${FolderSpikeAnswers.yes(byIds)} grant=${if (persisted(child).isEmpty()) "none" else "held"}"
     }
 
     // Through SpikePicks.forget, inside the ownership's lock: nothing is released while Kestrel holds a grant that the spike
@@ -274,7 +277,8 @@ internal class FolderSpike(
         val owner = ownerUri()
         val taken = trees.map(Uri::parse).filter(::spikeTree).filter { it.toString() != owner }
         val held = resolver.persistedUriPermissions.map { it.uri }.toSet()
-        taken.filter { it in held }.forEach { resolver.releasePersistableUriPermission(it, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION) }
+        val grants = SafGrants(resolver)
+        taken.filter { it in held }.forEach { grants.release(it.toString()) }
         taken.count { it in held }
     }
 
@@ -330,7 +334,6 @@ internal class FolderSpike(
 
     companion object {
         val COMMANDS = setOf("FOLDER_SPIKE")
-        const val EXTERNAL = "com.android.externalstorage.documents"
         const val PREFIX = "KestrelS11-"
         private const val EXTRA_DO = "do"
         private const val EXTRA_TEXT = "text"
@@ -381,11 +384,12 @@ internal class FolderSpike(
         }
 
         /** Whether [tree] is a tree of the external storage provider on a `KestrelS11-` folder, by its tree document id. */
-        fun spikeTree(tree: Uri): Boolean = tree.authority == EXTERNAL &&
-            DocumentsContract.isTreeUri(tree) && SPIKE_PATH.matches(DocumentsContract.getTreeDocumentId(tree).removePrefix("primary:"))
+        fun spikeTree(tree: Uri): Boolean = primaryPath(tree)?.let(SPIKE_PATH::matches) == true
 
         /** Whether [tree] is exactly the folder [initial] that the picker was opened at: the spike's own folder, nothing else. */
-        fun identified(tree: Uri, initial: String): Boolean =
-            spikeTree(tree) && DocumentsContract.getTreeDocumentId(tree) == "primary:$initial"
+        fun identified(tree: Uri, initial: String): Boolean = spikeTree(tree) && primaryPath(tree) == initial
+
+        // The path below the primary storage that [tree] names, by the provider's one id rule; null for any other tree.
+        private fun primaryPath(tree: Uri): String? = ChooseFolder.tree(tree)?.let(ExternalStorageIds::primaryPath)
     }
 }

@@ -1,17 +1,14 @@
 package dev.kestrel.app.debug
 
 import android.content.ContentResolver
-import android.content.Intent
 import android.net.Uri
-import android.provider.DocumentsContract
 import android.util.AtomicFile
 import dev.kestrel.app.AppGraph
-import dev.kestrel.customization.folder.FolderTree
+import dev.kestrel.app.customization.folder.ChooseFolder
+import dev.kestrel.app.customization.folder.SafGrants
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.File
@@ -82,21 +79,13 @@ internal data class TestLease(val folders: List<String> = emptyList(), val prepa
             }
         }
 
-        // The release itself; the caller holds the lock of folders' ownership.
+        // The release itself, by the grants' one rule (SafGrants.release); the caller holds the lock of folders' ownership.
         private suspend fun releaseOwnedGrants(graph: AppGraph, resolver: ContentResolver, lease: TestLease) {
             val owner = OwnerFolderPrecondition.ownerRecord(graph.settings)?.tree?.uri
-            withContext(Dispatchers.IO) {
-                resolver.persistedUriPermissions
-                    .filter { grant -> grant.uri.toString() != owner && tree(grant.uri)?.let { ShellFolders.owns(lease.folders, it) } == true }
-                    .forEach { grant ->
-                        val flags = (if (grant.isReadPermission) Intent.FLAG_GRANT_READ_URI_PERMISSION else 0) or
-                            (if (grant.isWritePermission) Intent.FLAG_GRANT_WRITE_URI_PERMISSION else 0)
-                        resolver.releasePersistableUriPermission(grant.uri, flags)
-                    }
-            }
+            val grants = SafGrants(resolver)
+            grants.persisted()
+                .filter { grant -> grant.uri != owner && ChooseFolder.tree(Uri.parse(grant.uri))?.let { ShellFolders.owns(lease.folders, it) } == true }
+                .forEach { grants.release(it.uri) }
         }
-
-        private fun tree(uri: Uri): FolderTree? =
-            if (DocumentsContract.isTreeUri(uri)) FolderTree(uri.toString(), uri.authority.orEmpty(), DocumentsContract.getTreeDocumentId(uri)) else null
     }
 }

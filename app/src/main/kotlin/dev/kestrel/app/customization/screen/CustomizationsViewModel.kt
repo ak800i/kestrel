@@ -11,6 +11,7 @@ import dev.kestrel.app.customization.folder.KestrelFolderSeed
 import dev.kestrel.app.customization.transfer.ExportFile
 import dev.kestrel.app.customization.transfer.PickReader
 import dev.kestrel.app.customization.transfer.ShareCache
+import dev.kestrel.customization.folder.ExternalStorageIds
 import dev.kestrel.customization.folder.PickResult
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -54,14 +55,19 @@ internal class CustomizationsViewModel(private val graph: AppGraph, private val 
     fun chooseFolder(pick: PickResult?) = act { chooseFolder(pick) }
 
     /**
-     * Where the picker opens (spec 22.4.1): the folder in use, when there is one; else `Documents/Kestrel`, when Kestrel
+     * Where the picker opens (spec 22.4.1): the folder in use, when there is one (`Documents` when it is not below the
+     * primary storage); else `Documents/Kestrel`, when Kestrel
      * made it through MediaStore (spike S11); else `Documents`. Resolved through the model's guarded path, so that a
      * setting that cannot be read opens the picker at `Documents` and never ends the process.
      */
     suspend fun pickerStart(): String = model.pickerStart {
         withContext(Dispatchers.IO) {
-            graph.settings.get(SettingKeys.CUSTOMIZATION_FOLDER).record?.tree?.root?.substringAfter("primary:", CustomizationsModel.PICKER_FALLBACK)
-                ?: if (KestrelFolderSeed.seed(app.contentResolver)) KestrelFolderSeed.FOLDER else CustomizationsModel.PICKER_FALLBACK
+            val record = graph.settings.get(SettingKeys.CUSTOMIZATION_FOLDER).record
+            when {
+                record != null -> ExternalStorageIds.primaryPath(record.tree) ?: CustomizationsModel.PICKER_FALLBACK
+                KestrelFolderSeed.seed(app.contentResolver) -> KestrelFolderSeed.FOLDER
+                else -> CustomizationsModel.PICKER_FALLBACK
+            }
         }
     }
 

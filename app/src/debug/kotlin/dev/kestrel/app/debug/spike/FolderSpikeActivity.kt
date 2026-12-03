@@ -3,7 +3,7 @@ package dev.kestrel.app.debug.spike
 import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
-import android.provider.DocumentsContract
+import dev.kestrel.app.customization.folder.ChooseFolder
 import kotlinx.coroutines.runBlocking
 import kotlin.concurrent.thread
 
@@ -24,8 +24,7 @@ class FolderSpikeActivity : Activity() {
         super.onCreate(savedInstanceState)
         if (savedInstanceState != null) return
         val asked = FolderSpike.of(this).pending(label(), generation()) ?: return finish()
-        val pick = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
-            .putExtra(DocumentsContract.EXTRA_INITIAL_URI, DocumentsContract.buildDocumentUri(FolderSpike.EXTERNAL, "primary:${asked.initial}"))
+        val pick = ChooseFolder().createIntent(this, asked.initial)
         startActivityForResult(pick, REQUEST)
     }
 

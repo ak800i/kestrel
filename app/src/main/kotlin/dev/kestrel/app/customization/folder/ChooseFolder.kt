@@ -6,6 +6,7 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.DocumentsContract
 import androidx.activity.result.contract.ActivityResultContract
+import dev.kestrel.customization.folder.ExternalStorageIds
 import dev.kestrel.customization.folder.FolderTree
 import dev.kestrel.customization.folder.PickResult
 
@@ -25,10 +26,12 @@ internal class ChooseFolder : ActivityResultContract<String?, PickResult?>() {
     }
 
     companion object {
-        const val EXTERNAL = "com.android.externalstorage.documents"
-
         /** The document address of [path] below the primary storage, which the picker opens at when it can. */
-        fun initial(path: String): Uri = DocumentsContract.buildDocumentUri(EXTERNAL, "primary:$path")
+        fun initial(path: String): Uri = DocumentsContract.buildDocumentUri(ExternalStorageIds.AUTHORITY, ExternalStorageIds.primaryId(path))
+
+        /** The tree's identity of [uri] when it is a tree address (`DocumentsContract.isTreeUri`); else null. */
+        fun tree(uri: Uri): FolderTree? =
+            if (DocumentsContract.isTreeUri(uri)) FolderTree(uri.toString(), uri.authority.orEmpty(), DocumentsContract.getTreeDocumentId(uri)) else null
     }
 }
 
