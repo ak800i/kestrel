@@ -65,6 +65,9 @@ sealed interface Origin {
     data class Import(val number: Int, val name: String) : Origin {
         override fun toString(): String = "Import(number=$number, name=${name.length} chars)"
     }
+
+    /** Whether a revision of this origin brought bytes that exist outside the store: a folder's file or an import's (plan 8E). */
+    val outside: Boolean get() = this == Folder || this is Import
 }
 
 /**
@@ -86,7 +89,14 @@ enum class CandidateKind {
     @SerialName("incomplete-copy") INCOMPLETE_COPY,
 }
 
-/** One customization (spec 22.3.1): its stable [id], whose [path] may change, and its approved and previous revisions. */
+/**
+ * One customization (spec 22.3.1): its stable [id], whose [path] may change, and its approved and previous revisions.
+ * [outside] is the evidence of the bytes that exist outside the store for it (plan 8E, the second round of Task 11's
+ * review, M2): the fingerprints of the revisions that came from a folder or an import, and of the bytes that a scan read in
+ * the folder for it, newest last, at most [OUTSIDE_KEPT] besides those of the revisions that it holds. With plan 8D's
+ * record of what Kestrel published ([ItemFolder.kestrels]), it tells which bytes can be in a folder when the item leaves
+ * its path ([Decoded.leave]).
+ */
 class Item(
     val id: String,
     val kind: ItemKind,
@@ -96,8 +106,15 @@ class Item(
     val approved: String?,
     val previous: String?,
     val folder: ItemFolder? = null,
+    val outside: List<String> = emptyList(),
 ) {
-    override fun toString(): String = "Item(kind=$kind, state=$state, approved=${approved != null}, previous=${previous != null}, folder=${folder != null})"
+    override fun toString(): String =
+        "Item(kind=$kind, state=$state, approved=${approved != null}, previous=${previous != null}, folder=${folder != null}, outside=${outside.size})"
+
+    companion object {
+        /** How many fingerprints of [outside] an item keeps besides those of its approved and previous revisions. */
+        const val OUTSIDE_KEPT = 32
+    }
 }
 
 /** One immutable version of an item (spec 22.3.1). toString prints only sizes and kinds. */

@@ -46,8 +46,9 @@ sealed interface Present {
  * What one scan found (spec 22.4.3; plan 8D): the [findings] to stage and the [documents]' changes, which the store takes
  * in one transaction; the [cursor] to keep after that; every item or copy file that it saw by its path ([present]), which
  * the publishing reads; whether the folder has a README ([readme]); the document id of every listed file ([listed]), by
- * which the sync drops the ignored documents that are gone; and Kestrel's README write as this scan settled it
- * ([readmeWrite], null once it is settled), which the sync keeps.
+ * which the sync drops the ignored documents that are gone; Kestrel's README write as this scan settled it
+ * ([readmeWrite], null once it is settled), which the sync keeps; and, by item, the fingerprint of the approved bytes that
+ * it read in the folder for that item ([outside]), which the store keeps as evidence of bytes outside it (plan 8E).
  */
 class ScanResult(
     val findings: List<FolderFinding>,
@@ -57,6 +58,7 @@ class ScanResult(
     val readme: Boolean,
     val listed: Set<String>,
     val readmeWrite: ReadmeWrite?,
+    val outside: Map<String, String> = emptyMap(),
 ) {
     override fun toString(): String = "ScanResult(findings=${findings.size}, documents=${documents.size}, $cursor)"
 }
@@ -145,6 +147,7 @@ class FolderScan(private val port: FolderPort) {
             listed.any { it.place is FolderPath.Readme },
             listed.map { it.entry.id }.toSet(),
             readme?.let { settle(it, listed) },
+            judged.outside,
         )
     }
 
@@ -307,7 +310,17 @@ class FolderScan(private val port: FolderPort) {
     ) {
         val findings = mutableListOf<FolderFinding>()
         val documents = mutableListOf<DocumentChange>()
+
+        // By item, the approved bytes that this scan read in the folder for it (plan 8E).
+        val outside = mutableMapOf<String, String>()
         private val settled = mutableSetOf<String>()
+
+        // Bytes that need nothing for [item]; when they are its approved bytes, the folder holds them, which the store keeps.
+        private fun known(item: FolderItem, fingerprint: String): Boolean {
+            if (fingerprint !in item.known) return false
+            if (fingerprint == item.approvedFingerprint) outside[item.id] = fingerprint
+            return true
+        }
 
         fun file(file: Listed, bytes: ByteArray) {
             owned[file.entry.id]?.let { return ownedFile(it, file, bytes) }
@@ -331,7 +344,7 @@ class FolderScan(private val port: FolderPort) {
             if (document.state == WriteState.WRITING) return settle(item, file, bytes)
             if (file.path == item.path) {
                 documents += DocumentChange.Released(item.id)
-                if (Fingerprint.of(bytes) !in item.known) findings += FolderFinding.Changed(file.path, bytes)
+                if (!known(item, Fingerprint.of(bytes))) findings += FolderFinding.Changed(file.path, bytes)
                 return
             }
             if (file.path != document.name) documents += DocumentChange.Moved(item.id, file.path)
@@ -359,7 +372,7 @@ class FolderScan(private val port: FolderPort) {
         // An item's file that no record names: bytes that need nothing for its item are none of the owner's changes.
         private fun itemFile(file: Listed, bytes: ByteArray) {
             val item = snapshot.itemAt(file.path)
-            if (item != null && Fingerprint.of(bytes) in item.known) return
+            if (item != null && known(item, Fingerprint.of(bytes))) return
             findings += FolderFinding.Changed(file.path, bytes)
         }
 
@@ -368,7 +381,7 @@ class FolderScan(private val port: FolderPort) {
         private fun copy(file: Listed, of: String, bytes: ByteArray) {
             val item = snapshot.itemAt(of)
             val fingerprint = Fingerprint.of(bytes)
-            if (item != null && fingerprint in item.known) {
+            if (item != null && known(item, fingerprint)) {
                 if (item.record?.document == null && settled.add(item.id)) documents += DocumentChange.Adopted(item.id, file.entry.id, file.path, fingerprint)
                 return
             }

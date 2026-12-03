@@ -39,10 +39,8 @@ import java.nio.file.StandardCopyOption
  * a removal deletes them whole, so that no revision of an owner's own item is ever made by a canary. The token of an item
  * is its path's ([tokenOfPath]) and of a routine its name's, so the canaries of an interrupted series are removed without
  * their token ([clear], [removeLeftovers]). A removal is the store's one deletion ([CustomizationStore.delete]), which
- * keeps the item's versions as ignored versions of its path (spec 22.4.3), so each series leaves the fingerprints of its
- * two items under their token's paths, which no owner's file has and which "Delete all customizations" erases. A deletion
- * without them would be a second rule of deletion in `:core:customization`, a plain JVM module that has no debug variant,
- * so it would ship in release builds, which have no canaries (review M2 of Task 11).
+ * keeps as ignored versions only bytes that can be outside the store (`Decoded.leave`); a canary's item is private, never
+ * published and from no folder or import, so its removal leaves nothing behind (review M2 of Task 11).
  *
  * They never stand beside an entry of the owner's that a run would take for theirs: [clash] takes his fact or alias for a
  * canary's by the shared key rule of the memory ([MemoryKeys]), and a routine of his for one that the canary routine's

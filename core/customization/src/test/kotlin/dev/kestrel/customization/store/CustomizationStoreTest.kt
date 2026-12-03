@@ -186,6 +186,34 @@ class CustomizationStoreTest {
         assertEquals(setOf(created.item), rows.usageIds - setOf(UsageIds.IMPORTS, UsageIds.NEW_PATHS, UsageIds.PINS))
     }
 
+    // Plan 8E (the second round of Task 11's review, M2): a private item that Kestrel wrote and never published has no bytes
+    // outside the store, so its deletion records no ignored version; the store's ignored versions do not grow with it.
+    @Test
+    fun deletingANeverPublishedPrivateItemOfKestrelsRecordsNothing() = runTest {
+        val made = store.commitKestrel(OwnEdit(null, TRAVEL, "---\ndescription: a\n---\nA\n", null), Privacy.PRIVATE) as ChangeResult.Done
+        assertTrue(store.itemDetail(made.item)!!.approved!!.private)
+
+        assertTrue(store.delete(made.item, made.revision))
+
+        assertEquals(emptySet<String>(), store.reading { it.ignored(null, TRAVEL) })
+        assertFalse(UsageIds.NEW_PATHS in rows.usageIds)
+    }
+
+    // Plan 8E: an import's bytes exist outside the store, so they stay the item's evidence when a private revision of
+    // Kestrel's follows them, and its deletion records them, and not the private revision's bytes, which never left it.
+    @Test
+    fun deletingAnImportedItemRecordsTheImportsBytesButNotKestrelsPrivateRevision() = runTest {
+        val imported = "---\ndescription: a\n---\nImported.\n"
+        stage(file(TRAVEL, imported))
+        val first = store.approve(ref(TRAVEL)) as ChangeResult.Done
+        val private = "---\ndescription: a\n---\nKestrel's.\n"
+        val made = store.commitKestrel(OwnEdit(first.item, TRAVEL, private, first.revision), Privacy.PRIVATE) as ChangeResult.Done
+
+        assertTrue(store.delete(made.item, made.revision))
+
+        assertEquals(setOf(Fingerprint.of(imported.encodeToByteArray())), store.reading { it.ignored(null, TRAVEL) })
+    }
+
     // Spec 22.3.1: a deleted item's usage goes with its rows once no open pin names one of its revisions.
     @Test
     fun aDeletedItemsUsageGoesWithItsRows() = runTest {

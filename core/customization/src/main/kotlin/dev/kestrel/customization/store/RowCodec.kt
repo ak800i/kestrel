@@ -22,7 +22,7 @@ internal object RowCodec {
     }
 
     @Serializable
-    class ItemPayload(val path: String, val approved: String? = null, val previous: String? = null, val folder: ItemFolder? = null)
+    class ItemPayload(val path: String, val approved: String? = null, val previous: String? = null, val folder: ItemFolder? = null, val outside: List<String> = emptyList())
 
     @Serializable
     private class RevisionHeader(val fingerprint: String, val origin: Origin, val private: Boolean, val base: String? = null, val path: String)

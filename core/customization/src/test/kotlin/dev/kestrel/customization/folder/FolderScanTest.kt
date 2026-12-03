@@ -37,7 +37,7 @@ class FolderScanTest {
     // One scan whose result the store takes in one transaction, then its cursor, as FolderSync does.
     private suspend fun scan(): ScanResult {
         val result = FolderScan(folder).scan(record, cursor, store.folder.snapshot(record.id), emptyList(), null)
-        store.folder.apply(record.id, result.findings, result.documents)
+        store.folder.apply(record.id, result.findings, result.documents, result.outside)
         cursor = result.cursor
         return result
     }

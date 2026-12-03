@@ -5,6 +5,7 @@ import dev.kestrel.customization.format.Layout
 import dev.kestrel.customization.store.ChangeResult
 import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.customization.store.OwnEdit
+import dev.kestrel.customization.store.Privacy
 import dev.kestrel.customization.store.WriteState
 import dev.kestrel.customization.testing.MemoryFolder
 import dev.kestrel.customization.testing.MemoryFolderSettings
@@ -255,6 +256,64 @@ class FolderSyncTest {
 
         assertEquals(emptyList<String>(), afterRename.map { it.path })
         assertEquals(A, store.view().items.single().path)
+        assertEquals(emptyList<String>(), store.view().pending.map { it.path })
+    }
+
+    // Plan 8E (the second round of Task 11's review, M2): the owner's file in the folder is evidence of bytes outside the
+    // store, kept with its item. A private revision of Kestrel's with the same bytes, as a conversion that merged every
+    // route into his lines makes, still leaves his file unoffered at the old path after a rename, also once the folder's
+    // revision is pruned.
+    @Test
+    fun theOwnersFileThatAPrivateRevisionMatchesStaysIgnoredAfterARenameOnceItsFolderRevisionIsPruned() = runTest {
+        val own = onDemand("a", "The owner's.")
+        folder.put(A, own)
+        sync.sync()
+        val fromFolder = store.approve(store.review(store.view().pending.single().id)!!.ref) as ChangeResult.Done
+        val other = store.commitKestrel(OwnEdit(fromFolder.item, A, onDemand("a", "Kestrel's."), fromFolder.revision), Privacy.PRIVATE) as ChangeResult.Done
+        val same = store.commitKestrel(OwnEdit(fromFolder.item, A, own, other.revision), Privacy.PRIVATE) as ChangeResult.Done
+        store.commandEnded(store.pin())
+        assertEquals(null, store.itemOfRevision(fromFolder.revision))
+
+        assertTrue(store.save(OwnEdit(same.item, B, own, same.revision)) is ChangeResult.Done)
+        folder.metadata = false
+        sync.sync()
+
+        assertEquals(own, folder.text(A))
+        assertEquals(emptyList<String>(), store.view().pending.map { it.path })
+    }
+
+    // Plan 8E: a scan that reads a private item's approved bytes in the folder keeps them as the item's evidence, so that a
+    // rename leaves that file unoffered, although no revision of the item came from the folder.
+    @Test
+    fun aPrivateItemsBytesThatAScanReadInTheFolderStayIgnoredAfterARename() = runTest {
+        val text = onDemand("a", "Private.")
+        val made = store.commitKestrel(OwnEdit(null, A, text, null), Privacy.PRIVATE) as ChangeResult.Done
+        folder.put(A, text)
+        sync.sync()
+        assertEquals(emptyList<String>(), store.view().pending.map { it.path })
+
+        assertTrue(store.save(OwnEdit(made.item, B, text, made.revision)) is ChangeResult.Done)
+        folder.metadata = false
+        sync.sync()
+
+        assertEquals(emptyList<String>(), store.view().pending.map { it.path })
+    }
+
+    // Plan 8E: what Kestrel published for an item is evidence of bytes outside the store: when the item turned private and
+    // is deleted, the published file stays unoffered.
+    @Test
+    fun aPublishedItemThatTurnedPrivateKeepsItsPublishedFileIgnoredWhenItIsDeleted() = runTest {
+        val text = onDemand("a", "One.")
+        val a = item(A, text)
+        sync.sync()
+        assertEquals(text, folder.text(A))
+        val made = store.commitKestrel(OwnEdit(a.item, A, onDemand("a", "Private."), a.revision), Privacy.PRIVATE) as ChangeResult.Done
+
+        assertTrue(store.delete(made.item, made.revision))
+        folder.metadata = false
+        sync.sync()
+
+        assertEquals(text, folder.text(A))
         assertEquals(emptyList<String>(), store.view().pending.map { it.path })
     }
 

@@ -172,7 +172,7 @@ class FolderSync(
             val port = open(record)
             val writable = grant.write && port.flags().canCreate
             val scan = FolderScan(port).scan(record, settings.cursor(), store.folder.snapshot(record.id), setting.ignored, setting.readme)
-            val staged = store.folder.apply(record.id, scan.findings, scan.documents)
+            val staged = store.folder.apply(record.id, scan.findings, scan.documents, scan.outside)
             settings.setCursor(scan.cursor)
             if (scan.readmeWrite != setting.readme) settings.setSetting(settings.setting().copy(readme = scan.readmeWrite))
             // An ignored document that the folder no longer lists is gone for good: a document id is never given again.

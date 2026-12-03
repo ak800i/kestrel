@@ -128,10 +128,21 @@ class FolderOperations internal constructor(
      * A scan's result in one transaction (spec 22.4.3): first the [documents]' changes, then each finding staged unless
      * its bytes need nothing: the item's approved revision, bytes that Kestrel wrote for it, a pending candidate at the
      * same path, or an ignored version. A deletion is staged once, and only for an active item that still has [Deleted.path].
+     * [outside] gives, by item, the approved bytes that the scan read in the folder for it, which join the item's evidence of
+     * bytes outside the store while they are still its approved bytes (plan 8E).
      */
-    suspend fun apply(folder: String, findings: List<FolderFinding>, documents: List<DocumentChange>): FolderStaged = rows.write { tables ->
+    suspend fun apply(
+        folder: String,
+        findings: List<FolderFinding>,
+        documents: List<DocumentChange>,
+        outside: Map<String, String> = emptyMap(),
+    ): FolderStaged = rows.write { tables ->
         val read = Decoded(tables, clock())
         documents.forEach { record(read, folder, it) }
+        for ((id, fingerprint) in outside) {
+            val item = read.item(id)?.takeIf { it.state == ItemState.ACTIVE } ?: continue
+            if (item.approved?.let(read::revision)?.fingerprint == fingerprint) read.seenOutside(item, fingerprint)
+        }
         val pending = read.candidates().map { it.path to it.fingerprint }.toMutableSet()
         var staged = 0
         for (finding in findings) {

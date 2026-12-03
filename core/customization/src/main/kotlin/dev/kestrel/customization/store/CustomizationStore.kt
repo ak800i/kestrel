@@ -478,15 +478,39 @@ internal class Decoded(val tables: CustomizationTables, val now: Long) {
 
     /**
      * The one rule of an item that leaves its path: a deletion, a rename ([StoreWrite]'s commit) and an undo across a
-     * rename (spec 22.4.3 and 22.4.5). Kestrel never deletes or renames a file in the folder, so the file at the path stays
-     * there with no item: every version that the store holds for the item ([held]), its approved revision's and
-     * [folderFingerprints], the bytes that the caller read at the path, become ignored versions of the path, so that the
-     * next scan does not offer that file back as a new file. [candidates] are the transaction's.
+     * rename (spec 22.4.3 and 22.4.5). Kestrel never deletes or renames a file in the folder, so a file at the path stays
+     * there with no item, and the bytes that can be outside the store become ignored versions of the path, so that the next
+     * scan does not offer that file back as a new file: every version that the store holds for the item ([held]: versions
+     * ignored from a folder or an import, the folder's candidates and what Kestrel published), the evidence of bytes outside
+     * the store ([Item.outside]), [folderFingerprints], the bytes that the caller read at the path, and the approved
+     * revision's bytes when they can be outside: a revision that is not private (an export or a share, which the store does
+     * not see, may hold it), one from a folder or an import, or one whose bytes are in the evidence. A private revision with
+     * no evidence was never published, exported or shared and came from no folder or import, so its bytes cannot be in a
+     * folder, and it adds nothing (plan 8E, the second round of Task 11's review, M2). [candidates] are the transaction's.
      */
     fun leave(item: Item, candidates: List<Candidate>, folderFingerprints: Set<String>) {
-        val approved = item.approved?.let(::revision)?.fingerprint
-        val held = held(item, candidates) + setOfNotNull(approved) + folderFingerprints
+        val approved = item.approved?.let(::revision)?.takeIf { !it.private || it.origin.outside || it.fingerprint in item.outside }
+        val held = held(item, candidates) + item.outside + setOfNotNull(approved?.fingerprint) + folderFingerprints
         held.forEach { ignore(null, item.path, it) }
+    }
+
+    /**
+     * [item]'s evidence of bytes outside the store ([Item.outside]) with [fingerprint], newest last: at most
+     * [Item.OUTSIDE_KEPT] fingerprints besides those of the [approved] and [previous] revisions, which it always keeps. A scan
+     * cannot tell that bytes are gone from everywhere outside the store (an import's file, another folder, a copy that the
+     * owner made), so the evidence is bounded by its count, never dropped by a scan.
+     */
+    fun outsideWith(item: Item, fingerprint: String, approved: String? = item.approved, previous: String? = item.previous): List<String> {
+        val held = listOfNotNull(approved, previous).mapNotNull { revision(it)?.fingerprint }.toSet()
+        val all = item.outside - fingerprint + fingerprint
+        val kept = all.filterNot { it in held }.takeLast(Item.OUTSIDE_KEPT).toSet()
+        return all.filter { it in held || it in kept }
+    }
+
+    /** A scan read [fingerprint] in the folder for [item] (plan 8E): it joins the item's evidence, once. */
+    fun seenOutside(item: Item, fingerprint: String) {
+        if (fingerprint in item.outside) return
+        tables.putItem(itemRow(item, outside = outsideWith(item, fingerprint)))
     }
 
     /** Keeps [fingerprint] among the ignored versions of [item], or of [path] while no item has it. */
@@ -545,14 +569,15 @@ internal class Decoded(val tables: CustomizationTables, val now: Long) {
         state: ItemState = item.state,
         changed: Long = item.changedMillis,
         folder: ItemFolder? = item.folder,
-    ) = ItemRow(item.id, item.kind.wire, state.wire, changed, RowCodec.itemPayload(RowCodec.ItemPayload(path, approved, previous, folder)))
+        outside: List<String> = item.outside,
+    ) = ItemRow(item.id, item.kind.wire, state.wire, changed, RowCodec.itemPayload(RowCodec.ItemPayload(path, approved, previous, folder, outside)))
 
     private fun item(row: ItemRow): Item? {
         val payload = row.payload?.let(RowCodec::item)
         val kind = ItemKind.of(row.kind)
         val state = ItemState.of(row.state)
         if (payload == null || kind == null || state == null) return null.also { unreadable++ }
-        return Item(row.id, kind, state, row.changedMillis, payload.path, payload.approved, payload.previous, payload.folder)
+        return Item(row.id, kind, state, row.changedMillis, payload.path, payload.approved, payload.previous, payload.folder, payload.outside)
     }
 
     private fun revision(row: RevisionRow): Revision? {
