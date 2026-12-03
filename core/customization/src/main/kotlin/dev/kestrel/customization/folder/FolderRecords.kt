@@ -33,7 +33,8 @@ enum class FolderState {
 /**
  * The backoff after the folder's queries failed (spec 22.4.3, "Failures"): the next try after 1 minute, then 2, 4 and so
  * on up to an hour, as the index of past conversations does (section 13.4); after an hour of failures the screen says
- * "Kestrel can't reach its folder right now." ([longFailing], spec 22.4.2).
+ * "Kestrel can't reach its folder right now." ([longFailing], spec 22.4.2). A healthy folder's is `FolderHealth()`, which
+ * every sync that reached the folder, or found it revoked or missing, stores.
  */
 @Serializable
 data class FolderHealth(val failingSince: Long? = null, val failures: Int = 0, val nextTry: Long? = null) {
@@ -42,8 +43,6 @@ data class FolderHealth(val failingSince: Long? = null, val failures: Int = 0, v
         val wait = minOf(HOUR, MINUTE shl minOf(count - 1, 6))
         return FolderHealth(failingSince ?: now, count, now + wait)
     }
-
-    fun succeeded(): FolderHealth = FolderHealth()
 
     fun waits(now: Long): Boolean = nextTry != null && now < nextTry
 

@@ -52,7 +52,6 @@ class FolderRecordsTest {
         assertFalse(health.waits(health.nextTry))
         assertFalse(FolderHealth().failed(0).longFailing(59 * 60_000L))
         assertTrue(FolderHealth().failed(0).failed(30 * 60_000L).longFailing(60 * 60_000L))
-        assertEquals(FolderHealth(), health.succeeded())
     }
 
     // Plan 8D: the cursor of another folder counts as none, so a new folder is scanned from the start.
