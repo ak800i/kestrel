@@ -4,6 +4,7 @@ import android.os.SystemClock
 import dev.kestrel.app.AppGraph
 import dev.kestrel.app.KestrelApplication
 import dev.kestrel.customization.folder.FolderTree
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -16,7 +17,8 @@ import java.io.File
  * boot of the phone only (`Settings.Global.BOOT_COUNT`, which Android counts up at every boot). A phone without a boot
  * count starts as usual: its claims then stay in one process, and send-later refuses ([ButtonClaims.bootCount]). It also
  * installs the evaluation's sessions ([EvaluationSessions]) and the owner's scan ([OwnerScan]), and removes the owner's
- * canaries that an earlier series left, and later those whose lease ran out (plan 8C). It also releases the grants that a
+ * canaries that an earlier series left, and later those whose lease ran out (plan 8C); before the owner's conversion at
+ * every start, it takes plan 8C's canaries out of the old memory keys ([beforeConversion], plan 8E). It also releases the grants that a
  * device test whose process died recorded in its lease, and keeps the owner's choice away from the evaluation's sessions'
  * folders, the device tests' folders and the shell's reserved folders (plan 8D). Release builds have neither this class
  * nor the rule.
@@ -49,6 +51,19 @@ class DebugKestrelApplication : KestrelApplication() {
         graph.scope.launch {
             OwnerCanaries.keepLease(graph.customizations, graph.memory, scan, System::currentTimeMillis) { error -> graph.report("The owner's canaries", error) }
         }
+    }
+
+    // Plan 8E (review I2 of Task 11): plan 8C's canaries leave the old memory keys before the owner's conversion moves those
+    // keys into his store, in one transaction of his settings under the canaries' lock. When that fails, the conversion
+    // waits for the next start, so that no canary becomes an entry of his.
+    override suspend fun beforeConversion(graph: AppGraph): Boolean = try {
+        OwnerCanaries.removeFromOldKeys { change -> graph.ownerSettingsTransaction(change) }
+        true
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        graph.report("The owner's canaries in the old memory keys", e)
+        false
     }
 
     // The folders of the device tests and of the shell's deletions, which the owner's choice keeps apart (plan 8D).

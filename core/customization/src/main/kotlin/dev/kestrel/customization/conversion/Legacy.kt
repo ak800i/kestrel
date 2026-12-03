@@ -71,8 +71,41 @@ object ConversionCounts {
 @Serializable
 data class ConvertedDomain(val domain: String, val counts: Map<String, Int>)
 
-/** What one run of the conversion did (plan 8E): the domains that it converted now, and those whose old state it could not read. */
-data class ConversionReport(val converted: List<ConvertedDomain>, val unreadable: List<String>)
+/** What one run of the conversion did with one domain (plan 8E). toString prints only the domain and the kind of outcome. */
+sealed interface DomainOutcome {
+    val domain: String
+
+    /** Converted now, with what it read. */
+    data class Converted(val converted: ConvertedDomain) : DomainOutcome {
+        override val domain: String get() = converted.domain
+    }
+
+    /** Converted by an earlier run, or marked so in a context that this build made new: nothing to do. */
+    data class Earlier(override val domain: String) : DomainOutcome
+
+    /** Its old key, or the markers, cannot be read: left as it is, for a later start or version. */
+    data class Unreadable(override val domain: String) : DomainOutcome
+
+    /** Its transaction failed and changed nothing; the next start tries again. */
+    class Failed(override val domain: String, val cause: Exception) : DomainOutcome {
+        override fun toString(): String = "Failed(domain=$domain, cause=${cause::class.simpleName})"
+    }
+}
+
+/**
+ * What one run of the conversion did (plan 8E): each domain's outcome in the conversion's order, so that a domain that
+ * moved keeps its counts when the next one fails (review M1 of Task 10).
+ */
+data class ConversionReport(val outcomes: List<DomainOutcome>) {
+    /** The domains that this run converted, with what each read. */
+    val converted: List<ConvertedDomain> get() = outcomes.filterIsInstance<DomainOutcome.Converted>().map { it.converted }
+
+    /** The domains whose old state this run could not read. */
+    val unreadable: List<String> get() = outcomes.filterIsInstance<DomainOutcome.Unreadable>().map { it.domain }
+
+    /** The domains whose transaction failed. */
+    val failed: List<DomainOutcome.Failed> get() = outcomes.filterIsInstance<DomainOutcome.Failed>()
+}
 
 /**
  * The old memory's settings and the conversion's markers inside the conversion's transaction (spec 22.5.6; plan 8E):

@@ -58,18 +58,29 @@ internal class EvaluationSessions(
     internal val owner: OwnerFolderAccess,
     internal val report: (String, Throwable) -> Unit,
 ) : EvaluationSpaces {
-    private class Opened(val storage: SessionStore, val space: CustomizationSpace, val folder: SessionFolder)
+    // [converted] says whether the session's old memory was moved into its store, which its first use does ([openLocked]).
+    private class Opened(val storage: SessionStore, val space: CustomizationSpace, val folder: SessionFolder, var converted: Boolean)
 
     private val lock = Mutex()
     private val opened = mutableMapOf<String, Opened>()
     private val closing = mutableMapOf<String, Opened>()
 
-    /** A new session with [overrides]; its first write makes its file. */
+    /**
+     * A new session with [overrides]; its first write makes its file. A new session holds no old memory, so it is only
+     * marked as converted, and nothing is converted (review M2 of Task 10); when a write fails, the session's file and keys
+     * end again, so that no session is left that no caller knows.
+     */
     suspend fun create(overrides: RoundOverrides): String = lock.withLock {
         val session = newId()
         val storage = SessionStore.open(context, session)
-        storage.settings.set(OVERRIDES, overrides)
-        opened[session] = opened(session, storage)
+        try {
+            MemoryConversion(RoomCustomizationRows(storage.customizations), System::currentTimeMillis).markNew()
+            storage.settings.set(OVERRIDES, overrides)
+        } catch (e: Throwable) {
+            withContext(NonCancellable) { storage.close() }
+            throw e
+        }
+        opened[session] = opened(session, storage, converted = true)
         session
     }
 
@@ -176,38 +187,40 @@ internal class EvaluationSessions(
         return SessionClose.Closed
     }
 
-    private suspend fun openLocked(session: String): Opened? = keptLocked(session)?.takeIf { session in opened }
+    // An open session's kept instance for its use, converted first (plan 8E): its old memory moves into its own store before
+    // its first use, as the owner's does at the start, once per kept instance. A session whose conversion fails is not used:
+    // the hook's open fails and names the domain, and the instance stays kept, so that a close still ends it and the next
+    // use tries again (review I1 of Task 10).
+    private suspend fun openLocked(session: String): Opened? {
+        val entry = keptLocked(session)?.takeIf { session in opened } ?: return null
+        if (!entry.converted) {
+            convert(entry.storage)
+            entry.converted = true
+        }
+        return entry
+    }
 
     // The session's one kept instance: this registry's, or else its storage opened once from its file and kept as open or
-    // as closing, by its mark; null when its file is not there.
+    // as closing, by its mark; null when its file is not there. It reads the kept storage only, and converts nothing, so
+    // that a close, finishClosing and folderTrees work also for a session whose old memory cannot be converted.
     private suspend fun keptLocked(session: String): Opened? {
         opened[session]?.let { return it }
         closing[session]?.let { return it }
         if (session !in SessionStore.sessions(context)) return null
-        val entry = opened(session, SessionStore.open(context, session))
+        val entry = opened(session, SessionStore.open(context, session), converted = false)
         if (entry.storage.closing()) closing[session] = entry else opened[session] = entry
         return entry
     }
 
-    private suspend fun opened(session: String, storage: SessionStore): Opened {
-        if (!storage.closing()) {
-            try {
-                convert(storage)
-            } catch (e: Throwable) {
-                // No instance stays open beside the registry's: the next use opens the file once again.
-                withContext(NonCancellable) { storage.release() }
-                throw e
-            }
-        }
+    // The one builder of a session's instance (plan 8E's amendment "8D as built", 3).
+    private fun opened(session: String, storage: SessionStore, converted: Boolean): Opened {
         val space = space(session, storage)
-        return Opened(storage, space, SessionFolder(session, storage, space.store, context.contentResolver, owner))
+        return Opened(storage, space, SessionFolder(session, storage, space.store, context.contentResolver, owner), converted)
     }
 
-    // Plan 8E: a session's old memory moves into its own store before its first use, as the owner's does at the start; a
-    // session that is closing is never used again, so it is not converted. A session whose old key cannot be read is not
-    // used: the hook's open fails and names the domain, and its file stays.
     private suspend fun convert(storage: SessionStore) {
         val report = MemoryConversion(RoomCustomizationRows(storage.customizations), System::currentTimeMillis).run()
+        report.failed.firstOrNull()?.let { throw IllegalStateException("the session's ${it.domain} could not be converted", it.cause) }
         check(report.unreadable.isEmpty()) { "the session's ${report.unreadable.joinToString(" and ")} cannot be read" }
     }
 

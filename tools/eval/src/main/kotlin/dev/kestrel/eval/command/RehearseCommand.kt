@@ -3,6 +3,7 @@ package dev.kestrel.eval.command
 import dev.kestrel.eval.device.DeviceChanged
 import dev.kestrel.eval.device.Refusal
 import dev.kestrel.eval.hook.HookAnswer
+import dev.kestrel.eval.run.EvaluationSession
 import dev.kestrel.eval.run.Markers
 import dev.kestrel.eval.run.Stopping
 import dev.kestrel.eval.task.Catalogue
@@ -17,7 +18,9 @@ import dev.kestrel.eval.task.Task
  * `rehearse --device <s>` (design D7 of sub-project 6): each task's setup, the end state that its rehearsal makes by adb
  * or by the script's own taps, its checks, which must pass, and its restores, and then the values that its steps
  * changed, compared with their values before; without Kestrel's task or a model, so it runs on the A71 too. A task whose
- * check needs Kestrel's task rehearses its setup and restore only. Prints one line per task:
+ * check needs Kestrel's task rehearses its setup and restore only. Every task rehearses in one evaluation session with
+ * no customizations, closed by its restores, whose hooks its steps use, so that a test alias of the memory goes into the
+ * session's store and never the owner's (plan 8E, review I1 of Task 11). Prints one line per task:
  * `rehearse=<task> result=<pass|fail|skipped> reason=<ok|setup-only|untestable|setup|check|restore|changed>`.
  */
 class RehearseCommand(private val environment: Environment, private val command: Command.Rehearse) {
@@ -30,19 +33,21 @@ class RehearseCommand(private val environment: Environment, private val command:
         val chosen = command.tasks?.let { names -> tasks.filter { it.name in names } } ?: tasks
         return session.guarded {
             session.prepare(chosen, live = false, scripts = emptyList())
+            val evaluation = session.evaluation(EvaluationSession.NONE)
             var failed = 0
             for (task in chosen) {
-                val (result, reason) = rehearse(session, task)
+                val (result, reason) = rehearse(session, evaluation, task)
                 if (result == "fail") failed++
                 session.console.line("rehearse=${task.name} result=$result reason=$reason")
             }
+            evaluation.end(rounds = false)
             if (failed > 0) 1 else 0
         }
     }
 
-    private fun rehearse(session: Session, task: Task): Pair<String, String> {
+    private fun rehearse(session: Session, evaluation: EvaluationSession, task: Task): Pair<String, String> {
         val scope = RunScope(
-            session.device, session.hooks, session.restores, environment.clock, session.console, session.config, session.work,
+            session.device, evaluation.hooks, session.restores, environment.clock, session.console, session.config, session.work,
             RunValues(Markers().next(emptyList())), session.conversations, session.accessibility,
         )
         val mark = session.restores.mark()

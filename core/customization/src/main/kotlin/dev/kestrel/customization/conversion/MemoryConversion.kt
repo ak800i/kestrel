@@ -25,6 +25,7 @@ import dev.kestrel.customization.store.RowCodec
 import dev.kestrel.customization.store.StoreWrite
 import dev.kestrel.customization.store.UsageIds
 import dev.kestrel.customization.store.UsageRow
+import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * The conversion of 1.1.0's memory in one context (spec 22.5.6; D45; plan 8E), one transaction per domain, each with its
@@ -46,28 +47,36 @@ class MemoryConversion(
     private val newId: () -> String = Ids::random,
     private val gate: WriteGate = WriteGate(),
 ) {
-    /** Converts each domain that is not converted yet and whose old state can be read. */
-    suspend fun run(): ConversionReport {
-        val outcomes = listOf(facts(), routeNotes())
-        return ConversionReport(
-            outcomes.filterIsInstance<Outcome.Done>().map { it.domain },
-            outcomes.filterIsInstance<Outcome.Unreadable>().map { it.domain },
-        )
+    /**
+     * Converts each domain that is not converted yet and whose old state can be read, and answers each domain's outcome:
+     * a domain whose transaction fails is [DomainOutcome.Failed] and changed nothing, and the next domain still runs.
+     */
+    suspend fun run(): ConversionReport = ConversionReport(listOf(attempt(Domains.FACTS, ::facts), attempt(Domains.ROUTE_NOTES, ::routeNotes)))
+
+    /**
+     * Marks every domain converted in a context that this build makes new, which holds no old memory (review M2 of Task
+     * 10): an evaluation session's. Its markers are a conversion's of nothing, and no old key is read.
+     */
+    suspend fun markNew() {
+        rows.converting { _, legacy ->
+            legacy.markConverted(factsConverted(facts = 0, aliases = 0))
+            legacy.markConverted(routeNotesConverted(notes = 0, lines = 0, merged = 0, waiting = 0, apps = 0, unusable = 0))
+        }
     }
 
-    private sealed interface Outcome {
-        class Done(val domain: ConvertedDomain) : Outcome
-
-        data object Skipped : Outcome
-
-        class Unreadable(val domain: String) : Outcome
+    private suspend fun attempt(domain: String, convert: suspend () -> DomainOutcome): DomainOutcome = try {
+        convert()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        DomainOutcome.Failed(domain, e)
     }
 
-    private suspend fun facts(): Outcome = rows.converting { tables, legacy ->
-        val markers = markers(legacy) ?: return@converting Outcome.Unreadable(Domains.FACTS)
-        if (markers.any { it.domain == Domains.FACTS }) return@converting Outcome.Skipped
+    private suspend fun facts(): DomainOutcome = rows.converting { tables, legacy ->
+        val markers = markers(legacy) ?: return@converting DomainOutcome.Unreadable(Domains.FACTS)
+        if (markers.any { it.domain == Domains.FACTS }) return@converting DomainOutcome.Earlier(Domains.FACTS)
         val facts = when (val read = legacy.facts()) {
-            LegacyRead.Unreadable -> return@converting Outcome.Unreadable(Domains.FACTS)
+            LegacyRead.Unreadable -> return@converting DomainOutcome.Unreadable(Domains.FACTS)
             LegacyRead.Absent -> emptyList()
             is LegacyRead.Value -> read.value
         }
@@ -76,20 +85,17 @@ class MemoryConversion(
             val stored = facts.map { StoredFact(it.key, it.value, if (it.kind == LegacyFactKind.ALIAS) FactWord.ALIAS else FactWord.FACT, it.created) }
             write.commit(null, free(write), FactsFormat.write(stored), Origin.Conversion(Domains.FACTS), Privacy.PRIVATE)
         }
-        val domain = ConvertedDomain(
-            Domains.FACTS,
-            mapOf(ConversionCounts.FACTS to facts.count { it.kind == LegacyFactKind.FACT }, ConversionCounts.ALIASES to facts.count { it.kind == LegacyFactKind.ALIAS }),
-        )
+        val domain = factsConverted(facts.count { it.kind == LegacyFactKind.FACT }, facts.count { it.kind == LegacyFactKind.ALIAS })
         legacy.deleteFacts()
         legacy.markConverted(domain)
-        Outcome.Done(domain)
+        DomainOutcome.Converted(domain)
     }
 
-    private suspend fun routeNotes(): Outcome = rows.converting { tables, legacy ->
-        val markers = markers(legacy) ?: return@converting Outcome.Unreadable(Domains.ROUTE_NOTES)
-        if (markers.any { it.domain == Domains.ROUTE_NOTES }) return@converting Outcome.Skipped
+    private suspend fun routeNotes(): DomainOutcome = rows.converting { tables, legacy ->
+        val markers = markers(legacy) ?: return@converting DomainOutcome.Unreadable(Domains.ROUTE_NOTES)
+        if (markers.any { it.domain == Domains.ROUTE_NOTES }) return@converting DomainOutcome.Earlier(Domains.ROUTE_NOTES)
         val byApp = when (val read = legacy.routeNotes()) {
-            LegacyRead.Unreadable -> return@converting Outcome.Unreadable(Domains.ROUTE_NOTES)
+            LegacyRead.Unreadable -> return@converting DomainOutcome.Unreadable(Domains.ROUTE_NOTES)
             LegacyRead.Absent -> emptyMap()
             is LegacyRead.Value -> read.value
         }
@@ -143,17 +149,23 @@ class MemoryConversion(
             val earlier = tables.usage(UsageIds.ROUTE_PROPOSALS)?.payload?.let(RowCodec::proposals)?.proposals.orEmpty()
             tables.putUsage(UsageRow(UsageIds.ROUTE_PROPOSALS, RowCodec.proposalsPayload(RowCodec.RouteProposals(earlier + waiting))))
         }
-        val domain = ConvertedDomain(
-            Domains.ROUTE_NOTES,
-            mapOf(
-                ConversionCounts.NOTES to notes, ConversionCounts.LINES to lines, ConversionCounts.MERGED to merged,
-                ConversionCounts.WAITING to waiting.size, ConversionCounts.APPS to apps, ConversionCounts.UNUSABLE to unusable,
-            ),
-        )
+        val domain = routeNotesConverted(notes, lines, merged, waiting.size, apps, unusable)
         legacy.deleteRouteNotes()
         legacy.markConverted(domain)
-        Outcome.Done(domain)
+        DomainOutcome.Converted(domain)
     }
+
+    // A domain's marker, by its fixed words: the one form of what a conversion read, also of a conversion of nothing.
+    private fun factsConverted(facts: Int, aliases: Int) =
+        ConvertedDomain(Domains.FACTS, mapOf(ConversionCounts.FACTS to facts, ConversionCounts.ALIASES to aliases))
+
+    private fun routeNotesConverted(notes: Int, lines: Int, merged: Int, waiting: Int, apps: Int, unusable: Int) = ConvertedDomain(
+        Domains.ROUTE_NOTES,
+        mapOf(
+            ConversionCounts.NOTES to notes, ConversionCounts.LINES to lines, ConversionCounts.MERGED to merged,
+            ConversionCounts.WAITING to waiting, ConversionCounts.APPS to apps, ConversionCounts.UNUSABLE to unusable,
+        ),
+    )
 
     // The markers, or null when they cannot be read: then no domain can tell whether it was converted, and none converts.
     private fun markers(legacy: LegacyMemory): List<ConvertedDomain>? = when (val read = legacy.converted()) {

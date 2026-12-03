@@ -11,6 +11,7 @@ BeforeAll {
     . "$PSScriptRoot\..\lib\DeviceGuard.ps1"
     . "$PSScriptRoot\..\lib\AutoCheck.ps1"
     . "$PSScriptRoot\..\lib\AgentChecks.ps1"
+    . "$PSScriptRoot\..\lib\Corpus.ps1"
     $tokens = $null
     $errors = $null
     $tree = [System.Management.Automation.Language.Parser]::ParseFile("$PSScriptRoot\..\a71-agent.ps1", [ref]$tokens, [ref]$errors)
@@ -38,7 +39,7 @@ BeforeAll {
     # Telegram's Saved Messages, reached from a new task without typing (fix-5c-final).
     $helpers += @('Start-AppNewTask', 'Open-TelegramSavedMessages')
     # kestrel-api37's window for the owner's items there, which it has only for them (review of the headless emulator, I1).
-    $helpers += @('Switch-EmulatorWindow', 'Invoke-EmulatorWindowItem', 'New-SittingStop', 'Test-SittingStop', 'Invoke-SpeechStep', 'Invoke-SpeechOn')
+    $helpers += @('Switch-EmulatorWindow', 'Invoke-EmulatorWindowItem', 'New-SittingStop', 'Test-SittingStop', 'Invoke-SpeechStep', 'Invoke-SpeechOn', 'Invoke-Hook')
     $functions = $tree.FindAll({
             param($node)
             $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -in $helpers
@@ -1283,6 +1284,30 @@ Describe 'The owner''s decisions for the sittings (fix-5c-owner)' {
         Mock Invoke-SpeechOn { throw 'no answer' } -ParameterFilter { $Serial -eq $A71 }
         { Invoke-SpeechStep } | Should -Throw 'no answer'
         @($mic) | Should -Be @('False', 'False')
+    }
+
+    It 'ends the speech checks without a call of agent-memory: they run in the owner''s context, whose memory no script writes (plan 8E)' {
+        $EmulatorSerial = 'emulator-5554'
+        $DryRun = $true
+        $generated = $TestDrive
+        $results = [System.Collections.Generic.List[string]]::new()
+        Mock Read-Corpus { [pscustomobject]@{ Id = 'k032'; Text = 'Kestrel, remember that the gate code is blue.' } }
+        Mock Start-Listening { }
+        Mock Get-AgentSpeechChecks { [pscustomobject]@{ Name = 'Kestrel''s phrase: remember'; Clip = 'k032' } }
+        Mock Invoke-Device { }
+        Mock Invoke-AgentSpeechCheck { [pscustomobject]@{ Passed = $true; Line = 'Kestrel''s phrase: remember: pass' } }
+        Mock Invoke-Hook { 'script=cleared' }
+        Mock Add-Result { $results.Add($Text) }
+        # From a file, so that the function has a $PSScriptRoot for its corpus paths, which Read-Corpus's mock ignores.
+        $file = Join-Path $TestDrive 'Invoke-SpeechOn.ps1'
+        Set-Content -LiteralPath $file -Value ($functions | Where-Object { $_.Name -eq 'Invoke-SpeechOn' }).Extent.Text
+        . $file
+
+        Invoke-SpeechOn $EmulatorSerial
+
+        Should -Invoke Invoke-Hook -Times 0 -Exactly -ParameterFilter { $Command -eq 'agent-memory' }
+        Should -Invoke Invoke-Hook -Times 1 -Exactly -ParameterFilter { $Command -eq 'agent-script' -and $With.Clear }
+        $results[-1] | Should -BeExactly 'kestrel-api37: 2 of 2 speech checks passed'
     }
 
     It 'records the test account that the owner signed in on kestrel-api37 in its window before the restart without one' {

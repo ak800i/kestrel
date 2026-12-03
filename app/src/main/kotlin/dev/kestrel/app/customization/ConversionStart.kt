@@ -8,13 +8,12 @@ import dev.kestrel.customization.conversion.MemoryConversion
 import dev.kestrel.customization.store.CustomizationRows
 import dev.kestrel.privacy.logs.ActivityEvent
 import dev.kestrel.privacy.logs.ActivityKind
-import kotlinx.coroutines.CancellationException
 
 /**
  * The conversion of a context's old memory before its first use (spec 22.5.6; plan 8E): the owner's at Kestrel's start,
- * before the conversation's restore, which takes no input before it. A conversion that fails changes nothing (each domain
- * is one transaction), is reported by its class, and the activity log says that Kestrel tries again at its next start;
- * the start goes on. What a conversion moved is noted by counts only.
+ * before the conversation's restore, which takes no input before it. Each domain is one transaction: what moved is noted
+ * by counts only, also when another domain failed (review M1 of Task 10); a domain that failed changed nothing, is
+ * reported by its class, and the activity log says that Kestrel tries again at its next start; the start goes on.
  */
 internal class ConversionStart(
     private val rows: CustomizationRows,
@@ -22,23 +21,23 @@ internal class ConversionStart(
     private val note: (ActivityEvent) -> Unit,
     private val report: (String, Throwable) -> Unit,
 ) {
-    suspend fun run(): ConversionReport = try {
-        MemoryConversion(rows, clock).run().also { done ->
-            sentence(done.converted)?.let { note(ActivityEvent(ActivityKind.NOTE, it)) }
-            done.unreadable.forEach { note(ActivityEvent(ActivityKind.ERROR, unreadable(it))) }
+    suspend fun run(): ConversionReport = MemoryConversion(rows, clock).run().also { done ->
+        sentence(done.converted)?.let { note(ActivityEvent(ActivityKind.NOTE, it)) }
+        done.unreadable.forEach { note(ActivityEvent(ActivityKind.ERROR, unreadable(it))) }
+        done.failed.forEach { failure ->
+            report("Converting the memory", failure.cause)
+            note(ActivityEvent(ActivityKind.ERROR, failed(failure.domain)))
         }
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        report("Converting the memory", e)
-        note(ActivityEvent(ActivityKind.ERROR, FAILED))
-        ConversionReport(emptyList(), emptyList())
     }
 
     override fun toString(): String = "ConversionStart"
 
     companion object {
-        const val FAILED = "Kestrel could not move its memory into its store of customizations; it tries again at its next start."
+        /** A domain whose transaction failed (plan 8E): it changed nothing, and Kestrel tries again at its next start. */
+        fun failed(domain: String): String = when (domain) {
+            Domains.FACTS -> "Kestrel could not move the facts and aliases saved before 1.2.0 into its store of customizations. It keeps them and tries again at its next start."
+            else -> "Kestrel could not move the route notes saved before 1.2.0 into its store of customizations. It keeps them and tries again at its next start."
+        }
 
         /** A domain whose old key Kestrel cannot read (plan 8E): it stays as it is, for a later start or version. */
         fun unreadable(domain: String): String = when (domain) {

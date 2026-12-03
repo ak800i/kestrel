@@ -171,6 +171,23 @@ Describe 'The agent''s speech checks' {
         Should -Invoke Invoke-Hook -Times 1 -Exactly -ParameterFilter { $Command -eq 'agent-task' -and $With.Tag -eq 'k9' }
     }
 
+    It 'cancels Kestrel''s own remember question when it is still open after the three "no", so that no later word answers it (plan 8E)' {
+        $check = Get-AgentSpeechChecks | Where-Object { $_.Name -eq 'Kestrel''s phrase: remember' }
+        Mock Invoke-Hook { 'phase=running asking=yes-no work=idle' } -ParameterFilter { $Command -eq 'agent-state' }
+        Mock Invoke-Hook { 'state=running' } -ParameterFilter { $Command -eq 'agent-task' }
+        Mock Invoke-Hook { 'mode=listening session=ready work=idle speaking=false' } -ParameterFilter { $Command -eq 'voice-state' }
+        Mock Invoke-Hook { 'sent heard' } -ParameterFilter { $Command -eq 'voice' }
+        Mock Invoke-Hook { 'answered' } -ParameterFilter { $Command -eq 'agent-answer' }
+        Mock Wait-AgentTask { [ordered]@{ state = 'done'; end = 'CANCELLED' } }
+        Mock Invoke-AutoCheck { [pscustomobject]@{ Context = (& $Before); Waited = (& $Wait 'k9' 60); Line = "$Name [piper]: check=pass" } }
+
+        Invoke-AgentSpeechCheck -Check $check -Clip ([pscustomobject]@{ Voice = 'piper'; Text = 'Kestrel, remember that the gate code is blue.'; Path = 'x.wav' }) -Play { } | Out-Null
+
+        Should -Invoke Invoke-Hook -Times 3 -Exactly -ParameterFilter { $Command -eq 'voice' -and $With.Text -eq 'no' }
+        Should -Invoke Invoke-Hook -Times 1 -Exactly -ParameterFilter { $Command -eq 'agent-answer' -and $With.Tag -eq 'k9' -and $With.Answer -eq 'cancel' }
+        Should -Invoke Invoke-Hook -Times 0 -Exactly -ParameterFilter { $Command -eq 'agent-memory' }
+    }
+
     It 'sends "no" after a phrase whose question must not stay open, and starts no task for it' {
         $check = Get-AgentSpeechChecks | Where-Object { $_.Name -eq 'Kestrel''s phrase: delete history' }
         Mock Install-AgentScript { }

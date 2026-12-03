@@ -253,6 +253,21 @@ class CommandsTest {
         assertTrue(fake.output.contains("not as before: app-op:SYSTEM_ALERT_WINDOW"))
     }
 
+    // Plan 8E (review I1 of Task 11): a rehearsal runs its steps in an evaluation session, so a test alias of the memory goes
+    // into the session's store, by the session's extra, and never the owner's; the session is closed afterwards.
+    @Test
+    fun aRehearsalPutsItsTestAliasIntoAnEvaluationSession() {
+        fake.adb.hook("AGENT_MEMORY") { extras -> if (extras["has"] == "true") "has=no" else "keys=1" }
+
+        fake.cli("rehearse", "--device", "emulator-5554", "--tasks", "stand-in-messenger-late")
+
+        val memory = fake.adb.hookCalls("AGENT_MEMORY")
+        assertTrue(memory.any { it["add"] == "true" })
+        assertEquals(setOf(FakeAdb.EVALUATION_SESSION), memory.map { it["session"] }.toSet())
+        assertEquals(listOf(mapOf("do" to "open", "fixture" to "none")), fake.adb.hookCalls("CUSTOMIZATION_EVAL").filter { it["do"] == "open" })
+        assertTrue(fake.adb.hookCalls("CUSTOMIZATION_EVAL").any { it == mapOf("do" to "close", "session" to FakeAdb.EVALUATION_SESSION) })
+    }
+
     @Test
     fun aRehearsalComparesAValueThatTwoStepsReadWithItsValueBeforeTheFirstStep() {
         val contacts = mutableListOf<Int>()

@@ -164,7 +164,9 @@ function Send-OwnTaskAnswer([string]$Tag, [string]$Text, [double]$Seconds = 30) 
 # check first opens the fixture, installs its script and starts its task by text, and waits until the task asks
 # ($Check.Asking); a task check installs its script before the clip. Afterwards it ends the check's task when it still
 # runs, the answer check's or the task check's own, and sends the phrase's $Then, for "remember" only after Kestrel has
-# asked its question. Returns Invoke-AutoCheck's result, whose Line goes into the results.
+# asked its question; a remember question that is still open after that is cancelled, so that no later word can answer
+# it and nothing is written into the owner's memory, which no script writes or cleans up (plan 8E). Returns
+# Invoke-AutoCheck's result, whose Line goes into the results.
 function Invoke-AgentSpeechCheck($Check, $Clip, [scriptblock]$Play) {
     $setup = @{ Tag = ''; Phrase = '' }
     $before = {
@@ -203,7 +205,10 @@ function Invoke-AgentSpeechCheck($Check, $Clip, [scriptblock]$Play) {
         Invoke-AutoCheck -Name $Check.Name -Text '' -Clip $Clip -Play $Play -Before $before -Wait $wait -WaitSeconds 60 -Verify $verify
     } finally {
         if ($setup.Tag) { Stop-SpeechTask $setup.Tag }
-        if ($Check.Then -and $Check.Read -eq 'remember' -and $setup.Phrase) { Send-OwnTaskAnswer -Tag $setup.Phrase -Text $Check.Then }
+        if ($Check.Then -and $Check.Read -eq 'remember' -and $setup.Phrase) {
+            Send-OwnTaskAnswer -Tag $setup.Phrase -Text $Check.Then
+            Stop-SpeechTask $setup.Phrase
+        }
         elseif ($Check.Then) { Invoke-Hook voice @{ Send = 'heard'; Text = $Check.Then; Tag = (New-CheckTag) } | Out-Null }
     }
 }

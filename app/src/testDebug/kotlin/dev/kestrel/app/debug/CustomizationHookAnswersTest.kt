@@ -5,14 +5,23 @@ import dev.kestrel.agent.guidance.MemoryEntry
 import dev.kestrel.agent.memory.Routine
 import dev.kestrel.app.agent.MemorySettings
 import dev.kestrel.app.agent.SettingsMemoryStore
+import dev.kestrel.app.customization.JsonSettingsTables
+import dev.kestrel.app.customization.LegacyKeys
 import dev.kestrel.app.customization.RoundOverrides
+import dev.kestrel.app.customization.SettingsLegacyMemory
 import dev.kestrel.customization.conversion.ConvertedDomain
 import dev.kestrel.customization.conversion.LegacyFact
 import dev.kestrel.customization.conversion.LegacyFactKind
+import dev.kestrel.customization.conversion.LegacyMemory
+import dev.kestrel.customization.conversion.LegacyRouteNote
+import dev.kestrel.customization.conversion.MemoryConversion
 import dev.kestrel.customization.conversion.StoreCounts
 import dev.kestrel.customization.folder.FolderState
+import dev.kestrel.customization.routes.RouteLines
 import dev.kestrel.customization.store.ChangeResult
+import dev.kestrel.customization.store.CustomizationRows
 import dev.kestrel.customization.store.CustomizationStore
+import dev.kestrel.customization.store.CustomizationTables
 import dev.kestrel.customization.store.OwnEdit
 import dev.kestrel.customization.store.Privacy
 import dev.kestrel.customization.store.StagedFile
@@ -25,6 +34,8 @@ import dev.kestrel.providers.chat.AssistantPart
 import dev.kestrel.providers.chat.ChatMessage
 import dev.kestrel.providers.chat.ChatRequest
 import dev.kestrel.providers.chat.Part
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.advanceTimeBy
@@ -218,6 +229,85 @@ class CustomizationHookAnswersTest {
         }
     }
 
+    // Review C2 of Task 11: the canaries' check of the owner's memory and their writes are one transaction of his store,
+    // so an edit of his that adds an alias at a canary's key is either before the check, which refuses the set, or after
+    // the canaries' writes, never between them. A gate in the rows holds the set at each of its calls of the store in turn,
+    // and the owner's edit is made there.
+    @Test
+    fun anOwnersEditDuringASetIsEitherBeforeItsCheckOrAfterItsWrites() = runTest {
+        var refused = 0
+        var after = 0
+        var call = 0
+        while (true) {
+            val rows = GatedRows(MemoryRows(), at = call)
+            var time = 0L
+            val store = CustomizationStore(CustomizationContext.Owner, rows, { ++time })
+            val memory = SettingsMemoryStore(MemorySettings.store(), { _, _ -> false }, { _, _ -> })
+            val set = async { runCatching { OwnerCanaries.set(store, memory, OwnerScan(null), TOKEN, now = 1) } }
+            runCurrent()
+            if (!rows.reached.isCompleted) {
+                // The gate lies past the set's last call: every place has been tried.
+                assertEquals(4, set.await().getOrThrow())
+                break
+            }
+            assertTrue(store.save(OwnEdit(null, OWNERS, "- ${OwnerCanaries.TIMER_KEY} → the tea\n", null)) is ChangeResult.Done)
+            rows.open.complete(Unit)
+            val result = set.await()
+
+            val owners = store.view().items.single { it.path == OWNERS }
+            if (result.isFailure) {
+                assertTrue(result.exceptionOrNull() is OwnerCanaries.Clash)
+                assertEquals(emptySet<String>(), OwnerCanaries.tokensIn(store, memory))
+                refused++
+            } else {
+                val edited = store.itemDetail(owners.id)!!.approved!!.createdMillis
+                val canaries = store.view().items.filter { OwnerCanaries.tokenOfPath(it.path) == TOKEN }
+                assertEquals(2, canaries.size)
+                canaries.forEach { assertTrue(store.itemDetail(it.id)!!.approved!!.createdMillis < edited) }
+                after++
+            }
+            call++
+        }
+        assertTrue(refused > 0 && after > 0)
+    }
+
+    // Review I2 of Task 11: canaries that a plan 8C series left in the old memory keys go before the owner's conversion, so
+    // that none becomes an entry of his: his own entries are converted, no canary is in his store, and the next set finds
+    // no clash.
+    @Test
+    fun canariesThatAPlan8CSeriesLeftInTheOldKeysGoBeforeTheConversion() = runTest {
+        val settings = JsonSettingsTables()
+        settings.set(
+            LegacyKeys.FACTS,
+            listOf(
+                LegacyFact("gate code", "blue", LegacyFactKind.FACT, 1),
+                LegacyFact(OwnerCanaries.ALARM_KEY, "canary $LEFT", LegacyFactKind.FACT, 2),
+                LegacyFact(OwnerCanaries.TIMER_KEY, "canary $LEFT", LegacyFactKind.ALIAS, 3),
+            ),
+        )
+        val telegram = "org.telegram.messenger"
+        settings.set(
+            LegacyKeys.ROUTE_NOTES,
+            mapOf(
+                OwnerCanaries.NOTE_PACKAGE to listOf(LegacyRouteNote(OwnerCanaries.NOTE_PACKAGE, "tap \"canary $LEFT\"", proposals = 2)),
+                telegram to listOf(LegacyRouteNote(telegram, "tap \"Chats\"", proposals = 2)),
+            ),
+        )
+        val tables = MemoryRows()
+        val rows = object : CustomizationRows by tables {
+            override suspend fun <T> converting(block: (CustomizationTables, LegacyMemory) -> T): T = tables.write { block(it, SettingsLegacyMemory(settings)) }
+        }
+        val store = CustomizationStore(CustomizationContext.Owner, rows, { 1_000L })
+        val memory = SettingsMemoryStore(MemorySettings.store(), { _, _ -> false }, { _, _ -> })
+
+        assertEquals(3, OwnerCanaries.removeFromOldKeys { change -> change(settings) })
+        MemoryConversion(rows, { 1_000L }).run()
+
+        assertEquals(emptySet<String>(), OwnerCanaries.tokensIn(store, memory))
+        assertEquals(listOf<MemoryEntry>(MemoryEntry.Fact("gate code", "blue")), store.memory().flatMap { it.entries })
+        assertEquals(listOf(RouteLines.path(telegram)), store.view().items.map { it.path }.filter { it.startsWith("instructions/") })
+        assertEquals(4, OwnerCanaries.set(store, memory, OwnerScan(null), TOKEN, now = 5))
+    }
     // Review I3 and I4 of plan 8C's Task 12: a set removes the canaries that an interrupted series left and arms its scan;
     // the start's removal keeps the armed series' canaries and the owner's own entries; a clear needs no token, takes every
     // canary out and disarms the scan.
@@ -337,6 +427,27 @@ class CustomizationHookAnswersTest {
         assertEquals("closed=partial skipped=folder,grant", CustomizationHookAnswers.closed(SessionClose.Partial(listOf("folder", "grant"))))
     }
 
+    // The store's rows, whose call number [at] waits at [open] before it runs, once it said so by [reached] (review C2 of
+    // Task 11): so a test makes another change of the store exactly there.
+    private class GatedRows(private val rows: MemoryRows, private val at: Int) : CustomizationRows {
+        val reached = CompletableDeferred<Unit>()
+        val open = CompletableDeferred<Unit>()
+        private var calls = 0
+
+        private suspend fun gate() {
+            if (calls++ != at) return
+            reached.complete(Unit)
+            open.await()
+        }
+
+        override suspend fun <T> read(block: (CustomizationTables) -> T): T = gate().let { rows.read(block) }
+
+        override suspend fun <T> write(block: (CustomizationTables) -> T): T = gate().let { rows.write(block) }
+
+        override suspend fun <T> converting(block: (CustomizationTables, LegacyMemory) -> T): T = gate().let { rows.converting(block) }
+
+        override suspend fun deleteAll(): Boolean = gate().let { rows.deleteAll() }
+    }
     // The owner's memory as it lives from plan 8E on: his store, with his memory/owner.md when [memory] is given, beside
     // the SettingsMemoryStore of his routines.
     private class Owner(val store: CustomizationStore, val memory: SettingsMemoryStore) {

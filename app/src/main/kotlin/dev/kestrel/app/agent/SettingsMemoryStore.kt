@@ -123,9 +123,11 @@ internal class SettingsMemoryStore(
      * change of the memory runs between its read and its writes (review I3 of plan 8C's Task 12): [update] gets them as
      * they are and returns them as they should be, with a result. Only the parts that changed are written; when [update]
      * throws, nothing changes. The parts are written as [update] gives them, so it keeps the store's rules itself: one
-     * fact per key and one routine per name by [sameKey], and at most [MAX_NOTES] notes per app.
+     * fact per key and one routine per name by [sameKey], and at most [MAX_NOTES] notes per app. [update] may suspend, so
+     * that the debug canaries run their store's transaction inside it (review C2 of plan 8E's Task 11); it must never call
+     * this store again, whose lock it holds.
      */
-    suspend fun <T> changeEntries(update: (MemoryEntries) -> Pair<MemoryEntries, T>): T = writes.withLock {
+    suspend fun <T> changeEntries(update: suspend (MemoryEntries) -> Pair<MemoryEntries, T>): T = writes.withLock {
         val now = readEntries()
         val (next, result) = update(now)
         if (next.facts != now.facts) settings.set(SettingKeys.MEMORY_FACTS, next.facts)

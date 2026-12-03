@@ -230,6 +230,9 @@ class AppGraphTest {
     // Plan 8E: the start converted the owner's memory before the restore: both domains are marked, and no old key is left.
     @Test
     fun theStartConvertedTheOwnersMemory() = runBlocking {
+        // KestrelApplication's start runs the conversion and then the restore in one coroutine, so once the restore has
+        // run the conversion has ended; without this wait the test would race the start (review I2 of Task 10).
+        graph.conversations.awaitRestored()
         // Strict reads, which never repair: a marker or a key that fails its check is reported, never deleted by this check.
         val markers = graph.settings.read(SettingKeys.CUSTOMIZATION_CONVERTED)
         assertTrue(markers is StoredSetting.Value)

@@ -155,6 +155,7 @@ import dev.kestrel.privacy.network.NetworkLogWriter
 import dev.kestrel.privacy.network.NetworkPolicy
 import dev.kestrel.privacy.network.TaskTag
 import dev.kestrel.privacy.settings.SettingKey
+import dev.kestrel.privacy.settings.SettingsTables
 import dev.kestrel.providers.chat.CacheFields
 import dev.kestrel.providers.catalog.Catalog
 import dev.kestrel.providers.catalog.CatalogLoader
@@ -565,6 +566,12 @@ class AppGraph(context: Context) {
     internal suspend fun convertMemory() {
         ConversionStart(RoomCustomizationRows(store.customizations), System::currentTimeMillis, { logs.post(it, scope) }, reportFailure).run()
     }
+
+    /**
+     * One transaction of the owner's settings, strict, as the conversion's (plan 8E): the debug build's removal of plan
+     * 8C's canaries from the old memory keys before [convertMemory] (review I2 of Task 11).
+     */
+    internal suspend fun <T> ownerSettingsTransaction(block: (SettingsTables) -> T): T = store.customizations.writeWithSettings { _, settings -> block(settings) }
 
     /**
      * The share's zips in Kestrel's cache (spec 22.3.8), which the Customizations screen writes; each goes when its share

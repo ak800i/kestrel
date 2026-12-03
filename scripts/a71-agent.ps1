@@ -1520,8 +1520,10 @@ function Measure-Gain([string]$Device) {
 function Get-StandInText([string]$Text) { if ($Text -match '^\w+\.$') { $Text.TrimEnd('.') } else { $Text } }
 
 # The speech checks of one device (scripts\lib\AgentChecks.ps1) in both voices, with Kestrel on its own microphone and
-# :testapp in front; a dry run plays each clip's text into Kestrel's stand-in microphone instead. The fact "gate code"
-# is removed again afterwards, and the scripted model too.
+# :testapp in front; a dry run plays each clip's text into Kestrel's stand-in microphone instead. The scripted model is
+# removed again afterwards. The checks run in the owner's context, whose memory no script writes (plan 8E): the remember
+# check declines Kestrel's question, and ends it when it stays open (Invoke-AgentSpeechCheck), so nothing is written and
+# nothing is removed afterwards.
 function Invoke-SpeechOn([string]$Serial) {
     $texts = @{}
     foreach ($row in @(Read-Corpus -Path (Join-Path $PSScriptRoot '..\corpus\commands.txt')) + @(Read-Corpus -Path (Join-Path $PSScriptRoot '..\corpus\checks.txt'))) { $texts[$row.Id] = $row.Text }
@@ -1560,8 +1562,7 @@ function Invoke-SpeechOn([string]$Serial) {
         }
     } finally {
         Invoke-Hook agent-script @{ Clear = $true } | Out-Null
-        $keys = (ConvertFrom-HookPairs (Invoke-Hook agent-memory @{ Remove = $true; Key = 'gate code' }))['keys']
-        Add-Result speech "$(Get-DeviceName $Serial): $passed of $run speech checks passed; the fact 'gate code' removed, $keys keys left in memory"
+        Add-Result speech "$(Get-DeviceName $Serial): $passed of $run speech checks passed"
     }
 }
 

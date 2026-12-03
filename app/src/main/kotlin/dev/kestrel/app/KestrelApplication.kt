@@ -27,9 +27,11 @@ open class KestrelApplication : Application() {
         graph.previousExit.launchEach(
             graph.scope,
             { exit -> graph.unboundServiceCheck.afterStart(exit) },
-            // Spec 22.5.6 (plan 8E): the old memory moves into the store before the restore, so before any input.
+            // Spec 22.5.6 (plan 8E): the old memory moves into the store before the restore, so before any input, and only
+            // after the step that must precede it ([beforeConversion]); a conversion that may not run now waits for the
+            // next start, and the restore still runs.
             { exit ->
-                graph.convertMemory()
+                if (beforeConversion(graph)) graph.convertMemory()
                 graph.conversations.restore(processEndOf(exit))
             },
         )
@@ -53,4 +55,11 @@ open class KestrelApplication : Application() {
      * (`DebugKestrelApplication`); a release build installs nothing.
      */
     protected open fun graphBuilt(graph: AppGraph) = Unit
+
+    /**
+     * Runs at every start right before the owner's old memory is converted (plan 8E), and answers whether the conversion
+     * may run now. The debug builds' application takes plan 8C's owner canaries out of the old keys here, so that none is
+     * converted into the owner's store (review I2 of Task 11); a release build has no canaries, and converts at once.
+     */
+    protected open suspend fun beforeConversion(graph: AppGraph): Boolean = true
 }

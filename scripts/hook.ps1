@@ -296,10 +296,10 @@
 #                                           "Mark untrusted text" or puts it back to its default, and the answer ends
 #                                           with datamarking=on|off (what rounds use) and
 #                                           datamarkingChoice=on|off|default (plan 6C)
-#   agent-memory -Add -Key k -Text value | -Remove -Key k | -Has -Key k
-#                                           adds or removes a test alias, and answers the count of facts and the key;
-#                                           -Has answers has=yes or has=no: whether a fact with the key exists, never its
-#                                           value (sub-project 6: :tools:eval never touches a fact of the owner's)
+#   agent-memory -Session <id> -Add -Key k -Text value | -Session <id> -Remove -Key k | -Session <id> -Has -Key k
+#                                           adds or removes a test alias in the evaluation session's memory, and answers
+#                                           the count of keys and the key; -Has answers has=yes or has=no: whether an entry
+#                                           with the key exists, never its value; never the owner's memory (plan 8E)
 #   agent-data -Tool list_sms|list_calls|find_media|list_notifications [-Text argument]
 #                                           runs one data tool and answers its result's kind and number of items
 #   selfchat-check                          whether test mode's recogniser takes the chat on the screen for a self-chat
@@ -439,7 +439,7 @@
 #                                           given back after; answers reserved=yes|no
 #   folder-spike -Do seed|pick|pick-state|check|state|release|collide|metadata|listed|relation|ids|forget|grants|reserve|unreserve [-Label a|b|c] [-Text <Documents/KestrelS11-...>] [-ReadOnly] [-Parent a -Child b]
 #                                           spike S11 (plan 8D): facts by fixed words, never a path
-#   agent-memory takes -Session: the session's memory, never the owner's
+#   agent-memory needs -Session: the session's memory, never the owner's
 #   conversation-control -Do decisions-check
 #                                           each call that the safety check decided in the hooks' latest conversation,
 #                                           by fixed words only: decisions=<tool>:<category>:<decision>:<answer>:<rule>,...|none
@@ -585,6 +585,7 @@ if ($PSBoundParameters.ContainsKey('Threshold') -and $Threshold -lt 0) {
 if ($Command -eq 'voice-expect' -and -not $Tag) { throw 'voice-expect needs -Tag; give each expectation a new tag.' }
 if ($Template -and -not $Tag) { throw 'screen-has -Template needs -Tag; give the transcript a new tag.' }
 if ($Has -and -not $Key) { throw 'agent-memory -Has needs -Key; give the key to look for.' }
+if ($Command -eq 'agent-memory' -and -not $Session) { throw 'agent-memory needs -Session: it writes and reads only an evaluation session''s memory, never the owner''s.' }
 # -Do names the action of conversation-control or of goal-control; each takes only its own.
 if ($Command -eq 'conversation-control' -and $Do -notin @('new', 'expire', 'expire-typed', 'limits', 'limits-check', 'restore-check', 'transcript-check', 'decisions-check', 'delete-typed')) {
     throw 'conversation-control needs -Do new, expire, expire-typed, limits, limits-check, restore-check, transcript-check, decisions-check or delete-typed.'

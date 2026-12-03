@@ -54,6 +54,27 @@ class ConversionStartTest {
         assertEquals(listOf(LegacyFact("a", "b")), rows.legacyFacts)
     }
 
+    // Review M1 of Task 10: when the facts move and the route notes fail, the log keeps the facts' counts and names the
+    // route notes' failure, which is reported by its class.
+    @Test
+    fun aDomainThatFailsIsNotedBesideTheCountsOfWhatMoved() = runTest {
+        rows.legacyFacts = listOf(LegacyFact("gate", "blue", LegacyFactKind.FACT, 2))
+        rows.legacyNotes = mapOf("org.telegram.messenger" to listOf(LegacyRouteNote("org.telegram.messenger", "tap \"Chats\"", proposals = 2)))
+        rows.interrupt = { step -> if (step == "deleteRouteNotes") throw IllegalStateException("the disk is full") }
+
+        start.run()
+
+        assertEquals(
+            listOf(
+                ActivityEvent(ActivityKind.NOTE, "Kestrel moved its memory into its store of customizations: 1 fact."),
+                ActivityEvent(ActivityKind.ERROR, ConversionStart.failed("route-notes")),
+            ),
+            notes,
+        )
+        assertEquals(listOf("Converting the memory"), failures)
+        assertNull(rows.legacyFacts)
+    }
+
     // Spec 22.5.6: a failed conversion changes nothing, is reported, and is tried again at the next start; the start goes on.
     @Test
     fun aFailedConversionIsReportedAndTriedAgainAtTheNextStart() = runTest {
@@ -61,8 +82,8 @@ class ConversionStartTest {
         rows.interrupt = { throw IllegalStateException("the disk is full") }
 
         assertEquals(emptyList<Any>(), start.run().converted)
-        assertEquals(listOf("Converting the memory"), failures)
-        assertEquals(ConversionStart.FAILED, notes.single().text)
+        assertEquals(listOf("Converting the memory", "Converting the memory"), failures)
+        assertEquals(listOf(ConversionStart.failed("facts"), ConversionStart.failed("route-notes")), notes.map { it.text })
         assertEquals(listOf(LegacyFact("a", "b")), rows.legacyFacts)
 
         rows.interrupt = null

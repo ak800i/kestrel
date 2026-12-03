@@ -31,10 +31,12 @@ import dev.kestrel.customization.conversion.LegacyFact
 import dev.kestrel.customization.conversion.LegacyFactKind
 import dev.kestrel.privacy.SessionStore
 import dev.kestrel.privacy.crypto.KeystoreKeys
+import dev.kestrel.privacy.settings.SettingKey
 import dev.kestrel.privacy.settings.StoredSetting
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.builtins.serializer
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -114,6 +116,9 @@ class EvaluationSessionsTest {
             // The old keys, as an 8C or 8D build's session holds them, written into the session's own settings, and its
             // markers as such a build left them (none).
             val settings = requireNotNull(first.settings(id))
+            // Review M2 of Task 10: a new session is only marked as converted, both domains, with nothing read.
+            val created = settings.read(SettingKeys.CUSTOMIZATION_CONVERTED)
+            assertEquals(setOf("facts", "route-notes"), (created as StoredSetting.Value).value.map { it.domain }.toSet())
             settings.set(LegacyKeys.FACTS, listOf(LegacyFact("gate", "blue", LegacyFactKind.FACT, 1)))
             settings.set(SettingKeys.CUSTOMIZATION_CONVERTED, emptyList())
             assertTrue(settings.read(LegacyKeys.FACTS) is StoredSetting.Value)
@@ -126,6 +131,35 @@ class EvaluationSessionsTest {
 
             assertEquals(listOf<MemoryEntry>(MemoryEntry.Fact("gate", "blue")), reopened.store.memory().single().entries)
             assertEquals(StoredSetting.Absent, requireNotNull(restarted.settings(id)).read(LegacyKeys.FACTS))
+        } finally {
+            holder.close(id)
+        }
+    }
+
+    // Review I1 of Task 10: a session whose old facts cannot be read refuses its use, while the reads that only keep its
+    // storage (the sessions' folders that the owner's pick stays apart from, and its close) convert nothing: the close
+    // still ends it.
+    @Test
+    fun aSessionWhoseOldFactsCannotBeReadRefusesItsUseAndStillCloses() = runBlocking {
+        val owner = EvaluationSessions.of(graph).owner
+        val first = EvaluationSessions(context, owner, graph::report)
+        val id = first.create(RoundOverrides.NONE)
+        var holder = first
+        try {
+            // The old facts' key holds a value that is no list of facts, as a damaged row is, and the markers say that no
+            // domain was converted, as an 8C or 8D build left them.
+            val settings = requireNotNull(first.settings(id))
+            settings.set(SettingKey(LegacyKeys.FACTS.name, String.serializer(), ""), "not a list of facts")
+            settings.set(SettingKeys.CUSTOMIZATION_CONVERTED, emptyList())
+            assertTrue(settings.read(LegacyKeys.FACTS) is StoredSetting.Unreadable)
+
+            first.release()
+            val restarted = EvaluationSessions(context, owner, graph::report).also { holder = it }
+
+            restarted.folderTrees()
+            assertThrows(IllegalStateException::class.java) { runBlocking { restarted.open(id) } }
+            assertEquals(SessionClose.Closed, restarted.close(id))
+            assertFalse(id in SessionStore.sessions(context))
         } finally {
             holder.close(id)
         }

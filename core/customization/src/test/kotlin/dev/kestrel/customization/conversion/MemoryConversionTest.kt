@@ -207,13 +207,17 @@ class MemoryConversionTest {
         assertEquals(setOf(Domains.FACTS, Domains.ROUTE_NOTES), rows.converted.map { it.domain }.toSet())
     }
 
-    // Spec 22.5.6: a process ended inside the conversion leaves the old state, and the next start converts.
+    // Spec 22.5.6: a conversion that fails inside its transaction leaves the old state, is reported as the domain's
+    // failure, and the next start converts.
     @Test
     fun aConversionCutShortLeavesTheOldStateAndTheNextStartConverts() = runTest {
         rows.legacyFacts = listOf(LegacyFact("a", "b"))
         rows.interrupt = { step -> if (step == "markConverted") throw IllegalStateException("the process ended") }
 
-        assertTrue(runCatching { conversion.run() }.isFailure)
+        val report = conversion.run()
+
+        assertEquals(listOf(Domains.FACTS, Domains.ROUTE_NOTES), report.failed.map { it.domain })
+        assertTrue(report.failed.all { it.cause is IllegalStateException })
         assertEquals(listOf(LegacyFact("a", "b")), rows.legacyFacts)
         assertEquals(0, rows.size)
         assertEquals(emptyList<ConvertedDomain>(), rows.converted)
@@ -223,18 +227,37 @@ class MemoryConversionTest {
         assertEquals(listOf<MemoryEntry>(MemoryEntry.Fact("a", "b")), store.memory().single().entries)
     }
 
-    // Spec 22.5.6: each domain is one transaction: a failure of the route notes keeps the facts' conversion.
+    // Spec 22.5.6: each domain is one transaction: a failure of the route notes keeps the facts' conversion, and the report
+    // gives each domain's outcome, the facts' counts beside the route notes' failure (review M1 of Task 10).
     @Test
     fun eachDomainIsATransactionOfItsOwn() = runTest {
         rows.legacyFacts = listOf(LegacyFact("a", "b"))
         rows.legacyNotes = mapOf(telegram to listOf(note("tap \"Chats\"", 2)))
         rows.interrupt = { step -> if (step == "deleteRouteNotes") throw IllegalStateException("the process ended") }
 
-        assertTrue(runCatching { conversion.run() }.isFailure)
+        val report = conversion.run()
 
+        assertEquals(listOf(ConvertedDomain(Domains.FACTS, mapOf("facts" to 1, "aliases" to 0))), report.converted)
+        assertEquals(listOf(Domains.ROUTE_NOTES), report.failed.map { it.domain })
+        assertEquals(listOf(Domains.FACTS, Domains.ROUTE_NOTES), report.outcomes.map { it.domain })
         assertEquals(listOf(Domains.FACTS), rows.converted.map { it.domain })
         assertNull(rows.legacyFacts)
         assertEquals(1, rows.legacyNotes!!.size)
+    }
+
+    // Review M2 of Task 10: a context that this build makes new is marked as converted, with the counts of a conversion of
+    // nothing, and no old key is read; a run afterwards finds both domains converted earlier.
+    @Test
+    fun aNewContextIsMarkedAsAConversionOfNothing() = runTest {
+        val empty = MemoryRows().also { MemoryConversion(it, { 1_000L }).run() }
+        rows.legacyUnreadable = setOf(Domains.FACTS, Domains.ROUTE_NOTES)
+
+        conversion.markNew()
+
+        assertEquals(empty.converted, rows.converted)
+        assertEquals(0, rows.size)
+        val report = conversion.run()
+        assertEquals(listOf(DomainOutcome.Earlier(Domains.FACTS), DomainOutcome.Earlier(Domains.ROUTE_NOTES)), report.outcomes)
     }
 
     // Spec 22.5.6 and 22.3.8: "Delete all customizations" followed by restarts brings nothing back.

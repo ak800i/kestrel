@@ -107,6 +107,21 @@ Describe 'hook.ps1' {
         $output | Should -BeLike '*agent-memory -Has needs -Key; give the key to look for.*'
     }
 
+    It 'refuses agent-memory without -Session before it reaches a device, and calls it with the session''s extra (plan 8E)' {
+        $hook = Join-Path $PSScriptRoot '..\hook.ps1'
+        $ErrorActionPreference = 'Continue'
+        $hookCall = 'content call --uri content://dev.kestrel.hooks --method '
+
+        $owner = (& pwsh -NoProfile -File $hook -Serial no-such-device agent-memory -Remove -Key 'gate code' -PrintCall 2>&1) -join "`n"
+        $ownerExit = $LASTEXITCODE
+        $session = (& pwsh -NoProfile -File $hook -Serial no-such-device agent-memory -Session 0123456789abcdef -Remove -Key 'gate code' -PrintCall 2>&1) -join "`n"
+
+        $ownerExit | Should -Not -Be 0
+        $owner | Should -BeLike '*agent-memory needs -Session: it writes and reads only an evaluation session''s memory, never the owner''s.*'
+        $owner | Should -Not -BeLike '*content call*'
+        $session | Should -BeLike "${hookCall}AGENT_MEMORY *--extra 'session:s:0123456789abcdef'*"
+    }
+
     It 'accepts network-allowlist and agent-task -Digits, passes every argument check and prints the content call' {
         $hook = Join-Path $PSScriptRoot '..\hook.ps1'
         $ErrorActionPreference = 'Continue'

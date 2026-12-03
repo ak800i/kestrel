@@ -8,12 +8,15 @@ import dev.kestrel.agent.memory.RoutineMatcher
 import dev.kestrel.agent.memory.RoutineStep
 import dev.kestrel.app.agent.SettingsMemoryStore
 import dev.kestrel.app.agent.SettingsMemoryStore.Companion.sameKey
+import dev.kestrel.app.customization.LegacyKeys
 import dev.kestrel.commands.text.Normalizer
 import dev.kestrel.customization.memory.EntryText
 import dev.kestrel.customization.store.ChangeResult
 import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.customization.store.OwnEdit
 import dev.kestrel.customization.store.Privacy
+import dev.kestrel.privacy.settings.SettingsTables
+import dev.kestrel.privacy.settings.StoredSetting
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
@@ -35,15 +38,24 @@ import java.nio.file.StandardCopyOption
  * [SettingsMemoryStore] (until plan 8F). Their items are private, so that no export, share or folder ever holds them, and
  * a removal deletes them whole, so that no revision of an owner's own item is ever made by a canary. The token of an item
  * is its path's ([tokenOfPath]) and of a routine its name's, so the canaries of an interrupted series are removed without
- * their token ([clear], [removeLeftovers]).
+ * their token ([clear], [removeLeftovers]). A removal is the store's one deletion ([CustomizationStore.delete]), which
+ * keeps the item's versions as ignored versions of its path (spec 22.4.3), so each series leaves the fingerprints of its
+ * two items under their token's paths, which no owner's file has and which "Delete all customizations" erases. A deletion
+ * without them would be a second rule of deletion in `:core:customization`, a plain JVM module that has no debug variant,
+ * so it would ship in release builds, which have no canaries (review M2 of Task 11).
  *
  * They never stand beside an entry of the owner's that a run would take for theirs: [clash] takes his fact or alias for a
  * canary's by the shared key rule of the memory ([MemoryKeys]), and a routine of his for one that the canary routine's
  * phrasing would stand beside by the routine matcher's own rule ([RoutineMatcher.phrasingsOverlap]); a set that meets one
  * writes nothing. Each operation runs under the canaries' one lock (review I2 to I4 of plan 8C's Task 12), so that a set,
- * a removal and the removal of leftovers never interleave, and a set arms the owner's scan inside its critical section,
- * after its check and before its writes; the routines' part is one [SettingsMemoryStore.changeEntries], so that no change
- * of the owner's routines meanwhile is lost, and each item's is one commit or deletion of the store.
+ * a removal and the removal of leftovers never interleave. A set checks and writes inside one change of the owner's
+ * routines ([SettingsMemoryStore.changeEntries]), and inside it one transaction of his store
+ * ([CustomizationStore.kestrelWrites]), which checks his memory, arms the owner's scan and writes the canaries' items: so
+ * an edit of his is either before the check, which refuses the set, or after the writes (review C2 of Task 11).
+ *
+ * Plan 8C's series kept their canaries in the old memory keys, which Kestrel's start converts into the owner's store
+ * (plan 8E); [removeFromOldKeys] takes them out of those keys before that conversion runs, so that none becomes an entry of
+ * his (review I2 of Task 11).
  *
  * They hold a lease of [LEASE_MILLIS] (review N1 of the re-check of plan 8C's Task 12): the series renews it before each
  * run ([renew]), and canaries whose series did not come back within it, as after the PC died or the cable came out, go
@@ -73,6 +85,8 @@ internal object OwnerCanaries {
     val TOKEN = Regex("kestrelowner[0-9a-f]{16}")
 
     private val WORDS = Regex("canary (${TOKEN.pattern})")
+    // Plan 8C's route canary in the old key route-notes.
+    private val OLD_NOTE = Regex("tap \"canary (${TOKEN.pattern})\"")
     private val CANARY_PATH = Regex("(?:memory/canary-(${TOKEN.pattern})\\.md|instructions/canary-(${TOKEN.pattern})\\.instructions\\.md)")
 
     // The canaries' one lock: one operation at a time, whatever store it is given.
@@ -110,18 +124,46 @@ internal object OwnerCanaries {
      */
     suspend fun set(store: CustomizationStore, memory: SettingsMemoryStore, scan: OwnerScan, token: String, now: Long): Int = lock.withLock {
         removeIn(store, memory) { it != token }
-        val files = store.memory()
         memory.changeEntries { entries ->
-            clash(files, entries.routines, token)?.let { throw Clash(it) }
-            scan.arm(token, now)
+            store.kestrelWrites { writes ->
+                clash(writes.memory(), entries.routines, token)?.let { throw Clash(it) }
+                scan.arm(token, now)
+                val held = writes.paths()
+                for ((path, text) in listOf(memoryPath(token) to memoryText(token), routesPath(token) to routesText(token))) {
+                    if (path !in held) commit(writes, path, text)
+                }
+            }
             val routine = routine(token)
             entries.copy(routines = if (entries.routines.any { it.name == routine.name }) entries.routines else entries.routines + routine) to Unit
         }
-        val held = store.view().items.map { it.path }
-        for ((path, text) in listOf(memoryPath(token) to memoryText(token), routesPath(token) to routesText(token))) {
-            if (path !in held) commit(store, path, text)
-        }
         present(store, memory, token)
+    }
+
+    /**
+     * Takes the canaries of plan 8C's shape out of the old memory keys, under the canaries' one lock, in one transaction of
+     * the owner's [settings]: a fact or an alias at a canary's key whose value is "canary <token>", and a route note of
+     * Photos `tap "canary <token>"`, whatever their token (plan 8C's leftover rule, applied once more before the old keys
+     * end: a series of an earlier build cannot go on across the conversion). A debug build's start runs it before the
+     * owner's conversion (review I2 of Task 11). A key that cannot be read is left as it is, as the conversion leaves it.
+     * Answers how many entries went.
+     */
+    suspend fun removeFromOldKeys(settings: suspend (change: (SettingsTables) -> Int) -> Int): Int = lock.withLock { settings(::fromOldKeys) }
+
+    // The old keys without plan 8C's canaries; each key is written only when one went.
+    private fun fromOldKeys(settings: SettingsTables): Int {
+        var removed = 0
+        (settings.read(LegacyKeys.FACTS) as? StoredSetting.Value)?.value?.let { facts ->
+            val kept = facts.filterNot { (it.key == ALARM_KEY || it.key == TIMER_KEY) && WORDS.matches(it.value) }
+            if (kept.size != facts.size) settings.set(LegacyKeys.FACTS, kept)
+            removed += facts.size - kept.size
+        }
+        (settings.read(LegacyKeys.ROUTE_NOTES) as? StoredSetting.Value)?.value?.let { byApp ->
+            val notes = byApp[NOTE_PACKAGE].orEmpty()
+            val kept = notes.filterNot { OLD_NOTE.matches(it.path) }
+            if (kept.size != notes.size) settings.set(LegacyKeys.ROUTE_NOTES, if (kept.isEmpty()) byApp - NOTE_PACKAGE else byApp + (NOTE_PACKAGE to kept))
+            removed += notes.size - kept.size
+        }
+        return removed
     }
 
     /** Takes [token]'s canaries out of [store] and [memory], and nothing else, and disarms [scan] when it is armed with them. Answers how many are left: 0. */
@@ -223,9 +265,10 @@ internal object OwnerCanaries {
     private fun held(path: String, token: String, files: List<MemoryFile>): Int =
         if (path == routesPath(token)) 1 else entries(token).count { entry -> files.any { it.path == path && entry in it.entries } }
 
-    // Kestrel's own private revision of a canary's new item; any other result is a failure of the set.
-    private suspend fun commit(store: CustomizationStore, path: String, text: String) {
-        val result = store.commitKestrel(OwnEdit(null, path, text, null), Privacy.PRIVATE)
+    // Kestrel's own private revision of a canary's new item in the set's transaction; any other result fails the set, and
+    // its transaction writes nothing.
+    private fun commit(writes: CustomizationStore.KestrelWrites, path: String, text: String) {
+        val result = writes.commit(OwnEdit(null, path, text, null), Privacy.PRIVATE)
         check(result is ChangeResult.Done) { "A canary's item was not written: ${result::class.simpleName}" }
     }
 

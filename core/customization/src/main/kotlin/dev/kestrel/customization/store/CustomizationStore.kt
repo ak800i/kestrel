@@ -168,10 +168,32 @@ class CustomizationStore(
     suspend fun save(edit: OwnEdit): ChangeResult = rows.write { tables -> edit(transaction(tables), edit, Origin.OwnerEditor, Privacy.INHERIT) }
 
     /**
-     * Kestrel's own revision of [edit] (spec 22.3.4), approved at once if its base still holds, by [privacy]: the debug
-     * canaries' files and every revision of the owner's memory that Kestrel makes (plan 8E).
+     * Kestrel's own revision of [edit] (spec 22.3.4), approved at once if its base still holds, by [privacy]: every
+     * revision of the owner's memory that Kestrel makes (plan 8E). One [kestrelWrites] transaction.
      */
-    suspend fun commitKestrel(edit: OwnEdit, privacy: Privacy): ChangeResult = rows.write { tables -> edit(transaction(tables), edit, Origin.Kestrel, privacy) }
+    suspend fun commitKestrel(edit: OwnEdit, privacy: Privacy): ChangeResult = kestrelWrites { it.commit(edit, privacy) }
+
+    /**
+     * One write transaction of Kestrel's own revisions (plan 8E): [block] reads the memory and the active items' paths as
+     * they are in this transaction and commits Kestrel's revisions, so that no other change of the store comes between
+     * what it read and what it wrote (the debug canaries' check of the owner's memory and their writes, review C2 of
+     * Task 11). When [block] throws, nothing of it is written. The [KestrelWrites] serves only inside [block].
+     */
+    suspend fun <T> kestrelWrites(block: (KestrelWrites) -> T): T = rows.write { tables -> block(KestrelWrites(transaction(tables))) }
+
+    /** What one [kestrelWrites] transaction reads and writes. */
+    inner class KestrelWrites internal constructor(private val write: StoreWrite) {
+        /** The memory as approved in this transaction, in the store's order, as [memory] gives it. */
+        fun memory(): List<MemoryFile> = memoryOf(write.read)
+
+        /** The paths of the active items in this transaction. */
+        fun paths(): Set<String> = write.read.active().map { it.path }.toSet()
+
+        /** Kestrel's own revision of [edit], approved at once if its base still holds, by [privacy]. */
+        fun commit(edit: OwnEdit, privacy: Privacy): ChangeResult = edit(write, edit, Origin.Kestrel, privacy)
+
+        override fun toString(): String = "KestrelWrites"
+    }
 
     /**
      * The owner's explicit publication of item [item] (plan 8E), while its approved revision is still [approved]: the one
@@ -191,7 +213,10 @@ class CustomizationStore(
     }
 
     /** The owner's memory as approved now (spec 22.5.5), in the store's order, for the Memory tab, the boost words and Kestrel's own requests. */
-    suspend fun memory(): List<MemoryFile> = rows.read { tables -> MemoryFiles.active(Decoded(tables, clock())).map { it.memory.file() } }
+    suspend fun memory(): List<MemoryFile> = rows.read { tables -> memoryOf(Decoded(tables, clock())) }
+
+    // The memory as approved in one transaction's rows, in the store's order.
+    private fun memoryOf(read: Decoded): List<MemoryFile> = MemoryFiles.active(read).map { it.memory.file() }
 
     /** The memory that [pin] holds (spec 22.5.2), in the store's order ([pinned]'s), each revision at the path that it was made at. */
     suspend fun pinnedMemory(pin: GuidancePin): List<MemoryFile> = MemoryFiles.of(pinned(pin))
