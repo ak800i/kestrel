@@ -62,7 +62,6 @@ object MemoryFormat {
     private const val DESCRIPTION_LIMIT = 1_024
     private const val NAME_LIMIT = 64
     private val KNOWN = setOf("name", "description", "applyTo")
-    private val UNICODE_ESCAPE = Regex("""\\u[0-9a-fA-F]{4}""")
 
     fun read(path: String, bytes: ByteArray): MemoryRead {
         val fileName = when (val check = Layout.check(path)) {
@@ -114,31 +113,29 @@ object MemoryFormat {
         }
     }
 
-    /** [text] with [line] added as its last line; a file without text is the line alone. */
+    /** [text] with [line] added as its last line, with the end of the text's last line; a file without text is the line alone. */
     fun added(text: String?, line: String): String {
         if (text.isNullOrEmpty()) return line + "\n"
-        val end = lineEnd(text)
+        val end = lastEnd(ended(text))
         return (if (text.endsWith("\n")) text else text + end) + line + end
     }
 
-    /** [text] with its line [index] replaced by [line]. */
-    fun replaced(text: String, index: Int, line: String): String = edit(text) { it[index] = line }
+    /** [text] with its line [index] replaced by [line], which keeps that line's own end. */
+    fun replaced(text: String, index: Int, line: String): String = edit(text) { it[index] = Line(line, it[index].end) }
 
-    /** [text] without its line [index]. */
+    /** [text] without its line [index] and that line's end. */
     fun removed(text: String, index: Int): String = edit(text) { it.removeAt(index) }
 
     /**
      * The write gate's decoded reading of a memory file (spec 22.3.3): the front matter's values, and every top-level item
      * line's key and value, or its note, decoded, whatever its length, because another reader of a plain copy decodes an
      * entry that Kestrel's prompts leave out as too long (review); [ValuesRead.Unreadable] when any part cannot be decoded,
-     * so that the gate fails closed. Its escapes are the front matter's and the `\u` escapes of the entries' JSON strings,
-     * which decode to characters that the source does not show.
+     * so that the gate fails closed. Its escapes are the front matter's: the entries' JSON strings are read decoded here.
      */
     fun values(text: String): ValuesRead {
         val front = FrontMatterValues.of(text)
         if (front == ValuesRead.Unreadable) return ValuesRead.Unreadable
-        val items = items(text)
-        val entries = items.map { (_, content) ->
+        val entries = items(text).map { (_, content) ->
             when (val parsed = EntryText.parse(content)) {
                 EntryParse.Unreadable -> return ValuesRead.Unreadable
                 is EntryParse.Entry -> when (val entry = parsed.entry) {
@@ -148,9 +145,8 @@ object MemoryFormat {
                 }
             }
         }
-        val escapes = items.sumOf { (_, content) -> UNICODE_ESCAPE.findAll(content).count() }
-        val frontLines = (front as? ValuesRead.Values)?.lines.orEmpty()
-        return ValuesRead.Values(frontLines + entries, ((front as? ValuesRead.Values)?.escapes ?: 0) + escapes)
+        val values = front as? ValuesRead.Values
+        return ValuesRead.Values(values?.lines.orEmpty() + entries, values?.escapes ?: 0)
     }
 
     // Every top-level list item of one line after the front matter, by its index, without its "- ", whatever its length.
@@ -161,16 +157,31 @@ object MemoryFormat {
         }
     }
 
-    // The text's lines without their line ends, so that an edit keeps every other line as it is.
-    private fun lines(text: String): MutableList<String> = text.split("\n").map { it.removeSuffix("\r") }.toMutableList()
+    // The text's lines without their line ends.
+    private fun lines(text: String): MutableList<String> = ended(text).map { it.content }.toMutableList()
 
-    private fun lineEnd(text: String): String = if ("\r\n" in text) "\r\n" else "\n"
+    // One line of a text with its own line end: "\r\n", "\n", or none for the text's last line.
+    private class Line(val content: String, val end: String)
 
-    private fun edit(text: String, change: (MutableList<String>) -> Unit): String {
-        val end = lineEnd(text)
-        val lines = lines(text)
+    // The text's lines with their own ends, by the same indexes as [lines], so that an edit keeps every other line as it is.
+    private fun ended(text: String): MutableList<Line> {
+        val parts = text.split("\n")
+        return parts.mapIndexed { index, part ->
+            when {
+                index == parts.lastIndex -> Line(part, "")
+                part.endsWith("\r") -> Line(part.removeSuffix("\r"), "\r\n")
+                else -> Line(part, "\n")
+            }
+        }.toMutableList()
+    }
+
+    // The end of the text's last line that has one; "\n" for a text of one line.
+    private fun lastEnd(lines: List<Line>): String = lines.lastOrNull { it.end.isNotEmpty() }?.end ?: "\n"
+
+    private fun edit(text: String, change: (MutableList<Line>) -> Unit): String {
+        val lines = ended(text)
         change(lines)
-        return lines.joinToString(end)
+        return lines.joinToString("") { it.content + it.end }
     }
 
     // The index of the first line after the front matter; 0 without one.

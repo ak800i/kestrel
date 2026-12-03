@@ -16,7 +16,7 @@ enum class PathRefusal(val wire: String) {
     /** In `instructions/`, but neither `kestrel-instructions.md` nor `*.instructions.md`. */
     NOT_INSTRUCTIONS("not-instructions"),
 
-    /** In `memory/`, but not `memory/<name>.md` directly in it, or a published copy's name (plan 8E). */
+    /** In `memory/`, but not `memory/<name>.md` directly in it, or a name with a published copy's mark that is no copy of an item (plan 8E). */
     NOT_MEMORY("not-memory"),
 
     /** A structured `facts` item's path, `memory/<name>.facts`, which only Kestrel's store holds (spec 22.5.6; plan 8E). */
@@ -152,24 +152,23 @@ object Layout {
         val name = segments.last()
         return when {
             segments.size != 2 -> PathCheck.Refused(PathRefusal.NOT_MEMORY)
-            name.endsWith(FACTS_SUFFIX) && name.length > FACTS_SUFFIX.length -> PathCheck.Refused(PathRefusal.STORE_ONLY)
+            factsFile(name) -> PathCheck.Refused(PathRefusal.STORE_ONLY)
             COPY_NAME.matches(name) -> PathCheck.Refused(PathRefusal.NOT_MEMORY)
             name.endsWith(MEMORY_SUFFIX) && name.length > MEMORY_SUFFIX.length -> PathCheck.Memory(name.removeSuffix(MEMORY_SUFFIX))
             else -> PathCheck.Refused(PathRefusal.NOT_MEMORY)
         }
     }
 
+    // Whether a file's [name] in memory/ is a facts item's: `<name>.facts`.
+    private fun factsFile(name: String): Boolean = name.endsWith(FACTS_SUFFIX) && name.length > FACTS_SUFFIX.length
+
     /**
-     * The name of the store's `facts` item at [path] (`memory/<name>.facts`), or null for any other path (plan 8E): the one
-     * rule that knows a store-only path, which `ItemKinds.ofPath`, the write gate and the conversion read; [check] refuses
-     * it as [PathRefusal.STORE_ONLY] for everyone else.
+     * The name of the store's `facts` item at [path] (`memory/<name>.facts`), or null for any other path (plan 8E): the
+     * name of a path that [check] refuses as [PathRefusal.STORE_ONLY] and for no other, so that a facts item's path has
+     * [check]'s shape rules too. `ItemKinds.ofPath`, the write gate and the conversion read it.
      */
-    fun factsName(path: String): String? {
-        val segments = path.split('/')
-        val name = segments.last()
-        val facts = segments.size == 2 && path.startsWith(MEMORY) && name.endsWith(FACTS_SUFFIX) && name.length > FACTS_SUFFIX.length
-        return if (facts) name.removeSuffix(FACTS_SUFFIX) else null
-    }
+    fun factsName(path: String): String? =
+        if (check(path) == PathCheck.Refused(PathRefusal.STORE_ONLY)) path.substringAfterLast('/').removeSuffix(FACTS_SUFFIX) else null
 
     /** The memory file of the name that `add` gives ([dev.kestrel.agent.guidance.MemoryChange.FILE_NAME]). */
     fun memoryFile(name: String): String = "$MEMORY$name$MEMORY_SUFFIX"

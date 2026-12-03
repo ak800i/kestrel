@@ -6,9 +6,11 @@ import dev.kestrel.agent.guidance.TaskScope
 import dev.kestrel.customization.folder.FolderState
 import dev.kestrel.customization.folder.FolderStatus
 import dev.kestrel.customization.folder.Holding
+import dev.kestrel.customization.folder.NotUsedKind
 import dev.kestrel.customization.format.FrontMatterProblem
 import dev.kestrel.customization.format.InstructionsRead
 import dev.kestrel.customization.format.NotUsedReason
+import dev.kestrel.customization.format.PathRefusal
 import dev.kestrel.customization.gate.GateResult
 import dev.kestrel.customization.review.Notice
 import dev.kestrel.customization.store.CandidateKind
@@ -34,6 +36,21 @@ class CustomizationTextsTest {
             CustomizationTexts.gate(GateResult.Placeholder),
         )
         assertEquals("Kestrel found no secret in it, so an export or a share may hold it.", CustomizationTexts.gate(GateResult.Passes))
+        // Review of plan 8E's Task 2: a memory entry or a facts item can be what does not decode, not only the front matter.
+        assertEquals(
+            "Part of this file cannot be decoded, so Kestrel cannot tell what another app would read in it. Kestrel will keep it only in its encrypted store.",
+            CustomizationTexts.gate(GateResult.Undecodable),
+        )
+    }
+
+    // Plan 8E (review of Task 2): a facts item's path names its kind of file, for an import's or the folder's file that Kestrel refuses.
+    @Test
+    fun aStoreOnlyPathSaysWhatKindOfFileItIs() {
+        val reason = "a kind of file that only Kestrel's encrypted store holds"
+
+        assertEquals("Not used: $reason", CustomizationTexts.use(InstructionsRead.NotUsed(NotUsedReason.Path(PathRefusal.STORE_ONLY))))
+        assertEquals("Not used: $reason", CustomizationTexts.notUsed(NotUsedKind.STORE_ONLY))
+        assertEquals(reason, CustomizationTexts.leftOut(LeftOutReason.STORE_ONLY))
     }
 
     // Spec 22.3.4: what Kestrel noticed, never as a verdict, and how Kestrel uses a file.

@@ -73,13 +73,17 @@ class MemoryFormatTest {
     // Spec 22.3.5: optional front matter with name, description and applyTo; without applyTo the file is always on.
     @Test
     fun theFrontMatterGivesNameDescriptionAndScopes() {
-        val scoped = read("---\nname: Telegram people\ndescription: Who is who in Telegram\napplyTo: 'app:org.telegram.*'\ncolour: red\n---\n- Ana → contact Ana Petrović\n", "memory/telegram.md")
+        val text = "---\nname: Telegram people\ndescription: Who is who in Telegram\napplyTo: 'app:org.telegram.*'\ncolour: red\ntags:\n- secret = x\n---\n- Ana → contact Ana Petrović\n"
+        val scoped = read(text, "memory/telegram.md")
         val plain = read("- I prefer Waze.\n", "memory/travel.md")
 
         assertEquals("Telegram people", scoped.name)
         assertEquals("Who is who in Telegram", scoped.description)
         assertEquals(Applies.Scoped(listOf(GuidanceScope.App("org.telegram.*"))), scoped.applies)
-        assertEquals(listOf("colour"), scoped.unknownKeys)
+        assertEquals(listOf("colour", "tags"), scoped.unknownKeys)
+        // The front matter's own top-level list is no entry: entries start after its closing line.
+        assertEquals(listOf<MemoryEntry>(MemoryEntry.Alias("Ana", "contact Ana Petrović")), scoped.entries)
+        assertEquals(listOf(8), MemoryFormat.entryLines(text).map { it.index })
         assertEquals("travel", plain.name)
         assertEquals(Applies.Always, plain.applies)
     }
@@ -101,6 +105,18 @@ class MemoryFormatTest {
         assertEquals("# Mine\r\n- a = z\r\nmy own note\r\n- c → d\r\n", MemoryFormat.replaced(text, 1, "- a = z"))
         assertEquals("# Mine\r\nmy own note\r\n- c → d\r\n", MemoryFormat.removed(text, 1))
         assertEquals("a\n- x = y\n", MemoryFormat.added("a", "- x = y"))
+    }
+
+    // Review of Task 2: a file of mixed line ends keeps each line's own end; an added line takes the last line's.
+    @Test
+    fun editsOfAMixedFileKeepEachLinesOwnEnd() {
+        val text = "# Mine\r\n- a = b\nmy own note\r\n- c → d\n"
+
+        assertEquals("# Mine\r\n- a = z\nmy own note\r\n- c → d\n", MemoryFormat.replaced(text, 1, "- a = z"))
+        assertEquals("# Mine\r\nmy own note\r\n- c → d\n", MemoryFormat.removed(text, 1))
+        assertEquals("$text- x = y\n", MemoryFormat.added(text, "- x = y"))
+        assertEquals("a\n- b\r\n- x = y\r\n", MemoryFormat.added("a\n- b\r\n", "- x = y"))
+        assertEquals("a\n- b\r\n- c\r\n- x = y\r\n", MemoryFormat.added("a\n- b\r\n- c", "- x = y"))
     }
 
     // Spec 22.5.6: the facts item keeps 1.1.0's facts as they were, with no limit on their number or length.
@@ -128,6 +144,11 @@ class MemoryFormatTest {
         val lines = (values as dev.kestrel.customization.format.ValuesRead.Values).lines
         assertTrue(listOf("41", "b") in lines)
         assertTrue(listOf("a note") in lines)
+        // Review of Task 2: the escapes are the front matter's alone; an entry's JSON string is decoded and read, not counted.
+        assertEquals(0, values.escapes)
+        val hidden = "---\nname: \"a\\u200Bb\"\n---\n- \"\\u0034\\u200B\" = b\n"
+        assertEquals(1, (dev.kestrel.customization.format.FrontMatterValues.of(hidden) as dev.kestrel.customization.format.ValuesRead.Values).escapes)
+        assertEquals(1, (MemoryFormat.values(hidden) as dev.kestrel.customization.format.ValuesRead.Values).escapes)
         assertEquals(dev.kestrel.customization.format.ValuesRead.Unreadable, MemoryFormat.values("- k = \"open\n"))
         // Review: the gate's reading decodes an entry that a prompt leaves out as too long, too.
         val long = "- note = \"" + "\\u0041".repeat(300) + "\"\n"

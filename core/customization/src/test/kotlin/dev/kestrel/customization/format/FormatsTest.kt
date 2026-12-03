@@ -3,6 +3,8 @@ package dev.kestrel.customization.format
 import dev.kestrel.agent.guidance.Applies
 import dev.kestrel.agent.guidance.GuidanceScope
 import dev.kestrel.agent.guidance.TaskScope
+import dev.kestrel.customization.store.ItemKind
+import dev.kestrel.customization.store.ItemKinds
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -250,5 +252,13 @@ class FormatsTest {
         assertEquals("converted", Layout.factsName(Layout.CONVERTED_FACTS))
         assertEquals(null, Layout.factsName("memory/owner.md"))
         assertEquals(null, Layout.factsName("memory/a/b.facts"))
+        assertEquals(ItemKind.FACTS, ItemKinds.ofPath(Layout.CONVERTED_FACTS))
+        // Review of Task 2: the facts path has the layout's one rule, so a hidden or unsafe facts name is no facts item.
+        val refused = mapOf("memory/.x.facts" to PathRefusal.HIDDEN, "memory/a\\b.facts" to PathRefusal.UNSAFE, "memory/x\u2028.facts" to PathRefusal.UNSAFE)
+        for ((path, reason) in refused) {
+            assertEquals(PathCheck.Refused(reason), Layout.check(path))
+            assertEquals(null, Layout.factsName(path))
+            assertEquals(null, ItemKinds.ofPath(path))
+        }
     }
 }
