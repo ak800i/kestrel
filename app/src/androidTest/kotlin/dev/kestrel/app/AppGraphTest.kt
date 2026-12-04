@@ -3,6 +3,8 @@ package dev.kestrel.app
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.kestrel.app.customization.LegacyKeys
+import dev.kestrel.app.settings.StoredSettingsData
+import dev.kestrel.conversation.engine.HistoryDeletion
 import dev.kestrel.conversation.model.ConversationId
 import dev.kestrel.privacy.db.KestrelDatabase
 import dev.kestrel.privacy.logs.NetworkOutcome
@@ -227,7 +229,8 @@ class AppGraphTest {
         assertEquals(0, graph.customizations.view().unreadable)
     }
 
-    // Plan 8E: the start converted the owner's memory before the restore: both domains are marked, and no old key is left.
+    // Plan 8E, and plan 8F's routines: the start converted the owner's memory before the restore: the three domains are
+    // marked, and no old key is left.
     @Test
     fun theStartConvertedTheOwnersMemory() = runBlocking {
         // KestrelApplication's start runs the conversion and then the restore in one coroutine, so once the restore has
@@ -236,9 +239,32 @@ class AppGraphTest {
         // Strict reads, which never repair: a marker or a key that fails its check is reported, never deleted by this check.
         val markers = graph.settings.read(SettingKeys.CUSTOMIZATION_CONVERTED)
         assertTrue(markers is StoredSetting.Value)
-        assertEquals(setOf("facts", "route-notes"), (markers as StoredSetting.Value).value.map { it.domain }.toSet())
+        assertEquals(setOf("facts", "route-notes", "routines"), (markers as StoredSetting.Value).value.map { it.domain }.toSet())
         assertEquals(StoredSetting.Absent, graph.settings.read(LegacyKeys.FACTS))
         assertEquals(StoredSetting.Absent, graph.settings.read(LegacyKeys.ROUTE_NOTES))
+        assertEquals(StoredSetting.Absent, graph.settings.read(LegacyKeys.ROUTINES))
+        assertEquals(StoredSetting.Absent, graph.settings.read(LegacyKeys.SIGNATURES))
+    }
+
+    // Spec 13.5 and D17 (plan 8F, Task 6, behaviour 11): "Delete history", as the settings run it on the real graph, deletes
+    // the names of the contacts that recent tasks found with the history. The names that were there before are put back.
+    @Test
+    fun deleteHistoryDeletesTheFoundContacts() = runBlocking {
+        // Read strictly first: a row that fails its check stays as it is, and the test changes nothing.
+        val stored = graph.settings.read(SettingKeys.FOUND_CONTACTS)
+        assertTrue("the found contacts cannot be read", stored !is StoredSetting.Unreadable)
+        val kept = (stored as? StoredSetting.Value)?.value ?: SettingKeys.FOUND_CONTACTS.default
+        try {
+            graph.recentContacts.add(listOf("Kestrel Test Contact"))
+            assertTrue(graph.recentContacts.names().isNotEmpty())
+
+            val deletion = StoredSettingsData(graph, InstrumentationRegistry.getInstrumentation().targetContext).deleteHistory()
+
+            assertEquals(HistoryDeletion.DELETED, deletion)
+            assertEquals(emptyList<String>(), graph.recentContacts.names())
+        } finally {
+            graph.settings.set(SettingKeys.FOUND_CONTACTS, kept)
+        }
     }
 
     // Plan 7C: the install of this build migrates Kestrel's own database to the build's version (version 3 from plan 7C,

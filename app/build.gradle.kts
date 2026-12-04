@@ -47,6 +47,9 @@ dependencies {
     // sub-project 5B: dependencies
     // The scripted model of the debug hook agent-script and of the agent's device tests (design D28 of sub-project 5).
     debugImplementation(testFixtures(project(":core:agent")))
+    // Plan 8F, Task 10: the conversion-death harness (app/src/debug) opens its disposable database with Room, which
+    // :core:privacy already brings into the APK; this only lets the debug code name it.
+    debugImplementation(libs.androidx.room.runtime)
     androidTestImplementation(testFixtures(project(":core:agent")))
     androidTestImplementation(testFixtures(project(":core:customization")))
     implementation(project(":core:datatools"))

@@ -70,5 +70,13 @@
             android:exported="true"
             android:permission="android.permission.DUMP"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <!-- Plan 8F, Task 10: the process-death harness of the routines' conversion, in an auxiliary process of its own,
+             whose start builds nothing of the owner's (ProcessRole). Only Kestrel's own process binds it: the device test
+             ConversionDeathDeviceTest. It works only on a disposable database and keys of its own. -->
+        <service
+            android:name=".debug.ConversionDeathService"
+            android:exported="false"
+            android:process=":conversion-death" />
     </application>
 </manifest>

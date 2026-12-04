@@ -120,9 +120,10 @@ class EvaluationSessionsTest {
             // The old keys, as an 8C or 8D build's session holds them, written into the session's own settings, and its
             // markers as such a build left them (none).
             val settings = requireNotNull(first.settings(id))
-            // Review M2 of Task 10: a new session is only marked as converted, both domains, with nothing read.
+            // Review M2 of Task 10: a new session is only marked as converted, every domain (plan 8F: the routines too), with
+            // nothing read.
             val created = settings.read(SettingKeys.CUSTOMIZATION_CONVERTED)
-            assertEquals(setOf("facts", "route-notes"), (created as StoredSetting.Value).value.map { it.domain }.toSet())
+            assertEquals(setOf("facts", "route-notes", "routines"), (created as StoredSetting.Value).value.map { it.domain }.toSet())
             settings.set(LegacyKeys.FACTS, listOf(LegacyFact("gate", "blue", LegacyFactKind.FACT, 1)))
             settings.set(SettingKeys.CUSTOMIZATION_CONVERTED, emptyList())
             assertTrue(settings.read(LegacyKeys.FACTS) is StoredSetting.Value)

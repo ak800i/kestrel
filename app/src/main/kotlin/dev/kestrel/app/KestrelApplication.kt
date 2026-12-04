@@ -18,8 +18,14 @@ open class KestrelApplication : Application() {
         MainThreadErrors.install()
     }
 
+    /** Whether this process built [graph]: never in an [ProcessRole.AUXILIARY] process (plan 8F, Task 10). */
+    val hasGraph: Boolean get() = ::graph.isInitialized
+
     override fun onCreate() {
         super.onCreate()
+        // Plan 8F, Task 10 (review round 2, N1): an auxiliary process, such as the debug builds' conversion-death harness,
+        // builds no graph, so it never opens the owner's storage, converts or restores his data, or runs the debug startup.
+        if (ProcessRole.of(Application.getProcessName(), packageName) == ProcessRole.AUXILIARY) return
         graph = AppGraph(this)
         graphBuilt(graph)
         // Each from the one reading of how the last process ended, and each on its own, so that a failed restore never

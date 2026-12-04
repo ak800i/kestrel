@@ -135,7 +135,7 @@ class MemoryConversionDeviceTest {
         assertEquals(StoreCounts(factsEntries = 5_004, convertedNotes = 2, waiting = 1, convertedItems = 2, routines = 0, signatures = 0), ConversionState.of(store))
         assertEquals(StoredSetting.Absent, settings.read(LegacyKeys.FACTS))
         assertEquals(StoredSetting.Absent, settings.read(LegacyKeys.ROUTE_NOTES))
-        assertEquals(setOf("facts", "route-notes"), settings.get(SettingKeys.CUSTOMIZATION_CONVERTED).map { it.domain }.toSet())
+        assertEquals(setOf("facts", "route-notes", "routines"), settings.get(SettingKeys.CUSTOMIZATION_CONVERTED).map { it.domain }.toSet())
         val file = store.view().items.first { it.path == "instructions/apps/dev.kestrel.testapp.instructions.md" }
         assertTrue(store.itemDetail(file.id)!!.text!!.contains("- open \"Chats\" → tap \"Saved Messages\" (version 1.1, en-US)\n"))
         assertTrue(file.private)
@@ -171,7 +171,7 @@ class MemoryConversionDeviceTest {
     }
 
     // Spec 22.5.6 (review): a key that fails its check is not converted, is kept byte for byte, and gets no marker; the
-    // other domain converts.
+    // other domains convert (the routines' with nothing to move, plan 8F).
     @Test
     fun aKeyThatFailsItsCheckIsKeptAndNotConverted() = runBlocking {
         helper.createDatabase(name, 6).use { db ->
@@ -186,7 +186,7 @@ class MemoryConversionDeviceTest {
 
         assertEquals(listOf(ConversionDomain.FACTS), report.unreadable)
         assertArrayEquals(damaged, database.settingsDao().getNow("memory-facts")!!.payload)
-        assertEquals(listOf("route-notes"), settings.get(SettingKeys.CUSTOMIZATION_CONVERTED).map { it.domain })
+        assertEquals(listOf("route-notes", "routines"), settings.get(SettingKeys.CUSTOMIZATION_CONVERTED).map { it.domain })
         assertTrue(store(rows).memory().isEmpty())
     }
 
@@ -250,7 +250,7 @@ class MemoryConversionDeviceTest {
             }
         }
 
-        assertEquals(listOf(ConversionDomain.FACTS, ConversionDomain.ROUTE_NOTES), MemoryConversion(ending, System::currentTimeMillis).run().failed.map { it.domain })
+        assertEquals(ConversionDomain.entries, MemoryConversion(ending, System::currentTimeMillis).run().failed.map { it.domain })
         assertEquals(3, (settings.read(LegacyKeys.FACTS) as StoredSetting.Value).value.size)
         assertTrue(store(rows).view().items.isEmpty())
         assertNull(settings.get(SettingKeys.CUSTOMIZATION_CONVERTED).firstOrNull())

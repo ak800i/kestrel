@@ -24,6 +24,9 @@ import java.io.File
  * nor the rule.
  */
 class DebugKestrelApplication : KestrelApplication() {
+    // Plan 8F, Task 10: everything below runs from KestrelApplication.onCreate after the graph is built, so an auxiliary
+    // process (ProcessRole.AUXILIARY), which returns before that, runs none of the debug startup: no lease's recovery, no
+    // canaries, no sessions' work.
     override fun graphBuilt(graph: AppGraph) {
         // Plan 8D: the grants of a device test whose process died go back now (review round 4, C1).
         TestLease.recover(graph, filesDir, contentResolver)
