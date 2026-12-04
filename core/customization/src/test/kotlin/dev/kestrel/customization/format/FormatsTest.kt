@@ -2,6 +2,7 @@ package dev.kestrel.customization.format
 
 import dev.kestrel.agent.guidance.Applies
 import dev.kestrel.agent.guidance.GuidanceScope
+import dev.kestrel.agent.guidance.SkillName
 import dev.kestrel.agent.guidance.TaskScope
 import dev.kestrel.agent.memory.Routine
 import dev.kestrel.agent.memory.RoutineStep
@@ -295,11 +296,11 @@ class FormatsTest {
     fun aSkillFoldersNameFollowsTheSkillNameRule() {
         for (name in listOf("Telegram", "-a", "a-", "a--b", "a".repeat(65), "ä")) {
             assertEquals(name, PathCheck.Refused(PathRefusal.SKILL_NAME), Layout.check("skills/$name/SKILL.md"))
-            assertEquals(name, false, SkillNames.valid(name))
+            assertEquals(name, false, SkillName.valid(name))
         }
         for (name in listOf("a", "a-b-1", "a".repeat(64))) {
             assertEquals(name, PathCheck.Skill(name), Layout.check("skills/$name/SKILL.md"))
-            assertTrue(name, SkillNames.valid(name))
+            assertTrue(name, SkillName.valid(name))
         }
     }
 

@@ -28,9 +28,9 @@ object RecordBuilder {
     const val MAX_DATA = 20
     const val TEXT_LIMIT = 2_000
 
-    /** A new record for the owner's [request], which [RecordText] made. */
-    fun started(number: Int, atWall: Long, channel: InputChannel, request: String): CommandRecord =
-        CommandRecord(number = number, atWall = atWall, channel = channel, request = cut(request))
+    /** A new record for the owner's [request], which [RecordText] made, started with the skill [skill]'s `/` (plan 8F). */
+    fun started(number: Int, atWall: Long, channel: InputChannel, request: String, skill: String? = null): CommandRecord =
+        CommandRecord(number = number, atWall = atWall, channel = channel, request = cut(request), skill = skill)
 
     /**
      * [record] with the run's [entry]; an answer is the owner's on [channel], his latest input's. A data note's step is a

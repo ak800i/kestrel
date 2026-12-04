@@ -10,7 +10,9 @@ import dev.kestrel.agent.goal.HistoryQuery
 import dev.kestrel.agent.goal.ItemState
 import dev.kestrel.agent.guidance.CustomizationContext
 import dev.kestrel.agent.guidance.GuidancePin
+import dev.kestrel.agent.guidance.GuidanceText
 import dev.kestrel.agent.guidance.MemoryTexts
+import dev.kestrel.agent.guidance.PinnedSkill
 import dev.kestrel.agent.guidance.SuggestionKind
 import dev.kestrel.agent.guidance.SuggestionRef
 import dev.kestrel.agent.port.AccessKind
@@ -1011,6 +1013,62 @@ class ConversationEngineTest {
         runCurrent()
         assertTrue(environment.model.requests[2].text().contains("The owner added (typed) in an earlier round: \"Also check Ana's\""))
         assertEquals(EndReason.FINISHED, engine.view.value.records.single().end)
+    }
+
+    // Two skills that only the owner starts with their `/` (spec 22.6.3; plan 8F), and the header under which a run's
+    // context holds the started one's SKILL.md.
+    private fun ownersSkill(name: String) =
+        PinnedSkill(name, "skills/$name/SKILL.md", "r-$name", "The $name skill.", null, modelInvocable = false, userInvocable = true, body = "Read the newest first.\n", links = emptyList())
+
+    private fun skillHeader(name: String) = GuidanceText.skillHeader(name, null, "skills/$name/SKILL.md")
+
+    // Spec 22.6.3 (plan 8F, Task 4): a typed `/name task` makes a record that names the started skill, also as the store
+    // keeps it, with the whole typed text as its request; the same words spoken start no skill, because by voice there is
+    // no slash.
+    @Test
+    fun aTypedSlashCommandNamesItsSkillInTheRecordAndTheSameWordsSpokenDoNot() = scope.runTest {
+        val engine = engine(environment(fail, fail))
+        engine.restore()
+
+        engine.submit(typed("/sms-reader Read my latest SMS"))
+        runCurrent()
+        engine.submit(spoken("/sms-reader Read my latest SMS"))
+        runCurrent()
+
+        val records = engine.view.value.records
+        assertEquals(listOf("/sms-reader Read my latest SMS", "/sms-reader Read my latest SMS"), records.map { it.request })
+        assertEquals(listOf("sms-reader", null), records.map { it.skill })
+        assertEquals(listOf("sms-reader", null), store.open()!!.records.map { it.skill })
+    }
+
+    // Spec 22.6.3 and 22.5.2 (plan 8F, Task 4): the record's started skill reaches the command's first round and its
+    // resumed round, whose contexts both hold its SKILL.md; a typed `/name …` message while the goal works is steering text,
+    // which starts no skill.
+    @Test
+    fun theRecordsSkillReachesTheFirstAndAResumedRoundAndATypedSlashSteerIsSteeringText() = scope.runTest {
+        val environment = environment(say("On it."), listSms, listSms, finish(1)).apply { guidance.skills = listOf(ownersSkill("sms-reader"), ownersSkill("chats")) }
+        val engine = engine(environment)
+        environment.afterCall = { calls ->
+            if (calls == 1) engine.submit(typed("/chats and Ana's"))
+            if (calls == 2) engine.touched()
+        }
+        engine.restore()
+
+        engine.submit(typed("/sms-reader Read my latest SMS"))
+        runCurrent()
+        assertEquals(GoalPhase.INTERRUPTED, engine.view.value.goal)
+        engine.submit(input(InputChannel.TEXT, InputIntent.Continue))
+        runCurrent()
+
+        val record = engine.view.value.records.single()
+        assertEquals(EndReason.FINISHED, record.end)
+        assertEquals("sms-reader", record.skill)
+        assertEquals(listOf("/chats and Ana's"), record.lines.filter { it.kind == LineKind.OWNER_STEERED }.map { it.text })
+        val (first, resumed) = environment.model.requests[0] to environment.model.requests[2]
+        assertTrue(resumed.text().contains("You are continuing this goal after an interruption."))
+        assertTrue(first.text().contains(skillHeader("sms-reader")))
+        assertTrue(resumed.text().contains(skillHeader("sms-reader")))
+        assertTrue(environment.model.requests.none { it.text().contains(skillHeader("chats")) })
     }
 
     // A goal whose finish offers a routine (design D23 of sub-project 5): a finish with its signature came once before.

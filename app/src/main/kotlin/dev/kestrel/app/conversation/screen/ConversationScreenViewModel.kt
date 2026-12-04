@@ -10,6 +10,7 @@ import dev.kestrel.app.conversation.OwnerCard
 import dev.kestrel.conversation.engine.ConversationView
 import dev.kestrel.conversation.model.ConversationId
 import dev.kestrel.conversation.model.InputIntent
+import dev.kestrel.customization.skills.SkillChoice
 import dev.kestrel.providers.chat.Part
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
@@ -119,6 +120,16 @@ internal class ConversationScreenViewModel(private val graph: AppGraph) : ViewMo
      * so in the picker.
      */
     val pickerChoices: StateFlow<PickerChoices> get() = picker.choices
+
+    private val skillReads = SkillChoices(viewModelScope, graph::startableSkills, graph::report)
+
+    /** The skills that the field's `/` list offers (spec 22.6.3; plan 8F), read again each time the list opens ([loadSkills]). */
+    val skillChoices: StateFlow<List<SkillChoice>> get() = skillReads.skills
+
+    fun loadSkills() = skillReads.load()
+
+    /** The Skills tab's "Run"'s `/name ` for the field, once, when the screen comes to the front (spec 22.3.7; plan 8F). */
+    fun takeOffer(): String? = graph.composerHandoff.take()
 
     /**
      * The owner's suggestions that the transcript's Suggestions cards show and answer (spec 22.8.1; plan 8E); an accepted

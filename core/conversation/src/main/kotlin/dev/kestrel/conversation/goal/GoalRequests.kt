@@ -46,7 +46,8 @@ class RoundPlan(
 }
 
 /**
- * A round's `TaskRequest` (design 7.1, 7.6, 8.4 and 12.1 of sub-project 7; plan 7A's "Interfaces for 7B"). A first round
+ * A round's `TaskRequest` (design 7.1, 7.6, 8.4 and 12.1 of sub-project 7; plan 7A's "Interfaces for 7B"). Every round
+ * names the skill that the owner started the command with by its `/`, from its record (spec 22.6.3; plan 8F). A first round
  * gets the owner's words, the records block of the earlier commands, their owner's words (requests, answers and steering)
  * and their allowance. A resumed round's text is the goal's first command as its record holds it, with its checklist and
  * its ledger in a `ResumeNote`, with the names that its earlier runs loaded with `skill` (plan 8F) and every steer that the
@@ -67,7 +68,9 @@ object GoalRequests {
         val words = ownerWords(plan.earlier)
         val carried = categories(plan.earlier.flatMap { it.allowance })
         val resume = plan.resume
-            ?: return TaskRequest(taskId, plan.text, knownNames, block, words, carried, limits = plan.limits, conversationQuoted = blockQuoted)
+            ?: return TaskRequest(
+                taskId, plan.text, knownNames, block, words, carried, limits = plan.limits, conversationQuoted = blockQuoted, skill = plan.record.skill,
+            )
         return TaskRequest(
             id = taskId,
             text = plan.record.request,
@@ -79,6 +82,7 @@ object GoalRequests {
             resume = ResumeNote(resume, plan.record.ledger, steered(plan.record, plan.waiting), plan.record.loaded),
             limits = plan.limits,
             conversationQuoted = blockQuoted,
+            skill = plan.record.skill,
         )
     }
 

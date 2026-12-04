@@ -17,14 +17,17 @@ import androidx.compose.ui.platform.LocalContext
 import dev.kestrel.agent.guidance.GuidanceReference
 import dev.kestrel.agent.guidance.SuggestionAnswer
 import dev.kestrel.app.customization.screen.CustomizationsActivity
+import dev.kestrel.conversation.goal.SkillStart
 import dev.kestrel.conversation.model.InputIntent
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 
 /**
  * The conversation screen's host (design 10.1 of sub-project 7; plan 8B): it draws [ConversationScreen] from [screen]'s
- * model, the conversation's view, the open card and the shown conversation's transcript, and holds only the field's words;
- * it gives what it draws the screen's visit ([LocalScreenVisit]). "Reply…" on the cards in the transcript puts the
+ * model, the conversation's view, the open card and the shown conversation's transcript, and holds only the field's words
+ * and "Run"'s `/name ` while it waits for an empty field (spec 22.3.7; plan 8F). It gives the field's `/` list the skills
+ * that the owner may start (spec 22.6.3), and what it draws the screen's visit ([LocalScreenVisit]). "Reply…" on the cards
+ * in the transcript puts the
  * keyboard on the field through the screen's own function; "Reply…" on the overlay's card and on the past conversations'
  * pages is a request ([ConversationScreenViewModel.replyRequest]), which closes the pages and which the screen then acts
  * on once, while its question is open; a request whose question is no longer open is dropped.
@@ -50,7 +53,11 @@ internal fun ConversationApp(
     val pastPage by screen.pastPage.collectAsState()
     val choices by screen.pickerChoices.collectAsState()
     val reply by screen.replyRequest.collectAsState()
+    val skills by screen.skillChoices.collectAsState()
     var field by rememberSaveable { mutableStateOf("") }
+    // "Run"'s `/name ` (spec 22.3.7; plan 8F, change to the design 6), taken once on each of the screen's visits in front:
+    // it waits here until the field is empty, so that a field that holds the owner's text keeps it.
+    var waiting by rememberSaveable { mutableStateOf<String?>(null) }
     val context = LocalContext.current
     val host = remember(context, screen) {
         TranscriptHost(
@@ -70,6 +77,17 @@ internal fun ConversationApp(
     }
 
     LaunchedEffect(field.isNotBlank()) { screen.field(field.isNotBlank()) }
+    LaunchedEffect(visit) { screen.takeOffer()?.let { waiting = it } }
+    LaunchedEffect(waiting, field.isBlank()) {
+        val offered = waiting ?: return@LaunchedEffect
+        if (field.isBlank()) {
+            field = offered
+            waiting = null
+        }
+    }
+    // The `/` list reads the skills that the owner may start each time it opens (spec 22.6.3).
+    val listing = SkillChoices.prefix(field) != null
+    LaunchedEffect(listing) { if (listing) screen.loadSkills() }
     // A "Reply…" request brings the conversation back from the past conversations, where the screen acts on it.
     val replying = reply?.takeIf { card?.question == it.question }
     LaunchedEffect(reply, replying) {
@@ -118,7 +136,12 @@ internal fun ConversationApp(
             val shownTranscript = open?.takeIf { it.id == ui.shown }
             val runs by remember(shownTranscript) { shownTranscript?.pager?.window?.map { it.runs } ?: flowOf(emptyList()) }.collectAsState(emptyList())
             val total = remember(runs) { TranscriptItems.total(runs) }
-            ConversationScreen(ui, field, { field = it }, setupNeeded, reviewCount, total, choices, actions, replying, screen::replied) { modifier, raiseKeyboard ->
+            ConversationScreen(
+                ui, field, { field = it }, setupNeeded, reviewCount, total, choices, actions, replying, screen::replied,
+                skills = SkillChoices.matching(skills, field),
+                onSkill = { skill -> field = SkillStart.typed(skill.name) },
+                waiting = waiting?.let { SkillStart.parse(it)?.name },
+            ) { modifier, raiseKeyboard ->
                 TranscriptPane(
                     open = shownTranscript,
                     records = ui.records,

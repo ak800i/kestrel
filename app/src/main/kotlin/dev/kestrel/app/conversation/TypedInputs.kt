@@ -5,6 +5,7 @@ import dev.kestrel.app.orchestrator.Requests
 import dev.kestrel.app.orchestrator.VoiceAnswers
 import dev.kestrel.conversation.channel.QuestionKind
 import dev.kestrel.conversation.engine.ConversationView
+import dev.kestrel.conversation.goal.SkillStart
 import dev.kestrel.conversation.model.ChannelAnswer
 import dev.kestrel.conversation.model.InputIntent
 
@@ -17,11 +18,13 @@ import dev.kestrel.conversation.model.InputIntent
  * `InputIntent.Answer(answer, question)`); the input's arrival on the text channel tells the conversation that the owner
  * answered on Kestrel's own screen, so the goal looks afresh (design 10.3; plan 7B's `AnswerQuestion`). A confirmation is
  * the exception, because only its card's buttons answer it (design 10.3), so the words reach it as a command, which counts
- * as "no". Null for a text without words.
+ * as "no". A text that starts a skill with its `/` (spec 22.6.3; plan 8F) is a command whole, as typed: its `/` is no word
+ * that the typed reading would drop, and its words are the skill's task, never Kestrel's own requests. Null for a text
+ * without words.
  */
 internal object TypedInputs {
     fun read(text: String, view: ConversationView): InputIntent? {
-        val intent = Requests.typed(text) ?: return null
+        val intent = (if (SkillStart.parse(text) != null) InputIntent.Command(text.trim()) else Requests.typed(text)) ?: return null
         if (intent == InputIntent.Stop) return intent
         val asking = view.asking
         if (asking != null && asking != QuestionKind.CONFIRM) {

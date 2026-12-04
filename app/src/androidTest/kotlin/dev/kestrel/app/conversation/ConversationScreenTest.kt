@@ -1,10 +1,13 @@
 package dev.kestrel.app.conversation
 
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.kestrel.agent.EndReason
@@ -14,12 +17,17 @@ import dev.kestrel.agent.testing.ScriptedModel.Companion.call
 import dev.kestrel.app.R
 import dev.kestrel.app.agent.AgentTests
 import dev.kestrel.app.conversation.screen.ConversationActivity
+import dev.kestrel.app.conversation.screen.FIELD_TAG
+import dev.kestrel.app.customization.RoundOverrides
+import dev.kestrel.app.debug.EvaluationSessions
 import dev.kestrel.app.debug.OwnVoiceWatch
 import dev.kestrel.app.screen.ScreenServiceRule
 import dev.kestrel.app.screen.ScreenServiceRule.Companion.FIXTURES
 import dev.kestrel.app.screen.ScreenServiceRule.Companion.KESTREL
 import dev.kestrel.app.voice.VoiceTests
 import dev.kestrel.conversation.model.InputChannel
+import dev.kestrel.customization.store.ChangeResult
+import dev.kestrel.customization.store.OwnEdit
 import dev.kestrel.voice.speak.Spoke
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -33,7 +41,8 @@ import org.junit.runner.RunWith
 /**
  * The conversation screen on kestrel-api37 (design 10.1, 10.2 and 15.2 of sub-project 7): the launcher opens it and its
  * Settings open the settings app; a typed command leaves Kestrel's screen and works on the app below with listening off;
- * a second typed command gets the first one's record; and "New conversation" closes the conversation into the list. Each test
+ * a second typed command gets the first one's record; "New conversation" closes the conversation into the list; and typing
+ * `/` lists the skills that the owner may start (plan 8F). Each test
  * types its words with `TypedTests`' marker and deletes only its own conversations.
  */
 @RunWith(AndroidJUnit4::class)
@@ -134,5 +143,35 @@ class ConversationScreenTest {
         val words = TypedTests.marked("Look at the fixture")
         compose.waitUntil(5_000) { compose.onAllNodesWithText(words).fetchSemanticsNodes().isEmpty() }
         assertTrue(runBlocking { graph.conversationStore.list() }.any { it.firstRequest == words })
+    }
+
+    // Spec 22.6.3 and 22.7.1 (plan 8F, Task 4): typing `/` and a prefix lists the skills that the owner may start, here
+    // those of an evaluation session's store, which stands in for his own, and a tap fills `/name ` for the task.
+    @Test
+    fun typingASlashListsASkillOfATestStoreAndATapFillsItsStart() {
+        val sessions = EvaluationSessions.of(graph)
+        val session = runBlocking { sessions.create(RoundOverrides.NONE) }
+        try {
+            val store = runBlocking { sessions.open(session)!!.store }
+            val saved = runBlocking { store.save(OwnEdit(null, "skills/$LISTED/SKILL.md", "---\nname: $LISTED\ndescription: Looks at the fixture.\n---\nLook.\n", null)) }
+            assertTrue(saved is ChangeResult.Done)
+            graph.startableStore = store
+            TypedTests.bringScreen(screen, compose)
+
+            compose.onNodeWithTag(FIELD_TAG).performTextInput("/kestrel-sl")
+            compose.waitUntil(5_000) { compose.onAllNodesWithText("/$LISTED").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("Looks at the fixture.").assertIsDisplayed()
+            compose.onNodeWithText("/$LISTED").performClick()
+
+            compose.waitUntil(5_000) { compose.onAllNodesWithText("/$LISTED").fetchSemanticsNodes().isEmpty() }
+            assertEquals("/$LISTED ", compose.onNodeWithTag(FIELD_TAG).fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+        } finally {
+            graph.startableStore = null
+            runBlocking { sessions.close(session) }
+        }
+    }
+
+    private companion object {
+        const val LISTED = "kestrel-slash-test"
     }
 }

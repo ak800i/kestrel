@@ -23,6 +23,11 @@ class TypedInputsTest {
         assertEquals(InputIntent.Continue, TypedInputs.read("continue", idle))
         assertEquals(InputIntent.Stop, TypedInputs.read("stop", idle))
         assertNull(TypedInputs.read("   ", idle))
+        // Spec 22.6.3 (plan 8F): a skill's start is a command whole, its `/` with it, also when its words are Kestrel's own
+        // requests'; a `/` that starts no skill leaves ordinary words.
+        assertEquals(InputIntent.Command("/notes remember that the gate is blue"), TypedInputs.read("/notes remember that the gate is blue ", idle))
+        assertEquals(InputIntent.Command("/stop"), TypedInputs.read("/stop", idle))
+        assertEquals(InputIntent.Stop, TypedInputs.read("/Stop", idle))
     }
 
     // Plan 7D's typed reading: only the exact name counts, and the voice's own requests stay the owner's words.
@@ -44,6 +49,7 @@ class TypedInputsTest {
         assertEquals(InputIntent.Answer(ChannelAnswer.Text("Mila Petrović"), question = 3), TypedInputs.read("Mila Petrović", asking(QuestionKind.FREE)))
         assertEquals(InputIntent.Answer(ChannelAnswer.Text("nothing"), question = 3), TypedInputs.read("nothing", asking(QuestionKind.FREE)))
         assertEquals(InputIntent.Answer(ChannelAnswer.Pick(2), question = 3), TypedInputs.read("2", asking(QuestionKind.PICK)))
+        assertEquals(InputIntent.Answer(ChannelAnswer.Text("/notes the gate"), question = 3), TypedInputs.read("/notes the gate", asking(QuestionKind.FREE)))
         assertEquals(InputIntent.Answer(ChannelAnswer.Yes, question = 3), TypedInputs.read("continue", asking(QuestionKind.CONTINUE_GOAL)))
         // "Stop" and "cancel" stop the goal also while it asks.
         assertEquals(InputIntent.Stop, TypedInputs.read("cancel", asking(QuestionKind.FREE)))

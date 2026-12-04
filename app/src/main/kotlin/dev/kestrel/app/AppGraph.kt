@@ -35,6 +35,7 @@ import dev.kestrel.app.conversation.AndroidOwnerSupport
 import dev.kestrel.app.conversation.AppOffVoice
 import dev.kestrel.app.conversation.CardDesk
 import dev.kestrel.app.conversation.CardOffers
+import dev.kestrel.app.conversation.ComposerHandoff
 import dev.kestrel.app.conversation.ConversationSignals
 import dev.kestrel.app.conversation.GoalBar
 import dev.kestrel.app.conversation.LoadedVoice
@@ -140,6 +141,7 @@ import dev.kestrel.customization.folder.FolderOwnership
 import dev.kestrel.customization.folder.FolderSync
 import dev.kestrel.customization.folder.FolderTree
 import dev.kestrel.customization.routes.SuggestionDesk
+import dev.kestrel.customization.skills.SkillChoice
 import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.customization.store.Ids
 import dev.kestrel.privacy.PrivacyStore
@@ -487,6 +489,19 @@ class AppGraph(context: Context) {
 
     /** The owner's route suggestions (spec 22.5.7 and 22.8.1; plan 8E), which the transcript's card and the Review tab answer. */
     internal val suggestions: SuggestionDesk by lazy { SuggestionDesk(customizations) }
+
+    /**
+     * The store whose skills the conversation field's `/` list offers (spec 22.6.3; plan 8F): null for the owner's, whose
+     * typed commands start them; a device test sets a test store of its own, so that it never writes the owner's.
+     */
+    @Volatile
+    internal var startableStore: CustomizationStore? = null
+
+    /** The skills that the conversation field's `/` list offers now (spec 22.6.3; plan 8F). */
+    internal suspend fun startableSkills(): List<SkillChoice> = (startableStore ?: customizations).skills.startable()
+
+    /** The Skills tab's "Run" hands its `/name ` to the conversation screen's field here (spec 22.3.7 and 22.6.3; plan 8F). */
+    internal val composerHandoff = ComposerHandoff()
 
     /**
      * The folders that the owner's must stay apart from (spec 22.4.2): none in a release build; a debug build installs the

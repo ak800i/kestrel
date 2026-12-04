@@ -23,6 +23,7 @@ import dev.kestrel.conversation.goal.GoalListener
 import dev.kestrel.conversation.goal.GoalRunner
 import dev.kestrel.conversation.goal.RoundPlan
 import dev.kestrel.conversation.goal.RunningGoal
+import dev.kestrel.conversation.goal.SkillStart
 import dev.kestrel.conversation.local.LocalOutcome
 import dev.kestrel.conversation.local.LocalRequests
 import dev.kestrel.conversation.local.RecordedOwner
@@ -687,7 +688,9 @@ class ConversationEngine(
 
     private fun startGoal(effect: ConversationEffect.StartGoal) {
         val id = checkNotNull(state.id) { "A goal starts in an open conversation" }
-        newRecord(id, effect.record, effect.input.channel, effect.text)
+        // Spec 22.6.3 (plan 8F): only a typed command starts a skill with its `/`; by voice there is no slash.
+        val skill = SkillStart.parse(effect.text)?.takeIf { effect.input.channel == InputChannel.TEXT }?.name
+        newRecord(id, effect.record, effect.input.channel, effect.text, skill)
         val goal = RunningGoal(effect.record, effect.command, effect.input.options, emptyList(), listener(id, effect.record))
         goal.actedFor(effect.input.id)
         running = goal
@@ -1078,8 +1081,9 @@ class ConversationEngine(
         queue(message.conversation, message.record, listOf(message.event))
     }
 
-    // A new record for [request]; the earlier records but the newest are condensed once (design 8.3).
-    private fun newRecord(id: ConversationId, number: Int, channel: InputChannel, request: String) {
+    // A new record for [request], started with the skill [skill]'s `/`; the earlier records but the newest are condensed
+    // once (design 8.3).
+    private fun newRecord(id: ConversationId, number: Int, channel: InputChannel, request: String, skill: String? = null) {
         if (recordsOf != id) {
             records.clear()
             recordsOf = id
@@ -1087,7 +1091,7 @@ class ConversationEngine(
         val earlier = RecordCondenser.condense(records.toList())
         records.clear()
         records.addAll(earlier)
-        val opened = RecordBuilder.started(number, clock.wallMillis(), channel, RecordText.of(request))
+        val opened = RecordBuilder.started(number, clock.wallMillis(), channel, RecordText.of(request), skill)
         records += opened
         queue(id, number, RecordEvents.started(opened))
         dirty = true

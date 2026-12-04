@@ -39,4 +39,7 @@
     <string name="conversation_item_done">Done</string>
     <string name="conversation_item_skipped">Skipped</string>
     <string name="conversation_item_failed">Failed</string>
+    <!-- The field's `/` list and the Skills tab's "Run" (spec 22.6.3 and 22.3.7; plan 8F). -->
+    <string name="conversation_skills">Skills that you can start</string>
+    <string name="conversation_clear_to_start">Clear the field to start %1$s.</string>
 </resources>

@@ -20,10 +20,12 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import dev.kestrel.agent.guidance.GuidanceReference
 import dev.kestrel.app.KestrelApplication
 import dev.kestrel.app.MainActivity
+import dev.kestrel.app.conversation.ComposerHandoff
 import dev.kestrel.app.customization.screen.CustomizationsActivity
 import dev.kestrel.app.settings.SettingsPage
 import dev.kestrel.app.settings.SetupChecklist
 import dev.kestrel.app.settings.SetupState
+import dev.kestrel.conversation.goal.SkillStart
 import kotlinx.coroutines.launch
 
 /**
@@ -32,7 +34,8 @@ import kotlinx.coroutines.launch
  * text channel the owner's typed words and buttons. Typed words count as the owner's only from here (design 12.2): the
  * window drops a touch that passed through another app's window, from Android 14 only accessibility tools may act on it,
  * and no intent carries words: "Reply…" names only a question's number ([EXTRA_QUESTION]), which puts the keyboard on the
- * field once, and only while that question is open. The screen takes that number from a later intent and keeps the intent
+ * field once, and only while that question is open, and the Skills tab's "Run" hands its `/name ` over inside Kestrel's
+ * process ([startSkill]). The screen takes that number from a later intent and keeps the intent
  * that started it as its own, so that no other app's intent, with its words and data, becomes the screen's.
  */
 class ConversationActivity : ComponentActivity() {
@@ -49,7 +52,7 @@ class ConversationActivity : ComponentActivity() {
         ScreenGuard.guard(window.decorView)
         // After a rotation the view model keeps a "Reply…" that the screen has not acted on yet. Reopened from the recent
         // apps, Android gives the screen the task's first intent again, which may be an old "Reply…".
-        if (savedInstanceState == null && (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) question(intent.extras)?.let(screen::reply)
+        if (savedInstanceState == null && (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) question(intent)?.let(screen::reply)
         // A leave that the model asked for while no activity was there, as during a rotation, waits for this one.
         lifecycleScope.launch { repeatOnLifecycle(Lifecycle.State.STARTED) { screen.leaves.collect { moveTaskToBack(true) } } }
         setContent {
@@ -65,7 +68,7 @@ class ConversationActivity : ComponentActivity() {
     // singleTask: the launcher, the notifications and "Reply…" bring this screen back with their intent.
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        question(intent.extras)?.let(screen::reply)
+        question(intent)?.let(screen::reply)
     }
 
     // Spec 22.4.3: "N changes to review" counts the candidates that wait now, also after a scan while the screen was away.
@@ -90,7 +93,7 @@ class ConversationActivity : ComponentActivity() {
     }
 
     // Design 12.2: only a question's number, which is no command; any other extra and any data are ignored.
-    private fun question(extras: Bundle?): Int? = extras?.getInt(EXTRA_QUESTION, 0)?.takeIf { it > 0 }
+    private fun question(intent: Intent): Int? = intent.extras?.let { extras -> ScreenExtras.question { key -> extras.getInt(key, 0) } }
 
     private fun openSettings() {
         startActivity(Intent(this, MainActivity::class.java))
@@ -134,5 +137,23 @@ class ConversationActivity : ComponentActivity() {
                 Intent(context, ConversationActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra(EXTRA_QUESTION, question),
             )
         }
+
+        /**
+         * The Skills tab's "Run" (spec 22.3.7 and 22.6.3; plan 8F, change to the design 6): the screen in front, which
+         * takes `/[name] ` from [handoff] into its field, never from its intent, which carries nothing.
+         */
+        internal fun startSkill(context: Context, handoff: ComposerHandoff, name: String) {
+            handoff.offer(SkillStart.typed(name))
+            context.startActivity(Intent(context, ConversationActivity::class.java))
+        }
     }
+}
+
+/**
+ * What the conversation screen reads of an intent's extras (design 12.2 of sub-project 7; plan 8F): only "Reply…"'s
+ * question number, through [extra], which gives the number under a key, 0 for none. No extra fills the field: the
+ * Skills tab's "Run" hands its `/name ` over inside Kestrel's process ([ComposerHandoff]).
+ */
+internal object ScreenExtras {
+    fun question(extra: (String) -> Int): Int? = extra(ConversationActivity.EXTRA_QUESTION).takeIf { it > 0 }
 }

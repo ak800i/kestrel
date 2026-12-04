@@ -1,19 +1,24 @@
 package dev.kestrel.app.conversation.screen
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -36,7 +41,12 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -47,6 +57,7 @@ import dev.kestrel.app.conversation.CardChoice
 import dev.kestrel.app.conversation.CardWord
 import dev.kestrel.app.conversation.OwnerCard
 import dev.kestrel.app.goal.GoalTexts
+import dev.kestrel.customization.skills.SkillChoice
 import dev.kestrel.screen.overlay.CARD_ARMING_MILLIS
 import kotlinx.coroutines.delay
 
@@ -84,7 +95,10 @@ internal class ConversationActions(
  * it gives the [transcript] for the cards there ([FieldFocus.raiseKeyboard]), which focuses the field and shows the
  * keyboard, also when the field kept its focus after Back closed the keyboard. A [reply] from outside the screen's cards,
  * as the overlay's card or the past conversations' pages ask, calls the same function once, and then [onReplied]. The
- * field's focus is kept across a rotation, with its keyboard. The words are the screen's caller's ([field] and [onField]).
+ * field's focus is kept across a rotation, with its keyboard. The words are the screen's caller's ([field] and [onField]);
+ * a text that the caller puts there, as the `/` list's tap does, takes the cursor to its end. While the field holds `/`
+ * and a prefix, [skills] are the skills that the `/` list offers, and a tap on one calls [onSkill] (spec 22.6.3; plan 8F);
+ * while "Run"'s skill [waiting] waits for an empty field, the screen says to clear it (spec 22.3.7).
  */
 @Composable
 internal fun ConversationScreen(
@@ -98,9 +112,15 @@ internal fun ConversationScreen(
     actions: ConversationActions,
     reply: ReplyRequest?,
     onReplied: (ReplyRequest) -> Unit,
+    skills: List<SkillChoice> = emptyList(),
+    onSkill: (SkillChoice) -> Unit = {},
+    waiting: String? = null,
     transcript: @Composable (modifier: Modifier, raiseKeyboard: () -> Unit) -> Unit,
 ) {
     val focus = rememberFieldFocus()
+    // The field's text with its cursor and selection while the owner types; a text from elsewhere takes the cursor to its end.
+    var typing by remember { mutableStateOf(TextFieldValue(field, TextRange(field.length))) }
+    val shown = if (typing.text == field) typing else TextFieldValue(field, TextRange(field.length))
     LaunchedEffect(reply) {
         reply ?: return@LaunchedEffect
         focus.raiseKeyboard()
@@ -127,14 +147,21 @@ internal fun ConversationScreen(
         ChangesToReview(reviewCount, actions.review)
         transcript(Modifier.weight(1f).fillMaxWidth(), focus.raiseKeyboard)
         GoalRow(ui.goal, actions)
+        SkillList(skills, onSkill)
+        waiting?.let { name ->
+            Text(stringResource(R.string.conversation_clear_to_start, "/$name"), Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodyMedium)
+        }
         Row(
             Modifier.fillMaxWidth().padding(vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             OutlinedTextField(
-                value = field,
-                onValueChange = onField,
+                value = shown,
+                onValueChange = { value ->
+                    typing = value
+                    onField(value.text)
+                },
                 modifier = Modifier.weight(1f).focusRequester(focus.requester).onFocusChanged(focus.changed).testTag(FIELD_TAG),
                 placeholder = { Text(stringResource(R.string.conversation_hint)) },
                 // Up to four lines; Enter sends, as the field's one action.
@@ -276,6 +303,29 @@ private fun labelOf(card: OwnerCard, choice: CardButton): String = when (choice)
     is CardChoice.Pick -> card.picks[choice.number - 1]
     is CardWord -> stringResource(choice.label)
 }
+
+/**
+ * The field's `/` list (spec 22.6.3 and 22.7.1; plan 8F): [skills], each with its name after its `/` and its
+ * description, at most [SKILL_LIST_HEIGHT] high; a tap calls [onSkill]. Nothing while the list offers none.
+ */
+@Composable
+private fun SkillList(skills: List<SkillChoice>, onSkill: (SkillChoice) -> Unit) {
+    if (skills.isEmpty()) return
+    val label = stringResource(R.string.conversation_skills)
+    Card(Modifier.fillMaxWidth().padding(top = 4.dp).semantics { contentDescription = label }) {
+        Column(Modifier.heightIn(max = SKILL_LIST_HEIGHT).verticalScroll(rememberScrollState())) {
+            for (skill in skills) {
+                ListItem(
+                    headlineContent = { Text("/${skill.name}") },
+                    supportingContent = { Text(skill.description, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    modifier = Modifier.clickable { onSkill(skill) },
+                )
+            }
+        }
+    }
+}
+
+private val SKILL_LIST_HEIGHT = 200.dp
 
 private const val ROW_BUTTONS = 3
 

@@ -1,5 +1,6 @@
 package dev.kestrel.customization.format
 
+import dev.kestrel.agent.guidance.SkillName
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -26,7 +27,7 @@ class SkillNamesTest {
 
         for ((actual, expected) in slugs) {
             assertEquals(expected, actual)
-            assertTrue(actual, SkillNames.valid(actual))
+            assertTrue(actual, SkillName.valid(actual))
         }
     }
 }

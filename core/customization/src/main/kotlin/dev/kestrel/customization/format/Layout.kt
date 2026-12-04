@@ -1,5 +1,6 @@
 package dev.kestrel.customization.format
 
+import dev.kestrel.agent.guidance.SkillName
 import dev.kestrel.commands.text.Normalizer
 
 /** Why a path is no item's path (spec 22.3.8 and 22.4.4): each is its fixed word. */
@@ -28,7 +29,7 @@ enum class PathRefusal(val wire: String) {
     /** A file directly in `skills/`, outside every skill folder (plan 8F). */
     NOT_SKILL("not-skill"),
 
-    /** In a folder of `skills/` whose name is no skill's name ([SkillNames.valid]; plan 8F). */
+    /** In a folder of `skills/` whose name is no skill's name ([SkillName.valid]; plan 8F). */
     SKILL_NAME("skill-name"),
 
     /**
@@ -201,7 +202,7 @@ object Layout {
     private fun skill(segments: List<String>): PathCheck {
         if (segments.size == 2) return PathCheck.Refused(PathRefusal.NOT_SKILL)
         val name = segments[1]
-        if (!SkillNames.valid(name)) return PathCheck.Refused(PathRefusal.SKILL_NAME)
+        if (!SkillName.valid(name)) return PathCheck.Refused(PathRefusal.SKILL_NAME)
         return when (val file = segments.drop(2).joinToString("/")) {
             SKILL_FILE -> PathCheck.Skill(name)
             ROUTINE_FILE -> PathCheck.Routine(name)
@@ -217,14 +218,14 @@ object Layout {
         else -> null
     }
 
-    /** The `SKILL.md` of the skill folder [name], which must be [SkillNames.valid]. */
+    /** The `SKILL.md` of the skill folder [name], which must be [SkillName.valid]. */
     fun skillPath(name: String): String = "${folder(name)}$SKILL_FILE"
 
-    /** The `routine.json` of the skill folder [name], which must be [SkillNames.valid]. */
+    /** The `routine.json` of the skill folder [name], which must be [SkillName.valid]. */
     fun routinePath(name: String): String = "${folder(name)}$ROUTINE_FILE"
 
     private fun folder(name: String): String {
-        require(SkillNames.valid(name)) { "No skill's name" }
+        require(SkillName.valid(name)) { "No skill's name" }
         return "$SKILLS$name/"
     }
 
