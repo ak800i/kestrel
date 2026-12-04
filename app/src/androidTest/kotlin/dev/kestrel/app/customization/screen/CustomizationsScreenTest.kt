@@ -12,6 +12,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -22,7 +23,12 @@ import androidx.test.platform.app.InstrumentationRegistry
 import dev.kestrel.agent.guidance.CustomizationContext
 import dev.kestrel.agent.guidance.MemoryEntry
 import dev.kestrel.agent.guidance.RouteDraft
+import dev.kestrel.agent.memory.Routine
+import dev.kestrel.agent.memory.RoutineStep
+import dev.kestrel.agent.memory.Slot
+import dev.kestrel.agent.memory.SlotType
 import dev.kestrel.app.R
+import dev.kestrel.app.conversation.ComposerHandoff
 import dev.kestrel.app.customization.LegacyKeys
 import dev.kestrel.app.customization.RoomCustomizationRows
 import dev.kestrel.app.customization.folder.CustomizationsFolder
@@ -30,6 +36,8 @@ import dev.kestrel.app.customization.transfer.ShareCache
 import dev.kestrel.customization.conversion.LegacyFact
 import dev.kestrel.customization.conversion.LegacyRouteNote
 import dev.kestrel.customization.conversion.MemoryConversion
+import dev.kestrel.customization.format.RoutineFormat
+import dev.kestrel.customization.format.RoutineText
 import dev.kestrel.customization.routes.SuggestionDesk
 import dev.kestrel.customization.store.ChangeResult
 import dev.kestrel.customization.store.CustomizationStore
@@ -96,15 +104,25 @@ class CustomizationsScreenTest {
     private fun text(id: Int, vararg args: Any): String = compose.activity.getString(id, *args)
 
     // The activity's own binding of the buttons (CustomizationsActions.of), with the actions in a scope that outlives the
-    // composition, as the activity's view model's, and nothing for the platform's pickers and share.
+    // composition, as the activity's view model's, and nothing for the platform's pickers and share; a skill's share
+    // writes its zip as the activity's view model does, with an address that no sheet opens.
     private fun actions(model: CustomizationsModel) = CustomizationsActions.of(
         model,
         { action -> scope.launch { model.guarded(action) } },
-        CustomizationsPlatform(back = {}, share = {}, importZip = {}, importFolder = {}, export = {}, chooseFolder = {}),
+        CustomizationsPlatform(
+            back = {},
+            share = {},
+            shareSkill = { name -> scope.launch { model.guarded { skills.share(name) { "content://kestrel.test/share" } } } },
+            openConversation = {},
+            importZip = {},
+            importFolder = {},
+            export = {},
+            chooseFolder = {},
+        ),
     )
 
     // The screen with the model that the activity's view model builds, over this test's store: its desk, no folder.
-    private fun model() = CustomizationsModel(store, SuggestionDesk(store), ShareCache(shareFolder, System::currentTimeMillis, scope), log, CustomizationsFolder.NONE)
+    private fun model() = CustomizationsModel(store, SuggestionDesk(store), ShareCache(shareFolder, System::currentTimeMillis, scope), log, CustomizationsFolder.NONE, ComposerHandoff())
 
     private fun show(model: CustomizationsModel, registry: SaveableStateRegistry? = null) {
         runBlocking { model.refresh() }
@@ -126,7 +144,7 @@ class CustomizationsScreenTest {
     fun anApprovalOfAFileWhoseBaseChangedWhileItWasShownChangesNothing() {
         val first = runBlocking { store.save(OwnEdit(null, TRAVEL, A, base = null)) } as ChangeResult.Done
         runBlocking { store.stage("b.zip", listOf(StagedFile(TRAVEL, B.encodeToByteArray()))) }
-        val model = CustomizationsModel(store, SuggestionDesk(store), ShareCache(shareFolder, System::currentTimeMillis, scope), log, CustomizationsFolder.NONE)
+        val model = CustomizationsModel(store, SuggestionDesk(store), ShareCache(shareFolder, System::currentTimeMillis, scope), log, CustomizationsFolder.NONE, ComposerHandoff())
         runBlocking { model.refresh() }
         compose.setContent {
             MaterialTheme {
@@ -167,7 +185,7 @@ class CustomizationsScreenTest {
     fun aFileShowsRenderedAndAsSourceAndACandidateRendered() {
         val saved = runBlocking { store.save(OwnEdit(null, TRAVEL, TRIPS, base = null)) } as ChangeResult.Done
         runBlocking { store.stage("c.zip", listOf(StagedFile(PACKING, PACKING_TEXT.encodeToByteArray()))) }
-        val model = CustomizationsModel(store, SuggestionDesk(store), ShareCache(shareFolder, System::currentTimeMillis, scope), log, CustomizationsFolder.NONE)
+        val model = CustomizationsModel(store, SuggestionDesk(store), ShareCache(shareFolder, System::currentTimeMillis, scope), log, CustomizationsFolder.NONE, ComposerHandoff())
         runBlocking { model.openReference(TRAVEL, saved.revision) }
         compose.setContent {
             MaterialTheme {
@@ -194,7 +212,7 @@ class CustomizationsScreenTest {
     fun withTheFontAtTwiceItsSizeTheListAndApproveAreReachable() {
         runBlocking { store.save(OwnEdit(null, TRAVEL, A, base = null)) }
         runBlocking { store.stage("b.zip", listOf(StagedFile(TRAVEL, B.encodeToByteArray()))) }
-        val model = CustomizationsModel(store, SuggestionDesk(store), ShareCache(shareFolder, System::currentTimeMillis, scope), log, CustomizationsFolder.NONE)
+        val model = CustomizationsModel(store, SuggestionDesk(store), ShareCache(shareFolder, System::currentTimeMillis, scope), log, CustomizationsFolder.NONE, ComposerHandoff())
         runBlocking { model.refresh() }
         compose.setContent {
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = 2f)) {
@@ -289,7 +307,83 @@ class CustomizationsScreenTest {
         assertFalse(shows("The aliases, facts, route notes and routines stay", substring = true))
     }
 
+    // Spec 22.3.7 and 22.6.1 (plan 8F, Task 7): the Skills tab shows a skill with its version, its files with their states,
+    // and its routine's phrasings and readable steps.
+    @Test
+    fun theSkillsTabShowsASkillsVersionFilesStatesAndRoutineSteps() {
+        runBlocking {
+            store.save(OwnEdit(null, PHOTOS, PHOTOS_TEXT, base = null))
+            store.save(OwnEdit(null, "skills/photos/references/steps.md", "Steps.\n", base = null))
+            store.save(OwnEdit(null, "skills/photos/assets/a.png", "PNG\u0000", base = null))
+            store.save(OwnEdit(null, "skills/photos/routine.json", RoutineFormat.write(VIBER).decodeToString(), base = null))
+        }
+        val model = model()
+        show(model)
+        compose.onNodeWithText(text(R.string.customizations_tab_skills)).performClick()
+
+        compose.onNodeWithText(PHOTOS_DESCRIPTION).performClick()
+        compose.waitUntil(5_000) { model.state.value.open is OpenPart.Skill }
+
+        compose.onNodeWithText(CustomizationTexts.version("3.0")).assertIsDisplayed()
+        compose.onNodeWithText("references/steps.md").assertExists()
+        compose.onAllNodesWithText(CustomizationTexts.LOADED_WHEN_LINKED).onFirst().assertExists()
+        compose.onNodeWithText(CustomizationTexts.KEPT).assertExists()
+        compose.onNodeWithText(CustomizationTexts.say(VIBER.phrasings)).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("1. " + RoutineText.steps(VIBER).single()).performScrollTo().assertIsDisplayed()
+        assertEquals(emptyList<String>(), failures)
+    }
+
+    // Spec 22.3.8 (plan 8F, Task 7): a skill's "Delete" asks once, and its folder leaves the list.
+    @Test
+    fun aSkillsDeleteAsksOnceAndTheFolderLeavesTheList() {
+        runBlocking {
+            store.save(OwnEdit(null, PHOTOS, PHOTOS_TEXT, base = null))
+            store.save(OwnEdit(null, "skills/photos/references/steps.md", "Steps.\n", base = null))
+        }
+        val model = model()
+        show(model)
+        compose.onNodeWithText(text(R.string.customizations_tab_skills)).performClick()
+        compose.onNodeWithText(PHOTOS_DESCRIPTION).performClick()
+        compose.waitUntil(5_000) { model.state.value.open is OpenPart.Skill }
+
+        compose.onNodeWithText(text(R.string.customizations_delete)).performScrollTo().performClick()
+        compose.onNodeWithText(CustomizationTexts.deleteSkillQuestion("photos")).assertIsDisplayed()
+        compose.onAllNodesWithText(text(R.string.customizations_delete)).onLast().performClick()
+
+        compose.waitUntil(5_000) { runBlocking { store.view() }.items.isEmpty() }
+        compose.waitUntil(5_000) { shows(CustomizationTexts.NO_SKILLS) }
+        assertFalse(shows(CustomizationTexts.deleteSkillQuestion("photos")))
+        assertFalse(shows(PHOTOS_DESCRIPTION))
+        assertEquals(emptyList<String>(), failures)
+    }
+
+    // Spec 22.3.8 (plan 8F, Task 7): a skill's share writes its zip, and its last screen names the private file that it
+    // left out, and why.
+    @Test
+    fun aSkillsShareNamesThePrivateFileThatItLeftOut() {
+        runBlocking {
+            store.save(OwnEdit(null, PHOTOS, PHOTOS_TEXT, base = null))
+            store.commitKestrel(OwnEdit(null, MINE, "Mine.\n", base = null), Privacy.PRIVATE)
+        }
+        val model = model()
+        show(model)
+        compose.onNodeWithText(text(R.string.customizations_tab_skills)).performClick()
+        compose.onNodeWithText(PHOTOS_DESCRIPTION).performClick()
+        compose.waitUntil(5_000) { model.state.value.open is OpenPart.Skill }
+
+        compose.onNodeWithText(text(R.string.customizations_share)).performScrollTo().performClick()
+
+        compose.waitUntil(5_000) { model.state.value.share is PendingShare.Ready }
+        compose.onNodeWithText("Not in the share: $MINE (kept only in Kestrel's encrypted store).").assertIsDisplayed()
+        assertEquals(emptyList<String>(), failures)
+    }
+
     private companion object {
+        const val PHOTOS = "skills/photos/SKILL.md"
+        const val PHOTOS_DESCRIPTION = "Share photos on a test chat."
+        const val PHOTOS_TEXT = "---\nname: photos\ndescription: $PHOTOS_DESCRIPTION\nmetadata:\n  version: \"3.0\"\n---\nRead [the steps](references/steps.md).\n"
+        const val MINE = "skills/photos/references/mine.md"
+        val VIBER = Routine("Viber late", listOf("tell {contact} late"), listOf(Slot("contact", SlotType.CONTACT)), listOf(RoutineStep("back")), 1L)
         const val ENTRY_KEY = "kestrel test gate"
         const val ENTRY_VALUE = "kestrelsavedstatelamp"
         const val UNSAVED = "kestrelunsavedorchid"

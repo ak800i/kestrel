@@ -105,16 +105,17 @@ data class StageResult(val importId: String, val number: Int, val staged: List<S
 }
 
 /**
- * An approved revision for an export or a share: its path, bytes and the write gate's result. Only [checked] makes one,
- * by running the gate on its bytes, so that nothing outside the gate can call a file exportable (spec 22.3.3): it
- * [passes] only when the gate passes it and the revision is not private.
+ * An approved revision for an export or a share: its path, bytes, the write gate's result and whether the revision is
+ * [private]. Only [checked] makes one, by running the gate on its bytes, so that nothing outside the gate can call a file
+ * exportable (spec 22.3.3): it [passes] only when the gate passes it and the revision is not private; the last screen of
+ * a share names, for each file that it left out, which of the two kept it back (plan 8F).
  */
 class ApprovedFile private constructor(
     val item: String,
     val path: String,
     val bytes: ByteArray,
     val gate: GateResult,
-    private val private: Boolean,
+    val private: Boolean,
 ) {
     val passes: Boolean get() = gate.passes && !private
 

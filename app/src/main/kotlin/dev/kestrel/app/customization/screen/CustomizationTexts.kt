@@ -23,9 +23,14 @@ import dev.kestrel.customization.gate.GateResult
 import dev.kestrel.customization.memory.FactsRead
 import dev.kestrel.customization.memory.MemoryRead
 import dev.kestrel.customization.review.Notice
+import dev.kestrel.customization.skills.FileState
+import dev.kestrel.customization.skills.SkillFolder
+import dev.kestrel.customization.skills.SkillFolderFile
+import dev.kestrel.customization.store.ApprovedFile
 import dev.kestrel.customization.store.CandidateKind
 import dev.kestrel.customization.store.CandidateSummary
 import dev.kestrel.customization.store.ChangeResult
+import dev.kestrel.customization.store.ItemKind
 import dev.kestrel.customization.store.ItemRead
 import dev.kestrel.customization.store.ItemSummary
 import dev.kestrel.customization.store.Origin
@@ -89,6 +94,15 @@ internal object CustomizationTexts {
     private const val IGNORED_TOOLS = "Kestrel ignores allowed-tools: no file grants a tool."
     const val SCRIPTS = "Scripts are kept but never run."
     const val KEPT = "Kept, not read by the model"
+    const val ROUTINE_USE = "Runs when you say one of its phrasings"
+
+    /** The Skills tab's words (spec 22.3.7, 22.3.8 and 22.6.1; plan 8F, Task 7). */
+    const val NO_SKILLS = "No skills yet."
+    const val SKILL_CHANGED = "This skill changed while you looked at it."
+    const val LOADED_WHEN_LINKED = "Loaded by the model when SKILL.md links to it"
+    const val NOT_LINKED = "Not read by the model: SKILL.md does not link to it"
+    const val KEPT_NOT_SHOWN = "Kestrel keeps this file but cannot show it."
+    const val ROUTINE_STEPS = "Its steps:"
 
     fun change(result: ChangeResult): String? = when (result) {
         is ChangeResult.Done -> null
@@ -154,7 +168,7 @@ internal object CustomizationTexts {
             is SkillRead.NotUsed -> "Not used: " + notUsed(skill.reason)
         }
         is ItemRead.Routine -> when (val routine = read.read) {
-            is RoutineRead.Used -> "Runs when you say one of its phrasings"
+            is RoutineRead.Used -> ROUTINE_USE
             is RoutineRead.NotUsed -> "Not used: " + routineProblem(routine.problem)
         }
         is ItemRead.SkillFile -> if (read.loadable) "The model may read it when SKILL.md links to it" else KEPT
@@ -166,6 +180,52 @@ internal object CustomizationTexts {
         head.modelInvocable && head.userInvocable -> "When Kestrel needs it, by its description, or when you start it with /${head.name}"
         head.userInvocable -> "Only when you start it with /${head.name}"
         else -> "When Kestrel needs it, by its description; not in the / list"
+    }
+
+    /** A skill's version on the Skills tab (spec 22.6.5): its `metadata.version`. */
+    fun version(version: String): String = "Version $version"
+
+    /** What the owner says to run a skill folder's routine (spec 22.6.4): its phrasings. */
+    fun say(phrasings: List<String>): String = "Say: " + phrasings.joinToString(", ")
+
+    /** How Kestrel uses a file of the skill folder [skill] (spec 22.6.1): its state, and why when it is not used. */
+    fun fileState(file: SkillFolderFile, skill: SkillFolder): String = when (file.state) {
+        FileState.LOADABLE -> when (file.kind) {
+            ItemKind.SKILL -> skill.head?.let(::skillUse) ?: LOADED_WHEN_LINKED
+            ItemKind.ROUTINE -> ROUTINE_USE
+            else -> LOADED_WHEN_LINKED
+        }
+        FileState.KEPT -> KEPT
+        FileState.SCRIPT -> SCRIPTS
+        FileState.NOT_LINKED -> NOT_LINKED
+        FileState.NOT_USED -> "Not used: " + when (file.kind) {
+            ItemKind.SKILL -> skill.notUsed?.let(::notUsed)
+            ItemKind.ROUTINE -> skill.routine?.notUsed?.let(::routineProblem)
+            else -> null
+        }.orEmpty().ifEmpty { "Kestrel cannot read it" }
+    }
+
+    /** The question before a skill's deletion (spec 22.3.8), asked once. */
+    fun deleteSkillQuestion(name: String): String = "Delete the skill $name and its files?"
+
+    /** A skill deleted in Kestrel (spec 22.4.5): its folder's plain copies stay until the owner deletes them. */
+    fun deletePlainCopies(name: String): String = "Delete skills/$name/ in your file manager to remove the plain copies."
+
+    /** A skill's share's last words (spec 22.3.8): each file that it left out and why; null when it left none out. */
+    fun leftOutOfShare(plan: ExportPlan): String? =
+        if (plan.leftOut.isEmpty()) null else "Not in the share: " + plan.leftOut.joinToString("; ") { "${it.path} (${keptBack(it)})" } + "."
+
+    /** A skill's share that holds nothing (spec 22.3.8): why each of its files stays. */
+    fun nothingToShare(plan: ExportPlan): String = "Kestrel keeps every file of this skill only in its encrypted store, so it cannot be shared." +
+        leftOutOfShare(plan)?.let { " $it" }.orEmpty()
+
+    // What kept an approved file out of a share (spec 22.3.3): the write gate's result, or the item's privacy.
+    private fun keptBack(file: ApprovedFile): String = when (val gate = file.gate) {
+        GateResult.Passes -> "kept only in Kestrel's encrypted store"
+        GateResult.NotText -> "no text"
+        GateResult.Placeholder -> "it holds a placeholder such as [OTP_1]"
+        GateResult.Undecodable -> "part of it cannot be decoded"
+        is GateResult.Secret -> "it holds what looks like ${gate.secret?.spoken ?: "a secret"}"
     }
 
     /** The conversion's facts item's title (spec 22.5.6). */

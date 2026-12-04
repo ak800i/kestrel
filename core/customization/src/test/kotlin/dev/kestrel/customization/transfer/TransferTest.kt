@@ -255,6 +255,41 @@ class TransferTest {
         assertEquals(listOf("instructions/a.instructions.md", "instructions/b.instructions.md"), opened)
     }
 
+    // Spec 22.3.8 and 22.6.1 (plan 8F, "Changes to the design" 17): a pick whose root, after the one-folder rule, holds
+    // SKILL.md is one skill, filed under skills/<name>/ by its SKILL.md's name; a pick whose root holds only folders that
+    // each hold SKILL.md is several; a skill whose SKILL.md has no valid name is left out whole; and a path's depth counts
+    // where the skill files it.
+    @Test
+    fun aSkillFolderIsFiledByItsNameAndASkillWithoutAValidNameIsLeftOutWhole() {
+        fun skill(name: String) = text("---\nname: $name\ndescription: The skill.\n---\nSteps.\n")
+        fun entry(path: String, bytes: ByteArray) = ImportEntry(path) { ByteArrayInputStream(bytes) }
+
+        val folder = ZipImport.read(zip("telegram-photos/SKILL.md" to skill("telegram-photos"), "telegram-photos/references/a.md" to text("A\n")))
+        val root = ZipImport.read(zip("references/a.md" to text("A\n"), "SKILL.md" to skill("notes-helper")))
+        val two = ImportChecks.read(
+            listOf(
+                entry("a/SKILL.md", skill("alpha")),
+                entry("a/x.md", text("X\n")),
+                entry("b/SKILL.md", skill("beta")),
+                entry(".DS_Store", text("x")),
+            ),
+        )
+        val unnamed = ImportChecks.read(
+            listOf(entry("bad/SKILL.md", skill("Bad Name")), entry("bad/x.md", text("X\n")), entry("good/SKILL.md", skill("good"))),
+        )
+        val deep = ZipImport.read(zip("SKILL.md" to skill("deep"), "a/b/c/d.md" to text("D\n"), "a/b/x.md" to text("X\n")))
+
+        assertEquals(listOf("skills/telegram-photos/SKILL.md", "skills/telegram-photos/references/a.md"), folder.files.map { it.path })
+        assertArrayEquals(text("A\n"), folder.files[1].bytes)
+        assertEquals(listOf("skills/notes-helper/references/a.md", "skills/notes-helper/SKILL.md"), root.files.map { it.path })
+        assertEquals(listOf("skills/alpha/SKILL.md", "skills/alpha/x.md", "skills/beta/SKILL.md"), two.files.map { it.path })
+        assertEquals(listOf(LeftOut(".DS_Store", LeftOutReason.HIDDEN)), two.leftOut)
+        assertEquals(listOf("skills/good/SKILL.md"), unnamed.files.map { it.path })
+        assertEquals(listOf(LeftOut("bad/SKILL.md", LeftOutReason.SKILL_NAME), LeftOut("bad/x.md", LeftOutReason.SKILL_NAME)), unnamed.leftOut)
+        assertEquals(listOf("skills/deep/SKILL.md", "skills/deep/a/b/x.md"), deep.files.map { it.path })
+        assertEquals(listOf(LeftOut("a/b/c/d.md", LeftOutReason.TOO_DEEP)), deep.leftOut)
+    }
+
     // Spec 22.3.6: every byte that the import reads counts against its 4 MB, and once they are read no entry is opened.
     @Test
     fun theImportStopsReadingAtItsTotalLimit() {

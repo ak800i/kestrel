@@ -1,5 +1,7 @@
 package dev.kestrel.customization.format
 
+import dev.kestrel.agent.guidance.SkillName
+
 /**
  * A skill's `SKILL.md` front matter as Kestrel uses it (spec 22.3.5; B72, B73; plan 8F): its [name] (its folder's), its
  * [description], its [version] (`metadata.version`), [license], [compatibility] and [metadata], the [allowedTools] that it
@@ -85,6 +87,16 @@ object SkillFormat {
         if (disabled && !userInvocable) return notUsed(NotUsedReason.Unreachable)
         val head = SkillHead(name, description, metadata[VERSION], license.value, compatibility.value, metadata, tools, !disabled, userInvocable)
         return SkillRead.Used(head, front.body, SkillLinks.of(front.body), fields.keys.filter { it !in KNOWN })
+    }
+
+    /**
+     * The `name` that a `SKILL.md`'s front matter gives, when it is a skill's name ([SkillName.valid]); null for anything
+     * else. An import files a skill folder by it (plan 8F, "Changes to the design" 17), before the folder has its name.
+     */
+    fun name(bytes: ByteArray): String? {
+        val text = (TextFile.read(bytes) as? TextRead.Text)?.text ?: return null
+        val fields = (FrontMatter.read(text) as? FrontMatterRead.Fields)?.fields ?: return null
+        return (fields[NAME] as? String)?.takeIf(SkillName::valid)
     }
 
     private fun notUsed(reason: NotUsedReason) = SkillRead.NotUsed(reason)

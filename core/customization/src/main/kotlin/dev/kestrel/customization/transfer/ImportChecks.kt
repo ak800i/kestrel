@@ -4,6 +4,7 @@ import dev.kestrel.customization.format.Layout
 import dev.kestrel.customization.format.Limits
 import dev.kestrel.customization.format.PathCheck
 import dev.kestrel.customization.format.PathRefusal
+import dev.kestrel.customization.format.SkillFormat
 import dev.kestrel.customization.store.StagedFile
 import java.io.IOException
 import java.io.InputStream
@@ -45,7 +46,10 @@ enum class LeftOutReason(val wire: String) {
     /** A file directly in `skills/`, outside every skill folder (plan 8F). */
     NOT_SKILL("not-skill"),
 
-    /** In a folder of `skills/` whose name is no skill's name (plan 8F). */
+    /**
+     * In a folder of `skills/` whose name is no skill's name, or in a pick's skill folder whose `SKILL.md` gives no valid
+     * name, which leaves its skill out whole (plan 8F, "Changes to the design" 17).
+     */
     SKILL_NAME("skill-name"),
 
     /** A published copy of an item (spec 22.4.5), Kestrel's own file beside it in a folder, never an item of its own. */
@@ -78,12 +82,16 @@ class ImportRead(val files: List<StagedFile>, val leftOut: List<LeftOut>, val pr
 }
 
 /**
- * The one rule of a pick (spec 22.3.6 and 22.3.8; plan 8C), a zip's or a folder's: a path that could leave the pick
- * ([Layout.unsafe]) and a file that its source flags ([EntryFlaw]) are refused; a path more than [Layout.DEPTH] folders
- * below the pick's root is too deep; the metadata folder that macOS's Finder adds to a zip (`__MACOSX/`) is hidden; when
- * every other path lies in one folder that is neither hidden nor a folder of the layout, as a zip of a whole folder
- * does, the layout is read below it; a path outside the layout is named, never opened. Each file is read streamed and
- * stops at [Limits.FILE] plus one byte; the pick opens at most [Limits.IMPORT_FILES] files and reads at most
+ * The one rule of a pick (spec 22.3.6 and 22.3.8; plans 8C and 8F), a zip's or a folder's: a path that could leave the
+ * pick ([Layout.unsafe]) and a file that its source flags ([EntryFlaw]) are refused; a path more than [Layout.DEPTH]
+ * folders below the pick's root is too deep; the metadata folder that macOS's Finder adds to a zip (`__MACOSX/`) is
+ * hidden; when every other path lies in one folder that is neither hidden nor a folder of the layout, as a zip of a whole
+ * folder does, the pick's root is below it. A root that holds `SKILL.md` is one skill folder, and a root that holds only
+ * folders that each hold `SKILL.md` (VS Code's `.github/skills/`) is several ("Changes to the design" 17 of plan 8F): each
+ * is filed under `skills/<name>/` by its `SKILL.md`'s `name`, which is read first, and a skill without a valid name is
+ * left out whole; any other root holds the layout. Each path is then checked where it is filed, so that its depth counts
+ * there; a path outside the layout is named, never opened. Each file is read streamed and stops at its path's limit
+ * ([Limits.forPath]) plus one byte; the pick opens at most [Limits.IMPORT_FILES] files and reads at most
  * [Limits.IMPORT_BYTES] in all, counting every byte that a file gave, also a file that then failed or was too large.
  */
 object ImportChecks {
@@ -91,34 +99,16 @@ object ImportChecks {
     private const val FINDER = "__MACOSX/"
 
     fun read(entries: List<ImportEntry>): ImportRead {
-        val root = commonRoot(entries.map { it.path }.filterNot { it.startsWith(FINDER) })
+        val paths = entries.map { it.path }.filterNot { it.startsWith(FINDER) }
+        val root = commonRoot(paths).orEmpty()
+        val budget = Budget()
+        val skills = skillFolders(paths, root).associateWith { folder -> named(entries.firstOrNull { it.path == folder + Layout.SKILL_FILE }, budget) }
         val files = mutableListOf<StagedFile>()
         val leftOut = mutableListOf<LeftOut>()
-        var opened = 0
-        var read = 0L
         for (entry in entries) {
-            val reason = refusal(entry, root)
-            if (reason != null) {
-                leftOut += LeftOut(entry.path, reason)
-                continue
-            }
-            if (opened >= Limits.IMPORT_FILES) {
-                leftOut += LeftOut(entry.path, LeftOutReason.TOO_MANY)
-                continue
-            }
-            if (read >= Limits.IMPORT_BYTES) {
-                leftOut += LeftOut(entry.path, LeftOutReason.OVER_TOTAL)
-                continue
-            }
-            val fileLimit = Limits.forPath(below(entry.path, root))
-            val limit = minOf(fileLimit.toLong(), Limits.IMPORT_BYTES - read).toInt()
-            opened++
-            val result = readAtMost(entry.open, limit)
-            read += result.count
-            when (result) {
-                is Read.Whole -> files += StagedFile(below(entry.path, root), result.bytes)
-                is Read.Failed -> leftOut += LeftOut(entry.path, LeftOutReason.UNREADABLE)
-                is Read.Over -> leftOut += LeftOut(entry.path, if (limit < fileLimit) LeftOutReason.OVER_TOTAL else LeftOutReason.TOO_LARGE)
+            when (val outcome = take(entry, root, skills, budget)) {
+                is Outcome.Staged -> files += outcome.file
+                is Outcome.Out -> leftOut += LeftOut(entry.path, outcome.reason)
             }
         }
         return ImportRead(files, leftOut)
@@ -131,26 +121,49 @@ object ImportChecks {
      */
     fun tooDeep(path: String): Boolean = path.count { it == '/' } > Layout.DEPTH
 
-    // Why [entry] is left out without being opened, or null.
-    private fun refusal(entry: ImportEntry, root: String?): LeftOutReason? {
-        if (Layout.unsafe(entry.path)) return LeftOutReason.UNSAFE
-        entry.flaw?.let { return it.reason }
-        if (entry.path.startsWith(FINDER)) return LeftOutReason.HIDDEN
-        if (tooDeep(entry.path)) return LeftOutReason.TOO_DEEP
-        return when (val check = Layout.check(below(entry.path, root))) {
-            is PathCheck.Item -> null
-            is PathCheck.Refused -> when (check.reason) {
-                PathRefusal.UNSAFE -> LeftOutReason.UNSAFE
-                PathRefusal.HIDDEN -> LeftOutReason.HIDDEN
-                PathRefusal.TOO_DEEP -> LeftOutReason.TOO_DEEP
-                PathRefusal.NOT_INSTRUCTIONS -> LeftOutReason.NOT_INSTRUCTIONS
-                PathRefusal.NOT_MEMORY -> LeftOutReason.NOT_MEMORY
-                PathRefusal.STORE_ONLY -> LeftOutReason.STORE_ONLY
-                PathRefusal.OTHER_DOMAIN -> LeftOutReason.OTHER_DOMAIN
-                PathRefusal.PUBLISHED_COPY -> LeftOutReason.PUBLISHED_COPY
-                PathRefusal.NOT_SKILL -> LeftOutReason.NOT_SKILL
-                PathRefusal.SKILL_NAME -> LeftOutReason.SKILL_NAME
-            }
+    // [entry] staged at the path where the pick files it, or left out with its reason. A SKILL.md that [named] read gives
+    // the bytes that it read, and is not opened again.
+    private fun take(entry: ImportEntry, root: String, skills: Map<String, Named>, budget: Budget): Outcome {
+        before(entry)?.let { return Outcome.Out(it) }
+        val folder = skills.keys.firstOrNull { entry.path.startsWith(it) }
+        val path = if (folder == null) {
+            entry.path.removePrefix(root)
+        } else {
+            val named = skills.getValue(folder)
+            if (entry === named.entry && named.read is Outcome.Out) return named.read
+            val name = named.name ?: return Outcome.Out(LeftOutReason.SKILL_NAME)
+            Layout.SKILLS + name + "/" + entry.path.removePrefix(folder)
+        }
+        refusal(Layout.check(path))?.let { return Outcome.Out(it) }
+        val early = folder?.let(skills::getValue)?.takeIf { it.entry === entry }?.read
+        return when (val read = early ?: budget.read(entry, Limits.forPath(path))) {
+            is Taken.Bytes -> Outcome.Staged(StagedFile(path, read.bytes))
+            is Outcome.Out -> read
+        }
+    }
+
+    // Why [entry] is left out before the pick files it: what its own path or its source says against it.
+    private fun before(entry: ImportEntry): LeftOutReason? = when {
+        Layout.unsafe(entry.path) -> LeftOutReason.UNSAFE
+        entry.flaw != null -> entry.flaw.reason
+        entry.path.startsWith(FINDER) -> LeftOutReason.HIDDEN
+        tooDeep(entry.path) -> LeftOutReason.TOO_DEEP
+        else -> null
+    }
+
+    private fun refusal(check: PathCheck): LeftOutReason? = when (check) {
+        is PathCheck.Item -> null
+        is PathCheck.Refused -> when (check.reason) {
+            PathRefusal.UNSAFE -> LeftOutReason.UNSAFE
+            PathRefusal.HIDDEN -> LeftOutReason.HIDDEN
+            PathRefusal.TOO_DEEP -> LeftOutReason.TOO_DEEP
+            PathRefusal.NOT_INSTRUCTIONS -> LeftOutReason.NOT_INSTRUCTIONS
+            PathRefusal.NOT_MEMORY -> LeftOutReason.NOT_MEMORY
+            PathRefusal.STORE_ONLY -> LeftOutReason.STORE_ONLY
+            PathRefusal.OTHER_DOMAIN -> LeftOutReason.OTHER_DOMAIN
+            PathRefusal.PUBLISHED_COPY -> LeftOutReason.PUBLISHED_COPY
+            PathRefusal.NOT_SKILL -> LeftOutReason.NOT_SKILL
+            PathRefusal.SKILL_NAME -> LeftOutReason.SKILL_NAME
         }
     }
 
@@ -162,7 +175,60 @@ object ImportChecks {
         return "$first/".takeIf { prefix -> paths.all { it.startsWith(prefix) && it.length > prefix.length } }
     }
 
-    private fun below(path: String, root: String?): String = root?.let { path.removePrefix(it) } ?: path
+    // The skill folders of a pick whose root is [root] ("" for none), each as the prefix of its paths: the root itself when
+    // it holds SKILL.md, or each folder in it when every path that is not hidden lies in a folder that holds SKILL.md;
+    // none otherwise, and the root then holds the layout.
+    private fun skillFolders(paths: List<String>, root: String): List<String> {
+        if (root + Layout.SKILL_FILE in paths) return listOf(root)
+        val inside = paths.filter { it.startsWith(root) }.map { it.removePrefix(root) }.filterNot { Layout.hidden(it.substringBefore('/')) }
+        if (inside.isEmpty() || inside.any { '/' !in it }) return emptyList()
+        val folders = inside.map { it.substringBefore('/') }.distinct()
+        return if (folders.all { "$it/${Layout.SKILL_FILE}" in inside }) folders.map { "$root$it/" } else emptyList()
+    }
+
+    // A skill folder's SKILL.md [entry], read once before the folder's other files, and the name that it gives the folder;
+    // an entry that its own path or source refuses is never opened, and its folder has no name.
+    private fun named(entry: ImportEntry?, budget: Budget): Named {
+        if (entry == null || before(entry) != null) return Named(entry, null, null)
+        val read = budget.read(entry, Limits.FILE)
+        return Named(entry, read, (read as? Taken.Bytes)?.let { SkillFormat.name(it.bytes) })
+    }
+
+    // A skill folder's SKILL.md entry, its read, and the folder's name, null when it has none.
+    private class Named(val entry: ImportEntry?, val read: Taken?, val name: String?)
+
+    // What became of one file of the pick: staged where the pick files it, or left out.
+    private sealed interface Outcome {
+        class Staged(val file: StagedFile) : Outcome
+
+        class Out(val reason: LeftOutReason) : Outcome, Taken
+    }
+
+    // What one read within the pick's limits gave: the file's bytes, or why it was left out ([Outcome.Out]).
+    private sealed interface Taken {
+        class Bytes(val bytes: ByteArray) : Taken
+    }
+
+    // The pick's limits of files opened and bytes read (spec 22.3.6), which every read of the pick counts.
+    private class Budget {
+        private var opened = 0
+        private var read = 0L
+
+        // [entry]'s bytes, at most [fileLimit] of them, or why it was left out.
+        fun read(entry: ImportEntry, fileLimit: Int): Taken {
+            if (opened >= Limits.IMPORT_FILES) return Outcome.Out(LeftOutReason.TOO_MANY)
+            if (read >= Limits.IMPORT_BYTES) return Outcome.Out(LeftOutReason.OVER_TOTAL)
+            val limit = minOf(fileLimit.toLong(), Limits.IMPORT_BYTES - read).toInt()
+            opened++
+            val result = readAtMost(entry.open, limit)
+            read += result.count
+            return when (result) {
+                is Read.Whole -> Taken.Bytes(result.bytes)
+                is Read.Failed -> Outcome.Out(LeftOutReason.UNREADABLE)
+                is Read.Over -> Outcome.Out(if (limit < fileLimit) LeftOutReason.OVER_TOTAL else LeftOutReason.TOO_LARGE)
+            }
+        }
+    }
 
     // How one file's read ended, with how many bytes its stream gave, which all count against the import's total.
     private sealed interface Read {

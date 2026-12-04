@@ -59,8 +59,11 @@ object SkillLinks {
      */
     fun loadable(file: String, bytes: ByteArray): Boolean {
         val extension = file.substringAfterLast('/').substringAfterLast('.', "").lowercase()
-        return (file.startsWith(SCRIPTS) || extension in TEXT_EXTENSIONS) && TextFile.read(bytes) is TextRead.Text
+        return (script(file) || extension in TEXT_EXTENSIONS) && TextFile.read(bytes) is TextRead.Text
     }
+
+    /** Whether a skill's [file] (its path relative to the skill's folder) is a script: any file under `scripts/` (spec 22.6.1), which Kestrel never runs (D46). */
+    fun script(file: String): Boolean = file.startsWith(SCRIPTS)
 
     // Every node of [root] in document order, without the inside of an image, which links to nothing that the model may
     // read. Iterative, so that no nesting of the owner's text can overflow a stack.

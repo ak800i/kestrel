@@ -43,13 +43,17 @@ import dev.kestrel.customization.format.Layout
 import dev.kestrel.customization.review.DiffKind
 import dev.kestrel.customization.store.CandidateRef
 import dev.kestrel.customization.store.CandidateReview
-import dev.kestrel.customization.store.ItemKind
 import dev.kestrel.customization.store.OwnEdit
 
-/** What only the activity can do for the screen: leave it, open Android's pickers (the folder's own picker too), and offer a file's share. */
+/**
+ * What only the activity can do for the screen: leave it, open Android's pickers (the folder's own picker too), offer a
+ * file's or a skill's share, and bring the conversation screen to the front for a skill's "Run" (plan 8F).
+ */
 internal class CustomizationsPlatform(
     val back: () -> Unit,
     val share: (item: String) -> Unit,
+    val shareSkill: (name: String) -> Unit,
+    val openConversation: () -> Unit,
     val importZip: () -> Unit,
     val importFolder: () -> Unit,
     val export: () -> Unit,
@@ -87,6 +91,10 @@ internal class CustomizationsActions(
     val acceptSuggestion: (String) -> Unit,
     val editSuggestion: (String) -> Unit,
     val rejectSuggestion: (String) -> Unit,
+    val openSkill: (name: String) -> Unit,
+    val runSkill: (name: String) -> Unit,
+    val shareSkill: (name: String) -> Unit,
+    val deleteSkill: (name: String) -> Unit,
 ) {
     companion object {
         /**
@@ -124,14 +132,18 @@ internal class CustomizationsActions(
             acceptSuggestion = { id -> act { accept(id) } },
             editSuggestion = { id -> act { editSuggestion(id) } },
             rejectSuggestion = { id -> act { reject(id) } },
+            openSkill = { name -> act { skills.open(name) } },
+            runSkill = { name -> act { skills.run(name, platform.openConversation) } },
+            shareSkill = platform.shareSkill,
+            deleteSkill = { name -> act { skills.delete(name) } },
         )
     }
 }
 
 /**
  * The Customizations screen (spec 22.3.7): "Import" and "Export", and the folder's line (plan 8D), above the tabs Instructions,
- * Memory (plan 8E) and Review (the Skills tab arrives with its domain), the open item or candidate over its list, and
- * the last message. A file's text shows rendered with plan 8B's renderer, whose links open nothing here, and as source in
+ * Memory (plan 8E), Skills (plan 8F) and Review, the open item, candidate or skill folder over its list, and the last
+ * message. A file's text shows rendered with plan 8B's renderer, whose links open nothing here, and as source in
  * a monospace font. Back over an open
  * file returns to the list, as Back over a past conversation does on the conversation screen; its unsaved edit stays.
  */
@@ -156,6 +168,9 @@ internal fun CustomizationsApp(state: CustomizationsState, actions: Customizatio
             Tab(state.tab == CustomizationsTab.MEMORY, onClick = { actions.select(CustomizationsTab.MEMORY) }, text = {
                 Text(stringResource(R.string.customizations_tab_memory))
             })
+            Tab(state.tab == CustomizationsTab.SKILLS, onClick = { actions.select(CustomizationsTab.SKILLS) }, text = {
+                Text(stringResource(R.string.customizations_tab_skills))
+            })
             Tab(state.tab == CustomizationsTab.REVIEW, onClick = { actions.select(CustomizationsTab.REVIEW) }, text = {
                 Text(stringResource(R.string.customizations_review, (state.view?.pending?.size ?: 0) + state.suggestions.size))
             })
@@ -173,8 +188,11 @@ internal fun CustomizationsApp(state: CustomizationsState, actions: Customizatio
                 null -> when (state.tab) {
                     CustomizationsTab.INSTRUCTIONS -> InstructionsList(state, actions)
                     CustomizationsTab.MEMORY -> MemoryTab(state, actions)
+                    CustomizationsTab.SKILLS -> SkillsTab(state, actions)
                     CustomizationsTab.REVIEW -> ReviewList(state, actions)
                 }
+                // A folder that a read of the store no longer holds shows the list again.
+                is OpenPart.Skill -> state.skills.firstOrNull { it.name == open.name }?.let { SkillPage(it, actions) } ?: SkillsTab(state, actions)
                 is OpenPart.Item -> ItemPage(open, state.drafts, actions)
                 is OpenPart.Candidate -> CandidatePage(open.review, actions)
                 OpenPart.NewFile -> {
@@ -193,8 +211,7 @@ private fun InstructionsList(state: CustomizationsState, actions: Customizations
         return
     }
     if (view.unreadable > 0) Text(CustomizationTexts.unreadable(view.unreadable), style = MaterialTheme.typography.bodyMedium)
-    // The Instructions tab lists the instructions files; the memory has a tab of its own (plan 8E, Task 12).
-    val files = view.items.filter { it.kind == ItemKind.INSTRUCTIONS }
+    val files = state.instructions
     if (files.isEmpty()) Text(stringResource(R.string.customizations_none), style = MaterialTheme.typography.bodyMedium)
     for (item in files) {
         Card(onClick = { actions.openItem(item.id) }, modifier = Modifier.fillMaxWidth()) {
@@ -223,8 +240,10 @@ private fun ItemPage(open: OpenPart.Item, drafts: Map<DraftKey, Draft>, actions:
     Text(CustomizationTexts.use(item.read), style = MaterialTheme.typography.bodyMedium)
     if (item.private) Text(CustomizationTexts.PRIVATE, style = MaterialTheme.typography.bodySmall)
     val text = open.detail.text
+    val skill = CustomizationsTab.of(item.kind) == CustomizationsTab.SKILLS
     if (text == null) {
-        Text(CustomizationTexts.NOT_TEXT)
+        // A skill's file that is no text, such as an image, is kept whole (spec 22.6.1).
+        Text(if (skill) CustomizationTexts.KEPT_NOT_SHOWN else CustomizationTexts.NOT_TEXT)
     } else {
         Rendered(text)
         Editor(item.id, item.path, text, item.approved, drafts, actions)
@@ -232,7 +251,8 @@ private fun ItemPage(open: OpenPart.Item, drafts: Map<DraftKey, Draft>, actions:
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         val approved = item.approved
         if (item.canUndo && approved != null) OutlinedButton(onClick = { actions.undo(item.id, approved) }) { Text(stringResource(R.string.customizations_undo)) }
-        OutlinedButton(onClick = { actions.share(item.id) }) { Text(stringResource(R.string.customizations_share)) }
+        // A skill is shared whole, from its folder on the Skills tab (spec 22.3.8).
+        if (!skill) OutlinedButton(onClick = { actions.share(item.id) }) { Text(stringResource(R.string.customizations_share)) }
         OutlinedButton(onClick = { deleting = true }) { Text(stringResource(R.string.customizations_delete)) }
     }
     if (deleting) {
@@ -359,7 +379,7 @@ private fun DeleteAll(actions: CustomizationsActions) {
 }
 
 @Composable
-private fun Confirm(question: String, confirm: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+internal fun Confirm(question: String, confirm: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         text = {

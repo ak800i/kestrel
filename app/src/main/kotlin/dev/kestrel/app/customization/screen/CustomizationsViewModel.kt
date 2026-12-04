@@ -35,7 +35,7 @@ internal class CustomizationsViewModel(private val graph: AppGraph, private val 
     private val resolver = app.contentResolver
     private val shares = graph.customizationShares
 
-    val model = CustomizationsModel(graph.customizations, graph.suggestions, shares, graph.customizationsLog, graph.ownerFolder)
+    val model = CustomizationsModel(graph.customizations, graph.suggestions, shares, graph.customizationsLog, graph.ownerFolder, graph.composerHandoff)
 
     /** Each share that waits for the activity to open its sheet. */
     val readyShares: Flow<PendingShare.Ready> = model.state.map { it.share }.distinctUntilChanged().filterIsInstance()
@@ -83,6 +83,9 @@ internal class CustomizationsViewModel(private val graph: AppGraph, private val 
     fun export(uri: Uri) = act { export { plan -> ExportFile.write(resolver, uri, plan) } }
 
     fun share(item: String) = act { share(item, ::address) }
+
+    /** A skill's share (spec 22.3.8; plan 8F): its folder's zip, by the same sheet as a file's. */
+    fun shareSkill(name: String) = act { skills.share(name, ::address) }
 
     /** The address of the share that waits, for the sheet that the activity opens now; null when there is none to open. */
     suspend fun openShare(): Uri? {

@@ -14,6 +14,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import dev.kestrel.agent.guidance.CustomizationContext
 import dev.kestrel.app.KestrelApplication
 import dev.kestrel.app.R
+import dev.kestrel.app.conversation.ComposerHandoff
 import dev.kestrel.app.customization.RoomCustomizationRows
 import dev.kestrel.app.customization.screen.CustomizationNote
 import dev.kestrel.app.customization.screen.CustomizationsActions
@@ -104,7 +105,7 @@ class CustomizationsFolderTest {
 
         override fun note(note: CustomizationNote) = Unit
     }
-    private val model = CustomizationsModel(store, SuggestionDesk(store), ShareCache(shareFolder, System::currentTimeMillis, scope), log, folder)
+    private val model = CustomizationsModel(store, SuggestionDesk(store), ShareCache(shareFolder, System::currentTimeMillis, scope), log, folder, ComposerHandoff())
     private var path = ""
 
     @Before
@@ -141,7 +142,7 @@ class CustomizationsFolderTest {
                     CustomizationsActions.of(
                         model,
                         { action -> scope.launch { model.guarded(action) } },
-                        CustomizationsPlatform(back = {}, share = {}, importZip = {}, importFolder = {}, export = {}, chooseFolder = {
+                        CustomizationsPlatform(back = {}, share = {}, shareSkill = {}, openConversation = {}, importZip = {}, importFolder = {}, export = {}, chooseFolder = {
                             scope.launch(Dispatchers.IO) { folders.pick(path) { pick -> model.chooseFolder(pick) } }
                         }),
                     ),

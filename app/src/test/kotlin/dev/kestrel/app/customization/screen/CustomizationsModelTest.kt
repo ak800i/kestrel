@@ -5,6 +5,7 @@ import dev.kestrel.agent.guidance.MemoryEntry
 import dev.kestrel.agent.guidance.MemoryRefusal
 import dev.kestrel.agent.guidance.MemorySpot
 import dev.kestrel.agent.guidance.RouteDraft
+import dev.kestrel.app.conversation.ComposerHandoff
 import dev.kestrel.app.customization.folder.CustomizationsFolder
 import dev.kestrel.app.customization.transfer.ShareCache
 import dev.kestrel.customization.conversion.LegacyMemory
@@ -113,7 +114,7 @@ class CustomizationsModelTest {
     }
 
     private val folder = RecordingFolder()
-    private val model by lazy { CustomizationsModel(store, SuggestionDesk(store), shares, log, folder) }
+    private val model by lazy { CustomizationsModel(store, SuggestionDesk(store), shares, log, folder, ComposerHandoff()) }
     private val state get() = model.state.value
 
     @After
@@ -415,7 +416,7 @@ class CustomizationsModelTest {
             },
             { now }, { "id${++ids}" },
         )
-        val model = CustomizationsModel(keeping, SuggestionDesk(keeping), shares, log, folder)
+        val model = CustomizationsModel(keeping, SuggestionDesk(keeping), shares, log, folder, ComposerHandoff())
         val plain = saved(TRAVEL, A)
         val waiting = shares.write(ZipExport.plan(listOf(store.approvedFile(plain.item)!!)), "travel")
         assertTrue(waiting.exists())
@@ -460,7 +461,7 @@ class CustomizationsModelTest {
             },
             { now }, { "id${++ids}" },
         )
-        val model = CustomizationsModel(failing, SuggestionDesk(failing), shares, log, folder)
+        val model = CustomizationsModel(failing, SuggestionDesk(failing), shares, log, folder, ComposerHandoff())
 
         model.guarded { refresh() }
 
@@ -826,6 +827,24 @@ class CustomizationsModelTest {
 
         assertTrue(model.state.value.entryDrafts.isEmpty())
         assertEquals("EntryKey(new=false, index=0)", key.toString())
+    }
+
+    // Spec 22.3.7 (plan 8F, Task 7): the Instructions tab lists the instructions files alone, and a reference from the
+    // transcript to a skill's file opens that file on the Skills tab, so that Back returns to the skills.
+    @Test
+    fun theInstructionsTabListsNoSkillAndASkillsReferenceOpensTheSkillsTab() = runTest {
+        saved(TRAVEL, A)
+        val skill = saved("skills/photos/SKILL.md", "---\nname: photos\ndescription: Photos.\n---\nSteps.\n")
+        saved("skills/photos/references/a.md", "A.\n")
+        model.refresh()
+        assertEquals(listOf(TRAVEL), state.instructions.map { it.path })
+
+        model.openReference("skills/photos/SKILL.md", skill.revision)
+
+        assertEquals(CustomizationsTab.SKILLS, state.tab)
+        assertEquals(skill.item, (state.open as OpenPart.Item).summary.id)
+        model.close()
+        assertEquals(CustomizationsTab.SKILLS, state.tab)
     }
 
     private companion object {

@@ -19,6 +19,8 @@ import dev.kestrel.customization.store.RowCodec
 import dev.kestrel.customization.store.UsageIds
 import dev.kestrel.customization.store.UsageRow
 import dev.kestrel.customization.store.deleteItems
+import dev.kestrel.customization.transfer.ExportPlan
+import dev.kestrel.customization.transfer.ZipExport
 
 /** A skill that the owner may start with `/` (spec 22.6.3; plan 8F): its name and description. toString prints only lengths. */
 class SkillChoice(val name: String, val description: String) {
@@ -28,9 +30,10 @@ class SkillChoice(val name: String, val description: String) {
 /**
  * The skills' and routines' operations of one store (spec 22.6; section 11.9; plan 8F), each one transaction of
  * [store]'s: the approved routines, a routine that Kestrel saves, the signatures' counts, a skill folder's members and its
- * deletion, and the skills that the owner may start. Every routine is Kestrel's own revision, approved at once (spec
- * 22.3.4): a new one is private, like every item whose origin is the owner's memory (spec 22.6.4), and a new revision of
- * a routine with the same name keeps its item's privacy by the store's one rule ([Privacy.INHERIT]).
+ * deletion, the skills that the owner may start, and the skill folders as the Skills tab shows them with a skill's share.
+ * Every routine is Kestrel's own revision, approved at once (spec 22.3.4): a new one is private, like every item whose
+ * origin is the owner's memory (spec 22.6.4), and a new revision of a routine with the same name keeps its item's privacy
+ * by the store's one rule ([Privacy.INHERIT]).
  */
 class SkillOperations internal constructor(private val store: CustomizationStore) {
     /** The approved routines that Kestrel can use, in the store's order. */
@@ -97,6 +100,15 @@ class SkillOperations internal constructor(private val store: CustomizationStore
             used.head.takeIf { it.userInvocable }?.let { SkillChoice(it.name, it.description) }
         }.sortedBy { it.name }
     }
+
+    /** The skill folders as the Skills tab shows them (spec 22.3.7; plan 8F, Task 7), by name, in one read. */
+    suspend fun folders(): List<SkillFolder> = store.reading(SkillFolders::of)
+
+    /**
+     * The share of the skill folder [name] (spec 22.3.8 and 22.6.5): its members' approved revisions that the write gate
+     * passes, at their paths in the layout, and those that it left out, each with what kept it back.
+     */
+    suspend fun sharePlan(name: String): ExportPlan = ZipExport.plan(store.approvedFiles().filter { Layout.skillOf(it.path) == name })
 
     private fun members(read: Decoded, name: String): List<Item> = read.active().filter { Layout.skillOf(it.path) == name }
 

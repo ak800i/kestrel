@@ -25,7 +25,6 @@ import dev.kestrel.app.customization.screen.CustomizationsActivity
 import dev.kestrel.app.settings.SettingsPage
 import dev.kestrel.app.settings.SetupChecklist
 import dev.kestrel.app.settings.SetupState
-import dev.kestrel.conversation.goal.SkillStart
 import kotlinx.coroutines.launch
 
 /**
@@ -35,7 +34,7 @@ import kotlinx.coroutines.launch
  * window drops a touch that passed through another app's window, from Android 14 only accessibility tools may act on it,
  * and no intent carries words: "Reply…" names only a question's number ([EXTRA_QUESTION]), which puts the keyboard on the
  * field once, and only while that question is open, and the Skills tab's "Run" hands its `/name ` over inside Kestrel's
- * process ([startSkill]). The screen takes that number from a later intent and keeps the intent
+ * process ([ComposerHandoff]; [showOffer]). The screen takes that number from a later intent and keeps the intent
  * that started it as its own, so that no other app's intent, with its words and data, becomes the screen's.
  */
 class ConversationActivity : ComponentActivity() {
@@ -140,10 +139,10 @@ class ConversationActivity : ComponentActivity() {
 
         /**
          * The Skills tab's "Run" (spec 22.3.7 and 22.6.3; plan 8F, change to the design 6): the screen in front, which
-         * takes `/[name] ` from [handoff] into its field, never from its intent, which carries nothing.
+         * takes the `/name ` that the tab offered to the [ComposerHandoff] into its field, never from its intent, which
+         * carries nothing.
          */
-        internal fun startSkill(context: Context, handoff: ComposerHandoff, name: String) {
-            handoff.offer(SkillStart.typed(name))
+        internal fun showOffer(context: Context) {
             context.startActivity(Intent(context, ConversationActivity::class.java))
         }
     }

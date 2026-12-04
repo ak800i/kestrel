@@ -9,6 +9,7 @@ import dev.kestrel.agent.guidance.MemoryWrite
 import dev.kestrel.agent.guidance.SuggestionAnswer
 import dev.kestrel.agent.guidance.SuggestionOutcome
 import dev.kestrel.agent.guidance.SuggestionRef
+import dev.kestrel.app.conversation.ComposerHandoff
 import dev.kestrel.app.customization.folder.CustomizationsFolder
 import dev.kestrel.app.customization.transfer.ShareCache
 import dev.kestrel.customization.folder.FolderState
@@ -20,12 +21,14 @@ import dev.kestrel.customization.memory.MemoryWriter
 import dev.kestrel.customization.routes.SuggestionDesk
 import dev.kestrel.customization.routes.SuggestionEdit
 import dev.kestrel.customization.routes.SuggestionEditing
+import dev.kestrel.customization.skills.SkillFolder
 import dev.kestrel.customization.store.CandidateRef
 import dev.kestrel.customization.store.CandidateReview
 import dev.kestrel.customization.store.CandidateSummary
 import dev.kestrel.customization.store.ChangeResult
 import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.customization.store.ItemDetail
+import dev.kestrel.customization.store.ItemKind
 import dev.kestrel.customization.store.ItemSummary
 import dev.kestrel.customization.store.OwnEdit
 import dev.kestrel.customization.store.Privacy
@@ -43,9 +46,25 @@ import kotlinx.coroutines.sync.withLock
 import java.io.File
 import java.io.IOException
 
-internal enum class CustomizationsTab { INSTRUCTIONS, MEMORY, REVIEW }
+/** The screen's tabs, in their order on the screen (spec 22.3.7). */
+internal enum class CustomizationsTab {
+    INSTRUCTIONS,
+    MEMORY,
+    SKILLS,
+    REVIEW,
+    ;
 
-/** What the screen has open over its list: an item with its editor, a candidate's review, or a new file's editor. */
+    companion object {
+        /** The tab that lists an item of [kind] (plan 8F, Task 7). */
+        fun of(kind: ItemKind): CustomizationsTab = when (kind) {
+            ItemKind.INSTRUCTIONS -> INSTRUCTIONS
+            ItemKind.MEMORY, ItemKind.FACTS -> MEMORY
+            ItemKind.SKILL, ItemKind.ROUTINE, ItemKind.SKILL_FILE -> SKILLS
+        }
+    }
+}
+
+/** What the screen has open over its list: an item with its editor, a candidate's review, a skill folder, or a new file's editor. */
 internal sealed interface OpenPart {
     class Item(val summary: ItemSummary, val detail: ItemDetail) : OpenPart {
         override fun toString(): String = "Item($summary)"
@@ -56,6 +75,11 @@ internal sealed interface OpenPart {
     }
 
     data object NewFile : OpenPart
+
+    /** The skill folder [name] on the Skills tab (plan 8F), as the state's last read of the store shows it. */
+    class Skill(val name: String) : OpenPart {
+        override fun toString(): String = "Skill(${name.length} chars)"
+    }
 }
 
 /**
@@ -120,6 +144,14 @@ internal sealed interface PendingShare {
     }
 }
 
+/**
+ * What a share offers (spec 22.3.8): its [plan], the [name] that its zip is named after, what the screen says when the
+ * plan holds nothing ([nothing]), and its last words once its zip waits for the sheet ([done], null for none).
+ */
+internal class ShareOffer(val plan: ExportPlan, val name: String, val nothing: String, val done: String?) {
+    override fun toString(): String = "ShareOffer($plan, done=${done != null})"
+}
+
 /** One group of the review (spec 22.3.4): an import's pending candidates, as the list showed them. */
 internal class ReviewGroup(val importId: String?, val title: String, val candidates: List<CandidateSummary>) {
     override fun toString(): String = "ReviewGroup(candidates=${candidates.size})"
@@ -137,11 +169,15 @@ internal data class CustomizationsState(
     val shadowed: Set<Pair<String, Int>> = emptySet(),
     val suggestions: List<SuggestionRef> = emptyList(),
     val entryDrafts: Map<EntryKey, String> = emptyMap(),
+    val skills: List<SkillFolder> = emptyList(),
 ) {
+    /** What the Instructions tab lists: the instructions files alone, since memory and skills have tabs of their own (plans 8E and 8F). */
+    val instructions: List<ItemSummary> get() = view?.items.orEmpty().filter { it.kind == ItemKind.INSTRUCTIONS }
+
     override fun toString(): String =
         "CustomizationsState(tab=$tab, items=${view?.items?.size}, groups=${groups.size}, open=${open?.javaClass?.simpleName}, " +
             "message=${message != null}, drafts=${drafts.size}, share=$share, folder=${folder.state}, " +
-            "suggestions=${suggestions.size}, entryDrafts=${entryDrafts.size})"
+            "suggestions=${suggestions.size}, entryDrafts=${entryDrafts.size}, skills=${skills.size})"
 }
 
 /**
@@ -154,8 +190,8 @@ internal data class CustomizationsState(
  * approved one. The transfers' Android parts are the callers' ([export], [share]); the share's zips that wait are
  * [shares]', and the one share that waits for its sheet is the state's [CustomizationsState.share]. The Memory tab's
  * changes go through the memory's writer as the owner's own revisions, with no question, and the suggestions through
- * [desk] (plan 8E); each approved change tells [folder]. Every action runs through [guarded], which logs a failure to
- * [log] and says it.
+ * [desk] (plan 8E); the Skills tab's are [skills]' (plan 8F); each approved change tells [folder]. Every action runs
+ * through [guarded], which logs a failure to [log] and says it.
  */
 internal class CustomizationsModel(
     private val store: CustomizationStore,
@@ -163,11 +199,26 @@ internal class CustomizationsModel(
     private val shares: ShareCache,
     private val log: CustomizationsLog,
     private val folder: CustomizationsFolder,
+    handoff: ComposerHandoff,
 ) {
     private val writer = MemoryWriter(store)
     private val suggestionEdits = Mutex()
     private val mutable = MutableStateFlow(CustomizationsState())
     val state: StateFlow<CustomizationsState> = mutable.asStateFlow()
+
+    // What the Skills tab's part may do on this screen: its state, a read of the store, and a share by the screen's one way.
+    private val host = object : SkillsHost {
+        override val state: CustomizationsState get() = mutable.value
+
+        override fun update(change: (CustomizationsState) -> CustomizationsState) = mutable.update(change)
+
+        override suspend fun refresh() = this@CustomizationsModel.refresh()
+
+        override suspend fun share(gone: String, address: suspend (File) -> String?, prepare: suspend () -> ShareOffer?) = offer(gone, address, prepare)
+    }
+
+    /** The Skills tab's actions (spec 22.3.7 and 22.3.8; plan 8F, Task 7), over this screen's state. */
+    val skills = SkillsPart(store, folder, handoff, host)
 
     /** Runs [action]; a failure of it is logged by its classes and the screen says that it could not finish. */
     suspend fun guarded(action: suspend CustomizationsModel.() -> Unit) {
@@ -196,9 +247,11 @@ internal class CustomizationsModel(
         val shadowed = MemoryKeys.shadowed(store.memory())
         val suggestions = desk.pending()
         val status = folder.status()
+        val folders = store.skills.folders()
         mutable.update { state ->
             state.copy(
                 view = view,
+                skills = folders,
                 groups = groups(view),
                 drafts = state.drafts.filterKeys { key -> key.item == null || view.items.any { it.id == key.item && it.approved == key.base } },
                 entryDrafts = state.entryDrafts.filterKeys { key -> key.item == null || view.items.any { it.id == key.item && it.approved == key.base } },
@@ -240,7 +293,8 @@ internal class CustomizationsModel(
         refresh()
         val items = mutable.value.view?.items.orEmpty()
         val item = store.itemOfRevision(revision)?.let { id -> items.firstOrNull { it.id == id } } ?: items.firstOrNull { it.path == path }
-        mutable.update { it.copy(tab = CustomizationsTab.INSTRUCTIONS, open = null) }
+        // The file opens on its kind's tab, so that Back returns to the list that holds it: a skill's on the Skills tab.
+        mutable.update { it.copy(tab = item?.let { found -> CustomizationsTab.of(found.kind) } ?: CustomizationsTab.INSTRUCTIONS, open = null) }
         if (item == null) {
             say(CustomizationTexts.REFERENCE_GONE)
             return
@@ -339,29 +393,36 @@ internal class CustomizationsModel(
         say(if (write(plan)) CustomizationTexts.exported(plan) else CustomizationTexts.EXPORT_FAILED)
     }
 
+    /** A share of item [item] (spec 22.3.8): its zip, named after the file, by the screen's one way of a share ([offer]). */
+    suspend fun share(item: String, address: suspend (File) -> String?) = offer(CustomizationTexts.CHANGED, address) {
+        store.approvedFile(item)?.let { file ->
+            val name = (Layout.check(file.path) as? PathCheck.Instructions)?.name ?: "instructions"
+            ShareOffer(ZipExport.plan(listOf(file)), name, CustomizationTexts.NOTHING_TO_SHARE, done = null)
+        }
+    }
+
     /**
-     * A share of item [item] (spec 22.3.8): the plan's zip, named after the file, in [shares], and its [address] for the
-     * share sheet, which waits as [PendingShare.Ready] until the screen opens the sheet ([openShare]). While a share waits,
-     * another does nothing, so that one sheet's return never deletes a zip that another sheet still offers. [address] is
-     * null when the zip has none, which ends the share.
+     * The screen's one way of a share (spec 22.3.8): [prepare]'s plan as a zip in [shares], and its [address] for the share
+     * sheet, which waits as [PendingShare.Ready] until the screen opens the sheet ([openShare]); the screen then says the
+     * offer's last words. While a share waits, another does nothing, so that one sheet's return never deletes a zip that
+     * another sheet still offers. [prepare] gives null when what was to be shared is gone, and the screen says [gone];
+     * [address] is null when the zip has none, which ends the share.
      */
-    suspend fun share(item: String, address: suspend (File) -> String?) {
+    private suspend fun offer(gone: String, address: suspend (File) -> String?, prepare: suspend () -> ShareOffer?) {
         if (!changeShare(null, PendingShare.Preparing)) return
         try {
-            val file = store.approvedFile(item) ?: run {
+            val offer = prepare() ?: run {
                 refresh()
                 close()
-                say(CustomizationTexts.CHANGED)
+                say(gone)
                 return
             }
-            val plan = ZipExport.plan(listOf(file))
-            if (plan.included.isEmpty()) {
-                say(CustomizationTexts.NOTHING_TO_SHARE)
+            if (offer.plan.included.isEmpty()) {
+                say(offer.nothing)
                 return
             }
-            val name = (Layout.check(file.path) as? PathCheck.Instructions)?.name ?: "instructions"
             val zip = try {
-                shares.write(plan, name)
+                shares.write(offer.plan, offer.name)
             } catch (e: IOException) {
                 log.failure(e)
                 say(CustomizationTexts.SHARE_FAILED)
@@ -373,6 +434,7 @@ internal class CustomizationsModel(
                 return
             }
             changeShare(PendingShare.Preparing, PendingShare.Ready(zip, at))
+            offer.done?.let(::say)
         } finally {
             changeShare(PendingShare.Preparing, null)
         }

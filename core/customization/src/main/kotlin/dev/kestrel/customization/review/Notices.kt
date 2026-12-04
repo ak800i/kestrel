@@ -6,6 +6,7 @@ import dev.kestrel.commands.text.Normalizer
 import dev.kestrel.customization.format.FrontMatterValues
 import dev.kestrel.customization.format.RoutineText
 import dev.kestrel.customization.format.SkillHead
+import dev.kestrel.customization.format.SkillLinks
 import dev.kestrel.customization.format.ValuesRead
 import dev.kestrel.customization.gate.GateResult
 
@@ -66,7 +67,6 @@ sealed interface Notice {
  * another memory file defines (8E) with their domain.
  */
 object Notices {
-    private const val SCRIPTS = "scripts/"
     private val LINK = Regex("""https?://\S+|\bwww\.\S+""", RegexOption.IGNORE_CASE)
     private val MAIL = Regex("""[^\s@"]+@[^\s@"]+\.[^\s@"]+""")
     private val DATE = Regex("""\b\d{4}-\d{1,2}-\d{1,2}\b|\b\d{1,2}[./-]\d{1,2}[./-]\d{2,4}\b""")
@@ -110,7 +110,7 @@ object Notices {
         files.takeIf { it.isNotEmpty() }?.let(Notice::SkillFiles),
         head.allowedTools.takeIf { it.isNotEmpty() }?.let(Notice::AllowedTools),
         base?.takeIf { it.version != head.version }?.let { Notice.Version(it.version, head.version) },
-        Notice.Scripts.takeIf { files.any { it.startsWith(SCRIPTS) } },
+        Notice.Scripts.takeIf { files.any(SkillLinks::script) },
     )
 
     /** What the review shows above a `routine.json` candidate's JSON (spec 22.6.4; plan 8F): its steps in Kestrel's words. */

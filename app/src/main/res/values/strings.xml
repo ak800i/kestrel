@@ -364,6 +364,7 @@
     <string name="customizations_export">Export</string>
     <string name="customizations_instructions">Instructions</string>
     <string name="customizations_tab_memory">Memory</string>
+    <string name="customizations_tab_skills">Skills</string>
     <string name="customizations_review">Review (%1$d)</string>
     <string name="customizations_loading">Reading customizations…</string>
     <string name="customizations_none">No instructions file yet.</string>
@@ -372,6 +373,7 @@
     <string name="customizations_text">Text</string>
     <string name="customizations_save">Save</string>
     <string name="customizations_undo">Undo</string>
+    <string name="customizations_run">Run</string>
     <string name="customizations_share">Share</string>
     <string name="customizations_delete">Delete</string>
     <string name="customizations_cancel">Cancel</string>
