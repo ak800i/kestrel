@@ -170,6 +170,8 @@ internal data class CustomizationsState(
     val suggestions: List<SuggestionRef> = emptyList(),
     val entryDrafts: Map<EntryKey, String> = emptyMap(),
     val skills: List<SkillFolder> = emptyList(),
+    /** "Write to the folder…"'s dialog while it is open (plan 8F, Task 8). */
+    val writing: WriteChoice? = null,
 ) {
     /** What the Instructions tab lists: the instructions files alone, since memory and skills have tabs of their own (plans 8E and 8F). */
     val instructions: List<ItemSummary> get() = view?.items.orEmpty().filter { it.kind == ItemKind.INSTRUCTIONS }
@@ -177,7 +179,7 @@ internal data class CustomizationsState(
     override fun toString(): String =
         "CustomizationsState(tab=$tab, items=${view?.items?.size}, groups=${groups.size}, open=${open?.javaClass?.simpleName}, " +
             "message=${message != null}, drafts=${drafts.size}, share=$share, folder=${folder.state}, " +
-            "suggestions=${suggestions.size}, entryDrafts=${entryDrafts.size}, skills=${skills.size})"
+            "suggestions=${suggestions.size}, entryDrafts=${entryDrafts.size}, skills=${skills.size}, writing=$writing)"
 }
 
 /**
@@ -190,8 +192,8 @@ internal data class CustomizationsState(
  * approved one. The transfers' Android parts are the callers' ([export], [share]); the share's zips that wait are
  * [shares]', and the one share that waits for its sheet is the state's [CustomizationsState.share]. The Memory tab's
  * changes go through the memory's writer as the owner's own revisions, with no question, and the suggestions through
- * [desk] (plan 8E); the Skills tab's are [skills]' (plan 8F); each approved change tells [folder]. Every action runs
- * through [guarded], which logs a failure to [log] and says it.
+ * [desk] (plan 8E); the Skills tab's are [skills]', and "Write to the folder…" is [writeToFolder] (plan 8F); each
+ * approved change tells [folder]. Every action runs through [guarded], which logs a failure to [log] and says it.
  */
 internal class CustomizationsModel(
     private val store: CustomizationStore,
@@ -206,8 +208,9 @@ internal class CustomizationsModel(
     private val mutable = MutableStateFlow(CustomizationsState())
     val state: StateFlow<CustomizationsState> = mutable.asStateFlow()
 
-    // What the Skills tab's part may do on this screen: its state, a read of the store, and a share by the screen's one way.
-    private val host = object : SkillsHost {
+    // What the Skills tab's part and "Write to the folder…" may do on this screen: its state, a read of the store, and a
+    // share by the screen's one way.
+    private val host = object : SkillsHost, WriteHost {
         override val state: CustomizationsState get() = mutable.value
 
         override fun update(change: (CustomizationsState) -> CustomizationsState) = mutable.update(change)
@@ -219,6 +222,9 @@ internal class CustomizationsModel(
 
     /** The Skills tab's actions (spec 22.3.7 and 22.3.8; plan 8F, Task 7), over this screen's state. */
     val skills = SkillsPart(store, folder, handoff, host)
+
+    /** "Write to the folder…" (spec 22.5.6; plan 8F, Task 8), over this screen's state. */
+    val writeToFolder = WriteToFolderPart(store, folder, host)
 
     /** Runs [action]; a failure of it is logged by its classes and the screen says that it could not finish. */
     suspend fun guarded(action: suspend CustomizationsModel.() -> Unit) {

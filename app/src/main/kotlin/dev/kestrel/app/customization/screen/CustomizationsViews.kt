@@ -95,6 +95,10 @@ internal class CustomizationsActions(
     val runSkill: (name: String) -> Unit,
     val shareSkill: (name: String) -> Unit,
     val deleteSkill: (name: String) -> Unit,
+    val openWrite: () -> Unit,
+    val switchWrite: (item: String, on: Boolean) -> Unit,
+    val write: () -> Unit,
+    val closeWrite: () -> Unit,
 ) {
     companion object {
         /**
@@ -136,6 +140,10 @@ internal class CustomizationsActions(
             runSkill = { name -> act { skills.run(name, platform.openConversation) } },
             shareSkill = platform.shareSkill,
             deleteSkill = { name -> act { skills.delete(name) } },
+            openWrite = { act { writeToFolder.open() } },
+            switchWrite = model.writeToFolder::switch,
+            write = { act { writeToFolder.write() } },
+            closeWrite = model.writeToFolder::close,
         )
     }
 }
@@ -160,7 +168,8 @@ internal fun CustomizationsApp(state: CustomizationsState, actions: Customizatio
             OutlinedButton(onClick = actions.importFolder) { Text(stringResource(R.string.customizations_import_folder)) }
             OutlinedButton(onClick = actions.export) { Text(stringResource(R.string.customizations_export)) }
         }
-        FolderLine(state.folder, actions.chooseFolder)
+        FolderLine(state.folder, actions.chooseFolder, actions.openWrite)
+        state.writing?.let { WriteToFolderDialog(it, actions) }
         PrimaryTabRow(selectedTabIndex = state.tab.ordinal) {
             Tab(state.tab == CustomizationsTab.INSTRUCTIONS, onClick = { actions.select(CustomizationsTab.INSTRUCTIONS) }, text = {
                 Text(stringResource(R.string.customizations_instructions))

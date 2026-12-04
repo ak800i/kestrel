@@ -22,6 +22,8 @@ import dev.kestrel.customization.format.TextRefusal
 import dev.kestrel.customization.gate.GateResult
 import dev.kestrel.customization.memory.FactsRead
 import dev.kestrel.customization.memory.MemoryRead
+import dev.kestrel.customization.memory.StayReason
+import dev.kestrel.customization.memory.StayingEntry
 import dev.kestrel.customization.review.Notice
 import dev.kestrel.customization.skills.FileState
 import dev.kestrel.customization.skills.SkillFolder
@@ -34,7 +36,9 @@ import dev.kestrel.customization.store.ItemKind
 import dev.kestrel.customization.store.ItemRead
 import dev.kestrel.customization.store.ItemSummary
 import dev.kestrel.customization.store.Origin
+import dev.kestrel.customization.store.Publishable
 import dev.kestrel.customization.store.StageResult
+import dev.kestrel.customization.store.Stays
 import dev.kestrel.customization.transfer.ExportPlan
 import dev.kestrel.customization.transfer.ImportProblem
 import dev.kestrel.customization.transfer.ImportRead
@@ -103,6 +107,60 @@ internal object CustomizationTexts {
     const val NOT_LINKED = "Not read by the model: SKILL.md does not link to it"
     const val KEPT_NOT_SHOWN = "Kestrel keeps this file but cannot show it."
     const val ROUTINE_STEPS = "Its steps:"
+
+    /** "Write to the folder…"'s words (spec 22.5.6 and 22.6.4; plan 8F, Task 8). */
+    const val WRITE_INTRO = "Kestrel keeps these only in its encrypted store. Switch on what may go into your folder as plain files, which other apps can read."
+    const val NOTHING_PRIVATE = "Kestrel keeps nothing only in its encrypted store."
+    const val TOO_LARGE_FOR_FOLDER = "This file is larger than Kestrel reads from a folder, so it stays only in its encrypted store."
+
+    /** An item of "Write to the folder…": the facts saved before 1.2.0 by their title, any other by its path. */
+    fun publishable(item: Publishable): String = if (item.kind == ItemKind.FACTS) SAVED_BEFORE else item.path
+
+    /** What keeps an item of "Write to the folder…", or a part of it, in the store (spec 22.5.6). */
+    fun stays(stays: Stays): String = when (stays) {
+        is Stays.Gate -> gate(stays.result)
+        Stays.TooLarge -> TOO_LARGE_FOR_FOLDER
+        is Stays.Facts -> {
+            val plan = stays.plan
+            val going = if (plan.files.isEmpty()) {
+                "None of these entries can go into a file."
+            } else {
+                "Writes " + count(plan.files.sumOf { it.entries }, "entry", "entries") + " into " + plan.files.joinToString(", ") { it.path } + "."
+            }
+            listOfNotNull(going, staying(plan.staying)).joinToString(" ")
+        }
+    }
+
+    /**
+     * What "Write" did (spec 22.5.6): the files that go into the folder, and for each switched item what stays and why, or
+     * that it changed while the owner looked.
+     */
+    fun wroteToFolder(outcomes: List<WriteOutcome>): String {
+        val written = outcomes.filterIsInstance<WriteOutcome.Written>()
+        val paths = written.flatMap { it.paths }
+        val changed = outcomes.filterIsInstance<WriteOutcome.Changed>()
+        return listOfNotNull(
+            if (paths.isEmpty()) "Kestrel wrote nothing into your folder." else "Kestrel writes " + paths.joinToString(", ") + " into your folder.",
+            *written.mapNotNull { outcome -> staying(outcome.staying)?.let { "${publishable(outcome.item)}: $it" } }.toTypedArray(),
+            *outcomes.filterIsInstance<WriteOutcome.Stayed>().map { "${publishable(it.item)}: ${stays(it.stays)}" }.toTypedArray(),
+            changed.takeIf { it.isNotEmpty() }?.let { items ->
+                "Changed while you looked, so nothing of it was written: " + items.joinToString(", ") { publishable(it.item) } + ". Open Write to the folder… again."
+            },
+        ).joinToString(" ")
+    }
+
+    // The entries of a facts item that stay, by their reasons; null when none stays.
+    private fun staying(staying: List<StayingEntry>): String? {
+        if (staying.isEmpty()) return null
+        val reasons = StayReason.entries.mapNotNull { reason -> staying.count { it.reason == reason }.takeIf { it > 0 }?.let { "$it ${stayReason(reason)}" } }
+        return count(staying.size, "entry stays", "entries stay") + " in Kestrel's encrypted store: " + reasons.joinToString(", ") + "."
+    }
+
+    private fun stayReason(reason: StayReason): String = when (reason) {
+        StayReason.TOO_LONG -> "longer than 1,000 characters"
+        StayReason.GATE -> "with what looks like a secret"
+        StayReason.WINNER -> "kept so that each key still names the entry that it names now"
+    }
 
     fun change(result: ChangeResult): String? = when (result) {
         is ChangeResult.Done -> null

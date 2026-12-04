@@ -392,6 +392,8 @@
     <string name="customizations_choose_folder">Choose a folder</string>
     <string name="customizations_not_used">Files that Kestrel does not use</string>
     <string name="customizations_folder_how">How to choose a folder</string>
+    <string name="customizations_write_to_folder">Write to the folder…</string>
+    <string name="customizations_write">Write</string>
     <plurals name="customizations_folder_left">
         <item quantity="one">Kestrel looks at %1$d more new file at its next scan.</item>
         <item quantity="other">Kestrel looks at %1$d more new files at its next scan.</item>

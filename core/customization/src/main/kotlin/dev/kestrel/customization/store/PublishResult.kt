@@ -15,4 +15,7 @@ sealed interface PublishResult {
 
     /** The write gate refused the bytes, so they stay private. */
     data class Gate(val result: GateResult) : PublishResult
+
+    /** The bytes are larger than the path's limit, which the folder could never read back (plan 8F, "Changes to the design" 14), so they stay private. */
+    data object TooLarge : PublishResult
 }

@@ -44,7 +44,8 @@ class CustomizationStore(
     private val rows: CustomizationRows,
     private val clock: () -> Long,
     private val newId: () -> String = Ids::random,
-    private val gate: WriteGate = WriteGate(),
+    /** The store's write gate, which its module's readers of what may leave it share (plan 8F: "Write to the folder…"). */
+    internal val gate: WriteGate = WriteGate(),
 ) {
     /** The folder's transactions (plan 8D), over the same rows. */
     val folder: FolderOperations = FolderOperations(rows, clock, newId, gate)
@@ -216,8 +217,9 @@ class CustomizationStore(
     /**
      * The owner's explicit publication of item [item] (plan 8E), while its approved revision is still [approved]: the one
      * operation that makes a private item's approved content public, as a new revision of the same bytes, and only when the
-     * write gate passes them. A `facts` item stays in the store. Plan 8F's "Write to the folder…" calls it, and then plan
-     * 8D's `FolderSync.changed()`, which publishes the revision.
+     * write gate passes them and they fit their path's limit ([fitsTheFolder]; plan 8F, "Changes to the design" 14). A
+     * `facts` item stays in the store: its entries leave as Markdown files by `FactsPublisher`. Plan 8F's "Write to the
+     * folder…" calls it, and then plan 8D's `FolderSync.changed()`, which publishes the revision.
      */
     suspend fun publish(item: String, approved: String): PublishResult = rows.write { tables ->
         val write = transaction(tables)
@@ -225,6 +227,7 @@ class CustomizationStore(
         if (found.kind == ItemKind.FACTS) return@write PublishResult.StoreOnly
         val revision = write.approvedOf(found) ?: return@write PublishResult.Changed
         if (!revision.private) return@write PublishResult.Changed
+        if (!fitsTheFolder(found.path, revision.content.size)) return@write PublishResult.TooLarge
         val result = gate.check(found.path, revision.content)
         if (!result.passes) return@write PublishResult.Gate(result)
         PublishResult.Done(write.published(found, revision).revision)

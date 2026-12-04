@@ -33,10 +33,12 @@ import dev.kestrel.customization.folder.FolderStatus
  * their room also with a large font or the keyboard up (plan 8D, the fix round after Task 9, D): one line with the folder's
  * state and "Choose a folder" (always, so that the owner can choose another), Kestrel's README when its write went wrong,
  * and the new files that wait for the next scan. While a folder is to be chosen (None, Revoked, Missing), "How to choose a
- * folder" opens what the folder is for, how to choose one and what it is for others, in a dialog that scrolls.
+ * folder" opens what the folder is for, how to choose one and what it is for others, in a dialog that scrolls. While a
+ * folder is chosen, in any state but None, "Write to the folder…" opens the list of what Kestrel keeps only in its
+ * encrypted store ([write]; plan 8F).
  */
 @Composable
-internal fun FolderLine(status: FolderStatus, choose: () -> Unit) {
+internal fun FolderLine(status: FolderStatus, choose: () -> Unit, write: () -> Unit) {
     var how by rememberSaveable { mutableStateOf(false) }
     Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
         Column(Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
@@ -47,6 +49,7 @@ internal fun FolderLine(status: FolderStatus, choose: () -> Unit) {
             if (status.readmeIncomplete) Text(CustomizationTexts.README_INCOMPLETE, style = MaterialTheme.typography.bodySmall)
             if (status.left > 0) Text(pluralStringResource(R.plurals.customizations_folder_left, status.left, status.left), style = MaterialTheme.typography.bodySmall)
             if (toChoose(status.state)) TextButton(onClick = { how = true }) { Text(stringResource(R.string.customizations_folder_how)) }
+            if (status.state != FolderState.NONE) TextButton(onClick = write) { Text(stringResource(R.string.customizations_write_to_folder)) }
         }
     }
     if (how) {

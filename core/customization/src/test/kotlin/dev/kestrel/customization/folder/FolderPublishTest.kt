@@ -1,12 +1,17 @@
 package dev.kestrel.customization.folder
 
 import dev.kestrel.agent.guidance.CustomizationContext
+import dev.kestrel.agent.memory.Routine
+import dev.kestrel.agent.memory.RoutineStep
 import dev.kestrel.customization.format.Layout
+import dev.kestrel.customization.format.RoutineFormat
 import dev.kestrel.customization.store.CandidateKind
+import dev.kestrel.customization.store.CandidateSummary
 import dev.kestrel.customization.store.ChangeResult
 import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.customization.store.Fingerprint
 import dev.kestrel.customization.store.OwnEdit
+import dev.kestrel.customization.store.PublishResult
 import dev.kestrel.customization.store.WriteState
 import dev.kestrel.customization.testing.MemoryFolder
 import dev.kestrel.customization.testing.MemoryFolderSettings
@@ -244,10 +249,85 @@ class FolderPublishTest {
         assertEquals(listOf(A), store.view().pending.map { it.path })
     }
 
+    // Plan 8F, "Changes to the design" 14: the owner's publication of a routine.json over 256 KB is refused, and a public
+    // revision over its path's limit gets no document in the folder, because no read could take it back.
+    @Test
+    fun noRevisionLargerThanItsPathsLimitLeavesForTheFolder() = runTest {
+        val saved = store.skills.saveRoutine(routine("big", 25_000))
+        val private = store.view().items.single { it.path == saved }
+        val public = item("skills/huge/routine.json", RoutineFormat.write(routine("huge", 25_000)).decodeToString())
+
+        val published = store.publish(private.id, private.approved!!)
+        sync.sync()
+        sync.sync()
+
+        assertEquals(PublishResult.TooLarge, published)
+        assertFalse(store.view().items.single { it.id == public.item }.private)
+        assertEquals(listOf(Layout.README), folder.paths())
+        assertNull(record(public.item))
+    }
+
+    // Plan 8F, "Changes to the design" 14: a public routine between 128 and 256 KB is written as routine.json, read back and
+    // in sync at the next scan; so are its copy routine.kestrel.json and a copy that the provider named
+    // routine.kestrel (1).json, and a write at the item's path that the provider named routine (1).json.
+    @Test
+    fun aRoutineOfMoreThan128KbIsWrittenReadBackAndRecognisedUnderEveryName() = runTest {
+        val one = item(ROUTINE, routineText("mid", 1))
+        sync.sync()
+        sync.sync()
+        assertEquals(routineText("mid", 1), folder.text(ROUTINE))
+        assertInSync(one.item, Holding.InFile)
+
+        val two = store.save(OwnEdit(one.item, ROUTINE, routineText("mid", 2), one.revision)) as ChangeResult.Done
+        sync.sync()
+        sync.sync()
+        assertEquals(routineText("mid", 2), folder.text(ROUTINE_COPY))
+        assertInSync(one.item, Holding.InCopy(ROUTINE_COPY))
+
+        folder.move(ROUTINE_COPY, ROUTINE)
+        sync.sync()
+        folder.put(ROUTINE_COPY, "The owner's own file at the copy's name.")
+        store.save(OwnEdit(one.item, ROUTINE, routineText("mid", 3), two.revision))
+        sync.sync()
+        sync.sync()
+        assertEquals(routineText("mid", 3), folder.text(NUMBERED_COPY))
+        assertInSync(one.item, Holding.InCopy(NUMBERED_COPY))
+
+        val late = item(LATE, routineText("late", 1))
+        folder.onRead = { path -> if (path == ROUTINE && LATE !in folder.paths()) folder.put(LATE, "The owner's file, made while Kestrel scanned.") }
+        sync.sync()
+        folder.onRead = {}
+        sync.sync()
+        assertEquals(routineText("late", 1), folder.text("skills/late/routine (1).json"))
+        assertEquals("skills/late/routine (1).json", record(late.item)!!.document!!.name)
+        assertInSync(late.item, Holding.InCopy("skills/late/routine (1).json"))
+    }
+
+    // Item [item]'s approved revision is in the file that [holding] names, the folder lists nothing as too large, and no
+    // write of the item was abandoned as an incomplete copy.
+    private suspend fun assertInSync(item: String, holding: Holding) {
+        val status = sync.status()
+        assertEquals(holding, status.holdings[item])
+        assertEquals(emptyList<NotUsedFile>(), status.notUsed.filter { it.kind == NotUsedKind.TOO_LARGE })
+        assertEquals(emptyList<CandidateSummary>(), store.view().pending.filter { it.item == item && it.kind == CandidateKind.INCOMPLETE_COPY })
+    }
+
+    // A routine whose one step types [size] times "lorem ipsum ", which the write gate passes.
+    private fun routine(name: String, size: Int) =
+        Routine(name, listOf("run the $name"), emptyList(), listOf(RoutineStep("type_text", text = "lorem ipsum ".repeat(size))), created = 3)
+
+    // A routine's file of about 168 KB, between the 128 KB of a skill's other files and the 256 KB of a routine.json;
+    // [version] makes each revision's bytes its own.
+    private fun routineText(name: String, version: Int) = RoutineFormat.write(routine(name, 14_000).copy(created = version.toLong())).decodeToString()
+
     private companion object {
         val RECORD = FolderRecord("folder-1", FolderTree("tree", "provider", "root"))
         const val A = "instructions/a.instructions.md"
         const val B = "instructions/b.instructions.md"
         const val COPY = "instructions/a.instructions.kestrel.md"
+        const val ROUTINE = "skills/mid/routine.json"
+        const val ROUTINE_COPY = "skills/mid/routine.kestrel.json"
+        const val NUMBERED_COPY = "skills/mid/routine.kestrel (1).json"
+        const val LATE = "skills/late/routine.json"
     }
 }

@@ -9,6 +9,7 @@ import dev.kestrel.customization.store.FolderItem
 import dev.kestrel.customization.store.FolderOperations
 import dev.kestrel.customization.store.FolderSnapshot
 import dev.kestrel.customization.store.PublishTarget
+import dev.kestrel.customization.store.fitsTheFolder
 import java.io.IOException
 
 /** What one publish did (plan 8D): the documents that it wrote and read back, and those that went wrong or stay open. */
@@ -16,7 +17,8 @@ data class PublishReport(val written: Int = 0, val failed: Int = 0)
 
 /**
  * Publishing into Kestrel's folder without writing over a file (spec 22.4.5; D38; plan 8D), after a scan: for each active
- * item whose approved revision passes the write gate and is not private, with no outstanding document and no pending
+ * item whose approved revision passes the write gate, is not private and fits its path's limit (plan 8F), with no
+ * outstanding document and no pending
  * deletion, a new document at its path when the folder has no file there, or a published copy beside its file when the
  * file holds another version (a file whose bytes no scan could read waits: [Present.Unread]); and Kestrel's README when
  * the folder has none, recorded in the folder's setting ([ReadmeWrite]). Each write is recorded before it starts,
@@ -56,10 +58,11 @@ class FolderPublisher(
 
     // Where item [item]'s approved revision goes, or null when it needs nothing, must not leave the store, or waits: a copy
     // goes only beside a file that holds another version, so never beside one whose bytes no scan could read (spec 22.4.5;
-    // Task 5's review, I1).
+    // Task 5's review, I1), and no revision larger than its path's limit goes at all, because no read could take it back
+    // (plan 8F, "Changes to the design" 14).
     private fun target(item: FolderItem, snapshot: FolderSnapshot, present: Map<String, Present>): Pair<PublishTarget, String>? {
         val file = item.file ?: return null
-        if (!file.passes || item.record?.document != null) return null
+        if (!file.passes || item.record?.document != null || !fitsTheFolder(item.path, file.bytes.size)) return null
         if (snapshot.pending.any { it.item == item.id && it.kind == CandidateKind.DELETION }) return null
         val copy = PublishTarget.COPY to Layout.copyPath(item.path)
         return when (val own = present[item.path]) {
@@ -92,8 +95,10 @@ class FolderPublisher(
         } catch (e: IOException) {
             // The read-back below decides what the document holds.
         }
+        // The document holds the item's bytes, so it is read back with the item's limit, whatever name the provider gave it,
+        // also " (1)" at the item's own path (plan 8F, "Changes to the design" 14).
         val back = try {
-            port.read(created.id, Limits.forPath(created.path))
+            port.read(created.id, Limits.forPath(item.path))
         } catch (e: FolderFailure) {
             throw e
         } catch (e: IOException) {

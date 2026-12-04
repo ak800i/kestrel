@@ -97,12 +97,12 @@ class FolderScan(private val port: FolderPort) {
         val unfinished = files.mapNotNull { file -> unfinishedWrite(file, snapshot, old)?.let { file.path to it } }.toMap()
         val (known, unknown) = files.partition { isKnown(it, snapshot, owned, unfinished) }
         val discovery = Discovery(unknown, old)
-        val rotation = rotation(known.filterNot { changed(it, old) }, old.rotation)
+        val rotation = rotation(known.filterNot { changed(it, old) }, old.rotation, owned)
         val outcomes = mutableMapOf<String, ReadOutcome>()
         val read = mutableMapOf<String, ByteArray>()
         // The changed known files are read outside the discovery's quota; the quota bounds only the unknown files.
         for (file in known.filter { changed(it, old) } + discovery.chosen + rotation) {
-            when (val outcome = readOne(file)) {
+            when (val outcome = readOne(file, owned)) {
                 is Read.Bytes -> {
                     read[file.path] = outcome.bytes
                     outcomes[file.path] = ReadOutcome.READ
@@ -183,7 +183,7 @@ class FolderScan(private val port: FolderPort) {
                 is FolderPath.Copy -> place.of
                 else -> continue
             }
-            val bytes = (readOne(file) as? Read.Bytes)?.bytes ?: continue
+            val bytes = (readOne(file, owned) as? Read.Bytes)?.bytes ?: continue
             byPath.getOrPut(stagedAt) { mutableSetOf() } += Fingerprint.of(bytes)
         }
         return byPath
@@ -273,14 +273,14 @@ class FolderScan(private val port: FolderPort) {
     // The unchanged known files that this scan reads again: by path from after [after], around to the start, until they
     // hold Limits.ROTATION_BYTES, at least one, so that every known file is read again in turn. A file counts with the
     // bytes that its bounded read takes, at most its limit and one byte.
-    private fun rotation(unchanged: List<Listed>, after: String?): List<Listed> {
+    private fun rotation(unchanged: List<Listed>, after: String?, owned: Map<String, FolderItem>): List<Listed> {
         val sorted = unchanged.sortedBy { it.path }
         if (sorted.isEmpty()) return emptyList()
         val start = sorted.indexOfFirst { after == null || it.path > after }.let { if (it < 0) 0 else it }
         val chosen = mutableListOf<Listed>()
         var bytes = 0L
         for (file in sorted.drop(start) + sorted.take(start)) {
-            val size = minOf(file.entry.size ?: 0, Limits.forPath(file.path) + 1L)
+            val size = minOf(file.entry.size ?: 0, limitOf(file, owned) + 1L)
             if (chosen.isNotEmpty() && bytes + size > Limits.ROTATION_BYTES) break
             chosen += file
             bytes += size
@@ -288,8 +288,12 @@ class FolderScan(private val port: FolderPort) {
         return chosen
     }
 
-    private suspend fun readOne(file: Listed): Read = try {
-        when (val bytes = port.read(file.entry.id, Limits.forPath(file.path))) {
+    // A file's read limit (spec 22.3.6): its item's when it is a document that Kestrel made for an item, which holds that
+    // item's bytes whatever name the provider gave it (plan 8F, "Changes to the design" 14), else its path's.
+    private fun limitOf(file: Listed, owned: Map<String, FolderItem>): Int = Limits.forPath(owned[file.entry.id]?.path ?: file.path)
+
+    private suspend fun readOne(file: Listed, owned: Map<String, FolderItem>): Read = try {
+        when (val bytes = port.read(file.entry.id, limitOf(file, owned))) {
             is DocumentBytes.Whole -> Read.Bytes(bytes.bytes)
             DocumentBytes.TooLarge -> Read.TooLarge
         }
