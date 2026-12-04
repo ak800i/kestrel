@@ -3,7 +3,6 @@ package dev.kestrel.app.settings
 import android.content.Context
 import android.content.pm.LauncherApps
 import android.os.Process
-import dev.kestrel.agent.memory.Routine
 import dev.kestrel.agent.port.LauncherApp
 import dev.kestrel.app.AppGraph
 import dev.kestrel.app.R
@@ -90,8 +89,9 @@ interface SettingsData {
 
     /**
      * Deletes the history after the page's own question (design spec, section 13.5; design 9.7 of sub-project 7): both
-     * logs, every past conversation with the archive's key, and the open conversation, through the conversation, which
-     * leaves everything alone while a goal is open or one of Kestrel's own requests runs.
+     * logs, every past conversation with the archive's key, the open conversation and the names of the contacts that recent
+     * tasks found (plan 8F), through the conversation, which leaves everything alone while a goal is open or one of
+     * Kestrel's own requests runs.
      */
     suspend fun deleteHistory(): HistoryDeletion
 
@@ -123,7 +123,7 @@ interface SettingsData {
     /** Stops the download of the models; its part files stay for the next one. */
     fun cancelModelDownload() {}
 
-    // sub-project 5B: safety and memory
+    // sub-project 5B: safety
 
     /** The safety settings: test mode, the mode and test mode's names (design D13, D18 and D26 of sub-project 5). */
     val safety: Flow<SafetySettings> get() = flowOf(SafetySettings())
@@ -142,20 +142,6 @@ interface SettingsData {
 
     /** Notes that the owner has reviewed the suggested agent-free apps, which completes the checklist's step (design D26). */
     suspend fun setAgentFreeReviewed() {}
-
-    /** What Kestrel's settings still hold of its memory, for the Memory page (design D22, D23 and D26 of sub-project 5; plan 8E). */
-    suspend fun memory(): MemoryView = MemoryView()
-
-    /**
-     * Gives the routine called [oldName] [routine]'s name and phrasings; it keeps its steps. A routine with the new name
-     * gives way to it.
-     */
-    suspend fun replaceRoutine(oldName: String, routine: Routine) {}
-
-    suspend fun deleteRoutine(name: String) {}
-
-    /** Deletes the routines, the signatures and the found contacts (design D22; plan 8E: the memory's entries and routes are the store's). */
-    suspend fun deleteAllMemory() {}
 
     /** Whether the owner has reviewed the suggested agent-free apps once, for the checklist (design D26 of sub-project 5). */
     val agentFreeReviewed: Flow<Boolean> get() = flowOf(false)
@@ -289,7 +275,7 @@ class StoredSettingsData(private val graph: AppGraph, private val context: Conte
 
     override fun cancelModelDownload() = graph.modelDownloads.cancel()
 
-    // sub-project 5B: stored safety and memory
+    // sub-project 5B: stored safety
 
     override val agentFreeReviewed: Flow<Boolean> = graph.settings.observe(SettingKeys.AGENT_FREE_REVIEWED)
 
@@ -318,17 +304,6 @@ class StoredSettingsData(private val graph: AppGraph, private val context: Conte
             .filter { it.packageName != context.packageName }
             .distinctBy { it.packageName }
     }
-
-    override suspend fun memory(): MemoryView = withContext(Dispatchers.IO) {
-        val memory = graph.memory
-        MemoryView(memory.routines(), memory.signatures(), memory.foundContacts())
-    }
-
-    override suspend fun replaceRoutine(oldName: String, routine: Routine) = write { graph.memory.replaceRoutine(oldName, routine) }
-
-    override suspend fun deleteRoutine(name: String) = write { graph.memory.deleteRoutine(name) }
-
-    override suspend fun deleteAllMemory() = write { graph.memory.deleteAll() }
 
     // sub-project 5C: stored screenshot approvals
 

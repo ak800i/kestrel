@@ -7,8 +7,8 @@ import dev.kestrel.agent.observe.Quoting
 import dev.kestrel.agent.port.Answer
 import dev.kestrel.agent.port.ConfirmEnd
 import dev.kestrel.agent.prompt.SystemPrompt
-import dev.kestrel.agent.testing.FakeMemory
 import dev.kestrel.agent.testing.FakeOwner
+import dev.kestrel.agent.testing.FakeRoutineWrites
 import dev.kestrel.agent.testing.ScreenBuilder
 import dev.kestrel.agent.testing.ScriptedModel
 import dev.kestrel.agent.testing.ScriptedModel.Companion.call
@@ -69,7 +69,7 @@ class RoutineMakerTest {
 
     private val calls = mutableListOf<Boolean>()
 
-    private fun maker(model: ScriptedModel = ScriptedModel(emptyList()), owner: FakeOwner = FakeOwner(), store: FakeMemory = FakeMemory(), quoting: Quoting = Quoting.OFF) =
+    private fun maker(model: ScriptedModel = ScriptedModel(emptyList()), owner: FakeOwner = FakeOwner(), store: FakeRoutineWrites = FakeRoutineWrites(), quoting: Quoting = Quoting.OFF) =
         RoutineMaker(model, owner, store, Redactor(Vault()), quoting, onCall = { _, reply -> calls += reply != null }) { 1_000 }
 
     @Test
@@ -126,7 +126,7 @@ class RoutineMakerTest {
             phrasings = listOf("send {contact} a\u02C6fixtures message that {text}", "tell {contact} in fixtures that {text}", "fixtures message to {contact} saying {text}"),
         )
         val model = ScriptedModel(listOf(buildJsonObject { put("tool", RoutineMaker.TOOL_NAME); put("arguments", marked) }))
-        val store = FakeMemory()
+        val store = FakeRoutineWrites()
 
         val result = maker(model, FakeOwner().apply { answers += Answer.Yes }, store, Quoting(marked = true)).save("Fixtures late", recording, "task-1-0a1b2c3d")
 
@@ -145,7 +145,7 @@ class RoutineMakerTest {
     fun savingAsksTheVersatileModelOnceReadsThePhrasingsBackAndStoresAfterTheYes() = runTest {
         val model = ScriptedModel(listOf(buildJsonObject { put("tool", RoutineMaker.TOOL_NAME); put("arguments", template()) }))
         val owner = FakeOwner().apply { answers += Answer.Yes }
-        val store = FakeMemory()
+        val store = FakeRoutineWrites()
 
         val result = maker(model, owner, store).save("Fixtures late", recording, "task-1-0a1b2c3d")
 
@@ -181,7 +181,7 @@ class RoutineMakerTest {
         assertEquals(EndReason.FINISHED, report.end)
 
         // The task's vault is gone by now, and "Copy 483920" alone holds no keyword.
-        RoutineMaker(harness.model, harness.owner, harness.memory, Redactor(Vault()), Quoting.OFF) { 0 }.save("copy code", report.recording!!, "task-1-0a1b2c3d")
+        RoutineMaker(harness.model, harness.owner, harness.guidance.routineWrites, Redactor(Vault()), Quoting.OFF) { 0 }.save("copy code", report.recording!!, "task-1-0a1b2c3d")
 
         val text = ((harness.model.requests.last().messages.single() as ChatMessage.User).parts.single() as Part.Text).text
         assertFalse(text, text.contains("483920"))
@@ -202,7 +202,7 @@ class RoutineMakerTest {
     @Test
     fun theOwnersNoSavesNothing() = runTest {
         val model = ScriptedModel(listOf(buildJsonObject { put("tool", RoutineMaker.TOOL_NAME); put("arguments", template()) }))
-        val store = FakeMemory()
+        val store = FakeRoutineWrites()
 
         val result = maker(model, FakeOwner(), store).save("Fixtures late", recording, "task-1-0a1b2c3d")
 
@@ -210,8 +210,9 @@ class RoutineMakerTest {
         assertTrue(store.routines.isEmpty())
     }
 
-    @Test
-    fun theSecondFinishedRunWithTheSameSignatureOffersARoutine() = runTest {
+    // A task that sends Ana a message and finishes with the signature [SIGNATURE], which ran once before; [after] are the
+    // model's replies after its finish.
+    private fun sending(after: List<JsonObject> = emptyList()): Harness {
         val harness = Harness(
             Screens.chat("Ana Petrović", "Hi"),
             listOf(
@@ -219,18 +220,27 @@ class RoutineMakerTest {
                 call("tap", "Send", "Button", null, "reason" to "send it", "category" to "sending"),
                 call(
                     "finish", null, null, null, "summary" to "Sent.", "evidence" to listOf(mapOf("target" to mapOf("label" to "I'm late"))),
-                    "signature" to "messaging.send_text.fixtures",
+                    "signature" to SIGNATURE,
                 ),
+            ) + after,
+        )
+        harness.screen.onTap("Send", Screens.chat("Ana Petrović", "Hi", "I'm late"))
+        harness.owner.confirms += ConfirmEnd.YES
+        harness.guidance.routineWrites.signatures[SIGNATURE] = 1
+        return harness
+    }
+
+    @Test
+    fun theSecondFinishedRunWithTheSameSignatureOffersARoutine() = runTest {
+        val harness = sending(
+            listOf(
                 buildJsonObject {
                     put("tool", RoutineMaker.TOOL_NAME)
                     put("arguments", template(uses = listOf(mapOf("slot" to "text", "step" to 1, "part" to "text", "value" to "I'm late")), phrasings = listOf("tell ana in fixtures that {text}", "send ana a fixtures message that {text}", "fixtures ana that {text}")).let { JsonObject(it + ("slots" to ScriptedModel.json(listOf(mapOf("name" to "text", "type" to "text"))))) })
                 },
             ),
         )
-        harness.screen.onTap("Send", Screens.chat("Ana Petrović", "Hi", "I'm late"))
-        harness.owner.confirms += ConfirmEnd.YES
         harness.owner.answers += listOf(Answer.Yes, Answer.Text("Ana late"), Answer.Yes)
-        harness.memory.signatures["messaging.send_text.fixtures"] = 1
 
         val report = harness.run("Send Ana a message that I'm late")
 
@@ -240,9 +250,56 @@ class RoutineMakerTest {
         assertEquals(2, report.recording!!.steps.size)
 
         // `:app` asks after it has spoken the report (D23).
-        val saved = RoutineMaker(harness.model, harness.owner, harness.memory, Redactor(Vault()), Quoting.OFF) { 0 }.offer(report.recording!!, "task-1-0a1b2c3d")
+        val saved = RoutineMaker(harness.model, harness.owner, harness.guidance.routineWrites, Redactor(Vault()), Quoting.OFF) { 0 }.offer(report.recording!!, "task-1-0a1b2c3d")
         assertTrue(saved is SaveResult.Saved)
         assertEquals(listOf(RoutineMaker.OFFER, RoutineMaker.NAME_QUESTION), harness.owner.asked.take(2).map { it.first })
-        assertEquals(listOf("Ana late"), harness.memory.routines.map { it.name })
+        assertEquals(listOf("Ana late"), harness.guidance.routineWrites.routines.map { it.name })
+    }
+
+    // Plan 8F (note 8): the offer comes at a signature's second count, in the command's context; a goal whose earlier
+    // round typed a vault value counts nothing, offers nothing and keeps no recording for "save that as".
+    @Test
+    fun aGoalThatTypedAVaultValueInAnEarlierRoundCountsOffersAndRecordsNothing() = runTest {
+        val counted = sending()
+
+        val offered = counted.run("Send Ana a message that I'm late")
+
+        assertTrue(offered.offerRoutine)
+        assertEquals(2, counted.guidance.routineWrites.signatures[SIGNATURE])
+
+        val secret = sending().apply { goal.earlierSecret = true }
+
+        val report = secret.run("Send Ana a message that I'm late")
+
+        assertEquals(EndReason.FINISHED, report.end)
+        assertFalse(report.offerRoutine)
+        assertNull(report.recording)
+        assertEquals(1, secret.guidance.routineWrites.signatures[SIGNATURE])
+    }
+
+    // Plan 8F (spec 22.6.4): a routine goes into the context's routines, whose approved ones its phrasings must not
+    // overlap; an approved routine of the same name by Normalizer is the one that it replaces, and no overlap.
+    @Test
+    fun aRoutineIsSavedThroughTheContextsRoutinesAndNeverOverlapsAnApprovedOne() = runTest {
+        val reply = buildJsonObject { put("tool", RoutineMaker.TOOL_NAME); put("arguments", template()) }
+        val overlapping = Routine("Other", listOf("tell {who} in fixtures that {what}"), listOf(Slot("who", SlotType.CONTACT), Slot("what", SlotType.TEXT)), emptyList())
+        val refused = FakeRoutineWrites().apply { routines += overlapping }
+
+        val result = maker(ScriptedModel(listOf(reply)), FakeOwner().apply { answers += Answer.Yes }, refused).save("Fixtures late", recording, "task-1-0a1b2c3d")
+
+        assertEquals(SaveResult.NotSaved(RoutineMaker.FAILED), result)
+        assertEquals(listOf(overlapping), refused.routines)
+
+        val earlier = overlapping.copy(name = "fixtures  LATE")
+        val replaced = FakeRoutineWrites().apply { routines += earlier }
+
+        val saved = maker(ScriptedModel(listOf(reply)), FakeOwner().apply { answers += Answer.Yes }, replaced).save("Fixtures late", recording, "task-1-0a1b2c3d")
+
+        assertTrue(saved is SaveResult.Saved)
+        assertEquals(listOf(earlier.name, "Fixtures late"), replaced.routines.map { it.name })
+    }
+
+    private companion object {
+        const val SIGNATURE = "messaging.send_text.fixtures"
     }
 }

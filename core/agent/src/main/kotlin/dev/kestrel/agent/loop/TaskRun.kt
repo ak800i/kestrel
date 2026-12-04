@@ -202,7 +202,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
 
     /** What the run says to the owner and asks him, whose questions share one count of interruptions (D2). */
     val talk = OwnerTalk(this)
-    val memory = TaskMemory(ports.memory, redactor)
+    val memory = TaskMemory(redactor)
     private val recorded = mutableListOf<RoutineStep>()
 
     // The run's steps for the evaluation's record (spec 16.5).
@@ -299,9 +299,11 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         names = task.knownNames + memory.aliasKeys
         safety = OwnerWords.seeded(task, names, memory.usedValues)
         observation = observe(first, last = null, targetKey = null)
-        // A resumed goal replays no routine: it continues from its checklist (design 7.6 of sub-project 7).
+        // A resumed goal replays no routine: it continues from its checklist (design 7.6 of sub-project 7). The routines are
+        // the command's pinned ones (spec 22.5.2 and 22.6.4; plan 8F): one approved after the pin, or pending, never matches.
         if (task.resume == null) {
-            RoutineMatcher.match(task.text, recalled(emptyList()) { ports.memory.routines() }, memory.aliasKeys, task.knownNames)?.let { match ->
+            val routines = advisory("guidance", emptyList()) { ports.guidance.routines() }.map { it.routine }
+            RoutineMatcher.match(task.text, routines, memory.aliasKeys, task.knownNames)?.let { match ->
                 log(TaskLog.Kind.START, "routine matched")
                 events.started(RunKind.ROUTINE, RunCause.COMMAND, ports.model.model, routine = redactor.redact(match.routine.name))
                 routineNote = RoutineReplayer(this).replay(match)
@@ -909,15 +911,16 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         // Spec 22.5.7: the verified task's routes go to the context's learning, which returns the suggestions that they made;
         // a command that typed a vault value, in this round or an earlier one of its goal, learns nothing (review round 2);
         // a finish without an admitted route asks nothing of the learning.
-        if (learnsRoutes()) {
+        if (learnsFromGoal()) {
             val routes = memory.admitted(call.notes)
             if (routes.isNotEmpty()) suggestions = recalled(emptyList()) { ports.guidance.learning.proposeRoutes(routes) }
         }
         val signature = call.signature
         val recording = recording(signature)
         finished = recording
-        // `:app` offers to save the task after it has spoken the report (D23); a store that cannot count makes no offer.
-        offerRoutine = recording != null && signature != null && recalled(0) { ports.memory.countSignature(signature) } == OFFER_AT
+        // `:app` offers to save the task after it has spoken the report (D23), counted in the command's context (plan 8F); a
+        // store that cannot count makes no offer, and a goal without a recording counts nothing.
+        offerRoutine = recording != null && signature != null && recalled(0) { ports.guidance.routineWrites.countSignature(signature) } == OFFER_AT
         throw Ended(EndReason.FINISHED, summary = spoken(call.summary))
     }
 
@@ -929,15 +932,19 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     }
 
     /**
-     * Whether this round may give its routes to the learning (spec 22.5.7; design D23 of sub-project 5; plan 8E): never
-     * after a vault value was typed, in this round or in an earlier round of the goal ([GoalPort.secretTyped]), also one
-     * before a restart of Kestrel's process, the rule that "save that as" follows for its recording.
+     * Whether this round may learn from its goal (spec 22.5.7; design D23 of sub-project 5; plans 8E and 8F): never after a
+     * vault value was typed, in this round or in an earlier round of the goal ([GoalPort.secretTyped]), also one before a
+     * restart of Kestrel's process. It gives its routes to the learning, and keeps its recording for "save that as" and the
+     * routine offer, only then.
      */
-    private fun learnsRoutes(): Boolean = !typedSecret && !ports.goal.secretTyped
+    private fun learnsFromGoal(): Boolean = !typedSecret && !ports.goal.secretTyped
 
-    /** The task's steps for "Kestrel, save that as <name>", or null when it typed a vault value or did nothing (D23). */
+    /**
+     * The task's steps for "Kestrel, save that as <name>" and the routine offer, or null when its goal typed a vault value
+     * ([learnsFromGoal]) or it did nothing (D23; note 8 of plan 8F).
+     */
     private fun recording(signature: String?): Recording? =
-        if (typedSecret || recorded.isEmpty()) {
+        if (!learnsFromGoal() || recorded.isEmpty()) {
             null
         } else {
             Recording(request.text, recorded.toList(), signature, ports.clock.elapsedMillis())

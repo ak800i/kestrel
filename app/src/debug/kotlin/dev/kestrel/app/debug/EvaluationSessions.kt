@@ -3,11 +3,10 @@ package dev.kestrel.app.debug
 import android.content.Context
 import dev.kestrel.agent.guidance.CustomizationContext
 import dev.kestrel.app.AppGraph
-import dev.kestrel.app.agent.SettingsMemoryStore
 import dev.kestrel.app.agent.eyes.ScreenshotApprovals
-import dev.kestrel.app.customization.ArchiveSettings
 import dev.kestrel.app.customization.CustomizationSpace
 import dev.kestrel.app.customization.EvaluationSpaces
+import dev.kestrel.app.customization.RecentContactsStore
 import dev.kestrel.app.customization.RoomCustomizationRows
 import dev.kestrel.app.customization.RoundOverrides
 import dev.kestrel.app.debug.TestHooks.HookError
@@ -39,8 +38,8 @@ internal sealed interface SessionClose {
 
 /**
  * The evaluation's sessions (main spec 22.9.1; plan 8C), in debug builds only: each session is its own database file
- * with Kestrel's schema, its own key, store, memory (the same `SettingsMemoryStore` over its own settings, with its own
- * screenshot approvals) and safety overrides ([OVERRIDES]). A session exists while its file does and it is not closing;
+ * with Kestrel's schema, its own key, store (its routines among its skills, plan 8F), found contacts and screenshot
+ * approvals over its own settings, and safety overrides ([OVERRIDES]). A session exists while its file does and it is not closing;
  * [open] never makes one, so a pin of a session that has ended refuses its round. [finishClosing] finishes, at the
  * process's start, every close that stopped part-way, and erases every session's key whose file is gone. A space keeps its
  * session's stores, which SessionStore guards: a round that still holds the space when its session closes fails at its
@@ -232,12 +231,12 @@ internal class EvaluationSessions(
 
     private fun space(session: String, storage: SessionStore, learns: Boolean): CustomizationSpace {
         val evaluation = CustomizationContext.Evaluation(session)
-        val approvals = ScreenshotApprovals(storage.settings)
         val store = CustomizationStore(evaluation, RoomCustomizationRows(storage.customizations), System::currentTimeMillis)
         return CustomizationSpace(
             evaluation,
             store,
-            SettingsMemoryStore(storage.settings, ArchiveSettings(storage.customizations), store::deleteOldMemory, approvals::approved, approvals::approve, report),
+            RecentContactsStore(storage.settings),
+            ScreenshotApprovals(storage.settings),
             learningSwitch = learns,
         ) { storage.settings.get(OVERRIDES) }
     }

@@ -46,13 +46,14 @@ import dev.kestrel.agent.port.IntentSpec
 import dev.kestrel.agent.port.LauncherApp
 import dev.kestrel.agent.port.MediaAction
 import dev.kestrel.agent.port.MediaKinds
-import dev.kestrel.agent.port.MemoryStore
 import dev.kestrel.agent.port.NavigationApp
 import dev.kestrel.agent.port.OcrLine
 import dev.kestrel.agent.port.OwnerPort
 import dev.kestrel.agent.port.PermissionEnd
+import dev.kestrel.agent.port.RecentContacts
 import dev.kestrel.agent.port.ScreenAction
 import dev.kestrel.agent.port.ScreenPort
+import dev.kestrel.agent.port.ScreenshotConsent
 import dev.kestrel.agent.port.TaskLog
 import dev.kestrel.agent.port.TravelMode
 import dev.kestrel.agent.transcript.TurnEvent
@@ -315,32 +316,28 @@ class FakeApps(val apps: List<LauncherApp> = DEFAULT) : AppsPort {
     }
 }
 
-class FakeMemory : MemoryStore {
+/** The found contacts as a test keeps them (plan 8F): [found] in the order of their adds. */
+class FakeRecentContacts : RecentContacts {
     val found = mutableListOf<String>()
-    val approvals = mutableSetOf<Pair<String, String>>()
-    val routines = mutableListOf<Routine>()
-    val signatures = mutableMapOf<String, Int>()
 
-    override suspend fun addFoundContacts(names: List<String>) {
+    override suspend fun add(names: List<String>) {
         found += names
     }
 
-    override suspend fun screenshotApproved(packageName: String, providerId: String): Boolean = (packageName to providerId) in approvals
+    override fun toString(): String = "FakeRecentContacts(found=${found.size})"
+}
 
-    override suspend fun approveScreenshots(packageName: String, providerId: String) {
+/** The screenshot approvals as a test keeps them (plan 8F): [approvals] by app and provider. */
+class FakeScreenshotConsent : ScreenshotConsent {
+    val approvals = mutableSetOf<Pair<String, String>>()
+
+    override suspend fun approved(packageName: String, providerId: String): Boolean = (packageName to providerId) in approvals
+
+    override suspend fun approve(packageName: String, providerId: String) {
         approvals += packageName to providerId
     }
 
-    override suspend fun routines(): List<Routine> = routines.toList()
-
-    override suspend fun saveRoutine(routine: Routine) {
-        routines.removeAll { it.name == routine.name }
-        routines += routine
-    }
-
-    override suspend fun countSignature(signature: String): Int = (signatures.getOrDefault(signature, 0) + 1).also { signatures[signature] = it }
-
-    override fun toString(): String = "FakeMemory(routines=${routines.size}, found=${found.size})"
+    override fun toString(): String = "FakeScreenshotConsent(approvals=${approvals.size})"
 }
 
 class FakeLog : TaskLog {
@@ -576,6 +573,12 @@ class FakeGuidance(
 
         /** The revision of [skill]'s linked [file] as [skill] makes it. */
         fun linkRevision(skill: String, file: String) = "r-$skill/$file"
+
+        /** [routine] as a command pinned it (plan 8F): at `skills/<its name>/routine.json` of revision `r-<its name>`. */
+        fun pinned(routine: Routine): PinnedRoutine {
+            val slug = routine.name.lowercase().replace(' ', '-')
+            return PinnedRoutine("skills/$slug/routine.json", "r-$slug", routine)
+        }
     }
 }
 

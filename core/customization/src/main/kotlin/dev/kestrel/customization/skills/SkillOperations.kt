@@ -1,5 +1,6 @@
 package dev.kestrel.customization.skills
 
+import dev.kestrel.agent.guidance.RoutineWrites
 import dev.kestrel.agent.memory.Routine
 import dev.kestrel.commands.text.Normalizer
 import dev.kestrel.customization.format.Layout
@@ -34,6 +35,20 @@ class SkillChoice(val name: String, val description: String) {
 class SkillOperations internal constructor(private val store: CustomizationStore) {
     /** The approved routines that Kestrel can use, in the store's order. */
     suspend fun approvedRoutines(): List<Routine> = store.reading { read -> routines(read).map { it.second } }
+
+    /**
+     * These routines as the agent's port (spec 22.6.4; plan 8F): a command's guidance and `save that as` of this store's
+     * context write through it.
+     */
+    val routineWrites: RoutineWrites = object : RoutineWrites {
+        override suspend fun approved(): List<Routine> = approvedRoutines()
+
+        override suspend fun save(routine: Routine): String = saveRoutine(routine)
+
+        override suspend fun countSignature(signature: String): Int = this@SkillOperations.countSignature(signature)
+
+        override fun toString(): String = "RoutineWrites(${store.context::class.simpleName})"
+    }
 
     /**
      * Saves [routine] and returns its `routine.json`'s path: a new revision of the approved routine with the same name by
@@ -83,14 +98,16 @@ class SkillOperations internal constructor(private val store: CustomizationStore
         }.sortedBy { it.name }
     }
 
-    // The approved routines that Kestrel can use, with their items, in the store's order.
-    private fun routines(read: Decoded): List<Pair<Item, Routine>> =
-        read.active().filter { it.kind == ItemKind.ROUTINE }.sortedWith(compareBy(CustomizationStore.ORDER) { it.path }).mapNotNull { item ->
-            val revision = item.approved?.let(read::revision) ?: return@mapNotNull null
-            (RoutineFormat.read(revision.content) as? RoutineRead.Used)?.let { item to it.routine }
-        }
-
     private fun members(read: Decoded, name: String): List<Item> = read.active().filter { Layout.skillOf(it.path) == name }
 
     override fun toString(): String = "SkillOperations"
+
+    internal companion object {
+        /** The approved routines that Kestrel can use in [read]'s transaction, with their items, in the store's order. */
+        fun routines(read: Decoded): List<Pair<Item, Routine>> =
+            read.active().filter { it.kind == ItemKind.ROUTINE }.sortedWith(compareBy(CustomizationStore.ORDER) { it.path }).mapNotNull { item ->
+                val revision = item.approved?.let(read::revision) ?: return@mapNotNull null
+                (RoutineFormat.read(revision.content) as? RoutineRead.Used)?.let { item to it.routine }
+            }
+    }
 }

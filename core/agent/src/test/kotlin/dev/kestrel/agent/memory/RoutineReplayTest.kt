@@ -15,6 +15,7 @@ import dev.kestrel.agent.port.DataLine
 import dev.kestrel.agent.port.DataResult
 import dev.kestrel.agent.port.ScreenAction
 import dev.kestrel.agent.port.TaskLog
+import dev.kestrel.agent.testing.FakeGuidance
 import dev.kestrel.agent.testing.ScreenBuilder
 import dev.kestrel.agent.testing.ScriptedModel.Companion.call
 import dev.kestrel.agent.tools.Tools
@@ -67,10 +68,29 @@ class RoutineReplayTest {
     )
 
     private fun harness(): Harness = Harness(chats, listOf(call("fail", null, null, null, "reason" to "The agent took over."))).apply {
-        memory.routines += routine
+        guidance.routines += FakeGuidance.pinned(routine)
         screen.onTap("John Smith", Screens.chat("John Smith", "Hello"))
         screen.onTap("Send", Screens.chat("John Smith", "Hello", "I'm on my way"))
         owner.confirms += ConfirmEnd.YES
+    }
+
+    // Spec 22.5.2 and 22.6.4 (plan 8F): a request matches only the command's pinned routines; one that the context approved
+    // after the pin is no pinned routine, so the run's model gets the request.
+    @Test
+    fun aRequestMatchesAPinnedRoutineAndNeverOneApprovedAfterThePin() = runTest {
+        val request = "Send John a fixtures message that I'm on my way"
+        val pinned = harness()
+
+        assertEquals(EndReason.FINISHED, pinned.run(request, knownNames = setOf("Ana Petrović", "John Smith")).end)
+        assertTrue(pinned.model.requests.isEmpty())
+
+        val approvedLater = harness().apply {
+            guidance.routines = emptyList()
+            guidance.routineWrites.routines += routine
+        }
+        assertEquals(EndReason.FAILED_BY_MODEL, approvedLater.run(request, knownNames = setOf("Ana Petrović", "John Smith")).end)
+        assertEquals(1, approvedLater.model.requests.size)
+        assertTrue(approvedLater.goal.events.filterIsInstance<TurnEvent.RunStarted>().none { it.kind == RunKind.ROUTINE })
     }
 
     // Spec 22.2.2: a routine whose replay fails hands over to the agent's own run, which starts as the routine's failure,
@@ -78,7 +98,7 @@ class RoutineReplayTest {
     @Test
     fun aRoutineThatFailsHandsOverToTheAgentsOwnRunWithItsOwnInput() = runTest {
         val harness = Harness(chats, listOf(call("fail", null, null, null, "reason" to "The agent took over."))).apply {
-            memory.routines += routine
+            guidance.routines += FakeGuidance.pinned(routine)
             // John's chat does not open, so the routine's first step does not bring its recorded screen.
             screen.onTap("John Smith", chats)
         }
@@ -145,7 +165,7 @@ class RoutineReplayTest {
     fun aReplayedRoutineTracesItsDataByItsOwnStepAndTheAppsThatItActedIn() = runTest {
         val read = RoutineStep(Tools.LIST_SMS, arguments = buildJsonObject {})
         val harness = harness().apply {
-            memory.routines[0] = routine.copy(steps = listOf(routine.steps[0], read) + routine.steps.drop(1))
+            guidance.routines = listOf(FakeGuidance.pinned(routine.copy(steps = listOf(routine.steps[0], read) + routine.steps.drop(1))))
             data.answer(Tools.LIST_SMS, DataResult.Ok(listOf("Hello", "Bye").map { DataLine("", listOf(DataField("from", "John"), DataField("body", it))) }, note = "Only the newest 2 messages."))
         }
 
@@ -165,7 +185,7 @@ class RoutineReplayTest {
     @Test
     fun aRoutineReplaysOnTheSameScreensInOtherWindows() = runTest {
         val harness = Harness(moved(chats, 7), listOf(call("fail", null, null, null, "reason" to "The agent took over."))).apply {
-            memory.routines += routine
+            guidance.routines += FakeGuidance.pinned(routine)
             screen.onTap("John Smith", moved(Screens.chat("John Smith", "Hello"), 8))
             screen.onTap("Send", moved(Screens.chat("John Smith", "Hello", "I'm on my way"), 8))
             owner.confirms += ConfirmEnd.YES
@@ -186,7 +206,7 @@ class RoutineReplayTest {
             after = ScreenSignature.of(chats), arguments = buildJsonObject { put("name", "Kestrel fixtures"); put("reason", "open the app") },
         )
         val harness = harness().apply {
-            memory.routines[0] = routine.copy(steps = listOf(open) + routine.steps)
+            guidance.routines = listOf(FakeGuidance.pinned(routine.copy(steps = listOf(open) + routine.steps)))
             screen.current = Screens.app(Screens.MAIL, "Inbox")
             screen.onOpen(chats)
         }
@@ -227,7 +247,7 @@ class RoutineReplayTest {
             ),
         )
         val harness = Harness(search, listOf(call("fail", null, null, null, "reason" to "The agent took over."))).apply {
-            memory.routines += places
+            guidance.routines += FakeGuidance.pinned(places)
             guidance.memory = listOf(MemoryFile("memory/owner.md", "r1", "owner", Applies.Always, false, false, listOf(MemoryEntry.Alias("the office", "Fixture Street 12"))))
         }
 
@@ -256,7 +276,7 @@ class RoutineReplayTest {
             ),
         )
         val harness = Harness(chats, listOf(call("fail", null, null, null, "reason" to "The agent took over."))).apply {
-            memory.routines += tea
+            guidance.routines += FakeGuidance.pinned(tea)
             data.answer("set_timer", DataResult.Ok(emptyList()))
         }
 
@@ -284,7 +304,7 @@ class RoutineReplayTest {
                 ),
             ),
         )
-        val harness = Harness(screen, listOf(call("fail", null, null, null, "reason" to "The agent took over."))).apply { memory.routines += keyless }
+        val harness = Harness(screen, listOf(call("fail", null, null, null, "reason" to "The agent took over."))).apply { guidance.routines += FakeGuidance.pinned(keyless) }
 
         val report = harness.run("Press alpha in fixtures now")
 
@@ -309,7 +329,7 @@ class RoutineReplayTest {
                 ),
             ),
         )
-        val harness = Harness(screen, listOf(call("fail", null, null, null, "reason" to "The agent took over."))).apply { memory.routines += forged }
+        val harness = Harness(screen, listOf(call("fail", null, null, null, "reason" to "The agent took over."))).apply { guidance.routines += FakeGuidance.pinned(forged) }
 
         harness.run("Press alpha in fixtures now")
 

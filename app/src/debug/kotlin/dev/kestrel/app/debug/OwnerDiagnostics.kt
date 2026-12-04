@@ -17,27 +17,21 @@ import kotlinx.serialization.json.Json
  * read through it, also in the builds that read the owner's state before his conversions (plans 8E and 8F).
  */
 internal object OwnerDiagnostics {
-    // The keys that hold the owner's memory outside the store from plan 8E on, in owner-check's order; the store's hash
-    // covers every approved item, the memory's among them. Their names are 1.1.0's, so the hash of an unchanged state stays.
-    private val MEMORY_KEYS = listOf(
-        LegacyKeys.ROUTINES, LegacyKeys.SIGNATURES, SettingKeys.FOUND_CONTACTS, SettingKeys.SCREENSHOT_APPROVALS,
-        SettingKeys.CUSTOMIZATION_CONVERTED,
-    )
+    // The keys of the owner's settings that owner-check's memory= hashes (plan 8F): the four old memory keys, which only the
+    // conversion moves and deletes, and the contacts that recent tasks found; the store's hash covers every approved item,
+    // the memory's, skills' and routines' among them.
+    private val MEMORY_KEYS = listOf(LegacyKeys.FACTS, LegacyKeys.ROUTE_NOTES, LegacyKeys.ROUTINES, LegacyKeys.SIGNATURES, SettingKeys.FOUND_CONTACTS)
 
     /**
      * `conversion-state`'s answer for [store] and [settings], one context's: counts and fixed words only, and the canary
-     * routines that the context holds, by their fixed shape ([OwnerCanaries.routinesIn]), from the same strict read of the
-     * routines' key.
+     * routines that the context's store holds, by their fixed shape ([OwnerCanaries.routinesIn], plan 8F).
      */
-    suspend fun conversionState(store: CustomizationStore, settings: SettingsStore): String {
-        val routines = settings.read(LegacyKeys.ROUTINES)
-        return CustomizationHookAnswers.conversionState(
-            settings.read(SettingKeys.CUSTOMIZATION_CONVERTED),
-            ConversionState.of(store),
-            LegacyCounts(settings.read(LegacyKeys.FACTS), settings.read(LegacyKeys.ROUTE_NOTES), routines, settings.read(LegacyKeys.SIGNATURES)),
-            OwnerCanaries.routinesIn(store, routines),
-        )
-    }
+    suspend fun conversionState(store: CustomizationStore, settings: SettingsStore): String = CustomizationHookAnswers.conversionState(
+        settings.read(SettingKeys.CUSTOMIZATION_CONVERTED),
+        ConversionState.of(store),
+        LegacyCounts(settings.read(LegacyKeys.FACTS), settings.read(LegacyKeys.ROUTE_NOTES), settings.read(LegacyKeys.ROUTINES), settings.read(LegacyKeys.SIGNATURES)),
+        OwnerCanaries.routinesIn(store),
+    )
 
     /** `owner-check`'s parts of the memory's settings, each by [encoded], for its `memory=` hash. */
     suspend fun memory(settings: SettingsStore): List<String> = MEMORY_KEYS.map { encoded(settings, it) }

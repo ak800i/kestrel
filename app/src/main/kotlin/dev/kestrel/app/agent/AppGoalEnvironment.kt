@@ -9,11 +9,14 @@ import dev.kestrel.agent.EndReason
 import dev.kestrel.agent.TaskReport
 import dev.kestrel.agent.guidance.CustomizationContext
 import dev.kestrel.agent.guidance.GuidancePin
+import dev.kestrel.agent.guidance.GuidancePort
 import dev.kestrel.agent.guidance.NoGuidance
+import dev.kestrel.agent.guidance.RoutineWrites
 import dev.kestrel.agent.port.Badge
 import dev.kestrel.agent.port.EyesPort
-import dev.kestrel.agent.port.MemoryStore
 import dev.kestrel.agent.port.NoEyes
+import dev.kestrel.agent.port.NoRecentContacts
+import dev.kestrel.agent.port.NoScreenshotConsent
 import dev.kestrel.agent.port.TaskLog
 import dev.kestrel.app.SettingKeys
 import dev.kestrel.app.commands.AndroidDialer
@@ -44,16 +47,16 @@ import kotlin.random.Random
  * What each round of a goal needs from Kestrel's phone (design D1, D2, D12, D13, D16 and D19 of sub-project 5; design 5.5
  * and 7.1 of sub-project 7). A round of a goal needs Kestrel's accessibility service and the touch watcher: without the
  * service it cannot start, and when the watcher's window cannot be added it does not run; both end the goal as
- * [EndReason.NO_SCREEN]. "Save that as" ([RoundGuidance.Routine]) needs only the model and the memory. [models] chooses
+ * [EndReason.NO_SCREEN]. "Save that as" ([RoundGuidance.Routine]) needs only the model and the routines. [models] chooses
  * the model, and a round without one ends as [EndReason.NO_PROFILE]. The settings come from the encrypted store when the round starts: the mode, test mode and the
  * owner's names, the agent-free apps with the owner's changes, Android's emergency-number check and the phone apps with
  * the default one. A round of a goal forgets the call backstop's last action, gives the backstop every action of its own
  * ([CallBackstop.acted]), its owner port is [GoalOwner] over the conversation's, and its goal is [WatchedGoal], which
  * starts the watcher again after a screen turn that waited. [eyes] and the badge functions are
  * read at each round, because plan 5C sets them. Release stops the watcher and drops the round's media items. A goal's
- * round reads the customizations, the memory and the safety overrides of its context's space ([customizations]; spec
- * 22.5.2 and 22.9.1); "save that as" writes the routine to the memory of the saved goal's context, which its start's
- * [RoundGuidance.Routine] names.
+ * round reads the customizations, the found contacts, the screenshot approvals and the safety overrides of its context's
+ * space ([customizations]; spec 22.5.2 and 22.9.1); "save that as" writes the routine to the routines of the saved goal's
+ * context, which its start's [RoundGuidance.Routine] names (plan 8F).
  */
 internal class AppGoalEnvironment(
     private val context: Context,
@@ -108,7 +111,7 @@ internal class AppGoalEnvironment(
         return when (val guidance = start.guidance) {
             RoundGuidance.PinFirst -> goal(start, null)
             is RoundGuidance.Pinned -> goal(start, guidance.pin)
-            is RoundGuidance.Routine -> customizations.routine(guidance.context) { memory -> routine(start, guidance.context, memory) }
+            is RoundGuidance.Routine -> customizations.routine(guidance.context) { routines -> routine(start, guidance.context, routines) }
         }
     }
 
@@ -121,7 +124,8 @@ internal class AppGoalEnvironment(
         return customizations.goal(pin, start.options) { space -> prepared(start, screen, space) }
     }
 
-    // Everything of a goal's round but its pin, in [space]: the model, the space's memory and overrides, the data tools,
+    // Everything of a goal's round but its pin, in [space]: the model, the space's found contacts, screenshot approvals and
+    // overrides, the data tools,
     // the names and the touch watcher.
     private suspend fun prepared(start: RoundStart, screen: ScreenSession, space: CustomizationSpace): RoundCustomizations.Preparation {
         val model = when (val choice = choose(start)) {
@@ -164,7 +168,8 @@ internal class AppGoalEnvironment(
                 GoalOwner(start.owner, watcher, witness),
                 model,
                 apps,
-                space.memory,
+                space.contacts,
+                space.screenshots,
                 log,
                 AndroidAgentClock,
                 WatchedGoal(start.goal, watcher),
@@ -175,9 +180,9 @@ internal class AppGoalEnvironment(
         }
     }
 
-    // "Save that as" (design D23 of sub-project 5): a routine's round needs only the model and [memory], that of [saved],
-    // the saved goal's context.
-    private suspend fun routine(start: RoundStart, saved: CustomizationContext, memory: MemoryStore): RoundSetup {
+    // "Save that as" (design D23 of sub-project 5): a routine's round needs only the model and [routines], those of [saved],
+    // the saved goal's context (plan 8F); it runs no task, so it keeps no contact and approves no screenshot.
+    private suspend fun routine(start: RoundStart, saved: CustomizationContext, routines: RoutineWrites): RoundSetup {
         val model = when (val choice = choose(start)) {
             is RoundModels.Choice.Refused -> return RoundSetup.Refused(choice.sentence, choice.end)
             is RoundModels.Choice.Model -> choice.port
@@ -187,7 +192,10 @@ internal class AppGoalEnvironment(
         val log = LogTaskLog(taskId, appendLog, report)
         val data = AndroidDataPort(context, agentSettings.agentFree::isAgentFree)
         val screen = AppScreenPort.create(session, context.packageManager, showBadges, hideBadges) {}
-        val ports = AgentPorts(screen, NoEyes, data, start.owner, model, apps, memory, log, AndroidAgentClock, start.goal, start.history, NoGuidance)
+        val ports = AgentPorts(
+            screen, NoEyes, data, start.owner, model, apps, NoRecentContacts, NoScreenshotConsent, log, AndroidAgentClock, start.goal, start.history,
+            RoutinesOnly(routines),
+        )
         return RoundSetup.Ready(ports, agentSettings, taskId, emptySet(), emptyFlow(), asksAfterReport = false, context = saved, pin = null) {}
     }
 
@@ -219,6 +227,14 @@ internal class AppGoalEnvironment(
         /** `task-<n>-<8 hexadecimal characters>` (design D25 of sub-project 5), for the logs of command n's round. */
         fun taskId(command: Int): String = "task-$command-%08x".format(Random.nextInt())
     }
+}
+
+/**
+ * The guidance of "save that as" (plan 8F): no customization to read, only the [routineWrites] of the saved goal's
+ * context, through which `RoutineMaker` saves.
+ */
+private class RoutinesOnly(override val routineWrites: RoutineWrites) : GuidancePort by NoGuidance {
+    override fun toString(): String = "RoutinesOnly($routineWrites)"
 }
 
 /**

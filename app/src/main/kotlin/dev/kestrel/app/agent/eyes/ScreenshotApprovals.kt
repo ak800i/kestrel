@@ -1,5 +1,6 @@
 package dev.kestrel.app.agent.eyes
 
+import dev.kestrel.agent.port.ScreenshotConsent
 import dev.kestrel.app.SettingKeys
 import dev.kestrel.privacy.settings.SettingsStore
 import kotlinx.coroutines.flow.Flow
@@ -27,19 +28,19 @@ data class ScreenshotApprovalRow(val approval: ScreenshotApproval, val app: Stri
 }
 
 /**
- * The screenshot approvals per app and provider (design D20 and D26 of sub-project 5): the agent's memory reads and adds
- * them through `AppGraph`, and the Safety page lists and revokes them. A later profile may use another provider, so an
+ * The screenshot approvals per app and provider (design D20 and D26 of sub-project 5): the agent reads and adds them as its
+ * context's [ScreenshotConsent] (plan 8F), and the Safety page lists and revokes them. A later profile may use another provider, so an
  * approval names both.
  */
-internal class ScreenshotApprovals(private val settings: SettingsStore) {
+internal class ScreenshotApprovals(private val settings: SettingsStore) : ScreenshotConsent {
     private val writes = Mutex()
 
     val all: Flow<List<ScreenshotApproval>> = settings.observe(SettingKeys.SCREENSHOT_APPROVALS).map { it.approvals }
 
-    suspend fun approved(packageName: String, providerId: String): Boolean =
+    override suspend fun approved(packageName: String, providerId: String): Boolean =
         ScreenshotApproval(packageName, providerId) in settings.get(SettingKeys.SCREENSHOT_APPROVALS).approvals
 
-    suspend fun approve(packageName: String, providerId: String) = writes.withLock {
+    override suspend fun approve(packageName: String, providerId: String) = writes.withLock {
         val stored = settings.get(SettingKeys.SCREENSHOT_APPROVALS)
         val approval = ScreenshotApproval(packageName, providerId)
         if (approval !in stored.approvals) settings.set(SettingKeys.SCREENSHOT_APPROVALS, stored.copy(approvals = stored.approvals + approval))

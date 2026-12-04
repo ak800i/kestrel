@@ -1,6 +1,9 @@
 package dev.kestrel.app.debug
 
+import dev.kestrel.agent.guidance.MemoryEntry
+import dev.kestrel.agent.guidance.MemoryKeys
 import dev.kestrel.agent.memory.Routine
+import dev.kestrel.agent.memory.RoutineMatcher
 import dev.kestrel.app.customization.RoundOverrides
 import dev.kestrel.app.debug.TestHooks.HookError
 import dev.kestrel.customization.conversion.ConversionCounts
@@ -13,6 +16,7 @@ import dev.kestrel.customization.conversion.StoreCounts
 import dev.kestrel.customization.folder.FolderState
 import dev.kestrel.customization.format.ValuesRead
 import dev.kestrel.customization.gate.GateReading
+import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.customization.transfer.ImportRead
 import dev.kestrel.privacy.settings.StoredSetting
 import kotlinx.serialization.json.Json
@@ -87,11 +91,10 @@ internal object CustomizationHookAnswers {
      * that this build does not know), what they read (facts, aliases, notes, lines, merged, waiting, apps, unusable,
      * routines, signatures), what the store holds (facts entries, converted notes, waiting routes, converted items,
      * routines, signatures), what the old keys still hold by a strict read (facts, aliases, notes, routines, signatures;
-     * `unreadable` for a key that fails its check), and the [canaries] routines, `unreadable` when the routines' key fails
-     * its check; counts only. The markers are read strictly too: `converted=unreadable` names a marker row that fails its
-     * check, apart from `none`.
+     * `unreadable` for a key that fails its check), and the [canaries] routines that the store holds; counts only. The
+     * markers are read strictly too: `converted=unreadable` names a marker row that fails its check, apart from `none`.
      */
-    fun conversionState(markers: StoredSetting<List<ConvertedDomain>>, store: StoreCounts, legacy: LegacyCounts, canaries: Int?): String {
+    fun conversionState(markers: StoredSetting<List<ConvertedDomain>>, store: StoreCounts, legacy: LegacyCounts, canaries: Int): String {
         val converted = (markers as? StoredSetting.Value)?.value.orEmpty()
         fun read(domain: ConversionDomain, key: String) = converted.firstOrNull { it.domain == domain.wire }?.counts?.get(key) ?: 0
         val reads = listOf(
@@ -110,20 +113,20 @@ internal object CustomizationHookAnswers {
         val domains = if (markers is StoredSetting.Unreadable) UNREADABLE else converted.map { it.domain }.joinToString(",").ifEmpty { "none" }
         val counts = listOf(store.factsEntries, store.convertedNotes, store.waiting, store.convertedItems, store.routines, store.signatures)
         return "converted=$domains read=${reads.joinToString(",")} store=${counts.joinToString(",")} legacy=${old.joinToString(",")} " +
-            "canaries=${canaries ?: UNREADABLE}"
+            "canaries=$canaries"
     }
 
+    /** `do=clear-canaries`' answer: the entries that went ([removed]) and the canaries' tokens that are [left]. */
+    fun cleared(removed: Int, left: Int): String = "removed=$removed left=$left"
+
     /**
-     * `do=clear-canaries`' answer (plan 8F): the entries that went and the canaries' tokens [left]; when the owner's
-     * routines cannot be read, which the clear left as they are, `left=unreadable routines=unreadable`, so that no series
-     * takes them for a clean end.
+     * `do=routine-match`'s answer (spec 22.9.1; plan 8F): whether [text] matches an approved routine of [store], the
+     * context's own, with its memory's aliases, as a round's start would match it; read only.
      */
-    fun cleared(removal: CanaryRemoval, left: Int?): String =
-        if (removal.unreadable != null || left == null) {
-            "removed=${removal.removed} left=$UNREADABLE routines=$UNREADABLE"
-        } else {
-            "removed=${removal.removed} left=$left routines=readable"
-        }
+    suspend fun routineMatch(text: String, store: CustomizationStore): String {
+        val aliases = MemoryKeys.byKey(store.memory()).values.filterIsInstance<MemoryEntry.Alias>().map { it.key }.toSet()
+        return "match=${if (RoutineMatcher.match(text, store.skills.approvedRoutines(), aliases, emptySet()) != null) "yes" else "no"}"
+    }
 
     // A key's count by a strict read: 0 when absent, its [count] when read, `unreadable` when it fails its check.
     private fun <T> count(read: StoredSetting<T>, count: (T) -> Int): String = when (read) {
@@ -134,10 +137,6 @@ internal object CustomizationHookAnswers {
 
     /** The word of a setting that a strict read could not read (plan 8E), apart from an absent one. */
     const val UNREADABLE = "unreadable"
-
-    /** `do=owner-canaries`' refusal when the owner's routines cannot be read (plan 8F), whose row it never changes. */
-    const val ROUTINES_UNREADABLE =
-        "the owner's routines cannot be read, and the canaries never change them: a set wrote nothing, and a remove took only the store's canaries out"
 }
 
 /** The old keys as a strict read found them (plans 8E and 8F), for the conversion's counts; never their words. */

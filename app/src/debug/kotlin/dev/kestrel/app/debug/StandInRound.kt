@@ -12,8 +12,9 @@ import dev.kestrel.agent.testing.FakeClock
 import dev.kestrel.agent.testing.FakeData
 import dev.kestrel.agent.testing.FakeEyes
 import dev.kestrel.agent.testing.FakeLog
-import dev.kestrel.agent.testing.FakeMemory
+import dev.kestrel.agent.testing.FakeRecentContacts
 import dev.kestrel.agent.testing.FakeScreen
+import dev.kestrel.agent.testing.FakeScreenshotConsent
 import dev.kestrel.agent.testing.ScreenBuilder
 import dev.kestrel.agent.testing.ScriptedModel
 import dev.kestrel.agent.tools.Tools
@@ -70,7 +71,8 @@ internal class StandInRound(
             start.owner,
             Waiting(model, seconds * 1_000L),
             FakeApps(),
-            FakeMemory(),
+            FakeRecentContacts(),
+            FakeScreenshotConsent(),
             FakeLog(),
             FakeClock(),
             start.goal,

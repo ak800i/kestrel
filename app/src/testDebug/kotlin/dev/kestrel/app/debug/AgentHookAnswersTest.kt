@@ -105,7 +105,7 @@ class AgentHookAnswersTest {
     }
 
     @Test
-    fun hasAnswersOnlyWhetherAKeyExistsComparedAsTheMemoryStoreDoes() {
+    fun hasAnswersOnlyWhetherAKeyExistsComparedByNormalizer() {
         assertEquals("yes", AgentHookAnswers.has(listOf("Home", "Ana"), "ana"))
         assertEquals("yes", AgentHookAnswers.has(listOf("Ana Petrović"), "ana petrovic"))
         assertEquals("no", AgentHookAnswers.has(listOf("Home"), "Ana"))

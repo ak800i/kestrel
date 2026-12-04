@@ -49,7 +49,7 @@ class DebugKestrelApplication : KestrelApplication() {
         RequestScans.owner = scan
         graph.roundModels.requestWatch = RequestScans::watch
         graph.scope.launch {
-            OwnerCanaries.keepLease(graph.customizations, graph.memory, scan, System::currentTimeMillis) { error -> graph.report("The owner's canaries", error) }
+            OwnerCanaries.keepLease(graph.customizations, scan, System::currentTimeMillis) { error -> graph.report("The owner's canaries", error) }
         }
     }
 

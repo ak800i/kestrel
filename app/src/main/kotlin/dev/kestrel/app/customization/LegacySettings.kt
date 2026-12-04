@@ -18,8 +18,9 @@ import kotlinx.serialization.builtins.serializer
 /**
  * 1.1.0's settings keys of the memory that plans 8E and 8F convert (spec 22.5.6), by the names and forms that 1.1.0
  * stored: the only code that names them. Every reader reads them strictly, so that a row that fails its check stays byte
- * for byte for its conversion: the conversion, the debug hooks' counts, and until plan 8F's Task 6 `SettingsMemoryStore`
- * and the debug canaries, which still keep the routines and their signature counts there.
+ * for byte for its conversion: the conversion, its deletion of the old memory, and the debug hooks' counts and hashes; the
+ * debug canaries take plan 8C's canaries out of the facts and route notes before the conversion. Nothing else reads or
+ * writes them (plan 8F).
  */
 internal object LegacyKeys {
     val FACTS = SettingKey("memory-facts", ListSerializer(LegacyFact.serializer()), emptyList())

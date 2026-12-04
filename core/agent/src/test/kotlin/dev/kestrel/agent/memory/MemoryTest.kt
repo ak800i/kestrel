@@ -20,6 +20,7 @@ import dev.kestrel.agent.guidance.MemoryFile
 import dev.kestrel.agent.guidance.MemoryGuidance
 import dev.kestrel.agent.guidance.NoLearning
 import dev.kestrel.agent.guidance.RouteDraft
+import dev.kestrel.agent.guidance.RoutineWrites
 import dev.kestrel.agent.guidance.SuggestionAnswer
 import dev.kestrel.agent.guidance.SuggestionKind
 import dev.kestrel.agent.guidance.SuggestionOutcome
@@ -30,12 +31,11 @@ import dev.kestrel.agent.port.DataField
 import dev.kestrel.agent.port.DataLine
 import dev.kestrel.agent.port.DataResult
 import dev.kestrel.agent.port.Gate
-import dev.kestrel.agent.port.MemoryStore
+import dev.kestrel.agent.port.RecentContacts
 import dev.kestrel.agent.port.ScreenAction
 import dev.kestrel.agent.port.TaskLog
 import dev.kestrel.agent.testing.FakeApps
 import dev.kestrel.agent.testing.FakeLearning
-import dev.kestrel.agent.testing.FakeMemory
 import dev.kestrel.agent.testing.ScreenBuilder
 import dev.kestrel.agent.testing.ScriptedModel.Companion.call
 import dev.kestrel.agent.tools.NoteDraft
@@ -183,7 +183,7 @@ class MemoryTest {
 
     @Test
     fun aRouteWithANumberACodeOrAnAddressOrFromAnUnverifiedTaskIsNotProposed() = runTest {
-        val memory = TaskMemory(FakeMemory(), Redactor(Vault()))
+        val memory = TaskMemory(Redactor(Vault()))
         memory.load(emptyList(), FakeApps.DEFAULT)
         listOf("064 123 4567", "ana@example.com", "Your code 483920", "Chats").forEach { memory.acted(fixtures, it) }
         assertTrue(
@@ -266,10 +266,10 @@ class MemoryTest {
         assertTrue(context.contains("- \"mom\" = \"contact Mama\""))
         assertFalse(context.contains("gate code"))
         assertEquals(listOf("Mama", "Main Street 1"), harness.data.names)
-        assertEquals(listOf("Mama"), harness.memory.found)
+        assertEquals(listOf("Mama"), harness.contacts.found)
 
         // Only aliases resolve names and count as known names; a plain fact never does.
-        val memory = TaskMemory(harness.memory, Redactor(Vault()))
+        val memory = TaskMemory(Redactor(Vault()))
         memory.load(harness.guidance.memory, emptyList())
         assertNull(memory.alias("gate code"))
         assertEquals(setOf("home", "mom"), memory.aliasKeys)
@@ -298,7 +298,7 @@ class MemoryTest {
     fun aFailureOfTheMemoryOrTheLearningNeverChangesTheTasksEnd() = runTest {
         // A learning that cannot record the routes of a verified finish.
         val finished = noteTask("tap \"Ana Petrović\"")
-        assertEquals(EndReason.FINISHED, finished.runWith(finished.memory, "Open Ana's chat in Kestrel fixtures", BrokenLearning(finished.guidance)).end)
+        assertEquals(EndReason.FINISHED, finished.runWith("Open Ana's chat in Kestrel fixtures", guidance = BrokenLearning(finished.guidance)).end)
 
         val found = Harness(
             Screens.chats(),
@@ -308,7 +308,7 @@ class MemoryTest {
             ),
         )
         found.data.answer("find_contact", DataResult.Ok(listOf(DataLine("contact 1", listOf(DataField("name", "Mama"))))))
-        assertEquals(EndReason.FAILED_BY_MODEL, found.runWith(BrokenMemory(found.memory), "Find mom").end)
+        assertEquals(EndReason.FAILED_BY_MODEL, found.runWith("Find mom", contacts = BrokenContacts()).end)
         assertTrue(found.lastRequestText().contains("Mama"))
 
         // The failure goes to the activity log by its class only, never with its message.
@@ -322,8 +322,8 @@ class MemoryTest {
         unread.guidance.fails = true
         assertEquals(EndReason.FAILED_BY_MODEL, unread.run("What is the gate code?").end)
         assertFalse(unread.lastRequestText().contains("\"blue\""))
-        // Each read of the pin logs its failure: the memory, the instructions and the skills (plan 8F).
-        assertEquals(List(3) { "guidance: java.lang.IllegalStateException" }, unread.log.texts(TaskLog.Kind.ERROR))
+        // Each read of the pin logs its failure: the memory, the instructions, the skills and the routines (plan 8F).
+        assertEquals(List(4) { "guidance: java.lang.IllegalStateException" }, unread.log.texts(TaskLog.Kind.ERROR))
 
         // A store that cannot count: no offer after a finish.
         val counted = Harness(
@@ -336,7 +336,7 @@ class MemoryTest {
                 ),
             ),
         ).apply { screen.onTap("Ana Petrović", Screens.chat("Ana Petrović", "Hi")) }
-        val countedReport = counted.runWith(UnreadableMemory(counted.memory), "Open Ana's chat")
+        val countedReport = counted.runWith("Open Ana's chat", guidance = Uncounted(counted.guidance))
         assertEquals(EndReason.FINISHED, countedReport.end)
         assertFalse(countedReport.offerRoutine)
         assertEquals(listOf("memory: java.io.IOException"), counted.log.texts(TaskLog.Kind.ERROR))
@@ -345,7 +345,7 @@ class MemoryTest {
     // Spec 22.3.5: a key that two items define counts where it comes first in the store's order, the facts items first.
     @Test
     fun aKeyThatTwoItemsDefineCountsWhereItComesFirst() = runTest {
-        val memory = TaskMemory(FakeMemory(), Redactor(Vault()))
+        val memory = TaskMemory(Redactor(Vault()))
         memory.load(
             listOf(
                 memory("memory/converted.facts", MemoryEntry.Alias("mom", "contact Mama"), structured = true),
@@ -568,12 +568,15 @@ class MemoryTest {
         assertEquals(listOf(ref), report.suggestions)
     }
 
-    private class UnreadableMemory(store: FakeMemory) : MemoryStore by store {
-        override suspend fun countSignature(signature: String): Int = throw IOException("the store cannot be read")
+    // The guidance of [guidance] whose routines' store cannot count a signature.
+    private class Uncounted(guidance: GuidancePort) : GuidancePort by guidance {
+        override val routineWrites: RoutineWrites = object : RoutineWrites by guidance.routineWrites {
+            override suspend fun countSignature(signature: String): Int = throw IOException("the store cannot be read")
+        }
     }
 
-    private class BrokenMemory(store: FakeMemory) : MemoryStore by store {
-        override suspend fun addFoundContacts(names: List<String>) = throw IOException("the store is full")
+    private class BrokenContacts : RecentContacts {
+        override suspend fun add(names: List<String>) = throw IOException("the store is full")
     }
 
     // The guidance of [guidance] whose learning cannot record a proposal.
@@ -585,9 +588,9 @@ class MemoryTest {
         }
     }
 
-    private suspend fun Harness.runWith(store: MemoryStore, text: String, guidance: GuidancePort = this.guidance): TaskReport {
+    private suspend fun Harness.runWith(text: String, contacts: RecentContacts = this.contacts, guidance: GuidancePort = this.guidance): TaskReport {
         val reports = mutableListOf<TaskReport>()
-        Agent(AgentPorts(screen, eyes, data, owner, model, apps, store, log, clock, goal, history, guidance), settings).run(TaskRequest(Harness.ID, text, emptySet())) { reports += it }
+        Agent(AgentPorts(screen, eyes, data, owner, model, apps, contacts, screenshots, log, clock, goal, history, guidance), settings).run(TaskRequest(Harness.ID, text, emptySet())) { reports += it }
         return reports.single()
     }
 }

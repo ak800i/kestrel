@@ -121,7 +121,7 @@ data class Answers(
         /** The switch to a past conversation, `asking=yes-no question=switch` (design 9.6 of sub-project 7). */
         const val SWITCH = "switch"
 
-        /** "Delete the activity log, the network log and past conversations?", `asking=yes-no question=delete-history`. */
+        /** "Delete the activity log, the network log, the past conversations and the names of contacts that recent tasks found?", `asking=yes-no question=delete-history`. */
         const val DELETE_HISTORY = "delete-history"
 
         /** "Continue the goal?", which agent-state asks as `asking=continue` (design 6.4 of sub-project 7). */

@@ -10,9 +10,10 @@ import dev.kestrel.agent.guidance.CustomizationContext
 import dev.kestrel.agent.port.HandOverEnd
 import dev.kestrel.agent.port.ModelChoice
 import dev.kestrel.agent.port.ScreenAction
-import dev.kestrel.agent.testing.FakeMemory
 import dev.kestrel.agent.testing.FakeOwner
+import dev.kestrel.agent.testing.FakeRecentContacts
 import dev.kestrel.agent.testing.FakeScreen
+import dev.kestrel.agent.testing.FakeScreenshotConsent
 import dev.kestrel.app.customization.CustomizationSpace
 import dev.kestrel.app.customization.EvaluationSpaces
 import dev.kestrel.app.customization.RoundCustomizations
@@ -110,7 +111,7 @@ class StandInRoundTest {
     }
 
     private fun space(context: CustomizationContext) =
-        CustomizationSpace(context, CustomizationStore(context, MemoryRows(), { 0L }), FakeMemory()) { RoundOverrides.NONE }
+        CustomizationSpace(context, CustomizationStore(context, MemoryRows(), { 0L }), FakeRecentContacts(), FakeScreenshotConsent()) { RoundOverrides.NONE }
 
     private fun TestScope.customizations() = RoundCustomizations(space(CustomizationContext.Owner), backgroundScope) { _, _ -> }
 

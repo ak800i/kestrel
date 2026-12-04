@@ -28,6 +28,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 
 /** The screen's sentences (spec 22.3.3, 22.3.4 and 22.3.8; plan 8C). */
 class CustomizationTextsTest {
@@ -134,16 +135,28 @@ class CustomizationTextsTest {
         assertEquals("Kestrel did not change it: an entry is one line.", CustomizationTexts.memoryRefused(MemoryRefusal.NOT_ONE_LINE))
     }
 
-    // Review round 2: once the memory is in the store, "Delete all customizations" deletes it with the learned routes; only
-    // the domains that have not moved stay, and the folder's files stay (plan 8D).
+    // Review round 2: once the memory is in the store, "Delete all customizations" deletes it with the learned routes, and
+    // the folder's files stay (plan 8D).
     @Test
     fun theDeleteAllQuestionNamesTheMemoryAndTheRoutes() {
         val question = CustomizationTexts.DELETE_ALL_QUESTION
 
         assertTrue("every memory file" in question && "the routes that Kestrel learned" in question)
-        assertTrue("Only the routines, the counts of finished tasks and the contacts that tasks found stay" in question)
         assertTrue(question.endsWith("The files in your folder stay."))
         assertFalse("The aliases, facts, route notes and routines stay" in question)
+    }
+
+    // Plan 8F (spec 22.3.8): with the routines in the store, "Delete all customizations" names the skills, the routines and
+    // the counts of finished tasks, and leaves nothing to a "Delete all memory", which no text of Kestrel's names any more.
+    @Test
+    fun theDeleteAllQuestionNamesTheSkillsRoutinesAndCountsAndNoTextNamesDeleteAllMemory() {
+        val question = CustomizationTexts.DELETE_ALL_QUESTION
+
+        assertTrue(question, "every skill and routine" in question && "the counts of finished tasks" in question)
+        assertFalse(question, "stay:" in question)
+        val strings = File("src/main/res/values/strings.xml").readText()
+        assertTrue("<string name=\"customizations_title\">" in strings)
+        for (text in listOf(question, strings)) assertFalse("delete all memory" in text.lowercase())
     }
 
     // Plan 8F, Task 1: a file keeps its kind among all five kinds; each new reason of a file that Kestrel does not use is

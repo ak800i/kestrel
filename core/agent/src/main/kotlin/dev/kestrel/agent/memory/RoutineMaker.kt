@@ -1,10 +1,10 @@
 package dev.kestrel.agent.memory
 
+import dev.kestrel.agent.guidance.RoutineWrites
 import dev.kestrel.agent.observe.Quoting
 import dev.kestrel.agent.observe.ScreenText
 import dev.kestrel.agent.port.Answer
 import dev.kestrel.agent.port.AnswerKind
-import dev.kestrel.agent.port.MemoryStore
 import dev.kestrel.agent.port.ModelPort
 import dev.kestrel.agent.port.OwnerPort
 import dev.kestrel.agent.prompt.SystemPrompt
@@ -54,11 +54,13 @@ sealed interface SaveResult {
  * design D13 of sub-project 6) the request marks the recorded labels and the screens' titles, its system text explains
  * the mark, and the reply loses its marks before Kestrel checks it; the owner's request, the typed texts and the
  * arguments stay as recorded, because they are his words and the model's own arguments, which the reply's values match.
+ * The routine goes into the command's context through [routines] (plan 8F; spec 22.6.4): its phrasings must not overlap
+ * those of an approved routine with another name (by `Normalizer`), and a routine of the same name gets a new revision.
  */
 class RoutineMaker(
     private val model: ModelPort,
     private val owner: OwnerPort,
-    private val store: MemoryStore,
+    private val routines: RoutineWrites,
     private val redactor: Redactor,
     private val quoting: Quoting,
     private val onCall: suspend (ChatRequest, PricedResponse?) -> Unit = { _, _ -> },
@@ -84,12 +86,12 @@ class RoutineMaker(
         }
         onCall(request, reply)
         val call = reply.response.message.toolCalls.firstOrNull { it.name == TOOL_NAME } ?: return SaveResult.NotSaved(FAILED)
-        val others = store.routines().filter { it.name != name }
+        val others = routines.approved().filter { Normalizer.normalize(it.name) != Normalizer.normalize(name) }
         val routine = build(name.trim(), recording, quoting.unmarkedArguments(call.arguments), others) ?: return SaveResult.NotSaved(FAILED)
         val phrasings = routine.phrasings.joinToString(" or ") { "'" + it.replace(Regex("""\{([a-z_]+)\}"""), "$1") + "'" }
         val answer = owner.ask("I'll run this when you say: $phrasings. Save it?", AnswerKind.YES_NO)
         if (answer != Answer.Yes) return SaveResult.NotSaved(DECLINED)
-        store.saveRoutine(routine)
+        routines.save(routine)
         owner.say("Saved the routine '${routine.name}'.")
         return SaveResult.Saved(routine)
     }

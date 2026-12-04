@@ -5,6 +5,7 @@ import dev.kestrel.agent.guidance.CustomizationContext
 import dev.kestrel.agent.guidance.GuidancePin
 import dev.kestrel.agent.guidance.GuidanceText
 import dev.kestrel.agent.guidance.MemoryFile
+import dev.kestrel.agent.memory.Routine
 import dev.kestrel.customization.conversion.MemoryConversion
 import dev.kestrel.customization.format.InstructionsFormat
 import dev.kestrel.customization.format.InstructionsRead
@@ -203,6 +204,9 @@ class CustomizationStore(
         /** The paths of the active items in this transaction. */
         fun paths(): Set<String> = write.read.active().map { it.path }.toSet()
 
+        /** The approved routines that Kestrel can use in this transaction, in the store's order (plan 8F). */
+        fun routines(): List<Routine> = SkillOperations.routines(write.read).map { it.second }
+
         /** Kestrel's own revision of [edit], approved at once if its base still holds, by [privacy]. */
         fun commit(edit: OwnEdit, privacy: Privacy): ChangeResult = edit(write, edit, Origin.Kestrel, privacy)
 
@@ -272,13 +276,6 @@ class CustomizationStore(
      * old keys and their markers go in the same transaction ([MemoryConversion.deleteOld], Task 13's review of plan 8E).
      */
     suspend fun deleteAll(): Boolean = rows.deleteAll(MemoryConversion::deleteOld)
-
-    /**
-     * The owner's "Delete all memory" on the settings' Memory page (Task 13's review of plan 8E): 1.1.0's old memory keys,
-     * which a conversion has not moved yet, go in one transaction, marked so that no later conversion brings them back
-     * ([MemoryConversion.deleteOld]).
-     */
-    suspend fun deleteOldMemory() = rows.converting { _, legacy -> MemoryConversion.deleteOld(legacy) }
 
     /**
      * A command's pin (spec 22.5.2): this context and the approved revision of every active item. The store records it

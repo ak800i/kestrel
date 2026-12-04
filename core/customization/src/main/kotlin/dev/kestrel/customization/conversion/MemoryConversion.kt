@@ -33,7 +33,7 @@ import kotlin.coroutines.cancellation.CancellationException
 /**
  * The conversion of 1.1.0's memory in one context (spec 22.5.6; D45; plans 8E and 8F), one transaction per domain, each with its
  * marker, so that a crash leaves the old state or the new one and a second run does nothing, also after "Delete all
- * customizations" or "Delete all memory", whose deletion takes the old keys with it and marks each domain ([deleteOld]).
+ * customizations", whose deletion takes the old keys with it and marks each domain ([deleteOld]).
  * It reads strictly and loses nothing: a domain whose
  * key or markers cannot be read is left as it is, and reported; every fact and every note is kept whole.
  *
@@ -55,12 +55,11 @@ class MemoryConversion(
     private val gate: WriteGate = WriteGate(),
 ) {
     /**
-     * Converts the facts and the route notes, each when it is not converted yet and its old state can be read, and answers
-     * each domain's outcome: a domain whose transaction fails is [DomainOutcome.Failed] and changed nothing, and the next
-     * domain still runs. The routines join it with plan 8F's Task 6, so that this build can be installed first and read
-     * the owner's old routines' counts strictly (spec 22.5.6).
+     * Converts the facts, the route notes and the routines (plan 8F), each when it is not converted yet and its old state
+     * can be read, and answers each domain's outcome: a domain whose transaction fails is [DomainOutcome.Failed] and changed
+     * nothing, and the next domain still runs.
      */
-    suspend fun run(): ConversionReport = ConversionReport(listOf(ConversionDomain.FACTS, ConversionDomain.ROUTE_NOTES).map { convert(it) })
+    suspend fun run(): ConversionReport = ConversionReport(ConversionDomain.entries.map { convert(it) })
 
     /**
      * Converts [domain] in one transaction of its own, with its marker: [DomainOutcome.Earlier] when the markers name it,
@@ -253,7 +252,7 @@ class MemoryConversion(
     companion object {
         /**
          * The owner's deletion of all of a context's memory (Task 13's review of plan 8E; plan 8F): inside the transaction of
-         * a "Delete all customizations" or a "Delete all memory", the old memory's keys go, the routines' two among them,
+         * a "Delete all customizations", the old memory's keys go, the routines' two among them,
          * also a key that cannot be read (deleting needs no read), and each domain that no conversion marked yet is marked
          * as a conversion of nothing, so that no later conversion brings back what the owner deleted. A domain marked
          * earlier keeps its marker and counts, and so does a marker of a domain that this build does not know; markers

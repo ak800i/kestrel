@@ -1,5 +1,7 @@
 package dev.kestrel.app.customization
 
+import dev.kestrel.agent.memory.Routine
+import dev.kestrel.agent.memory.RoutineStep
 import dev.kestrel.customization.conversion.ConversionCounts
 import dev.kestrel.customization.conversion.ConversionDomain
 import dev.kestrel.customization.conversion.ConvertedDomain
@@ -85,14 +87,31 @@ class ConversionStartTest {
         rows.interrupt = { throw IllegalStateException("the disk is full") }
 
         assertEquals(emptyList<Any>(), start.run().converted)
-        assertEquals(listOf("Converting the memory", "Converting the memory"), failures)
-        assertEquals(listOf(ConversionStart.failed(ConversionDomain.FACTS), ConversionStart.failed(ConversionDomain.ROUTE_NOTES)), notes.map { it.text })
+        assertEquals(List(3) { "Converting the memory" }, failures)
+        assertEquals(ConversionDomain.entries.map(ConversionStart::failed), notes.map { it.text })
         assertEquals(listOf(LegacyFact("a", "b")), rows.legacyFacts)
 
         rows.interrupt = null
-        // The next start converts both domains, the second with nothing in it.
-        assertEquals(2, start.run().converted.size)
+        // The next start converts every domain, the second and third with nothing in them.
+        assertEquals(3, start.run().converted.size)
         assertNull(rows.legacyFacts)
+    }
+
+    // Plan 8F (Task 6): the start converts the routines too, beside the facts and the route notes, each domain in its own
+    // transaction, and notes them by their count.
+    @Test
+    fun theStartConvertsTheRoutinesBesideTheOtherDomains() = runTest {
+        rows.legacyFacts = listOf(LegacyFact("gate", "blue", LegacyFactKind.FACT, 2))
+        rows.legacyRoutines = listOf(Routine("evening", listOf("run the evening"), emptyList(), listOf(RoutineStep("open_settings"))))
+        rows.legacySignatures = mapOf("open.settings" to 2)
+
+        val report = start.run()
+
+        assertEquals(ConversionDomain.entries, report.outcomes.map { it.domain })
+        assertEquals(mapOf(ConversionCounts.ROUTINES to 1, ConversionCounts.SIGNATURES to 1), report.converted.single { it.domain == ConversionDomain.ROUTINES.wire }.counts)
+        assertNull(rows.legacyRoutines)
+        assertNull(rows.legacySignatures)
+        assertEquals("Kestrel moved its memory into its store of customizations: 1 fact, 1 routine.", notes.single().text)
     }
 
     // Plan 8F: each domain's failure and unreadable key are noted in the owner's words for that domain, and a conversion

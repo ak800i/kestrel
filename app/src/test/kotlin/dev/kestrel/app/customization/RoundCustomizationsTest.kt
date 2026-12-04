@@ -13,15 +13,20 @@ import dev.kestrel.agent.guidance.MemoryChange
 import dev.kestrel.agent.guidance.MemoryCheck
 import dev.kestrel.agent.guidance.NoGuidance
 import dev.kestrel.agent.guidance.NoLearning
-import dev.kestrel.agent.port.MemoryStore
+import dev.kestrel.agent.guidance.RoutineWrites
+import dev.kestrel.agent.memory.Routine
+import dev.kestrel.agent.memory.RoutineStep
+import dev.kestrel.agent.port.RecentContacts
+import dev.kestrel.agent.port.ScreenshotConsent
 import dev.kestrel.agent.testing.FakeApps
 import dev.kestrel.agent.testing.FakeClock
 import dev.kestrel.agent.testing.FakeData
 import dev.kestrel.agent.testing.FakeEyes
 import dev.kestrel.agent.testing.FakeLog
-import dev.kestrel.agent.testing.FakeMemory
 import dev.kestrel.agent.testing.FakeOwner
+import dev.kestrel.agent.testing.FakeRecentContacts
 import dev.kestrel.agent.testing.FakeScreen
+import dev.kestrel.agent.testing.FakeScreenshotConsent
 import dev.kestrel.agent.testing.ScriptedModel
 import dev.kestrel.conversation.ConversationTexts
 import dev.kestrel.conversation.goal.RoundSetup
@@ -56,11 +61,11 @@ import java.io.IOException
 class RoundCustomizationsTest {
     private val ownerRows = MemoryRows()
     private val ownerStore = CustomizationStore(CustomizationContext.Owner, ownerRows, { 1_000L })
-    private val owner = CustomizationSpace(CustomizationContext.Owner, ownerStore, FakeMemory()) { RoundOverrides.NONE }
+    private val owner = CustomizationSpace(CustomizationContext.Owner, ownerStore, FakeRecentContacts(), FakeScreenshotConsent()) { RoundOverrides.NONE }
     private val session = CustomizationContext.Evaluation(SESSION)
     private val sessionRows = MemoryRows()
     private val sessionStore = CustomizationStore(session, sessionRows, { 1_000L })
-    private val sessionSpace = CustomizationSpace(session, sessionStore, FakeMemory()) { RoundOverrides("relaxed", listOf(TESTAPP)) }
+    private val sessionSpace = CustomizationSpace(session, sessionStore, FakeRecentContacts(), FakeScreenshotConsent()) { RoundOverrides("relaxed", listOf(TESTAPP)) }
     private val failures = mutableListOf<String>()
 
     private fun TestScope.customizations() = RoundCustomizations(owner, backgroundScope) { what, _ -> failures += what }
@@ -79,7 +84,8 @@ class RoundCustomizationsTest {
         return openPins(rows)!!
     }
 
-    // A goal round's own preparation, as AppGoalEnvironment's: it takes the space's memory into the round's ports and
+    // A goal round's own preparation, as AppGoalEnvironment's: it takes the space's found contacts and screenshot approvals
+    // into the round's ports and
     // makes the round ready with the pin and the guidance that it is given.
     private class Round {
         var space: CustomizationSpace? = null
@@ -87,7 +93,7 @@ class RoundCustomizationsTest {
 
         fun pending(space: CustomizationSpace): RoundCustomizations.Preparation {
             this.space = space
-            return RoundCustomizations.Preparation.Pending({ released++ }) { pin, guidance -> ready(space.context, space.memory, pin, guidance) }
+            return RoundCustomizations.Preparation.Pending({ released++ }) { pin, guidance -> ready(space.context, space.contacts, space.screenshots, pin, guidance) }
         }
     }
 
@@ -106,7 +112,8 @@ class RoundCustomizationsTest {
         assertSame(owner, round.space)
         assertEquals(GuidancePin(CustomizationContext.Owner, listOf(done.revision)), ready.pin)
         assertEquals(CustomizationContext.Owner, ready.context)
-        assertSame(owner.memory, ready.ports.memory)
+        assertSame(owner.contacts, ready.ports.contacts)
+        assertSame(owner.screenshots, ready.ports.screenshots)
         assertEquals(listOf(done.revision), ready.ports.guidance.instructions().map { it.revision })
         assertEquals(0, round.released)
     }
@@ -145,7 +152,8 @@ class RoundCustomizationsTest {
         assertSame(sessionSpace, round.space)
         assertEquals(GuidancePin(session, listOf(own.revision)), ready.pin)
         assertEquals(session, ready.context)
-        assertSame(sessionSpace.memory, ready.ports.memory)
+        assertSame(sessionSpace.contacts, ready.ports.contacts)
+        assertSame(sessionSpace.screenshots, ready.ports.screenshots)
         assertEquals(listOf(own.revision), ready.ports.guidance.instructions().map { it.revision })
         assertNull(openPins(ownerRows))
     }
@@ -155,7 +163,7 @@ class RoundCustomizationsTest {
     @Test
     fun aRoundLearnsByItsSpace() = runTest {
         val other = CustomizationContext.Evaluation(OTHER_SESSION)
-        val learning = CustomizationSpace(other, CustomizationStore(other, MemoryRows(), { 1_000L }), FakeMemory(), learningSwitch = true) { RoundOverrides.NONE }
+        val learning = CustomizationSpace(other, CustomizationStore(other, MemoryRows(), { 1_000L }), FakeRecentContacts(), FakeScreenshotConsent(), learningSwitch = true) { RoundOverrides.NONE }
         val spaces = mapOf(SESSION to sessionSpace, OTHER_SESSION to learning)
         val customizations = customizations().apply { evaluations = EvaluationSpaces { spaces[it] } }
 
@@ -216,7 +224,7 @@ class RoundCustomizationsTest {
             override suspend fun <T> write(block: (CustomizationTables) -> T): T = throw IOException("full")
         }
         val store = CustomizationStore(CustomizationContext.Owner, failing, { 1_000L })
-        val customizations = RoundCustomizations(CustomizationSpace(CustomizationContext.Owner, store, FakeMemory()) { RoundOverrides.NONE }, backgroundScope) { what, _ -> failures += what }
+        val customizations = RoundCustomizations(CustomizationSpace(CustomizationContext.Owner, store, FakeRecentContacts(), FakeScreenshotConsent()) { RoundOverrides.NONE }, backgroundScope) { what, _ -> failures += what }
         val round = Round()
 
         val thrown = runCatching { customizations.goal(null, emptyMap(), round::pending) }.exceptionOrNull()
@@ -264,7 +272,7 @@ class RoundCustomizationsTest {
             }
         }
         val store = CustomizationStore(CustomizationContext.Owner, gated, { 1_000L })
-        val customizations = RoundCustomizations(CustomizationSpace(CustomizationContext.Owner, store, FakeMemory()) { RoundOverrides.NONE }, backgroundScope) { what, _ -> failures += what }
+        val customizations = RoundCustomizations(CustomizationSpace(CustomizationContext.Owner, store, FakeRecentContacts(), FakeScreenshotConsent()) { RoundOverrides.NONE }, backgroundScope) { what, _ -> failures += what }
         val round = Round()
         var result: RoundSetup? = null
         val cancelled = launch { result = customizations.goal(null, emptyMap(), round::pending) }
@@ -284,21 +292,27 @@ class RoundCustomizationsTest {
         assertEquals(emptyList<String>(), failures)
     }
 
-    // Spec 22.9.1, review M1 of Task 9: "save that as" writes the memory of the saved goal's context, a session's too, and a
-    // session that is not open refuses it; it never falls back to the owner's memory.
+    // Spec 22.9.1 and 22.6.4, review M1 of plan 8C's Task 9 (plan 8F): "save that as" writes the routines of the saved
+    // goal's context, a session's too, and a session that is not open refuses it; it never falls back to the owner's.
     @Test
-    fun aRoutinesRoundHasTheMemoryOfTheSavedGoalsContext() = runTest {
+    fun aRoutinesRoundWritesTheRoutinesOfTheSavedGoalsContext() = runTest {
         val customizations = customizations()
-        var memory: MemoryStore? = null
-        val made = { given: MemoryStore -> memory = given; ready(session, given, null, null) }
+        var routines: RoutineWrites? = null
+        val made = { given: RoutineWrites -> routines = given; ready(session, FakeRecentContacts(), FakeScreenshotConsent(), null, null) }
 
         assertEquals(RoundSetup.Refused(ConversationTexts.SESSION_ENDED, EndReason.KESTREL_ERROR), customizations.routine(session) { made(it) })
-        assertNull(memory)
+        assertNull(routines)
         customizations.evaluations = EvaluationSpaces { id -> sessionSpace.takeIf { id == SESSION } }
         assertTrue(customizations.routine(session) { made(it) } is RoundSetup.Ready)
-        assertSame(sessionSpace.memory, memory)
+        requireNotNull(routines).save(routine("evening"))
+        assertEquals(listOf("evening"), sessionStore.skills.approvedRoutines().map { it.name })
+        assertEquals(emptyList<Routine>(), ownerStore.skills.approvedRoutines())
+
+        routines = null
         customizations.routine(CustomizationContext.Owner) { made(it) }
-        assertSame(owner.memory, memory)
+        requireNotNull(routines).save(routine("morning"))
+        assertEquals(listOf("morning"), ownerStore.skills.approvedRoutines().map { it.name })
+        assertEquals(listOf("evening"), sessionStore.skills.approvedRoutines().map { it.name })
     }
 
     // Spec 22.9.1 (plan 8E): Kestrel's own "remember" and "forget" write the memory of the context that their input names;
@@ -369,11 +383,17 @@ class RoundCustomizationsTest {
     }
 
     private companion object {
-        // A round's setup with fake ports but [memory] and [guidance], as the environment would give it.
-        fun ready(context: CustomizationContext, memory: MemoryStore, pin: GuidancePin?, guidance: GuidancePort?) = RoundSetup.Ready(
-            AgentPorts(FakeScreen(null), FakeEyes(), FakeData(), FakeOwner(), ScriptedModel(emptyList()), FakeApps(), memory, FakeLog(), FakeClock(), NoGoal, NoHistory, guidance ?: NoGuidance),
+        // A round's setup with fake ports but [contacts], [screenshots] and [guidance], as the environment would give it.
+        fun ready(context: CustomizationContext, contacts: RecentContacts, screenshots: ScreenshotConsent, pin: GuidancePin?, guidance: GuidancePort?) = RoundSetup.Ready(
+            AgentPorts(
+                FakeScreen(null), FakeEyes(), FakeData(), FakeOwner(), ScriptedModel(emptyList()), FakeApps(), contacts, screenshots, FakeLog(), FakeClock(), NoGoal, NoHistory,
+                guidance ?: NoGuidance,
+            ),
             AgentSettings(datamarking = false), "task-1-0a1b2c3d", emptySet(), emptyFlow(), asksAfterReport = false, context = context, pin = pin,
         ) {}
+
+        // A routine that Kestrel can use, called [name].
+        fun routine(name: String) = Routine(name, listOf("run the $name"), emptyList(), listOf(RoutineStep("open_settings")))
 
         const val SESSION = "0123456789abcdef"
         const val OTHER_SESSION = "fedcba9876543210"

@@ -178,7 +178,7 @@ class GoalRunnerTest {
         val done = ScriptedModel.call("finish", null, null, null, *finish.toTypedArray())
         return FakeGoalEnvironment(listOf(tap, done), first = start).apply {
             screen.onTap("Open", opened)
-            if (offers) memory.signatures["fixtures.open.button"] = 1
+            if (offers) guidance.routineWrites.signatures["fixtures.open.button"] = 1
         }
     }
 
@@ -231,7 +231,7 @@ class GoalRunnerTest {
     }
 
     private fun RoundSetup.Ready.with(log: TaskLog = ports.log, pin: GuidancePin? = this.pin, release: suspend () -> Unit = this.release) = RoundSetup.Ready(
-        AgentPorts(ports.screen, ports.eyes, ports.data, ports.owner, ports.model, ports.apps, ports.memory, log, ports.clock, ports.goal, ports.history, ports.guidance),
+        AgentPorts(ports.screen, ports.eyes, ports.data, ports.owner, ports.model, ports.apps, ports.contacts, ports.screenshots, log, ports.clock, ports.goal, ports.history, ports.guidance),
         settings, taskId, knownNames, touches, asksAfterReport, pin?.context ?: context, pin, release,
     )
 
@@ -1013,6 +1013,28 @@ class GoalRunnerTest {
         val starts = environment.starts.size
         assertEquals(ConversationTexts.NOTHING_TO_SAVE, runner.saveRoutine("evening", owner))
         assertEquals(starts, environment.starts.size)
+    }
+
+    // Plan 8F (note 8): a goal whose earlier round typed a vault value keeps no steps for "save that as", which asks for nothing.
+    @Test
+    fun saveThatAsAfterAGoalThatTypedAVaultValueHasNothingToSave() = runTest {
+        val start = ScreenBuilder.screen("dev.kestrel.testapp", "Kestrel fixtures") { button("Open", 300) }
+        val opened = ScreenBuilder.screen("dev.kestrel.testapp", "Kestrel fixtures") { text("Opened", 300) }
+        val tap = ScriptedModel.call("tap", "Open", null, null, "reason" to "open it", "category" to "reading")
+        val done = ScriptedModel.call("finish", null, null, null, "summary" to "Opened.", "evidence" to listOf(mapOf("target" to mapOf("label" to "Opened"))))
+        val environment = FakeGoalEnvironment(listOf(tap, done), first = start)
+        environment.screen.onTap("Open", opened)
+        val runner = runner(environment)
+        val owner = FakeOwner()
+
+        runner.run(this, RunningGoal(1, 1, emptyMap(), emptyList(), listener, secretTyped = true), plan(record()), owner)
+        advanceUntilIdle()
+        assertEquals(EndReason.FINISHED, listener.ends.single().report.end)
+        val starts = environment.starts.size
+
+        assertEquals(ConversationTexts.NOTHING_TO_SAVE, runner.saveRoutine("evening", owner))
+        assertEquals(starts, environment.starts.size)
+        assertTrue(owner.asked.isEmpty())
     }
 
     // Review M1 of plan 8C's Task 9: "save that as" names the context that the saved goal ran in, also when its round

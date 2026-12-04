@@ -50,10 +50,9 @@ internal object CustomizationTexts {
     const val EXPORT_FAILED = "The export failed, so Kestrel emptied the file."
     const val SHARE_FAILED = "Kestrel could not prepare the share."
     const val NOTHING_TO_SHARE = "Kestrel keeps this file only in its encrypted store, so it cannot be shared."
-    const val DELETE_ALL_QUESTION = "Delete every instructions file, every memory file, the facts saved before 1.2.0, the routes that Kestrel " +
-        "learned and its suggestions, every file that waits for your review and every ignored version? This cannot be undone. Only " +
-        "the routines, the counts of finished tasks and the contacts that tasks found stay: \"Delete all memory\" on the settings' " +
-        "Memory page deletes them. The files in your folder stay."
+    const val DELETE_ALL_QUESTION = "Delete every instructions file, every memory file, every skill and routine, the facts saved before 1.2.0, " +
+        "the routes that Kestrel learned and its suggestions, the counts of finished tasks, every file that waits for your review " +
+        "and every ignored version? This cannot be undone. The files in your folder stay."
     const val NOTICED = "Kestrel noticed:"
     const val BASE_OUTDATED = "The file that this one was compared with at the import has changed since. The changes below are against the file in use now."
     const val RENAMED = "You renamed this file after the import."

@@ -29,7 +29,6 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import dev.kestrel.agent.goal.GoalLimits
-import dev.kestrel.agent.memory.Routine
 import dev.kestrel.agent.port.LauncherApp
 import dev.kestrel.app.R
 import dev.kestrel.app.commands.CommandOptions
@@ -62,6 +61,7 @@ import dev.kestrel.voice.models.ModelStatus
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
@@ -780,26 +780,23 @@ class SettingsAppTest {
         compose.onNodeWithText("Moja Banka").performScrollTo().assertIsDisplayed()
     }
 
-    // Plan 8E: the page says where the aliases, facts, notes and learned routes went, lists the routines, and deletes all
-    // that it still holds only after the question.
+    // Plan 8F: the settings' Memory page is gone, so the home page has no entry for it, and "Delete history" asks about the
+    // names of the contacts that recent tasks found, which it deletes with the logs and the past conversations.
     @Test
-    fun theMemoryPageSaysWhereTheMemoryWentListsARoutineAndDeletesAllMemoryOnlyAfterTheQuestion() {
-        data.memoryView = MemoryView(routines = listOf(Routine("Morning news", listOf("morning news"), emptyList(), emptyList())))
+    fun theHomePageHasNoMemoryEntryAndDeleteHistoryNamesTheFoundContacts() {
+        data.activity = listOf(LogEntry(1, 1_000, ActivityEvent(ActivityKind.NOTE, "Started")))
         show(NOTHING_SET_UP)
-        openFromHome(R.string.settings_memory)
-        compose.onNodeWithText(text(R.string.memory_moved)).assertIsDisplayed()
-        compose.onNodeWithText(text(R.string.memory_routines)).assertIsDisplayed()
-        compose.onNodeWithText("Morning news").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.settings_activity_log)).performScrollTo().assertIsDisplayed()
+        compose.onAllNodesWithText("Memory").assertCountEquals(0)
 
-        compose.onNodeWithText(text(R.string.memory_delete_all)).performScrollTo().performClick()
-        compose.onNodeWithText(text(R.string.memory_cancel)).performClick()
-        assertEquals(1, data.memoryView.routines.size)
-        compose.onNodeWithText(text(R.string.memory_delete_all)).performScrollTo().performClick()
-        compose.onNodeWithText(text(R.string.memory_delete_all_confirm)).performClick()
-        compose.waitForIdle()
+        openFromHome(R.string.settings_activity_log)
+        compose.onNodeWithText(text(R.string.logs_delete)).performClick()
 
-        assertEquals(0, data.memoryView.routines.size)
-        compose.onAllNodesWithText("Morning news").assertCountEquals(0)
+        val question = text(R.string.logs_delete_question)
+        assertTrue(question, "the names of contacts that recent tasks found" in question)
+        compose.onNodeWithText(question).assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.logs_delete_cancel)).performClick()
+        assertEquals(0, data.deletions)
     }
 
     @Test
@@ -816,16 +813,6 @@ class SettingsAppTest {
         compose.waitForIdle()
 
         assertEquals(setOf("rs.example.mojabanka", "org.example.recipes"), data.storedAgentFree.added.toSet())
-    }
-
-    @Test
-    fun theMemoryPageCountsTheFinishedTasksInWords() {
-        data.memoryView = MemoryView(signatures = mapOf("open-viber" to 1, "send-photos" to 2))
-        show(NOTHING_SET_UP)
-        openFromHome(R.string.settings_memory)
-
-        compose.onNodeWithText("open-viber: 1 time").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("send-photos: 2 times").performScrollTo().assertIsDisplayed()
     }
 
     @Test
@@ -933,13 +920,12 @@ class SettingsAppTest {
         override val version = "9.9.9 (99)"
         override var providers: ProviderData? = null
 
-        // sub-project 5B: fake safety and memory
+        // sub-project 5B: fake safety
         override val agentFreeReviewed = MutableStateFlow(false)
         override val folderChosen = MutableStateFlow(true)
         override val safety = MutableStateFlow(SafetySettings())
         override val agentFree = MutableStateFlow(AgentFreeChanges())
         var apps = emptyList<LauncherApp>()
-        var memoryView = MemoryView()
         var agentFreeLate = false
         var storedAgentFree = AgentFreeChanges()
 
@@ -956,12 +942,6 @@ class SettingsAppTest {
 
         override suspend fun setAgentFreeReviewed() {
             agentFreeReviewed.value = true
-        }
-
-        override suspend fun memory(): MemoryView = memoryView
-
-        override suspend fun deleteAllMemory() {
-            memoryView = MemoryView()
         }
 
         // sub-project 5C: fake screenshot approvals

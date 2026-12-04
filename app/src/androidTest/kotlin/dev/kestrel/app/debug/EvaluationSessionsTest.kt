@@ -235,7 +235,7 @@ class EvaluationSessionsTest {
     @Test
     fun theNextSetRemovesTheCanariesThatAnInterruptedSeriesLeft() {
         val before = ask("do" to "owner-check")
-        fun tokens() = runBlocking { OwnerCanaries.tokensIn(graph.customizations, graph.memory) }
+        fun tokens() = runBlocking { OwnerCanaries.tokensIn(graph.customizations) }
         try {
             assertEquals("4", ask("do" to "owner-canaries", "text" to LEFT)["present"])
             assertEquals(setOf(LEFT), tokens())
@@ -253,7 +253,7 @@ class EvaluationSessionsTest {
     }
 
     // Review I4 of plan 8C's Task 12 and plan 8E: a series that was interrupted while its scan was armed left its canaries;
-    // the clear takes them out of his store and routines without their token, by their shape, disarms the scan, and leaves
+    // the clear takes them out of his store without their token, by their shape, disarms the scan, and leaves
     // the owner's data as it was.
     @Test
     fun aClearTakesOutTheCanariesOfAnInterruptedSeriesWithoutTheirToken() {
@@ -267,7 +267,7 @@ class EvaluationSessionsTest {
             assertEquals("4", cleared["removed"])
             assertEquals("0", cleared["left"])
             assertNull(RequestScans.owner.token)
-            assertEquals(emptySet<String>(), runBlocking { OwnerCanaries.tokensIn(graph.customizations, graph.memory) })
+            assertEquals(emptySet<String>(), runBlocking { OwnerCanaries.tokensIn(graph.customizations) })
         } finally {
             remove(LEFT)
         }
@@ -289,7 +289,7 @@ class EvaluationSessionsTest {
 
         assertThrows(IllegalStateException::class.java) { runBlocking { remember(space, "again") } }
         assertThrows(IllegalStateException::class.java) { runBlocking { space.store.memory() } }
-        assertThrows(IllegalStateException::class.java) { runBlocking { space.memory.routines() } }
+        assertThrows(IllegalStateException::class.java) { runBlocking { space.routineWrites.approved() } }
         assertThrows(IllegalStateException::class.java) { runBlocking { space.store.view() } }
         assertFalse(session in SessionStore.sessions(context))
         assertTrue(KeystoreKeys.aliases(KeystoreKeys.EVALUATION_PREFIX).none { KeystoreKeys.evaluationSessionOf(it) == session })
@@ -409,8 +409,8 @@ class EvaluationSessionsTest {
             prepared = space
             RoundCustomizations.Preparation.Pending({}) { roundPin, guidance ->
                 val ports = AgentPorts(
-                    FakeScreen(null), FakeEyes(), FakeData(), FakeOwner(), ScriptedModel(emptyList()), FakeApps(), space.memory,
-                    FakeLog(), FakeClock(), NoGoal, NoHistory, guidance,
+                    FakeScreen(null), FakeEyes(), FakeData(), FakeOwner(), ScriptedModel(emptyList()), FakeApps(), space.contacts,
+                    space.screenshots, FakeLog(), FakeClock(), NoGoal, NoHistory, guidance,
                 )
                 RoundSetup.Ready(ports, AgentSettings(datamarking = false), "task-1-0a1b2c3d", emptySet(), emptyFlow(), asksAfterReport = false, context = space.context, pin = roundPin) {}
             }

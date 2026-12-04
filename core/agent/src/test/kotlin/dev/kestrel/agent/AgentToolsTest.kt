@@ -993,7 +993,7 @@ class AgentToolsTest {
 
             harness.run("Pay the bill")
 
-            assertEquals(answer, approved, harness.memory.approvals.isNotEmpty())
+            assertEquals(answer, approved, harness.screenshots.approvals.isNotEmpty())
             assertEquals(answer, sent, harness.eyes.encoded.isNotEmpty())
         }
     }

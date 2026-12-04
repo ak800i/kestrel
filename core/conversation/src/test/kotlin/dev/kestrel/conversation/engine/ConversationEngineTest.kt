@@ -1082,7 +1082,7 @@ class ConversationEngineTest {
         )
         return FakeGoalEnvironment(listOf(tap, done), first = start).apply {
             screen.onTap("Open", opened)
-            memory.signatures["fixtures.open.button"] = 1
+            guidance.routineWrites.signatures["fixtures.open.button"] = 1
         }
     }
 
@@ -1753,7 +1753,7 @@ class ConversationEngineTest {
         )
         val environment = FakeGoalEnvironment(listOf(tap, done), first = start).apply {
             screen.onTap("Open", opened)
-            memory.signatures["fixtures.open.button"] = 1
+            guidance.routineWrites.signatures["fixtures.open.button"] = 1
         }
         // The owner says no to the routine offer.
         text.answers += ChannelAnswer.No

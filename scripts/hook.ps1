@@ -405,20 +405,17 @@
 #                                           armed canaries that the zip holds in any form, and each=, 1 or 0 for each
 #                                           armed canary in its order
 #   customization-eval -Do owner-canaries -Text <token> [-Remove]
-#                                           sets, or removes, the dry series' canaries in the owner's memory (a fact, an
-#                                           alias, a route note of Photos and a routine); answers present=<n>, and refuses
-#                                           when the owner's routines cannot be read, whose row it never changes (plan 8F)
+#                                           sets, or removes, the dry series' canaries in the owner's store (a fact, an
+#                                           alias, a route note of Photos and a routine); answers present=<n>
 #   customization-eval -Do owner-lease -Text <token>
 #                                           renews the lease of the owner's canaries, without which Kestrel takes them out
 #                                           an hour after the last renewal; answers renewed=yes|no
 #   customization-eval -Do clear-canaries
-#                                           takes every canary out of the owner's memory by its fixed shape, whatever its
+#                                           takes every canary out of the owner's store by its fixed shape, whatever its
 #                                           token, and disarms the owner's scan; answers removed=<n> left=<n>
-#                                           routines=readable, or left=unreadable routines=unreadable when the owner's
-#                                           routines cannot be read, which it leaves as they are (plan 8F)
 #   customization-eval -Do routine-match -Text <request> [-Session <id>]
-#                                           whether the request matches a routine of the owner's memory, or of the
-#                                           session's; answers match=yes|no
+#                                           whether the request matches an approved routine of the owner's store, or of
+#                                           the session's; answers match=yes|no
 #   customization-eval -Do conversion-state [-Session <id>]
 #                                           the owner's conversion's markers, or the session's, what it read, what the
 #                                           store holds, what the old keys still hold and the canary routines, by counts,

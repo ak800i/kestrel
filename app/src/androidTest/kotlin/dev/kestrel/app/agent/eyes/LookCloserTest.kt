@@ -22,8 +22,9 @@ import dev.kestrel.agent.testing.FakeApps
 import dev.kestrel.agent.testing.FakeClock
 import dev.kestrel.agent.testing.FakeData
 import dev.kestrel.agent.testing.FakeLog
-import dev.kestrel.agent.testing.FakeMemory
 import dev.kestrel.agent.testing.FakeOwner
+import dev.kestrel.agent.testing.FakeRecentContacts
+import dev.kestrel.agent.testing.FakeScreenshotConsent
 import dev.kestrel.agent.testing.ScriptedModel
 import dev.kestrel.app.screen.ScreenServiceRule
 import dev.kestrel.app.voice.VoiceTests
@@ -99,7 +100,7 @@ class LookCloserTest {
         var numbersShown = 0
         owner.onAsk = { question -> if (question == "Which number should I use?") numbersShown = session.numberBadges.size }
         val eyes = AppEyes({ session }, { VoiceTests.graph.models }, { emptySet() }) { _, _ -> }
-        val ports = AgentPorts(SessionScreen(session), eyes, FakeData(), owner, model, FakeApps(), FakeMemory(), FakeLog(), FakeClock(), NoGoal, NoHistory, NoGuidance)
+        val ports = AgentPorts(SessionScreen(session), eyes, FakeData(), owner, model, FakeApps(), FakeRecentContacts(), FakeScreenshotConsent(), FakeLog(), FakeClock(), NoGoal, NoHistory, NoGuidance)
         var report: TaskReport? = null
 
         Agent(ports, AgentSettings(datamarking = false)).run(TaskRequest("task-1-0c0ffee0", "Show the details on the test canvas")) { report = it }

@@ -58,7 +58,7 @@
 
     <string name="logs_export">Export both logs</string>
     <string name="logs_delete">Delete history</string>
-    <string name="logs_delete_question">Delete the activity log, the network log and past conversations? This cannot be undone.</string>
+    <string name="logs_delete_question">Delete the activity log, the network log, the past conversations and the names of contacts that recent tasks found? This cannot be undone.</string>
     <string name="logs_delete_confirm">Delete</string>
     <string name="logs_delete_cancel">Cancel</string>
     <string name="logs_delete_refused">Kestrel is working on a goal or one of your requests, so it deleted nothing. Stop it first, then delete the history.</string>
@@ -335,8 +335,6 @@
     <string name="setup_agent_free_title">Review the agent-free apps</string>
     <string name="setup_agent_free_detail">Optional: Kestrel\'s agent never acts in an agent-free app, such as a bank\'s app or a password manager. The Safety page suggests the apps on this phone whose names sound like money or passwords.</string>
     <string name="setup_open_agent_free">Review suggestions</string>
-    <string name="settings_memory">Memory</string>
-    <string name="settings_memory_summary">Aliases, facts, route notes and routines</string>
     <string name="safety_mode">Mode</string>
     <string name="safety_mode_standard">Standard</string>
     <string name="safety_mode_standard_detail">Kestrel asks before it sends, shares or deletes anything, and before it types text from the screen into another app.</string>
@@ -358,24 +356,6 @@
     <string name="safety_add_ticked">Add the ticked apps</string>
     <string name="safety_none_of_these">None of these</string>
     <string name="safety_no_suggestions">No other app on this phone has a name that sounds like money or passwords.</string>
-    <string name="memory_loading">Reading memory…</string>
-    <string name="memory_none">Nothing yet.</string>
-    <string name="memory_save">Save</string>
-    <string name="memory_delete">Delete</string>
-    <string name="memory_moved">Your aliases, facts and notes, and the routes that Kestrel learned, are in Customizations: open it from the conversation screen\'s menu.</string>
-    <string name="memory_routines">Routines</string>
-    <string name="memory_routine_name">Name</string>
-    <string name="memory_routine_phrasings">What you say, one phrasing on each line</string>
-    <string name="memory_signatures">Finished tasks</string>
-    <plurals name="memory_signature_runs">
-        <item quantity="one">%1$s: %2$d time</item>
-        <item quantity="other">%1$s: %2$d times</item>
-    </plurals>
-    <string name="memory_found_contacts">Contacts that recent tasks found</string>
-    <string name="memory_delete_all">Delete all memory</string>
-    <string name="memory_delete_all_question">Delete the routines, the counts of finished tasks and the contacts that tasks found? Your memory entries and routes are deleted with \"Delete all customizations\" in Customizations.</string>
-    <string name="memory_delete_all_confirm">Delete all</string>
-    <string name="memory_cancel">Cancel</string>
     <string name="customizations_title">Customizations</string>
     <string name="customizations_back">Back</string>
     <string name="customizations_all_files">All files</string>

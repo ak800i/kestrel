@@ -21,7 +21,6 @@ import dev.kestrel.app.agent.CallBackstop
 import dev.kestrel.app.agent.PermissionActivity
 import dev.kestrel.app.agent.Permissions
 import dev.kestrel.app.agent.RoundModels
-import dev.kestrel.app.agent.SettingsMemoryStore
 import dev.kestrel.app.assist.KestrelAssistantService
 import dev.kestrel.app.commands.CommandEnvironment
 import dev.kestrel.app.commands.CommandOptions
@@ -53,6 +52,7 @@ import dev.kestrel.app.conversation.storedConversationSettings
 import dev.kestrel.app.customization.ArchiveSettings
 import dev.kestrel.app.customization.ConversionStart
 import dev.kestrel.app.customization.CustomizationSpace
+import dev.kestrel.app.customization.RecentContactsStore
 import dev.kestrel.app.customization.RoomCustomizationRows
 import dev.kestrel.app.customization.RoundCustomizations
 import dev.kestrel.app.customization.RoundOverrides
@@ -387,7 +387,7 @@ class AppGraph(context: Context) {
      * rebuilds a lost index in [scope]. What it notes goes into the activity log by its kind only (design 9.2).
      */
     internal val conversationStore: ArchivedConversationStore by lazy {
-        ArchivedConversationStore(RoomRecordArchive(store.conversations, store::deleteHistory), scope) { note -> logs.post(archiveEntry(note), scope) }
+        ArchivedConversationStore(RoomRecordArchive(store.conversations) { recentContacts.deletingHistory(reportFailure, store::deleteHistory) }, scope) { note -> logs.post(archiveEntry(note), scope) }
     }
 
     /**
@@ -466,21 +466,11 @@ class AppGraph(context: Context) {
     internal var showAgentBadges: suspend (ScreenSession, List<dev.kestrel.agent.port.Badge>) -> Unit = { _, _ -> }
     internal var hideAgentBadges: suspend (ScreenSession) -> Unit = { }
 
-    /** The screenshot approvals per app and provider (design D20): none until plan 5C's block below sets them. SettingsMemoryStore calls them at each use. */
-    internal var screenshotApproved: suspend (packageName: String, providerId: String) -> Boolean = { _, _ -> false }
-    internal var approveScreenshots: suspend (packageName: String, providerId: String) -> Unit = { _, _ -> }
-
-    /** Kestrel's memory (design D22 and D23 of sub-project 5), which the agent, the Memory page and the boost words read. */
-    internal val memory: SettingsMemoryStore by lazy {
-        SettingsMemoryStore(
-            settings,
-            ownerSettings,
-            { customizations.deleteOldMemory() },
-            { app, provider -> screenshotApproved(app, provider) },
-            { app, provider -> approveScreenshots(app, provider) },
-            reportFailure,
-        )
-    }
+    /**
+     * The names of the contacts that the owner's recent tasks found (D32 item 44 of sub-project 5; plan 8F), which the agent
+     * adds, the boost words read and "Delete history" deletes.
+     */
+    internal val recentContacts: RecentContactsStore by lazy { RecentContactsStore(settings) }
 
     /** The owner's store of customizations (main spec 22.3; plan 8C): the rounds, the Customizations screen and its transfers use it. */
     internal val customizations: CustomizationStore by lazy {
@@ -562,7 +552,7 @@ class AppGraph(context: Context) {
 
     /** Which customizations each round reads (spec 22.5.2 and 22.9.1); a debug build's hooks install the evaluation's sessions. */
     internal val roundCustomizations: RoundCustomizations by lazy {
-        RoundCustomizations(CustomizationSpace(CustomizationContext.Owner, customizations, memory) { RoundOverrides.NONE }, scope, reportFailure)
+        RoundCustomizations(CustomizationSpace(CustomizationContext.Owner, customizations, recentContacts, screenshotApprovals) { RoundOverrides.NONE }, scope, reportFailure)
     }
 
     /**
@@ -574,9 +564,8 @@ class AppGraph(context: Context) {
     }
 
     /**
-     * One transaction of the owner's settings, strict, as the conversion's (plan 8E): his memory's writes of the old
-     * routine keys (plan 8F), and the debug build's removal of plan 8C's canaries from the old memory keys before
-     * [convertMemory] (review I2 of Task 11).
+     * One transaction of the owner's settings, strict, as the conversion's (plan 8E): the debug build's removal of plan 8C's
+     * canaries from the old memory keys before [convertMemory] (review I2 of Task 11).
      */
     internal val ownerSettings: SettingsTransaction by lazy { ArchiveSettings(store.customizations) }
 
@@ -919,7 +908,7 @@ class AppGraph(context: Context) {
         dev.kestrel.app.agent.eyes.AppEyes({ screen.value }, { models }, { dev.kestrel.app.agent.eyes.AppEyes.closedScreens(appContext) }, ::report)
     }
 
-    /** The approvals of the screenshot question, which the agent's memory and the Safety page share (design D20 and D26). */
+    /** The approvals of the screenshot question, which the owner's rounds and the Safety page share (design D20 and D26). */
     internal val screenshotApprovals: dev.kestrel.app.agent.eyes.ScreenshotApprovals by lazy {
         dev.kestrel.app.agent.eyes.ScreenshotApprovals(settings)
     }
@@ -929,8 +918,6 @@ class AppGraph(context: Context) {
         // look_closer's numbers (D20's third step) instead of Numbering's own; an agent's badge names no element's key.
         showAgentBadges = { session, badges -> session.showBadges(badges.map { dev.kestrel.screen.overlay.Badge(it.number, "", it.bounds) }) }
         hideAgentBadges = { session -> session.hideBadges() }
-        screenshotApproved = { packageName, providerId -> screenshotApprovals.approved(packageName, providerId) }
-        approveScreenshots = { packageName, providerId -> screenshotApprovals.approve(packageName, providerId) }
     }
 
     /**
@@ -1044,7 +1031,7 @@ class AppGraph(context: Context) {
         contacts,
         // The owner's aliases as approved now (spec 22.5.5; plan 8E): the recogniser's boost words serve his listening, never a command's pin.
         aliases = { MemoryKeys.byKey(customizations.memory()).values.filterIsInstance<MemoryEntry.Alias>().map { it.key } },
-        found = { memory.foundContacts() },
+        found = { recentContacts.names() },
     )
 
     /**

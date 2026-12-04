@@ -105,7 +105,7 @@ sealed interface ChannelOutput {
 
 /**
  * A question's kind, which chooses the card's buttons, the waits and the spoken answers that count (design 10.3 and 10.4
- * of sub-project 7). [DELETE_HISTORY] is "Delete the activity log, the network log and past conversations?", which only
+ * of sub-project 7). [DELETE_HISTORY] is "Delete the activity log, the network log, the past conversations and the names of contacts that recent tasks found?", which only
  * "yes" answers (plan 7D). [MEMORY] is a memory question (spec 22.5.5; plan 8E): yes or no by voice, and Yes, No and
  * "Edit…" on the text channel, whose typed words are the owner's entry; [MEMORY_FINAL] is its last round, after the
  * owner's last edit, and a route suggestion's spoken question (plan 8E's final fix round): yes or no on both channels,

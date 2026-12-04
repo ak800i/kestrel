@@ -329,7 +329,7 @@ class GoalRunner(
         }
 
     private fun maker(ready: RoundSetup.Ready, owner: OwnerPort) =
-        RoutineMaker(ready.ports.model, owner, ready.ports.memory, Redactor(Vault()), ready.settings.quoting, nowMillis = clock::wallMillis)
+        RoutineMaker(ready.ports.model, owner, ready.ports.guidance.routineWrites, Redactor(Vault()), ready.settings.quoting, nowMillis = clock::wallMillis)
 
     private fun cancelled(e: CancellationException): TaskReport {
         val cancellation = e as? TaskCancellation

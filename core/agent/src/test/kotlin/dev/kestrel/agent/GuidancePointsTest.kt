@@ -233,7 +233,7 @@ class GuidancePointsTest {
         )
         val harness = Harness(chat, listOf(fail)).apply {
             guidance.files = listOf(sending)
-            memory.routines += routine
+            guidance.routines += FakeGuidance.pinned(routine)
             owner.confirms += ConfirmEnd.YES
         }
 

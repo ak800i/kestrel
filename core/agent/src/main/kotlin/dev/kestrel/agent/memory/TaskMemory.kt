@@ -6,7 +6,6 @@ import dev.kestrel.agent.guidance.MemoryKeys
 import dev.kestrel.agent.guidance.RouteDraft
 import dev.kestrel.agent.observe.ScreenText
 import dev.kestrel.agent.port.LauncherApp
-import dev.kestrel.agent.port.MemoryStore
 import dev.kestrel.agent.tools.NoteDraft
 import dev.kestrel.commands.text.NamePick
 import dev.kestrel.commands.text.Normalizer
@@ -20,10 +19,9 @@ import java.util.Locale
  * name ([alias]) or counts as one ([aliasKeys]); a key that two items define counts where it comes first in the store's
  * order ([MemoryKeys.byKey]). It also keeps the run's part of the route notes (spec 22.10): the labels that the run's own
  * steps acted on per app ([acted]), and the routes of a verified finish that pass section 11.9's rules ([admitted]), which
- * the run gives to `GuidancePort.learning`, and records the contacts that `find_contact` found in [store], where they stay
- * until plan 8F (D32 item 44). The facts are the owner's own words and stay unmarked; nothing here is logged.
+ * the run gives to `GuidancePort.learning`. The facts are the owner's own words and stay unmarked; nothing here is logged.
  */
-class TaskMemory(private val store: MemoryStore, private val redactor: Redactor) {
+class TaskMemory(private val redactor: Redactor) {
     private var keyed: List<MemoryEntry> = emptyList()
     private var launcher: List<LauncherApp> = emptyList()
     private val used = mutableListOf<MemoryEntry>()
@@ -86,11 +84,6 @@ class TaskMemory(private val store: MemoryStore, private val redactor: Redactor)
             val clean = redactor.redact(path) == path && !PHONE.containsMatchIn(path) && !EMAIL.containsMatchIn(path)
             if (allActed && clean) RouteDraft(target.packageName, target.label, path, target.versionName, Locale.getDefault().toLanguageTag()) else null
         }.distinctBy { RoutePath.key(it.path) }
-    }
-
-    /** The contacts that a `find_contact` result named (D32 item 44), which `DataSteps` records as before plan 8E. */
-    suspend fun foundContacts(names: List<String>) {
-        if (names.isNotEmpty()) store.addFoundContacts(names)
     }
 
     private fun valueOf(entry: MemoryEntry): String? = when (entry) {

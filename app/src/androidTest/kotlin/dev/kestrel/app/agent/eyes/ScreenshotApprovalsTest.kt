@@ -15,7 +15,7 @@ import org.junit.runner.RunWith
 
 /**
  * The stored screenshot approvals (design D20 of sub-project 5): an "always for this app" answer goes from the agent's
- * memory through AppGraph's seams into the encrypted setting, and the Safety page's "Revoke" takes it out again. The test
+ * screenshot consent (the owner's ScreenshotApprovals, plan 8F) into the encrypted setting, and the Safety page's "Revoke" takes it out again. The test
  * puts back the approvals that the device had.
  */
 @RunWith(AndroidJUnit4::class)
@@ -28,13 +28,13 @@ class ScreenshotApprovalsTest {
         val before = graph.settings.get(SettingKeys.SCREENSHOT_APPROVALS)
         try {
             graph.settings.set(SettingKeys.SCREENSHOT_APPROVALS, ScreenshotApprovalList())
-            graph.memory.approveScreenshots(APP, PROVIDER)
-            graph.memory.approveScreenshots(APP, PROVIDER)
-            graph.memory.approveScreenshots(APP, OTHER)
+            graph.screenshotApprovals.approve(APP, PROVIDER)
+            graph.screenshotApprovals.approve(APP, PROVIDER)
+            graph.screenshotApprovals.approve(APP, OTHER)
 
-            assertTrue(graph.memory.screenshotApproved(APP, PROVIDER))
-            assertFalse(graph.memory.screenshotApproved(APP, "no-such-provider"))
-            assertFalse(graph.memory.screenshotApproved("org.example.other", PROVIDER))
+            assertTrue(graph.screenshotApprovals.approved(APP, PROVIDER))
+            assertFalse(graph.screenshotApprovals.approved(APP, "no-such-provider"))
+            assertFalse(graph.screenshotApprovals.approved("org.example.other", PROVIDER))
             val both = listOf(ScreenshotApproval(APP, PROVIDER), ScreenshotApproval(APP, OTHER))
             assertEquals(both, graph.settings.get(SettingKeys.SCREENSHOT_APPROVALS).approvals)
 
@@ -43,8 +43,8 @@ class ScreenshotApprovalsTest {
             assertEquals(both, rows.map { it.approval })
             data.revokeScreenshots(rows.first { it.approval.providerId == PROVIDER })
 
-            assertFalse(graph.memory.screenshotApproved(APP, PROVIDER))
-            assertTrue(graph.memory.screenshotApproved(APP, OTHER))
+            assertFalse(graph.screenshotApprovals.approved(APP, PROVIDER))
+            assertTrue(graph.screenshotApprovals.approved(APP, OTHER))
             assertEquals(listOf(ScreenshotApproval(APP, OTHER)), data.screenshotApprovals.first().map { it.approval })
         } finally {
             graph.settings.set(SettingKeys.SCREENSHOT_APPROVALS, before)

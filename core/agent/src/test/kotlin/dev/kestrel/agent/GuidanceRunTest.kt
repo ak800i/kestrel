@@ -252,7 +252,7 @@ class GuidanceRunTest {
         )
         val fixtures = FakeGuidance.file("fixtures", Applies.Scoped(listOf(GuidanceScope.App(Screens.MESSENGER))), "Use the first chat.\n")
         val harness = harness(chats, fixtures, telegram).apply {
-            memory.routines += routine
+            guidance.routines += FakeGuidance.pinned(routine)
             // The tap brings Telegram, not the recorded chat, so the replay fails at its first step.
             screen.onTap("Ana Petrović", Screens.app("org.telegram.messenger", "Chats"))
         }

@@ -6,7 +6,9 @@ import dev.kestrel.agent.guidance.CustomizationContext
 import dev.kestrel.agent.guidance.GuidancePin
 import dev.kestrel.agent.guidance.GuidancePort
 import dev.kestrel.agent.guidance.MemoryWrites
-import dev.kestrel.agent.port.MemoryStore
+import dev.kestrel.agent.guidance.RoutineWrites
+import dev.kestrel.agent.port.RecentContacts
+import dev.kestrel.agent.port.ScreenshotConsent
 import dev.kestrel.conversation.ConversationTexts
 import dev.kestrel.conversation.goal.RoundGuidance
 import dev.kestrel.conversation.goal.RoundSetup
@@ -52,13 +54,15 @@ internal data class RoundOverrides(val mode: String? = null, val agentFreeAdded:
 }
 
 /**
- * The storage of one customization context (spec 22.9.1; plan 8C): its store, its memory, and what it changes of the
- * owner's safety settings for its rounds. The owner's space holds the owner's store and memory; a session's holds its own.
+ * The storage of one customization context (spec 22.9.1; plans 8C and 8F): its store, with its routines' writes
+ * ([routineWrites]), the contacts that its tasks found and its screenshot approvals, which are no customizations, and what
+ * it changes of the owner's safety settings for its rounds. The owner's space holds the owner's; a session's holds its own.
  */
 internal class CustomizationSpace(
     val context: CustomizationContext,
     val store: CustomizationStore,
-    val memory: MemoryStore,
+    val contacts: RecentContacts,
+    val screenshots: ScreenshotConsent,
     /**
      * An evaluation session's debug-only learning switch (plan 8E): set only by a debug build's `EvaluationSessions`, for a
      * session opened with it; never for the owner's space, and never in a release build, which has no evaluation session.
@@ -71,6 +75,9 @@ internal class CustomizationSpace(
      * evaluation session's only by its [learningSwitch].
      */
     val learns: Boolean = context == CustomizationContext.Owner || learningSwitch
+
+    /** The routines of this context, which `save that as` writes (spec 22.6.4; plan 8F). */
+    val routineWrites: RoutineWrites get() = store.skills.routineWrites
 
     init {
         require(store.context == context) { "A space's store is of its own context" }
@@ -91,8 +98,8 @@ internal fun interface EvaluationSpaces {
  * context that its input names ([OPTION], set only by a debug build's hooks) or else the owner's, and pins the approved
  * revisions of that store as the last step of its preparation ([goal]), once nothing can refuse it any more, so that a
  * round that is refused, fails or is cancelled leaves no open pin that no command will end. "Save that as" reads no
- * customizations, only the memory of the saved goal's context ([routine]). A session that is not open refuses the round
- * with [ConversationTexts.SESSION_ENDED]: nothing of it ever falls back to the owner's store or memory. A command's end
+ * customizations, and writes only the routines of the saved goal's context ([routine]). A session that is not open refuses
+ * the round with [ConversationTexts.SESSION_ENDED]: nothing of it ever falls back to the owner's store. A command's end
  * prunes the store of its pin's context in [scope], and [report] names a failure by its class.
  */
 internal class RoundCustomizations(
@@ -145,9 +152,9 @@ internal class RoundCustomizations(
         }
     }
 
-    /** "Save that as": [prepare] makes the round with the memory of [context], the saved goal's; a session that is not open refuses it. */
-    suspend fun routine(context: CustomizationContext, prepare: suspend (MemoryStore) -> RoundSetup): RoundSetup =
-        space(context)?.let { prepare(it.memory) } ?: SESSION_ENDED
+    /** "Save that as": [prepare] makes the round with the routines of [context], the saved goal's; a session that is not open refuses it. */
+    suspend fun routine(context: CustomizationContext, prepare: suspend (RoutineWrites) -> RoundSetup): RoundSetup =
+        space(context)?.let { prepare(it.routineWrites) } ?: SESSION_ENDED
 
     /**
      * The context that a round of [guidance] runs in, without a pin or a read: its pin's, the saved goal's for "save that

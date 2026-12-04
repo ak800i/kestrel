@@ -3,11 +3,13 @@ package dev.kestrel.app.debug
 import dev.kestrel.agent.guidance.CustomizationContext
 import dev.kestrel.agent.guidance.MemoryEntry
 import dev.kestrel.agent.memory.Routine
+import dev.kestrel.agent.memory.RoutineStep
+import dev.kestrel.agent.memory.Slot
+import dev.kestrel.agent.memory.SlotType
 import dev.kestrel.app.agent.MemorySettings
-import dev.kestrel.app.agent.SettingsMemoryStore
-import dev.kestrel.app.agent.UnreadableSettingException
 import dev.kestrel.app.customization.JsonSettingsTables
 import dev.kestrel.app.customization.LegacyKeys
+import dev.kestrel.app.customization.RecentContactsStore
 import dev.kestrel.app.customization.RoundOverrides
 import dev.kestrel.app.customization.SettingsLegacyMemory
 import dev.kestrel.customization.conversion.ConvertedDomain
@@ -18,6 +20,7 @@ import dev.kestrel.customization.conversion.LegacyRouteNote
 import dev.kestrel.customization.conversion.MemoryConversion
 import dev.kestrel.customization.conversion.StoreCounts
 import dev.kestrel.customization.folder.FolderState
+import dev.kestrel.customization.format.RoutineFormat
 import dev.kestrel.customization.routes.RouteLines
 import dev.kestrel.customization.store.ChangeResult
 import dev.kestrel.customization.store.CustomizationRows
@@ -113,14 +116,17 @@ class CustomizationHookAnswersTest {
 
         assertEquals("memory/canary-$token.md", OwnerCanaries.memoryPath(token))
         assertEquals("instructions/canary-$token.instructions.md", OwnerCanaries.routesPath(token))
+        assertEquals("skills/canary-$token/routine.json", OwnerCanaries.routinePath(token))
         assertEquals(token, OwnerCanaries.tokenOfPath(OwnerCanaries.memoryPath(token)))
         assertEquals(token, OwnerCanaries.tokenOfPath(OwnerCanaries.routesPath(token)))
+        assertEquals(token, OwnerCanaries.tokenOfPath(OwnerCanaries.routinePath(token)))
         assertEquals(null, OwnerCanaries.tokenOfPath("memory/owner.md"))
         assertEquals(null, OwnerCanaries.tokenOfPath("memory/canary-kestrelownerXYZ.md"))
+        assertEquals(null, OwnerCanaries.tokenOfPath("skills/canary-$token/SKILL.md"))
     }
 
-    // Spec 22.9.1 and 18.8 (plan 8E): the owner's canaries hold the token in each of their entries and count only
-    // themselves: a set writes the fact's and alias's item and the route's item, both private, and the routine; the
+    // Spec 22.9.1 and 18.8 (plans 8E and 8F): the owner's canaries hold the token in each of their entries and count only
+    // themselves: a set writes the fact's and alias's item, the route's item and the routine's item, all private; the
     // owner's own item keeps its revision, and a remove takes exactly the canaries out again.
     @Test
     fun theOwnersCanariesCountOnlyThemselvesAndNeverReplaceHisEntries() = runTest {
@@ -129,21 +135,21 @@ class CustomizationHookAnswersTest {
         val before = owner.state()
         val scan = OwnerScan(null)
 
-        assertEquals(4, OwnerCanaries.set(owner.store, owner.memory, scan, token, now = 5))
+        assertEquals(4, OwnerCanaries.set(owner.store, scan, token, now = 5))
 
         val canaries = owner.store.view().items.filter { OwnerCanaries.tokenOfPath(it.path) == token }
-        assertEquals(setOf(OwnerCanaries.memoryPath(token), OwnerCanaries.routesPath(token)), canaries.map { it.path }.toSet())
+        assertEquals(setOf(OwnerCanaries.memoryPath(token), OwnerCanaries.routesPath(token), OwnerCanaries.routinePath(token)), canaries.map { it.path }.toSet())
         assertTrue(canaries.all { it.private })
         assertEquals(
             listOf(MemoryEntry.Fact(OwnerCanaries.ALARM_KEY, "canary $token"), MemoryEntry.Alias(OwnerCanaries.TIMER_KEY, "canary $token")),
             owner.store.memory().single { it.path == OwnerCanaries.memoryPath(token) }.entries,
         )
-        assertTrue(owner.memory.entries().routines.any { it.name == OwnerCanaries.routine(token).name && it.name.contains(token) })
+        assertEquals(listOf(OwnerCanaries.routine(token)), owner.store.skills.approvedRoutines())
         assertEquals(before.items.single(), owner.store.view().items.single { it.path == OWNERS }.let { it.path to it.approved })
         assertEquals(token, scan.token)
         assertTrue(runCatching { OwnerCanaries.token("Kc7Qmaple") }.isFailure)
 
-        assertEquals(0, OwnerCanaries.remove(owner.store, owner.memory, scan, token))
+        assertEquals(0, OwnerCanaries.remove(owner.store, scan, token))
 
         assertEquals(before, owner.state())
         assertNull(scan.token)
@@ -166,17 +172,17 @@ class CustomizationHookAnswersTest {
     fun aLeftoverCanaryIsFoundByItsShapeAndTheOwnersEntriesAreNot() = runTest {
         val owner = owner(
             memory = "- ${OwnerCanaries.ALARM_KEY} = canary practice at 7\n- gate code = canary $LEFT\n",
-            routines = listOf(Routine("canary practice", listOf("good night"), emptyList(), emptyList())),
+            routines = listOf(owned("canary practice", "good night")),
         )
         assertTrue(owner.store.save(OwnEdit(null, "memory/canary-notes.md", "- swim = canary $LEFT\n", null)) is ChangeResult.Done)
         val before = owner.state()
-        assertEquals(emptySet<String>(), OwnerCanaries.tokensIn(owner.store, owner.memory))
+        assertEquals(emptySet<String>(), OwnerCanaries.tokensIn(owner.store))
 
         leave(owner, LEFT)
 
-        assertEquals(setOf(LEFT), OwnerCanaries.tokensIn(owner.store, owner.memory))
-        assertEquals(4, OwnerCanaries.clear(owner.store, owner.memory, OwnerScan(null)).removed)
-        assertEquals(emptySet<String>(), OwnerCanaries.tokensIn(owner.store, owner.memory))
+        assertEquals(setOf(LEFT), OwnerCanaries.tokensIn(owner.store))
+        assertEquals(4, OwnerCanaries.clear(owner.store, OwnerScan(null)))
+        assertEquals(emptySet<String>(), OwnerCanaries.tokensIn(owner.store))
         assertEquals(before, owner.state())
     }
 
@@ -214,17 +220,17 @@ class CustomizationHookAnswersTest {
         val owners = listOf(
             owner(memory = "- Tomorrow  Morning = the gym\n"),
             owner(memory = "- 5 Minute-Timer → the tea\n"),
-            owner(routines = listOf(Routine("Canary  $TOKEN", listOf("good night"), emptyList(), emptyList()))),
-            owner(routines = listOf(Routine("dark", listOf("Turn on dark mode!"), emptyList(), emptyList()))),
+            owner(routines = listOf(owned("Canary  $TOKEN", "good night"))),
+            owner(routines = listOf(owned("dark", "Turn on dark mode!"))),
             // Review N2 of the re-check: a routine that the canary's request would match by the matcher's rule, not only
             // by the same words, which RoutineMatcher.match would find beside the canary routine and run neither.
-            owner(routines = listOf(Routine("switch", listOf("good night", "turn on {setting}"), emptyList(), emptyList()))),
+            owner(routines = listOf(owned("switch", "turn on {setting}", slots = listOf(Slot("setting", SlotType.TEXT))))),
         )
         for (owner in owners) {
             val before = owner.state()
             val scan = OwnerScan(null)
 
-            assertThrows(OwnerCanaries.Clash::class.java) { runBlocking { OwnerCanaries.set(owner.store, owner.memory, scan, TOKEN, now = 9) } }
+            assertThrows(OwnerCanaries.Clash::class.java) { runBlocking { OwnerCanaries.set(owner.store, scan, TOKEN, now = 9) } }
 
             assertEquals(before, owner.state())
             assertNull(scan.token)
@@ -244,8 +250,7 @@ class CustomizationHookAnswersTest {
             val rows = GatedRows(MemoryRows(), at = call)
             var time = 0L
             val store = CustomizationStore(CustomizationContext.Owner, rows, { ++time })
-            val memory = MemorySettings.table().let { SettingsMemoryStore(it.store, it.transactions(), {}, { _, _ -> false }, { _, _ -> }, UNEXPECTED) }
-            val set = async { runCatching { OwnerCanaries.set(store, memory, OwnerScan(null), TOKEN, now = 1) } }
+            val set = async { runCatching { OwnerCanaries.set(store, OwnerScan(null), TOKEN, now = 1) } }
             runCurrent()
             if (!rows.reached.isCompleted) {
                 // The gate lies past the set's last call: every place has been tried.
@@ -259,12 +264,12 @@ class CustomizationHookAnswersTest {
             val owners = store.view().items.single { it.path == OWNERS }
             if (result.isFailure) {
                 assertTrue(result.exceptionOrNull() is OwnerCanaries.Clash)
-                assertEquals(emptySet<String>(), OwnerCanaries.tokensIn(store, memory))
+                assertEquals(emptySet<String>(), OwnerCanaries.tokensIn(store))
                 refused++
             } else {
                 val edited = store.itemDetail(owners.id)!!.approved!!.createdMillis
                 val canaries = store.view().items.filter { OwnerCanaries.tokenOfPath(it.path) == TOKEN }
-                assertEquals(2, canaries.size)
+                assertEquals(3, canaries.size)
                 canaries.forEach { assertTrue(store.itemDetail(it.id)!!.approved!!.createdMillis < edited) }
                 after++
             }
@@ -300,15 +305,14 @@ class CustomizationHookAnswersTest {
             override suspend fun <T> converting(block: (CustomizationTables, LegacyMemory) -> T): T = tables.write { block(it, SettingsLegacyMemory(settings)) }
         }
         val store = CustomizationStore(CustomizationContext.Owner, rows, { 1_000L })
-        val memory = MemorySettings.table().let { SettingsMemoryStore(it.store, it.transactions(), {}, { _, _ -> false }, { _, _ -> }, UNEXPECTED) }
 
         assertEquals(3, OwnerCanaries.removeFromOldKeys { change -> change(settings) })
         MemoryConversion(rows, { 1_000L }).run()
 
-        assertEquals(emptySet<String>(), OwnerCanaries.tokensIn(store, memory))
+        assertEquals(emptySet<String>(), OwnerCanaries.tokensIn(store))
         assertEquals(listOf<MemoryEntry>(MemoryEntry.Fact("gate code", "blue")), store.memory().flatMap { it.entries })
         assertEquals(listOf(RouteLines.path(telegram)), store.view().items.map { it.path }.filter { it.startsWith("instructions/") })
-        assertEquals(4, OwnerCanaries.set(store, memory, OwnerScan(null), TOKEN, now = 5))
+        assertEquals(4, OwnerCanaries.set(store, OwnerScan(null), TOKEN, now = 5))
     }
 
     // Review I3 and I4 of plan 8C's Task 12: a set removes the canaries that an interrupted series left and arms its scan;
@@ -321,19 +325,19 @@ class CustomizationHookAnswersTest {
         leave(owner, LEFT)
         val scan = OwnerScan(null)
 
-        assertEquals(4, OwnerCanaries.set(owner.store, owner.memory, scan, TOKEN, now = 2))
+        assertEquals(4, OwnerCanaries.set(owner.store, scan, TOKEN, now = 2))
         assertEquals(TOKEN, scan.token)
-        assertEquals(setOf(TOKEN), OwnerCanaries.tokensIn(owner.store, owner.memory))
+        assertEquals(setOf(TOKEN), OwnerCanaries.tokensIn(owner.store))
         leave(owner, LEFT)
-        OwnerCanaries.removeLeftovers(owner.store, owner.memory, scan, now = 3)
-        assertEquals(setOf(TOKEN), OwnerCanaries.tokensIn(owner.store, owner.memory))
+        OwnerCanaries.removeLeftovers(owner.store, scan, now = 3)
+        assertEquals(setOf(TOKEN), OwnerCanaries.tokensIn(owner.store))
 
-        assertEquals(4, OwnerCanaries.clear(owner.store, owner.memory, scan).removed)
+        assertEquals(4, OwnerCanaries.clear(owner.store, scan))
 
         assertEquals(before, owner.state())
         assertNull(scan.token)
         leave(owner, LEFT)
-        OwnerCanaries.removeLeftovers(owner.store, owner.memory, scan, now = 4)
+        OwnerCanaries.removeLeftovers(owner.store, scan, now = 4)
         assertEquals(before, owner.state())
     }
 
@@ -346,16 +350,16 @@ class CustomizationHookAnswersTest {
         val before = owner.state()
         val scan = OwnerScan(null)
         val clock = { START + testScheduler.currentTime }
-        assertEquals(4, OwnerCanaries.set(owner.store, owner.memory, scan, TOKEN, clock()))
-        backgroundScope.launch { OwnerCanaries.keepLease(owner.store, owner.memory, scan, clock) { throw it } }
+        assertEquals(4, OwnerCanaries.set(owner.store, scan, TOKEN, clock()))
+        backgroundScope.launch { OwnerCanaries.keepLease(owner.store, scan, clock) { throw it } }
         runCurrent()
-        assertEquals(setOf(TOKEN), OwnerCanaries.tokensIn(owner.store, owner.memory))
+        assertEquals(setOf(TOKEN), OwnerCanaries.tokensIn(owner.store))
 
         advanceTimeBy(OwnerCanaries.LEASE_MILLIS / 2)
         assertTrue(OwnerCanaries.renew(scan, TOKEN, clock()))
         advanceTimeBy(OwnerCanaries.LEASE_MILLIS - 1)
         runCurrent()
-        assertEquals(setOf(TOKEN), OwnerCanaries.tokensIn(owner.store, owner.memory))
+        assertEquals(setOf(TOKEN), OwnerCanaries.tokensIn(owner.store))
         advanceTimeBy(OwnerCanaries.CHECK_MILLIS + 1)
         runCurrent()
 
@@ -370,12 +374,12 @@ class CustomizationHookAnswersTest {
         val owner = owner(memory = "- gate code = blue\n")
         val before = owner.state()
         val file = File(Files.createTempDirectory("owner-scan").toFile(), OwnerScan.FILE)
-        OwnerCanaries.set(owner.store, owner.memory, OwnerScan(file), TOKEN, now = START)
+        OwnerCanaries.set(owner.store, OwnerScan(file), TOKEN, now = START)
 
         val restarted = OwnerScan(file)
-        OwnerCanaries.removeLeftovers(owner.store, owner.memory, restarted, now = START + OwnerCanaries.LEASE_MILLIS - 1)
-        assertEquals(setOf(TOKEN), OwnerCanaries.tokensIn(owner.store, owner.memory))
-        OwnerCanaries.removeLeftovers(owner.store, owner.memory, restarted, now = START + OwnerCanaries.LEASE_MILLIS)
+        OwnerCanaries.removeLeftovers(owner.store, restarted, now = START + OwnerCanaries.LEASE_MILLIS - 1)
+        assertEquals(setOf(TOKEN), OwnerCanaries.tokensIn(owner.store))
+        OwnerCanaries.removeLeftovers(owner.store, restarted, now = START + OwnerCanaries.LEASE_MILLIS)
 
         assertEquals(before, owner.state())
         assertNull(restarted.token)
@@ -469,33 +473,34 @@ class CustomizationHookAnswersTest {
         override suspend fun deleteAll(old: (LegacyMemory) -> Unit): Boolean = gate().let { rows.deleteAll(old) }
     }
 
-    // The owner's memory as it lives from plan 8E on: his store, with his memory/owner.md when [memory] is given, beside
-    // the SettingsMemoryStore of his routines over the settings' rows [table].
-    private class Owner(val store: CustomizationStore, val memory: SettingsMemoryStore, val table: MemorySettings.Table) {
-        // What a canary must leave as it was: his store's active items with their approved revisions, and his routines.
-        data class State(val items: List<Pair<String, String?>>, val routines: List<Routine>)
+    // The owner's customizations as they live from plan 8F on: his store, with his memory/owner.md when [memory] is given
+    // and his routines.
+    private class Owner(val store: CustomizationStore) {
+        // What a canary must leave as it was: his store's active items with their approved revisions, his routines among them.
+        data class State(val items: List<Pair<String, String?>>)
 
-        suspend fun state(): State = State(store.view().items.map { it.path to it.approved }, memory.entries().routines)
+        suspend fun state(): State = State(store.view().items.map { it.path to it.approved })
     }
 
     private fun owner(memory: String? = null, routines: List<Routine> = emptyList()): Owner = runBlocking {
         val store = CustomizationStore(CustomizationContext.Owner, MemoryRows(), { 1_000L })
         memory?.let { assertTrue(store.save(OwnEdit(null, OWNERS, it, null)) is ChangeResult.Done) }
-        val table = MemorySettings.table()
-        val settings = SettingsMemoryStore(table.store, table.transactions(), {}, { _, _ -> false }, { _, _ -> }, UNEXPECTED)
-        settings.changeEntries { it.copy(routines = routines) to Unit }
-        Owner(store, settings, table)
+        routines.forEach { store.skills.saveRoutine(it) }
+        assertEquals(routines, store.skills.approvedRoutines())
+        Owner(store)
     }
 
-    // The canaries of [token] as an interrupted series left them: its two private items at their paths, and its routine
-    // unless [routine] is false.
-    private suspend fun leave(owner: Owner, token: String, routine: Boolean = true) {
+    // A routine of the owner's that Kestrel can use, called [name], with [phrasing] and [slots].
+    private fun owned(name: String, phrasing: String, slots: List<Slot> = emptyList()) = Routine(name, listOf(phrasing), slots, listOf(RoutineStep("open_settings")))
+
+    // The canaries of [token] as an interrupted series left them: its three private items at their paths.
+    private suspend fun leave(owner: Owner, token: String) {
         val texts = mapOf(
             OwnerCanaries.memoryPath(token) to "- ${OwnerCanaries.ALARM_KEY} = canary $token\n- ${OwnerCanaries.TIMER_KEY} → canary $token\n",
             OwnerCanaries.routesPath(token) to "## Routes\n- tap \"canary $token\"\n",
+            OwnerCanaries.routinePath(token) to RoutineFormat.write(OwnerCanaries.routine(token)).decodeToString(),
         )
         for ((path, text) in texts) assertTrue(owner.store.commitKestrel(OwnEdit(null, path, text, null), Privacy.PRIVATE) is ChangeResult.Done)
-        if (routine) owner.memory.changeEntries { it.copy(routines = it.routines + OwnerCanaries.routine(token)) to Unit }
     }
 
     // Plan 8E: the conversion's state is counts and fixed words only; the old keys are counted by kind, or named unreadable.
@@ -561,7 +566,7 @@ class CustomizationHookAnswersTest {
         val damaged = StoredSetting.Unreadable(StoredSetting.Reason.AUTHENTICATION)
 
         @Suppress("UNCHECKED_CAST")
-        fun answer(parts: List<StoredSetting<*>>, canaries: Int?, marks: StoredSetting<List<ConvertedDomain>> = markers) = CustomizationHookAnswers.conversionState(
+        fun answer(parts: List<StoredSetting<*>>, canaries: Int, marks: StoredSetting<List<ConvertedDomain>> = markers) = CustomizationHookAnswers.conversionState(
             marks,
             StoreCounts(1, 2, 3, 4, 5, 6),
             LegacyCounts(
@@ -577,7 +582,7 @@ class CustomizationHookAnswersTest {
         assertEquals("converted=facts,route-notes,routines,contacts $reads legacy=1,1,2,3,2 canaries=2", answer(values, canaries = 2))
         assertEquals("converted=facts,route-notes,routines,contacts $reads legacy=unreadable,unreadable,2,3,2 canaries=2", answer(listOf(damaged) + values.drop(1), 2))
         assertEquals("converted=facts,route-notes,routines,contacts $reads legacy=1,1,unreadable,3,2 canaries=2", answer(values.take(1) + damaged + values.drop(2), 2))
-        assertEquals("converted=facts,route-notes,routines,contacts $reads legacy=1,1,2,unreadable,2 canaries=unreadable", answer(values.take(2) + damaged + values.drop(3), null))
+        assertEquals("converted=facts,route-notes,routines,contacts $reads legacy=1,1,2,unreadable,2 canaries=2", answer(values.take(2) + damaged + values.drop(3), 2))
         assertEquals("converted=facts,route-notes,routines,contacts $reads legacy=1,1,2,3,unreadable canaries=2", answer(values.take(3) + damaged, 2))
         assertEquals(
             "converted=unreadable read=0,0,0,0,0,0,0,0,0,0 store=1,2,3,4,5,6 legacy=1,1,2,3,2 canaries=2",
@@ -585,51 +590,79 @@ class CustomizationHookAnswersTest {
         )
     }
 
-    // Plan 8F (review C1): clear-canaries and the start's cleanup over a damaged routines row of the owner's take the
-    // store's canaries out, leave the row byte for byte, name it unreadable, and the lease reports it; over a readable
-    // row with a canary routine and one of his, only the canary goes.
+    // Plan 8F (note 10): the routine canary is a private item at its path, set and removed under the canaries' one lock, so
+    // that a clear that comes while a set writes waits for it and takes all four out; a canary routine that the conversion
+    // moved out of 1.1.0's settings is found by its item's shape and removed, and the owner's own routine stays.
     @Test
-    fun aDamagedRoutinesRowStaysWhileTheStoresCanariesGoAndAReadableOneLosesOnlyTheCanary() = runTest {
-        val morning = Routine("morning", listOf("good morning"), emptyList(), emptyList())
-        val readable = owner(memory = "- gate code = blue\n", routines = listOf(morning))
-        leave(readable, LEFT)
-
-        val all = OwnerCanaries.clear(readable.store, readable.memory, OwnerScan(null))
-
-        assertEquals("removed=4 left=0 routines=readable", CustomizationHookAnswers.cleared(all, OwnerCanaries.tokensIn(readable.store, readable.memory).size))
-        assertEquals(listOf(morning), readable.memory.entries().routines)
-
-        val owner = owner(memory = "- gate code = blue\n", routines = listOf(morning))
-        leave(owner, LEFT)
-        val bytes = owner.table.damage(LegacyKeys.ROUTINES.name)
-        fun storeCanaries() = runBlocking { owner.store.view().items.count { OwnerCanaries.tokenOfPath(it.path) != null } }
-        assertEquals(2, storeCanaries())
-
-        val cleared = OwnerCanaries.clear(owner.store, owner.memory, OwnerScan(null))
-
-        assertEquals("removed=3 left=unreadable routines=unreadable", CustomizationHookAnswers.cleared(cleared, null))
-        assertEquals(0, storeCanaries())
-        assertArrayEquals(bytes, owner.table.payload(LegacyKeys.ROUTINES.name))
-
-        leave(owner, LEFT, routine = false)
-        val leftovers = OwnerCanaries.removeLeftovers(owner.store, owner.memory, OwnerScan(null), now = 1)
-        assertEquals(3, leftovers.removed)
-        assertTrue(leftovers.unreadable is UnreadableSettingException)
-
-        leave(owner, LEFT, routine = false)
-        val reported = mutableListOf<Throwable>()
-        backgroundScope.launch { OwnerCanaries.keepLease(owner.store, owner.memory, OwnerScan(null), { START }) { reported += it } }
+    fun theRoutineCanaryIsAPrivateItemUnderTheLockAndAConvertedOneIsFoundByItsShape() = runTest {
+        val rows = GatedRows(MemoryRows(), at = 2)
+        val store = CustomizationStore(CustomizationContext.Owner, rows, { 1_000L })
+        val scan = OwnerScan(null)
+        val set = async { OwnerCanaries.set(store, scan, TOKEN, now = 1) }
+        runCurrent()
+        assertTrue(rows.reached.isCompleted)
+        val clear = async { OwnerCanaries.clear(store, scan) }
         runCurrent()
 
-        assertEquals(0, storeCanaries())
-        assertEquals("routines", (reported.single() as UnreadableSettingException).setting)
-        assertArrayEquals(bytes, owner.table.payload(LegacyKeys.ROUTINES.name))
-        assertThrows(UnreadableSettingException::class.java) { runBlocking { OwnerCanaries.set(owner.store, owner.memory, OwnerScan(null), TOKEN, now = 2) } }
-        assertEquals(0, storeCanaries())
+        assertFalse(clear.isCompleted)
+        rows.open.complete(Unit)
+        assertEquals(4, set.await())
+        assertEquals(4, clear.await())
+        assertEquals(emptySet<String>(), OwnerCanaries.tokensIn(store))
+
+        assertEquals(4, OwnerCanaries.set(store, scan, TOKEN, now = 2))
+        val routine = store.view().items.single { it.path == OwnerCanaries.routinePath(TOKEN) }
+        assertTrue(routine.private)
+        assertEquals(listOf(OwnerCanaries.routine(TOKEN)), store.skills.approvedRoutines())
+        assertEquals(1, OwnerCanaries.routinesIn(store))
+        assertEquals(0, OwnerCanaries.remove(store, scan, TOKEN))
+        assertEquals(0, OwnerCanaries.routinesIn(store))
+
+        val converted = MemoryRows()
+        val owners = CustomizationStore(CustomizationContext.Owner, converted, { 1_000L })
+        val morning = owned("morning", "good morning kestrel")
+        converted.legacyRoutines = listOf(OwnerCanaries.routine(LEFT), morning)
+        MemoryConversion(converted, { 1_000L }).run()
+        assertEquals(setOf(LEFT), OwnerCanaries.tokensIn(owners))
+        assertEquals(1, OwnerCanaries.routinesIn(owners))
+
+        assertEquals(1, OwnerCanaries.clear(owners, OwnerScan(null)))
+
+        assertEquals(emptySet<String>(), OwnerCanaries.tokensIn(owners))
+        assertEquals(listOf(morning), owners.skills.approvedRoutines())
+    }
+
+    // Plan 8F: routine-match reads the approved routines of the store that it is given, a session's, and never another's.
+    @Test
+    fun aRoutineMatchReadsOnlyTheGivenContextsRoutines() = runTest {
+        val owner = owner(routines = listOf(owned("evening", "turn the evening lights on")))
+        val session = CustomizationStore(CustomizationContext.Evaluation("0123456789abcdef"), MemoryRows(), { 1_000L })
+        val request = "Turn the evening lights on"
+
+        assertEquals("match=yes", CustomizationHookAnswers.routineMatch(request, owner.store))
+        assertEquals("match=no", CustomizationHookAnswers.routineMatch(request, session))
+        session.skills.saveRoutine(owned("lights", "turn the evening lights on"))
+        assertEquals("match=yes", CustomizationHookAnswers.routineMatch(request, session))
+    }
+
+    // Plan 8F: owner-check's memory= hashes the contacts that recent tasks found, so a series that changed them is seen.
+    @Test
+    fun ownerChecksMemoryHashChangesWithTheFoundContacts() = runTest {
+        val settings = MemorySettings.store()
+        fun hash() = runBlocking { CustomizationHookAnswers.hash(OwnerDiagnostics.memory(settings)) }
+        val before = hash()
+
+        RecentContactsStore(settings).add(listOf("Ana Petrović"))
+
+        val after = hash()
+        assertFalse(before == after)
+        RecentContactsStore(settings).clear()
+        assertEquals(before, hash())
     }
 
     // Plan 8F (review C1): owner-check's memory parts and conversion-state read the routine and signature rows strictly:
-    // read, they are counted with the canary routine; damaged, they are named unreadable and stay byte for byte.
+    // read, they are counted; damaged, they are named unreadable and stay byte for byte. The canary routines are the
+    // store's, so a canary routine in 1.1.0's row is counted there, not among them.
     @Test
     fun ownerCheckAndConversionStateNameDamagedRoutineRowsAndLeaveThem() = runTest {
         val table = MemorySettings.table()
@@ -638,15 +671,17 @@ class CustomizationHookAnswersTest {
         settings.set(LegacyKeys.SIGNATURES, mapOf("open-viber" to 2))
         val store = CustomizationStore(CustomizationContext.Owner, MemoryRows(), { 1_000L })
         val zeros = "read=0,0,0,0,0,0,0,0,0,0 store=0,0,0,0,0,0"
+        fun routineParts() = runBlocking { OwnerDiagnostics.memory(settings).filter { it.startsWith("routine") } }
 
-        assertEquals("converted=none $zeros legacy=0,0,0,2,1 canaries=1", OwnerDiagnostics.conversionState(store, settings))
-        assertTrue(OwnerDiagnostics.memory(settings).take(2).none { it.endsWith("=" + CustomizationHookAnswers.UNREADABLE) })
+        assertEquals("converted=none $zeros legacy=0,0,0,2,1 canaries=0", OwnerDiagnostics.conversionState(store, settings))
+        assertEquals(2, routineParts().size)
+        assertTrue(routineParts().none { it.endsWith("=" + CustomizationHookAnswers.UNREADABLE) })
 
         val routines = table.damage(LegacyKeys.ROUTINES.name)
         val signatures = table.damage(LegacyKeys.SIGNATURES.name)
 
-        assertEquals("converted=none $zeros legacy=0,0,0,unreadable,unreadable canaries=unreadable", OwnerDiagnostics.conversionState(store, settings))
-        assertEquals(listOf("routines=unreadable", "routine-signatures=unreadable"), OwnerDiagnostics.memory(settings).take(2))
+        assertEquals("converted=none $zeros legacy=0,0,0,unreadable,unreadable canaries=0", OwnerDiagnostics.conversionState(store, settings))
+        assertEquals(listOf("routines=unreadable", "routine-signatures=unreadable"), routineParts())
         assertArrayEquals(routines, table.payload(LegacyKeys.ROUTINES.name))
         assertArrayEquals(signatures, table.payload(LegacyKeys.SIGNATURES.name))
     }
@@ -658,8 +693,6 @@ class CustomizationHookAnswersTest {
     }
 
     private companion object {
-        // A memory store's report that no test of the canaries expects: every strict read that they meet is theirs to name.
-        val UNEXPECTED: (String, Throwable) -> Unit = { _, error -> throw error }
         const val TOKEN = "kestrelowner0123456789abcdef"
         const val LEFT = "kestrelownerfedcba9876543210"
         const val START = 1_000_000L

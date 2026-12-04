@@ -11,9 +11,10 @@ import dev.kestrel.agent.testing.FakeGuidance
 import dev.kestrel.agent.testing.FakeHistory
 import dev.kestrel.agent.testing.FakeLearning
 import dev.kestrel.agent.testing.FakeLog
-import dev.kestrel.agent.testing.FakeMemory
 import dev.kestrel.agent.testing.FakeOwner
+import dev.kestrel.agent.testing.FakeRecentContacts
 import dev.kestrel.agent.testing.FakeScreen
+import dev.kestrel.agent.testing.FakeScreenshotConsent
 import dev.kestrel.agent.testing.ScriptedModel
 import dev.kestrel.providers.chat.ChatMessage
 import dev.kestrel.providers.chat.Part
@@ -37,7 +38,8 @@ class Harness(
     val owner = FakeOwner()
     val data = FakeData()
     val apps = FakeApps(launcher)
-    val memory = FakeMemory()
+    val contacts = FakeRecentContacts()
+    val screenshots = FakeScreenshotConsent()
     val log = FakeLog()
     val clock = FakeClock()
     val eyes = FakeEyes()
@@ -47,7 +49,7 @@ class Harness(
     val model = ScriptedModel(replies, model)
     val reports = mutableListOf<TaskReport>()
 
-    val agent: Agent get() = Agent(AgentPorts(screen, eyes, data, owner, model, apps, memory, log, clock, goal, history, guidance), settings)
+    val agent: Agent get() = Agent(AgentPorts(screen, eyes, data, owner, model, apps, contacts, screenshots, log, clock, goal, history, guidance), settings)
 
     /** Runs [text] as a task to its end and returns its one report. */
     suspend fun run(text: String, knownNames: Set<String> = emptySet()): TaskReport = run(TaskRequest(ID, text, knownNames))

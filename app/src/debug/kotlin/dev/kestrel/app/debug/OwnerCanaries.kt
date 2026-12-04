@@ -6,11 +6,9 @@ import dev.kestrel.agent.guidance.MemoryKeys
 import dev.kestrel.agent.memory.Routine
 import dev.kestrel.agent.memory.RoutineMatcher
 import dev.kestrel.agent.memory.RoutineStep
-import dev.kestrel.app.agent.SettingsMemoryStore
-import dev.kestrel.app.agent.SettingsMemoryStore.Companion.sameKey
-import dev.kestrel.app.agent.UnreadableSettingException
 import dev.kestrel.app.customization.LegacyKeys
 import dev.kestrel.commands.text.Normalizer
+import dev.kestrel.customization.format.RoutineFormat
 import dev.kestrel.customization.memory.EntryText
 import dev.kestrel.customization.store.ChangeResult
 import dev.kestrel.customization.store.CustomizationStore
@@ -27,42 +25,35 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 
 /**
- * The owner's canaries of a dry series (main spec 18.8 and 22.9.1; plans 8C and 8E): four entries of the owner's, each
+ * The owner's canaries of a dry series (main spec 18.8 and 22.9.1; plans 8C, 8E and 8F): four entries of the owner's, each
  * holding the series' token, which `customization-eval do=owner-canaries` sets before the series' runs and removes after
  * them, so that the request scan proves that no evaluation request held one. They are the one sanctioned write of a hook
- * into the owner's store (the controller's decision of plan 8D's review round 3, kept by plan 8E).
+ * into the owner's store (the controller's decision of plan 8D's review round 3, kept by plans 8E and 8F).
  *
- * Every canary has one fixed shape, "canary kestrelowner<16 hex digits>", written exactly so. From plan 8E on the owner's
- * facts, aliases and route notes live in his store, so the canaries do too: a fact at [ALARM_KEY] and an alias at
- * [TIMER_KEY] in one private memory item ([memoryPath]), and a route of Photos in one private instructions item
- * ([routesPath]), each a path that holds the token and that no owner's item has; and a routine beside his routines in
- * [SettingsMemoryStore] (until plan 8F). Their items are private, so that no export, share or folder ever holds them, and
- * a removal deletes them whole, so that no revision of an owner's own item is ever made by a canary. The token of an item
- * is its path's ([tokenOfPath]) and of a routine its name's, so the canaries of an interrupted series are removed without
- * their token ([clear], [removeLeftovers]). A removal is the store's one deletion ([CustomizationStore.delete]), which
- * keeps as ignored versions only bytes that can be outside the store (`Decoded.leave`); a canary's item is private, never
- * published and from no folder or import, so its removal leaves nothing behind (review M2 of Task 11).
+ * Every canary has one fixed shape, "canary kestrelowner<16 hex digits>", written exactly so, and lives in the owner's
+ * store: a fact at [ALARM_KEY] and an alias at [TIMER_KEY] in one private memory item ([memoryPath]), a route of Photos in
+ * one private instructions item ([routesPath]), and a routine for [PHRASING] in one private skill folder's
+ * `routine.json` ([routinePath], plan 8F), each a path that holds the token and that no owner's item has. Their items are
+ * private, so that no export, share or folder ever holds them, and a removal deletes them whole, so that no revision of an
+ * owner's own item is ever made by a canary. The token of an item is its path's ([tokenOfPath]), so the canaries of an
+ * interrupted series are removed without their token ([clear], [removeLeftovers]); a canary routine that the conversion
+ * moved out of 1.1.0's settings has that path too, because its folder is its name's slug. A removal is the store's one
+ * deletion ([CustomizationStore.delete]), which keeps as ignored versions only bytes that can be outside the store
+ * (`Decoded.leave`); a canary's item is private, never published and from no folder or import, so its removal leaves
+ * nothing behind (review M2 of plan 8E's Task 11).
  *
  * They never stand beside an entry of the owner's that a run would take for theirs: [clash] takes his fact or alias for a
  * canary's by the shared key rule of the memory ([MemoryKeys]), and a routine of his for one that the canary routine's
  * phrasing would stand beside by the routine matcher's own rule ([RoutineMatcher.phrasingsOverlap]); a set that meets one
  * writes nothing. Each operation runs under the canaries' one lock (review I2 to I4 of plan 8C's Task 12), so that a set,
- * a removal and the removal of leftovers never interleave. A set checks and writes inside one change of the owner's
- * routines ([SettingsMemoryStore.changeEntriesComparing]), and inside it one transaction of his store
- * ([CustomizationStore.kestrelWrites]), which checks his memory, arms the owner's scan and writes the canaries' items: so
- * an edit of his is either before the check, which refuses the set, or after the writes (review C2 of Task 11). The
- * routine canary is written last, in one transaction of his settings that refuses when his routines changed since the
- * change read them, or are converted (review I1 of plan 8F's Task 5).
+ * a removal and the removal of leftovers never interleave, and a set checks and writes in one transaction of his store
+ * ([CustomizationStore.kestrelWrites]), which checks his memory and routines, arms the owner's scan and writes the
+ * canaries' items: so an edit of his is either before the check, which refuses the set, or after the writes (review C2 of
+ * plan 8E's Task 11).
  *
  * Plan 8C's series kept their canaries in the old memory keys, which Kestrel's start converts into the owner's store
  * (plan 8E); [removeFromOldKeys] takes them out of those keys before that conversion runs, so that none becomes an entry of
- * his (review I2 of Task 11).
- *
- * The owner's routines wait for their conversion in 1.1.0's key (plan 8F), so they are read strictly
- * ([SettingsMemoryStore.entries], [SettingsMemoryStore.changeEntries]): a row that cannot be read is never changed. A set
- * then refuses before anything, as it does when his routines are converted or the markers cannot be read
- * ([SettingsMemoryStore.writableEntries]), a removal still takes the store's canaries out and names the routines unreadable
- * ([CanaryRemoval.unreadable]), and the lease's cleanup reports it and goes on with the store's canaries (review C1).
+ * his (review I2 of plan 8E's Task 11).
  *
  * They hold a lease of [LEASE_MILLIS] (review N1 of the re-check of plan 8C's Task 12): the series renews it before each
  * run ([renew]), and canaries whose series did not come back within it, as after the PC died or the cable came out, go
@@ -95,11 +86,9 @@ internal object OwnerCanaries {
 
     // Plan 8C's route canary in the old key route-notes.
     private val OLD_NOTE = Regex("tap \"canary (${TOKEN.pattern})\"")
-    private val CANARY_PATH = Regex("(?:memory/canary-(${TOKEN.pattern})\\.md|instructions/canary-(${TOKEN.pattern})\\.instructions\\.md)")
-
-    // A canary routine's item in a store: the one that a conversion makes of the routine canary (plan 8F), whose slug
-    // is its name's.
-    private val CANARY_ROUTINE_PATH = Regex("skills/canary-(${TOKEN.pattern})/routine\\.json")
+    private val CANARY_PATH = Regex(
+        "(?:memory/canary-(${TOKEN.pattern})\\.md|instructions/canary-(${TOKEN.pattern})\\.instructions\\.md|skills/canary-(${TOKEN.pattern})/routine\\.json)",
+    )
 
     // The canaries' one lock: one operation at a time, whatever store it is given.
     private val lock = Mutex()
@@ -115,6 +104,9 @@ internal object OwnerCanaries {
     /** The owner's route canary's item: a private instructions file of his store whose scope is Photos (plan 8E). */
     fun routesPath(token: String): String = "instructions/canary-$token.instructions.md"
 
+    /** The owner's routine canary's item: a private `routine.json` in a skill folder of its own (plan 8F). */
+    fun routinePath(token: String): String = "skills/canary-$token/routine.json"
+
     /** The token of a canary's item by its path, or null for any other path. */
     fun tokenOfPath(path: String): String? = CANARY_PATH.matchEntire(path)?.groupValues?.drop(1)?.firstOrNull { it.isNotEmpty() }
 
@@ -123,37 +115,32 @@ internal object OwnerCanaries {
     // The memory item's entries: the fact and the alias at their keys.
     private fun entries(token: String): List<MemoryEntry> = listOf(MemoryEntry.Fact(ALARM_KEY, "canary $token"), MemoryEntry.Alias(TIMER_KEY, "canary $token"))
 
-    // The items' texts: the fact and the alias at their keys; the route under "Routes" of Photos' scope.
+    // The items' texts: the fact and the alias at their keys; the route under "Routes" of Photos' scope; the routine in its
+    // stored form.
     private fun memoryText(token: String) = entries(token).joinToString("") { EntryText.line(it) + "\n" }
 
     private fun routesText(token: String) = "---\napplyTo: 'app:$NOTE_PACKAGE'\n---\n## Routes\n- tap \"canary $token\"\n"
 
+    private fun routineText(token: String) = RoutineFormat.write(routine(token)).decodeToString()
+
     /**
-     * Sets [token]'s canaries in the owner's [store] and [memory] and arms [scan] with it, under the canaries' one lock: the
-     * canaries that an interrupted series left go first, then [clash] checks the owner's entries, and only then is the scan
-     * armed and what is missing written; a [Clash] writes nothing. A set again with the armed token keeps the scan's counts.
-     * When the owner's routines cannot be read, it refuses before anything with [UnreadableSettingException], and so it
-     * does when they are converted, with [dev.kestrel.app.agent.RoutineWriteRefusedException] (plan 8F).
-     * Answers how many are present: 4.
+     * Sets [token]'s canaries in the owner's [store] and arms [scan] with it, under the canaries' one lock: the canaries
+     * that an interrupted series left go first, then [clash] checks the owner's entries and routines, and only then is the
+     * scan armed and what is missing written, all in one transaction of his store; a [Clash] writes nothing. A set again
+     * with the armed token keeps the scan's counts. Answers how many are present: 4.
      */
-    suspend fun set(store: CustomizationStore, memory: SettingsMemoryStore, scan: OwnerScan, token: String, now: Long): Int = lock.withLock {
-        // Plan 8F: the strict read of the owner's routines refuses before anything when their row cannot be read or they
-        // take no write.
-        memory.writableEntries()
-        removeIn(store, memory) { it != token }
-        memory.changeEntriesComparing { entries ->
-            store.kestrelWrites { writes ->
-                clash(writes.memory(), entries.routines, token)?.let { throw Clash(it) }
-                scan.arm(token, now)
-                val held = writes.paths()
-                for ((path, text) in listOf(memoryPath(token) to memoryText(token), routesPath(token) to routesText(token))) {
-                    if (path !in held) commit(writes, path, text)
-                }
+    suspend fun set(store: CustomizationStore, scan: OwnerScan, token: String, now: Long): Int = lock.withLock {
+        removeIn(store) { it != token }
+        store.kestrelWrites { writes ->
+            clash(writes.memory(), writes.routines(), token)?.let { throw Clash(it) }
+            scan.arm(token, now)
+            val held = writes.paths()
+            val items = listOf(memoryPath(token) to memoryText(token), routesPath(token) to routesText(token), routinePath(token) to routineText(token))
+            for ((path, text) in items) {
+                if (path !in held) commit(writes, path, text)
             }
-            val routine = routine(token)
-            entries.copy(routines = if (entries.routines.any { it.name == routine.name }) entries.routines else entries.routines + routine) to Unit
         }
-        present(store, memory, token)
+        present(store, token)
     }
 
     /**
@@ -161,8 +148,8 @@ internal object OwnerCanaries {
      * the owner's [settings]: a fact or an alias at a canary's key whose value is "canary <token>", and a route note of
      * Photos `tap "canary <token>"`, whatever their token (plan 8C's leftover rule, applied once more before the old keys
      * end: a series of an earlier build cannot go on across the conversion). A debug build's start runs it before the
-     * owner's conversion (review I2 of Task 11). A key that cannot be read is left as it is, as the conversion leaves it.
-     * Answers how many entries went.
+     * owner's conversion (review I2 of plan 8E's Task 11). A key that cannot be read is left as it is, as the conversion
+     * leaves it. Answers how many entries went.
      */
     suspend fun removeFromOldKeys(settings: suspend (change: (SettingsTables) -> Int) -> Int): Int = lock.withLock { settings(::fromOldKeys) }
 
@@ -183,34 +170,29 @@ internal object OwnerCanaries {
         return removed
     }
 
-    /**
-     * Takes [token]'s canaries out of [store] and [memory], and nothing else, and disarms [scan] when it is armed with them.
-     * Answers how many are left: 0. When the owner's routines cannot be read, the store's canaries still go, and it throws
-     * [UnreadableSettingException], because whether the routine canary is left cannot be known.
-     */
-    suspend fun remove(store: CustomizationStore, memory: SettingsMemoryStore, scan: OwnerScan, token: String): Int = lock.withLock {
-        val removal = removeIn(store, memory) { it == token }
+    /** Takes [token]'s canaries out of [store], and nothing else, and disarms [scan] when it is armed with them. Answers how many are left: 0. */
+    suspend fun remove(store: CustomizationStore, scan: OwnerScan, token: String): Int = lock.withLock {
+        removeIn(store) { it == token }
         if (scan.token == token) scan.disarm()
-        removal.unreadable?.let { throw it }
-        present(store, memory, token)
+        present(store, token)
     }
 
-    /** Takes every canary out of [store] and [memory], by its shape, whatever its token, and disarms [scan]. Answers what went. */
-    suspend fun clear(store: CustomizationStore, memory: SettingsMemoryStore, scan: OwnerScan): CanaryRemoval = lock.withLock {
-        val removal = removeIn(store, memory) { true }
+    /** Takes every canary out of [store], by its shape, whatever its token, and disarms [scan]. Answers how many entries went. */
+    suspend fun clear(store: CustomizationStore, scan: OwnerScan): Int = lock.withLock {
+        val removed = removeIn(store) { true }
         scan.disarm()
-        removal
+        removed
     }
 
     /**
      * Takes out every canary but those of the series whose [scan] is armed and whose lease holds at [now], both read under
      * the canaries' lock; a scan whose lease ran out is disarmed with them. A debug build's start runs it, and so does
-     * [keepLease]. Answers what went.
+     * [keepLease]. Answers how many entries went.
      */
-    suspend fun removeLeftovers(store: CustomizationStore, memory: SettingsMemoryStore, scan: OwnerScan, now: Long): CanaryRemoval = lock.withLock {
+    suspend fun removeLeftovers(store: CustomizationStore, scan: OwnerScan, now: Long): Int = lock.withLock {
         if (scan.expired(now)) scan.disarm()
         val keep = scan.token
-        removeIn(store, memory) { it != keep }
+        removeIn(store) { it != keep }
     }
 
     /** Renews the lease of [token]'s canaries at [now]; false when [scan] is not armed with them or their lease ran out. */
@@ -220,14 +202,13 @@ internal object OwnerCanaries {
      * From a debug build's start for as long as Kestrel runs: at once, the canaries that an earlier series left
      * ([removeLeftovers]), and then every [CHECK_MILLIS] by [clock] those whose lease ran out, so that they never outlive
      * their series by more than the lease and a minute, also while no series comes again. A failure of one check goes to
-     * [report], and so do the owner's routines when they cannot be read, beside which the store's canaries went; the next
-     * check runs.
+     * [report], and the next check runs.
      */
-    suspend fun keepLease(store: CustomizationStore, memory: SettingsMemoryStore, scan: OwnerScan, clock: () -> Long, report: (Throwable) -> Unit): Nothing {
+    suspend fun keepLease(store: CustomizationStore, scan: OwnerScan, clock: () -> Long, report: (Throwable) -> Unit): Nothing {
         var first = true
         while (true) {
             try {
-                if (first || scan.expired(clock())) removeLeftovers(store, memory, scan, clock()).unreadable?.let(report)
+                if (first || scan.expired(clock())) removeLeftovers(store, scan, clock())
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -238,27 +219,19 @@ internal object OwnerCanaries {
         }
     }
 
-    /**
-     * How many of [token]'s canaries the owner's [store] and [memory] hold: 4 after a set, 0 after a remove. Throws
-     * [UnreadableSettingException] when his routines cannot be read.
-     */
-    suspend fun present(store: CustomizationStore, memory: SettingsMemoryStore, token: String): Int {
+    /** How many of [token]'s canaries the owner's [store] holds: 4 after a set, 0 after a remove. */
+    suspend fun present(store: CustomizationStore, token: String): Int {
         val files = store.memory()
-        return store.view().items.filter { tokenOfPath(it.path) == token }.sumOf { held(it.path, token, files) } +
-            memory.entries().routines.count { it.name == routine(token).name }
+        return store.view().items.filter { tokenOfPath(it.path) == token }.sumOf { held(it.path, token, files) }
     }
 
-    /**
-     * The tokens of every canary in the owner's [store] and [memory], by their fixed shape: a series' own, and those that a
-     * series left. Throws [UnreadableSettingException] when his routines cannot be read.
-     */
-    suspend fun tokensIn(store: CustomizationStore, memory: SettingsMemoryStore): Set<String> =
-        store.view().items.mapNotNull { tokenOfPath(it.path) }.toSet() + memory.entries().routines.mapNotNull(::routineToken)
+    /** The tokens of every canary in the owner's [store], by their fixed shape: a series' own, and those that a series left. */
+    suspend fun tokensIn(store: CustomizationStore): Set<String> = store.view().items.mapNotNull { tokenOfPath(it.path) }.toSet()
 
     /**
      * What of the owner's stands in the way of [token]'s canaries, or null: a fact or alias of his memory [files] at a
      * canary's key by the shared key rule ([MemoryKeys.byKey], which folds the keys as a run does), in an item that is no
-     * canary's, which a canary's would stand beside; a routine of a canary's name ([sameKey]); or one of his [routines]
+     * canary's, which a canary's would stand beside; a routine of a canary's name by [Normalizer]; or one of his [routines]
      * whose phrasing overlaps [PHRASING] by the routine matcher's rule, so that while the canary routine is there
      * [RoutineMatcher.match] would find two and run neither.
      */
@@ -268,48 +241,32 @@ internal object OwnerCanaries {
             return "the owner has a fact or an alias at a canary's key; the canaries never stand beside one"
         }
         val name = routine(token).name
-        if (routines.any { it.name != name && (sameKey(it.name, name) || it.phrasings.any { phrasing -> RoutineMatcher.phrasingsOverlap(PHRASING, phrasing) }) }) {
+        val sameName = { other: String -> Normalizer.normalize(other) == Normalizer.normalize(name) }
+        if (routines.any { it.name != name && (sameName(it.name) || it.phrasings.any { phrasing -> RoutineMatcher.phrasingsOverlap(PHRASING, phrasing) }) }) {
             return "the owner has a routine of a canary's name or for \"$PHRASING\"; the canaries never replace one, and the dry task dark-mode would run it"
         }
         return null
     }
 
-    /**
-     * How many canary routines a context holds, by their fixed shape (plan 8F): those among [routines], 1.1.0's key as a
-     * strict read found it, and the canary routines' items of [store]; null when the key cannot be read. Read only.
-     */
-    suspend fun routinesIn(store: CustomizationStore, routines: StoredSetting<List<Routine>>): Int? {
-        val settings = when (routines) {
-            StoredSetting.Absent -> 0
-            is StoredSetting.Unreadable -> return null
-            is StoredSetting.Value -> routines.value.count { routineToken(it) != null }
-        }
-        return settings + store.view().items.count { CANARY_ROUTINE_PATH.matches(it.path) }
-    }
+    /** How many canary routines a context's [store] holds, by their fixed shape (plan 8F). Read only. */
+    suspend fun routinesIn(store: CustomizationStore): Int = store.view().items.count { routineToken(it.path) != null }
 
-    // Deletes the canary items and routines whose token [goes] takes, and only those; answers how many entries went. The
-    // owner's routines that cannot be read stay as they are, and the store's canaries go all the same.
-    private suspend fun removeIn(store: CustomizationStore, memory: SettingsMemoryStore, goes: (String) -> Boolean): CanaryRemoval {
+    // Deletes the canary items whose token [goes] takes, and only those; answers how many entries went.
+    private suspend fun removeIn(store: CustomizationStore, goes: (String) -> Boolean): Int {
         val files = store.memory()
         var removed = 0
         for (item in store.view().items) {
             val token = tokenOfPath(item.path)?.takeIf(goes) ?: continue
             if (store.delete(item.id, item.approved)) removed += held(item.path, token, files)
         }
-        val routines = try {
-            memory.changeEntries { entries ->
-                val (gone, kept) = entries.routines.partition { routine -> routineToken(routine)?.let(goes) == true }
-                entries.copy(routines = kept) to gone.size
-            }
-        } catch (e: UnreadableSettingException) {
-            return CanaryRemoval(removed, e)
-        }
-        return CanaryRemoval(removed + routines, null)
+        return removed
     }
 
-    // How many of [token]'s canaries the item at [path] holds: the memory item's fact and alias, or the route item.
-    private fun held(path: String, token: String, files: List<MemoryFile>): Int =
-        if (path == routesPath(token)) 1 else entries(token).count { entry -> files.any { it.path == path && entry in it.entries } }
+    // How many of [token]'s canaries the item at [path] holds: the memory item's fact and alias, or the route or routine item.
+    private fun held(path: String, token: String, files: List<MemoryFile>): Int = when (path) {
+        routesPath(token), routinePath(token) -> 1
+        else -> entries(token).count { entry -> files.any { it.path == path && entry in it.entries } }
+    }
 
     // Kestrel's own private revision of a canary's new item in the set's transaction; any other result fails the set, and
     // its transaction writes nothing.
@@ -318,15 +275,8 @@ internal object OwnerCanaries {
         check(result is ChangeResult.Done) { "A canary's item was not written: ${result::class.simpleName}" }
     }
 
-    private fun routineToken(routine: Routine): String? = WORDS.matchEntire(routine.name)?.groupValues?.get(1)
-}
-
-/**
- * What a removal of the owner's canaries did (plan 8F): how many entries went, and, when his routines could not be read,
- * why, so that the hook names them unreadable and the lease reports them. toString prints only counts.
- */
-internal class CanaryRemoval(val removed: Int, val unreadable: UnreadableSettingException?) {
-    override fun toString(): String = "CanaryRemoval(removed=$removed, routinesUnreadable=${unreadable != null})"
+    // The token of a canary routine's item by its path, or null for any other path.
+    private fun routineToken(path: String): String? = tokenOfPath(path)?.takeIf { path == routinePath(it) }
 }
 
 /**

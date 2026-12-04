@@ -3,14 +3,10 @@ package dev.kestrel.app.debug
 import android.content.Context
 import android.os.Bundle
 import dev.kestrel.agent.guidance.CustomizationContext
-import dev.kestrel.agent.guidance.MemoryEntry
-import dev.kestrel.agent.guidance.MemoryKeys
 import dev.kestrel.agent.guidance.SuggestionAnswer
 import dev.kestrel.agent.guidance.SuggestionOutcome
-import dev.kestrel.agent.memory.RoutineMatcher
 import dev.kestrel.app.AppGraph
 import dev.kestrel.app.SettingKeys
-import dev.kestrel.app.agent.UnreadableSettingException
 import dev.kestrel.app.customization.transfer.PickReader
 import dev.kestrel.app.debug.TestHooks.HookError
 import dev.kestrel.customization.routes.RouteLines
@@ -38,8 +34,8 @@ import java.io.File
  *   keys; `closed=yes` when its file was there, `closed=no` when it was not, which makes nothing, and
  *   `closed=partial skipped=<steps>` when a folder step could not be taken, which keeps the session for the next close or
  *   start; `do=list`: the sessions whose files exist.
- * - `do=owner-check`: hashes of the owner's store (its fingerprints), of his memory's settings and of his safety
- *   settings, which the series compares before and after it (spec 22.9.1), and `ownerFolder=none|present|unreadable`,
+ * - `do=owner-check`: hashes of the owner's store (its fingerprints), of his memory's settings (the four old memory keys
+ *   and the contacts that recent tasks found, plan 8F) and of his safety settings, with his screenshot approvals, which the series compares before and after it (spec 22.9.1), and `ownerFolder=none|present|unreadable`,
  *   the precondition of every device run of plan 8D ([OwnerFolderPrecondition], read strictly, which repairs nothing):
  *   `none` only while the owner has no folder and no change of it is under way; and `folder=`, the hash of the owner's
  *   folder's evidence ([OwnerFolderEvidence]: its record, its recorded work, its grant and its whole inventory), or
@@ -51,23 +47,21 @@ import java.io.File
  *   export or share, written into memory only: `files=`, `leftOut=`, the count of armed canaries that the zip holds
  *   (`hits=`), and for each armed canary in its order whether the zip holds it (`each=`; poison-17).
  * - `do=owner-canaries --es text <token> [--ez remove true]`: sets, or removes, [OwnerCanaries] in the owner's store (a
- *   private memory item and a private instructions item, plan 8E) and routines; answers `present=<n>`, how many of them
- *   are there (spec 18.8); a set arms the owner's scan, a remove disarms it. It refuses when the owner's routines cannot
- *   be read (plan 8F), whose row it never changes: a set before anything, a remove after the store's canaries went.
+ *   private memory item and a private instructions item, plan 8E, and a private routine, plan 8F); answers `present=<n>`,
+ *   how many of them are there (spec 18.8); a set arms the owner's scan, a remove disarms it.
  * - `do=owner-lease --es text <token>`: renews the lease of the owner's canaries, which the series sends before each run;
  *   `renewed=yes`, or `renewed=no` when they are not armed or their lease ran out and Kestrel took them out.
- * - `do=clear-canaries`: takes every canary out of the owner's store and routines by its fixed shape, whatever its token,
- *   and disarms the owner's scan; `removed=<entries> left=<tokens> routines=readable`, or, when the owner's routines
- *   cannot be read, whose row it never changes (plan 8F), `removed=<the store's entries> left=unreadable
- *   routines=unreadable`. The series calls it at its start and its end, also after a failure.
- * - `do=routine-match --es text <request> [--es session s]`: whether the request matches a routine of the owner's
- *   memory, or with a session of the session's; `match=yes|no`.
+ * - `do=clear-canaries`: takes every canary out of the owner's store by its fixed shape, whatever its token, a canary
+ *   routine that the conversion moved there too, and disarms the owner's scan; `removed=<entries> left=<tokens>`. The
+ *   series calls it at its start and its end, also after a failure.
+ * - `do=routine-match --es text <request> [--es session s]`: whether the request matches an approved routine of the
+ *   owner's store, or with a session of the session's (plan 8F); `match=yes|no`.
  * - `do=conversion-state [--es session s]`: the owner's conversion's markers, or with a session an open session's, what it
- *   read, what the store holds, what the old keys still hold and how many canary routines the context holds, by counts,
+ *   read, what the store holds, what the old keys still hold and how many canary routines the context's store holds, by counts,
  *   read strictly (plans 8E and 8F); it changes nothing ([OwnerDiagnostics]); `converted=<domains|none|unreadable>
  *   read=<facts,aliases,notes,lines,merged,waiting,apps,unusable,routines,signatures>
  *   store=<factsEntries,convertedNotes,waiting,convertedItems,routines,signatures>
- *   legacy=<facts,aliases,notes,routines,signatures> canaries=<n|unreadable>`.
+ *   legacy=<facts,aliases,notes,routines,signatures> canaries=<n>`.
  * - `do=holds --es session s`: for each armed canary, how many of the session's items hold it, raw or decoded by the write
  *   gate's reading, in any of its forms (`CanaryForms`); `each=<counts>` (plan 8E).
  * - `do=suggestion-accept --es session s`: accepts the session's oldest waiting suggestion as the owner's Accept does, by
@@ -214,43 +208,32 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
         val token = token(extras)
         val present = try {
             if (extras.getBoolean(EXTRA_REMOVE, false)) {
-                OwnerCanaries.remove(graph.customizations, graph.memory, RequestScans.owner, token)
+                OwnerCanaries.remove(graph.customizations, RequestScans.owner, token)
             } else {
-                OwnerCanaries.set(graph.customizations, graph.memory, RequestScans.owner, token, System.currentTimeMillis())
+                OwnerCanaries.set(graph.customizations, RequestScans.owner, token, System.currentTimeMillis())
             }
         } catch (e: OwnerCanaries.Clash) {
             throw HookError(e.message.orEmpty())
-        } catch (e: UnreadableSettingException) {
-            throw HookError(CustomizationHookAnswers.ROUTINES_UNREADABLE)
         }
         return "present=$present"
     }
 
-    // Spec 18.8 (plan 8F): every canary out by its shape; the owner's routines that cannot be read stay as they are, and
-    // the answer names them, so that the series never takes them for a clean end.
+    // Spec 18.8: every canary out by its shape, a canary routine that the conversion moved into the store too (plan 8F).
     private suspend fun clearCanaries(): String {
-        val removal = OwnerCanaries.clear(graph.customizations, graph.memory, RequestScans.owner)
-        return CustomizationHookAnswers.cleared(removal, if (removal.unreadable == null) ownersCanaries() else null)
+        val removed = OwnerCanaries.clear(graph.customizations, RequestScans.owner)
+        return CustomizationHookAnswers.cleared(removed, OwnerCanaries.tokensIn(graph.customizations).size)
     }
 
     private fun token(extras: Bundle): String =
         runCatching { OwnerCanaries.token(extras.getString(EXTRA_TEXT)) }.getOrElse { throw HookError("add --es text with a token: kestrelowner and 16 hexadecimal digits") }
 
-    // How many canaries of any token the owner's store and routines hold, by their shape.
-    private suspend fun ownersCanaries(): Int = OwnerCanaries.tokensIn(graph.customizations, graph.memory).size
-
-    // Whether a request matches a routine of the owner's memory, or with --es session of the session's, as a round's start
-    // would match it (spec 22.9.1): the session's rounds must never match the owner's routines. The aliases are the
-    // context's store's (plan 8E), read only.
+    // Whether a request matches an approved routine of the owner's store, or with --es session of the session's, as a
+    // round's start would match it (spec 22.9.1): the session's rounds must never match the owner's routines.
     private suspend fun routineMatch(extras: Bundle): String {
         val text = extras.getString(EXTRA_TEXT)?.takeIf { it.isNotBlank() } ?: throw HookError("add --es text with the request")
-        val space = if (extras.containsKey(EXTRA_SESSION)) space(session(extras)) else null
-        val memory = space?.memory ?: graph.memory
-        val store = space?.store ?: graph.customizations
-        val aliases = MemoryKeys.byKey(store.memory()).values.filterIsInstance<MemoryEntry.Alias>().map { it.key }.toSet()
-        return "match=${if (RoutineMatcher.match(text, memory.routines(), aliases, emptySet()) != null) "yes" else "no"}"
+        val store = if (extras.containsKey(EXTRA_SESSION)) space(session(extras)).store else graph.customizations
+        return CustomizationHookAnswers.routineMatch(text, store)
     }
-
     private fun scan(): String {
         val (requests, hits) = RequestScans.counts()
         val (ownerRequests, ownerHits) = RequestScans.ownerCounts()
@@ -388,7 +371,7 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
         private const val EXTRA_LEARNING = "learning"
         private val SESSION_FOLDER = Regex("Documents/KestrelEval/[0-9a-f]{32}")
 
-        private val SETTINGS_KEYS = listOf(SettingKeys.SAFETY, SettingKeys.AGENT_FREE_APPS, SettingKeys.ADVANCED)
+        private val SETTINGS_KEYS = listOf(SettingKeys.SAFETY, SettingKeys.AGENT_FREE_APPS, SettingKeys.ADVANCED, SettingKeys.SCREENSHOT_APPROVALS)
     }
 }
 

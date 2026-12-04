@@ -29,6 +29,7 @@ import dev.kestrel.agent.port.IntentSpec
 import dev.kestrel.agent.port.ScreenAction
 import dev.kestrel.agent.port.TaskLog
 import dev.kestrel.agent.testing.FakeApps
+import dev.kestrel.agent.testing.FakeGuidance
 import dev.kestrel.agent.testing.ScreenBuilder
 import dev.kestrel.agent.testing.ScriptedModel.Companion.call
 import dev.kestrel.agent.tools.Tools
@@ -675,9 +676,9 @@ class AgentGoalTest {
     @Test
     fun aResumedGoalReplaysNoRoutineAndKeepsItsDoneItems() = runTest {
         val routine = Routine(name = "Mila", phrasings = listOf("reply to mila"), slots = emptyList(), steps = emptyList())
-        val fresh = Harness(Screens.chats(), listOf(fail())).apply { memory.routines += routine }
+        val fresh = Harness(Screens.chats(), listOf(fail())).apply { guidance.routines += FakeGuidance.pinned(routine) }
         val resumed = Harness(Screens.chats(), listOf(checklist(item("Open Viber", "done", "id" to "c1"), item("Reply", "doing")), fail()))
-        resumed.memory.routines += routine
+        resumed.guidance.routines += FakeGuidance.pinned(routine)
         val started = Checklist(listOf(ChecklistItem("c1", "Open Viber", ItemState.DONE, step = 2)))
 
         assertEquals(EndReason.FINISHED, fresh.run("Reply to Mila").end)

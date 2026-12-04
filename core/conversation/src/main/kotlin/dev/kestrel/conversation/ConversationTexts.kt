@@ -52,7 +52,7 @@ object ConversationTexts {
     const val GONE = "That conversation is no longer kept."
     const val REBUILDING_PAST = "I'm still rebuilding the index of your past conversations and can't search them yet."
     const val PAST_UNAVAILABLE = "I can't read your past conversations right now. I'll try again later."
-    const val DELETE_HISTORY_QUESTION = "Delete the activity log, the network log and past conversations?"
+    const val DELETE_HISTORY_QUESTION = "Delete the activity log, the network log, the past conversations and the names of contacts that recent tasks found?"
     const val SAY_YES_OR_NO = "Say yes or no."
     const val HISTORY_DELETED = "I deleted the history."
     const val HISTORY_NOT_DELETED = "I couldn't delete the history."

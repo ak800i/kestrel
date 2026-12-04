@@ -11,7 +11,6 @@ import dev.kestrel.agent.guidance.PinnedRoutine
 import dev.kestrel.agent.guidance.PinnedSkill
 import dev.kestrel.agent.guidance.RoutineWrites
 import dev.kestrel.agent.guidance.SkillLink
-import dev.kestrel.agent.memory.Routine
 import dev.kestrel.customization.format.InstructionsFormat
 import dev.kestrel.customization.format.InstructionsRead
 import dev.kestrel.customization.format.RoutineRead
@@ -20,7 +19,6 @@ import dev.kestrel.customization.format.TextFile
 import dev.kestrel.customization.format.TextRead
 import dev.kestrel.customization.memory.MemoryWriter
 import dev.kestrel.customization.routes.SuggestionDesk
-import dev.kestrel.customization.skills.SkillOperations
 import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.customization.store.ItemRead
 import dev.kestrel.customization.store.Revision
@@ -76,22 +74,11 @@ class StoreGuidance(
         PinnedRoutine(path, revision.id, used.routine)
     }
 
-    override val routineWrites: RoutineWrites = StoreRoutineWrites(store.skills)
+    override val routineWrites: RoutineWrites = store.skills.routineWrites
 
     // A linked [file] of a skill at [path] in the pin's [revision], when the model may read it.
     private fun link(file: String, path: String, revision: Revision): SkillLink? =
         SkillLink(file, path, revision.id).takeIf { (ItemRead.of(path, revision.content) as? ItemRead.SkillFile)?.loadable == true }
 
     override fun toString(): String = "StoreGuidance($pin)"
-
-    // The store's routines as the agent's port (plan 8F).
-    private class StoreRoutineWrites(private val skills: SkillOperations) : RoutineWrites {
-        override suspend fun approved(): List<Routine> = skills.approvedRoutines()
-
-        override suspend fun save(routine: Routine): String = skills.saveRoutine(routine)
-
-        override suspend fun countSignature(signature: String): Int = skills.countSignature(signature)
-
-        override fun toString(): String = "StoreRoutineWrites"
-    }
 }
