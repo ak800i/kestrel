@@ -2,11 +2,15 @@ package dev.kestrel.build
 
 import com.android.build.api.dsl.ApplicationExtension
 import dev.kestrel.build.audit.AuditPlugin
+import dev.kestrel.build.lint.KtlintPlugin
 import org.gradle.api.Plugin
 import org.gradle.api.Project
 import org.gradle.kotlin.dsl.configure
 
-/** For `:app`. It also applies the privacy audit, and it signs the release build when the environment names a key. */
+/**
+ * For `:app`. It also applies the privacy audit and the Kotlin linter, and it signs the release build when the
+ * environment names a key.
+ */
 class AndroidApplicationConventionPlugin : Plugin<Project> {
     override fun apply(target: Project) {
         target.applyKestrelApplicationDefaults()
@@ -15,7 +19,7 @@ class AndroidApplicationConventionPlugin : Plugin<Project> {
     }
 }
 
-/** Shared by `:app` and `:testapp`. Only `:app` is audited, because `:testapp` is never shipped. */
+/** Shared by `:app` and `:testapp`. Only `:app` is audited, because `:testapp` is never shipped; both are linted. */
 internal fun Project.applyKestrelApplicationDefaults() {
     pluginManager.apply("com.android.application")
     extensions.configure<ApplicationExtension> {
@@ -26,6 +30,7 @@ internal fun Project.applyKestrelApplicationDefaults() {
     }
     checkBuildsDeviceTests()
     syncInstallsAtDeviceTestStart()
+    pluginManager.apply(KtlintPlugin::class.java)
 }
 
 /**

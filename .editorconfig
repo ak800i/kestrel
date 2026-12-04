@@ -1,0 +1,20 @@
+# Kestrel's Kotlin style, which ktlint checks in the gate (docs/building.md, "The Kotlin linter", gives the reason for
+# each setting below). IntelliJ IDEA and Android Studio read the same file.
+root = true
+
+[*.{kt,kts}]
+ktlint_code_style = intellij_idea
+indent_style = space
+indent_size = 4
+insert_final_newline = true
+max_line_length = off
+ij_kotlin_imports_layout = *,java.**,javax.**,kotlin.**,^
+ij_kotlin_allow_trailing_comma = true
+ij_kotlin_allow_trailing_comma_on_call_site = true
+ij_kotlin_line_break_after_multiline_when_entry = false
+ktlint_function_naming_ignore_when_annotated_with = Composable
+ktlint_standard_annotation = disabled
+ktlint_standard_argument-list-wrapping = disabled
+ktlint_standard_class-signature = disabled
+ktlint_standard_function-signature = disabled
+ktlint_standard_statement-wrapping = disabled
