@@ -8,6 +8,8 @@ import dev.kestrel.agent.guidance.GuidanceScope
 import dev.kestrel.agent.guidance.GuidanceText
 import dev.kestrel.agent.guidance.InstructionFile
 import dev.kestrel.agent.guidance.MemoryKeys
+import dev.kestrel.agent.guidance.PinnedSkill
+import dev.kestrel.agent.guidance.SkillLink
 import dev.kestrel.agent.guidance.TaskScope
 import dev.kestrel.agent.observe.ScreenText
 import dev.kestrel.agent.port.LauncherApp
@@ -29,18 +31,31 @@ import dev.kestrel.safety.Redactor
  * the scoped guidance of the run's start ([atStart]): the apps that the request names among the [launcher]'s, the app in
  * front, the kinds that the allowance holds and the contacts that the request names, each matched as the memory's keys and
  * the contact matcher match (`MemoryKeys.names`). Later points add only what is new to the run ([afterStep], [steered], and
- * the gate before a kind's first call, [beforeCall]), each within a point's budget and what is left of the run's; the
- * index's files load through `skill` ([search], [load]).
+ * the gate before a kind's first call, [beforeCall]), each within a point's budget and what is left of the run's.
+ *
+ * The command's pinned [skills] (spec 22.6; plan 8F) join the index and load through `skill` with the instructions files
+ * ([indexed], [named], [search], [load], [loadFile]): a skill under its header with its version and the line of its
+ * linked files, and a linked file under its own header, each one bounded text ([GuidanceText.skillText]). A skill with
+ * `disable-model-invocation` is in no index and no search, and loads only in a command that the owner [started] with its
+ * `/` ([mayLoad]); that skill enters the context at the run's start as a load ([started]).
  */
 internal class RunGuidance(
     private val files: List<InstructionFile>,
+    private val skills: List<PinnedSkill>,
     private val budgets: GuidanceBudgets,
     private val redactor: Redactor,
     private val launcher: List<LauncherApp>,
+    started: String?,
 ) {
     /** A part of the run's messages that the guidance made: its text, redacted once, and the files that it holds. */
     class Part(val text: Redacted, val references: List<GuidanceReference>) {
         override fun toString(): String = "Part(text=${text.text.length}, references=${references.size})"
+
+        companion object {
+            /** [parts] as one part, their texts apart by a blank line, in their order; null when there are none. */
+            fun joined(parts: List<Part>): Part? = parts.takeIf { it.isNotEmpty() }
+                ?.let { Part(Redacted.kestrel(it.joinToString("\n\n") { part -> part.text.text }), it.flatMap(Part::references)) }
+        }
     }
 
     /** A search's [text], redacted once, which shows [count] matches. */
@@ -48,10 +63,48 @@ internal class RunGuidance(
         override fun toString(): String = "Found(text=${text.text.length}, count=$count)"
     }
 
-    /** A loaded file: its [name] as the index shows it and its [text], both redacted once by the run's redactor. */
-    class Loaded(val name: String, val text: Redacted) {
-        override fun toString(): String = "Loaded(name=${name.length}, text=${text.text.length})"
+    /**
+     * A loaded text: its [name] as the index shows it, the [file] of a skill as the result line shows it, and its [text],
+     * each redacted once by the run's redactor.
+     */
+    class Loaded(val name: String, val file: String?, val text: Redacted) {
+        override fun toString(): String = "Loaded(name=${name.length}, file=${file?.length}, text=${text.text.length})"
     }
+
+    /** A text that the index lists and `skill` loads by its name (spec 22.6.2): an instructions file or a skill. */
+    sealed interface Named {
+        val name: String
+        val description: String?
+
+        /** Its path in the store, by which the run knows what it loaded. */
+        val path: String
+
+        class Instructions(val file: InstructionFile) : Named {
+            override val name: String get() = file.name
+            override val description: String? get() = file.description
+            override val path: String get() = file.path
+
+            override fun toString(): String = "Instructions($file)"
+        }
+
+        class Skill(val skill: PinnedSkill) : Named {
+            override val name: String get() = skill.name
+            override val description: String get() = skill.description
+            override val path: String get() = skill.path
+
+            override fun toString(): String = "Skill($skill)"
+        }
+    }
+
+    // The skill that the owner started with its `/` (spec 22.6.3), when the pin holds it usable and user-invocable.
+    private val startedSkill: PinnedSkill? = started?.let { name -> skills.firstOrNull { it.name == name && it.userInvocable } }
+
+    // Whether the started skill entered the context ([started]).
+    private var startedIn = false
+
+    /** The tokens of the started skill in the context, which count in the run's budget of loaded texts (spec 22.6.3). */
+    var startedTokens: Int = 0
+        private set
 
     // A file as it enters: its text, redacted once by the run's redactor.
     private class Entering(val file: InstructionFile, val text: Redacted)
@@ -150,22 +203,38 @@ internal class RunGuidance(
         return arriving { scope -> scope is GuidanceScope.Task && scope.scope == kind }
     }
 
-    /** The index's files (spec 22.6.2): those that load on demand and the always-on files that the standing block left out. */
-    fun indexed(): List<InstructionFile> = files.filter { it.applies == Applies.OnDemand && it.kind == GuidanceKind.INSTRUCTIONS } + leftOutAlways
+    /**
+     * The index's texts (spec 22.6.2): the skills that the model may start, the instructions files that load on demand and
+     * the always-on files that the standing block left out.
+     */
+    fun indexed(): List<Named> =
+        skills.filter { it.modelInvocable }.map(Named::Skill) +
+            (files.filter { it.applies == Applies.OnDemand && it.kind == GuidanceKind.INSTRUCTIONS } + leftOutAlways).map(Named::Instructions)
 
     /**
-     * The pinned instructions file of [name], its letter case, diacritics and script folded as the matcher folds them; null
-     * when none. A memory file is never loaded by `skill` (plan 8E): `memory recall` reads the memory.
+     * The pinned text of [name] (spec 22.6.2; plan 8F, change to the design 2): a skill by its exact name first, also one
+     * that the owner starts himself ([mayLoad] says whether it loads), then an instructions file, its letter case,
+     * diacritics and script folded as the matcher folds them; null when none. A memory file is never loaded by `skill`
+     * (plan 8E): `memory recall` reads the memory.
      */
-    fun named(name: String): InstructionFile? =
-        files.firstOrNull { it.kind == GuidanceKind.INSTRUCTIONS && Normalizer.normalize(it.name) == Normalizer.normalize(name) }
+    fun named(name: String): Named? = skills.firstOrNull { it.name == name }?.let(Named::Skill)
+        ?: files.firstOrNull { it.kind == GuidanceKind.INSTRUCTIONS && Normalizer.normalize(it.name) == Normalizer.normalize(name) }?.let(Named::Instructions)
 
     /**
-     * Whether [file] is in the request (spec 22.6.2): it entered by the standing block, the context or a message that every
-     * request holds, or at a later step that [holds] says is still in the request; a file that skill loaded is not counted.
+     * Whether `skill` may load [skill] and its files (spec 22.6.3): a skill with `disable-model-invocation` only in a
+     * command that the owner started with its `/`.
      */
-    fun inContext(file: InstructionFile, holds: (Int) -> Boolean): Boolean =
-        file.path in entered && file !in loaded && arrivedAt[file.path]?.let(holds) != false
+    fun mayLoad(skill: PinnedSkill): Boolean = skill.modelInvocable || skill === startedSkill
+
+    /**
+     * Whether [named] is in the request (spec 22.6.2): a file that entered by the standing block, the context or a message
+     * that every request holds, or at a later step that [holds] says is still in the request, but not a file that skill
+     * loaded; or the skill that the owner started, which the context holds.
+     */
+    fun inContext(named: Named, holds: (Int) -> Boolean): Boolean = when (named) {
+        is Named.Instructions -> named.path in entered && named.path !in loaded && arrivedAt[named.path]?.let(holds) != false
+        is Named.Skill -> startedIn && named.skill === startedSkill
+    }
 
     /**
      * [part] arrived in the result of [step], which a local model's budget may leave out; null when it arrived in a message
@@ -175,31 +244,57 @@ internal class RunGuidance(
         if (step != null) part.references.forEach { arrivedAt[it.path] = step }
     }
 
-    /** The tokens of [file] as [load] would bring it now, measured by a trial, so that a load that does not fit changes nothing. */
-    fun loadTokens(file: InstructionFile): Int = GuidanceText.tokens(trial { loading(file, it).text })
+    /** The tokens of [named] as [load] would bring it now, measured by a trial, so that a load that does not fit changes nothing. */
+    fun loadTokens(named: Named): Int = GuidanceText.tokens(trial { loading(named, it).text })
 
     /**
-     * [file] as `skill` loads it (spec 22.6.2): under its header, redacted once by the run's redactor, cut at the budget of
-     * a load with [GuidanceText.CUT_LINE], and its name as the index shows it. The file counts as entered from now on, so
-     * that no scope adds it again.
+     * [named] as `skill` loads it (spec 22.6.2): under its header, redacted once by the run's redactor, cut at the budget of
+     * a load with [GuidanceText.CUT_LINE], a skill with the line of its linked files, and its name as the index shows it.
+     * An instructions file counts as entered from now on, so that no scope adds it again.
      */
-    fun load(file: InstructionFile): Loaded {
-        entered += file.path
-        loaded += file
-        return Loaded(shownName(file, redactor), loading(file, redactor))
+    fun load(named: Named): Loaded {
+        if (named is Named.Instructions) {
+            entered += named.path
+            loaded += named.path
+        }
+        return Loaded(shownName(named.name, redactor), null, loading(named, redactor))
+    }
+
+    /** The tokens of [link]'s [text] as [loadFile] would bring it now, measured by a trial. */
+    fun fileTokens(link: SkillLink, text: String): Int = GuidanceText.tokens(trial { fileLoading(link, text, it).text })
+
+    /**
+     * The [text] of [skill]'s linked file [link] as `skill` loads it (spec 22.6.2): under its header, redacted once by the
+     * run's redactor and cut at the budget of a file, with the skill's name and the file as the result line shows them.
+     */
+    fun loadFile(skill: PinnedSkill, link: SkillLink, text: String): Loaded =
+        Loaded(shownName(skill.name, redactor), shownName(link.file, redactor), fileLoading(link, text, redactor))
+
+    /**
+     * The skill that the owner started with its `/` (spec 22.6.3; plan 8F), as a load at the run's start: under its header
+     * with the line of its linked files, redacted once by the run's redactor, counted in the run's budget of loaded texts
+     * ([startedTokens]); null when the pin holds no such skill that he may start.
+     */
+    fun started(): Part? {
+        val skill = startedSkill ?: return null
+        val text = loading(Named.Skill(skill), redactor)
+        startedIn = true
+        startedTokens = GuidanceText.tokens(text.text)
+        return Part(text, listOf(GuidanceReference(skill.path, skill.revision)))
     }
 
     /**
-     * The index's files whose name or description hold at least half of [query]'s words (spec 22.6.2), folded as the
+     * The index's texts whose name or description hold at least half of [query]'s words (spec 22.6.2), folded as the
      * matcher folds them, best first, at most 10 within the search's budget, each as the index shows it ([entry]); null when
-     * none match. Each number of matches is measured by a trial; only the matches shown are redacted by the run's redactor.
+     * none match. A skill with `disable-model-invocation` is in no index, so no search finds it. Each number of matches is
+     * measured by a trial; only the matches shown are redacted by the run's redactor.
      */
     fun search(query: String): Found? {
         val words = Normalizer.words(query).toSet()
         if (words.isEmpty()) return null
-        val matches = indexed().map { file -> file to (Normalizer.words(file.name + " " + file.description.orEmpty()).toSet() intersect words).size }
+        val matches = indexed().map { named -> named to (Normalizer.words(named.name + " " + named.description.orEmpty()).toSet() intersect words).size }
             .filter { (_, hits) -> hits > 0 && hits * 2 >= words.size }
-            .sortedWith(compareByDescending<Pair<InstructionFile, Int>> { it.second }.thenBy { it.first.name })
+            .sortedWith(compareByDescending<Pair<Named, Int>> { it.second }.thenBy { it.first.name })
             .take(MAX_MATCHES)
             .map { it.first }
         fun text(shown: Int, with: Redactor) = (listOf(GuidanceText.INDEX_HEADER) + matches.take(shown).map { entry(it, full = true, with) }).joinToString("\n")
@@ -213,8 +308,9 @@ internal class RunGuidance(
     // The step in whose result each file that arrived at a later point entered.
     private val arrivedAt = mutableMapOf<String, Int>()
 
-    // The files that skill loaded, which a later point never adds again but which skill may load again once left out.
-    private val loaded = mutableSetOf<InstructionFile>()
+    // The paths of the instructions files that skill loaded, which a later point never adds again but which skill may load
+    // again once left out.
+    private val loaded = mutableSetOf<String>()
 
     // The guidance tokens that arrived during the run (spec 22.5.1: 3,000 in a run).
     private var arrived = 0
@@ -226,26 +322,18 @@ internal class RunGuidance(
         return part
     }
 
-    // [file] as a load brings it with [with]: redacted whole as it enters, then cut at the load's budget, so that no part
-    // of a secret across the cut is left readable. A cut of the redacted text is Kestrel's own text.
-    private fun loading(file: InstructionFile, with: Redactor): Redacted {
-        val entering = GuidanceText.entering(file.path, file.text, with, file.kind)
-        val whole = entering.text
-        if (GuidanceText.tokens(whole) <= budgets.skill) return entering
-        var low = 0
-        var high = whole.length
-        while (low < high) {
-            val mid = (low + high + 1) / 2
-            if (GuidanceText.tokens(cut(whole, mid)) <= budgets.skill) low = mid else high = mid - 1
+    // [named] as a load brings it with [with] (spec 22.6.2): an instructions file under its header, a skill under its own
+    // with its version and the line of its linked files, as one bounded text within the budget of a skill.
+    private fun loading(named: Named, with: Redactor): Redacted = when (named) {
+        is Named.Instructions -> GuidanceText.skillText(GuidanceText.header(named.path, named.file.kind), named.file.text, emptyList(), budgets.skill, with)
+        is Named.Skill -> named.skill.let { skill ->
+            GuidanceText.skillText(GuidanceText.skillHeader(skill.name, skill.version, skill.path), skill.body, skill.links.map(SkillLink::file), budgets.skill, with)
         }
-        return Redacted.kestrel(cut(whole, low))
     }
 
-    // [text]'s first [length] characters, never inside a surrogate pair, and the line that says that it was cut.
-    private fun cut(text: String, length: Int): String {
-        val end = if (length > 0 && length < text.length && text[length - 1].isHighSurrogate()) length - 1 else length
-        return text.substring(0, end).trimEnd() + "\n" + GuidanceText.CUT_LINE
-    }
+    // A skill's linked file [link] with its [text] as a load brings it with [with], within the budget of a file.
+    private fun fileLoading(link: SkillLink, text: String, with: Redactor): Redacted =
+        GuidanceText.skillText(GuidanceText.skillFileHeader(link.path), text, emptyList(), budgets.file, with)
 
     // The scoped files that have not entered and that [matches] in one of their scopes, in the store's order.
     private fun scoped(matches: (GuidanceScope) -> Boolean): List<InstructionFile> = files.filter { file ->
@@ -287,7 +375,7 @@ internal class RunGuidance(
     // name starts a line of its own; null when there are neither.
     private fun joined(kept: List<Entering>, left: List<InstructionFile>): String? {
         val texts = kept.joinToString("\n\n") { it.text.text }
-        val lines = left.groupBy { it.kind }.toSortedMap().map { (kind, files) -> leftOut(kind, files.map { shownName(it, redactor) }) }
+        val lines = left.groupBy { it.kind }.toSortedMap().map { (kind, files) -> leftOut(kind, files.map { shownName(it.name, redactor) }) }
         return (listOf(texts) + lines).filter { it.isNotEmpty() }.joinToString("\n").takeIf { it.isNotEmpty() }
     }
 
@@ -299,8 +387,8 @@ internal class RunGuidance(
     }
 
     /**
-     * The index (spec 22.6.2): the files that load on demand and the always-on files that the standing block left out,
-     * sorted by name, each `- <name>: <description>` ([entry]), within the index's budget: past it, the last entries show
+     * The index (spec 22.6.2): the skills that the model may start, the files that load on demand and the always-on files
+     * that the standing block left out, sorted by name (case folded, then exact), each `- <name>: <description>` ([entry]), within the index's budget: past it, the last entries show
      * their names only, and past that one line counts the rest. Each layout is measured by a trial; only the one shown is
      * redacted by the run's redactor.
      */
@@ -309,7 +397,7 @@ internal class RunGuidance(
         if (entries.isEmpty()) return null
         // The first [full] entries in full, the rest of the first [shown] by name, and a line that counts the others.
         fun text(full: Int, shown: Int, with: Redactor): String {
-            val lines = entries.take(shown).mapIndexed { at, file -> entry(file, at < full, with) } +
+            val lines = entries.take(shown).mapIndexed { at, named -> entry(named, at < full, with) } +
                 listOfNotNull("${entries.size - shown} more; use skill with a query to find them.".takeIf { shown < entries.size })
             return (listOf(GuidanceText.INDEX_HEADER) + lines).joinToString("\n")
         }
@@ -321,21 +409,21 @@ internal class RunGuidance(
 
     // An entry of the index, `- <name>: <description>` when [full], else `- <name>`, on one line. The description is
     // redacted whole and then cut at 300 characters, so that no part of a secret across the cut is left readable.
-    private fun entry(file: InstructionFile, full: Boolean, with: Redactor): String {
-        val name = "- " + shownName(file, with)
+    private fun entry(named: Named, full: Boolean, with: Redactor): String {
+        val name = "- " + shownName(named.name, with)
         if (!full) return name
-        val description = file.description?.let { ScreenText.cut(with.redact(oneLine(it)), GuidanceText.DESCRIPTION_LIMIT) } ?: GuidanceText.LEFT_OUT_DESCRIPTION
+        val description = named.description?.let { ScreenText.cut(with.redact(oneLine(it)), GuidanceText.DESCRIPTION_LIMIT) } ?: GuidanceText.LEFT_OUT_DESCRIPTION
         return "$name: $description"
     }
 
-    // A file's name as the index, a search and a load's line show it: on one line, redacted by [with].
-    private fun shownName(file: InstructionFile, with: Redactor): String = with.redact(oneLine(file.name))
+    // A name or a file as the index, a search and a load's line show it: on one line, redacted by [with].
+    private fun shownName(name: String, with: Redactor): String = with.redact(oneLine(name))
 
     // [text] with each line break of the one line rule ([Normalizer.lines]) as a space, so that an entry of the index, a
     // search's or a name stays one line.
     private fun oneLine(text: String): String = Normalizer.lines(text).joinToString(" ")
 
-    override fun toString(): String = "RunGuidance(files=${files.size}, entered=${entered.size})"
+    override fun toString(): String = "RunGuidance(files=${files.size}, skills=${skills.size}, entered=${entered.size}, started=$startedIn)"
 
     private companion object {
         const val MAX_MATCHES = 10

@@ -66,7 +66,7 @@ class SkillToolTest {
         harness.run("Book a trip")
 
         val (found, none) = harness.results().take(2)
-        assertEquals("Result (step 1): found 1 instructions file for the query.\n" + GuidanceText.INDEX_HEADER + "\n- travel: How the owner books trips.", found.line + "\n" + found.body)
+        assertEquals("Result (step 1): found 1 match for the query.\n" + GuidanceText.INDEX_HEADER + "\n- travel: How the owner books trips.", found.line + "\n" + found.body)
         assertEquals("Result (step 2): found nothing for the query.", none.line)
     }
 
@@ -79,7 +79,7 @@ class SkillToolTest {
         val unshown = FakeGuidance.file("beta cards", Applies.OnDemand, "Pay.\n", description = "Pay with 5555 5555 5555 4444. " + "y".repeat(250))
         val loaded = FakeGuidance.file("gamma", Applies.OnDemand, "Pay with 4000 0566 5566 5556.\n")
         val vault = Vault()
-        val guidance = RunGuidance(listOf(cut, unshown, loaded), GuidanceBudgets.DEFAULT.copy(search = 150), Redactor(vault), emptyList<LauncherApp>())
+        val guidance = RunGuidance(listOf(cut, unshown, loaded), emptyList(), GuidanceBudgets.DEFAULT.copy(search = 150), Redactor(vault), emptyList<LauncherApp>(), null)
 
         val found = guidance.search("cards")!!.text.text
 
@@ -87,9 +87,9 @@ class SkillToolTest {
         assertFalse(found.contains("beta"))
         assertFalse(found.contains("1111"))
         assertEquals(1, vault.values.size)
-        assertTrue(guidance.loadTokens(loaded) > 0)
+        assertTrue(guidance.loadTokens(RunGuidance.Named.Instructions(loaded)) > 0)
         assertEquals(1, vault.values.size)
-        assertFalse(guidance.load(loaded).text.text.contains("5556"))
+        assertFalse(guidance.load(RunGuidance.Named.Instructions(loaded)).text.text.contains("5556"))
         assertEquals(2, vault.values.size)
     }
 
@@ -98,7 +98,7 @@ class SkillToolTest {
     @Test
     fun aSearchCountsItsMatchesAndShowsEachOnOneLine() {
         val notes = FakeGuidance.file("notes", Applies.OnDemand, "Notes.\n", description = "Trips by train.\nTrips by plane.\r\nAnd by bus.")
-        val guidance = RunGuidance(listOf(notes, travel), GuidanceBudgets.DEFAULT, Redactor(Vault()), emptyList<LauncherApp>())
+        val guidance = RunGuidance(listOf(notes, travel), emptyList(), GuidanceBudgets.DEFAULT, Redactor(Vault()), emptyList<LauncherApp>(), null)
 
         val found = guidance.search("trips")!!
 
@@ -146,7 +146,7 @@ class SkillToolTest {
 
         val lines = harness.results().take(2).map { it.line }
         assertEquals("Result (step 1): An instructions file has no other files to load.", lines[0])
-        assertEquals("Result (step 2): Kestrel has no instructions file with that name; use skill with a query to find one.", lines[1])
+        assertEquals("Result (step 2): Kestrel has no skill or instructions file with that name; use skill with a query to find one.", lines[1])
         assertFalse(harness.requestText(2).contains("Book with Ana."))
     }
 }

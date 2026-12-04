@@ -322,7 +322,8 @@ class MemoryTest {
         unread.guidance.fails = true
         assertEquals(EndReason.FAILED_BY_MODEL, unread.run("What is the gate code?").end)
         assertFalse(unread.lastRequestText().contains("\"blue\""))
-        assertEquals(List(2) { "guidance: java.lang.IllegalStateException" }, unread.log.texts(TaskLog.Kind.ERROR))
+        // Each read of the pin logs its failure: the memory, the instructions and the skills (plan 8F).
+        assertEquals(List(3) { "guidance: java.lang.IllegalStateException" }, unread.log.texts(TaskLog.Kind.ERROR))
 
         // A store that cannot count: no offer after a finish.
         val counted = Harness(

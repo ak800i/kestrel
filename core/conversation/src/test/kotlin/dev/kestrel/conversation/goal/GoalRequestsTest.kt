@@ -10,10 +10,12 @@ import dev.kestrel.agent.goal.ResumeCause
 import dev.kestrel.agent.goal.ResumeNote
 import dev.kestrel.agent.goal.Steer
 import dev.kestrel.agent.goal.SteerChannel
+import dev.kestrel.agent.goal.TraceEntry
 import dev.kestrel.agent.observe.Quoting
 import dev.kestrel.agent.port.ModelChoice
 import dev.kestrel.conversation.ConversationTexts
 import dev.kestrel.conversation.context.ContextBlock
+import dev.kestrel.conversation.context.RecordBuilder
 import dev.kestrel.conversation.model.AppUse
 import dev.kestrel.conversation.model.CommandRecord
 import dev.kestrel.conversation.model.ConversationId
@@ -24,6 +26,7 @@ import dev.kestrel.conversation.model.RecordLine
 import dev.kestrel.conversation.model.RecordRef
 import dev.kestrel.conversation.testing.ManualConversationClock
 import dev.kestrel.safety.Category
+import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -123,6 +126,23 @@ class GoalRequestsTest {
         assertEquals(listOf("Send Ana the photo", "Ana Jović", "and Mila too", "only the ones from 2025", "continue", "and the ones from Mila"), request.ownerHistory)
         assertEquals(setOf(Category.SENDING, Category.DELETING), request.carried)
         assertTrue(!request.conversation!!.text.contains("Archive my newsletters"))
+    }
+
+    // Spec 22.6.2 (plan 8F, change to the design 4): the record keeps each name that skill loaded once, in the order of
+    // its first load, also in its stored form, and gives them to a resumed round; a record stored by plan 8E has none.
+    @Test
+    fun theRecordKeepsEachLoadedNameOnceAndAResumedRoundGetsThem() {
+        val traced = listOf("photos", "travel", "photos").fold(CommandRecord(2, 0, InputChannel.TEXT, "Send my photos")) { record, name ->
+            RecordBuilder.traced(record, TraceEntry.Loaded(name), InputChannel.TEXT)
+        }
+        val stored = Json.decodeFromString(CommandRecord.serializer(), Json.encodeToString(CommandRecord.serializer(), traced))
+        val older = Json.decodeFromString(CommandRecord.serializer(), """{"number":2,"atWall":0,"channel":"TEXT","request":"Send my photos","secretTyped":true}""")
+
+        val request = GoalRequests.request(plan(stored, emptyList(), resume = ResumeCause.RESTART), "task-3-0a1b2c3d", emptySet(), ContextBlock.BUDGET, Quoting.OFF)
+
+        assertEquals(listOf("photos", "travel"), stored.loaded)
+        assertEquals(listOf("photos", "travel"), request.resume!!.loaded)
+        assertEquals(emptyList<String>(), older.loaded)
     }
 
     @Test

@@ -96,6 +96,71 @@ object GuidanceText {
     fun under(header: String, text: String): String =
         (listOf(header) + Normalizer.lines(text).dropLastWhile { it.isBlank() }.map { INDENT + it }).joinToString("\n")
 
+    /**
+     * The header of a skill's `SKILL.md` at [path] (spec 22.6.2; plan 8F), which names the skill and its [version] when it
+     * has one, on one line, and which the system prompt names.
+     */
+    fun skillHeader(name: String, version: String?, path: String): String =
+        "The owner's skill $name" + (version?.let { ", version " + Normalizer.lines(it).joinToString(" ") } ?: "") + " ($path):"
+
+    /** The header of a file at [path] that a skill's `SKILL.md` links to (spec 22.6.2; plan 8F), which the system prompt names. */
+    fun skillFileHeader(path: String): String = "The owner's skill file ($path):"
+
+    /**
+     * A loaded text of the owner's as one bounded text (spec 22.6.2; plan 8F, change to the design 19): [body] under
+     * [header], indented by the one rule ([under]), the line that says that it was cut ([CUT_LINE]) when the body did not
+     * fit, and the line of the files that it [links] to. Together they stay within [budget] tokens. The links' line takes at
+     * most a fifth of the budget, cut at whole paths and ended with "and N more" when some are left out; the body takes what
+     * is left. Each part is redacted once by [redactor], the run's, the body whole before it is cut, so that no part of a
+     * secret across the cut is left readable; the links' layout is chosen by a trial with a copy of its vault, so that the
+     * paths that the line leaves out never reach it.
+     */
+    fun skillText(header: String, body: String, links: List<String>, budget: Int, redactor: Redactor): Redacted {
+        val text = under(header, body)
+        val whole = redactor.redact(text)
+        val line = if (links.isEmpty()) null else redactor.redact(linksLine(links, shownLinks(links, budget / LINKS_SHARE, redactor)))
+        fun joined(body: String) = listOfNotNull(body, line).joinToString("\n")
+        if (tokens(joined(whole)) <= budget) return Redacted.kestrel(joined(whole))
+        var low = 0
+        var high = whole.length
+        while (low < high) {
+            val mid = (low + high + 1) / 2
+            if (tokens(joined(cut(whole, mid))) <= budget) low = mid else high = mid - 1
+        }
+        return Redacted.kestrel(joined(cut(whole, low)))
+    }
+
+    // How many of [links] the links' line shows within [budget]: all of them, else the most whole paths, each layout
+    // measured by a trial with a copy of [redactor]'s vault, so that a path that the line leaves out never reaches it. Below
+    // all of them, a line grows with each path that it shows, so the most that fit are found by halving.
+    private fun shownLinks(links: List<String>, budget: Int, redactor: Redactor): Int {
+        fun fits(count: Int) = tokens(Redactor(redactor.vault.copy()).redact(linksLine(links, count))) <= budget
+        if (fits(links.size)) return links.size
+        var low = 0
+        var high = links.size - 1
+        while (low < high) {
+            val mid = (low + high + 1) / 2
+            if (fits(mid)) low = mid else high = mid - 1
+        }
+        return low
+    }
+
+    // The line of a skill's [links], the first [count] of them by path and how many more there are.
+    private fun linksLine(links: List<String>, count: Int): String {
+        val left = links.size - count
+        val items = links.take(count) + listOfNotNull("and $left more".takeIf { left > 0 })
+        return "Files that this skill links to; load one with skill, its name and the file: ${items.joinToString(", ")}."
+    }
+
+    // [text]'s first [length] characters, never inside a surrogate pair, and the line that says that it was cut.
+    private fun cut(text: String, length: Int): String {
+        val end = if (length > 0 && length < text.length && text[length - 1].isHighSurrogate()) length - 1 else length
+        return text.substring(0, end).trimEnd() + "\n" + CUT_LINE
+    }
+
+    // The links' line takes at most this share of a skill's budget (plan 8F, change to the design 19).
+    private const val LINKS_SHARE = 5
+
     /** The header of a `memory` recall's matches (spec 22.5.5), which the system prompt's "The owner's memory" names. */
     const val RECALL_HEADER = "The owner's memory, the entries that match:"
 

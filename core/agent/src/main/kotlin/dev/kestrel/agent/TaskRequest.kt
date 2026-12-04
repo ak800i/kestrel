@@ -19,8 +19,9 @@ import dev.kestrel.safety.Category
  * without marks, which the evaluation's record reads as texts that the model read (spec 16.5); [ownerHistory] are the
  * owner's words of its earlier commands, answers and steering, which count as his own text (D8); [carried] is the
  * allowance of its earlier commands, of which only the categories of `TaskAllowance.CARRIES` count (D16); [checklist] and
- * [resume] are set when a goal resumes in a new run (design 7.6); and [limits] are one round's limits (D7). toString
- * prints only lengths and counts (D25).
+ * [resume] are set when a goal resumes in a new run (design 7.6); and [limits] are one round's limits (D7). [skill] names
+ * the skill that the owner started the command with by its `/` (spec 22.6.3; plan 8F), which every run of the command
+ * holds in its context when the pin holds it and he may start it. toString prints only lengths and counts (D25).
  */
 data class TaskRequest(
     val id: String,
@@ -33,11 +34,12 @@ data class TaskRequest(
     val resume: ResumeNote? = null,
     val limits: GoalLimits = GoalLimits(),
     val conversationQuoted: List<String> = emptyList(),
+    val skill: String? = null,
 ) {
     override fun toString(): String =
         "TaskRequest(idLength=${id.length}, textLength=${text.length}, knownNames=${knownNames.size}, " +
             "conversation=${conversation?.text?.length}, ownerHistory=${ownerHistory.size}, carried=${carried.sorted()}, " +
-            "checklist=$checklist, resume=$resume, limits=$limits, conversationQuoted=${conversationQuoted.size})"
+            "checklist=$checklist, resume=$resume, limits=$limits, conversationQuoted=${conversationQuoted.size}, skill=${skill?.length})"
 
     companion object {
         /** The first line of every [conversation] block, which the system prompt names (design 8.4 of sub-project 7). */

@@ -120,6 +120,14 @@ sealed interface TraceEntry {
 
     /** A round typed a vault value (plan 8E): the record keeps it for good, and no later round of the goal learns a route. */
     data object SecretTyped : TraceEntry
+
+    /**
+     * `skill` loaded the skill or instructions file of [name], or a file of that skill (spec 22.6.2; plan 8F), traced once
+     * in a run, in its record's form: the record keeps each name once, and a resumed run's task message names them.
+     */
+    data class Loaded(val name: String) : TraceEntry {
+        override fun toString(): String = "Loaded(${name.length} chars)"
+    }
 }
 
 /** The goal of a round that serves no goal, as "save that as" (plan 7D): no steering, and nothing kept or shown. */

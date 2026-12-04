@@ -48,6 +48,7 @@ object RecordBuilder {
         is TraceEntry.Did -> record.copy(ledger = record.ledger + cut(entry.line))
         is TraceEntry.Pinned -> record.copy(pin = entry.pin)
         TraceEntry.SecretTyped -> record.copy(secretTyped = true)
+        is TraceEntry.Loaded -> loaded(record, cut(entry.name))
     }
 
     /** [record] with one more line; the oldest go past [MAX_LINES]. */
@@ -77,6 +78,10 @@ object RecordBuilder {
 
     /** [record] whose goal or request ended with [end] and the final sentence [answer], in its spoken form. */
     fun ended(record: CommandRecord, end: EndReason, answer: String?): CommandRecord = record.copy(end = end, answer = answer?.let(::cut))
+
+    // A name that `skill` loaded (plan 8F), kept once, at its first load.
+    private fun loaded(record: CommandRecord, name: String): CommandRecord =
+        if (name in record.loaded) record else record.copy(loaded = record.loaded + name)
 
     // An app used again moves to the end, so that the apps are in the order of their last use (design 8.3).
     private fun used(record: CommandRecord, app: AppUse): CommandRecord =

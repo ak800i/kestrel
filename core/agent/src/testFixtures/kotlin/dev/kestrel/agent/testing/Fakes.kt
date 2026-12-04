@@ -556,6 +556,26 @@ class FakeGuidance(
         /** A file at `instructions/<name>.instructions.md` (or [path]) of revision `r-<name>` with [text]. */
         fun file(name: String, applies: Applies, text: String, description: String? = null, path: String? = null) =
             InstructionFile(path ?: "instructions/$name.instructions.md", "r-$name", name, description, applies, text)
+
+        /**
+         * A usable skill at `skills/<name>/SKILL.md` of revision `r-<name>` with [body] (plan 8F), linking to [links], each a
+         * file of the folder of revision `r-<name>/<file>`, whose texts a test puts into [skillTexts] by [linkRevision].
+         */
+        fun skill(
+            name: String,
+            description: String,
+            body: String,
+            version: String? = null,
+            modelInvocable: Boolean = true,
+            userInvocable: Boolean = true,
+            links: List<String> = emptyList(),
+        ) = PinnedSkill(
+            name, "skills/$name/SKILL.md", "r-$name", description, version, modelInvocable, userInvocable, body,
+            links.map { SkillLink(it, "skills/$name/$it", linkRevision(name, it)) },
+        )
+
+        /** The revision of [skill]'s linked [file] as [skill] makes it. */
+        fun linkRevision(skill: String, file: String) = "r-$skill/$file"
     }
 }
 

@@ -252,7 +252,7 @@ class GuidancePointsTest {
         val first = long("first", GuidanceScope.App("a.one"))
         val second = long("second", GuidanceScope.App("a.one"))
         val third = long("third", GuidanceScope.App("a.two"))
-        val guidance = RunGuidance(listOf(first, second, third), GuidanceBudgets.DEFAULT.copy(run = 1_100), Redactor(Vault()), emptyList<LauncherApp>())
+        val guidance = RunGuidance(listOf(first, second, third), emptyList(), GuidanceBudgets.DEFAULT.copy(run = 1_100), Redactor(Vault()), emptyList<LauncherApp>(), null)
 
         val one = guidance.afterStep("a.one", null)!!
         val two = guidance.afterStep("a.two", null)!!
@@ -271,7 +271,7 @@ class GuidancePointsTest {
         val first = long("first", GuidanceScope.App("org.telegram.messenger"))
         val second = long("second", GuidanceScope.App("org.telegram.messenger"))
         val viber = long("viber", GuidanceScope.App("com.viber.voip"))
-        val guidance = RunGuidance(listOf(first, second, viber), GuidanceBudgets.DEFAULT.copy(scoped = 800), Redactor(Vault()), FakeApps.DEFAULT)
+        val guidance = RunGuidance(listOf(first, second, viber), emptyList(), GuidanceBudgets.DEFAULT.copy(scoped = 800), Redactor(Vault()), FakeApps.DEFAULT, null)
 
         val start = guidance.atStart("Send it on Telegram", null, emptySet())!!
 
@@ -287,7 +287,7 @@ class GuidancePointsTest {
         val first = long("first", GuidanceScope.Task(TaskScope.SEND))
         val second = long("second", GuidanceScope.Task(TaskScope.SEND))
         val events = long("events", GuidanceScope.Task(TaskScope.CALENDAR))
-        val guidance = RunGuidance(listOf(first, second, events), GuidanceBudgets.DEFAULT.copy(scoped = 800), Redactor(Vault()), emptyList<LauncherApp>())
+        val guidance = RunGuidance(listOf(first, second, events), emptyList(), GuidanceBudgets.DEFAULT.copy(scoped = 800), Redactor(Vault()), emptyList<LauncherApp>(), null)
 
         val start = guidance.atStart("Read my chats", null, setOf(TaskScope.SEND))!!
 
@@ -303,11 +303,11 @@ class GuidancePointsTest {
     @Test
     fun anArrivalIsInTheContextOnlyWhileItsStepIsInTheRequest() {
         val file = FakeGuidance.file("first", Applies.Scoped(listOf(GuidanceScope.App("a.one"))), "Keep it short.")
-        val guidance = RunGuidance(listOf(file), GuidanceBudgets.DEFAULT, Redactor(Vault()), emptyList<LauncherApp>())
+        val guidance = RunGuidance(listOf(file), emptyList(), GuidanceBudgets.DEFAULT, Redactor(Vault()), emptyList<LauncherApp>(), null)
 
         guidance.arrived(guidance.afterStep("a.one", null)!!, step = 3)
 
-        assertTrue(guidance.inContext(file) { it == 3 })
-        assertFalse(guidance.inContext(file) { false })
+        assertTrue(guidance.inContext(RunGuidance.Named.Instructions(file)) { it == 3 })
+        assertFalse(guidance.inContext(RunGuidance.Named.Instructions(file)) { false })
     }
 }

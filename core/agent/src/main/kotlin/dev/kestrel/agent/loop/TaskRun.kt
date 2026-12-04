@@ -219,7 +219,10 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     private var names: Set<String> = emptySet()
     lateinit var conversation: Conversation
 
-    /** The owner's instructions in this run (spec 22.5; plan 8C), from the command's pin; set first, at the run's start. */
+    /**
+     * The owner's instructions and skills in this run (spec 22.5 and 22.6; plans 8C and 8F), from the command's pin and the
+     * skill that he started with its `/`; set first, at the run's start.
+     */
     lateinit var guidance: RunGuidance
 
     // Whether the gate before a tool kind holds calls: only the model's, from its first step on; a routine's replay before
@@ -283,7 +286,8 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         // Spec 22.5.5 (plan 8E): the command's pinned memory, its aliases and facts for the run and its notes and scoped files as guidance.
         memory.load(advisory("guidance", emptyList()) { ports.guidance.memory() }, launcher)
         val pinned = advisory("guidance", emptyList()) { ports.guidance.instructions() } + MemoryGuidance.files(memory.files)
-        guidance = RunGuidance(pinned, GuidanceBudgets.of(ports.model.model), redactor, launcher)
+        val pinnedSkills = advisory("guidance", emptyList()) { ports.guidance.skills() }
+        guidance = RunGuidance(pinned, pinnedSkills, GuidanceBudgets.of(ports.model.model), redactor, launcher, task.skill)
         val standing = guidance.standing()
         checklists.start(task.checklist)
         request = TaskText.request(task, redactor)
@@ -312,7 +316,10 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         // Spec 22.5.3: the app in front of the run's own first checked observation, after a routine's replay too.
         val front = ScreenTree.frontWindow(snapshot)?.packageName
         val scoped = guidance.atStart(task.text, front, safety.allowance.categories.mapNotNull(TaskScope::ofCategory).toSet())
-        val shared = TaskText.context(task, settings.safety.testMode, facts, redactor, standing?.text, scoped?.text)
+        // Spec 22.6.3 (plan 8F): the skill that the owner started with its `/` enters the context with the scoped guidance,
+        // as a load at the run's start.
+        val begun = RunGuidance.Part.joined(listOfNotNull(scoped, guidance.started()))
+        val shared = TaskText.context(task, settings.safety.testMode, facts, redactor, standing?.text, begun?.text)
         val message = TaskText.message(task, request, today(), safety.allowance, routineNote, quoting)
         // The records block's quoted texts and a resumed goal's are texts that the model reads, as a screen is.
         safety = safety.withRead(task.conversationQuoted)
@@ -332,7 +339,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         events.started(RunKind.AGENT, RunCause.of(task.resume, routineFailed = routineNote != null), model)
         events.input(
             shared?.parts.orEmpty() + InputPart(InputPartKind.TASK, message.text) + InputPart(InputPartKind.FIRST_OBSERVATION, observation.text),
-            standing?.references.orEmpty() + scoped?.references.orEmpty(),
+            standing?.references.orEmpty() + begun?.references.orEmpty(),
         )
     }
 

@@ -382,14 +382,14 @@ object Tools {
             ),
             listOf("query"),
         ),
-        // Spec 22.6.2 (plan 8C): the owner's instructions that load on demand; plan 8F adds skills.
+        // Spec 22.6.2 (plans 8C and 8F): the owner's instructions that load on demand, his skills and the files that they link to.
         tool(
             SKILL,
-            "Load the owner's instructions or a skill that the index lists, by its name, or search them with a query. Give a query, or a name, and with a name a file that the skill links to.",
+            "Load a skill or the owner's instructions that the index lists, by its name, or a file that a skill links to, by the skill's name and the file; or search them with a query. Give a query, or a name, and with a skill's name a file that it links to.",
             listOf(
                 "query" to string("Words to look for in the names and descriptions; at most $QUERY_LIMIT characters."),
-                "name" to string("The name of an instructions file or a skill, as the index or a search names it."),
-                "file" to string("A file of the skill, by its path in the skill's folder, as the skill links to it."),
+                "name" to string("The name of a skill or an instructions file, as the index or a search names it."),
+                "file" to string("A file that the skill links to, by its path in the skill's folder, as the skill's list of linked files names it."),
             ),
             emptyList(),
         ),

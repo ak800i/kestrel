@@ -12,6 +12,7 @@ import dev.kestrel.agent.observe.Quoting
 import dev.kestrel.agent.observe.WrittenBy
 import dev.kestrel.agent.transcript.InputPart
 import dev.kestrel.agent.transcript.InputPartKind
+import dev.kestrel.commands.text.Normalizer
 import dev.kestrel.safety.Redactor
 import dev.kestrel.safety.TaskAllowance
 
@@ -49,8 +50,9 @@ internal object TaskText {
      * The context of [task] (spec 22.5.1): the [standing] block first, the same for every command, so that the providers'
      * caches keep it beside the system prompt; then the test-mode note when [testMode] is on, the records block as it came
      * (each of its parts was redacted once, when it entered its run), and the [facts] that the command names, redacted here
-     * (plan 8E: an app's routes are lines of its instructions file, which the scoped guidance brings); and last the scoped
-     * [guidance] of the run's start. The standing block and the guidance were redacted as they entered (`RunGuidance`). Null
+     * (plan 8E: an app's routes are lines of its instructions file, which the scoped guidance brings); and last the
+     * [guidance] of the run's start: the scoped guidance and the skill that the owner started with its `/` (plan 8F). The
+     * standing block and the guidance were redacted as they entered (`RunGuidance`). Null
      * when there is none. It never names the owner's agent-free apps (review B M6 of sub-project 5).
      */
     fun context(task: TaskRequest, testMode: Boolean, facts: String?, redactor: Redactor, standing: Redacted?, guidance: Redacted?): RunContext? {
@@ -99,7 +101,14 @@ internal object TaskText {
             "You are continuing this goal after ${resume.after.words}.",
             checklist?.let { checklistLine(it, quoting) },
             doneLine(resume.done, quoting),
+            loadedLine(resume.loaded),
         ) + resume.steered.map { OwnerLines.added(it.channel, EARLIER_ROUND, it.text) } + "Look at the screen afresh; it may have changed."
+
+    // The skills and instructions files that the goal's earlier runs loaded (spec 22.6.2; plan 8F), by their names in their
+    // record's form, each on this one line, so that the model can load them again in a run that starts with nothing loaded.
+    private fun loadedLine(loaded: List<String>): String? = loaded.takeIf { it.isNotEmpty() }
+        ?.joinToString(", ") { Normalizer.lines(it).joinToString(" ") }
+        ?.let { "Earlier runs of this goal loaded with skill: $it. Load them again if the task needs them." }
 
     // Kestrel's notes of what it did, each quoted whole, because a cut note could name fewer recipients than it reached.
     private fun doneLine(done: List<String>, quoting: Quoting): String =

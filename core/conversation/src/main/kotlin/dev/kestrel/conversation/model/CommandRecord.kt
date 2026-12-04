@@ -14,7 +14,9 @@ import kotlinx.serialization.Serializable
  * once, when a newer command made this one an older record of the block (design 8.3). [pin] is the approved revisions
  * that the command pinned at its first round, with their context (spec 22.5.2; plan 8C), which every later round of it
  * reads. [secretTyped] is set, for good, once a round of the command's goal is about to type a vault value (plan 8E):
- * every later round of it, also one restored after Kestrel's process ended, learns no route. toString prints only counts.
+ * every later round of it, also one restored after Kestrel's process ended, learns no route. [loaded] names, each once and
+ * in the order of their first load, the skills and instructions files that the goal's runs loaded with `skill` (spec
+ * 22.6.2; plan 8F), which a resumed round's task message names. toString prints only counts.
  */
 @Serializable
 data class CommandRecord(
@@ -35,11 +37,12 @@ data class CommandRecord(
     val condensed: Boolean = false,
     val pin: GuidancePin? = null,
     val secretTyped: Boolean = false,
+    val loaded: List<String> = emptyList(),
 ) {
     override fun toString(): String =
         "CommandRecord(number=$number, channel=$channel, request=${request.length} chars, lines=${lines.size}, " +
             "answer=${answer?.length}, end=$end, data=${data.size}, apps=${apps.size}, ledger=${ledger.size}, " +
-            "checklist=$checklist, allowance=${allowance.sorted()}, dropped=$droppedLines/$droppedData, condensed=$condensed, pin=$pin, secretTyped=$secretTyped)"
+            "checklist=$checklist, allowance=${allowance.sorted()}, dropped=$droppedLines/$droppedData, condensed=$condensed, pin=$pin, secretTyped=$secretTyped, loaded=${loaded.size})"
 }
 
 /**

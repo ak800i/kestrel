@@ -14,7 +14,7 @@ import kotlinx.coroutines.CancellationException
 /**
  * What a run tells the goal around it (plan 7A; design 8.1 of sub-project 7), as it happens: the request, the dialogue
  * (through [TracingOwner]), each data tool's result, each app that a step acted in or opened whenever the run comes to it
- * from another app, and each new ledger line.
+ * from another app, each new ledger line, and the name of each skill or instructions file that `skill` loaded (plan 8F).
  * Every text is in its record's form, redacted once and with each vault value as its kind's words, so that no record holds
  * a placeholder (design 7.1), and without datamarking's marks ([quoting]): a later command marks the record by its own
  * setting, and the search and the transcript read it (design D13 of sub-project 6). A failure of the goal's store is
@@ -31,6 +31,9 @@ internal class RunTrace(
     // The app that the record names last, and how many of the ledger's lines it holds.
     private var lastApp: String? = null
     private var tracedLines = 0
+
+    // The names that the record learned as loaded in this run.
+    private val loadedNames = mutableSetOf<String>()
 
     /** Step [step] starts (design 10.5 of sub-project 7). */
     suspend fun stepStarted(step: Int) = guarded { goal.stepStarted(step) }
@@ -57,6 +60,14 @@ internal class RunTrace(
     /** A data tool's [result] of step [step] with its [items], as the model saw it, already redacted and quoted, without marks. */
     suspend fun data(tool: String, step: Int, result: Redacted, items: Int) =
         traced(TraceEntry.Data(tool, step, vault.spoken(quoting.unmarked(result.text)), items))
+
+    /**
+     * `skill` loaded the skill or instructions file of [name] (spec 22.6.2; plan 8F), or a file of that skill: the record
+     * learns the name once in a run, in its record's form, so that a resumed run's task message names it.
+     */
+    suspend fun loaded(name: String) {
+        if (loadedNames.add(name)) traced(TraceEntry.Loaded(recordText(name)))
+    }
 
     /**
      * An app that an executed step acted in or opened, traced each time that the run comes to it from another app, so that
