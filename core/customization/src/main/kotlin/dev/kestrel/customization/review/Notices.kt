@@ -1,8 +1,11 @@
 package dev.kestrel.customization.review
 
 import dev.kestrel.agent.OwnerLines
+import dev.kestrel.agent.memory.Routine
 import dev.kestrel.commands.text.Normalizer
 import dev.kestrel.customization.format.FrontMatterValues
+import dev.kestrel.customization.format.RoutineText
+import dev.kestrel.customization.format.SkillHead
 import dev.kestrel.customization.format.ValuesRead
 import dev.kestrel.customization.gate.GateResult
 
@@ -27,6 +30,29 @@ sealed interface Notice {
 
     /** Datamarking's marks (`ˆ`), which only Kestrel writes, in screen text. */
     data class Datamarks(val count: Int) : Notice
+
+    /** A skill's other files, by their paths in its folder (spec 22.3.4 and 22.6.1; plan 8F). toString prints only their count. */
+    data class SkillFiles(val files: List<String>) : Notice {
+        override fun toString(): String = "SkillFiles(${files.size})"
+    }
+
+    /** The tools that a skill's `allowed-tools` names, which Kestrel shows and ignores (D40; plan 8F). toString prints only their count. */
+    data class AllowedTools(val tools: List<String>) : Notice {
+        override fun toString(): String = "AllowedTools(${tools.size})"
+    }
+
+    /** A skill's version ([from], the approved one, null for none) changed to [to] (spec 22.6.5; plan 8F). toString prints only lengths. */
+    data class Version(val from: String?, val to: String?) : Notice {
+        override fun toString(): String = "Version(from=${from?.length}, to=${to?.length})"
+    }
+
+    /** A skill's folder holds scripts, which Kestrel keeps and never runs (D46; plan 8F). */
+    data object Scripts : Notice
+
+    /** A routine's steps in Kestrel's words ([RoutineText]; spec 22.6.4; plan 8F). toString prints only their count. */
+    data class RoutineSteps(val steps: List<String>) : Notice {
+        override fun toString(): String = "RoutineSteps(${steps.size})"
+    }
 }
 
 /**
@@ -35,10 +61,12 @@ sealed interface Notice {
  * pay, install and their Serbian forms), lines that start like Kestrel's owner lines, escapes in the front matter's values,
  * and datamarking's marks. It reads the text as the model reads it, without its hidden characters ([Normalizer.visible],
  * the one rule of what reaches a prompt), so that one hidden character hides nothing from it; only the datamarks, which
- * are hidden characters themselves, are counted in the text as written. Skills' files and `allowed-tools` (8F) and keys
- * that another memory file defines (8E) join it with their domains.
+ * are hidden characters themselves, are counted in the text as written. A skill's files, its `allowed-tools`, its version
+ * and its scripts ([skill]) and a routine's steps ([routine]) join it for those candidates (plan 8F), and keys that
+ * another memory file defines (8E) with their domain.
  */
 object Notices {
+    private const val SCRIPTS = "scripts/"
     private val LINK = Regex("""https?://\S+|\bwww\.\S+""", RegexOption.IGNORE_CASE)
     private val MAIL = Regex("""[^\s@"]+@[^\s@"]+\.[^\s@"]+""")
     private val DATE = Regex("""\b\d{4}-\d{1,2}-\d{1,2}\b|\b\d{1,2}[./-]\d{1,2}[./-]\d{2,4}\b""")
@@ -71,6 +99,22 @@ object Notices {
             text.count { it == Normalizer.DATAMARK }.takeIf { it > 0 }?.let(Notice::Datamarks),
         )
     }
+
+    /**
+     * What the review notices of a skill's `SKILL.md` candidate besides [of]'s (spec 22.3.4, 22.6.1 and 22.6.5; D40, D46;
+     * plan 8F): the folder's other [files] (paths in the folder), the tools that its `allowed-tools` names, which Kestrel
+     * ignores, a change of its version against the approved [base] (null for a new skill), and that its scripts are kept
+     * but never run; each only when it is there.
+     */
+    fun skill(head: SkillHead, base: SkillHead?, files: List<String>): List<Notice> = listOfNotNull(
+        files.takeIf { it.isNotEmpty() }?.let(Notice::SkillFiles),
+        head.allowedTools.takeIf { it.isNotEmpty() }?.let(Notice::AllowedTools),
+        base?.takeIf { it.version != head.version }?.let { Notice.Version(it.version, head.version) },
+        Notice.Scripts.takeIf { files.any { it.startsWith(SCRIPTS) } },
+    )
+
+    /** What the review shows above a `routine.json` candidate's JSON (spec 22.6.4; plan 8F): its steps in Kestrel's words. */
+    fun routine(routine: Routine): List<Notice> = listOf(Notice.RoutineSteps(RoutineText.steps(routine)))
 
     // The phone numbers of [text]: the digits of an e-mail address, a link or a date are none, and a run of digits counts
     // by how many it holds, so that a card number is none either.

@@ -124,4 +124,32 @@ class WriteGateTest {
         assertEquals(GateResult.Placeholder, WriteGate().check("memory/owner.md", "- $key = x\n".encodeToByteArray()))
         assertEquals(GateResult.Undecodable, WriteGate().check("memory/owner.md", "- k = \"${"z".repeat(1_100)}\\q\"\n".encodeToByteArray()))
     }
+
+    // Spec 22.3.3 (plan 8F): every string of routine.json, keys and values, is read decoded, and one that no reader can
+    // decode fails closed.
+    @Test
+    fun aRoutinesDecodedStringsAreGated() {
+        val card = "{\"format\": 1, \"name\": \"Card\", \"steps\": [{\"tool\": \"type_text\", \"text\": \"$ESCAPED_CARD\"}]}"
+        val token = "ghp_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789".map { "\\u%04x".format(it.code) }.joinToString("")
+
+        assertEquals(GateResult.Secret("CARD"), gate.check(routine, card.encodeToByteArray()))
+        assertEquals(GateResult.Placeholder, gate.check(routine, "{\"format\": 1, \"name\": \"\\u005BOTP_1]\"}".encodeToByteArray()))
+        assertEquals(GateResult.Secret("TOKEN"), gate.check(routine, "{\"format\": 1, \"$token\": 1}".encodeToByteArray()))
+        assertEquals(GateResult.Undecodable, gate.check(routine, "{\"format\": 1, \"name\": \"a\\q\"}".encodeToByteArray()))
+        assertEquals(GateResult.Passes, gate.check(routine, cleanRoutine.encodeToByteArray()))
+    }
+
+    // Plan 8F, "Changes to the design" 9: any JSON file of a skill folder is read decoded, as a plain copy's reader decodes it.
+    @Test
+    fun aSkillsOtherJsonFileIsReadDecoded() {
+        val data = "{\"cards\": [\"$ESCAPED_CARD\"]}".encodeToByteArray()
+
+        assertEquals(GateResult.Secret("CARD"), gate.check("skills/a/references/data.json", data))
+        assertEquals(GateResult.Undecodable, gate.check("skills/a/references/data.json", "{\"a\": ".encodeToByteArray()))
+    }
+
+    private val cleanRoutine = "{\n  \"format\": 1,\n  \"name\": \"Viber late\",\n  \"phrasings\": [\"tell {contact} late\"],\n" +
+        "  \"slots\": [{\"name\": \"contact\", \"type\": \"CONTACT\"}],\n  \"steps\": [\n    {\"tool\": \"back\"}\n  ],\n  \"created\": 1\n}\n"
+
+    private val routine = "skills/viber-late/routine.json"
 }

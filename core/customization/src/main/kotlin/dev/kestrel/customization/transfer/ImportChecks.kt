@@ -42,6 +42,12 @@ enum class LeftOutReason(val wire: String) {
     NOT_MEMORY("not-memory"),
     STORE_ONLY("store-only"),
 
+    /** A file directly in `skills/`, outside every skill folder (plan 8F). */
+    NOT_SKILL("not-skill"),
+
+    /** In a folder of `skills/` whose name is no skill's name (plan 8F). */
+    SKILL_NAME("skill-name"),
+
     /** A published copy of an item (spec 22.4.5), Kestrel's own file beside it in a folder, never an item of its own. */
     PUBLISHED_COPY("published-copy"),
 
@@ -142,6 +148,8 @@ object ImportChecks {
                 PathRefusal.STORE_ONLY -> LeftOutReason.STORE_ONLY
                 PathRefusal.OTHER_DOMAIN -> LeftOutReason.OTHER_DOMAIN
                 PathRefusal.PUBLISHED_COPY -> LeftOutReason.PUBLISHED_COPY
+                PathRefusal.NOT_SKILL -> LeftOutReason.NOT_SKILL
+                PathRefusal.SKILL_NAME -> LeftOutReason.SKILL_NAME
             }
         }
     }

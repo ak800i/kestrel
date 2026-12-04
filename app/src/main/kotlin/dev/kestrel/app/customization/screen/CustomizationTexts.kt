@@ -14,6 +14,10 @@ import dev.kestrel.customization.format.FrontMatterProblem
 import dev.kestrel.customization.format.InstructionsRead
 import dev.kestrel.customization.format.NotUsedReason
 import dev.kestrel.customization.format.PathRefusal
+import dev.kestrel.customization.format.RoutineProblem
+import dev.kestrel.customization.format.RoutineRead
+import dev.kestrel.customization.format.SkillHead
+import dev.kestrel.customization.format.SkillRead
 import dev.kestrel.customization.format.TextRefusal
 import dev.kestrel.customization.gate.GateResult
 import dev.kestrel.customization.memory.FactsRead
@@ -41,7 +45,7 @@ internal object CustomizationTexts {
     const val REFERENCE_GONE = "That file is no longer in your customizations."
     const val DOES_NOT_FIT = "The always-on instructions would no longer fit in a request. Make them shorter first."
     const val PATH_TAKEN = "Another file has this name already."
-    const val KIND_CHANGED = "A file keeps its kind: an instructions file and a memory file can't become each other. Make a new file instead."
+    const val KIND_CHANGED = "A file keeps its kind: instructions, memory, a skill's SKILL.md, a routine and a skill's other files can't become each other. Make a new file instead."
     const val BAD_PATH = "An instructions file is instructions/<name>.instructions.md, or instructions/kestrel-instructions.md."
     const val EXPORT_FAILED = "The export failed, so Kestrel emptied the file."
     const val SHARE_FAILED = "Kestrel could not prepare the share."
@@ -79,7 +83,13 @@ internal object CustomizationTexts {
     private const val STORE_ONLY = "Kestrel will keep it only in its encrypted store."
     private const val STORE_ONLY_PATH = "a kind of file that only Kestrel's encrypted store holds"
     private const val MEMORY_FILE = "a memory file is memory/<name>.md, directly in memory/"
-    private const val OTHER_DOMAIN = "Kestrel reads only instructions and memory files in this version"
+    private const val OTHER_DOMAIN = "Kestrel reads only instructions, memory files and skills"
+    private const val NOT_SKILL = "a skill's files are in its own folder, skills/<name>/"
+    private const val SKILL_NAME = "a skill's folder name has only a-z, 0-9 and single hyphens, at most 64, and no hyphen at its start or end"
+    private const val TOO_LARGE = "larger than Kestrel reads: 64 KB, 128 KB for a skill's other files and 256 KB for routine.json"
+    private const val IGNORED_TOOLS = "Kestrel ignores allowed-tools: no file grants a tool."
+    const val SCRIPTS = "Scripts are kept but never run."
+    const val KEPT = "Kept, not read by the model"
 
     fun change(result: ChangeResult): String? = when (result) {
         is ChangeResult.Done -> null
@@ -108,6 +118,11 @@ internal object CustomizationTexts {
         is Notice.OwnerLines -> count(notice.count, "line", "lines") + " that start like Kestrel's own lines, such as \"The owner said:\""
         is Notice.Escapes -> count(notice.count, "escaped character", "escaped characters") + " in the front matter's values"
         is Notice.Datamarks -> count(notice.count, "datamarking mark (ˆ)", "datamarking marks (ˆ)") + ", which only Kestrel writes"
+        is Notice.SkillFiles -> "The skill's other " + files(notice.files.size) + ": " + notice.files.joinToString(", ")
+        is Notice.AllowedTools -> "allowed-tools names " + notice.tools.joinToString(" ") + ". $IGNORED_TOOLS"
+        is Notice.Version -> "Version ${notice.from ?: "none"} → ${notice.to ?: "none"}"
+        Notice.Scripts -> SCRIPTS
+        is Notice.RoutineSteps -> "Its steps: " + notice.steps.mapIndexed { index, step -> "${index + 1}. $step" }.joinToString(" ")
     }
 
     /** A file's title on the list: its name when Kestrel reads it, else its file name; the conversion's facts item by its own words. */
@@ -115,6 +130,9 @@ internal object CustomizationTexts {
         is ItemRead.Instructions -> (read.read as? InstructionsRead.Used)?.name
         is ItemRead.Memory -> (read.read as? MemoryRead.Used)?.name
         is ItemRead.Facts -> SAVED_BEFORE
+        is ItemRead.Skill -> (read.read as? SkillRead.Used)?.head?.name
+        is ItemRead.Routine -> (read.read as? RoutineRead.Used)?.routine?.name
+        is ItemRead.SkillFile -> null
         null -> null
     } ?: item.path.substringAfterLast('/')
 
@@ -132,7 +150,23 @@ internal object CustomizationTexts {
             is FactsRead.Used -> count(facts.facts.size, "entry", "entries") + " saved before 1.2.0, kept only in Kestrel's encrypted store"
             FactsRead.Unreadable -> "Kestrel cannot read these entries in this version."
         }
+        is ItemRead.Skill -> when (val skill = read.read) {
+            is SkillRead.Used -> skillUse(skill.head)
+            is SkillRead.NotUsed -> "Not used: " + notUsed(skill.reason)
+        }
+        is ItemRead.Routine -> when (val routine = read.read) {
+            is RoutineRead.Used -> "Runs when you say one of its phrasings"
+            is RoutineRead.NotUsed -> "Not used: " + routineProblem(routine.problem)
+        }
+        is ItemRead.SkillFile -> if (read.loadable) "The model may read it when SKILL.md links to it" else KEPT
         null -> "Kestrel cannot read this file."
+    }
+
+    // Who may start a skill (spec 22.6.3): the model by its description, the owner with its `/`, or both.
+    private fun skillUse(head: SkillHead): String = when {
+        head.modelInvocable && head.userInvocable -> "When Kestrel needs it, by its description, or when you start it with /${head.name}"
+        head.userInvocable -> "Only when you start it with /${head.name}"
+        else -> "When Kestrel needs it, by its description; not in the / list"
     }
 
     /** The conversion's facts item's title (spec 22.5.6). */
@@ -207,7 +241,26 @@ internal object CustomizationTexts {
             PathRefusal.STORE_ONLY -> STORE_ONLY_PATH
             PathRefusal.OTHER_DOMAIN -> OTHER_DOMAIN
             PathRefusal.PUBLISHED_COPY -> "it is a copy that Kestrel published beside a file"
+            PathRefusal.NOT_SKILL -> NOT_SKILL
+            PathRefusal.SKILL_NAME -> SKILL_NAME
         }
+        NotUsedReason.SkillName -> "its name is not its folder's name"
+        NotUsedReason.Unreachable -> "neither you nor the model can start it"
+        is NotUsedReason.Routine -> routineProblem(reason.problem)
+    }
+
+    /** Why Kestrel does not replay a routine (spec 22.6.4). */
+    fun routineProblem(problem: RoutineProblem): String = when (problem) {
+        RoutineProblem.NOT_TEXT -> "it is no UTF-8 text"
+        RoutineProblem.NOT_JSON -> "it is no valid JSON"
+        RoutineProblem.FORMAT -> "its format is not one that this version of Kestrel reads"
+        RoutineProblem.SHAPE -> "it holds a field that Kestrel does not know, lacks one, or has a value of the wrong kind"
+        RoutineProblem.NAME -> "its name is empty or has more than one line"
+        RoutineProblem.PHRASINGS -> "it has no phrasing, or a phrasing whose {slots} are not exactly its slots"
+        RoutineProblem.SLOTS -> "a slot is named twice or has a name that Kestrel cannot use, or a step names a slot that it does not have"
+        RoutineProblem.STEPS -> "it has no step, or a step with a tool that Kestrel does not have"
+        RoutineProblem.PLACEHOLDER -> "it holds a placeholder such as [OTP_1]"
+        RoutineProblem.OWN_PHRASE -> "a phrasing could be taken for one of Kestrel's own commands"
     }
 
     private fun frontMatter(problem: FrontMatterProblem): String = when (problem) {
@@ -249,9 +302,11 @@ internal object CustomizationTexts {
         NotUsedKind.NOT_INSTRUCTIONS -> "Not used: its name does not end in .instructions.md"
         NotUsedKind.OTHER_DOMAIN -> "Not used: $OTHER_DOMAIN"
         NotUsedKind.NOT_MEMORY -> "Not used: $MEMORY_FILE"
+        NotUsedKind.NOT_SKILL -> "Not used: $NOT_SKILL"
+        NotUsedKind.SKILL_NAME -> "Not used: $SKILL_NAME"
         NotUsedKind.STORE_ONLY -> "Not used: $STORE_ONLY_PATH"
         NotUsedKind.CONFLICT_COPY -> "Not used: a sync app's conflict copy. Merge it into its file in your file manager."
-        NotUsedKind.TOO_LARGE -> "Not used: larger than 64 KB"
+        NotUsedKind.TOO_LARGE -> "Not used: $TOO_LARGE"
         NotUsedKind.UNREADABLE -> "Not used: Kestrel could not read it; it tries again at the next scan"
     }
 
@@ -305,10 +360,12 @@ internal object CustomizationTexts {
         LeftOutReason.NOT_INSTRUCTIONS -> "no instructions file"
         LeftOutReason.NOT_MEMORY -> MEMORY_FILE
         LeftOutReason.STORE_ONLY -> STORE_ONLY_PATH
+        LeftOutReason.NOT_SKILL -> NOT_SKILL
+        LeftOutReason.SKILL_NAME -> SKILL_NAME
         LeftOutReason.OTHER_DOMAIN -> OTHER_DOMAIN
         LeftOutReason.PUBLISHED_COPY -> "a copy that Kestrel published beside a file"
         LeftOutReason.UNSUPPORTED -> "packed in a way that Kestrel does not unpack"
-        LeftOutReason.TOO_LARGE -> "larger than 64 KB"
+        LeftOutReason.TOO_LARGE -> TOO_LARGE
         LeftOutReason.TOO_MANY -> "more than 200 files"
         LeftOutReason.OVER_TOTAL -> "more than 4 MB in all"
         LeftOutReason.UNREADABLE -> "it could not be read"

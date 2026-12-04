@@ -70,7 +70,8 @@ object MemoryFormat {
     fun read(path: String, bytes: ByteArray): MemoryRead {
         val fileName = when (val check = Layout.check(path)) {
             is PathCheck.Memory -> check.name
-            is PathCheck.Instructions -> return MemoryRead.NotUsed(NotUsedReason.Path(PathRefusal.NOT_MEMORY))
+            is PathCheck.Instructions, is PathCheck.Skill, is PathCheck.Routine, is PathCheck.SkillFile ->
+                return MemoryRead.NotUsed(NotUsedReason.Path(PathRefusal.NOT_MEMORY))
             is PathCheck.Refused -> return MemoryRead.NotUsed(NotUsedReason.Path(check.reason))
         }
         val text = when (val read = TextFile.read(bytes)) {

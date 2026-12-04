@@ -12,10 +12,14 @@ import dev.kestrel.customization.format.FrontMatterProblem
 import dev.kestrel.customization.format.InstructionsRead
 import dev.kestrel.customization.format.NotUsedReason
 import dev.kestrel.customization.format.PathRefusal
+import dev.kestrel.customization.format.RoutineProblem
+import dev.kestrel.customization.format.RoutineRead
+import dev.kestrel.customization.format.SkillRead
 import dev.kestrel.customization.gate.GateResult
 import dev.kestrel.customization.review.Notice
 import dev.kestrel.customization.store.CandidateKind
 import dev.kestrel.customization.store.CandidateSummary
+import dev.kestrel.customization.store.ChangeResult
 import dev.kestrel.customization.store.ItemRead
 import dev.kestrel.customization.store.Origin
 import dev.kestrel.customization.transfer.LeftOutReason
@@ -78,7 +82,7 @@ class CustomizationTextsTest {
     fun groupsAndLeftOutFilesAreNamed() {
         assertEquals("Imported from skills-2026-12.zip, 4 files", CustomizationTexts.group(Origin.Import(2, "skills-2026-12.zip"), 4))
         assertEquals("a symbolic link", CustomizationTexts.leftOut(LeftOutReason.LINK))
-        assertEquals("larger than 64 KB", CustomizationTexts.leftOut(LeftOutReason.TOO_LARGE))
+        assertEquals("larger than Kestrel reads: 64 KB, 128 KB for a skill's other files and 256 KB for routine.json", CustomizationTexts.leftOut(LeftOutReason.TOO_LARGE))
     }
 
     // Spec 22.4.2's table, word for word.
@@ -140,5 +144,42 @@ class CustomizationTextsTest {
         assertTrue("Only the routines, the counts of finished tasks and the contacts that tasks found stay" in question)
         assertTrue(question.endsWith("The files in your folder stay."))
         assertFalse("The aliases, facts, route notes and routines stay" in question)
+    }
+
+    // Plan 8F, Task 1: a file keeps its kind among all five kinds; each new reason of a file that Kestrel does not use is
+    // said, in the folder, an import and the list; and the review says what it noticed in a skill's or a routine's file.
+    @Test
+    fun theSkillsKindsReasonsAndNoticesAreSaid() {
+        assertEquals(
+            "A file keeps its kind: instructions, memory, a skill's SKILL.md, a routine and a skill's other files can't become each other. Make a new file instead.",
+            CustomizationTexts.change(ChangeResult.KindChanged),
+        )
+        val outside = "a skill's files are in its own folder, skills/<name>/"
+        val name = "a skill's folder name has only a-z, 0-9 and single hyphens, at most 64, and no hyphen at its start or end"
+        assertEquals("Not used: $outside", CustomizationTexts.notUsed(NotUsedKind.NOT_SKILL))
+        assertEquals("Not used: $name", CustomizationTexts.notUsed(NotUsedKind.SKILL_NAME))
+        assertEquals(outside, CustomizationTexts.leftOut(LeftOutReason.NOT_SKILL))
+        assertEquals(name, CustomizationTexts.leftOut(LeftOutReason.SKILL_NAME))
+        assertEquals("Not used: $outside", CustomizationTexts.use(ItemRead.Skill(SkillRead.NotUsed(NotUsedReason.Path(PathRefusal.NOT_SKILL)))))
+        assertEquals("Not used: its name is not its folder's name", CustomizationTexts.use(ItemRead.Skill(SkillRead.NotUsed(NotUsedReason.SkillName))))
+        assertEquals("Not used: neither you nor the model can start it", CustomizationTexts.use(ItemRead.Skill(SkillRead.NotUsed(NotUsedReason.Unreachable))))
+        assertEquals(
+            "Not used: its format is not one that this version of Kestrel reads",
+            CustomizationTexts.use(ItemRead.Routine(RoutineRead.NotUsed(RoutineProblem.FORMAT))),
+        )
+        for (problem in RoutineProblem.entries) {
+            assertEquals(CustomizationTexts.routineProblem(problem), CustomizationTexts.notUsed(NotUsedReason.Routine(problem)))
+        }
+        assertEquals(RoutineProblem.entries.size, RoutineProblem.entries.map(CustomizationTexts::routineProblem).distinct().size)
+        assertEquals("Kept, not read by the model", CustomizationTexts.use(ItemRead.SkillFile(loadable = false)))
+        assertEquals("The model may read it when SKILL.md links to it", CustomizationTexts.use(ItemRead.SkillFile(loadable = true)))
+        assertEquals("The skill's other 2 files: references/a.md, scripts/run.sh", CustomizationTexts.notice(Notice.SkillFiles(listOf("references/a.md", "scripts/run.sh"))))
+        assertEquals(
+            "allowed-tools names Bash Read. Kestrel ignores allowed-tools: no file grants a tool.",
+            CustomizationTexts.notice(Notice.AllowedTools(listOf("Bash", "Read"))),
+        )
+        assertEquals("Version 1.2 → 1.3", CustomizationTexts.notice(Notice.Version("1.2", "1.3")))
+        assertEquals("Scripts are kept but never run.", CustomizationTexts.notice(Notice.Scripts))
+        assertEquals("Its steps: 1. Open Viber. 2. Go back.", CustomizationTexts.notice(Notice.RoutineSteps(listOf("Open Viber.", "Go back."))))
     }
 }

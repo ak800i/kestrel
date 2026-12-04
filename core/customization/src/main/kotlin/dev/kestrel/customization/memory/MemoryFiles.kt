@@ -62,7 +62,7 @@ object MemoryFiles {
     fun entries(read: ItemRead): List<IndexedEntry> = when (read) {
         is ItemRead.Memory -> (read.read as? MemoryRead.Used)?.let(::indexed).orEmpty()
         is ItemRead.Facts -> (read.read as? FactsRead.Used)?.facts?.let(::indexed).orEmpty()
-        is ItemRead.Instructions -> emptyList()
+        is ItemRead.Instructions, is ItemRead.Skill, is ItemRead.Routine, is ItemRead.SkillFile -> emptyList()
     }
 
     /** The active memory items of [read], each with its approved revision read, in the store's order. */

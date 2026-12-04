@@ -27,6 +27,15 @@ sealed interface NotUsedReason {
     data object NoScope : NotUsedReason
 
     data class Path(val refusal: PathRefusal) : NotUsedReason
+
+    /** A `SKILL.md` whose `name` is not its folder's (spec 22.3.5; B72; plan 8F). */
+    data object SkillName : NotUsedReason
+
+    /** A skill that neither the owner nor the model can start: `user-invocable: false` and `disable-model-invocation: true` (plan 8F). */
+    data object Unreachable : NotUsedReason
+
+    /** A `routine.json` that Kestrel does not replay, for [problem] (spec 22.6.4; plan 8F). */
+    data class Routine(val problem: RoutineProblem) : NotUsedReason
 }
 
 /** An instructions file as read. toString prints only kinds and lengths. */
@@ -56,7 +65,8 @@ object InstructionsFormat {
     fun read(path: String, bytes: ByteArray): InstructionsRead {
         val fileName = when (val check = Layout.check(path)) {
             is PathCheck.Instructions -> check.name
-            is PathCheck.Memory -> return InstructionsRead.NotUsed(NotUsedReason.Path(PathRefusal.NOT_INSTRUCTIONS))
+            is PathCheck.Memory, is PathCheck.Skill, is PathCheck.Routine, is PathCheck.SkillFile ->
+                return InstructionsRead.NotUsed(NotUsedReason.Path(PathRefusal.NOT_INSTRUCTIONS))
             is PathCheck.Refused -> return InstructionsRead.NotUsed(NotUsedReason.Path(check.reason))
         }
         val text = when (val read = TextFile.read(bytes)) {

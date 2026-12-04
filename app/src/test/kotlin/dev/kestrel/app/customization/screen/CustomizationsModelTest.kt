@@ -284,11 +284,11 @@ class CustomizationsModelTest {
         model.imported(ImportRead(emptyList(), emptyList(), ImportProblem.UNREADABLE), "x.zip")
         assertEquals("Kestrel could not read what you picked, so it imported nothing.", state.message)
 
-        model.imported(read(file(TRAVEL, A), leftOut = listOf(LeftOut("skills/x/SKILL.md", LeftOutReason.OTHER_DOMAIN))), "pack", cut = true)
+        model.imported(read(file(TRAVEL, A), leftOut = listOf(LeftOut("agents/x/SKILL.md", LeftOutReason.OTHER_DOMAIN))), "pack", cut = true)
 
         assertEquals(
-            "Import 1: 1 file waits for your review. Not imported: skills/x/SKILL.md (Kestrel reads only instructions and memory files in " +
-                "this version). Kestrel stopped listing the folder after 1000 files.",
+            "Import 1: 1 file waits for your review. Not imported: agents/x/SKILL.md (Kestrel reads only instructions, memory files and " +
+                "skills). Kestrel stopped listing the folder after 1000 files.",
             state.message,
         )
         assertEquals(listOf(TRAVEL), store.view().pending.map { it.path })

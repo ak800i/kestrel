@@ -1,5 +1,10 @@
 package dev.kestrel.customization.review
 
+import dev.kestrel.agent.memory.Routine
+import dev.kestrel.agent.memory.RoutineStep
+import dev.kestrel.agent.memory.Slot
+import dev.kestrel.agent.memory.SlotType
+import dev.kestrel.customization.format.SkillHead
 import dev.kestrel.customization.gate.GateResult
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -102,5 +107,22 @@ class ReviewTextTest {
             listOf(Notice.Gate(GateResult.Passes), Notice.Phones(1), Notice.Escapes(2)),
             Notices.of(text, GateResult.Passes),
         )
+    }
+
+    // Spec 22.3.4, 22.6.1 and 22.6.5 (plan 8F): a skill's candidate names its folder's other files, the tools that
+    // allowed-tools names, a change of its version and its scripts; a routine's candidate shows its steps.
+    @Test
+    fun aSkillsCandidateNamesItsFilesToolsVersionAndScriptsAndARoutinesItsSteps() {
+        val head = SkillHead("a", "d", "1.3", null, null, mapOf("version" to "1.3"), listOf("Bash", "Read"), modelInvocable = true, userInvocable = true)
+        val files = listOf("references/steps.md", "scripts/run.sh")
+        val routine = Routine("Viber late", listOf("tell {contact} late"), listOf(Slot("contact", SlotType.CONTACT)), listOf(RoutineStep("back")), 1L)
+
+        assertEquals(
+            listOf(Notice.SkillFiles(files), Notice.AllowedTools(listOf("Bash", "Read")), Notice.Version("1.2", "1.3"), Notice.Scripts),
+            Notices.skill(head, head.copy(version = "1.2"), files),
+        )
+        assertEquals(emptyList<Notice>(), Notices.skill(head.copy(allowedTools = emptyList()), head.copy(allowedTools = emptyList()), emptyList()))
+        assertEquals(listOf(Notice.AllowedTools(listOf("Bash", "Read"))), Notices.skill(head, null, emptyList()))
+        assertEquals(listOf(Notice.RoutineSteps(listOf("Go back."))), Notices.routine(routine))
     }
 }

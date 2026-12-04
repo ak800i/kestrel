@@ -21,6 +21,12 @@ enum class NotUsedKind {
 
     @SerialName("not-memory") NOT_MEMORY,
 
+    /** A file directly in `skills/`, outside every skill folder (plan 8F). */
+    @SerialName("not-skill") NOT_SKILL,
+
+    /** In a folder of `skills/` whose name is no skill's name (plan 8F). */
+    @SerialName("skill-name") SKILL_NAME,
+
     /** A structured `facts` item's name, which only Kestrel's store holds (plan 8E). */
     @SerialName("store-only") STORE_ONLY,
 
@@ -99,5 +105,7 @@ object FolderPaths {
         PathRefusal.NOT_MEMORY -> FolderPath.NotUsed(path, NotUsedKind.NOT_MEMORY)
         PathRefusal.STORE_ONLY -> FolderPath.NotUsed(path, NotUsedKind.STORE_ONLY)
         PathRefusal.OTHER_DOMAIN -> FolderPath.NotUsed(path, NotUsedKind.OTHER_DOMAIN)
+        PathRefusal.NOT_SKILL -> FolderPath.NotUsed(path, NotUsedKind.NOT_SKILL)
+        PathRefusal.SKILL_NAME -> FolderPath.NotUsed(path, NotUsedKind.SKILL_NAME)
     }
 }

@@ -15,6 +15,8 @@ dependencies {
     implementation(project(":core:commands"))
     implementation(libs.snakeyaml.engine)
     implementation(libs.java.diff.utils)
+    // A skill's SKILL.md links are read as CommonMark reads them, with the project's one Markdown reader (plan 8F; B74).
+    implementation(libs.jetbrains.markdown)
     // A zip's central directory says whether an entry is a symbolic link; java.util.zip does not read it (spec 22.3.8).
     implementation(libs.commons.compress)
     api(libs.kotlinx.coroutines.core)

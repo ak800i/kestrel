@@ -476,7 +476,25 @@ class CustomizationStoreTest {
 
         assertEquals(mapOf(ALWAYS to ItemKind.INSTRUCTIONS, MEMORY to ItemKind.MEMORY), store.view().items.associate { it.path to it.kind })
         assertEquals(ItemKind.FACTS, ItemKinds.ofPath(FACTS))
-        assertNull(ItemKinds.ofPath("skills/x/SKILL.md"))
+        assertNull(ItemKinds.ofPath("skills/x.md"))
+    }
+
+    // Plan 8F: each file of a skill folder has its kind, which a change of path never changes: a SKILL.md never becomes a
+    // routine, and a skill's other file never becomes its SKILL.md.
+    @Test
+    fun aSkillsFilesKeepTheirKinds() = runTest {
+        assertEquals(ItemKind.SKILL, ItemKinds.ofPath("skills/a/SKILL.md"))
+        assertEquals(ItemKind.ROUTINE, ItemKinds.ofPath("skills/a/routine.json"))
+        assertEquals(ItemKind.SKILL_FILE, ItemKinds.ofPath("skills/a/references/x.md"))
+        val skill = store.save(OwnEdit(null, "skills/a/SKILL.md", "---\nname: a\ndescription: d\n---\nx\n", null)) as ChangeResult.Done
+        val file = store.save(OwnEdit(null, "skills/b/references/x.md", "Steps.\n", null)) as ChangeResult.Done
+
+        assertEquals(ChangeResult.KindChanged, store.save(OwnEdit(skill.item, "skills/a/routine.json", "{}", skill.revision)))
+        assertEquals(ChangeResult.KindChanged, store.save(OwnEdit(file.item, "skills/b/SKILL.md", "Steps.\n", file.revision)))
+        assertEquals(
+            mapOf("skills/a/SKILL.md" to ItemKind.SKILL, "skills/b/references/x.md" to ItemKind.SKILL_FILE),
+            store.view().items.associate { it.path to it.kind },
+        )
     }
 
     // Spec 22.5.6 (review): the owner's clean edit of a private item in Kestrel's editor keeps it private.

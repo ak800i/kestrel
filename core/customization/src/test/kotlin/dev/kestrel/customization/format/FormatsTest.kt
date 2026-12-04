@@ -3,8 +3,15 @@ package dev.kestrel.customization.format
 import dev.kestrel.agent.guidance.Applies
 import dev.kestrel.agent.guidance.GuidanceScope
 import dev.kestrel.agent.guidance.TaskScope
+import dev.kestrel.agent.memory.Routine
+import dev.kestrel.agent.memory.RoutineStep
+import dev.kestrel.agent.memory.Slot
+import dev.kestrel.agent.memory.SlotType
+import dev.kestrel.customization.memory.MemoryFormat
+import dev.kestrel.customization.memory.MemoryRead
 import dev.kestrel.customization.store.ItemKind
 import dev.kestrel.customization.store.ItemKinds
+import dev.kestrel.customization.store.ItemRead
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -95,7 +102,7 @@ class FormatsTest {
             "instructions/apps/org.telegram.messenger.md" to PathRefusal.NOT_INSTRUCTIONS,
             "memory/notes.txt" to PathRefusal.NOT_MEMORY,
             "memory/people/owner.md" to PathRefusal.NOT_MEMORY,
-            "skills/x/SKILL.md" to PathRefusal.OTHER_DOMAIN,
+            "agents/x/SKILL.md" to PathRefusal.OTHER_DOMAIN,
             "README.md" to PathRefusal.OTHER_DOMAIN,
             "instructions/a\u0007.instructions.md" to PathRefusal.UNSAFE,
             // Plan 8C's whole-plan review, I1: a path enters the request in a header and as a default name, so no line
@@ -260,5 +267,112 @@ class FormatsTest {
             assertEquals(null, Layout.factsName(path))
             assertEquals(null, ItemKinds.ofPath(path))
         }
+    }
+
+    // Spec 22.4.4 and 22.6.1 (plan 8F): a skill folder holds its SKILL.md, its routine.json and any other file.
+    @Test
+    fun theLayoutReadsEachFileOfASkillFolder() {
+        val paths = mapOf(
+            "skills/telegram-photos/SKILL.md" to PathCheck.Skill("telegram-photos"),
+            "skills/telegram-photos/routine.json" to PathCheck.Routine("telegram-photos"),
+            "skills/telegram-photos/references/a.md" to PathCheck.SkillFile("telegram-photos", "references/a.md"),
+            "skills/telegram-photos/scripts/run.sh" to PathCheck.SkillFile("telegram-photos", "scripts/run.sh"),
+            "skills/telegram-photos/assets/i.png" to PathCheck.SkillFile("telegram-photos", "assets/i.png"),
+            "skills/telegram-photos/notes.txt" to PathCheck.SkillFile("telegram-photos", "notes.txt"),
+        )
+
+        for ((path, check) in paths) {
+            assertEquals(path, check, Layout.check(path))
+            assertEquals(path, "telegram-photos", Layout.skillOf(path))
+        }
+        assertEquals("skills/telegram-photos/SKILL.md", Layout.skillPath("telegram-photos"))
+        assertEquals("skills/telegram-photos/routine.json", Layout.routinePath("telegram-photos"))
+    }
+
+    // Plan 8F, "Changes to the design" 1: a skill folder's name is a skill's name (B72), so that no item could exist that no
+    // skill could own.
+    @Test
+    fun aSkillFoldersNameFollowsTheSkillNameRule() {
+        for (name in listOf("Telegram", "-a", "a-", "a--b", "a".repeat(65), "ä")) {
+            assertEquals(name, PathCheck.Refused(PathRefusal.SKILL_NAME), Layout.check("skills/$name/SKILL.md"))
+            assertEquals(name, false, SkillNames.valid(name))
+        }
+        for (name in listOf("a", "a-b-1", "a".repeat(64))) {
+            assertEquals(name, PathCheck.Skill(name), Layout.check("skills/$name/SKILL.md"))
+            assertTrue(name, SkillNames.valid(name))
+        }
+    }
+
+    // Spec 22.4.4: a file directly in skills/ belongs to no skill; hidden names and depth follow the layout's one rule.
+    @Test
+    fun aFileDirectlyInSkillsAHiddenNameAndTooDeepAPathAreRefused() {
+        assertEquals(PathCheck.Refused(PathRefusal.NOT_SKILL), Layout.check("skills/x.md"))
+        assertEquals(PathCheck.Refused(PathRefusal.HIDDEN), Layout.check("skills/a/.notes.md"))
+        assertEquals(PathCheck.Refused(PathRefusal.HIDDEN), Layout.check("skills/.a/SKILL.md"))
+        assertEquals(PathCheck.Refused(PathRefusal.TOO_DEEP), Layout.check("skills/a/b/c/d/e.md"))
+        assertEquals(PathCheck.SkillFile("a", "b/c/d.md"), Layout.check("skills/a/b/c/d.md"))
+        assertEquals(null, Layout.skillOf("skills/x.md"))
+    }
+
+    // Spec 22.4.4 and 22.4.5: a skill's published copies are named by the one rule, also a provider's " (1)" and a file
+    // without an extension, and each is its original's copy, never an item of its own.
+    @Test
+    fun aSkillsPublishedCopiesAreCopiesOfTheirOriginals() {
+        val copies = mapOf(
+            "skills/a/SKILL.kestrel.md" to "skills/a/SKILL.md",
+            "skills/a/routine.kestrel (1).json" to "skills/a/routine.json",
+            "skills/a/references/x.kestrel.md" to "skills/a/references/x.md",
+            "skills/a/LICENSE.kestrel" to "skills/a/LICENSE",
+            "skills/a/LICENSE.kestrel (1)" to "skills/a/LICENSE",
+        )
+
+        for ((copy, original) in copies) {
+            assertEquals(copy, original, Layout.copyOf(copy))
+            assertEquals(copy, PathCheck.Refused(PathRefusal.PUBLISHED_COPY), Layout.check(copy))
+        }
+        assertEquals("skills/a/SKILL.kestrel.md", Layout.copyPath("skills/a/SKILL.md"))
+        assertEquals("skills/a/routine.kestrel.json", Layout.copyPath("skills/a/routine.json"))
+        assertEquals("skills/a/LICENSE.kestrel", Layout.copyPath("skills/a/LICENSE"))
+    }
+
+    // Spec 22.3.6: 64 KB for instructions, memory and SKILL.md, 256 KB for routine.json, 128 KB for a skill's other files.
+    @Test
+    fun eachPathHasItsLimit() {
+        val limits = mapOf(
+            "instructions/travel.instructions.md" to 64 * 1024,
+            "memory/owner.md" to 64 * 1024,
+            "skills/a/SKILL.md" to 64 * 1024,
+            "skills/a/routine.json" to 256 * 1024,
+            "skills/a/references/x.md" to 128 * 1024,
+            "skills/a/assets/i.png" to 128 * 1024,
+        )
+
+        for ((path, limit) in limits) assertEquals(path, limit, Limits.forPath(path))
+    }
+
+    // Plan 8F, "Changes to the design" 14: a published copy's limit is its original's, so that a copy is read back whole.
+    @Test
+    fun aPublishedCopyHasItsOriginalsLimit() {
+        assertEquals(256 * 1024, Limits.forPath("skills/a/routine.kestrel.json"))
+        assertEquals(256 * 1024, Limits.forPath("skills/a/routine.kestrel (2).json"))
+        assertEquals(128 * 1024, Limits.forPath("skills/a/references/x.kestrel.md"))
+        assertEquals(64 * 1024, Limits.forPath("skills/a/SKILL.kestrel.md"))
+    }
+
+    // Spec 22.3.5: each skill kind is read by its reader, and the instructions' and memory's readers refuse a skill's path.
+    @Test
+    fun eachSkillKindIsReadByItsReaderAndNoOtherReaderTakesIt() {
+        val skill = "---\nname: a\ndescription: Share photos.\n---\nOpen Telegram.\n".encodeToByteArray()
+        val routine = RoutineFormat.write(
+            Routine("Viber late", listOf("tell {contact} on viber that I'm late"), listOf(Slot("contact", SlotType.CONTACT)), listOf(RoutineStep("back")), 1L),
+        )
+
+        assertEquals("a", ((ItemRead.of("skills/a/SKILL.md", skill) as ItemRead.Skill).read as SkillRead.Used).head.name)
+        assertEquals("Viber late", ((ItemRead.of("skills/a/routine.json", routine) as ItemRead.Routine).read as RoutineRead.Used).routine.name)
+        assertEquals(ItemRead.SkillFile(loadable = true), ItemRead.of("skills/a/references/x.md", "Steps.\n".encodeToByteArray()))
+        assertEquals(ItemRead.SkillFile(loadable = false), ItemRead.of("skills/a/assets/i.png", byteArrayOf(0x89.toByte(), 0x50, 0)))
+        assertEquals(InstructionsRead.NotUsed(NotUsedReason.Path(PathRefusal.NOT_INSTRUCTIONS)), InstructionsFormat.read("skills/a/SKILL.md", skill))
+        assertEquals(MemoryRead.NotUsed(NotUsedReason.Path(PathRefusal.NOT_MEMORY)), MemoryFormat.read("skills/a/SKILL.md", skill))
+        assertEquals(MemoryRead.NotUsed(NotUsedReason.Path(PathRefusal.NOT_MEMORY)), MemoryFormat.read("skills/a/references/x.md", skill))
     }
 }

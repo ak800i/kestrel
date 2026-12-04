@@ -22,8 +22,14 @@ enum class PathRefusal(val wire: String) {
     /** A structured `facts` item's path, `memory/<name>.facts`, which only Kestrel's store holds (spec 22.5.6; plan 8E). */
     STORE_ONLY("store-only"),
 
-    /** Another domain's folder, or the root: skills arrive with plan 8F. */
+    /** Another folder than the layout's domains, or the root. */
     OTHER_DOMAIN("other-domain"),
+
+    /** A file directly in `skills/`, outside every skill folder (plan 8F). */
+    NOT_SKILL("not-skill"),
+
+    /** In a folder of `skills/` whose name is no skill's name ([SkillNames.valid]; plan 8F). */
+    SKILL_NAME("skill-name"),
 
     /**
      * A published copy of an item's path (spec 22.4.5; [Layout.copyOf]): Kestrel's own file beside the item, which no
@@ -50,17 +56,33 @@ sealed interface PathCheck {
         override fun toString(): String = "Memory(${name.length} chars)"
     }
 
+    /** A skill's `skills/<skill>/SKILL.md` (spec 22.6.1; plan 8F). */
+    data class Skill(val skill: String) : Item {
+        override fun toString(): String = "Skill(${skill.length} chars)"
+    }
+
+    /** A routine's `skills/<skill>/routine.json` (spec 22.6.4; plan 8F). */
+    data class Routine(val skill: String) : Item {
+        override fun toString(): String = "Routine(${skill.length} chars)"
+    }
+
+    /** Any other file of the skill folder `skills/<skill>/`, by its path [file] relative to that folder (spec 22.6.1; plan 8F). */
+    data class SkillFile(val skill: String, val file: String) : Item {
+        override fun toString(): String = "SkillFile(${skill.length} chars, ${file.length} chars)"
+    }
+
     data class Refused(val reason: PathRefusal) : PathCheck
 }
 
 /**
- * The one rule of where a file of Kestrel's folder or of an import belongs (spec 22.4.4; plans 8C, 8D and 8E): the
+ * The one rule of where a file of Kestrel's folder or of an import belongs (spec 22.4.4; plans 8C, 8D, 8E and 8F): the
  * instructions files, `instructions/kestrel-instructions.md`, `instructions/<name>.instructions.md` and
- * `instructions/apps/<package>.instructions.md` (and any folder below `instructions/` within [DEPTH]), and the memory
- * files `memory/<name>.md`, each a [PathCheck.Item]; the store's own `facts` items `memory/<name>.facts` are refused as
- * [PathRefusal.STORE_ONLY], and only [factsName] names them; plan 8F adds `skills/`. A path is relative, with `/` between
- * its segments. A published copy of an item's path ([copyOf]) is no item: [check] refuses it as
- * [PathRefusal.PUBLISHED_COPY], so that every reader of the layout agrees on it (plan 8D).
+ * `instructions/apps/<package>.instructions.md` (and any folder below `instructions/` within [DEPTH]), the memory
+ * files `memory/<name>.md`, and every file of a skill folder `skills/<name>/`: its `SKILL.md`, its `routine.json` and any
+ * other file within [DEPTH], each a [PathCheck.Item]; the store's own `facts` items `memory/<name>.facts` are refused as
+ * [PathRefusal.STORE_ONLY], and only [factsName] names them. A path is relative, with `/` between its segments. A
+ * published copy of an item's path ([copyOf]) is no item: [check] refuses it as [PathRefusal.PUBLISHED_COPY], so that
+ * every reader of the layout agrees on it (plan 8D).
  */
 object Layout {
     const val INSTRUCTIONS = "instructions/"
@@ -76,6 +98,15 @@ object Layout {
     /** The `facts` item of the conversion (spec 22.5.6). */
     const val CONVERTED_FACTS = "memory/converted.facts"
 
+    /** The skill folders' domain (spec 22.4.4; plan 8F). */
+    const val SKILLS = "skills/"
+
+    /** A skill's own file in its folder (spec 22.6.1). */
+    const val SKILL_FILE = "SKILL.md"
+
+    /** A routine's file in its skill folder (spec 22.6.4). */
+    const val ROUTINE_FILE = "routine.json"
+
     /** At most this many folders below the root (spec 22.3.6). */
     const val DEPTH = 4
 
@@ -84,8 +115,9 @@ object Layout {
 
     private const val COPY_MARK = ".kestrel"
 
-    // A published copy's name: the item's name, `.kestrel`, perhaps a provider's " (n)" for a taken name, and its extension.
-    private val COPY_NAME = Regex("""^(.+)\.kestrel(?: \(\d+\))?(\.[^./ ]+)$""")
+    // A published copy's name: the item's name, `.kestrel`, perhaps a provider's " (n)" for a taken name, and its
+    // extension, which a skill's other file may lack, as `LICENSE` has `LICENSE.kestrel` (plan 8F).
+    private val COPY_NAME = Regex("""^(.+)\.kestrel(?: \(\d+\))?((?:\.[^./ ]+)?)$""")
 
     // A sync app's conflict copy (spec 22.4.4): Syncthing's, and Dropbox's and Nextcloud's.
     private val CONFLICT_MARKS = listOf(".sync-conflict-", "conflicted copy")
@@ -137,6 +169,7 @@ object Layout {
     // [copyOf] reads it for.
     private fun place(path: String): PathCheck {
         if (path.startsWith(MEMORY)) return memory(path.split('/'))
+        if (path.startsWith(SKILLS)) return skill(path.split('/'))
         if (!path.startsWith(INSTRUCTIONS)) return PathCheck.Refused(PathRefusal.OTHER_DOMAIN)
         val name = path.substringAfterLast('/')
         return when {
@@ -161,6 +194,39 @@ object Layout {
 
     // Whether a file's [name] in memory/ is a facts item's: `<name>.facts`.
     private fun factsFile(name: String): Boolean = name.endsWith(FACTS_SUFFIX) && name.length > FACTS_SUFFIX.length
+
+    // A file of a skill folder `skills/<name>/` (spec 22.4.4 and 22.6.1; plan 8F): its SKILL.md, its routine.json, or any
+    // other file at any depth that [shapeRefusal] allows. A file directly in skills/ belongs to no skill, and a folder whose
+    // name is no skill's name could never hold one, because the name must equal its SKILL.md's.
+    private fun skill(segments: List<String>): PathCheck {
+        if (segments.size == 2) return PathCheck.Refused(PathRefusal.NOT_SKILL)
+        val name = segments[1]
+        if (!SkillNames.valid(name)) return PathCheck.Refused(PathRefusal.SKILL_NAME)
+        return when (val file = segments.drop(2).joinToString("/")) {
+            SKILL_FILE -> PathCheck.Skill(name)
+            ROUTINE_FILE -> PathCheck.Routine(name)
+            else -> PathCheck.SkillFile(name, file)
+        }
+    }
+
+    /** The skill folder's name of a skill's item path ([PathCheck.Skill], [PathCheck.Routine], [PathCheck.SkillFile]); null for any other path. */
+    fun skillOf(path: String): String? = when (val check = check(path)) {
+        is PathCheck.Skill -> check.skill
+        is PathCheck.Routine -> check.skill
+        is PathCheck.SkillFile -> check.skill
+        else -> null
+    }
+
+    /** The `SKILL.md` of the skill folder [name], which must be [SkillNames.valid]. */
+    fun skillPath(name: String): String = "${folder(name)}$SKILL_FILE"
+
+    /** The `routine.json` of the skill folder [name], which must be [SkillNames.valid]. */
+    fun routinePath(name: String): String = "${folder(name)}$ROUTINE_FILE"
+
+    private fun folder(name: String): String {
+        require(SkillNames.valid(name)) { "No skill's name" }
+        return "$SKILLS$name/"
+    }
 
     /**
      * The name of the store's `facts` item at [path] (`memory/<name>.facts`), or null for any other path (plan 8E): the
@@ -206,10 +272,21 @@ object Limits {
     /** Unchanged known files that one scan reads again, in bytes (spec 22.4.3). */
     const val ROTATION_BYTES = 1024 * 1024
 
+    /** A skill's `routine.json` (spec 22.3.6; plan 8F). */
+    const val ROUTINE = 256 * 1024
+
+    /** A skill's file other than its `SKILL.md` and its `routine.json` (spec 22.3.6; plan 8F). */
+    const val SKILL_OTHER = 128 * 1024
+
     /**
-     * The read limit of a file of the folder or an import by its [path] (spec 22.3.6): [FILE] for this plan's files; plan
-     * 8F adds `routine.json`'s 256 KB and a skill's other files' 128 KB here.
+     * The read limit of a file of the folder or an import by its [path] (spec 22.3.6; plan 8F): [ROUTINE] for a
+     * `routine.json`, [SKILL_OTHER] for a skill's other files, and [FILE] for every other path, instructions, memory files
+     * and `SKILL.md`. A published copy has its original's limit ("Changes to the design" 14 of plan 8F), so that the
+     * folder reads a copy back whole whenever its original fits.
      */
-    @Suppress("UNUSED_PARAMETER") // Plan 8F's paths have limits of their own.
-    fun forPath(path: String): Int = FILE
+    fun forPath(path: String): Int = when (Layout.check(Layout.copyOf(path) ?: path)) {
+        is PathCheck.Routine -> ROUTINE
+        is PathCheck.SkillFile -> SKILL_OTHER
+        else -> FILE
+    }
 }

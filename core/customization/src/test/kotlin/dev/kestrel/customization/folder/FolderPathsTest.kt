@@ -1,13 +1,18 @@
 package dev.kestrel.customization.folder
 
+import dev.kestrel.agent.guidance.CustomizationContext
 import dev.kestrel.customization.format.Layout
 import dev.kestrel.customization.format.PathCheck
 import dev.kestrel.customization.format.PathRefusal
+import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.customization.store.ItemKind
 import dev.kestrel.customization.store.ItemKinds
+import dev.kestrel.customization.testing.MemoryFolder
+import dev.kestrel.customization.testing.MemoryRows
 import dev.kestrel.customization.transfer.ImportChecks
 import dev.kestrel.customization.transfer.ImportEntry
 import dev.kestrel.customization.transfer.LeftOutReason
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -49,11 +54,11 @@ class FolderPathsTest {
         assertEquals(NotUsedKind.CONFLICT_COPY, (FolderPaths.of("instructions/telegram (conflicted copy).instructions.md") as FolderPath.NotUsed).kind)
     }
 
-    // Plan 8E: the skill folders arrive with plan 8F, so their files are not used yet, as an import says; a memory file is memory/<name>.md.
+    // Plan 8E: a folder outside the layout's domains is not used, as an import says; a memory file is memory/<name>.md.
     @Test
     fun otherFilesAreNotUsedWithTheImportsReasons() {
         assertEquals(NotUsedKind.NOT_MEMORY, (FolderPaths.of("memory/notes/owner.md") as FolderPath.NotUsed).kind)
-        assertEquals(NotUsedKind.OTHER_DOMAIN, (FolderPaths.of("skills/telegram-photos/SKILL.md") as FolderPath.NotUsed).kind)
+        assertEquals(NotUsedKind.OTHER_DOMAIN, (FolderPaths.of("agents/telegram-photos/SKILL.md") as FolderPath.NotUsed).kind)
         assertEquals(NotUsedKind.NOT_INSTRUCTIONS, (FolderPaths.of("instructions/notes.txt") as FolderPath.NotUsed).kind)
         assertEquals(NotUsedKind.TOO_DEEP, (FolderPaths.of("instructions/a/b/c/d/x.instructions.md") as FolderPath.NotUsed).kind)
     }
@@ -108,6 +113,10 @@ class FolderPathsTest {
             ItemKind.MEMORY to listOf("memory/owner.md", "memory/telegram-people.md"),
             // Plan 8E: the store's own facts item has no item path of the layout, so it has no published copy either.
             ItemKind.FACTS to emptyList(),
+            // Plan 8F: every file of a skill folder.
+            ItemKind.SKILL to listOf("skills/telegram-photos/SKILL.md"),
+            ItemKind.ROUTINE to listOf("skills/viber-late/routine.json"),
+            ItemKind.SKILL_FILE to listOf("skills/a/references/x.md", "skills/a/scripts/run.sh"),
         )
         for (kind in ItemKind.entries) {
             for (path in itemPaths.getValue(kind)) {
@@ -129,5 +138,26 @@ class FolderPathsTest {
         assertTrue(Layout.hidden("._a.instructions.md"))
         assertFalse(Layout.hidden("a.instructions.md"))
         assertEquals(PathCheck.Refused(PathRefusal.HIDDEN), Layout.check("instructions/.a/x.instructions.md"))
+    }
+
+    // Spec 22.4.4 (plan 8F): a scan stages a skill folder's files and lists a file directly in skills/ and a folder whose
+    // name is no skill's as not used, each with its kind.
+    @Test
+    fun aScanListsAFileOutsideEverySkillFolderAndABadFolderNameAsNotUsed() = runTest {
+        val store = CustomizationStore(CustomizationContext.Owner, MemoryRows(), { 1_000L })
+        val folder = MemoryFolder()
+        folder.put("skills/Bad Name/SKILL.md", "---\nname: Bad Name\ndescription: x\n---\n")
+        folder.put("skills/x.md", "Steps.\n")
+        folder.put("skills/telegram-photos/SKILL.md", "---\nname: telegram-photos\ndescription: Photos.\n---\n")
+        val record = FolderRecord("folder-1", FolderTree("tree", "provider", "root"))
+
+        val result = FolderScan(folder).scan(record, ScanCursor(), store.folder.snapshot(record.id), emptyList(), null)
+        store.folder.apply(record.id, result.findings, result.documents, result.outside)
+
+        assertEquals(
+            mapOf("skills/Bad Name/SKILL.md" to NotUsedKind.SKILL_NAME, "skills/x.md" to NotUsedKind.NOT_SKILL),
+            result.cursor.notUsed.associate { it.path to it.kind },
+        )
+        assertEquals(listOf("skills/telegram-photos/SKILL.md"), store.view().pending.map { it.path })
     }
 }
