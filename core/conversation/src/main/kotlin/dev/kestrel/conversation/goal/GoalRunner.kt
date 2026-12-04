@@ -312,10 +312,11 @@ class GoalRunner(
         }
 
     // Spec 22.8.1: one suggestion asked after the report; yes accepts it, no rejects it, and no answer leaves it on the Review tab.
+    // The question names the line that yes writes, so it is asked literally, as a memory question's last round is.
     private suspend fun suggestion(ready: RoundSetup.Ready, owner: OwnerPort, ref: SuggestionRef): String? =
         try {
             val learning = ready.ports.guidance.learning
-            when (owner.ask(MemoryTexts.suggestion(ref), AnswerKind.YES_NO)) {
+            when (owner.ask(MemoryTexts.suggestion(ref), AnswerKind.MEMORY_FINAL)) {
                 Answer.Yes -> if (learning.answer(ref.id, SuggestionAnswer.ACCEPT) is SuggestionOutcome.Accepted) ConversationTexts.ROUTE_ADDED else ConversationTexts.ROUTE_GONE
                 Answer.No -> ConversationTexts.ROUTE_REJECTED.takeIf { learning.answer(ref.id, SuggestionAnswer.REJECT) == SuggestionOutcome.Rejected } ?: ConversationTexts.ROUTE_GONE
                 else -> null

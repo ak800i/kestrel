@@ -321,7 +321,7 @@ class ConversationEngineTest {
         assertEquals(1, events.mapNotNull { it.runId }.distinct().size)
     }
 
-    private val route = SuggestionRef("s1", SuggestionKind.ROUTE, "dev.kestrel.testapp", "Kestrel fixtures", "tap \"Open\"")
+    private val route = SuggestionRef("s1", SuggestionKind.ROUTE, "dev.kestrel.testapp", "Kestrel fixtures", "tap \"Open\"", "- tap \"Open\"")
 
     // A goal that finishes verified after a tap in the fixtures' app with a route note, whose learning makes [route] its
     // suggestion (plan 8E).

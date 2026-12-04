@@ -234,8 +234,10 @@ class GuidanceTypesTest {
         assertEquals(listOf("accept", "reject"), SuggestionAnswer.entries.map { it.wire })
         assertEquals(SuggestionKind.ROUTE, SuggestionKind.of("route"))
         assertNull(SuggestionKind.of("skill"))
-        val ref = SuggestionRef("s1", SuggestionKind.ROUTE, "org.telegram.messenger", "Telegram", "open \"Chats\" → tap \"New chat\"")
-        assertEquals("Should I add this route to Telegram's instructions: open \"Chats\" → tap \"New chat\"?", MemoryTexts.suggestion(ref))
+        val line = "- open \"Chats\" → tap \"New chat\" (version 13.3.1, en-US)"
+        val ref = SuggestionRef("s1", SuggestionKind.ROUTE, "org.telegram.messenger", "Telegram", "open \"Chats\" → tap \"New chat\"", line)
+        // Plan 8E's final fix round (I1): the question names the whole line that Accept writes, as the memory's questions do.
+        assertEquals("Should I add this line under \"Routes\" in Telegram's instructions? $line", MemoryTexts.suggestion(ref))
         assertEquals(RoutePath.parse("open \"Chats\" → tap \"New chat\""), RoutePath.parse(ref.path))
     }
 }

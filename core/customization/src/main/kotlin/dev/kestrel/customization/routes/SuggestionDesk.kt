@@ -98,7 +98,7 @@ class SuggestionDesk(private val store: CustomizationStore) : Learning {
                 val first = proposals.removeAt(earlier)
                 val suggestion = RowCodec.Suggestion(
                     write.newId(), SuggestionKind.ROUTE.wire, draft.packageName, draft.appLabel, path, draft.version, draft.language, write.read.now,
-                    proposals = first.proposals + 1, strikes = first.strikes,
+                    proposals = first.proposals + 1, failedRuns = first.failedRuns,
                 )
                 suggestions += suggestion
                 made += ref(suggestion)
@@ -136,7 +136,8 @@ class SuggestionDesk(private val store: CustomizationStore) : Learning {
     /**
      * "Edit" (spec 22.8.1): suggestion [id] as the app's file with its line, for Kestrel's editor, taken only when [takes]
      * accepts it (Task 12's review M1: an editor that holds unsaved text of another new file cannot take it, and then the
-     * suggestion still waits); one transaction, so that the file that [takes] judged is the file that it gets.
+     * suggestion still waits); one transaction, so that the file that [takes] judged is the file that it gets, and a
+     * caller that writes its draft in [takes] writes it in the same step as its judgment (plan 8E's final fix round).
      */
     suspend fun edit(id: String, takes: (SuggestionEdit) -> Boolean = { true }): SuggestionEditing = store.writing { write ->
         val suggestions = live(write.read).toMutableList()
@@ -160,7 +161,7 @@ class SuggestionDesk(private val store: CustomizationStore) : Learning {
         val line = line(suggestion)
         val bytes = RouteLines.withRoute(current, suggestion.packageName, line).encodeToByteArray()
         val done = write.commit(item, path, bytes, Origin.Kestrel, privacyOf(item))
-        EntryRows.put(write.tables, write.newId(), EntryUsage(done.item, EntryRows.lineFingerprint(line), Provenance.LEARNED, suggestion.proposals, suggestion.strikes))
+        EntryRows.put(write.tables, write.newId(), EntryUsage(done.item, EntryRows.lineFingerprint(line), Provenance.LEARNED, suggestion.proposals, suggestion.failedRuns))
         return SuggestionOutcome.Accepted(path)
     }
 
@@ -170,8 +171,9 @@ class SuggestionDesk(private val store: CustomizationStore) : Learning {
 
     private fun line(suggestion: RowCodec.Suggestion) = RouteLines.line(suggestion.path, suggestion.version, suggestion.language)
 
-    private fun ref(suggestion: RowCodec.Suggestion) =
-        SuggestionRef(suggestion.id, SuggestionKind.of(suggestion.kind) ?: SuggestionKind.ROUTE, suggestion.packageName, suggestion.appLabel, suggestion.path)
+    private fun ref(suggestion: RowCodec.Suggestion) = SuggestionRef(
+        suggestion.id, SuggestionKind.of(suggestion.kind) ?: SuggestionKind.ROUTE, suggestion.packageName, suggestion.appLabel, suggestion.path, line(suggestion),
+    )
 
     // A route's identity for the rejected ones: its app and its key (RoutePath.key), never a plain id.
     private fun fingerprint(packageName: String, key: String) = Fingerprint.of("$packageName\n$key".encodeToByteArray())

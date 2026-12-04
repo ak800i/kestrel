@@ -12,6 +12,7 @@ import dev.kestrel.agent.guidance.MemoryAuthor
 import dev.kestrel.agent.guidance.MemoryChange
 import dev.kestrel.agent.guidance.MemoryCheck
 import dev.kestrel.agent.guidance.NoGuidance
+import dev.kestrel.agent.guidance.NoLearning
 import dev.kestrel.agent.port.MemoryStore
 import dev.kestrel.agent.testing.FakeApps
 import dev.kestrel.agent.testing.FakeClock
@@ -147,6 +148,22 @@ class RoundCustomizationsTest {
         assertSame(sessionSpace.memory, ready.ports.memory)
         assertEquals(listOf(own.revision), ready.ports.guidance.instructions().map { it.revision })
         assertNull(openPins(ownerRows))
+    }
+
+    // Spec 22.8.3 (plan 8E's final fix round, M4): a space says whether its rounds learn, by one rule: the owner's always,
+    // an evaluation session's only by its debug switch; a round's guidance learns by its space.
+    @Test
+    fun aRoundLearnsByItsSpace() = runTest {
+        val other = CustomizationContext.Evaluation(OTHER_SESSION)
+        val learning = CustomizationSpace(other, CustomizationStore(other, MemoryRows(), { 1_000L }), FakeMemory(), learningSwitch = true) { RoundOverrides.NONE }
+        val spaces = mapOf(SESSION to sessionSpace, OTHER_SESSION to learning)
+        val customizations = customizations().apply { evaluations = EvaluationSpaces { spaces[it] } }
+
+        assertEquals(listOf(true, false, true), listOf(owner, sessionSpace, learning).map { it.learns })
+        val learned = listOf(emptyMap(), mapOf(RoundCustomizations.OPTION to SESSION), mapOf(RoundCustomizations.OPTION to OTHER_SESSION)).map { options ->
+            (customizations.goal(null, options, Round()::pending) as RoundSetup.Ready).ports.guidance.learning !== NoLearning
+        }
+        assertEquals(listOf(true, false, true), learned)
     }
 
     // A session that is not open (a release build has none) refuses the round before its preparation; it never falls back
@@ -359,6 +376,7 @@ class RoundCustomizationsTest {
         ) {}
 
         const val SESSION = "0123456789abcdef"
+        const val OTHER_SESSION = "fedcba9876543210"
         const val TESTAPP = "dev.kestrel.testapp"
         const val ALWAYS = "instructions/kestrel-instructions.md"
         const val TRAVEL = "instructions/travel.instructions.md"

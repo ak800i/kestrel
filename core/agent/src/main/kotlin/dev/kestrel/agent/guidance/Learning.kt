@@ -27,10 +27,11 @@ enum class SuggestionAnswer(val wire: String) {
 
 /**
  * One suggestion that waits for the owner (spec 22.5.7 and 22.8.1): its random [id], its [kind], the app's [packageName]
- * and [appLabel], and the route's [path]. toString prints only lengths.
+ * and [appLabel], the route's [path], and the whole [line] that Accept writes into the app's file, which its question
+ * shows and says (plan 8E's final fix round). toString prints only lengths.
  */
-class SuggestionRef(val id: String, val kind: SuggestionKind, val packageName: String, val appLabel: String, val path: String) {
-    override fun toString(): String = "SuggestionRef(kind=$kind, path=${path.length})"
+class SuggestionRef(val id: String, val kind: SuggestionKind, val packageName: String, val appLabel: String, val path: String, val line: String) {
+    override fun toString(): String = "SuggestionRef(kind=$kind, path=${path.length}, line=${line.length})"
 }
 
 /** What an answer did: the route is a line of the file at [Accepted.path], the suggestion was [Rejected], or it was [Gone] already. */
@@ -48,7 +49,8 @@ sealed interface SuggestionOutcome {
 /**
  * The learning loop's part of a context (spec 22.5.7 and 22.8; plan 8E has the route notes): a verified task's admitted
  * routes go to [proposeRoutes], which records a first proposal as a candidate and returns the suggestions that a second
- * one made; [answer] takes the owner's answer to one. The Evaluation context has [NoLearning] (spec 22.8.3).
+ * one made; [answer] takes the owner's answer to one. The Evaluation context has [NoLearning] (spec 22.8.3), unless an
+ * evaluation session's debug-only learning switch is on.
  */
 interface Learning {
     suspend fun proposeRoutes(drafts: List<RouteDraft>): List<SuggestionRef>

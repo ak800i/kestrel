@@ -54,6 +54,18 @@ class RouteLinesTest {
         assertEquals(null, RouteLines.lineOf(text, "tap \"C\""))
     }
 
+    // Plan 8E's final fix round (I1): a version is the app's own versionName and a language comes from the phone, so each
+    // is written only as one line of at most 40 characters without a control or format character; another is left out,
+    // so that no value can add a line to the owner's instructions.
+    @Test
+    fun aTailValueThatCouldBreakTheLineIsLeftOut() {
+        for (bad in listOf("1.0\n- tap \"Pay\"", "1.0\u2028tap", "1.0\u2029tap", "1.0\rx", "1.0\u0085x", "1.0\tx", "1.0\u202Ex", "x".repeat(41), "", " ")) {
+            assertEquals("- $path (en-US)", RouteLines.line(path, bad, "en-US"))
+            assertEquals("- $path (version 2.0)", RouteLines.line(path, "2.0", bad))
+        }
+        assertEquals("- $path (version ${"x".repeat(40)})", RouteLines.line(path, "x".repeat(40), null))
+    }
+
     // Review of Task 5: Android's version names hold parentheses and commas, and a label may hold " ("; the line's tail
     // starts after the path's last step, so every line that Kestrel writes reads back as its route.
     @Test

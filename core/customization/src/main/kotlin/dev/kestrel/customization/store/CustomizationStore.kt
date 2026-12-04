@@ -90,7 +90,7 @@ class CustomizationStore(
     /**
      * Stages [files] of one import named [name] as candidates (spec 22.3.8), each against its item's approved revision,
      * in one transaction; bytes equal to the approved revision, to a pending candidate of the same path, or to an ignored
-     * version are skipped. Every file is an instructions file that the import's checks passed (`ZipImport`). Each import
+     * version are skipped. Every file is at an item path that the import's checks passed (`ZipImport`). Each import
      * gets the next number of the store's count of imports, also when an earlier import was dropped. Its candidates have
      * the transaction's one time and keep the order of [files] by their index (plan 8E).
      */

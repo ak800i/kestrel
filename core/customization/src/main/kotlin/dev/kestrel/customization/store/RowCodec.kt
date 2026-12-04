@@ -2,6 +2,7 @@ package dev.kestrel.customization.store
 
 import dev.kestrel.customization.gate.GateResult
 import kotlinx.serialization.KSerializer
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
@@ -62,7 +63,7 @@ internal object RowCodec {
 
     /**
      * A route's first proposal (spec 22.5.7): its app, the path in its one written form, its version and language, its time,
-     * and its counts: one proposal for a run's; a converted note's own [proposals] and [strikes] (plan 8E's lossless
+     * and its counts: one proposal for a run's; a converted note's own [proposals] and [failedRuns], 1.1.0's strikes, stored as `strikes` (plan 8E's lossless
      * conversion), which its suggestion and its line's usage keep.
      */
     @Serializable
@@ -74,7 +75,7 @@ internal object RowCodec {
         val language: String?,
         val created: Long,
         val proposals: Int = 1,
-        val strikes: Int = 0,
+        @SerialName("strikes") val failedRuns: Int = 0,
     )
 
     @Serializable
@@ -92,7 +93,7 @@ internal object RowCodec {
         val language: String?,
         val created: Long,
         val proposals: Int = 2,
-        val strikes: Int = 0,
+        @SerialName("strikes") val failedRuns: Int = 0,
     )
 
     @Serializable

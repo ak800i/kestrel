@@ -61,7 +61,7 @@ class MemoryFilesTest {
         val pin = store.pin()
         store.save(OwnEdit(first.item, "memory/owner.md", "- gate colour = red\n", first.revision))
 
-        val pinned = StoreGuidance(store, pin).memory()
+        val pinned = StoreGuidance(store, pin, learns = true).memory()
 
         assertEquals(listOf<MemoryEntry>(MemoryEntry.Fact("gate colour", "blue")), pinned.single().entries)
         assertEquals(listOf<MemoryEntry>(MemoryEntry.Fact("gate colour", "red")), store.memory().single().entries)

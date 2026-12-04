@@ -237,7 +237,7 @@ internal class EvaluationSessions(
             evaluation,
             store,
             SettingsMemoryStore(storage.settings, store::deleteOldMemory, approvals::approved, approvals::approve),
-            learns,
+            learningSwitch = learns,
         ) { storage.settings.get(OVERRIDES) }
     }
 

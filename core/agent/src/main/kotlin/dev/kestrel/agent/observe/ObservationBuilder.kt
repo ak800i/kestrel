@@ -49,7 +49,7 @@ class ObservationBuilder(
         val actionable: Boolean,
         val raw: String?,
         /** What names the line as the model sees it, unredacted ([LineTexts.viewLabel]; an OCR line's text). */
-        val viewLabel: String?,
+        val view: String?,
         val region: Region,
         val star: Boolean,
         val order: Int,
@@ -58,6 +58,9 @@ class ObservationBuilder(
         var shortBody: String? = null
         var shown = NO_LABEL
         var shortShown: String? = null
+
+        /** The unredacted label of the short form, set by [describe] with [shortShown]: the row's first text. */
+        var shortView: String? = null
         var short = false
         var isProtected = false
         var decoration = false
@@ -66,9 +69,15 @@ class ObservationBuilder(
         var ocrText: String? = null
         var redacted = false
 
-        fun text(): String = if (short && shortBody != null) shortBody!! else body
+        // The one choice between the line's full and short form, which its text, its shown label and its unredacted label
+        // all read, so that the label that a route's admission matches is the one that the model saw (plan 8E).
+        private val shortened: Boolean get() = short && shortShown != null
 
-        fun shownLabel(): String = if (short && shortShown != null) shortShown!! else shown
+        fun text(): String = if (shortened) shortBody!! else body
+
+        fun shownLabel(): String = if (shortened) shortShown!! else shown
+
+        fun viewLabel(): String? = if (shortened) shortView else view
     }
 
     fun build(input: ObservationInput): Observation {
@@ -167,14 +176,14 @@ class ObservationBuilder(
                     bounds = element.bounds,
                     actionable = actionable(element),
                     raw = raw,
-                    viewLabel = texts.viewLabel(),
+                    view = texts.viewLabel(),
                     region = Region.of(element.bounds, area),
                     star = stars && element.key !in previous.keys,
                     order = lines.size,
                 )
                 val position = pass.elementLine(index)
                 line.redacted = redaction.changed(position)
-                describe(line, element, texts.with(redaction.lines[position]))
+                describe(line, element, texts.with(redaction.lines[position]), texts)
                 line.isProtected = element.focused || element.editable || window.id in dialogs || element.key == input.lastTargetKey ||
                     LabelWords.categoryOf(raw) != null
                 line.decoration = !line.actionable && (ScreenText.shortClass(element.className) == "Image" || (raw?.trim()?.length ?: 0) <= 1)
@@ -288,7 +297,7 @@ class ObservationBuilder(
                 key = element?.key,
                 label = element?.label ?: line.ocrText,
                 shownLabel = line.shownLabel(),
-                viewLabel = line.viewLabel,
+                viewLabel = line.viewLabel(),
                 className = element?.className,
                 packageName = element?.packageName ?: front?.packageName,
                 windowId = line.windowId,
@@ -367,7 +376,8 @@ class ObservationBuilder(
 
         /**
          * What names the line in the observation, the one rule that [describe] renders and that a route's admission matches
-         * a model-written label against (plan 8E): a field's name, else [shownLabels], else the suggested name.
+         * a model-written label against (plan 8E): a field's name, else [shownLabels], else the suggested name. A line
+         * that an observation over its cap shows short is named by its first label instead (`Line.viewLabel`).
          */
         fun viewLabel(): String? = if (editable) name else shownLabels() ?: suggested
 
@@ -387,8 +397,11 @@ class ObservationBuilder(
         return LineTexts(false, null, false, null, own, element.clickable || element.longClickable, pieces, suggested, state)
     }
 
-    /** Fills the line's text after its number and before its region, and the label that the table keeps, from its redacted [texts]. */
-    private fun describe(line: Line, element: ScreenElement, texts: LineTexts) {
+    /**
+     * Fills the line's text after its number and before its region, and the label that the table keeps, from its redacted
+     * [texts]; [unredacted] gives the short form's label as the model sees it, unredacted, beside its shown form.
+     */
+    private fun describe(line: Line, element: ScreenElement, texts: LineTexts, unredacted: LineTexts) {
         val kind = ScreenText.shortClass(element.className)
         val words = mutableListOf(kind)
         if (element.editable) {
@@ -412,7 +425,10 @@ class ObservationBuilder(
                     }
                     line.shown = quoting.quote(texts.shownLabels()!!, limit)
                     words += line.shown
-                    if (texts.labels.size > 1) line.shortShown = quoting.quote(texts.labels.first(), ScreenText.LABEL_LIMIT)
+                    if (texts.labels.size > 1) {
+                        line.shortShown = quoting.quote(texts.labels.first(), ScreenText.LABEL_LIMIT)
+                        line.shortView = unredacted.labels.first()
+                    }
                 }
                 texts.suggested != null -> {
                     line.shown = "id " + quoting.quote(texts.suggested, ScreenText.LABEL_LIMIT)

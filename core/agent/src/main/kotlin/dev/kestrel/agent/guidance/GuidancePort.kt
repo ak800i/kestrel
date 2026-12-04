@@ -23,7 +23,10 @@ interface GuidancePort {
     /** The memory's changes, checked by Kestrel's code and made after the owner's yes (spec 22.5.5; plan 8E). */
     val writes: MemoryWrites
 
-    /** The learning loop of the command's context (spec 22.5.7; plan 8E): [NoLearning] in an evaluation session. */
+    /**
+     * The learning loop of the command's context (spec 22.5.7; plan 8E): [NoLearning] in an evaluation session, unless
+     * its debug-only learning switch is on.
+     */
     val learning: Learning
 }
 

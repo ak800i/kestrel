@@ -346,7 +346,8 @@ class EvaluationSessionsTest {
 
         assertTrue(EvaluationSessions.of(graph).open(learning)!!.learns)
         assertFalse(EvaluationSessions.of(graph).open(plain)!!.learns)
-        assertFalse(graph.roundCustomizations.owner.learns)
+        // The owner's space learns by its context (spec 22.8.3), the one rule of CustomizationSpace.learns.
+        assertTrue(graph.roundCustomizations.owner.learns)
     }
 
     // Plan 8E: the switch is the session's own setting, so a session opened again after a restart still learns. The session

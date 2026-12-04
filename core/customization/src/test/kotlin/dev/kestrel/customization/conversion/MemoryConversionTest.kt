@@ -71,7 +71,7 @@ class MemoryConversionTest {
 
         assertEquals(mapOf("notes" to 2, "lines" to 1, "merged" to 0, "waiting" to 1, "apps" to 1, "unusable" to 0), converted.counts)
         assertNull(rows.legacyNotes)
-        val file = StoreGuidance(store, store.pin()).instructions().single()
+        val file = StoreGuidance(store, store.pin(), learns = true).instructions().single()
         assertEquals(app, file.path)
         assertEquals(Applies.Scoped(listOf(GuidanceScope.App(telegram))), file.applies)
         assertEquals("## Routes\n- tap \"Chats\" (version 13.3.1, en-US)\n", file.text)
@@ -79,7 +79,7 @@ class MemoryConversionTest {
         assertEquals(Provenance.LEARNED, usage.provenance)
         assertEquals(3 to 1, usage.proposals to usage.failedRuns)
         assertEquals(listOf("13.3.1" to 3), usage.converted.map { it.version to it.proposals })
-        assertEquals(listOf(Triple("tap \"Calls\"", 1, 1)), waiting().map { Triple(it.path, it.proposals, it.strikes) })
+        assertEquals(listOf(Triple("tap \"Calls\"", 1, 1)), waiting().map { Triple(it.path, it.proposals, it.failedRuns) })
         assertTrue(text(app).approved!!.private)
     }
 
@@ -108,7 +108,19 @@ class MemoryConversionTest {
         assertTrue(text(app).approved!!.private)
         val joined = usages().single { it.line == EntryRows.lineFingerprint("- tap  \"Chats\"") }
         assertEquals(Provenance.OWNER, joined.provenance)
-        assertEquals(listOf(Triple("13.3.1", 2, 1)), joined.converted.map { Triple(it.version, it.proposals, it.strikes) })
+        assertEquals(listOf(Triple("13.3.1", 2, 1)), joined.converted.map { Triple(it.version, it.proposals, it.failedRuns) })
+    }
+
+    // Plan 8E's final fix round (I1): 1.1.0 stored the app's versionName as it was; a version that could break the line is
+    // left out of the line that the conversion writes, and the note stays whole in its usage.
+    @Test
+    fun anOldNoteWhoseVersionHoldsALineBreakConvertsWithoutIt() = runTest {
+        rows.legacyNotes = mapOf(telegram to listOf(note("tap \"Chats\"", proposals = 2, version = "1.0\n- tap \"Pay\"")))
+
+        conversion.run()
+
+        assertEquals("---\napplyTo: 'app:$telegram'\n---\n## Routes\n- tap \"Chats\" (en-US)\n", text(app).text)
+        assertEquals(listOf("1.0\n- tap \"Pay\""), usages().single().converted.map { it.version })
     }
 
     // Plan 8E (Task 16's gate): 1.1.0 stored a chat row's route by the row's element label ("A B"); the owner's line names
@@ -178,7 +190,7 @@ class MemoryConversionTest {
         assertEquals(1, converted.counts["unusable"])
         assertEquals(broken, text(app).text)
         assertTrue(!text(app).approved!!.private)
-        assertEquals(listOf(Triple("tap \"Chats\"", 3, 1)), waiting().map { Triple(it.path, it.proposals, it.strikes) })
+        assertEquals(listOf(Triple("tap \"Chats\"", 3, 1)), waiting().map { Triple(it.path, it.proposals, it.failedRuns) })
     }
 
     // Review: a key that cannot be read is not converted: nothing is written, the key stays, no marker; the other domain converts.
@@ -348,7 +360,7 @@ class MemoryConversionTest {
 
         conversion.run()
 
-        val memory = StoreGuidance(store, store.pin()).memory()
+        val memory = StoreGuidance(store, store.pin(), learns = true).memory()
         assertEquals(5_001, memory.single().entries.size)
         val byKey = MemoryKeys.byKey(memory)
         assertEquals(MemoryEntry.Fact(long.key, long.value), byKey.getValue(Normalizer.normalize(long.key)))

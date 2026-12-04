@@ -60,16 +60,21 @@ internal class CustomizationSpace(
     val store: CustomizationStore,
     val memory: MemoryStore,
     /**
-     * Whether an evaluation session's rounds learn routes (plan 8E): set only by a debug build's `EvaluationSessions`, for a
-     * session opened with its switch; never for the owner's space, whose rounds learn by their context, and never in a
-     * release build, which has no evaluation session.
+     * An evaluation session's debug-only learning switch (plan 8E): set only by a debug build's `EvaluationSessions`, for a
+     * session opened with it; never for the owner's space, and never in a release build, which has no evaluation session.
      */
-    val learns: Boolean = false,
+    learningSwitch: Boolean = false,
     val overrides: suspend () -> RoundOverrides,
 ) {
+    /**
+     * Whether this space's rounds learn routes (spec 22.8.3; plan 8E), the one rule of who learns: the owner's always, an
+     * evaluation session's only by its [learningSwitch].
+     */
+    val learns: Boolean = context == CustomizationContext.Owner || learningSwitch
+
     init {
         require(store.context == context) { "A space's store is of its own context" }
-        require(!learns || context is CustomizationContext.Evaluation) { "Only an evaluation session's space learns by its switch" }
+        require(!learningSwitch || context is CustomizationContext.Evaluation) { "Only an evaluation session's space learns by its switch" }
     }
 
     override fun toString(): String = "CustomizationSpace(${context::class.simpleName}, learns=$learns)"
@@ -132,7 +137,7 @@ internal class RoundCustomizations(
             val roundPin = pin ?: firstPin(space).also { made = it }
             // The pin's write is never cancelled half-way, so a cancellation that came during it ends the round here.
             currentCoroutineContext().ensureActive()
-            return pending.ready(roundPin, StoreGuidance(space.store, roundPin, learns = space.context == CustomizationContext.Owner || space.learns))
+            return pending.ready(roundPin, StoreGuidance(space.store, roundPin, space.learns))
         } catch (e: Throwable) {
             made?.let(::ended)
             withContext(NonCancellable) { pending.release() }

@@ -54,7 +54,8 @@ interface OwnerPort {
  * review 4 m7). [LIMIT] is a round's "Continue?" at a limit (design 7.4 of sub-project 7): yes gives another round, and
  * silence, unlike no, leaves a goal open. [MEMORY] is a memory question (spec 22.5.5; plan 8E): yes or no, and on the text
  * channel the owner's typed entry, which the card's "Edit…" asks for; [MEMORY_FINAL] is its last round, after the owner's
- * last edit, which takes yes or no only and has no "Edit…".
+ * last edit, which takes yes or no only and has no "Edit…", and a route suggestion's spoken question, which names the
+ * line that its yes writes (plan 8E's final fix round). Both are shown and said literally.
  */
 enum class AnswerKind {
     YES_NO,

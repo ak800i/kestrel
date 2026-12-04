@@ -109,7 +109,8 @@ sealed interface ChannelOutput {
  * of sub-project 7). [DELETE_HISTORY] is "Delete the activity log, the network log and past conversations?", which only
  * "yes" answers (plan 7D). [MEMORY] is a memory question (spec 22.5.5; plan 8E): yes or no by voice, and Yes, No and
  * "Edit…" on the text channel, whose typed words are the owner's entry; [MEMORY_FINAL] is its last round, after the
- * owner's last edit: yes or no on both channels, without "Edit…".
+ * owner's last edit, and a route suggestion's spoken question (plan 8E's final fix round): yes or no on both channels,
+ * without "Edit…".
  */
 enum class QuestionKind { YES_NO, CONFIRM, FREE, PICK, SCREENSHOT, CONTINUE_GOAL, LIMIT, SWITCH, DELETE_HISTORY, MEMORY, MEMORY_FINAL }
 

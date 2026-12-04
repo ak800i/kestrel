@@ -15,12 +15,18 @@ enum class Provenance {
 
 /**
  * One of 1.1.0's route notes as the conversion read it (spec 22.5.6; plan 8E), kept whole with the line that it became or
- * joined, so that the conversion loses nothing: the note's [version], [language], [proposals], [strikes] and [created].
+ * joined, so that the conversion loses nothing: the note's [version], [language], [proposals], [failedRuns] (its strikes, stored as `strikes`) and [created].
  * toString prints only counts.
  */
 @Serializable
-class ConvertedNote(val version: String?, val language: String?, val proposals: Int, val strikes: Int, val created: Long) {
-    override fun toString(): String = "ConvertedNote(proposals=$proposals, strikes=$strikes)"
+class ConvertedNote(
+    val version: String?,
+    val language: String?,
+    val proposals: Int,
+    @SerialName("strikes") val failedRuns: Int,
+    val created: Long,
+) {
+    override fun toString(): String = "ConvertedNote(proposals=$proposals, failedRuns=$failedRuns)"
 }
 
 /**

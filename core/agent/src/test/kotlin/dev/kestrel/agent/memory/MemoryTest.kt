@@ -40,6 +40,7 @@ import dev.kestrel.agent.testing.ScreenBuilder
 import dev.kestrel.agent.testing.ScriptedModel.Companion.call
 import dev.kestrel.agent.tools.NoteDraft
 import dev.kestrel.providers.chat.ChatMessage
+import dev.kestrel.providers.chat.Part
 import dev.kestrel.safety.Redactor
 import dev.kestrel.safety.Vault
 import kotlinx.coroutines.test.runTest
@@ -140,6 +141,29 @@ class MemoryTest {
         assertEquals(EndReason.FINISHED, harness.run("Open Saved Messages in Kestrel fixtures").end)
 
         assertEquals(listOf("tap \"$shown\""), harness.guidance.learning.proposed.map { it.path })
+    }
+
+    // Plan 8E's final fix round (I2): an observation over its token cap shows every row by its first text alone; the model
+    // writes the row by that text, and the route is admitted as the model saw it.
+    @Test
+    fun aRouteThroughARowOfAShortenedObservationIsAdmittedByTheTextThatTheModelSaw() = runTest {
+        val chats = ScreenBuilder.screen(fixtures, "Kestrel fixtures") {
+            text("Chats", 100, viewId = "chat_title")
+            val list = list("Chats", 300, 2200, viewId = "chat_list")
+            namedRow(listOf("Saved Messages", "Bread and milk", "Pinned", "3"), 320, list, viewId = "chat_row")
+            for (n in 1..120) namedRow(listOf("Chat $n with a long name here", "Message preview number $n that is quite long", "Pinned"), 320 + n * 200, list)
+        }
+        val harness = Harness(chats, listOf(
+            call("tap", "Saved Messages", null, null, "reason" to "open the chat", "category" to "reading"),
+            call("finish", null, null, null, "summary" to "Opened.", "evidence" to listOf(mapOf("target" to mapOf("label" to "Hi"))),
+                "notes" to listOf(mapOf("app" to "Kestrel fixtures", "note" to "tap \"Saved Messages\""))),
+        )).apply { screen.onTap("Saved Messages Bread and milk Pinned 3", Screens.chat("Saved Messages", "Hi")) }
+
+        assertEquals(EndReason.FINISHED, harness.run("Open Saved Messages in Kestrel fixtures").end)
+
+        val seen = harness.model.requests.first().messages.filterIsInstance<ChatMessage.User>().flatMap { it.parts }.filterIsInstance<Part.Text>().joinToString("\n") { it.text }
+        assertTrue("Chat 1 with a long name here" in seen && "Bread and milk" !in seen && "Message preview number 1 " !in seen)
+        assertEquals(listOf("tap \"Saved Messages\""), harness.guidance.learning.proposed.map { it.path })
     }
 
     @Test
@@ -351,7 +375,7 @@ class MemoryTest {
     // a goal whose earlier round typed one proposes nothing either.
     @Test
     fun aCommandThatTypedAVaultValueProposesNoRoute() = runTest {
-        val ref = SuggestionRef("s1", SuggestionKind.ROUTE, Screens.MESSENGER, "Kestrel fixtures", "tap \"Ana Petrović\"")
+        val ref = SuggestionRef("s1", SuggestionKind.ROUTE, Screens.MESSENGER, "Kestrel fixtures", "tap \"Ana Petrović\"", "- tap \"Ana Petrović\"")
         // One learning for both executions, as the store's is, which would make the second one's route a suggestion.
         val learning = FakeLearning().apply { suggestions = listOf(ref) }
         repeat(2) {
@@ -478,7 +502,7 @@ class MemoryTest {
     @Test
     fun aRoutesSuggestionReachesTheReport() = runTest {
         val harness = noteTask("tap \"Ana Petrović\"")
-        val ref = SuggestionRef("s1", SuggestionKind.ROUTE, Screens.MESSENGER, "Kestrel fixtures", "tap \"Ana Petrović\"")
+        val ref = SuggestionRef("s1", SuggestionKind.ROUTE, Screens.MESSENGER, "Kestrel fixtures", "tap \"Ana Petrović\"", "- tap \"Ana Petrović\"")
         harness.guidance.learning.suggestions = listOf(ref)
 
         val report = harness.run("Open Ana's chat")

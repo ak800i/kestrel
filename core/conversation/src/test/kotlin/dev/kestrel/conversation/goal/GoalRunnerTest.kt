@@ -595,7 +595,7 @@ class GoalRunnerTest {
     // Spec 22.5.7: a verified round's suggestions join its turn, on every channel.
     @Test
     fun aVerifiedRoundsSuggestionsJoinItsTurn() = runTest {
-        val ref = SuggestionRef("s1", SuggestionKind.ROUTE, "org.telegram.messenger", "Telegram", "tap \"Chats\"")
+        val ref = SuggestionRef("s1", SuggestionKind.ROUTE, "org.telegram.messenger", "Telegram", "tap \"Chats\"", "- tap \"Chats\"")
         val end = runRound(listOf(ref), channel = InputChannel.TEXT)
 
         assertEquals(EndReason.FINISHED, end.report.end)
@@ -607,13 +607,14 @@ class GoalRunnerTest {
     // Spec 22.8.1: by voice, Kestrel asks one suggestion after its report, and the owner's yes accepts it.
     @Test
     fun byVoiceKestrelAsksTheFirstSuggestionAfterItsReport() = runTest {
-        val first = SuggestionRef("s1", SuggestionKind.ROUTE, "org.telegram.messenger", "Telegram", "tap \"Chats\"")
-        val second = SuggestionRef("s2", SuggestionKind.ROUTE, "org.telegram.messenger", "Telegram", "tap \"Calls\"")
+        val first = SuggestionRef("s1", SuggestionKind.ROUTE, "org.telegram.messenger", "Telegram", "tap \"Chats\"", "- tap \"Chats\"")
+        val second = SuggestionRef("s2", SuggestionKind.ROUTE, "org.telegram.messenger", "Telegram", "tap \"Calls\"", "- tap \"Calls\"")
         owner.answers += Answer.Yes
 
         val end = runRound(listOf(first, second), channel = InputChannel.VOICE)
 
-        assertEquals(listOf(MemoryTexts.suggestion(first) to AnswerKind.YES_NO), owner.asked)
+        // Plan 8E's final fix round (I1): the question names the line that Accept writes, so it is asked literally, without Edit.
+        assertEquals(listOf(MemoryTexts.suggestion(first) to AnswerKind.MEMORY_FINAL), owner.asked)
         assertEquals(listOf("s1" to SuggestionAnswer.ACCEPT), guidance.learning.answers)
         assertEquals(ConversationTexts.ROUTE_ADDED, end.reply)
         assertEquals(1, owner.said.size)
@@ -622,7 +623,7 @@ class GoalRunnerTest {
     // Spec 22.8.1: an unanswered suggestion waits on the Review tab; a stopped round and a held one ask nothing.
     @Test
     fun noAnswerLeavesTheSuggestionWaitingAndAStoppedRoundAsksNothing() = runTest {
-        val ref = SuggestionRef("s1", SuggestionKind.ROUTE, "org.telegram.messenger", "Telegram", "tap \"Chats\"")
+        val ref = SuggestionRef("s1", SuggestionKind.ROUTE, "org.telegram.messenger", "Telegram", "tap \"Chats\"", "- tap \"Chats\"")
 
         runRound(listOf(ref), channel = InputChannel.VOICE)
         assertEquals(1, owner.asked.size)
@@ -636,7 +637,7 @@ class GoalRunnerTest {
     // Plan 8E: after a routine offer, the suggestions wait on the Review tab, so that a turn ends with one question at most.
     @Test
     fun aRoutineOfferLeavesTheSuggestionsToTheReviewTab() = runTest {
-        val ref = SuggestionRef("s1", SuggestionKind.ROUTE, "org.telegram.messenger", "Telegram", "tap \"Chats\"")
+        val ref = SuggestionRef("s1", SuggestionKind.ROUTE, "org.telegram.messenger", "Telegram", "tap \"Chats\"", "- tap \"Chats\"")
 
         val end = runRound(listOf(ref), channel = InputChannel.VOICE, offerRoutine = true)
 

@@ -72,4 +72,24 @@ class RowCodecTest {
         assertNull(item.folder)
         assertEquals("r1", item.approved)
     }
+
+    // Plan 8E's final fix round (M3): the failed runs of a first proposal, a suggestion and a converted note keep their
+    // stored word "strikes", so that the rows that kestrel-api37 holds read as before, and new rows are written with it.
+    @Test
+    fun theFailedRunsOfARouteKeepTheirStoredWord() {
+        val proposal = """{"proposals":[{"packageName":"p","appLabel":"P","path":"tap \"A\"","version":null,"language":null,"created":1,"proposals":2,"strikes":3}]}"""
+        val suggestion = """{"suggestions":[{"id":"s","kind":"route","packageName":"p","appLabel":"P","path":"tap \"A\"","version":null,"language":null,"created":1,"proposals":2,"strikes":4}]}"""
+        val entry = """{"item":"i","line":"l","provenance":"learned","proposals":2,"failedRuns":5,"converted":[{"version":null,"language":null,"proposals":2,"strikes":5,"created":1}]}"""
+
+        val proposals = RowCodec.proposals(proposal.encodeToByteArray())!!
+        val suggestions = RowCodec.suggestions(suggestion.encodeToByteArray())!!
+        val usage = RowCodec.entry(entry.encodeToByteArray())!!
+
+        assertEquals(3, proposals.proposals.single().failedRuns)
+        assertEquals(4, suggestions.suggestions.single().failedRuns)
+        assertEquals(5, usage.converted.single().failedRuns)
+        assertEquals(proposal, RowCodec.proposalsPayload(proposals).decodeToString())
+        assertEquals(suggestion, RowCodec.suggestionsPayload(suggestions).decodeToString())
+        assertEquals(entry, RowCodec.entryPayload(usage).decodeToString())
+    }
 }

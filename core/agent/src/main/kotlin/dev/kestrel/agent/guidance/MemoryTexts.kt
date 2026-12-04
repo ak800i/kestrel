@@ -17,8 +17,12 @@ object MemoryTexts {
         is MemoryEffect.Remove -> "Forget '${ready.shown}'?"
     }
 
-    /** A route suggestion's question and card line (spec 22.8.1). */
-    fun suggestion(ref: SuggestionRef): String = "Should I add this route to ${ref.appLabel}'s instructions: ${ref.path}?"
+    /**
+     * A route suggestion's question and card line (spec 22.8.1): the whole line that Accept writes into the app's file
+     * ([SuggestionRef.line]), never shortened, so that the owner's yes authorizes exactly the text that is written (plan
+     * 8E's final fix round, the rule of [question]). Asked as [dev.kestrel.agent.port.AnswerKind.MEMORY_FINAL], literally.
+     */
+    fun suggestion(ref: SuggestionRef): String = "Should I add this line under \"Routes\" in ${ref.appLabel}'s instructions? ${ref.line}"
 
     /** The `memory` tool's result for the owner's no. */
     const val DECLINED = "Not changed: the owner said no."

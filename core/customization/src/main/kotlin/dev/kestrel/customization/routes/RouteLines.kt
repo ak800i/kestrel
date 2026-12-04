@@ -2,6 +2,7 @@ package dev.kestrel.customization.routes
 
 import dev.kestrel.agent.memory.RoutePath
 import dev.kestrel.agent.memory.RouteStep
+import dev.kestrel.commands.text.Normalizer
 
 /**
  * The one rule of a route's line (spec 22.5.7; plan 8E): `- <path> (version <version>, <language>)` under the heading
@@ -18,14 +19,29 @@ object RouteLines {
 
     /**
      * A route's line: [path], in its one written form, and its [version] and [language] in parentheses, each left out
-     * when it is missing. The version is written as it is, parentheses and commas included, because [routes] finds the
-     * tail by the path's structure ([split]), never by what the tail holds.
+     * when it is missing or is no [tailValue]. The version is written as it is, parentheses and commas included, because
+     * [routes] finds the tail by the path's structure ([split]), never by what the tail holds.
      */
     fun line(path: String, version: String?, language: String?): String {
         require(RoutePath.parse(path)?.let(RoutePath::format) == path) { "A route's line holds a path in its one written form" }
-        val tail = listOfNotNull(version?.let { "version $it" }, language).joinToString(", ")
+        val tail = listOfNotNull(tailValue(version)?.let { "version $it" }, tailValue(language)).joinToString(", ")
         return ITEM + path + if (tail.isEmpty()) "" else TAIL_START + tail + TAIL_END
     }
+
+    /**
+     * [text] when a line's tail may hold it, else null (plan 8E's final fix round): a version is the app's own versionName
+     * and a language comes from the phone, and neither is checked where it comes from, so each is written only when it is
+     * one line ([Normalizer.isLineBreak]) of at most [TAIL_VALUE_LIMIT] characters, not blank, without a control
+     * character or a hidden one ([Normalizer.isHidden]), so that no value can add a line or hide a character in the
+     * owner's instructions.
+     */
+    fun tailValue(text: String?): String? = text?.takeIf { value ->
+        value.isNotBlank() && value.codePointCount(0, value.length) <= TAIL_VALUE_LIMIT &&
+            value.codePoints().noneMatch { Character.isISOControl(it) || Normalizer.isLineBreak(it) || Normalizer.isHidden(it) }
+    }
+
+    /** The most characters of a version or a language in a line's tail. */
+    const val TAIL_VALUE_LIMIT = 40
 
     /** [text] with [line] after the last line under "Routes"; the app's new file for a null [text]. */
     fun withRoute(text: String?, packageName: String, line: String): String {

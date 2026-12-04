@@ -1,6 +1,5 @@
 package dev.kestrel.customization.guidance
 
-import dev.kestrel.agent.guidance.CustomizationContext
 import dev.kestrel.agent.guidance.GuidancePin
 import dev.kestrel.agent.guidance.GuidancePort
 import dev.kestrel.agent.guidance.InstructionFile
@@ -25,10 +24,10 @@ class StoreGuidance(
     private val store: CustomizationStore,
     private val pin: GuidancePin,
     /**
-     * Whether this command's verified routes go to the learning loop (spec 22.8.3: the owner's context; an evaluation
-     * session only by a debug build's switch; plan 8E).
+     * Whether this command's verified routes go to the learning loop (spec 22.8.3; plan 8E): the caller's space says it,
+     * by its one rule (the owner's context; an evaluation session only by a debug build's switch).
      */
-    learns: Boolean = pin.context == CustomizationContext.Owner,
+    learns: Boolean,
 ) : GuidancePort {
     override suspend fun instructions(): List<InstructionFile> = store.pinned(pin).mapNotNull { (path, revision) ->
         val read = InstructionsFormat.read(path, revision.content) as? InstructionsRead.Used ?: return@mapNotNull null
