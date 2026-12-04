@@ -109,6 +109,31 @@ class WriteToFolderTest {
         )
     }
 
+    // Plan 8F, Task 8's review I1: the sentence after "Write" names only what the dialog showed. A memory file that came
+    // to define a key of the facts item after the dialog opened changes what may move, so nothing of the item is written
+    // and the sentence says that it changed; it never reports the shown plan's staying entries for another plan.
+    @Test
+    fun aFactsItemWhoseMemoryChangedAfterTheDialogOpenedIsNotWritten() = runTest {
+        rows.legacyFacts = listOf(LegacyFact("gate colour", "blue"), LegacyFact("card", "4111 1111 1111 1111"))
+        MemoryConversion(rows, { 1_000L }, { "c${++ids}" }).run()
+        model.refresh()
+
+        model.writeToFolder.open()
+        val facts = state.writing!!.items.single { it.path == Layout.CONVERTED_FACTS }
+        model.writeToFolder.switch(facts.item, on = true)
+        store.save(OwnEdit(null, "memory/a.md", "- gate colour = red\n", null))
+        val before = store.view().items.map { it.path to it.approved }
+        model.writeToFolder.write()
+
+        assertEquals(before, store.view().items.map { it.path to it.approved })
+        assertEquals(0, folder.syncs)
+        assertEquals(
+            "Kestrel wrote nothing into your folder. " +
+                "Changed while you looked, so nothing of it was written: Saved before 1.2.0. Open Write to the folder… again.",
+            state.message,
+        )
+    }
+
     private companion object {
         const val SECRET = "instructions/b.instructions.md"
     }

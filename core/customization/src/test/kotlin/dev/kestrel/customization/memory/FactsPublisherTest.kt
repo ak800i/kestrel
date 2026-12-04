@@ -34,6 +34,9 @@ class FactsPublisherTest {
 
     private suspend fun plan(done: ChangeResult.Done) = publisher.plan(done.item, done.revision)!!
 
+    // The write of [done]'s plan as the dialog would show it now.
+    private suspend fun write(done: ChangeResult.Done) = publisher.write(done.item, done.revision, plan(done))
+
     private suspend fun winners() = MemoryKeys.byKey(store.memory())
 
     private suspend fun detail(path: String) = store.view().items.first { it.path == path }.let { store.itemDetail(it.id)!! }
@@ -64,7 +67,7 @@ class FactsPublisherTest {
             ),
             plan.files,
         )
-        assertEquals(listOf("memory/owner-2.md", "memory/owner-3.md"), (publisher.write(done.item, done.revision) as FactsWrite.Done).paths)
+        assertEquals(listOf("memory/owner-2.md", "memory/owner-3.md"), (publisher.write(done.item, done.revision, plan) as FactsWrite.Done).paths)
         assertEquals(lines.take(first).joinToString(""), detail("memory/owner-2.md").text)
         assertTrue(detail("memory/owner-2.md").text!!.startsWith("- plain = b\n- \"x = y\" = \"two\\nlines\"\n- door code = on the gate\n"))
     }
@@ -78,7 +81,7 @@ class FactsPublisherTest {
 
         assertEquals(FactsPlan(listOf(PlannedFile(Layout.OWNER_MEMORY, 3, 41)), emptyList()), plan(tea))
         assertEquals(FactsPlan(emptyList(), listOf(StayingEntry(0, StayReason.GATE), StayingEntry(1, StayReason.WINNER))), plan(coffee))
-        publisher.write(tea.item, tea.revision)
+        write(tea)
         assertEquals(MemoryEntry.Fact("tea", "green"), winners()["tea"])
         assertEquals(listOf(MemoryEntry.Fact("tea", "green"), MemoryEntry.Fact("Tea", "black"), MemoryEntry.Fact("milk", "oat")), store.memory().single { it.path == Layout.OWNER_MEMORY }.entries)
     }
@@ -92,7 +95,7 @@ class FactsPublisherTest {
         val before = winners()
 
         val plan = plan(done)
-        publisher.write(done.item, done.revision)
+        publisher.write(done.item, done.revision, plan)
 
         assertEquals(FactsPlan(listOf(PlannedFile(Layout.OWNER_MEMORY, 1, 13)), listOf(StayingEntry(0, StayReason.WINNER))), plan)
         assertEquals(before, winners())
@@ -109,7 +112,7 @@ class FactsPublisherTest {
 
         assertEquals(FactsPlan(emptyList(), listOf(StayingEntry(0, StayReason.WINNER))), plan(first))
         assertEquals(FactsPlan(listOf(PlannedFile(Layout.OWNER_MEMORY, 2, 27)), emptyList()), plan(second))
-        publisher.write(second.item, second.revision)
+        write(second)
 
         assertEquals(before, winners())
         assertEquals(MemoryEntry.Fact("tea", "green"), winners()["tea"])
@@ -127,7 +130,7 @@ class FactsPublisherTest {
         val before = winners()
 
         val plan = plan(done)
-        publisher.write(done.item, done.revision)
+        publisher.write(done.item, done.revision, plan)
 
         assertEquals(FactsPlan(listOf(PlannedFile("memory/owner-10.md", 1, 14)), listOf(StayingEntry(1, StayReason.WINNER))), plan)
         assertEquals(before, winners())
@@ -142,9 +145,10 @@ class FactsPublisherTest {
         val kept = facts("tea" to "green", "card" to "4111 1111 1111 1111", "milk" to "oat")
         val emptied = facts("coffee" to "black", path = "memory/other.facts")
 
-        val written = publisher.write(kept.item, kept.revision)
-        val again = publisher.write(kept.item, kept.revision)
-        val second = publisher.write(emptied.item, emptied.revision)
+        val shown = plan(kept)
+        val written = publisher.write(kept.item, kept.revision, shown)
+        val again = publisher.write(kept.item, kept.revision, shown)
+        val second = write(emptied)
 
         assertEquals(FactsWrite.Done(listOf(Layout.OWNER_MEMORY)), written)
         assertEquals(FactsWrite.Changed, again)
@@ -158,5 +162,67 @@ class FactsPublisherTest {
         assertEquals(listOf(StoredFact("card", "4111 1111 1111 1111", FactWord.FACT, 1)), (FactsFormat.read(facts.approved!!.content) as FactsRead.Used).facts)
         assertNull(store.view().items.firstOrNull { it.path == "memory/other.facts" })
         assertEquals("- coffee = black\n", detail("memory/owner-2.md").text)
+    }
+
+    private suspend fun approvedRevisions() = store.view().items.map { it.path to it.approved }
+
+    // Plan 8F, Task 8's review I1: the write commits only the plan that the dialog showed. Another memory file that comes
+    // to define a key between the plan and the write would keep that key's group in the item, so the write is Changed
+    // and writes nothing.
+    @Test
+    fun aKeyThatAnotherFileDefinesAfterThePlanMakesTheWriteChanged() = runTest {
+        val done = facts("tea" to "green", "milk" to "oat")
+        val shown = plan(done)
+        file("memory/a.md", "- tea = black\n")
+        val before = approvedRevisions()
+
+        assertEquals(FactsWrite.Changed, publisher.write(done.item, done.revision, shown))
+        assertEquals(before, approvedRevisions())
+    }
+
+    // Plan 8F, Task 8's review I1: a memory file that stops defining a key between the plan and the write would let the
+    // group that the plan kept move, so the write is Changed and writes nothing.
+    @Test
+    fun aKeyThatAnotherFileStopsDefiningAfterThePlanMakesTheWriteChanged() = runTest {
+        val other = file("memory/a.md", "- tea = black\n")
+        val done = facts("tea" to "green", "milk" to "oat")
+        val shown = plan(done)
+        store.save(OwnEdit(other.item, "memory/a.md", "- coffee = black\n", other.revision)) as ChangeResult.Done
+        val before = approvedRevisions()
+
+        assertEquals(FactsWrite.Changed, publisher.write(done.item, done.revision, shown))
+        assertEquals(before, approvedRevisions())
+    }
+
+    // Plan 8F, Task 8's review I1: a path that the plan named and that the owner took before the write makes the write
+    // Changed; nothing is written at the next free path instead.
+    @Test
+    fun aPathTakenAfterThePlanMakesTheWriteChanged() = runTest {
+        val done = facts("tea" to "green")
+        val shown = plan(done)
+        file(Layout.OWNER_MEMORY, "- mine = yes\n")
+        val before = approvedRevisions()
+
+        assertEquals(FactsWrite.Changed, publisher.write(done.item, done.revision, shown))
+        assertEquals(before, approvedRevisions())
+    }
+
+    // Plan 8F, Task 8's review I1: when nothing changed, the write commits exactly the shown plan: its files at its
+    // paths, with its sizes and numbers of entries, and the facts item keeps exactly the entries that it showed staying.
+    @Test
+    fun anUnchangedPlanIsWrittenExactlyAsShown() = runTest {
+        file("memory/a.md", "- tea = black\n")
+        val done = facts("tea" to "green", "card" to "4111 1111 1111 1111", "milk" to "oat")
+        val shown = plan(done)
+
+        val written = publisher.write(done.item, done.revision, shown)
+
+        assertEquals(FactsWrite.Done(shown.files.map { it.path }), written)
+        assertEquals(
+            shown.files,
+            shown.files.map { planned -> detail(planned.path).text!!.let { PlannedFile(planned.path, it.lines().count(String::isNotEmpty), it.encodeToByteArray().size) } },
+        )
+        val kept = (FactsFormat.read(detail(Layout.CONVERTED_FACTS).approved!!.content) as FactsRead.Used).facts
+        assertEquals(shown.staying.map { it.index.toLong() }, kept.map { it.created })
     }
 }

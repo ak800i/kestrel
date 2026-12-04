@@ -36,7 +36,7 @@ data class FactsPlan(val files: List<PlannedFile>, val staying: List<StayingEntr
     override fun toString(): String = "FactsPlan(files=${files.size}, staying=${staying.size})"
 }
 
-/** What [FactsPublisher.write] did: it wrote the files at [Done.paths], or the item [Changed] since the plan was shown. */
+/** What [FactsPublisher.write] did: it wrote the files at [Done.paths], or the item or the memory around it [Changed] since the plan was shown. */
 sealed interface FactsWrite {
     data class Done(val paths: List<String>) : FactsWrite {
         override fun toString(): String = "Done(${paths.size})"
@@ -49,19 +49,22 @@ sealed interface FactsWrite {
  * "Write to the folder…" for a `facts` item (spec 22.5.6; plan 8F, "Changes to the design" 15): the entries that a Markdown
  * memory file can hold move into new memory files, Kestrel's own approved revisions that are not private, so that the
  * folder publishes them; the others stay in the private item. [plan] shows what [write] does with a revision, and both run
- * [FactsRule] over one transaction's rows, so that the write commits exactly what the plan showed for that revision.
+ * [FactsRule] over one transaction's rows; [write] takes the plan that was shown and commits it only when the rule still
+ * makes exactly that plan, so that it commits exactly what the plan showed.
  */
 class FactsPublisher(private val store: CustomizationStore) {
     /** What [write] would do with item [item] at its approved revision [approved]; null when that is no longer its revision, or no `facts` item that Kestrel reads. */
     suspend fun plan(item: String, approved: String): FactsPlan? = store.reading { read -> FactsRule.of(read, item, approved, store.gate)?.plan }
 
     /**
-     * Writes item [item]'s plan in one transaction, while its approved revision is still [approved]: each planned file
-     * becomes a new item, Kestrel's own approved revision, and the item keeps only the entries that stay, or is deleted
-     * when none stays. A plan without files changes nothing.
+     * Writes the plan [shown] of item [item] in one transaction, while its approved revision is still [approved] and the
+     * plan that [FactsRule] makes now is still [shown]: other memory items and free paths may have changed since it was
+     * shown, and then nothing is written ([FactsWrite.Changed]), so that the write commits only what the owner saw. Each
+     * planned file becomes a new item, Kestrel's own approved revision, and the item keeps only the entries that stay,
+     * or is deleted when none stays. A plan without files changes nothing.
      */
-    suspend fun write(item: String, approved: String): FactsWrite = store.writing { write ->
-        val planned = FactsRule.of(write.read, item, approved, store.gate) ?: return@writing FactsWrite.Changed
+    suspend fun write(item: String, approved: String, shown: FactsPlan): FactsWrite = store.writing { write ->
+        val planned = FactsRule.of(write.read, item, approved, store.gate)?.takeIf { it.plan == shown } ?: return@writing FactsWrite.Changed
         if (planned.files.isEmpty()) return@writing FactsWrite.Done(emptyList())
         planned.files.forEach { write.commit(null, it.path, it.bytes, Origin.Kestrel, Privacy.INHERIT) }
         if (planned.remaining.isEmpty()) {

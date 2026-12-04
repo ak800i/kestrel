@@ -19,6 +19,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import dev.kestrel.app.R
 import dev.kestrel.app.customization.folder.CustomizationsFolder
+import dev.kestrel.customization.memory.FactsPlan
 import dev.kestrel.customization.memory.FactsPublisher
 import dev.kestrel.customization.memory.FactsWrite
 import dev.kestrel.customization.memory.StayingEntry
@@ -111,16 +112,21 @@ internal class WriteToFolderPart(
         host.update { it.copy(writing = null, message = CustomizationTexts.wroteToFolder(outcomes)) }
     }
 
-    // The store's publication decides by the item's kind: a facts item stays in the store, and its entries go instead.
+    // The store's publication decides by the item's kind: a facts item stays in the store, and its entries go instead, by
+    // the plan that the dialog showed; without a shown plan nothing of it was shown to commit, so it counts as changed.
     private suspend fun publish(item: Publishable): WriteOutcome = when (val result = store.publish(item.item, item.approved)) {
         is PublishResult.Done -> WriteOutcome.Written(item, listOf(item.path), emptyList())
-        PublishResult.StoreOnly -> when (val written = facts.write(item.item, item.approved)) {
-            is FactsWrite.Done -> WriteOutcome.Written(item, written.paths, (item.stays as? Stays.Facts)?.plan?.staying.orEmpty())
-            FactsWrite.Changed -> WriteOutcome.Changed(item)
-        }
+        PublishResult.StoreOnly -> (item.stays as? Stays.Facts)?.let { writeFacts(item, it.plan) } ?: WriteOutcome.Changed(item)
         PublishResult.Changed -> WriteOutcome.Changed(item)
         is PublishResult.Gate -> WriteOutcome.Stayed(item, Stays.Gate(result.result))
         PublishResult.TooLarge -> WriteOutcome.Stayed(item, Stays.TooLarge)
+    }
+
+    // A facts item's entries by the plan that the dialog showed: the write commits exactly that plan, or nothing when the
+    // memory changed since, so the sentence names the entries that really stay.
+    private suspend fun writeFacts(item: Publishable, shown: FactsPlan): WriteOutcome = when (val written = facts.write(item.item, item.approved, shown)) {
+        is FactsWrite.Done -> WriteOutcome.Written(item, written.paths, shown.staying)
+        FactsWrite.Changed -> WriteOutcome.Changed(item)
     }
 
     override fun toString(): String = "WriteToFolderPart"
