@@ -10,14 +10,20 @@ import kotlinx.serialization.Serializable
 @Serializable
 enum class NotUsedKind {
     @SerialName("unsafe") UNSAFE,
+
     @SerialName("hidden") HIDDEN,
+
     @SerialName("too-deep") TOO_DEEP,
+
     @SerialName("not-instructions") NOT_INSTRUCTIONS,
+
     @SerialName("other-domain") OTHER_DOMAIN,
+
     @SerialName("not-memory") NOT_MEMORY,
 
     /** A structured `facts` item's name, which only Kestrel's store holds (plan 8E). */
     @SerialName("store-only") STORE_ONLY,
+
     @SerialName("conflict-copy") CONFLICT_COPY,
 
     /** Larger than its limit (spec 22.3.6): Kestrel stopped reading at the limit plus one byte. */

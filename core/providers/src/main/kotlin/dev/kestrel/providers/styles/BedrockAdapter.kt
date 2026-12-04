@@ -75,34 +75,40 @@ internal class BedrockAdapter(private val http: ProviderHttp, private val skew: 
         val cache = cachesPrompt(target)
         put("messages", messages(request, target, tools))
         val context = request.context?.takeIf { it.isNotBlank() }
-        if (request.system.isNotBlank() || context != null) putJsonArray("system") {
-            if (request.system.isNotBlank()) {
-                addJsonObject { put("text", request.system) }
-                if (cache) add(CACHE_POINT)
-            }
-            // The per-task context as a second block, with its own cache point for Claude (design D5 of sub-project 5).
-            if (context != null) {
-                addJsonObject { put("text", context) }
-                if (cache && request.cacheFields.anthropicMarks) add(CACHE_POINT)
+        if (request.system.isNotBlank() || context != null) {
+            putJsonArray("system") {
+                if (request.system.isNotBlank()) {
+                    addJsonObject { put("text", request.system) }
+                    if (cache) add(CACHE_POINT)
+                }
+                // The per-task context as a second block, with its own cache point for Claude (design D5 of sub-project 5).
+                if (context != null) {
+                    addJsonObject { put("text", context) }
+                    if (cache && request.cacheFields.anthropicMarks) add(CACHE_POINT)
+                }
             }
         }
         putJsonObject("inferenceConfig") {
             put("maxTokens", request.maxOutputTokens)
             if (request.temperature != null && sampling) put("temperature", request.temperature)
         }
-        if (tools) putJsonObject("toolConfig") {
-            putJsonArray("tools") {
-                for (tool in request.tools) addJsonObject {
-                    putJsonObject("toolSpec") {
-                        put("name", tool.name)
-                        put("description", tool.description)
-                        putJsonObject("inputSchema") { put("json", tool.parameters) }
+        if (tools) {
+            putJsonObject("toolConfig") {
+                putJsonArray("tools") {
+                    for (tool in request.tools) {
+                        addJsonObject {
+                            putJsonObject("toolSpec") {
+                                put("name", tool.name)
+                                put("description", tool.description)
+                                putJsonObject("inputSchema") { put("json", tool.parameters) }
+                            }
+                        }
                     }
+                    if (cache) add(CACHE_POINT)
                 }
-                if (cache) add(CACHE_POINT)
+                // `auto` is Converse's default, so only a required choice is sent, as OpenClaw's convertToolConfig does.
+                if (request.toolChoice == ToolChoice.REQUIRED) putJsonObject("toolChoice") { putJsonObject(if (thinks && !AnthropicModels.keepsForcedToolChoice(target.sentModelId)) "auto" else "any") {} }
             }
-            // `auto` is Converse's default, so only a required choice is sent, as OpenClaw's convertToolConfig does.
-            if (request.toolChoice == ToolChoice.REQUIRED) putJsonObject("toolChoice") { putJsonObject(if (thinks && !AnthropicModels.keepsForcedToolChoice(target.sentModelId)) "auto" else "any") {} }
         }
     }
 
@@ -118,49 +124,71 @@ internal class BedrockAdapter(private val http: ProviderHttp, private val skew: 
         val markAt = request.cacheAfter.takeIf { request.cacheFields.anthropicMarks && cachesPrompt(target) }
         for ((index, message) in request.messages.withIndex()) {
             when (message) {
-                is ChatMessage.User -> add("user", message.parts.mapNotNull { part ->
-                    when (part) {
-                        is Part.Text -> part.text.takeIf { it.isNotBlank() }?.let(::text)
-                        is Part.Image -> buildJsonObject {
-                            putJsonObject("image") {
-                                put("format", if (part.type == ImageType.PNG) "png" else "jpeg")
-                                putJsonObject("source") { put("bytes", Wire.base64(part.bytes)) }
+                is ChatMessage.User -> add(
+                    "user",
+                    message.parts.mapNotNull { part ->
+                        when (part) {
+                            is Part.Text -> part.text.takeIf { it.isNotBlank() }?.let(::text)
+                            is Part.Image -> buildJsonObject {
+                                putJsonObject("image") {
+                                    put("format", if (part.type == ImageType.PNG) "png" else "jpeg")
+                                    putJsonObject("source") { put("bytes", Wire.base64(part.bytes)) }
+                                }
                             }
                         }
-                    }
-                })
-                is ChatMessage.Assistant -> add("assistant", message.parts.mapNotNull { part ->
-                    when (part) {
-                        is AssistantPart.Text -> part.text.takeIf { it.isNotBlank() }?.let(::text)
-                        is AssistantPart.ToolCall -> if (tools) buildJsonObject {
-                            putJsonObject("toolUse") {
-                                put("toolUseId", Wire.toolUseId(part.id, Wire.CONVERSE_ID_CHARS))
-                                put("name", part.name)
-                                put("input", part.arguments)
+                    },
+                )
+                is ChatMessage.Assistant -> add(
+                    "assistant",
+                    message.parts.mapNotNull { part ->
+                        when (part) {
+                            is AssistantPart.Text -> part.text.takeIf { it.isNotBlank() }?.let(::text)
+                            is AssistantPart.ToolCall -> if (tools) {
+                                buildJsonObject {
+                                    putJsonObject("toolUse") {
+                                        put("toolUseId", Wire.toolUseId(part.id, Wire.CONVERSE_ID_CHARS))
+                                        put("name", part.name)
+                                        put("input", part.arguments)
+                                    }
+                                }
+                            } else {
+                                text(Wire.callText(part))
                             }
-                        } else text(Wire.callText(part))
-                        is AssistantPart.Reasoning -> part.state
-                            // Without tools the history becomes text, which changes the prefix that Anthropic checks for a replayed block.
-                            .takeIf { tools && it.style == RequestStyle.BEDROCK && it.providerId == target.providerId && it.modelId == target.sentModelId }
-                            ?.payload as? JsonObject
-                    }
-                })
-                is ChatMessage.ToolResult -> add("user", listOf(if (tools) buildJsonObject {
-                    putJsonObject("toolResult") {
-                        put("toolUseId", Wire.toolUseId(message.callId, Wire.CONVERSE_ID_CHARS))
-                        // Converse refuses a blank text block; OpenClaw's createBedrockToolResultContent sends this instead.
-                        putJsonArray("content") { addJsonObject { put("text", message.text.ifBlank { "(no output)" }) } }
-                        if (message.failed && statusAllowed) put("status", "error")
-                    }
-                } else text(Wire.resultText(message))))
+                            is AssistantPart.Reasoning ->
+                                part.state
+                                    // Without tools the history becomes text, which changes the prefix that Anthropic checks for a replayed block.
+                                    .takeIf { tools && it.style == RequestStyle.BEDROCK && it.providerId == target.providerId && it.modelId == target.sentModelId }
+                                    ?.payload as? JsonObject
+                        }
+                    },
+                )
+                is ChatMessage.ToolResult -> add(
+                    "user",
+                    listOf(
+                        if (tools) {
+                            buildJsonObject {
+                                putJsonObject("toolResult") {
+                                    put("toolUseId", Wire.toolUseId(message.callId, Wire.CONVERSE_ID_CHARS))
+                                    // Converse refuses a blank text block; OpenClaw's createBedrockToolResultContent sends this instead.
+                                    putJsonArray("content") { addJsonObject { put("text", message.text.ifBlank { "(no output)" }) } }
+                                    if (message.failed && statusAllowed) put("status", "error")
+                                }
+                            }
+                        } else {
+                            text(Wire.resultText(message))
+                        },
+                    ),
+                )
             }
             // The end of the part of the conversation that never changes again gets a cache point (design D5 of sub-project 5).
             if (index == markAt) turns.lastOrNull()?.second?.add(CACHE_POINT)
         }
         return buildJsonArray {
-            for ((role, blocks) in turns) addJsonObject {
-                put("role", role)
-                put("content", JsonArray(blocks))
+            for ((role, blocks) in turns) {
+                addJsonObject {
+                    put("role", role)
+                    put("content", JsonArray(blocks))
+                }
             }
         }
     }

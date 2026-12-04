@@ -1,9 +1,9 @@
 package dev.kestrel.app.listen
 
 import dev.kestrel.app.AccessibilityServiceState
-import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.CoroutineContext
 
 /**
  * Tells the owner, at the start of Kestrel's process, that Android left Kestrel's accessibility service unbound after he

@@ -345,7 +345,6 @@ internal class ReplyBuilder(request: ChatRequest) {
         parts += AssistantPart.Reasoning(state)
     }
 
-
     /**
      * The model's reasoning in plain text (spec 22.2.1; plan 8A), which only an adapter that knows the text to be plain
      * gives: never signed or encrypted thinking. A blank text adds nothing; two texts stand on lines of their own.
@@ -362,10 +361,14 @@ internal class ReplyBuilder(request: ChatRequest) {
      */
     fun call(id: String, name: String, arguments: String): String? {
         replyChars += name.length + arguments.length
-        val parsed = if (arguments.isBlank()) JsonObject(emptyMap()) else try {
-            Wire.json.parseToJsonElement(arguments)
-        } catch (e: SerializationException) {
-            null
+        val parsed = if (arguments.isBlank()) {
+            JsonObject(emptyMap())
+        } else {
+            try {
+                Wire.json.parseToJsonElement(arguments)
+            } catch (e: SerializationException) {
+                null
+            }
         }
         return add(id, name, parsed, arguments)
     }

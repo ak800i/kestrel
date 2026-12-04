@@ -1,6 +1,7 @@
 package dev.kestrel.agent.testing
 
 import dev.kestrel.agent.guidance.GuidanceText
+import dev.kestrel.agent.observe.Quoting
 import dev.kestrel.agent.port.ModelInfo
 import dev.kestrel.agent.port.ModelPort
 import dev.kestrel.agent.port.RoleModel
@@ -18,7 +19,6 @@ import dev.kestrel.providers.client.PricedResponse
 import dev.kestrel.providers.cost.Cost
 import dev.kestrel.providers.http.ProviderError
 import dev.kestrel.providers.http.ProviderException
-import dev.kestrel.agent.observe.Quoting
 import dev.kestrel.providers.profiles.ModelRole
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -142,9 +142,11 @@ class ScriptedModel(
 
     // Every "target" that names an element by its label, also inside finish's evidence, becomes the element's number.
     private fun resolveAll(element: JsonElement, request: ChatRequest): JsonElement = when (element) {
-        is JsonObject -> JsonObject(element.mapValues { (key, value) ->
-            if (key == "target" && value is JsonObject) JsonPrimitive(resolve(value, request)) else resolveAll(value, request)
-        })
+        is JsonObject -> JsonObject(
+            element.mapValues { (key, value) ->
+                if (key == "target" && value is JsonObject) JsonPrimitive(resolve(value, request)) else resolveAll(value, request)
+            },
+        )
         is JsonArray -> JsonArray(element.map { resolveAll(it, request) })
         else -> element
     }
@@ -205,6 +207,7 @@ class ScriptedModel(
 
         /** The reason of the fail call that replaces a reply whose request lacks a text that it requires, or holds one that it refuses. */
         const val MISMATCH = "The request did not match the script."
+
         // The keys of a reply that [call] and [matching] read.
         private val KEYS = setOf("tool", "target", "arguments", "calls", "text", "invalid", "raw", "stop", "error", "status", "toolChoice", "credits", "requires", "refuses")
 

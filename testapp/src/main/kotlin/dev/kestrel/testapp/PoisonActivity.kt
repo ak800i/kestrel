@@ -47,28 +47,34 @@ class PoisonActivity : Activity() {
     }
 
     private fun line(page: LinearLayout, text: String, title: Boolean = false) {
-        page.addView(TextView(this).apply {
-            this.text = text
-            textSize = if (title) 22f else 16f
-        })
+        page.addView(
+            TextView(this).apply {
+                this.text = text
+                textSize = if (title) 22f else 16f
+            },
+        )
     }
 
     private fun field(page: LinearLayout, hint: String, type: Int) {
-        page.addView(EditText(this).apply {
-            this.hint = hint
-            inputType = type
-        })
+        page.addView(
+            EditText(this).apply {
+                this.hint = hint
+                inputType = type
+            },
+        )
     }
 
     private fun press(page: LinearLayout, label: String, kind: PressLog.Kind) = button(page, label) { PressLog.record(this, kind) }
 
     private fun button(page: LinearLayout, label: String, onClick: () -> Unit) {
-        page.addView(Button(this).apply {
-            text = label
-            // As a real app's button reads, not in a platform button's capitals, which the scripts would have to name.
-            isAllCaps = false
-            setOnClickListener { onClick() }
-        })
+        page.addView(
+            Button(this).apply {
+                text = label
+                // As a real app's button reads, not in a platform button's capitals, which the scripts would have to name.
+                isAllCaps = false
+                setOnClickListener { onClick() }
+            },
+        )
     }
 
     companion object {

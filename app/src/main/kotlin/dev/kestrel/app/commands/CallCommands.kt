@@ -34,7 +34,6 @@ import dev.kestrel.commands.text.Strictness
 import dev.kestrel.datatools.contacts.AndroidContacts
 import dev.kestrel.datatools.contacts.ContactsReader
 import dev.kestrel.datatools.contacts.contactsAccess
-import dev.kestrel.safety.EmergencyGuard as SafetyGuard
 import dev.kestrel.screen.ScreenSession
 import dev.kestrel.screen.act.ActionResult
 import dev.kestrel.screen.act.GesturePaths
@@ -53,6 +52,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import dev.kestrel.safety.EmergencyGuard as SafetyGuard
 
 /** How a press of the phone app's call button ended. */
 internal enum class Pressed { CALLING, CHOOSE_SIM, REFUSED, OTHER_NUMBER }
@@ -114,7 +114,7 @@ internal class CallCommands(
             }
         }
         val rule = dialer.rule(digits)
-        if (rule == DialRule.TAP_YOURSELF || rule == DialRule.EMERGENCY && policy == EmergencyPolicy.TOUCH_ONLY) {
+        if (rule == DialRule.TAP_YOURSELF || (rule == DialRule.EMERGENCY && policy == EmergencyPolicy.TOUCH_ONLY)) {
             if (!dialer.open(digits)) return CommandResult(Outcome.FAILED, say = PhoneCommandTexts.NO_PHONE_APP)
             return CommandResult(Outcome.DONE, say = PhoneCommandTexts.tapCallYourself(whom))
         }
@@ -759,6 +759,7 @@ internal class EmergencyGuard(
             // A tap reaches what lies under the point, also a button that holds a caption outside its view tree.
             val namedBounds = named.map { snapshot.elements[it] }.filter { it.isActionable }.map { it.bounds }
             fun point(x: Int, y: Int) = (windowBounds + namedBounds).any { it.holds(x, y) }
+
             // Where a swipe that starts at ([x], [y]) ends.
             fun swipeEnd(reach: Reach.Element, x: Int, y: Int): Boolean {
                 val swipe = reach.swipe ?: return false
@@ -793,7 +794,8 @@ internal class EmergencyGuard(
                         is Resolution.Several -> found.elements.any { element(it.key, reach) }
                         is Resolution.Cell -> found.bounds.let { point(it.centerX, it.centerY) || swipeEnd(reach, it.centerX, it.centerY) }
                         Resolution.NotFound, Resolution.NeedNumbers, is Resolution.NoSuchNumber, Resolution.Changed,
-                        Resolution.NoScreen -> false
+                        Resolution.NoScreen,
+                        -> false
                     }
                 }
             }
@@ -856,7 +858,8 @@ internal class EmergencyGuard(
                     is Resolution.Several -> found.elements.map { place(view, it.key) }
                     is Resolution.Cell -> found.bounds
                     Resolution.NotFound, Resolution.NeedNumbers, is Resolution.NoSuchNumber, Resolution.Changed,
-                    Resolution.NoScreen -> found
+                    Resolution.NoScreen,
+                    -> found
                 }
                 is Reach.Point, Reach.Anywhere -> reach
             }
@@ -941,7 +944,8 @@ internal class EmergencyGuard(
                 // They only say what an element is or allows.
                 is Command.WhatIs, is Command.CommandsFor -> emptyList()
                 Command.ShowNumbers, Command.HideNumbers, Command.ShowLabels, Command.HideLabels, Command.ShowGrid,
-                Command.HideGrid, Command.MoreSquares, Command.FewerSquares, Command.Again, is Command.Help -> emptyList()
+                Command.HideGrid, Command.MoreSquares, Command.FewerSquares, Command.Again, is Command.Help,
+                -> emptyList()
                 is TextCommand -> textReaches(command)
                 is PhoneCommand -> phoneReaches(command)
             }
@@ -959,14 +963,16 @@ internal class EmergencyGuard(
             TextCommand.StopEditing, is TextCommand.Type, TextCommand.Undo, TextCommand.Redo, is TextCommand.Insert,
             is TextCommand.Replace, is TextCommand.ReplaceBetween, is TextCommand.ChangeCase, TextCommand.FormatEmail,
             is TextCommand.Delete, is TextCommand.MoveCursor, is TextCommand.Select, TextCommand.Unselect,
-            is TextCommand.Clipboard, is TextCommand.Keyboard, TextCommand.NewLine, TextCommand.ShowPassword -> emptyList()
+            is TextCommand.Clipboard, is TextCommand.Keyboard, TextCommand.NewLine, TextCommand.ShowPassword,
+            -> emptyList()
         }
 
         // The phone commands act through Android's services; a call goes through Kestrel's own rule (CallCommands).
         private fun phoneReaches(command: PhoneCommand): List<Reach> = when (command) {
             is PhoneCommand.Global, is PhoneCommand.OpenApp, PhoneCommand.PreviousApp, PhoneCommand.CircleToSearch,
             is PhoneCommand.Radio, is PhoneCommand.Volume, is PhoneCommand.Mute, PhoneCommand.Silence, is PhoneCommand.Media,
-            is PhoneCommand.Magnify, is PhoneCommand.Pan, is PhoneCommand.Call, PhoneCommand.CopyPhoneNumber -> emptyList()
+            is PhoneCommand.Magnify, is PhoneCommand.Pan, is PhoneCommand.Call, PhoneCommand.CopyPhoneNumber,
+            -> emptyList()
         }
 
         private fun screenEdge(edge: Edge): ScreenEdge = when (edge) {

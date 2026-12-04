@@ -36,15 +36,13 @@ class SystemControls(
      * Starts [intent] from the accessibility service, which Android lets start activities from the background (prototype
      * P4), in a new task.
      */
-    suspend fun start(intent: Intent): ActionResult {
-        return try {
-            service.startActivity(Intent(intent).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            settled(ActionMethod.INTENT)
-        } catch (e: ActivityNotFoundException) {
-            NO_ACTIVITY
-        } catch (e: SecurityException) {
-            REFUSED
-        }
+    suspend fun start(intent: Intent): ActionResult = try {
+        service.startActivity(Intent(intent).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        settled(ActionMethod.INTENT)
+    } catch (e: ActivityNotFoundException) {
+        NO_ACTIVITY
+    } catch (e: SecurityException) {
+        REFUSED
     }
 
     /** Starts the launcher activity [component] of the profile [user], as the launcher would (research r21). */

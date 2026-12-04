@@ -5,7 +5,6 @@ import android.app.ApplicationExitInfo
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
-import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -13,6 +12,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlin.math.abs
 
 /** How a process of Kestrel's ended, as far as the restore needs to know (design spec, section 8.5). */
 internal enum class ExitReason {

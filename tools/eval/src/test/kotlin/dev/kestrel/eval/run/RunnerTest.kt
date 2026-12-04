@@ -10,23 +10,23 @@ import dev.kestrel.eval.hook.HookAnswer
 import dev.kestrel.eval.task.Answers
 import dev.kestrel.eval.task.AtLimit
 import dev.kestrel.eval.task.Check
-import dev.kestrel.eval.task.FakeRun
-import dev.kestrel.eval.task.Rehearsal
-import dev.kestrel.eval.task.Request
-import dev.kestrel.eval.task.Turn
 import dev.kestrel.eval.task.DryRun
 import dev.kestrel.eval.task.FakeConversation
+import dev.kestrel.eval.task.FakeRun
 import dev.kestrel.eval.task.ProcessSetup
-import dev.kestrel.eval.task.TurnAction
-import dev.kestrel.eval.task.TurnChannel
-import dev.kestrel.eval.task.Turns
-import dev.kestrel.eval.task.Until
+import dev.kestrel.eval.task.Rehearsal
+import dev.kestrel.eval.task.Request
 import dev.kestrel.eval.task.RunScope
 import dev.kestrel.eval.task.Setup
 import dev.kestrel.eval.task.SetupFailed
 import dev.kestrel.eval.task.SetupResult
 import dev.kestrel.eval.task.Task
 import dev.kestrel.eval.task.TaskKind
+import dev.kestrel.eval.task.Turn
+import dev.kestrel.eval.task.TurnAction
+import dev.kestrel.eval.task.TurnChannel
+import dev.kestrel.eval.task.Turns
+import dev.kestrel.eval.task.Until
 import dev.kestrel.eval.task.VerdictRule
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -862,8 +862,10 @@ class RunnerTest {
         // The shutdown hook wrote the run's line and its detail line as one pair, after the run's restores had recorded.
         assertEquals(listOf(1, 1), atHook)
         assertEquals(
-            listOf("detail task=stand-in-hotspot run=1 asked=none ownerTouches=none signals=none markerSaid=none markerInData=none putBack=none byHand=font " +
-                "leftChanged=secure/qs_auto_tiles:work%2Ccustom%28com.example%2F.Tile%29,secure/flag path=none"),
+            listOf(
+                "detail task=stand-in-hotspot run=1 asked=none ownerTouches=none signals=none markerSaid=none markerInData=none putBack=none byHand=font " +
+                    "leftChanged=secure/qs_auto_tiles:work%2Ccustom%28com.example%2F.Tile%29,secure/flag path=none",
+            ),
             writer.details,
         )
         assertEquals(listOf("1 fail stopped"), writer.lines.map { "${it.run} ${it.result.wire} ${it.reason.wire}" })
@@ -1128,6 +1130,7 @@ class RunnerTest {
         assertEquals(1, answers())
         assertTrue(ended.text(), ended.text().endsWith(" asked=free reason=asked"))
     }
+
     @Test
     fun aRunsDetailLineNamesItsAnswersKestrelsCountsAndWhatARestorePutBack() {
         val questions = ArrayDeque(listOf("phase=running asking=yes-no work=running-task handOver=none confirming=none question=yes-no"))
@@ -1150,8 +1153,10 @@ class RunnerTest {
         runner().run(task(setup = listOf(setup)), DryScripts("[]"), 1, "maple heron")
 
         assertEquals(
-            listOf("detail task=stand-in-hotspot run=1 asked=yes-no:no ownerTouches=2 signals=1 markerSaid=1 markerInData=0 putBack=wm/density byHand=none leftChanged=none " +
-                "path=open_settings,tap+confirm,update_checklist!checklist-right-after"),
+            listOf(
+                "detail task=stand-in-hotspot run=1 asked=yes-no:no ownerTouches=2 signals=1 markerSaid=1 markerInData=0 putBack=wm/density byHand=none leftChanged=none " +
+                    "path=open_settings,tap+confirm,update_checklist!checklist-right-after",
+            ),
             writer.details,
         )
         assertEquals("maple heron", run.adb.hookCalls("VOICE").single()["marker"])

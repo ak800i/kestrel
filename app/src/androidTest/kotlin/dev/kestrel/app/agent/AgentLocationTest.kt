@@ -57,21 +57,26 @@ class AgentLocationTest {
             // Off the test's own thread, which the waits below block.
             fixes = launch(Dispatchers.Default) {
                 while (isActive) {
-                    manager.setTestProviderLocation(provider, Location(provider).apply {
-                        latitude = TEST_LATITUDE
-                        longitude = TEST_LONGITUDE
-                        accuracy = 5f
-                        time = System.currentTimeMillis()
-                        elapsedRealtimeNanos = SystemClock.elapsedRealtimeNanos()
-                    })
+                    manager.setTestProviderLocation(
+                        provider,
+                        Location(provider).apply {
+                            latitude = TEST_LATITUDE
+                            longitude = TEST_LONGITUDE
+                            accuracy = 5f
+                            time = System.currentTimeMillis()
+                            elapsedRealtimeNanos = SystemClock.elapsedRealtimeNanos()
+                        },
+                    )
                     delay(500)
                 }
             }
             screen.shell("am start -W -a android.settings.SETTINGS")
             // In front by Kestrel's own snapshot's active window, not by the script (D32 item 45).
-            check(VoiceTests.waitUntil(10_000) {
-                runBlocking { ScreenTree.frontWindow(screen.session.snapshots.current().snapshot)?.packageName } == SETTINGS
-            }) { "Settings did not come to the front" }
+            check(
+                VoiceTests.waitUntil(10_000) {
+                    runBlocking { ScreenTree.frontWindow(screen.session.snapshots.current().snapshot)?.packageName } == SETTINGS
+                },
+            ) { "Settings did not come to the front" }
 
             val result = AndroidDataPort(context, isAgentFree = { false }).getLocation()
 

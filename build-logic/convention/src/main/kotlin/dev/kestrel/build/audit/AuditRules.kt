@@ -27,6 +27,7 @@ internal fun globToRegex(glob: String): Regex =
 data class AllowRule(val pattern: CoordinatePattern, val license: String)
 data class DenyRule(val pattern: CoordinatePattern, val reason: String)
 data class PinRule(val pattern: CoordinatePattern, val versionGlob: String)
+
 /** Exempts the classes under [classPrefix] in the module [modulePath], such as `:core:privacy`, and in no other module. */
 data class NetworkClassException(val modulePath: String, val classPrefix: String, val justification: String)
 data class NativeSymbolException(val libraryName: String, val symbol: String, val justification: String)

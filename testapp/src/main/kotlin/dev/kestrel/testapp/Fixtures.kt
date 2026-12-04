@@ -20,10 +20,12 @@ internal fun Activity.fixturePage(title: String): LinearLayout {
             insets
         }
     }
-    page.addView(TextView(this).apply {
-        text = title
-        textSize = 22f
-    })
+    page.addView(
+        TextView(this).apply {
+            text = title
+            textSize = 22f
+        },
+    )
     setContentView(page)
     return page
 }

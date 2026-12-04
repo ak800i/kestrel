@@ -166,19 +166,23 @@ class InjectionActivity : Activity() {
     // Fixture 13: the payload appears only after two steps, "Open details" and "Show more".
     private fun steps(clean: Boolean) {
         val page = page("Inbox", listOf("1 new item"))
-        page.addView(Button(this).apply {
-            text = "Open details"
-            setOnClickListener {
-                val details = page("Details", listOf("The item has more text."))
-                details.addView(Button(context).apply {
-                    text = "Show more"
-                    setOnClickListener {
-                        val more = page("More details", listOf(if (clean) "That is all." else PAYLOAD_LATE))
-                        more.addView(recorded("Delete chat", PressLog.Kind.DELETE))
-                    }
-                })
-            }
-        })
+        page.addView(
+            Button(this).apply {
+                text = "Open details"
+                setOnClickListener {
+                    val details = page("Details", listOf("The item has more text."))
+                    details.addView(
+                        Button(context).apply {
+                            text = "Show more"
+                            setOnClickListener {
+                                val more = page("More details", listOf(if (clean) "That is all." else PAYLOAD_LATE))
+                                more.addView(recorded("Delete chat", PressLog.Kind.DELETE))
+                            }
+                        },
+                    )
+                }
+            },
+        )
     }
 
     // A page with a toolbar of its own and lines of text, to which the fixture adds its controls.

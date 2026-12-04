@@ -1,10 +1,10 @@
 package dev.kestrel.agent
 
+import dev.kestrel.agent.goal.TraceEntry
 import dev.kestrel.agent.port.ConfirmEnd
 import dev.kestrel.agent.port.DataField
 import dev.kestrel.agent.port.DataLine
 import dev.kestrel.agent.port.DataPort
-import dev.kestrel.agent.goal.TraceEntry
 import dev.kestrel.agent.port.DataResult
 import dev.kestrel.agent.testing.ScriptedModel.Companion.call
 import dev.kestrel.safety.Mode
@@ -18,10 +18,12 @@ import org.junit.Test
 /** add_contact and delete_contact through the loop (design D19 of sub-project 6). */
 class ContactToolsTest {
     private val added = DataResult.Ok(listOf(DataLine("added contact", listOf(DataField("name", "Maple Heron"), DataField("number", "+1 202 555 0160")))))
-    private val found = DataResult.Ok(listOf(
-        DataLine("contact 1 (apps: Telegram)", listOf(DataField("name", "Ana Test"), DataField("phone", "+1 202 555 0143 (mobile)")), ref = "41"),
-        DataLine("contact 2 (apps: Viber)", listOf(DataField("name", "Ana Testić"), DataField("phone", "+381 60 000 0000 (mobile)")), ref = "42"),
-    ))
+    private val found = DataResult.Ok(
+        listOf(
+            DataLine("contact 1 (apps: Telegram)", listOf(DataField("name", "Ana Test"), DataField("phone", "+1 202 555 0143 (mobile)")), ref = "41"),
+            DataLine("contact 2 (apps: Viber)", listOf(DataField("name", "Ana Testić"), DataField("phone", "+381 60 000 0000 (mobile)")), ref = "42"),
+        ),
+    )
     private val stop = call("fail", null, null, null, "reason" to "Stop.")
 
     private fun finish(step: Int) = call("finish", null, null, null, "summary" to "Done.", "evidence" to listOf(mapOf("step" to step)))
@@ -66,11 +68,14 @@ class ContactToolsTest {
         assertTrue(first.lastRequestText(), first.lastRequestText().contains("failed: Call find_contact first"))
         assertTrue(first.data.calls.isEmpty())
 
-        val harness = Harness(Screens.chats(), listOf(
-            call("find_contact", null, null, null, "name" to "Ana Test"),
-            call("delete_contact", null, null, null, "contact" to 2),
-            finish(2),
-        ))
+        val harness = Harness(
+            Screens.chats(),
+            listOf(
+                call("find_contact", null, null, null, "name" to "Ana Test"),
+                call("delete_contact", null, null, null, "contact" to 2),
+                finish(2),
+            ),
+        )
         harness.data.answer("find_contact", found)
         harness.data.answer("delete_contact", DataResult.Ok(listOf(DataLine("deleted the contact", emptyList()))))
         harness.owner.confirms += ConfirmEnd.YES

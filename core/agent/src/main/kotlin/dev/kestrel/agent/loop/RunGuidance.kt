@@ -93,13 +93,16 @@ internal class RunGuidance(
         val apps = launcher.filter { MemoryKeys.names(words, it.label) }.map { it.packageName } + listOfNotNull(front)
         appsSeen += apps
         kindsSeen += kinds
-        return part(scoped { scope ->
-            when (scope) {
-                is GuidanceScope.App -> apps.any(scope::matches)
-                is GuidanceScope.Task -> scope.scope in kinds
-                is GuidanceScope.Contact -> MemoryKeys.names(words, scope.name)
-            }
-        }, budgets.scoped)
+        return part(
+            scoped { scope ->
+                when (scope) {
+                    is GuidanceScope.App -> apps.any(scope::matches)
+                    is GuidanceScope.Task -> scope.scope in kinds
+                    is GuidanceScope.Contact -> MemoryKeys.names(words, scope.name)
+                }
+            },
+            budgets.scoped,
+        )
     }
 
     /**

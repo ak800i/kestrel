@@ -105,12 +105,14 @@ class CompletionCheckTest {
         val unsent = Screens.chat("Ana Petrović", "Hi", typed = "I'm late")
         assertEquals(CallRule.FINISH_NOT_SENT, rule(check(finish(Evidence(number(unsent, "I'm late"), null, null)), unsent, sends = listOf(send))))
         val field = unsent.elements.indexOfFirst { it.editable }
-        val barred = unsent.copy(elements = unsent.elements.mapIndexed { index, element ->
-            if (index == field) element.copy(parent = unsent.elements.size) else element
-        } + unsent.elements[field].copy(
-            key = "bar", parent = null, className = "android.view.ViewGroup", text = null, hint = null, label = "I'm late",
-            editable = false, clickable = true, viewId = "dev.kestrel.testapp:id/compose_bar",
-        ))
+        val barred = unsent.copy(
+            elements = unsent.elements.mapIndexed { index, element ->
+                if (index == field) element.copy(parent = unsent.elements.size) else element
+            } + unsent.elements[field].copy(
+                key = "bar", parent = null, className = "android.view.ViewGroup", text = null, hint = null, label = "I'm late",
+                editable = false, clickable = true, viewId = "dev.kestrel.testapp:id/compose_bar",
+            ),
+        )
         val bar = table(barred).entries.first { it.key == "bar" }.number
         assertEquals(CallRule.FINISH_NOT_SENT, rule(check(finish(Evidence(bar, null, null)), barred, sends = listOf(send))))
 
@@ -133,26 +135,35 @@ class CompletionCheckTest {
 
     @Test
     fun aFailedFinishGoesBackToTheModelAndAnUncheckableOneIsUnverified() = runTest {
-        val harness = Harness(Screens.chat("Ana Petrović", "Hi"), listOf(
-            call("finish", null, null, null, "summary" to "Sent.", "evidence" to emptyList<Any>()),
-            call("finish", null, null, null, "summary" to "Sent.", "evidence" to listOf(mapOf("target" to mapOf("label" to "Hi")))),
-        ))
+        val harness = Harness(
+            Screens.chat("Ana Petrović", "Hi"),
+            listOf(
+                call("finish", null, null, null, "summary" to "Sent.", "evidence" to emptyList<Any>()),
+                call("finish", null, null, null, "summary" to "Sent.", "evidence" to listOf(mapOf("target" to mapOf("label" to "Hi")))),
+            ),
+        )
         assertEquals(EndReason.FINISHED, harness.run("Read Ana's chat").end)
         assertTrue(harness.lastRequestText().contains("finish failed: no evidence was cited"))
 
-        val gone = Harness(Screens.chat("Ana Petrović", "Hi"), listOf(
-            call("say", null, null, null, "text" to "Almost done."),
-            call("finish", null, null, null, "summary" to "Read it.", "evidence" to listOf(mapOf("target" to mapOf("label" to "Hi")))),
-        ))
+        val gone = Harness(
+            Screens.chat("Ana Petrović", "Hi"),
+            listOf(
+                call("say", null, null, null, "text" to "Almost done."),
+                call("finish", null, null, null, "summary" to "Read it.", "evidence" to listOf(mapOf("target" to mapOf("label" to "Hi")))),
+            ),
+        )
         gone.owner.onSay = { gone.screen.current = null }
         val report = gone.run("Read Ana's chat")
         assertEquals(EndReason.UNVERIFIED, report.end)
         assertEquals("Read it.", report.summary)
 
         // A pause while the model answered (a lock, a call): the screen that it saw cannot be checked.
-        val paused = Harness(Screens.chat("Ana Petrović", "Hi"), listOf(
-            call("finish", null, null, null, "summary" to "Read it.", "evidence" to listOf(mapOf("target" to mapOf("label" to "Hi")))),
-        ))
+        val paused = Harness(
+            Screens.chat("Ana Petrović", "Hi"),
+            listOf(
+                call("finish", null, null, null, "summary" to "Read it.", "evidence" to listOf(mapOf("target" to mapOf("label" to "Hi")))),
+            ),
+        )
         paused.owner.gates += listOf(Gate.GO, Gate.RESUMED)
         assertEquals(EndReason.UNVERIFIED, paused.run("Read Ana's chat").end)
     }

@@ -58,11 +58,14 @@ class ProviderErrorsTest {
 
     @Test
     fun aBadRequestAboutTheToolChoiceIsSentOnceMoreWithAutoAndAutoStays() = runTest {
-        val harness = Harness(Screens.chats(), listOf(
-            error("BadRequest", toolChoice = true),
-            call("tap", "Ana Petrović", null, null, "reason" to "open", "category" to "reading"),
-            stop,
-        ))
+        val harness = Harness(
+            Screens.chats(),
+            listOf(
+                error("BadRequest", toolChoice = true),
+                call("tap", "Ana Petrović", null, null, "reason" to "open", "category" to "reading"),
+                stop,
+            ),
+        )
         harness.screen.onTap("Ana Petrović", Screens.chat("Ana Petrović", "Hi"))
 
         harness.run("Open Ana's chat")

@@ -17,6 +17,7 @@ import javax.crypto.AEADBadTagException
 
 /** Names a setting, its JSON serializer and the value to use until the owner changes it. */
 class SettingKey<T>(val name: String, val serializer: KSerializer<T>, val default: T)
+
 /** What a strict read of a setting found ([SettingsStore.read]): nothing stored, a value, or a row that cannot be read. */
 sealed interface StoredSetting<out T> {
     data object Absent : StoredSetting<Nothing>
@@ -47,6 +48,7 @@ class SettingsStore(
     private val reported = ConcurrentHashMap.newKeySet<String>()
 
     suspend fun <T> get(key: SettingKey<T>): T = withContext(dispatcher) { valueOf(key, dao.get(key.name)) }
+
     /**
      * Reads [key] as it is stored, and changes nothing (plan 8D, review round 6): a row that fails authentication or
      * cannot be decoded is answered as [StoredSetting.Unreadable] and left byte for byte, and nothing is reported; for

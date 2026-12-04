@@ -80,13 +80,17 @@ class TurnEventArchiveStore(
      */
     suspend fun append(conversation: String, events: List<PlainTurnEvent>, detailsLimit: Long): List<Long>? =
         key.storing(dispatcher, nothingStored) {
-            dao.append(conversation, events.map { event ->
-                TurnEventRow(
-                    event.id, event.conversation, 0, event.command, event.runId, event.kind, event.atMillis,
-                    sealing.encrypt(event.summary, associatedData(event.id, SUMMARY)),
-                    sealing.encrypt(event.details, associatedData(event.id, DETAILS)),
-                )
-            }, detailsLimit)
+            dao.append(
+                conversation,
+                events.map { event ->
+                    TurnEventRow(
+                        event.id, event.conversation, 0, event.command, event.runId, event.kind, event.atMillis,
+                        sealing.encrypt(event.summary, associatedData(event.id, SUMMARY)),
+                        sealing.encrypt(event.details, associatedData(event.id, DETAILS)),
+                    )
+                },
+                detailsLimit,
+            )
         }
 
     /** The summaries of [conversation]'s events after [afterSeq], in their order, at most [limit], each decrypted. */

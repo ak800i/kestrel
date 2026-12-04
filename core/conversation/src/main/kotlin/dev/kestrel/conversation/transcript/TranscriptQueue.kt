@@ -58,7 +58,11 @@ class TranscriptQueue(private val store: TranscriptStore, private val report: (S
      * that failed ends their wait, because the conversation is not saved again.
      */
     fun saveFailed(conversation: ConversationId, open: Boolean) {
-        if (open) unsaved = conversation else if (unsaved == conversation) unsaved = null
+        if (open) {
+            unsaved = conversation
+        } else if (unsaved == conversation) {
+            unsaved = null
+        }
     }
 
     /**

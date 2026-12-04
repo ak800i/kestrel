@@ -261,8 +261,9 @@ internal object ContextRules {
      */
     fun isShareSheet(snapshot: ScreenSnapshot, window: WindowSummary): Boolean = when (window.packageName) {
         INTENT_RESOLVER -> window.kind != WindowKind.INPUT_METHOD
-        "android" -> window.kind == WindowKind.APPLICATION &&
-            snapshot.elements.any { it.windowId == window.id && ScreenTree.idName(it.viewId) in CHOOSER_IDS }
+        "android" ->
+            window.kind == WindowKind.APPLICATION &&
+                snapshot.elements.any { it.windowId == window.id && ScreenTree.idName(it.viewId) in CHOOSER_IDS }
         else -> false
     }
 

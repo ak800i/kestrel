@@ -66,7 +66,6 @@ fun interface TakenOutput {
  */
 data class CardAnswer(val answer: ChannelAnswer, val act: Long)
 
-
 /**
  * How a hand-over ended on a channel (design 10.3 of sub-project 7): [end], and [act], the number among the owner's inputs
  * of his tap on the card's Continue or Cancel, which `:app` took as the tap reached Kestrel; null when the hand-over ended

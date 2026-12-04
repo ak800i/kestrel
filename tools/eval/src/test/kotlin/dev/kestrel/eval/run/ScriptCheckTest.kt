@@ -41,8 +41,11 @@ class ScriptCheckTest {
     fun aScriptThatKestrelRefusesStopsTheCommandWithTheFileAndTheReason() {
         var checks = 0
         run.adb.hookWith("AGENT_SCRIPT") {
-            if (++checks == 2) 1 to "error: the script is refused (InvalidScript): Reply 2 of the script has keys that the scripted model does not know: require."
-            else FakeAdb.ANSWERED to "script=valid replies=2"
+            if (++checks == 2) {
+                1 to "error: the script is refused (InvalidScript): Reply 2 of the script has keys that the scripted model does not know: require."
+            } else {
+                FakeAdb.ANSWERED to "script=valid replies=2"
+            }
         }
 
         assertEquals(

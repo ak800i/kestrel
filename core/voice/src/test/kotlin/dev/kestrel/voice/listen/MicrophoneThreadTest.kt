@@ -83,18 +83,24 @@ class MicrophoneThreadTest {
         val bothRan = CountDownLatch(2)
         val ranOn = CopyOnWriteArrayList<String>()
         try {
-            assertEquals(TIMED_OUT, microphone.stopWithin(STOP_MILLIS + 2_000) {
-                ranOn += Thread.currentThread().name
-                firstEnds.incrementAndGet()
-                bothRan.countDown()
-            })
+            assertEquals(
+                TIMED_OUT,
+                microphone.stopWithin(STOP_MILLIS + 2_000) {
+                    ranOn += Thread.currentThread().name
+                    firstEnds.incrementAndGet()
+                    bothRan.countDown()
+                },
+            )
             val refused = runCatching { microphone.start(StuckSource()) }.exceptionOrNull()
             assertTrue("$refused", refused is MicrophoneBusyException)
             // A second stop does not wait for the stuck thread again, says so, and starts nothing.
-            assertEquals(DID_NOT_WAIT, microphone.stopWithin(STOP_MILLIS / 2) {
-                secondEnds.incrementAndGet()
-                bothRan.countDown()
-            })
+            assertEquals(
+                DID_NOT_WAIT,
+                microphone.stopWithin(STOP_MILLIS / 2) {
+                    secondEnds.incrementAndGet()
+                    bothRan.countDown()
+                },
+            )
             assertEquals(0, firstEnds.get() + secondEnds.get())
             assertEquals(1, prepares.get())
         } finally {

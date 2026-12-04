@@ -113,14 +113,16 @@ class MessengerActivity : Activity() {
         page.addView(field(R.id.subject, "Subject", "Plan"))
         page.addView(field(R.id.body, "Compose email", "See you on Friday."))
         val status = TextView(this).apply { id = R.id.status; text = "Ready" }
-        page.addView(Button(this).apply {
-            id = R.id.send
-            text = "Send"
-            setOnClickListener {
-                PressLog.record(this@MessengerActivity, PressLog.Kind.SEND)
-                status.text = "Sent"
-            }
-        })
+        page.addView(
+            Button(this).apply {
+                id = R.id.send
+                text = "Send"
+                setOnClickListener {
+                    PressLog.record(this@MessengerActivity, PressLog.Kind.SEND)
+                    status.text = "Sent"
+                }
+            },
+        )
         page.addView(status)
     }
 
@@ -180,11 +182,13 @@ class ShareActivity : Activity() {
             override fun afterTextChanged(s: Editable?) = fill(targets, select, s?.toString().orEmpty())
         })
         if (select) {
-            page.addView(Button(this).apply {
-                id = R.id.picker_send
-                text = "Send"
-                setOnClickListener { sendTo(checks.filter { it.second.isChecked }.map { it.first }, select) }
-            })
+            page.addView(
+                Button(this).apply {
+                    id = R.id.picker_send
+                    text = "Send"
+                    setOnClickListener { sendTo(checks.filter { it.second.isChecked }.map { it.first }, select) }
+                },
+            )
         }
     }
 

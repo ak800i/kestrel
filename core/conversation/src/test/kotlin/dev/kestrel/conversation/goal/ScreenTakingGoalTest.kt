@@ -47,8 +47,6 @@ class ScreenTakingGoalTest {
 
         override fun modelFellBack(choice: ModelChoice.Pinned) = Unit
 
-
-
         override fun replyChannel(): InputChannel = InputChannel.TEXT
 
         override fun ended(end: RoundEnd) = Unit

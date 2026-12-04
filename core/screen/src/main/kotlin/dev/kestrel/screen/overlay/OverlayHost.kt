@@ -6,8 +6,8 @@ import android.graphics.PixelFormat
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
-import android.view.accessibility.AccessibilityEvent
 import android.view.WindowManager.LayoutParams
+import android.view.accessibility.AccessibilityEvent
 import dev.kestrel.screen.model.IntRect
 
 /**

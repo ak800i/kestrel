@@ -1,7 +1,7 @@
 package dev.kestrel.commands.text
 
-import java.text.Normalizer as Unicode
 import java.util.Locale
+import java.text.Normalizer as Unicode
 
 /**
  * Folds every text that Kestrel compares into one form (design spec, section 9.6): spoken words, screen labels, app
@@ -169,7 +169,7 @@ object Normalizer {
      * read it as the model does. A hidden character is never [isSpace].
      */
     fun isHidden(codePoint: Int): Boolean =
-        codePoint < 0x20 && codePoint != '\t'.code && !isLineBreak(codePoint) || codePoint in 0x7F..0x9F ||
+        (codePoint < 0x20 && codePoint != '\t'.code && !isLineBreak(codePoint)) || codePoint in 0x7F..0x9F ||
             Character.getType(codePoint) == Character.FORMAT.toInt() || DEFAULT_IGNORABLE.any { codePoint in it } ||
             codePoint in 0xE000..0xF8FF || codePoint >= 0xF0000 || codePoint == DATAMARK.code
 

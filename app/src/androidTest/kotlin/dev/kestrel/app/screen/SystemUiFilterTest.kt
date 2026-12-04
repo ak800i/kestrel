@@ -49,7 +49,7 @@ class SystemUiFilterTest {
 
     @After
     fun cancel() = runBlocking<Unit> {
-        screen.shell("am start -W -n $FIXTURES/.NotificationActivity --ez ${CANCEL} true")
+        screen.shell("am start -W -n $FIXTURES/.NotificationActivity --ez $CANCEL true")
         screen.session.actions.global(GlobalAction.DISMISS_SHADE)
     }
 

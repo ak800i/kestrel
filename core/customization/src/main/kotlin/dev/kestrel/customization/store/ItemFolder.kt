@@ -7,6 +7,7 @@ import kotlinx.serialization.Serializable
 @Serializable
 enum class PublishTarget {
     @SerialName("path") PATH,
+
     @SerialName("copy") COPY,
 }
 
@@ -14,6 +15,7 @@ enum class PublishTarget {
 @Serializable
 enum class WriteState {
     @SerialName("writing") WRITING,
+
     @SerialName("written") WRITTEN,
 }
 

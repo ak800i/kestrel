@@ -74,9 +74,11 @@ class GoalServiceHooksTest {
         // The process's count, which an earlier test's refused start may have raised; an armed refusal counts only once a start takes it.
         val refusals = Regex("refusals=(\\d+)").find(answer)!!.groupValues[1]
         assertEquals("speak=sent", hook("GOAL_CONTROL", "do" to "speak"))
-        check(VoiceTests.waitUntil(10_000) {
-            hook("GOAL_SERVICE_STATE").endsWith("focusBy=speak focusTypes=special-use+media-playback focusRequests=$requests focusAnswered=$requests")
-        }) { "The speak request did not answer with the speech's types" }
+        check(
+            VoiceTests.waitUntil(10_000) {
+                hook("GOAL_SERVICE_STATE").endsWith("focusBy=speak focusTypes=special-use+media-playback focusRequests=$requests focusAnswered=$requests")
+            },
+        ) { "The speak request did not answer with the speech's types" }
         assertEquals("refuse=armed", hook("GOAL_CONTROL", "do" to "refuse"))
         assertTrue(hook("GOAL_SERVICE_STATE").contains(" refusals=$refusals refuse=armed "))
         assertEquals("refuse=disarmed", hook("GOAL_CONTROL", "do" to "refuse-off"))
@@ -98,9 +100,11 @@ class GoalServiceHooksTest {
         }
 
         assertEquals("touch=sent", hook("GOAL_CONTROL", "do" to "touch"))
-        check(VoiceTests.waitUntil(15_000) {
-            conversations.view.value.goal == GoalPhase.INTERRUPTED && graph.goalForeground.notice()?.kind == NoticeKind.HELD
-        }) { "The touch did not hold the goal" }
+        check(
+            VoiceTests.waitUntil(15_000) {
+                conversations.view.value.goal == GoalPhase.INTERRUPTED && graph.goalForeground.notice()?.kind == NoticeKind.HELD
+            },
+        ) { "The touch did not hold the goal" }
         val starts = graph.goalForeground.status().starts
 
         assertEquals(

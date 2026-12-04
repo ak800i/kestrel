@@ -103,12 +103,14 @@ internal class ResponsesAdapter(private val http: ProviderHttp, private val azur
         put("input", input(request, target, tools))
         if (tools) {
             val functions = buildJsonArray {
-                for (tool in request.tools) addJsonObject {
-                    put("type", "function")
-                    put("name", tool.name)
-                    put("description", tool.description)
-                    put("parameters", tool.parameters)
-                    if (compat.supportsStrictMode != false) put("strict", false)
+                for (tool in request.tools) {
+                    addJsonObject {
+                        put("type", "function")
+                        put("name", tool.name)
+                        put("description", tool.description)
+                        put("parameters", tool.parameters)
+                        if (compat.supportsStrictMode != false) put("strict", false)
+                    }
                 }
             }
             if (plan) {
@@ -123,11 +125,14 @@ internal class ResponsesAdapter(private val http: ProviderHttp, private val azur
             } else {
                 put("tools", functions)
             }
-            put("tool_choice", when (request.toolChoice) {
-                ToolChoice.AUTO -> "auto"
-                ToolChoice.REQUIRED -> "required"
-                ToolChoice.NONE -> "none"
-            })
+            put(
+                "tool_choice",
+                when (request.toolChoice) {
+                    ToolChoice.AUTO -> "auto"
+                    ToolChoice.REQUIRED -> "required"
+                    ToolChoice.NONE -> "none"
+                },
+            )
             put("parallel_tool_calls", false)
         }
         val level = Wire.level(request, target.model, compat)
@@ -251,22 +256,28 @@ internal class ResponsesAdapter(private val http: ProviderHttp, private val azur
     private fun JsonArrayBuilder.assistant(message: ChatMessage.Assistant, target: ModelTarget, tools: Boolean) {
         val text = Wire.assistantText(message, callsAsText = !tools)
         if (text.isNotEmpty() || (tools && message.toolCalls.isNotEmpty())) reasoningItems(message, target).forEach { add(it) }
-        if (text.isNotEmpty()) addJsonObject {
-            put("type", "message")
-            put("role", "assistant")
-            putJsonArray("content") {
-                addJsonObject {
-                    put("type", "output_text")
-                    put("text", text)
+        if (text.isNotEmpty()) {
+            addJsonObject {
+                put("type", "message")
+                put("role", "assistant")
+                putJsonArray("content") {
+                    addJsonObject {
+                        put("type", "output_text")
+                        put("text", text)
+                    }
                 }
             }
         }
-        if (tools) for (call in message.toolCalls) addJsonObject {
-            put("type", "function_call")
-            put("call_id", callId(call.id))
-            put("name", call.name)
-            if (target.options.chatgptPlan) put("namespace", NAMESPACE)
-            put("arguments", call.arguments.toString())
+        if (tools) {
+            for (call in message.toolCalls) {
+                addJsonObject {
+                    put("type", "function_call")
+                    put("call_id", callId(call.id))
+                    put("name", call.name)
+                    if (target.options.chatgptPlan) put("namespace", NAMESPACE)
+                    put("arguments", call.arguments.toString())
+                }
+            }
         }
     }
 
@@ -281,9 +292,11 @@ internal class ResponsesAdapter(private val http: ProviderHttp, private val azur
         request.messages.any { it is ChatMessage.Assistant && reasoningItems(it, target).isNotEmpty() }
 
     private fun withoutReasoning(request: ChatRequest): ChatRequest =
-        request.copy(messages = request.messages.map { message ->
-            if (message is ChatMessage.Assistant) ChatMessage.Assistant(message.parts.filterNot { it is AssistantPart.Reasoning }) else message
-        })
+        request.copy(
+            messages = request.messages.map { message ->
+                if (message is ChatMessage.Assistant) ChatMessage.Assistant(message.parts.filterNot { it is AssistantPart.Reasoning }) else message
+            },
+        )
 
     /** One reply, gathered from the stream's events or from one complete response object. */
     private class Gather(private val request: ChatRequest, private val target: ModelTarget) {
@@ -332,10 +345,14 @@ internal class ResponsesAdapter(private val http: ProviderHttp, private val azur
                 throw ProviderException(failure(error.str("code")))
             }
             response = reply
-            stop = if (!incomplete) StopReason.END else when (reply.obj("incomplete_details")?.str("reason")) {
-                "max_output_tokens" -> StopReason.MAX_TOKENS
-                "content_filter" -> StopReason.FILTERED
-                else -> StopReason.OTHER
+            stop = if (!incomplete) {
+                StopReason.END
+            } else {
+                when (reply.obj("incomplete_details")?.str("reason")) {
+                    "max_output_tokens" -> StopReason.MAX_TOKENS
+                    "content_filter" -> StopReason.FILTERED
+                    else -> StopReason.OTHER
+                }
             }
         }
 
@@ -421,7 +438,8 @@ internal class ResponsesAdapter(private val http: ProviderHttp, private val azur
         fun planError(code: String?, target: ModelTarget): ProviderError? = when (code) {
             "subscription_sharing_usage_limit_exceeded" -> ProviderError.QuotaOrPolicy(429, code)
             "subscription_sharing_user_not_eligible", "subscription_sharing_route_not_supported",
-            "chatpass_v2_scope_not_authorized", "chatpass_v2_invalid_authorization_context" -> ProviderError.QuotaOrPolicy(403, code)
+            "chatpass_v2_scope_not_authorized", "chatpass_v2_invalid_authorization_context",
+            -> ProviderError.QuotaOrPolicy(403, code)
             "subscription_sharing_invalid_user" -> ProviderError.SignInExpired(target.providerId)
             "subscription_sharing_usage_unavailable", "subscription_sharing_user_unavailable" -> ProviderError.ServerError(503)
             "subscription_sharing_unsupported_capability" -> ProviderError.BadRequest(400, code)

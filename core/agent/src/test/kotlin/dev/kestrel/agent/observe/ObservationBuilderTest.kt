@@ -587,7 +587,6 @@ class ObservationBuilderTest {
 
         assertEquals(listOf("[1] Text scroll @middle", "[2] Text \"Inbox\" @top", "[3]* Text \"Undo\" @top"), second.text.lines().drop(1))
         assertFalse("*" in other.text)
-
     }
 
     @Test

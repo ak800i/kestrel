@@ -1,11 +1,11 @@
 package dev.kestrel.app.commands
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.kestrel.app.commands.TextFieldTests.WEB_MILLIS
 import dev.kestrel.app.commands.TextFieldTests.awaitBar
 import dev.kestrel.app.commands.TextFieldTests.awaitFocus
 import dev.kestrel.app.commands.TextFieldTests.awaitKeyboard
 import dev.kestrel.app.commands.TextFieldTests.awaitLine
-import dev.kestrel.app.commands.TextFieldTests.WEB_MILLIS
 import dev.kestrel.app.commands.TextFieldTests.field
 import dev.kestrel.app.commands.TextFieldTests.keepClipboard
 import dev.kestrel.app.listen.ListeningTexts

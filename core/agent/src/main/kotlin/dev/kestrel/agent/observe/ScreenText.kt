@@ -100,7 +100,11 @@ object ScreenText {
         var cyrillic = 0
         var marks = 0
         for (char in text) {
-            if (char in '\u0400'..'\u04FF') cyrillic++ else if (char == Normalizer.DATAMARK) marks++
+            if (char in '\u0400'..'\u04FF') {
+                cyrillic++
+            } else if (char == Normalizer.DATAMARK) {
+                marks++
+            }
         }
         return kotlin.math.ceil((text.length - cyrillic) / 3.5 + cyrillic / 2.5 + marks).toInt()
     }

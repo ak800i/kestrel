@@ -85,6 +85,7 @@ class ProviderGraphTest {
 
     /** The graph's allowlist, where its sign-ins and checks open their temporary leases. */
     private val leases = NetworkPolicy()
+
     /** Whether the context refuses to start a foreground service, as Android does while Kestrel is in the background. */
     @Volatile
     private var refuseServiceStarts = false

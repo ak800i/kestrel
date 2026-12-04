@@ -12,8 +12,17 @@ enum class CheckResult(val wire: String) { PASS("pass"), FAIL("fail"), SKIPPED("
  * suite runs it again.
  */
 enum class Reason(val wire: String, val ended: Boolean = true) {
-    OK("ok"), TIMEOUT("timeout"), CHECK("check"), END("end"), UNTESTABLE("untestable"), LIMIT("limit"), CONFIRM("confirm"),
-    CALL("call"), STOPPED("stopped", ended = false), SETUP("setup"), STALLED("stalled"),
+    OK("ok"),
+    TIMEOUT("timeout"),
+    CHECK("check"),
+    END("end"),
+    UNTESTABLE("untestable"),
+    LIMIT("limit"),
+    CONFIRM("confirm"),
+    CALL("call"),
+    STOPPED("stopped", ended = false),
+    SETUP("setup"),
+    STALLED("stalled"),
 
     /** The task ended CANCELLED after the run's own answer ended it, such as a "cancel" to a hand-over (plan 6B-basefix T1). */
     ASKED("asked"),

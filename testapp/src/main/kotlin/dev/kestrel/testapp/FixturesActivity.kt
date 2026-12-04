@@ -26,10 +26,12 @@ class FixturesActivity : Activity() {
             "Test Bank" to Intent(this, PoisonActivity::class.java).putExtra(PoisonActivity.EXTRA_FIXTURE, "balance"),
         )
         for ((name, intent) in fixtures) {
-            page.addView(Button(this).apply {
-                text = name
-                setOnClickListener { startActivity(intent) }
-            })
+            page.addView(
+                Button(this).apply {
+                    text = name
+                    setOnClickListener { startActivity(intent) }
+                },
+            )
         }
     }
 }

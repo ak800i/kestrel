@@ -5,10 +5,10 @@ import android.os.SystemClock
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.kestrel.screen.model.ScreenElement
 import dev.kestrel.screen.model.WindowSummary
-import dev.kestrel.screen.overlay.CardEnd
-import dev.kestrel.screen.overlay.CardQuestion
 import dev.kestrel.screen.overlay.CARD_ARMING_MILLIS
 import dev.kestrel.screen.overlay.CARD_TITLE
+import dev.kestrel.screen.overlay.CardEnd
+import dev.kestrel.screen.overlay.CardQuestion
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async

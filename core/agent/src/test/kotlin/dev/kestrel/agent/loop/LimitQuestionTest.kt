@@ -9,15 +9,17 @@ import org.junit.Test
 
 /** Design 7.4 of sub-project 7: the question at a round's limit, built by code from the totals, the checklist and the ledger. */
 class LimitQuestionTest {
-    private val checklist = Checklist(listOf(
-        ChecklistItem("c1", "Open Viber", ItemState.DONE, step = 2),
-        ChecklistItem("c2", "Find Mila's chat", ItemState.DONE, step = 4),
-        ChecklistItem("c3", "Read her message", ItemState.DONE, step = 6),
-        ChecklistItem("c4", "Find the restaurant", ItemState.DONE, step = 9),
-        ChecklistItem("c5", "reply to Mila", ItemState.DOING),
-        ChecklistItem("c6", "archive the thread", ItemState.TODO),
-        ChecklistItem("c7", "Tell Ana", ItemState.SKIPPED, why = "Ana is away"),
-    ))
+    private val checklist = Checklist(
+        listOf(
+            ChecklistItem("c1", "Open Viber", ItemState.DONE, step = 2),
+            ChecklistItem("c2", "Find Mila's chat", ItemState.DONE, step = 4),
+            ChecklistItem("c3", "Read her message", ItemState.DONE, step = 6),
+            ChecklistItem("c4", "Find the restaurant", ItemState.DONE, step = 9),
+            ChecklistItem("c5", "reply to Mila", ItemState.DOING),
+            ChecklistItem("c6", "archive the thread", ItemState.TODO),
+            ChecklistItem("c7", "Tell Ana", ItemState.SKIPPED, why = "Ana is away"),
+        ),
+    )
 
     @Test
     fun theQuestionNamesTheLimitThatWasReachedAndTheChecklistsProgress() {

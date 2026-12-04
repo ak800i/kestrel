@@ -90,8 +90,11 @@ class Quoting private constructor(val marked: Boolean, private val collector: Qu
      * words outside the quotes, such as `id`, are Kestrel's own, and it is never escaped again.
      */
     fun markQuoted(shown: String): String = Quotes.parts(shown).joinToString("") { part ->
-        if (!part.quoted) part.text
-        else "\"" + mark(part.text).also { collector?.add(it, quoted = true, texts = listOf(ScreenText.unescape(part.text))) } + if (part.closed) "\"" else ""
+        if (!part.quoted) {
+            part.text
+        } else {
+            "\"" + mark(part.text).also { collector?.add(it, quoted = true, texts = listOf(ScreenText.unescape(part.text))) } + if (part.closed) "\"" else ""
+        }
     }
 
     private fun unmarkedJson(element: JsonElement): JsonElement = when (element) {
@@ -107,7 +110,11 @@ class Quoting private constructor(val marked: Boolean, private val collector: Qu
         var inRun = false
         for (char in text) {
             val space = Normalizer.isSpace(char)
-            if (!space) out.append(char) else if (!inRun) out.append(MARK)
+            if (!space) {
+                out.append(char)
+            } else if (!inRun) {
+                out.append(MARK)
+            }
             inRun = space
         }
         return out.toString()

@@ -35,7 +35,6 @@ import dev.kestrel.conversation.store.HistorySearch
 import dev.kestrel.safety.Redactor
 import dev.kestrel.safety.TaskAllowance
 import dev.kestrel.safety.Vault
-import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -46,6 +45,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Runs a goal's rounds (design 7.1 of sub-project 7). Each round waits for the screen's turn, at its start and as every

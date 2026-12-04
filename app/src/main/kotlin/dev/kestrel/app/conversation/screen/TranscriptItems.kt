@@ -1,7 +1,6 @@
 package dev.kestrel.app.conversation.screen
 
 import dev.kestrel.agent.EndReason
-import dev.kestrel.agent.goal.Checklist as GoalChecklist
 import dev.kestrel.agent.guidance.GuidanceReference
 import dev.kestrel.agent.loop.StepResult
 import dev.kestrel.agent.tools.Tools
@@ -25,6 +24,7 @@ import dev.kestrel.conversation.transcript.TurnSummary
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import java.time.ZoneId
+import dev.kestrel.agent.goal.Checklist as GoalChecklist
 
 /**
  * What [TranscriptItems.of] reads (spec 22.2.4; plan 8B), as plain values: the [events] of the window that the pager holds,
@@ -354,7 +354,15 @@ private class Builder(private val source: TranscriptSource) {
     }
 
     private fun addStep(
-        step: StepEvents, index: Int, count: Int, number: Int?, text: String, status: RowStatus, seconds: Double?, cost: String?, result: EventSummary?,
+        step: StepEvents,
+        index: Int,
+        count: Int,
+        number: Int?,
+        text: String,
+        status: RowStatus,
+        seconds: Double?,
+        cost: String?,
+        result: EventSummary?,
         waitingSince: Long? = null,
     ) {
         val key = "${step.key}/$index"

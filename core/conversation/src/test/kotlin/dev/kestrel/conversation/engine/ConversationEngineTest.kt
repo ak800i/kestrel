@@ -10,6 +10,9 @@ import dev.kestrel.agent.goal.HistoryQuery
 import dev.kestrel.agent.goal.ItemState
 import dev.kestrel.agent.guidance.CustomizationContext
 import dev.kestrel.agent.guidance.GuidancePin
+import dev.kestrel.agent.guidance.MemoryTexts
+import dev.kestrel.agent.guidance.SuggestionKind
+import dev.kestrel.agent.guidance.SuggestionRef
 import dev.kestrel.agent.port.AccessKind
 import dev.kestrel.agent.port.DataField
 import dev.kestrel.agent.port.DataLine
@@ -17,9 +20,6 @@ import dev.kestrel.agent.port.DataResult
 import dev.kestrel.agent.port.HandOverEnd
 import dev.kestrel.agent.port.ModelChoice
 import dev.kestrel.agent.port.PermissionEnd
-import dev.kestrel.agent.guidance.MemoryTexts
-import dev.kestrel.agent.guidance.SuggestionKind
-import dev.kestrel.agent.guidance.SuggestionRef
 import dev.kestrel.agent.testing.ScreenBuilder
 import dev.kestrel.agent.testing.ScriptedModel
 import dev.kestrel.agent.transcript.RunCause
@@ -158,13 +158,15 @@ class ConversationEngineTest {
 
     private fun spoken(words: String) = input(InputChannel.VOICE, InputIntent.Command(words))
 
-    private fun ChatRequest.text(): String = (listOf(context.orEmpty()) + messages.mapNotNull { message ->
-        when (message) {
-            is ChatMessage.ToolResult -> message.text
-            is ChatMessage.User -> message.parts.filterIsInstance<Part.Text>().joinToString("\n") { it.text }
-            is ChatMessage.Assistant -> null
+    private fun ChatRequest.text(): String = (
+        listOf(context.orEmpty()) + messages.mapNotNull { message ->
+            when (message) {
+                is ChatMessage.ToolResult -> message.text
+                is ChatMessage.User -> message.parts.filterIsInstance<Part.Text>().joinToString("\n") { it.text }
+                is ChatMessage.Assistant -> null
+            }
         }
-    }).joinToString("\n")
+        ).joinToString("\n")
 
     @Test
     fun aTypedCommandRunsAGoalAndItsReplyEndsTheCommand() = scope.runTest {
@@ -671,10 +673,12 @@ class ConversationEngineTest {
         val now = ManualConversationClock.BASE
         val checklist = Checklist(listOf(ChecklistItem("c1", "Open Gmail", ItemState.DONE, step = 1), ChecklistItem("c2", "Archive the newsletters", ItemState.TODO)))
         val record = CommandRecord(1, now - 60_000, InputChannel.TEXT, "Archive my newsletters", ledger = listOf("opened Gmail"), checklist = checklist)
-        store.save(ConversationSnapshot(
-            ConversationId("0123456789abcdef0123456789abcdef"), now - 60_000, now - 30_000, open = true, testMode = false,
-            records = listOf(record), goal = GoalState(1, GoalPhase.ACTING, now - 30_000), steering = listOf(PendingSteer("only the ones from 2025", InputChannel.TEXT)),
-        ))
+        store.save(
+            ConversationSnapshot(
+                ConversationId("0123456789abcdef0123456789abcdef"), now - 60_000, now - 30_000, open = true, testMode = false,
+                records = listOf(record), goal = GoalState(1, GoalPhase.ACTING, now - 30_000), steering = listOf(PendingSteer("only the ones from 2025", InputChannel.TEXT)),
+            ),
+        )
         val environment = environment(fail)
         val engine = engine(environment, ArchivedConversationStore(archive, backgroundScope) {})
 
@@ -770,10 +774,12 @@ class ConversationEngineTest {
     fun aYesOnTheCardOfContinueTheGoalNamesTheTapsOwnNumber() = scope.runTest {
         val now = ManualConversationClock.BASE
         val record = CommandRecord(1, now - 60_000, InputChannel.TEXT, "Archive my newsletters", ledger = listOf("opened Gmail"))
-        store.save(ConversationSnapshot(
-            ConversationId("0123456789abcdef0123456789abcdef"), now - 60_000, now - 30_000, open = true, testMode = false,
-            records = listOf(record), goal = GoalState(1, GoalPhase.ACTING, now - 30_000),
-        ))
+        store.save(
+            ConversationSnapshot(
+                ConversationId("0123456789abcdef0123456789abcdef"), now - 60_000, now - 30_000, open = true, testMode = false,
+                records = listOf(record), goal = GoalState(1, GoalPhase.ACTING, now - 30_000),
+            ),
+        )
         text.answers += ChannelAnswer.Yes
         // The owner's tap takes number 1, and an input that he gives right after it, before the engine's loop takes the
         // answer, such as an instant command's start, takes number 2.
@@ -794,10 +800,12 @@ class ConversationEngineTest {
     fun aRestoreAfterTheOwnersStopEndsTheGoalWithItsReportAndAsksNothing() = scope.runTest {
         val now = ManualConversationClock.BASE
         val record = CommandRecord(1, now - 60_000, InputChannel.TEXT, "Archive my newsletters", ledger = listOf("opened Gmail"))
-        store.save(ConversationSnapshot(
-            ConversationId("0123456789abcdef0123456789abcdef"), now - 60_000, now - 30_000, open = true, testMode = false,
-            records = listOf(record), goal = GoalState(1, GoalPhase.ACTING, now - 30_000),
-        ))
+        store.save(
+            ConversationSnapshot(
+                ConversationId("0123456789abcdef0123456789abcdef"), now - 60_000, now - 30_000, open = true, testMode = false,
+                records = listOf(record), goal = GoalState(1, GoalPhase.ACTING, now - 30_000),
+            ),
+        )
         val environment = environment()
         val engine = engine(environment, ArchivedConversationStore(archive, backgroundScope) {})
 
@@ -1908,10 +1916,12 @@ class ConversationEngineTest {
     fun aGoalWhoseResumeFailsEndsAsAnError() = scope.runTest {
         val now = ManualConversationClock.BASE
         val record = CommandRecord(1, now - 60_000, InputChannel.VOICE, "Archive my newsletters")
-        store.save(ConversationSnapshot(
-            ConversationId("0123456789abcdef0123456789abcdef"), now - 60_000, now - 30_000, open = true, testMode = false,
-            records = listOf(record), goal = GoalState(2, GoalPhase.ACTING, now - 30_000),
-        ))
+        store.save(
+            ConversationSnapshot(
+                ConversationId("0123456789abcdef0123456789abcdef"), now - 60_000, now - 30_000, open = true, testMode = false,
+                records = listOf(record), goal = GoalState(2, GoalPhase.ACTING, now - 30_000),
+            ),
+        )
         val environment = environment()
         val engine = engine(environment, ArchivedConversationStore(archive, backgroundScope) {}, report = { _, error -> failures += error })
         assertEquals(RestoreResult.GOAL_HELD, engine.restore())

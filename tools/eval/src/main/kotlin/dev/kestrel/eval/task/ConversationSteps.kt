@@ -1,7 +1,7 @@
 package dev.kestrel.eval.task
 
-import dev.kestrel.eval.hook.HookAnswer
 import dev.kestrel.eval.device.Deadline
+import dev.kestrel.eval.hook.HookAnswer
 import dev.kestrel.eval.hook.HookLost
 import dev.kestrel.eval.hook.Hooks
 import dev.kestrel.eval.run.ConversationGuard

@@ -119,9 +119,11 @@ class LookCloserTest {
         // Step 3: the numbers showed while Kestrel asked, and went afterwards.
         assertTrue(numbersShown > 0)
         assertTrue(session.numberBadges.isEmpty())
-        assertTrue(model.requests[3].messages.filterIsInstance<ChatMessage.User>().any { message ->
-            message.parts.filterIsInstance<Part.Text>().any { it.text.contains("The owner picked [1].") }
-        } || model.requests[3].messages.filterIsInstance<ChatMessage.ToolResult>().any { it.text.contains("The owner picked [1].") })
+        assertTrue(
+            model.requests[3].messages.filterIsInstance<ChatMessage.User>().any { message ->
+                message.parts.filterIsInstance<Part.Text>().any { it.text.contains("The owner picked [1].") }
+            } || model.requests[3].messages.filterIsInstance<ChatMessage.ToolResult>().any { it.text.contains("The owner picked [1].") },
+        )
         // The tap on the OCR line hit the drawn button.
         screen.awaitElement { it.label == "Details shown" }
         Unit

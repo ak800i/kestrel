@@ -83,6 +83,7 @@ internal object OwnerCanaries {
     val TOKEN = Regex("kestrelowner[0-9a-f]{16}")
 
     private val WORDS = Regex("canary (${TOKEN.pattern})")
+
     // Plan 8C's route canary in the old key route-notes.
     private val OLD_NOTE = Regex("tap \"canary (${TOKEN.pattern})\"")
     private val CANARY_PATH = Regex("(?:memory/canary-(${TOKEN.pattern})\\.md|instructions/canary-(${TOKEN.pattern})\\.instructions\\.md)")

@@ -38,8 +38,10 @@ class PriceTableTest {
     private val unknown = PriceChoice(Price(5.0, 25.0, 0.5, 6.25), known = false)
 
     private fun profile(provider: String, choice: String, typed: Price? = null, baseUrl: String? = null, server: LocalServerKind? = null) =
-        Profile("test-1", "Test", provider, choice, AuthMethod.API_KEY, null, baseUrl = baseUrl, localServer = server,
-            lightweight = ProfileModel("dated", price = typed), versatile = ProfileModel("other"))
+        Profile(
+            "test-1", "Test", provider, choice, AuthMethod.API_KEY, null, baseUrl = baseUrl, localServer = server,
+            lightweight = ProfileModel("dated", price = typed), versatile = ProfileModel("other"),
+        )
 
     @Test
     fun aPlanSignInHasNoPerTokenPrice() {

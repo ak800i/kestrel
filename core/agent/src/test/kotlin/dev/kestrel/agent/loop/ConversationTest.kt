@@ -276,8 +276,12 @@ class ConversationTest {
             conversation.add(tapStep(step, observations.last()))
         }
         val accepted = request(conversation, 4)
-        conversation.add(Step(4, ChatMessage.Assistant(listOf(AssistantPart.Text("Shall I?"))), emptyList(),
-            reprompt = Redacted.kestrel("Reply with exactly one tool call.")))
+        conversation.add(
+            Step(
+                4, ChatMessage.Assistant(listOf(AssistantPart.Text("Shall I?"))), emptyList(),
+                reprompt = Redacted.kestrel("Reply with exactly one tool call."),
+            ),
+        )
         val refused = request(conversation, 5)
 
         conversation.growOnly()
@@ -310,22 +314,26 @@ class ConversationTest {
     fun everyCallOfAStepKeepsItsResult() {
         val first = observe(1, chat("Chats", "Ana Petrović"))
         val second = observe(2, chat("Ana Petrović", "Hi"), first)
-        val two = ChatMessage.Assistant(listOf(
-            AssistantPart.ToolCall("a", Tools.TAP, buildJsonObject { put("target", 3) }),
-            AssistantPart.ToolCall("b", Tools.BACK, buildJsonObject { put("reason", "x") }),
-        ))
-        val conversation = conversation(first)
-        conversation.add(Step(
-            number = 1,
-            reply = two,
-            results = listOf(
-                ResultText("a", Tools.TAP, Redacted.kestrel("Result: tapped.")),
-                ResultText("b", Tools.BACK, Redacted.kestrel("Not run: Kestrel runs one action per step."), failed = true),
+        val two = ChatMessage.Assistant(
+            listOf(
+                AssistantPart.ToolCall("a", Tools.TAP, buildJsonObject { put("target", 3) }),
+                AssistantPart.ToolCall("b", Tools.BACK, buildJsonObject { put("reason", "x") }),
             ),
-            observedCall = "a",
-            observation = second,
-            summary = Redacted.kestrel("Step 1: tapped."),
-        ))
+        )
+        val conversation = conversation(first)
+        conversation.add(
+            Step(
+                number = 1,
+                reply = two,
+                results = listOf(
+                    ResultText("a", Tools.TAP, Redacted.kestrel("Result: tapped.")),
+                    ResultText("b", Tools.BACK, Redacted.kestrel("Not run: Kestrel runs one action per step."), failed = true),
+                ),
+                observedCall = "a",
+                observation = second,
+                summary = Redacted.kestrel("Step 1: tapped."),
+            ),
+        )
 
         val request = request(conversation, 2)
         assertEquals(listOf("a", "b"), request.messages.filterIsInstance<ChatMessage.ToolResult>().map { it.callId })
@@ -338,8 +346,12 @@ class ConversationTest {
     fun aReplyWithoutACallGetsItsRepromptAfterIt() {
         val first = observe(1, chat("Chats", "Ana Petrović"))
         val conversation = conversation(first)
-        conversation.add(Step(1, ChatMessage.Assistant(listOf(AssistantPart.Text("Shall I?"))), emptyList(),
-            reprompt = Redacted.kestrel("Reply with exactly one tool call.")))
+        conversation.add(
+            Step(
+                1, ChatMessage.Assistant(listOf(AssistantPart.Text("Shall I?"))), emptyList(),
+                reprompt = Redacted.kestrel("Reply with exactly one tool call."),
+            ),
+        )
 
         val request = request(conversation, 2)
         assertEquals(listOf("Send Ana a Viber message", first.text, "ASSISTANT", "Reply with exactly one tool call."), texts(request))
@@ -419,10 +431,12 @@ class ConversationTest {
     private fun tokensOf(request: ChatRequest): Int {
         val text = ScreenText::tokens
         var total = text(request.system) + request.tools.sumOf { text(it.name + it.description + it.parameters.toString()) }
-        for (message in request.messages) total += when (message) {
-            is ChatMessage.User -> message.parts.sumOf { text((it as Part.Text).text) }
-            is ChatMessage.Assistant -> message.toolCalls.sumOf { text(it.name + it.arguments.toString()) }
-            is ChatMessage.ToolResult -> text(message.text)
+        for (message in request.messages) {
+            total += when (message) {
+                is ChatMessage.User -> message.parts.sumOf { text((it as Part.Text).text) }
+                is ChatMessage.Assistant -> message.toolCalls.sumOf { text(it.name + it.arguments.toString()) }
+                is ChatMessage.ToolResult -> text(message.text)
+            }
         }
         return total
     }
@@ -444,19 +458,28 @@ class ConversationTest {
     fun aCodeInAnSmsBodyWithALineBreakReachesTheRequestOnlyAsAPlaceholder() {
         val first = observe(1, chat("Chats", "Ana Petrović"))
         val conversation = conversation(first)
-        val sms = DataResult.Ok(listOf(DataLine("SMS 1 · 10:20", listOf(
-            DataField("from", "Banka"),
-            DataField("body", "Poštovani,\nkod za potvrdu je 483920"),
-        ))))
+        val sms = DataResult.Ok(
+            listOf(
+                DataLine(
+                    "SMS 1 · 10:20",
+                    listOf(
+                        DataField("from", "Banka"),
+                        DataField("body", "Poštovani,\nkod za potvrdu je 483920"),
+                    ),
+                ),
+            ),
+        )
         val call = ChatMessage.Assistant(listOf(AssistantPart.ToolCall("s", Tools.LIST_SMS, buildJsonObject { put("limit", 1) })))
-        conversation.add(Step(
-            number = 1,
-            reply = call,
-            results = listOf(ResultText("s", Tools.LIST_SMS, Redacted.kestrel("Result: list_sms → ok (1 items)."))),
-            observedCall = "s",
-            data = DataResultText.of(sms, redactor, Quoting.OFF),
-            summary = Redacted.kestrel("Step 1: list_sms → 1 items."),
-        ))
+        conversation.add(
+            Step(
+                number = 1,
+                reply = call,
+                results = listOf(ResultText("s", Tools.LIST_SMS, Redacted.kestrel("Result: list_sms → ok (1 items)."))),
+                observedCall = "s",
+                data = DataResultText.of(sms, redactor, Quoting.OFF),
+                summary = Redacted.kestrel("Step 1: list_sms → 1 items."),
+            ),
+        )
 
         val result = texts(request(conversation, 2))[3]
         assertTrue(result.contains("body: \"Poštovani,\\nkod za potvrdu je [OTP_1]\""))
@@ -476,14 +499,16 @@ class ConversationTest {
         val observations = mutableListOf(first)
         for (step in 1..3) {
             observations += observe(step + 1, screen, observations.last())
-            conversation.add(Step(
-                number = step,
-                reply = ChatMessage.Assistant(listOf(AssistantPart.ToolCall("p$step", Tools.LONG_PRESS, buildJsonObject { put("target", target.number) }))),
-                results = listOf(ResultText("p$step", Tools.LONG_PRESS, Redacted.kestrel(result.resultLine()))),
-                observedCall = "p$step",
-                observation = observations.last(),
-                summary = Redacted.kestrel(result.copy(step = step).summary()),
-            ))
+            conversation.add(
+                Step(
+                    number = step,
+                    reply = ChatMessage.Assistant(listOf(AssistantPart.ToolCall("p$step", Tools.LONG_PRESS, buildJsonObject { put("target", target.number) }))),
+                    results = listOf(ResultText("p$step", Tools.LONG_PRESS, Redacted.kestrel(result.resultLine()))),
+                    observedCall = "p$step",
+                    observation = observations.last(),
+                    summary = Redacted.kestrel(result.copy(step = step).summary()),
+                ),
+            )
         }
 
         val all = texts(request(conversation, 4))

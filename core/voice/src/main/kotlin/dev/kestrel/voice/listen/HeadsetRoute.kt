@@ -50,6 +50,7 @@ interface CommunicationDevices {
  */
 class HeadsetRoute(private val devices: CommunicationDevices, private val linkMillis: Long = LINK_MILLIS) {
     private val lock = Any()
+
     // The open that holds the request. Each open has its own token, so that a late call of an earlier open's watcher,
     // which Android may still deliver after the close, changes nothing.
     private var held: Any? = null

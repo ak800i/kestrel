@@ -529,6 +529,7 @@ class CardDeskTest {
         assertEquals(textCard, overlay.shown.last())
         asking.cancel()
     }
+
     // Task 13a (plan 7G's F1, review R3 of plan 7F): the debug hook sees the card on the overlay, and for how long the desk
     // has given it to the screen, under the desk's lock, only while it shows, and its answer answers that card's question.
     @Test

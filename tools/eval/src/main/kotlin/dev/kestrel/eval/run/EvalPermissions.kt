@@ -108,7 +108,7 @@ object EvalPermissions {
 
     // The setting lists the allowed listeners joined with ':', each as a component that may have its short form.
     private fun listening(device: Device, access: EvalAccess): Boolean {
-        val short = access.id.replace("/${KESTREL}.", "/.")
+        val short = access.id.replace("/$KESTREL.", "/.")
         return device.read("settings get secure enabled_notification_listeners").joinToString("").trim().split(':').any { it == access.id || it == short }
     }
 

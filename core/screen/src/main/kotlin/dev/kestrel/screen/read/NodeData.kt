@@ -12,6 +12,7 @@ interface NodeData {
     val text: String?
     val contentDescription: String?
     val hint: String?
+
     /**
      * A short description that adds to the node's text, such as a field's purpose. WebView and Chrome 157 give a form
      * field's name here, for example a text field's or a drop-down list's, and keep only a field's placeholder or help
@@ -69,6 +70,7 @@ interface NodeData {
 interface WindowData {
     val id: Int
     val kind: WindowKind
+
     /** Accessibility and magnification overlays, including Kestrel's own, are left out of snapshots (design spec, section 9.2). */
     val isOverlay: Boolean
     val title: String?

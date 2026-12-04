@@ -29,13 +29,17 @@ class ScreenBuilder(private val packageName: String, private val windowTitle: St
         left: Int = 40,
         right: Int = 1040,
         suggestedName: String? = null,
-    ): Int = add(label, top, viewId, parent, className, clickable = true, left = left, right = right, suggestedName = suggestedName,
-        actions = setOf(ElementAction.CLICK))
+    ): Int = add(
+        label, top, viewId, parent, className, clickable = true, left = left, right = right, suggestedName = suggestedName,
+        actions = setOf(ElementAction.CLICK),
+    )
 
     /** An icon button that only its content description names, such as "Navigate up". */
     fun icon(description: String, top: Int, viewId: String? = null, parent: Int? = null, left: Int = 40, right: Int = 140): Int =
-        add(description, top, viewId, parent, "android.widget.ImageButton", clickable = true, left = left, right = right, description = description,
-            actions = setOf(ElementAction.CLICK))
+        add(
+            description, top, viewId, parent, "android.widget.ImageButton", clickable = true, left = left, right = right, description = description,
+            actions = setOf(ElementAction.CLICK),
+        )
 
     fun field(hint: String, value: String?, top: Int, viewId: String? = null, focused: Boolean = false, password: Boolean = false): Int =
         add(
@@ -45,17 +49,23 @@ class ScreenBuilder(private val packageName: String, private val windowTitle: St
         )
 
     fun switch(label: String, checked: Boolean, top: Int, viewId: String? = null): Int =
-        add(label, top, viewId, null, "android.widget.Switch", clickable = true, checkable = true, checked = checked,
-            actions = setOf(ElementAction.CLICK))
+        add(
+            label, top, viewId, null, "android.widget.Switch", clickable = true, checkable = true, checked = checked,
+            actions = setOf(ElementAction.CLICK),
+        )
 
     fun list(label: String?, top: Int, bottom: Int, viewId: String? = null): Int =
-        add(label, top, viewId, null, "androidx.recyclerview.widget.RecyclerView", scrollable = true, bottom = bottom,
-            scrollAxis = ScrollAxis.VERTICAL, actions = setOf(ElementAction.SCROLL_FORWARD, ElementAction.SCROLL_BACKWARD))
+        add(
+            label, top, viewId, null, "androidx.recyclerview.widget.RecyclerView", scrollable = true, bottom = bottom,
+            scrollAxis = ScrollAxis.VERTICAL, actions = setOf(ElementAction.SCROLL_FORWARD, ElementAction.SCROLL_BACKWARD),
+        )
 
     /** A clickable row of a list; [checked] makes it checkable, as a picker's row is once it is picked. */
     fun row(label: String, top: Int, parent: Int, viewId: String? = null, checked: Boolean? = null): Int =
-        add(label, top, viewId, parent, "android.view.ViewGroup", clickable = true, checkable = checked != null, checked = checked == true,
-            actions = setOf(ElementAction.CLICK))
+        add(
+            label, top, viewId, parent, "android.view.ViewGroup", clickable = true, checkable = checked != null, checked = checked == true,
+            actions = setOf(ElementAction.CLICK),
+        )
 
     /**
      * A clickable row without text of its own, such as a messenger's chat row, with each of [texts] as a child: the screen
@@ -63,8 +73,10 @@ class ScreenBuilder(private val packageName: String, private val windowTitle: St
      * observation shows the model its texts joined by " · ".
      */
     fun namedRow(texts: List<String>, top: Int, parent: Int, viewId: String? = null): Int {
-        val row = add(texts.joinToString(" "), top, viewId, parent, "android.view.ViewGroup", clickable = true, ownText = false,
-            actions = setOf(ElementAction.CLICK))
+        val row = add(
+            texts.joinToString(" "), top, viewId, parent, "android.view.ViewGroup", clickable = true, ownText = false,
+            actions = setOf(ElementAction.CLICK),
+        )
         texts.forEachIndexed { index, text -> add(text, top + 10 + index * 50, null, row, "android.widget.TextView", bottom = top + 50 + index * 50) }
         return row
     }
@@ -78,8 +90,10 @@ class ScreenBuilder(private val packageName: String, private val windowTitle: St
 
     /** A slider that its content description names, at [percent] of its range (design D19 of sub-project 6). */
     fun slider(label: String, percent: Int, top: Int, viewId: String? = null): Int =
-        add(label, top, viewId, null, "android.widget.SeekBar", description = label, slider = true, sliderPercent = percent,
-            actions = setOf(ElementAction.SCROLL_FORWARD, ElementAction.SCROLL_BACKWARD))
+        add(
+            label, top, viewId, null, "android.widget.SeekBar", description = label, slider = true, sliderPercent = percent,
+            actions = setOf(ElementAction.SCROLL_FORWARD, ElementAction.SCROLL_BACKWARD),
+        )
 
     private fun add(
         label: String?,

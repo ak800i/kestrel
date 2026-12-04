@@ -23,10 +23,15 @@ data class FolderRecord(val id: String, val tree: FolderTree) {
 @Serializable
 enum class FolderState {
     @SerialName("none") NONE,
+
     @SerialName("ready") READY,
+
     @SerialName("read-only") READ_ONLY,
+
     @SerialName("revoked") REVOKED,
+
     @SerialName("missing") MISSING,
+
     @SerialName("unavailable") UNAVAILABLE,
 }
 

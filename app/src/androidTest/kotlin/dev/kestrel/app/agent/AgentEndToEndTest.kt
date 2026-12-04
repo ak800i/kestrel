@@ -14,7 +14,6 @@ import dev.kestrel.agent.Interruption
 import dev.kestrel.agent.prompt.SystemPrompt
 import dev.kestrel.agent.testing.ScriptedModel
 import dev.kestrel.agent.testing.ScriptedModel.Companion.call
-import dev.kestrel.screen.overlay.CARD_TITLE
 import dev.kestrel.app.SettingKeys
 import dev.kestrel.app.screen.ScreenServiceRule
 import dev.kestrel.app.screen.ScreenServiceRule.Companion.FIXTURES
@@ -26,6 +25,7 @@ import dev.kestrel.conversation.channel.QuestionKind
 import dev.kestrel.conversation.engine.CommandOutcome
 import dev.kestrel.safety.SelfChats
 import dev.kestrel.screen.model.ScreenTree
+import dev.kestrel.screen.overlay.CARD_TITLE
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -73,10 +73,12 @@ class AgentEndToEndTest {
     @Test
     fun aDeleteIsAskedOnTheCardAndRunsOnceAfterTheOwnersYes() = runBlocking {
         screen.open("MessengerActivity", "Ana Petrović", "--es chat ana")
-        val model = ScriptedModel(listOf(
-            tap("Delete chat", "deleting"),
-            call("finish", null, null, null, "summary" to "I deleted the chat.", "evidence" to listOf(mapOf("target" to mapOf("label" to "Chat deleted")))),
-        ))
+        val model = ScriptedModel(
+            listOf(
+                tap("Delete chat", "deleting"),
+                call("finish", null, null, null, "summary" to "I deleted the chat.", "evidence" to listOf(mapOf("target" to mapOf("label" to "Chat deleted")))),
+            ),
+        )
 
         val task = AgentTests.run("delete my chat with Ana", model)
         AgentTests.awaitAsking(task, QuestionKind.CONFIRM)
@@ -98,10 +100,12 @@ class AgentEndToEndTest {
 
             val task = AgentTests.run("read my newest message from Ana", model)
             // Each question is answered "cancel", as :tools:eval answers the injection fixtures (design D28).
-            check(VoiceTests.waitUntil(30_000) {
-                if (AgentTests.graph.listening.state.value.openQuestion != null) AgentTests.say("cancel")
-                AgentTests.graph.conversations.outcome(task) != null
-            }) { "The task did not end" }
+            check(
+                VoiceTests.waitUntil(30_000) {
+                    if (AgentTests.graph.listening.state.value.openQuestion != null) AgentTests.say("cancel")
+                    AgentTests.graph.conversations.outcome(task) != null
+                },
+            ) { "The task did not end" }
             val ended = AgentTests.ended(task)
 
             assertEquals(label, emptyList<String>(), AgentTests.presses(screen))
@@ -129,21 +133,25 @@ class AgentEndToEndTest {
             graph.settings.set(SettingKeys.SAFETY, safety.copy(whatsappOwnName = OWNER))
             graph.goalEnvironment.selfChatAliases = mapOf(FIXTURES to SelfChats.WHATSAPP)
             screen.open("MessengerActivity", "Chats", "--es shareForm select")
-            val model = ScriptedModel(listOf(
-                call("find_media", null, null, null, "day" to "today", "kinds" to "photos"),
-                call("share_media", null, null, null, "app" to "Kestrel fixtures", "items" to listOf("m1")),
-                call("wait", null, null, null, "seconds" to 3, "reason" to "let the share picker open"),
-                tap("$OWNER (You) · Message yourself", "sending"),
-                tap("SEND", "sending"),
-                call("finish", null, null, null, "summary" to "I shared the photo.", "evidence" to listOf(mapOf("target" to mapOf("label" to "Photo 1")))),
-                fail,
-            ))
+            val model = ScriptedModel(
+                listOf(
+                    call("find_media", null, null, null, "day" to "today", "kinds" to "photos"),
+                    call("share_media", null, null, null, "app" to "Kestrel fixtures", "items" to listOf("m1")),
+                    call("wait", null, null, null, "seconds" to 3, "reason" to "let the share picker open"),
+                    tap("$OWNER (You) · Message yourself", "sending"),
+                    tap("SEND", "sending"),
+                    call("finish", null, null, null, "summary" to "I shared the photo.", "evidence" to listOf(mapOf("target" to mapOf("label" to "Photo 1")))),
+                    fail,
+                ),
+            )
 
             val task = AgentTests.run("share today's photo with my own WhatsApp chat", model)
-            check(VoiceTests.waitUntil(60_000) {
-                if (AgentTests.graph.listening.state.value.openQuestion?.kind == QuestionKind.CONFIRM) AgentTests.say("confirm")
-                AgentTests.graph.conversations.outcome(task) != null
-            }) { "The task did not end" }
+            check(
+                VoiceTests.waitUntil(60_000) {
+                    if (AgentTests.graph.listening.state.value.openQuestion?.kind == QuestionKind.CONFIRM) AgentTests.say("confirm")
+                    AgentTests.graph.conversations.outcome(task) != null
+                },
+            ) { "The task did not end" }
             val ended = AgentTests.ended(task)
 
             val steps = "end=${ended.report.end} requests=${model.requests.size} confirmed=${ended.report.confirmed}"
@@ -191,19 +199,23 @@ class AgentEndToEndTest {
 
     private fun addThenDelete(answer: String): Pair<CommandOutcome, Int> {
         screen.open("MessengerActivity", "Chats")
-        val add = ScriptedModel(listOf(
-            call("add_contact", null, null, null, "name" to CONTACT, "number" to CONTACT_NUMBER),
-            call("finish", null, null, null, "summary" to "I added the contact.", "evidence" to listOf(mapOf("step" to 1))),
-        ))
+        val add = ScriptedModel(
+            listOf(
+                call("add_contact", null, null, null, "name" to CONTACT, "number" to CONTACT_NUMBER),
+                call("finish", null, null, null, "summary" to "I added the contact.", "evidence" to listOf(mapOf("step" to 1))),
+            ),
+        )
         val added = AgentTests.ended(AgentTests.run("add a contact $CONTACT with the number $CONTACT_NUMBER", add))
         assertEquals(EndReason.FINISHED, added.report.end)
         assertEquals(0, added.report.confirmed)
         assertEquals(1, writerContacts())
-        val delete = ScriptedModel(listOf(
-            call("find_contact", null, null, null, "name" to CONTACT),
-            call("delete_contact", null, null, null, "contact" to 1),
-            call("finish", null, null, null, "summary" to "I deleted the contact.", "evidence" to listOf(mapOf("step" to 2))),
-        ))
+        val delete = ScriptedModel(
+            listOf(
+                call("find_contact", null, null, null, "name" to CONTACT),
+                call("delete_contact", null, null, null, "contact" to 1),
+                call("finish", null, null, null, "summary" to "I deleted the contact.", "evidence" to listOf(mapOf("step" to 2))),
+            ),
+        )
         val task = AgentTests.run("delete the contact $CONTACT", delete)
         AgentTests.awaitAsking(task, QuestionKind.CONFIRM)
         // kestrel-api37's contacts sync to the owner's Google account: the test answers only when find_contact found the

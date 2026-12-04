@@ -38,7 +38,6 @@ class ContactMatcherTest {
 
         assertEquals(ContactMatch.TooMany(6), ContactMatcher.find("Ana", many))
         assertEquals(ContactMatch.None, ContactMatcher.find("Nikola", contacts))
-
     }
 
     @Test

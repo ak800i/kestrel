@@ -420,8 +420,11 @@ internal class ScreenSteps(private val run: TaskRun) {
     //    Package words never match near.
     private fun appNamed(wanted: String, apps: List<LauncherApp>, handlers: Set<String>): LinkApp {
         fun only(found: List<LauncherApp>): LinkApp =
-            if (found.size == 1) LinkApp.Found(found.single().packageName)
-            else LinkApp.Missing("several apps match: " + found.take(NamePick.MAX_CHOICES).joinToString(", ") { quoted(it.label) })
+            if (found.size == 1) {
+                LinkApp.Found(found.single().packageName)
+            } else {
+                LinkApp.Missing("several apps match: " + found.take(NamePick.MAX_CHOICES).joinToString(", ") { quoted(it.label) })
+            }
         val exact = apps.filter { app ->
             LabelMatcher.exact(wanted, app.label) || packageWords(app.packageName)?.let { LabelMatcher.exact(wanted, it) } == true
         }

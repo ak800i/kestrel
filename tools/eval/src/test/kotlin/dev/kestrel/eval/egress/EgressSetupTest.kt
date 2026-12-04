@@ -69,13 +69,15 @@ class EgressSetupTest {
         assertEquals(KEY, keys.get("emulator-5554"))
         assertTrue(app.run.adb.hostCommands.contains(listOf("install", "-r", apk.toString())))
         val commands = app.run.adb.commands
-        assertTrue(commands.containsAll(
-            listOf(
-                "pm grant com.emanuelef.remote_capture android.permission.POST_NOTIFICATIONS",
-                "appops set com.emanuelef.remote_capture ACTIVATE_VPN allow",
-                "pm grant com.emanuelef.remote_capture android.permission.ACCESS_LOCAL_NETWORK",
+        assertTrue(
+            commands.containsAll(
+                listOf(
+                    "pm grant com.emanuelef.remote_capture android.permission.POST_NOTIFICATIONS",
+                    "appops set com.emanuelef.remote_capture ACTIVATE_VPN allow",
+                    "pm grant com.emanuelef.remote_capture android.permission.ACCESS_LOCAL_NETWORK",
+                ),
             ),
-        ))
+        )
         val stopped = commands.indexOf("am force-stop com.emanuelef.remote_capture")
         assertTrue(stopped >= 0 && stopped < commands.indexOfFirst { it.startsWith("monkey -p com.emanuelef.remote_capture ") })
         assertEquals(listOf("Next", "Next", "DONE", "Settings", "Control permissions", "More options", "Generate API key", "OK"), app.taps())

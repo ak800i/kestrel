@@ -115,7 +115,7 @@ object Firefox {
     }
 
     /** Whether the tab counter shows [tabs] tabs; for 0, also an empty counter. */
-    fun showsTabs(scope: RunScope, tabs: Int): Boolean = COUNTS.any { shows(scope, it.second(tabs)) } || tabs == 0 && tabs(scope) == 0
+    fun showsTabs(scope: RunScope, tabs: Int): Boolean = COUNTS.any { shows(scope, it.second(tabs)) } || (tabs == 0 && tabs(scope) == 0)
 
     fun shows(scope: RunScope, text: String): Boolean = scope.hooks.screenHas(packageName = D3Tasks.FIREFOX, contains = text).int("count") >= 1
 

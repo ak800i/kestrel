@@ -150,13 +150,16 @@ internal class SherpaSpeechDetector(model: File) : SpeechDetector {
 
     private companion object {
         const val WINDOW = 512
+
         // Design spec, section 8.3.
         const val END_SILENCE_SECONDS = 0.7f
         const val MAX_SPEECH_SECONDS = 30f
         const val MAX_SPEECH_SAMPLES = 30 * SAMPLE_RATE
+
         // sherpa-onnx's default, passed explicitly because the cut at 30 s counts on it.
         const val MIN_SPEECH_SECONDS = 0.25f
         val MIN_SPEECH_SAMPLES = (MIN_SPEECH_SECONDS * SAMPLE_RATE).toInt()
+
         // An hour of audio, far below the 2^31 samples (about 37 hours) at which sherpa-onnx's count overflows.
         const val RESET_SAMPLES = 3_600L * SAMPLE_RATE
 

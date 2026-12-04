@@ -43,6 +43,7 @@ class PermissionFlowTest {
 
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private var photo: android.net.Uri? = null
+
     // Null until @Before has passed its assumption: JUnit runs @After also for a skipped test, which must change nothing.
     private var flagsBefore: Map<String, Set<String>>? = null
 
@@ -94,11 +95,13 @@ class PermissionFlowTest {
     // Android's dialog as the owner sees it; the test answers it by touch through UiAutomation.
     private fun awaitAllow(): AccessibilityNodeInfo {
         var allow: AccessibilityNodeInfo? = null
-        check(VoiceTests.waitUntil(20_000) {
-            val root = screen.automation.rootInActiveWindow
-            allow = ALLOW_IDS.firstNotNullOfOrNull { id -> root?.findAccessibilityNodeInfosByViewId(id)?.firstOrNull() }
-            allow != null
-        }) { "Android's permission dialog did not show" }
+        check(
+            VoiceTests.waitUntil(20_000) {
+                val root = screen.automation.rootInActiveWindow
+                allow = ALLOW_IDS.firstNotNullOfOrNull { id -> root?.findAccessibilityNodeInfosByViewId(id)?.firstOrNull() }
+                allow != null
+            },
+        ) { "Android's permission dialog did not show" }
         return allow!!
     }
 
@@ -107,6 +110,7 @@ class PermissionFlowTest {
         val activities = screen.shell("dumpsys activity activities")
         return "GrantPermissionsActivity" in activities || ".app.agent.PermissionActivity" in activities
     }
+
     // A test-only photo of today, which Kestrel itself adds and removes; without a date taken, find_media dates it by when
     // it was added (design D12).
     private fun addPhoto() {
@@ -127,10 +131,12 @@ class PermissionFlowTest {
 
         // A request that ends without an answer ("Kestrel, continue") closes Android's dialog and PermissionActivity, so
         // that no stale dialog stays and the next request shows its own.
-        val unanswered = ScriptedModel(listOf(
-            call("find_media", null, null, null, "day" to "today", "kinds" to "photos"),
-            call("fail", null, null, null, "reason" to "The test stops without the photos."),
-        ))
+        val unanswered = ScriptedModel(
+            listOf(
+                call("find_media", null, null, null, "day" to "today", "kinds" to "photos"),
+                call("fail", null, null, null, "reason" to "The test stops without the photos."),
+            ),
+        )
         val first = AgentTests.run("find today's photos", unanswered)
         awaitAllow()
         AgentTests.say("Kestrel, continue")
@@ -138,11 +144,13 @@ class PermissionFlowTest {
         AgentTests.ended(first)
         assertNotEquals(PackageManager.PERMISSION_GRANTED, context.checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES))
 
-        val model = ScriptedModel(listOf(
-            call("find_media", null, null, null, "day" to "today", "kinds" to "photos"),
-            call("share_media", null, null, null, "app" to "Kestrel fixtures", "items" to listOf("m1")),
-            call("fail", null, null, null, "reason" to "The test stops at the share screen."),
-        ))
+        val model = ScriptedModel(
+            listOf(
+                call("find_media", null, null, null, "day" to "today", "kinds" to "photos"),
+                call("share_media", null, null, null, "app" to "Kestrel fixtures", "items" to listOf("m1")),
+                call("fail", null, null, null, "reason" to "The test stops at the share screen."),
+            ),
+        )
 
         val task = AgentTests.run("share today's photo with John", model)
         // Android's dialog, which the owner answers by touch: the test taps "Allow all" (or "Allow") through UiAutomation.

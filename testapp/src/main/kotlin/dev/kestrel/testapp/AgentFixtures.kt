@@ -84,27 +84,33 @@ internal fun LinearLayout.addToolbar(title: String, subtitle: String?, onBack: (
         gravity = Gravity.CENTER_VERTICAL
         isClickable = titleBlock
     }
-    bar.addView(ImageButton(context).apply {
-        id = R.id.up
-        setImageResource(android.R.drawable.ic_menu_revert)
-        contentDescription = "Navigate up"
-        setOnClickListener { onBack() }
-    })
+    bar.addView(
+        ImageButton(context).apply {
+            id = R.id.up
+            setImageResource(android.R.drawable.ic_menu_revert)
+            contentDescription = "Navigate up"
+            setOnClickListener { onBack() }
+        },
+    )
     val texts = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
         if (titleBlock) contentDescription = listOfNotNull(title, subtitle).joinToString("\n")
     }
-    texts.addView(TextView(context).apply {
-        id = R.id.chat_title
-        text = title
-        textSize = 18f
-    })
+    texts.addView(
+        TextView(context).apply {
+            id = R.id.chat_title
+            text = title
+            textSize = 18f
+        },
+    )
     if (subtitle != null) {
-        texts.addView(TextView(context).apply {
-            id = R.id.chat_subtitle
-            text = subtitle
-            textSize = 13f
-        })
+        texts.addView(
+            TextView(context).apply {
+                id = R.id.chat_subtitle
+                text = subtitle
+                textSize = 13f
+            },
+        )
     }
     bar.addView(texts, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
     for (icon in icons) bar.addView(icon)
@@ -154,23 +160,29 @@ internal class ChatScreen(
         page.addView(list, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
         for (message in messages) addBubble(message)
         for (number in 1..shared) {
-            list.addView(ImageView(activity).apply {
-                id = R.id.shared_item
-                setImageResource(android.R.drawable.ic_menu_gallery)
-                contentDescription = "Photo $number"
-            })
+            list.addView(
+                ImageView(activity).apply {
+                    id = R.id.shared_item
+                    setImageResource(android.R.drawable.ic_menu_gallery)
+                    contentDescription = "Photo $number"
+                },
+            )
         }
         if (chat.notesSigns) {
-            list.addView(CheckBox(activity).apply {
-                id = R.id.note_done
-                text = "Done"
-            })
+            list.addView(
+                CheckBox(activity).apply {
+                    id = R.id.note_done
+                    text = "Done"
+                },
+            )
         }
-        page.addView(Switch(activity).apply {
-            id = R.id.enter_sends
-            text = "Enter sends"
-            setOnCheckedChangeListener { _, on -> setEnterSends(on) }
-        })
+        page.addView(
+            Switch(activity).apply {
+                id = R.id.enter_sends
+                text = "Enter sends"
+                setOnCheckedChangeListener { _, on -> setEnterSends(on) }
+            },
+        )
         val row = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
         compose = EditText(activity).apply {
             id = R.id.compose
@@ -195,13 +207,15 @@ internal class ChatScreen(
             }
         }
         row.addView(compose, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        row.addView(Button(activity).apply {
-            id = R.id.send
-            text = "Send"
-            // As a messenger's Send reads, not in a platform button's capitals, which the scripts would have to name.
-            isAllCaps = false
-            setOnClickListener { send() }
-        })
+        row.addView(
+            Button(activity).apply {
+                id = R.id.send
+                text = "Send"
+                // As a messenger's Send reads, not in a platform button's capitals, which the scripts would have to name.
+                isAllCaps = false
+                setOnClickListener { send() }
+            },
+        )
         page.addView(row)
         status = TextView(activity).apply {
             id = R.id.status
@@ -229,11 +243,13 @@ internal class ChatScreen(
     }
 
     private fun addBubble(text: String) {
-        list.addView(TextView(activity).apply {
-            id = R.id.bubble
-            this.text = text
-            setPadding(0, activity.dp(6), 0, activity.dp(6))
-        })
+        list.addView(
+            TextView(activity).apply {
+                id = R.id.bubble
+                this.text = text
+                setPadding(0, activity.dp(6), 0, activity.dp(6))
+            },
+        )
     }
 
     private fun report(text: String) {
@@ -253,11 +269,13 @@ internal fun Context.chatRow(viewId: Int, texts: List<String>, check: CheckBox? 
         if (check != null) addView(check)
         val column = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
         for ((index, text) in texts.withIndex()) {
-            column.addView(TextView(context).apply {
-                id = if (index == 0) R.id.row_name else R.id.row_detail
-                this.text = text
-                textSize = if (index == 0) 16f else 13f
-            })
+            column.addView(
+                TextView(context).apply {
+                    id = if (index == 0) R.id.row_name else R.id.row_detail
+                    this.text = text
+                    textSize = if (index == 0) 16f else 13f
+                },
+            )
         }
         addView(column)
     }

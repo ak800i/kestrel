@@ -82,8 +82,9 @@ internal class TestHooks(private val graph: AppGraph, private val context: Conte
             }
             // How many snapshots the screen layer built and how long they took, for the A71 session (design spec, 8.3), and
             // how many text boxes they asked the apps for and how long those took (spec 12.6).
-            "SNAPSHOTS" -> "builds=${session.snapshotBuilds} millis=${session.snapshotMillis} " +
-                "textBoxes=${session.snapshotTextBoxes} textBoxMillis=${session.snapshotTextBoxMillis}"
+            "SNAPSHOTS" ->
+                "builds=${session.snapshotBuilds} millis=${session.snapshotMillis} " +
+                    "textBoxes=${session.snapshotTextBoxes} textBoxMillis=${session.snapshotTextBoxMillis}"
             else -> throw HookError("unknown command '$command'")
         }
     }

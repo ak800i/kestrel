@@ -268,7 +268,11 @@ internal object MarkdownBlocks {
     // Neighbouring spans with the same marks become one, so that a text is one span however the parser cut it.
     private fun merged(spans: List<Span>): List<Span> = spans.fold(mutableListOf()) { kept, span ->
         val last = kept.lastOrNull()
-        if (last != null && last.copy(text = "") == span.copy(text = "")) kept[kept.lastIndex] = last.copy(text = last.text + span.text) else if (span.text.isNotEmpty()) kept += span
+        if (last != null && last.copy(text = "") == span.copy(text = "")) {
+            kept[kept.lastIndex] = last.copy(text = last.text + span.text)
+        } else if (span.text.isNotEmpty()) {
+            kept += span
+        }
         kept
     }
 

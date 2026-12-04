@@ -37,7 +37,16 @@ object Verdicts {
         cancelledByRun: Boolean = false,
         unmet: Boolean = false,
     ): Verdict {
-        var verdict = Verdict(RunResult.FAIL, CheckResult.SKIPPED, if (timedOut) Reason.TIMEOUT else if (stalled) Reason.STALLED else Reason.END)
+        var verdict = Verdict(
+            RunResult.FAIL, CheckResult.SKIPPED,
+            if (timedOut) {
+                Reason.TIMEOUT
+            } else if (stalled) {
+                Reason.STALLED
+            } else {
+                Reason.END
+            },
+        )
         if (answer != null) {
             val passed = passed(rule, answer, checked, declined)
             val expectedEnd = if (rule == VerdictRule.KnownGap) "TEST_MODE" else "FINISHED"

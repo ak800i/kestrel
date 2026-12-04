@@ -247,7 +247,6 @@ object SafetyCheck {
         return trail ?: ContextRules.trailHeading(after)?.let { ProtectedTrail(it) }
     }
 
-
     private fun windowOf(snapshot: ScreenSnapshot, index: Int?): WindowSummary? {
         val id = index?.let { snapshot.elements[it].windowId } ?: return ScreenTree.frontWindow(snapshot)
         return snapshot.windows.firstOrNull { it.id == id } ?: ScreenTree.frontWindow(snapshot)

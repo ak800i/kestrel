@@ -295,13 +295,16 @@ class DataToolsTest {
             // Off the test's own thread, which GpsLocation's wait blocks.
             fixes = launch(Dispatchers.Default) {
                 while (isActive) {
-                    manager.setTestProviderLocation(GPS, Location(GPS).apply {
-                        latitude = TEST_LATITUDE
-                        longitude = TEST_LONGITUDE
-                        accuracy = 5f
-                        time = System.currentTimeMillis()
-                        elapsedRealtimeNanos = SystemClock.elapsedRealtimeNanos()
-                    })
+                    manager.setTestProviderLocation(
+                        GPS,
+                        Location(GPS).apply {
+                            latitude = TEST_LATITUDE
+                            longitude = TEST_LONGITUDE
+                            accuracy = 5f
+                            time = System.currentTimeMillis()
+                            elapsedRealtimeNanos = SystemClock.elapsedRealtimeNanos()
+                        },
+                    )
                     delay(500)
                 }
             }

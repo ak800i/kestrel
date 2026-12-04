@@ -81,7 +81,7 @@ class NotificationListenerTest {
             (result as? DataResult.Ok)?.lines.orEmpty().any { line -> line.fields.any { it.name == "title" && it.value == FIXTURE_TITLE } }
         }
 
-        assertTrue("list_notifications gave ${result}", found)
+        assertTrue("list_notifications gave $result", found)
     }
 
     @Test
@@ -91,15 +91,19 @@ class NotificationListenerTest {
         screen.open("MessengerActivity", "Chats")
         postFixture()
         AgentTests.start()
-        val model = ScriptedModel(listOf(
-            call("list_notifications"),
-            call("fail", null, null, null, "reason" to "The test stops after the notifications."),
-        ))
+        val model = ScriptedModel(
+            listOf(
+                call("list_notifications"),
+                call("fail", null, null, null, "reason" to "The test stops after the notifications."),
+            ),
+        )
 
         val task = AgentTests.run("read my notifications", model)
-        check(VoiceTests.waitUntil(30_000) {
-            AgentTests.graph.conversations.owner.handOverKind == HandOverKind.ACCESS && AgentTests.graph.conversations.view.value.goal == GoalPhase.HANDED_OVER
-        }) { "The task did not hand over to Android's page for notification access" }
+        check(
+            VoiceTests.waitUntil(30_000) {
+                AgentTests.graph.conversations.owner.handOverKind == HandOverKind.ACCESS && AgentTests.graph.conversations.view.value.goal == GoalPhase.HANDED_OVER
+            },
+        ) { "The task did not hand over to Android's page for notification access" }
         check(VoiceTests.waitUntil(10_000) { frontPackage() == SETTINGS }) { "Android's page for notification access did not open" }
         access(true)
         // While Android's page is in front, the hand-over stays open, so that the owner's Back or Home there does not

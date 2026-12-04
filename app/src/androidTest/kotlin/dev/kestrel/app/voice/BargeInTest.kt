@@ -108,6 +108,7 @@ class BargeInTest {
         val gain = (10.0.pow(dbfs / 20.0) / sqrt(loudest)).toFloat()
         return FloatArray(samples.size) { samples[it] * gain }
     }
+
     // The echo at which the A71 was interrupted at the owner's level of "Kestrel".
     private fun echoDbfs(): Float = WORKING_ECHO_DBFS
 

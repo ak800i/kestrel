@@ -45,8 +45,10 @@ internal class LookCloser(private val run: TaskRun) {
         } catch (e: NoCapture) {
             // A secure screen goes on with the numbers next time; anything else may be tried again.
             calls[signature] = if (e.secure) 2 else count
-            Done(call.tool, result = e.reason, summary = "Step ${run.replies}: look_closer could not capture the screen.",
-                last = "look_closer could not capture the screen", after = run.fresh(), progress = false)
+            Done(
+                call.tool, result = e.reason, summary = "Step ${run.replies}: look_closer could not capture the screen.",
+                last = "look_closer could not capture the screen", after = run.fresh(), progress = false,
+            )
         }
     }
 
@@ -90,8 +92,10 @@ internal class LookCloser(private val run: TaskRun) {
             val now = run.fresh()
             val same = ScreenTree.frontWindow(now)?.packageName == front && ScreenSignature.of(now).sameScreen(ScreenSignature.of(asked))
             if (!same || !run.frontCheck.capturable(now)) {
-                return Done(call.tool, result = CHANGED, summary = "Step ${run.replies}: look_closer took no screenshot; the screen changed.",
-                    last = "look_closer took no screenshot; the screen changed", after = now, progress = false)
+                return Done(
+                    call.tool, result = CHANGED, summary = "Step ${run.replies}: look_closer took no screenshot; the screen changed.",
+                    last = "look_closer took no screenshot; the screen changed", after = now, progress = false,
+                )
             }
             val shot = withCapture { capture -> shot(capture, now, target) } ?: return Done(call.tool, Outcome.Failed(NO_SCREENSHOT), target)
             val image = (shot as? Shot.Sent)?.image ?: return@repeat
@@ -102,8 +106,10 @@ internal class LookCloser(private val run: TaskRun) {
                 last = "look_closer sent a screenshot",
             )
         }
-        return Done(call.tool, result = MOVED, summary = "Step ${run.replies}: look_closer took no screenshot; the screen moved.",
-            last = "look_closer took no screenshot; the screen moved", after = run.fresh(), progress = false)
+        return Done(
+            call.tool, result = MOVED, summary = "Step ${run.replies}: look_closer took no screenshot; the screen moved.",
+            last = "look_closer took no screenshot; the screen moved", after = run.fresh(), progress = false,
+        )
     }
 
     private sealed interface Shot {

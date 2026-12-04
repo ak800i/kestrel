@@ -75,6 +75,7 @@ class FakeConversation(
         private set
     var pid = 4100
         private set
+
     /**
      * The commands of the conversation that the quiet time closed last, which a command that [Command.continues] continues;
      * a test reads a run's conversation here, because the run's last restore closes it.
@@ -91,6 +92,7 @@ class FakeConversation(
     private var followUp = false
     private var restored = "nothing"
     private var running: String? = null
+
     // A command that continues the conversation that the quiet time closed, whose switch waits for its question's yes.
     private var switching = false
     private var waiting = Until.NOTHING
@@ -100,6 +102,7 @@ class FakeConversation(
     private val questions = mutableMapOf<String, ArrayDeque<String>>()
     private val spoken = mutableSetOf<String>()
     private val lost = mutableSetOf<String>()
+
     // The conversations that a hook's input opened, every command of the run being tagged, kept across a restart (plan 7F).
     private val own = mutableSetOf<Int>()
 

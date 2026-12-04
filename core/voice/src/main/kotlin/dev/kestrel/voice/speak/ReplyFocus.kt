@@ -118,6 +118,7 @@ internal enum class FocusChange { NONE, STOP, LOWER, RESTORE }
  */
 internal class AndroidAudioFocus(context: Context, attributes: AudioAttributes, onChange: (Int) -> Unit) : AudioFocus {
     private val audio = context.getSystemService(AudioManager::class.java)
+
     // Android does not lower the volume of speech by itself, because that would make it hard to understand; it reports
     // a "may duck" loss to Kestrel instead, and ReplyFocus lowers the volume.
     private val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)

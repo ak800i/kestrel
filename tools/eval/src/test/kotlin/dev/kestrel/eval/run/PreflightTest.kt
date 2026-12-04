@@ -199,6 +199,7 @@ class PreflightTest {
 
         assertTrue(states > 2)
     }
+
     // The re-check of the hooks' transport, M1: only a lost answer is "not yet". A Kestrel without hooks and Kestrel's own
     // error answer are answers, so the wait stops at once with their own message instead of calling the service off.
     @Test
@@ -231,6 +232,7 @@ class PreflightTest {
         assertThrows(HookError::class.java) { preflight().waitListening() }
         assertEquals(start, run.clock.time)
     }
+
     // The whole-plan review of plan 7G, I2: the wait for listening keeps the rule of every wait, so a slow adb ends it at its
     // 90 s, not after a full timeout of each read.
     @Test

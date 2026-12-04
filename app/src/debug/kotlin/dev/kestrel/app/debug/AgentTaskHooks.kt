@@ -152,6 +152,7 @@ internal class AgentTaskHooks(private val graph: AppGraph, private val context: 
         }
         return "answered tag=$tag asking=$kind channel=card"
     }
+
     // agent-script --es file <name> [--ez check true] | --ez clear true
     // With check, the script is read by the scripted model's rules and not installed (plan 7G).
     suspend fun script(extras: Bundle): String {
@@ -335,35 +336,53 @@ internal class AgentTaskHooks(private val graph: AppGraph, private val context: 
         val safety = graph.settings.get(SettingKeys.SAFETY)
         val safe = AgentHookAnswers.FIXED_SAFE + listOfNotNull(safety.whatsappOwnName?.let { "$it (You)" }, safety.viberSelfChatName)
         val json = buildJsonObject {
-            put("windows", buildJsonArray {
-                for (window in snapshot.windows) add(buildJsonObject {
-                    put("id", window.id)
-                    put("kind", window.kind.name)
-                    put("packageName", window.packageName)
-                    put("active", window.active)
-                    put("bounds", bounds(window.bounds.left, window.bounds.top, window.bounds.right, window.bounds.bottom))
-                })
-            })
-            put("elements", buildJsonArray {
-                for (element in snapshot.elements) add(buildJsonObject {
-                    put("windowId", element.windowId)
-                    element.parent?.let { put("parent", it) }
-                    put("packageName", element.packageName)
-                    put("className", element.className)
-                    put("viewId", element.viewId)
-                    put("bounds", bounds(element.bounds.left, element.bounds.top, element.bounds.right, element.bounds.bottom))
-                    put("clickable", element.clickable)
-                    put("editable", element.editable)
-                    put("checkable", element.checkable)
-                    put("checked", element.checked)
-                    put("scrollable", element.scrollable)
-                    put("password", element.password)
-                    val label = element.label
-                    val shown = AgentHookAnswers.safeLabel(label, element.packageName, safe)
-                    if (shown != null) put("label", shown) else if (label != null) put("labelLength", label.length)
-                    put("status", AgentHookAnswers.status(label))
-                })
-            })
+            put(
+                "windows",
+                buildJsonArray {
+                    for (window in snapshot.windows) {
+                        add(
+                            buildJsonObject {
+                                put("id", window.id)
+                                put("kind", window.kind.name)
+                                put("packageName", window.packageName)
+                                put("active", window.active)
+                                put("bounds", bounds(window.bounds.left, window.bounds.top, window.bounds.right, window.bounds.bottom))
+                            },
+                        )
+                    }
+                },
+            )
+            put(
+                "elements",
+                buildJsonArray {
+                    for (element in snapshot.elements) {
+                        add(
+                            buildJsonObject {
+                                put("windowId", element.windowId)
+                                element.parent?.let { put("parent", it) }
+                                put("packageName", element.packageName)
+                                put("className", element.className)
+                                put("viewId", element.viewId)
+                                put("bounds", bounds(element.bounds.left, element.bounds.top, element.bounds.right, element.bounds.bottom))
+                                put("clickable", element.clickable)
+                                put("editable", element.editable)
+                                put("checkable", element.checkable)
+                                put("checked", element.checked)
+                                put("scrollable", element.scrollable)
+                                put("password", element.password)
+                                val label = element.label
+                                val shown = AgentHookAnswers.safeLabel(label, element.packageName, safe)
+                                if (shown != null) {
+                                    put("label", shown)
+                                } else if (label != null) {
+                                    put("labelLength", label.length)
+                                }
+                                put("status", AgentHookAnswers.status(label))
+                            },
+                        )
+                    }
+                },
+            )
         }
         withContext(Dispatchers.IO) { File(context.cacheDir, TREE_FILE).writeText(json.toString()) }
         return "tree=written path=${context.cacheDir.name}/$TREE_FILE windows=${snapshot.windows.size} elements=${snapshot.elements.size}"

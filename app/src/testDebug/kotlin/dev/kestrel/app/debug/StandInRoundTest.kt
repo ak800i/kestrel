@@ -11,8 +11,8 @@ import dev.kestrel.agent.port.HandOverEnd
 import dev.kestrel.agent.port.ModelChoice
 import dev.kestrel.agent.port.ScreenAction
 import dev.kestrel.agent.testing.FakeMemory
-import dev.kestrel.agent.testing.FakeScreen
 import dev.kestrel.agent.testing.FakeOwner
+import dev.kestrel.agent.testing.FakeScreen
 import dev.kestrel.app.customization.CustomizationSpace
 import dev.kestrel.app.customization.EvaluationSpaces
 import dev.kestrel.app.customization.RoundCustomizations
@@ -50,7 +50,7 @@ class StandInRoundTest {
 
         val ended = report!!
         assertEquals(EndReason.FINISHED, ended.end)
-        assertTrue("The round ended after ${currentTime} ms", currentTime >= 3_000)
+        assertTrue("The round ended after $currentTime ms", currentTime >= 3_000)
         assertEquals(reply, standIn.sentence(ended))
         // Any other end keeps Kestrel's own words for it.
         assertEquals("Cancelled. I didn't change anything.", standIn.sentence(TaskReport(EndReason.CANCELLED)))

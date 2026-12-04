@@ -6,12 +6,12 @@ import dev.kestrel.app.orchestrator.CallState
 import dev.kestrel.app.settings.SettingsPage
 import dev.kestrel.commands.CallTarget
 import dev.kestrel.commands.Command
+import dev.kestrel.commands.CommandResult
 import dev.kestrel.commands.Direction
 import dev.kestrel.commands.Edge
+import dev.kestrel.commands.Outcome
 import dev.kestrel.commands.Target
 import dev.kestrel.commands.TextCommand
-import dev.kestrel.commands.CommandResult
-import dev.kestrel.commands.Outcome
 import dev.kestrel.commands.phone.Contact
 import dev.kestrel.commands.phone.PhoneEntry
 import dev.kestrel.commands.phone.PhoneNumbers
@@ -493,10 +493,12 @@ class PhoneCallsTest {
         assertTrue(needsYes(withDialog, Command.Tap(Target.Label("send and call"))) { it == "112" })
         // A name in the phone app's search box asks nothing; letters in the field with the view ID digits do.
         val search = dialer(null).let { snapshot ->
-            snapshot.copy(elements = snapshot.elements + ScreenElement(
-                key = "search", windowId = 1, packageName = DIALER, viewId = "$DIALER:id/search_box", text = "Ana", editable = true,
-                bounds = IntRect(0, 200, 1080, 300),
-            ))
+            snapshot.copy(
+                elements = snapshot.elements + ScreenElement(
+                    key = "search", windowId = 1, packageName = DIALER, viewId = "$DIALER:id/search_box", text = "Ana", editable = true,
+                    bounds = IntRect(0, 200, 1080, 300),
+                ),
+            )
         }
         assertFalse(needsYes(search, tapCall))
     }
@@ -619,18 +621,22 @@ class PhoneCallsTest {
         )
         var reads = 0
         val tapMom = EmergencyGuard.reaches(Command.Tap(Target.Label("Mom")), screen)
-        assertNull(EmergencyGuard.askedOn(tapMom, phoneApps, noEmergency) {
-            reads++
-            EmergencyGuard.fresh(ScreenView(chat, emptyList(), grid = null), phoneApps, emptyMap())
-        })
+        assertNull(
+            EmergencyGuard.askedOn(tapMom, phoneApps, noEmergency) {
+                reads++
+                EmergencyGuard.fresh(ScreenView(chat, emptyList(), grid = null), phoneApps, emptyMap())
+            },
+        )
         assertEquals(1, reads)
         // With the phone app on the screen, once more right before the guard lets the command go on.
         reads = 0
         val tapRow = EmergencyGuard.reaches(Command.Tap(Target.Number(1)), screen)
-        assertNull(EmergencyGuard.askedOn(tapRow, phoneApps, noEmergency) {
-            reads++
-            EmergencyGuard.fresh(view(dialer("064 123 4567")), phoneApps, mapOf("digits" to "064 123 4567"))
-        })
+        assertNull(
+            EmergencyGuard.askedOn(tapRow, phoneApps, noEmergency) {
+                reads++
+                EmergencyGuard.fresh(view(dialer("064 123 4567")), phoneApps, mapOf("digits" to "064 123 4567"))
+            },
+        )
         assertEquals(2, reads)
     }
 
@@ -762,10 +768,12 @@ class PhoneCallsTest {
         assertNotNull(EmergencyGuard.askedOn(tapCall, phoneApps, emergency, reads(mapOf("digits" to "064 123 4567"), mapOf("digits" to "112"))))
         // A name that the search box shows now asks nothing; the keys stay free.
         val withSearch = dialer("064 123 4567").let { snapshot ->
-            snapshot.copy(elements = snapshot.elements + ScreenElement(
-                key = "search", windowId = 1, packageName = DIALER, viewId = "$DIALER:id/search_box", editable = true,
-                bounds = IntRect(0, 200, 1080, 300),
-            ))
+            snapshot.copy(
+                elements = snapshot.elements + ScreenElement(
+                    key = "search", windowId = 1, packageName = DIALER, viewId = "$DIALER:id/search_box", editable = true,
+                    bounds = IntRect(0, 200, 1080, 300),
+                ),
+            )
         }
         val named = EmergencyGuard.fresh(view(withSearch), phoneApps, mapOf("digits" to "064 123 4567", "search" to "Ana"))
         assertFalse(EmergencyGuard.needsYes(tapCall, named.view, phoneApps, emergency, named.unreadable))

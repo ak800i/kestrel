@@ -39,6 +39,7 @@ import kotlin.math.roundToInt
  */
 internal class DeviceCommands(environment: CommandEnvironment) {
     private val audio: AudioManager? = environment.context.getSystemService(AudioManager::class.java)
+
     // Built at the first Bluetooth command, on the command's thread, because building it makes binder calls.
     private val bluetooth: BluetoothManager? by lazy { environment.context.getSystemService(BluetoothManager::class.java) }
     private val resolver = environment.context.contentResolver
@@ -108,8 +109,10 @@ internal class DeviceCommands(environment: CommandEnvironment) {
         val snapshot = screen.snapshots.current().snapshot
         val done = snapshot.elements.firstOrNull { element ->
             element.windowId == panel.id && element.enabled && element.clickable &&
-                (element.viewId?.endsWith(":id/done_button") == true ||
-                    ScreenTargets.names(snapshot, element).any { Normalizer.normalize(it) == "done" })
+                (
+                    element.viewId?.endsWith(":id/done_button") == true ||
+                        ScreenTargets.names(snapshot, element).any { Normalizer.normalize(it) == "done" }
+                    )
         }
         if (done == null || screen.actions.tap(done.key) is ActionResult.Failed) screen.actions.global(GlobalAction.BACK)
     }
@@ -392,6 +395,7 @@ internal class DeviceCommands(environment: CommandEnvironment) {
         private const val MAX_BACKS = 3
         private const val READ_BACK_MILLIS = 300L
         private const val MEDIA_MILLIS = 1_000L
+
         // The usages of Android's music stream, which isMusicActive counts; Kestrel's replies use USAGE_ASSISTANT.
         private val MUSIC_USAGES = setOf(AudioAttributes.USAGE_MEDIA, AudioAttributes.USAGE_GAME, AudioAttributes.USAGE_UNKNOWN)
         private const val FIRST_SCALE = 2f
@@ -482,7 +486,7 @@ internal class DeviceCommands(environment: CommandEnvironment) {
             val bar = switchBar(snapshot, switch)
             return snapshot.elements.withIndex().any { (index, element) ->
                 element.windowId == switch.windowId && element != switch &&
-                    (bar != null && (index == bar || within(snapshot, element, bar)) || inToolbar(snapshot, index)) &&
+                    ((bar != null && (index == bar || within(snapshot, element, bar))) || inToolbar(snapshot, index)) &&
                     listOfNotNull(element.label, element.text, element.contentDescription).any { isRadioName(it, radio) }
             }
         }

@@ -37,6 +37,7 @@ object EmergencyGuard {
     val CONTACTS_PACKAGES: Set<String> = setOf("com.android.contacts", "com.google.android.contacts", "com.samsung.android.app.contacts")
 
     private val EMERGENCY_WORDS = setOf("emergency", "sos")
+
     // Folded and without spaces, so that "delete_button" and "deleteButton" are both "deletebutton".
     private val DELETE_IDS = setOf("deletebutton", "backspace")
     private val DELETE_NAMES = setOf("delete", "backspace", "erase")
@@ -61,7 +62,7 @@ object EmergencyGuard {
      * Android's emergency dialer does not make editable.
      */
     fun isNumberField(element: ScreenElement): Boolean =
-        element.editable && !element.password || element.viewId?.endsWith(DIGITS) == true
+        (element.editable && !element.password) || element.viewId?.endsWith(DIGITS) == true
 
     /**
      * Whether the number field [element] shows [text] as a number: the field with the view ID `digits` with any text,

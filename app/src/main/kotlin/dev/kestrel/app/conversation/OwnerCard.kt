@@ -94,6 +94,7 @@ internal sealed interface CardButton : CardChoice
 internal sealed interface CardWord : CardButton {
     val label: Int
 }
+
 /**
  * A card that Kestrel shows the owner (design 10.3 of sub-project 7): [key] names it, the conversation's question number
  * or, for Kestrel's own cards (a hand-over's and an "Ask Kestrel?" offer's), a negative key of [OwnCardKeys]; [text] says

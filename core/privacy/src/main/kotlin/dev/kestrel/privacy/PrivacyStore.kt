@@ -6,12 +6,12 @@ import android.util.Log
 import dev.kestrel.privacy.conversations.ConversationArchiveStore
 import dev.kestrel.privacy.conversations.TurnEventArchiveStore
 import dev.kestrel.privacy.credentials.CredentialStore
-import dev.kestrel.privacy.customizations.CustomizationArchiveStore
-import dev.kestrel.privacy.customizations.TransactionRunner
 import dev.kestrel.privacy.crypto.AesGcmFieldCipher
 import dev.kestrel.privacy.crypto.KeyErasure
 import dev.kestrel.privacy.crypto.KeystoreErasableKey
 import dev.kestrel.privacy.crypto.KeystoreKeys
+import dev.kestrel.privacy.customizations.CustomizationArchiveStore
+import dev.kestrel.privacy.customizations.TransactionRunner
 import dev.kestrel.privacy.db.KestrelDatabase
 import dev.kestrel.privacy.logs.ActivityEvent
 import dev.kestrel.privacy.logs.ActivityKind

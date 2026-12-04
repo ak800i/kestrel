@@ -51,6 +51,7 @@ internal object HistoryText {
         val blocks = mutableListOf<String>()
         var used = 0
         var droppedNotes = 0
+
         // A block is measured with the newline that follows it, so the blocks and the end line together stay within the budget.
         fun fits(block: String) = used + ScreenText.tokens(block + "\n") + reserve <= TOKEN_BUDGET
         for ((index, match) in offered.withIndex()) {

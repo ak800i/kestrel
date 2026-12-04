@@ -84,10 +84,12 @@ internal object AgentTests {
 
     /** Waits until command [command]'s goal asks a question of [kind], and the voice reads its answer. */
     fun awaitAsking(command: Int, kind: QuestionKind, timeoutMillis: Long = 30_000) {
-        check(VoiceTests.waitUntil(timeoutMillis) {
-            val view = graph.conversations.view.value
-            view.command == command && view.asking == kind && graph.listening.state.value.openQuestion?.kind == kind
-        }) { "The task did not ask" }
+        check(
+            VoiceTests.waitUntil(timeoutMillis) {
+                val view = graph.conversations.view.value
+                view.command == command && view.asking == kind && graph.listening.state.value.openQuestion?.kind == kind
+            },
+        ) { "The task did not ask" }
     }
 
     /** Answers the open question with [words], as the owner's voice would. */
@@ -101,13 +103,15 @@ internal object AgentTests {
 
     /** Every text of the requests that [model] received: the system prompt, the context and the messages' texts. */
     fun texts(model: ScriptedModel): String = model.requests.joinToString("\n") { request ->
-        (listOfNotNull(request.system, request.context) + request.messages.flatMap { message ->
-            when (message) {
-                is ChatMessage.User -> message.parts.filterIsInstance<Part.Text>().map { it.text }
-                is ChatMessage.ToolResult -> listOf(message.text)
-                is ChatMessage.Assistant -> emptyList()
+        (
+            listOfNotNull(request.system, request.context) + request.messages.flatMap { message ->
+                when (message) {
+                    is ChatMessage.User -> message.parts.filterIsInstance<Part.Text>().map { it.text }
+                    is ChatMessage.ToolResult -> listOf(message.text)
+                    is ChatMessage.Assistant -> emptyList()
+                }
             }
-        }).joinToString("\n")
+            ).joinToString("\n")
     }
 
     /**

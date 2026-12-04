@@ -85,7 +85,9 @@ enum class Privacy { INHERIT, PRIVATE }
 @Serializable
 enum class CandidateKind {
     @SerialName("change") CHANGE,
+
     @SerialName("deletion") DELETION,
+
     @SerialName("incomplete-copy") INCOMPLETE_COPY,
 }
 

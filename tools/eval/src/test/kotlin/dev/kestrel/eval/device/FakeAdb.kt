@@ -78,6 +78,7 @@ class FakeAdb(
     private var lagLeft = 0
     val files = mutableMapOf<String, String>()
     private val handlers = mutableListOf<Pair<Regex, (MatchResult) -> String?>>()
+
     // By default no conversation is open, none of the hooks' own is left, and so no goal or request of theirs runs to stop
     // (design 14.4 of sub-project 7; plan 7G). The evaluation's sessions (plan 8C) open and close, no earlier series left
     // one, the owner's hashes stay, his canaries go in and out of his memory, his routine matches only for him, and the
@@ -277,7 +278,11 @@ class FakeAdb(
         PM_PERMISSION.matchEntire(command)?.let { match ->
             val (change, packageName, permission) = match.destructured
             val permissions = granted.getOrPut(packageName) { mutableSetOf() }
-            if (change == "revoke") permissions.remove(permission) else if (permission !in refusedGrants) permissions.add(permission)
+            if (change == "revoke") {
+                permissions.remove(permission)
+            } else if (permission !in refusedGrants) {
+                permissions.add(permission)
+            }
             return ""
         }
         DUMPSYS_PACKAGE.matchEntire(command)?.let { match -> return if (match.groupValues[1] in granted) runtimePermissions(match.groupValues[1]) else "" }

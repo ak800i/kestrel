@@ -76,11 +76,13 @@ class ScreenSession(service: AccessibilityService, private val errors: Coroutine
     private val gridOverlay = GridOverlay(overlays)
     private val feedback = FeedbackBar(overlays)
     private val card = QuestionCard(overlays, scope)
+
     // Android calls the accessibility service's callbacks on the main thread, so a message posted there runs after every
     // event that had reached Kestrel before it: the tracker drains them through it before it calls the screen quiet.
     private val mainThread = Handler(Looper.getMainLooper())
     internal val tracker = ScreenChangeTracker(drainEvents = ::drainMainThread, clock = SystemClock::uptimeMillis)
     internal val gestures = GestureRunner(service)
+
     /** Kestrel's own actions, which the touch watcher tells from the owner's finger (design D19 of sub-project 5). */
     private val ownActions = OwnActions(SystemClock::uptimeMillis, Build.VERSION.SDK_INT)
     private val watcher = TouchWatcher(overlays, gestures, ownActions)
@@ -137,6 +139,7 @@ class ScreenSession(service: AccessibilityService, private val errors: Coroutine
     val whichOneShown: StateFlow<Boolean> = whichOne.asStateFlow()
 
     // These fields change only on the main thread.
+
     /** Set while "show numbers" is on: the numbers then follow the screen. "Which one?" leaves it set. */
     private var numbersMode: NumbersMode? = null
 

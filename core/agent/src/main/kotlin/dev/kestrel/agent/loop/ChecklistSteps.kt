@@ -21,6 +21,7 @@ internal class ChecklistSteps(private val run: TaskRun) {
     private var state: ChecklistState? = null
 
     val checklist: Checklist? get() = state?.checklist
+
     // Whether the newest step saved the checklist.
     private var savedLast = false
 

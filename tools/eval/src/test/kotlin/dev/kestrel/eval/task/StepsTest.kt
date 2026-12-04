@@ -116,6 +116,7 @@ class StepsTest {
         // Kestrel's permissions are given only through KeptPermissions.
         assertThrows(IllegalArgumentException::class.java) { Grant("dev.kestrel", listOf(SMS)) }
     }
+
     @Test
     fun afterCtrlCNoMemoryAliasIsAddedOnceTheRestoreThatRemovesItRan() {
         val keys = mutableSetOf<String>()

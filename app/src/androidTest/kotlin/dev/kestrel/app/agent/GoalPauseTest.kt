@@ -55,10 +55,12 @@ class GoalPauseTest {
         lockAndHold(model)
         wake()
         val listening = AgentTests.graph.listening
-        check(VoiceTests.waitUntil(30_000) {
-            val heard = listening.state.value
-            conversations.view.value.asking == QuestionKind.CONTINUE_GOAL && heard.screenOn && heard.openQuestion?.kind == QuestionKind.CONTINUE_GOAL
-        }) { "No \"Continue the goal?\" after the unlock" }
+        check(
+            VoiceTests.waitUntil(30_000) {
+                val heard = listening.state.value
+                conversations.view.value.asking == QuestionKind.CONTINUE_GOAL && heard.screenOn && heard.openQuestion?.kind == QuestionKind.CONTINUE_GOAL
+            },
+        ) { "No \"Continue the goal?\" after the unlock" }
         assertEquals(GoalPhase.PAUSED, conversations.view.value.goal)
         assertEquals(1, model.calls)
 

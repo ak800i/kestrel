@@ -109,6 +109,7 @@ internal fun PastPages(
         )
     }
 }
+
 /** What a page has read: nothing yet, or [Done.value]. */
 private sealed interface Loaded<out T> {
     data object Waiting : Loaded<Nothing>

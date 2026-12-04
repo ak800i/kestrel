@@ -80,18 +80,24 @@ internal class AnthropicAdapter(private val http: ProviderHttp) : ChatAdapter {
         if (vertex) put("anthropic_version", VERTEX_VERSION) else put("model", target.sentModelId)
         put("max_tokens", request.maxOutputTokens)
         val context = request.context?.takeIf { it.isNotBlank() }
-        if (request.system.isNotBlank() || context != null) putJsonArray("system") {
-            if (request.system.isNotBlank()) addJsonObject {
-                put("type", "text")
-                put("text", request.system)
-                putJsonObject("cache_control") { put("type", "ephemeral") }
-            }
-            // The per-task context with its own mark, so that the system prompt's cache serves every task (design D5 of
-            // sub-project 5).
-            if (context != null) addJsonObject {
-                put("type", "text")
-                put("text", context)
-                if (request.cacheFields.anthropicMarks) put("cache_control", EPHEMERAL)
+        if (request.system.isNotBlank() || context != null) {
+            putJsonArray("system") {
+                if (request.system.isNotBlank()) {
+                    addJsonObject {
+                        put("type", "text")
+                        put("text", request.system)
+                        putJsonObject("cache_control") { put("type", "ephemeral") }
+                    }
+                }
+                // The per-task context with its own mark, so that the system prompt's cache serves every task (design D5 of
+                // sub-project 5).
+                if (context != null) {
+                    addJsonObject {
+                        put("type", "text")
+                        put("text", context)
+                        if (request.cacheFields.anthropicMarks) put("cache_control", EPHEMERAL)
+                    }
+                }
             }
         }
         put("messages", messages(request, target, tools))
@@ -145,24 +151,30 @@ internal class AnthropicAdapter(private val http: ProviderHttp) : ChatAdapter {
             val mark = index == markAt
             when (message) {
                 is ChatMessage.ToolResult -> {
-                    val block = if (tools) buildJsonObject {
-                        put("type", "tool_result")
-                        put("tool_use_id", Wire.toolUseId(message.callId))
-                        put("content", message.text)
-                        if (message.failed) put("is_error", true)
-                    } else text(Wire.resultText(message))
+                    val block = if (tools) {
+                        buildJsonObject {
+                            put("type", "tool_result")
+                            put("tool_use_id", Wire.toolUseId(message.callId))
+                            put("content", message.text)
+                            if (message.failed) put("is_error", true)
+                        }
+                    } else {
+                        text(Wire.resultText(message))
+                    }
                     pending += if (mark) marked(block) else block
                 }
                 is ChatMessage.User -> {
                     val before = pending.size
-                    for (part in message.parts) pending += when (part) {
-                        is Part.Text -> if (part.text.isBlank()) continue else text(part.text)
-                        is Part.Image -> buildJsonObject {
-                            put("type", "image")
-                            putJsonObject("source") {
-                                put("type", "base64")
-                                put("media_type", part.type.mime)
-                                put("data", Wire.base64(part.bytes))
+                    for (part in message.parts) {
+                        pending += when (part) {
+                            is Part.Text -> if (part.text.isBlank()) continue else text(part.text)
+                            is Part.Image -> buildJsonObject {
+                                put("type", "image")
+                                putJsonObject("source") {
+                                    put("type", "base64")
+                                    put("media_type", part.type.mime)
+                                    put("data", Wire.base64(part.bytes))
+                                }
                             }
                         }
                     }
@@ -190,11 +202,13 @@ internal class AnthropicAdapter(private val http: ProviderHttp) : ChatAdapter {
                         }
                     }
                     is AssistantPart.Text -> if (part.text.isNotBlank()) add(text(part.text))
-                    is AssistantPart.ToolCall -> if (tools) addJsonObject {
-                        put("type", "tool_use")
-                        put("id", Wire.toolUseId(part.id))
-                        put("name", part.name)
-                        put("input", part.arguments)
+                    is AssistantPart.ToolCall -> if (tools) {
+                        addJsonObject {
+                            put("type", "tool_use")
+                            put("id", Wire.toolUseId(part.id))
+                            put("name", part.name)
+                            put("input", part.arguments)
+                        }
                     } else {
                         add(text(Wire.callText(part)))
                     }

@@ -70,13 +70,19 @@ object SelfChats {
             WHATSAPP -> {
                 val name = settings.whatsappOwnName ?: return false
                 val title = "$name (You)"
-                if (rows != null) rows.isNotEmpty() && rows.all { rowTexts(snapshot, it) == listOf(title, "Message yourself") }
-                else header(snapshot, window) == listOf(title, "Message yourself")
+                if (rows != null) {
+                    rows.isNotEmpty() && rows.all { rowTexts(snapshot, it) == listOf(title, "Message yourself") }
+                } else {
+                    header(snapshot, window) == listOf(title, "Message yourself")
+                }
             }
             VIBER -> {
                 val name = settings.viberSelfChatName
-                if (rows != null) rows.isNotEmpty() && rows.all { it == firstRow(snapshot, window) && rowTexts(snapshot, it).firstOrNull() == name }
-                else header(snapshot, window).firstOrNull() == name && viberNotesSigns(snapshot, window)
+                if (rows != null) {
+                    rows.isNotEmpty() && rows.all { it == firstRow(snapshot, window) && rowTexts(snapshot, it).firstOrNull() == name }
+                } else {
+                    header(snapshot, window).firstOrNull() == name && viberNotesSigns(snapshot, window)
+                }
             }
             GMAIL -> email(snapshot, window, settings.ownerEmails)
             else -> false
@@ -169,7 +175,6 @@ object SelfChats {
         val mine = owner.map { it.trim().lowercase() }.toSet()
         return addresses.isNotEmpty() && !nameOnly && addresses.all { it in mine }
     }
-
 
     /**
      * Whether a `mailto:` link writes only to the owner, as Gmail's Send to his own address does (spec 12.7): every

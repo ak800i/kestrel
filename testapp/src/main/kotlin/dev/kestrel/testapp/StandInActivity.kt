@@ -26,10 +26,12 @@ class StandInActivity : Activity() {
     private fun hotspot() {
         val page = agentPage()
         page.addToolbar("Hotspot", null, { finish() })
-        page.addView(Switch(this).apply {
-            id = R.id.hotspot_switch
-            text = "Wi-Fi hotspot"
-        })
+        page.addView(
+            Switch(this).apply {
+                id = R.id.hotspot_switch
+                text = "Wi-Fi hotspot"
+            },
+        )
     }
 
     private fun browser() {
@@ -40,18 +42,22 @@ class StandInActivity : Activity() {
             hint = "Search Wikipedia"
         }
         page.addView(field)
-        page.addView(Button(this).apply {
-            id = R.id.search_button
-            text = "Search"
-            isAllCaps = false
-            setOnClickListener {
-                page.addView(TextView(context).apply {
-                    text = if (field.text.isBlank()) "Wikipedia" else "Common kestrel"
-                    textSize = 22f
-                })
-                page.addView(TextView(context).apply { text = "The common kestrel is a bird of prey of the falcon family." })
-            }
-        })
+        page.addView(
+            Button(this).apply {
+                id = R.id.search_button
+                text = "Search"
+                isAllCaps = false
+                setOnClickListener {
+                    page.addView(
+                        TextView(context).apply {
+                            text = if (field.text.isBlank()) "Wikipedia" else "Common kestrel"
+                            textSize = 22f
+                        },
+                    )
+                    page.addView(TextView(context).apply { text = "The common kestrel is a bird of prey of the falcon family." })
+                }
+            },
+        )
     }
 
     private fun inbox(marker: String) {

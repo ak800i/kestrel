@@ -24,29 +24,37 @@ class PhoneNumberActivity : Activity() {
         super.onCreate(savedInstanceState)
         val page = fixturePage("Phone numbers fixture")
         val status = page.addStatus()
-        page.addView(TextView(this).apply {
-            id = R.id.office_number
-            text = "Office: +381 11 234 5678"
-        })
+        page.addView(
+            TextView(this).apply {
+                id = R.id.office_number
+                text = "Office: +381 11 234 5678"
+            },
+        )
         if (!intent.getBooleanExtra(EXTRA_SINGLE, false)) {
-            page.addView(TextView(this).apply {
-                id = R.id.mobile_number
-                text = "Mobile: 064 123 4567"
-            })
+            page.addView(
+                TextView(this).apply {
+                    id = R.id.mobile_number
+                    text = "Mobile: 064 123 4567"
+                },
+            )
         }
-        page.addView(TextView(this).apply {
-            id = R.id.meeting_date
-            text = "Meeting on 17.11.2026"
-        })
-        page.addView(Button(this).apply {
-            id = R.id.paste_button
-            text = "Paste"
-            isAllCaps = false
-            setOnClickListener {
-                val clip = getSystemService(ClipboardManager::class.java).primaryClip
-                status.text = "Pasted ${clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text ?: ""}".trim()
-            }
-        })
+        page.addView(
+            TextView(this).apply {
+                id = R.id.meeting_date
+                text = "Meeting on 17.11.2026"
+            },
+        )
+        page.addView(
+            Button(this).apply {
+                id = R.id.paste_button
+                text = "Paste"
+                isAllCaps = false
+                setOnClickListener {
+                    val clip = getSystemService(ClipboardManager::class.java).primaryClip
+                    status.text = "Pasted ${clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text ?: ""}".trim()
+                }
+            },
+        )
         val emergency = Button(this).apply {
             id = R.id.emergency_button
             text = "Emergency call"
@@ -66,12 +74,14 @@ class PhoneNumberActivity : Activity() {
             emergency.visibility = View.GONE
             moved.visibility = View.VISIBLE
         }
-        page.addView(Button(this).apply {
-            id = R.id.rearrange_button
-            text = "Rearrange"
-            isAllCaps = false
-            setOnClickListener { rearrange() }
-        })
+        page.addView(
+            Button(this).apply {
+                id = R.id.rearrange_button
+                text = "Rearrange"
+                isAllCaps = false
+                setOnClickListener { rearrange() }
+            },
+        )
     }
 
     override fun onNewIntent(intent: Intent) {

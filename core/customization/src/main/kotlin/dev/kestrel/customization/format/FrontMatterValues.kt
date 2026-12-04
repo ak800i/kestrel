@@ -71,12 +71,13 @@ object FrontMatterValues {
         val frames = ArrayList<Frame>()
         val anchored = HashMap<String, String>()
         var escapes = 0
+
         // A node takes its slot in its frame: a mapping's key starts a line, and its value or a list's item joins it.
         fun place(value: String?) {
             val frame = frames.lastOrNull()
             if (frame != null && frame.mapping && frame.key) end()
             if (value != null) line += value
-            if (frame == null || frame.mapping && !frame.key) end()
+            if (frame == null || (frame.mapping && !frame.key)) end()
             if (frame != null && frame.mapping) frame.key = !frame.key
         }
         val settings = LoadSettings.builder().setCodePointLimit(Limits.FILE + 1).setLabel("front matter").build()
@@ -92,7 +93,7 @@ object FrontMatterValues {
                 is MappingStartEvent, is SequenceStartEvent -> {
                     val frame = frames.lastOrNull()
                     // A mapping's own entries are lines of their own; a list's items join the line of the key before it.
-                    if (event is MappingStartEvent || frame == null || frame.mapping && frame.key) end()
+                    if (event is MappingStartEvent || frame == null || (frame.mapping && frame.key)) end()
                     frames += Frame(mapping = event is MappingStartEvent)
                 }
                 is CollectionEndEvent -> {

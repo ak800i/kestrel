@@ -204,8 +204,11 @@ internal object GrammarText {
     /** "Move after X", "move before X", "move between X and Y", also with "the cursor" or "cursor" after "move". */
     private fun move(words: List<String>, text: String): Command? {
         var index = 1
-        if (words.getOrNull(index) == "the" && words.getOrNull(index + 1) == "cursor") index += 2
-        else if (words.getOrNull(index) == "cursor") index++
+        if (words.getOrNull(index) == "the" && words.getOrNull(index + 1) == "cursor") {
+            index += 2
+        } else if (words.getOrNull(index) == "cursor") {
+            index++
+        }
         if (index >= words.size - 1) return null
         val rest = index + 1
         return when (words[index]) {

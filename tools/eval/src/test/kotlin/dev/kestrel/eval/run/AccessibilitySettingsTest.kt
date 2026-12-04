@@ -19,15 +19,18 @@ class AccessibilitySettingsTest {
     private val commands = mutableListOf<List<String>>()
     private var restored: Map<String, String>? = null
     private var restoreExit = 0
-    private val settings = ScriptAccessibilitySettings(HostScripts(Paths.get("repo")) { command, _ ->
-        commands += command
-        val file = Paths.get(command.last())
-        when (command[command.size - 2]) {
-            "-Save" -> Files.writeString(file, """{"enabled_accessibility_services":"a/b:c/d","accessibility_enabled":"1","long_press_timeout":"null"}""")
-            "-Restore" -> restored = ScriptAccessibilitySettings.decode(Files.readString(file))
-        }
-        ShellResult(restoreExit, if (restoreExit == 0) "" else "WARNING: Could not put back the setting accessibility_enabled of emulator-5554.\n", "")
-    }, "emulator-5554", work, console)
+    private val settings = ScriptAccessibilitySettings(
+        HostScripts(Paths.get("repo")) { command, _ ->
+            commands += command
+            val file = Paths.get(command.last())
+            when (command[command.size - 2]) {
+                "-Save" -> Files.writeString(file, """{"enabled_accessibility_services":"a/b:c/d","accessibility_enabled":"1","long_press_timeout":"null"}""")
+                "-Restore" -> restored = ScriptAccessibilitySettings.decode(Files.readString(file))
+            }
+            ShellResult(restoreExit, if (restoreExit == 0) "" else "WARNING: Could not put back the setting accessibility_enabled of emulator-5554.\n", "")
+        },
+        "emulator-5554", work, console,
+    )
 
     @Test
     fun theScriptSavesTheSettingsInTheirOrderAndPutsThemBackFromItsFile() {

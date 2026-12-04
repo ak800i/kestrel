@@ -392,6 +392,7 @@ class FolderSyncTest {
         assertEquals(1, store.view().items.size)
         assertFalse(copy in folder.paths())
     }
+
     // Review round 3, I3: an item whose outstanding copy the owner renamed to another item's valid name is deleted in
     // Kestrel; its document stays ignored by its identity, so a scan that reads every file again offers nothing at the new
     // name; the same after Delete all, also when a process's end left its manifest for the next sync.

@@ -126,6 +126,7 @@ class SeriesCommand(
         var capture: Capture? = null
         // A resumed folder whose earlier calls captured is captured again, so that the check covers all of its runs.
         val capturing = egress || EgressParts.read(folder).isNotEmpty()
+
         // [refusal] is the message of the evaluation session's end, which the report records when it stopped the series.
         fun finish(failures: Int, refusal: String? = null): Int {
             val all = resumption?.kept.orEmpty().flatMap { block -> block.runs.map { it.line } } + writer.lines

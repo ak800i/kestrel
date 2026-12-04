@@ -372,6 +372,7 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
         private const val EXTRA_REMOVE = "remove"
         private const val EXTRA_LEARNING = "learning"
         private val SESSION_FOLDER = Regex("Documents/KestrelEval/[0-9a-f]{32}")
+
         // The keys that hold the owner's memory outside the store from plan 8E on; the store's hash covers every approved
         // item, the memory's among them.
         private val MEMORY_KEYS = listOf(

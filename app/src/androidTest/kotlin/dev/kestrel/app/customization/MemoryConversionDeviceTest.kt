@@ -240,9 +240,12 @@ class MemoryConversionDeviceTest {
         val (rows, settings) = open()
         val ending = object : CustomizationRows by rows {
             override suspend fun <T> converting(block: (CustomizationTables, LegacyMemory) -> T): T = rows.converting { tables, legacy ->
-                block(tables, object : LegacyMemory by legacy {
-                    override fun markConverted(domain: ConvertedDomain) = error("the process ended")
-                })
+                block(
+                    tables,
+                    object : LegacyMemory by legacy {
+                        override fun markConverted(domain: ConvertedDomain) = error("the process ended")
+                    },
+                )
             }
         }
 

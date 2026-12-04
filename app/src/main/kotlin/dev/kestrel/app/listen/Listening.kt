@@ -170,6 +170,7 @@ internal object ListeningTexts {
     // Also for the privacy toggle and for Android's own silencing of an app in the background, not only for another
     // app.
     const val MIC_BUSY = "Microphone blocked"
+
     // Short enough for the feedback bar, which fades after 4 s.
     const val BACKGROUND_START = "Android blocked a start in the background. Start Kestrel with the tile, the shortcut " +
         "or the notification."
@@ -414,7 +415,6 @@ class Listening internal constructor(
     private var conversation: Conversation? = null
     private var newestCommand = 0
     private var cancelledCommand = 0
-
 
     // The number of the newest command whose job started. Written on [thread] and read by the jobs, so that a stuck job
     // that completes late never releases a text that a newer command keeps on the bar.

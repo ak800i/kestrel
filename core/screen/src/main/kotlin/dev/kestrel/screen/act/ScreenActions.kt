@@ -7,9 +7,9 @@ import android.accessibilityservice.MagnificationConfig
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.graphics.Rect
-import android.os.FileUriExposedException
 import android.os.Build
 import android.os.Bundle
+import android.os.FileUriExposedException
 import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityNodeInfo
@@ -418,12 +418,10 @@ class ScreenActions internal constructor(
             tracker.onScreenChanged()
         }
 
-    suspend fun global(action: GlobalAction): ActionResult {
-        return if (service.performGlobalAction(action.id)) {
-            settled(ActionMethod.GLOBAL_ACTION)
-        } else {
-            action.refused
-        }
+    suspend fun global(action: GlobalAction): ActionResult = if (service.performGlobalAction(action.id)) {
+        settled(ActionMethod.GLOBAL_ACTION)
+    } else {
+        action.refused
     }
 
     /** Opens the app with [packageName] as its launcher icon would. */
@@ -446,17 +444,15 @@ class ScreenActions internal constructor(
      * the owner, such as notification access (design D11 and D12 of sub-project 5). A `file://` link fails, because
      * Android does not let an app hand one to another app.
      */
-    suspend fun openIntent(intent: Intent): ActionResult {
-        return try {
-            service.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            settled(ActionMethod.INTENT)
-        } catch (e: ActivityNotFoundException) {
-            ActionResult.Failed("No app can open it.")
-        } catch (e: FileUriExposedException) {
-            ActionResult.Failed("Android does not let Kestrel open it.")
-        } catch (e: SecurityException) {
-            ActionResult.Failed("Android does not let Kestrel open it.")
-        }
+    suspend fun openIntent(intent: Intent): ActionResult = try {
+        service.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        settled(ActionMethod.INTENT)
+    } catch (e: ActivityNotFoundException) {
+        ActionResult.Failed("No app can open it.")
+    } catch (e: FileUriExposedException) {
+        ActionResult.Failed("Android does not let Kestrel open it.")
+    } catch (e: SecurityException) {
+        ActionResult.Failed("Android does not let Kestrel open it.")
     }
 
     /**

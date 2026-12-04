@@ -238,8 +238,10 @@ class ResumeTest {
         assertEquals(kept, Files.readAllLines(folder.resolve("runs.txt")))
         assertEquals(listOf(detail(1), detail(2)), Files.readAllLines(folder.resolve("details.txt")))
 
-        val mixed = folder("kestrel-api37-20261124-110000", SuiteCall("kestrel-api37", live = false, runs = 2, tasks = pair, commit = commit),
-            "2026-11-24 10:00:00\tsuite\tstand-in-hotspot on kestrel-api37, 2 runs", line("stand-in-hotspot", 1, "m1"), line("stand-in-hotspot", 2, "m2"))
+        val mixed = folder(
+            "kestrel-api37-20261124-110000", SuiteCall("kestrel-api37", live = false, runs = 2, tasks = pair, commit = commit),
+            "2026-11-24 10:00:00\tsuite\tstand-in-hotspot on kestrel-api37, 2 runs", line("stand-in-hotspot", 1, "m1"), line("stand-in-hotspot", 2, "m2"),
+        )
         assertEquals(Cli.EXIT_REFUSED, fake.cli("suite", "--device", "emulator-5554", "--resume", mixed.toString()))
         assertTrue(fake.output.contains("m2"))
     }

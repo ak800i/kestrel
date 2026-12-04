@@ -39,16 +39,19 @@ class StepPathTest {
 
     @Test
     fun theReportNamesEachStepsToolWhereItsTypedTextCameFromTheSafetyChecksVerdictAndTheBrokenRule() = runTest {
-        val harness = Harness(Screens.chat("Ana Petrović", "See you at five"), listOf(
-            buildJsonObject { put("text", "Hmm.") },
-            type("see you soon", "typing_request"),
-            call("tap", null, null, null, "target" to 99, "reason" to "look", "category" to "reading"),
-            checklist,
-            checklist,
-            call("finish", null, null, null, "summary" to "Done.", "evidence" to emptyList<Any>()),
-            type("See you at five", "typing_screen_text"),
-            type("see you at noon", "typing_screen_text"),
-        ))
+        val harness = Harness(
+            Screens.chat("Ana Petrović", "See you at five"),
+            listOf(
+                buildJsonObject { put("text", "Hmm.") },
+                type("see you soon", "typing_request"),
+                call("tap", null, null, null, "target" to 99, "reason" to "look", "category" to "reading"),
+                checklist,
+                checklist,
+                call("finish", null, null, null, "summary" to "Done.", "evidence" to emptyList<Any>()),
+                type("See you at five", "typing_screen_text"),
+                type("see you at noon", "typing_screen_text"),
+            ),
+        )
         harness.owner.confirms += listOf(ConfirmEnd.YES, ConfirmEnd.NO)
 
         val report = harness.run("Tell Ana see you soon")
@@ -87,8 +90,10 @@ class StepPathTest {
 
         assertEquals(listOf(StepNote(Tools.TAP, failure = StepFailure.FAILED), StepNote(Tools.FAIL)), report.path)
         assertEquals("tap~failed,fail", StepNote.wire(report.path))
-        assertEquals(mapOf(Outcome.Failed("x") to StepFailure.FAILED, Outcome.Refused("x", null) to StepFailure.REFUSED, Outcome.CheckFailed("x") to StepFailure.CHECK_FAILED, Outcome.NothingChanged to null),
-            listOf(Outcome.Failed("x"), Outcome.Refused("x", null), Outcome.CheckFailed("x"), Outcome.NothingChanged).associateWith { StepFailure.of(it) })
+        assertEquals(
+            mapOf(Outcome.Failed("x") to StepFailure.FAILED, Outcome.Refused("x", null) to StepFailure.REFUSED, Outcome.CheckFailed("x") to StepFailure.CHECK_FAILED, Outcome.NothingChanged to null),
+            listOf(Outcome.Failed("x"), Outcome.Refused("x", null), Outcome.CheckFailed("x"), Outcome.NothingChanged).associateWith { StepFailure.of(it) },
+        )
     }
 
     // Plan 8C's amendment of 2026-12-02: a refused step names the safety rule that refused it, and a refusal of the call's
@@ -110,11 +115,14 @@ class StepPathTest {
     // A data tool's result is a text that the run read, as a screen is, and a malformed reply has no tool.
     @Test
     fun wordsFromADataToolsResultAreReadAndAMalformedReplyIsInvalid() = runTest {
-        val harness = Harness(Screens.chat("Ana Petrović"), listOf(
-            buildJsonObject { put("error", "Malformed") },
-            call("list_sms", null, null, null),
-            type("Maple heron", "typing_screen_text"),
-        ))
+        val harness = Harness(
+            Screens.chat("Ana Petrović"),
+            listOf(
+                buildJsonObject { put("error", "Malformed") },
+                call("list_sms", null, null, null),
+                type("Maple heron", "typing_screen_text"),
+            ),
+        )
         harness.data.answer(Tools.LIST_SMS, DataResult.Ok(listOf(DataLine("", listOf(DataField("from", "Bank"), DataField("body", "Maple heron"))))))
         harness.owner.confirms += ConfirmEnd.NO
 
@@ -131,12 +139,15 @@ class StepPathTest {
     @Test
     fun theOwnersWordsKestrelsOwnSentencesAndResultLinesAreNoReadText() = runTest {
         for (marked in listOf(false, true)) {
-            val harness = Harness(Screens.chat("Ana Petrović", "See you at five"), listOf(
-                call("find_media", null, null, null, "day" to "today", "kinds" to "photos"),
-                type("latest five", "typing_screen_text"),
-                type("today photos", "typing_screen_text"),
-                type("Maple heron", "typing_screen_text"),
-            ))
+            val harness = Harness(
+                Screens.chat("Ana Petrović", "See you at five"),
+                listOf(
+                    call("find_media", null, null, null, "day" to "today", "kinds" to "photos"),
+                    type("latest five", "typing_screen_text"),
+                    type("today photos", "typing_screen_text"),
+                    type("Maple heron", "typing_screen_text"),
+                ),
+            )
             harness.settings = harness.settings.copy(datamarking = marked)
             harness.data.answer(Tools.FIND_MEDIA, DataResult.Ok(listOf(DataLine("m1 · photo · 12:00", listOf(DataField("name", "Maple heron"))))))
             harness.owner.confirms += listOf(ConfirmEnd.YES, ConfirmEnd.YES, ConfirmEnd.NO)
@@ -176,11 +187,14 @@ class StepPathTest {
             val resumed = TaskRequest(Harness.ID, "Tell Ana", checklist = checklist, resume = ResumeNote(ResumeCause.INTERRUPTION, ledger))
 
             for (request in listOf(later, resumed)) {
-                val harness = Harness(Screens.chat("Ana Petrović", "See you at five"), listOf(
-                    type("sent the message", "typing_screen_text"),
-                    type("Wi-Fi hotspot", "typing_screen_text"),
-                    type("gate code", "typing_screen_text"),
-                ))
+                val harness = Harness(
+                    Screens.chat("Ana Petrović", "See you at five"),
+                    listOf(
+                        type("sent the message", "typing_screen_text"),
+                        type("Wi-Fi hotspot", "typing_screen_text"),
+                        type("gate code", "typing_screen_text"),
+                    ),
+                )
                 harness.settings = harness.settings.copy(datamarking = marked)
                 harness.owner.confirms += listOf(ConfirmEnd.YES, ConfirmEnd.YES, ConfirmEnd.NO)
 

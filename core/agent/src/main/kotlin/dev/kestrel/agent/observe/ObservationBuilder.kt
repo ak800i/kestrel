@@ -447,7 +447,11 @@ class ObservationBuilder(
         if (element.selected) add("selected")
         if (!element.enabled) add("disabled")
         if (element.focused) add("focused")
-        if (ElementAction.COLLAPSE in element.actions) add("expanded") else if (ElementAction.EXPAND in element.actions) add("collapsed")
+        if (ElementAction.COLLAPSE in element.actions) {
+            add("expanded")
+        } else if (ElementAction.EXPAND in element.actions) {
+            add("collapsed")
+        }
         state?.let { add(quoting.quote(it, ScreenText.LABEL_LIMIT)) }
         if (element.scrollable) add(scroll(element))
     }

@@ -252,9 +252,7 @@ internal class VoiceHooks(private val graph: AppGraph) {
             "kokoroFailed=${graph.kokoroFailed.value} kokoroSlow=${factorText(slow)} kokoroSpeed=${factorText(measured)}"
     }
 
-    private fun factorText(factor: Float?): String {
-        return factor?.let { String.format(Locale.ROOT, "%.2f", it) } ?: "none"
-    }
+    private fun factorText(factor: Float?): String = factor?.let { String.format(Locale.ROOT, "%.2f", it) } ?: "none"
 
     private fun text(extras: Bundle): String = extras.getString(EXTRA_TEXT) ?: throw HookError("add --es text <text>")
 
@@ -266,7 +264,6 @@ internal class VoiceHooks(private val graph: AppGraph) {
 
         /** The tags of plan 4D's checks, one record for the whole process. */
         val tags: CommandTags by lazy { CommandTags() }
-
 
         const val YES_CALL_REFUSED = "only the emulator may answer \"yes, call\""
 

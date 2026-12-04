@@ -4,10 +4,10 @@ import dev.kestrel.privacy.crypto.ErasableKey
 import dev.kestrel.privacy.crypto.KeyErasure
 import dev.kestrel.privacy.db.ConversationDao
 import dev.kestrel.privacy.db.ConversationIndexRow
-import dev.kestrel.privacy.db.IndexRowRead
 import dev.kestrel.privacy.db.ConversationRow
 import dev.kestrel.privacy.db.ConversationRowRead
 import dev.kestrel.privacy.db.ConversationStamp
+import dev.kestrel.privacy.db.IndexRowRead
 import dev.kestrel.privacy.db.IndexRowUpdate
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineStart
@@ -25,10 +25,10 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
-import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import javax.crypto.SecretKey
 import kotlin.coroutines.CoroutineContext
 

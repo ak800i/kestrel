@@ -26,8 +26,8 @@ import dev.kestrel.app.settings.PageRequest
 import dev.kestrel.app.settings.SettingsApp
 import dev.kestrel.app.settings.SettingsPage
 import dev.kestrel.app.settings.SetupAction
-import dev.kestrel.app.settings.SetupStatus
 import dev.kestrel.app.settings.SetupState
+import dev.kestrel.app.settings.SetupStatus
 import dev.kestrel.app.settings.SetupStatusReader
 import dev.kestrel.app.settings.StoredSettingsData
 import dev.kestrel.app.settings.writeLogExport

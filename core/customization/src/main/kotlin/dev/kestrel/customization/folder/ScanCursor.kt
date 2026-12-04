@@ -10,7 +10,9 @@ import kotlinx.serialization.Serializable
 @Serializable
 enum class ReadOutcome {
     @SerialName("read") READ,
+
     @SerialName("too-large") TOO_LARGE,
+
     @SerialName("failed") FAILED,
 }
 

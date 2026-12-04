@@ -639,6 +639,7 @@ class CommandTagsTest {
             InputIntent.Continue,
             InputIntent.NewConversation,
         )
+
         // Each act with its number.
         fun acts(): List<Pair<ConversationEvent, Long>> = intents.flatMap { intent ->
             InputChannel.entries.map { channel ->

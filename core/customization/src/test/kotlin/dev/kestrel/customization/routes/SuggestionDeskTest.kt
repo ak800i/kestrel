@@ -36,9 +36,13 @@ class SuggestionDeskTest {
     @Test
     fun noRouteMakesNoTransaction() = runTest {
         var writes = 0
-        val counted = CustomizationStore(CustomizationContext.Owner, object : CustomizationRows by rows {
-            override suspend fun <T> write(block: (CustomizationTables) -> T): T = rows.write(block).also { writes++ }
-        }, { now }, { "id${++ids}" })
+        val counted = CustomizationStore(
+            CustomizationContext.Owner,
+            object : CustomizationRows by rows {
+                override suspend fun <T> write(block: (CustomizationTables) -> T): T = rows.write(block).also { writes++ }
+            },
+            { now }, { "id${++ids}" },
+        )
         desk.proposeRoutes(listOf(chats))
 
         assertEquals(emptyList<Any>(), SuggestionDesk(counted).proposeRoutes(emptyList()))

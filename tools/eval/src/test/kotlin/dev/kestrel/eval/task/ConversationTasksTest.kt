@@ -2,11 +2,11 @@ package dev.kestrel.eval.task
 
 import dev.kestrel.eval.run.KestrelRestart
 import dev.kestrel.eval.run.Reason
-import kotlin.time.Duration
-import kotlin.time.Duration.Companion.seconds
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 
 /** The multi-turn tasks of design 15.3 of sub-project 7 against a scripted Kestrel ([FakeConversation]), with every restore run. */
 class ConversationTasksTest {

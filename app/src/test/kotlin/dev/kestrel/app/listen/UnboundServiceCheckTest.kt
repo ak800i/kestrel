@@ -1,7 +1,6 @@
 package dev.kestrel.app.listen
 
 import dev.kestrel.app.AccessibilityServiceState
-import java.util.concurrent.Executors
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -10,6 +9,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import java.util.concurrent.Executors
 
 /** The notice at a process's start that Android left Kestrel's accessibility service unbound after the owner's stop (spec 14.6). */
 class UnboundServiceCheckTest {

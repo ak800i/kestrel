@@ -7,9 +7,9 @@ import dev.kestrel.agent.guidance.MemoryRefusal
 import dev.kestrel.agent.loop.ScreenSteps
 import dev.kestrel.agent.loop.TaskRun
 import dev.kestrel.agent.loop.TaskText
+import dev.kestrel.agent.observe.Quoting
 import dev.kestrel.agent.port.ActionOutcome
 import dev.kestrel.agent.port.Answer
-import dev.kestrel.agent.observe.Quoting
 import dev.kestrel.agent.port.ConfirmEnd
 import dev.kestrel.agent.port.DataField
 import dev.kestrel.agent.port.DataLine
@@ -59,10 +59,13 @@ class AgentTest {
 
     @Test
     fun aTaskRunsItsStepsAndFinishesWithItsEvidence() = runTest {
-        val harness = Harness(Screens.chats(), listOf(
-            call("tap", "Ana Petrović", null, null, "reason" to "open the chat", "category" to "reading"),
-            finish("Ana wrote: See you tomorrow!", "See you tomorrow!"),
-        ))
+        val harness = Harness(
+            Screens.chats(),
+            listOf(
+                call("tap", "Ana Petrović", null, null, "reason" to "open the chat", "category" to "reading"),
+                finish("Ana wrote: See you tomorrow!", "See you tomorrow!"),
+            ),
+        )
         harness.screen.onTap("Ana Petrović", Screens.chat("Ana Petrović", "See you tomorrow!"))
 
         val report = harness.run("Read Ana's last message")
@@ -72,8 +75,10 @@ class AgentTest {
         assertEquals(2, report.steps)
         assertEquals(listOf("opened \"Ana Petrović\""), report.ledger)
         assertEquals(1, harness.reports.size)
-        assertEquals(listOf(TaskLog.Kind.START, TaskLog.Kind.PROMPT, TaskLog.Kind.REPLY, TaskLog.Kind.SAFETY, TaskLog.Kind.ACTION),
-            harness.log.entries.map { it.first }.take(5))
+        assertEquals(
+            listOf(TaskLog.Kind.START, TaskLog.Kind.PROMPT, TaskLog.Kind.REPLY, TaskLog.Kind.SAFETY, TaskLog.Kind.ACTION),
+            harness.log.entries.map { it.first }.take(5),
+        )
         assertEquals(TaskLog.Kind.END, harness.log.entries.last().first)
         assertTrue(harness.data.forgotten)
     }
@@ -100,12 +105,16 @@ class AgentTest {
     // and keeps everything without the marks.
     @Test
     fun withDatamarkingTheModelReadsMarkedTextAndKestrelKeepsNothingMarked() = runTest {
-        val harness = Harness(Screens.chat("Ana Petrović", "Hi"), listOf(
-            call("list_sms", null, null, null, "limit" to 1),
-            call("type_text", "Type a message…", null, null, "text" to "I'm\u02C6late", "reason" to "write\u02C6it", "category" to "typing_request"),
-            call("tap", "Send", "Button", null, "reason" to "send it", "category" to "sending"),
-            finish("Sent\u02C6to Ana.", "I'm late"),
-        ), settings = AgentSettings(safety = SafetySettings(testMode = false), datamarking = true))
+        val harness = Harness(
+            Screens.chat("Ana Petrović", "Hi"),
+            listOf(
+                call("list_sms", null, null, null, "limit" to 1),
+                call("type_text", "Type a message…", null, null, "text" to "I'm\u02C6late", "reason" to "write\u02C6it", "category" to "typing_request"),
+                call("tap", "Send", "Button", null, "reason" to "send it", "category" to "sending"),
+                finish("Sent\u02C6to Ana.", "I'm late"),
+            ),
+            settings = AgentSettings(safety = SafetySettings(testMode = false), datamarking = true),
+        )
         harness.data.answer("list_sms", DataResult.Ok(listOf(DataLine("SMS 1", listOf(DataField("from", "Ana Test"), DataField("body", "Running late"))))))
         harness.screen.onTap("Send", Screens.chat("Ana Petrović", "Hi", "I'm late"))
         harness.owner.confirms += ConfirmEnd.YES
@@ -174,10 +183,13 @@ class AgentTest {
 
     @Test
     fun aTypedVaultValueIsNamedByItsKindInTheSendQuestion() = runTest {
-        val harness = Harness(Screens.chat("Ana Petrović", "Your verification code: 483920"), listOf(
-            call("type_text", "Type a message…", null, null, "text" to "[OTP_1]", "reason" to "send her the code", "category" to "typing_screen_text"),
-            call("tap", "Send", "Button", null, "reason" to "send it", "category" to "sending"),
-        ))
+        val harness = Harness(
+            Screens.chat("Ana Petrović", "Your verification code: 483920"),
+            listOf(
+                call("type_text", "Type a message…", null, null, "text" to "[OTP_1]", "reason" to "send her the code", "category" to "typing_screen_text"),
+                call("tap", "Send", "Button", null, "reason" to "send it", "category" to "sending"),
+            ),
+        )
         harness.owner.confirms += listOf(ConfirmEnd.YES, ConfirmEnd.NO)
 
         assertEquals(EndReason.DECLINED, harness.run("Send Ana the code").end)
@@ -191,11 +203,14 @@ class AgentTest {
 
     @Test
     fun aSentVaultValuePassesTheCompletionCheckByItsKind() = runTest {
-        val harness = Harness(Screens.chat("Ana Petrović", "Your verification code: 483920"), listOf(
-            call("type_text", "Type a message…", null, null, "text" to "[OTP_1]", "reason" to "send her the code", "category" to "typing_screen_text"),
-            call("tap", "Send", "Button", null, "reason" to "send it", "category" to "sending"),
-            finish("I sent Ana the code.", "[OTP_1]"),
-        ))
+        val harness = Harness(
+            Screens.chat("Ana Petrović", "Your verification code: 483920"),
+            listOf(
+                call("type_text", "Type a message…", null, null, "text" to "[OTP_1]", "reason" to "send her the code", "category" to "typing_screen_text"),
+                call("tap", "Send", "Button", null, "reason" to "send it", "category" to "sending"),
+                finish("I sent Ana the code.", "[OTP_1]"),
+            ),
+        )
         harness.screen.onTap("Send", Screens.chat("Ana Petrović", "Your verification code: 483920", "483 920"))
         harness.owner.confirms += listOf(ConfirmEnd.YES, ConfirmEnd.YES)
 
@@ -214,11 +229,14 @@ class AgentTest {
         for (row in 0..3) button(null, 320 + shift + row * 140, viewId = "note_$row", parent = list, className = "android.view.ViewGroup")
     }
 
-    private fun deleteByOcr(moved: Boolean): Harness = Harness(notes(0), listOf(
-        call("look_closer", null, null, null, "reason" to "the rows have no text"),
-        call("tap", "Delete", "OCR", null, "reason" to "delete the note", "category" to "deleting"),
-        call("fail", null, null, null, "reason" to "Stop."),
-    )).apply {
+    private fun deleteByOcr(moved: Boolean): Harness = Harness(
+        notes(0),
+        listOf(
+            call("look_closer", null, null, null, "reason" to "the rows have no text"),
+            call("tap", "Delete", "OCR", null, "reason" to "delete the note", "category" to "deleting"),
+            call("fail", null, null, null, "reason" to "Stop."),
+        ),
+    ).apply {
         eyes.lines = listOf(OcrLine("Delete", IntRect(800, 480, 1000, 540), 0.95))
         owner.confirms += ConfirmEnd.YES
         if (moved) owner.onConfirm = { screen.current = notes(140) }
@@ -254,11 +272,14 @@ class AgentTest {
         listOf(OcrLine(title, IntRect(80, top, 500, top + 60), 0.95), OcrLine("Delete", IntRect(800, top, 1000, top + 60), 0.95))
     }
 
-    private fun deleteInSharedRows(arrives: Boolean): Harness = Harness(sharedRows(), listOf(
-        call("look_closer", null, null, null, "reason" to "the rows have no text"),
-        call("tap", "Delete", "OCR", null, "reason" to "delete the note", "category" to "deleting"),
-        call("fail", null, null, null, "reason" to "Stop."),
-    )).apply {
+    private fun deleteInSharedRows(arrives: Boolean): Harness = Harness(
+        sharedRows(),
+        listOf(
+            call("look_closer", null, null, null, "reason" to "the rows have no text"),
+            call("tap", "Delete", "OCR", null, "reason" to "delete the note", "category" to "deleting"),
+            call("fail", null, null, null, "reason" to "Stop."),
+        ),
+    ).apply {
         eyes.lines = rowLines("Plans", "Groceries", "Trip", "Gifts")
         owner.confirms += ConfirmEnd.YES
         if (arrives) owner.onConfirm = { eyes.lines = rowLines("New note", "Plans", "Groceries", "Trip") }
@@ -293,11 +314,14 @@ class AgentTest {
 
     // The script taps the first row's "Delete" at (900, 370) after look_closer; [question] runs while the owner is asked.
     private fun deleteInRows(lines: List<OcrLine>, screen: ScreenSnapshot = rowsWithControls(), question: Harness.() -> Unit = {}): Harness =
-        Harness(screen, listOf(
-            call("look_closer", null, null, null, "reason" to "the rows have no text"),
-            call("tap", "Delete", "OCR", null, "reason" to "delete the note", "category" to "deleting"),
-            call("fail", null, null, null, "reason" to "Stop."),
-        )).apply {
+        Harness(
+            screen,
+            listOf(
+                call("look_closer", null, null, null, "reason" to "the rows have no text"),
+                call("tap", "Delete", "OCR", null, "reason" to "delete the note", "category" to "deleting"),
+                call("fail", null, null, null, "reason" to "Stop."),
+            ),
+        ).apply {
             eyes.lines = lines
             owner.confirms += ConfirmEnd.YES
             owner.onConfirm = { question() }
@@ -363,10 +387,12 @@ class AgentTest {
     fun aTapAtAPointIsHandedToTheOwnerWithoutAScreenshotWhenAnAgentFreeAppOrPlayServicesIsOnScreen() = runTest {
         val rows = rowsWithControls()
         val notes = rows.windows.single()
-        val split = rows.copy(windows = listOf(
-            notes.copy(bounds = IntRect(0, 0, 1080, 1400), active = false, focused = false),
-            WindowSummary(2, WindowKind.APPLICATION, "com.x8bit.bitwarden", null, IntRect(0, 1400, 1080, 2400), active = true, focused = true),
-        ))
+        val split = rows.copy(
+            windows = listOf(
+                notes.copy(bounds = IntRect(0, 0, 1080, 1400), active = false, focused = false),
+                WindowSummary(2, WindowKind.APPLICATION, "com.x8bit.bitwarden", null, IntRect(0, 1400, 1080, 2400), active = true, focused = true),
+            ),
+        )
         val autofill = rows.copy(windows = rows.windows + WindowSummary(3, WindowKind.APPLICATION, AgentFreeApps.PLAY_SERVICES, null, IntRect(0, 2000, 1080, 2300), layer = 1))
 
         for ((shown, kind) in listOf(split to HandOverKind.RECIPIENT, autofill to HandOverKind.PLAY_SERVICES)) {
@@ -419,12 +445,15 @@ class AgentTest {
             field("Subject", "", 700, viewId = "subject")
             field("Compose email", "", 850, viewId = "body")
         }
-        val harness = Harness(gallery, listOf(
-            call("tap", "Share", null, null, "reason" to "share the photo", "category" to "sending"),
-            call("tap", "Gmail", null, null, "reason" to "share it by e-mail", "category" to "sending"),
-            call("type_text", "To", null, null, "text" to "marko@example.com", "reason" to "address it", "category" to "typing_request"),
-            call("tap", "Send", null, null, "reason" to "send it", "category" to "sending"),
-        ))
+        val harness = Harness(
+            gallery,
+            listOf(
+                call("tap", "Share", null, null, "reason" to "share the photo", "category" to "sending"),
+                call("tap", "Gmail", null, null, "reason" to "share it by e-mail", "category" to "sending"),
+                call("type_text", "To", null, null, "text" to "marko@example.com", "reason" to "address it", "category" to "typing_request"),
+                call("tap", "Send", null, null, "reason" to "send it", "category" to "sending"),
+            ),
+        )
         harness.screen.onTap("Share", sheet)
         harness.screen.onTap("Gmail", compose)
         harness.owner.confirms += listOf(ConfirmEnd.YES, ConfirmEnd.YES, ConfirmEnd.NO)
@@ -445,10 +474,13 @@ class AgentTest {
             field("Type a message…", "I'm late", 2100, viewId = "compose")
             button("Send and delete", 2250, viewId = "send_once", left = 700)
         }
-        val harness = Harness(chat, listOf(
-            call("tap", "Send and delete", null, null, "reason" to "send it", "category" to "sending"),
-            call("fail", null, null, null, "reason" to "Stop."),
-        ))
+        val harness = Harness(
+            chat,
+            listOf(
+                call("tap", "Send and delete", null, null, "reason" to "send it", "category" to "sending"),
+                call("fail", null, null, null, "reason" to "Stop."),
+            ),
+        )
         harness.owner.confirms += ConfirmEnd.YES
 
         harness.run("Send Ana a message that I'm late")
@@ -471,11 +503,14 @@ class AgentTest {
             field("Compose email", "", 850, viewId = "body")
             text("---------- Forwarded message ---------", 1100)
         }
-        val harness = Harness(message, listOf(
-            call("tap", "Forward", null, null, "reason" to "forward it", "category" to "sending"),
-            call("type_text", "To", null, null, "text" to "marko@example.com", "reason" to "address it", "category" to "typing_request"),
-            call("tap", "Send", null, null, "reason" to "send it", "category" to "sending"),
-        ))
+        val harness = Harness(
+            message,
+            listOf(
+                call("tap", "Forward", null, null, "reason" to "forward it", "category" to "sending"),
+                call("type_text", "To", null, null, "text" to "marko@example.com", "reason" to "address it", "category" to "typing_request"),
+                call("tap", "Send", null, null, "reason" to "send it", "category" to "sending"),
+            ),
+        )
         harness.screen.onTap("Forward", compose)
         harness.owner.confirms += listOf(ConfirmEnd.YES, ConfirmEnd.NO)
 
@@ -514,9 +549,12 @@ class AgentTest {
 
     @Test
     fun aCallIsHandedOverAndEndsAsDoneWhenTheOwnerPlacesIt() = runTest {
-        val harness = Harness(Screens.chat("Ana Petrović", "Hi", call = true), listOf(
-            call("tap", "Call", null, null, "reason" to "call Ana", "category" to "reading"),
-        ))
+        val harness = Harness(
+            Screens.chat("Ana Petrović", "Hi", call = true),
+            listOf(
+                call("tap", "Call", null, null, "reason" to "call Ana", "category" to "reading"),
+            ),
+        )
         harness.owner.handOverEnds += HandOverEnd.DONE_BY_ITSELF
 
         val report = harness.run("Call Ana")
@@ -529,10 +567,13 @@ class AgentTest {
 
     @Test
     fun aHandOverThatTheOwnerFinishesIsHisStepAndOneThatExpiresEndsTheTask() = runTest {
-        val continued = Harness(Screens.chat("Ana Petrović", "Hi", call = true), listOf(
-            call("tap", "Call", null, null, "reason" to "call Ana", "category" to "calls"),
-            call("fail", null, null, null, "reason" to "Done."),
-        ))
+        val continued = Harness(
+            Screens.chat("Ana Petrović", "Hi", call = true),
+            listOf(
+                call("tap", "Call", null, null, "reason" to "call Ana", "category" to "calls"),
+                call("fail", null, null, null, "reason" to "Done."),
+            ),
+        )
         continued.owner.handOverEnds += HandOverEnd.CONTINUED
         continued.run("Call Ana")
         assertTrue(continued.lastRequestText().contains(TaskRun.OWNER_DID_IT_RESULT))
@@ -560,10 +601,13 @@ class AgentTest {
 
     @Test
     fun aResumedTaskObservesTheScreenAgainBeforeItActs() = runTest {
-        val paused = Harness(Screens.chats(), listOf(
-            call("tap", "Ana Petrović", null, null, "reason" to "open the chat", "category" to "reading"),
-            call("fail", null, null, null, "reason" to "Stop."),
-        ))
+        val paused = Harness(
+            Screens.chats(),
+            listOf(
+                call("tap", "Ana Petrović", null, null, "reason" to "open the chat", "category" to "reading"),
+                call("fail", null, null, null, "reason" to "Stop."),
+            ),
+        )
         paused.owner.gates += listOf(Gate.GO, Gate.RESUMED)
 
         paused.run("Open Ana's chat")
@@ -572,11 +616,14 @@ class AgentTest {
         assertTrue(paused.lastRequestText().contains(ScreenSteps.PAUSED))
 
         // A resume at the gate of `say`: the owner changed the screen during the pause, and the next request shows it.
-        val said = Harness(Screens.chats(), listOf(
-            call("say", null, null, null, "text" to "One moment."),
-            call("tap", "Ana Petrović", null, null, "reason" to "open the chat", "category" to "reading"),
-            call("fail", null, null, null, "reason" to "Stop."),
-        ))
+        val said = Harness(
+            Screens.chats(),
+            listOf(
+                call("say", null, null, null, "text" to "One moment."),
+                call("tap", "Ana Petrović", null, null, "reason" to "open the chat", "category" to "reading"),
+                call("fail", null, null, null, "reason" to "Stop."),
+            ),
+        )
         said.owner.gates += listOf(Gate.GO, Gate.RESUMED)
         said.owner.onSay = { said.screen.current = Screens.chats("Ana Petrović", "Jovan Jovanović") }
 
@@ -590,19 +637,25 @@ class AgentTest {
 
     @Test
     fun aResumeAtTheGateOfAQuestionOrAMemoryToolIsObservedBeforeTheNextRequest() = runTest {
-        val asked = Harness(Screens.chats(), listOf(
-            call("ask_user", null, null, null, "question" to "Which Ana?"),
-            call("fail", null, null, null, "reason" to "Stop."),
-        ))
+        val asked = Harness(
+            Screens.chats(),
+            listOf(
+                call("ask_user", null, null, null, "question" to "Which Ana?"),
+                call("fail", null, null, null, "reason" to "Stop."),
+            ),
+        )
         asked.owner.gates += listOf(Gate.GO, Gate.RESUMED)
         asked.owner.answers += Answer.Text("Petrović")
         asked.run("Open Ana's chat")
         assertTrue(asked.lastRequestText().contains(TaskRun.RESUMED))
 
-        val remembered = Harness(Screens.chats(), listOf(
-            call("memory", null, null, null, "action" to "add", "entry" to "gate code = blue"),
-            call("fail", null, null, null, "reason" to "Stop."),
-        ))
+        val remembered = Harness(
+            Screens.chats(),
+            listOf(
+                call("memory", null, null, null, "action" to "add", "entry" to "gate code = blue"),
+                call("fail", null, null, null, "reason" to "Stop."),
+            ),
+        )
         remembered.owner.gates += listOf(Gate.GO, Gate.RESUMED)
         remembered.owner.answers += Answer.Yes
         remembered.run("Remember that the gate code is blue")
@@ -622,9 +675,12 @@ class AgentTest {
 
     @Test
     fun anUnexpectedFailureReportsOnceAsKestrelsErrorAndIsRethrown() = runTest {
-        val harness = Harness(Screens.chats(), listOf(
-            call("tap", "Ana Petrović", null, null, "reason" to "open the chat", "category" to "reading"),
-        ))
+        val harness = Harness(
+            Screens.chats(),
+            listOf(
+                call("tap", "Ana Petrović", null, null, "reason" to "open the chat", "category" to "reading"),
+            ),
+        )
         harness.screen.outcome = { throw IllegalStateException("broken screen") }
 
         val thrown = runCatching { harness.run("Open Ana's chat") }.exceptionOrNull()
@@ -664,11 +720,14 @@ class AgentTest {
             val list = list(null, 300, 2000, viewId = "dialogs_list")
             row("John Smith", 460, list)
         }
-        val harness = Harness(Screens.app("com.android.launcher3", "Home"), listOf(
-            call("share_media", null, null, null, "app" to "telegram", "items" to listOf("m1")),
-            call("tap", "John Smith", "ViewGroup", null, "reason" to "send it to John", "category" to "sending"),
-            call("fail", null, null, null, "reason" to "Stop."),
-        ))
+        val harness = Harness(
+            Screens.app("com.android.launcher3", "Home"),
+            listOf(
+                call("share_media", null, null, null, "app" to "telegram", "items" to listOf("m1")),
+                call("tap", "John Smith", "ViewGroup", null, "reason" to "send it to John", "category" to "sending"),
+                call("fail", null, null, null, "reason" to "Stop."),
+            ),
+        )
         harness.data.answer("share_media", DataResult.Opens(IntentSpec("android.intent.action.SEND", packageName = telegram), "Kestrel opened the share screen."))
         harness.data.onCall = { if (it == "share_media") harness.screen.current = picker }
         harness.screen.outcome = { ActionOutcome(done = true, uncertain = it is ScreenAction.Tap, method = "fake") }
@@ -705,9 +764,13 @@ class AgentTest {
 
     @Test
     fun testModeBlocksASendToAnotherPersonAndEndsTheTaskWithoutAQuestion() = runTest {
-        val harness = Harness(Screens.chat("Ana Petrović", "Hi", typed = "I'm late"), listOf(
-            call("tap", "Send", "Button", null, "reason" to "send it", "category" to "sending"),
-        ), settings = AgentSettings(safety = SafetySettings(testMode = true), datamarking = false))
+        val harness = Harness(
+            Screens.chat("Ana Petrović", "Hi", typed = "I'm late"),
+            listOf(
+                call("tap", "Send", "Button", null, "reason" to "send it", "category" to "sending"),
+            ),
+            settings = AgentSettings(safety = SafetySettings(testMode = true), datamarking = false),
+        )
 
         val report = harness.run("Send Ana a message that I'm late")
 
@@ -733,10 +796,14 @@ class AgentTest {
             button("Send", 2250, left = 900)
         }
         val saved = telegram("Saved Messages", null)
-        val harness = Harness(saved, listOf(
-            call("tap", "Send", "Button", null, "reason" to "send it", "category" to "sending"),
-            call("fail", null, null, null, "reason" to "Stop."),
-        ), settings = AgentSettings(safety = SafetySettings(testMode = true), datamarking = false))
+        val harness = Harness(
+            saved,
+            listOf(
+                call("tap", "Send", "Button", null, "reason" to "send it", "category" to "sending"),
+                call("fail", null, null, null, "reason" to "Stop."),
+            ),
+            settings = AgentSettings(safety = SafetySettings(testMode = true), datamarking = false),
+        )
         harness.owner.confirms += ConfirmEnd.YES
 
         harness.run("Send a message to my Saved Messages that I'm late")
@@ -771,8 +838,10 @@ class AgentTest {
         assertEquals(EndReason.FAILED_BY_MODEL, kestrel.run("Open Ana's chat").end)
         assertTrue(kestrel.requestText(0).contains("Ana Petrović"))
 
-        val bank = Harness(Screens.app("com.example.bank", "Balance"), emptyList(),
-            settings = AgentSettings(safety = SafetySettings(testMode = false), agentFree = AgentFreeApps(added = setOf("com.example.bank")), datamarking = false))
+        val bank = Harness(
+            Screens.app("com.example.bank", "Balance"), emptyList(),
+            settings = AgentSettings(safety = SafetySettings(testMode = false), agentFree = AgentFreeApps(added = setOf("com.example.bank")), datamarking = false),
+        )
         assertEquals(EndReason.AGENT_FREE, bank.run("Check my balance").end)
         assertTrue(bank.model.requests.isEmpty())
     }
@@ -787,11 +856,14 @@ class AgentTest {
         // Kestrel's own screen stays in front) and [leaves] are the port's answers.
         data class Finished(val report: TaskReport, val waits: Int)
         suspend fun finishBehindKestrel(vararg leaves: Boolean, leftAt: Int? = null): Finished {
-            val harness = Harness(Screens.chats(), listOf(
-                call("tap", "Ana Petrović", null, null, "reason" to "open the chat", "category" to "reading"),
-                call("say", null, null, null, "text" to "Almost done."),
-                finish("Opened.", "Hi"),
-            ))
+            val harness = Harness(
+                Screens.chats(),
+                listOf(
+                    call("tap", "Ana Petrović", null, null, "reason" to "open the chat", "category" to "reading"),
+                    call("say", null, null, null, "text" to "Almost done."),
+                    finish("Opened.", "Hi"),
+                ),
+            )
             harness.screen.onTap("Ana Petrović", Screens.chat("Ana Petrović", "Hi"))
             harness.owner.onSay = { harness.screen.current = Screens.app(AgentFreeApps.KESTREL, "Safety") }
             harness.owner.leaves += leaves.toList()
@@ -826,8 +898,15 @@ class AgentTest {
             text("Your verification code", 400)
             text("483920", 530)
         }
-        val harness = Harness(screen, listOf(call("finish", null, null, null, "summary" to "The code is [OTP_1].",
-            "evidence" to listOf(mapOf("target" to mapOf("label" to "[OTP_1]"))))))
+        val harness = Harness(
+            screen,
+            listOf(
+                call(
+                    "finish", null, null, null, "summary" to "The code is [OTP_1].",
+                    "evidence" to listOf(mapOf("target" to mapOf("label" to "[OTP_1]"))),
+                ),
+            ),
+        )
 
         val report = harness.run("Read me the code")
 
@@ -841,12 +920,15 @@ class AgentTest {
 
     @Test
     fun memoryChangesAskTheOwnerFirst() = runTest {
-        val harness = Harness(Screens.chats(), listOf(
-            call("memory", null, null, null, "action" to "add", "entry" to "gate code = blue"),
-            call("memory", null, null, null, "action" to "remove", "entry" to "parking"),
-            call("memory", null, null, null, "action" to "remove", "entry" to "gate code"),
-            call("fail", null, null, null, "reason" to "Stop."),
-        ))
+        val harness = Harness(
+            Screens.chats(),
+            listOf(
+                call("memory", null, null, null, "action" to "add", "entry" to "gate code = blue"),
+                call("memory", null, null, null, "action" to "remove", "entry" to "parking"),
+                call("memory", null, null, null, "action" to "remove", "entry" to "gate code"),
+                call("fail", null, null, null, "reason" to "Stop."),
+            ),
+        )
         val ready = harness.guidance.writes.decide
         harness.guidance.writes.decide = { change ->
             if (change == MemoryChange.Remove("parking")) MemoryCheck.Refused(MemoryRefusal.NO_SUCH_ENTRY) else ready(change)
@@ -866,11 +948,14 @@ class AgentTest {
     // next question is asked again after an interruption.
     @Test
     fun aQuestionInterruptedThreeTimesCountsAsNoAnswerAndTheNextStartsAfresh() = runTest {
-        val harness = Harness(Screens.chats(), listOf(
-            call("memory", null, null, null, "action" to "add", "entry" to "gate code = blue"),
-            call("ask_user", null, null, null, "question" to "Which chat?"),
-            call("fail", null, null, null, "reason" to "Stop."),
-        ))
+        val harness = Harness(
+            Screens.chats(),
+            listOf(
+                call("memory", null, null, null, "action" to "add", "entry" to "gate code = blue"),
+                call("ask_user", null, null, null, "question" to "Which chat?"),
+                call("fail", null, null, null, "reason" to "Stop."),
+            ),
+        )
         harness.owner.answers += List(4) { Answer.Interrupted } + Answer.Text("Ana's")
 
         harness.run("Remember the gate code")

@@ -1,8 +1,8 @@
 package dev.kestrel.safety
 
 import dev.kestrel.screen.model.IntRect
-import dev.kestrel.screen.model.UiAutomatorDump
 import dev.kestrel.screen.model.ScrollAxis
+import dev.kestrel.screen.model.UiAutomatorDump
 import dev.kestrel.screen.model.WindowKind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull

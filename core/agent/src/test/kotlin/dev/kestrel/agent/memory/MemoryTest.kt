@@ -70,12 +70,17 @@ class MemoryTest {
         Locale.setDefault(locale)
     }
 
-    private fun noteTask(vararg notes: String): Harness = Harness(Screens.chats(), listOf(
-        call("tap", "Ana Petrović", null, null, "reason" to "open the chat", "category" to "reading"),
-        call("finish", null, null, null, "summary" to "Opened.",
-            "evidence" to listOf(mapOf("target" to mapOf("label" to "Hi"))),
-            "notes" to notes.map { mapOf("app" to "Kestrel fixtures", "note" to it) }),
-    )).apply { screen.onTap("Ana Petrović", Screens.chat("Ana Petrović", "Hi")) }
+    private fun noteTask(vararg notes: String): Harness = Harness(
+        Screens.chats(),
+        listOf(
+            call("tap", "Ana Petrović", null, null, "reason" to "open the chat", "category" to "reading"),
+            call(
+                "finish", null, null, null, "summary" to "Opened.",
+                "evidence" to listOf(mapOf("target" to mapOf("label" to "Hi"))),
+                "notes" to notes.map { mapOf("app" to "Kestrel fixtures", "note" to it) },
+            ),
+        ),
+    ).apply { screen.onTap("Ana Petrović", Screens.chat("Ana Petrović", "Hi")) }
 
     // A pinned memory item of the owner's (plan 8E), as the store gives it.
     private fun memory(path: String, vararg entries: MemoryEntry, applies: Applies = Applies.Always, structured: Boolean = false) =
@@ -132,11 +137,16 @@ class MemoryTest {
             text("Chats", 100, viewId = "chat_title")
             namedRow(listOf("Saved Messages", "Bread and milk", "Pinned", "3"), 320, list("Chats", 300, 2200, viewId = "chat_list"), viewId = "chat_row")
         }
-        val harness = Harness(chats, listOf(
-            call("tap", shown, null, null, "reason" to "open the chat", "category" to "reading"),
-            call("finish", null, null, null, "summary" to "Opened.", "evidence" to listOf(mapOf("target" to mapOf("label" to "Hi"))),
-                "notes" to listOf(mapOf("app" to "Kestrel fixtures", "note" to "tap \"$shown\""))),
-        )).apply { screen.onTap("Saved Messages Bread and milk Pinned 3", Screens.chat("Saved Messages", "Hi")) }
+        val harness = Harness(
+            chats,
+            listOf(
+                call("tap", shown, null, null, "reason" to "open the chat", "category" to "reading"),
+                call(
+                    "finish", null, null, null, "summary" to "Opened.", "evidence" to listOf(mapOf("target" to mapOf("label" to "Hi"))),
+                    "notes" to listOf(mapOf("app" to "Kestrel fixtures", "note" to "tap \"$shown\"")),
+                ),
+            ),
+        ).apply { screen.onTap("Saved Messages Bread and milk Pinned 3", Screens.chat("Saved Messages", "Hi")) }
 
         assertEquals(EndReason.FINISHED, harness.run("Open Saved Messages in Kestrel fixtures").end)
 
@@ -153,11 +163,16 @@ class MemoryTest {
             namedRow(listOf("Saved Messages", "Bread and milk", "Pinned", "3"), 320, list, viewId = "chat_row")
             for (n in 1..120) namedRow(listOf("Chat $n with a long name here", "Message preview number $n that is quite long", "Pinned"), 320 + n * 200, list)
         }
-        val harness = Harness(chats, listOf(
-            call("tap", "Saved Messages", null, null, "reason" to "open the chat", "category" to "reading"),
-            call("finish", null, null, null, "summary" to "Opened.", "evidence" to listOf(mapOf("target" to mapOf("label" to "Hi"))),
-                "notes" to listOf(mapOf("app" to "Kestrel fixtures", "note" to "tap \"Saved Messages\""))),
-        )).apply { screen.onTap("Saved Messages Bread and milk Pinned 3", Screens.chat("Saved Messages", "Hi")) }
+        val harness = Harness(
+            chats,
+            listOf(
+                call("tap", "Saved Messages", null, null, "reason" to "open the chat", "category" to "reading"),
+                call(
+                    "finish", null, null, null, "summary" to "Opened.", "evidence" to listOf(mapOf("target" to mapOf("label" to "Hi"))),
+                    "notes" to listOf(mapOf("app" to "Kestrel fixtures", "note" to "tap \"Saved Messages\"")),
+                ),
+            ),
+        ).apply { screen.onTap("Saved Messages Bread and milk Pinned 3", Screens.chat("Saved Messages", "Hi")) }
 
         assertEquals(EndReason.FINISHED, harness.run("Open Saved Messages in Kestrel fixtures").end)
 
@@ -172,21 +187,28 @@ class MemoryTest {
         memory.load(emptyList(), FakeApps.DEFAULT)
         listOf("064 123 4567", "ana@example.com", "Your code 483920", "Chats").forEach { memory.acted(fixtures, it) }
         assertTrue(
-            memory.admitted(listOf(
-                NoteDraft("Kestrel fixtures", "tap \"064 123 4567\""),
-                NoteDraft("Kestrel fixtures", "tap \"ana@example.com\""),
-                NoteDraft("Kestrel fixtures", "tap \"Your code 483920\""),
-            )).isEmpty(),
+            memory.admitted(
+                listOf(
+                    NoteDraft("Kestrel fixtures", "tap \"064 123 4567\""),
+                    NoteDraft("Kestrel fixtures", "tap \"ana@example.com\""),
+                    NoteDraft("Kestrel fixtures", "tap \"Your code 483920\""),
+                ),
+            ).isEmpty(),
         )
         assertEquals(listOf("open \"Chats\""), memory.admitted(listOf(NoteDraft("Kestrel fixtures", "open \"Chats\""))).map { it.path })
 
         // A finish that cannot be checked (the screen is gone) proposes no route, even a good one.
-        val unverified = Harness(Screens.chats(), listOf(
-            call("tap", "Ana Petrović", null, null, "reason" to "open", "category" to "reading"),
-            call("say", null, null, null, "text" to "Almost done."),
-            call("finish", null, null, null, "summary" to "Opened.", "evidence" to listOf(mapOf("target" to mapOf("label" to "Hi"))),
-                "notes" to listOf(mapOf("app" to "Kestrel fixtures", "note" to "tap \"Ana Petrović\""))),
-        ))
+        val unverified = Harness(
+            Screens.chats(),
+            listOf(
+                call("tap", "Ana Petrović", null, null, "reason" to "open", "category" to "reading"),
+                call("say", null, null, null, "text" to "Almost done."),
+                call(
+                    "finish", null, null, null, "summary" to "Opened.", "evidence" to listOf(mapOf("target" to mapOf("label" to "Hi"))),
+                    "notes" to listOf(mapOf("app" to "Kestrel fixtures", "note" to "tap \"Ana Petrović\"")),
+                ),
+            ),
+        )
         unverified.screen.onTap("Ana Petrović", Screens.chat("Ana Petrović", "Hi"))
         unverified.owner.onSay = { unverified.screen.current = null }
         assertEquals(EndReason.UNVERIFIED, unverified.run("Open Ana's chat in Kestrel fixtures").end)
@@ -220,11 +242,14 @@ class MemoryTest {
 
     @Test
     fun factsThatTheRequestNamesGoIntoTheContextAndAliasesResolveFirst() = runTest {
-        val harness = Harness(Screens.chats(), listOf(
-            call("find_contact", null, null, null, "name" to "mom"),
-            call("navigate", null, null, null, "app" to "waze", "to" to "home"),
-            call("fail", null, null, null, "reason" to "Stop."),
-        ))
+        val harness = Harness(
+            Screens.chats(),
+            listOf(
+                call("find_contact", null, null, null, "name" to "mom"),
+                call("navigate", null, null, null, "app" to "waze", "to" to "home"),
+                call("fail", null, null, null, "reason" to "Stop."),
+            ),
+        )
         harness.guidance.memory = listOf(
             memory(
                 "memory/owner.md",
@@ -252,11 +277,16 @@ class MemoryTest {
 
     @Test
     fun aStepThatAPauseWithdrewActedOnNothingSoItsLabelNeverGoesIntoARoute() = runTest {
-        val harness = Harness(Screens.chats(), listOf(
-            call("tap", "Ana Petrović", null, null, "reason" to "open the chat", "category" to "reading"),
-            call("finish", null, null, null, "summary" to "Done.", "evidence" to listOf(mapOf("target" to mapOf("label" to "Chats"))),
-                "notes" to listOf(mapOf("app" to "Kestrel fixtures", "note" to "tap \"Ana Petrović\""))),
-        ))
+        val harness = Harness(
+            Screens.chats(),
+            listOf(
+                call("tap", "Ana Petrović", null, null, "reason" to "open the chat", "category" to "reading"),
+                call(
+                    "finish", null, null, null, "summary" to "Done.", "evidence" to listOf(mapOf("target" to mapOf("label" to "Chats"))),
+                    "notes" to listOf(mapOf("app" to "Kestrel fixtures", "note" to "tap \"Ana Petrović\"")),
+                ),
+            ),
+        )
         harness.owner.gates += listOf(Gate.GO, Gate.RESUMED)
 
         assertEquals(EndReason.FINISHED, harness.run("Open the chats in Kestrel fixtures").end)
@@ -270,10 +300,13 @@ class MemoryTest {
         val finished = noteTask("tap \"Ana Petrović\"")
         assertEquals(EndReason.FINISHED, finished.runWith(finished.memory, "Open Ana's chat in Kestrel fixtures", BrokenLearning(finished.guidance)).end)
 
-        val found = Harness(Screens.chats(), listOf(
-            call("find_contact", null, null, null, "name" to "mom"),
-            call("fail", null, null, null, "reason" to "Stop."),
-        ))
+        val found = Harness(
+            Screens.chats(),
+            listOf(
+                call("find_contact", null, null, null, "name" to "mom"),
+                call("fail", null, null, null, "reason" to "Stop."),
+            ),
+        )
         found.data.answer("find_contact", DataResult.Ok(listOf(DataLine("contact 1", listOf(DataField("name", "Mama"))))))
         assertEquals(EndReason.FAILED_BY_MODEL, found.runWith(BrokenMemory(found.memory), "Find mom").end)
         assertTrue(found.lastRequestText().contains("Mama"))
@@ -292,11 +325,16 @@ class MemoryTest {
         assertEquals(List(2) { "guidance: java.lang.IllegalStateException" }, unread.log.texts(TaskLog.Kind.ERROR))
 
         // A store that cannot count: no offer after a finish.
-        val counted = Harness(Screens.chats(), listOf(
-            call("tap", "Ana Petrović", null, null, "reason" to "open the chat", "category" to "reading"),
-            call("finish", null, null, null, "summary" to "Opened.", "evidence" to listOf(mapOf("target" to mapOf("label" to "Hi"))),
-                "signature" to "messaging.open.fixtures"),
-        )).apply { screen.onTap("Ana Petrović", Screens.chat("Ana Petrović", "Hi")) }
+        val counted = Harness(
+            Screens.chats(),
+            listOf(
+                call("tap", "Ana Petrović", null, null, "reason" to "open the chat", "category" to "reading"),
+                call(
+                    "finish", null, null, null, "summary" to "Opened.", "evidence" to listOf(mapOf("target" to mapOf("label" to "Hi"))),
+                    "signature" to "messaging.open.fixtures",
+                ),
+            ),
+        ).apply { screen.onTap("Ana Petrović", Screens.chat("Ana Petrović", "Hi")) }
         val countedReport = counted.runWith(UnreadableMemory(counted.memory), "Open Ana's chat")
         assertEquals(EndReason.FINISHED, countedReport.end)
         assertFalse(countedReport.offerRoutine)
@@ -324,11 +362,14 @@ class MemoryTest {
     // text enters only when its scope applies.
     @Test
     fun aScopedMemoryFileEntersWithItsScopeAndItsAliasesAlwaysResolve() = runTest {
-        val harness = Harness(Screens.chats(), listOf(
-            call("find_contact", null, null, null, "name" to "Ana"),
-            call("find_contact", null, null, null, "name" to "Vera"),
-            call("fail", null, null, null, "reason" to "Stop."),
-        ))
+        val harness = Harness(
+            Screens.chats(),
+            listOf(
+                call("find_contact", null, null, null, "name" to "Ana"),
+                call("find_contact", null, null, null, "name" to "Vera"),
+                call("fail", null, null, null, "reason" to "Stop."),
+            ),
+        )
         harness.guidance.memory = listOf(
             memory("memory/telegram.md", MemoryEntry.Alias("Ana", "contact Ana Petrović"), applies = Applies.Scoped(listOf(GuidanceScope.App(Screens.MESSENGER)))),
             memory(
@@ -351,10 +392,13 @@ class MemoryTest {
     // memory recalls, never by the line of the files that skill loads; and skill loads no file by its name.
     @Test
     fun aScopedMemoryFileLeftOutIsNamedForMemoryAndSkillLoadsNoFileOfItsName() = runTest {
-        val harness = Harness(Screens.chats(), listOf(
-            call("skill", null, null, null, "name" to "telegram"),
-            call("fail", null, null, null, "reason" to "Stop."),
-        ))
+        val harness = Harness(
+            Screens.chats(),
+            listOf(
+                call("skill", null, null, null, "name" to "telegram"),
+                call("fail", null, null, null, "reason" to "Stop."),
+            ),
+        )
         val scoped = Applies.Scoped(listOf(GuidanceScope.App(Screens.MESSENGER)))
         val big = "word ".repeat(GuidanceBudgets.DEFAULT.scoped + GuidanceBudgets.DEFAULT.point).trim()
         harness.guidance.memory = listOf(memory("memory/telegram.md", MemoryEntry.Note(big), applies = scoped))
@@ -379,13 +423,18 @@ class MemoryTest {
         // One learning for both executions, as the store's is, which would make the second one's route a suggestion.
         val learning = FakeLearning().apply { suggestions = listOf(ref) }
         repeat(2) {
-            val harness = Harness(Screens.chats(), learning = learning, replies = listOf(
-                call("tap", "Ana Petrović", null, null, "reason" to "open the chat", "category" to "reading"),
-                call("type_text", "Type a message…", null, null, "text" to "[OTP_1]", "reason" to "type the code", "category" to "typing_screen_text"),
-                call("finish", null, null, null, "summary" to "Opened.",
-                    "evidence" to listOf(mapOf("target" to mapOf("label" to "Hi"))),
-                    "notes" to listOf(mapOf("app" to "Kestrel fixtures", "note" to "tap \"Ana Petrović\""))),
-            )).apply { screen.onTap("Ana Petrović", Screens.chat("Ana Petrović", "Hi", "Your verification code: 483920")) }
+            val harness = Harness(
+                Screens.chats(), learning = learning,
+                replies = listOf(
+                    call("tap", "Ana Petrović", null, null, "reason" to "open the chat", "category" to "reading"),
+                    call("type_text", "Type a message…", null, null, "text" to "[OTP_1]", "reason" to "type the code", "category" to "typing_screen_text"),
+                    call(
+                        "finish", null, null, null, "summary" to "Opened.",
+                        "evidence" to listOf(mapOf("target" to mapOf("label" to "Hi"))),
+                        "notes" to listOf(mapOf("app" to "Kestrel fixtures", "note" to "tap \"Ana Petrović\"")),
+                    ),
+                ),
+            ).apply { screen.onTap("Ana Petrović", Screens.chat("Ana Petrović", "Hi", "Your verification code: 483920")) }
             // Typing a vault value asks the owner first (D13).
             harness.owner.confirms += ConfirmEnd.YES
             var typedWhenMarked = -1
@@ -453,10 +502,13 @@ class MemoryTest {
     // Spec 22.6.2: skill loads instructions only; a memory file is no skill's text, though its notes are in the standing block.
     @Test
     fun skillNeverLoadsAMemoryFile() = runTest {
-        val harness = Harness(Screens.chats(), listOf(
-            call("skill", null, null, null, "name" to "owner"),
-            call("fail", null, null, null, "reason" to "Stop."),
-        ))
+        val harness = Harness(
+            Screens.chats(),
+            listOf(
+                call("skill", null, null, null, "name" to "owner"),
+                call("fail", null, null, null, "reason" to "Stop."),
+            ),
+        )
         harness.guidance.memory = listOf(memory("memory/owner.md", MemoryEntry.Note("I prefer Waze.")))
 
         harness.run("Turn on dark mode")
@@ -470,13 +522,18 @@ class MemoryTest {
     // goal's store that fails logs the failure by its class and never ends the task; the run still learns no route.
     @Test
     fun aGoalStoreThatFailsToMarkATypedVaultValueDoesNotEndTheTask() = runTest {
-        val harness = Harness(Screens.chats(), listOf(
-            call("tap", "Ana Petrović", null, null, "reason" to "open the chat", "category" to "reading"),
-            call("type_text", "Type a message…", null, null, "text" to "[OTP_1]", "reason" to "type the code", "category" to "typing_screen_text"),
-            call("finish", null, null, null, "summary" to "Opened.",
-                "evidence" to listOf(mapOf("target" to mapOf("label" to "Hi"))),
-                "notes" to listOf(mapOf("app" to "Kestrel fixtures", "note" to "tap \"Ana Petrović\""))),
-        )).apply { screen.onTap("Ana Petrović", Screens.chat("Ana Petrović", "Hi", "Your verification code: 483920")) }
+        val harness = Harness(
+            Screens.chats(),
+            listOf(
+                call("tap", "Ana Petrović", null, null, "reason" to "open the chat", "category" to "reading"),
+                call("type_text", "Type a message…", null, null, "text" to "[OTP_1]", "reason" to "type the code", "category" to "typing_screen_text"),
+                call(
+                    "finish", null, null, null, "summary" to "Opened.",
+                    "evidence" to listOf(mapOf("target" to mapOf("label" to "Hi"))),
+                    "notes" to listOf(mapOf("app" to "Kestrel fixtures", "note" to "tap \"Ana Petrović\"")),
+                ),
+            ),
+        ).apply { screen.onTap("Ana Petrović", Screens.chat("Ana Petrović", "Hi", "Your verification code: 483920")) }
         harness.owner.confirms += ConfirmEnd.YES
         harness.goal.onTraced = { entry -> if (entry == TraceEntry.SecretTyped) throw IOException("the goal's store is full") }
 

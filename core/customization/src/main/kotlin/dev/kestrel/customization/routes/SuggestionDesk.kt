@@ -191,15 +191,20 @@ class SuggestionDesk(private val store: CustomizationStore) : Learning {
     private fun live(read: Decoded) = suggestions(read).filter { it.created + LIFETIME_MILLIS >= read.now }
 
     private fun keepProposals(write: StoreWrite, proposals: List<RowCodec.RouteProposal>) {
-        if (proposals.isEmpty()) write.tables.deleteUsage(UsageIds.ROUTE_PROPOSALS)
-        else write.tables.putUsage(UsageRow(UsageIds.ROUTE_PROPOSALS, RowCodec.proposalsPayload(RowCodec.RouteProposals(proposals))))
+        if (proposals.isEmpty()) {
+            write.tables.deleteUsage(UsageIds.ROUTE_PROPOSALS)
+        } else {
+            write.tables.putUsage(UsageRow(UsageIds.ROUTE_PROPOSALS, RowCodec.proposalsPayload(RowCodec.RouteProposals(proposals))))
+        }
     }
 
     private fun keepSuggestions(write: StoreWrite, suggestions: List<RowCodec.Suggestion>) {
-        if (suggestions.isEmpty()) write.tables.deleteUsage(UsageIds.SUGGESTIONS)
-        else write.tables.putUsage(UsageRow(UsageIds.SUGGESTIONS, RowCodec.suggestionsPayload(RowCodec.Suggestions(suggestions))))
+        if (suggestions.isEmpty()) {
+            write.tables.deleteUsage(UsageIds.SUGGESTIONS)
+        } else {
+            write.tables.putUsage(UsageRow(UsageIds.SUGGESTIONS, RowCodec.suggestionsPayload(RowCodec.Suggestions(suggestions))))
+        }
     }
-
 
     override fun toString(): String = "SuggestionDesk"
 

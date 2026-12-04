@@ -2,9 +2,9 @@ package dev.kestrel.conversation.goal
 
 import dev.kestrel.agent.AgentPorts
 import dev.kestrel.agent.EndReason
-import dev.kestrel.agent.TaskCancellation
-import dev.kestrel.agent.Ledger
 import dev.kestrel.agent.Interruption
+import dev.kestrel.agent.Ledger
+import dev.kestrel.agent.TaskCancellation
 import dev.kestrel.agent.TaskReport
 import dev.kestrel.agent.goal.Checklist
 import dev.kestrel.agent.goal.ChecklistItem
@@ -201,15 +201,19 @@ class GoalRunnerTest {
         guidance = environment.guidance
         listener.channel = channel
         val goal = RunningGoal(1, 1, emptyMap(), emptyList(), listener)
-        val round = if (!stopped) environment else Changed(environment) { ready ->
-            ready.with(
-                log = object : TaskLog {
-                    override suspend fun write(kind: TaskLog.Kind, text: String) {
-                        environment.log.write(kind, text)
-                        if (kind == TaskLog.Kind.END) goal.cancel(EndReason.CANCELLED)
-                    }
-                },
-            )
+        val round = if (!stopped) {
+            environment
+        } else {
+            Changed(environment) { ready ->
+                ready.with(
+                    log = object : TaskLog {
+                        override suspend fun write(kind: TaskLog.Kind, text: String) {
+                            environment.log.write(kind, text)
+                            if (kind == TaskLog.Kind.END) goal.cancel(EndReason.CANCELLED)
+                        }
+                    },
+                )
+            }
         }
 
         runner(round).run(this, goal, plan(record()), owner)
@@ -312,13 +316,15 @@ class GoalRunnerTest {
         assertEquals(listOf(environment.pin), environment.ended)
     }
 
-    private fun ChatRequest.text(): String = (listOf(context.orEmpty()) + messages.mapNotNull { message ->
-        when (message) {
-            is ChatMessage.ToolResult -> message.text
-            is ChatMessage.User -> message.parts.filterIsInstance<Part.Text>().joinToString("\n") { it.text }
-            is ChatMessage.Assistant -> null
+    private fun ChatRequest.text(): String = (
+        listOf(context.orEmpty()) + messages.mapNotNull { message ->
+            when (message) {
+                is ChatMessage.ToolResult -> message.text
+                is ChatMessage.User -> message.parts.filterIsInstance<Part.Text>().joinToString("\n") { it.text }
+                is ChatMessage.Assistant -> null
+            }
         }
-    }).joinToString("\n")
+        ).joinToString("\n")
 
     @Test
     fun aRoundRunsWithTheConversationsTestModeAndTracesItsRecord() = runTest {

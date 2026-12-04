@@ -11,8 +11,8 @@ import dev.kestrel.app.orchestrator.Mode
 import dev.kestrel.app.orchestrator.OfferBar
 import dev.kestrel.app.orchestrator.OfferNote
 import dev.kestrel.app.orchestrator.Request
-import dev.kestrel.app.orchestrator.WakeUpMode
 import dev.kestrel.app.orchestrator.VoiceView
+import dev.kestrel.app.orchestrator.WakeUpMode
 import dev.kestrel.app.orchestrator.Work
 import dev.kestrel.commands.Command
 import dev.kestrel.commands.CommandResult
@@ -1466,6 +1466,7 @@ class ListeningTest {
         assertEquals(ListeningTexts.CANNOT_OPEN_SETTINGS, shown.last())
         assertEquals(Mode.LISTENING, listening.state.value.mode)
     }
+
     // Fix-7d-n1 review, nit 1: the failure's text takes the bar through the Rules, so it ends a follow-up window that
     // opened while the settings started, as every other text does.
     @Test

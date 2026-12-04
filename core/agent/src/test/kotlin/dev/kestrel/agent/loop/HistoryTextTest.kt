@@ -75,6 +75,7 @@ class HistoryTextTest {
         assertTrue(data, data.endsWith("…\""))
         assertEquals(1, HistoryText.of(HistoryResult(listOf(match)), zone, Quoting.OFF).text.text.lines().count { it.startsWith("  The owner said: ") })
     }
+
     // Design 9.4 of sub-project 7: the port gives the best match first, the newer on a tie, and the result keeps its order.
     @Test
     fun theMatchesKeepThePortsOrderBestMatchFirst() {

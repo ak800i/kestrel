@@ -88,7 +88,7 @@ object PhoneNumbers {
     // a thousands comma comes before.
     private fun amount(text: String, range: IntRange, value: String): Boolean =
         THOUSANDS.matches(value) || DECIMAL.matches(value) || COMMA_AFTER.matchesAt(text, range.last + 1) ||
-            range.first >= 2 && text[range.first - 1] == ',' && text[range.first - 2].isDigit()
+            (range.first >= 2 && text[range.first - 1] == ',' && text[range.first - 2].isDigit())
 
     /**
      * A number as Android's call path reads it (spec 8.7), in ASCII only: digits, a leading "+", "*" and "#", and a pause
@@ -154,7 +154,7 @@ object PhoneNumbers {
 
     // A separator in a number: a space, a dash ([Normalizer.isDash]), or one of ". / ( )".
     private fun isSeparator(point: Int): Boolean =
-        point <= 0xFFFF && (Normalizer.isSpace(point.toChar()) || point.toChar() in SEPARATORS) || Normalizer.isDash(point)
+        (point <= 0xFFFF && (Normalizer.isSpace(point.toChar()) || point.toChar() in SEPARATORS)) || Normalizer.isDash(point)
 
     /** The number that the phone app dials first: [digits] before a pause or a wait. */
     fun mainNumber(digits: String): String = digits.substringBefore(',').substringBefore(';')

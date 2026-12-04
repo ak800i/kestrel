@@ -14,9 +14,9 @@ import android.os.IBinder
 import android.os.Looper
 import dev.kestrel.app.KestrelApplication
 import dev.kestrel.app.KestrelNotification
-import dev.kestrel.app.conversation.screen.ConversationActivity
 import dev.kestrel.app.NotificationGroups
 import dev.kestrel.app.R
+import dev.kestrel.app.conversation.screen.ConversationActivity
 import dev.kestrel.app.orchestrator.Event
 import dev.kestrel.app.orchestrator.Mode
 import dev.kestrel.app.phone.PhoneWatch

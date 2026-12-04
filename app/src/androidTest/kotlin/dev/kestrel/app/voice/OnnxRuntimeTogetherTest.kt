@@ -5,8 +5,8 @@ import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
 import ai.onnxruntime.TensorInfo
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import dev.kestrel.app.voice.VoiceTests.graph
 import dev.kestrel.app.voice.VoiceTests.frames
+import dev.kestrel.app.voice.VoiceTests.graph
 import dev.kestrel.app.voice.VoiceTests.silence
 import dev.kestrel.app.voice.VoiceTests.speech
 import dev.kestrel.voice.SherpaOnnx

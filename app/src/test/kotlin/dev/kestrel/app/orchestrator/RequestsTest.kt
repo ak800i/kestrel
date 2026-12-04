@@ -306,7 +306,6 @@ class RequestsTest {
         assertEquals(Request.Other("Continue"), Requests.read("Continue", spotted = false))
     }
 
-
     @Test
     fun kestrelsOwnRequestsForTheHistoryAndTheMemory() {
         for (text in listOf("Kestrel, delete history", "Kestrel, delete the history.", "Kestrel, delete my history", "Kestrel, clear history")) {

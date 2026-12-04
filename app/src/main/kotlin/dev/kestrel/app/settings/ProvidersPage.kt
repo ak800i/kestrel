@@ -72,11 +72,11 @@ import dev.kestrel.providers.profiles.ProfileModel
 import dev.kestrel.providers.profiles.ProvidersSetting
 import dev.kestrel.providers.signin.CheckMethod
 import dev.kestrel.providers.signin.Entries
+import dev.kestrel.providers.signin.GitHubDeviceFlow
 import dev.kestrel.providers.signin.SignInFailed
 import dev.kestrel.providers.signin.SignInFailure
 import dev.kestrel.providers.signin.SignInKind
 import dev.kestrel.providers.signin.SignInRegistry
-import dev.kestrel.providers.signin.GitHubDeviceFlow
 import dev.kestrel.providers.signin.SignInResult
 import dev.kestrel.providers.styles.VertexUrls
 import kotlinx.coroutines.CancellationException

@@ -5,7 +5,6 @@ import android.security.keystore.KeyInfo
 import android.security.keystore.KeyProperties
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import dev.kestrel.privacy.crypto.KeystoreKeys
 import dev.kestrel.privacy.conversations.ConversationChange
 import dev.kestrel.privacy.conversations.ConversationHeader
 import dev.kestrel.privacy.conversations.IndexUpdate
@@ -14,12 +13,13 @@ import dev.kestrel.privacy.conversations.PlainTurnEvent
 import dev.kestrel.privacy.conversations.StoredConversation
 import dev.kestrel.privacy.conversations.StoredShard
 import dev.kestrel.privacy.conversations.StoredTurnDetails
+import dev.kestrel.privacy.crypto.KeyErasure
+import dev.kestrel.privacy.crypto.KeystoreKeys
 import dev.kestrel.privacy.customizations.PlainItem
 import dev.kestrel.privacy.customizations.PlainUsage
-import dev.kestrel.privacy.crypto.KeyErasure
 import dev.kestrel.privacy.db.ConversationRow
-import dev.kestrel.privacy.db.IndexRowUpdate
 import dev.kestrel.privacy.db.CredentialRow
+import dev.kestrel.privacy.db.IndexRowUpdate
 import dev.kestrel.privacy.db.KestrelDatabase
 import dev.kestrel.privacy.logs.ActivityEvent
 import dev.kestrel.privacy.logs.ActivityKind

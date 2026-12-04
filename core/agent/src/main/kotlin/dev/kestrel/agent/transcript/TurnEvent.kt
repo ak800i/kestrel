@@ -173,7 +173,7 @@ sealed interface TurnEvent {
         @Transient val image: Part.Image? = null,
     ) : TurnEvent {
         override fun equals(other: Any?): Boolean =
-            this === other || other is ResultSent && stored() == other.stored()
+            this === other || (other is ResultSent && stored() == other.stored())
 
         override fun hashCode(): Int = stored().hashCode()
 
@@ -433,9 +433,11 @@ enum class CallStatus(val wire: String) {
             EndReason.FINISHED, EndReason.FAILED_BY_MODEL, EndReason.UNVERIFIED -> DONE
             EndReason.TEST_MODE, EndReason.AGENT_FREE -> REFUSED
             EndReason.CANCELLED, EndReason.INTERRUPTED, EndReason.DECLINED, EndReason.PAUSED_TOO_LONG,
-            EndReason.STOPPED_AT_LIMIT, EndReason.PAUSED_AT_LIMIT, EndReason.HAND_OVER_EXPIRED -> CANCELLED
+            EndReason.STOPPED_AT_LIMIT, EndReason.PAUSED_AT_LIMIT, EndReason.HAND_OVER_EXPIRED,
+            -> CANCELLED
             EndReason.STUCK, EndReason.INVALID_CALLS, EndReason.PROVIDER, EndReason.NO_PROFILE, EndReason.NO_SCREEN,
-            EndReason.CONTEXT_TOO_SMALL, EndReason.MODEL_UNUSABLE, EndReason.KESTREL_ERROR, null -> FAILED
+            EndReason.CONTEXT_TOO_SMALL, EndReason.MODEL_UNUSABLE, EndReason.KESTREL_ERROR, null,
+            -> FAILED
         }
     }
 }

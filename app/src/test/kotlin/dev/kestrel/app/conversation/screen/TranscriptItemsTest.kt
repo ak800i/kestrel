@@ -67,8 +67,13 @@ class TranscriptItemsTest {
     )
 
     private fun result(
-        request: Int?, step: Int, tool: String, status: CallStatus = CallStatus.DONE, words: String = "tapped \"Send\" (Button) → another screen.",
-        call: String = "call-$request-$step", runId: String = run,
+        request: Int?,
+        step: Int,
+        tool: String,
+        status: CallStatus = CallStatus.DONE,
+        words: String = "tapped \"Send\" (Button) → another screen.",
+        call: String = "call-$request-$step",
+        runId: String = run,
     ) = event(EventKind.RESULT_SENT, TurnSummary(request = request, step = step, call = call, tool = tool, status = status, text = "Result (step $step): $words", millis = 300), runId = runId)
 
     private fun ended(credits: Double, steps: Int, millis: Long, runId: String = run, end: EndReason = EndReason.FINISHED) = event(

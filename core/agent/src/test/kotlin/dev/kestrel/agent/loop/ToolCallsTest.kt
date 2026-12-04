@@ -37,11 +37,15 @@ import org.junit.Test
 
 class ToolCallsTest {
     private val vault = Vault()
-    private val table = ObservationTable(listOf(TableEntry(
-        number = 1, key = "k1", label = "Send", shownLabel = "\"Send\"", viewLabel = "Send", className = "android.widget.Button",
-        packageName = "com.viber.voip", windowId = 1, bounds = IntRect(900, 2100, 1040, 2220), editable = false,
-        password = false, checkable = false, checked = false, scrollable = false, scrollAxis = null, ocr = false,
-    )))
+    private val table = ObservationTable(
+        listOf(
+            TableEntry(
+                number = 1, key = "k1", label = "Send", shownLabel = "\"Send\"", viewLabel = "Send", className = "android.widget.Button",
+                packageName = "com.viber.voip", windowId = 1, bounds = IntRect(900, 2100, 1040, 2220), editable = false,
+                password = false, checkable = false, checked = false, scrollable = false, scrollAxis = null, ocr = false,
+            ),
+        ),
+    )
 
     private fun tap(target: Int) = buildJsonObject {
         put("target", target)

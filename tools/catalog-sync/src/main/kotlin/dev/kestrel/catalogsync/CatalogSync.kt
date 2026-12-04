@@ -1,5 +1,6 @@
 package dev.kestrel.catalogsync
 
+import dev.kestrel.providers.catalog.AuthChoice
 import dev.kestrel.providers.catalog.CatalogFile
 import dev.kestrel.providers.catalog.CatalogLoader
 import dev.kestrel.providers.catalog.CompatFlags
@@ -9,7 +10,6 @@ import dev.kestrel.providers.catalog.ModelEntry
 import dev.kestrel.providers.catalog.ModelStatus
 import dev.kestrel.providers.catalog.ProviderEntry
 import dev.kestrel.providers.catalog.Skipped
-import dev.kestrel.providers.catalog.AuthChoice
 import dev.kestrel.providers.chat.RequestStyle
 import dev.kestrel.providers.cost.Price
 import dev.kestrel.providers.cost.PriceTier

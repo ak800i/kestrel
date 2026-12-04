@@ -296,13 +296,15 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         safety = OwnerWords.seeded(task, names, memory.usedValues)
         observation = observe(first, last = null, targetKey = null)
         // A resumed goal replays no routine: it continues from its checklist (design 7.6 of sub-project 7).
-        if (task.resume == null) RoutineMatcher.match(task.text, recalled(emptyList()) { ports.memory.routines() }, memory.aliasKeys, task.knownNames)?.let { match ->
-            log(TaskLog.Kind.START, "routine matched")
-            events.started(RunKind.ROUTINE, RunCause.COMMAND, ports.model.model, routine = redactor.redact(match.routine.name))
-            routineNote = RoutineReplayer(this).replay(match)
-                ?: throw Ended(EndReason.FINISHED, summary = "I ran the routine '${match.routine.name}'.")
-            events.handedToAgent()
-            observation = observe(fresh(), last = null, targetKey = null)
+        if (task.resume == null) {
+            RoutineMatcher.match(task.text, recalled(emptyList()) { ports.memory.routines() }, memory.aliasKeys, task.knownNames)?.let { match ->
+                log(TaskLog.Kind.START, "routine matched")
+                events.started(RunKind.ROUTINE, RunCause.COMMAND, ports.model.model, routine = redactor.redact(match.routine.name))
+                routineNote = RoutineReplayer(this).replay(match)
+                    ?: throw Ended(EndReason.FINISHED, summary = "I ran the routine '${match.routine.name}'.")
+                events.handedToAgent()
+                observation = observe(fresh(), last = null, targetKey = null)
+            }
         }
         ports.model.model.lightweight.unusable?.let { throw Ended(EndReason.MODEL_UNUSABLE, it) }
         gating = true
@@ -441,17 +443,19 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         )
         val sentLine = listOfNotNull(line, arrival?.text?.text).joinToString("\n")
         val failed = done.failed
-        conversation.add(Step(
-            number = replies,
-            reply = message,
-            results = listOf(ResultText(reply.callId, reply.name, Redacted.kestrel(line), failed)) + reply.notRun,
-            observedCall = if (next != null || data != null) reply.callId else null,
-            observation = next,
-            data = data,
-            summary = Redacted.kestrel(done.summary ?: result.summary()),
-            screenshot = done.screenshot,
-            guidance = arrival?.text,
-        ))
+        conversation.add(
+            Step(
+                number = replies,
+                reply = message,
+                results = listOf(ResultText(reply.callId, reply.name, Redacted.kestrel(line), failed)) + reply.notRun,
+                observedCall = if (next != null || data != null) reply.callId else null,
+                observation = next,
+                data = data,
+                summary = Redacted.kestrel(done.summary ?: result.summary()),
+                screenshot = done.screenshot,
+                guidance = arrival?.text,
+            ),
+        )
         pendingPrompt = listOfNotNull(sentLine, next?.text, data?.text).joinToString("\n")
         events.resultSent(done.status(), sentLine, next?.text ?: data?.text, done.screenshot, ports.clock.elapsedMillis() - started)
         arrival?.let { arrived(it, step = replies) }
@@ -564,7 +568,8 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
 
     internal suspend fun execute(call: AgentCall): Done = when (call) {
         is AgentCall.Tap, is AgentCall.LongPress, is AgentCall.TypeText, is AgentCall.Scroll, is AgentCall.Swipe, is AgentCall.SetSlider,
-        is AgentCall.Back, is AgentCall.Home -> screenSteps.element(call)
+        is AgentCall.Back, is AgentCall.Home,
+        -> screenSteps.element(call)
         is AgentCall.OpenApp -> screenSteps.openApp(call)
         is AgentCall.OpenUrl, is AgentCall.OpenDeepLink -> screenSteps.openLink(call)
         is AgentCall.OpenSettings -> screenSteps.openSettings(call)
@@ -925,8 +930,11 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
 
     /** The task's steps for "Kestrel, save that as <name>", or null when it typed a vault value or did nothing (D23). */
     private fun recording(signature: String?): Recording? =
-        if (typedSecret || recorded.isEmpty()) null
-        else Recording(request.text, recorded.toList(), signature, ports.clock.elapsedMillis())
+        if (typedSecret || recorded.isEmpty()) {
+            null
+        } else {
+            Recording(request.text, recorded.toList(), signature, ports.clock.elapsedMillis())
+        }
 
     /** Model text that Kestrel speaks (D24): placeholders as their kind's words, at most 600 characters. */
     fun spoken(text: String): String = vault.spoken(text).let { if (it.length > SPOKEN_LIMIT) it.take(SPOKEN_LIMIT - 1) + "…" else it }

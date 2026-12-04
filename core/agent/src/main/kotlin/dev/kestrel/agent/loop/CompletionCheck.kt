@@ -92,7 +92,7 @@ internal object CompletionCheck {
         val title = front?.let { ScreenTitle.of(fresh, it, appLabel, withRule3 = false) }
         for (send in sends) {
             val shown = if (send.share || send.content.isNullOrBlank()) {
-                title != null && send.recipients.any { Normalizer.normalize(it) == Normalizer.normalize(title) } && (media || !send.share && cited.isNotEmpty())
+                title != null && send.recipients.any { Normalizer.normalize(it) == Normalizer.normalize(title) } && (media || (!send.share && cited.isNotEmpty()))
             } else {
                 val content = Normalizer.normalize(send.content)
                 shown.any { holdsSent(fresh, it, content, hide) }

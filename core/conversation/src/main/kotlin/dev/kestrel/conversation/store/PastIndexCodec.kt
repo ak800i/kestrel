@@ -174,7 +174,7 @@ object PastIndexCodec {
             val buffer = ByteArray(BUFFER_BYTES)
             while (!inflater.finished()) {
                 val inflatedBytes = inflater.inflate(buffer)
-                require(inflatedBytes > 0 || !inflater.needsInput() && !inflater.needsDictionary()) { "The index is cut short" }
+                require(inflatedBytes > 0 || (!inflater.needsInput() && !inflater.needsDictionary())) { "The index is cut short" }
                 require(inflatedBytes <= MAX_PLAIN_BYTES - plain.size()) { "The index inflates past its bound" }
                 plain.write(buffer, 0, inflatedBytes)
             }

@@ -405,12 +405,16 @@ class CustomizationsModelTest {
     // could not be erased is noted in the activity log, as "Delete history" notes it (design 9.7 of sub-project 7).
     @Test
     fun deleteAllDeletesTheWaitingSharesAndNotesAKeptKey() = runTest {
-        val keeping = CustomizationStore(CustomizationContext.Owner, object : CustomizationRows by rows {
-            override suspend fun deleteAll(old: (LegacyMemory) -> Unit): Boolean {
-                rows.deleteAll(old)
-                return false
-            }
-        }, { now }, { "id${++ids}" })
+        val keeping = CustomizationStore(
+            CustomizationContext.Owner,
+            object : CustomizationRows by rows {
+                override suspend fun deleteAll(old: (LegacyMemory) -> Unit): Boolean {
+                    rows.deleteAll(old)
+                    return false
+                }
+            },
+            { now }, { "id${++ids}" },
+        )
         val model = CustomizationsModel(keeping, SuggestionDesk(keeping), shares, log, folder)
         val plain = saved(TRAVEL, A)
         val waiting = shares.write(ZipExport.plan(listOf(store.approvedFile(plain.item)!!)), "travel")
@@ -449,9 +453,13 @@ class CustomizationsModelTest {
     // Every failure that the screen meets is logged by its classes and said, never lost.
     @Test
     fun aFailureIsLoggedAndSaid() = runTest {
-        val failing = CustomizationStore(CustomizationContext.Owner, object : CustomizationRows by rows {
-            override suspend fun <T> read(block: (CustomizationTables) -> T): T = throw IllegalStateException("store")
-        }, { now }, { "id${++ids}" })
+        val failing = CustomizationStore(
+            CustomizationContext.Owner,
+            object : CustomizationRows by rows {
+                override suspend fun <T> read(block: (CustomizationTables) -> T): T = throw IllegalStateException("store")
+            },
+            { now }, { "id${++ids}" },
+        )
         val model = CustomizationsModel(failing, SuggestionDesk(failing), shares, log, folder)
 
         model.guarded { refresh() }

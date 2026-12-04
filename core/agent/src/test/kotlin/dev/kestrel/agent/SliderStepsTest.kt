@@ -1,11 +1,11 @@
 package dev.kestrel.agent
 
-import dev.kestrel.agent.port.ScreenAction
 import dev.kestrel.agent.port.ConfirmEnd
-import dev.kestrel.providers.profiles.ModelRole
+import dev.kestrel.agent.port.ScreenAction
 import dev.kestrel.agent.testing.ScreenBuilder
 import dev.kestrel.agent.testing.ScriptedModel
 import dev.kestrel.agent.testing.ScriptedModel.Companion.call
+import dev.kestrel.providers.profiles.ModelRole
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.assertEquals
@@ -76,10 +76,13 @@ class SliderStepsTest {
 
     @Test
     fun aConfirmedSliderInTheCategoryDeletingDeletesNothingInTheReport() = runTest {
-        val harness = Harness(page, listOf(
-            call("set_slider", "Display brightness", null, null, "percent" to 30, "reason" to "r", "category" to "deleting"),
-            finish(),
-        ))
+        val harness = Harness(
+            page,
+            listOf(
+                call("set_slider", "Display brightness", null, null, "percent" to 30, "reason" to "r", "category" to "deleting"),
+                finish(),
+            ),
+        )
         harness.owner.confirms += ConfirmEnd.YES
 
         val report = harness.run("set the brightness to 30 percent")

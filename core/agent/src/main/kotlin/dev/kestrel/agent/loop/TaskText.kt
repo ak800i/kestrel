@@ -45,7 +45,6 @@ internal class RunContext private constructor(val parts: List<InputPart>, val te
 internal object TaskText {
     const val TEST_MODE_NOTE = "Test mode is on: Kestrel sends only to the owner's own chats, and it never calls anyone."
 
-
     /**
      * The context of [task] (spec 22.5.1): the [standing] block first, the same for every command, so that the providers'
      * caches keep it beside the system prompt; then the test-mode note when [testMode] is on, the records block as it came
@@ -104,8 +103,11 @@ internal object TaskText {
 
     // Kestrel's notes of what it did, each quoted whole, because a cut note could name fewer recipients than it reached.
     private fun doneLine(done: List<String>, quoting: Quoting): String =
-        if (done.isEmpty()) "What Kestrel did so far: nothing yet."
-        else "What Kestrel did so far, in its own notes: " + done.joinToString(" · ") { quoting.quoteWritten(it, null, WrittenBy.KESTREL) }
+        if (done.isEmpty()) {
+            "What Kestrel did so far: nothing yet."
+        } else {
+            "What Kestrel did so far, in its own notes: " + done.joinToString(" · ") { quoting.quoteWritten(it, null, WrittenBy.KESTREL) }
+        }
 
     // A checklist of more than 20 items names only its open items, at most 20, and counts its closed ones as a records
     // block does; they stay as they are and need no id from the model (design 7.2 and 8.3 of sub-project 7).

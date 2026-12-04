@@ -229,6 +229,7 @@ class AssistTest {
         // The settings that name the assistant's service, which Android changes with the role (design D2).
         val ASSISTANT_SETTINGS = listOf("assistant", "voice_interaction_service")
         val SESSION_WINDOW = Regex("""Window\{[0-9a-f]+ u\d+ VoiceInteractionSession\}""")
+
         // Android 13 prints "  ResumedActivity: ActivityRecord{…}", later versions "topResumedActivity=ActivityRecord{…}".
         val KESTREL_IN_FRONT = Regex("""(?:topResumedActivity=|\bResumedActivity: )ActivityRecord\{[^}]* dev\.kestrel/""")
         val SETTINGS_IN_FRONT =

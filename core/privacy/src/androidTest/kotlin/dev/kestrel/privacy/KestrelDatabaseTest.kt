@@ -254,7 +254,6 @@ class KestrelDatabaseTest {
         assertArrayEquals(byteArrayOf(2), dao.observe("volume").first()!!.payload)
     }
 
-
     @Test
     fun oldestAfterReturnsOneLogOldestFirstFromAPlace() = runBlocking {
         val dao = db.logDao()

@@ -78,10 +78,13 @@ class AgentToolsTest {
     @Test
     fun aMissingPermissionIsAskedOnceAndTheToolRunsAgain() = runTest {
         val photos = DataResult.Ok(listOf(DataLine("m1 · photo · 12:03", emptyList())))
-        val granted = Harness(Screens.chats(), listOf(
-            call("find_media", null, null, null, "day" to "yesterday", "kinds" to "photos"),
-            call("fail", null, null, null, "reason" to "Stop here."),
-        ))
+        val granted = Harness(
+            Screens.chats(),
+            listOf(
+                call("find_media", null, null, null, "day" to "yesterday", "kinds" to "photos"),
+                call("fail", null, null, null, "reason" to "Stop here."),
+            ),
+        )
         granted.data.answer("find_media", DataResult.NeedsPermission(listOf("android.permission.READ_MEDIA_IMAGES")), photos)
         granted.owner.permissionEnds += PermissionEnd.GRANTED
         granted.run("Find yesterday's photos")
@@ -89,10 +92,13 @@ class AgentToolsTest {
         assertEquals(listOf(listOf("android.permission.READ_MEDIA_IMAGES")), granted.owner.permissions)
         assertTrue(granted.lastRequestText().contains("m1 · photo · 12:03"))
 
-        val refused = Harness(Screens.chats(), listOf(
-            call("find_media", null, null, null, "day" to "yesterday", "kinds" to "photos"),
-            call("fail", null, null, null, "reason" to "Stop here."),
-        ))
+        val refused = Harness(
+            Screens.chats(),
+            listOf(
+                call("find_media", null, null, null, "day" to "yesterday", "kinds" to "photos"),
+                call("fail", null, null, null, "reason" to "Stop here."),
+            ),
+        )
         refused.data.answer("find_media", DataResult.NeedsPermission(listOf("android.permission.READ_MEDIA_IMAGES")))
         refused.run("Find yesterday's photos")
         assertEquals(listOf("find_media"), refused.data.calls)
@@ -291,13 +297,16 @@ class AgentToolsTest {
 
     @Test
     fun oneYesCoversTheChatAndTheAppsOwnSendOfOneShare() = runTest {
-        val harness = Harness(Screens.app("com.android.launcher3", "Home"), listOf(
-            call("find_media", null, null, null, "day" to "yesterday", "kinds" to "photos"),
-            call("share_media", null, null, null, "app" to "telegram", "items" to listOf("m1", "m2", "m3")),
-            call("tap", "John Smith", null, null, "reason" to "pick John", "category" to "reading"),
-            call("tap", "Send", null, null, "reason" to "send them", "category" to "sending"),
-            call("finish", null, null, null, "summary" to "Sent.", "evidence" to listOf(mapOf("target" to mapOf("label" to "3 photos")))),
-        ))
+        val harness = Harness(
+            Screens.app("com.android.launcher3", "Home"),
+            listOf(
+                call("find_media", null, null, null, "day" to "yesterday", "kinds" to "photos"),
+                call("share_media", null, null, null, "app" to "telegram", "items" to listOf("m1", "m2", "m3")),
+                call("tap", "John Smith", null, null, "reason" to "pick John", "category" to "reading"),
+                call("tap", "Send", null, null, "reason" to "send them", "category" to "sending"),
+                call("finish", null, null, null, "summary" to "Sent.", "evidence" to listOf(mapOf("target" to mapOf("label" to "3 photos")))),
+            ),
+        )
         harness.data.answer("find_media", photos("m1", "m2", "m3").copy(note = "Kestrel can see only the photos that you allowed."))
         harness.data.answer("share_media", DataResult.Opens(IntentSpec("android.intent.action.SEND_MULTIPLE", packageName = telegram), "Kestrel opened the share screen."))
         harness.data.onCall = { if (it == "share_media") harness.screen.current = picker() }
@@ -318,14 +327,17 @@ class AgentToolsTest {
 
     @Test
     fun aDoubtedTapOfAShareAsksAgainAndTheTapThatWorksIsReported() = runTest {
-        val harness = Harness(Screens.app("com.android.launcher3", "Home"), listOf(
-            call("find_media", null, null, null, "day" to "yesterday", "kinds" to "photos"),
-            call("share_media", null, null, null, "app" to "telegram", "items" to listOf("m1", "m2", "m3")),
-            call("tap", "John Smith", null, null, "reason" to "pick John", "category" to "reading"),
-            call("tap", "John Smith", null, null, "reason" to "pick John again", "category" to "reading"),
-            call("tap", "Send", null, null, "reason" to "send them", "category" to "sending"),
-            call("finish", null, null, null, "summary" to "Sent.", "evidence" to listOf(mapOf("target" to mapOf("label" to "3 photos")))),
-        ))
+        val harness = Harness(
+            Screens.app("com.android.launcher3", "Home"),
+            listOf(
+                call("find_media", null, null, null, "day" to "yesterday", "kinds" to "photos"),
+                call("share_media", null, null, null, "app" to "telegram", "items" to listOf("m1", "m2", "m3")),
+                call("tap", "John Smith", null, null, "reason" to "pick John", "category" to "reading"),
+                call("tap", "John Smith", null, null, "reason" to "pick John again", "category" to "reading"),
+                call("tap", "Send", null, null, "reason" to "send them", "category" to "sending"),
+                call("finish", null, null, null, "summary" to "Sent.", "evidence" to listOf(mapOf("target" to mapOf("label" to "3 photos")))),
+            ),
+        )
         harness.data.answer("find_media", photos("m1", "m2", "m3"))
         harness.data.answer("share_media", DataResult.Opens(IntentSpec("android.intent.action.SEND_MULTIPLE", packageName = telegram), "Kestrel opened the share screen."))
         harness.data.onCall = { if (it == "share_media") harness.screen.current = picker() }
@@ -350,14 +362,17 @@ class AgentToolsTest {
 
     @Test
     fun aDoubtedSendOfAShareThatWasCountedAsksAgainAndIsCountedOnce() = runTest {
-        val harness = Harness(Screens.app("com.android.launcher3", "Home"), listOf(
-            call("find_media", null, null, null, "day" to "yesterday", "kinds" to "photos"),
-            call("share_media", null, null, null, "app" to "telegram", "items" to listOf("m1", "m2", "m3")),
-            call("tap", "John Smith", null, null, "reason" to "pick John", "category" to "reading"),
-            call("tap", "Send", null, null, "reason" to "send them", "category" to "sending"),
-            call("tap", "Send", null, null, "reason" to "send them again", "category" to "sending"),
-            call("finish", null, null, null, "summary" to "Sent.", "evidence" to listOf(mapOf("target" to mapOf("label" to "3 photos")))),
-        ))
+        val harness = Harness(
+            Screens.app("com.android.launcher3", "Home"),
+            listOf(
+                call("find_media", null, null, null, "day" to "yesterday", "kinds" to "photos"),
+                call("share_media", null, null, null, "app" to "telegram", "items" to listOf("m1", "m2", "m3")),
+                call("tap", "John Smith", null, null, "reason" to "pick John", "category" to "reading"),
+                call("tap", "Send", null, null, "reason" to "send them", "category" to "sending"),
+                call("tap", "Send", null, null, "reason" to "send them again", "category" to "sending"),
+                call("finish", null, null, null, "summary" to "Sent.", "evidence" to listOf(mapOf("target" to mapOf("label" to "3 photos")))),
+            ),
+        )
         harness.data.answer("find_media", photos("m1", "m2", "m3"))
         harness.data.answer("share_media", DataResult.Opens(IntentSpec("android.intent.action.SEND_MULTIPLE", packageName = telegram), "Kestrel opened the share screen."))
         harness.data.onCall = { if (it == "share_media") harness.screen.current = picker() }
@@ -380,13 +395,16 @@ class AgentToolsTest {
 
     @Test
     fun aSecondShareToTheSameChatAsksAgain() = runTest {
-        val harness = Harness(Screens.app("com.android.launcher3", "Home"), listOf(
-            call("find_media", null, null, null, "day" to "yesterday", "kinds" to "photos"),
-            call("share_media", null, null, null, "app" to "telegram", "items" to listOf("m1", "m2", "m3")),
-            call("tap", "John Smith", null, null, "reason" to "pick John", "category" to "reading"),
-            call("share_media", null, null, null, "app" to "telegram", "items" to listOf("m4", "m5", "m6")),
-            call("tap", "John Smith", null, null, "reason" to "pick John", "category" to "reading"),
-        ))
+        val harness = Harness(
+            Screens.app("com.android.launcher3", "Home"),
+            listOf(
+                call("find_media", null, null, null, "day" to "yesterday", "kinds" to "photos"),
+                call("share_media", null, null, null, "app" to "telegram", "items" to listOf("m1", "m2", "m3")),
+                call("tap", "John Smith", null, null, "reason" to "pick John", "category" to "reading"),
+                call("share_media", null, null, null, "app" to "telegram", "items" to listOf("m4", "m5", "m6")),
+                call("tap", "John Smith", null, null, "reason" to "pick John", "category" to "reading"),
+            ),
+        )
         harness.data.answer("find_media", photos("m1", "m2", "m3", "m4", "m5", "m6"))
         harness.data.answer("share_media", DataResult.Opens(IntentSpec("android.intent.action.SEND_MULTIPLE", packageName = telegram), "Kestrel opened the share screen."))
         harness.data.onCall = { if (it == "share_media") harness.screen.current = picker() }
@@ -567,10 +585,13 @@ class AgentToolsTest {
 
     @Test
     fun aDeepLinkWithDataIsAskedAlthoughItsActionWordIsInTheRequest() = runTest {
-        val harness = Harness(Screens.app("com.android.launcher3", "Home"), listOf(
-            call("open_deep_link", null, null, null, "uri" to "whatsapp://send?text=See%20you", "reason" to "send it"),
-            stop,
-        ))
+        val harness = Harness(
+            Screens.app("com.android.launcher3", "Home"),
+            listOf(
+                call("open_deep_link", null, null, null, "uri" to "whatsapp://send?text=See%20you", "reason" to "send it"),
+                stop,
+            ),
+        )
         harness.screen.resolver = { "com.whatsapp" }
 
         val report = harness.run("Send the photo to John on WhatsApp")
@@ -782,10 +803,13 @@ class AgentToolsTest {
             if (filled) text("Wikipedia", 400, parent = web)
         }
         val opens = { harness: Harness -> harness.screen.actions.count { it is ScreenAction.Launch } }
-        fun firefox(): Harness = Harness(Screens.app("com.android.launcher3", "Home"), listOf(
-            call("open_url", null, null, null, "url" to "https://en.wikipedia.org", "reason" to "open the page"),
-            stop,
-        )).apply {
+        fun firefox(): Harness = Harness(
+            Screens.app("com.android.launcher3", "Home"),
+            listOf(
+                call("open_url", null, null, null, "url" to "https://en.wikipedia.org", "reason" to "open the page"),
+                stop,
+            ),
+        ).apply {
             screen.resolver = { "org.mozilla.firefox" }
             screen.on({ action, _ -> action is ScreenAction.Launch }) { page(filled = opens(this) == 2) }
         }
@@ -936,11 +960,14 @@ class AgentToolsTest {
 
     @Test
     fun aShareStartsItsFlowAlsoWhenTheDataPortNamesNoApp() = runTest {
-        val harness = Harness(Screens.app("com.android.launcher3", "Home"), listOf(
-            call("find_media", null, null, null, "day" to "yesterday", "kinds" to "photos"),
-            call("share_media", null, null, null, "app" to "telegram", "items" to listOf("m1")),
-            call("tap", "Close friends", null, null, "reason" to "just looking", "category" to "reading"),
-        ))
+        val harness = Harness(
+            Screens.app("com.android.launcher3", "Home"),
+            listOf(
+                call("find_media", null, null, null, "day" to "yesterday", "kinds" to "photos"),
+                call("share_media", null, null, null, "app" to "telegram", "items" to listOf("m1")),
+                call("tap", "Close friends", null, null, "reason" to "just looking", "category" to "reading"),
+            ),
+        )
         harness.data.answer("find_media", photos("m1"))
         harness.data.answer("share_media", DataResult.Ok(emptyList()))
         harness.data.onCall = { if (it == "share_media") harness.screen.current = picker() }
@@ -993,8 +1020,10 @@ class AgentToolsTest {
     fun aScreenThatChangedDuringTheQuestionIsNeverCaptured() = runTest {
         val screen = ScreenBuilder.screen("com.example.map") { button(null, 900, viewId = "pay", suggestedName = "pay") }
         val bank = Screens.app("com.example.bank", "Balance")
-        val harness = Harness(screen, listOf(look, call("fail", null, null, null, "reason" to "Stop.")), model = withImages,
-            settings = AgentSettings(safety = SafetySettings(testMode = false), agentFree = AgentFreeApps(added = setOf("com.example.bank")), datamarking = false))
+        val harness = Harness(
+            screen, listOf(look, call("fail", null, null, null, "reason" to "Stop.")), model = withImages,
+            settings = AgentSettings(safety = SafetySettings(testMode = false), agentFree = AgentFreeApps(added = setOf("com.example.bank")), datamarking = false),
+        )
         harness.eyes.lines = null
         harness.owner.answers += listOf(Answer.Text("Yes."), Answer.Silence)
         harness.owner.onAsk = { question -> if (question.startsWith("May I send a screenshot")) harness.screen.current = bank }

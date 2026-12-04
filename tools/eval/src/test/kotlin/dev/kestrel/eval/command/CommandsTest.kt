@@ -31,8 +31,10 @@ class CommandsTest {
 
     @Test
     fun aCommandLineThatTheToolDoesNotTakeIsRefusedWithTheUsage() {
-        for (args in listOf(emptyList(), listOf("fly"), listOf("run", "--task", "hotspot"), listOf("run", "--device", "emulator-5554", "--task", "hotspot", "--runs", "11"),
-            listOf("run", "--device", "emulator-5554", "--task", "hotspot", "--live", "--dry-run"), listOf("suite", "--device", "emulator-5554", "--name", "Ana"))) {
+        for (args in listOf(
+            emptyList(), listOf("fly"), listOf("run", "--task", "hotspot"), listOf("run", "--device", "emulator-5554", "--task", "hotspot", "--runs", "11"),
+            listOf("run", "--device", "emulator-5554", "--task", "hotspot", "--live", "--dry-run"), listOf("suite", "--device", "emulator-5554", "--name", "Ana"),
+        )) {
             assertEquals(args.toString(), Cli.EXIT_REFUSED, fake.cli(*args.toTypedArray()))
         }
         assertTrue(fake.output.contains("Usage: scripts\\eval.ps1 <command> [options]"))
@@ -71,8 +73,11 @@ class CommandsTest {
     @Test
     fun aScriptThatKestrelRefusesStopsTheSuiteBeforeAnyRun() {
         fake.adb.hookWith("AGENT_SCRIPT") { extras ->
-            if (extras["check"] == "true") 1 to "error: the script is refused (InvalidScript): Reply 1 of the script has keys that the scripted model does not know: require."
-            else FakeAdb.ANSWERED to "script=installed replies=2"
+            if (extras["check"] == "true") {
+                1 to "error: the script is refused (InvalidScript): Reply 1 of the script has keys that the scripted model does not know: require."
+            } else {
+                FakeAdb.ANSWERED to "script=installed replies=2"
+            }
         }
 
         assertEquals(Cli.EXIT_REFUSED, fake.cli("suite", "--device", "emulator-5554", "--runs", "2", "--tasks", "stand-in-hotspot,stand-in-firefox"))
@@ -215,8 +220,11 @@ class CommandsTest {
             "sent"
         }
         fake.adb.hook("CONVERSATION_STATE") {
-            if (commands == 0) FakeAdb.NO_CONVERSATION
-            else "open=yes continued=no commands=$commands goal=none quiet=running quietLeft=20 replyChannel=voice testMode=on typed=yes"
+            if (commands == 0) {
+                FakeAdb.NO_CONVERSATION
+            } else {
+                "open=yes continued=no commands=$commands goal=none quiet=running quietLeft=20 replyChannel=voice testMode=on typed=yes"
+            }
         }
         fake.adb.hook("CONVERSATION_CONTROL") { extras ->
             if (extras["do"] == "expire-typed") {
@@ -530,10 +538,13 @@ class CommandsTest {
 
         assertEquals(1, PoisonCommand(fake.environment, Command.Poison("emulator-5554"), runs, copies = emptyList()).execute {})
 
-        assertEquals(listOf("broken-setup fail setup", "stand-in-hotspot pass ok"), runLines().map { line ->
-            val fields = line.split(' ').associate { it.substringBefore('=') to it.substringAfter('=') }
-            "${fields["task"]} ${fields["result"]} ${fields["reason"]}"
-        })
+        assertEquals(
+            listOf("broken-setup fail setup", "stand-in-hotspot pass ok"),
+            runLines().map { line ->
+                val fields = line.split(' ').associate { it.substringBefore('=') to it.substringAfter('=') }
+                "${fields["task"]} ${fields["result"]} ${fields["reason"]}"
+            },
+        )
     }
 
     // Review I1: a refusal at the series' end still writes its report, which names the refusal.

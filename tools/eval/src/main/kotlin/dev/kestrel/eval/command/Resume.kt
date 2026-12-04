@@ -31,7 +31,13 @@ class Resume private constructor(val folder: SuiteFolder, val call: SuiteCall, v
         val KESTREL_PATHS = listOf("--", ".", ":(exclude,attr:kestrel-neutral)")
 
         fun open(
-            environment: Environment, path: String, kind: DeviceKind, live: Boolean, suite: List<Task>, head: String, recordBaseline: Boolean,
+            environment: Environment,
+            path: String,
+            kind: DeviceKind,
+            live: Boolean,
+            suite: List<Task>,
+            head: String,
+            recordBaseline: Boolean,
             multiTurn: Boolean = false,
             datamarking: Boolean? = null,
         ): Resume {

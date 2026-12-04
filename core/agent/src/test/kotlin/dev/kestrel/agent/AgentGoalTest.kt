@@ -60,13 +60,16 @@ class AgentGoalTest {
 
     @Test
     fun theRunTracesTheRequestTheDialogueTheDataTheAppsAndTheLedger() = runTest {
-        val harness = Harness(Screens.chats(), listOf(
-            call("say", null, null, null, "text" to "Looking."),
-            call("list_sms"),
-            call("tap", "Ana Petrović", null, null, "reason" to "open the chat", "category" to "reading"),
-            call("ask_user", null, null, null, "question" to "Which one?"),
-            fail(),
-        ))
+        val harness = Harness(
+            Screens.chats(),
+            listOf(
+                call("say", null, null, null, "text" to "Looking."),
+                call("list_sms"),
+                call("tap", "Ana Petrović", null, null, "reason" to "open the chat", "category" to "reading"),
+                call("ask_user", null, null, null, "question" to "Which one?"),
+                fail(),
+            ),
+        )
         harness.data.answer(Tools.LIST_SMS, sms("Hi"))
         harness.screen.onTap("Ana Petrović", Screens.chat("Ana Petrović", "Hi"))
         harness.owner.answers += Answer.Text("the newest")
@@ -120,11 +123,14 @@ class AgentGoalTest {
     // Design 8.1 of sub-project 7: the record names every app that the run used, also one that a step only opened.
     @Test
     fun theRecordNamesTheAppsThatTheRunOnlyOpened() = runTest {
-        val harness = Harness(Screens.chats(), listOf(
-            call("open_app", null, null, null, "name" to "Viber", "reason" to "open Viber"),
-            call("navigate", null, null, null, "to" to "Knez Mihailova 5", "app" to "waze"),
-            fail(),
-        ))
+        val harness = Harness(
+            Screens.chats(),
+            listOf(
+                call("open_app", null, null, null, "name" to "Viber", "reason" to "open Viber"),
+                call("navigate", null, null, null, "to" to "Knez Mihailova 5", "app" to "waze"),
+                fail(),
+            ),
+        )
         harness.screen.onOpen(Screens.app("com.viber.voip", "Chats"))
         harness.data.answer(Tools.NAVIGATE, DataResult.Opens(IntentSpec(IntentSpec.VIEW, "waze://?q=Knez", "com.waze"), "Kestrel opened the route."))
 
@@ -142,10 +148,14 @@ class AgentGoalTest {
     fun anAppsLabelIsTracedRedactedAndCutAsALabelOnTheScreenIs() = runTest {
         for ((label, traced) in listOf("The code is 482913" to "The code is a one-time code", "L".repeat(100) to "L".repeat(80) + "…")) {
             val launcher = FakeApps.DEFAULT.map { if (it.packageName == Screens.MESSENGER) it.copy(label = label) else it }
-            val harness = Harness(Screens.chats(), listOf(
-                call("tap", "Ana Petrović", null, null, "reason" to "open the chat", "category" to "reading"),
-                fail(),
-            ), launcher = launcher)
+            val harness = Harness(
+                Screens.chats(),
+                listOf(
+                    call("tap", "Ana Petrović", null, null, "reason" to "open the chat", "category" to "reading"),
+                    fail(),
+                ),
+                launcher = launcher,
+            )
             harness.screen.onTap("Ana Petrović", Screens.chat("Ana Petrović", "Hi"))
 
             harness.run("Read Ana's messages")
@@ -158,13 +168,16 @@ class AgentGoalTest {
     // to it from another app.
     @Test
     fun theRunTracesAnAppAgainWhenItComesBackToIt() = runTest {
-        val harness = Harness(Screens.chats(), listOf(
-            call("open_app", null, null, null, "name" to "Viber", "reason" to "open Viber"),
-            call("open_app", null, null, null, "name" to "Viber", "reason" to "open Viber again"),
-            call("navigate", null, null, null, "to" to "Knez Mihailova 5", "app" to "waze"),
-            call("open_app", null, null, null, "name" to "Viber", "reason" to "back to Viber"),
-            fail(),
-        ))
+        val harness = Harness(
+            Screens.chats(),
+            listOf(
+                call("open_app", null, null, null, "name" to "Viber", "reason" to "open Viber"),
+                call("open_app", null, null, null, "name" to "Viber", "reason" to "open Viber again"),
+                call("navigate", null, null, null, "to" to "Knez Mihailova 5", "app" to "waze"),
+                call("open_app", null, null, null, "name" to "Viber", "reason" to "back to Viber"),
+                fail(),
+            ),
+        )
         harness.screen.onOpen(Screens.app("com.viber.voip", "Chats"))
         harness.data.answer(Tools.NAVIGATE, DataResult.Opens(IntentSpec(IntentSpec.VIEW, "waze://?q=Knez", "com.waze"), "Kestrel opened the route."))
 
@@ -175,6 +188,7 @@ class AgentGoalTest {
             harness.goal.traces.filterIsInstance<TraceEntry.AppUsed>().map { it.packageName },
         )
     }
+
     // Design 10.5 of sub-project 7: the goal learns each step's number when the step starts, before anything of it runs.
     @Test
     fun theGoalLearnsEachStepAsItStarts() = runTest {
@@ -205,10 +219,13 @@ class AgentGoalTest {
 
     @Test
     fun theOwnersWordsOfEarlierCommandsCountAsHisOwnText() = runTest {
-        fun typing() = Harness(Screens.chat("Ana Petrović", "Hi"), listOf(
-            call("type_text", "Type a message…", null, null, "text" to "I'm late", "reason" to "write it", "category" to "typing_request"),
-            fail(),
-        ))
+        fun typing() = Harness(
+            Screens.chat("Ana Petrović", "Hi"),
+            listOf(
+                call("type_text", "Type a message…", null, null, "text" to "I'm late", "reason" to "write it", "category" to "typing_request"),
+                fail(),
+            ),
+        )
         val earlier = typing()
         val alone = typing()
 
@@ -241,10 +258,14 @@ class AgentGoalTest {
     // D16 of sub-project 7: only sending, calls and deleting carry, so a carried typing_screen_text is no allowance.
     @Test
     fun aCarriedCategoryThatDoesNotCarryIsIgnored() = runTest {
-        val harness = Harness(Screens.chat("Mila Ilić", "See you at five"), listOf(
-            call("type_text", "Type a message…", null, null, "text" to "See you at five", "reason" to "copy it", "category" to "typing_screen_text"),
-            fail(),
-        ), settings = AgentSettings(safety = SafetySettings(mode = Mode.RELAXED), datamarking = false))
+        val harness = Harness(
+            Screens.chat("Mila Ilić", "See you at five"),
+            listOf(
+                call("type_text", "Type a message…", null, null, "text" to "See you at five", "reason" to "copy it", "category" to "typing_screen_text"),
+                fail(),
+            ),
+            settings = AgentSettings(safety = SafetySettings(mode = Mode.RELAXED), datamarking = false),
+        )
 
         harness.run(TaskRequest(Harness.ID, "And to Mila too", carried = setOf(Category.TYPING_SCREEN_TEXT)))
 
@@ -269,10 +290,13 @@ class AgentGoalTest {
 
     @Test
     fun steeringIsTheOwnersOwnTextAndExtendsTheAllowance() = runTest {
-        val harness = Harness(Screens.chat("Ana Petrović", "Hi"), listOf(
-            call("type_text", "Type a message…", null, null, "text" to "I'm late", "reason" to "write it", "category" to "typing_request"),
-            call("tap", "Send", "Button", null, "reason" to "send it", "category" to "sending"),
-        ))
+        val harness = Harness(
+            Screens.chat("Ana Petrović", "Hi"),
+            listOf(
+                call("type_text", "Type a message…", null, null, "text" to "I'm late", "reason" to "write it", "category" to "typing_request"),
+                call("tap", "Send", "Button", null, "reason" to "send it", "category" to "sending"),
+            ),
+        )
         harness.goal.steering += Steer("Tell her that I'm late", SteerChannel.SPOKEN)
 
         assertEquals(EndReason.DECLINED, harness.run("Open Ana's chat").end)
@@ -308,10 +332,13 @@ class AgentGoalTest {
     // D8 of sub-project 7: a host that the owner named in his steering is his own, as one in his command is.
     @Test
     fun aLinkToAHostThatTheOwnerNamedInHisSteeringIsHis() = runTest {
-        val harness = Harness(Screens.chats(), listOf(
-            call("open_url", null, null, null, "url" to "https://kestrel.example/page?id=7", "reason" to "open the page"),
-            fail(),
-        ))
+        val harness = Harness(
+            Screens.chats(),
+            listOf(
+                call("open_url", null, null, null, "url" to "https://kestrel.example/page?id=7", "reason" to "open the page"),
+                fail(),
+            ),
+        )
         harness.goal.steering += Steer("Also open kestrel.example", SteerChannel.TYPED)
 
         assertEquals(EndReason.FAILED_BY_MODEL, harness.run("Read Ana's messages").end)
@@ -386,12 +413,15 @@ class AgentGoalTest {
 
     @Test
     fun aChecklistThatKeepsTheRulesIsSavedReportedAndNamedInItsResult() = runTest {
-        val harness = Harness(Screens.chats(), listOf(
-            checklist(item("Read the SMS", "doing"), item("Tell the owner", "todo")),
-            call("list_sms"),
-            checklist(item("Read the SMS", "done", "id" to "c1", "step" to 2), item("Tell the owner", "todo", "id" to "c2")),
-            fail(),
-        ))
+        val harness = Harness(
+            Screens.chats(),
+            listOf(
+                checklist(item("Read the SMS", "doing"), item("Tell the owner", "todo")),
+                call("list_sms"),
+                checklist(item("Read the SMS", "done", "id" to "c1", "step" to 2), item("Tell the owner", "todo", "id" to "c2")),
+                fail(),
+            ),
+        )
         harness.data.answer(Tools.LIST_SMS, sms("Hi"))
 
         val report = harness.run("Read my newest SMS")
@@ -406,11 +436,14 @@ class AgentGoalTest {
     // An item comes into the checklist at the step of its update, so no earlier step can have done it.
     @Test
     fun aStepBeforeTheUpdateThatAddedAnItemCannotMarkItDone() = runTest {
-        val harness = Harness(Screens.chats(), listOf(
-            call("list_sms"),
-            checklist(item("Read the SMS", "done", "step" to 1)),
-            fail(),
-        ))
+        val harness = Harness(
+            Screens.chats(),
+            listOf(
+                call("list_sms"),
+                checklist(item("Read the SMS", "done", "step" to 1)),
+                fail(),
+            ),
+        )
         harness.data.answer(Tools.LIST_SMS, sms("Hi"))
 
         harness.run("Read my newest SMS")
@@ -423,14 +456,17 @@ class AgentGoalTest {
     @Test
     fun aScreenStepThatWorkedMarksAnItemDoneAndOneThatFailedCannot() = runTest {
         val tap = call("tap", "Ana Petrović", null, null, "reason" to "open the chat", "category" to "reading")
-        val harness = Harness(Screens.chats(), listOf(
-            checklist(item("Open Ana's chat", "doing"), item("Read her message", "todo")),
-            tap,
-            tap,
-            checklist(item("Open Ana's chat", "done", "id" to "c1", "step" to 2), item("Read her message", "todo", "id" to "c2")),
-            checklist(item("Open Ana's chat", "done", "id" to "c1", "step" to 3), item("Read her message", "todo", "id" to "c2")),
-            fail(),
-        ))
+        val harness = Harness(
+            Screens.chats(),
+            listOf(
+                checklist(item("Open Ana's chat", "doing"), item("Read her message", "todo")),
+                tap,
+                tap,
+                checklist(item("Open Ana's chat", "done", "id" to "c1", "step" to 2), item("Read her message", "todo", "id" to "c2")),
+                checklist(item("Open Ana's chat", "done", "id" to "c1", "step" to 3), item("Read her message", "todo", "id" to "c2")),
+                fail(),
+            ),
+        )
         var taps = 0
         harness.screen.outcome = { action -> ActionOutcome(done = action !is ScreenAction.Tap || ++taps > 1, method = "fake") }
         harness.screen.onTap("Ana Petrović", Screens.chat("Ana Petrović", "Hi"))
@@ -453,13 +489,16 @@ class AgentGoalTest {
     // A step that only talked did nothing that an item could be done by (design 7.2 of sub-project 7).
     @Test
     fun aChecklistThatBreaksARuleOrComesRightAfterAnotherIsAnInvalidCall() = runTest {
-        val harness = Harness(Screens.chats(), listOf(
-            call("say", null, null, null, "text" to "Opening it."),
-            checklist(item("Open the chat", "done", "step" to 1)),
-            checklist(item("Open the chat", "todo")),
-            checklist(item("Open the chat", "doing", "id" to "c1")),
-            fail(),
-        ))
+        val harness = Harness(
+            Screens.chats(),
+            listOf(
+                call("say", null, null, null, "text" to "Opening it."),
+                checklist(item("Open the chat", "done", "step" to 1)),
+                checklist(item("Open the chat", "todo")),
+                checklist(item("Open the chat", "doing", "id" to "c1")),
+                fail(),
+            ),
+        )
 
         harness.run("Open Ana's chat")
 
@@ -491,11 +530,14 @@ class AgentGoalTest {
     // The open items refuse the finish before its pause gate, which would otherwise end the run as unverified.
     @Test
     fun finishFailsWhileTheChecklistHasOpenItemsBeforeAPauseCouldEndTheRun() = runTest {
-        val harness = Harness(Screens.chats(), listOf(
-            checklist(item("Open the chat", "todo"), item("Read it", "todo")),
-            call("finish", null, null, null, "summary" to "Done.", "evidence" to listOf(mapOf("target" to mapOf("label" to "Ana Petrović")))),
-            fail(),
-        ))
+        val harness = Harness(
+            Screens.chats(),
+            listOf(
+                checklist(item("Open the chat", "todo"), item("Read it", "todo")),
+                call("finish", null, null, null, "summary" to "Done.", "evidence" to listOf(mapOf("target" to mapOf("label" to "Ana Petrović")))),
+                fail(),
+            ),
+        )
         // The turns' gates of the first two steps, then a pause that ends while the model answers the finish.
         harness.owner.gates += listOf(Gate.GO, Gate.GO, Gate.RESUMED)
 
@@ -507,10 +549,13 @@ class AgentGoalTest {
     // D13 of sub-project 7: a touch interrupts a goal's run; the report carries the touch as its cause and what the run did.
     @Test
     fun aTouchsCancellationCarriesItsCauseIntoTheReport() = runTest {
-        val harness = Harness(Screens.chats(), listOf(
-            call("tap", "Ana Petrović", null, null, "reason" to "open the chat", "category" to "reading"),
-            call("say", null, null, null, "text" to "Reading."),
-        ))
+        val harness = Harness(
+            Screens.chats(),
+            listOf(
+                call("tap", "Ana Petrović", null, null, "reason" to "open the chat", "category" to "reading"),
+                call("say", null, null, null, "text" to "Reading."),
+            ),
+        )
         harness.screen.onTap("Ana Petrović", Screens.chat("Ana Petrović", "Hi"))
         harness.owner.onSay = { throw TaskCancellation(EndReason.INTERRUPTED, Interruption.TOUCH) }
 
@@ -529,10 +574,13 @@ class AgentGoalTest {
     // Design 9.4 of sub-project 7: the matches reach the model only as this run's data step, and become its data note.
     @Test
     fun aSearchOfPastConversationsIsADataStepOfThisRun() = runTest {
-        val harness = Harness(Screens.chats(), listOf(
-            call("search_conversations", null, null, null, "query" to "restaurant Mila", "from" to "2026-11-13"),
-            call("finish", null, null, null, "summary" to "It's Ambar.", "evidence" to listOf(mapOf("step" to 1))),
-        ))
+        val harness = Harness(
+            Screens.chats(),
+            listOf(
+                call("search_conversations", null, null, null, "query" to "restaurant Mila", "from" to "2026-11-13"),
+                call("finish", null, null, null, "summary" to "It's Ambar.", "evidence" to listOf(mapOf("step" to 1))),
+            ),
+        )
         harness.history.result = HistoryResult(listOf(HistoryMatch(0, 2, "Find the restaurant Mila sent me", "It's Ambar.", emptyList(), emptyList())))
 
         val report = harness.run("Which restaurant did Mila send me?")

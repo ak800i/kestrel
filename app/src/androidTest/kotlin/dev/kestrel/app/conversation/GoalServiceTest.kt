@@ -111,9 +111,11 @@ class GoalServiceTest {
         GoalStartRefusal.of(graph).arm()
         val model = HeldModel(ScriptedModel(listOf(onIt, fail)))
         AgentTests.run("read my newest notification", model)
-        check(VoiceTests.waitUntil(15_000) {
-            conversations.view.value.goal == GoalPhase.INTERRUPTED && graph.goalForeground.status().posted?.kind == NoticeKind.HELD
-        }) { "The refused start did not hold the goal with its notice posted" }
+        check(
+            VoiceTests.waitUntil(15_000) {
+                conversations.view.value.goal == GoalPhase.INTERRUPTED && graph.goalForeground.status().posted?.kind == NoticeKind.HELD
+            },
+        ) { "The refused start did not hold the goal with its notice posted" }
         check(VoiceTests.waitUntil(5_000) { posted()?.channelId == GoalNotification.CHANNEL }) { "Android shows no held goal's notification" }
 
         // The owner's way back is that notification's Continue. Kestrel's accessibility service going off, as in Task 8's
@@ -205,10 +207,12 @@ class GoalServiceTest {
 
         runBlocking { screen.session.actions.global(GlobalAction.NOTIFICATIONS) }
         // Design 10.6: the owner sees the held goal's buttons in the shade as it opens, with no row or group to expand first.
-        check(VoiceTests.waitUntil(5_000) {
-            val shade = runBlocking { screen.session.snapshots.current() }.snapshot
-            listOf(GoalTexts.CANCEL, GoalTexts.CONTINUE).all { NoticeButtons().button(shade, ConversationTexts.CONTINUE_GOAL, it) != null }
-        }) { "The shade does not show the held goal's Cancel and Continue without an expansion" }
+        check(
+            VoiceTests.waitUntil(5_000) {
+                val shade = runBlocking { screen.session.snapshots.current() }.snapshot
+                listOf(GoalTexts.CANCEL, GoalTexts.CONTINUE).all { NoticeButtons().button(shade, ConversationTexts.CONTINUE_GOAL, it) != null }
+            },
+        ) { "The shade does not show the held goal's Cancel and Continue without an expansion" }
     }
 
     @Test

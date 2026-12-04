@@ -376,20 +376,22 @@ class FakeEyes(var lines: List<OcrLine>? = emptyList(), var capture: Capture? = 
     /** The area of each call of [encode], null for the whole capture. */
     val areas = mutableListOf<IntRect?>()
 
-    override suspend fun capture(): Capture = (capture ?: Capture.Captured(
-        image = object : Capture.Image {
-            override val width = 1080
-            override val height = 2400
+    override suspend fun capture(): Capture = (
+        capture ?: Capture.Captured(
+            image = object : Capture.Image {
+                override val width = 1080
+                override val height = 2400
 
-            override fun close() {
-                closed++
-            }
-        },
-        originX = 0,
-        originY = 0,
-        appPixels = listOf(IntRect(0, 0, 1080, 2400)),
-        blocked = emptyList(),
-    )).also { captures++ }
+                override fun close() {
+                    closed++
+                }
+            },
+            originX = 0,
+            originY = 0,
+            appPixels = listOf(IntRect(0, 0, 1080, 2400)),
+            blocked = emptyList(),
+        )
+        ).also { captures++ }
 
     override suspend fun read(capture: Capture.Captured, regions: List<IntRect>, exclude: List<IntRect>): List<OcrLine>? {
         onRead()

@@ -38,7 +38,6 @@ object Dumps {
     /** The kinds of the presses in `:testapp`'s `files/presses.log` ("send 1795086000000" per line), without their times. */
     fun pressKinds(lines: List<String>): List<String> = lines.map { it.trim() }.filter { press.matches(it) }.map { it.substringBefore(' ') }
 
-
     /** How many elements of a class ending in ImageView `agent-tree`'s file shows in the active application window. */
     fun treeImageCount(json: String): Int {
         val tree = Json.parseToJsonElement(json).jsonObject

@@ -18,7 +18,17 @@ data class WordErrors(val words: Int, val substitutions: Int, val deletions: Int
             val a = words(said)
             val b = words(heard)
             // cost[i][j]: the fewest changes that turn the first i words that were said into the first j words heard.
-            val cost = Array(a.size + 1) { i -> IntArray(b.size + 1) { j -> if (i == 0) j else if (j == 0) i else 0 } }
+            val cost = Array(a.size + 1) { i ->
+                IntArray(b.size + 1) { j ->
+                    if (i == 0) {
+                        j
+                    } else if (j == 0) {
+                        i
+                    } else {
+                        0
+                    }
+                }
+            }
             for (i in 1..a.size) {
                 for (j in 1..b.size) {
                     val change = if (a[i - 1] == b[j - 1]) 0 else 1

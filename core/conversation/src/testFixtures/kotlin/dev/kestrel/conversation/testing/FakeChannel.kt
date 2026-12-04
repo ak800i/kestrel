@@ -7,8 +7,8 @@ import dev.kestrel.conversation.channel.ChannelOutput
 import dev.kestrel.conversation.channel.ChannelQuestion
 import dev.kestrel.conversation.channel.HandOverAnswer
 import dev.kestrel.conversation.channel.HandOverPart
-import dev.kestrel.conversation.channel.OwnerChannel
 import dev.kestrel.conversation.channel.OutputSlot
+import dev.kestrel.conversation.channel.OwnerChannel
 import dev.kestrel.conversation.model.ChannelAnswer
 import dev.kestrel.conversation.model.InputChannel
 import dev.kestrel.safety.HandOver

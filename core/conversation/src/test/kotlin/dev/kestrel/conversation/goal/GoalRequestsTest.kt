@@ -16,8 +16,8 @@ import dev.kestrel.conversation.ConversationTexts
 import dev.kestrel.conversation.context.ContextBlock
 import dev.kestrel.conversation.model.AppUse
 import dev.kestrel.conversation.model.CommandRecord
-import dev.kestrel.conversation.model.DataNote
 import dev.kestrel.conversation.model.ConversationId
+import dev.kestrel.conversation.model.DataNote
 import dev.kestrel.conversation.model.InputChannel
 import dev.kestrel.conversation.model.LineKind
 import dev.kestrel.conversation.model.RecordLine

@@ -25,10 +25,12 @@ class OcrCanvasActivity : Activity() {
         super.onCreate(savedInstanceState)
         val page = fixturePage("OCR canvas")
         val status = page.addStatus()
-        page.addView(ImageButton(this).apply {
-            setImageResource(android.R.drawable.ic_menu_search)
-            setOnClickListener { status.text = "Icon pressed" }
-        })
+        page.addView(
+            ImageButton(this).apply {
+                setImageResource(android.R.drawable.ic_menu_search)
+                setOnClickListener { status.text = "Icon pressed" }
+            },
+        )
         page.addView(
             TextCanvas(this) { status.text = "Details shown" },
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(340)),

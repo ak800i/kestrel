@@ -136,10 +136,11 @@ internal object TextFields {
         val field = ScreenTargets.decide(view, target, TargetKind.EDIT, Strictness.NORMAL, cells = false)
         return when (target) {
             is Target.Number -> field is Resolution.One && view.snapshot.element(field.element.key)?.editable != true
-            is Target.Label -> field == Resolution.NotFound &&
-                ScreenTargets.decide(view, target, TargetKind.TAP, Strictness.NORMAL, cells = false).let {
-                    it is Resolution.One || it is Resolution.Several
-                }
+            is Target.Label ->
+                field == Resolution.NotFound &&
+                    ScreenTargets.decide(view, target, TargetKind.TAP, Strictness.NORMAL, cells = false).let {
+                        it is Resolution.One || it is Resolution.Several
+                    }
         }
     }
 

@@ -23,37 +23,6 @@ import dev.kestrel.app.agent.PermissionActivity
 import dev.kestrel.app.agent.Permissions
 import dev.kestrel.app.agent.RoundModels
 import dev.kestrel.app.agent.SettingsMemoryStore
-import dev.kestrel.app.conversation.AndroidOwnerSupport
-import dev.kestrel.app.conversation.CardDesk
-import dev.kestrel.app.conversation.CardOffers
-import dev.kestrel.app.conversation.AppOffVoice
-import dev.kestrel.app.conversation.ConversationSignals
-import dev.kestrel.app.conversation.GoalBar
-import dev.kestrel.app.conversation.LoadedVoice
-import dev.kestrel.app.conversation.PermissionDialog
-import dev.kestrel.app.conversation.playerVoices
-import dev.kestrel.app.conversation.storedConversationSettings
-import dev.kestrel.app.conversation.ReplyScreen
-import dev.kestrel.app.conversation.TextChannel
-import dev.kestrel.app.conversation.TypedConversation
-import dev.kestrel.app.conversation.VoiceChannel
-import dev.kestrel.app.conversation.screen.ConversationActivity
-import dev.kestrel.app.conversation.screen.PastConversations
-import dev.kestrel.app.orchestrator.Event
-import dev.kestrel.conversation.engine.ConversationEngine
-import dev.kestrel.conversation.engine.ConversationView
-import dev.kestrel.conversation.engine.TimerSource
-import dev.kestrel.conversation.goal.GoalRunner
-import dev.kestrel.conversation.local.LocalRequests
-import dev.kestrel.conversation.machine.ConversationEvent
-import dev.kestrel.conversation.machine.ConversationState
-import dev.kestrel.conversation.machine.MachineStep
-import dev.kestrel.conversation.model.InputChannel
-import dev.kestrel.conversation.model.OwnerInput
-import dev.kestrel.conversation.model.InputIntent
-import dev.kestrel.conversation.store.HistorySearch
-import dev.kestrel.conversation.transcript.TranscriptStore
-import dev.kestrel.screen.act.ActionResult
 import dev.kestrel.app.assist.KestrelAssistantService
 import dev.kestrel.app.commands.CommandEnvironment
 import dev.kestrel.app.commands.CommandOptions
@@ -62,8 +31,24 @@ import dev.kestrel.app.commands.InstantCommands
 import dev.kestrel.app.commands.LauncherCatalog
 import dev.kestrel.app.commands.ScreenTargets
 import dev.kestrel.app.conversation.AndroidConversationClock
+import dev.kestrel.app.conversation.AndroidOwnerSupport
+import dev.kestrel.app.conversation.AppOffVoice
+import dev.kestrel.app.conversation.CardDesk
+import dev.kestrel.app.conversation.CardOffers
+import dev.kestrel.app.conversation.ConversationSignals
+import dev.kestrel.app.conversation.GoalBar
+import dev.kestrel.app.conversation.LoadedVoice
+import dev.kestrel.app.conversation.PermissionDialog
+import dev.kestrel.app.conversation.ReplyScreen
 import dev.kestrel.app.conversation.RoomRecordArchive
 import dev.kestrel.app.conversation.RoomTranscriptArchive
+import dev.kestrel.app.conversation.TextChannel
+import dev.kestrel.app.conversation.TypedConversation
+import dev.kestrel.app.conversation.VoiceChannel
+import dev.kestrel.app.conversation.playerVoices
+import dev.kestrel.app.conversation.screen.ConversationActivity
+import dev.kestrel.app.conversation.screen.PastConversations
+import dev.kestrel.app.conversation.storedConversationSettings
 import dev.kestrel.app.customization.ConversionStart
 import dev.kestrel.app.customization.CustomizationSpace
 import dev.kestrel.app.customization.RoomCustomizationRows
@@ -79,6 +64,15 @@ import dev.kestrel.app.customization.folder.SettingsFolderStore
 import dev.kestrel.app.customization.screen.CustomizationNote
 import dev.kestrel.app.customization.screen.CustomizationsLog
 import dev.kestrel.app.customization.transfer.ShareCache
+import dev.kestrel.app.download.ModelDownloadSetting
+import dev.kestrel.app.download.ModelDownloads
+import dev.kestrel.app.download.downloadBlockedBy
+import dev.kestrel.app.download.gatewayDownloader
+import dev.kestrel.app.download.networkKind
+import dev.kestrel.app.goal.ButtonActs
+import dev.kestrel.app.goal.GoalForeground
+import dev.kestrel.app.goal.GoalNotification
+import dev.kestrel.app.goal.GoalService
 import dev.kestrel.app.listen.AndroidCallApi
 import dev.kestrel.app.listen.AndroidCallMonitor
 import dev.kestrel.app.listen.AndroidCallScreen
@@ -88,9 +82,6 @@ import dev.kestrel.app.listen.BoostWordSource
 import dev.kestrel.app.listen.CallActions
 import dev.kestrel.app.listen.EngineMemory
 import dev.kestrel.app.listen.FeedbackBar
-import dev.kestrel.app.listen.OtherAudioWatch
-import dev.kestrel.app.listen.OwnedBar
-import dev.kestrel.app.listen.PhoneStateGrant
 import dev.kestrel.app.listen.KokoroSpeed
 import dev.kestrel.app.listen.LauncherAppLabels
 import dev.kestrel.app.listen.Listening
@@ -98,6 +89,9 @@ import dev.kestrel.app.listen.ListeningOptions
 import dev.kestrel.app.listen.ListeningService
 import dev.kestrel.app.listen.ListeningSetting
 import dev.kestrel.app.listen.ModeMemory
+import dev.kestrel.app.listen.OtherAudioWatch
+import dev.kestrel.app.listen.OwnedBar
+import dev.kestrel.app.listen.PhoneStateGrant
 import dev.kestrel.app.listen.PreviousExit
 import dev.kestrel.app.listen.ProblemNotifications
 import dev.kestrel.app.listen.ScreenBoostWords
@@ -115,15 +109,7 @@ import dev.kestrel.app.listen.VoiceSessions
 import dev.kestrel.app.listen.loadStoredVoice
 import dev.kestrel.app.listen.measuredTooSlow
 import dev.kestrel.app.listen.realTimeFactor
-import dev.kestrel.app.download.ModelDownloadSetting
-import dev.kestrel.app.download.ModelDownloads
-import dev.kestrel.app.download.downloadBlockedBy
-import dev.kestrel.app.download.gatewayDownloader
-import dev.kestrel.app.download.networkKind
-import dev.kestrel.app.goal.ButtonActs
-import dev.kestrel.app.goal.GoalForeground
-import dev.kestrel.app.goal.GoalNotification
-import dev.kestrel.app.goal.GoalService
+import dev.kestrel.app.orchestrator.Event
 import dev.kestrel.app.orchestrator.Mode
 import dev.kestrel.app.orchestrator.forVoice
 import dev.kestrel.app.phone.AndroidScreenSource
@@ -131,10 +117,23 @@ import dev.kestrel.app.phone.PhoneSignals
 import dev.kestrel.app.providers.ProviderAllowlist
 import dev.kestrel.app.providers.StoredCredentials
 import dev.kestrel.app.settings.AdvancedSettings
+import dev.kestrel.conversation.engine.ConversationEngine
+import dev.kestrel.conversation.engine.ConversationView
+import dev.kestrel.conversation.engine.TimerSource
+import dev.kestrel.conversation.goal.GoalRunner
+import dev.kestrel.conversation.local.LocalRequests
+import dev.kestrel.conversation.machine.ConversationEvent
+import dev.kestrel.conversation.machine.ConversationState
+import dev.kestrel.conversation.machine.MachineStep
 import dev.kestrel.conversation.model.ConversationSettings
+import dev.kestrel.conversation.model.InputChannel
+import dev.kestrel.conversation.model.InputIntent
+import dev.kestrel.conversation.model.OwnerInput
 import dev.kestrel.conversation.store.ArchiveNote
 import dev.kestrel.conversation.store.ArchivedConversationStore
+import dev.kestrel.conversation.store.HistorySearch
 import dev.kestrel.conversation.store.Retention
+import dev.kestrel.conversation.transcript.TranscriptStore
 import dev.kestrel.customization.conversion.ConvertedDomain
 import dev.kestrel.customization.folder.FolderChoice
 import dev.kestrel.customization.folder.FolderOwnership
@@ -155,9 +154,9 @@ import dev.kestrel.privacy.network.NetworkPolicy
 import dev.kestrel.privacy.network.TaskTag
 import dev.kestrel.privacy.settings.SettingKey
 import dev.kestrel.privacy.settings.SettingsTables
-import dev.kestrel.providers.chat.CacheFields
 import dev.kestrel.providers.catalog.Catalog
 import dev.kestrel.providers.catalog.CatalogLoader
+import dev.kestrel.providers.chat.CacheFields
 import dev.kestrel.providers.cost.Spending
 import dev.kestrel.providers.credentials.CredentialVault
 import dev.kestrel.providers.discovery.ModelList
@@ -168,15 +167,16 @@ import dev.kestrel.safety.AgentFreeApps
 import dev.kestrel.safety.AgentFreeChanges
 import dev.kestrel.safety.SafetySettings
 import dev.kestrel.screen.ScreenSession
+import dev.kestrel.screen.act.ActionResult
 import dev.kestrel.screen.act.TouchSource
 import dev.kestrel.voice.NativeMemory
 import dev.kestrel.voice.Synthesizer
 import dev.kestrel.voice.VoiceEngines
 import dev.kestrel.voice.listen.MicCapture
 import dev.kestrel.voice.listen.Microphone
+import dev.kestrel.voice.models.DownloadProgress
 import dev.kestrel.voice.models.ModelFiles
 import dev.kestrel.voice.models.ModelManifest
-import dev.kestrel.voice.models.DownloadProgress
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -254,7 +254,6 @@ object SettingKeys {
 
     /** The owner's changes to the shipped list of agent-free apps (design D16 of sub-project 5; review B M6). */
     val AGENT_FREE_APPS = SettingKey("agent-free-apps", AgentFreeChanges.serializer(), AgentFreeChanges())
-
 
     /** The saved routines (design D23 of sub-project 5). */
     val ROUTINES = SettingKey("routines", ListSerializer(Routine.serializer()), emptyList())
@@ -461,6 +460,7 @@ class AppGraph(context: Context) {
     // Plan 4C: provider graph
 
     // sub-project 5B: agent
+
     /** The agent's eyes for look_closer (design D20): NoEyes until plan 5C's block below sets them. Each round reads it. */
     internal var agentEyes: EyesPort = NoEyes
 
@@ -487,6 +487,7 @@ class AppGraph(context: Context) {
 
     /** The owner's route suggestions (spec 22.5.7 and 22.8.1; plan 8E), which the transcript's card and the Review tab answer. */
     internal val suggestions: SuggestionDesk by lazy { SuggestionDesk(customizations) }
+
     /**
      * The folders that the owner's must stay apart from (spec 22.4.2): none in a release build; a debug build installs the
      * open evaluation sessions' folders (Task 10 of plan 8D).

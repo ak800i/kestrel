@@ -58,20 +58,28 @@ internal class OllamaAdapter(private val http: ProviderHttp) : ChatAdapter {
         put("model", target.sentModelId)
         put("messages", messages(request, tools))
         put("stream", false)
-        if (tools) putJsonArray("tools") {
-            for (tool in request.tools) addJsonObject {
-                put("type", "function")
-                putJsonObject("function") {
-                    put("name", tool.name)
-                    put("description", tool.description)
-                    put("parameters", tool.parameters)
+        if (tools) {
+            putJsonArray("tools") {
+                for (tool in request.tools) {
+                    addJsonObject {
+                        put("type", "function")
+                        putJsonObject("function") {
+                            put("name", tool.name)
+                            put("description", tool.description)
+                            put("parameters", tool.parameters)
+                        }
+                    }
                 }
             }
         }
         request.jsonSchema?.let { put("format", it) }
         val level = Wire.level(request, target.model, compat)
         // A model that reasons would think at its default; OpenClaw sends `think: false` for its level "off".
-        if (level != null) put("think", think(level, target)) else if (target.model.reasoning) put("think", false)
+        if (level != null) {
+            put("think", think(level, target))
+        } else if (target.model.reasoning) {
+            put("think", false)
+        }
         if (local(target)) {
             put("truncate", false)
             put("shift", false)
@@ -118,9 +126,11 @@ internal class OllamaAdapter(private val http: ProviderHttp) : ChatAdapter {
     private fun messages(request: ChatRequest, tools: Boolean): JsonArray = buildJsonArray {
         // One system message with the per-task context after the separator line (design D5 of sub-project 5).
         val system = Wire.systemAndContext(request)
-        if (system.isNotBlank()) addJsonObject {
-            put("role", "system")
-            put("content", system)
+        if (system.isNotBlank()) {
+            addJsonObject {
+                put("role", "system")
+                put("content", system)
+            }
         }
         for (message in request.messages) {
             when (message) {
@@ -133,11 +143,15 @@ internal class OllamaAdapter(private val http: ProviderHttp) : ChatAdapter {
                 is ChatMessage.Assistant -> addJsonObject {
                     put("role", "assistant")
                     put("content", Wire.assistantText(message, callsAsText = !tools))
-                    if (tools && message.toolCalls.isNotEmpty()) putJsonArray("tool_calls") {
-                        for (call in message.toolCalls) addJsonObject {
-                            putJsonObject("function") {
-                                put("name", call.name)
-                                put("arguments", call.arguments)
+                    if (tools && message.toolCalls.isNotEmpty()) {
+                        putJsonArray("tool_calls") {
+                            for (call in message.toolCalls) {
+                                addJsonObject {
+                                    putJsonObject("function") {
+                                        put("name", call.name)
+                                        put("arguments", call.arguments)
+                                    }
+                                }
                             }
                         }
                     }

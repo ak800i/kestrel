@@ -127,10 +127,14 @@ internal object ConversationScreenRules {
         records = state.records,
         continuedAtWall = state.continuedAtWall,
         endedAtWall = state.endedAtWall,
-        goal = if (carriesGoalButtons(card)) GoalControls.None else when (view.goal) {
-            null -> GoalControls.None
-            GoalPhase.ACTING, GoalPhase.ASKING, GoalPhase.HANDED_OVER -> GoalControls.Working(view.waitsBehindCommand)
-            GoalPhase.PAUSED, GoalPhase.PAUSED_AT_LIMIT, GoalPhase.INTERRUPTED -> GoalControls.Held(view.hold?.let(ConversationTexts::held) ?: ConversationTexts.GO_ON)
+        goal = if (carriesGoalButtons(card)) {
+            GoalControls.None
+        } else {
+            when (view.goal) {
+                null -> GoalControls.None
+                GoalPhase.ACTING, GoalPhase.ASKING, GoalPhase.HANDED_OVER -> GoalControls.Working(view.waitsBehindCommand)
+                GoalPhase.PAUSED, GoalPhase.PAUSED_AT_LIMIT, GoalPhase.INTERRUPTED -> GoalControls.Held(view.hold?.let(ConversationTexts::held) ?: ConversationTexts.GO_ON)
+            }
         },
         stopAndNew = view.goal != null,
         card = card,

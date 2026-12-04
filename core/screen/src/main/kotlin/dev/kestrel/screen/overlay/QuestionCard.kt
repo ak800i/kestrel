@@ -208,18 +208,22 @@ internal class QuestionCard(
                 // Design 12.2 of sub-project 7: a touch that passed through another app's window above the card answers
                 // nothing.
                 filterTouchesWhenObscured = true
-                addView(TextView(context).apply {
-                    text = question.text
-                    setTextColor(Color.BLACK)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
-                })
+                addView(
+                    TextView(context).apply {
+                        text = question.text
+                        setTextColor(Color.BLACK)
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+                    },
+                )
                 question.pad?.let { pad -> addView(keypad(pad)) }
-                addView(LinearLayout(context).apply {
-                    // More than three buttons stack, so that a pick's four choices and Cancel keep their whole labels.
-                    orientation = if (question.buttons.size > ROW_BUTTONS) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
-                    gravity = Gravity.END
-                    question.buttons.forEachIndexed { index, label -> addView(button(label) { tapped(index) }) }
-                })
+                addView(
+                    LinearLayout(context).apply {
+                        // More than three buttons stack, so that a pick's four choices and Cancel keep their whole labels.
+                        orientation = if (question.buttons.size > ROW_BUTTONS) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+                        gravity = Gravity.END
+                        question.buttons.forEachIndexed { index, label -> addView(button(label) { tapped(index) }) }
+                    },
+                )
             }
         }
 
@@ -229,22 +233,29 @@ internal class QuestionCard(
             val context = host.context
             return LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
-                addView(LinearLayout(context).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    addView(TextView(context).apply {
-                        setTextColor(Color.BLACK)
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
-                        gravity = Gravity.CENTER
-                        entered = this
-                    }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-                    for (key in listOf(PadKey.Delete, PadKey.Enter, PadKey.Move)) addView(padButton(pad, key))
-                })
-                for (row in listOf("12345", "67890")) {
-                    addView(LinearLayout(context).apply {
+                addView(
+                    LinearLayout(context).apply {
                         orientation = LinearLayout.HORIZONTAL
-                        for (digit in row) addView(padButton(pad, PadKey.Digit(digit)), LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-                    })
+                        gravity = Gravity.CENTER_VERTICAL
+                        addView(
+                            TextView(context).apply {
+                                setTextColor(Color.BLACK)
+                                setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
+                                gravity = Gravity.CENTER
+                                entered = this
+                            },
+                            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+                        )
+                        for (key in listOf(PadKey.Delete, PadKey.Enter, PadKey.Move)) addView(padButton(pad, key))
+                    },
+                )
+                for (row in listOf("12345", "67890")) {
+                    addView(
+                        LinearLayout(context).apply {
+                            orientation = LinearLayout.HORIZONTAL
+                            for (digit in row) addView(padButton(pad, PadKey.Digit(digit)), LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                        },
+                    )
                 }
             }
         }

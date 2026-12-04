@@ -65,7 +65,15 @@ class EmergencyGuardTest {
 
     @Test
     fun onlyALongNumberThatAndroidCallsNoEmergencyMayBeDialled() {
-        val emergency = EmergencyNumbers { digits -> if (digits == "0601234567") false else if (digits == "999") null else true }
+        val emergency = EmergencyNumbers { digits ->
+            if (digits == "0601234567") {
+                false
+            } else if (digits == "999") {
+                null
+            } else {
+                true
+            }
+        }
 
         assertTrue(EmergencyGuard.telAllowed("060 123 4567", emergency))
         assertFalse(EmergencyGuard.telAllowed("112", emergency))

@@ -183,6 +183,7 @@ class LoopbackServer(private val ipv6Loopback: () -> Boolean = ::hasIpv6Loopback
         private const val ACCEPT_SLICE_MILLIS = 200
         private const val READ_TIMEOUT_MILLIS = 2_000
         private const val MAX_REQUEST_BYTES = 8 * 1024
+
         /** `\r\n\r\n`, the end of a request's head, as four bytes in an Int. */
         private const val END_OF_HEAD = 0x0D0A0D0A
         private const val PAGE_RECEIVED =

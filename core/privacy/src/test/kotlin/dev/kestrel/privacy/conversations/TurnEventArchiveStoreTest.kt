@@ -183,7 +183,7 @@ private class FakeTurnEventDao(private val conversations: () -> Set<String>) : T
 
     override fun insert(row: TurnEventRow) {
         check(row.conversationId in conversations()) { "FOREIGN KEY constraint failed" }
-        check(rows.none { it.id == row.id || it.conversationId == row.conversationId && it.seq == row.seq }) { "UNIQUE constraint failed" }
+        check(rows.none { it.id == row.id || (it.conversationId == row.conversationId && it.seq == row.seq) }) { "UNIQUE constraint failed" }
         rows += row
     }
 

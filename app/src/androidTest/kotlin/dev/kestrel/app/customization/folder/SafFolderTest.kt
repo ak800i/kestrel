@@ -41,6 +41,7 @@ class SafFolderTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private val folders = TestFolders(context)
     private val resolver = context.contentResolver
+
     // An evaluation context of the test's own, never the owner's (review round 3).
     private val store = CustomizationStore(CustomizationContext.Evaluation(EvaluationSessions.newId()), MemoryRows(), System::currentTimeMillis)
     private val settings = MemoryFolderSettings()

@@ -60,8 +60,11 @@ class MemoryWriter(private val store: CustomizationStore, private val gate: Writ
 
     private fun checked(read: Decoded, change: MemoryChange): MemoryCheck = when (change) {
         is MemoryChange.Add ->
-            if (!MemoryChange.FILE_NAME.matches(change.file)) refused(MemoryRefusal.BAD_FILE)
-            else parsed(change.entry) { entry -> added(read, change, Layout.memoryFile(change.file), entry) }
+            if (!MemoryChange.FILE_NAME.matches(change.file)) {
+                refused(MemoryRefusal.BAD_FILE)
+            } else {
+                parsed(change.entry) { entry -> added(read, change, Layout.memoryFile(change.file), entry) }
+            }
         is MemoryChange.Remember -> remembered(read, change)
         is MemoryChange.Change -> parsed(change.replacement) { entry ->
             val found = locate(read, change.entry)

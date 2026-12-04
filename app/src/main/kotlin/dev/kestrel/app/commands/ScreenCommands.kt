@@ -62,6 +62,7 @@ private const val NAVIGATION_MODE = "navigation_mode"
 // How long an edge swipe that seemed to change nothing waits for an app's late events, such as those of a navigation
 // drawer that starts to open, before the screen is read again.
 private const val EDGE_LATE_MILLIS = 300L
+
 /** How "Which one?" ended: with the element that the owner chose, or with the command's result. */
 internal sealed interface Choice {
     data class Chosen(val element: ChosenElement) : Choice

@@ -1300,7 +1300,6 @@ object Rules {
         else -> Step(state)
     }
 
-
     private fun spotted(state: State, keyword: Keyword): Step {
         if (!state.speaking || state.mode == Mode.OFF || state.inCall) return Step(state)
         return when (keyword) {

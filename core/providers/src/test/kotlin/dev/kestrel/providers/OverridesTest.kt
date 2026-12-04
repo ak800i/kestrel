@@ -30,6 +30,7 @@ class OverridesTest {
     private val overridesJson = folder.resolve("overrides.json").readText()
     private val json = Json { ignoreUnknownKeys = true }
     private val synced: CatalogFile = json.decodeFromString(CatalogFile.serializer(), providersJson)
+
     // Strict, unlike CatalogLoader: a misspelt key in the hand-written file must fail here instead of falling back to its default.
     private val overrides: Overrides = Json.decodeFromString(Overrides.serializer(), overridesJson)
     private val catalog: Catalog = CatalogLoader.load(providersJson, overridesJson)

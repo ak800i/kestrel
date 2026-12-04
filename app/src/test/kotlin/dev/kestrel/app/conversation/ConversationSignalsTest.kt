@@ -7,8 +7,8 @@ import dev.kestrel.app.orchestrator.CallState
 import dev.kestrel.app.phone.PhoneSignals
 import dev.kestrel.app.phone.ScreenReading
 import dev.kestrel.app.phone.ScreenReadings
-import dev.kestrel.app.phone.ScreenStatus
 import dev.kestrel.app.phone.ScreenSource
+import dev.kestrel.app.phone.ScreenStatus
 import dev.kestrel.conversation.engine.ConversationView
 import dev.kestrel.conversation.model.ConversationId
 import dev.kestrel.conversation.model.GoalPhase

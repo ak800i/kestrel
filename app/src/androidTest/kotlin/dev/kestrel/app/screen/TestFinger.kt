@@ -54,8 +54,10 @@ class TestFinger(private val automation: UiAutomation) : AutoCloseable {
     /** Touches the screen at ([x], [y]) for [holdMillis], then lifts the finger. */
     suspend fun tap(x: Int, y: Int, holdMillis: Long = 50) {
         touches++
-        inject(EV_ABS, ABS_MT_SLOT, 0, EV_ABS, ABS_MT_TRACKING_ID, touches, EV_ABS, ABS_MT_POSITION_X, x, EV_ABS, ABS_MT_POSITION_Y, y,
-            EV_ABS, ABS_MT_PRESSURE, 100, EV_KEY, BTN_TOUCH, 1, EV_SYN, SYN_REPORT, 0)
+        inject(
+            EV_ABS, ABS_MT_SLOT, 0, EV_ABS, ABS_MT_TRACKING_ID, touches, EV_ABS, ABS_MT_POSITION_X, x, EV_ABS, ABS_MT_POSITION_Y, y,
+            EV_ABS, ABS_MT_PRESSURE, 100, EV_KEY, BTN_TOUCH, 1, EV_SYN, SYN_REPORT, 0,
+        )
         delay(holdMillis)
         inject(EV_ABS, ABS_MT_TRACKING_ID, -1, EV_KEY, BTN_TOUCH, 0, EV_SYN, SYN_REPORT, 0)
         delay(LIFT_MILLIS)

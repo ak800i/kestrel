@@ -192,20 +192,23 @@ class ScreenCapture internal constructor(
     private suspend fun shootOnce(take: (Executor, TakeScreenshotCallback) -> Unit): Shot {
         lastMillis = SystemClock.uptimeMillis()
         return suspendCancellableCoroutine { continuation ->
-            take(service.mainExecutor, object : TakeScreenshotCallback {
-                override fun onSuccess(result: ScreenshotResult) {
-                    // A cancellation between this callback and the resumed caller closes the buffer.
-                    if (continuation.isActive) {
-                        continuation.resume(Shot.Taken(result)) { _, _, _ -> result.hardwareBuffer.close() }
-                    } else {
-                        result.hardwareBuffer.close()
+            take(
+                service.mainExecutor,
+                object : TakeScreenshotCallback {
+                    override fun onSuccess(result: ScreenshotResult) {
+                        // A cancellation between this callback and the resumed caller closes the buffer.
+                        if (continuation.isActive) {
+                            continuation.resume(Shot.Taken(result)) { _, _, _ -> result.hardwareBuffer.close() }
+                        } else {
+                            result.hardwareBuffer.close()
+                        }
                     }
-                }
 
-                override fun onFailure(errorCode: Int) {
-                    if (continuation.isActive) continuation.resume(Shot.Refused(failure(errorCode)))
-                }
-            })
+                    override fun onFailure(errorCode: Int) {
+                        if (continuation.isActive) continuation.resume(Shot.Refused(failure(errorCode)))
+                    }
+                },
+            )
         }
     }
 

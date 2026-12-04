@@ -312,7 +312,6 @@ class TranscriptScreenTest {
         assertTrue(flags and WindowManager.LayoutParams.FLAG_SECURE != 0)
     }
 
-
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
 
     private fun transcript(id: ConversationId): List<EventSummary> = runBlocking {

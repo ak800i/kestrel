@@ -72,11 +72,13 @@ internal class GeminiAdapter(private val http: ProviderHttp) : ChatAdapter {
         val compat = target.model.compat
         val tools = request.tools.isNotEmpty() && compat.supportsTools != false
         val context = request.context?.takeIf { it.isNotBlank() }
-        if (request.system.isNotBlank() || context != null) putJsonObject("systemInstruction") {
-            putJsonArray("parts") {
-                if (request.system.isNotBlank()) addJsonObject { put("text", request.system) }
-                // The per-task context as a second part (design D5 of sub-project 5).
-                if (context != null) addJsonObject { put("text", context) }
+        if (request.system.isNotBlank() || context != null) {
+            putJsonObject("systemInstruction") {
+                putJsonArray("parts") {
+                    if (request.system.isNotBlank()) addJsonObject { put("text", request.system) }
+                    // The per-task context as a second part (design D5 of sub-project 5).
+                    if (context != null) addJsonObject { put("text", context) }
+                }
             }
         }
         put("contents", contents(request, target, tools))
@@ -84,21 +86,26 @@ internal class GeminiAdapter(private val http: ProviderHttp) : ChatAdapter {
             putJsonArray("tools") {
                 addJsonObject {
                     putJsonArray("functionDeclarations") {
-                        for (tool in request.tools) addJsonObject {
-                            put("name", tool.name)
-                            put("description", tool.description)
-                            if ((tool.parameters["properties"] as? JsonObject)?.isNotEmpty() == true) put("parameters", tool.parameters)
+                        for (tool in request.tools) {
+                            addJsonObject {
+                                put("name", tool.name)
+                                put("description", tool.description)
+                                if ((tool.parameters["properties"] as? JsonObject)?.isNotEmpty() == true) put("parameters", tool.parameters)
+                            }
                         }
                     }
                 }
             }
             putJsonObject("toolConfig") {
                 putJsonObject("functionCallingConfig") {
-                    put("mode", when (request.toolChoice) {
-                        ToolChoice.AUTO -> "AUTO"
-                        ToolChoice.REQUIRED -> "ANY"
-                        ToolChoice.NONE -> "NONE"
-                    })
+                    put(
+                        "mode",
+                        when (request.toolChoice) {
+                            ToolChoice.AUTO -> "AUTO"
+                            ToolChoice.REQUIRED -> "ANY"
+                            ToolChoice.NONE -> "NONE"
+                        },
+                    )
                 }
             }
         }
@@ -124,30 +131,38 @@ internal class GeminiAdapter(private val http: ProviderHttp) : ChatAdapter {
         for (message in request.messages) {
             when (message) {
                 is ChatMessage.User -> {
-                    for (part in message.parts) pending += when (part) {
-                        is Part.Text -> if (part.text.isBlank()) continue else buildJsonObject { put("text", part.text) }
-                        is Part.Image -> buildJsonObject {
-                            putJsonObject("inlineData") {
-                                put("mimeType", part.type.mime)
-                                put("data", Wire.base64(part.bytes))
+                    for (part in message.parts) {
+                        pending += when (part) {
+                            is Part.Text -> if (part.text.isBlank()) continue else buildJsonObject { put("text", part.text) }
+                            is Part.Image -> buildJsonObject {
+                                putJsonObject("inlineData") {
+                                    put("mimeType", part.type.mime)
+                                    put("data", Wire.base64(part.bytes))
+                                }
                             }
                         }
                     }
                     // Adjacent user messages stay in one turn until the model speaks (design D5 of sub-project 5).
                 }
-                is ChatMessage.ToolResult -> pending += if (tools) buildJsonObject {
-                    putJsonObject("functionResponse") {
-                        if (!message.callId.startsWith(SYNTHETIC_ID)) put("id", message.callId)
-                        put("name", message.name)
-                        putJsonObject("response") { put(if (message.failed) "error" else "output", message.text) }
+                is ChatMessage.ToolResult -> pending += if (tools) {
+                    buildJsonObject {
+                        putJsonObject("functionResponse") {
+                            if (!message.callId.startsWith(SYNTHETIC_ID)) put("id", message.callId)
+                            put("name", message.name)
+                            putJsonObject("response") { put(if (message.failed) "error" else "output", message.text) }
+                        }
                     }
-                } else buildJsonObject { put("text", Wire.resultText(message)) }
+                } else {
+                    buildJsonObject { put("text", Wire.resultText(message)) }
+                }
                 is ChatMessage.Assistant -> {
                     flush()
                     val parts = modelParts(message, target, tools, placeholder)
-                    if (parts.isNotEmpty()) addJsonObject {
-                        put("role", "model")
-                        put("parts", parts)
+                    if (parts.isNotEmpty()) {
+                        addJsonObject {
+                            put("role", "model")
+                            put("parts", parts)
+                        }
                     }
                 }
             }
@@ -165,14 +180,16 @@ internal class GeminiAdapter(private val http: ProviderHttp) : ChatAdapter {
         return buildJsonArray {
             val text = Wire.assistantText(message, callsAsText = !tools)
             if (text.isNotBlank()) addJsonObject { put("text", text) }
-            if (tools) message.toolCalls.forEachIndexed { index, call ->
-                addJsonObject {
-                    putJsonObject("functionCall") {
-                        if (!call.id.startsWith(SYNTHETIC_ID)) put("id", call.id)
-                        put("name", call.name)
-                        put("args", call.arguments)
+            if (tools) {
+                message.toolCalls.forEachIndexed { index, call ->
+                    addJsonObject {
+                        putJsonObject("functionCall") {
+                            if (!call.id.startsWith(SYNTHETIC_ID)) put("id", call.id)
+                            put("name", call.name)
+                            put("args", call.arguments)
+                        }
+                        if (placeholder && index == 0) put("thoughtSignature", SKIP_SIGNATURE)
                     }
-                    if (placeholder && index == 0) put("thoughtSignature", SKIP_SIGNATURE)
                 }
             }
         }
@@ -182,6 +199,7 @@ internal class GeminiAdapter(private val http: ProviderHttp) : ChatAdapter {
     private class Gather(private val request: ChatRequest, private val target: ModelTarget) {
         private val raw = mutableListOf<MutableMap<String, JsonElement>>()
         private val text = StringBuilder()
+
         // The thought parts, each as one text: the pieces of a part that the stream split are joined as they came.
         private val thoughts = mutableListOf<StringBuilder>()
         private val calls = mutableListOf<JsonObject>()
@@ -244,9 +262,14 @@ internal class GeminiAdapter(private val http: ProviderHttp) : ChatAdapter {
             // response for every call. Gemini's `args` is always an object, so only an unknown name drops a call.
             val names = request.tools.map { it.name }.toSet()
             if (raw.any { it["thoughtSignature"] != null } && calls.all { it.str("name").orEmpty() in names }) {
-                reply.reasoning(ReasoningState(RequestStyle.GEMINI, target.providerId, target.sentModelId, buildJsonObject {
-                    put("parts", JsonArray(raw.map { JsonObject(it) }))
-                }))
+                reply.reasoning(
+                    ReasoningState(
+                        RequestStyle.GEMINI, target.providerId, target.sentModelId,
+                        buildJsonObject {
+                            put("parts", JsonArray(raw.map { JsonObject(it) }))
+                        },
+                    ),
+                )
             }
             reply.text(text.toString())
             // Gemini's thought summaries are plain text; their signatures stay in the raw parts (spec 22.2.1; plan 8A).

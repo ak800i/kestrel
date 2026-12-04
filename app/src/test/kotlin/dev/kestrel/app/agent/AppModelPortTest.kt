@@ -26,8 +26,10 @@ import org.junit.Test
 
 class AppModelPortTest {
     private fun profile(providerId: String, lightweight: String, versatile: String = lightweight, region: String? = null, local: LocalServerKind? = null) =
-        Profile("p1", "Mine", providerId, "key", AuthMethod.API_KEY, null, region = region, localServer = local,
-            lightweight = ProfileModel(lightweight), versatile = ProfileModel(versatile))
+        Profile(
+            "p1", "Mine", providerId, "key", AuthMethod.API_KEY, null, region = region, localServer = local,
+            lightweight = ProfileModel(lightweight), versatile = ProfileModel(versatile),
+        )
 
     @Test
     fun theProfileChecksRefuseTheModelsThatCannotWork() {

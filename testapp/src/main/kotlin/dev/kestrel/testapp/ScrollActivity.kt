@@ -59,10 +59,12 @@ class ScrollActivity : Activity() {
     private fun rows(prefix: String) = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         for (row in 1..ROWS) {
-            addView(TextView(context).apply {
-                text = "$prefix $row"
-                setPadding(0, dp(12), 0, dp(12))
-            })
+            addView(
+                TextView(context).apply {
+                    text = "$prefix $row"
+                    setPadding(0, dp(12), 0, dp(12))
+                },
+            )
         }
     }
 

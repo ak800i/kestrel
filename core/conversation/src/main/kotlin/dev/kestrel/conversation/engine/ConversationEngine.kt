@@ -46,8 +46,8 @@ import dev.kestrel.conversation.model.LineKind
 import dev.kestrel.conversation.model.OwnerInput
 import dev.kestrel.conversation.model.PhoneSignal
 import dev.kestrel.conversation.model.ProcessEnd
-import dev.kestrel.conversation.model.RoundEnd
 import dev.kestrel.conversation.model.RecordRef
+import dev.kestrel.conversation.model.RoundEnd
 import dev.kestrel.conversation.store.ConversationStore
 import dev.kestrel.conversation.store.PastUnavailableException
 import dev.kestrel.conversation.transcript.PendingEvent
@@ -189,7 +189,6 @@ class ConversationEngine(
          * once its batch was tried. A run's closing events come without [done] (`GoalPort.lastEvents`).
          */
         class Turn(val conversation: ConversationId, val record: Int, val event: TranscriptEvent, val done: CompletableDeferred<Unit>?) : Message
-
 
         /** The settings page's "Delete history" after its own question; [done] gets how it ended. */
         class DeleteHistory(val done: CompletableDeferred<HistoryDeletion>) : Message
@@ -975,10 +974,13 @@ class ConversationEngine(
                 val at = clock.sinceBootMillis() + end.millis
                 Deadline.At(effect.number, at, wake(effect.timer, effect.number, at))
             }
-            is TimerEnd.Held -> Deadline.Held(effect.number, scope.launch {
-                end.ended.await()
-                inbox.trySend(Message.Wake(effect.timer, effect.number))
-            })
+            is TimerEnd.Held -> Deadline.Held(
+                effect.number,
+                scope.launch {
+                    end.ended.await()
+                    inbox.trySend(Message.Wake(effect.timer, effect.number))
+                },
+            )
         }
     }
 
@@ -1170,7 +1172,6 @@ class ConversationEngine(
 
         override fun modelFellBack(choice: ModelChoice.Pinned) = post(ConversationEvent.ModelFellBack(conversation, choice))
 
-
         override fun replyChannel(): InputChannel = view.value.replyChannel
 
         // The round's report holds every ledger line of the round, also those that its traces missed (plan 7A); the record
@@ -1296,7 +1297,6 @@ class ConversationEngine(
             )
         }
     }
-
 
     // Returns once the writer has stored every write that the loop queued before this call, so that a search of the store
     // or "delete history" sees each of them; any coroutine may call it.

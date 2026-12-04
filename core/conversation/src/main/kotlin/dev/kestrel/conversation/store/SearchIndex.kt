@@ -222,7 +222,13 @@ class SearchIndex private constructor(val words: List<String>, val records: List
             var i = 0
             var j = 0
             while (i < first.size || j < second.size) {
-                val order = if (i == first.size) 1 else if (j == second.size) -1 else first[i].compareTo(second[j])
+                val order = if (i == first.size) {
+                    1
+                } else if (j == second.size) {
+                    -1
+                } else {
+                    first[i].compareTo(second[j])
+                }
                 if (order <= 0) merged += first[i++] else merged += second[j++]
                 if (order == 0) j++
             }

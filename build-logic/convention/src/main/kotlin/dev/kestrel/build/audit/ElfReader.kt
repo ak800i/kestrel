@@ -66,7 +66,13 @@ object ElfReader {
         val names = sections.getOrNull(sectionNameTable)
             ?: throw IllegalArgumentException("No table of section names")
         val strings = sections[symbols.link]
-        val entrySize = if (symbols.entrySize > 0) symbols.entrySize else if (is64) 24L else 16L
+        val entrySize = if (symbols.entrySize > 0) {
+            symbols.entrySize
+        } else if (is64) {
+            24L
+        } else {
+            16L
+        }
         val imported = linkedSetOf<String>()
         for (index in 0 until (symbols.size / entrySize).toInt()) {
             val base = (symbols.offset + index * entrySize).toInt()

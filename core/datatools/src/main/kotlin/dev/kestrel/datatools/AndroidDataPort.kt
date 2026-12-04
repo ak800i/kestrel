@@ -164,7 +164,6 @@ class AndroidDataPort(
         null
     }
 
-
     private fun installed(packageName: String): Boolean = app.packageManager.getLaunchIntentForPackage(packageName) != null
 
     override fun toString(): String = "AndroidDataPort($media)"

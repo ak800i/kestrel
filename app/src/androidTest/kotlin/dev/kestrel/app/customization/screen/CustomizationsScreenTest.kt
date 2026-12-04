@@ -7,8 +7,8 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
 import androidx.compose.runtime.saveable.SaveableStateRegistry
-import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
@@ -111,8 +111,11 @@ class CustomizationsScreenTest {
         compose.setContent {
             MaterialTheme {
                 val state by model.state.collectAsState()
-                if (registry == null) CustomizationsApp(state, actions(model))
-                else CompositionLocalProvider(LocalSaveableStateRegistry provides registry) { CustomizationsApp(state, actions(model)) }
+                if (registry == null) {
+                    CustomizationsApp(state, actions(model))
+                } else {
+                    CompositionLocalProvider(LocalSaveableStateRegistry provides registry) { CustomizationsApp(state, actions(model)) }
+                }
             }
         }
     }

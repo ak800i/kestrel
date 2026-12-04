@@ -20,14 +20,18 @@ class PressActivity : Activity() {
         super.onCreate(savedInstanceState)
         val page = fixturePage("Press fixture")
         status = page.addStatus()
-        page.addView(StubbornButton(this).apply {
-            text = "Stubborn"
-            setOnClickListener { pressed() }
-        })
-        page.addView(DeafButton(this).apply {
-            text = "Deaf"
-            setOnClickListener { pressed() }
-        })
+        page.addView(
+            StubbornButton(this).apply {
+                text = "Stubborn"
+                setOnClickListener { pressed() }
+            },
+        )
+        page.addView(
+            DeafButton(this).apply {
+                text = "Deaf"
+                setOnClickListener { pressed() }
+            },
+        )
     }
 
     private fun pressed() {

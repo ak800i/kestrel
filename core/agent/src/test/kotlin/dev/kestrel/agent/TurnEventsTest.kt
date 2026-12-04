@@ -43,6 +43,7 @@ import org.junit.Test
 /** The run's events for the transcript, as the goal around it gets them (spec 22.2.2 and 22.9.4; plan 8A). */
 class TurnEventsTest {
     private val home = Screens.chat("Ana Petrović", "Hi")
+
     // A send is confirmed only when its message field holds the text that it sends; else the safety check hands it over.
     private val composed = Screens.chat("Ana Petrović", "Hi", typed = "On my way")
     private val say = call("say", null, null, null, "text" to "On it.")

@@ -35,12 +35,18 @@ class RoutineMakerTest {
     private val recording = Recording(
         request = "Send Ana a fixtures message that I'm late",
         steps = listOf(
-            RoutineStep(Tools.TAP, key = "row", label = "\"Ana Petrović\"", className = "android.view.ViewGroup", title = "Ana Petrović",
-                arguments = buildJsonObject { put("target", 3); put("reason", "open"); put("category", "reading") }),
-            RoutineStep(Tools.TYPE_TEXT, key = "compose", label = "\"Your code [OTP_1]\"", className = "android.widget.EditText", text = "I'm late",
-                arguments = buildJsonObject { put("target", 5); put("text", "I'm late"); put("reason", "write"); put("category", "typing_request") }),
-            RoutineStep(Tools.TAP, key = "send", label = "\"Send\"", className = "android.widget.Button",
-                arguments = buildJsonObject { put("target", 6); put("reason", "send"); put("category", "sending") }),
+            RoutineStep(
+                Tools.TAP, key = "row", label = "\"Ana Petrović\"", className = "android.view.ViewGroup", title = "Ana Petrović",
+                arguments = buildJsonObject { put("target", 3); put("reason", "open"); put("category", "reading") },
+            ),
+            RoutineStep(
+                Tools.TYPE_TEXT, key = "compose", label = "\"Your code [OTP_1]\"", className = "android.widget.EditText", text = "I'm late",
+                arguments = buildJsonObject { put("target", 5); put("text", "I'm late"); put("reason", "write"); put("category", "typing_request") },
+            ),
+            RoutineStep(
+                Tools.TAP, key = "send", label = "\"Send\"", className = "android.widget.Button",
+                arguments = buildJsonObject { put("target", 6); put("reason", "send"); put("category", "sending") },
+            ),
         ),
         signature = "messaging.send_text.fixtures",
         finishedAtMillis = 0,
@@ -53,11 +59,13 @@ class RoutineMakerTest {
             mapOf("slot" to "contact", "step" to 1, "part" to "title", "value" to "Ana Petrović"),
             mapOf("slot" to "text", "step" to 2, "part" to "text", "value" to "I'm late"),
         ),
-    ): JsonObject = ScriptedModel.json(mapOf(
-        "slots" to listOf(mapOf("name" to "contact", "type" to "contact"), mapOf("name" to "text", "type" to "text")),
-        "uses" to uses,
-        "phrasings" to phrasings,
-    )).jsonObject
+    ): JsonObject = ScriptedModel.json(
+        mapOf(
+            "slots" to listOf(mapOf("name" to "contact", "type" to "contact"), mapOf("name" to "text", "type" to "text")),
+            "uses" to uses,
+            "phrasings" to phrasings,
+        ),
+    ).jsonObject
 
     private val calls = mutableListOf<Boolean>()
 
@@ -162,10 +170,13 @@ class RoutineMakerTest {
             text("Your verification code is 483920", 400)
             button("Copy 483920", 560)
         }
-        val harness = Harness(sms, listOf(
-            call("tap", "Copy [OTP_1]", null, null, "reason" to "copy the code", "category" to "reading"),
-            call("finish", null, null, null, "summary" to "Copied.", "evidence" to listOf(mapOf("target" to mapOf("label" to "Copy [OTP_1]")))),
-        ))
+        val harness = Harness(
+            sms,
+            listOf(
+                call("tap", "Copy [OTP_1]", null, null, "reason" to "copy the code", "category" to "reading"),
+                call("finish", null, null, null, "summary" to "Copied.", "evidence" to listOf(mapOf("target" to mapOf("label" to "Copy [OTP_1]")))),
+            ),
+        )
         val report = harness.run("Copy the login code from Messages")
         assertEquals(EndReason.FINISHED, report.end)
 
@@ -201,17 +212,21 @@ class RoutineMakerTest {
 
     @Test
     fun theSecondFinishedRunWithTheSameSignatureOffersARoutine() = runTest {
-        val harness = Harness(Screens.chat("Ana Petrović", "Hi"), listOf(
-            call("type_text", "Type a message…", null, null, "text" to "I'm late", "reason" to "write it", "category" to "typing_request"),
-            call("tap", "Send", "Button", null, "reason" to "send it", "category" to "sending"),
-            call("finish", null, null, null, "summary" to "Sent.", "evidence" to listOf(mapOf("target" to mapOf("label" to "I'm late"))),
-                "signature" to "messaging.send_text.fixtures"),
-            buildJsonObject {
-                put("tool", RoutineMaker.TOOL_NAME)
-                put("arguments", template(uses = listOf(mapOf("slot" to "text", "step" to 1, "part" to "text", "value" to "I'm late")), phrasings = listOf(
-                    "tell ana in fixtures that {text}", "send ana a fixtures message that {text}", "fixtures ana that {text}")).let { JsonObject(it + ("slots" to ScriptedModel.json(listOf(mapOf("name" to "text", "type" to "text"))))) })
-            },
-        ))
+        val harness = Harness(
+            Screens.chat("Ana Petrović", "Hi"),
+            listOf(
+                call("type_text", "Type a message…", null, null, "text" to "I'm late", "reason" to "write it", "category" to "typing_request"),
+                call("tap", "Send", "Button", null, "reason" to "send it", "category" to "sending"),
+                call(
+                    "finish", null, null, null, "summary" to "Sent.", "evidence" to listOf(mapOf("target" to mapOf("label" to "I'm late"))),
+                    "signature" to "messaging.send_text.fixtures",
+                ),
+                buildJsonObject {
+                    put("tool", RoutineMaker.TOOL_NAME)
+                    put("arguments", template(uses = listOf(mapOf("slot" to "text", "step" to 1, "part" to "text", "value" to "I'm late")), phrasings = listOf("tell ana in fixtures that {text}", "send ana a fixtures message that {text}", "fixtures ana that {text}")).let { JsonObject(it + ("slots" to ScriptedModel.json(listOf(mapOf("name" to "text", "type" to "text"))))) })
+                },
+            ),
+        )
         harness.screen.onTap("Send", Screens.chat("Ana Petrović", "Hi", "I'm late"))
         harness.owner.confirms += ConfirmEnd.YES
         harness.owner.answers += listOf(Answer.Yes, Answer.Text("Ana late"), Answer.Yes)

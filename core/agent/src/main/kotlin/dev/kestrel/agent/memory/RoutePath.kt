@@ -24,8 +24,11 @@ object RoutePath {
         if (parts.size > MAX_STEPS) return null
         return parts.map { part ->
             val match = STEP.matchEntire(part.trim()) ?: return null
-            if (match.groupValues[3].isNotEmpty()) RouteStep("back", null)
-            else RouteStep(match.groupValues[1], match.groupValues[2].trim().ifEmpty { return null })
+            if (match.groupValues[3].isNotEmpty()) {
+                RouteStep("back", null)
+            } else {
+                RouteStep(match.groupValues[1], match.groupValues[2].trim().ifEmpty { return null })
+            }
         }
     }
 

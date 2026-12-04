@@ -308,6 +308,7 @@ class CustomizationHookAnswersTest {
         assertEquals(listOf(RouteLines.path(telegram)), store.view().items.map { it.path }.filter { it.startsWith("instructions/") })
         assertEquals(4, OwnerCanaries.set(store, memory, OwnerScan(null), TOKEN, now = 5))
     }
+
     // Review I3 and I4 of plan 8C's Task 12: a set removes the canaries that an interrupted series left and arms its scan;
     // the start's removal keeps the armed series' canaries and the owner's own entries; a clear needs no token, takes every
     // canary out and disarms the scan.
@@ -465,6 +466,7 @@ class CustomizationHookAnswersTest {
 
         override suspend fun deleteAll(old: (LegacyMemory) -> Unit): Boolean = gate().let { rows.deleteAll(old) }
     }
+
     // The owner's memory as it lives from plan 8E on: his store, with his memory/owner.md when [memory] is given, beside
     // the SettingsMemoryStore of his routines.
     private class Owner(val store: CustomizationStore, val memory: SettingsMemoryStore) {

@@ -47,7 +47,6 @@ internal class SettingsMemoryStore(
         return count
     }
 
-
     /**
      * The Memory page's edit of the routine called [oldName] into [routine]'s name and phrasings, in one change under the
      * lock (task-5b-16-review M2): the stored routine keeps its slots and steps and its place; another routine with the new

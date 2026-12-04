@@ -161,7 +161,17 @@ class HistorySearchTest {
     @Test
     fun aLongPastConversationKeepsItsFirstAndNewestCommandsSearchableAndTheOpenOneAllOfThem() = test {
         fun filler(n: Int) = "f" + (0 until 5).map { 'a' + n / (0 until it).fold(1) { power, _ -> power * 26 } % 26 }.joinToString("")
-        val requests = (1..250).map { n -> if (n == 1) "Ambar" else if (n == 100) "Zoran" else if (n == 250) "Kafana" else "Request $n" }
+        val requests = (1..250).map { n ->
+            if (n == 1) {
+                "Ambar"
+            } else if (n == 100) {
+                "Zoran"
+            } else if (n == 250) {
+                "Kafana"
+            } else {
+                "Request $n"
+            }
+        }
         fun records() = requests.mapIndexed { index, request ->
             record(index + 1, request, day - index, answer = List(100) { filler(index * 100 + it) }.joinToString(" "))
         }.toTypedArray()

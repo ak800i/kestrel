@@ -222,7 +222,7 @@ internal class DataSteps(private val run: TaskRun) {
 
     /** The ledger's line for a data step that changed something the owner can see (D24). */
     fun ledgerLine(done: Done): String? {
-        if (done.outcome !is Outcome.DataOk && done.outcome != Outcome.DataEmpty || done.unchanged) return null
+        if ((done.outcome !is Outcome.DataOk && done.outcome != Outcome.DataEmpty) || done.unchanged) return null
         return when (done.tool) {
             Tools.SHARE_MEDIA -> "opened the share screen with ${done.detail}"
             Tools.COMPOSE_SMS -> "opened a new SMS"

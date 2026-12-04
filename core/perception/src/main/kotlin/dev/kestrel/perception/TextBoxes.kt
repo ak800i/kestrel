@@ -76,8 +76,15 @@ object TextBoxes {
 
     // The part's box in the map runs between the centres of its outer pixels, as OpenCV's minAreaRect measures it.
     private fun box(
-        score: Double, mapWidth: Int, mapHeight: Int, left: Int, top: Int, right: Int, bottom: Int,
-        sourceWidth: Int, sourceHeight: Int,
+        score: Double,
+        mapWidth: Int,
+        mapHeight: Int,
+        left: Int,
+        top: Int,
+        right: Int,
+        bottom: Int,
+        sourceWidth: Int,
+        sourceHeight: Int,
     ): TextBox? {
         val width = (right - left).toDouble()
         val height = (bottom - top).toDouble()

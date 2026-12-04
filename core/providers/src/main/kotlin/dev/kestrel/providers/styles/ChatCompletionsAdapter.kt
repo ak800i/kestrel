@@ -95,21 +95,26 @@ internal class ChatCompletionsAdapter(private val http: ProviderHttp) : ChatAdap
         put("messages", messages(request, target, compat, tools))
         if (tools) {
             putJsonArray("tools") {
-                for (tool in request.tools) addJsonObject {
-                    put("type", "function")
-                    putJsonObject("function") {
-                        put("name", tool.name)
-                        put("description", tool.description)
-                        put("parameters", tool.parameters)
-                        if (compat.supportsStrictMode == true) put("strict", false)
+                for (tool in request.tools) {
+                    addJsonObject {
+                        put("type", "function")
+                        putJsonObject("function") {
+                            put("name", tool.name)
+                            put("description", tool.description)
+                            put("parameters", tool.parameters)
+                            if (compat.supportsStrictMode == true) put("strict", false)
+                        }
                     }
                 }
             }
-            put("tool_choice", when (request.toolChoice) {
-                ToolChoice.AUTO -> "auto"
-                ToolChoice.REQUIRED -> "required"
-                ToolChoice.NONE -> "none"
-            })
+            put(
+                "tool_choice",
+                when (request.toolChoice) {
+                    ToolChoice.AUTO -> "auto"
+                    ToolChoice.REQUIRED -> "required"
+                    ToolChoice.NONE -> "none"
+                },
+            )
             put("parallel_tool_calls", false)
         }
         put(compat.maxTokensField ?: "max_completion_tokens", request.maxOutputTokens)
@@ -176,24 +181,31 @@ internal class ChatCompletionsAdapter(private val http: ProviderHttp) : ChatAdap
         val copilotMarks = target.providerId == CatalogLoader.COPILOT && request.cacheFields.chatCopilotMarks
         val own = ownEndpoint(target)
         val system = Wire.systemAndContext(request)
-        if (system.isNotEmpty()) add(withMark(buildJsonObject {
-            put("role", if (compat.supportsDeveloperRole == true && target.model.reasoning) "developer" else "system")
-            if (compat.cacheControlFormat == "anthropic") {
-                // Two blocks, each with its own mark, so that the system prompt's cache entry does not change with the
-                // task's context; still one system message.
-                putJsonArray("content") {
-                    for (text in listOf(request.system, request.context.orEmpty()).filter { it.isNotBlank() }) {
-                        addJsonObject {
-                            put("type", "text")
-                            put("text", text)
-                            putJsonObject("cache_control") { put("type", "ephemeral") }
+        if (system.isNotEmpty()) {
+            add(
+                withMark(
+                    buildJsonObject {
+                        put("role", if (compat.supportsDeveloperRole == true && target.model.reasoning) "developer" else "system")
+                        if (compat.cacheControlFormat == "anthropic") {
+                            // Two blocks, each with its own mark, so that the system prompt's cache entry does not change with the
+                            // task's context; still one system message.
+                            putJsonArray("content") {
+                                for (text in listOf(request.system, request.context.orEmpty()).filter { it.isNotBlank() }) {
+                                    addJsonObject {
+                                        put("type", "text")
+                                        put("text", text)
+                                        putJsonObject("cache_control") { put("type", "ephemeral") }
+                                    }
+                                }
+                            }
+                        } else {
+                            put("content", system)
                         }
-                    }
-                }
-            } else {
-                put("content", system)
-            }
-        }, copilotMarks))
+                    },
+                    copilotMarks,
+                ),
+            )
+        }
         val list = Wire.mergeUsers(request.messages)
         val cacheAfter = request.cacheAfter
         for ((position, entry) in list.withIndex()) {
@@ -204,21 +216,33 @@ internal class ChatCompletionsAdapter(private val http: ProviderHttp) : ChatAdap
                 is ChatMessage.Assistant -> add(withMark(assistant(message, target, compat, tools, own), mark))
                 is ChatMessage.ToolResult -> {
                     if (tools) {
-                        add(withMark(buildJsonObject {
-                            put("role", "tool")
-                            put("tool_call_id", wireId(message.callId, own))
-                            if (compat.requiresToolResultName == true) put("name", message.name)
-                            put("content", message.text)
-                        }, mark))
-                        if (compat.requiresAssistantAfterToolResult == true && list.getOrNull(position + 1)?.first is ChatMessage.User) addJsonObject {
-                            put("role", "assistant")
-                            put("content", "OK.")
+                        add(
+                            withMark(
+                                buildJsonObject {
+                                    put("role", "tool")
+                                    put("tool_call_id", wireId(message.callId, own))
+                                    if (compat.requiresToolResultName == true) put("name", message.name)
+                                    put("content", message.text)
+                                },
+                                mark,
+                            ),
+                        )
+                        if (compat.requiresAssistantAfterToolResult == true && list.getOrNull(position + 1)?.first is ChatMessage.User) {
+                            addJsonObject {
+                                put("role", "assistant")
+                                put("content", "OK.")
+                            }
                         }
                     } else {
-                        add(withMark(buildJsonObject {
-                            put("role", "user")
-                            put("content", Wire.resultText(message))
-                        }, mark))
+                        add(
+                            withMark(
+                                buildJsonObject {
+                                    put("role", "user")
+                                    put("content", Wire.resultText(message))
+                                },
+                                mark,
+                            ),
+                        )
                     }
                 }
             }
@@ -249,15 +273,17 @@ internal class ChatCompletionsAdapter(private val http: ProviderHttp) : ChatAdap
             put("content", texts.joinToString("\n") { it.text })
         } else {
             putJsonArray("content") {
-                for (part in message.parts) addJsonObject {
-                    when (part) {
-                        is Part.Text -> {
-                            put("type", "text")
-                            put("text", part.text)
-                        }
-                        is Part.Image -> {
-                            put("type", "image_url")
-                            putJsonObject("image_url") { put("url", "data:${part.type.mime};base64,${Wire.base64(part.bytes)}") }
+                for (part in message.parts) {
+                    addJsonObject {
+                        when (part) {
+                            is Part.Text -> {
+                                put("type", "text")
+                                put("text", part.text)
+                            }
+                            is Part.Image -> {
+                                put("type", "image_url")
+                                putJsonObject("image_url") { put("url", "data:${part.type.mime};base64,${Wire.base64(part.bytes)}") }
+                            }
                         }
                     }
                 }
@@ -279,16 +305,20 @@ internal class ChatCompletionsAdapter(private val http: ProviderHttp) : ChatAdap
             calls.isEmpty() || compat.requiresStringContent == true -> put("content", "")
             else -> put("content", JsonNull)
         }
-        if (calls.isNotEmpty()) putJsonArray("tool_calls") {
-            for (call in calls) addJsonObject {
-                put("id", wireId(call.id, own))
-                put("type", "function")
-                putJsonObject("function") {
-                    put("name", call.name)
-                    put("arguments", call.arguments.toString())
-                }
-                signatures[call.id]?.let { signature ->
-                    putJsonObject("extra_content") { putJsonObject("google") { put("thought_signature", signature) } }
+        if (calls.isNotEmpty()) {
+            putJsonArray("tool_calls") {
+                for (call in calls) {
+                    addJsonObject {
+                        put("id", wireId(call.id, own))
+                        put("type", "function")
+                        putJsonObject("function") {
+                            put("name", call.name)
+                            put("arguments", call.arguments.toString())
+                        }
+                        signatures[call.id]?.let { signature ->
+                            putJsonObject("extra_content") { putJsonObject("google") { put("thought_signature", signature) } }
+                        }
+                    }
                 }
             }
         }
@@ -381,9 +411,11 @@ internal class ChatCompletionsAdapter(private val http: ProviderHttp) : ChatAdap
                     function.str("arguments")?.let { call.arguments.append(it) }
                 }
                 // OpenClaw's extractToolCallThoughtSignature reads these three places.
-                (piece.obj("extra_content")?.obj("google")?.str("thought_signature")
-                    ?: piece.obj("function")?.str("thought_signature")
-                    ?: piece.str("thought_signature"))?.takeIf { it.isNotEmpty() }?.let { call.signature = it }
+                (
+                    piece.obj("extra_content")?.obj("google")?.str("thought_signature")
+                        ?: piece.obj("function")?.str("thought_signature")
+                        ?: piece.str("thought_signature")
+                    )?.takeIf { it.isNotEmpty() }?.let { call.signature = it }
             }
         }
 
@@ -392,10 +424,15 @@ internal class ChatCompletionsAdapter(private val http: ProviderHttp) : ChatAdap
             val reply = ReplyBuilder(request)
             val field = reasoningField
             if (field != null) {
-                reply.reasoning(ReasoningState(RequestStyle.CHAT_COMPLETIONS, target.providerId, target.sentModelId, buildJsonObject {
-                    put("field", field)
-                    put("text", reasoning.toString())
-                }))
+                reply.reasoning(
+                    ReasoningState(
+                        RequestStyle.CHAT_COMPLETIONS, target.providerId, target.sentModelId,
+                        buildJsonObject {
+                            put("field", field)
+                            put("text", reasoning.toString())
+                        },
+                    ),
+                )
             }
             reply.summary(reasoning.toString())
             reply.text(text.toString())
@@ -407,9 +444,14 @@ internal class ChatCompletionsAdapter(private val http: ProviderHttp) : ChatAdap
                 call.signature?.let { signatures[id] = it }
             }
             if (signatures.isNotEmpty()) {
-                reply.reasoning(ReasoningState(RequestStyle.CHAT_COMPLETIONS, target.providerId, target.sentModelId, buildJsonObject {
-                    putJsonObject("thoughtSignatures") { signatures.forEach { (id, signature) -> put(id, signature) } }
-                }))
+                reply.reasoning(
+                    ReasoningState(
+                        RequestStyle.CHAT_COMPLETIONS, target.providerId, target.sentModelId,
+                        buildJsonObject {
+                            putJsonObject("thoughtSignatures") { signatures.forEach { (id, signature) -> put(id, signature) } }
+                        },
+                    ),
+                )
             }
             val stop = when (finishReason) {
                 null, "stop" -> StopReason.END

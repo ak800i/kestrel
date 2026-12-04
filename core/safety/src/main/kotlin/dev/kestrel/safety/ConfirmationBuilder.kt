@@ -75,7 +75,7 @@ object ConfirmationBuilder {
             ActionKind.TYPE -> {
                 val text = Placeholders.forConfirmation(proposal.text.orEmpty())
                 val field = element?.let { it.hint ?: it.contentDescription ?: it.label } ?: "the field"
-                return ask("Type '${text}' into '$field' in $app?", text)
+                return ask("Type '$text' into '$field' in $app?", text)
             }
             else -> Unit
         }
@@ -241,7 +241,6 @@ object ConfirmationBuilder {
         if (target == null) return fields.singleOrNull()
         return fields.minByOrNull { kotlin.math.abs(it.bounds.centerY - target.bounds.centerY) }
     }
-
 
     private fun items(count: ShareCount?): String {
         count ?: return "the items"

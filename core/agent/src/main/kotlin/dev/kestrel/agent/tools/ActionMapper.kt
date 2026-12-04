@@ -66,7 +66,8 @@ object ActionMapper {
                 .copy(link = call.uri, linkTargetPackage = linkTargetPackage, receivingAppLabel = receivingAppLabel)
             is AgentCall.OpenSettings -> of(ActionKind.OPEN_SETTINGS)
             is AgentCall.FindContact, is AgentCall.FindMedia, is AgentCall.ListEvents, AgentCall.ListNotifications,
-            is AgentCall.ListSms, is AgentCall.ListCalls, AgentCall.GetLocation -> of(ActionKind.READ_DATA)
+            is AgentCall.ListSms, is AgentCall.ListCalls, AgentCall.GetLocation,
+            -> of(ActionKind.READ_DATA)
             is AgentCall.SetAlarm, is AgentCall.SetTimer, is AgentCall.CreateEvent, is AgentCall.MediaControl, is AgentCall.Navigate ->
                 of(ActionKind.SETTINGS_DATA)
             is AgentCall.ShareMedia -> of(ActionKind.SHARE_MEDIA).copy(receivingPackage = receivingPackage, receivingAppLabel = receivingAppLabel)

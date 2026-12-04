@@ -85,51 +85,54 @@ class NetworkApiScanner(
         val findings = mutableListOf<NetworkFinding>()
         val reader = ClassReader(classBytes)
         val className = reader.className
-        reader.accept(object : ClassVisitor(Opcodes.ASM9) {
-            override fun visitMethod(
-                access: Int,
-                name: String,
-                descriptor: String,
-                signature: String?,
-                exceptions: Array<out String>?,
-            ): MethodVisitor {
-                val methodName = name
-                return object : MethodVisitor(Opcodes.ASM9) {
-                    override fun visitMethodInsn(opcode: Int, owner: String, name: String, descriptor: String, isInterface: Boolean) {
-                        if (isCall(owner, name, descriptor)) {
-                            findings += NetworkFinding(className, methodName, "$owner.$name")
+        reader.accept(
+            object : ClassVisitor(Opcodes.ASM9) {
+                override fun visitMethod(
+                    access: Int,
+                    name: String,
+                    descriptor: String,
+                    signature: String?,
+                    exceptions: Array<out String>?,
+                ): MethodVisitor {
+                    val methodName = name
+                    return object : MethodVisitor(Opcodes.ASM9) {
+                        override fun visitMethodInsn(opcode: Int, owner: String, name: String, descriptor: String, isInterface: Boolean) {
+                            if (isCall(owner, name, descriptor)) {
+                                findings += NetworkFinding(className, methodName, "$owner.$name")
+                            }
                         }
-                    }
 
-                    override fun visitTypeInsn(opcode: Int, type: String) {
-                        if (isType(type)) findings += NetworkFinding(className, methodName, type)
-                    }
-
-                    override fun visitFieldInsn(opcode: Int, owner: String, name: String, descriptor: String) {
-                        if (isType(owner)) findings += NetworkFinding(className, methodName, "$owner.$name")
-                    }
-
-                    override fun visitLdcInsn(value: Any?) {
-                        if (value is Type && value.sort == Type.OBJECT && isType(value.internalName)) {
-                            findings += NetworkFinding(className, methodName, value.internalName)
+                        override fun visitTypeInsn(opcode: Int, type: String) {
+                            if (isType(type)) findings += NetworkFinding(className, methodName, type)
                         }
-                    }
 
-                    override fun visitInvokeDynamicInsn(
-                        name: String,
-                        descriptor: String,
-                        bootstrapMethodHandle: Handle,
-                        vararg bootstrapMethodArguments: Any?,
-                    ) {
-                        bootstrapMethodArguments.filterIsInstance<Handle>().forEach { handle ->
-                            if (isCall(handle.owner, handle.name, handle.desc)) {
-                                findings += NetworkFinding(className, methodName, "${handle.owner}.${handle.name}")
+                        override fun visitFieldInsn(opcode: Int, owner: String, name: String, descriptor: String) {
+                            if (isType(owner)) findings += NetworkFinding(className, methodName, "$owner.$name")
+                        }
+
+                        override fun visitLdcInsn(value: Any?) {
+                            if (value is Type && value.sort == Type.OBJECT && isType(value.internalName)) {
+                                findings += NetworkFinding(className, methodName, value.internalName)
+                            }
+                        }
+
+                        override fun visitInvokeDynamicInsn(
+                            name: String,
+                            descriptor: String,
+                            bootstrapMethodHandle: Handle,
+                            vararg bootstrapMethodArguments: Any?,
+                        ) {
+                            bootstrapMethodArguments.filterIsInstance<Handle>().forEach { handle ->
+                                if (isCall(handle.owner, handle.name, handle.desc)) {
+                                    findings += NetworkFinding(className, methodName, "${handle.owner}.${handle.name}")
+                                }
                             }
                         }
                     }
                 }
-            }
-        }, ClassReader.SKIP_DEBUG or ClassReader.SKIP_FRAMES)
+            },
+            ClassReader.SKIP_DEBUG or ClassReader.SKIP_FRAMES,
+        )
         return findings.distinct()
     }
 }

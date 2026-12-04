@@ -87,6 +87,7 @@ internal class SherpaRecognizer(encoder: File, decoder: File, joiner: File, toke
     private companion object {
         // Plan 2C measures whether more threads are faster on the A71 (spike S5).
         const val THREADS = 2
+
         // A moderate boost: strong ones cut transcripts short in tests (design spec, section 8.3).
         const val BOOST = 2.0f
     }

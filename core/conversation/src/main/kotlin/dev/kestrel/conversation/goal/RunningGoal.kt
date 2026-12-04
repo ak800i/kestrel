@@ -61,7 +61,6 @@ interface GoalListener {
     /** The round could not use the pinned model [choice] and runs as Auto (spec 22.2.6; plan 8B). Must not block. */
     fun modelFellBack(choice: ModelChoice.Pinned)
 
-
     /** The channel that the conversation's replies follow now (D30), which decides whether a suggestion is asked by voice. */
     fun replyChannel(): InputChannel
 

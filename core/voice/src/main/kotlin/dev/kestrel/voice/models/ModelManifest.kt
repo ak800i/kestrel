@@ -13,9 +13,13 @@ import kotlinx.serialization.json.Json
 @Serializable
 enum class Engine {
     @SerialName("vad") VAD,
+
     @SerialName("kws") KWS,
+
     @SerialName("asr") ASR,
+
     @SerialName("tts") TTS,
+
     @SerialName("ocr") OCR,
 }
 
