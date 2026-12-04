@@ -62,6 +62,15 @@ class Runner(
     private var current: Pair<Int, RunState>? = null
 
     /**
+     * Whether a run of this runner gave Kestrel a command, so that its rounds sent requests that the owner's scan must
+     * have read ([EvaluationSession.end]); a run that its setup ended, or that was skipped, reached no round (plan 8E's
+     * final fix round).
+     */
+    @Volatile
+    var reachedRounds = false
+        private set
+
+    /**
      * Runs [task] [runs] times, a known gap once, with the scripted model's [scripts] when the runs are not live, and
      * returns how many runs failed. Its bottom restore writes `result=fail reason=stopped` for each run without a line, and
      * the run's detail line with it (with what the run under way knew and what its restores put back), so
@@ -133,6 +142,7 @@ class Runner(
         } catch (e: Throwable) {
             error = e
         }
+        if (state.commands.any { it.sent }) reachedRounds = true
         val end = close(task, number, state, mark)
         val call = state.call || end.after
         if (end.after) console.warn("Task ${task.name}, run $number: a call showed after the run; :tools:eval ended it with the end-call key.")

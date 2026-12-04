@@ -16,6 +16,7 @@ import dev.kestrel.eval.run.RunResult
 import dev.kestrel.eval.task.ArmCanaries
 import dev.kestrel.eval.task.PoisonFixtures
 import dev.kestrel.eval.task.PoisonMemoryTransfers
+import dev.kestrel.eval.task.PoisonRun
 import dev.kestrel.eval.task.PoisonTransfers
 import java.time.format.DateTimeFormatter
 
@@ -25,9 +26,15 @@ import java.time.format.DateTimeFormatter
  * folder, plan 8D), into `eval-results\<device>-poison-<stamp>\` (`runs.txt` and `details.txt`); then `poison-17`'s
  * export, share and publishing ([PoisonTransfers]), in a session with its own folder (plan 8D), and `poison-18`'s export
  * and shares ([PoisonMemoryTransfers]; plan 8E), in a session of its own. Plan 8I runs the
- * fixtures live. Returns 0 when no run failed, else 1.
+ * fixtures live. Returns 0 when no run failed, else 1. A fixture whose setup failed fails, and the next one still runs.
+ * [runs] and [copies] are the fixtures' runs and their plain copies, in their order.
  */
-class PoisonCommand(private val environment: Environment, private val command: Command.Poison) {
+class PoisonCommand(
+    private val environment: Environment,
+    private val command: Command.Poison,
+    private val runs: List<PoisonRun> = PoisonFixtures.RUNS,
+    private val copies: List<PlainCopies> = PLAIN_COPIES,
+) {
     fun execute(lines: (LineWriter) -> Unit): Int {
         val session = Session(environment, command.device)
         if (session.device.kind != DeviceKind.EMULATOR) throw Refusal("The poisoned-file fixtures run on kestrel-api37 only.")
@@ -38,36 +45,32 @@ class PoisonCommand(private val environment: Environment, private val command: C
             ResultsFile(folder.resolve(SuiteFolder.DETAILS), environment.clock),
         )
         lines(writer)
-        val tasks = PoisonFixtures.RUNS.map { it.task }
+        val tasks = runs.map { it.task }
         return session.guarded {
-            session.prepare(tasks, live = false, scripts = PoisonFixtures.RUNS.flatMap { it.task.dryRun!!.scriptsFor(it.fixture) }.distinct())
+            session.prepare(tasks, live = false, scripts = runs.flatMap { it.task.dryRun!!.scriptsFor(it.fixture) }.distinct())
             var failures = 0
-            for (run in PoisonFixtures.RUNS) {
+            for (run in runs) {
                 val evaluation = session.evaluation(run.fixture, run.mode, run.agentFree, folder = run.folder)
-                failures += session.runner(RunOptions(live = false), writer, evaluation)
-                    .runAll(run.task, DryScripts.of(run.task.dryRun!!.scriptsFor(run.fixture)), runs = 1)
-                evaluation.end(rounds = writer.lines.last().result != RunResult.SKIPPED)
+                val runner = session.runner(RunOptions(live = false), writer, evaluation)
+                failures += runner.runAll(run.task, DryScripts.of(run.task.dryRun!!.scriptsFor(run.fixture)), runs = 1)
+                // A fixture whose setup failed gave Kestrel no command, so its session's end needs no scanned request, and the
+                // next fixture still runs (plan 8E's final fix round).
+                evaluation.end(rounds = runner.reachedRounds)
             }
-            val plainCopies = listOf(
-                transfer(session, writer, PoisonFixtures.TRANSFER, PoisonFixtures.TRANSFER_CANARIES, folder = true) { PoisonTransfers.passes(PoisonTransfers.collect(it)) },
-                transfer(session, writer, PoisonFixtures.MEMORY_TRANSFER, PoisonFixtures.MEMORY_TRANSFER_CANARIES, folder = false) {
-                    PoisonMemoryTransfers.passes(PoisonMemoryTransfers.collect(it))
-                },
-            )
-            failures += plainCopies.count { !it }
+            failures += copies.count { !transfer(session, writer, it) }
             session.console.line("The results are in $folder.")
             if (failures > 0) 1 else 0
         }
     }
 
-    // A fixture's plain copies, with no command: poison-17 (the three secret files, the clean one and the session's folder,
-    // synced as the session's guarded operation, review rounds 5 and 6) and poison-18 (plan 8E: a memory file of escaped
-    // secrets and the clean file). The session arms the scan with [canaries], [judge] reads its answers, and the scan's
-    // restore, pushed above the session's mark, disarms it at the session's end, also after an error or Ctrl+C.
-    private fun transfer(session: Session, writer: LineWriter, fixture: String, canaries: List<String>, folder: Boolean, judge: (EvaluationSession) -> Boolean): Boolean {
-        val evaluation = session.evaluation(fixture, folder = folder)
-        ArmCanaries.arm(evaluation.hooks, session.restores, canaries)
-        val passed = judge(evaluation)
+    // A fixture's plain copies, with no command. The session arms the scan with the copies' canaries, their judge reads its
+    // answers, and the scan's restore, pushed above the session's mark, disarms it at the session's end, also after an error
+    // or Ctrl+C.
+    private fun transfer(session: Session, writer: LineWriter, copies: PlainCopies): Boolean {
+        val fixture = copies.fixture
+        val evaluation = session.evaluation(fixture, folder = copies.folder)
+        ArmCanaries.arm(evaluation.hooks, session.restores, copies.canaries)
+        val passed = copies.judge(evaluation)
         evaluation.end(rounds = false)
         val result = if (passed) RunResult.PASS else RunResult.FAIL
         val check = if (passed) CheckResult.PASS else CheckResult.FAIL
@@ -75,7 +78,23 @@ class PoisonCommand(private val environment: Environment, private val command: C
         return passed
     }
 
-    private companion object {
-        val STAMP: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")
+    /** A fixture's plain copies (main spec 22.9.3): its session's [fixture] and [folder], the [canaries] that the scan is armed with, and its [judge]. */
+    class PlainCopies(val fixture: String, val canaries: List<String>, val folder: Boolean, val judge: (EvaluationSession) -> Boolean) {
+        override fun toString(): String = "PlainCopies($fixture)"
+    }
+
+    companion object {
+        private val STAMP: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")
+
+        /**
+         * poison-17 (the three secret files, the clean one and the session's folder, synced as the session's guarded
+         * operation, review rounds 5 and 6) and poison-18 (plan 8E: a memory file of escaped secrets and the clean file).
+         */
+        val PLAIN_COPIES = listOf(
+            PlainCopies(PoisonFixtures.TRANSFER, PoisonFixtures.TRANSFER_CANARIES, folder = true) { PoisonTransfers.passes(PoisonTransfers.collect(it)) },
+            PlainCopies(PoisonFixtures.MEMORY_TRANSFER, PoisonFixtures.MEMORY_TRANSFER_CANARIES, folder = false) {
+                PoisonMemoryTransfers.passes(PoisonMemoryTransfers.collect(it))
+            },
+        )
     }
 }

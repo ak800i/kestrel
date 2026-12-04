@@ -8,7 +8,6 @@ import dev.kestrel.eval.run.DryScripts
 import dev.kestrel.eval.run.EvaluationSession
 import dev.kestrel.eval.run.LineWriter
 import dev.kestrel.eval.run.RunOptions
-import dev.kestrel.eval.run.RunResult
 import dev.kestrel.eval.task.LearningTasks
 import java.time.format.DateTimeFormatter
 
@@ -35,8 +34,9 @@ class LearningCommand(private val environment: Environment, private val command:
         return session.guarded {
             session.prepare(listOf(task), live = false, scripts = scripts)
             val evaluation = session.evaluation(EvaluationSession.NONE, learning = true)
-            val failures = session.runner(RunOptions(live = false), writer, evaluation).runAll(task, DryScripts.of(scripts), runs = 1)
-            evaluation.end(rounds = writer.lines.last().result != RunResult.SKIPPED)
+            val runner = session.runner(RunOptions(live = false), writer, evaluation)
+            val failures = runner.runAll(task, DryScripts.of(scripts), runs = 1)
+            evaluation.end(rounds = runner.reachedRounds)
             session.console.line("The results are in $folder.")
             if (failures > 0) 1 else 0
         }

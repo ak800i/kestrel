@@ -14,7 +14,8 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * What every run needs, checked before the first run (design D5 and D7 of sub-project 6): Kestrel's debug build and, for
- * the fixtures, `:testapp` installed (through [Installer] when missing; `:testapp` leaves the A71 again when the tool
+ * the fixtures, `:testapp` installed as the worktree builds it (through [Installer] when missing or when the installed APK is
+ * not the build's, plan 8E's final fix round; `:testapp` leaves the A71 again when the tool
  * installed it there, as install.ps1 says the session that installs it must), its accessibility service on, test mode on
  * (turned on with a restore when it is off, so that the work goes on without the owner) and Kestrel listening. The hooks'
  * content call starts Kestrel's process itself, also after a force-stop. A problem is a [Refusal], before any run.
@@ -29,15 +30,7 @@ class Preflight(
 ) {
     fun prepare(needsTestApp: Boolean) {
         if (!installed(KESTREL)) installer.install(device.serial, testApp = false)
-        if (needsTestApp && !installed(Fixtures.PACKAGE)) {
-            if (device.kind == DeviceKind.A71) {
-                restores.push(":testapp removed from the A71", "Run: adb -s ${device.serial} uninstall ${Fixtures.PACKAGE}") {
-                    if (installed(Fixtures.PACKAGE)) device.once("pm uninstall ${Fixtures.PACKAGE}")
-                    check(!installed(Fixtures.PACKAGE)) { ":testapp is still installed on the A71." }
-                }
-            }
-            installer.install(device.serial, testApp = true)
-        }
+        if (needsTestApp) prepareTestApp()
         if (!waitScreen()) {
             throw Refusal("Kestrel's accessibility service is off on ${device.serial}: it was not bound within ${SCREEN.inWholeSeconds} s. Turn it on first.")
         }
@@ -95,6 +88,30 @@ class Preflight(
 
     private fun installed(packageName: String): Boolean = Dumps.packageListed(device.read("pm list packages $packageName"), packageName)
 
+    // The fixture app as the worktree builds it: installed when it is missing, and again when the installed APK is not the
+    // build's, since its versionCode never changes (plan 8E's final fix round). It leaves the A71 again only when the
+    // tool installed it there.
+    private fun prepareTestApp() {
+        if (installed(Fixtures.PACKAGE)) {
+            if (installedFingerprint(Fixtures.PACKAGE) != installer.testAppFingerprint()) installer.install(device.serial, testApp = true)
+            return
+        }
+        if (device.kind == DeviceKind.A71) {
+            restores.push(":testapp removed from the A71", "Run: adb -s ${device.serial} uninstall ${Fixtures.PACKAGE}") {
+                if (installed(Fixtures.PACKAGE)) device.once("pm uninstall ${Fixtures.PACKAGE}")
+                check(!installed(Fixtures.PACKAGE)) { ":testapp is still installed on the A71." }
+            }
+        }
+        installer.install(device.serial, testApp = true)
+    }
+
+    // The SHA-256 of [packageName]'s installed APK, which Android keeps byte for byte as it was installed; null when it
+    // cannot be read, which no build's fingerprint equals.
+    private fun installedFingerprint(packageName: String): String? {
+        val path = device.read("pm path $packageName").firstOrNull { it.startsWith("package:") }?.removePrefix("package:")?.trim() ?: return null
+        return device.read("sha256sum '$path'").firstOrNull()?.substringBefore(' ')?.takeIf { it.matches(SHA256) }
+    }
+
     // Every run closes Kestrel's open conversation first, stops a goal that it left open and deletes the hooks' own
     // conversations after it (ConversationGuard, design 14.1 of sub-project 7), which a build from before plan 7D cannot
     // answer, nor one without plan 7F's delete-typed. delete-typed here also deletes what an earlier series left, and the
@@ -149,5 +166,6 @@ class Preflight(
         val LISTENING_EVERY = 3.seconds
         val SCREEN = 30.seconds
         val SCREEN_EVERY = 1.seconds
+        val SHA256 = Regex("[0-9a-f]{64}")
     }
 }

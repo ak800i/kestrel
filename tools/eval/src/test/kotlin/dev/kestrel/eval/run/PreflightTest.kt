@@ -12,7 +12,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.nio.file.Files
 import java.nio.file.Paths
+import java.security.MessageDigest
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
@@ -20,12 +22,23 @@ import kotlin.time.Duration.Companion.seconds
 class PreflightTest {
     private val run = FakeRun()
     private val installs = mutableListOf<List<String>>()
-    private val installer = Installer(Paths.get("repo")) { command, _ -> installs.add(command); ShellResult(0, "", "") }
+    private val repo = Files.createTempDirectory("repo")
+
+    // The fixture app that `:testapp:assembleDebug` builds, and the one that is installed on the device.
+    private var built = "testapp 1".encodeToByteArray()
+    private var onDevice = "testapp 1".encodeToByteArray()
+    private val installer = Installer(repo) { command, _ ->
+        installs.add(command)
+        if (":testapp:assembleDebug" in command) repo.resolve(Installer.TEST_APP_APK).also { Files.createDirectories(it.parent) }.let { Files.write(it, built) }
+        ShellResult(0, "", "")
+    }
     private var testMode = "off"
 
     init {
         run.adb.on("^pm list packages dev.kestrel$") { "package:dev.kestrel" }
         run.adb.on("^pm list packages dev.kestrel.testapp$") { "package:dev.kestrel.testapp" }
+        run.adb.on("^pm path dev\\.kestrel\\.testapp$") { "package:/data/app/~~x/dev.kestrel.testapp-1/base.apk" }
+        run.adb.on("^sha256sum ") { sha256(onDevice) + "  /data/app/~~x/dev.kestrel.testapp-1/base.apk" }
         run.adb.hook("STATE") { "screen=on testMode=$testMode numbers=0" }
         run.adb.hook("TEST_MODE") { extras -> testMode = if (extras["on"] == "true") "on" else "off"; "testMode=$testMode" }
         run.adb.hook("VOICE_STATE") { "mode=listening work=idle session=ready clips=off" }
@@ -76,12 +89,17 @@ class PreflightTest {
 
     private fun preflight(of: FakeRun = run) = Preflight(of.device, of.hooks, of.restores, of.clock, installer, ConversationGuard(of.hooks, of.clock))
 
+    private fun sha256(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+
+    private fun script(name: String, vararg arguments: String) =
+        listOf("powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", repo.resolve("scripts").resolve(name).toString()) + arguments
+
     @Test
     fun testModeIsTurnedOnWithARestore() {
         preflight().prepare(needsTestApp = true)
 
         assertEquals("on", testMode)
-        assertTrue(installs.isEmpty())
+        assertTrue(installs.none { script("install.ps1").last() in it })
         run.restores.runAll()
         assertEquals("off", testMode)
     }
@@ -93,19 +111,36 @@ class PreflightTest {
 
         preflight().prepare(needsTestApp = true)
 
-        val script = Paths.get("repo").resolve("scripts")
         assertEquals(
             listOf(
-                listOf("powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script.resolve("install.ps1").toString(), "-Serial", "emulator-5554"),
-                listOf("powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script.resolve("gradle.ps1").toString(), "--stop"),
-                listOf("powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script.resolve("install.ps1").toString(), "-Serial", "emulator-5554", "-TestApp"),
-                listOf("powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script.resolve("gradle.ps1").toString(), "--stop"),
+                script("install.ps1", "-Serial", "emulator-5554"), script("gradle.ps1", "--stop"),
+                script("install.ps1", "-Serial", "emulator-5554", "-TestApp"), script("gradle.ps1", "--stop"),
             ),
             installs,
         )
         // On kestrel-api37 :testapp stays, as it always has; the restores are test mode's and the series' cleanup of the
         // hooks' own conversations.
         assertEquals(2, run.restores.size)
+    }
+
+    // Plan 8E's final fix round (Q5): the fixture app keeps one versionCode, so the preflight builds it from the worktree's
+    // files and installs it again when the installed APK's fingerprint is not the build's; an equal one stays.
+    @Test
+    fun anInstalledTestAppThatDiffersFromTheBuildIsInstalledAgain() {
+        preflight().prepare(needsTestApp = true)
+        assertEquals(listOf(script("gradle.ps1", ":testapp:assembleDebug"), script("gradle.ps1", "--stop")), installs)
+
+        installs.clear()
+        built = "testapp 2".encodeToByteArray()
+        preflight().prepare(needsTestApp = true)
+
+        assertEquals(
+            listOf(
+                script("gradle.ps1", ":testapp:assembleDebug"), script("gradle.ps1", "--stop"),
+                script("install.ps1", "-Serial", "emulator-5554", "-TestApp"), script("gradle.ps1", "--stop"),
+            ),
+            installs,
+        )
     }
 
     @Test

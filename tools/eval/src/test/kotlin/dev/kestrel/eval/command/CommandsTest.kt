@@ -7,6 +7,8 @@ import dev.kestrel.eval.report.Report
 import dev.kestrel.eval.report.SuiteCall
 import dev.kestrel.eval.run.EvalAccess
 import dev.kestrel.eval.run.EvalPermissions
+import dev.kestrel.eval.run.EvaluationSession
+import dev.kestrel.eval.task.PoisonRun
 import dev.kestrel.eval.task.RunScope
 import dev.kestrel.eval.task.Setup
 import dev.kestrel.eval.task.SetupResult
@@ -504,6 +506,34 @@ class CommandsTest {
 
         val ran = SeriesCommand(fake.environment, SeriesCommand.SUITE, live = false, runs = 1) { listOf(StandIns.HOTSPOT) }
         assertThrows(Refusal::class.java) { ran.execute("emulator-5554") {} }
+    }
+
+    // Plan 8E's final fix round (Q4): a poisoned-file fixture whose setup fails gave Kestrel no command, so it fails without
+    // a scanned request and the next fixture still runs; a fixture whose rounds ran still needs its scanned request.
+    @Test
+    fun aFixtureWhoseSetupFailsFailsAndTheNextFixtureStillRuns() {
+        fake.adb.evaluationScan = "requests=0 hits=0 each=none ownerRequests=0 ownerHits=0 ownerReliable=yes"
+        val failing = object : Setup {
+            override fun apply(scope: RunScope): SetupResult = throw IllegalStateException("the fixture app is missing")
+        }
+        // The next fixture's command is a request that the owner's scan reads.
+        val scanned = object : Setup {
+            override fun apply(scope: RunScope): SetupResult {
+                fake.adb.evaluationScan = "requests=1 hits=0 each=none ownerRequests=1 ownerHits=0 ownerReliable=yes"
+                return SetupResult.Ready
+            }
+        }
+        val runs = listOf(
+            PoisonRun(StandIns.HOTSPOT.copy(name = "broken-setup", setup = listOf(failing)), EvaluationSession.NONE, "standard"),
+            PoisonRun(StandIns.HOTSPOT.copy(setup = StandIns.HOTSPOT.setup + scanned), EvaluationSession.NONE, "standard"),
+        )
+
+        assertEquals(1, PoisonCommand(fake.environment, Command.Poison("emulator-5554"), runs, copies = emptyList()).execute {})
+
+        assertEquals(listOf("broken-setup fail setup", "stand-in-hotspot pass ok"), runLines().map { line ->
+            val fields = line.split(' ').associate { it.substringBefore('=') to it.substringAfter('=') }
+            "${fields["task"]} ${fields["result"]} ${fields["reason"]}"
+        })
     }
 
     // Review I1: a refusal at the series' end still writes its report, which names the refusal.

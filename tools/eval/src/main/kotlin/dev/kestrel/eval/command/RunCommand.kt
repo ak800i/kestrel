@@ -52,8 +52,9 @@ class RunCommand(private val environment: Environment, private val command: Comm
             session.prepare(listOf(executed), command.live, scripts)
             val evaluation = session.evaluation(command.customizations)
             val options = RunOptions(command.live, command.model, command.name)
-            val failures = session.runner(options, writer, evaluation).runAll(executed, scripts.takeIf { !command.live }?.let(DryScripts::of), runs)
-            evaluation.end(rounds = writer.lines.any { it.result != RunResult.SKIPPED })
+            val runner = session.runner(options, writer, evaluation)
+            val failures = runner.runAll(executed, scripts.takeIf { !command.live }?.let(DryScripts::of), runs)
+            evaluation.end(rounds = runner.reachedRounds)
             if (failures > 0) 1 else 0
         }
     }

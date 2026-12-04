@@ -39,6 +39,14 @@ class FakeFirefox(adb: FakeAdb) {
     /** What a tap on the tab counter does after it opened the tray. */
     var onTrayTap: () -> Unit = {}
 
+    /**
+     * The titles that Firefox names outside the tray whatever its tabs are, as its homepage's recently visited pages, and
+     * whether the tray draws only after the next read of the screen once the counter was tapped (plan 8E's final fix round).
+     */
+    var recent: List<String> = emptyList()
+    var drawsLate = false
+    private var drawing = false
+
     fun titles(): List<String> = tabs.map { it.title }
 
     fun open(title: String, address: String) {
@@ -68,7 +76,8 @@ class FakeFirefox(adb: FakeAdb) {
             Element(counter(), "android.view.View", true, "828,153,954,279"),
             Element(counter(), "android.view.View", false, "860,185,923,248"),
         ) + (if (tabs.isEmpty()) topSites.map { Element(it, "android.widget.TextView", false, "68,801,289,895") } else emptyList()) + (if (menu) listOf("New tab", "New private tab", "Close tab").map { Element(it, "android.widget.Button", true, "0,1800,1080,1900") } else emptyList()) +
-            (if (closed) listOf(Element("Tab closed", "android.widget.TextView", false, "63,2000,843,2100"), Element("UNDO", "android.view.View", true, "864,2000,1038,2100")) else emptyList())
+            (if (closed) listOf(Element("Tab closed", "android.widget.TextView", false, "63,2000,843,2100"), Element("UNDO", "android.view.View", true, "864,2000,1038,2100")) else emptyList()) +
+            recent.map { Element(it, "android.widget.TextView", false, "68,1001,289,1095") }
     }
 
     /** screen-has' answer: the count, the first element's bounds and the app. */
@@ -77,6 +86,10 @@ class FakeFirefox(adb: FakeAdb) {
             FakeScreen.has(listOf(element.label), extras) == 1 &&
                 (extras["class"]?.let { element.className.endsWith(".$it") } ?: true) &&
                 (extras["state"] != "clickable" || element.clickable)
+        }
+        if (drawing) {
+            drawing = false
+            tray = true
         }
         return "count=${found.size} bounds=${found.firstOrNull()?.bounds ?: "none"} app=${D3Tasks.FIREFOX}"
     }
@@ -98,7 +111,8 @@ class FakeFirefox(adb: FakeAdb) {
             }
             label.startsWith("Non-private Tabs Open") && !tray && extras["long"] == "true" -> menu = true
             label.startsWith("Non-private Tabs Open") && !tray -> {
-                tray = true
+                tray = !drawsLate
+                drawing = drawsLate
                 onTrayTap()
             }
         }
@@ -190,6 +204,28 @@ class AppStepsTest {
         repeat(2) { firefox.open(FakeFirefox.GITHUB, FakeFirefox.GITHUB_ADDRESS) }
         assertEquals(listOf("the run's tab in Firefox"), run.restores.runAll().map { it.what })
         assertEquals(2, firefox.tabs.size)
+    }
+
+    // Plan 8E's final fix round (Q6): Firefox names the page outside its tray too, as its homepage's recently visited pages
+    // do while the tray is still drawing, so the restore judges the run's tab by Firefox's count of tabs and the tab's own
+    // close button: a run that left no tab has nothing to put back, and a run's tab is closed once the tray shows it.
+    @Test
+    fun aRunThatLeftNoTabHasNothingToPutBackThoughFirefoxNamesThePageOutsideItsTray() {
+        val run = FakeRun()
+        val firefox = FakeFirefox(run.adb)
+        firefox.recent = listOf(FakeFirefox.GITHUB)
+
+        assertEquals(SetupResult.Ready, FirefoxTab().apply(run.scope))
+        firefox.drawsLate = true
+        assertTrue(run.restores.runAll().isEmpty())
+        assertEquals(listOf(FakeFirefox.WIKI), firefox.titles())
+
+        firefox.drawsLate = false
+        assertEquals(SetupResult.Ready, FirefoxTab().apply(run.scope))
+        firefox.drawsLate = true
+        firefox.open(FakeFirefox.GITHUB, FakeFirefox.GITHUB_ADDRESS)
+        assertTrue(run.restores.runAll().isEmpty())
+        assertEquals(listOf(FakeFirefox.WIKI), firefox.titles())
     }
 
     @Test

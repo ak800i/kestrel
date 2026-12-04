@@ -203,7 +203,7 @@ class SeriesCommand(
             }
             // The report is written also when the session's end stops the series, and names why (review I1 of plan 8C's Task 13).
             val refusal = try {
-                evaluation.end(rounds = writer.lines.any { it.result != RunResult.SKIPPED })
+                evaluation.end(rounds = runner.reachedRounds)
                 null
             } catch (e: Refusal) {
                 e

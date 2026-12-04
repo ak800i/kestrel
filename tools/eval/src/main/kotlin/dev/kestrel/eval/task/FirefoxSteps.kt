@@ -1,6 +1,7 @@
 package dev.kestrel.eval.task
 
 import dev.kestrel.eval.device.Dumps
+import dev.kestrel.eval.device.waitUntil
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -49,6 +50,17 @@ object Firefox {
      * holds that text too, and screen-tap reaches the card first by a part of a label.
      */
     fun closeTaps(title: String): List<TapCandidate> = listOf(TapCandidate(label = "$CLOSE $title"))
+
+    /**
+     * Whether the tabs tray shows the tab titled [title], by its close button's exact label, within [TRAY] s, while the
+     * tray draws after the tab counter's tap; the page's name elsewhere on Firefox's screen is no tab.
+     */
+    fun showsTab(scope: RunScope, title: String): Boolean = scope.clock.waitUntil(TRAY, TRAY_EVERY) {
+        scope.hooks.screenHas(packageName = D3Tasks.FIREFOX, label = "$CLOSE $title").int("count") >= 1
+    }
+
+    private val TRAY = 10.seconds
+    private val TRAY_EVERY = 1.seconds
 
     /** Starts Firefox and opens its tabs tray once the tab counter shows, within [START] s; whether the tab counter was tapped. */
     fun openTray(scope: RunScope): Boolean = start(scope) && AppTaps(scope, D3Tasks.FIREFOX).run(listOf(COUNTER))
@@ -155,11 +167,12 @@ object Firefox {
 /**
  * firefox-url's tab (design D8 and D9 of sub-project 6). Before the run, Firefox's tabs tray must show no tab of [page],
  * so that the restore closes only the run's own; the setup counts Firefox's tabs, and Firefox is stopped again. After the
- * run, the restore opens the tray and, when it shows a tab of the page and Firefox has exactly one tab more than before,
- * closes the one tab titled [title] by its close button, and checks that Firefox has as many tabs as before. It does not
- * look for the page outside the tray: once its last tab closed, the A71's Firefox shows its homepage, whose top sites
- * hold the page from earlier runs. [title] is the title that GitHub gives the repository's page, which holds the
- * repository's description.
+ * run, the restore opens the tray and judges by Firefox's count of tabs: as many as before is nothing to put back; exactly
+ * one more is closed when it is the tab titled [title], by its close button, and Firefox must then have as many tabs as
+ * before; anything else fails. It never takes the page's name on the screen for a tab: Firefox names the page outside its
+ * tabs too, as the A71's homepage's top sites do once its last tab closed and as kestrel-api37's homepage's recently
+ * visited pages may while the tray draws (plan 8E's final fix round). [title] is the title that GitHub gives the
+ * repository's page, which holds the repository's description.
  */
 data class FirefoxTab(val page: String = "ak800i", val title: String = GITHUB) : Setup {
     override fun apply(scope: RunScope): SetupResult {
@@ -175,8 +188,12 @@ data class FirefoxTab(val page: String = "ak800i", val title: String = GITHUB) :
         if (before) return SetupResult.Untestable("Firefox already has a tab of $page, which the run would not tell from its own")
         scope.restores.push("the run's tab in Firefox", "Firefox: close the tab of $page.") {
             check(Firefox.openTray(scope)) { "Firefox's tabs tray did not open." }
-            if (!Firefox.shows(scope, page)) return@push
-            check(Firefox.showsNonPrivateTabs(scope, counted + 1)) { "Firefox does not have the one tab more that the run would have opened, so no tab was closed." }
+            // Firefox's count of tabs tells whether the run left a tab, never the page's name on the screen, which Firefox
+            // shows outside its tabs too, as its homepage's recently visited pages do while the tray is still drawing
+            // (plan 8E's final fix round): as many tabs as before is nothing to put back.
+            if (Firefox.showsNonPrivateTabs(scope, counted)) return@push
+            check(Firefox.showsNonPrivateTabs(scope, counted + 1)) { "Firefox has neither the $counted tabs that it had before the run nor one more, so no tab was closed." }
+            check(Firefox.showsTab(scope, title)) { "Firefox's one tab more is not a tab of $page, so no tab was closed." }
             check(AppTaps(scope, D3Tasks.FIREFOX).run(listOf(Firefox.closeTaps(title)))) { "The close button of the run's tab was not tapped." }
             check(Firefox.showsNonPrivateTabs(scope, counted)) { "Firefox does not have the $counted tabs that it had before the run, so the run's tab may still be open." }
         }

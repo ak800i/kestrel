@@ -5,12 +5,15 @@ import dev.kestrel.eval.device.FakeClock
 import dev.kestrel.eval.device.Processes
 import dev.kestrel.eval.device.ShellResult
 import dev.kestrel.eval.run.FakeAgentSettings
+import dev.kestrel.eval.run.Installer
 import java.io.ByteArrayOutputStream
 import java.io.PrintStream
 import java.nio.file.Files
+import java.security.MessageDigest
 
 /**
- * This computer and a scripted kestrel-api37 for the tests of the commands: Kestrel and `:testapp` installed, its
+ * This computer and a scripted kestrel-api37 for the tests of the commands: Kestrel and `:testapp` installed (`:testapp` as
+ * its build makes it), its
  * accessibility service on, listening, test mode on, a Copilot profile and one Google account, and a task that ends
  * FINISHED; [processes] records the local programs, `git rev-parse HEAD` answers a fixed commit, `git diff` answers
  * [gitDiff], as git names the changed paths of Kestrel's ([Resume.KESTREL_PATHS]), and `git log -g` answers [reflog]. Kestrel's build was installed at [installed], and the `state` hook names
@@ -39,6 +42,8 @@ class FakeEnvironment {
         { serial -> devices[serial] ?: FakeAdb(serial = serial, model = "unknown", avd = "") },
         Processes { command, _ ->
             processes.add(command)
+            // The fixture app's build, which equals the installed one (plan 8E's final fix round).
+            if (":testapp:assembleDebug" in command) root.resolve(Installer.TEST_APP_APK).also { Files.createDirectories(it.parent) }.let { Files.write(it, TEST_APP) }
             val out = when {
                 command.first() != "git" -> ""
                 "diff" in command -> gitDiff
@@ -56,6 +61,10 @@ class FakeEnvironment {
     init {
         adb.on("^pm list packages dev.kestrel$") { "package:dev.kestrel" }
         adb.on("^pm list packages dev.kestrel.testapp$") { "package:dev.kestrel.testapp" }
+        adb.on("^pm path dev\\.kestrel\\.testapp$") { "package:/data/app/testapp/base.apk" }
+        adb.on("^sha256sum '/data/app/testapp/base\\.apk'$") {
+            MessageDigest.getInstance("SHA-256").digest(TEST_APP).joinToString("") { "%02x".format(it.toInt() and 0xff) } + "  /data/app/testapp/base.apk"
+        }
         adb.on("^dumpsys account$") { (1..accounts).joinToString("\n") { "    Account {name=account$it@example.com, type=com.google}" } }
         adb.hook("STATE") { "screen=on testMode=on numbers=0 $build" }
         adb.on("^dumpsys package dev\\.kestrel$") {
@@ -77,5 +86,6 @@ class FakeEnvironment {
     companion object {
         const val COMMIT = "0123456789abcdef0123456789abcdef01234567"
         const val KESTREL_UID = 10234
+        private val TEST_APP = "testapp".encodeToByteArray()
     }
 }
