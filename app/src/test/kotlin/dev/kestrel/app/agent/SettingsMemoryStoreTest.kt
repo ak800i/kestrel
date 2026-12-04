@@ -3,12 +3,17 @@ package dev.kestrel.app.agent
 import dev.kestrel.agent.guidance.CustomizationContext
 import dev.kestrel.agent.memory.Routine
 import dev.kestrel.agent.memory.RoutineStep
+import dev.kestrel.app.SettingKeys
 import dev.kestrel.app.customization.LegacyKeys
+import dev.kestrel.app.customization.SettingsLegacyMemory
+import dev.kestrel.app.customization.SettingsTransaction
 import dev.kestrel.customization.conversion.ConversionDomain
 import dev.kestrel.customization.conversion.DomainOutcome
 import dev.kestrel.customization.conversion.LegacyFact
 import dev.kestrel.customization.conversion.LegacyFactKind
+import dev.kestrel.customization.conversion.LegacyMemory
 import dev.kestrel.customization.conversion.MemoryConversion
+import dev.kestrel.customization.store.CustomizationRows
 import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.customization.testing.MemoryRows
 import dev.kestrel.privacy.settings.StoredSetting
@@ -20,6 +25,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -27,18 +33,20 @@ import org.junit.Test
 class SettingsMemoryStoreTest {
     private val table = MemorySettings.table()
     private val settings = table.store
+    private val transactions = table.transactions()
     private val approvals = mutableListOf<Pair<String, String>>()
     private val reports = mutableListOf<Pair<String, Throwable>>()
     private val rows = MemoryRows()
     private val customizations = CustomizationStore(CustomizationContext.Owner, rows, { 1_000L }, { "id" })
 
-    // The store's deletion of the old memory takes the routines' two keys in the same database (plan 8F), as
-    // CustomizationStore.deleteOldMemory does over this context's settings.
+    // The store's deletion of the old memory takes the routines' two keys in the same database and marks their domain
+    // (plan 8F), as CustomizationStore.deleteOldMemory does over this context's settings in one transaction of them.
     private val memory = SettingsMemoryStore(
         settings,
+        transactions,
         {
             customizations.deleteOldMemory()
-            listOf(LegacyKeys.ROUTINES, LegacyKeys.SIGNATURES).forEach { table.delete(it.name) }
+            transactions.write { MemoryConversion.deleteOld(SettingsLegacyMemory(it)) }
         },
         { p, id -> (p to id) in approvals },
         { p, id -> approvals += p to id },
@@ -112,13 +120,21 @@ class SettingsMemoryStoreTest {
     fun oneChangeOfTheEntriesHoldsTheLockAndARoutineSavedMeanwhileIsKept() = runTest {
         val release = CompletableDeferred<Unit>()
         var holdNextWrite = false
-        val settings = MemorySettings.store {
-            if (holdNextWrite) {
-                holdNextWrite = false
-                release.await()
-            }
-        }
-        val memory = SettingsMemoryStore(settings, {}, { _, _ -> false }, { _, _ -> }, { _, error -> throw error })
+        val table = MemorySettings.table()
+        val settings = table.store
+        val memory = SettingsMemoryStore(
+            settings,
+            table.transactions {
+                if (holdNextWrite) {
+                    holdNextWrite = false
+                    release.await()
+                }
+            },
+            {},
+            { _, _ -> false },
+            { _, _ -> },
+            { _, error -> throw error },
+        )
         memory.saveRoutine(routine("one"))
         holdNextWrite = true
         val change = async {
@@ -153,10 +169,14 @@ class SettingsMemoryStoreTest {
         assertEquals(emptyList<Routine>(), memory.routines())
         assertTrue(runCatching { memory.saveRoutine(routine("evening")) }.exceptionOrNull() is UnreadableSettingException)
         assertTrue(runCatching { memory.deleteRoutine("morning") }.exceptionOrNull() is UnreadableSettingException)
+        assertTrue(runCatching { memory.replaceRoutine("morning", routine("evening")) }.exceptionOrNull() is UnreadableSettingException)
+        assertTrue(runCatching { memory.changeEntries { MemoryEntries(listOf(routine("evening"))) to Unit } }.exceptionOrNull() is UnreadableSettingException)
+        assertTrue(runCatching { memory.changeEntriesComparing { MemoryEntries(listOf(routine("evening"))) to Unit } }.exceptionOrNull() is UnreadableSettingException)
+        assertTrue(runCatching { memory.writableEntries() }.exceptionOrNull() is UnreadableSettingException)
         assertTrue(runCatching { memory.entries() }.exceptionOrNull() is UnreadableSettingException)
 
         assertArrayEquals(routines, table.payload(LegacyKeys.ROUTINES.name))
-        assertEquals(listOf("Reading the saved routines", "Changing the saved routines", "Changing the saved routines"), reports.map { it.first })
+        assertEquals(listOf("Reading the saved routines") + List(6) { "Changing the saved routines" }, reports.map { it.first })
         assertTrue(reports.all { (_, error) -> error is UnreadableSettingException && error.setting == "routines" && error.reason == StoredSetting.Reason.AUTHENTICATION })
 
         reports.clear()
@@ -170,5 +190,124 @@ class SettingsMemoryStoreTest {
         assertTrue(reports.all { (_, error) -> (error as UnreadableSettingException).setting == "routine-signatures" })
     }
 
+    // Review I1 of plan 8F's Task 5: the conversion's markers are read strictly by every write of the old routine keys,
+    // so a damaged marker row refuses the write, which leaves the routines and the markers' bytes as they were.
+    @Test
+    fun aDamagedMarkersRowRefusesEveryWriteOfTheRoutinesAndStays() = runTest {
+        memory.saveRoutine(routine("morning"))
+        settings.set(SettingKeys.CUSTOMIZATION_CONVERTED, emptyList())
+        val routines = table.payload(LegacyKeys.ROUTINES.name)
+        val markers = table.damage(SettingKeys.CUSTOMIZATION_CONVERTED.name)
+
+        for (write in listOf<suspend () -> Unit>(
+            { memory.saveRoutine(routine("evening")) },
+            { memory.countSignature("open-viber") },
+            { memory.deleteRoutine("morning") },
+            { memory.changeEntriesComparing { MemoryEntries(emptyList()) to Unit } },
+            { memory.writableEntries() },
+        )) {
+            val error = runCatching { write() }.exceptionOrNull()
+            assertEquals("customization-converted", (error as UnreadableSettingException).setting)
+        }
+
+        assertArrayEquals(markers, table.payload(SettingKeys.CUSTOMIZATION_CONVERTED.name))
+        assertArrayEquals(routines, table.payload(LegacyKeys.ROUTINES.name))
+        assertNull(table.payload(LegacyKeys.SIGNATURES.name))
+        assertEquals(5, reports.size)
+    }
+
+    // Review I1 of plan 8F's Task 5: a count whose transaction is held while "Delete all customizations" runs in the same
+    // database waits for it or runs before it, never between its read and its write, so the deletion leaves both of the
+    // routines' keys absent. The hold covers a write outside the transaction too, as the settings store's own.
+    @Test
+    fun aCountHeldWhileDeleteAllRunsLeavesBothKeysAbsent() = runTest {
+        val release = CompletableDeferred<Unit>()
+        var hold = false
+        val gate: suspend () -> Unit = {
+            if (hold) {
+                hold = false
+                release.await()
+            }
+        }
+        val table = MemorySettings.table(gate)
+        val transactions = table.transactions(gate)
+        val memory = SettingsMemoryStore(table.store, transactions, {}, { _, _ -> false }, { _, _ -> }, { _, error -> throw error })
+        memory.saveRoutine(routine("morning"))
+        memory.countSignature("open-viber")
+        val customizations = CustomizationStore(CustomizationContext.Owner, SettingsRows(MemoryRows(), transactions), { 1_000L })
+
+        hold = true
+        val counting = async { runCatching { memory.countSignature("open-viber") } }
+        runCurrent()
+        assertFalse(hold)
+        val deleting = async { customizations.deleteAll() }
+        runCurrent()
+        release.complete(Unit)
+        counting.await()
+        assertTrue(deleting.await())
+
+        assertNull(table.payload(LegacyKeys.ROUTINES.name))
+        assertNull(table.payload(LegacyKeys.SIGNATURES.name))
+    }
+
+    // Review I1 of plan 8F's Task 5: after "Delete all memory" the routines' domain is marked converted, so a save or a
+    // count is refused, reported by its class and writes nothing: no routine lands in a key that no conversion moves.
+    @Test
+    fun aSaveAfterTheOldMemoryWasDeletedIsRefusedAndWritesNothing() = runTest {
+        memory.saveRoutine(routine("morning"))
+        memory.deleteAll()
+
+        val saving = runCatching { memory.saveRoutine(routine("evening")) }.exceptionOrNull()
+        val counting = runCatching { memory.countSignature("open-viber") }.exceptionOrNull()
+
+        assertEquals(RoutineWriteRefusedException.Why.CONVERTED, (saving as RoutineWriteRefusedException).why)
+        assertEquals(RoutineWriteRefusedException.Why.CONVERTED, (counting as RoutineWriteRefusedException).why)
+        assertNull(table.payload(LegacyKeys.ROUTINES.name))
+        assertNull(table.payload(LegacyKeys.SIGNATURES.name))
+        assertEquals(listOf("Changing the saved routines", "Counting a routine's signature"), reports.map { it.first })
+        assertFalse(memory.deleteRoutine("evening"))
+    }
+
+    // Review I1 of plan 8F's Task 5: the canaries' change computes its routines while it runs their store's transaction,
+    // outside the settings' one, so its write compares the row with what it read: a change of another transaction
+    // meanwhile refuses it, and the row stays as that transaction left it.
+    @Test
+    fun aComparingChangeRefusesWhenTheRowChangedBetweenItsReadAndItsWrite() = runTest {
+        memory.saveRoutine(routine("morning"))
+        val computed = CompletableDeferred<Unit>()
+        val proceed = CompletableDeferred<Unit>()
+        val change = async {
+            runCatching {
+                memory.changeEntriesComparing { entries ->
+                    computed.complete(Unit)
+                    proceed.await()
+                    entries.copy(routines = entries.routines + routine("canary")) to Unit
+                }
+            }
+        }
+        computed.await()
+        transactions.write { it.set(LegacyKeys.ROUTINES, listOf(routine("theirs"))) }
+        val theirs = table.payload(LegacyKeys.ROUTINES.name)
+        proceed.complete(Unit)
+
+        val refused = change.await().exceptionOrNull()
+        assertEquals(RoutineWriteRefusedException.Why.CHANGED, (refused as RoutineWriteRefusedException).why)
+        assertArrayEquals(theirs, table.payload(LegacyKeys.ROUTINES.name))
+        assertEquals(listOf("theirs"), memory.routines().map { it.name })
+        assertEquals(listOf("Changing the saved routines"), reports.map { it.first })
+
+        memory.changeEntriesComparing { entries -> entries.copy(routines = entries.routines + routine("canary")) to Unit }
+        assertNotNull(memory.routines().firstOrNull { it.name == "canary" })
+    }
+
     private fun routine(name: String) = Routine(name, listOf("run $name"), emptyList(), emptyList())
+
+    // Rows whose deletion of everything runs the old memory's part in one transaction of [settings], as
+    // RoomCustomizationRows' does in the archive's.
+    private class SettingsRows(private val rows: MemoryRows, private val settings: SettingsTransaction) : CustomizationRows by rows {
+        override suspend fun deleteAll(old: (LegacyMemory) -> Unit): Boolean {
+            settings.write { old(SettingsLegacyMemory(it)) }
+            return rows.deleteAll {}
+        }
+    }
 }

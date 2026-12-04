@@ -48,9 +48,11 @@ import java.nio.file.StandardCopyOption
  * phrasing would stand beside by the routine matcher's own rule ([RoutineMatcher.phrasingsOverlap]); a set that meets one
  * writes nothing. Each operation runs under the canaries' one lock (review I2 to I4 of plan 8C's Task 12), so that a set,
  * a removal and the removal of leftovers never interleave. A set checks and writes inside one change of the owner's
- * routines ([SettingsMemoryStore.changeEntries]), and inside it one transaction of his store
+ * routines ([SettingsMemoryStore.changeEntriesComparing]), and inside it one transaction of his store
  * ([CustomizationStore.kestrelWrites]), which checks his memory, arms the owner's scan and writes the canaries' items: so
- * an edit of his is either before the check, which refuses the set, or after the writes (review C2 of Task 11).
+ * an edit of his is either before the check, which refuses the set, or after the writes (review C2 of Task 11). The
+ * routine canary is written last, in one transaction of his settings that refuses when his routines changed since the
+ * change read them, or are converted (review I1 of plan 8F's Task 5).
  *
  * Plan 8C's series kept their canaries in the old memory keys, which Kestrel's start converts into the owner's store
  * (plan 8E); [removeFromOldKeys] takes them out of those keys before that conversion runs, so that none becomes an entry of
@@ -58,7 +60,8 @@ import java.nio.file.StandardCopyOption
  *
  * The owner's routines wait for their conversion in 1.1.0's key (plan 8F), so they are read strictly
  * ([SettingsMemoryStore.entries], [SettingsMemoryStore.changeEntries]): a row that cannot be read is never changed. A set
- * then refuses before anything, a removal still takes the store's canaries out and names the routines unreadable
+ * then refuses before anything, as it does when his routines are converted or the markers cannot be read
+ * ([SettingsMemoryStore.writableEntries]), a removal still takes the store's canaries out and names the routines unreadable
  * ([CanaryRemoval.unreadable]), and the lease's cleanup reports it and goes on with the store's canaries (review C1).
  *
  * They hold a lease of [LEASE_MILLIS] (review N1 of the re-check of plan 8C's Task 12): the series renews it before each
@@ -129,14 +132,16 @@ internal object OwnerCanaries {
      * Sets [token]'s canaries in the owner's [store] and [memory] and arms [scan] with it, under the canaries' one lock: the
      * canaries that an interrupted series left go first, then [clash] checks the owner's entries, and only then is the scan
      * armed and what is missing written; a [Clash] writes nothing. A set again with the armed token keeps the scan's counts.
-     * When the owner's routines cannot be read, it refuses before anything with [UnreadableSettingException] (plan 8F).
+     * When the owner's routines cannot be read, it refuses before anything with [UnreadableSettingException], and so it
+     * does when they are converted, with [dev.kestrel.app.agent.RoutineWriteRefusedException] (plan 8F).
      * Answers how many are present: 4.
      */
     suspend fun set(store: CustomizationStore, memory: SettingsMemoryStore, scan: OwnerScan, token: String, now: Long): Int = lock.withLock {
-        // Plan 8F: the strict read of the owner's routines refuses before anything when their row cannot be read.
-        memory.entries()
+        // Plan 8F: the strict read of the owner's routines refuses before anything when their row cannot be read or they
+        // take no write.
+        memory.writableEntries()
         removeIn(store, memory) { it != token }
-        memory.changeEntries { entries ->
+        memory.changeEntriesComparing { entries ->
             store.kestrelWrites { writes ->
                 clash(writes.memory(), entries.routines, token)?.let { throw Clash(it) }
                 scan.arm(token, now)

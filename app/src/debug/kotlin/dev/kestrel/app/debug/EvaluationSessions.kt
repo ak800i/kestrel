@@ -5,6 +5,7 @@ import dev.kestrel.agent.guidance.CustomizationContext
 import dev.kestrel.app.AppGraph
 import dev.kestrel.app.agent.SettingsMemoryStore
 import dev.kestrel.app.agent.eyes.ScreenshotApprovals
+import dev.kestrel.app.customization.ArchiveSettings
 import dev.kestrel.app.customization.CustomizationSpace
 import dev.kestrel.app.customization.EvaluationSpaces
 import dev.kestrel.app.customization.RoomCustomizationRows
@@ -236,7 +237,7 @@ internal class EvaluationSessions(
         return CustomizationSpace(
             evaluation,
             store,
-            SettingsMemoryStore(storage.settings, store::deleteOldMemory, approvals::approved, approvals::approve, report),
+            SettingsMemoryStore(storage.settings, ArchiveSettings(storage.customizations), store::deleteOldMemory, approvals::approved, approvals::approve, report),
             learningSwitch = learns,
         ) { storage.settings.get(OVERRIDES) }
     }

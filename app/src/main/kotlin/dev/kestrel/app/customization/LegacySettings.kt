@@ -7,6 +7,7 @@ import dev.kestrel.customization.conversion.LegacyFact
 import dev.kestrel.customization.conversion.LegacyMemory
 import dev.kestrel.customization.conversion.LegacyRead
 import dev.kestrel.customization.conversion.LegacyRouteNote
+import dev.kestrel.privacy.customizations.CustomizationArchive
 import dev.kestrel.privacy.settings.SettingKey
 import dev.kestrel.privacy.settings.SettingsTables
 import dev.kestrel.privacy.settings.StoredSetting
@@ -29,6 +30,21 @@ internal object LegacyKeys {
 
     /** How many tasks finished with each `finish` signature, for the routine offer (design D23 of sub-project 5). */
     val SIGNATURES = SettingKey("routine-signatures", MapSerializer(String.serializer(), Int.serializer()), emptyMap())
+}
+
+/**
+ * One transaction of a database's settings, strict, in which its conversion and its deletion of the old memory read and
+ * write the old keys and the markers too (plans 8E and 8F): so what [write] does runs before or after them, never between.
+ */
+internal interface SettingsTransaction {
+    suspend fun <T> write(block: (SettingsTables) -> T): T
+}
+
+/** The settings of [archive]'s database, in one transaction of the archive's ([CustomizationArchive.writeWithSettings]). */
+internal class ArchiveSettings(private val archive: CustomizationArchive) : SettingsTransaction {
+    override suspend fun <T> write(block: (SettingsTables) -> T): T = archive.writeWithSettings { _, settings -> block(settings) }
+
+    override fun toString(): String = "ArchiveSettings"
 }
 
 /** The old memory and the markers of one database's settings, inside the conversion's transaction (spec 22.5.6; plans 8E and 8F). */

@@ -57,7 +57,7 @@ class DebugKestrelApplication : KestrelApplication() {
     // keys into his store, in one transaction of his settings under the canaries' lock. When that fails, the conversion
     // waits for the next start, so that no canary becomes an entry of his.
     override suspend fun beforeConversion(graph: AppGraph): Boolean = try {
-        OwnerCanaries.removeFromOldKeys { change -> graph.ownerSettingsTransaction(change) }
+        OwnerCanaries.removeFromOldKeys { change -> graph.ownerSettings.write(change) }
         true
     } catch (e: CancellationException) {
         throw e

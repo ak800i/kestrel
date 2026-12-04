@@ -1,19 +1,28 @@
 package dev.kestrel.app.agent
 
+import dev.kestrel.app.customization.SettingsTransaction
 import dev.kestrel.privacy.crypto.AesGcmFieldCipher
 import dev.kestrel.privacy.db.SettingRow
 import dev.kestrel.privacy.db.SettingsDao
+import dev.kestrel.privacy.settings.SettingKey
 import dev.kestrel.privacy.settings.SettingsStore
+import dev.kestrel.privacy.settings.SettingsTables
+import dev.kestrel.privacy.settings.StoredSetting
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.Json
+import javax.crypto.AEADBadTagException
 import javax.crypto.KeyGenerator
 
 /**
  * Kestrel's encrypted settings over a table in memory, for the JVM tests of what keeps its data in the settings; each
  * write of a row first runs [beforePut], so that a test can hold a write where it wants. [table] gives the rows too, so
- * that a test can damage one, as a moved or tampered row fails its check, and compare its stored bytes.
+ * that a test can damage one, as a moved or tampered row fails its check, and compare its stored bytes, and gives the
+ * transactions of the same rows ([Table.transactions]), as `CustomizationArchive.writeWithSettings` holds them.
  */
 internal object MemorySettings {
     fun store(beforePut: suspend () -> Unit = {}): SettingsStore = table(beforePut).store
@@ -22,9 +31,50 @@ internal object MemorySettings {
 
     /** The settings' rows and the store over them. */
     class Table internal constructor(private val dao: MemoryDao) {
-        val store: SettingsStore = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey().let { key ->
-            SettingsStore(dao, AesGcmFieldCipher { key }, dispatcher = Dispatchers.Unconfined)
+        private val cipher = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey().let { key -> AesGcmFieldCipher { key } }
+        private val json = Json {
+            ignoreUnknownKeys = true
+            encodeDefaults = true
         }
+
+        // One transaction at a time, as the database runs its write transactions.
+        private val transaction = Mutex()
+
+        val store: SettingsStore = SettingsStore(dao, cipher, dispatcher = Dispatchers.Unconfined)
+
+        /**
+         * The transactions of these rows, one at a time: each first runs [beforeChange] inside it, so that a test can hold
+         * one where it wants, and then its block, whose reads are strict and whose rows are encrypted as [store]'s.
+         */
+        fun transactions(beforeChange: suspend () -> Unit = {}): SettingsTransaction = object : SettingsTransaction {
+            override suspend fun <T> write(block: (SettingsTables) -> T): T = transaction.withLock {
+                beforeChange()
+                block(tables)
+            }
+        }
+
+        // The rows as SettingsStore's tables read and write them: by the same cipher, JSON and associated data.
+        private val tables = object : SettingsTables {
+            override fun <T> read(key: SettingKey<T>): StoredSetting<T> {
+                val row = dao.getNow(key.name) ?: return StoredSetting.Absent
+                return try {
+                    StoredSetting.Value(json.decodeFromString(key.serializer, cipher.decrypt(row.payload, associatedData(key.name)).decodeToString()))
+                } catch (e: AEADBadTagException) {
+                    StoredSetting.Unreadable(StoredSetting.Reason.AUTHENTICATION)
+                } catch (e: IllegalArgumentException) {
+                    StoredSetting.Unreadable(StoredSetting.Reason.FORMAT)
+                }
+            }
+
+            override fun <T> set(key: SettingKey<T>, value: T) =
+                dao.putNow(SettingRow(key.name, cipher.encrypt(json.encodeToString(key.serializer, value).encodeToByteArray(), associatedData(key.name))))
+
+            override fun delete(key: SettingKey<*>) {
+                dao.deleteNow(key.name)
+            }
+        }
+
+        private fun associatedData(name: String) = "settings/$name".encodeToByteArray()
 
         /** The stored, encrypted bytes of the row [name], or null when there is none. */
         fun payload(name: String): ByteArray? = dao.rows.value[name]?.payload?.copyOf()

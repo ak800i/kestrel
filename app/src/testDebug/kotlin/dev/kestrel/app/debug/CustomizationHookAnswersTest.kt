@@ -244,7 +244,7 @@ class CustomizationHookAnswersTest {
             val rows = GatedRows(MemoryRows(), at = call)
             var time = 0L
             val store = CustomizationStore(CustomizationContext.Owner, rows, { ++time })
-            val memory = SettingsMemoryStore(MemorySettings.store(), {}, { _, _ -> false }, { _, _ -> }, UNEXPECTED)
+            val memory = MemorySettings.table().let { SettingsMemoryStore(it.store, it.transactions(), {}, { _, _ -> false }, { _, _ -> }, UNEXPECTED) }
             val set = async { runCatching { OwnerCanaries.set(store, memory, OwnerScan(null), TOKEN, now = 1) } }
             runCurrent()
             if (!rows.reached.isCompleted) {
@@ -300,7 +300,7 @@ class CustomizationHookAnswersTest {
             override suspend fun <T> converting(block: (CustomizationTables, LegacyMemory) -> T): T = tables.write { block(it, SettingsLegacyMemory(settings)) }
         }
         val store = CustomizationStore(CustomizationContext.Owner, rows, { 1_000L })
-        val memory = SettingsMemoryStore(MemorySettings.store(), {}, { _, _ -> false }, { _, _ -> }, UNEXPECTED)
+        val memory = MemorySettings.table().let { SettingsMemoryStore(it.store, it.transactions(), {}, { _, _ -> false }, { _, _ -> }, UNEXPECTED) }
 
         assertEquals(3, OwnerCanaries.removeFromOldKeys { change -> change(settings) })
         MemoryConversion(rows, { 1_000L }).run()
@@ -482,7 +482,7 @@ class CustomizationHookAnswersTest {
         val store = CustomizationStore(CustomizationContext.Owner, MemoryRows(), { 1_000L })
         memory?.let { assertTrue(store.save(OwnEdit(null, OWNERS, it, null)) is ChangeResult.Done) }
         val table = MemorySettings.table()
-        val settings = SettingsMemoryStore(table.store, {}, { _, _ -> false }, { _, _ -> }, UNEXPECTED)
+        val settings = SettingsMemoryStore(table.store, table.transactions(), {}, { _, _ -> false }, { _, _ -> }, UNEXPECTED)
         settings.changeEntries { it.copy(routines = routines) to Unit }
         Owner(store, settings, table)
     }

@@ -50,11 +50,13 @@ import dev.kestrel.app.conversation.screen.ConversationActivity
 import dev.kestrel.app.conversation.screen.PastConversations
 import dev.kestrel.app.conversation.screen.StartableStore
 import dev.kestrel.app.conversation.storedConversationSettings
+import dev.kestrel.app.customization.ArchiveSettings
 import dev.kestrel.app.customization.ConversionStart
 import dev.kestrel.app.customization.CustomizationSpace
 import dev.kestrel.app.customization.RoomCustomizationRows
 import dev.kestrel.app.customization.RoundCustomizations
 import dev.kestrel.app.customization.RoundOverrides
+import dev.kestrel.app.customization.SettingsTransaction
 import dev.kestrel.app.customization.folder.ContextFolder
 import dev.kestrel.app.customization.folder.FolderPass
 import dev.kestrel.app.customization.folder.FolderScheduler
@@ -154,7 +156,6 @@ import dev.kestrel.privacy.network.NetworkLogWriter
 import dev.kestrel.privacy.network.NetworkPolicy
 import dev.kestrel.privacy.network.TaskTag
 import dev.kestrel.privacy.settings.SettingKey
-import dev.kestrel.privacy.settings.SettingsTables
 import dev.kestrel.providers.catalog.Catalog
 import dev.kestrel.providers.catalog.CatalogLoader
 import dev.kestrel.providers.chat.CacheFields
@@ -473,6 +474,7 @@ class AppGraph(context: Context) {
     internal val memory: SettingsMemoryStore by lazy {
         SettingsMemoryStore(
             settings,
+            ownerSettings,
             { customizations.deleteOldMemory() },
             { app, provider -> screenshotApproved(app, provider) },
             { app, provider -> approveScreenshots(app, provider) },
@@ -572,10 +574,11 @@ class AppGraph(context: Context) {
     }
 
     /**
-     * One transaction of the owner's settings, strict, as the conversion's (plan 8E): the debug build's removal of plan
-     * 8C's canaries from the old memory keys before [convertMemory] (review I2 of Task 11).
+     * One transaction of the owner's settings, strict, as the conversion's (plan 8E): his memory's writes of the old
+     * routine keys (plan 8F), and the debug build's removal of plan 8C's canaries from the old memory keys before
+     * [convertMemory] (review I2 of Task 11).
      */
-    internal suspend fun <T> ownerSettingsTransaction(block: (SettingsTables) -> T): T = store.customizations.writeWithSettings { _, settings -> block(settings) }
+    internal val ownerSettings: SettingsTransaction by lazy { ArchiveSettings(store.customizations) }
 
     /**
      * The share's zips in Kestrel's cache (spec 22.3.8), which the Customizations screen writes; each goes when its share
