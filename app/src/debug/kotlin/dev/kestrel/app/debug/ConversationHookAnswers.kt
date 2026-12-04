@@ -96,14 +96,20 @@ internal object ConversationHookAnswers {
     }
 
     /**
-     * conversation-control do=requests-check (plan 8F): over every conversation that the hooks opened and Kestrel still keeps
-     * ([transcripts], one list of events for each), how many there are, how many requests they sent together, and how many
-     * of them hold no run, by counts only, so that `:tools:eval` excuses the owner's scan only when every conversation of
-     * the run holds runs and none sent a request, as a routine's replay; `conversations=<n> requests=<n> withoutRuns=<n>`.
+     * conversation-control do=requests-check (plan 8F; fix 91): over the conversations of the run's ledger ([conversations],
+     * [RunLedger]), whoever acted in them, how many there are, how many requests the readable ones sent together, how many
+     * of those hold no run, how many an act of the owner's reached, and how many cannot be read, by counts only, so that
+     * `:tools:eval` excuses the owner's scan only when every conversation of the run holds runs, none sent a request, none
+     * is the owner's too and each could be read, as a routine's replay;
+     * `conversations=<n> requests=<n> withoutRuns=<n> owner=<n> unreadable=<n>`, or `ledger=none` while no run has begun one.
      */
-    fun requests(transcripts: List<List<EventSummary>>): String =
-        "conversations=${transcripts.size} requests=${transcripts.sumOf { events -> events.count { it.kind == EventKind.REQUEST_SENT } }} " +
-            "withoutRuns=${transcripts.count { events -> events.none { it.kind == EventKind.RUN_STARTED } }}"
+    fun requests(conversations: List<ConversationRead>?): String {
+        conversations ?: return "ledger=none"
+        val read = conversations.mapNotNull { it.events }
+        return "conversations=${conversations.size} requests=${read.sumOf { events -> events.count { it.kind == EventKind.REQUEST_SENT } }} " +
+            "withoutRuns=${read.count { events -> events.none { it.kind == EventKind.RUN_STARTED } }} " +
+            "owner=${conversations.count { it.owner }} unreadable=${conversations.count { it.events == null }}"
+    }
 
     /**
      * conversation-control do=decisions-check (plan 8C): each call that the safety check decided, in its order, as

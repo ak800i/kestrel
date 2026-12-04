@@ -58,10 +58,10 @@ class ConversationTasksTest {
         val (quiet, closing) = settingsBench()
         assertEquals(Reason.OK, quiet.run(ConversationTasks.QUIET_TIME_ENDS).reason)
         assertEquals(listOf("spoken:turn on dark mode", "spoken:set the screen timeout to 2 minutes"), closing.inputs)
-        // The task's end of the quiet time, the run's conversations read (plan 8F), then the run's last restore: the second
-        // conversation closed, and both deleted.
+        // The run's ledger begun, the task's end of the quiet time, the run's conversations read (plan 8F; fix 91), then the
+        // run's last restore: the second conversation closed, and both deleted.
         assertEquals(
-            listOf(mapOf("do" to "expire-typed"), mapOf("do" to "requests-check"), mapOf("do" to "expire-typed"), mapOf("do" to "delete-typed")),
+            listOf(mapOf("do" to "requests-begin"), mapOf("do" to "expire-typed"), mapOf("do" to "requests-check"), mapOf("do" to "expire-typed"), mapOf("do" to "delete-typed")),
             quiet.adb.hookCalls("CONVERSATION_CONTROL"),
         )
         assertEquals(listOf(1, 2), closing.deleted)

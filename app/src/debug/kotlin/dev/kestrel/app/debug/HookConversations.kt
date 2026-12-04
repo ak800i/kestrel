@@ -75,20 +75,28 @@ internal class HookConversations(private val file: File) {
         /** Clears the process's marks, so that a JVM test leaves none behind for the next. */
         internal fun reset() {
             current = null
+            RunLedger.current = null
         }
 
         /**
          * Starts the marks' rule for this process (`DebugKestrelApplication`, once, before any of the conversation's
-         * steps): reads the marks of [dir], has [tags] mark the conversation that a hook's input's work opens and clear
-         * the one that an act of the owner's reaches, and gives [install] the watcher of the
-         * conversation's steps, `AppGraph.conversationSteps`.
+         * steps): reads the marks and the run's ledger ([RunLedger]) of [dir], has [tags] mark the conversation that a hook's
+         * input's work opens, record in the ledger each one that the run's work reaches, and clear the mark of the one that
+         * an act of the owner's reaches, which the ledger notes, and gives [install] the watcher of the conversation's steps,
+         * `AppGraph.conversationSteps`.
          */
         @Synchronized
         fun watch(dir: File, tags: CommandTags, install: (StepWatcher) -> Unit) {
             val marks = HookConversations(File(dir, FILE))
+            val ledger = RunLedger(File(dir, RunLedger.FILE))
             current = marks
+            RunLedger.current = ledger
             tags.ownConversation = marks::own
-            tags.ownerConversation = { id -> marks.forget(listOf(id)) }
+            tags.runConversation = ledger::record
+            tags.ownerConversation = { id ->
+                marks.forget(listOf(id))
+                ledger.ownerActed(id)
+            }
             tags.ownRequest = marks::requestOwned
             install(tags::onConversationStep)
         }

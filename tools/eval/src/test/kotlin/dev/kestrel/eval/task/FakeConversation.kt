@@ -318,6 +318,7 @@ class FakeConversation(
             "limits=$limits was=$was"
         }
         "limits-check" -> "limits=$limits"
+        "requests-begin" -> FakeAdb.LEDGER_BEGUN
         else -> "new=sent"
     }
 

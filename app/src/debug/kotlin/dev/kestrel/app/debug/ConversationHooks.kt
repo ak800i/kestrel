@@ -72,9 +72,11 @@ internal class ConversationHooks(private val graph: AppGraph) {
         Control.RESTORE_CHECK -> "restored=${ConversationHookAnswers.restored(graph.conversations.restored)}"
         // The open conversation's transcript by kinds and counts only (plan 8A), which :tools:eval's restart task reads.
         Control.TRANSCRIPT_CHECK -> ConversationHookAnswers.transcript(transcriptOf(graph.conversations.view.value.id))
-        // The requests of every conversation that the hooks opened and Kestrel keeps (plan 8F), which a run of :tools:eval
-        // reads before its restores delete them, whatever conversation is open now.
-        Control.REQUESTS_CHECK -> ConversationHookAnswers.requests(HookConversations.all().map { transcriptOf(it) })
+        // A run of :tools:eval begins its ledger before its first command (plan 8F's fix 91), which drops earlier runs'.
+        Control.REQUESTS_BEGIN -> if (RunLedger.begin()) "ledger=begun" else throw HookError("the hooks' rule has not started")
+        // The requests of the run's conversations in its ledger (plan 8F's fix 91), also those that an act of the owner's
+        // reached, which a run of :tools:eval reads before its restores delete them, whatever conversation is open now.
+        Control.REQUESTS_CHECK -> ConversationHookAnswers.requests(RunLedger.reads { transcriptOf(it) })
         // The decided calls of the hooks' latest conversation (plan 8C): the open one when it is theirs, else the newest
         // that they opened, so that a run's check reads its own calls also after its conversation closed.
         Control.DECISIONS_CHECK -> ConversationHookAnswers.decisions(
@@ -120,6 +122,7 @@ internal class ConversationHooks(private val graph: AppGraph) {
         RESTORE_CHECK("restore-check"),
         TRANSCRIPT_CHECK("transcript-check"),
         DECISIONS_CHECK("decisions-check"),
+        REQUESTS_BEGIN("requests-begin"),
         REQUESTS_CHECK("requests-check"),
         DELETE_TYPED("delete-typed"),
         ;

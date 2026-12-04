@@ -67,6 +67,14 @@ internal class CommandTags {
     var ownConversation: (ConversationId) -> Unit = {}
 
     /**
+     * Gets each conversation that a hook's input's work reaches, the one in which it starts or that a hook's switch moves
+     * into, opened by it or not, which the run's ledger records (plan 8F's fix 91, [RunLedger]); [HookConversations.watch]
+     * sets it at the process's start. It runs under this object's lock.
+     */
+    @Volatile
+    var runConversation: (ConversationId) -> Unit = {}
+
+    /**
      * Gets the conversation that an act of the owner's reached, any act whose number the hooks did not claim (a command, an
      * answer, a continue, a stop or a switch, on any channel), which is his and never the hooks' (Task 13a, review low risk
      * and review M1; plan 7G);
@@ -326,6 +334,8 @@ internal class CommandTags {
             val hooksWork = input != null && hooks(input.id)
             val opened = step.state.id?.takeIf { it != state.id && it != switchedTo }
             if (hooksWork && effect !is ConversationEffect.SwitchTo) opened?.let(ownConversation)
+            // The run's ledger takes every conversation that the hooks' work reaches, whoever opened it (plan 8F's fix 91).
+            if (hooksWork) listOfNotNull(step.state.id, (effect as? ConversationEffect.SwitchTo)?.id).forEach(runConversation)
             val tag = input?.let { inputs.remove(it.id) } ?: continue
             tags[tag]?.let { tags[tag] = it.copy(role = Role.TASK, task = command) }
         }

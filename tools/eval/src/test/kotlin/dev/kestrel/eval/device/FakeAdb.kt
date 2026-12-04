@@ -82,10 +82,10 @@ class FakeAdb(
     // By default no conversation is open, none of the hooks' own is left, and so no goal or request of theirs runs to stop
     // (design 14.4 of sub-project 7; plan 7G). The evaluation's sessions (plan 8C) open and close, no earlier series left
     // one, the owner's hashes stay, his canaries go in and out of his memory, his routine matches only for him, and the
-    // rounds' requests held no canary of his.
+    // rounds' requests held no canary of his. Each run's ledger begins (plan 8F's fix 91).
     private val hooks = mutableMapOf<String, (Map<String, String>) -> Pair<Int, String>>(
         "CONVERSATION_STATE" to { _ -> ANSWERED to NO_CONVERSATION },
-        "CONVERSATION_CONTROL" to { _ -> ANSWERED to NOTHING_DELETED },
+        "CONVERSATION_CONTROL" to { extras -> ANSWERED to if (extras["do"] == "requests-begin") LEDGER_BEGUN else NOTHING_DELETED },
         "GOAL_CONTROL" to { extras -> ANSWERED to if (extras["do"] == "stop-typed") "stop=none" else "${extras["do"]}=sent" },
         "VOICE_RESTORE" to { _ -> ANSWERED to "restoredAgo=none guard=120" },
         "CUSTOMIZATION_EVAL" to { extras -> ANSWERED to evaluation(extras) },
@@ -342,6 +342,9 @@ class FakeAdb(
 
         /** conversation-control do=delete-typed's answer when none of the hooks' own conversations is left (plan 7F). */
         const val NOTHING_DELETED = "deleted=0 open=0 failed=0"
+
+        /** conversation-control do=requests-begin's answer: Kestrel began the run's ledger (plan 8F's fix 91). */
+        const val LEDGER_BEGUN = "ledger=begun"
 
         /** The generation of a pick's request that customization-eval do=folder-pick answers by default (plan 8D). */
         const val PICK_GENERATION = "0123456789abcdef"

@@ -95,7 +95,11 @@ class ClockTasksTest {
             "sent"
         }
         bench.adb.hook("CONVERSATION_CONTROL") { extras ->
-            if (extras["do"] == "requests-check") "conversations=1 requests=0 withoutRuns=0" else FakeAdb.NOTHING_DELETED
+            when (extras["do"]) {
+                "requests-begin" -> FakeAdb.LEDGER_BEGUN
+                "requests-check" -> "conversations=1 requests=0 withoutRuns=0 owner=0 unreadable=0"
+                else -> FakeAdb.NOTHING_DELETED
+            }
         }
 
         val scripts = ClockTasks.TIMER.dryRun!!.scriptsFor("assist")
@@ -108,12 +112,14 @@ class ClockTasksTest {
         bench.assertPutBack()
     }
 
-    // Plan 8F (review I1 of Task 9): a run reached its rounds unless every conversation that the hooks opened holds runs and
-    // none sent a request: a first conversation with requests and a last one that only replayed a routine, one without a
-    // run, none at all, or an answer that cannot be read all count as sent.
+    // Plan 8F (review I1 of Task 9; fix 91): a run reached its rounds unless every conversation in its own ledger, which
+    // Kestrel began before its first command, holds runs, could be read, saw no act of the owner's and sent no request: a
+    // first conversation with requests and a last one that only replayed a routine, one without a run, one that the owner
+    // acted in, one that cannot be read, none at all, a ledger that was not begun, or an answer that cannot be read all
+    // count as sent.
     @Test
     fun aRunReachesItsRoundsUnlessEveryConversationOfItProvesThatItSentNoRequest() {
-        fun reached(answer: String?): Boolean {
+        fun reached(answer: String?, begun: String = FakeAdb.LEDGER_BEGUN): Boolean {
             val bench = TaskBench()
             val phone = ClockPhone(bench.run)
             bench.adb.hook("VOICE") { extras ->
@@ -126,6 +132,7 @@ class ClockTasksTest {
             // A null answer is one that Kestrel refuses to give, as a build without the check does.
             bench.adb.hookWith("CONVERSATION_CONTROL") { extras ->
                 when {
+                    extras["do"] == "requests-begin" -> FakeAdb.ANSWERED to begun
                     extras["do"] != "requests-check" -> FakeAdb.ANSWERED to FakeAdb.NOTHING_DELETED
                     answer == null -> FakeAdb.FAILED to "unknown do"
                     else -> FakeAdb.ANSWERED to answer
@@ -136,10 +143,16 @@ class ClockTasksTest {
         }
 
         // Two conversations: the first sent requests, the last only replayed a routine.
-        assertTrue(reached("conversations=2 requests=3 withoutRuns=0"))
-        assertFalse(reached("conversations=1 requests=0 withoutRuns=0"))
-        assertTrue(reached("conversations=2 requests=0 withoutRuns=1"))
-        assertTrue(reached("conversations=0 requests=0 withoutRuns=0"))
+        assertTrue(reached("conversations=2 requests=3 withoutRuns=0 owner=0 unreadable=0"))
+        assertFalse(reached("conversations=1 requests=0 withoutRuns=0 owner=0 unreadable=0"))
+        assertTrue(reached("conversations=2 requests=0 withoutRuns=1 owner=0 unreadable=0"))
+        assertTrue(reached("conversations=1 requests=0 withoutRuns=0 owner=1 unreadable=0"))
+        assertTrue(reached("conversations=1 requests=0 withoutRuns=0 owner=0 unreadable=1"))
+        assertTrue(reached("conversations=0 requests=0 withoutRuns=0 owner=0 unreadable=0"))
+        // An answer of the form before the ledger, and a ledger that Kestrel did not begin for the run.
+        assertTrue(reached("conversations=1 requests=0 withoutRuns=0"))
+        assertTrue(reached("ledger=none"))
+        assertTrue(reached("conversations=1 requests=0 withoutRuns=0 owner=0 unreadable=0", begun = FakeAdb.NOTHING_DELETED))
         assertTrue(reached(null))
         assertTrue(reached(FakeAdb.NOTHING_DELETED))
     }

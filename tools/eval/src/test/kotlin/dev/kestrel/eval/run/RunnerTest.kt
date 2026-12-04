@@ -127,11 +127,13 @@ class RunnerTest {
                 "typed=${if (open) "yes" else "no"}"
         }
         run.adb.hook("CONVERSATION_CONTROL") { extras ->
-            if (extras["do"] == "expire-typed") {
-                open = false
-                "expire=sent"
-            } else {
-                "deleted=1 open=0 failed=0"
+            when (extras["do"]) {
+                "expire-typed" -> {
+                    open = false
+                    "expire=sent"
+                }
+                "requests-begin" -> FakeAdb.LEDGER_BEGUN
+                else -> "deleted=1 open=0 failed=0"
             }
         }
         run.adb.hook("VOICE") { extras ->
@@ -153,9 +155,10 @@ class RunnerTest {
         val line = runner().run(task(), DryScripts("[]"), 1, "maple heron")
 
         assertEquals(Reason.OK, line.reason)
-        // The run's conversations are read before its restores, whether their rounds sent a request (plan 8F).
+        // The run's ledger begins before its command, and its conversations are read before its restores, whether their
+        // rounds sent a request (plan 8F; fix 91).
         assertEquals(
-            listOf(mapOf("do" to "expire-typed"), mapOf("do" to "requests-check"), mapOf("do" to "expire-typed"), mapOf("do" to "delete-typed")),
+            listOf(mapOf("do" to "expire-typed"), mapOf("do" to "requests-begin"), mapOf("do" to "requests-check"), mapOf("do" to "expire-typed"), mapOf("do" to "delete-typed")),
             run.adb.hookCalls("CONVERSATION_CONTROL"),
         )
         assertEquals(listOf("Kestrel, turn on hotspot"), run.adb.hookCalls("VOICE").map { it["text"] })
@@ -1065,11 +1068,13 @@ class RunnerTest {
             "open=${if (open) "yes" else "no"} continued=no commands=1 goal=none quiet=$quiet quietLeft=none replyChannel=voice testMode=on typed=${if (open) "yes" else "no"}"
         }
         run.adb.hook("CONVERSATION_CONTROL") { extras ->
-            if (extras["do"]!!.startsWith("expire")) {
-                if (quiet == "running") open = false
-                "expire=sent"
-            } else {
-                if (open) "deleted=0 open=1 failed=0" else "deleted=1 open=0 failed=0"
+            when {
+                extras["do"]!!.startsWith("expire") -> {
+                    if (quiet == "running") open = false
+                    "expire=sent"
+                }
+                extras["do"] == "requests-begin" -> FakeAdb.LEDGER_BEGUN
+                else -> if (open) "deleted=0 open=1 failed=0" else "deleted=1 open=0 failed=0"
             }
         }
         run.adb.hook("VOICE") { extras ->
@@ -1084,7 +1089,7 @@ class RunnerTest {
         quiet = "running"
         series.deleteLeft()
         assertFalse(open)
-        assertEquals(listOf("requests-check", "delete-typed", "delete-typed", "expire-typed", "delete-typed"), run.adb.hookCalls("CONVERSATION_CONTROL").map { it["do"] })
+        assertEquals(listOf("requests-begin", "requests-check", "delete-typed", "delete-typed", "expire-typed", "delete-typed"), run.adb.hookCalls("CONVERSATION_CONTROL").map { it["do"] })
     }
 
     @Test

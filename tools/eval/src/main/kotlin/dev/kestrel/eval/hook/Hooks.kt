@@ -295,8 +295,15 @@ class Hooks(
     fun transcriptCheck(): HookAnswer = read("conversation-control", Extra.Text("do", "transcript-check"))
 
     /**
-     * conversation-control do=requests-check (plan 8F): over every conversation that the hooks opened and Kestrel keeps,
-     * `conversations=<n> requests=<n> withoutRuns=<n>`, by counts only.
+     * conversation-control do=requests-begin (plan 8F's fix 91): begins the run's ledger, which drops earlier runs'
+     * conversations; `ledger=begun`. Beginning it again before the run's first command changes nothing more.
+     */
+    fun requestsBegin(): HookAnswer = read("conversation-control", Extra.Text("do", "requests-begin"))
+
+    /**
+     * conversation-control do=requests-check (plan 8F; fix 91): over the conversations of the run's ledger, those that the
+     * run's work reached since requests-begin, also those that an act of the owner's reached,
+     * `conversations=<n> requests=<n> withoutRuns=<n> owner=<n> unreadable=<n>` by counts only, or `ledger=none`.
      */
     fun requestsCheck(): HookAnswer = read("conversation-control", Extra.Text("do", "requests-check"))
 

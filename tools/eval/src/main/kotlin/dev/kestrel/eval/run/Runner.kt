@@ -143,7 +143,7 @@ class Runner(
         } catch (e: Throwable) {
             error = e
         }
-        if (state.commands.any { it.sent } && sentRequests()) reachedRounds = true
+        if (state.commands.any { it.sent } && sentRequests(state)) reachedRounds = true
         val end = close(task, number, state, mark)
         val call = state.call || end.after
         if (end.after) console.warn("Task ${task.name}, run $number: a call showed after the run; :tools:eval ended it with the end-call key.")
@@ -207,6 +207,8 @@ class Runner(
             }
         }
         stopIfStopping()
+        // The run's ledger, which requests-check reads after it, holds only the conversations that its own work reaches.
+        state.ledger = quietly { hooks.requestsBegin() }?.get("ledger") == "begun"
         if (TurnRunner(task, number, scope, state, options, tags, ::stopIfStopping, conversations, restarter, renewed).run() == TurnsEnd.UNDELIVERED) {
             return Verdict(RunResult.FAIL, CheckResult.SKIPPED, Reason.STOPPED)
         }
@@ -238,18 +240,19 @@ class Runner(
     }
 
     /**
-     * Whether the run's commands sent a request to a model, by an independent witness, the transcripts of every conversation
-     * that the hooks opened (`requests-check`), which the run's restores have not deleted yet, whichever is open now (plan
-     * 8F; review I1 of Task 9): no only when there is at least one, each of them holds runs, and none sent a request, as a
-     * routine's replay; yes when any sent one, when one holds no run, when there is none, and when the answer cannot be read,
-     * so that the owner's scan is never excused without proof.
+     * Whether the run's commands sent a request to a model, by an independent witness, the transcripts of the run's own
+     * conversations in the ledger that Kestrel began before its first command (`requests-check`), which the run's restores
+     * have not deleted yet, whichever is open now (plan 8F; review I1 of Task 9; fix 91): no only when there is at least one,
+     * each of them could be read and holds runs, none sent a request, and no act of the owner's reached any of them, as a
+     * routine's replay; yes when any sent one, when one holds no run, when one cannot be read, when the owner acted in one,
+     * when there is none, when the ledger was not begun, and when the answer cannot be read, so that the owner's scan is
+     * never excused without proof.
      */
-    private fun sentRequests(): Boolean {
+    private fun sentRequests(state: RunState): Boolean {
+        if (!state.ledger) return true
         val answer = quietly { hooks.requestsCheck() } ?: return true
-        val conversations = answer["conversations"]?.toIntOrNull() ?: return true
-        val requests = answer["requests"]?.toIntOrNull() ?: return true
-        val withoutRuns = answer["withoutRuns"]?.toIntOrNull() ?: return true
-        return conversations == 0 || requests > 0 || withoutRuns > 0
+        val (conversations, requests, withoutRuns, owner, unreadable) = LEDGER_COUNTS.map { answer[it]?.toIntOrNull() ?: return true }
+        return conversations == 0 || requests > 0 || withoutRuns > 0 || owner > 0 || unreadable > 0
     }
 
     /** The shutdown hook began, so no run and no command may start; the hook writes the lines of the runs left. */
@@ -298,6 +301,9 @@ class Runner(
         val POLL = 2.seconds
         val QUIET = 3.seconds
         val STALL = 30.seconds
+
+        // requests-check's counts, in the order in which sentRequests reads them.
+        private val LEDGER_COUNTS = listOf("conversations", "requests", "withoutRuns", "owner", "unreadable")
 
         /** How long a command whose words were sent may take to show in agent-task, and the pause between its reads. */
         internal val EXISTS = 10.seconds
