@@ -94,9 +94,9 @@ class CustomizationsModelTest {
             return status.also { asked += "status" }
         }
 
-        override suspend fun deleting(item: String, delete: suspend (Set<String>) -> Boolean): Boolean {
-            asked += "deleting $item"
-            return delete(bytes)
+        override suspend fun deletingItems(items: Set<String>, delete: suspend (Map<String, Set<String>>) -> Boolean): Boolean {
+            asked += "deleting ${items.joinToString()}"
+            return delete(items.associateWith { bytes })
         }
 
         override suspend fun deletingAll(erase: suspend () -> Boolean): Boolean {

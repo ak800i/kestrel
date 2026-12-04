@@ -119,4 +119,7 @@ object UsageIds {
 
     /** The usage row that keeps the rejected suggestions' fingerprints (spec 22.8.1; plan 8E). */
     const val REJECTED = "rejected-suggestions"
+
+    /** The usage row that keeps the counts of `FINISHED` runs by a task's signature, for the routine offer (spec 11.9; plan 8F). */
+    const val ROUTINE_SIGNATURES = "routine-signatures"
 }

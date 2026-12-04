@@ -47,7 +47,7 @@ internal object RowCodec {
      * ([UsageIds.NEW_PATHS]), the store's count of imports ([UsageIds.IMPORTS]) and the open commands' pins
      * ([UsageIds.PINS]), and, from plan 8E, the routes' first proposals ([UsageIds.ROUTE_PROPOSALS]), the waiting
      * suggestions ([UsageIds.SUGGESTIONS]), the rejected ones ([UsageIds.REJECTED]) and each route line's [EntryUsage], by a
-     * random id.
+     * random id; from plan 8F, the routines' signature counts ([UsageIds.ROUTINE_SIGNATURES]).
      */
     @Serializable
     class IgnoredVersions(val fingerprints: List<String>)
@@ -102,6 +102,12 @@ internal object RowCodec {
     @Serializable
     class RejectedSuggestions(val rejected: List<String>)
 
+    /** The counts of `FINISHED` runs by a task's signature ([UsageIds.ROUTINE_SIGNATURES]; spec 11.9; plan 8F), by the field word `counts`. */
+    @Serializable
+    class Signatures(val counts: Map<String, Int>) {
+        override fun toString(): String = "Signatures(${counts.size})"
+    }
+
     class RevisionPart(val content: ByteArray, val fingerprint: String, val origin: Origin, val private: Boolean, val base: String?, val path: String)
 
     class CandidatePart(
@@ -147,6 +153,10 @@ internal object RowCodec {
     fun rejectedPayload(payload: RejectedSuggestions): ByteArray = encode(RejectedSuggestions.serializer(), payload)
 
     fun rejected(bytes: ByteArray): RejectedSuggestions? = decode(RejectedSuggestions.serializer(), bytes)
+
+    fun signaturesPayload(payload: Signatures): ByteArray = encode(Signatures.serializer(), payload)
+
+    fun signatures(bytes: ByteArray): Signatures? = decode(Signatures.serializer(), bytes)
 
     fun entryPayload(payload: EntryUsage): ByteArray = encode(EntryUsage.serializer(), payload)
 

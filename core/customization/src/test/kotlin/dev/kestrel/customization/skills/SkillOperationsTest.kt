@@ -1,0 +1,215 @@
+package dev.kestrel.customization.skills
+
+import dev.kestrel.agent.guidance.CustomizationContext
+import dev.kestrel.agent.guidance.PinnedRoutine
+import dev.kestrel.agent.guidance.SkillLink
+import dev.kestrel.agent.memory.Routine
+import dev.kestrel.agent.memory.RoutineStep
+import dev.kestrel.agent.memory.Slot
+import dev.kestrel.agent.memory.SlotType
+import dev.kestrel.customization.format.RoutineFormat
+import dev.kestrel.customization.guidance.StoreGuidance
+import dev.kestrel.customization.store.ChangeResult
+import dev.kestrel.customization.store.CustomizationStore
+import dev.kestrel.customization.store.Fingerprint
+import dev.kestrel.customization.store.Origin
+import dev.kestrel.customization.store.OwnEdit
+import dev.kestrel.customization.store.PublishResult
+import dev.kestrel.customization.store.StagedFile
+import dev.kestrel.customization.testing.MemoryRows
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** The store's skills and routines (main spec 22.5.2, 22.6.2, 22.6.4 and 22.3.8; section 11.9; plan 8F, Task 2). */
+class SkillOperationsTest {
+    private var now = 1_000L
+    private var clockReads = 0
+    private var ids = 0
+    private val store = CustomizationStore(CustomizationContext.Owner, MemoryRows(), { clockReads++.let { now } }, { "id${++ids}" })
+
+    private suspend fun save(path: String, text: String) = store.save(OwnEdit(null, path, text, null)) as ChangeResult.Done
+
+    private suspend fun change(done: ChangeResult.Done, path: String, text: String) = store.save(OwnEdit(done.item, path, text, done.revision)) as ChangeResult.Done
+
+    private fun skill(name: String, body: String, fields: String = "") = "---\nname: $name\ndescription: The $name skill.\n$fields---\n$body"
+
+    private suspend fun guidance() = StoreGuidance(store, store.pin(), learns = false)
+
+    // Spec 22.5.2 and 22.6.2: a command reads its pin's skills, each with its decoded fields and its body; a skill approved
+    // after the pin is absent, a SKILL.md approved again reads as pinned, and a SKILL.md that is not used is absent.
+    @Test
+    fun theGuidanceGivesThePinsUsableSkillsWithTheirFieldsAndBodies() = runTest {
+        val fields = "metadata:\n  version: \"1.2\"\ndisable-model-invocation: true\n"
+        val alpha = save("skills/alpha/SKILL.md", "---\nname: alpha\ndescription: \"Sends photos \\u00e9.\"\n$fields---\nStep one.\n")
+        val hidden = save("skills/hidden/SKILL.md", skill("hidden", "Quiet.\n", "user-invocable: false\n"))
+        save("skills/broken/SKILL.md", skill("other-name", "Never read.\n"))
+        val guidance = guidance()
+        change(alpha, "skills/alpha/SKILL.md", "---\nname: alpha\ndescription: Changed.\n---\nStep two.\n")
+        save("skills/late/SKILL.md", skill("late", "After the pin.\n"))
+
+        val skills = guidance.skills()
+
+        assertEquals(listOf("skills/alpha/SKILL.md", "skills/hidden/SKILL.md"), skills.map { it.path })
+        val first = skills.first()
+        assertEquals(listOf("alpha", alpha.revision, "Sends photos é.", "1.2", "Step one.\n"), listOf(first.name, first.revision, first.description, first.version, first.body))
+        assertEquals(false to true, first.modelInvocable to first.userInvocable)
+        assertEquals(listOf(hidden.revision, null, true, false), skills[1].let { listOf(it.revision, it.version, it.modelInvocable, it.userInvocable) })
+        assertEquals(listOf("alpha" to "Changed.", "late" to "The late skill."), store.skills.startable().map { it.name to it.description })
+    }
+
+    // Spec 22.6.2 (plan 8F): a skill's links are the pin's loadable files of its folder, in link order; a linked image, a
+    // missing file and a file approved after the pin are left out.
+    @Test
+    fun aSkillsLinksAreThePinsLoadableFilesOfItsFolderInLinkOrder() = runTest {
+        val body = "Read [the steps](references/steps.md), [a photo](images/a.png), [gone](references/gone.md), " +
+            "[later](references/later.md) and [notes](./notes.txt).\n"
+        save("skills/photos/SKILL.md", skill("photos", body))
+        val steps = save("skills/photos/references/steps.md", "Steps.\n")
+        save("skills/photos/images/a.png", "PNG")
+        val notes = save("skills/photos/notes.txt", "Notes.\n")
+        val guidance = guidance()
+        save("skills/photos/references/later.md", "Later.\n")
+
+        val links = guidance.skills().single().links
+
+        assertEquals(listOf("references/steps.md", "notes.txt"), links.map { it.file })
+        assertEquals(listOf("skills/photos/references/steps.md", "skills/photos/notes.txt"), links.map { it.path })
+        assertEquals(listOf(steps.revision, notes.revision), links.map { it.revision })
+    }
+
+    // Spec 22.6.2 and 22.5.2: a skill's file reads as the pin holds it; bytes that are no text, and a revision that the pin
+    // does not hold, read as none.
+    @Test
+    fun aSkillsFileGivesThePinnedRevisionsText() = runTest {
+        save("skills/photos/SKILL.md", skill("photos", "Read [the steps](references/steps.md).\n"))
+        val steps = save("skills/photos/references/steps.md", "Steps.\n")
+        val binary = save("skills/photos/references/b.md", "a\u0000b")
+        val guidance = guidance()
+        val later = change(steps, "skills/photos/references/steps.md", "Changed steps.\n")
+
+        val link = guidance.skills().single().links.single()
+
+        assertEquals("Steps.\n", guidance.skillFile(link))
+        assertNull(guidance.skillFile(SkillLink("references/b.md", "skills/photos/references/b.md", binary.revision)))
+        assertNull(guidance.skillFile(SkillLink("references/steps.md", "skills/photos/references/steps.md", later.revision)))
+    }
+
+    // Spec 22.6.4 and 22.5.2: the routine matcher reads the pin's usable routines; one that is not used and a pending
+    // candidate are absent.
+    @Test
+    fun theGuidanceGivesThePinsUsableRoutines() = runTest {
+        val used = save("skills/viber-late/routine.json", RoutineFormat.write(VIBER).decodeToString())
+        save("skills/broken/routine.json", "{\"format\": 1}\n")
+        store.stage("routines.zip", listOf(StagedFile("skills/pending/routine.json", RoutineFormat.write(VIBER.copy(name = "Pending")))))
+
+        val routines = guidance().routines()
+
+        assertEquals(listOf("skills/viber-late/routine.json" to used.revision), routines.map { it.path to it.revision })
+        assertEquals(VIBER, routines.map(PinnedRoutine::routine).single())
+        assertEquals(1, store.view().pending.size)
+    }
+
+    // Spec 22.6.4 (plan 8F, "Changes to the design" 16): a new routine is Kestrel's private revision, approved at once, in
+    // a skill folder of its own; a folder that another skill has makes it take the next slug.
+    @Test
+    fun aNewRoutineIsAPrivateApprovedKestrelRevisionInAFolderOfItsOwn() = runTest {
+        save("skills/viber-late/SKILL.md", skill("viber-late", "Steps.\n"))
+
+        val path = guidance().routineWrites.save(VIBER)
+
+        assertEquals("skills/viber-late-2/routine.json", path)
+        val item = store.view().items.single { it.path == path }
+        val approved = store.itemDetail(item.id)!!.approved!!
+        assertTrue(approved.private)
+        assertEquals(Origin.Kestrel, approved.origin)
+        assertArrayEquals(RoutineFormat.write(VIBER), approved.content)
+        assertEquals(listOf(VIBER), store.skills.approvedRoutines())
+    }
+
+    // Spec 22.6.4 (plan 8F, "Changes to the design" 16): a routine with the same name by Normalizer gets a new revision at
+    // its path, by the store's one rule of privacy: after the owner published it, it stays public when the gate passes it.
+    @Test
+    fun aRoutineWithTheSameNameGetsANewRevisionThatInheritsItsPrivacy() = runTest {
+        val path = store.skills.saveRoutine(VIBER)
+        val item = store.view().items.single { it.path == path }
+
+        assertEquals(path, store.skills.saveRoutine(VIBER.copy(name = "VIBER late", created = 2L)))
+        val second = store.itemDetail(item.id)!!
+        assertNotEquals(item.approved, second.item.approved)
+        assertTrue(second.approved!!.private)
+        assertTrue(store.publish(item.id, second.item.approved!!) is PublishResult.Done)
+        store.skills.saveRoutine(VIBER.copy(created = 3L))
+        val published = store.itemDetail(item.id)!!.approved!!
+        store.skills.saveRoutine(VIBER.copy(steps = listOf(RoutineStep("type_text", text = "Pay with 4111 1111 1111 1111"))))
+        val secret = store.itemDetail(item.id)!!.approved!!
+
+        assertFalse(published.private)
+        assertTrue(secret.private)
+        assertEquals(listOf(path), store.view().items.map { it.path })
+    }
+
+    // Section 11.9 (plan 8F): each signature is counted on its own, in its own context's store.
+    @Test
+    fun signaturesAreCountedApartAndPerStore() = runTest {
+        val other = CustomizationStore(CustomizationContext.Owner, MemoryRows(), { now }, { "other${++ids}" })
+
+        val counts = listOf(store.skills.countSignature("a"), store.skills.countSignature("a"), store.skills.countSignature("b"), store.skills.countSignature("a"))
+
+        assertEquals(listOf(1, 2, 1, 3), counts)
+        assertEquals(1, other.skills.countSignature("a"))
+        assertEquals(4, store.skills.countSignature("a"))
+    }
+
+    // Spec 22.3.8 (plan 8F, "Changes to the design" 18): a skill's deletion takes its folder's items in one transaction
+    // and keeps each path's folder bytes as ignored; with one item changed since the screen read it, nothing is deleted.
+    @Test
+    fun aSkillsDeletionTakesItsItemsInOneTransactionOnlyAsShown() = runTest {
+        save("skills/photos/SKILL.md", skill("photos", "Steps.\n"))
+        save("skills/photos/references/steps.md", "Steps.\n")
+        save("skills/photos/routine.json", RoutineFormat.write(VIBER).decodeToString())
+        val shown = store.skills.members("photos")
+        val paths = store.view().items.associate { it.id to it.path }
+        val fingerprints = shown.keys.associateWith { setOf(Fingerprint.of(it.encodeToByteArray())) }
+        save("skills/maps/SKILL.md", skill("maps", "Steps.\n"))
+        val maps = store.view().items.filter { it.path.startsWith("skills/maps/") }.associate { it.id to it.approved }
+        val file = save("skills/maps/references/a.md", "A.\n")
+        change(file, "skills/maps/references/a.md", "B.\n")
+        val reads = clockReads
+
+        assertTrue(store.skills.deleteSkill("photos", shown, fingerprints))
+
+        assertEquals(1, clockReads - reads)
+        assertEquals(listOf("skills/maps/SKILL.md", "skills/maps/references/a.md"), store.view().items.map { it.path })
+        for ((id, path) in paths) assertTrue(fingerprints.getValue(id).single() in store.reading { it.ignored(null, path) })
+        assertFalse(store.skills.deleteSkill("maps", maps + (file.item to file.revision), emptyMap()))
+        assertEquals(2, store.skills.members("maps").size)
+    }
+
+    // Spec 22.3.8 (plan 8F, "Changes to the design" 18): a skill's deletion refuses when its folder gained a member or lost
+    // one since the screen read it, and deletes nothing.
+    @Test
+    fun aSkillsDeletionRefusesAFolderThatGainedOrLostAMember() = runTest {
+        save("skills/photos/SKILL.md", skill("photos", "Steps.\n"))
+        val shown = store.skills.members("photos")
+        save("skills/photos/references/steps.md", "Steps.\n")
+        save("skills/maps/SKILL.md", skill("maps", "Steps.\n"))
+        val gone = save("skills/maps/references/a.md", "A.\n")
+        val maps = store.skills.members("maps")
+        assertTrue(store.delete(gone.item, gone.revision))
+
+        assertFalse(store.skills.deleteSkill("photos", shown, emptyMap()))
+        assertFalse(store.skills.deleteSkill("maps", maps, emptyMap()))
+
+        assertEquals(listOf("skills/maps/SKILL.md", "skills/photos/SKILL.md", "skills/photos/references/steps.md"), store.view().items.map { it.path })
+    }
+
+    private companion object {
+        val VIBER = Routine("Viber late", listOf("tell {contact} late"), listOf(Slot("contact", SlotType.CONTACT)), listOf(RoutineStep("back")), 1L)
+    }
+}

@@ -2,7 +2,13 @@ package dev.kestrel.customization.store
 
 import dev.kestrel.agent.guidance.Applies
 import dev.kestrel.agent.guidance.CustomizationContext
+import dev.kestrel.agent.memory.Routine
+import dev.kestrel.agent.memory.RoutineStep
+import dev.kestrel.agent.memory.Slot
+import dev.kestrel.agent.memory.SlotType
 import dev.kestrel.customization.format.Layout
+import dev.kestrel.customization.format.RoutineFormat
+import dev.kestrel.customization.format.RoutineText
 import dev.kestrel.customization.gate.GateResult
 import dev.kestrel.customization.guidance.StoreGuidance
 import dev.kestrel.customization.memory.FactWord
@@ -10,6 +16,7 @@ import dev.kestrel.customization.memory.FactsFormat
 import dev.kestrel.customization.memory.MemoryRead
 import dev.kestrel.customization.memory.StoredFact
 import dev.kestrel.customization.review.DiffKind
+import dev.kestrel.customization.review.Notice
 import dev.kestrel.customization.testing.MemoryRows
 import dev.kestrel.customization.transfer.ZipExport
 import kotlinx.coroutines.test.runTest
@@ -212,6 +219,20 @@ class CustomizationStoreTest {
         assertTrue(store.delete(made.item, made.revision))
 
         assertEquals(setOf(Fingerprint.of(imported.encodeToByteArray())), store.reading { it.ignored(null, TRAVEL) })
+    }
+
+    // Spec 22.3.8 (plan 8F, the store's one deletion): an item's deletion drops its pending candidates with it, and only
+    // its own.
+    @Test
+    fun aDeletionDropsTheItemsPendingCandidatesAndNoOthers() = runTest {
+        val travel = store.save(OwnEdit(null, TRAVEL, "Use the train.\n", null)) as ChangeResult.Done
+        val other = store.save(OwnEdit(null, OTHER, "Use the bus.\n", null)) as ChangeResult.Done
+        stage(file(TRAVEL, "Use the boat.\n"), file(OTHER, "Use the car.\n"))
+
+        assertTrue(store.delete(travel.item, travel.revision))
+
+        assertEquals(listOf(other.item), store.view().pending.map { it.item })
+        assertEquals(listOf(OTHER), store.view().items.map { it.path })
     }
 
     // Spec 22.3.1: a deleted item's usage goes with its rows once no open pin names one of its revisions.
@@ -604,6 +625,34 @@ class CustomizationStoreTest {
 
     private fun Item.withKind(kind: ItemKind) = Item(id, kind, state, changedMillis, path, approved, previous, folder)
 
+    // Spec 22.3.4, 22.6.4 and 22.6.5 (plan 8F): the review shows a skill's notices, against its approved SKILL.md and with
+    // the folder's files that its approval would leave (the active ones and its own import's, not another import's), and a
+    // routine's steps.
+    @Test
+    fun theReviewShowsASkillsAndARoutinesNotices() = runTest {
+        val head = "---\nname: photos\ndescription: Photos.\nallowed-tools: Bash\nmetadata:\n  version: \"%s\"\n---\nSteps.\n"
+        store.save(OwnEdit(null, PHOTOS, head.format("1.2"), null))
+        store.save(OwnEdit(null, "skills/photos/references/a.md", "A.\n", null))
+        stage(file("skills/photos/references/other.md", "Other.\n"), name = "other.zip")
+        val routine = Routine("Viber late", listOf("tell {contact} late"), listOf(Slot("contact", SlotType.CONTACT)), listOf(RoutineStep("back")), 1L)
+        stage(
+            file(PHOTOS, head.format("1.3")),
+            file("skills/photos/scripts/run.sh", "echo\n"),
+            StagedFile("skills/photos/routine.json", RoutineFormat.write(routine)),
+            name = "photos.zip",
+        )
+        val pending = store.view().pending
+
+        val skill = store.review(pending.single { it.path == PHOTOS }.id)!!
+        val steps = store.review(pending.single { it.path.endsWith("routine.json") }.id)!!
+
+        assertEquals(
+            listOf(Notice.SkillFiles(listOf("references/a.md", "routine.json", "scripts/run.sh")), Notice.AllowedTools(listOf("Bash")), Notice.Version("1.2", "1.3"), Notice.Scripts),
+            skill.notices.takeLast(4),
+        )
+        assertEquals(Notice.RoutineSteps(RoutineText.steps(routine)), steps.notices.last())
+    }
+
     // Plan 8E: a new revision keeps the usage of each line that it still holds, and a deleted item's goes with it.
     @Test
     fun aNewRevisionKeepsTheUsageOfItsLinesAndADeletedItemsGoesWithIt() = runTest {
@@ -670,5 +719,6 @@ class CustomizationStoreTest {
         const val MEMORY = "memory/owner.md"
         const val FACTS = "memory/converted.facts"
         const val APP = "instructions/apps/org.telegram.messenger.instructions.md"
+        const val PHOTOS = "skills/photos/SKILL.md"
     }
 }

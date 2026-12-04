@@ -17,8 +17,15 @@ import dev.kestrel.customization.folder.PickResult
 internal interface CustomizationsFolder {
     suspend fun status(): FolderStatus
 
-    /** Runs the store's deletion [delete] of item [item] with the fingerprints of its documents to keep as ignored. */
-    suspend fun deleting(item: String, delete: suspend (Set<String>) -> Boolean): Boolean
+    /**
+     * Runs the store's deletion [delete] of items [items] (a skill folder's members; plan 8F) with the fingerprints of each
+     * item's documents to keep as ignored, by its id.
+     */
+    suspend fun deletingItems(items: Set<String>, delete: suspend (Map<String, Set<String>>) -> Boolean): Boolean
+
+    /** Runs the store's deletion [delete] of item [item] with the fingerprints of its documents to keep as ignored: [deletingItems] of one. */
+    suspend fun deleting(item: String, delete: suspend (Set<String>) -> Boolean): Boolean =
+        deletingItems(setOf(item)) { fingerprints -> delete(fingerprints[item].orEmpty()) }
 
     /** Runs the store's erasure [erase] for "Delete all customizations", with the folder's files kept as ignored. */
     suspend fun deletingAll(erase: suspend () -> Boolean): Boolean
@@ -30,7 +37,7 @@ internal interface CustomizationsFolder {
     object NONE : CustomizationsFolder {
         override suspend fun status(): FolderStatus = FolderStatus.NONE
 
-        override suspend fun deleting(item: String, delete: suspend (Set<String>) -> Boolean): Boolean = delete(emptySet())
+        override suspend fun deletingItems(items: Set<String>, delete: suspend (Map<String, Set<String>>) -> Boolean): Boolean = delete(emptyMap())
 
         override suspend fun deletingAll(erase: suspend () -> Boolean): Boolean = erase()
 
@@ -49,7 +56,7 @@ internal interface CustomizationsFolder {
 internal class ContextFolder(val sync: FolderSync, private val choice: FolderChoice, private val request: () -> Unit) : CustomizationsFolder {
     override suspend fun status(): FolderStatus = sync.status()
 
-    override suspend fun deleting(item: String, delete: suspend (Set<String>) -> Boolean): Boolean = sync.deleting(item, delete)
+    override suspend fun deletingItems(items: Set<String>, delete: suspend (Map<String, Set<String>>) -> Boolean): Boolean = sync.deletingItems(items, delete)
 
     override suspend fun deletingAll(erase: suspend () -> Boolean): Boolean = sync.deletingAll(erase)
 

@@ -19,7 +19,11 @@ import dev.kestrel.agent.guidance.MemoryFile
 import dev.kestrel.agent.guidance.MemorySpot
 import dev.kestrel.agent.guidance.MemoryWrite
 import dev.kestrel.agent.guidance.MemoryWrites
+import dev.kestrel.agent.guidance.PinnedRoutine
+import dev.kestrel.agent.guidance.PinnedSkill
 import dev.kestrel.agent.guidance.RouteDraft
+import dev.kestrel.agent.guidance.RoutineWrites
+import dev.kestrel.agent.guidance.SkillLink
 import dev.kestrel.agent.guidance.SuggestionAnswer
 import dev.kestrel.agent.guidance.SuggestionOutcome
 import dev.kestrel.agent.guidance.SuggestionRef
@@ -498,12 +502,17 @@ class FakeHistory(var result: HistoryResult = HistoryResult(emptyList())) : Hist
 /**
  * The owner's instructions as a test pins them (plan 8C): [files] in the store's order; [reads] counts the run's reads,
  * and while [fails] is true, each read fails, as a store that cannot be read does. [learning] may be shared by the runs
- * of several harnesses, as the store's is (plan 8E).
+ * of several harnesses, as the store's is (plan 8E). [skills], [routines] and the texts of the skills' files by their
+ * revisions ([skillTexts]) are the pin's of plan 8F, and [routineWrites] its context's routines.
  */
 class FakeGuidance(
     var files: List<InstructionFile> = emptyList(),
     var memory: List<MemoryFile> = emptyList(),
     override val learning: FakeLearning = FakeLearning(),
+    var skills: List<PinnedSkill> = emptyList(),
+    var routines: List<PinnedRoutine> = emptyList(),
+    var skillTexts: Map<String, String> = emptyMap(),
+    override val routineWrites: FakeRoutineWrites = FakeRoutineWrites(),
 ) : GuidancePort {
     var reads = 0
         private set
@@ -523,7 +532,25 @@ class FakeGuidance(
         return memory
     }
 
-    override fun toString(): String = "FakeGuidance(files=${files.size}, memory=${memory.size}, reads=$reads)"
+    override suspend fun skills(): List<PinnedSkill> {
+        reads++
+        check(!fails) { "The test's store of customizations failed" }
+        return skills
+    }
+
+    override suspend fun skillFile(link: SkillLink): String? {
+        reads++
+        check(!fails) { "The test's store of customizations failed" }
+        return skillTexts[link.revision]
+    }
+
+    override suspend fun routines(): List<PinnedRoutine> {
+        reads++
+        check(!fails) { "The test's store of customizations failed" }
+        return routines
+    }
+
+    override fun toString(): String = "FakeGuidance(files=${files.size}, memory=${memory.size}, skills=${skills.size}, routines=${routines.size}, reads=$reads)"
 
     companion object {
         /** A file at `instructions/<name>.instructions.md` (or [path]) of revision `r-<name>` with [text]. */
@@ -584,4 +611,25 @@ class FakeLearning : Learning {
     }
 
     override fun toString(): String = "FakeLearning(proposed=${proposed.size})"
+}
+
+/**
+ * A context's routines as a test keeps them (plan 8F): [routines] are the approved ones, [save] replaces a routine with
+ * the same name and returns its path `skills/<name>/routine.json`, and [signatures] counts each signature's runs.
+ */
+class FakeRoutineWrites : RoutineWrites {
+    val routines = mutableListOf<Routine>()
+    val signatures = mutableMapOf<String, Int>()
+
+    override suspend fun approved(): List<Routine> = routines.toList()
+
+    override suspend fun save(routine: Routine): String {
+        routines.removeAll { it.name == routine.name }
+        routines += routine
+        return "skills/${routine.name.lowercase().replace(' ', '-')}/routine.json"
+    }
+
+    override suspend fun countSignature(signature: String): Int = (signatures.getOrDefault(signature, 0) + 1).also { signatures[signature] = it }
+
+    override fun toString(): String = "FakeRoutineWrites(routines=${routines.size}, signatures=${signatures.size})"
 }

@@ -10,18 +10,24 @@ import dev.kestrel.customization.format.InstructionsFormat
 import dev.kestrel.customization.format.InstructionsRead
 import dev.kestrel.customization.format.Layout
 import dev.kestrel.customization.format.PathCheck
+import dev.kestrel.customization.format.RoutineRead
+import dev.kestrel.customization.format.SkillFormat
+import dev.kestrel.customization.format.SkillRead
 import dev.kestrel.customization.format.TextFile
 import dev.kestrel.customization.format.TextRead
 import dev.kestrel.customization.gate.WriteGate
 import dev.kestrel.customization.memory.MemoryFiles
 import dev.kestrel.customization.review.LineDiff
+import dev.kestrel.customization.review.Notice
 import dev.kestrel.customization.review.Notices
+import dev.kestrel.customization.skills.SkillOperations
 import dev.kestrel.safety.Redactor
 import dev.kestrel.safety.Vault
 
 /**
- * The store of customizations of one [context] (main spec 22.3; D38 and D39; plans 8C, 8D and 8E): instructions and memory
- * files, and the structured `facts` items; every approved revision is committed by [StoreWrite]'s one rule, which keeps a
+ * The store of customizations of one [context] (main spec 22.3; D38 and D39; plans 8C, 8D, 8E and 8F): instructions and
+ * memory files, the structured `facts` items, and skill folders with their routines ([skills]); every approved revision is
+ * committed by [StoreWrite]'s one rule, which keeps a
  * private item private. Prompts read only approved revisions, through a command's pin ([pin], [pinned]); a candidate is
  * pending until the owner approves it, and its approval is one transaction that checks that the candidate, its path, its
  * fingerprint and the item's approved revision are still what the screen showed ([approve]); "Approve all" is that check
@@ -41,6 +47,9 @@ class CustomizationStore(
 ) {
     /** The folder's transactions (plan 8D), over the same rows. */
     val folder: FolderOperations = FolderOperations(rows, clock, newId, gate)
+
+    /** The skills' and routines' operations (spec 22.6; plan 8F), in this store's transactions. */
+    val skills: SkillOperations = SkillOperations(this)
 
     suspend fun view(): StoreView = rows.read { tables ->
         val read = Decoded(tables, clock())
@@ -73,6 +82,7 @@ class CustomizationStore(
         val path = item?.path ?: candidate.path
         val base = item?.approved?.let(read::revision)
         val text = text(candidate.bytes)
+        val itemRead = ItemRead.of(path, candidate.bytes)
         CandidateReview(
             candidate = summary(candidate),
             path = path,
@@ -80,8 +90,8 @@ class CustomizationStore(
             baseText = base?.let { text(it.content) },
             baseOutdated = base?.id != candidate.base,
             diff = text?.let { LineDiff.of(base?.let { b -> text(b.content) }, it) }.orEmpty(),
-            notices = Notices.of(text.orEmpty(), candidate.gate),
-            read = ItemRead.of(path, candidate.bytes),
+            notices = Notices.of(text.orEmpty(), candidate.gate) + kindNotices(read, candidate, path, itemRead, base),
+            read = itemRead,
             fits = candidate.kind == CandidateKind.DELETION || fits(read, path, candidate.bytes, item?.id),
             ref = CandidateRef(candidate.id, candidate.path, candidate.fingerprint, base?.id),
         )
@@ -252,14 +262,10 @@ class CustomizationStore(
      * version that the store holds for it (its ignored versions, its approved revision's, the bytes of the folder's
      * candidates that go with it and every version that Kestrel wrote for it) and [folderFingerprints] that the last scan
      * read at its path are kept as ignored versions of its path, so that the next scan does not offer them back (spec
-     * 22.4.3).
+     * 22.4.3). The store's one deletion ([deleteItems]) with this one item.
      */
-    suspend fun delete(item: String, approved: String?, folderFingerprints: Set<String> = emptySet()): Boolean = rows.write { tables ->
-        val read = Decoded(tables, clock())
-        val found = read.item(item)?.takeIf { it.state == ItemState.ACTIVE && it.approved == approved } ?: return@write false
-        deleteIn(read, found, folderFingerprints)
-        true
-    }
+    suspend fun delete(item: String, approved: String?, folderFingerprints: Set<String> = emptySet()): Boolean =
+        rows.write { tables -> transaction(tables).deleteItems(mapOf(item to approved), members = null, mapOf(item to folderFingerprints)) }
 
     /**
      * "Delete all customizations" (spec 22.3.8): see [CustomizationRows.deleteAll]. The memory is customizations, so its
@@ -293,6 +299,12 @@ class CustomizationStore(
         require(pin.context == context) { "A pin is read in its own context" }
         val read = Decoded(tables, clock())
         pin.revisions.mapNotNull { id -> read.revision(id)?.let { it.path to it } }.sortedWith(compareBy(ORDER) { it.first })
+    }
+
+    /** Revision [id] when [pin] holds it (plan 8F: a skill's file that the model loads), at the path that it was made at; else null. */
+    suspend fun pinnedRevision(pin: GuidancePin, id: String): Revision? = rows.read { tables ->
+        require(pin.context == context) { "A pin is read in its own context" }
+        if (id in pin.revisions) Decoded(tables, clock()).revision(id) else null
     }
 
     /**
@@ -352,8 +364,7 @@ class CustomizationStore(
         if (candidate.item != null && item == null) return ChangeResult.Changed
         if (item?.approved != ref.base) return ChangeResult.Changed
         if (candidate.kind == CandidateKind.DELETION) {
-            if (item == null) return ChangeResult.Changed
-            deleteIn(read, item, emptySet())
+            if (item == null || !write.deleteItems(mapOf(item.id to item.approved), members = null, fingerprints = emptyMap())) return ChangeResult.Changed
             return ChangeResult.Deleted(item.id)
         }
         val path = item?.path ?: candidate.path
@@ -396,18 +407,32 @@ class CustomizationStore(
     // which every row that the transaction writes takes.
     private fun transaction(tables: CustomizationTables): StoreWrite = StoreWrite(Decoded(tables, clock()), newId, gate)
 
-    // The one rule of deleting an item, the owner's and an approved deletion in the folder: the item leaves its path
-    // ([Decoded.leave]); then its candidates go, and it is marked deleted.
-    private fun deleteIn(read: Decoded, item: Item, folderFingerprints: Set<String>) {
-        val candidates = read.candidates()
-        read.leave(item, candidates, folderFingerprints)
-        candidates.filter { it.item == item.id }.forEach { read.tables.deleteCandidate(it.id) }
-        read.tables.putItem(read.itemRow(read.item(item.id) ?: item, state = ItemState.DELETED, changed = read.now))
-    }
-
     // The item that a candidate belongs to now: its own, or for a new file the active item that took its path meanwhile.
     private fun itemOf(read: Decoded, candidate: Candidate): Item? =
         if (candidate.item != null) read.item(candidate.item)?.takeIf { it.state == ItemState.ACTIVE } else read.activeAt(candidate.path)
+
+    // What the review notices of a skill's or a routine's candidate at [path] besides its text's (spec 22.3.4 and 22.6.4;
+    // plan 8F): a used SKILL.md's files, allowed-tools, version against the approved [base] and scripts; a used routine's steps.
+    private fun kindNotices(read: Decoded, candidate: Candidate, path: String, itemRead: ItemRead?, base: Revision?): List<Notice> = when (itemRead) {
+        is ItemRead.Skill -> (itemRead.read as? SkillRead.Used)?.let { used ->
+            val approved = base?.let { SkillFormat.read(it.path, it.content) as? SkillRead.Used }?.head
+            Notices.skill(used.head, approved, skillFiles(read, candidate, path))
+        }.orEmpty()
+        is ItemRead.Routine -> (itemRead.read as? RoutineRead.Used)?.let { Notices.routine(it.routine) }.orEmpty()
+        else -> emptyList()
+    }
+
+    // The other files of the skill folder of a SKILL.md candidate at [path], by their paths in the folder, as its approval
+    // would leave it: the folder's active items and the files that the candidate's own import or scan staged with it.
+    private fun skillFiles(read: Decoded, candidate: Candidate, path: String): List<String> {
+        val folder = path.substringBeforeLast('/') + "/"
+        val staged = read.candidates().filter { it.origin == candidate.origin && it.importId == candidate.importId && it.kind != CandidateKind.DELETION }
+        return (read.active().map { it.path } + staged.map { it.path })
+            .filter { it.startsWith(folder) && it != path }
+            .map { it.removePrefix(folder) }
+            .distinct()
+            .sorted()
+    }
 
     // Whether the always-on files would fit with [bytes] at [path] in place of [replacing]'s approved revision.
     private fun fits(read: Decoded, path: String, bytes: ByteArray, replacing: String?): Boolean {

@@ -69,27 +69,33 @@ class FolderSync(
     }
 
     /**
-     * Deletes item [item] through [delete], the store's deletion with the fingerprints to ignore (spec 22.4.5, "Deletion";
-     * review I3), inside the sync's lock, so that no scan in flight stages the folder's bytes again between the capture of
-     * the fingerprints and the deletion. The fingerprints are every one of the folder's documents that belong to the item:
-     * what the last scan read at its path, at any copy of it (also one that the provider named " (1)"), at the document that
-     * its record names by id wherever it is now, and every version that Kestrel wrote for it.
+     * Deletes items [items] through [delete], the store's deletion with each item's fingerprints to ignore (spec 22.4.5,
+     * "Deletion"; review I3; plan 8F, "Changes to the design" 18: a skill folder's members), inside the sync's lock, so
+     * that no scan stages the folder's bytes of an item again between the capture of the fingerprints and the deletion: a
+     * scan that starts meanwhile waits for the lock. The fingerprints are every one of the folder's documents that belong
+     * to each item: what the last scan read at its path, at any copy of it (also one that the provider named " (1)"), at
+     * the document that its record names by id wherever it is now, and every version that Kestrel wrote for it.
      */
-    suspend fun deleting(item: String, delete: suspend (Set<String>) -> Boolean): Boolean = lock.withLock {
-        val record = settings.setting().record ?: return@withLock delete(emptySet())
-        val found = store.folder.snapshot(record.id).item(item) ?: return@withLock delete(emptySet())
-        val documents = documentsOf(found, settings.cursor().of(record.id))
+    suspend fun deletingItems(items: Set<String>, delete: suspend (Map<String, Set<String>>) -> Boolean): Boolean = lock.withLock {
+        val record = settings.setting().record ?: return@withLock delete(emptyMap())
+        val snapshot = store.folder.snapshot(record.id)
+        val cursor = settings.cursor().of(record.id)
+        val documents = items.associateWith { item -> snapshot.item(item)?.let { documentsOf(it, cursor) }.orEmpty() }
         // The documents by their identity first (review round 3, I3), so that a document renamed later is still known as
         // ignored, also when the process ends right after the store's deletion; a deletion that the store refused keeps
-        // the item, and the setting goes back to what it was.
+        // the items, and the setting goes back to what it was.
         val before = settings.setting().ignored
-        settings.setSetting(settings.setting().copy(ignored = merged(before, documents)))
-        // The store adds every version that it holds for the item by its own rule (CustomizationStore.delete); the sync
+        settings.setSetting(settings.setting().copy(ignored = merged(before, documents.values.flatten())))
+        // The store adds every version that it holds for each item by its own rule (the store's one deletion); the sync
         // gives only the folder's bytes.
-        delete(documents.flatMap { it.fingerprints }.toSet()).also { deleted ->
+        delete(documents.mapValues { (_, owned) -> owned.flatMap { it.fingerprints }.toSet() }).also { deleted ->
             if (!deleted) settings.setSetting(settings.setting().copy(ignored = before))
         }
     }
+
+    /** [deletingItems] of the one item [item], whose store's deletion [delete] takes its fingerprints. */
+    suspend fun deleting(item: String, delete: suspend (Set<String>) -> Boolean): Boolean =
+        deletingItems(setOf(item)) { fingerprints -> delete(fingerprints[item].orEmpty()) }
 
     /**
      * "Delete all customizations" (spec 22.3.8; review I3) through [erase], the store's erasure, inside the sync's lock, so

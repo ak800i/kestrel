@@ -430,6 +430,78 @@ class FolderSyncTest {
         assertTrue(settings.value.ignored.any { it.source == B })
     }
 
+    // Plan 8F ("Changes to the design" 18): a scan that starts while a skill's deletion holds the sync's lock waits for it,
+    // so it reads nothing of the folder before the deletion, and after it stages none of the members' bytes.
+    @Test
+    fun aScanThatStartsDuringASkillsDeletionWaitsAndStagesNoneOfItsMembers() = runTest {
+        item(SKILL, skill("One."))
+        item(STEPS, "Steps.\n")
+        sync.sync()
+        assertTrue(SKILL in folder.paths() && STEPS in folder.paths())
+        val shown = store.skills.members(SKILL_NAME)
+        val inside = CompletableDeferred<Unit>()
+        val go = CompletableDeferred<Unit>()
+        val deletion = launch {
+            sync.deletingItems(shown.keys) { fingerprints ->
+                inside.complete(Unit)
+                go.await()
+                store.skills.deleteSkill(SKILL_NAME, shown, fingerprints)
+            }
+        }
+        inside.await()
+        folder.metadata = false
+        val reads = folder.reads
+        val scan = launch { sync.sync() }
+        testScheduler.runCurrent()
+        val readDuringDeletion = folder.reads - reads
+        go.complete(Unit)
+        deletion.join()
+        scan.join()
+        sync.sync()
+
+        assertEquals(0, readDuringDeletion)
+        assertTrue(folder.reads > reads)
+        assertTrue(store.view().items.isEmpty())
+        assertEquals(emptyList<String>(), store.view().pending.map { it.path })
+    }
+
+    // Plan 8F ("Changes to the design" 18) and review round 3, I3: a skill's deletion ignores its members' copies by their
+    // identity, a copy that the owner renamed and one that the provider numbered, so the next scan offers neither; a
+    // deletion that the store refused puts the setting's ignored documents back as they were.
+    @Test
+    fun aSkillsDeletionIgnoresItsMembersRenamedAndNumberedCopiesAndARefusalPutsTheSettingBack() = runTest {
+        val skill = item(SKILL, skill("One."))
+        item(STEPS, "Steps.\n")
+        folder.put(SKILL, skill("The owner's."))
+        folder.put(STEPS, "The owner's steps.\n")
+        folder.put(Layout.copyPath(SKILL), "taken")
+        sync.sync()
+        sync.sync()
+        store.view().pending.forEach { store.ignore(it.ref) }
+        val numbered = "skills/$SKILL_NAME/SKILL.kestrel (1).md"
+        val renamed = "skills/$SKILL_NAME/references/renamed.md"
+        assertTrue(numbered in folder.paths())
+        folder.put(numbered, skill("Edited in the copy."))
+        folder.move(Layout.copyPath(STEPS), renamed)
+        sync.sync()
+        val copies = listOf(folder.idOf(numbered), folder.idOf(renamed))
+        val shown = store.skills.members(SKILL_NAME)
+        val before = settings.value.ignored
+
+        val refused = sync.deletingItems(shown.keys) { fingerprints -> store.skills.deleteSkill(SKILL_NAME, shown + (skill.item to "r-gone"), fingerprints) }
+        val afterRefusal = settings.value.ignored
+        val deleted = sync.deletingItems(shown.keys) { fingerprints -> store.skills.deleteSkill(SKILL_NAME, shown, fingerprints) }
+        folder.metadata = false
+        sync.sync()
+
+        assertFalse(refused)
+        assertEquals(before, afterRefusal)
+        assertTrue(deleted)
+        assertTrue(copies.all { id -> settings.value.ignored.any { it.id == id } })
+        assertTrue(numbered in folder.paths() && renamed in folder.paths())
+        assertEquals(emptyList<String>(), store.view().pending.map { it.path })
+    }
+
     // Spec 22.9.3's race: an approval during a scan. The scan's findings are staged against the approved revision at the
     // time of their transaction, and the publish reads a new snapshot, so the newly approved revision is published.
     @Test
@@ -477,5 +549,10 @@ class FolderSyncTest {
         const val C = "instructions/c.instructions.md"
         const val D = "instructions/d.instructions.md"
         const val E = "instructions/e.instructions.md"
+        const val SKILL_NAME = "photos"
+        const val SKILL = "skills/photos/SKILL.md"
+        const val STEPS = "skills/photos/references/steps.md"
+
+        fun skill(body: String) = "---\nname: $SKILL_NAME\ndescription: Photos.\n---\n$body\n"
     }
 }

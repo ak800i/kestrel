@@ -5,7 +5,7 @@ import kotlinx.serialization.Serializable
 /**
  * The owner's approved instructions as one command pinned them (spec 22.5; plan 8C), which `:core:customization`'s
  * `StoreGuidance` gives from the command's pin and `:app` binds per round. A pending candidate never reaches it (D39). It
- * grows with each domain's plan: memory with 8E, skills with 8F (main spec 22.10).
+ * grows with each domain's plan: memory with 8E, skills and routines with 8F (main spec 22.10).
  */
 interface GuidancePort {
     /**
@@ -28,6 +28,21 @@ interface GuidancePort {
      * its debug-only learning switch is on.
      */
     val learning: Learning
+
+    /**
+     * Every pinned skill that Kestrel can use (spec 22.5.2 and 22.6.2; plan 8F), in the store's order, each with the files
+     * that its `SKILL.md` links to that the pin holds and the model may read; a `SKILL.md` that is "Not used" is left out.
+     */
+    suspend fun skills(): List<PinnedSkill>
+
+    /** The text of a pinned skill's file [link] (spec 22.6.2; plan 8F); null when the pin does not hold it or it is no text. */
+    suspend fun skillFile(link: SkillLink): String?
+
+    /** Every pinned routine that Kestrel can use (spec 22.5.2 and 22.6.4; plan 8F), in the store's order. */
+    suspend fun routines(): List<PinnedRoutine>
+
+    /** The routines' writes of the command's context (spec 22.6.4; plan 8F). */
+    val routineWrites: RoutineWrites
 }
 
 /** The guidance of a round without customizations: "save that as", the stand-in round and tests. */
@@ -39,6 +54,14 @@ object NoGuidance : GuidancePort {
     override val writes: MemoryWrites get() = NoMemoryWrites
 
     override val learning: Learning get() = NoLearning
+
+    override suspend fun skills(): List<PinnedSkill> = emptyList()
+
+    override suspend fun skillFile(link: SkillLink): String? = null
+
+    override suspend fun routines(): List<PinnedRoutine> = emptyList()
+
+    override val routineWrites: RoutineWrites get() = NoRoutineWrites
 }
 
 /** Which header a pinned file enters a request under (spec 22.5.4): the owner's instructions, or his memory. */
