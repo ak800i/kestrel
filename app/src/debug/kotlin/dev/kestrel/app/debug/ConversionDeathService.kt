@@ -66,6 +66,8 @@ class ConversionDeathService : Service() {
             val phase = ConversionDeath.Phase.of(requireNotNull(data.readString()))
             val dies = data.readInt() == 1
             val answer = runBlocking(Dispatchers.IO) { ConversionDeathHarness(this@ConversionDeathService).run(phase, dies) }
+            // The binder's convention: no exception, then the answer; a phase that throws has its exception written instead.
+            reply?.writeNoException()
             reply?.writeBundle(Bundle().apply { answer.forEach { (key, value) -> putString(key, value) } })
             return true
         }
@@ -273,8 +275,9 @@ internal class ConversionDeathHarness(private val context: Context) {
     private fun read(file: File): Map<String, String> = file.readLines().filter { it.isNotEmpty() }.associate { it.substringBefore('=') to it.substringAfter('=') }
 
     private companion object {
-        // A fixed context word for the disposable store; nothing of the evaluation's sessions reads it.
-        const val STORE_CONTEXT = "conversion-death"
+        // A fixed id of the disposable store's context, in a session id's form; no evaluation session has it, and nothing
+        // of the sessions reads it.
+        const val STORE_CONTEXT = "conversiondeathharness"
 
         val FACTS = listOf(
             LegacyFact("kestrel test colour", "blue", LegacyFactKind.FACT, 1),

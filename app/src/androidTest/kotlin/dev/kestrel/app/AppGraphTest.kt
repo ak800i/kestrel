@@ -260,8 +260,9 @@ class AppGraphTest {
 
             val deletion = StoredSettingsData(graph, InstrumentationRegistry.getInstrumentation().targetContext).deleteHistory()
 
+            // Counts only: the names are never printed.
             assertEquals(HistoryDeletion.DELETED, deletion)
-            assertEquals(emptyList<String>(), graph.recentContacts.names())
+            assertEquals(0, graph.recentContacts.names().size)
         } finally {
             graph.settings.set(SettingKeys.FOUND_CONTACTS, kept)
         }

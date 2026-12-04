@@ -118,6 +118,8 @@ class ConversionDeathDeviceTest {
                 throw e
             }
             check(!dies) { "The harness's conversion did not end its process" }
+            // A phase that failed in the harness's process throws its exception here, by its class and message.
+            reply.readException()
             val answer = requireNotNull(reply.readBundle(javaClass.classLoader))
             return answer.keySet().associateWith { requireNotNull(answer.getString(it)) }
         } finally {
