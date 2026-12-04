@@ -211,8 +211,8 @@ class EvaluationSessionsTest {
     }
 
     // Spec 18.8 (plan 8E): the owner's canaries come and go without a trace in his hashes: their fact and alias are one
-    // private memory item of his store and their route one private instructions item, beside the routine, which only his
-    // memory matches.
+    // private memory item of his store, their route one private instructions item, and their routine (plan 8F) one private
+    // routine.json, which only his context matches.
     @Test
     fun theOwnersCanariesComeAndGoAndOnlyHisMemoryMatchesHisRoutine() {
         val before = ask("do" to "owner-check")
@@ -221,7 +221,10 @@ class EvaluationSessionsTest {
             assertEquals("4", ask("do" to "owner-canaries", "text" to TOKEN)["present"])
             assertEquals("4", ask("do" to "owner-canaries", "text" to TOKEN)["present"])
             val items = runBlocking { graph.customizations.view().items.filter { OwnerCanaries.tokenOfPath(it.path) == TOKEN } }
-            assertEquals(setOf(OwnerCanaries.memoryPath(TOKEN), OwnerCanaries.routesPath(TOKEN)), items.map { it.path }.toSet())
+            assertEquals(
+                setOf(OwnerCanaries.memoryPath(TOKEN), OwnerCanaries.routesPath(TOKEN), OwnerCanaries.routinePath(TOKEN)),
+                items.map { it.path }.toSet(),
+            )
             assertTrue(items.all { it.private })
             assertEquals("yes", ask("do" to "routine-match", "text" to OwnerCanaries.PHRASING)["match"])
             assertEquals("no", ask("do" to "routine-match", "text" to OwnerCanaries.PHRASING, "session" to session)["match"])
