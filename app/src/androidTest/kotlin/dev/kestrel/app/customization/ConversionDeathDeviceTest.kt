@@ -43,7 +43,7 @@ import java.util.concurrent.TimeUnit
 /**
  * A process that dies inside the routines' conversion, and an auxiliary process's start (spec 22.5.6; plan 8F, Task 10;
  * review round 2, N1), on kestrel-api37: the test runs in Kestrel's main process, which the harness's death does not touch,
- * and calls each phase of [ConversionDeathService] in its own process `dev.kestrel:conversion-death`, waiting for the
+ * and calls each phase of [ConversionDeathService] in its own process `dev.kestrel:conversion_death`, waiting for the
  * phase's answer and for that process to be gone, each by a condition with a deadline. The harness works only on its
  * disposable database and keys, which the test deletes at its end, also after a failure; nothing of the owner's is
  * changed, and the answers are counts and fingerprints only.

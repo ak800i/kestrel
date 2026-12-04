@@ -73,10 +73,11 @@
 
         <!-- Plan 8F, Task 10: the process-death harness of the routines' conversion, in an auxiliary process of its own,
              whose start builds nothing of the owner's (ProcessRole). Only Kestrel's own process binds it: the device test
-             ConversionDeathDeviceTest. It works only on a disposable database and keys of its own. -->
+             ConversionDeathDeviceTest. It works only on a disposable database and keys of its own. A process name may
+             hold only letters, digits, "_" and ".": Android 17 refuses an APK whose process name holds a "-". -->
         <service
             android:name=".debug.ConversionDeathService"
             android:exported="false"
-            android:process=":conversion-death" />
+            android:process=":conversion_death" />
     </application>
 </manifest>

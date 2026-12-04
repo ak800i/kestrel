@@ -43,7 +43,7 @@ import java.io.FileOutputStream
 
 /**
  * The process-death harness of the routines' conversion (spec 22.5.6; plan 8F, Task 10), in a process of its own,
- * `dev.kestrel:conversion-death` (`app\src\debug\AndroidManifest.xml`), which is an auxiliary process ([ProcessRole]), so
+ * `dev.kestrel:conversion_death` (`app\src\debug\AndroidManifest.xml`), which is an auxiliary process ([ProcessRole]), so
  * that its start builds no graph and opens nothing of the owner's. `ConversionDeathDeviceTest` binds it from Kestrel's main
  * process and calls one phase ([ConversionDeath.Phase]) per process; each phase answers counts and fingerprints only, and
  * the process ends when the test unbinds, so that the next phase starts a new one. It works only on a disposable database
@@ -75,7 +75,7 @@ class ConversionDeathService : Service() {
 /** The harness's contract with its device test (plan 8F, Task 10): names, phases and the words of the answers. */
 object ConversionDeath {
     /** The harness's process, after the package's name. */
-    const val PROCESS_SUFFIX = ":conversion-death"
+    const val PROCESS_SUFFIX = ":conversion_death"
 
     /** The one transaction of [ConversionDeathService]'s binder: a phase's word, then 1 when the conversion must die. */
     const val RUN = IBinder.FIRST_CALL_TRANSACTION

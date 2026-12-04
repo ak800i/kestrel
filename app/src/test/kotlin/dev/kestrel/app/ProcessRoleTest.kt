@@ -9,7 +9,7 @@ class ProcessRoleTest {
     @Test
     fun onlyThePackagesOwnProcessIsMain() {
         assertEquals(ProcessRole.MAIN, ProcessRole.of("dev.kestrel", "dev.kestrel"))
-        assertEquals(ProcessRole.AUXILIARY, ProcessRole.of("dev.kestrel:conversion-death", "dev.kestrel"))
+        assertEquals(ProcessRole.AUXILIARY, ProcessRole.of("dev.kestrel:conversion_death", "dev.kestrel"))
         assertEquals(ProcessRole.AUXILIARY, ProcessRole.of("dev.kestrel:other", "dev.kestrel"))
         assertEquals(ProcessRole.AUXILIARY, ProcessRole.of("dev.kestrel.other", "dev.kestrel"))
         assertEquals(ProcessRole.AUXILIARY, ProcessRole.of("", "dev.kestrel"))
