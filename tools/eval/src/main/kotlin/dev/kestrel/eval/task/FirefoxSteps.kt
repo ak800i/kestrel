@@ -139,25 +139,22 @@ object Firefox {
 }
 
 /**
- * firefox-url's tab (design D8 and D9 of sub-project 6). Before the run, Firefox's selected tab must not show [address],
- * which would pass the task's check without the run; the setup starts Firefox, counts its tabs by the tab counter, and
- * stops it again. After the run, the restore closes the run's tab as a rehearsal's ([Firefox.closeOwnTab]): Firefox's
- * selected tab, by the tab counter's menu, when Firefox has exactly one tab more than before and its address bar shows
- * [address]; as many tabs as before is nothing to put back. A tab of the page that an earlier run left stays, because the
- * run's open selects either it or the new tab that it makes. Neither step reads the tabs tray: with many tabs it shows
- * nothing that a finger can reach for many seconds after the counter's tap, which made the restore fail (plan 8E's final
- * fix round).
+ * firefox-url's tab (design D8 and D9 of sub-project 6). The setup starts Firefox, counts its tabs by the tab counter, and
+ * stops it again, so that the run starts with Firefox stopped and only its own open can bring the page to the front. After
+ * the run, the restore closes the run's tab as a rehearsal's ([Firefox.closeOwnTab]): Firefox's selected tab, by the tab
+ * counter's menu, when Firefox has exactly one tab more than before and its address bar shows [address]; as many tabs as
+ * before is nothing to put back. So a tab of the page that an earlier run left stays, whether the run's open selects it or
+ * makes a new one. Neither step reads the tabs tray: with many tabs it shows nothing that a finger can reach for many
+ * seconds after the counter's tap, which made the restore fail (plan 8E's final fix round).
  */
 data class FirefoxTab(val address: String = GITHUB_ADDRESS) : Setup {
     override fun apply(scope: RunScope): SetupResult {
         scope.restores.push("Firefox stopped", "Close Firefox, also in Recents.") { Firefox.stop(scope) }
         var tabs: Int? = null
         val started = scope.restores.change("Firefox started", "Close Firefox.") { Firefox.start(scope) && Firefox.tabs(scope).also { tabs = it } != null }
-        val selected = started && Firefox.shows(scope, address)
         scope.restores.change("Firefox stopped again", "Close Firefox, also in Recents.") { Firefox.stop(scope) }
         val counted = tabs
         if (!started || counted == null) return Firefox.untestable(scope, "Firefox's tab counter did not show")
-        if (selected) return SetupResult.Untestable("Firefox's selected tab already shows $address, which the run would not tell from its own")
         scope.restores.push("the run's tab in Firefox", "Firefox: close the tab of $address.") { Firefox.closeOwnTab(scope, address, counted) }
         return SetupResult.Ready
     }

@@ -154,7 +154,7 @@ class AppStepsTest {
     }
 
     @Test
-    fun firefoxsTabOfThePageIsClosedByTheCountersMenuAfterTheRunAndASelectedOlderOneRefusesTheRun() {
+    fun firefoxsTabOfThePageIsClosedByTheCountersMenuAfterTheRunAndAnOlderOneStays() {
         val run = FakeRun()
         val firefox = FakeFirefox(run.adb)
 
@@ -167,10 +167,15 @@ class AppStepsTest {
         val counter = mapOf("contains" to "Non-private Tabs Open", "long" to "true", "package" to D3Tasks.FIREFOX)
         assertEquals(listOf(counter, mapOf("label" to "Close tab", "package" to D3Tasks.FIREFOX)), run.adb.hookCalls("SCREEN_TAP"))
 
+        // An older tab of the page, selected: the run's new tab is closed, and a run that selected the older one closes none.
         firefox.open(FakeFirefox.GITHUB, FakeFirefox.GITHUB_ADDRESS)
-        assertTrue(FirefoxTab().apply(run.scope) is SetupResult.Untestable)
+        assertEquals(SetupResult.Ready, FirefoxTab().apply(run.scope))
+        firefox.open(FakeFirefox.GITHUB, FakeFirefox.GITHUB_ADDRESS)
         assertTrue(run.restores.runAll().isEmpty())
-        assertEquals(2, firefox.tabs.size)
+        assertEquals(listOf(FakeFirefox.WIKI, FakeFirefox.GITHUB), firefox.titles())
+        assertEquals(SetupResult.Ready, FirefoxTab().apply(run.scope))
+        assertTrue(run.restores.runAll().isEmpty())
+        assertEquals(listOf(FakeFirefox.WIKI, FakeFirefox.GITHUB), firefox.titles())
     }
 
     @Test
