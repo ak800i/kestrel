@@ -153,9 +153,9 @@ class RunnerTest {
         val line = runner().run(task(), DryScripts("[]"), 1, "maple heron")
 
         assertEquals(Reason.OK, line.reason)
-        // The run's own transcript is read before its restores, whether its rounds sent a request (plan 8F).
+        // The run's conversations are read before its restores, whether their rounds sent a request (plan 8F).
         assertEquals(
-            listOf(mapOf("do" to "expire-typed"), mapOf("do" to "transcript-check"), mapOf("do" to "expire-typed"), mapOf("do" to "delete-typed")),
+            listOf(mapOf("do" to "expire-typed"), mapOf("do" to "requests-check"), mapOf("do" to "expire-typed"), mapOf("do" to "delete-typed")),
             run.adb.hookCalls("CONVERSATION_CONTROL"),
         )
         assertEquals(listOf("Kestrel, turn on hotspot"), run.adb.hookCalls("VOICE").map { it["text"] })
@@ -1084,7 +1084,7 @@ class RunnerTest {
         quiet = "running"
         series.deleteLeft()
         assertFalse(open)
-        assertEquals(listOf("transcript-check", "delete-typed", "delete-typed", "expire-typed", "delete-typed"), run.adb.hookCalls("CONVERSATION_CONTROL").map { it["do"] })
+        assertEquals(listOf("requests-check", "delete-typed", "delete-typed", "expire-typed", "delete-typed"), run.adb.hookCalls("CONVERSATION_CONTROL").map { it["do"] })
     }
 
     @Test

@@ -341,7 +341,7 @@
 #                                           quietLeft=<seconds>|none, replyChannel=, testMode= and typed=yes|no, whether
 #                                           the work there is the hooks' own (below): the open conversation, or while
 #                                           none is open, the request that runs
-#   conversation-control -Do new|expire|expire-typed|limits|limits-check|restore-check|transcript-check|decisions-check|delete-typed [-Limits replies/minutes/credits]
+#   conversation-control -Do new|expire|expire-typed|limits|limits-check|restore-check|transcript-check|decisions-check|requests-check|delete-typed [-Limits replies/minutes/credits]
 #                                           new starts a new conversation, as "Kestrel, new conversation" does; expire
 #                                           ends the quiet time at once while its clock runs; expire-typed does so only
 #                                           when the open conversation is one of the hooks' own at that moment, as
@@ -353,7 +353,9 @@
 #                                           process's start found (restored=nothing, open, closed, goal-held, goal-ended
 #                                           or pending); transcript-check answers the open conversation's transcript by
 #                                           kinds and counts only (runs=<kind>:<cause>,... inputs= requests= responses=
-#                                           results= ended= lines= seq=contiguous|gaps|none; plan 8A); delete-typed
+#                                           results= ended= lines= seq=contiguous|gaps|none; plan 8A); requests-check answers,
+#                                           over every conversation that the hooks opened, conversations= requests= withoutRuns=
+#                                           (plan 8F); delete-typed
 #                                           deletes the closed conversations that the work of a
 #                                           hook's input opened (any input that a hook gives, tagged or not), also before a
 #                                           restart, unless an act of the owner's (any act whose number the hooks did not
@@ -562,7 +564,7 @@ param(
     [string]$Revoke,
     [switch]$Restore,
     # sub-project 7: conversation parameters
-    [ValidateSet('new', 'expire', 'expire-typed', 'limits', 'limits-check', 'restore-check', 'transcript-check', 'delete-typed', 'tap', 'touch', 'speak', 'focus', 'refuse', 'refuse-off', 'send-later', 'stop-typed',
+    [ValidateSet('new', 'expire', 'expire-typed', 'limits', 'limits-check', 'restore-check', 'transcript-check', 'requests-check', 'delete-typed', 'tap', 'touch', 'speak', 'focus', 'refuse', 'refuse-off', 'send-later', 'stop-typed',
         'decisions-check', 'open', 'state', 'close', 'list', 'owner-check', 'canaries', 'scan', 'export', 'share', 'owner-canaries', 'owner-lease', 'clear-canaries', 'routine-match', 'conversion-state', 'holds', 'suggestion-accept',
         'folder-pick', 'folder-state', 'sync', 'pending', 'folder-scan', 'import', 'folder-reserve', 'folder-unreserve',
         'seed', 'pick', 'pick-state', 'check', 'release', 'collide', 'metadata', 'listed', 'relation', 'ids', 'forget', 'grants', 'reserve', 'unreserve')]
@@ -597,8 +599,8 @@ if ($Template -and -not $Tag) { throw 'screen-has -Template needs -Tag; give the
 if ($Has -and -not $Key) { throw 'agent-memory -Has needs -Key; give the key to look for.' }
 if ($Command -eq 'agent-memory' -and -not $Session) { throw 'agent-memory needs -Session: it writes and reads only an evaluation session''s memory, never the owner''s.' }
 # -Do names the action of conversation-control or of goal-control; each takes only its own.
-if ($Command -eq 'conversation-control' -and $Do -notin @('new', 'expire', 'expire-typed', 'limits', 'limits-check', 'restore-check', 'transcript-check', 'decisions-check', 'delete-typed')) {
-    throw 'conversation-control needs -Do new, expire, expire-typed, limits, limits-check, restore-check, transcript-check, decisions-check or delete-typed.'
+if ($Command -eq 'conversation-control' -and $Do -notin @('new', 'expire', 'expire-typed', 'limits', 'limits-check', 'restore-check', 'transcript-check', 'decisions-check', 'requests-check', 'delete-typed')) {
+    throw 'conversation-control needs -Do new, expire, expire-typed, limits, limits-check, restore-check, transcript-check, decisions-check, requests-check or delete-typed.'
 }
 if ($Command -eq 'goal-control' -and $Do -notin @('tap', 'touch', 'speak', 'focus', 'refuse', 'refuse-off', 'send-later', 'stop-typed')) {
     throw 'goal-control needs -Do tap, touch, speak, focus, refuse, refuse-off, send-later or stop-typed.'

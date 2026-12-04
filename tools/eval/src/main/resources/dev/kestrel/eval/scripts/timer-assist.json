@@ -1,0 +1,3 @@
+[
+  {"tool": "fail", "arguments": {"reason": "The routine should have replayed the timer without a model."}}
+]

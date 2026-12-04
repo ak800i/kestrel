@@ -160,4 +160,19 @@ class ConversationHookAnswersTest {
             ConversationHookAnswers.decisions(events),
         )
     }
+
+    // Plan 8F (review I1 of Task 9): requests-check sums the requests of every conversation that the hooks opened, and counts
+    // those without a run, so that a run whose first conversation sent requests and whose last only replayed a routine
+    // still shows its requests.
+    @Test
+    fun theRequestsCheckSumsTheRequestsOfEveryHookConversation() {
+        fun event(seq: Long, kind: EventKind) = EventSummary("e$seq", seq, 1, "run", kind, 0, TurnSummary(), removed = false)
+        val asked = listOf(event(1, EventKind.RUN_STARTED), event(2, EventKind.REQUEST_SENT), event(3, EventKind.REQUEST_SENT), event(4, EventKind.RUN_ENDED))
+        val replayed = listOf(event(1, EventKind.RUN_STARTED), event(2, EventKind.RUN_ENDED))
+
+        assertEquals("conversations=2 requests=2 withoutRuns=0", ConversationHookAnswers.requests(listOf(asked, replayed)))
+        assertEquals("conversations=1 requests=0 withoutRuns=0", ConversationHookAnswers.requests(listOf(replayed)))
+        assertEquals("conversations=2 requests=0 withoutRuns=1", ConversationHookAnswers.requests(listOf(replayed, emptyList())))
+        assertEquals("conversations=0 requests=0 withoutRuns=0", ConversationHookAnswers.requests(emptyList()))
+    }
 }

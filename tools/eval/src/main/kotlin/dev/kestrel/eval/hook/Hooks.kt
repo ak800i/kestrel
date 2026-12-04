@@ -295,6 +295,12 @@ class Hooks(
     fun transcriptCheck(): HookAnswer = read("conversation-control", Extra.Text("do", "transcript-check"))
 
     /**
+     * conversation-control do=requests-check (plan 8F): over every conversation that the hooks opened and Kestrel keeps,
+     * `conversations=<n> requests=<n> withoutRuns=<n>`, by counts only.
+     */
+    fun requestsCheck(): HookAnswer = read("conversation-control", Extra.Text("do", "requests-check"))
+
+    /**
      * goal-control --es do [action] (plan 7E): `touch` gives the conversation the owner's touch, as the touch watcher
      * reports it (design D13 of sub-project 7), and answers `touch=sent`.
      */

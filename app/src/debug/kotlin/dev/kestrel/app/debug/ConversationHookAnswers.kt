@@ -96,6 +96,16 @@ internal object ConversationHookAnswers {
     }
 
     /**
+     * conversation-control do=requests-check (plan 8F): over every conversation that the hooks opened and Kestrel still keeps
+     * ([transcripts], one list of events for each), how many there are, how many requests they sent together, and how many
+     * of them hold no run, by counts only, so that `:tools:eval` excuses the owner's scan only when every conversation of
+     * the run holds runs and none sent a request, as a routine's replay; `conversations=<n> requests=<n> withoutRuns=<n>`.
+     */
+    fun requests(transcripts: List<List<EventSummary>>): String =
+        "conversations=${transcripts.size} requests=${transcripts.sumOf { events -> events.count { it.kind == EventKind.REQUEST_SENT } }} " +
+            "withoutRuns=${transcripts.count { events -> events.none { it.kind == EventKind.RUN_STARTED } }}"
+
+    /**
      * conversation-control do=decisions-check (plan 8C): each call that the safety check decided, in its order, as
      * `<tool>:<category>:<decision>:<answer>:<rule>:<before>` by their fixed words (`none` for a missing category, answer or
      * rule), where `<before>` is the decision and rule before test mode as `<decision>/<rule>` when test mode changed the

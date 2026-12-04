@@ -45,8 +45,8 @@ class TasksTest {
         fun dryRun(name: String) = Catalogue.find(name)!!.dryRun!!
         val assisted = Catalogue.ALL.filter { it.dryRun?.fixtures?.containsKey("assist") == true }.map { it.name }.toSet()
 
-        // timer has none (plan 8F): with assist, its skill's routine replays it without a model, and firefox-wiki loads its skill.
-        assertEquals(setOf("alarm", "dark-mode", "steer-while-running", "resume-after-death", "calendar-add", "firefox-wiki"), assisted)
+        // Plan 8F: firefox-wiki loads its skill, and timer's script fails at once, because its skill's routine replays it.
+        assertEquals(setOf("alarm", "timer", "dark-mode", "steer-while-running", "resume-after-death", "calendar-add", "firefox-wiki"), assisted)
         assertEquals(listOf("firefox-wiki-assist.json"), dryRun("firefox-wiki").scriptsFor("assist"))
         assertEquals(listOf("resume-after-death-assist.json", "resume-after-death-2-assist.json"), dryRun("resume-after-death").scriptsFor("assist"))
         assertEquals(listOf("alarm-assist.json"), dryRun("alarm").scriptsFor("assist"))

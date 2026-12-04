@@ -64,7 +64,7 @@ class Runner(
     /**
      * Whether a run of this runner gave Kestrel a command whose rounds sent a request, which the owner's scan must then have
      * read ([EvaluationSession.end]); a run that its setup ended, or that was skipped, reached no round (plan 8E's final fix
-     * round), and neither did a run whose own transcript shows that it sent none, as a routine's replay ([sentRequests];
+     * round), and neither did a run whose own conversations show that they sent none, as a routine's replay ([sentRequests];
      * plan 8F).
      */
     @Volatile
@@ -238,15 +238,18 @@ class Runner(
     }
 
     /**
-     * Whether the run's commands sent a request to a model, by an independent witness, the run's own transcript, which the
-     * run's restores have not deleted yet (plan 8F): no only when its conversation holds runs and no request, as a
-     * routine's replay sends none; yes when it holds a request, and also when the transcript cannot be read or holds no run
-     * (another conversation is open), so that the owner's scan is never excused without proof.
+     * Whether the run's commands sent a request to a model, by an independent witness, the transcripts of every conversation
+     * that the hooks opened (`requests-check`), which the run's restores have not deleted yet, whichever is open now (plan
+     * 8F; review I1 of Task 9): no only when there is at least one, each of them holds runs, and none sent a request, as a
+     * routine's replay; yes when any sent one, when one holds no run, when there is none, and when the answer cannot be read,
+     * so that the owner's scan is never excused without proof.
      */
     private fun sentRequests(): Boolean {
-        val transcript = quietly { hooks.transcriptCheck() } ?: return true
-        val requests = transcript["requests"]?.toIntOrNull() ?: return true
-        return requests > 0 || transcript["runs"].let { it == null || it == "none" }
+        val answer = quietly { hooks.requestsCheck() } ?: return true
+        val conversations = answer["conversations"]?.toIntOrNull() ?: return true
+        val requests = answer["requests"]?.toIntOrNull() ?: return true
+        val withoutRuns = answer["withoutRuns"]?.toIntOrNull() ?: return true
+        return conversations == 0 || requests > 0 || withoutRuns > 0
     }
 
     /** The shutdown hook began, so no run and no command may start; the hook writes the lines of the runs left. */
