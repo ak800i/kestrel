@@ -435,6 +435,15 @@ class CustomizationHookAnswersTest {
         assertEquals("each=1,0,1", CustomizationHookAnswers.holds(texts, listOf("41 11", "ghp_x", "kestrelplainlamp")))
     }
 
+    // Plan 8E's final fix round (Q3): do=holds reads a canary in every form of the one canary rule (CanaryForms), so that a
+    // canary that an instructions file holds only as a JSON string writes it counts too.
+    @Test
+    fun theHoldsAnswerCountsACanaryHeldOnlyInItsJsonEscapedForm() {
+        val texts = listOf("instructions/a.instructions.md" to "Kestrel \\\"canary\\\" 7Q\n")
+
+        assertEquals("each=1", CustomizationHookAnswers.holds(texts, listOf("Kestrel \"canary\" 7Q")))
+    }
+
     // The store's rows, whose call number [at] waits at [open] before it runs, once it said so by [reached] (review C2 of
     // Task 11): so a test makes another change of the store exactly there.
     private class GatedRows(private val rows: MemoryRows, private val at: Int) : CustomizationRows {

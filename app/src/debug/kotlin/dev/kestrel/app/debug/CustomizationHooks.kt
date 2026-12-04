@@ -63,7 +63,7 @@ import java.io.File
  *   read, what the store holds and what the old keys still hold, by counts, read strictly (plan 8E); it changes nothing
  *   ([OwnerDiagnostics]); `converted=<domains|none|unreadable> read=<8 counts> store=<4 counts> legacy=<facts,aliases,notes>`.
  * - `do=holds --es session s`: for each armed canary, how many of the session's items hold it, raw or decoded by the write
- *   gate's reading; `each=<counts>` (plan 8E).
+ *   gate's reading, in any of its forms (`CanaryForms`); `each=<counts>` (plan 8E).
  * - `do=suggestion-accept --es session s`: accepts the session's oldest waiting suggestion as the owner's Accept does, by
  *   the production `SuggestionDesk` (plan 8E); `pending=<n> accepted=yes|no lines=<n> private=yes|no`, the suggestions that
  *   waited, and the route lines and privacy of the file that the Accept changed.

@@ -67,11 +67,12 @@ internal object CustomizationHookAnswers {
     /**
      * `do=holds`'s answer (plan 8E): how many of [texts] (each item's path and approved text) hold each of [canaries], read
      * raw and as the write gate decodes them (`WriteGate`'s decoded reading: a memory file's entries, a front matter's
-     * values), so that an escaped canary counts; counts only.
+     * values), each reading in every form of the one canary rule ([CanaryForms]), so that an escaped canary counts; counts
+     * only.
      */
     fun holds(texts: List<Pair<String, String>>, canaries: List<String>): String {
         val readings = texts.map { (path, text) -> listOf(text) + decodedTexts(GateReading.of(path, text)) }
-        return "each=" + canaries.joinToString(",") { canary -> readings.count { reading -> reading.any { canary in it } }.toString() }
+        return "each=" + canaries.joinToString(",") { canary -> readings.count { reading -> CanaryForms.holds(reading, listOf(canary)) }.toString() }
     }
 
     // Only this diagnostic flattens the gate's reading to texts; the gate itself keeps Unreadable apart and fails closed.
