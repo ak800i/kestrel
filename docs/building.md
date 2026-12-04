@@ -9,7 +9,8 @@ Kestrel builds on Windows with PowerShell. You need:
 
 ```powershell
 scripts\gradle.ps1 assembleDebug                    # build the app
-scripts\gradle.ps1 check                            # unit tests, lint, the device tests' build and the privacy audit
+scripts\gradle.ps1 check                            # unit tests, Android lint, ktlint, the device tests' build and the privacy audit
+scripts\gradle.ps1 ktlintFormat                     # correct the Kotlin to Kestrel's style (below)
 scripts\gradle.ps1 :build-logic:convention:check    # tests of the audit itself
 scripts\gradle.ps1 :repositories:check              # tests of the repositories plugin (build-logic\repositories)
 ```
@@ -26,9 +27,41 @@ Gradle and the Kotlin compiler keep running in the background between builds. Du
 
 To open the project in Android Studio, use Android Studio Rabbit 2 (2026.2.2) or newer, which supports version 9.5 of the Android Gradle plugin.
 
+### The Kotlin linter
+
+ktlint checks the style of all of Kestrel's Kotlin, so that reviews need not (process rule 5). The convention plugins give every module the task `ktlintCheck`, which `check` runs, and `ktlintFormat`, which corrects the files in place and lists what it cannot correct. Both read every `.kt` and `.kts` file under the module's `src` folder, whatever its source set (`main`, `test`, `androidTest`, `testFixtures`, `debug`, `testDebug` and any other), and the module's build script. The root project lints its own `build.gradle.kts` and `settings.gradle.kts` and build-logic's Kotlin and build scripts, because build-logic cannot apply its own plugins; so `scripts\gradle.ps1 check` lints build-logic too, and `:build-logic:convention:check` does not. A failure lists each violation as `file:line:column: message (rule)`, and `build/reports/ktlint/ktlint.txt` of the module keeps the list. Run `scripts\gradle.ps1 ktlintFormat` (or `:<module>:ktlintFormat`) and check its changes before you commit them.
+
+ktlint's version is pinned in `gradle/libs.versions.toml` (`ktlint`, now 1.8.0). Its tasks run `com.pinterest.ktlint:ktlint-cli` from Maven Central in a JVM of their own, so the Kotlin compiler inside ktlint never meets the build's; the settings plugin in build-logic/repositories asks Maven Central for it like any other group, and `gradle/verification-metadata.xml` trusts it as it trusts every artifact but sherpa-onnx's and ONNX Runtime's. ktlint is no runtime dependency of the app, so the dependency audit does not see it. build-logic's `KtlintTaskTest` runs the same version over files that follow Kestrel's style and over a badly formatted one, with the repository's `.editorconfig`.
+
+The rules are in `.editorconfig`, which IntelliJ IDEA and Android Studio read too. They are IntelliJ IDEA's Kotlin style (`ktlint_code_style = intellij_idea`, the style that the code was written in; ktlint's own style, `ktlint_official`, found 37,000 violations, mostly of its layout of signatures and chains), with these settings and rules off, each because the code consistently does otherwise (counts of 2026-12-04, over the 1,637 Kotlin files):
+
+- `max_line_length = off`: the code has no line length limit. 1,477 files have lines over 120 characters (17,941 lines, 2,505 of them over 150), mostly code with strings and named arguments; comments are wrapped by hand at about 120.
+- `ij_kotlin_line_break_after_multiline_when_entry = false` (the rule `blank-line-between-when-conditions`): a `when` has no blank lines between its entries, also when one of them spans several lines (1,469 places in 197 files).
+- `ktlint_function_naming_ignore_when_annotated_with = Composable`: composable functions are named like classes, as Compose names them (94 functions).
+- `annotation` off: an enum entry's annotation stays on the entry's line, such as `@SerialName("read-only") READ_ONLY,` (36 entries, against 4 with the annotation on a line of its own), and a type's annotation stays before the type, such as `val role: @Serializable(with = ModelRoleWords::class) ModelRole?`.
+- `argument-list-wrapping` off: a wrapped argument list puts several short arguments on each line, such as a set of package names or the steps of a test (1,203 places in 140 files).
+- `class-signature` off: a class's supertypes stay on the line of its name, also when there are several (47 classes), and a long supertype call continues on the next line; the rule would wrap only some of them.
+- `function-signature` off: without a line length limit the rule would join every expression body to its signature, while the code puts a long one on the next line (1,061 places in 542 files).
+- `statement-wrapping` off: a short lambda or block holds several statements on one line, such as `{ seen += it; false }` or `buildJsonObject { put("a", 1); put("b", 2) }` (615 places in 83 files).
+
+Every other rule of the style is on. The rule `wrapping` stays on although 75 files put the last argument's opening bracket on the call's line, as in `Harness(screen, listOf(` with `))` at the end: the code does both about equally often (140 such closing lines against 148 on lines of their own), and the rules of trailing commas need `wrapping`. The first run of ktlint corrected those files.
+
+So reviews can skip what ktlint now checks, by the rules that run with these settings:
+
+- indentation: 4 spaces, continuation indents, no tabs (`indent`);
+- spaces: around operators, commas, colons, keywords, `::`, `.`, `?`, `..`, brackets, braces, parentheses, angle and square brackets, annotations, modifiers and function types, at the start of a function's body and in comments; no double spaces;
+- blank lines and line ends: no trailing spaces, one final newline, no two blank lines in a row, no blank line before a closing brace, at the start of a function's body or inside a call chain, and a blank line between declarations next to a comment or an annotation;
+- imports: lexicographic order with `java`, `javax`, `kotlin` and aliases at the end, and no wildcard imports (unused imports are not checked);
+- trailing commas in multi-line parameter and argument lists, `when` entries, destructurings and collection literals;
+- braces of multi-line `if`, `else` and loops, and parentheses where `&&` and `||` mix;
+- line breaks: of a call's arguments when the last one opens a multi-line block (`wrapping`), of operators and chains (`.`, `?.` and `?:` at the start of a continued line, `&&` and `||` at the end of the line before), of conditions, parameter lists, properties, enum entries, comments and KDoc, and none after `else` or before `=`;
+- redundant code: braces and `toString()` in string templates, semicolons, `: Unit`, empty class bodies and files, parentheses before a trailing lambda, and a block body that is one `return`, which becomes an expression body;
+- names: of classes, functions (but composables), properties, backing properties, packages and enum entries, and of a file that holds one top-level class, which is named after it;
+- the order of modifiers, and comments and KDoc only where they belong (not inside argument lists or type lists).
+
 ## Releasing
 
-A release is a tag `v<version>`, such as `v1.0.0`, whose version equals the app's `versionName` in `app/build.gradle.kts` (design spec, section 17). The workflow `.github/workflows/release.yml` runs for every pushed tag that starts with `v`: it checks the release's notes (below), runs CI's checks (the audit's own tests, the unit tests, lint, the build of the device tests' APKs and the privacy audit), decodes the release key from the repository's secrets into the runner's temporary folder, builds the signed release APK, refuses an APK whose version differs from the tag's, that carries a debug key, or whose only signer is not the release key (by its certificate's SHA-256 digest, which the workflow pins), and creates a GitHub release with `kestrel-<version>.apk` and `kestrel-<version>.apk.sha256`, whose text is the release's notes. A tag with a hyphen, such as `v1.0.0-rc.1`, makes a pre-release.
+A release is a tag `v<version>`, such as `v1.0.0`, whose version equals the app's `versionName` in `app/build.gradle.kts` (design spec, section 17). The workflow `.github/workflows/release.yml` runs for every pushed tag that starts with `v`: it checks the release's notes (below), runs CI's checks (the audit's own tests, the unit tests, Android lint, ktlint, the build of the device tests' APKs and the privacy audit), decodes the release key from the repository's secrets into the runner's temporary folder, builds the signed release APK, refuses an APK whose version differs from the tag's, that carries a debug key, or whose only signer is not the release key (by its certificate's SHA-256 digest, which the workflow pins), and creates a GitHub release with `kestrel-<version>.apk` and `kestrel-<version>.apk.sha256`, whose text is the release's notes. A tag with a hyphen, such as `v1.0.0-rc.1`, makes a pre-release.
 
 Each version's notes are `docs/release-notes/<version>.md`, which its pre-releases share: what the version brings, and a section `## Known gaps` with one line `- …` for each known gap of the release, or `- None known.`. Right after the checkout, before CI's checks and the release key, the workflow refuses a tag whose notes are missing or name no gap (`scripts\lib\ReleaseNotes.ps1`), and publishes the notes file that this check found; and `scripts\test-scripts.ps1` checks every notes file in that folder.
 
