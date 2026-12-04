@@ -25,8 +25,9 @@ import dev.kestrel.privacy.db.ConversationStamp
  * retention. A payload that fails its check becomes [ArchiveEntry.Unreadable], which the conversation's store deletes
  * and reports; one in a format that this version cannot read becomes [ArchiveEntry.Unknown], which it leaves out and
  * the table keeps; a shard that cannot be read becomes [ShardRead.Unreadable], and the store rebuilds the index.
- * [deleteHistory] is the whole of "delete history" (design 9.7): the app gives PrivacyStore's, which deletes both logs
- * with the conversations and the index in one transaction and then erases the key.
+ * [deleteHistory] is the whole of "delete history" (design 9.7): the app gives [OwnerHistory]'s, which runs PrivacyStore's,
+ * deleting both logs with the conversations and the index in one transaction and then erasing the key, and then deletes
+ * the contacts that recent tasks found.
  */
 internal class RoomRecordArchive(
     private val table: ConversationArchiveStore,

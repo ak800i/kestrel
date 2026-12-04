@@ -37,6 +37,7 @@ import dev.kestrel.app.conversation.ComposerHandoff
 import dev.kestrel.app.conversation.ConversationSignals
 import dev.kestrel.app.conversation.GoalBar
 import dev.kestrel.app.conversation.LoadedVoice
+import dev.kestrel.app.conversation.OwnerHistory
 import dev.kestrel.app.conversation.PermissionDialog
 import dev.kestrel.app.conversation.ReplyScreen
 import dev.kestrel.app.conversation.RoomRecordArchive
@@ -387,7 +388,17 @@ class AppGraph(context: Context) {
      * rebuilds a lost index in [scope]. What it notes goes into the activity log by its kind only (design 9.2).
      */
     internal val conversationStore: ArchivedConversationStore by lazy {
-        ArchivedConversationStore(RoomRecordArchive(store.conversations) { recentContacts.deletingHistory(reportFailure, store::deleteHistory) }, scope) { note -> logs.post(archiveEntry(note), scope) }
+        ArchivedConversationStore(
+            archive = RoomRecordArchive(
+                table = store.conversations,
+                deleteHistory = OwnerHistory(
+                    deleteStored = store::deleteHistory,
+                    foundContacts = recentContacts,
+                    report = reportFailure,
+                )::delete,
+            ),
+            scope = scope,
+        ) { note -> logs.post(archiveEntry(note), scope) }
     }
 
     /**
