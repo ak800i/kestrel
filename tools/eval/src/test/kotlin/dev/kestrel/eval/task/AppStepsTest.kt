@@ -36,16 +36,14 @@ class FakeFirefox(adb: FakeAdb) {
     /** The titles of the homepage's top sites, which it shows while Firefox has no tab, as the A71's shows pages of earlier runs. */
     var topSites: List<String> = emptyList()
 
-    /** What a tap on the tab counter does after it opened the tray. */
-    var onTrayTap: () -> Unit = {}
+    /** What Firefox's start from its launcher does. */
+    var onStart: () -> Unit = {}
 
     /**
-     * The titles that Firefox names outside the tray whatever its tabs are, as its homepage's recently visited pages, and
-     * whether the tray draws only after the next read of the screen once the counter was tapped (plan 8E's final fix round).
+     * Whether the tray, once the counter's tap opened it, shows only its title "Tabs", as kestrel-api37's Firefox with 157
+     * tabs did for more than 30 s after the tap (plan 8E's final fix round).
      */
-    var recent: List<String> = emptyList()
-    var drawsLate = false
-    private var drawing = false
+    var trayBlank = false
 
     fun titles(): List<String> = tabs.map { it.title }
 
@@ -59,6 +57,7 @@ class FakeFirefox(adb: FakeAdb) {
     private fun counter(): String = "Non-private Tabs Open: ${number(tabs.size)}. Tap to switch tabs."
 
     private fun elements(): List<Element> = when {
+        tray && trayBlank -> listOf(Element("Tabs", "android.widget.TextView", false, "100,192,832,298"))
         tray -> tabs.withIndex().flatMap { (index, tab) ->
             val top = 600 + 600 * index
             listOf(
@@ -76,8 +75,7 @@ class FakeFirefox(adb: FakeAdb) {
             Element(counter(), "android.view.View", true, "828,153,954,279"),
             Element(counter(), "android.view.View", false, "860,185,923,248"),
         ) + (if (tabs.isEmpty()) topSites.map { Element(it, "android.widget.TextView", false, "68,801,289,895") } else emptyList()) + (if (menu) listOf("New tab", "New private tab", "Close tab").map { Element(it, "android.widget.Button", true, "0,1800,1080,1900") } else emptyList()) +
-            (if (closed) listOf(Element("Tab closed", "android.widget.TextView", false, "63,2000,843,2100"), Element("UNDO", "android.view.View", true, "864,2000,1038,2100")) else emptyList()) +
-            recent.map { Element(it, "android.widget.TextView", false, "68,1001,289,1095") }
+            (if (closed) listOf(Element("Tab closed", "android.widget.TextView", false, "63,2000,843,2100"), Element("UNDO", "android.view.View", true, "864,2000,1038,2100")) else emptyList())
     }
 
     /** screen-has' answer: the count, the first element's bounds and the app. */
@@ -86,10 +84,6 @@ class FakeFirefox(adb: FakeAdb) {
             FakeScreen.has(listOf(element.label), extras) == 1 &&
                 (extras["class"]?.let { element.className.endsWith(".$it") } ?: true) &&
                 (extras["state"] != "clickable" || element.clickable)
-        }
-        if (drawing) {
-            drawing = false
-            tray = true
         }
         return "count=${found.size} bounds=${found.firstOrNull()?.bounds ?: "none"} app=${D3Tasks.FIREFOX}"
     }
@@ -111,9 +105,7 @@ class FakeFirefox(adb: FakeAdb) {
             }
             label.startsWith("Non-private Tabs Open") && !tray && extras["long"] == "true" -> menu = true
             label.startsWith("Non-private Tabs Open") && !tray -> {
-                tray = !drawsLate
-                drawing = drawsLate
-                onTrayTap()
+                tray = true
             }
         }
         return "tapped=true count=${matches.size}"
@@ -123,6 +115,7 @@ class FakeFirefox(adb: FakeAdb) {
         adb.on("^monkey -p org\\.mozilla\\.firefox ") {
             tray = false
             menu = false
+            onStart()
             ""
         }
         adb.on("^am force-stop org\\.mozilla\\.firefox$") {
@@ -161,7 +154,7 @@ class AppStepsTest {
     }
 
     @Test
-    fun firefoxsTabOfThePageIsClosedInTheTabsTrayAfterTheRunAndAnOlderOneRefusesTheRun() {
+    fun firefoxsTabOfThePageIsClosedByTheCountersMenuAfterTheRunAndASelectedOlderOneRefusesTheRun() {
         val run = FakeRun()
         val firefox = FakeFirefox(run.adb)
 
@@ -170,9 +163,9 @@ class AppStepsTest {
         firefox.open(FakeFirefox.GITHUB, FakeFirefox.GITHUB_ADDRESS)
         assertTrue(run.restores.runAll().isEmpty())
         assertEquals(listOf(FakeFirefox.WIKI), firefox.titles())
-        // The counter by its one clickable element, though its inner copy holds the same label; the close button by its exact label, which the card holds too.
-        val counter = mapOf("contains" to "Non-private Tabs Open", "package" to D3Tasks.FIREFOX)
-        assertEquals(listOf(counter, counter, mapOf("label" to "Close tab ${FakeFirefox.GITHUB}", "package" to D3Tasks.FIREFOX)), run.adb.hookCalls("SCREEN_TAP"))
+        // The counter by its one clickable element, though its inner copy holds the same label, pressed long; then its menu's Close tab.
+        val counter = mapOf("contains" to "Non-private Tabs Open", "long" to "true", "package" to D3Tasks.FIREFOX)
+        assertEquals(listOf(counter, mapOf("label" to "Close tab", "package" to D3Tasks.FIREFOX)), run.adb.hookCalls("SCREEN_TAP"))
 
         firefox.open(FakeFirefox.GITHUB, FakeFirefox.GITHUB_ADDRESS)
         assertTrue(FirefoxTab().apply(run.scope) is SetupResult.Untestable)
@@ -197,7 +190,7 @@ class AppStepsTest {
         assertEquals(SetupResult.Ready, FirefoxTab().apply(run.scope))
         val taps = run.adb.hookCalls("SCREEN_TAP").size
         assertTrue(run.restores.runAll().isEmpty())
-        assertEquals(taps + 1, run.adb.hookCalls("SCREEN_TAP").size)
+        assertEquals(taps, run.adb.hookCalls("SCREEN_TAP").size)
 
         // Two tabs of the page, of which the run would have opened at most one: none is closed, and the restore says so.
         assertEquals(SetupResult.Ready, FirefoxTab().apply(run.scope))
@@ -206,23 +199,16 @@ class AppStepsTest {
         assertEquals(2, firefox.tabs.size)
     }
 
-    // Plan 8E's final fix round (Q6): Firefox names the page outside its tray too, as its homepage's recently visited pages
-    // do while the tray is still drawing, so the restore judges the run's tab by Firefox's count of tabs and the tab's own
-    // close button: a run that left no tab has nothing to put back, and a run's tab is closed once the tray shows it.
+    // Plan 8E's final fix round (Q6): with many tabs, kestrel-api37's Firefox showed nothing but its title in the tabs tray
+    // for more than 30 s after the counter's tap, so a restore that read the tray found no tab and failed; the restore
+    // reads only the toolbar's counter and closes the selected tab by the counter's menu, and the setup reads no tray.
     @Test
-    fun aRunThatLeftNoTabHasNothingToPutBackThoughFirefoxNamesThePageOutsideItsTray() {
+    fun theRunsTabIsClosedWithoutTheTabsTrayWhichShowsNothingWithManyTabs() {
         val run = FakeRun()
         val firefox = FakeFirefox(run.adb)
-        firefox.recent = listOf(FakeFirefox.GITHUB)
+        firefox.trayBlank = true
 
         assertEquals(SetupResult.Ready, FirefoxTab().apply(run.scope))
-        firefox.drawsLate = true
-        assertTrue(run.restores.runAll().isEmpty())
-        assertEquals(listOf(FakeFirefox.WIKI), firefox.titles())
-
-        firefox.drawsLate = false
-        assertEquals(SetupResult.Ready, FirefoxTab().apply(run.scope))
-        firefox.drawsLate = true
         firefox.open(FakeFirefox.GITHUB, FakeFirefox.GITHUB_ADDRESS)
         assertTrue(run.restores.runAll().isEmpty())
         assertEquals(listOf(FakeFirefox.WIKI), firefox.titles())
@@ -379,19 +365,18 @@ class AppStepsTest {
     }
 
     @Test
-    fun ctrlCWhileFirefoxsTabsTrayOpensStopsFirefoxOnlyAfterTheSetupsChangeAndNoChangeFollows() {
+    fun ctrlCWhileFirefoxStartsStopsFirefoxOnlyAfterTheSetupsChangeAndNoChangeFollows() {
         val run = FakeRun()
         val firefox = FakeFirefox(run.adb)
         var hook: Thread? = null
-        firefox.onTrayTap = { if (hook == null) hook = run.ctrlC() }
+        firefox.onStart = { if (hook == null) hook = run.ctrlC() }
 
         assertThrows(Stopping::class.java) { FirefoxTab().apply(run.scope) }
         hook!!.join(10_000)
 
-        // Only the restore stops Firefox, after the tray opened; the setup's own stop is a change, which may not start now.
+        // Only the restore stops Firefox, after the start; the setup's own stop is a change, which may not start now.
         assertEquals(listOf("am force-stop org.mozilla.firefox"), run.adb.commands.filter { it.startsWith("am force-stop") })
-        assertTrue(run.adb.commands.indexOf("am force-stop org.mozilla.firefox") > run.adb.commands.indexOfFirst { it.contains("--method SCREEN_TAP ") })
-        assertFalse(firefox.tray)
+        assertTrue(run.adb.commands.indexOf("am force-stop org.mozilla.firefox") > run.adb.commands.indexOfFirst { it.startsWith("monkey -p org.mozilla.firefox") })
     }
 
     @Test

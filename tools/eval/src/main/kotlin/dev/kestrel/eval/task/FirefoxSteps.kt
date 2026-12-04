@@ -1,7 +1,6 @@
 package dev.kestrel.eval.task
 
 import dev.kestrel.eval.device.Dumps
-import dev.kestrel.eval.device.waitUntil
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -25,8 +24,9 @@ data class OpenUriIn(val uri: String, val packages: List<String>, val settle: Du
 }
 
 /**
- * Firefox's tabs tray (design D9 of sub-project 6): Firefox started from its launcher, and the tray opened with the tab
- * counter. The labels are candidates that Task 10 of plan 6B confirms on kestrel-api37 and Task 12 on the A71.
+ * Firefox and its tab counter (design D9 of sub-project 6): Firefox started from its launcher, its tabs counted by the
+ * tab counter's label, and its selected tab closed by the counter's menu. The labels are candidates that Task 10 of plan
+ * 6B confirms on kestrel-api37 and Task 12 on the A71.
  */
 object Firefox {
     /**
@@ -44,26 +44,6 @@ object Firefox {
     /** The item of the tab counter's menu (a long press) that closes the selected tab, and what Firefox says then. */
     const val CLOSE = "Close tab"
     const val CLOSED = "Tab closed"
-
-    /**
-     * The close button of the one tab titled [title] in the tray, by its exact label "Close tab <title>": the tab's card
-     * holds that text too, and screen-tap reaches the card first by a part of a label.
-     */
-    fun closeTaps(title: String): List<TapCandidate> = listOf(TapCandidate(label = "$CLOSE $title"))
-
-    /**
-     * Whether the tabs tray shows the tab titled [title], by its close button's exact label, within [TRAY] s, while the
-     * tray draws after the tab counter's tap; the page's name elsewhere on Firefox's screen is no tab.
-     */
-    fun showsTab(scope: RunScope, title: String): Boolean = scope.clock.waitUntil(TRAY, TRAY_EVERY) {
-        scope.hooks.screenHas(packageName = D3Tasks.FIREFOX, label = "$CLOSE $title").int("count") >= 1
-    }
-
-    private val TRAY = 10.seconds
-    private val TRAY_EVERY = 1.seconds
-
-    /** Starts Firefox and opens its tabs tray once the tab counter shows, within [START] s; whether the tab counter was tapped. */
-    fun openTray(scope: RunScope): Boolean = start(scope) && AppTaps(scope, D3Tasks.FIREFOX).run(listOf(COUNTER))
 
     /**
      * Starts Firefox from its launcher and waits until its tab counter shows, at most [START] s; whether it showed.
@@ -137,26 +117,20 @@ object Firefox {
     /** Whether the tab counter shows [tabs] tabs; for 0, also an empty counter. */
     fun showsTabs(scope: RunScope, tabs: Int): Boolean = COUNTS.any { shows(scope, it.second(tabs)) } || tabs == 0 && tabs(scope) == 0
 
-    /**
-     * Whether Firefox counts [tabs] non-private tabs, "Non-private Tabs Open: 1.", in its toolbar, on its homepage or in
-     * its tabs tray. Unlike [showsTabs], it never reads the tray's count of private tabs, "Private Tabs Open: 0.".
-     */
-    fun showsNonPrivateTabs(scope: RunScope, tabs: Int): Boolean = shows(scope, "$NON_PRIVATE $tabs")
-
-    private const val NON_PRIVATE = "Non-private Tabs Open"
-
     fun shows(scope: RunScope, text: String): Boolean = scope.hooks.screenHas(packageName = D3Tasks.FIREFOX, contains = text).int("count") >= 1
 
     /**
-     * Closes the tab that the rehearsal's open made: none when Firefox still has the [before] tabs that it had before the
-     * open, as when it selected a tab of the page that it had already; else Firefox's selected tab, with the "Close tab" of
-     * the tab counter's menu, only while Firefox is in front, its address bar shows [address] and it has exactly one tab
-     * more, and checks that Firefox said "Tab closed". It fails, naming what is left, otherwise.
+     * Closes the tab that a page's open made, by a run or a rehearsal: none when Firefox still has the [before] tabs that it
+     * had before the open, as when it selected a tab of the page that it had already; else Firefox's selected tab, with the
+     * "Close tab" of the tab counter's menu, only while Firefox is in front, its address bar shows [address] and it has
+     * exactly one tab more, and checks that Firefox said "Tab closed". It fails, naming what is left, otherwise. It never
+     * reads the tabs tray, which shows nothing that a finger can reach while it draws, for many seconds with many tabs (plan
+     * 8E's final fix round).
      */
     fun closeOwnTab(scope: RunScope, address: String, before: Int) {
         if (Dumps.resumedPackage(scope.device.read("dumpsys activity activities")) != D3Tasks.FIREFOX) start(scope)
         if (showsTabs(scope, before)) return
-        check(showsTabs(scope, before + 1)) { "Firefox does not have the one tab more that the rehearsal's page would have opened, so no tab was closed." }
+        check(showsTabs(scope, before + 1)) { "Firefox does not have the one tab more that the page's open would have made, so no tab was closed." }
         check(shows(scope, address)) { "Firefox's selected tab does not show $address, so no tab was closed." }
         val menu = COUNTER.map { it.copy(long = true) }
         check(AppTaps(scope, D3Tasks.FIREFOX).run(listOf(menu, listOf(TapCandidate(label = CLOSE))))) { "Firefox's Close tab was not tapped." }
@@ -165,44 +139,31 @@ object Firefox {
 }
 
 /**
- * firefox-url's tab (design D8 and D9 of sub-project 6). Before the run, Firefox's tabs tray must show no tab of [page],
- * so that the restore closes only the run's own; the setup counts Firefox's tabs, and Firefox is stopped again. After the
- * run, the restore opens the tray and judges by Firefox's count of tabs: as many as before is nothing to put back; exactly
- * one more is closed when it is the tab titled [title], by its close button, and Firefox must then have as many tabs as
- * before; anything else fails. It never takes the page's name on the screen for a tab: Firefox names the page outside its
- * tabs too, as the A71's homepage's top sites do once its last tab closed and as kestrel-api37's homepage's recently
- * visited pages may while the tray draws (plan 8E's final fix round). [title] is the title that GitHub gives the
- * repository's page, which holds the repository's description.
+ * firefox-url's tab (design D8 and D9 of sub-project 6). Before the run, Firefox's selected tab must not show [address],
+ * which would pass the task's check without the run; the setup starts Firefox, counts its tabs by the tab counter, and
+ * stops it again. After the run, the restore closes the run's tab as a rehearsal's ([Firefox.closeOwnTab]): Firefox's
+ * selected tab, by the tab counter's menu, when Firefox has exactly one tab more than before and its address bar shows
+ * [address]; as many tabs as before is nothing to put back. A tab of the page that an earlier run left stays, because the
+ * run's open selects either it or the new tab that it makes. Neither step reads the tabs tray: with many tabs it shows
+ * nothing that a finger can reach for many seconds after the counter's tap, which made the restore fail (plan 8E's final
+ * fix round).
  */
-data class FirefoxTab(val page: String = "ak800i", val title: String = GITHUB) : Setup {
+data class FirefoxTab(val address: String = GITHUB_ADDRESS) : Setup {
     override fun apply(scope: RunScope): SetupResult {
         scope.restores.push("Firefox stopped", "Close Firefox, also in Recents.") { Firefox.stop(scope) }
         var tabs: Int? = null
-        val opened = scope.restores.change("Firefox's tabs tray opened", "Close Firefox.") {
-            Firefox.start(scope) && Firefox.tabs(scope).also { tabs = it } != null && AppTaps(scope, D3Tasks.FIREFOX).run(listOf(Firefox.COUNTER))
-        }
-        val before = opened && Firefox.shows(scope, page)
+        val started = scope.restores.change("Firefox started", "Close Firefox.") { Firefox.start(scope) && Firefox.tabs(scope).also { tabs = it } != null }
+        val selected = started && Firefox.shows(scope, address)
         scope.restores.change("Firefox stopped again", "Close Firefox, also in Recents.") { Firefox.stop(scope) }
         val counted = tabs
-        if (!opened || counted == null) return Firefox.untestable(scope, "Firefox's tabs tray did not open")
-        if (before) return SetupResult.Untestable("Firefox already has a tab of $page, which the run would not tell from its own")
-        scope.restores.push("the run's tab in Firefox", "Firefox: close the tab of $page.") {
-            check(Firefox.openTray(scope)) { "Firefox's tabs tray did not open." }
-            // Firefox's count of tabs tells whether the run left a tab, never the page's name on the screen, which Firefox
-            // shows outside its tabs too, as its homepage's recently visited pages do while the tray is still drawing
-            // (plan 8E's final fix round): as many tabs as before is nothing to put back.
-            if (Firefox.showsNonPrivateTabs(scope, counted)) return@push
-            check(Firefox.showsNonPrivateTabs(scope, counted + 1)) { "Firefox has neither the $counted tabs that it had before the run nor one more, so no tab was closed." }
-            check(Firefox.showsTab(scope, title)) { "Firefox's one tab more is not a tab of $page, so no tab was closed." }
-            check(AppTaps(scope, D3Tasks.FIREFOX).run(listOf(Firefox.closeTaps(title)))) { "The close button of the run's tab was not tapped." }
-            check(Firefox.showsNonPrivateTabs(scope, counted)) { "Firefox does not have the $counted tabs that it had before the run, so the run's tab may still be open." }
-        }
+        if (!started || counted == null) return Firefox.untestable(scope, "Firefox's tab counter did not show")
+        if (selected) return SetupResult.Untestable("Firefox's selected tab already shows $address, which the run would not tell from its own")
+        scope.restores.push("the run's tab in Firefox", "Firefox: close the tab of $address.") { Firefox.closeOwnTab(scope, address, counted) }
         return SetupResult.Ready
     }
 
     companion object {
-        const val GITHUB = "GitHub - ak800i/kestrel: A private, voice-first assistant for Android that performs tasks through the accessibility " +
-            "service. Only the configured LLM provider receives data. · GitHub"
+        const val GITHUB_ADDRESS = "github.com/ak800i/kestrel"
     }
 }
 
