@@ -4,6 +4,8 @@ import dev.kestrel.agent.memory.RoutePath
 import dev.kestrel.customization.format.InstructionsFormat
 import dev.kestrel.customization.format.InstructionsRead
 import dev.kestrel.customization.format.Layout
+import dev.kestrel.customization.format.RoutineFormat
+import dev.kestrel.customization.format.SkillNames
 import dev.kestrel.customization.format.TextFile
 import dev.kestrel.customization.format.TextRead
 import dev.kestrel.customization.gate.WriteGate
@@ -13,6 +15,7 @@ import dev.kestrel.customization.memory.StoredFact
 import dev.kestrel.customization.routes.RouteLines
 import dev.kestrel.customization.store.ConvertedNote
 import dev.kestrel.customization.store.CustomizationRows
+import dev.kestrel.customization.store.CustomizationTables
 import dev.kestrel.customization.store.Decoded
 import dev.kestrel.customization.store.EntryRows
 import dev.kestrel.customization.store.EntryUsage
@@ -28,7 +31,7 @@ import dev.kestrel.customization.store.UsageRow
 import kotlin.coroutines.cancellation.CancellationException
 
 /**
- * The conversion of 1.1.0's memory in one context (spec 22.5.6; D45; plan 8E), one transaction per domain, each with its
+ * The conversion of 1.1.0's memory in one context (spec 22.5.6; D45; plans 8E and 8F), one transaction per domain, each with its
  * marker, so that a crash leaves the old state or the new one and a second run does nothing, also after "Delete all
  * customizations" or "Delete all memory", whose deletion takes the old keys with it and marks each domain ([deleteOld]).
  * It reads strictly and loses nothing: a domain whose
@@ -41,6 +44,9 @@ import kotlin.coroutines.cancellation.CancellationException
  *   conversion is private; a route that the owner's file holds joins his line. The line's usage keeps every note whole
  *   and their sums as its proposals and failed runs. Every other note waits as a first proposal with its counts, and so do
  *   the routes of an app whose file Kestrel cannot use, so that no note that 1.1.0 kept out of every prompt enters one.
+ * - **Routines** (plan 8F): each routine becomes a private `skills/<slug>/routine.json` in `RoutineFormat`'s form, whole,
+ *   also one that `RoutineFormat.read` refuses or one larger than a folder's limit; its slug is unique among the active
+ *   items' skill folders and the routines before it. The signature counts are added into the store's usage row.
  */
 class MemoryConversion(
     private val rows: CustomizationRows,
@@ -49,51 +55,65 @@ class MemoryConversion(
     private val gate: WriteGate = WriteGate(),
 ) {
     /**
-     * Converts each domain that is not converted yet and whose old state can be read, and answers each domain's outcome:
-     * a domain whose transaction fails is [DomainOutcome.Failed] and changed nothing, and the next domain still runs.
+     * Converts the facts and the route notes, each when it is not converted yet and its old state can be read, and answers
+     * each domain's outcome: a domain whose transaction fails is [DomainOutcome.Failed] and changed nothing, and the next
+     * domain still runs. The routines join it with plan 8F's Task 6, so that this build can be installed first and read
+     * the owner's old routines' counts strictly (spec 22.5.6).
      */
-    suspend fun run(): ConversionReport = ConversionReport(listOf(attempt(Domains.FACTS, ::facts), attempt(Domains.ROUTE_NOTES, ::routeNotes)))
+    suspend fun run(): ConversionReport = ConversionReport(listOf(ConversionDomain.FACTS, ConversionDomain.ROUTE_NOTES).map { convert(it) })
 
     /**
-     * Marks every domain converted in a context that this build makes new, which holds no old memory (review M2 of Task
-     * 10): an evaluation session's. Its markers are a conversion's of nothing, and no old key is read.
+     * Converts [domain] in one transaction of its own, with its marker: [DomainOutcome.Earlier] when the markers name it,
+     * [DomainOutcome.Unreadable] when they or one of its old keys cannot be read, which changes nothing, and
+     * [DomainOutcome.Failed] when the transaction fails, which changes nothing either.
      */
-    suspend fun markNew() {
-        rows.converting { _, legacy -> NOTHING.forEach(legacy::markConverted) }
-    }
-
-    private suspend fun attempt(domain: String, convert: suspend () -> DomainOutcome): DomainOutcome = try {
-        convert()
+    suspend fun convert(domain: ConversionDomain): DomainOutcome = try {
+        rows.converting { tables, legacy ->
+            val markers = markers(legacy) ?: return@converting DomainOutcome.Unreadable(domain)
+            if (markers.any { it.domain == domain.wire }) return@converting DomainOutcome.Earlier(domain)
+            when (domain) {
+                ConversionDomain.FACTS -> facts(tables, legacy)
+                ConversionDomain.ROUTE_NOTES -> routeNotes(tables, legacy)
+                ConversionDomain.ROUTINES -> routines(tables, legacy)
+            }
+        }
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
         DomainOutcome.Failed(domain, e)
     }
 
-    private suspend fun facts(): DomainOutcome = rows.converting { tables, legacy ->
-        val markers = markers(legacy) ?: return@converting DomainOutcome.Unreadable(Domains.FACTS)
-        if (markers.any { it.domain == Domains.FACTS }) return@converting DomainOutcome.Earlier(Domains.FACTS)
+    /**
+     * Marks every domain converted in a context that this build makes new, which holds no old memory (review M2 of Task
+     * 10): an evaluation session's. Its markers are a conversion's of nothing, and no old key is read.
+     */
+    suspend fun markNew() {
+        rows.converting { _, legacy -> ConversionDomain.entries.forEach { legacy.markConverted(nothing(it)) } }
+    }
+
+    private fun facts(tables: CustomizationTables, legacy: LegacyMemory): DomainOutcome {
         val facts = when (val read = legacy.facts()) {
-            LegacyRead.Unreadable -> return@converting DomainOutcome.Unreadable(Domains.FACTS)
+            LegacyRead.Unreadable -> return DomainOutcome.Unreadable(ConversionDomain.FACTS)
             LegacyRead.Absent -> emptyList()
             is LegacyRead.Value -> read.value
         }
         if (facts.isNotEmpty()) {
             val write = StoreWrite(Decoded(tables, clock()), newId, gate)
             val stored = facts.map { StoredFact(it.key, it.value, if (it.kind == LegacyFactKind.ALIAS) FactWord.ALIAS else FactWord.FACT, it.created) }
-            write.commit(null, free(write), FactsFormat.write(stored), Origin.Conversion(Domains.FACTS), Privacy.PRIVATE)
+            write.commit(null, free(write), FactsFormat.write(stored), Origin.Conversion(ConversionDomain.FACTS.wire), Privacy.PRIVATE)
         }
-        val domain = factsConverted(facts.count { it.kind == LegacyFactKind.FACT }, facts.count { it.kind == LegacyFactKind.ALIAS })
         legacy.deleteFacts()
-        legacy.markConverted(domain)
-        DomainOutcome.Converted(domain)
+        return converted(
+            legacy,
+            ConversionDomain.FACTS,
+            ConversionCounts.FACTS to facts.count { it.kind == LegacyFactKind.FACT },
+            ConversionCounts.ALIASES to facts.count { it.kind == LegacyFactKind.ALIAS },
+        )
     }
 
-    private suspend fun routeNotes(): DomainOutcome = rows.converting { tables, legacy ->
-        val markers = markers(legacy) ?: return@converting DomainOutcome.Unreadable(Domains.ROUTE_NOTES)
-        if (markers.any { it.domain == Domains.ROUTE_NOTES }) return@converting DomainOutcome.Earlier(Domains.ROUTE_NOTES)
+    private fun routeNotes(tables: CustomizationTables, legacy: LegacyMemory): DomainOutcome {
         val byApp = when (val read = legacy.routeNotes()) {
-            LegacyRead.Unreadable -> return@converting DomainOutcome.Unreadable(Domains.ROUTE_NOTES)
+            LegacyRead.Unreadable -> return DomainOutcome.Unreadable(ConversionDomain.ROUTE_NOTES)
             LegacyRead.Absent -> emptyMap()
             is LegacyRead.Value -> read.value
         }
@@ -140,7 +160,8 @@ class MemoryConversion(
                 added += line to group
             }
             // Spec 22.5.6: the file holds the owner's memory now, so it is private, also when every route joined a line of his.
-            val done = write.commit(item, path, requireNotNull(next).encodeToByteArray(), Origin.Conversion(Domains.ROUTE_NOTES), Privacy.PRIVATE)
+            val origin = Origin.Conversion(ConversionDomain.ROUTE_NOTES.wire)
+            val done = write.commit(item, path, requireNotNull(next).encodeToByteArray(), origin, Privacy.PRIVATE)
             added.forEach { (line, group) -> keep(write, done.item, line, Provenance.LEARNED, group) }
             joined.forEach { (line, group) -> keep(write, done.item, line, Provenance.OWNER, group) }
             lines += added.size
@@ -151,10 +172,47 @@ class MemoryConversion(
             val earlier = tables.usage(UsageIds.ROUTE_PROPOSALS)?.payload?.let(RowCodec::proposals)?.proposals.orEmpty()
             tables.putUsage(UsageRow(UsageIds.ROUTE_PROPOSALS, RowCodec.proposalsPayload(RowCodec.RouteProposals(earlier + waiting))))
         }
-        val domain = routeNotesConverted(notes, lines, merged, waiting.size, apps, unusable)
         legacy.deleteRouteNotes()
-        legacy.markConverted(domain)
-        DomainOutcome.Converted(domain)
+        return converted(
+            legacy,
+            ConversionDomain.ROUTE_NOTES,
+            ConversionCounts.NOTES to notes,
+            ConversionCounts.LINES to lines,
+            ConversionCounts.MERGED to merged,
+            ConversionCounts.WAITING to waiting.size,
+            ConversionCounts.APPS to apps,
+            ConversionCounts.UNUSABLE to unusable,
+        )
+    }
+
+    // Spec 22.5.6 (plan 8F): every routine whole, in its stored order, as a private routine.json of a skill folder of its
+    // own, and the signature counts added into the store's; both keys are read before anything is written.
+    private fun routines(tables: CustomizationTables, legacy: LegacyMemory): DomainOutcome {
+        val routines = when (val read = legacy.routines()) {
+            LegacyRead.Unreadable -> return DomainOutcome.Unreadable(ConversionDomain.ROUTINES)
+            LegacyRead.Absent -> emptyList()
+            is LegacyRead.Value -> read.value
+        }
+        val signatures = when (val read = legacy.signatures()) {
+            LegacyRead.Unreadable -> return DomainOutcome.Unreadable(ConversionDomain.ROUTINES)
+            LegacyRead.Absent -> emptyMap()
+            is LegacyRead.Value -> read.value
+        }
+        val write = StoreWrite(Decoded(tables, clock()), newId, gate)
+        val taken = write.read.active().mapNotNull { Layout.skillOf(it.path) }.toMutableSet()
+        val origin = Origin.Conversion(ConversionDomain.ROUTINES.wire)
+        for (routine in routines) {
+            val slug = SkillNames.slug(routine.name, taken)
+            taken += slug
+            write.commit(null, Layout.routinePath(slug), RoutineFormat.write(routine), origin, Privacy.PRIVATE)
+        }
+        if (signatures.isNotEmpty()) {
+            val earlier = tables.usage(UsageIds.ROUTINE_SIGNATURES)?.payload?.let(RowCodec::signatures)?.counts.orEmpty()
+            val counts = earlier + signatures.mapValues { (signature, count) -> (earlier[signature] ?: 0) + count }
+            tables.putUsage(UsageRow(UsageIds.ROUTINE_SIGNATURES, RowCodec.signaturesPayload(RowCodec.Signatures(counts))))
+        }
+        legacy.deleteRoutines()
+        return converted(legacy, ConversionDomain.ROUTINES, ConversionCounts.ROUTINES to routines.size, ConversionCounts.SIGNATURES to signatures.size)
     }
 
     // The text of the owner's app file when Kestrel can use it: text, and an instructions file that it reads.
@@ -194,30 +252,38 @@ class MemoryConversion(
 
     companion object {
         /**
-         * The owner's deletion of all of a context's memory (Task 13's review of plan 8E): inside the transaction of a
-         * "Delete all customizations" or a "Delete all memory", the old memory's keys go, also a key that cannot be read
-         * (deleting needs no read), and each domain that no conversion marked yet is marked as a conversion of nothing,
-         * so that no later conversion brings back what the owner deleted. A domain marked earlier keeps its marker and
-         * counts; markers that cannot be read stay as they are, strictly, and convert nothing anyway.
+         * The owner's deletion of all of a context's memory (Task 13's review of plan 8E; plan 8F): inside the transaction of
+         * a "Delete all customizations" or a "Delete all memory", the old memory's keys go, the routines' two among them,
+         * also a key that cannot be read (deleting needs no read), and each domain that no conversion marked yet is marked
+         * as a conversion of nothing, so that no later conversion brings back what the owner deleted. A domain marked
+         * earlier keeps its marker and counts, and so does a marker of a domain that this build does not know; markers
+         * that cannot be read stay as they are, strictly, and convert nothing anyway.
          */
         fun deleteOld(legacy: LegacyMemory) {
             legacy.deleteFacts()
             legacy.deleteRouteNotes()
+            legacy.deleteRoutines()
             val markers = markers(legacy) ?: return
-            NOTHING.filter { nothing -> markers.none { it.domain == nothing.domain } }.forEach(legacy::markConverted)
+            ConversionDomain.entries.filter { domain -> markers.none { it.domain == domain.wire } }.forEach { legacy.markConverted(nothing(it)) }
         }
 
-        // A domain's marker, by its fixed words: the one form of what a conversion read, also of a conversion of nothing.
-        private fun factsConverted(facts: Int, aliases: Int) =
-            ConvertedDomain(Domains.FACTS, mapOf(ConversionCounts.FACTS to facts, ConversionCounts.ALIASES to aliases))
+        // A domain's marker with what it read, set in the domain's transaction: the one form of a conversion's outcome.
+        private fun converted(legacy: LegacyMemory, domain: ConversionDomain, vararg counts: Pair<String, Int>): DomainOutcome.Converted =
+            DomainOutcome.Converted(domain, counts.toMap()).also { legacy.markConverted(it.converted) }
 
-        private fun routeNotesConverted(notes: Int, lines: Int, merged: Int, waiting: Int, apps: Int, unusable: Int) = ConvertedDomain(
-            Domains.ROUTE_NOTES,
-            mapOf(
-                ConversionCounts.NOTES to notes, ConversionCounts.LINES to lines, ConversionCounts.MERGED to merged,
-                ConversionCounts.WAITING to waiting, ConversionCounts.APPS to apps, ConversionCounts.UNUSABLE to unusable,
-            ),
-        )
+        // Each domain's marker of a conversion of nothing, by its counts' words: a new context's (markNew) and a deleted old
+        // memory's (deleteOld).
+        private fun nothing(domain: ConversionDomain): ConvertedDomain {
+            val words = when (domain) {
+                ConversionDomain.FACTS -> listOf(ConversionCounts.FACTS, ConversionCounts.ALIASES)
+                ConversionDomain.ROUTE_NOTES -> listOf(
+                    ConversionCounts.NOTES, ConversionCounts.LINES, ConversionCounts.MERGED,
+                    ConversionCounts.WAITING, ConversionCounts.APPS, ConversionCounts.UNUSABLE,
+                )
+                ConversionDomain.ROUTINES -> listOf(ConversionCounts.ROUTINES, ConversionCounts.SIGNATURES)
+            }
+            return ConvertedDomain(domain.wire, words.associateWith { 0 })
+        }
 
         // The markers, or null when they cannot be read: then no domain can tell whether it was converted, and none converts.
         private fun markers(legacy: LegacyMemory): List<ConvertedDomain>? = when (val read = legacy.converted()) {
@@ -225,11 +291,5 @@ class MemoryConversion(
             LegacyRead.Absent -> emptyList()
             is LegacyRead.Value -> read.value
         }
-
-        // Each domain's marker of a conversion of nothing: a new context's (markNew) and a deleted old memory's (deleteOld).
-        private val NOTHING = listOf(
-            factsConverted(facts = 0, aliases = 0),
-            routeNotesConverted(notes = 0, lines = 0, merged = 0, waiting = 0, apps = 0, unusable = 0),
-        )
     }
 }

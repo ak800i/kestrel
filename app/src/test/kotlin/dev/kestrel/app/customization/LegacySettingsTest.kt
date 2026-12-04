@@ -1,5 +1,7 @@
 package dev.kestrel.app.customization
 
+import dev.kestrel.agent.memory.Routine
+import dev.kestrel.agent.memory.RoutineStep
 import dev.kestrel.app.SettingKeys
 import dev.kestrel.customization.conversion.ConvertedDomain
 import dev.kestrel.customization.conversion.LegacyFact
@@ -8,18 +10,20 @@ import dev.kestrel.customization.conversion.LegacyRead
 import dev.kestrel.customization.conversion.LegacyRouteNote
 import dev.kestrel.privacy.settings.StoredSetting
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Test
 
 /** The old memory's keys as 1.1.0 wrote them, read for the conversion only (spec 22.5.6; plan 8E). */
 class LegacySettingsTest {
-    // 1.1.0's own words: the keys memory-facts and route-notes, FactKind's names, and RouteNote's fields.
+    // 1.1.0's own words: the keys memory-facts, route-notes, routines and routine-signatures, FactKind's names, and
+    // RouteNote's and Routine's fields (plans 8E and 8F).
     @Test
     fun theOldKeysAreReadAs110WroteThem() {
         val tables = JsonSettingsTables(
             mutableMapOf(
                 "memory-facts" to """[{"key":"mom","value":"contact Mama","kind":"ALIAS","created":5},{"key":"gate","value":"blue","kind":"FACT","created":6}]""",
                 "route-notes" to """{"org.telegram.messenger":[{"packageName":"org.telegram.messenger","path":"tap \"Chats\"","version":"13.3.1","language":"en-US","proposals":2,"strikes":1,"created":7}]}""",
+                "routines" to """[{"name":"morning","phrasings":["good morning"],"slots":[],"steps":[{"tool":"open_settings","text":"t"}],"created":8}]""",
+                "routine-signatures" to """{"open-viber":2}""",
             ),
         )
         val legacy = SettingsLegacyMemory(tables)
@@ -32,9 +36,12 @@ class LegacySettingsTest {
             LegacyRead.Value(mapOf("org.telegram.messenger" to listOf(LegacyRouteNote("org.telegram.messenger", "tap \"Chats\"", "13.3.1", "en-US", 2, 1, 7)))),
             legacy.routeNotes(),
         )
+        assertEquals(LegacyRead.Value(listOf(Routine("morning", listOf("good morning"), emptyList(), listOf(RoutineStep("open_settings", text = "t")), 8))), legacy.routines())
+        assertEquals(LegacyRead.Value(mapOf("open-viber" to 2)), legacy.signatures())
         legacy.deleteFacts()
         legacy.deleteRouteNotes()
-        assertFalse("memory-facts" in tables.stored || "route-notes" in tables.stored)
+        legacy.deleteRoutines()
+        assertEquals(emptySet<String>(), tables.stored.keys)
         assertEquals(LegacyRead.Absent, legacy.facts())
     }
 

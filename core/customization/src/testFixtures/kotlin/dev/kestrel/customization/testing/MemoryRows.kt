@@ -1,7 +1,7 @@
 package dev.kestrel.customization.testing
 
+import dev.kestrel.agent.memory.Routine
 import dev.kestrel.customization.conversion.ConvertedDomain
-import dev.kestrel.customization.conversion.Domains
 import dev.kestrel.customization.conversion.LegacyFact
 import dev.kestrel.customization.conversion.LegacyMemory
 import dev.kestrel.customization.conversion.LegacyRead
@@ -20,9 +20,9 @@ import kotlinx.coroutines.sync.withLock
  * returns, as a transaction does; deleting an item deletes its revisions and candidates, as the foreign keys do.
  * [damage] makes a row fail its check, and [erased] says that "Delete all customizations" erased the key.
  * [candidateReads] counts the reads of the candidates' table, each of which decrypts every candidate in the app.
- * [legacyFacts], [legacyNotes] and [converted] are the old memory's settings and the conversion's markers (plan 8E), which a
- * conversion ([converting]) commits with the rows or not at all, and which "Delete all customizations" gives to its
- * deletion of the old memory ([deleteAll]'s block) in the same transaction.
+ * [legacyFacts], [legacyNotes], [legacyRoutines], [legacySignatures] and [converted] are the old memory's settings and the
+ * conversion's markers (plans 8E and 8F), which a conversion ([converting]) commits with the rows or not at all, and
+ * which "Delete all customizations" gives to its deletion of the old memory ([deleteAll]'s block) in the same transaction.
  */
 class MemoryRows : CustomizationRows {
     private class State(
@@ -34,8 +34,10 @@ class MemoryRows : CustomizationRows {
         // The old memory's settings and the conversion's markers (plan 8E), which a conversion commits with the rows.
         var facts: List<LegacyFact>? = null
         var notes: Map<String, List<LegacyRouteNote>>? = null
+        var routines: List<Routine>? = null
+        var signatures: Map<String, Int>? = null
         var converted: List<ConvertedDomain> = emptyList()
-        var unreadable: Set<String> = emptySet()
+        var unreadable: Set<Key> = emptySet()
 
         fun copy() = State(LinkedHashMap(items), LinkedHashMap(revisions), LinkedHashMap(candidates), LinkedHashMap(usage)).also { it.keepSettingsOf(this) }
 
@@ -43,6 +45,8 @@ class MemoryRows : CustomizationRows {
         fun keepSettingsOf(other: State) {
             facts = other.facts
             notes = other.notes
+            routines = other.routines
+            signatures = other.signatures
             converted = other.converted
             unreadable = other.unreadable
         }
@@ -93,11 +97,22 @@ class MemoryRows : CustomizationRows {
             state.notes = value
         }
 
-    /**
-     * The settings that cannot be read, as a damaged settings row is: a domain's old key by its word (`facts`,
-     * `route-notes`), and the conversion's markers by [MARKERS].
-     */
-    var legacyUnreadable: Set<String>
+    /** The old key routines (null when it is absent). */
+    var legacyRoutines: List<Routine>?
+        get() = state.routines
+        set(value) {
+            state.routines = value
+        }
+
+    /** The old key routine-signatures (null when it is absent). */
+    var legacySignatures: Map<String, Int>?
+        get() = state.signatures
+        set(value) {
+            state.signatures = value
+        }
+
+    /** The settings that cannot be read, as a damaged settings row is: an old key, or the conversion's markers. */
+    var legacyUnreadable: Set<Key>
         get() = state.unreadable
         set(value) {
             state.unreadable = value
@@ -196,40 +211,49 @@ class MemoryRows : CustomizationRows {
     private inner class Legacy(private val s: State) : LegacyMemory {
         private fun step(name: String) = interrupt?.invoke(name)
 
-        private fun <T> read(domain: String, value: T?): LegacyRead<T> = when {
-            domain in s.unreadable -> LegacyRead.Unreadable
+        private fun <T> read(key: Key, value: T?): LegacyRead<T> = when {
+            key in s.unreadable -> LegacyRead.Unreadable
             value == null -> LegacyRead.Absent
             else -> LegacyRead.Value(value)
         }
 
-        override fun converted(): LegacyRead<List<ConvertedDomain>> = if (MARKERS in s.unreadable) LegacyRead.Unreadable else LegacyRead.Value(s.converted)
+        override fun converted(): LegacyRead<List<ConvertedDomain>> = if (Key.MARKERS in s.unreadable) LegacyRead.Unreadable else LegacyRead.Value(s.converted)
 
         override fun markConverted(domain: ConvertedDomain) {
             step("markConverted")
             s.converted = s.converted.filterNot { it.domain == domain.domain } + domain
         }
 
-        override fun facts(): LegacyRead<List<LegacyFact>> = read(Domains.FACTS, s.facts)
+        override fun facts(): LegacyRead<List<LegacyFact>> = read(Key.FACTS, s.facts)
 
         override fun deleteFacts() {
             step("deleteFacts")
             s.facts = null
-            s.unreadable -= Domains.FACTS
+            s.unreadable -= Key.FACTS
         }
 
-        override fun routeNotes(): LegacyRead<Map<String, List<LegacyRouteNote>>> = read(Domains.ROUTE_NOTES, s.notes)
+        override fun routeNotes(): LegacyRead<Map<String, List<LegacyRouteNote>>> = read(Key.ROUTE_NOTES, s.notes)
 
         override fun deleteRouteNotes() {
             step("deleteRouteNotes")
             s.notes = null
-            s.unreadable -= Domains.ROUTE_NOTES
+            s.unreadable -= Key.ROUTE_NOTES
+        }
+
+        override fun routines(): LegacyRead<List<Routine>> = read(Key.ROUTINES, s.routines)
+
+        override fun signatures(): LegacyRead<Map<String, Int>> = read(Key.SIGNATURES, s.signatures)
+
+        override fun deleteRoutines() {
+            step("deleteRoutines")
+            s.routines = null
+            s.signatures = null
+            s.unreadable -= setOf(Key.ROUTINES, Key.SIGNATURES)
         }
     }
 
     override fun toString(): String = "MemoryRows(size=$size, erased=$erased)"
 
-    companion object {
-        /** [legacyUnreadable]'s word for the conversion's markers. */
-        const val MARKERS = "markers"
-    }
+    /** The old memory's settings, each of which [legacyUnreadable] may name. */
+    enum class Key { FACTS, ROUTE_NOTES, ROUTINES, SIGNATURES, MARKERS }
 }

@@ -12,7 +12,6 @@ import android.util.Log
 import dev.kestrel.agent.guidance.CustomizationContext
 import dev.kestrel.agent.guidance.MemoryEntry
 import dev.kestrel.agent.guidance.MemoryKeys
-import dev.kestrel.agent.memory.Routine
 import dev.kestrel.agent.port.EyesPort
 import dev.kestrel.agent.port.NoEyes
 import dev.kestrel.app.agent.AppGoalEnvironment
@@ -204,7 +203,6 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.ListSerializer
-import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import java.io.File
 import java.security.SecureRandom
@@ -256,12 +254,6 @@ object SettingKeys {
 
     /** The owner's changes to the shipped list of agent-free apps (design D16 of sub-project 5; review B M6). */
     val AGENT_FREE_APPS = SettingKey("agent-free-apps", AgentFreeChanges.serializer(), AgentFreeChanges())
-
-    /** The saved routines (design D23 of sub-project 5). */
-    val ROUTINES = SettingKey("routines", ListSerializer(Routine.serializer()), emptyList())
-
-    /** How many tasks finished with each `finish` signature, for the routine offer (design D23 of sub-project 5). */
-    val ROUTINE_SIGNATURES = SettingKey("routine-signatures", MapSerializer(String.serializer(), Int.serializer()), emptyMap())
 
     /** The names of the contacts that the last tasks found, for the boost words (design D32 item 44 of sub-project 5). */
     val FOUND_CONTACTS = SettingKey("found-contacts", ListSerializer(String.serializer()), emptyList())
@@ -479,7 +471,13 @@ class AppGraph(context: Context) {
 
     /** Kestrel's memory (design D22 and D23 of sub-project 5), which the agent, the Memory page and the boost words read. */
     internal val memory: SettingsMemoryStore by lazy {
-        SettingsMemoryStore(settings, { customizations.deleteOldMemory() }, { app, provider -> screenshotApproved(app, provider) }, { app, provider -> approveScreenshots(app, provider) })
+        SettingsMemoryStore(
+            settings,
+            { customizations.deleteOldMemory() },
+            { app, provider -> screenshotApproved(app, provider) },
+            { app, provider -> approveScreenshots(app, provider) },
+            reportFailure,
+        )
     }
 
     /** The owner's store of customizations (main spec 22.3; plan 8C): the rounds, the Customizations screen and its transfers use it. */

@@ -1,5 +1,6 @@
 package dev.kestrel.app.customization
 
+import dev.kestrel.agent.memory.Routine
 import dev.kestrel.app.SettingKeys
 import dev.kestrel.customization.conversion.ConvertedDomain
 import dev.kestrel.customization.conversion.LegacyFact
@@ -14,16 +15,23 @@ import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 
 /**
- * 1.1.0's settings keys of the memory that plan 8E converts (spec 22.5.6), by the names and forms that 1.1.0 stored. Only
- * the conversion and the debug hooks' counts read them, strictly: nothing else names them once plan 8E's Task 13 has
- * removed the old memory.
+ * 1.1.0's settings keys of the memory that plans 8E and 8F convert (spec 22.5.6), by the names and forms that 1.1.0
+ * stored: the only code that names them. Every reader reads them strictly, so that a row that fails its check stays byte
+ * for byte for its conversion: the conversion, the debug hooks' counts, and until plan 8F's Task 6 `SettingsMemoryStore`
+ * and the debug canaries, which still keep the routines and their signature counts there.
  */
 internal object LegacyKeys {
     val FACTS = SettingKey("memory-facts", ListSerializer(LegacyFact.serializer()), emptyList())
     val ROUTE_NOTES = SettingKey("route-notes", MapSerializer(String.serializer(), ListSerializer(LegacyRouteNote.serializer())), emptyMap())
+
+    /** The saved routines (design D23 of sub-project 5), in `Routine`'s stored form. */
+    val ROUTINES = SettingKey("routines", ListSerializer(Routine.serializer()), emptyList())
+
+    /** How many tasks finished with each `finish` signature, for the routine offer (design D23 of sub-project 5). */
+    val SIGNATURES = SettingKey("routine-signatures", MapSerializer(String.serializer(), Int.serializer()), emptyMap())
 }
 
-/** The old memory and the markers of one database's settings, inside the conversion's transaction (spec 22.5.6; plan 8E). */
+/** The old memory and the markers of one database's settings, inside the conversion's transaction (spec 22.5.6; plans 8E and 8F). */
 internal class SettingsLegacyMemory(private val settings: SettingsTables) : LegacyMemory {
     override fun converted(): LegacyRead<List<ConvertedDomain>> = legacy(settings.read(SettingKeys.CUSTOMIZATION_CONVERTED))
 
@@ -39,6 +47,15 @@ internal class SettingsLegacyMemory(private val settings: SettingsTables) : Lega
     override fun routeNotes(): LegacyRead<Map<String, List<LegacyRouteNote>>> = legacy(settings.read(LegacyKeys.ROUTE_NOTES))
 
     override fun deleteRouteNotes() = settings.delete(LegacyKeys.ROUTE_NOTES)
+
+    override fun routines(): LegacyRead<List<Routine>> = legacy(settings.read(LegacyKeys.ROUTINES))
+
+    override fun signatures(): LegacyRead<Map<String, Int>> = legacy(settings.read(LegacyKeys.SIGNATURES))
+
+    override fun deleteRoutines() {
+        settings.delete(LegacyKeys.ROUTINES)
+        settings.delete(LegacyKeys.SIGNATURES)
+    }
 
     private fun <T> legacy(read: StoredSetting<T>): LegacyRead<T> = when (read) {
         StoredSetting.Absent -> LegacyRead.Absent

@@ -55,19 +55,39 @@ Describe 'install.ps1' {
         Mock Get-Adb { $fakeAdb }
 
         # Gives the fake kestrel-api37 Kestrel, whose APK records the database version -Record, or else names the commit
-        # -Commit of a debug build.
-        function Set-FakeDevice([string]$Record, [string]$Commit) {
+        # -Commit of a debug build, and holds the traits -Traits (none for a build from before plan 8F's Task 5). -Rows are
+        # Kestrel's settings rows, of which -Damaged fail their check, -Pids the answers of pidof in turn, and an install
+        # puts a strict build in place of Kestrel's APK. With -Unreadable, the device cannot open Kestrel's APK.
+        function Set-FakeDevice([string]$Record, [string]$Commit, [string]$Traits = 'strict-legacy-reads', [hashtable]$Rows = @{},
+            [string[]]$Damaged = @(), [string[]]$Pids = @('4242'), [switch]$Unreadable) {
             $files = @{}
             if ($Record) { $files['assets/kestrel/database-version.txt'] = $Record }
             if ($Commit) { $files['assets/build/commit.txt'] = $Commit }
+            if ($Traits) { $files['assets/build/traits.txt'] = "$Traits`n" }
+            $new = @{ 'assets/kestrel/database-version.txt' = '6'; 'assets/build/traits.txt' = "strict-legacy-reads`n" }
             $state = [ordered]@{
                 avd = 'kestrel-api37'; model = 'sdk_gphone64_x86_64'; settings = @{}; packages = @{ 'dev.kestrel' = '2026-11-20 10:11:12' }
-                apks = @{ 'dev.kestrel' = $files }; accounts = 1; keepsTiles = $false; failures = 0; calls = @(); refused = @()
+                apks = @{ 'dev.kestrel' = $files }; installs = @{ 'dev.kestrel' = $new }; unreadableApks = @(if ($Unreadable) { 'dev.kestrel' })
+                pids = $Pids; settingsRows = $Rows; damagedRows = $Damaged; accounts = 1; keepsTiles = $false; failures = 0; calls = @(); refused = @()
             }
             [IO.File]::WriteAllText($env:KESTREL_FAKE_ADB, (ConvertTo-Json -Depth 3 -InputObject $state))
         }
 
-        function Get-FakeInstall { @(([IO.File]::ReadAllText($env:KESTREL_FAKE_ADB) | ConvertFrom-Json).calls | Where-Object { $_ -like 'install *' }) }
+        function Get-FakeState { [IO.File]::ReadAllText($env:KESTREL_FAKE_ADB) | ConvertFrom-Json }
+
+        function Get-FakeInstall { @((Get-FakeState).calls | Where-Object { $_ -like 'install *' }) }
+
+        # The commands that the fake adb received before its install, or all of them when nothing was installed.
+        function Get-CallsBeforeInstall {
+            $calls = @((Get-FakeState).calls)
+            $install = [array]::FindIndex([string[]]$calls, [Predicate[string]] { param($c) $c -like 'install *' })
+            if ($install -lt 0) { $calls } else { $calls | Select-Object -First $install }
+        }
+
+        # The checks that need Kestrel's answer start its process with a content call, as scripts\hook.ps1 does.
+        function Send-FakeHook([string]$Serial, [string]$Method) {
+            & $fakeAdb -s $Serial shell "content call --uri content://dev.kestrel.hooks --method $Method" | Out-Null
+        }
     }
 
     BeforeEach {
@@ -116,6 +136,57 @@ Describe 'install.ps1' {
 
         $LASTEXITCODE | Should -Be 0
         Get-FakeInstall | Should -BeExactly @("install -r $apk")
+    }
+
+    # Plan 8F (review round 2, C1): a plan 8E build deletes a damaged routines row at every start of its process, so the
+    # handover starts nothing of it and checks the new build after the install.
+    It 'hands a build without strict reads over without starting it, and checks the new build after the install' {
+        Set-FakeDevice -Record '6' -Traits '' -Rows @{ routines = 'damaged bytes 0a1b'; 'routine-signatures' = 'bytes 2c3d' } -Damaged @('routines') -Pids @('4242')
+        $hosted = [Collections.Generic.List[string]]::new()
+        Mock Write-Host { $hosted.Add("$Object") }
+        Mock Read-OwnerFolderAnswer { Send-FakeHook $Serial 'CUSTOMIZATION_EVAL'; 'store=a1 memory=b2 settings=c3 ownerFolder=none folder=d4' }
+        Mock Get-KestrelProfiles { Send-FakeHook $Serial 'PROVIDER_STANDIN'; [pscustomobject]@{ Profile = 'copilot'; Copilot = 1; Id = 'profile-1'; Credential = 'present' } }
+
+        & $install -Serial emulator-5554
+
+        $LASTEXITCODE | Should -Be 0
+        Get-FakeInstall | Should -BeExactly @("install -r $apk")
+        $before = @(Get-CallsBeforeInstall)
+        @($before | Where-Object { $_ -match '^(content call|am) ' }) | Should -BeNullOrEmpty
+        @($before | Where-Object { $_ -like 'pidof dev.kestrel || true*' }).Count | Should -Be 2
+        $hosted | Should -Contain "The owner's folder check before the install is skipped: the installed build reads the old routines with repairs; the folder check runs after the install."
+        $after = @((Get-FakeState).calls | Select-Object -Skip ($before.Count + 1))
+        @($after | Where-Object { $_ -like 'content call *' }) | Should -BeExactly @(
+            'content call --uri content://dev.kestrel.hooks --method CUSTOMIZATION_EVAL'
+            'content call --uri content://dev.kestrel.hooks --method PROVIDER_STANDIN'
+            'content call --uri content://dev.kestrel.hooks --method CUSTOMIZATION_EVAL'
+        )
+        $hosted | Should -Contain 'The owner-check of the new build: store=a1 memory=b2 settings=c3 ownerFolder=none folder=d4'
+        (Get-FakeState).settingsRows.routines | Should -BeExactly 'damaged bytes 0a1b'
+        @((Get-FakeState).damagedRows) | Should -BeExactly @('routines')
+    }
+
+    It 'refuses a handover in which Kestrel''s process changed, and an installed build whose APK cannot be read' {
+        Set-FakeDevice -Record '6' -Traits '' -Pids @('', '4242')
+        $hosted = [Collections.Generic.List[string]]::new()
+        Mock Write-Host { $hosted.Add("$Object") }
+        Mock Read-OwnerFolderAnswer { Send-FakeHook $Serial 'CUSTOMIZATION_EVAL'; 'store=a1 memory=b2 settings=c3 ownerFolder=none folder=d4' }
+
+        & $install -Serial emulator-5554
+
+        $LASTEXITCODE | Should -Be 1
+        Get-FakeInstall | Should -BeNullOrEmpty
+        @((Get-FakeState).calls | Where-Object { $_ -match '^(content call|am) ' }) | Should -BeNullOrEmpty
+        @($hosted | Where-Object { $_ -like "Refusing to install on emulator-5554: Kestrel's process changed since the build began ('' before, '4242' now)*Nothing was installed." }).Count | Should -Be 1
+
+        Set-FakeDevice -Record '6' -Unreadable
+        Remove-Item -LiteralPath $gradleCall -ErrorAction SilentlyContinue
+
+        { & $install -Serial emulator-5554 } | Should -Throw "Refusing to install on emulator-5554: the installed Kestrel's APK cannot be read*Nothing was built or installed."
+
+        $gradleCall | Should -Not -Exist
+        Get-FakeInstall | Should -BeNullOrEmpty
+        @((Get-FakeState).calls | Where-Object { $_ -match '^(content call|am) ' }) | Should -BeNullOrEmpty
     }
 
     It 'refuses, before it builds anything, when the owner has a folder on kestrel-api37' {

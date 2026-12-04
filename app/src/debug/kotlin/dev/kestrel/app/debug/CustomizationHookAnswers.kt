@@ -1,10 +1,11 @@
 package dev.kestrel.app.debug
 
+import dev.kestrel.agent.memory.Routine
 import dev.kestrel.app.customization.RoundOverrides
 import dev.kestrel.app.debug.TestHooks.HookError
 import dev.kestrel.customization.conversion.ConversionCounts
+import dev.kestrel.customization.conversion.ConversionDomain
 import dev.kestrel.customization.conversion.ConvertedDomain
-import dev.kestrel.customization.conversion.Domains
 import dev.kestrel.customization.conversion.LegacyFact
 import dev.kestrel.customization.conversion.LegacyFactKind
 import dev.kestrel.customization.conversion.LegacyRouteNote
@@ -82,39 +83,67 @@ internal object CustomizationHookAnswers {
     }
 
     /**
-     * `do=conversion-state`'s answer (plan 8E): the converted domains by their fixed words, what they read (facts, aliases,
-     * notes, lines, merged, waiting, apps, unusable), what the store holds (facts entries, converted notes, waiting routes,
-     * converted items), and what the old keys still hold by a strict read (facts, aliases, notes; `unreadable` for a key
-     * that fails its check); counts only. The markers are read strictly too: `converted=unreadable` names a marker row that
-     * fails its check, apart from `none`.
+     * `do=conversion-state`'s answer (plans 8E and 8F): the converted domains by their markers' fixed words (also a word
+     * that this build does not know), what they read (facts, aliases, notes, lines, merged, waiting, apps, unusable,
+     * routines, signatures), what the store holds (facts entries, converted notes, waiting routes, converted items,
+     * routines, signatures), what the old keys still hold by a strict read (facts, aliases, notes, routines, signatures;
+     * `unreadable` for a key that fails its check), and the [canaries] routines, `unreadable` when the routines' key fails
+     * its check; counts only. The markers are read strictly too: `converted=unreadable` names a marker row that fails its
+     * check, apart from `none`.
      */
-    fun conversionState(markers: StoredSetting<List<ConvertedDomain>>, store: StoreCounts, legacy: LegacyCounts): String {
+    fun conversionState(markers: StoredSetting<List<ConvertedDomain>>, store: StoreCounts, legacy: LegacyCounts, canaries: Int?): String {
         val converted = (markers as? StoredSetting.Value)?.value.orEmpty()
-        fun read(domain: String, key: String) = converted.firstOrNull { it.domain == domain }?.counts?.get(key) ?: 0
+        fun read(domain: ConversionDomain, key: String) = converted.firstOrNull { it.domain == domain.wire }?.counts?.get(key) ?: 0
         val reads = listOf(
-            read(Domains.FACTS, ConversionCounts.FACTS), read(Domains.FACTS, ConversionCounts.ALIASES),
-            read(Domains.ROUTE_NOTES, ConversionCounts.NOTES), read(Domains.ROUTE_NOTES, ConversionCounts.LINES),
-            read(Domains.ROUTE_NOTES, ConversionCounts.MERGED), read(Domains.ROUTE_NOTES, ConversionCounts.WAITING),
-            read(Domains.ROUTE_NOTES, ConversionCounts.APPS), read(Domains.ROUTE_NOTES, ConversionCounts.UNUSABLE),
+            read(ConversionDomain.FACTS, ConversionCounts.FACTS), read(ConversionDomain.FACTS, ConversionCounts.ALIASES),
+            read(ConversionDomain.ROUTE_NOTES, ConversionCounts.NOTES), read(ConversionDomain.ROUTE_NOTES, ConversionCounts.LINES),
+            read(ConversionDomain.ROUTE_NOTES, ConversionCounts.MERGED), read(ConversionDomain.ROUTE_NOTES, ConversionCounts.WAITING),
+            read(ConversionDomain.ROUTE_NOTES, ConversionCounts.APPS), read(ConversionDomain.ROUTE_NOTES, ConversionCounts.UNUSABLE),
+            read(ConversionDomain.ROUTINES, ConversionCounts.ROUTINES), read(ConversionDomain.ROUTINES, ConversionCounts.SIGNATURES),
         )
         val facts = when (val f = legacy.facts) {
             StoredSetting.Absent -> "0,0"
             is StoredSetting.Unreadable -> "$UNREADABLE,$UNREADABLE"
             is StoredSetting.Value -> "${f.value.count { it.kind == LegacyFactKind.FACT }},${f.value.count { it.kind == LegacyFactKind.ALIAS }}"
         }
-        val notes = when (val n = legacy.notes) {
-            StoredSetting.Absent -> "0"
-            is StoredSetting.Unreadable -> UNREADABLE
-            is StoredSetting.Value -> n.value.values.sumOf { it.size }.toString()
-        }
+        val old = listOf(facts, count(legacy.notes) { notes -> notes.values.sumOf { it.size } }, count(legacy.routines) { it.size }, count(legacy.signatures) { it.size })
         val domains = if (markers is StoredSetting.Unreadable) UNREADABLE else converted.map { it.domain }.joinToString(",").ifEmpty { "none" }
-        return "converted=$domains read=${reads.joinToString(",")} " +
-            "store=${store.factsEntries},${store.convertedNotes},${store.waiting},${store.convertedItems} legacy=$facts,$notes"
+        val counts = listOf(store.factsEntries, store.convertedNotes, store.waiting, store.convertedItems, store.routines, store.signatures)
+        return "converted=$domains read=${reads.joinToString(",")} store=${counts.joinToString(",")} legacy=${old.joinToString(",")} " +
+            "canaries=${canaries ?: UNREADABLE}"
+    }
+
+    /**
+     * `do=clear-canaries`' answer (plan 8F): the entries that went and the canaries' tokens [left]; when the owner's
+     * routines cannot be read, which the clear left as they are, `left=unreadable routines=unreadable`, so that no series
+     * takes them for a clean end.
+     */
+    fun cleared(removal: CanaryRemoval, left: Int?): String =
+        if (removal.unreadable != null || left == null) {
+            "removed=${removal.removed} left=$UNREADABLE routines=$UNREADABLE"
+        } else {
+            "removed=${removal.removed} left=$left routines=readable"
+        }
+
+    // A key's count by a strict read: 0 when absent, its [count] when read, `unreadable` when it fails its check.
+    private fun <T> count(read: StoredSetting<T>, count: (T) -> Int): String = when (read) {
+        StoredSetting.Absent -> "0"
+        is StoredSetting.Unreadable -> UNREADABLE
+        is StoredSetting.Value -> count(read.value).toString()
     }
 
     /** The word of a setting that a strict read could not read (plan 8E), apart from an absent one. */
     const val UNREADABLE = "unreadable"
+
+    /** `do=owner-canaries`' refusal when the owner's routines cannot be read (plan 8F), whose row it never changes. */
+    const val ROUTINES_UNREADABLE =
+        "the owner's routines cannot be read, and the canaries never change them: a set wrote nothing, and a remove took only the store's canaries out"
 }
 
-/** The old keys as a strict read found them (plan 8E), for the conversion's counts; never their words. */
-internal class LegacyCounts(val facts: StoredSetting<List<LegacyFact>>, val notes: StoredSetting<Map<String, List<LegacyRouteNote>>>)
+/** The old keys as a strict read found them (plans 8E and 8F), for the conversion's counts; never their words. */
+internal class LegacyCounts(
+    val facts: StoredSetting<List<LegacyFact>>,
+    val notes: StoredSetting<Map<String, List<LegacyRouteNote>>>,
+    val routines: StoredSetting<List<Routine>>,
+    val signatures: StoredSetting<Map<String, Int>>,
+)

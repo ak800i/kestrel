@@ -225,8 +225,8 @@ internal class EvaluationSessions(
 
     private suspend fun convert(storage: SessionStore) {
         val report = MemoryConversion(RoomCustomizationRows(storage.customizations), System::currentTimeMillis).run()
-        report.failed.firstOrNull()?.let { throw IllegalStateException("the session's ${it.domain} could not be converted", it.cause) }
-        check(report.unreadable.isEmpty()) { "the session's ${report.unreadable.joinToString(" and ")} cannot be read" }
+        report.failed.firstOrNull()?.let { throw IllegalStateException("the session's ${it.domain.wire} could not be converted", it.cause) }
+        check(report.unreadable.isEmpty()) { "the session's ${report.unreadable.joinToString(" and ") { it.wire }} cannot be read" }
     }
 
     private fun space(session: String, storage: SessionStore, learns: Boolean): CustomizationSpace {
@@ -236,7 +236,7 @@ internal class EvaluationSessions(
         return CustomizationSpace(
             evaluation,
             store,
-            SettingsMemoryStore(storage.settings, store::deleteOldMemory, approvals::approved, approvals::approve),
+            SettingsMemoryStore(storage.settings, store::deleteOldMemory, approvals::approved, approvals::approve, report),
             learningSwitch = learns,
         ) { storage.settings.get(OVERRIDES) }
     }

@@ -11,6 +11,7 @@ import dev.kestrel.app.SettingKeys
 import dev.kestrel.app.debug.CustomizationHookAnswers
 import dev.kestrel.app.debug.OwnerDiagnostics
 import dev.kestrel.app.debug.OwnerFolderEvidence
+import dev.kestrel.customization.conversion.ConversionDomain
 import dev.kestrel.customization.conversion.ConversionState
 import dev.kestrel.customization.conversion.ConvertedDomain
 import dev.kestrel.customization.conversion.LegacyMemory
@@ -125,13 +126,13 @@ class MemoryConversionDeviceTest {
 
         val report = MemoryConversion(rows, System::currentTimeMillis).run()
 
-        assertEquals(emptyList<String>(), report.unreadable)
+        assertEquals(emptyList<ConversionDomain>(), report.unreadable)
         val store = store(rows)
         val entries = store.memory().single().entries
         assertEquals(5_004, entries.size)
         assertTrue(MemoryEntry.Fact("the \"long\" = → note", "x".repeat(1_200) + "\nsecond = line → \"quoted\"") in entries)
         assertTrue(MemoryEntry.Fact("long \"one\" = → key", "first line\nsecond = line → \"quoted\" and more") in entries)
-        assertEquals(StoreCounts(factsEntries = 5_004, convertedNotes = 2, waiting = 1, convertedItems = 2), ConversionState.of(store))
+        assertEquals(StoreCounts(factsEntries = 5_004, convertedNotes = 2, waiting = 1, convertedItems = 2, routines = 0, signatures = 0), ConversionState.of(store))
         assertEquals(StoredSetting.Absent, settings.read(LegacyKeys.FACTS))
         assertEquals(StoredSetting.Absent, settings.read(LegacyKeys.ROUTE_NOTES))
         assertEquals(setOf("facts", "route-notes"), settings.get(SettingKeys.CUSTOMIZATION_CONVERTED).map { it.domain }.toSet())
@@ -165,7 +166,7 @@ class MemoryConversionDeviceTest {
         val texts = store.view().items.associate { it.path to (store.itemDetail(it.id)!!.text to it.private) }
         assertEquals(own to true, texts.getValue("instructions/apps/dev.kestrel.testapp.instructions.md"))
         assertEquals(broken to false, texts.getValue("instructions/apps/org.example.broken.instructions.md"))
-        assertEquals(StoreCounts(factsEntries = 3, convertedNotes = 1, waiting = 1, convertedItems = 2), ConversionState.of(store))
+        assertEquals(StoreCounts(factsEntries = 3, convertedNotes = 1, waiting = 1, convertedItems = 2, routines = 0, signatures = 0), ConversionState.of(store))
         assertEquals(StoredSetting.Absent, settings.read(LegacyKeys.FACTS))
     }
 
@@ -183,7 +184,7 @@ class MemoryConversionDeviceTest {
 
         val report = MemoryConversion(rows, System::currentTimeMillis).run()
 
-        assertEquals(listOf("facts"), report.unreadable)
+        assertEquals(listOf(ConversionDomain.FACTS), report.unreadable)
         assertArrayEquals(damaged, database.settingsDao().getNow("memory-facts")!!.payload)
         assertEquals(listOf("route-notes"), settings.get(SettingKeys.CUSTOMIZATION_CONVERTED).map { it.domain })
         assertTrue(store(rows).memory().isEmpty())
@@ -214,7 +215,7 @@ class MemoryConversionDeviceTest {
         val hashed = (listOf(LegacyKeys.FACTS, LegacyKeys.ROUTE_NOTES, SettingKeys.CUSTOMIZATION_CONVERTED) + safety).map { OwnerDiagnostics.encoded(settings, it) }
         val folder = OwnerFolderEvidence.read(settings) { OwnerFolderEvidence.of(it, context.contentResolver) }
 
-        assertEquals("converted=unreadable read=0,0,0,0,0,0,0,0 store=0,0,0,0 legacy=unreadable,unreadable,unreadable", state)
+        assertEquals("converted=unreadable read=0,0,0,0,0,0,0,0,0,0 store=0,0,0,0,0,0 legacy=unreadable,unreadable,unreadable,0,0 canaries=0", state)
         assertTrue(hashed.all { it.endsWith("=" + CustomizationHookAnswers.UNREADABLE) })
         assertFalse(folder.complete)
         assertNull(folder.lines())
@@ -249,7 +250,7 @@ class MemoryConversionDeviceTest {
             }
         }
 
-        assertEquals(listOf("facts", "route-notes"), MemoryConversion(ending, System::currentTimeMillis).run().failed.map { it.domain })
+        assertEquals(listOf(ConversionDomain.FACTS, ConversionDomain.ROUTE_NOTES), MemoryConversion(ending, System::currentTimeMillis).run().failed.map { it.domain })
         assertEquals(3, (settings.read(LegacyKeys.FACTS) as StoredSetting.Value).value.size)
         assertTrue(store(rows).view().items.isEmpty())
         assertNull(settings.get(SettingKeys.CUSTOMIZATION_CONVERTED).firstOrNull())

@@ -5,14 +5,21 @@ import dev.kestrel.agent.guidance.CustomizationContext
 import dev.kestrel.agent.guidance.GuidanceScope
 import dev.kestrel.agent.guidance.MemoryEntry
 import dev.kestrel.agent.guidance.MemoryKeys
+import dev.kestrel.agent.memory.Routine
+import dev.kestrel.agent.memory.RoutineStep
 import dev.kestrel.commands.text.Normalizer
 import dev.kestrel.customization.format.Layout
+import dev.kestrel.customization.format.Limits
+import dev.kestrel.customization.format.RoutineFormat
+import dev.kestrel.customization.format.RoutineProblem
+import dev.kestrel.customization.format.RoutineRead
 import dev.kestrel.customization.guidance.StoreGuidance
 import dev.kestrel.customization.memory.FactsFormat
 import dev.kestrel.customization.memory.FactsRead
 import dev.kestrel.customization.routes.RouteLines
 import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.customization.store.EntryRows
+import dev.kestrel.customization.store.ItemKind
 import dev.kestrel.customization.store.Origin
 import dev.kestrel.customization.store.OwnEdit
 import dev.kestrel.customization.store.Provenance
@@ -20,12 +27,13 @@ import dev.kestrel.customization.store.RowCodec
 import dev.kestrel.customization.store.UsageIds
 import dev.kestrel.customization.testing.MemoryRows
 import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The conversion of 1.1.0's facts, aliases and route notes (spec 22.5.6; D45; plan 8E). */
+/** The conversion of 1.1.0's facts, aliases, route notes (plan 8E) and routines (plan 8F) (spec 22.5.6; D45). */
 class MemoryConversionTest {
     private val rows = MemoryRows()
     private var ids = 0
@@ -50,14 +58,14 @@ class MemoryConversionTest {
 
         val report = conversion.run()
 
-        assertEquals(ConvertedDomain(Domains.FACTS, mapOf("facts" to 1, "aliases" to 1)), report.converted.first { it.domain == Domains.FACTS })
+        assertEquals(ConvertedDomain("facts", mapOf("facts" to 1, "aliases" to 1)), report.converted.first { it.domain == "facts" })
         assertNull(rows.legacyFacts)
         val memory = store.memory().single()
         assertEquals(Layout.CONVERTED_FACTS, memory.path)
         assertTrue(memory.private)
         assertEquals(listOf(MemoryEntry.Alias("mom", "contact Mama"), MemoryEntry.Fact("gate colour", "blue")), memory.entries)
         val revision = store.itemDetail(store.view().items.single().id)!!.approved!!
-        assertEquals(Origin.Conversion(Domains.FACTS), revision.origin)
+        assertEquals(Origin.Conversion("facts"), revision.origin)
         assertEquals(listOf(5L, 6L), (FactsFormat.read(revision.content) as FactsRead.Used).facts.map { it.created })
     }
 
@@ -67,7 +75,7 @@ class MemoryConversionTest {
     fun activeNotesBecomeLinesAndInactiveOnesWaitWithTheirCounts() = runTest {
         rows.legacyNotes = mapOf(telegram to listOf(note("tap \"Chats\"", proposals = 3, strikes = 1), note("tap \"Calls\"", proposals = 1, strikes = 1)))
 
-        val converted = conversion.run().converted.first { it.domain == Domains.ROUTE_NOTES }
+        val converted = conversion.run().converted.first { it.domain == "route-notes" }
 
         assertEquals(mapOf("notes" to 2, "lines" to 1, "merged" to 0, "waiting" to 1, "apps" to 1, "unusable" to 0), converted.counts)
         assertNull(rows.legacyNotes)
@@ -101,7 +109,7 @@ class MemoryConversionTest {
         store.save(OwnEdit(null, app, own, null))
         rows.legacyNotes = mapOf(telegram to listOf(note("tap \"Chats\"", proposals = 2, strikes = 1), note("tap \"Search\"", proposals = 2)))
 
-        val converted = conversion.run().converted.first { it.domain == Domains.ROUTE_NOTES }
+        val converted = conversion.run().converted.first { it.domain == "route-notes" }
 
         assertEquals(1, converted.counts["merged"])
         assertEquals(own + "- tap \"Search\" (version 13.3.1, en-US)\n", text(app).text)
@@ -137,7 +145,7 @@ class MemoryConversionTest {
             ),
         )
 
-        val converted = conversion.run().converted.first { it.domain == Domains.ROUTE_NOTES }
+        val converted = conversion.run().converted.first { it.domain == "route-notes" }
 
         assertEquals(1 to 0, converted.counts["merged"] to converted.counts["lines"])
         assertEquals(own, text(app).text)
@@ -154,7 +162,7 @@ class MemoryConversionTest {
         conversion.run()
 
         assertEquals(own, text(app).text)
-        assertEquals(Origin.Conversion(Domains.ROUTE_NOTES), text(app).approved!!.origin)
+        assertEquals(Origin.Conversion("route-notes"), text(app).approved!!.origin)
         assertTrue(text(app).approved!!.private)
         assertEquals(4, usages().single().proposals)
     }
@@ -169,7 +177,7 @@ class MemoryConversionTest {
             ),
         )
 
-        val converted = conversion.run().converted.first { it.domain == Domains.ROUTE_NOTES }
+        val converted = conversion.run().converted.first { it.domain == "route-notes" }
 
         assertEquals(1, converted.counts["lines"])
         assertEquals("## Routes\n- tap \"Chats\" → tap \"New chat\" (version 13.3.1, en-US)\n", text(app).text!!.substringAfter("---\n").substringAfter("---\n"))
@@ -185,7 +193,7 @@ class MemoryConversionTest {
         store.save(OwnEdit(null, app, broken, null))
         rows.legacyNotes = mapOf(telegram to listOf(note("tap \"Chats\"", proposals = 3, strikes = 1)))
 
-        val converted = conversion.run().converted.first { it.domain == Domains.ROUTE_NOTES }
+        val converted = conversion.run().converted.first { it.domain == "route-notes" }
 
         assertEquals(1, converted.counts["unusable"])
         assertEquals(broken, text(app).text)
@@ -197,15 +205,15 @@ class MemoryConversionTest {
     @Test
     fun anUnreadableKeyIsNotConvertedAndStays() = runTest {
         rows.legacyFacts = listOf(LegacyFact("a", "b"))
-        rows.legacyUnreadable = setOf(Domains.FACTS)
+        rows.legacyUnreadable = setOf(MemoryRows.Key.FACTS)
         rows.legacyNotes = mapOf(telegram to listOf(note("tap \"Chats\"", proposals = 2)))
 
         val report = conversion.run()
 
-        assertEquals(listOf(Domains.FACTS), report.unreadable)
-        assertEquals(listOf(Domains.ROUTE_NOTES), report.converted.map { it.domain })
+        assertEquals(listOf(ConversionDomain.FACTS), report.unreadable)
+        assertEquals(listOf("route-notes"), report.converted.map { it.domain })
         assertEquals(listOf(LegacyFact("a", "b")), rows.legacyFacts)
-        assertEquals(listOf(Domains.ROUTE_NOTES), rows.converted.map { it.domain })
+        assertEquals(listOf("route-notes"), rows.converted.map { it.domain })
         assertTrue(store.memory().isEmpty())
     }
 
@@ -215,11 +223,11 @@ class MemoryConversionTest {
     fun unreadableMarkersConvertNothingAndKeepBothKeys() = runTest {
         rows.legacyFacts = listOf(LegacyFact("a", "b"))
         rows.legacyNotes = mapOf(telegram to listOf(note("tap \"Chats\"", proposals = 2)))
-        rows.legacyUnreadable = setOf(MemoryRows.MARKERS)
+        rows.legacyUnreadable = setOf(MemoryRows.Key.MARKERS)
 
         val report = conversion.run()
 
-        assertEquals(listOf(Domains.FACTS, Domains.ROUTE_NOTES), report.unreadable)
+        assertEquals(listOf(ConversionDomain.FACTS, ConversionDomain.ROUTE_NOTES), report.unreadable)
         assertEquals(emptyList<ConvertedDomain>(), report.converted)
         assertEquals(listOf(LegacyFact("a", "b")), rows.legacyFacts)
         assertEquals(1, rows.legacyNotes!!.size)
@@ -237,7 +245,7 @@ class MemoryConversionTest {
 
         assertEquals(emptyList<ConvertedDomain>(), conversion.run().converted)
         assertEquals(size, rows.size)
-        assertEquals(setOf(Domains.FACTS, Domains.ROUTE_NOTES), rows.converted.map { it.domain }.toSet())
+        assertEquals(setOf("facts", "route-notes"), rows.converted.map { it.domain }.toSet())
     }
 
     // Spec 22.5.6: a conversion that fails inside its transaction leaves the old state, is reported as the domain's
@@ -249,7 +257,7 @@ class MemoryConversionTest {
 
         val report = conversion.run()
 
-        assertEquals(listOf(Domains.FACTS, Domains.ROUTE_NOTES), report.failed.map { it.domain })
+        assertEquals(listOf(ConversionDomain.FACTS, ConversionDomain.ROUTE_NOTES), report.failed.map { it.domain })
         assertTrue(report.failed.all { it.cause is IllegalStateException })
         assertEquals(listOf(LegacyFact("a", "b")), rows.legacyFacts)
         assertEquals(0, rows.size)
@@ -270,10 +278,10 @@ class MemoryConversionTest {
 
         val report = conversion.run()
 
-        assertEquals(listOf(ConvertedDomain(Domains.FACTS, mapOf("facts" to 1, "aliases" to 0))), report.converted)
-        assertEquals(listOf(Domains.ROUTE_NOTES), report.failed.map { it.domain })
-        assertEquals(listOf(Domains.FACTS, Domains.ROUTE_NOTES), report.outcomes.map { it.domain })
-        assertEquals(listOf(Domains.FACTS), rows.converted.map { it.domain })
+        assertEquals(listOf(ConvertedDomain("facts", mapOf("facts" to 1, "aliases" to 0))), report.converted)
+        assertEquals(listOf(ConversionDomain.ROUTE_NOTES), report.failed.map { it.domain })
+        assertEquals(listOf(ConversionDomain.FACTS, ConversionDomain.ROUTE_NOTES), report.outcomes.map { it.domain })
+        assertEquals(listOf("facts"), rows.converted.map { it.domain })
         assertNull(rows.legacyFacts)
         assertEquals(1, rows.legacyNotes!!.size)
     }
@@ -282,15 +290,15 @@ class MemoryConversionTest {
     // nothing, and no old key is read; a run afterwards finds both domains converted earlier.
     @Test
     fun aNewContextIsMarkedAsAConversionOfNothing() = runTest {
-        val empty = MemoryRows().also { MemoryConversion(it, { 1_000L }).run() }
-        rows.legacyUnreadable = setOf(Domains.FACTS, Domains.ROUTE_NOTES)
+        val empty = MemoryRows().also { rows -> ConversionDomain.entries.forEach { MemoryConversion(rows, { 1_000L }).convert(it) } }
+        rows.legacyUnreadable = setOf(MemoryRows.Key.FACTS, MemoryRows.Key.ROUTE_NOTES)
 
         conversion.markNew()
 
         assertEquals(empty.converted, rows.converted)
         assertEquals(0, rows.size)
         val report = conversion.run()
-        assertEquals(listOf(DomainOutcome.Earlier(Domains.FACTS), DomainOutcome.Earlier(Domains.ROUTE_NOTES)), report.outcomes)
+        assertEquals(listOf(DomainOutcome.Earlier(ConversionDomain.FACTS), DomainOutcome.Earlier(ConversionDomain.ROUTE_NOTES)), report.outcomes)
     }
 
     // Spec 22.5.6 and 22.3.8: "Delete all customizations" followed by restarts brings nothing back.
@@ -317,7 +325,7 @@ class MemoryConversionTest {
 
         assertNull(rows.legacyFacts)
         assertNull(rows.legacyNotes)
-        assertEquals(listOf(DomainOutcome.Earlier(Domains.FACTS), DomainOutcome.Earlier(Domains.ROUTE_NOTES)), conversion.run().outcomes)
+        assertEquals(listOf(DomainOutcome.Earlier(ConversionDomain.FACTS), DomainOutcome.Earlier(ConversionDomain.ROUTE_NOTES)), conversion.run().outcomes)
         assertEquals(emptyList<Any>(), store.memory())
         assertEquals(emptyList<Any>(), waiting())
     }
@@ -327,28 +335,28 @@ class MemoryConversionTest {
     @Test
     fun deleteAllDeletesAnOldKeyThatCannotBeReadAndKeepsAnEarlierMarker() = runTest {
         rows.legacyFacts = listOf(LegacyFact("a", "b"))
-        rows.legacyUnreadable = setOf(Domains.ROUTE_NOTES)
+        rows.legacyUnreadable = setOf(MemoryRows.Key.ROUTE_NOTES)
         val first = conversion.run()
-        assertEquals(listOf(Domains.ROUTE_NOTES), first.unreadable)
+        assertEquals(listOf(ConversionDomain.ROUTE_NOTES), first.unreadable)
 
         store.deleteAll()
 
-        assertEquals(emptySet<String>(), rows.legacyUnreadable)
+        assertEquals(emptySet<MemoryRows.Key>(), rows.legacyUnreadable)
         val nothing = mapOf("notes" to 0, "lines" to 0, "merged" to 0, "waiting" to 0, "apps" to 0, "unusable" to 0)
-        assertEquals(first.converted + ConvertedDomain(Domains.ROUTE_NOTES, nothing), rows.converted)
-        assertEquals(listOf(DomainOutcome.Earlier(Domains.FACTS), DomainOutcome.Earlier(Domains.ROUTE_NOTES)), conversion.run().outcomes)
+        assertEquals(first.converted + ConvertedDomain("route-notes", nothing) + ConvertedDomain("routines", mapOf("routines" to 0, "signatures" to 0)), rows.converted)
+        assertEquals(listOf(DomainOutcome.Earlier(ConversionDomain.FACTS), DomainOutcome.Earlier(ConversionDomain.ROUTE_NOTES)), conversion.run().outcomes)
     }
 
     // Task 13's review: markers that cannot be read stay as they are (no read repairs them), while the old keys still go.
     @Test
     fun deleteAllLeavesUnreadableMarkersAndStillDeletesTheOldKeys() = runTest {
         rows.legacyFacts = listOf(LegacyFact("a", "b"))
-        rows.legacyUnreadable = setOf(MemoryRows.MARKERS)
+        rows.legacyUnreadable = setOf(MemoryRows.Key.MARKERS)
 
         store.deleteAll()
 
         assertNull(rows.legacyFacts)
-        assertEquals(setOf(MemoryRows.MARKERS), rows.legacyUnreadable)
+        assertEquals(setOf(MemoryRows.Key.MARKERS), rows.legacyUnreadable)
         assertTrue(rows.converted.isEmpty())
     }
 
@@ -375,9 +383,216 @@ class MemoryConversionTest {
 
         val read = conversion.run().converted
 
-        assertEquals(StoreCounts(factsEntries = 2, convertedNotes = 1, waiting = 1, convertedItems = 2), ConversionState.of(store))
-        assertEquals(2, read.first { it.domain == Domains.FACTS }.counts.values.sum())
-        assertEquals(2, read.first { it.domain == Domains.ROUTE_NOTES }.counts["notes"])
-        assertEquals(1, read.first { it.domain == Domains.ROUTE_NOTES }.counts["lines"])
+        assertEquals(StoreCounts(factsEntries = 2, convertedNotes = 1, waiting = 1, convertedItems = 2, routines = 0, signatures = 0), ConversionState.of(store))
+        assertEquals(2, read.first { it.domain == "facts" }.counts.values.sum())
+        assertEquals(2, read.first { it.domain == "route-notes" }.counts["notes"])
+        assertEquals(1, read.first { it.domain == "route-notes" }.counts["lines"])
+    }
+
+    // Plan 8F: a routine of 1.1.0's, in its stored form; its one step opens the settings.
+    private fun routine(name: String, steps: List<RoutineStep> = listOf(RoutineStep("open_settings"))) = Routine(name, listOf("run the $name"), emptyList(), steps, created = 3)
+
+    private suspend fun routineItems() = store.view().items.filter { it.kind == ItemKind.ROUTINE }
+
+    private suspend fun signatures() = rows.read { it.usage(UsageIds.ROUTINE_SIGNATURES)?.payload?.let(RowCodec::signatures)?.counts }
+
+    // Spec 22.5.6 (plan 8F): the routines and their signature counts move in one transaction: each routine is a private
+    // routine.json of the conversion's origin with RoutineFormat's bytes, the counts are added into the store's, both keys
+    // go, and the marker records what was read.
+    @Test
+    fun theRoutinesAndTheirSignaturesConvertInOneTransaction() = runTest {
+        val morning = routine("Morning news")
+        val mom = routine("call mom")
+        rows.legacyRoutines = listOf(morning, mom)
+        rows.legacySignatures = mapOf("open-viber" to 2, "call" to 1)
+        assertEquals(1, store.skills.countSignature("open-viber"))
+
+        val outcome = conversion.convert(ConversionDomain.ROUTINES)
+
+        val counts = mapOf("routines" to 2, "signatures" to 2)
+        assertEquals(DomainOutcome.Converted(ConversionDomain.ROUTINES, counts), outcome)
+        assertEquals(listOf("skills/call-mom/routine.json", "skills/morning-news/routine.json"), routineItems().map { it.path }.sorted())
+        for ((path, saved) in listOf("skills/morning-news/routine.json" to morning, "skills/call-mom/routine.json" to mom)) {
+            val approved = text(path).approved!!
+            assertTrue(approved.private)
+            assertEquals(Origin.Conversion("routines"), approved.origin)
+            assertArrayEquals(RoutineFormat.write(saved), approved.content)
+        }
+        assertEquals(mapOf("open-viber" to 3, "call" to 1), signatures())
+        assertNull(rows.legacyRoutines)
+        assertNull(rows.legacySignatures)
+        assertEquals(ConvertedDomain("routines", counts), rows.converted.single { it.domain == "routines" })
+    }
+
+    // Spec 22.5.6: two names with one slug, a name that leaves no letter of a slug, and a name whose folder a skill holds
+    // get unique slugs in stored order, and each name stays in its JSON.
+    @Test
+    fun eachRoutineGetsAUniqueSlugAndKeepsItsName() = runTest {
+        store.save(OwnEdit(null, "skills/call-mom/SKILL.md", "---\nname: call-mom\ndescription: Calls Mom.\n---\nCall her.\n", null))
+        val names = listOf("Call Mom!", "call  mom", "Позови маму")
+        rows.legacyRoutines = names.map { routine(it) }
+
+        conversion.convert(ConversionDomain.ROUTINES)
+
+        val paths = listOf("skills/call-mom-2/routine.json", "skills/call-mom-3/routine.json", "skills/routine/routine.json")
+        assertEquals(paths, routineItems().map { it.path }.sorted())
+        assertEquals(names, paths.map { (RoutineFormat.read(text(it).approved!!.content) as RoutineRead.Used).routine.name })
+    }
+
+    // Spec 22.5.6: nothing is dropped: a routine over 256 KB and one that the reader refuses convert whole.
+    @Test
+    fun aRoutineOverTheLimitAndOneThatTheReaderRefusesConvertWhole() = runTest {
+        val big = routine("big", List(3) { RoutineStep("type_text", text = "x".repeat(100_000)) })
+        val refused = routine("refused", emptyList())
+        rows.legacyRoutines = listOf(big, refused)
+
+        conversion.convert(ConversionDomain.ROUTINES)
+
+        val bigBytes = text("skills/big/routine.json").approved!!.content
+        assertTrue(bigBytes.size > Limits.ROUTINE)
+        assertArrayEquals(RoutineFormat.write(big), bigBytes)
+        val refusedBytes = text("skills/refused/routine.json").approved!!.content
+        assertEquals(RoutineRead.NotUsed(RoutineProblem.STEPS), RoutineFormat.read(refusedBytes))
+        assertArrayEquals(RoutineFormat.write(refused), refusedBytes)
+    }
+
+    // Spec 22.5.6: a second conversion of the routines is Earlier and changes nothing.
+    @Test
+    fun aSecondConversionOfTheRoutinesIsEarlierAndChangesNothing() = runTest {
+        rows.legacyRoutines = listOf(routine("one"))
+        rows.legacySignatures = mapOf("a" to 1)
+        conversion.convert(ConversionDomain.ROUTINES)
+        val size = rows.size
+        val items = store.view().items.map { it.id to it.approved }
+
+        assertEquals(DomainOutcome.Earlier(ConversionDomain.ROUTINES), conversion.convert(ConversionDomain.ROUTINES))
+
+        assertEquals(size, rows.size)
+        assertEquals(items, store.view().items.map { it.id to it.approved })
+        assertEquals(mapOf("a" to 1), signatures())
+    }
+
+    // Spec 22.5.6: the routines key, the signatures key or the markers that cannot be read leave the domain Unreadable,
+    // and nothing changes: both keys stay, no item, no count, no marker.
+    @Test
+    fun anUnreadableRoutinesOrSignaturesKeyOrMarkersChangeNothing() = runTest {
+        for (key in listOf(MemoryRows.Key.ROUTINES, MemoryRows.Key.SIGNATURES, MemoryRows.Key.MARKERS)) {
+            val rows = MemoryRows()
+            rows.legacyRoutines = listOf(routine("one"))
+            rows.legacySignatures = mapOf("a" to 1)
+            rows.legacyUnreadable = setOf(key)
+
+            val outcome = MemoryConversion(rows, { 1_000L }).convert(ConversionDomain.ROUTINES)
+
+            assertEquals(key.name, DomainOutcome.Unreadable(ConversionDomain.ROUTINES), outcome)
+            assertEquals(key.name, 0, rows.size)
+            assertEquals(key.name, listOf(routine("one")), rows.legacyRoutines)
+            assertEquals(key.name, mapOf("a" to 1), rows.legacySignatures)
+            assertEquals(key.name, setOf(key), rows.legacyUnreadable)
+            assertTrue(key.name, rows.converted.isEmpty())
+        }
+    }
+
+    // Spec 22.5.6: a failure inside the transaction after the items' writes changes nothing, is the domain's Failed, and
+    // the next conversion moves the routines.
+    @Test
+    fun aRoutinesConversionCutShortChangesNothingAndTheNextOneConverts() = runTest {
+        rows.legacyRoutines = listOf(routine("one"))
+        rows.legacySignatures = mapOf("a" to 1)
+        rows.interrupt = { step -> if (step == "markConverted") throw IllegalStateException("the process ended") }
+
+        val outcome = conversion.convert(ConversionDomain.ROUTINES)
+
+        assertTrue(outcome is DomainOutcome.Failed && outcome.domain == ConversionDomain.ROUTINES && outcome.cause is IllegalStateException)
+        assertEquals(0, rows.size)
+        assertEquals(listOf(routine("one")), rows.legacyRoutines)
+        assertEquals(mapOf("a" to 1), rows.legacySignatures)
+        assertTrue(rows.converted.isEmpty())
+
+        rows.interrupt = null
+        assertTrue(conversion.convert(ConversionDomain.ROUTINES) is DomainOutcome.Converted)
+        assertEquals(listOf("skills/one/routine.json"), routineItems().map { it.path })
+        assertEquals(mapOf("a" to 1), signatures())
+    }
+
+    // Plan 8F: from plan 8E's state, the facts and route notes marked and the routine keys still there, only the
+    // routines convert, and the earlier markers keep their counts.
+    @Test
+    fun fromPlan8EsStateOnlyTheRoutinesConvert() = runTest {
+        rows.legacyFacts = listOf(LegacyFact("a", "b"))
+        conversion.run()
+        val earlier = rows.converted
+        rows.legacyRoutines = listOf(routine("one"))
+        rows.legacySignatures = mapOf("a" to 2)
+
+        assertEquals(listOf(DomainOutcome.Earlier(ConversionDomain.FACTS), DomainOutcome.Earlier(ConversionDomain.ROUTE_NOTES)), conversion.run().outcomes)
+        val routines = conversion.convert(ConversionDomain.ROUTINES)
+
+        assertEquals(DomainOutcome.Converted(ConversionDomain.ROUTINES, mapOf("routines" to 1, "signatures" to 1)), routines)
+        assertEquals(earlier + ConvertedDomain("routines", mapOf("routines" to 1, "signatures" to 1)), rows.converted)
+        assertEquals(1, store.memory().single().entries.size)
+    }
+
+    // Note 4 of plan 8F: deleting the old memory takes the routine keys too, also ones that cannot be read, and marks the
+    // routines as a conversion of nothing; a new context's markers name all three domains.
+    @Test
+    fun deleteOldTakesTheRoutineKeysAndMarkNewMarksAllThreeDomains() = runTest {
+        rows.legacyRoutines = listOf(routine("one"))
+        rows.legacySignatures = mapOf("a" to 1)
+        rows.legacyUnreadable = setOf(MemoryRows.Key.ROUTINES, MemoryRows.Key.SIGNATURES)
+
+        store.deleteOldMemory()
+
+        assertNull(rows.legacyRoutines)
+        assertNull(rows.legacySignatures)
+        assertEquals(emptySet<MemoryRows.Key>(), rows.legacyUnreadable)
+        assertEquals(ConvertedDomain("routines", mapOf("routines" to 0, "signatures" to 0)), rows.converted.single { it.domain == "routines" })
+        assertEquals(DomainOutcome.Earlier(ConversionDomain.ROUTINES), conversion.convert(ConversionDomain.ROUTINES))
+
+        val fresh = MemoryRows().also { it.legacyUnreadable = MemoryRows.Key.entries.toSet() - MemoryRows.Key.MARKERS }
+        MemoryConversion(fresh, { 1_000L }).markNew()
+        assertEquals(listOf("facts", "route-notes", "routines"), fresh.converted.map { it.domain })
+        assertTrue(fresh.converted.all { domain -> domain.counts.values.all { it == 0 } })
+        assertEquals(DomainOutcome.Earlier(ConversionDomain.ROUTINES), MemoryConversion(fresh, { 1_000L }).convert(ConversionDomain.ROUTINES))
+    }
+
+    // Spec 22.5.6 and 22.3.8: "Delete all customizations" after the routines' conversion, followed by two conversions,
+    // brings no routine and no count back.
+    @Test
+    fun deleteAllAfterTheRoutinesConversionAndTwoRunsBringNothingBack() = runTest {
+        rows.legacyRoutines = listOf(routine("one"))
+        rows.legacySignatures = mapOf("a" to 1)
+        conversion.convert(ConversionDomain.ROUTINES)
+        assertEquals(1, routineItems().size)
+
+        store.deleteAll()
+
+        repeat(2) {
+            conversion.run()
+            assertEquals(DomainOutcome.Earlier(ConversionDomain.ROUTINES), conversion.convert(ConversionDomain.ROUTINES))
+        }
+        assertEquals(emptyList<Any>(), routineItems())
+        assertNull(signatures())
+        assertNull(rows.legacyRoutines)
+    }
+
+    // Plan 8F: the store's counts give the routine items and the signatures; a marker of a domain that this build does not
+    // know is kept through every run and deletion, stays among the converted domains, and converts nothing.
+    @Test
+    fun theStoresCountsGiveTheRoutinesAndAnUnknownMarkerIsKeptAndConvertsNothing() = runTest {
+        rows.converting { _, legacy -> legacy.markConverted(ConvertedDomain("contacts", mapOf("contacts" to 4))) }
+        store.skills.saveRoutine(routine("own"))
+        store.skills.countSignature("x")
+        rows.legacyRoutines = listOf(routine("one"), routine("two"))
+        rows.legacySignatures = mapOf("x" to 1, "y" to 1, "z" to 1)
+
+        val outcomes = conversion.run().outcomes + conversion.convert(ConversionDomain.ROUTINES)
+        store.deleteOldMemory()
+
+        assertEquals(ConversionDomain.entries, outcomes.map { it.domain })
+        assertEquals(StoreCounts(factsEntries = 0, convertedNotes = 0, waiting = 0, convertedItems = 2, routines = 3, signatures = 3), ConversionState.of(store))
+        assertEquals(listOf("contacts", "facts", "route-notes", "routines"), rows.converted.map { it.domain })
+        assertEquals(mapOf("contacts" to 4), rows.converted.first().counts)
+        assertNull(ConversionDomain.of("contacts"))
     }
 }

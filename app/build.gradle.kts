@@ -104,6 +104,14 @@ androidComponents {
             folder.set("catalog")
         }
         variant.sources.assets?.addGeneratedSourceDirectory(catalog, CopyAssetsTask::outputDirectory)
+        // The build's traits, one per line, as build/traits.txt beside the debug build's build/commit.txt (plan 8F, review
+        // round 2, C1): strict-legacy-reads says that this build reads the old routines' keys only strictly, which
+        // scripts\install.ps1 reads from an installed APK with unzip, without starting it (Get-InstalledBuildTraits).
+        val traits = tasks.register<CopyAssetsTask>("${variant.name}TraitsAsset") {
+            files.from(layout.projectDirectory.file("traits.txt"))
+            folder.set("build")
+        }
+        variant.sources.assets?.addGeneratedSourceDirectory(traits, CopyAssetsTask::outputDirectory)
         // ScreenManifestTest reads the variant's merged manifest (design 12.2 of sub-project 7).
         val mergedManifest = objects.newInstance<MergedManifestArgument>()
         mergedManifest.manifest.set(variant.artifacts.get(SingleArtifact.MERGED_MANIFEST))

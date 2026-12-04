@@ -6,7 +6,8 @@
 // It understands 'adb -s <serial> get-state', 'adb -s <serial> install -r <apk>', 'adb -s <serial> shell getprop
 // <property>' for the properties that Assert-TestDevice reads, and 'adb -s <serial> shell "<command>"' for the settings
 // commands, the 'cmd statusbar set-tiles', the package commands ('pm list packages', 'pm path', 'dumpsys package', 'pm uninstall',
-// 'pm grant', 'pm revoke' and 'am force-stop'), 'unzip -p' of an installed APK, 'sync' and 'dumpsys account' that the helpers send, also inside the check
+// 'pm grant', 'pm revoke' and 'am force-stop'), 'unzip -p' of an installed APK, 'sync', 'dumpsys account', 'pidof dev.kestrel ||
+// true', and the 'content call' and other 'am' commands that start Kestrel's process, that the helpers send, also inside the check
 // of Format-TestDeviceCommand. It keeps the device's state in the JSON file whose path is in the environment variable
 // KESTREL_FAKE_ADB:
 //   avd         the device's ro.boot.qemu.avd_name, empty for a phone
@@ -35,6 +36,14 @@
 //               show the state.
 //   failures    how many of the next settings commands fail, as a busy device fails them: 'Bad arguments' and no marker
 //   installFails  whether 'adb install' fails, as on a full device
+//   installs    the files of the APK that 'adb install' puts in place of each package's, by package, as in 'apks'
+//   unreadableApks  the packages whose APK the device's unzip cannot open
+//   pids        the answers of 'pidof dev.kestrel' in turn, each a process id or empty for none; the last one stays
+//   settingsRows  Kestrel's settings rows by name, each as a text that stands for its stored bytes
+//   damagedRows the rows of settingsRows that fail their check. A 'content call' or an 'am' command other than
+//               'am force-stop' starts Kestrel's process; when its APK has no build/traits.txt that names
+//               strict-legacy-reads, the start reads the old routines with repairs, as a plan 8E build does, and deletes
+//               every damaged row (plan 8F)
 //   calls       every settings command that it received and did not refuse, in order, without the check, and each
 //               install as 'install -r <apk>'
 //   refused     every settings command that the check kept from running, in order
@@ -67,6 +76,11 @@ public static class FakeAdb {
     private static bool keepsTiles;
     private static int failures;
     private static bool installFails;
+    private static JsonObject installs;
+    private static List<string> unreadableApks;
+    private static List<string> pids;
+    private static JsonObject settingsRows;
+    private static List<string> damagedRows;
     private static List<string> calls;
     private static List<string> refused;
 
@@ -124,6 +138,11 @@ public static class FakeAdb {
         keepsTiles = FakeJson.Truthy(state["keepsTiles"]);
         failures = FakeJson.Number(state["failures"]);
         installFails = FakeJson.Truthy(state["installFails"]);
+        installs = state["installs"] as JsonObject ?? new JsonObject();
+        unreadableApks = FakeJson.Texts(state["unreadableApks"], true);
+        pids = FakeJson.Texts(state["pids"], false);
+        settingsRows = state["settingsRows"] as JsonObject ?? new JsonObject();
+        damagedRows = FakeJson.Texts(state["damagedRows"], true);
         calls = FakeJson.Texts(state["calls"], false);
         refused = FakeJson.Texts(state["refused"], false);
 
@@ -136,6 +155,8 @@ public static class FakeAdb {
                 Console.Error.WriteLine("adb: failed to install " + args[4] + ": Failure [INSTALL_FAILED_INSUFFICIENT_STORAGE]");
                 return 1;
             }
+            // The install puts its APK in place of the package's.
+            foreach (string package in installs.Names) apks[package] = installs[package];
             SaveState();
             Console.Out.WriteLine("Performing Streamed Install");
             Console.Out.WriteLine("Success");
@@ -215,7 +236,7 @@ public static class FakeAdb {
             // cannot open.
             string path = match.Groups[1].Value;
             string package = packages.Names.FirstOrDefault(p => ApkPath(p) == path);
-            if (package == null) return Fail("unzip: couldn't open " + path + ": I/O error", 1);
+            if (package == null || unreadableApks.Contains(package)) return Fail("unzip: couldn't open " + path + ": I/O error", 1);
             JsonObject files = apks[package] as JsonObject;
             if (files != null && files.Contains(match.Groups[2].Value)) partial = FakeJson.Text(files[match.Groups[2].Value]);
         } else if ((match = Matches(deviceCommand, @"^dumpsys package (\S+)$")).Success) {
@@ -253,6 +274,16 @@ public static class FakeAdb {
             // It writes nothing that the fake keeps, and prints nothing, as on the device.
         } else if (Matches(deviceCommand, @"^am force-stop \S+$").Success) {
             // It changes nothing that the fake keeps.
+        } else if (Same(deviceCommand, "pidof dev.kestrel || true")) {
+            string pid = pids.Count > 0 ? pids[0] : "";
+            if (pids.Count > 1) pids.RemoveAt(0);
+            if (pid.Length > 0) lines.Add(pid);
+        } else if (Matches(deviceCommand, @"^(content call|am) ").Success) {
+            // Kestrel's process starts; a build without strict reads of the old routines deletes the damaged rows.
+            if (!StrictLegacyReads()) {
+                foreach (string name in damagedRows) settingsRows.Remove(name);
+                damagedRows = new List<string>();
+            }
         } else if (Same(deviceCommand, "dumpsys account")) {
             lines.Add("Accounts: " + accounts);
             for (int number = 1; number <= accounts; number++) lines.Add("  Account {name=account" + number + "@example.com, type=com.google}");
@@ -290,6 +321,13 @@ public static class FakeAdb {
             Console.Out.WriteLine("kestrel-end");
         }
         return 0;
+    }
+
+    // Whether Kestrel's installed APK says, in its build/traits.txt, that it reads the old routines only strictly.
+    private static bool StrictLegacyReads() {
+        JsonObject files = apks["dev.kestrel"] as JsonObject;
+        if (files == null || !files.Contains("assets/build/traits.txt")) return false;
+        return FakeJson.Text(files["assets/build/traits.txt"]).Split('\n').Any(line => line.Trim() == "strict-legacy-reads");
     }
 
     // The path of a package's APK, as 'pm path' names it.
@@ -337,6 +375,11 @@ public static class FakeAdb {
         state["keepsTiles"] = keepsTiles;
         state["failures"] = failures;
         state["installFails"] = installFails;
+        state["installs"] = installs;
+        state["unreadableApks"] = unreadableApks;
+        state["pids"] = pids;
+        state["settingsRows"] = settingsRows;
+        state["damagedRows"] = damagedRows;
         state["calls"] = calls;
         state["refused"] = refused;
         File.WriteAllText(statePath, FakeJson.Write(state));

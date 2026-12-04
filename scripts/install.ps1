@@ -12,6 +12,13 @@
 # -InstalledDatabaseVersion.
 # On kestrel-api37 it refuses, before it builds anything, while the installed Kestrel answers that the owner has a folder or
 # that his folder setting cannot be read; when that Kestrel cannot tell, it warns and installs (Assert-InstallOwnerFolder).
+# On kestrel-api37 it first reads, from the installed APK's assets and without starting it, whether that build reads the
+# owner's old routines strictly (Get-InstalledBuildTraits; plan 8F). Over a build that reads them with repairs, whose
+# every start can delete a damaged row of his, it starts nothing of it: it makes no content call and no 'am' command
+# before the install, skips the folder check with its reason, refuses to install when Kestrel's process changed between
+# the build's start and the install, and runs the folder check, provider-standin and owner-check against the new build
+# right after the install, with exit code 1 when one fails (Start-InstallHandover, Complete-InstallHandover). It refuses
+# before anything when the installed APK cannot be read.
 # Installing with adb avoids Android's restricted-settings block for accessibility services.
 # -TestApp builds and installs the fixture app dev.kestrel.testapp instead, which the A71 sessions' automatic checks use
 # (plan 4D); the session that installs it also uninstalls it.
@@ -34,8 +41,11 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\lib\DeviceGuard.ps1"
 Use-KestrelToolchain
 Assert-TestDevice -Serial $Serial -AllowDailyPhone:$AllowDailyPhone
-# Plan 8D: on kestrel-api37, no install while the owner has a folder there (Assert-InstallOwnerFolder says the exact rule).
-Assert-InstallOwnerFolder -Serial $Serial
+# Plan 8F: over a build that reads the owner's old routines with repairs, nothing may start it (Start-InstallHandover).
+$handover = Start-InstallHandover -Serial $Serial -TestApp:$TestApp -Release:$Release
+# Plan 8D: on kestrel-api37, no install while the owner has a folder there (Assert-InstallOwnerFolder says the exact rule);
+# in a handover the check runs against the new build after the install.
+if (-not $handover) { Assert-InstallOwnerFolder -Serial $Serial }
 $root = Get-RepositoryRoot
 if ($TestApp) {
     if ($null -ne $InstalledDatabaseVersion) { throw '-InstalledDatabaseVersion is for an install of Kestrel, not of the fixture app.' }
@@ -61,4 +71,5 @@ if ($Release) {
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     $apk = Join-Path $root 'app\build\outputs\apk\debug\app-debug.apk'
 }
+if ($handover) { exit (Complete-InstallHandover -Serial $Serial -Path $apk -Handover $handover -StatedInstalledVersion $InstalledDatabaseVersion) }
 exit (Install-KestrelApk -Serial $Serial -Path $apk -StatedInstalledVersion $InstalledDatabaseVersion)

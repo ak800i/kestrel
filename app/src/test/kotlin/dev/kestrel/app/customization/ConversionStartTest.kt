@@ -1,5 +1,8 @@
 package dev.kestrel.app.customization
 
+import dev.kestrel.customization.conversion.ConversionCounts
+import dev.kestrel.customization.conversion.ConversionDomain
+import dev.kestrel.customization.conversion.ConvertedDomain
 import dev.kestrel.customization.conversion.LegacyFact
 import dev.kestrel.customization.conversion.LegacyFactKind
 import dev.kestrel.customization.conversion.LegacyRouteNote
@@ -47,10 +50,10 @@ class ConversionStartTest {
     @Test
     fun anUnreadableDomainIsNotedAndItsKeyStays() = runTest {
         rows.legacyFacts = listOf(LegacyFact("a", "b"))
-        rows.legacyUnreadable = setOf("facts")
+        rows.legacyUnreadable = setOf(MemoryRows.Key.FACTS)
 
-        assertEquals(listOf("facts"), start.run().unreadable)
-        assertEquals(ConversionStart.unreadable("facts"), notes.single { it.kind == ActivityKind.ERROR }.text)
+        assertEquals(listOf(ConversionDomain.FACTS), start.run().unreadable)
+        assertEquals(ConversionStart.unreadable(ConversionDomain.FACTS), notes.single { it.kind == ActivityKind.ERROR }.text)
         assertEquals(listOf(LegacyFact("a", "b")), rows.legacyFacts)
     }
 
@@ -67,7 +70,7 @@ class ConversionStartTest {
         assertEquals(
             listOf(
                 ActivityEvent(ActivityKind.NOTE, "Kestrel moved its memory into its store of customizations: 1 fact."),
-                ActivityEvent(ActivityKind.ERROR, ConversionStart.failed("route-notes")),
+                ActivityEvent(ActivityKind.ERROR, ConversionStart.failed(ConversionDomain.ROUTE_NOTES)),
             ),
             notes,
         )
@@ -83,12 +86,35 @@ class ConversionStartTest {
 
         assertEquals(emptyList<Any>(), start.run().converted)
         assertEquals(listOf("Converting the memory", "Converting the memory"), failures)
-        assertEquals(listOf(ConversionStart.failed("facts"), ConversionStart.failed("route-notes")), notes.map { it.text })
+        assertEquals(listOf(ConversionStart.failed(ConversionDomain.FACTS), ConversionStart.failed(ConversionDomain.ROUTE_NOTES)), notes.map { it.text })
         assertEquals(listOf(LegacyFact("a", "b")), rows.legacyFacts)
 
         rows.interrupt = null
         // The next start converts both domains, the second with nothing in it.
         assertEquals(2, start.run().converted.size)
         assertNull(rows.legacyFacts)
+    }
+
+    // Plan 8F: each domain's failure and unreadable key are noted in the owner's words for that domain, and a conversion
+    // that moved routines names them by their count; the signatures' counts are no words of his.
+    @Test
+    fun eachDomainHasItsOwnSentencesAndMovedRoutinesAreCounted() {
+        val saved = mapOf(
+            ConversionDomain.FACTS to "the facts and aliases saved before 1.2.0",
+            ConversionDomain.ROUTE_NOTES to "the route notes saved before 1.2.0",
+            ConversionDomain.ROUTINES to "the routines saved before 1.2.0",
+        )
+        for ((domain, words) in saved) {
+            assertEquals("Kestrel could not move $words into its store of customizations. It keeps them and tries again at its next start.", ConversionStart.failed(domain))
+            assertEquals("Kestrel could not read $words. It keeps them and tries again at its next start.", ConversionStart.unreadable(domain))
+        }
+        val routines = { n: Int -> ConvertedDomain(ConversionDomain.ROUTINES.wire, mapOf(ConversionCounts.ROUTINES to n, ConversionCounts.SIGNATURES to 7)) }
+
+        assertEquals(
+            "Kestrel moved its memory into its store of customizations: 1 fact, 3 routines.",
+            ConversionStart.sentence(listOf(ConvertedDomain(ConversionDomain.FACTS.wire, mapOf(ConversionCounts.FACTS to 1)), routines(3))),
+        )
+        assertEquals("Kestrel moved its memory into its store of customizations: 1 routine.", ConversionStart.sentence(listOf(routines(1))))
+        assertNull(ConversionStart.sentence(listOf(routines(0))))
     }
 }

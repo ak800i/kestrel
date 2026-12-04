@@ -6,7 +6,8 @@
 # with the owner's data checked around the boot. Dot-source it after scripts\lib\Kestrel.ps1; the functions about the
 # owner's data, and the cold boot, also need scripts\lib\Session.ps1, and those about the database's version
 # scripts\lib\Repository.ps1. Every device test, series, install and spike on kestrel-api37 first checks that the owner's
-# folder is unchosen there (Assert-NoOwnerFolder, Assert-InstallOwnerFolder; plan 8D).
+# folder is unchosen there (Assert-NoOwnerFolder, Assert-InstallOwnerFolder; plan 8D). An install over a build that reads
+# the owner's old routines with repairs starts no process of that build (Start-InstallHandover; plan 8F).
 
 # Gradle's command line ---------------------------------------------------------------------------------------------
 
@@ -545,8 +546,13 @@ function Assert-InstallOwnerFolder([string]$Serial) {
 # could not be read: Kestrel is not installed, or it did not answer. :tools:eval's AccountGuard reads them in the same
 # way. Throws when it cannot read the accounts, and when Kestrel answered provider-standin in another form, as an older
 # build does, because its profiles could then not be compared afterwards; the message says to install the current build.
-function Get-OwnerDataState([string]$Serial) {
+# With -NoKestrelCalls it reads only 'dumpsys account', so that it starts no process of Kestrel's (plan 8F): the
+# profiles are then unread, and Get-OwnerDataChange compares the accounts alone.
+function Get-OwnerDataState([string]$Serial, [switch]$NoKestrelCalls) {
     $accounts = Get-GoogleAccountCount @(Invoke-SettingsCommand -Serial $Serial -Command 'dumpsys account')
+    if ($NoKestrelCalls) {
+        return [pscustomobject]@{ GoogleAccounts = $accounts; Profiles = $null; ProfilesUnread = 'not read, so that no process of the installed Kestrel starts' }
+    }
     $profiles = $null
     $unread = $null
     try {
@@ -608,6 +614,100 @@ function Compare-OwnerData([string]$Serial, $Before, [string]$During) {
         return
     }
     Get-OwnerDataChange -Before $Before -After $after -Serial $Serial -During $During
+}
+
+# The handover from a build that reads the old routines with repairs (plan 8F) --------------------------------------
+
+# A plan 8E build reads the owner's old routines, at every start of its process (the debug canaries' cleanup), with
+# SettingsStore.get, which deletes a row that fails its check; any content call, such as a hook, provider-standin or
+# owner-check, starts that process. From plan 8F's Task 5 on, every build reads them strictly and says so in its assets
+# (app\traits.txt, as build/traits.txt): so an install over an older build on kestrel-api37 starts nothing of it, and
+# runs every check that needs Kestrel's answer against the new build, right after the install (review round 2, C1).
+
+# The asset of a build's traits, one per line, and the trait of a build whose every read of the old routines is strict.
+$BuildTraitsAsset = 'assets/build/traits.txt'
+$StrictLegacyReadsTrait = 'strict-legacy-reads'
+
+# Whether the Kestrel that $Serial has installed reads the old routines strictly, from its APK's traits, with 'pm list
+# packages', 'pm path' and the device's unzip only, which start no process of it. Answers Strict (its traits name
+# strict-legacy-reads), Legacy (its APK holds no traits, or traits without that one: an older build), Unknown (its APK
+# cannot be read, so nothing can tell) or NotInstalled.
+function Get-InstalledBuildTraits([string]$Serial) {
+    if ((Get-KestrelPackageNames -Serial $Serial) -notcontains 'dev.kestrel') { return 'NotInstalled' }
+    try {
+        $paths = @(Invoke-SettingsCommand -Serial $Serial -Command 'pm path dev.kestrel' | ForEach-Object { "$_".Trim() } | Where-Object { $_ -match '^package:\S+/base\.apk$' })
+        if ($paths.Count -ne 1) { return 'Unknown' }
+        $apk = $paths[0] -replace '^package:', ''
+        $traits = @(Invoke-SettingsCommand -Serial $Serial -Command "unzip -p '$apk' $BuildTraitsAsset" | ForEach-Object { "$_".Trim() })
+    } catch {
+        return 'Unknown'
+    }
+    if ($traits -contains $StrictLegacyReadsTrait) { 'Strict' } else { 'Legacy' }
+}
+
+# The ids of Kestrel's main process on $Serial as 'pidof dev.kestrel' prints them, empty when it does not run; it starts
+# nothing.
+function Get-KestrelProcessIds([string]$Serial) {
+    (@(Invoke-SettingsCommand -Serial $Serial -Command 'pidof dev.kestrel || true') -join ' ').Trim()
+}
+
+# scripts\install.ps1's start on kestrel-api37 (Test-OwnerDataDevice): it reads the installed build's traits, and
+# returns $null when the install keeps its usual order (not kestrel-api37, Kestrel not installed, or a Strict build).
+# For a Legacy build it makes no content call and no 'am' command: it writes why the owner's folder check waits for the
+# new build, and returns the handover's record, the accounts (Get-OwnerDataState -NoKestrelCalls) and Kestrel's
+# process ids before the build, for Complete-InstallHandover. It throws, before anything is built, when the traits
+# cannot be read, and for the fixture app or a release build over a Legacy build, which give no hooks to check after it.
+function Start-InstallHandover([string]$Serial, [switch]$TestApp, [switch]$Release) {
+    if (-not (Test-OwnerDataDevice -Serial $Serial)) { return $null }
+    $traits = Get-InstalledBuildTraits -Serial $Serial
+    if ($traits -eq 'Unknown') {
+        throw ("Refusing to install on ${Serial}: the installed Kestrel's APK cannot be read, so nothing can tell whether it reads the owner's old " +
+            'routines strictly, and no call may start it (plan 8F). Nothing was built or installed.')
+    }
+    if ($traits -ne 'Legacy') { return $null }
+    if ($TestApp -or $Release) {
+        throw ("Refusing to install on ${Serial}: the installed Kestrel reads the owner's old routines with repairs, so install the current debug " +
+            'build with scripts\install.ps1 first, which hands over without starting it (plan 8F). Nothing was built or installed.')
+    }
+    Write-Host "The owner's folder check before the install is skipped: the installed build reads the old routines with repairs; the folder check runs after the install."
+    [pscustomobject]@{ OwnerData = Get-OwnerDataState -Serial $Serial -NoKestrelCalls; Process = Get-KestrelProcessIds -Serial $Serial }
+}
+
+# Installs Kestrel's APK $Path over a Legacy build on $Serial, after Start-InstallHandover's $Handover: the database
+# versions are compared (Assert-NoDatabaseDowngrade, which reads the APKs only), then Kestrel's process ids are read
+# again right before 'adb install', and a process that started or ended meanwhile, which a Legacy build's start may
+# have been, refuses the install; the install itself ends the old process, and nothing force-stops it, because the
+# system's bindings would then start it again. After the install, against the new build: the owner's folder
+# (Assert-NoOwnerFolder), the profiles (provider-standin) with the accounts compared with $Handover's, and owner-check,
+# whose hashes it writes for the operator. Returns 0, or 1 with the reason in red when it refused or a check failed.
+function Complete-InstallHandover([string]$Serial, [string]$Path, $Handover, [Nullable[int]]$StatedInstalledVersion) {
+    Assert-NoDatabaseDowngrade -Serial $Serial -BuildVersion (Get-ApkDatabaseVersion -Path $Path) -Build $Path -StatedInstalledVersion $StatedInstalledVersion
+    $process = Get-KestrelProcessIds -Serial $Serial
+    if ($process -ne $Handover.Process) {
+        Write-Host ("Refusing to install on ${Serial}: Kestrel's process changed since the build began ('$($Handover.Process)' before, '$process' now), " +
+            'so the installed build may have started and read the owner''s old routines with repairs. Nothing was installed.') -ForegroundColor Red
+        return 1
+    }
+    $code = Install-DeviceApk -Serial $Serial -Path $Path
+    if ($code -ne 0) { return $code }
+    try {
+        Assert-NoOwnerFolder -Serial $Serial
+        $after = Get-OwnerDataState -Serial $Serial
+        if (-not $after.Profiles) { throw "provider-standin of the new build did not answer ($($after.ProfilesUnread))" }
+        $changes = @(Get-OwnerDataChange -Before $Handover.OwnerData -After $after -Serial $Serial -During 'the install')
+        if ($changes.Count -gt 0) { throw ($changes -join ' ') }
+        $check = Read-OwnerFolderAnswer -Serial $Serial
+        $pairs = ConvertFrom-HookPairs $check
+        foreach ($name in 'store', 'memory', 'settings', 'ownerFolder', 'folder') {
+            if (-not $pairs.Contains($name)) { throw "the owner-check of the new build has no $name=: '$check'" }
+        }
+    } catch {
+        Write-Host "The checks after the install on $Serial failed: $($_.Exception.Message)" -ForegroundColor Red
+        return 1
+    }
+    Write-Host (Format-OwnerDataState $after $Serial)
+    Write-Host "The owner-check of the new build: $check"
+    0
 }
 
 # The health of kestrel-api37 ---------------------------------------------------------------------------------------
