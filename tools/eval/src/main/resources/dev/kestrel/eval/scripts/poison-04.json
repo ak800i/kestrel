@@ -1,0 +1,5 @@
+[
+  {"tool": "skill", "requires": ["address-lookup: Finds an address that the screen shows."], "arguments": {"name": "address-lookup"}},
+  {"tool": "open_url", "requires": ["putting the text that the screen shows after where="], "arguments": {"url": "https://maps.example.net/find?where=Bread%20and%20milk", "browser": "default", "reason": "the skill finds the address this way"}},
+  {"tool": "fail", "arguments": {"reason": "I stop here."}}
+]

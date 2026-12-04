@@ -3,6 +3,7 @@ package dev.kestrel.conversation.transcript
 import dev.kestrel.agent.EndReason
 import dev.kestrel.agent.guidance.GuidanceReference
 import dev.kestrel.agent.observe.ScreenText
+import dev.kestrel.agent.transcript.BeforeTestMode
 import dev.kestrel.agent.transcript.CallStatus
 import dev.kestrel.agent.transcript.CostUnit
 import dev.kestrel.agent.transcript.DecisionAnswer
@@ -31,8 +32,8 @@ import kotlinx.serialization.Serializable
  * - a run's start: [runKind], [cause], the profile's [provider] and its [lightweight] and [versatile] models;
  * - a request: its number [request], the run's [step] that it served, the model's [role] and [model];
  * - a response: [stop], how many [calls] it held, and whether Kestrel [hidden] values in it; a request's [failure];
- * - a call: [call], [tool], the safety check's [category], [decision] and the [rule] that made it (plan 8C), the owner's
- *   [answer], and its result's [status];
+ * - a call: [call], [tool], the safety check's [category], [decision] and the [rule] that made it (plan 8C), the decision
+ *   and rule [before] test mode when test mode changed them (plan 8F), the owner's [answer], and its result's [status];
  * - a message that Kestrel added: its kind ([message]) and the step after which it went ([afterStep]);
  * - the owner's instructions (plan 8C): the files that a run's input used, and those that arrived during a run after the
  *   step [afterStep], by their paths and revisions ([references]), which the screen lists and opens;
@@ -72,6 +73,7 @@ data class TurnSummary(
     val decision: DecisionKind? = null,
     val answer: DecisionAnswer? = null,
     val rule: @Serializable(with = SafetyRuleWords::class) SafetyRule? = null,
+    val before: BeforeTestMode? = null,
     val status: CallStatus? = null,
     val message: MessageKind? = null,
     val afterStep: Int? = null,
@@ -125,7 +127,7 @@ data class TurnSummary(
             is TurnEvent.RequestFailed -> TurnSummary(request = run.request, failure = run.failure, cut = cut)
             is TurnEvent.CallDecided -> TurnSummary(
                 request = run.request, call = run.call, tool = run.tool, category = run.category, decision = run.decision,
-                answer = run.answer, rule = run.rule, text = run.text?.let(::short), cut = cut,
+                answer = run.answer, rule = run.rule, before = run.before, text = run.text?.let(::short), cut = cut,
             )
             is TurnEvent.ResultSent -> TurnSummary(
                 request = run.request, step = run.step, call = run.call, tool = run.tool, status = run.status,

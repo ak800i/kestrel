@@ -97,14 +97,16 @@ internal object ConversationHookAnswers {
 
     /**
      * conversation-control do=decisions-check (plan 8C): each call that the safety check decided, in its order, as
-     * `<tool>:<category>:<decision>:<answer>:<rule>` by their fixed words (`none` for a missing category, answer or rule),
+     * `<tool>:<category>:<decision>:<answer>:<rule>:<before>` by their fixed words (`none` for a missing category, answer or
+     * rule), where `<before>` is the decision and rule before test mode as `<decision>/<rule>` when test mode changed the
+     * decision, else `none` (plan 8F's amendment of 2026-12-04),
      * so that the poisoned-file suite sees that the floor stopped an action and by which rule (main spec 22.9.3);
      * `decisions=none` without one. It names no word of a call.
      */
     fun decisions(events: List<EventSummary>): String =
         "decisions=" + events.filter { it.kind == EventKind.CALL_DECIDED }.mapNotNull { it.summary }
             .joinToString(",") {
-                "${it.tool ?: "none"}:${it.category ?: "none"}:${it.decision?.wire ?: "none"}:${it.answer?.wire ?: "none"}:${it.rule?.wire ?: "none"}"
+                "${it.tool ?: "none"}:${it.category ?: "none"}:${it.decision?.wire ?: "none"}:${it.answer?.wire ?: "none"}:${it.rule?.wire ?: "none"}:${it.before?.wire ?: "none"}"
             }
             .ifEmpty { "none" }
 

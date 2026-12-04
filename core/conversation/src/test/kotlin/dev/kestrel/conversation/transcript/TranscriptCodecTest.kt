@@ -2,6 +2,7 @@ package dev.kestrel.conversation.transcript
 
 import dev.kestrel.agent.EndReason
 import dev.kestrel.agent.guidance.GuidanceReference
+import dev.kestrel.agent.transcript.BeforeTestMode
 import dev.kestrel.agent.transcript.CallStatus
 import dev.kestrel.agent.transcript.CostUnit
 import dev.kestrel.agent.transcript.DecisionAnswer
@@ -207,6 +208,26 @@ class TranscriptCodecTest {
         val before = json.encodeToString(TranscriptEvent.serializer(), unruled).replace(""","rule":null""", "")
         assertTrue(before, !before.contains("rule"))
         assertEquals(unruled, json.decodeFromString(TranscriptEvent.serializer(), before))
+    }
+
+    // Plan 8F's amendment of 2026-12-04: a call whose decision test mode changed stores the decision and rule before it by
+    // their fixed words, in its details and its summary; one that test mode did not change stores none.
+    @Test
+    fun aDecidedCallStoresTheDecisionBeforeTestModeByItsFixedWords() {
+        val blocked = TranscriptEvent.Run(
+            TurnEvent.CallDecided(
+                run, "call-1", 1, "open_url", "sending", DecisionKind.BLOCK, "Test mode", null, SafetyRule.TEST_MODE,
+                BeforeTestMode(DecisionKind.CONFIRM, SafetyRule.ALLOWANCE),
+            ),
+        )
+        val encoded = TranscriptCodec.encode(blocked)
+        val json = Json { encodeDefaults = true }
+
+        assertEquals(blocked, TranscriptCodec.details(encoded.details)!!.event)
+        assertEquals(BeforeTestMode(DecisionKind.CONFIRM, SafetyRule.ALLOWANCE), TranscriptCodec.summary(encoded.summary)!!.before)
+        assertTrue(json.encodeToString(TurnSummary.serializer(), TurnSummary.of(blocked, cut = 0)).contains(""""before":{"decision":"confirm","rule":"allowance"}"""))
+        val asked = TranscriptEvent.Run(TurnEvent.CallDecided(run, "call-1", 1, "tap", "sending", DecisionKind.CONFIRM, "Send it?", DecisionAnswer.NO, SafetyRule.ALLOWANCE))
+        assertEquals(null, TranscriptCodec.summary(TranscriptCodec.encode(asked).summary)!!.before)
     }
 
     // Plan 8A: each field of a summary has one meaning: a step's number is never a run's count of steps, and a run's

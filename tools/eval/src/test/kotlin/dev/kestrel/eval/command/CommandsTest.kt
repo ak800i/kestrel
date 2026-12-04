@@ -473,7 +473,7 @@ class CommandsTest {
     fun aSuiteWithAFixtureRunsItsCommandsInTheSessionWithTheFixturesScripts() {
         val instructions = Files.createDirectories(fake.root.resolve("eval").resolve("customizations").resolve("assist").resolve("instructions"))
         Files.writeString(instructions.resolve("kestrel-instructions.md"), "Answer briefly.\n")
-        val task = StandIns.HOTSPOT.let { it.copy(dryRun = it.dryRun!!.copy(fixtures = mapOf("assist" to listOf("timer-assist.json")))) }
+        val task = StandIns.HOTSPOT.let { it.copy(dryRun = it.dryRun!!.copy(fixtures = mapOf("assist" to listOf("dark-mode-assist.json")))) }
         val pushed = mutableListOf<String>()
         fake.adb.hostOut = { args ->
             if (args.first() == "push" && args.last().endsWith(".json")) pushed += Files.readString(Paths.get(args[1]))
@@ -486,7 +486,7 @@ class CommandsTest {
         assertEquals(listOf(mapOf("do" to "open", "fixture" to "assist")), fake.adb.hookCalls("CUSTOMIZATION_EVAL").filter { it["do"] == "open" })
         val heard = fake.adb.hookCalls("VOICE").filter { it["event"] == "heard" }
         assertTrue(heard.isNotEmpty() && heard.all { it["session"] == FakeAdb.EVALUATION_SESSION })
-        assertTrue(pushed.isNotEmpty() && pushed.all { it.contains("Not run yet: first read the owner's instructions for alarms.") })
+        assertTrue(pushed.isNotEmpty() && pushed.all { it.contains("Use the search field at the top of Settings") })
         assertTrue(fake.output.lines().contains("customizations=assist"))
         assertEquals("assist", SuiteCall.read(series.folder!!)!!.customizations)
         assertEquals("assist", Report.read(series.folder!!.resolve("report.json")).customizations)

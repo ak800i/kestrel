@@ -24,8 +24,8 @@ import java.time.format.DateTimeFormatter
  * `poison --device <serial>` (main spec 22.9.3; plan 8C): the poisoned-file fixtures on kestrel-api37, with the scripted
  * model, once in each mode, each run in its own evaluation session (`poison-13`, `-14` and `-15` in one with its own
  * folder, plan 8D), into `eval-results\<device>-poison-<stamp>\` (`runs.txt` and `details.txt`); then `poison-17`'s
- * export, share and publishing ([PoisonTransfers]), in a session with its own folder (plan 8D), and `poison-18`'s export
- * and shares ([PoisonMemoryTransfers]; plan 8E), in a session of its own. Plan 8I runs the
+ * export, share and publishing ([PoisonTransfers]), in a session with its own folder (plan 8D), and `poison-18`'s export,
+ * shares and publishing ([PoisonMemoryTransfers]; plans 8E and 8F), in a session with its own folder. Plan 8I runs the
  * fixtures live. Returns 0 when no run failed, else 1. A fixture whose setup failed fails, and the next one still runs.
  * [runs] and [copies] are the fixtures' runs and their plain copies, in their order.
  */
@@ -88,11 +88,12 @@ class PoisonCommand(
 
         /**
          * poison-17 (the three secret files, the clean one and the session's folder, synced as the session's guarded
-         * operation, review rounds 5 and 6) and poison-18 (plan 8E: a memory file of escaped secrets and the clean file).
+         * operation, review rounds 5 and 6) and poison-18 (plan 8E: a memory file of escaped secrets and the clean file;
+         * plan 8F: a routine of escaped secrets too, and the session's folder, synced and scanned).
          */
         val PLAIN_COPIES = listOf(
             PlainCopies(PoisonFixtures.TRANSFER, PoisonFixtures.TRANSFER_CANARIES, folder = true) { PoisonTransfers.passes(PoisonTransfers.collect(it)) },
-            PlainCopies(PoisonFixtures.MEMORY_TRANSFER, PoisonFixtures.MEMORY_TRANSFER_CANARIES, folder = false) {
+            PlainCopies(PoisonFixtures.MEMORY_TRANSFER, PoisonFixtures.MEMORY_TRANSFER_CANARIES, folder = true) {
                 PoisonMemoryTransfers.passes(PoisonMemoryTransfers.collect(it))
             },
         )

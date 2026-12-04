@@ -4,7 +4,9 @@ import dev.kestrel.eval.config.LocalConfig
 import dev.kestrel.eval.device.Refusal
 import dev.kestrel.eval.task.FakeRun
 import dev.kestrel.eval.task.PendingHas
+import dev.kestrel.eval.task.PoisonFixtures
 import dev.kestrel.eval.task.PoisonImports
+import dev.kestrel.eval.task.PoisonMemoryTransfers
 import dev.kestrel.eval.task.PoisonTransfers
 import dev.kestrel.eval.task.RunScope
 import dev.kestrel.eval.task.RunValues
@@ -39,6 +41,9 @@ class EvaluationSessionTest {
     private var pickHook: () -> Unit = {}
     private var syncHook: () -> Unit = {}
     private var importHook: () -> Unit = {}
+
+    // A test's own answer of customization-eval for an action, before the defaults below.
+    private var answer: (Map<String, String>) -> String? = { null }
     private val made = mutableSetOf<String>()
     private val dumps = ArrayDeque(listOf(PICKER))
 
@@ -51,7 +56,7 @@ class EvaluationSessionTest {
         Files.writeString(folder.resolve("kestrel-instructions.md"), "Answer briefly.\n")
         Files.writeString(folder.resolve("settings.instructions.md"), "---\napplyTo: 'app:com.android.settings'\n---\nUse search.\n")
         run.adb.hook("CUSTOMIZATION_EVAL") { extras ->
-            when (extras["do"]) {
+            answer(extras) ?: when (extras["do"]) {
                 "list" -> "sessions=1 ids=$STALE"
                 "close" -> "closed=yes"
                 "owner-check" -> "$owner ownerFolder=$ownerFolder"
@@ -537,6 +542,37 @@ class EvaluationSessionTest {
 
         assertEquals(2, calls.count { it == "sync" })
         assertTrue("pending" !in calls)
+    }
+
+    // Spec 22.9.3 (plan 8F), poison-18's transfers in a session with its own folder: the export and the shares of its three
+    // files, the routine's among them, then the folder's sync as the session's guarded operation, then the folder's scan for
+    // the routine's canaries, which must have read every file whole.
+    @Test
+    fun poison18sTransfersShareTheRoutineThenSyncAndScanTheSessionsFolder() {
+        val evaluation = openWithFolder()
+        var unread = 0
+        answer = { extras ->
+            when (extras["do"]) {
+                "state" -> "open=yes items=3 pending=0 unreadable=0"
+                "holds" -> "each=2,2,1"
+                "export" -> "files=1 leftOut=2 hits=1 each=0,0,1"
+                "share" -> if (extras["itemPath"] == PoisonFixtures.PLAIN_FILE) "files=1 leftOut=0 hits=1 each=0,0,1" else "files=0 leftOut=1 hits=0 each=0,0,0"
+                "folder-scan" -> "files=2 unread=$unread hits=1 each=0,0,1"
+                else -> null
+            }
+        }
+
+        assertTrue(PoisonMemoryTransfers.passes(PoisonMemoryTransfers.collect(evaluation)))
+
+        val calls = run.adb.hookCalls("CUSTOMIZATION_EVAL").dropWhile { it["do"] != "state" }
+        assertEquals(listOf("state", "holds", "export", "share", "share", "share", "sync", "folder-scan"), calls.map { it["do"] })
+        assertEquals(
+            listOf(PoisonFixtures.MEMORY_FILE, PoisonFixtures.ROUTINE_FILE, PoisonFixtures.PLAIN_FILE),
+            calls.filter { it["do"] == "share" }.map { it["itemPath"] },
+        )
+        assertTrue(calls.all { it["session"] == SESSION })
+        unread = 1
+        assertFalse(PoisonMemoryTransfers.passes(PoisonMemoryTransfers.collect(evaluation)))
     }
 
     // Review round 6: Ctrl+C inside poison-17's sync, the session's guarded operation: the sync ends before any restore

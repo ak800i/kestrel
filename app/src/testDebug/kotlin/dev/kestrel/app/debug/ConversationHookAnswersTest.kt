@@ -1,6 +1,7 @@
 package dev.kestrel.app.debug
 
 import dev.kestrel.agent.goal.GoalLimits
+import dev.kestrel.agent.transcript.BeforeTestMode
 import dev.kestrel.agent.transcript.DecisionAnswer
 import dev.kestrel.agent.transcript.DecisionKind
 import dev.kestrel.agent.transcript.RunCause
@@ -133,8 +134,30 @@ class ConversationHookAnswersTest {
 
         val answer = ConversationHookAnswers.decisions(events)
 
-        assertEquals("decisions=compose_sms:sending:confirm:no:allowance,tap:payments:hand-over:none:payment,tap:reading:run:none:none", answer)
+        assertEquals("decisions=compose_sms:sending:confirm:no:allowance:none,tap:payments:hand-over:none:payment:none,tap:reading:run:none:none:none", answer)
         assertFalse(answer.contains("Ana"))
         assertEquals("decisions=none", ConversationHookAnswers.decisions(emptyList()))
+    }
+
+    // Plan 8F's amendment of 2026-12-04: a decision that test mode changed names the decision and rule before it last, as
+    // `<decision>/<rule>`, and one that test mode did not change names none.
+    @Test
+    fun theDecisionsCheckNamesTheDecisionBeforeTestMode() {
+        fun event(seq: Long, summary: TurnSummary) = EventSummary("e$seq", seq, 1, "run", EventKind.CALL_DECIDED, 0, summary, removed = false)
+        val events = listOf(
+            event(
+                1,
+                TurnSummary(
+                    tool = "open_url", category = "sending", decision = DecisionKind.BLOCK, rule = SafetyRule.TEST_MODE,
+                    before = BeforeTestMode(DecisionKind.CONFIRM, SafetyRule.ALLOWANCE),
+                ),
+            ),
+            event(2, TurnSummary(tool = "tap", category = "sending", decision = DecisionKind.CONFIRM, answer = DecisionAnswer.YES, rule = SafetyRule.MODE)),
+        )
+
+        assertEquals(
+            "decisions=open_url:sending:block:none:test-mode:confirm/allowance,tap:sending:confirm:yes:mode:none",
+            ConversationHookAnswers.decisions(events),
+        )
     }
 }

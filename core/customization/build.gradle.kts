@@ -25,3 +25,10 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
 }
+
+tasks.test {
+    // EvalFixturesTest reads the repository's fixtures of eval/customizations by Kestrel's own formats (plan 8F).
+    val fixtures = rootProject.layout.projectDirectory.dir("eval/customizations")
+    inputs.files(fileTree(fixtures)).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("evalFixtures")
+    systemProperty("kestrel.evalFixtures", fixtures.asFile.absolutePath)
+}

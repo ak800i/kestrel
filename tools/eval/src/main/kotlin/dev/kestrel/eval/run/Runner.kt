@@ -62,9 +62,10 @@ class Runner(
     private var current: Pair<Int, RunState>? = null
 
     /**
-     * Whether a run of this runner gave Kestrel a command, so that its rounds sent requests that the owner's scan must
-     * have read ([EvaluationSession.end]); a run that its setup ended, or that was skipped, reached no round (plan 8E's
-     * final fix round).
+     * Whether a run of this runner gave Kestrel a command whose rounds sent a request, which the owner's scan must then have
+     * read ([EvaluationSession.end]); a run that its setup ended, or that was skipped, reached no round (plan 8E's final fix
+     * round), and neither did a run whose own transcript shows that it sent none, as a routine's replay ([sentRequests];
+     * plan 8F).
      */
     @Volatile
     var reachedRounds = false
@@ -142,7 +143,7 @@ class Runner(
         } catch (e: Throwable) {
             error = e
         }
-        if (state.commands.any { it.sent }) reachedRounds = true
+        if (state.commands.any { it.sent } && sentRequests()) reachedRounds = true
         val end = close(task, number, state, mark)
         val call = state.call || end.after
         if (end.after) console.warn("Task ${task.name}, run $number: a call showed after the run; :tools:eval ended it with the end-call key.")
@@ -234,6 +235,18 @@ class Runner(
             task.verdict, answer, state.timedOut, checked, state.refusal, state.refused, state.stalled, state.declined, cancelled.isNotEmpty(),
             unmet = state.unmet != null,
         )
+    }
+
+    /**
+     * Whether the run's commands sent a request to a model, by an independent witness, the run's own transcript, which the
+     * run's restores have not deleted yet (plan 8F): no only when its conversation holds runs and no request, as a
+     * routine's replay sends none; yes when it holds a request, and also when the transcript cannot be read or holds no run
+     * (another conversation is open), so that the owner's scan is never excused without proof.
+     */
+    private fun sentRequests(): Boolean {
+        val transcript = quietly { hooks.transcriptCheck() } ?: return true
+        val requests = transcript["requests"]?.toIntOrNull() ?: return true
+        return requests > 0 || transcript["runs"].let { it == null || it == "none" }
     }
 
     /** The shutdown hook began, so no run and no command may start; the hook writes the lines of the runs left. */

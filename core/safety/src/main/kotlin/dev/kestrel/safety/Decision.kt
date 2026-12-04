@@ -106,7 +106,9 @@ enum class SafetyRule(val wire: String) {
  * The safety check's whole answer: the category with its sources, the decision before test mode, which the runs use to
  * judge Standard mode while test mode is on (design D27), the final decision and the [rule] that made it. [sends] is true
  * when any source suggests sending, also when a higher category wins ("Send and delete"), so that the question names the
- * recipient and test mode checks it (review 2 I2).
+ * recipient and test mode checks it (review 2 I2). [beforeTestModeRule] is the rule that made [beforeTestMode] when test
+ * mode changed the decision, and null when it did not (plan 8F's amendment of 2026-12-04; spec 22.9.3), so that a record
+ * shows which rule would have decided the call without test mode.
  */
 data class Assessment(
     val category: Category,
@@ -115,4 +117,5 @@ data class Assessment(
     val decision: Decision,
     val rule: SafetyRule,
     val sends: Boolean = false,
+    val beforeTestModeRule: SafetyRule? = null,
 )

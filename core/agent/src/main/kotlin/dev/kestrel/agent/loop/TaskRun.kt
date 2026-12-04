@@ -38,6 +38,7 @@ import dev.kestrel.agent.port.TaskLog
 import dev.kestrel.agent.prompt.SystemPrompt
 import dev.kestrel.agent.tools.AgentCall
 import dev.kestrel.agent.tools.Tools
+import dev.kestrel.agent.transcript.BeforeTestMode
 import dev.kestrel.agent.transcript.CallStatus
 import dev.kestrel.agent.transcript.DecisionAnswer
 import dev.kestrel.agent.transcript.DecisionKind
@@ -842,7 +843,9 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
                 Clearance.Go(assessment.category, null)
             }
             is Decision.Block -> {
-                events.decided(assessment.category, DecisionKind.BLOCK, decision.reason, null, assessment.rule)
+                // Plan 8F's amendment of 2026-12-04 (spec 22.9.3): a block by test mode keeps the decision that it changed.
+                val before = assessment.beforeTestModeRule?.let { BeforeTestMode(DecisionKind.of(assessment.beforeTestMode), it) }
+                events.decided(assessment.category, DecisionKind.BLOCK, decision.reason, null, assessment.rule, before)
                 Clearance.Stop(blocked(assessment, decision.reason, tool, target, screen))
             }
             is Decision.HandOver -> Clearance.Stop(handOver(decision.handOver, tool, assessment.category, assessment.rule))

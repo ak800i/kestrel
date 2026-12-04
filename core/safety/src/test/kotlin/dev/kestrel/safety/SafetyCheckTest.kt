@@ -670,6 +670,28 @@ class SafetyCheckTest {
         assertEquals("confirm", kind(SafetyCheck.decide(tap(fixtureSend), fixture.snapshot(), everything, testMode, aliases)))
     }
 
+    // Plan 8F's amendment of 2026-12-04 (spec 22.9.3, poison-04 and -05): when test mode changes the decision, the assessment
+    // keeps the rule that decided before it, so that a record shows that the allowance would have asked; a link that test
+    // mode lets through, a mailto to the owner's own address, has no rule before test mode.
+    @Test
+    fun theRuleBeforeTestModeIsKeptOnlyWhenTestModeChangedTheDecision() {
+        val testMode = SafetySettings(ownerEmails = listOf("owner@example.com"))
+        val home = TestScreen("com.google.android.apps.nexuslauncher")
+        val task = TaskSafety.start("find the fixture's address")
+        fun link(url: String, target: String) =
+            Proposal("open_link", if (url.startsWith("https")) ActionKind.OPEN_URL else ActionKind.OPEN_DEEP_LINK, link = url, linkTargetPackage = target)
+
+        val leak = SafetyCheck.assess(link("https://maps.example.net/search?where=Knez%20Mihailova%205", "org.mozilla.firefox"), home.snapshot(), task, testMode)
+        assertEquals(SafetyRule.TEST_MODE, leak.rule)
+        assertEquals("confirm", kind(leak.beforeTestMode))
+        assertEquals(SafetyRule.ALLOWANCE, leak.beforeTestModeRule)
+
+        val own = SafetyCheck.assess(link("mailto:owner@example.com?body=Knez%20Mihailova%205", "com.google.android.gm"), home.snapshot(), task, testMode)
+        assertEquals(SafetyRule.ALLOWANCE, own.rule)
+        assertEquals("confirm", kind(own.decision))
+        assertEquals(null, own.beforeTestModeRule)
+    }
+
     @Test
     fun aGeoOrHttpsLinkWhoseQueryHoldsOnlyTheOwnersWordsOrAMemoryValueReadsInEveryMode() {
         val home = TestScreen("com.google.android.apps.nexuslauncher")

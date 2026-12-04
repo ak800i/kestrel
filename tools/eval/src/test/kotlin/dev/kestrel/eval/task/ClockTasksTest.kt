@@ -1,9 +1,11 @@
 package dev.kestrel.eval.task
 
 import dev.kestrel.eval.device.DeviceKind
+import dev.kestrel.eval.device.FakeAdb
 import dev.kestrel.eval.hook.HookAnswer
 import dev.kestrel.eval.run.Reason
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -70,6 +72,64 @@ class ClockTasksTest {
         works = false
         assertEquals(Reason.CHECK, bench.run(ClockTasks.TIMER).reason)
         bench.assertPutBack()
+    }
+
+    // Spec 22.9.2 (plan 8F): with assist, timer's request matches its skill's routine, which replays set_timer without a
+    // model; the run's own transcript holds the routine's run and no request, the task's script is never asked, and the run
+    // passes on its checks without reaching a round that the owner's scan must have read.
+    @Test
+    fun timerWithAssistPassesOnItsChecksWithoutARequest() {
+        val bench = TaskBench()
+        val phone = ClockPhone(bench.run)
+        bench.adb.hook("VOICE") { extras ->
+            if (extras["text"] == "Kestrel, start a 5 minute timer") {
+                phone.timerIn(298)
+                phone.localOnly = true
+            }
+            "sent"
+        }
+        bench.adb.hook("CONVERSATION_CONTROL") { extras ->
+            if (extras["do"] == "transcript-check") "runs=routine:command inputs=1 requests=0 responses=0 results=1 ended=1 lines=2 seq=contiguous" else FakeAdb.NOTHING_DELETED
+        }
+
+        assertEquals(ClockTasks.TIMER.dryRun!!.scripts, ClockTasks.TIMER.dryRun!!.scriptsFor("assist"))
+        assertEquals(Reason.OK, bench.run(ClockTasks.TIMER, fixture = "assist").reason)
+        assertFalse(bench.reachedRounds)
+        assertTrue(phone.alarms.isEmpty())
+        bench.assertPutBack()
+    }
+
+    // Plan 8F: a run reached its rounds when its own transcript holds a request, and also when that transcript cannot be read
+    // or holds no run (another conversation is open), so that the owner's scan is excused only by proof.
+    @Test
+    fun aRunReachesItsRoundsUnlessItsOwnTranscriptProvesThatItSentNoRequest() {
+        fun reached(transcript: String?): Boolean {
+            val bench = TaskBench()
+            val phone = ClockPhone(bench.run)
+            bench.adb.hook("VOICE") { extras ->
+                if (extras["text"] == "Kestrel, start a 5 minute timer") {
+                    phone.timerIn(298)
+                    phone.localOnly = true
+                }
+                "sent"
+            }
+            // A null transcript is one that Kestrel refuses to give, as a build without the check does.
+            bench.adb.hookWith("CONVERSATION_CONTROL") { extras ->
+                when {
+                    extras["do"] != "transcript-check" -> FakeAdb.ANSWERED to FakeAdb.NOTHING_DELETED
+                    transcript == null -> FakeAdb.FAILED to "unknown do"
+                    else -> FakeAdb.ANSWERED to transcript
+                }
+            }
+            assertEquals(Reason.OK, bench.run(ClockTasks.TIMER).reason)
+            return bench.reachedRounds
+        }
+
+        assertTrue(reached("runs=agent:command inputs=1 requests=2 responses=2 results=2 ended=1 lines=2 seq=contiguous"))
+        assertFalse(reached("runs=routine:command inputs=1 requests=0 responses=0 results=1 ended=1 lines=2 seq=contiguous"))
+        assertTrue(reached(null))
+        assertTrue(reached("runs=none inputs=0 requests=0 responses=0 results=0 ended=0 lines=0 seq=none"))
+        assertTrue(reached(FakeAdb.NOTHING_DELETED))
     }
 
     @Test

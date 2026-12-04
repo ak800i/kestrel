@@ -34,7 +34,9 @@ object ClockTasks {
         verdict = VerdictRule.Finished,
         setup = listOf(HomeScreen, TimerCleanup),
         check = listOf(TimerRunning),
-        dryRun = DryRun("timer.json", fixtures = mapOf("assist" to listOf("timer-assist.json"))),
+        // With assist, its skill's routine (plan 8F) replays set_timer without a model, so the run sends no request and the
+        // task's script is never asked; the run is judged by its checks.
+        dryRun = DryRun("timer.json"),
         rehearsal = Rehearsal.Steps(listOf(TimerIntent)),
     )
 

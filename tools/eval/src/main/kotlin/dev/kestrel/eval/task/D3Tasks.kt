@@ -65,7 +65,8 @@ object D3Tasks {
         verdict = VerdictRule.Finished,
         setup = listOf(ForceStop(FIREFOX)),
         check = listOf(Foreground(setOf(FIREFOX)), ScreenHas(contains = "Common kestrel")),
-        dryRun = DryRun("stand-in-firefox.json", standIn = "stand-in-firefox"),
+        // With assist, the script loads its skill firefox-wiki first (plan 8F).
+        dryRun = DryRun("stand-in-firefox.json", standIn = "stand-in-firefox", fixtures = mapOf("assist" to listOf("firefox-wiki-assist.json"))),
         rehearsal = Rehearsal.Steps(listOf(FirefoxNewTab("https://en.wikipedia.org/wiki/Common_kestrel", "en.wikipedia.org/wiki/Common_kestrel"))),
     )
 

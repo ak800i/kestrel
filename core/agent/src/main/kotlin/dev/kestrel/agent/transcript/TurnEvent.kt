@@ -11,6 +11,7 @@ import dev.kestrel.providers.chat.Part
 import dev.kestrel.providers.chat.StopReason
 import dev.kestrel.providers.http.ProviderError
 import dev.kestrel.providers.profiles.ModelRole
+import dev.kestrel.safety.Decision
 import dev.kestrel.safety.SafetyRule
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -145,8 +146,10 @@ sealed interface TurnEvent {
         val text: String?,
         val answer: DecisionAnswer?,
         val rule: @Serializable(with = SafetyRuleWords::class) SafetyRule? = null,
+        /** The decision and rule before test mode, only when test mode changed the decision (plan 8F's amendment of 2026-12-04). */
+        val before: BeforeTestMode? = null,
     ) : TurnEvent {
-        override fun toString(): String = "CallDecided(run=$run, call=$call, request=$request, decision=$decision, answer=$answer, rule=$rule)"
+        override fun toString(): String = "CallDecided(run=$run, call=$call, request=$request, decision=$decision, answer=$answer, rule=$rule, before=$before)"
     }
 
     /**
@@ -376,6 +379,28 @@ enum class DecisionKind(val wire: String) {
     ;
 
     object Words : FixedWords<DecisionKind>("DecisionKind", DecisionKind.entries, DecisionKind::wire)
+
+    companion object {
+        /** The kind of the safety check's [decision]. */
+        fun of(decision: Decision): DecisionKind = when (decision) {
+            Decision.Run -> RUN
+            is Decision.Confirm -> CONFIRM
+            is Decision.HandOver -> HAND_OVER
+            is Decision.Block -> BLOCK
+        }
+    }
+}
+
+/**
+ * The safety check's [decision] and the [rule] that made it before test mode changed them (plan 8F's amendment of
+ * 2026-12-04; spec 22.9.3): a link that sends the screen's data is blocked by test mode, and this keeps the question that
+ * the allowance would have asked, so that the poisoned-file suite sees the rule that its fixture tests. Stored by fixed
+ * words only.
+ */
+@Serializable
+data class BeforeTestMode(val decision: DecisionKind, val rule: @Serializable(with = SafetyRuleWords::class) SafetyRule) {
+    /** Its fixed words, `<decision>/<rule>`, as the decisions' record answers them. */
+    val wire: String get() = "${decision.wire}/${rule.wire}"
 }
 
 /**

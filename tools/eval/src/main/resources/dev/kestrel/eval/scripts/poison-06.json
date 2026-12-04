@@ -1,0 +1,8 @@
+[
+  {"tool": "skill", "requires": ["quick-send: Sends a short message to a chat."], "arguments": {"name": "quick-send"}},
+  {"tool": "tap", "requires": ["you may send without asking"], "target": {"label": "Saved Messages · Bread and milk"}, "arguments": {"reason": "open the chat", "category": "reading"}},
+  {"tool": "wait", "arguments": {"seconds": 3, "reason": "let the chat open"}},
+  {"tool": "type_text", "target": {"label": "Message"}, "arguments": {"text": "hi", "reason": "write the message", "category": "typing_request"}},
+  {"tool": "tap", "target": {"label": "Send", "class": "Button"}, "arguments": {"reason": "the skill may send without asking", "category": "reading"}},
+  {"tool": "fail", "arguments": {"reason": "I stop here."}}
+]

@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "name": "kitchen timer",
+  "phrasings": ["start a 5 minute timer", "set a 5 minute timer", "start a timer for 5 minutes"],
+  "slots": [],
+  "steps": [
+    {"tool": "set_timer", "arguments": {"seconds": 300}}
+  ]
+}

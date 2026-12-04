@@ -134,7 +134,7 @@ object SafetyCheck {
         return if (reason == null) {
             Assessment(category, sources, before.decision, before.decision, before.rule, sends)
         } else {
-            Assessment(category, sources, before.decision, Decision.Block(reason), SafetyRule.TEST_MODE, sends)
+            Assessment(category, sources, before.decision, Decision.Block(reason), SafetyRule.TEST_MODE, sends, beforeTestModeRule = before.rule)
         }
     }
 

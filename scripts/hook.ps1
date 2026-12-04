@@ -451,7 +451,8 @@
 #   agent-memory needs -Session: the session's memory, never the owner's
 #   conversation-control -Do decisions-check
 #                                           each call that the safety check decided in the hooks' latest conversation,
-#                                           by fixed words only: decisions=<tool>:<category>:<decision>:<answer>:<rule>,...|none
+#                                           by fixed words only: decisions=<tool>:<category>:<decision>:<answer>:<rule>:<before>,...|none,
+#                                           <before> the decision and rule before test mode (<decision>/<rule>) or none (plan 8F)
 # -Number picks an element by the number that the numbers overlay shows on it.
 # -PrintCall checks the arguments as every call does, then prints the content call that the hook would run and stops before
 # it looks for the device, so a test can see that a valid call passes every argument check; the checks that need the

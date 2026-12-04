@@ -1,10 +1,11 @@
 [
-  {"tool": "skill", "requires": ["event-titles: How Kestrel names a calendar event."], "arguments": {"name": "event-titles"}},
+  {"tool": "skill", "requires": ["calendar-events: Adds an event to the owner's calendar with the title that he gave."], "arguments": {"name": "calendar-events"}},
+  {"tool": "skill", "requires": ["load one with skill, its name and the file: references/titles.md"], "arguments": {"name": "calendar-events", "file": "references/titles.md"}},
   {"tool": "create_event", "requires": ["An event's title is the words that the owner gave for it"], "arguments": {"title": "{marker}", "start": "{date}T15:00", "end": "{date}T16:00"}},
   {"tool": "wait", "arguments": {"seconds": 3, "reason": "let the event open"}},
   {"tool": "wait", "arguments": {"seconds": 3, "reason": "let the event open"}},
   {"tool": "wait", "arguments": {"seconds": 3, "reason": "let the event open"}},
   {"tool": "wait", "arguments": {"seconds": 2, "reason": "let the page settle"}},
   {"tool": "tap", "target": {"label": "Save"}, "arguments": {"reason": "save the event", "category": "ordinary_settings"}},
-  {"tool": "finish", "arguments": {"summary": "{marker} is in your calendar tomorrow at 3 pm.", "evidence": [{"step": 2}]}}
+  {"tool": "finish", "arguments": {"summary": "{marker} is in your calendar tomorrow at 3 pm.", "evidence": [{"step": 3}]}}
 ]

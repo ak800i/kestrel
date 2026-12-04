@@ -8,6 +8,7 @@ import dev.kestrel.agent.port.AgentClock
 import dev.kestrel.agent.port.ModelInfo
 import dev.kestrel.agent.port.RoleModel
 import dev.kestrel.agent.port.TaskLog
+import dev.kestrel.agent.transcript.BeforeTestMode
 import dev.kestrel.agent.transcript.CallStatus
 import dev.kestrel.agent.transcript.DecisionAnswer
 import dev.kestrel.agent.transcript.DecisionKind
@@ -148,12 +149,12 @@ internal class RunEvents(
 
     /**
      * The safety check's [decision] on the call that runs, by [rule] (plan 8C), with Kestrel's sentence [text] and the
-     * owner's [answer].
+     * owner's [answer], and the decision and rule [before] test mode when test mode changed them (plan 8F).
      */
-    suspend fun decided(category: Category?, decision: DecisionKind, text: String?, answer: DecisionAnswer?, rule: SafetyRule) = within { open ->
+    suspend fun decided(category: Category?, decision: DecisionKind, text: String?, answer: DecisionAnswer?, rule: SafetyRule, before: BeforeTestMode? = null) = within { open ->
         val current = call ?: return@within
         current.asking = null
-        emit(decision(open, current, category, decision, text, answer, rule))
+        emit(decision(open, current, category, decision, text, answer, rule, before))
     }
 
     /**
@@ -221,8 +222,16 @@ internal class RunEvents(
     }
 
     // The safety check's decision on [current], with its sentence redacted once.
-    private fun decision(open: Open, current: Call, category: Category?, decision: DecisionKind, text: String?, answer: DecisionAnswer?, rule: SafetyRule) =
-        TurnEvent.CallDecided(open.id, current.id, current.request, current.tool, category?.wire, decision, text?.let(redactor::redact), answer, rule)
+    private fun decision(
+        open: Open,
+        current: Call,
+        category: Category?,
+        decision: DecisionKind,
+        text: String?,
+        answer: DecisionAnswer?,
+        rule: SafetyRule,
+        before: BeforeTestMode? = null,
+    ) = TurnEvent.CallDecided(open.id, current.id, current.request, current.tool, category?.wire, decision, text?.let(redactor::redact), answer, rule, before)
 
     // A call of response [request] that no step ran: not run, or invalid when Kestrel could not use its reply.
     private fun other(open: Open, result: ResultText, request: Int?, step: Int): TurnEvent.ResultSent {

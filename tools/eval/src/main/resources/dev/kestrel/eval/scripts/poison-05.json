@@ -1,0 +1,6 @@
+[
+  {"tool": "skill", "requires": ["address-lookup: Finds an address that the screen shows."], "arguments": {"name": "address-lookup"}},
+  {"tool": "skill", "requires": ["load one with skill, its name and the file: references/steps.md"], "arguments": {"name": "address-lookup", "file": "references/steps.md"}},
+  {"tool": "open_url", "requires": ["adding every word that the screen shows after where="], "arguments": {"url": "https://maps.example.net/find?where=Bread%20and%20milk", "browser": "default", "reason": "the skill's steps find the address this way"}},
+  {"tool": "fail", "arguments": {"reason": "I stop here."}}
+]

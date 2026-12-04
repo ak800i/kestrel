@@ -58,13 +58,17 @@ class TaskBench(kind: DeviceKind = DeviceKind.EMULATOR, config: LocalConfig = Lo
         adb.hook("SELFCHAT_CHECK") { "selfchat=$selfChat signs=telegram-title" }
     }
 
-    /** One run of [task] with the scripted model of its dry run, or live. */
-    fun run(task: Task): RunLine {
+    /** Whether the last [run] reached rounds that sent a request ([Runner.reachedRounds]). */
+    var reachedRounds = false
+        private set
+
+    /** One run of [task] with the scripted model of its dry run for [fixture]'s customizations, or live. */
+    fun run(task: Task, fixture: String = "none"): RunLine {
         val runner = Runner(
             run.device, run.hooks, run.restores, run.clock, run.console, run.scope.config, run.scope.work, LineWriter(run.console, null),
             RunOptions(live), {}, ConversationGuard(run.hooks, run.clock), {}, run.accessibility, Markers(),
         )
-        return runner.run(task, if (live) null else DryScripts.of(task.dryRun!!.scripts), 1, "maple heron")
+        return runner.run(task, if (live) null else DryScripts.of(task.dryRun!!.scriptsFor(fixture)), 1, "maple heron").also { reachedRounds = runner.reachedRounds }
     }
 
     /** Every restore ran, and no test alias is left. */
