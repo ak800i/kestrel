@@ -39,7 +39,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.yield
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -83,7 +86,13 @@ class CustomizationsModelTest {
         var bytes = setOf<String>()
         var failDeleteAll = false
 
-        override suspend fun status(): FolderStatus = status.also { asked += "status" }
+        // Whether a status read lets other coroutines run first, as the real folder's read may (plan 8E's final fix round).
+        var yields = false
+
+        override suspend fun status(): FolderStatus {
+            if (yields) yield()
+            return status.also { asked += "status" }
+        }
 
         override suspend fun deleting(item: String, delete: suspend (Set<String>) -> Boolean): Boolean {
             asked += "deleting $item"
@@ -763,10 +772,29 @@ class CustomizationsModelTest {
         assertEquals(Privacy.INHERIT, draft.privacy)
     }
 
+    // Plan 8E's final fix round (Q1): two quick "Edit" taps on suggestions for two apps without a file take one into the new
+    // file's editor and leave the other waiting; one app's line never joins the other app's draft, also when the first
+    // edit's refresh lets the second one run.
+    @Test
+    fun twoQuickEditsOfSuggestionsForTwoNewFilesNeverMixTheirLines() = runTest {
+        val telegram = suggested("tap \"Chats\"")
+        val viber = suggested("tap \"Calls\"", "com.viber.voip")
+        folder.yields = true
+
+        listOf(telegram, viber).map { launch { model.editSuggestion(it) } }.joinAll()
+
+        val draft = state.drafts.getValue(DraftKey.NEW)
+        assertEquals(TELEGRAM_FILE, draft.path)
+        assertTrue("- tap \"Chats\"" in draft.text)
+        assertTrue("Calls" !in draft.text)
+        assertEquals(CustomizationTexts.SUGGESTION_WAITS, state.message)
+        assertEquals(listOf(viber), state.suggestions.map { it.id })
+    }
+
     // A route's second proposal, which waits as a suggestion; its id.
-    private suspend fun suggested(path: String): String {
+    private suspend fun suggested(path: String, packageName: String = "org.telegram.messenger"): String {
         val desk = SuggestionDesk(store)
-        val draft = RouteDraft("org.telegram.messenger", "Telegram", path, null, null)
+        val draft = RouteDraft(packageName, packageName, path, null, null)
         desk.proposeRoutes(listOf(draft))
         return desk.proposeRoutes(listOf(draft)).single().id.also { model.refresh() }
     }

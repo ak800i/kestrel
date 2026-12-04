@@ -38,6 +38,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.File
 import java.io.IOException
 
@@ -163,6 +165,7 @@ internal class CustomizationsModel(
     private val folder: CustomizationsFolder,
 ) {
     private val writer = MemoryWriter(store)
+    private val suggestionEdits = Mutex()
     private val mutable = MutableStateFlow(CustomizationsState())
     val state: StateFlow<CustomizationsState> = mutable.asStateFlow()
 
@@ -471,32 +474,43 @@ internal class CustomizationsModel(
      * "Edit" on a suggestion (spec 22.8.1): the suggestion goes, and Kestrel's editor opens the app's file with its line,
      * unsaved, by the privacy that its Accept would give (Task 12's review I2). Unsaved text of that file stays, with the
      * line added to it; while the new file's editor holds another file's unsaved text, the suggestion waits, the editor
-     * opens on that text, and the screen says so (Task 12's review M1).
+     * opens on that text, and the screen says so (Task 12's review M1). One edit of a suggestion runs at a time
+     * ([suggestionEdits]), and the editor's check and its draft's write are one step of the state inside the desk's
+     * transaction ([joined]), so that two quick taps for two apps never put one app's line into the other's draft (plan
+     * 8E's final fix round).
      */
-    suspend fun editSuggestion(id: String) {
-        val drafts = mutable.value.drafts
-        val edit = when (val editing = desk.edit(id) { edit -> takes(drafts[DraftKey(edit.item, edit.base)], edit) }) {
-            is SuggestionEditing.Taken -> editing.edit
+    suspend fun editSuggestion(id: String) = suggestionEdits.withLock {
+        when (val editing = desk.edit(id, ::joined)) {
+            is SuggestionEditing.Taken -> {
+                refresh()
+                val item = editing.edit.item
+                if (item == null) mutable.update { it.copy(open = OpenPart.NewFile) } else openItem(item)
+            }
             is SuggestionEditing.Waits -> {
                 refresh()
                 mutable.update { it.copy(open = OpenPart.NewFile, message = CustomizationTexts.SUGGESTION_WAITS) }
-                return
             }
             SuggestionEditing.Gone -> {
                 refresh()
                 say(CustomizationTexts.SUGGESTION_GONE)
-                return
             }
         }
-        refresh()
+    }
+
+    // Adds [edit]'s line to the draft of its file when the editor can take it ([takes]), judged on the state that the same
+    // atomic update writes; whether it did.
+    private fun joined(edit: SuggestionEdit): Boolean {
         val key = DraftKey(edit.item, edit.base)
+        var took = false
         mutable.update { state ->
-            val unsaved = state.drafts[key]?.takeIf { it.unsaved() }
+            val current = state.drafts[key]
+            took = takes(current, edit)
+            if (!took) return@update state
+            val unsaved = current?.takeIf { it.unsaved() }
             val draft = unsaved?.copy(text = edit.onto(unsaved.text), privacy = stricter(unsaved.privacy, edit.privacy)) ?: Draft(edit.path, edit.text, edit.privacy)
             state.copy(drafts = state.drafts + (key to draft))
         }
-        val item = edit.item
-        if (item == null) mutable.update { it.copy(open = OpenPart.NewFile) } else openItem(item)
+        return took
     }
 
     // Whether the editor can take [edit] beside its [unsaved] draft at the same key: a draft of an item is that file's,
