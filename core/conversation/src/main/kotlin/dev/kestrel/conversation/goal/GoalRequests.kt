@@ -69,7 +69,15 @@ object GoalRequests {
         val carried = categories(plan.earlier.flatMap { it.allowance })
         val resume = plan.resume
             ?: return TaskRequest(
-                taskId, plan.text, knownNames, block, words, carried, limits = plan.limits, conversationQuoted = blockQuoted, skill = plan.record.skill,
+                id = taskId,
+                text = plan.text,
+                knownNames = knownNames,
+                conversation = block,
+                ownerHistory = words,
+                carried = carried,
+                limits = plan.limits,
+                conversationQuoted = blockQuoted,
+                skill = plan.record.skill,
             )
         return TaskRequest(
             id = taskId,

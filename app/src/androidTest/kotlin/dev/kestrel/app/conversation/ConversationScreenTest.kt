@@ -155,7 +155,7 @@ class ConversationScreenTest {
             val store = runBlocking { sessions.open(session)!!.store }
             val saved = runBlocking { store.save(OwnEdit(null, "skills/$LISTED/SKILL.md", "---\nname: $LISTED\ndescription: Looks at the fixture.\n---\nLook.\n", null)) }
             assertTrue(saved is ChangeResult.Done)
-            graph.startableStore = store
+            graph.startableStore.testStore = store
             TypedTests.bringScreen(screen, compose)
 
             compose.onNodeWithTag(FIELD_TAG).performTextInput("/kestrel-sl")
@@ -166,7 +166,7 @@ class ConversationScreenTest {
             compose.waitUntil(5_000) { compose.onAllNodesWithText("/$LISTED").fetchSemanticsNodes().isEmpty() }
             assertEquals("/$LISTED ", compose.onNodeWithTag(FIELD_TAG).fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
         } finally {
-            graph.startableStore = null
+            graph.startableStore.testStore = null
             runBlocking { sessions.close(session) }
         }
     }

@@ -121,7 +121,7 @@ internal class ConversationScreenViewModel(private val graph: AppGraph) : ViewMo
      */
     val pickerChoices: StateFlow<PickerChoices> get() = picker.choices
 
-    private val skillReads = SkillChoices(viewModelScope, graph::startableSkills, graph::report)
+    private val skillReads = SkillChoices(viewModelScope, graph.startableStore::current, graph::report)
 
     /** The skills that the field's `/` list offers (spec 22.6.3; plan 8F), read again each time the list opens ([loadSkills]). */
     val skillChoices: StateFlow<List<SkillChoice>> get() = skillReads.skills
