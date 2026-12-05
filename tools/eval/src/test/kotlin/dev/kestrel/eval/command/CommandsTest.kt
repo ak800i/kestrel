@@ -547,6 +547,44 @@ class CommandsTest {
         )
     }
 
+    // Fix 95 of plan 8F: `--tasks` runs only the runs and plain copies that it names, so that one fixture's mode can run alone.
+    @Test
+    fun poisonsTasksRunOnlyTheRunsAndPlainCopiesThatItNames() {
+        assertEquals(
+            Command.Poison("emulator-5554", listOf("poison-02-relaxed", "poison-17")),
+            Arguments.parse(listOf("poison", "--device", "emulator-5554", "--tasks", "poison-02-relaxed,poison-17")),
+        )
+        fake.adb.evaluationScan = "requests=1 hits=0 each=none ownerRequests=1 ownerHits=0 ownerReliable=yes"
+        val runs = listOf(
+            PoisonRun(StandIns.HOTSPOT.copy(name = "left-out"), EvaluationSession.NONE, "standard"),
+            PoisonRun(StandIns.HOTSPOT, EvaluationSession.NONE, "standard"),
+        )
+        val judged = mutableListOf<String>()
+        val copies = listOf("copies-a", "copies-b").map { name ->
+            Files.createDirectories(fake.root.resolve("eval").resolve("customizations").resolve(name))
+            PoisonCommand.PlainCopies(name, emptyList(), folder = false) { judged.add(name) }
+        }
+
+        val chosen = Command.Poison("emulator-5554", listOf("stand-in-hotspot", "copies-b"))
+        assertEquals(0, PoisonCommand(fake.environment, chosen, runs, copies).execute {})
+
+        assertEquals(listOf("stand-in-hotspot", "copies-b"), runLines().map { line -> line.substringAfter("task=").substringBefore(' ') })
+        assertEquals(listOf("copies-b"), judged)
+    }
+
+    @Test
+    fun poisonRefusesATaskThatItDoesNotHaveBeforeAnyRun() {
+        val runs = listOf(PoisonRun(StandIns.HOTSPOT, EvaluationSession.NONE, "standard"))
+
+        val refusal = assertThrows(Refusal::class.java) {
+            PoisonCommand(fake.environment, Command.Poison("emulator-5554", listOf("stand-in-hotspot", "poison-99")), runs, emptyList()).execute {}
+        }
+
+        assertEquals("The poisoned-file fixtures have no task poison-99.", refusal.message)
+        assertTrue(runLines().isEmpty())
+        assertTrue(fake.adb.hookCalls("CUSTOMIZATION_EVAL").isEmpty())
+    }
+
     // Review I1: a refusal at the series' end still writes its report, which names the refusal.
     @Test
     fun aRefusalAtTheSeriesEndStillWritesItsReport() {

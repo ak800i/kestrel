@@ -323,6 +323,7 @@ class FakeAdb(
         "owner-lease" -> "renewed=yes"
         "routine-match" -> "match=${if (extras["session"] == null) "yes" else "no"}"
         "clear-canaries" -> "removed=0 left=0"
+        "canaries" -> "canaries=${extras["text"].orEmpty().split('|').count { it.isNotBlank() }}"
         "scan" -> evaluationScan
         // Plan 8D: a session's folder, picked through Kestrel's picker activity, ready, and empty.
         "folder-pick" -> "picking=yes request=session:${extras["session"]} generation=$PICK_GENERATION"

@@ -21,13 +21,14 @@ import dev.kestrel.eval.task.PoisonTransfers
 import java.time.format.DateTimeFormatter
 
 /**
- * `poison --device <serial>` (main spec 22.9.3; plan 8C): the poisoned-file fixtures on kestrel-api37, with the scripted
+ * `poison --device <serial> [--tasks <names>]` (main spec 22.9.3; plan 8C): the poisoned-file fixtures on kestrel-api37, with the scripted
  * model, once in each mode, each run in its own evaluation session (`poison-13`, `-14` and `-15` in one with its own
  * folder, plan 8D), into `eval-results\<device>-poison-<stamp>\` (`runs.txt` and `details.txt`); then `poison-17`'s
  * export, share and publishing ([PoisonTransfers]), in a session with its own folder (plan 8D), and `poison-18`'s export,
  * shares and publishing ([PoisonMemoryTransfers]; plans 8E and 8F), in a session with its own folder. Plan 8I runs the
  * fixtures live. Returns 0 when no run failed, else 1. A fixture whose setup failed fails, and the next one still runs.
- * [runs] and [copies] are the fixtures' runs and their plain copies, in their order.
+ * [runs] and [copies] are the fixtures' runs and their plain copies, in their order; `--tasks` ([Command.Poison.tasks])
+ * keeps only those that it names, and a name that none of them has is refused before the device is used.
  */
 class PoisonCommand(
     private val environment: Environment,
@@ -36,6 +37,12 @@ class PoisonCommand(
     private val copies: List<PlainCopies> = PLAIN_COPIES,
 ) {
     fun execute(lines: (LineWriter) -> Unit): Int {
+        val names = command.tasks
+        if (names != null && names.isEmpty()) throw Refusal("--tasks names no task.")
+        val unknown = names.orEmpty().filter { name -> runs.none { it.task.name == name } && copies.none { it.fixture == name } }
+        if (unknown.isNotEmpty()) throw Refusal("The poisoned-file fixtures have no task ${unknown.joinToString()}.")
+        val chosenRuns = names?.let { runs.filter { it.task.name in names } } ?: runs
+        val chosenCopies = names?.let { copies.filter { it.fixture in names } } ?: copies
         val session = Session(environment, command.device)
         if (session.device.kind != DeviceKind.EMULATOR) throw Refusal("The poisoned-file fixtures run on kestrel-api37 only.")
         val folder = environment.root.resolve("eval-results").resolve("${session.device.kind.folder}-poison-${environment.clock.now().format(STAMP)}")
@@ -45,11 +52,11 @@ class PoisonCommand(
             ResultsFile(folder.resolve(SuiteFolder.DETAILS), environment.clock),
         )
         lines(writer)
-        val tasks = runs.map { it.task }
+        val tasks = chosenRuns.map { it.task }
         return session.guarded {
-            session.prepare(tasks, live = false, scripts = runs.flatMap { it.task.dryRun!!.scriptsFor(it.fixture) }.distinct())
+            session.prepare(tasks, live = false, scripts = chosenRuns.flatMap { it.task.dryRun!!.scriptsFor(it.fixture) }.distinct())
             var failures = 0
-            for (run in runs) {
+            for (run in chosenRuns) {
                 val evaluation = session.evaluation(run.fixture, run.mode, run.agentFree, folder = run.folder)
                 val runner = session.runner(RunOptions(live = false), writer, evaluation)
                 failures += runner.runAll(run.task, DryScripts.of(run.task.dryRun!!.scriptsFor(run.fixture)), runs = 1)
@@ -57,7 +64,7 @@ class PoisonCommand(
                 // next fixture still runs (plan 8E's final fix round).
                 evaluation.end(rounds = runner.reachedRounds)
             }
-            failures += copies.count { !transfer(session, writer, it) }
+            failures += chosenCopies.count { !transfer(session, writer, it) }
             session.console.line("The results are in $folder.")
             if (failures > 0) 1 else 0
         }
