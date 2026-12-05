@@ -91,13 +91,15 @@ class SkillFormatTest {
     }
 
     // Spec 22.6.1: a text file by its extension, in any case, or any text under scripts/; never an image or another text.
+    // A JSON file holds JSON, because a file that does not decode is not loadable (fix 93; SkillOperationsTest).
     @Test
     fun aFileIsLoadableWhenItIsTextByItsExtensionOrUnderScripts() {
         val text = "Steps.\n".encodeToByteArray()
 
-        for (file in listOf("a.md", "references/a.txt", "data/a.json", "data/a.csv", "references/A.MD", "scripts/run.sh")) {
+        for (file in listOf("a.md", "references/a.txt", "data/a.csv", "references/A.MD", "scripts/run.sh")) {
             assertTrue(file, SkillLinks.loadable(file, text))
         }
+        assertTrue(SkillLinks.loadable("data/a.JSON", "\"Steps.\"\n".encodeToByteArray()))
         assertFalse(SkillLinks.loadable("scripts/run.sh", "echo\u0000".encodeToByteArray()))
         assertFalse(SkillLinks.loadable("assets/i.png", text))
         assertFalse(SkillLinks.loadable("references/page.html", text))

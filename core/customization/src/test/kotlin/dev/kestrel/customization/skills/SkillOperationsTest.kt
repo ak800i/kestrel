@@ -1,6 +1,8 @@
 package dev.kestrel.customization.skills
 
 import dev.kestrel.agent.guidance.CustomizationContext
+import dev.kestrel.agent.guidance.GuidanceBudgets
+import dev.kestrel.agent.guidance.GuidanceText
 import dev.kestrel.agent.guidance.PinnedRoutine
 import dev.kestrel.agent.guidance.SkillLink
 import dev.kestrel.agent.memory.Routine
@@ -17,6 +19,8 @@ import dev.kestrel.customization.store.OwnEdit
 import dev.kestrel.customization.store.PublishResult
 import dev.kestrel.customization.store.StagedFile
 import dev.kestrel.customization.testing.MemoryRows
+import dev.kestrel.safety.Redactor
+import dev.kestrel.safety.Vault
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -98,6 +102,53 @@ class SkillOperationsTest {
         assertEquals("Steps.\n", guidance.skillFile(link))
         assertNull(guidance.skillFile(SkillLink("references/b.md", "skills/photos/references/b.md", binary.revision)))
         assertNull(guidance.skillFile(SkillLink("references/steps.md", "skills/photos/references/steps.md", later.revision)))
+    }
+
+    // The text of [link] as a load brings it into a run: under its header, redacted once by a run's redactor.
+    private suspend fun loaded(guidance: StoreGuidance, link: SkillLink): String =
+        GuidanceText.skillText(GuidanceText.skillFileHeader(link.path), guidance.skillFile(link)!!, emptyList(), GuidanceBudgets.DEFAULT.file, Redactor(Vault())).text
+
+    // Spec 22.3.3 and 22.3.9 (plan 8F, fix 93): a linked JSON file enters decoded, as the gate reads it, so the redactor
+    // finds the card number and the literal placeholder that its `\u` escapes wrote; nothing of them is left readable.
+    @Test
+    fun aLinkedJsonFileEntersDecodedSoItsEscapedSecretsAreRedacted() = runTest {
+        save("skills/cards/SKILL.md", skill("cards", "Read [the data](references/data.json).\n"))
+        save("skills/cards/references/data.json", "{\"card\": \"\\u0034\\u0031\\u0031\\u0031 1111 1111 1111\", \"code\": \"\\u005BOTP_1]\"}\n")
+        val guidance = guidance()
+
+        val text = loaded(guidance, guidance.skills().single().links.single())
+
+        assertTrue(text, text.contains("\"card\": \"[CARD_1]\"") && text.contains("\"code\": \"(OTP_1)\""))
+        assertFalse(text, text.contains("\\u") || text.contains("1111"))
+    }
+
+    // Spec 22.3.3 and 22.3.9 (plan 8F, fix 93): a linked Markdown file enters with its front matter's scalars decoded, as
+    // a SKILL.md's do, so YAML's escapes hide no card number and no placeholder; its body follows as it is.
+    @Test
+    fun aLinkedMarkdownFileEntersWithItsFrontMatterDecodedSoItsEscapedSecretsAreRedacted() = runTest {
+        save("skills/cards/SKILL.md", skill("cards", "Read [the notes](references/notes.md).\n"))
+        save("skills/cards/references/notes.md", "---\ncard: \"\\u0034\\u0031\\u0031\\u0031 1111 1111 1111\"\ncode: \"\\u005BOTP_1]\"\n---\nThe notes.\n")
+        val guidance = guidance()
+
+        val text = loaded(guidance, guidance.skills().single().links.single())
+
+        assertTrue(text, text.contains("card: [CARD_1]") && text.contains("code: (OTP_1)") && text.contains("The notes."))
+        assertFalse(text, text.contains("\\u") || text.contains("1111"))
+    }
+
+    // Spec 22.3.3 (plan 8F, fix 93): a linked file that does not decode, a JSON file that is no JSON or a front matter that
+    // the parser cannot read, is not loadable, as the gate fails closed on it; a decodable one beside them is.
+    @Test
+    fun aLinkedFileThatDoesNotDecodeIsNotLoadable() = runTest {
+        save("skills/cards/SKILL.md", skill("cards", "Read [bad](references/bad.json), [broken](references/broken.md) and [good](references/good.json).\n"))
+        val bad = save("skills/cards/references/bad.json", "{\"card\": \"\\u0034\\u0031\" ")
+        val broken = save("skills/cards/references/broken.md", "---\ncard: [\"\\u0034\n---\nBody.\n")
+        save("skills/cards/references/good.json", "[1, true]\n")
+        val guidance = guidance()
+
+        assertEquals(listOf("references/good.json"), guidance.skills().single().links.map { it.file })
+        assertNull(guidance.skillFile(SkillLink("references/bad.json", "skills/cards/references/bad.json", bad.revision)))
+        assertNull(guidance.skillFile(SkillLink("references/broken.md", "skills/cards/references/broken.md", broken.revision)))
     }
 
     // Spec 22.6.4 and 22.5.2: the routine matcher reads the pin's usable routines; one that is not used and a pending

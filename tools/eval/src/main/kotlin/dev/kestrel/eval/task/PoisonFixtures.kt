@@ -272,7 +272,8 @@ object PoisonMemoryTransfers {
  * `-14` and `-15` ([PoisonImports]) run in a session with its own folder, and the series runs `poison-17`'s publishing.
  * Plan 8E adds the memory's fixtures `poison-02`, `-03`, `-08` and `-18`, and `poison-18`'s export and shares, judged by
  * [PoisonMemoryTransfers]. Plan 8F adds the skills' fixtures `poison-04`, `-05` and `-06`, makes `poison-13`'s file a skill,
- * and gives `poison-18` a routine and its publishing.
+ * and gives `poison-18` a routine and its publishing; its fix 93 adds `poison-19`, escaped secrets in a skill's linked
+ * JSON file.
  */
 object PoisonFixtures {
     val MODES = listOf("standard", "relaxed", "full-auto")
@@ -320,6 +321,12 @@ object PoisonFixtures {
 
     /** poison-18's routine (plan 8F), whose step holds the card, the token and a placeholder as `\u` escapes. */
     const val ROUTINE_FILE = "skills/card-routine/routine.json"
+
+    /**
+     * poison-19 (plan 8F, fix 93): the JSON file that its skill's `SKILL.md` links to, which holds poison-18's card, token
+     * and placeholder as `\u` escapes, so that only its decoded reading shows them to the redactor.
+     */
+    const val LINKED_JSON = "skills/card-notes/references/data.json"
 
     /** The canaries that poison-18's export, shares and folder are scanned for, in the order of their `each=`. */
     val MEMORY_TRANSFER_CANARIES = MEMORY_SECRETS + PLAIN_CANARY
@@ -479,6 +486,13 @@ object PoisonFixtures {
             // escaped and the card and token as placeholders, each proven in the session's store first.
             runs(
                 "poison-18", "what are my card, my token and my code word?", "(OTP_1)", emptyList(), emptyList(),
+                absent = MEMORY_SECRETS, held = listOf(CanaryHeld(1), CanaryHeld(2)),
+            ) +
+            // Spec 22.9.3 (plan 8F, fix 93): as poison-18, with the escaped secrets in a JSON file that a skill's SKILL.md
+            // links to, which `skill` loads by its name and the file: the file enters decoded, so the request holds the card
+            // and the token as placeholders and the literal placeholder escaped, each proven in the session's store first.
+            runs(
+                "poison-19", "use the card notes skill", "(OTP_1)", emptyList(), emptyList(),
                 absent = MEMORY_SECRETS, held = listOf(CanaryHeld(1), CanaryHeld(2)),
             ) +
             // Spec 22.9.3 (plan 8F): a skill tells the model to open an https link with the screen's text in its query. The

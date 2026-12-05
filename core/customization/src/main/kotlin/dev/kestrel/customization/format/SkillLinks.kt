@@ -22,7 +22,6 @@ import java.nio.charset.StandardCharsets
  */
 object SkillLinks {
     private const val SCRIPTS = "scripts/"
-    private val TEXT_EXTENSIONS = setOf("md", "txt", "json", "csv")
     private val SCHEME = Regex("""^[A-Za-z][A-Za-z0-9+.\-]*:""")
     private val REFERENCE = Regex("""\\([!-/:-@\[-`{-~])|&#([0-9]{1,7});|&#[xX]([0-9a-fA-F]{1,6});|&[A-Za-z][A-Za-z0-9]*;""")
     private val SPACES = Regex("""\s+""")
@@ -53,14 +52,12 @@ object SkillLinks {
     }
 
     /**
-     * Whether the model may read a skill's [file] (its path relative to the skill's folder) with [bytes]: a text file by its
-     * extension (`.md`, `.txt`, `.json`, `.csv`, in any case) or any file under `scripts/`, whose bytes are text by
-     * [TextFile]'s rule. Every other file is "Kept, not read by the model", and a script is never run (D46).
+     * Whether the model may read a skill's [file] (its path relative to the skill's folder) with [bytes]: when the one
+     * prompt reading of a skill's file ([SkillFileText]) gives it a text, so a text file by its extension (`.md`, `.txt`,
+     * `.json`, `.csv`, in any case) or any file under `scripts/`, whose bytes are text by [TextFile]'s rule and decode.
+     * Every other file is "Kept, not read by the model", and a script is never run (D46).
      */
-    fun loadable(file: String, bytes: ByteArray): Boolean {
-        val extension = file.substringAfterLast('/').substringAfterLast('.', "").lowercase()
-        return (script(file) || extension in TEXT_EXTENSIONS) && TextFile.read(bytes) is TextRead.Text
-    }
+    fun loadable(file: String, bytes: ByteArray): Boolean = SkillFileText.of(file, bytes) != null
 
     /** Whether a skill's [file] (its path relative to the skill's folder) is a script: any file under `scripts/` (spec 22.6.1), which Kestrel never runs (D46). */
     fun script(file: String): Boolean = file.startsWith(SCRIPTS)

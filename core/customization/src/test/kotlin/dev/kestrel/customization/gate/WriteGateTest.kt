@@ -148,6 +148,15 @@ class WriteGateTest {
         assertEquals(GateResult.Undecodable, gate.check("skills/a/references/data.json", "{\"a\": ".encodeToByteArray()))
     }
 
+    // Fix 93 of plan 8F: a Markdown file's front matter is read decoded whatever the letter case of its extension, by the
+    // one rule of a file's form that a prompt reads a skill's file by too.
+    @Test
+    fun aMarkdownFileInAnyCaseHasItsFrontMatterReadDecoded() {
+        val notes = "---\ncard: \"$ESCAPED_CARD\"\n---\nNotes.\n".encodeToByteArray()
+
+        assertEquals(GateResult.Secret("CARD"), gate.check("skills/a/references/NOTES.MD", notes))
+    }
+
     private val cleanRoutine = "{\n  \"format\": 1,\n  \"name\": \"Viber late\",\n  \"phrasings\": [\"tell {contact} late\"],\n" +
         "  \"slots\": [{\"name\": \"contact\", \"type\": \"CONTACT\"}],\n  \"steps\": [\n    {\"tool\": \"back\"}\n  ],\n  \"created\": 1\n}\n"
 

@@ -35,7 +35,11 @@ interface GuidancePort {
      */
     suspend fun skills(): List<PinnedSkill>
 
-    /** The text of a pinned skill's file [link] (spec 22.6.2; plan 8F); null when the pin does not hold it or it is no text. */
+    /**
+     * The decoded text of a pinned skill's file [link] as a prompt reads it (spec 22.3.3 and 22.6.2; plan 8F), the text that
+     * the write gate reads too, so that no escape hides a secret from the run's redactor; null when the pin does not hold
+     * it or the model may not read it.
+     */
     suspend fun skillFile(link: SkillLink): String?
 
     /** Every pinned routine that Kestrel can use (spec 22.5.2 and 22.6.4; plan 8F), in the store's order. */

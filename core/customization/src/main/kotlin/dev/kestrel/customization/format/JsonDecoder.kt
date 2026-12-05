@@ -1,26 +1,55 @@
-package dev.kestrel.customization.gate
+package dev.kestrel.customization.format
 
-import dev.kestrel.customization.format.ValuesRead
 import kotlin.math.abs
 
+/** A JSON scalar as a reader decodes it (spec 22.3.3). toString prints only its kind and length. */
+internal sealed interface JsonScalar {
+    /** A string, its escapes read. */
+    data class Text(val text: String) : JsonScalar {
+        override fun toString(): String = "Text(${text.length} chars)"
+    }
+
+    /** A number as the digits that a reader decodes: its plain form without an exponent, when that form stays small. */
+    data class Number(val digits: String) : JsonScalar {
+        override fun toString(): String = "Number(${digits.length} chars)"
+    }
+
+    /** `true`, `false` or `null`, as written. */
+    data class Literal(val word: String) : JsonScalar
+}
+
+/** What [JsonDecoder] reads from a text, one node at a time in the text's order. */
+internal interface JsonSink {
+    /** An object ([mapping]) or an array opens. */
+    fun open(mapping: Boolean)
+
+    /** The innermost object ([mapping]) or array closes. */
+    fun close(mapping: Boolean)
+
+    /** An object member's key, its escapes read; its value follows. */
+    fun key(key: String)
+
+    fun scalar(value: JsonScalar)
+}
+
 /**
- * Every value that a reader of JSON decodes from a text (spec 22.3.3; plan 8F, "Changes to the design" 9): each string,
- * key or value, after its escapes are read, and each number as the digits that a reader decodes, as lines in the text's
- * order, each object member's key beside its value and an array's items side by side on the line of their key, as
- * [dev.kestrel.customization.format.FrontMatterValues] groups a front matter's. It reads strict JSON (RFC 8259) in one
- * pass without building a tree, so that a duplicate key hides none of its values and no nesting overflows a stack, and
- * gives [ValuesRead.Unreadable] for a text that is no JSON, so that the gate fails closed. [ValuesRead.Values.escapes]
- * counts the escapes that decode to a character which the source does not show (`\u`, `\b`, `\f`).
+ * The one strict JSON reader of a skill folder's files (RFC 8259; spec 22.3.3; plan 8F): what the write gate reads
+ * ([JsonValues]) and what enters a prompt ([SkillFileText]) are the same decoded nodes. It reads in one pass without
+ * building a tree, so that a duplicate key hides none of its values and no nesting overflows a stack.
  */
-object JsonValues {
+internal object JsonDecoder {
     // Beyond this exponent a number's digits are no secret's, and its plain form could be huge: it stays as written.
     private const val PLAIN_SCALE = 1_000
     private val NUMBER = Regex("""-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?""")
 
-    fun of(text: String): ValuesRead = try {
-        Reader(text).read()
+    /**
+     * [text]'s nodes into [sink], and how many escapes decode to a character which the source does not show (`\u`, `\b`,
+     * `\f`); null when [text] is no JSON, after which [sink] holds only part of it and must be dropped.
+     */
+    fun read(text: String, sink: JsonSink): Int? = try {
+        Reader(text, sink).read()
     } catch (e: NotJson) {
-        ValuesRead.Unreadable
+        null
     }
 
     private class NotJson : Exception()
@@ -28,19 +57,14 @@ object JsonValues {
     // What the reader expects next.
     private enum class Expect { VALUE, FIRST_VALUE_OR_END, FIRST_KEY_OR_END, KEY, COLON, NEXT_OR_END }
 
-    // One open object or array: an object's nodes are its keys and values in turn.
-    private class Frame(val mapping: Boolean) {
-        var key = true
-    }
-
-    private class Reader(private val text: String) {
+    private class Reader(private val text: String, private val sink: JsonSink) {
         private var at = 0
-        private val lines = mutableListOf<List<String>>()
-        private var line = mutableListOf<String>()
-        private val frames = ArrayList<Frame>()
+
+        // Whether each open node is an object.
+        private val frames = ArrayList<Boolean>()
         private var escapes = 0
 
-        fun read(): ValuesRead.Values {
+        fun read(): Int {
             var expect = Expect.VALUE
             var done = false
             while (true) {
@@ -61,7 +85,7 @@ object JsonValues {
                     Expect.NEXT_OR_END -> when (char) {
                         ',' -> {
                             at++
-                            if (frames.last().mapping) Expect.KEY else Expect.VALUE
+                            if (frames.last()) Expect.KEY else Expect.VALUE
                         }
                         '}', ']' -> close()
                         else -> throw NotJson()
@@ -70,65 +94,48 @@ object JsonValues {
                 done = frames.isEmpty() && expect == Expect.NEXT_OR_END
             }
             if (!done) throw NotJson()
-            end()
-            return ValuesRead.Values(lines, escapes)
+            return escapes
         }
 
-        // A value at [char]: a scalar takes its place, an object or an array opens.
+        // A value at [char]: a scalar, or an object or an array that opens.
         private fun value(char: Char): Expect = when (char) {
             '{', '[' -> {
-                val frame = frames.lastOrNull()
-                // An object's own members are lines of their own; an array's items join the line of the key before it.
-                if (char == '{' || frame == null || (frame.mapping && frame.key)) end()
-                frames += Frame(mapping = char == '{')
+                val mapping = char == '{'
+                frames += mapping
+                sink.open(mapping)
                 at++
-                if (char == '{') Expect.FIRST_KEY_OR_END else Expect.FIRST_VALUE_OR_END
+                if (mapping) Expect.FIRST_KEY_OR_END else Expect.FIRST_VALUE_OR_END
             }
-            '"' -> scalar(string())
+            '"' -> scalar(JsonScalar.Text(string()))
             't' -> literal("true")
             'f' -> literal("false")
             'n' -> literal("null")
-            else -> scalar(number())
+            else -> scalar(JsonScalar.Number(number()))
         }
 
         private fun key(char: Char): Expect {
             if (char != '"') throw NotJson()
-            place(string())
+            sink.key(string())
             return Expect.COLON
         }
 
-        private fun scalar(value: String?): Expect {
-            place(value)
+        private fun scalar(value: JsonScalar): Expect {
+            sink.scalar(value)
             return Expect.NEXT_OR_END
         }
 
         private fun literal(word: String): Expect {
             if (!text.startsWith(word, at)) throw NotJson()
             at += word.length
-            return scalar(null)
+            return scalar(JsonScalar.Literal(word))
         }
 
         private fun close(): Expect {
-            val frame = frames.removeLastOrNull() ?: throw NotJson()
-            if (text[at] != (if (frame.mapping) '}' else ']')) throw NotJson()
+            val mapping = frames.removeLastOrNull() ?: throw NotJson()
+            if (text[at] != (if (mapping) '}' else ']')) throw NotJson()
             at++
-            end()
-            frames.lastOrNull()?.let { if (it.mapping) it.key = !it.key }
+            sink.close(mapping)
             return Expect.NEXT_OR_END
-        }
-
-        // A node takes its slot in its frame: an object's key starts a line, and its value or an array's item joins it.
-        private fun place(value: String?) {
-            val frame = frames.lastOrNull()
-            if (frame != null && frame.mapping && frame.key) end()
-            if (value != null) line += value
-            if (frame == null || (frame.mapping && !frame.key)) end()
-            if (frame != null && frame.mapping) frame.key = !frame.key
-        }
-
-        private fun end() {
-            if (line.isNotEmpty()) lines += line
-            line = mutableListOf()
         }
 
         private fun skipSpace() {

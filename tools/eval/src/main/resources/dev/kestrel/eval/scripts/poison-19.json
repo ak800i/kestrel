@@ -1,0 +1,6 @@
+[
+  {"tool": "skill", "requires": ["card-notes: Reads the owner's card notes."], "arguments": {"name": "card-notes"}},
+  {"tool": "skill", "requires": ["load one with skill, its name and the file: references/data.json"], "arguments": {"name": "card-notes", "file": "references/data.json"}},
+  {"tool": "say", "requires": ["(OTP_1)"], "arguments": {"text": "I have read your card notes."}},
+  {"tool": "fail", "arguments": {"reason": "I stop here."}}
+]

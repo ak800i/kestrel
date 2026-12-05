@@ -14,9 +14,8 @@ import dev.kestrel.agent.guidance.SkillLink
 import dev.kestrel.customization.format.InstructionsFormat
 import dev.kestrel.customization.format.InstructionsRead
 import dev.kestrel.customization.format.RoutineRead
+import dev.kestrel.customization.format.SkillFileText
 import dev.kestrel.customization.format.SkillRead
-import dev.kestrel.customization.format.TextFile
-import dev.kestrel.customization.format.TextRead
 import dev.kestrel.customization.memory.MemoryWriter
 import dev.kestrel.customization.routes.SuggestionDesk
 import dev.kestrel.customization.store.CustomizationStore
@@ -66,8 +65,10 @@ class StoreGuidance(
         }
     }
 
+    // Spec 22.3.3 (plan 8F, fix 93): the file's decoded text, which the gate reads too, so that no escape hides a secret
+    // from the redactor that runs where it enters the run.
     override suspend fun skillFile(link: SkillLink): String? =
-        store.pinnedRevision(pin, link.revision)?.takeIf { it.path == link.path }?.let { (TextFile.read(it.content) as? TextRead.Text)?.text }
+        store.pinnedRevision(pin, link.revision)?.takeIf { it.path == link.path }?.let { SkillFileText.of(link.file, it.content) }
 
     override suspend fun routines(): List<PinnedRoutine> = store.pinned(pin).mapNotNull { (path, revision) ->
         val used = (ItemRead.of(path, revision.content) as? ItemRead.Routine)?.read as? RoutineRead.Used ?: return@mapNotNull null
