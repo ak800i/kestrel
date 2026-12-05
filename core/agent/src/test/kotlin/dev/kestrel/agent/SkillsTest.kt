@@ -56,6 +56,38 @@ class SkillsTest {
     // A body of about [tokens] tokens.
     private fun body(tokens: Int) = "Keep it short. ".repeat(tokens * 7 / 30 + 1)
 
+    // A card number that a load's cut would split if the load cut the text before it redacted it (plan 8F, fix 93, I3): a
+    // body of [filler] with the card at the place where a load of [filler] alone is cut, so that the cut falls inside it.
+    private fun straddling(filler: String, load: (String) -> String): String {
+        val kept = load(filler).lines()[1].removePrefix("  ").length
+        return filler.substring(0, kept - CARD.length / 2) + CARD + filler.substring(kept - CARD.length / 2 + CARD.length)
+    }
+
+    // Spec 22.6.2 and 22.5.4 (plan 8F, fix 93, I3): a loaded text is redacted whole before it is cut, so no part of a card
+    // number across the cut is left readable: a SKILL.md's at its 5,000 tokens and a linked file's at its 3,000.
+    @Test
+    fun aCardAcrossTheCutOfASkillIsRedactedWholeBeforeTheCut() {
+        val filler = "word ".repeat(6_000)
+        fun load(body: String) = guidance(emptyList(), listOf(FakeGuidance.skill("cards", "Cards.", body))).let { it.load(it.named("cards")!!).text.text }
+
+        val text = load(straddling(filler, ::load))
+
+        assertFalse("a part of the card is readable", DIGITS.containsMatchIn(text))
+        assertTrue(text.endsWith(GuidanceText.CUT_LINE) && text.contains("[CARD_1]"))
+    }
+
+    @Test
+    fun aCardAcrossTheCutOfASkillsLinkedFileIsRedactedWholeBeforeTheCut() {
+        val filler = "word ".repeat(4_000)
+        val link = photos.links.single()
+        fun load(text: String) = guidance(emptyList(), listOf(photos)).loadFile(photos, link, text).text.text
+
+        val text = load(straddling(filler, ::load))
+
+        assertFalse("a part of the card is readable", DIGITS.containsMatchIn(text))
+        assertTrue(text.endsWith(GuidanceText.CUT_LINE) && text.contains("[CARD_1]"))
+    }
+
     // Spec 22.6.2: the index lists the skills that the model may start with the instructions files, by name; a skill that
     // the owner starts himself and one that nobody can start are absent; a long description is cut at 300, on one line.
     @Test
@@ -372,5 +404,9 @@ class SkillsTest {
         // its next request leave out the oldest step.
         const val WINDOW = 17_400
         const val LONG_LIST = 120
+        const val CARD = "4111 1111 1111 1111"
+
+        // Four digits in a row: any readable part of the card's groups.
+        val DIGITS = Regex("[0-9]{4}")
     }
 }

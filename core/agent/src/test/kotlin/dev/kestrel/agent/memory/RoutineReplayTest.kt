@@ -74,10 +74,11 @@ class RoutineReplayTest {
         owner.confirms += ConfirmEnd.YES
     }
 
-    // Spec 22.5.2 and 22.6.4 (plan 8F): a request matches only the command's pinned routines; one that the context approved
-    // after the pin is no pinned routine, so the run's model gets the request.
+    // Spec 22.5.2 and 22.6.4 (plan 8F): a request matches only the routines that the guidance port gives, the command's
+    // pinned ones; a routine that only the context's routine writes hold is none of them, so the run's model gets the
+    // request. That the port gives none approved after the pin is the store's (SkillOperationsTest, :core:customization).
     @Test
-    fun aRequestMatchesAPinnedRoutineAndNeverOneApprovedAfterThePin() = runTest {
+    fun aRequestMatchesTheGuidancesRoutinesAndNeverOneThatOnlyTheRoutineWritesHold() = runTest {
         val request = "Send John a fixtures message that I'm on my way"
         val pinned = harness()
 

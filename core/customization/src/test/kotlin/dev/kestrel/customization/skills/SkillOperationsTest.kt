@@ -151,19 +151,22 @@ class SkillOperationsTest {
         assertNull(guidance.skillFile(SkillLink("references/broken.md", "skills/cards/references/broken.md", broken.revision)))
     }
 
-    // Spec 22.6.4 and 22.5.2: the routine matcher reads the pin's usable routines; one that is not used and a pending
-    // candidate are absent.
+    // Spec 22.6.4 and 22.5.2: the routine matcher reads the pin's usable routines; one that is not used, a pending
+    // candidate and one approved after the pin are absent.
     @Test
     fun theGuidanceGivesThePinsUsableRoutines() = runTest {
         val used = save("skills/viber-late/routine.json", RoutineFormat.write(VIBER).decodeToString())
         save("skills/broken/routine.json", "{\"format\": 1}\n")
         store.stage("routines.zip", listOf(StagedFile("skills/pending/routine.json", RoutineFormat.write(VIBER.copy(name = "Pending")))))
+        val guidance = guidance()
+        save("skills/late/routine.json", RoutineFormat.write(VIBER.copy(name = "Late")).decodeToString())
 
-        val routines = guidance().routines()
+        val routines = guidance.routines()
 
         assertEquals(listOf("skills/viber-late/routine.json" to used.revision), routines.map { it.path to it.revision })
         assertEquals(VIBER, routines.map(PinnedRoutine::routine).single())
         assertEquals(1, store.view().pending.size)
+        assertEquals(2, guidance().routines().size)
     }
 
     // Spec 22.6.4 (plan 8F, "Changes to the design" 16): a new routine is Kestrel's private revision, approved at once, in
