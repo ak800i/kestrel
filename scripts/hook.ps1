@@ -452,6 +452,11 @@
 #                                           given back after; answers reserved=yes|no
 #   folder-spike -Do seed|pick|pick-state|check|state|release|collide|metadata|listed|relation|ids|forget|grants|reserve|unreserve [-Label a|b|c] [-Text <Documents/KestrelS11-...>] [-ReadOnly] [-Parent a -Child b]
 #                                           spike S11 (plan 8D): facts by fixed words, never a path
+#   found-contacts [-Clear]                 how many names the owner's found contacts hold, the contacts that recent tasks
+#                                           found: count=<n>, or count=unreadable for a stored value that fails its check,
+#                                           which stays as it is; -Clear first deletes them, as "Delete history" does,
+#                                           without the rest of the history, and answers cleared=yes count=<n>; never a
+#                                           name (plan 8F)
 #   agent-memory needs -Session: the session's memory, never the owner's
 #   conversation-control -Do decisions-check
 #                                           each call that the safety check decided in the hooks' latest conversation,
@@ -486,7 +491,7 @@ param(
         # 1.1: the memory after Off
         'voice-memory',
         # sub-project 8: customization hook names
-        'customization-eval', 'folder-spike')][string]$Command,
+        'customization-eval', 'folder-spike', 'found-contacts')][string]$Command,
     [string]$Key,
     [int]$Number,
     [int]$X = -1,

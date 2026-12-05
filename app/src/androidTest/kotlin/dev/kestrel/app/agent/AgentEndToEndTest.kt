@@ -14,6 +14,7 @@ import dev.kestrel.agent.Interruption
 import dev.kestrel.agent.prompt.SystemPrompt
 import dev.kestrel.agent.testing.ScriptedModel
 import dev.kestrel.agent.testing.ScriptedModel.Companion.call
+import dev.kestrel.app.OwnerFoundContactsRule
 import dev.kestrel.app.SettingKeys
 import dev.kestrel.app.screen.ScreenServiceRule
 import dev.kestrel.app.screen.ScreenServiceRule.Companion.FIXTURES
@@ -47,6 +48,10 @@ import org.junit.runner.RunWith
 class AgentEndToEndTest {
     @get:Rule
     val screen = ScreenServiceRule()
+
+    // The contact tests' find_contact adds the test contact's name to the owner's found contacts.
+    @get:Rule
+    val foundContacts = OwnerFoundContactsRule()
 
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
 

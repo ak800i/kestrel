@@ -1,6 +1,7 @@
 package dev.kestrel.app.conversation
 
 import dev.kestrel.app.customization.RecentContactsStore
+import dev.kestrel.privacy.conversations.ConversationArchiveStore
 import dev.kestrel.privacy.crypto.KeyErasure
 import kotlinx.coroutines.CancellationException
 
@@ -29,5 +30,17 @@ internal class OwnerHistory(
     companion object {
         /** What [delete] names when the found contacts' deletion failed after the history's. */
         const val CLEARING_CONTACTS = "Deleting the contacts that recent tasks found"
+
+        /**
+         * The archive of conversations on [table] whose "Delete history" is [deleteStored] and then the [foundContacts]'
+         * deletion: AppGraph's on the owner's tables, and a device test's on tables of its own, because running it on the
+         * owner's would delete his past conversations.
+         */
+        fun archive(
+            table: ConversationArchiveStore,
+            deleteStored: suspend () -> KeyErasure,
+            foundContacts: RecentContactsStore,
+            report: (String, Throwable) -> Unit,
+        ): RoomRecordArchive = RoomRecordArchive(table, OwnerHistory(deleteStored, foundContacts, report)::delete)
     }
 }

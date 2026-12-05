@@ -240,6 +240,22 @@ Describe 'hook.ps1' {
         $auto | Should -BeLike "*Cannot validate argument on parameter 'Auto'*"
     }
 
+    # Plan 8F (fix 92): the owner's found contacts, counted, or deleted with -Clear.
+    It 'prints the content call of found-contacts, with -Clear and without it' {
+        $hook = Join-Path $PSScriptRoot '..\hook.ps1'
+        $ErrorActionPreference = 'Continue'
+
+        $count = (& pwsh -NoProfile -File $hook -Serial no-such-device found-contacts -PrintCall 2>&1) -join "`n"
+        $countExit = $LASTEXITCODE
+        $clear = (& pwsh -NoProfile -File $hook -Serial no-such-device found-contacts -Clear -PrintCall 2>&1) -join "`n"
+        $clearExit = $LASTEXITCODE
+
+        $countExit | Should -Be 0
+        $count | Should -BeExactly 'content call --uri content://dev.kestrel.hooks --method FOUND_CONTACTS'
+        $clearExit | Should -Be 0
+        $clear | Should -BeExactly "content call --uri content://dev.kestrel.hooks --method FOUND_CONTACTS --extra 'clear:b:true'"
+    }
+
     # Plan 6C: the switch "Mark untrusted text", which only agent-settings takes.
     It 'accepts agent-settings -Datamarking true, false or default, prints the content call, and refuses another value or another command' {
         $hook = Join-Path $PSScriptRoot '..\hook.ps1'

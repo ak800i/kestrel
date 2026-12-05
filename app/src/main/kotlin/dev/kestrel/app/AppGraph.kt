@@ -40,7 +40,6 @@ import dev.kestrel.app.conversation.LoadedVoice
 import dev.kestrel.app.conversation.OwnerHistory
 import dev.kestrel.app.conversation.PermissionDialog
 import dev.kestrel.app.conversation.ReplyScreen
-import dev.kestrel.app.conversation.RoomRecordArchive
 import dev.kestrel.app.conversation.RoomTranscriptArchive
 import dev.kestrel.app.conversation.TextChannel
 import dev.kestrel.app.conversation.TypedConversation
@@ -389,13 +388,11 @@ class AppGraph(context: Context) {
      */
     internal val conversationStore: ArchivedConversationStore by lazy {
         ArchivedConversationStore(
-            archive = RoomRecordArchive(
+            archive = OwnerHistory.archive(
                 table = store.conversations,
-                deleteHistory = OwnerHistory(
-                    deleteStored = store::deleteHistory,
-                    foundContacts = recentContacts,
-                    report = reportFailure,
-                )::delete,
+                deleteStored = store::deleteHistory,
+                foundContacts = recentContacts,
+                report = reportFailure,
             ),
             scope = scope,
         ) { note -> logs.post(archiveEntry(note), scope) }
