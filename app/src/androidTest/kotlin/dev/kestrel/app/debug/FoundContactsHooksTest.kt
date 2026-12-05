@@ -1,10 +1,10 @@
 package dev.kestrel.app.debug
 
-import android.os.ParcelFileDescriptor
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.kestrel.app.KestrelApplication
 import dev.kestrel.app.OwnerFoundContactsRule
+import dev.kestrel.devicetest.DeviceAutomation
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -23,10 +23,7 @@ class FoundContactsHooksTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val graph = (instrumentation.targetContext.applicationContext as KestrelApplication).graph
 
-    private fun shell(command: String): String =
-        ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(command)).use { it.readBytes().decodeToString() }
-
-    private fun hook(vararg extras: Pair<String, Any>): HookReply = ShellHooks(::shell).call("FOUND_CONTACTS", *extras)
+    private fun hook(vararg extras: Pair<String, Any>): HookReply = ShellHooks(DeviceAutomation::shell).call("FOUND_CONTACTS", *extras)
 
     @Test
     fun theHookCountsTheFoundContactsAndClearsThem() = runBlocking {

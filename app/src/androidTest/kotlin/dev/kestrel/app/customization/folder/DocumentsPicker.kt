@@ -4,8 +4,8 @@ import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.UiAutomation
 import android.view.accessibility.AccessibilityNodeInfo
-import androidx.test.platform.app.InstrumentationRegistry
 import dev.kestrel.app.voice.VoiceTests
+import dev.kestrel.devicetest.DeviceAutomation
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 
@@ -26,7 +26,7 @@ internal object DocumentsPicker {
     private const val BACK_MILLIS = 2_000L
 
     private val automation: UiAutomation
-        get() = InstrumentationRegistry.getInstrumentation().getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES).apply {
+        get() = DeviceAutomation.automation.apply {
             // The nodes' ids are reported only with this flag, as UiAutomator sets it.
             serviceInfo = serviceInfo.apply { flags = flags or AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS }
         }

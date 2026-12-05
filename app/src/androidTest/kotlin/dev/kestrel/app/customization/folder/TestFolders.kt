@@ -1,9 +1,7 @@
 package dev.kestrel.app.customization.folder
 
-import android.app.UiAutomation
 import android.content.Context
 import android.os.ParcelFileDescriptor
-import androidx.test.platform.app.InstrumentationRegistry
 import dev.kestrel.app.KestrelApplication
 import dev.kestrel.app.debug.DebugPicks
 import dev.kestrel.app.debug.OwnerFolderPrecondition
@@ -12,6 +10,7 @@ import dev.kestrel.app.debug.ShellFolders
 import dev.kestrel.app.debug.ShellReservations
 import dev.kestrel.app.debug.TestLease
 import dev.kestrel.customization.folder.PickResult
+import dev.kestrel.devicetest.DeviceAutomation
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -145,7 +144,7 @@ internal class TestFolders(private val context: Context) {
 
     /** [command] through the device's shell, as `adb shell` runs it, with its redirections and loops. */
     fun shell(command: String): String {
-        val (output, input) = automation.executeShellCommandRw("sh")
+        val (output, input) = DeviceAutomation.automation.executeShellCommandRw("sh")
         ParcelFileDescriptor.AutoCloseOutputStream(input).use { it.write("$command\nexit\n".encodeToByteArray()) }
         return ParcelFileDescriptor.AutoCloseInputStream(output).bufferedReader().use { it.readText() }
     }
@@ -201,9 +200,6 @@ internal class TestFolders(private val context: Context) {
     private fun lease(): TestLease = TestLease.read(dir) ?: TestLease()
 
     private fun update(change: (TestLease) -> TestLease) = TestLease.write(dir, change(lease()))
-
-    private val automation: UiAutomation
-        get() = InstrumentationRegistry.getInstrumentation().getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
 
     private companion object {
         // The shared folders that a test's folder may be made in; they are never the test's, and never deleted.

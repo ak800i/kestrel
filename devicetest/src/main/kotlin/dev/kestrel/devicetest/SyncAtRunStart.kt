@@ -1,10 +1,7 @@
 package dev.kestrel.devicetest
 
-import android.app.UiAutomation
-import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.runner.Description
 import org.junit.runner.notification.RunListener
-import java.io.FileInputStream
 
 /**
  * Runs `sync` in Android before the first test, so that the APKs that Gradle installed for the run, Kestrel's among them,
@@ -15,9 +12,7 @@ import java.io.FileInputStream
  */
 class SyncAtRunStart : RunListener() {
     override fun testRunStarted(description: Description) {
-        // The flag keeps the accessibility services on, as in the tests' own shell commands.
-        val automation = InstrumentationRegistry.getInstrumentation().getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
         // The command's output ends when the command has ended, so the tests start only after the sync.
-        automation.executeShellCommand("sync").use { descriptor -> FileInputStream(descriptor.fileDescriptor).use { it.readBytes() } }
+        DeviceAutomation.shell("sync")
     }
 }

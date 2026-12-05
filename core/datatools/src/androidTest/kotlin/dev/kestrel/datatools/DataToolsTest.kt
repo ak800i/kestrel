@@ -13,7 +13,6 @@ import android.location.Location
 import android.location.LocationManager
 import android.location.provider.ProviderProperties
 import android.media.ExifInterface
-import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.provider.AlarmClock
 import android.provider.CalendarContract
@@ -39,6 +38,8 @@ import dev.kestrel.datatools.location.GpsLocation
 import dev.kestrel.datatools.media.MediaTool
 import dev.kestrel.datatools.navigation.NavigationIntents
 import dev.kestrel.datatools.sms.SmsTool
+import dev.kestrel.devicetest.DeviceAutomation
+import dev.kestrel.devicetest.DeviceAutomation.shell
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
@@ -93,13 +94,9 @@ class DataToolsTest {
 
     private fun avdName(): String = shell("getprop ro.boot.qemu.avd_name").trim()
 
-    private fun shell(command: String): String =
-        ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(command))
-            .use { it.readBytes().decodeToString() }
-
     @Before
     fun grant() {
-        for (permission in PERMISSIONS) instrumentation.uiAutomation.grantRuntimePermission(context.packageName, permission)
+        for (permission in PERMISSIONS) DeviceAutomation.automation.grantRuntimePermission(context.packageName, permission)
         removeTestData()
     }
 
@@ -282,7 +279,7 @@ class DataToolsTest {
     @Test
     fun gpsLocationSaysThatAndroidRefusedItInTheBackground() = runBlocking {
         for (permission in listOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)) {
-            instrumentation.uiAutomation.grantRuntimePermission(context.packageName, permission)
+            DeviceAutomation.automation.grantRuntimePermission(context.packageName, permission)
         }
         val manager = context.getSystemService(LocationManager::class.java)
         val locationWasOn = manager.isLocationEnabled

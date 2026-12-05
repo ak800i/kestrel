@@ -2,10 +2,8 @@ package dev.kestrel.app.voice
 
 import android.Manifest
 import android.app.NotificationManager
-import android.app.UiAutomation
 import android.os.Build
 import android.os.Debug
-import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.util.Log
 import androidx.test.platform.app.InstrumentationRegistry
@@ -18,6 +16,7 @@ import dev.kestrel.app.listen.SessionPhase
 import dev.kestrel.app.orchestrator.Event
 import dev.kestrel.app.orchestrator.Mode
 import dev.kestrel.app.orchestrator.Work
+import dev.kestrel.devicetest.DeviceAutomation
 import dev.kestrel.voice.SAMPLE_RATE
 import dev.kestrel.voice.Synthesizer
 import dev.kestrel.voice.VoiceOptions
@@ -49,9 +48,6 @@ internal object VoiceTests {
 
     // Kestrel's own microphone, which [stopListening] puts back after a test replaced it.
     private var realMicrophones: (() -> Microphone)? = null
-
-    private val automation: UiAutomation
-        get() = InstrumentationRegistry.getInstrumentation().getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
 
     /**
      * Skips the test unless every required model of [engines], and every optional model whose id is in [optional], is on
@@ -95,8 +91,7 @@ internal object VoiceTests {
     fun pssMegabytes(): Long = Debug.getPss() / 1024
 
     /** Runs [command] in the device's shell and returns its output. The command is split at spaces; quotes do not group. */
-    fun shell(command: String): String =
-        ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(command)).bufferedReader().use { it.readText() }
+    fun shell(command: String): String = DeviceAutomation.shell(command)
 
     /** Waits up to [timeoutMillis] until [condition] is true, and returns whether it became true. */
     fun waitUntil(timeoutMillis: Long, condition: () -> Boolean): Boolean {
@@ -114,8 +109,8 @@ internal object VoiceTests {
      * the tests never revoke a permission, because that would end Kestrel's process and the tests with it.
      */
     fun grantListeningPermissions() {
-        automation.grantRuntimePermission(PACKAGE, Manifest.permission.RECORD_AUDIO)
-        automation.grantRuntimePermission(PACKAGE, Manifest.permission.POST_NOTIFICATIONS)
+        DeviceAutomation.automation.grantRuntimePermission(PACKAGE, Manifest.permission.RECORD_AUDIO)
+        DeviceAutomation.automation.grantRuntimePermission(PACKAGE, Manifest.permission.POST_NOTIFICATIONS)
     }
 
     /**

@@ -1,11 +1,11 @@
 package dev.kestrel.app.providers
 
-import android.app.UiAutomation
 import android.content.Intent
 import androidx.test.ext.junit.rules.ActivityScenarioRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.kestrel.app.MainActivity
+import dev.kestrel.devicetest.DeviceAutomation.shell
 import dev.kestrel.privacy.network.LoopbackServer
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -116,13 +116,6 @@ class CustomTabSignInTest {
     /** The titles of Chrome's windows, which Android keeps until their app has removed them. */
     private fun chromeWindows(): List<String> =
         WINDOW.findAll(shell("dumpsys window windows")).map { it.groupValues[1] }.filter { it.startsWith("$CHROME/") }.distinct().toList()
-
-    // Without this flag, UiAutomation turns off every accessibility service, Kestrel's included, and the screen tests
-    // that run later in the same process, whose UiAutomation is already made, never see Kestrel's service connect again.
-    private fun shell(command: String): String =
-        instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES).executeShellCommand(command).let { descriptor ->
-            java.io.FileInputStream(descriptor.fileDescriptor).use { it.readBytes().decodeToString() }.also { descriptor.close() }
-        }
 
     /** The component of the top resumed activity, as `package/.Class`, without anything that the screen shows. */
     private fun topActivity(): String =

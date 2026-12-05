@@ -1,13 +1,13 @@
 package dev.kestrel.app.voice
 
 import android.Manifest
-import androidx.test.platform.app.InstrumentationRegistry
 import dev.kestrel.app.debug.ClipMicrophone
 import dev.kestrel.app.listen.SessionPhase
 import dev.kestrel.app.listen.SettingsOpener
 import dev.kestrel.app.orchestrator.Event
 import dev.kestrel.app.orchestrator.Mode
 import dev.kestrel.app.orchestrator.Work
+import dev.kestrel.devicetest.DeviceAutomation
 import dev.kestrel.voice.models.Engine
 import org.junit.After
 import org.junit.Assert.assertFalse
@@ -131,8 +131,7 @@ class AssistTest {
             // role goes back, which ends Kestrel's process, the test's own (investigation of plan 5B). A permission that
             // is granted already stays granted when the role goes back. The test cannot revoke them, as that would end
             // its process too, so scripts\voice-test.ps1 puts them back at the end.
-            val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
-            for (permission in ROLE_PERMISSIONS) automation.grantRuntimePermission("dev.kestrel", permission)
+            for (permission in ROLE_PERMISSIONS) DeviceAutomation.automation.grantRuntimePermission("dev.kestrel", permission)
             VoiceTests.shell("cmd role add-role-holder $ROLE dev.kestrel")
             // Android points both settings at Kestrel's service a moment after the role changes, and the key goes to the
             // assistant that they name.

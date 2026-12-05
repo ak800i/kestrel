@@ -1,16 +1,16 @@
 package dev.kestrel.app.voice
 
 import android.Manifest
-import android.app.UiAutomation
 import android.hardware.SensorPrivacyManager
 import android.media.AudioManager
 import android.media.AudioRecordingConfiguration
 import android.media.MediaRecorder
-import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.kestrel.app.MainActivity
+import dev.kestrel.devicetest.DeviceAutomation
+import dev.kestrel.devicetest.DeviceAutomation.shell
 import dev.kestrel.voice.listen.MicCapture
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -31,13 +31,12 @@ import java.util.concurrent.atomic.AtomicInteger
 class MicCaptureTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext
-    private val automation = instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
     private val audio = context.getSystemService(AudioManager::class.java)
 
     // Revoking a permission would stop the app's process, and the tests with it, so these tests only grant it.
     @Before
     fun grantTheMicrophone() {
-        automation.grantRuntimePermission(context.packageName, Manifest.permission.RECORD_AUDIO)
+        DeviceAutomation.automation.grantRuntimePermission(context.packageName, Manifest.permission.RECORD_AUDIO)
     }
 
     // Another app may record too, such as a hotword service, so the tests look only at the source that Kestrel uses.
@@ -52,9 +51,6 @@ class MicCaptureTest {
         }
         return true
     }
-
-    private fun shell(command: String): String =
-        ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(command)).bufferedReader().use { it.readText() }
 
     @Test
     fun recordsTwentyMillisecondFramesFromTheVoiceRecognitionSource() {

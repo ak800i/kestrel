@@ -3,7 +3,6 @@ package dev.kestrel.app.screen
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.UiAutomation
 import android.graphics.Rect
-import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.util.Log
 import android.view.accessibility.AccessibilityNodeInfo
@@ -14,6 +13,7 @@ import dev.kestrel.app.SettingKeys
 import dev.kestrel.app.debug.ManagedService
 import dev.kestrel.app.debug.ServiceStall
 import dev.kestrel.app.listen.ListeningSetting
+import dev.kestrel.devicetest.DeviceAutomation
 import dev.kestrel.screen.ScreenSession
 import dev.kestrel.screen.act.TouchSource
 import dev.kestrel.screen.model.ScreenElement
@@ -106,8 +106,7 @@ class ScreenServiceRule : ExternalResource() {
     }
 
     /** Runs a command as the shell user, which may change secure settings and start other apps' activities. */
-    fun shell(command: String): String =
-        ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(command)).bufferedReader().use { it.readText() }
+    fun shell(command: String): String = DeviceAutomation.shell(command)
 
     /**
      * Starts an activity of the fixture app and waits until its [title] is on the screen. The fixture app is
@@ -210,9 +209,9 @@ class ScreenServiceRule : ExternalResource() {
         private const val BOUND_MILLIS = 10_000L
         private const val UNLISTED = "nothing, because the input dispatcher did not list the window"
 
-        // Connecting UiAutomation without this flag would turn off every accessibility service, Kestrel's included.
+        // The device tests' one UiAutomation, which keeps every accessibility service on and its flags as they are set here.
         private val automation: UiAutomation by lazy {
-            InstrumentationRegistry.getInstrumentation().getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES).apply {
+            DeviceAutomation.automation.apply {
                 serviceInfo = serviceInfo.apply { flags = flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS }
             }
         }
