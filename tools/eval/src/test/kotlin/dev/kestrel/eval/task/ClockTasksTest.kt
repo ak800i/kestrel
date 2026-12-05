@@ -112,6 +112,42 @@ class ClockTasksTest {
         bench.assertPutBack()
     }
 
+    // Recheck of fix 89 (plan 8F): with assist, a timer run whose request does not replay the routine reaches its rounds,
+    // where the model gets assist's script for timer, which fails at once, so the run fails even with the timer set; a
+    // script that set the timer, as timer.json does, would pass without the routine. The fake Kestrel ends its run as the
+    // installed script's first reply says.
+    @Test
+    fun timerWithAssistFailsWhenItsRunReachesItsRounds() {
+        val bench = TaskBench()
+        val phone = ClockPhone(bench.run)
+        bench.adb.hook("VOICE") { extras ->
+            if (extras["text"] == "Kestrel, start a 5 minute timer") phone.timerIn(298)
+            "sent"
+        }
+        bench.adb.hook("AGENT_SCRIPT") { extras ->
+            if (extras["clear"] == "true") return@hook "script=none"
+            val installed = Json.parseToJsonElement(java.nio.file.Files.readString(bench.run.scope.work.resolve("task.json"))).jsonArray
+            val first = installed.first().jsonObject.getValue("tool").jsonPrimitive.content
+            bench.end = bench.end.replace("end=FINISHED", if (first == "fail") "end=FAILED_BY_MODEL" else "end=FINISHED")
+            "script=installed replies=${installed.size}"
+        }
+        bench.adb.hook("CONVERSATION_CONTROL") { extras ->
+            when (extras["do"]) {
+                "requests-begin" -> FakeAdb.LEDGER_BEGUN
+                "requests-check" -> "conversations=1 requests=1 withoutRuns=0 owner=0 unreadable=0"
+                else -> FakeAdb.NOTHING_DELETED
+            }
+        }
+
+        val line = bench.run(ClockTasks.TIMER, fixture = "assist")
+
+        assertTrue(bench.end, bench.end.contains("end=FAILED_BY_MODEL"))
+        assertTrue(line.reason != Reason.OK)
+        assertTrue(bench.reachedRounds)
+        assertTrue(phone.alarms.isEmpty())
+        bench.assertPutBack()
+    }
+
     // Plan 8F (review I1 of Task 9; fix 91): a run reached its rounds unless every conversation in its own ledger, which
     // Kestrel began before its first command, holds runs, could be read, saw no act of the owner's and sent no request: a
     // first conversation with requests and a last one that only replayed a routine, one without a run, one that the owner

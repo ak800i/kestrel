@@ -93,10 +93,6 @@ class FolderSync(
         }
     }
 
-    /** [deletingItems] of the one item [item], whose store's deletion [delete] takes its fingerprints. */
-    suspend fun deleting(item: String, delete: suspend (Set<String>) -> Boolean): Boolean =
-        deletingItems(setOf(item)) { fingerprints -> delete(fingerprints[item].orEmpty()) }
-
     /**
      * "Delete all customizations" (spec 22.3.8; review I3) through [erase], the store's erasure, inside the sync's lock, so
      * that no scan or publish runs between the capture and the ignored versions. In order: the ignore manifest (every

@@ -590,7 +590,22 @@ class MemoryTest {
 
     private suspend fun Harness.runWith(text: String, contacts: RecentContacts = this.contacts, guidance: GuidancePort = this.guidance): TaskReport {
         val reports = mutableListOf<TaskReport>()
-        Agent(AgentPorts(screen, eyes, data, owner, model, apps, contacts, screenshots, log, clock, goal, history, guidance), settings).run(TaskRequest(Harness.ID, text, emptySet())) { reports += it }
+        val ports = AgentPorts(
+            screen,
+            eyes,
+            data,
+            owner,
+            model,
+            apps,
+            contacts,
+            screenshots,
+            log,
+            clock,
+            goal,
+            history,
+            guidance,
+        )
+        Agent(ports, settings).run(TaskRequest(Harness.ID, text, emptySet())) { reports += it }
         return reports.single()
     }
 }

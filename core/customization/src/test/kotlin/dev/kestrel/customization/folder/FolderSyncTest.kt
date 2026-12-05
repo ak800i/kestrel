@@ -33,6 +33,9 @@ class FolderSyncTest {
 
     private fun onDemand(name: String, body: String) = "---\ndescription: $name\n---\n$body\n"
 
+    // The skill folder [name]'s members as the Skills tab shows them (SkillFolder.members), which a deletion checks.
+    private suspend fun members(name: String) = store.skills.folders().single { it.name == name }.members
+
     // Spec 22.4.2's states: none, revoked, read-only (it stages and publishes nothing) and ready.
     @Test
     fun theStateFollowsTheRecordTheGrantAndTheFolder() = runTest {
@@ -332,7 +335,7 @@ class FolderSyncTest {
         sync.sync()
         assertTrue(store.view().pending.any { it.item == a.item })
 
-        val deleted = sync.deleting(a.item) { ignore -> store.delete(a.item, a.revision, ignore) }
+        val deleted = sync.deletingItems(setOf(a.item)) { ignore -> store.delete(a.item, a.revision, ignore[a.item].orEmpty()) }
         // A provider that reports no metadata makes the next scan read every file again, so the ignored versions matter.
         folder.metadata = false
         sync.sync()
@@ -410,7 +413,7 @@ class FolderSyncTest {
             return a
         }
         val a = renamedCopy()
-        assertTrue(sync.deleting(a.item) { ignore -> store.delete(a.item, a.revision, ignore) })
+        assertTrue(sync.deletingItems(setOf(a.item)) { ignore -> store.delete(a.item, a.revision, ignore[a.item].orEmpty()) })
         folder.metadata = false
         sync.sync()
         val afterDeletion = store.view().pending.map { it.path }
@@ -438,7 +441,7 @@ class FolderSyncTest {
         item(STEPS, "Steps.\n")
         sync.sync()
         assertTrue(SKILL in folder.paths() && STEPS in folder.paths())
-        val shown = store.skills.members(SKILL_NAME)
+        val shown = members(SKILL_NAME)
         val inside = CompletableDeferred<Unit>()
         val go = CompletableDeferred<Unit>()
         val deletion = launch {
@@ -485,7 +488,7 @@ class FolderSyncTest {
         folder.move(Layout.copyPath(STEPS), renamed)
         sync.sync()
         val copies = listOf(folder.idOf(numbered), folder.idOf(renamed))
-        val shown = store.skills.members(SKILL_NAME)
+        val shown = members(SKILL_NAME)
         val before = settings.value.ignored
 
         val refused = sync.deletingItems(shown.keys) { fingerprints -> store.skills.deleteSkill(SKILL_NAME, shown + (skill.item to "r-gone"), fingerprints) }

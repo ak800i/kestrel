@@ -37,7 +37,21 @@ class AgentPorts(
     val guidance: GuidancePort,
 ) {
     /** These ports with [owner] in the owner's place: a run's own owner port, which traces its dialogue (plan 7A). */
-    internal fun withOwner(owner: OwnerPort): AgentPorts = AgentPorts(screen, eyes, data, owner, model, apps, contacts, screenshots, log, clock, goal, history, guidance)
+    internal fun withOwner(owner: OwnerPort): AgentPorts = AgentPorts(
+        screen,
+        eyes,
+        data,
+        owner,
+        model,
+        apps,
+        contacts,
+        screenshots,
+        log,
+        clock,
+        goal,
+        history,
+        guidance,
+    )
 
     override fun toString(): String = "AgentPorts"
 }

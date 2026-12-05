@@ -205,20 +205,25 @@ internal class RunGuidance(
 
     /**
      * The index's texts (spec 22.6.2): the skills that the model may start, the instructions files that load on demand and
-     * the always-on files that the standing block left out.
+     * the always-on files that the standing block left out, but not a file that a skill of its name hides from `skill`
+     * ([named]), which no load by that name would bring.
      */
     fun indexed(): List<Named> =
         skills.filter { it.modelInvocable }.map(Named::Skill) +
-            (files.filter { it.applies == Applies.OnDemand && it.kind == GuidanceKind.INSTRUCTIONS } + leftOutAlways).map(Named::Instructions)
+            (files.filter { it.applies == Applies.OnDemand && it.kind == GuidanceKind.INSTRUCTIONS } + leftOutAlways)
+                .filterNot { file -> skills.any { it.name == file.name && mayLoad(it) } }
+                .map(Named::Instructions)
 
     /**
-     * The pinned text of [name] (spec 22.6.2; plan 8F, change to the design 2): a skill by its exact name first, also one
-     * that the owner starts himself ([mayLoad] says whether it loads), then an instructions file, its letter case,
-     * diacritics and script folded as the matcher folds them; null when none. A memory file is never loaded by `skill`
-     * (plan 8E): `memory recall` reads the memory.
+     * The pinned text of [name] (spec 22.6.2; plan 8F, change to the design 2): a skill that `skill` may load by its exact
+     * name first ([mayLoad]), then an instructions file, its letter case, diacritics and script folded as the matcher folds
+     * them, then a skill that the owner starts himself, which [mayLoad] refuses; null when none. So a skill hides an
+     * instructions file of its name only when it loads (fix 93). A memory file is never loaded by `skill` (plan 8E):
+     * `memory recall` reads the memory.
      */
-    fun named(name: String): Named? = skills.firstOrNull { it.name == name }?.let(Named::Skill)
+    fun named(name: String): Named? = skills.firstOrNull { it.name == name && mayLoad(it) }?.let(Named::Skill)
         ?: files.firstOrNull { it.kind == GuidanceKind.INSTRUCTIONS && Normalizer.normalize(it.name) == Normalizer.normalize(name) }?.let(Named::Instructions)
+        ?: skills.firstOrNull { it.name == name }?.let(Named::Skill)
 
     /**
      * Whether `skill` may load [skill] and its files (spec 22.6.3): a skill with `disable-model-invocation` only in a
@@ -387,10 +392,10 @@ internal class RunGuidance(
     }
 
     /**
-     * The index (spec 22.6.2): the skills that the model may start, the files that load on demand and the always-on files
-     * that the standing block left out, sorted by name (case folded, then exact), each `- <name>: <description>` ([entry]), within the index's budget: past it, the last entries show
-     * their names only, and past that one line counts the rest. Each layout is measured by a trial; only the one shown is
-     * redacted by the run's redactor.
+     * The index (spec 22.6.2): the skills that the model may start, the files that load on demand and the always-on
+     * files that the standing block left out, sorted by name (case folded, then exact), each `- <name>: <description>`
+     * ([entry]), within the index's budget: past it, the last entries show their names only, and past that one line
+     * counts the rest. Each layout is measured by a trial; only the one shown is redacted by the run's redactor.
      */
     private fun index(): String? {
         val entries = indexed().sortedWith(compareBy({ it.name.lowercase() }, { it.name }))

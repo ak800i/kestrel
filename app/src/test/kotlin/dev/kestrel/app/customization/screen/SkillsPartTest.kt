@@ -82,11 +82,14 @@ class SkillsPartTest {
 
     private fun skill(name: String, fields: String = "") = "---\nname: $name\ndescription: The $name skill.\n$fields---\nSteps.\n"
 
-    // Spec 22.3.8 (plan 8F, "Changes to the design" 18): "Delete" asks once, then deletes the folder's members at the
-    // revisions that the tab showed through the folder's deletion, and names the plain copies when a folder is chosen; a
-    // folder that changed since the tab showed it stays, and the screen says so.
+    // The skill folder [name]'s members as the Skills tab shows them (SkillFolder.members), which a deletion checks.
+    private suspend fun members(name: String) = store.skills.folders().single { it.name == name }.members
+
+    // Spec 22.3.8 (plan 8F, "Changes to the design" 18): "Delete", which the tab asked about first, deletes the folder's
+    // members at the revisions that the tab showed through the folder's deletion, and names the plain copies when a folder
+    // is chosen; a folder that changed since the tab showed it stays, and the screen says so.
     @Test
-    fun deleteAsksOnceAndDeletesTheShownMembersThroughTheFolderOrSaysTheSkillChanged() = runTest {
+    fun deleteDeletesTheShownMembersThroughTheFolderOrSaysTheSkillChanged() = runTest {
         save("skills/photos/SKILL.md", skill("photos"))
         save("skills/photos/references/a.md", "A.\n")
         save("skills/maps/SKILL.md", skill("maps"))
@@ -94,7 +97,7 @@ class SkillsPartTest {
         folder.status = FolderStatus(FolderState.READY, unreachable = false, holdings = emptyMap(), notUsed = emptyList(), left = 0, readmeIncomplete = false)
         model.refresh()
         model.skills.open("photos")
-        val photos = store.skills.members("photos")
+        val photos = members("photos")
 
         assertEquals("Delete the skill photos and its files?", CustomizationTexts.deleteSkillQuestion("photos"))
         model.skills.delete("photos")
@@ -110,7 +113,7 @@ class SkillsPartTest {
 
         assertEquals(CustomizationTexts.SKILL_CHANGED, state.message)
         assertEquals("maps", (state.open as OpenPart.Skill).name)
-        assertEquals(2, store.skills.members("maps").size)
+        assertEquals(2, members("maps").size)
     }
 
     // Spec 22.3.8 and 22.6.3 (plan 8F, "Changes to the design" 6): "Share" writes one zip named after the skill and names
@@ -139,8 +142,8 @@ class SkillsPartTest {
         assertEquals("/photos ", handoff.take())
         assertEquals(1, shown)
         val (photos, routine) = state.skills
-        assertTrue(SkillsPart.runnable(photos))
-        assertFalse(SkillsPart.runnable(routine))
+        assertTrue(photos.startable)
+        assertFalse(routine.startable)
         model.skills.run("viber-late") { shown++ }
         assertNull(handoff.take())
         assertEquals(1, shown)

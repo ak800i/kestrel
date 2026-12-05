@@ -296,7 +296,7 @@ class RoutineMakerTest {
         val saved = maker(ScriptedModel(listOf(reply)), FakeOwner().apply { answers += Answer.Yes }, replaced).save("Fixtures late", recording, "task-1-0a1b2c3d")
 
         assertTrue(saved is SaveResult.Saved)
-        assertEquals(listOf(earlier.name, "Fixtures late"), replaced.routines.map { it.name })
+        assertEquals(listOf("Fixtures late"), replaced.routines.map { it.name })
     }
 
     private companion object {

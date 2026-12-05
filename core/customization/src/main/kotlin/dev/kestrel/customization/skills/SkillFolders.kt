@@ -6,7 +6,6 @@ import dev.kestrel.customization.format.RoutineFormat
 import dev.kestrel.customization.format.RoutineProblem
 import dev.kestrel.customization.format.RoutineRead
 import dev.kestrel.customization.format.RoutineText
-import dev.kestrel.customization.format.SkillFormat
 import dev.kestrel.customization.format.SkillHead
 import dev.kestrel.customization.format.SkillLinks
 import dev.kestrel.customization.format.SkillRead
@@ -14,6 +13,7 @@ import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.customization.store.Decoded
 import dev.kestrel.customization.store.Item
 import dev.kestrel.customization.store.ItemKind
+import dev.kestrel.customization.store.ItemRead
 import dev.kestrel.customization.store.Revision
 
 /** How the Skills tab shows a file of a skill folder (spec 22.3.7 and 22.6.1; plan 8F). */
@@ -57,6 +57,15 @@ class RoutineView(val name: String, val phrasings: List<String>, val steps: List
  * its [files], every active item of the folder in the store's order, and its [routine]. toString prints only counts.
  */
 class SkillFolder(val name: String, val head: SkillHead?, val notUsed: NotUsedReason?, val files: List<SkillFolderFile>, val routine: RoutineView?) {
+    /**
+     * Whether the owner may start this skill with `/` (spec 22.6.3): a `SKILL.md` that Kestrel uses without
+     * `user-invocable: false`. The one rule of the `/` list ([SkillOperations.startable]) and of the Skills tab's "Run".
+     */
+    val startable: Boolean get() = head?.userInvocable == true
+
+    /** The folder's members by their items, each at the approved revision that the tab shows, which its deletion checks (plan 8F, Task 7). */
+    val members: Map<String, String?> get() = files.associate { it.item to it.approved }
+
     override fun toString(): String = "SkillFolder(head=${head != null}, notUsed=$notUsed, files=${files.size}, routine=$routine)"
 }
 
@@ -74,7 +83,7 @@ internal object SkillFolders {
 
     private fun folder(read: Decoded, name: String, items: List<Item>): SkillFolder {
         val approved = items.sortedWith(compareBy(CustomizationStore.ORDER) { it.path }).map { it to it.approved?.let(read::revision) }
-        val skill = approved.firstOrNull { (item, _) -> item.kind == ItemKind.SKILL }?.let { (item, revision) -> revision?.let { SkillFormat.read(item.path, it.content) } }
+        val skill = approved.firstOrNull { (item, _) -> item.kind == ItemKind.SKILL }?.let { (item, revision) -> revision?.let { (ItemRead.of(item.path, it.content) as? ItemRead.Skill)?.read } }
         val routine = approved.firstOrNull { (item, _) -> item.kind == ItemKind.ROUTINE }?.second?.let { RoutineFormat.read(it.content) }
         val prefix = Layout.SKILLS + name + "/"
         val files = approved.map { (item, revision) ->

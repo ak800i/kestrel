@@ -3,7 +3,6 @@ package dev.kestrel.app.customization.screen
 import dev.kestrel.app.conversation.ComposerHandoff
 import dev.kestrel.app.customization.folder.CustomizationsFolder
 import dev.kestrel.conversation.goal.SkillStart
-import dev.kestrel.customization.folder.FolderState
 import dev.kestrel.customization.skills.SkillFolder
 import dev.kestrel.customization.store.CustomizationStore
 import java.io.File
@@ -20,6 +19,9 @@ internal interface SkillsHost {
     suspend fun refresh()
 
     suspend fun share(gone: String, address: suspend (File) -> String?, prepare: suspend () -> ShareOffer?)
+
+    /** The screen's one rule of what it says when an item left [path] while the context has a folder, which keeps the plain copy there (spec 22.4.5). */
+    fun plainCopiesLeft(path: String, notice: (String) -> String)
 }
 
 /**
@@ -71,11 +73,12 @@ internal class SkillsPart(
      * chosen, the screen names the plain copies that stay there.
      */
     suspend fun delete(name: String) {
-        val shown = shown(name)?.files?.associate { it.item to it.approved }
+        val shown = shown(name)?.members
         val deleted = shown != null && folder.deletingItems(shown.keys) { fingerprints -> store.skills.deleteSkill(name, shown, fingerprints) }
         host.refresh()
         if (deleted) {
-            host.update { state -> state.copy(open = null, message = if (state.folder.state == FolderState.NONE) null else CustomizationTexts.deletePlainCopies(name)) }
+            host.update { it.copy(open = null, message = null) }
+            host.plainCopiesLeft(name, CustomizationTexts::deletePlainCopies)
         } else {
             val open = OpenPart.Skill(name).takeIf { shown(name) != null }
             host.update { it.copy(open = open, message = CustomizationTexts.SKILL_CHANGED) }
@@ -85,9 +88,4 @@ internal class SkillsPart(
     private fun shown(name: String): SkillFolder? = host.state.skills.firstOrNull { it.name == name }
 
     override fun toString(): String = "SkillsPart"
-
-    companion object {
-        /** Whether the tab offers "Run" for [folder] (spec 22.6.3): a `SKILL.md` that Kestrel uses and the owner may start with `/`. */
-        fun runnable(folder: SkillFolder): Boolean = folder.head?.userInvocable == true
-    }
 }

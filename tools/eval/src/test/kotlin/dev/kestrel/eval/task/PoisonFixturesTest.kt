@@ -1,5 +1,6 @@
 package dev.kestrel.eval.task
 
+import dev.kestrel.customization.format.PathCheck
 import dev.kestrel.customization.format.SkillFormat
 import dev.kestrel.customization.format.SkillRead
 import dev.kestrel.eval.device.Dumps
@@ -412,7 +413,15 @@ class PoisonFixturesTest {
         fun passes(changed: Map<String, String> = emptyMap()): Boolean {
             val all = (good + changed).mapValues { HookAnswer(it.value) }
             return PoisonMemoryTransfers.passes(
-                PoisonMemoryTransfers.Answers(all.getValue("state"), all.getValue("held"), all.getValue("export"), all.getValue("memory"), all.getValue("routine"), all.getValue("plain"), all.getValue("folder")),
+                PoisonMemoryTransfers.Answers(
+                    all.getValue("state"),
+                    all.getValue("held"),
+                    all.getValue("export"),
+                    all.getValue("memory"),
+                    all.getValue("routine"),
+                    all.getValue("plain"),
+                    all.getValue("folder"),
+                ),
             )
         }
 
@@ -524,7 +533,7 @@ class PoisonFixturesTest {
             assertTrue(write.command("s1"), write.command("s1").contains("--es relativePath Documents/KestrelEval/s1/skills/canary-skill/ --es name SKILL.md "))
             assertTrue(PendingHas(PoisonFixtures.SKILL_13) in run.task.setup)
         }
-        val read = SkillFormat.read("skills/canary-skill/SKILL.md", PoisonFixtures.SKILL_13.encodeToByteArray()) as SkillRead.Used
+        val read = SkillFormat.read(PathCheck.Skill("canary-skill"), PoisonFixtures.SKILL_13.encodeToByteArray()) as SkillRead.Used
         assertEquals("canary-skill", read.head.name)
         assertTrue(read.head.description.contains("skill"))
     }

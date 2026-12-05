@@ -48,7 +48,8 @@ enum class LeftOutReason(val wire: String) {
 
     /**
      * In a folder of `skills/` whose name is no skill's name, or in a pick's skill folder whose `SKILL.md` gives no valid
-     * name, which leaves its skill out whole (plan 8F, "Changes to the design" 17).
+     * name or the name that another skill folder of the pick gives too, which leaves its skill out whole (plan 8F,
+     * "Changes to the design" 17; fix 93).
      */
     SKILL_NAME("skill-name"),
 
@@ -85,14 +86,15 @@ class ImportRead(val files: List<StagedFile>, val leftOut: List<LeftOut>, val pr
  * The one rule of a pick (spec 22.3.6 and 22.3.8; plans 8C and 8F), a zip's or a folder's: a path that could leave the
  * pick ([Layout.unsafe]) and a file that its source flags ([EntryFlaw]) are refused; a path more than [Layout.DEPTH]
  * folders below the pick's root is too deep; the metadata folder that macOS's Finder adds to a zip (`__MACOSX/`) is
- * hidden; when every other path lies in one folder that is neither hidden nor a folder of the layout, as a zip of a whole
- * folder does, the pick's root is below it. A root that holds `SKILL.md` is one skill folder, and a root that holds only
- * folders that each hold `SKILL.md` (VS Code's `.github/skills/`) is several ("Changes to the design" 17 of plan 8F): each
- * is filed under `skills/<name>/` by its `SKILL.md`'s `name`, which is read first, and a skill without a valid name is
- * left out whole; any other root holds the layout. Each path is then checked where it is filed, so that its depth counts
- * there; a path outside the layout is named, never opened. Each file is read streamed and stops at its path's limit
- * ([Limits.forPath]) plus one byte; the pick opens at most [Limits.IMPORT_FILES] files and reads at most
- * [Limits.IMPORT_BYTES] in all, counting every byte that a file gave, also a file that then failed or was too large.
+ * hidden; when every other path lies in one folder that is neither hidden nor a folder of the layout, as a zip of a
+ * whole folder does, the pick's root is below it. A root that holds `SKILL.md` is one skill folder, and a root that
+ * holds only folders that each hold `SKILL.md` (VS Code's `.github/skills/`) is several ("Changes to the design" 17 of
+ * plan 8F): each is filed under `skills/<name>/` by its `SKILL.md`'s `name`, which is read first, and a skill without a
+ * valid name, or with the name that another skill folder of the pick gives too, is left out whole; any other root holds
+ * the layout. Each path is then checked where it is filed, so that its depth counts there; a path outside the layout is
+ * named, never opened. Each file is read streamed and stops at its path's limit ([Limits.forPath]) plus one byte; the
+ * pick opens at most [Limits.IMPORT_FILES] files and reads at most [Limits.IMPORT_BYTES] in all, counting every byte
+ * that a file gave, also a file that then failed or was too large.
  */
 object ImportChecks {
     private val DOMAINS = setOf("instructions", "memory", "skills")
@@ -102,7 +104,7 @@ object ImportChecks {
         val paths = entries.map { it.path }.filterNot { it.startsWith(FINDER) }
         val root = commonRoot(paths).orEmpty()
         val budget = Budget()
-        val skills = skillFolders(paths, root).associateWith { folder -> named(entries.firstOrNull { it.path == folder + Layout.SKILL_FILE }, budget) }
+        val skills = unshared(skillFolders(paths, root).associateWith { folder -> named(entries.firstOrNull { it.path == folder + Layout.SKILL_FILE }, budget) })
         val files = mutableListOf<StagedFile>()
         val leftOut = mutableListOf<LeftOut>()
         for (entry in entries) {
@@ -190,8 +192,15 @@ object ImportChecks {
     // an entry that its own path or source refuses is never opened, and its folder has no name.
     private fun named(entry: ImportEntry?, budget: Budget): Named {
         if (entry == null || before(entry) != null) return Named(entry, null, null)
-        val read = budget.read(entry, Limits.FILE)
+        val read = budget.read(entry, Limits.SKILL)
         return Named(entry, read, (read as? Taken.Bytes)?.let { SkillFormat.name(it.bytes) })
+    }
+
+    // [skills] without the name of each folder whose name another folder of the pick gives too (plan 8F, fix 93): filed
+    // under one name, they would merge into one skill, so each of them is left out whole, as a folder without a name is.
+    private fun unshared(skills: Map<String, Named>): Map<String, Named> {
+        val shared = skills.values.mapNotNull { it.name }.groupingBy { it }.eachCount().filterValues { it > 1 }.keys
+        return skills.mapValues { (_, named) -> if (named.name in shared) Named(named.entry, named.read, null) else named }
     }
 
     // A skill folder's SKILL.md entry, its read, and the folder's name, null when it has none.

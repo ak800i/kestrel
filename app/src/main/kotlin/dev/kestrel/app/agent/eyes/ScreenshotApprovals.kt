@@ -28,9 +28,9 @@ data class ScreenshotApprovalRow(val approval: ScreenshotApproval, val app: Stri
 }
 
 /**
- * The screenshot approvals per app and provider (design D20 and D26 of sub-project 5): the agent reads and adds them as its
- * context's [ScreenshotConsent] (plan 8F), and the Safety page lists and revokes them. A later profile may use another provider, so an
- * approval names both.
+ * The screenshot approvals per app and provider (design D20 and D26 of sub-project 5): the agent reads and adds them as
+ * its context's [ScreenshotConsent] (plan 8F), and the Safety page lists and revokes them. A later profile may use
+ * another provider, so an approval names both.
  */
 internal class ScreenshotApprovals(private val settings: SettingsStore) : ScreenshotConsent {
     private val writes = Mutex()

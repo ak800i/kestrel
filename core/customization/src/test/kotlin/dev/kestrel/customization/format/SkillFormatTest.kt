@@ -7,7 +7,7 @@ import org.junit.Test
 
 /** A skill's SKILL.md and the files that it links to (main spec 22.3.5 and 22.6.1; B72, B73, B74; plan 8F). */
 class SkillFormatTest {
-    private fun read(text: String, path: String = PATH) = SkillFormat.read(path, text.encodeToByteArray())
+    private fun read(text: String) = SkillFormat.read(Layout.check(PATH) as PathCheck.Skill, text.encodeToByteArray())
 
     private fun notUsed(text: String) = (read(text) as SkillRead.NotUsed).reason
 

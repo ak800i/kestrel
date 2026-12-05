@@ -290,6 +290,27 @@ class TransferTest {
         assertEquals(listOf(LeftOut("a/b/c/d.md", LeftOutReason.TOO_DEEP)), deep.leftOut)
     }
 
+    // Spec 22.3.8 (plan 8F, fix 93): two skill folders of one pick whose SKILL.md give the same name would merge into one
+    // skill, so each of them is left out whole; a skill of another name beside them is filed.
+    @Test
+    fun skillFoldersThatGiveTheSameNameAreEachLeftOutWhole() {
+        fun skill(name: String) = text("---\nname: $name\ndescription: The skill.\n---\nSteps.\n")
+        fun entry(path: String, bytes: ByteArray) = ImportEntry(path) { ByteArrayInputStream(bytes) }
+
+        val read = ImportChecks.read(
+            listOf(
+                entry("one/SKILL.md", skill("photos")),
+                entry("one/a.md", text("A\n")),
+                entry("two/SKILL.md", skill("photos")),
+                entry("two/b.md", text("B\n")),
+                entry("other/SKILL.md", skill("notes")),
+            ),
+        )
+
+        assertEquals(listOf("skills/notes/SKILL.md"), read.files.map { it.path })
+        assertEquals(listOf("one/SKILL.md", "one/a.md", "two/SKILL.md", "two/b.md").map { LeftOut(it, LeftOutReason.SKILL_NAME) }, read.leftOut)
+    }
+
     // Spec 22.3.6: every byte that the import reads counts against its 4 MB, and once they are read no entry is opened.
     @Test
     fun theImportStopsReadingAtItsTotalLimit() {

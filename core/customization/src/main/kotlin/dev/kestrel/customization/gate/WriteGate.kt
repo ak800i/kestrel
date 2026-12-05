@@ -22,7 +22,8 @@ import dev.kestrel.safety.Vault
  * decode never passes. Its lines go through the redactor's one pass over joined texts, each entry's key beside its value
  * and a list's items side by side, so that a secret split over several values is found as a screen's would be. Plan
  * 8E adds the memory entries' JSON strings and the `facts` item's values by their paths (`MemoryFormat.values`,
- * `FactsFormat.values`); plan 8F adds `routine.json`'s strings.
+ * `FactsFormat.values`); plan 8F adds the strings and numbers of every JSON file of a skill folder, its `routine.json`
+ * and any other (`JsonValues`), which a prompt reads decoded too (`SkillFileText`).
  */
 class WriteGate {
     fun check(path: String, bytes: ByteArray): GateResult {

@@ -45,6 +45,9 @@ class SkillOperationsTest {
 
     private suspend fun guidance() = StoreGuidance(store, store.pin(), learns = false)
 
+    // The skill folder [name]'s members as the Skills tab shows them (SkillFolder.members), which a deletion checks.
+    private suspend fun members(name: String) = store.skills.folders().single { it.name == name }.members
+
     // Spec 22.5.2 and 22.6.2: a command reads its pin's skills, each with its decoded fields and its body; a skill approved
     // after the pin is absent, a SKILL.md approved again reads as pinned, and a SKILL.md that is not used is absent.
     @Test
@@ -227,7 +230,7 @@ class SkillOperationsTest {
         save("skills/photos/SKILL.md", skill("photos", "Steps.\n"))
         save("skills/photos/references/steps.md", "Steps.\n")
         save("skills/photos/routine.json", RoutineFormat.write(VIBER).decodeToString())
-        val shown = store.skills.members("photos")
+        val shown = members("photos")
         val paths = store.view().items.associate { it.id to it.path }
         val fingerprints = shown.keys.associateWith { setOf(Fingerprint.of(it.encodeToByteArray())) }
         save("skills/maps/SKILL.md", skill("maps", "Steps.\n"))
@@ -242,7 +245,7 @@ class SkillOperationsTest {
         assertEquals(listOf("skills/maps/SKILL.md", "skills/maps/references/a.md"), store.view().items.map { it.path })
         for ((id, path) in paths) assertTrue(fingerprints.getValue(id).single() in store.reading { it.ignored(null, path) })
         assertFalse(store.skills.deleteSkill("maps", maps + (file.item to file.revision), emptyMap()))
-        assertEquals(2, store.skills.members("maps").size)
+        assertEquals(2, members("maps").size)
     }
 
     // Spec 22.3.8 (plan 8F, "Changes to the design" 18): a skill's deletion refuses when its folder gained a member or lost
@@ -250,11 +253,11 @@ class SkillOperationsTest {
     @Test
     fun aSkillsDeletionRefusesAFolderThatGainedOrLostAMember() = runTest {
         save("skills/photos/SKILL.md", skill("photos", "Steps.\n"))
-        val shown = store.skills.members("photos")
+        val shown = members("photos")
         save("skills/photos/references/steps.md", "Steps.\n")
         save("skills/maps/SKILL.md", skill("maps", "Steps.\n"))
         val gone = save("skills/maps/references/a.md", "A.\n")
-        val maps = store.skills.members("maps")
+        val maps = members("maps")
         assertTrue(store.delete(gone.item, gone.revision))
 
         assertFalse(store.skills.deleteSkill("photos", shown, emptyMap()))

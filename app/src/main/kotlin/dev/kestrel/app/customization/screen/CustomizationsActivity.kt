@@ -33,11 +33,11 @@ import java.time.LocalDate
 /**
  * The Customizations screen (spec 22.3.7; plan 8C), which the conversation screen's menu opens. Not exported, with no
  * intent filter: a file reaches Kestrel only through the owner's pick here (spec 22.3.8). Its window is secured and
- * guarded by the conversation screen's one rule ([ScreenGuard]). The activity holds only what needs it: the pickers, the
- * export's document picker, the share sheet, and the conversation screen that a skill's "Run" brings to the front (plan
- * 8F); every action runs in [CustomizationsViewModel], so that a rotation stops none. Kestrel takes no persistable grant for an import; the folder's grant comes from the picker of "Choose a folder" and
- * its checks (plan 8D). Kestrel's app is agent-free, so the agent can never open this screen or
- * press its buttons (spec 22.3.4).
+ * guarded by the conversation screen's one rule ([ScreenGuard]). The activity holds only what needs it: the pickers,
+ * the export's document picker, the share sheet, and the conversation screen that a skill's "Run" brings to the front
+ * (plan 8F); every action runs in [CustomizationsViewModel], so that a rotation stops none. Kestrel takes no
+ * persistable grant for an import; the folder's grant comes from the picker of "Choose a folder" and its checks (plan
+ * 8D). Kestrel's app is agent-free, so the agent can never open this screen or press its buttons (spec 22.3.4).
  */
 class CustomizationsActivity : ComponentActivity() {
     private val graph by lazy { (application as KestrelApplication).graph }
@@ -79,6 +79,8 @@ class CustomizationsActivity : ComponentActivity() {
             if (intent.getBooleanExtra(EXTRA_REVIEW, false)) screen.model.select(CustomizationsTab.REVIEW)
             if (intent.getBooleanExtra(EXTRA_CHOOSE, false)) chooseFolder()
         }
+        // The actions run in the view model's scope, which outlives this activity, so none of them holds it (fix 93).
+        val application = applicationContext
         val actions = CustomizationsActions.of(
             screen.model,
             screen::act,
@@ -86,7 +88,7 @@ class CustomizationsActivity : ComponentActivity() {
                 back = ::finish,
                 share = screen::share,
                 shareSkill = screen::shareSkill,
-                openConversation = { ConversationActivity.showOffer(this) },
+                openConversation = { ConversationActivity.showOffer(application) },
                 importZip = { pickZip.launch(arrayOf(ZIP, "application/x-zip-compressed", "application/octet-stream")) },
                 importFolder = { pickFolder.launch(null) },
                 export = { exportTo.launch("kestrel-customizations-${LocalDate.now()}.zip") },

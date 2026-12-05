@@ -315,7 +315,8 @@ class RoutineReplayTest {
         assertTrue(task, task.contains("Routine \"Alpha\" failed at step 1 of 1: its element was not on the screen."))
     }
 
-    // Review of plan 7A, R3: the owner edits a routine's name on the Memory page, so its failure note quotes it as data.
+    // Review of plan 7A, R3: a routine's name is the owner's text in its routine.json (spec 22.6.4), which he or an import
+    // may write freely, so its failure note quotes it as data.
     @Test
     fun aRoutinesNameIsQuotedInItsFailureNote() = runTest {
         val screen = ScreenBuilder.screen(Screens.MESSENGER, "Kestrel fixtures") { button("Alpha", 500) }

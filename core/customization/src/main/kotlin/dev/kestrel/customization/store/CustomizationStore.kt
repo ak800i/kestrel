@@ -12,7 +12,6 @@ import dev.kestrel.customization.format.InstructionsRead
 import dev.kestrel.customization.format.Layout
 import dev.kestrel.customization.format.PathCheck
 import dev.kestrel.customization.format.RoutineRead
-import dev.kestrel.customization.format.SkillFormat
 import dev.kestrel.customization.format.SkillRead
 import dev.kestrel.customization.format.TextFile
 import dev.kestrel.customization.format.TextRead
@@ -27,17 +26,16 @@ import dev.kestrel.safety.Vault
 
 /**
  * The store of customizations of one [context] (main spec 22.3; D38 and D39; plans 8C, 8D, 8E and 8F): instructions and
- * memory files, the structured `facts` items, and skill folders with their routines ([skills]); every approved revision is
- * committed by [StoreWrite]'s one rule, which keeps a
- * private item private. Prompts read only approved revisions, through a command's pin ([pin], [pinned]); a candidate is
- * pending until the owner approves it, and its approval is one transaction that checks that the candidate, its path, its
- * fingerprint and the item's approved revision are still what the screen showed ([approve]); "Approve all" is that check
- * for each candidate of one import ([approveAll]); the owner's own edits are approved at once, with the same check of their
- * base ([save]). Every change of
- * what is approved gives an item only a path that no other active item has, and approves an always-on instructions file
- * only when the always-on files still fit their budget ([GuidanceText.alwaysOnFits]). Revisions are deleted only
- * when a command ends ([commandEnded]), and never one that an open pin names: the store records each pin that it gives,
- * and each item keeps its approved and previous revisions. A row that fails its check is counted and left out.
+ * memory files, the structured `facts` items, and skill folders with their routines ([skills]); every approved revision
+ * is committed by [StoreWrite]'s one rule, which keeps a private item private. Prompts read only approved revisions,
+ * through a command's pin ([pin], [pinned]); a candidate is pending until the owner approves it, and its approval is
+ * one transaction that checks that the candidate, its path, its fingerprint and the item's approved revision are still
+ * what the screen showed ([approve]); "Approve all" is that check for each candidate of one import ([approveAll]); the
+ * owner's own edits are approved at once, with the same check of their base ([save]). Every change of what is approved
+ * gives an item only a path that no other active item has, and approves an always-on instructions file only when the
+ * always-on files still fit their budget ([GuidanceText.alwaysOnFits]). Revisions are deleted only when a command ends
+ * ([commandEnded]), and never one that an open pin names: the store records each pin that it gives, and each item keeps
+ * its approved and previous revisions. A row that fails its check is counted and left out.
  */
 class CustomizationStore(
     val context: CustomizationContext,
@@ -206,7 +204,10 @@ class CustomizationStore(
         fun paths(): Set<String> = write.read.active().map { it.path }.toSet()
 
         /** The approved routines that Kestrel can use in this transaction, in the store's order (plan 8F). */
-        fun routines(): List<Routine> = SkillOperations.routines(write.read).map { it.second }
+        fun routines(): List<Routine> = routineItems().map { it.second }
+
+        /** [routines] with their items, which a routine's save gives a new revision (plan 8F, fix 93). */
+        internal fun routineItems(): List<Pair<Item, Routine>> = SkillOperations.routines(write.read)
 
         /** Kestrel's own revision of [edit], approved at once if its base still holds, by [privacy]. */
         fun commit(edit: OwnEdit, privacy: Privacy): ChangeResult = edit(write, edit, Origin.Kestrel, privacy)
@@ -415,7 +416,7 @@ class CustomizationStore(
     // plan 8F): a used SKILL.md's files, allowed-tools, version against the approved [base] and scripts; a used routine's steps.
     private fun kindNotices(read: Decoded, candidate: Candidate, path: String, itemRead: ItemRead?, base: Revision?): List<Notice> = when (itemRead) {
         is ItemRead.Skill -> (itemRead.read as? SkillRead.Used)?.let { used ->
-            val approved = base?.let { SkillFormat.read(it.path, it.content) as? SkillRead.Used }?.head
+            val approved = base?.let { (ItemRead.of(it.path, it.content) as? ItemRead.Skill)?.read as? SkillRead.Used }?.head
             Notices.skill(used.head, approved, skillFiles(read, candidate, path))
         }.orEmpty()
         is ItemRead.Routine -> (itemRead.read as? RoutineRead.Used)?.let { Notices.routine(it.routine) }.orEmpty()

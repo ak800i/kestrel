@@ -39,7 +39,7 @@ sealed interface ItemRead {
         fun of(path: String, bytes: ByteArray): ItemRead? = when (val check = Layout.check(path)) {
             is PathCheck.Instructions -> Instructions(InstructionsFormat.read(path, bytes))
             is PathCheck.Memory -> Memory(MemoryFormat.read(path, bytes))
-            is PathCheck.Skill -> Skill(SkillFormat.read(path, bytes))
+            is PathCheck.Skill -> Skill(SkillFormat.read(check, bytes))
             is PathCheck.Routine -> Routine(RoutineFormat.read(bytes))
             is PathCheck.SkillFile -> SkillFile(SkillLinks.loadable(check.file, bytes))
             is PathCheck.Refused -> if (ItemKinds.ofPath(path) == ItemKind.FACTS) Facts(FactsFormat.read(bytes)) else null

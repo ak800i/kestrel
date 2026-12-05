@@ -231,7 +231,21 @@ class GoalRunnerTest {
     }
 
     private fun RoundSetup.Ready.with(log: TaskLog = ports.log, pin: GuidancePin? = this.pin, release: suspend () -> Unit = this.release) = RoundSetup.Ready(
-        AgentPorts(ports.screen, ports.eyes, ports.data, ports.owner, ports.model, ports.apps, ports.contacts, ports.screenshots, log, ports.clock, ports.goal, ports.history, ports.guidance),
+        AgentPorts(
+            ports.screen,
+            ports.eyes,
+            ports.data,
+            ports.owner,
+            ports.model,
+            ports.apps,
+            ports.contacts,
+            ports.screenshots,
+            log,
+            ports.clock,
+            ports.goal,
+            ports.history,
+            ports.guidance,
+        ),
         settings, taskId, knownNames, touches, asksAfterReport, pin?.context ?: context, pin, release,
     )
 

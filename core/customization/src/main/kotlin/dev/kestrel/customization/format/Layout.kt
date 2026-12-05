@@ -255,8 +255,11 @@ object Layout {
 
 /** The limits of what comes from outside, an import or the folder (spec 22.3.6). */
 object Limits {
-    /** An instructions, memory or `SKILL.md` file. */
+    /** An instructions or memory file, and every other path that no other limit names. */
     const val FILE = 64 * 1024
+
+    /** A skill's `SKILL.md` (spec 22.3.6; plan 8F), which an import reads before it knows the skill's folder. */
+    const val SKILL = FILE
 
     /** A memory entry in a Markdown file, in characters (spec 22.3.6). */
     const val ENTRY = 1_000
@@ -281,11 +284,12 @@ object Limits {
 
     /**
      * The read limit of a file of the folder or an import by its [path] (spec 22.3.6; plan 8F): [ROUTINE] for a
-     * `routine.json`, [SKILL_OTHER] for a skill's other files, and [FILE] for every other path, instructions, memory files
-     * and `SKILL.md`. A published copy has its original's limit ("Changes to the design" 14 of plan 8F), so that the
-     * folder reads a copy back whole whenever its original fits.
+     * `routine.json`, [SKILL] for a `SKILL.md`, [SKILL_OTHER] for a skill's other files, and [FILE] for every other
+     * path, instructions and memory files. A published copy has its original's limit ("Changes to the design" 14 of
+     * plan 8F), so that the folder reads a copy back whole whenever its original fits.
      */
     fun forPath(path: String): Int = when (Layout.check(Layout.copyOf(path) ?: path)) {
+        is PathCheck.Skill -> SKILL
         is PathCheck.Routine -> ROUTINE
         is PathCheck.SkillFile -> SKILL_OTHER
         else -> FILE

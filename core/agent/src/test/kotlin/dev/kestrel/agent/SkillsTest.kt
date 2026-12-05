@@ -89,19 +89,40 @@ class SkillsTest {
     }
 
     // Spec 22.6.2: the index lists the skills that the model may start with the instructions files, by name; a skill that
-    // the owner starts himself and one that nobody can start are absent; a long description is cut at 300, on one line.
+    // the owner starts himself is absent; a long description is cut at 300, on one line. That a SKILL.md which nobody can
+    // start is never pinned is :core:customization's (SkillFormat's "Not used").
     @Test
     fun theIndexListsAModelInvocableSkillWithTheInstructionsFilesByName() {
         val own = FakeGuidance.skill("own", "Only the owner starts it.", "Do it.\n", modelInvocable = false)
-        val unused = FakeGuidance.skill("unused", "Nobody starts it.", "Do it.\n", modelInvocable = false, userInvocable = false)
         val zebra = FakeGuidance.skill("zebra", "word\nnext " + "x".repeat(400), "Do it.\n")
 
-        val standing = guidance(listOf(travel), listOf(zebra, own, photos, unused)).standing()!!.text.text
+        val standing = guidance(listOf(travel), listOf(zebra, own, photos)).standing()!!.text.text
 
         assertEquals(
             listOf(GuidanceText.INDEX_HEADER, "- photos: Share photos to a Telegram chat.", "- travel: How the owner books trips.", "- zebra: word next " + "x".repeat(290) + "…"),
             standing.lines(),
         )
+    }
+
+    // Spec 22.6.2 (plan 8F, fix 93): a skill that the owner starts himself, which `skill` may not load, hides no
+    // instructions file of its name: the file stays in the index and loads by that name.
+    @Test
+    fun aSkillThatTheOwnerStartsHimselfHidesNoInstructionsFileOfItsName() {
+        val owners = guidance(listOf(travel), listOf(FakeGuidance.skill("travel", "Only the owner starts it.", "Do it.\n", modelInvocable = false)))
+
+        assertEquals(listOf(GuidanceText.INDEX_HEADER, "- travel: How the owner books trips."), owners.standing()!!.text.text.lines())
+        assertTrue(owners.named("travel") is RunGuidance.Named.Instructions)
+    }
+
+    // Spec 22.6.2 (plan 8F, fix 93): a skill that `skill` may load takes its name, and the instructions file of that name,
+    // which no load by the name would bring, is in no index and no search.
+    @Test
+    fun aSkillThatSkillMayLoadHidesTheInstructionsFileOfItsNameFromTheIndexAndTheSearch() {
+        val models = guidance(listOf(travel), listOf(FakeGuidance.skill("travel", "Books trips by skill.", "Do it.\n")))
+
+        assertEquals(listOf(GuidanceText.INDEX_HEADER, "- travel: Books trips by skill."), models.standing()!!.text.text.lines())
+        assertTrue(models.named("travel") is RunGuidance.Named.Skill)
+        assertEquals(1, models.search("books trips")!!.count)
     }
 
     // Spec 22.6.2: past its 1,000 tokens the index shows its last entries by name only; past that, one line counts the rest.
@@ -153,18 +174,17 @@ class SkillsTest {
         assertEquals("Result (step 2): loaded the owner's skill \"plain\".\nThe owner's skill plain (skills/plain/SKILL.md):\n  Do it plainly.", second.line)
     }
 
-    // Spec 22.6.2: a linked file loads by the skill's name and the file under its header; an unlinked file, an image that
-    // the skill links to and a path out of the folder are refused with their sentence.
+    // Spec 22.6.2: a linked file loads by the skill's name and the file under its header; a file that the pinned skill does
+    // not link to is refused with its sentence. Which files a SKILL.md links to (no image, no path out of its folder) is
+    // :core:customization's (SkillLinks; SkillFormatTest).
     @Test
-    fun aLinkedFileLoadsUnderItsHeaderAndAnyOtherFileIsRefused() = runTest {
-        val logo = FakeGuidance.skill("logo", "Logo.", "![logo](assets/logo.png)\n")
-        val replies = listOf("references/albums.md", "references/other.md", "assets/logo.png", "../x").map { skill("name" to "photos", "file" to it) } +
-            skill("name" to "logo", "file" to "assets/logo.png") + fail
-        val harness = harness(replies, photos, logo).apply { guidance.skillTexts = mapOf(albums) }
+    fun aLinkedFileLoadsUnderItsHeaderAndAnUnlinkedFileIsRefused() = runTest {
+        val replies = listOf("references/albums.md", "references/other.md").map { skill("name" to "photos", "file" to it) } + fail
+        val harness = harness(replies, photos).apply { guidance.skillTexts = mapOf(albums) }
 
         harness.run("Send my photos")
 
-        val lines = harness.results().take(5).map { it.line }
+        val lines = harness.results().take(2).map { it.line }
         assertEquals(
             "Result (step 1): loaded the file \"references/albums.md\" of the owner's skill \"photos\".\n" +
                 "The owner's skill file (skills/photos/references/albums.md):\n  Albums by year.",

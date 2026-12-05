@@ -35,7 +35,8 @@ import java.io.File
  *   `closed=partial skipped=<steps>` when a folder step could not be taken, which keeps the session for the next close or
  *   start; `do=list`: the sessions whose files exist.
  * - `do=owner-check`: hashes of the owner's store (its fingerprints), of his memory's settings (the four old memory keys
- *   and the contacts that recent tasks found, plan 8F) and of his safety settings, with his screenshot approvals, which the series compares before and after it (spec 22.9.1), and `ownerFolder=none|present|unreadable`,
+ *   and the contacts that recent tasks found, plan 8F) and of his safety settings, with his screenshot approvals, which
+ *   the series compares before and after it (spec 22.9.1), and `ownerFolder=none|present|unreadable`,
  *   the precondition of every device run of plan 8D ([OwnerFolderPrecondition], read strictly, which repairs nothing):
  *   `none` only while the owner has no folder and no change of it is under way; and `folder=`, the hash of the owner's
  *   folder's evidence ([OwnerFolderEvidence]: its record, its recorded work, its grant and its whole inventory), or

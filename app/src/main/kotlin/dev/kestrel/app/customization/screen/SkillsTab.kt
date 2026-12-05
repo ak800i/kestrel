@@ -63,7 +63,7 @@ internal fun SkillPage(skill: SkillFolder, actions: CustomizationsActions) {
         routine.steps.forEachIndexed { index, step -> Text("${index + 1}. $step", style = MaterialTheme.typography.bodyMedium) }
     }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (SkillsPart.runnable(skill)) Button(onClick = { actions.runSkill(skill.name) }) { Text(stringResource(R.string.customizations_run)) }
+        if (skill.startable) Button(onClick = { actions.runSkill(skill.name) }) { Text(stringResource(R.string.customizations_run)) }
         OutlinedButton(onClick = { actions.shareSkill(skill.name) }) { Text(stringResource(R.string.customizations_share)) }
         OutlinedButton(onClick = { deleting = true }) { Text(stringResource(R.string.customizations_delete)) }
     }

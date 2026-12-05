@@ -16,6 +16,8 @@ dependencies {
     api(libs.kotlinx.serialization.json)
     testFixturesApi(libs.kotlinx.coroutines.core)
     testFixturesApi(libs.kotlinx.serialization.json)
+    // The fakes compare a routine's name as the store does (plan 8F, fix 93).
+    testFixturesImplementation(project(":core:commands"))
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(testFixtures(project(":core:safety")))

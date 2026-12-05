@@ -61,11 +61,20 @@ import java.io.IOException
 class RoundCustomizationsTest {
     private val ownerRows = MemoryRows()
     private val ownerStore = CustomizationStore(CustomizationContext.Owner, ownerRows, { 1_000L })
-    private val owner = CustomizationSpace(CustomizationContext.Owner, ownerStore, FakeRecentContacts(), FakeScreenshotConsent()) { RoundOverrides.NONE }
+
+    // A space of [context] over [store] whose found contacts and screenshot approvals are fakes; its rounds use [overrides].
+    private fun space(
+        context: CustomizationContext,
+        store: CustomizationStore,
+        learningSwitch: Boolean = false,
+        overrides: suspend () -> RoundOverrides = { RoundOverrides.NONE },
+    ) = CustomizationSpace(context, store, FakeRecentContacts(), FakeScreenshotConsent(), learningSwitch, overrides)
+
+    private val owner = space(CustomizationContext.Owner, ownerStore)
     private val session = CustomizationContext.Evaluation(SESSION)
     private val sessionRows = MemoryRows()
     private val sessionStore = CustomizationStore(session, sessionRows, { 1_000L })
-    private val sessionSpace = CustomizationSpace(session, sessionStore, FakeRecentContacts(), FakeScreenshotConsent()) { RoundOverrides("relaxed", listOf(TESTAPP)) }
+    private val sessionSpace = space(session, sessionStore) { RoundOverrides("relaxed", listOf(TESTAPP)) }
     private val failures = mutableListOf<String>()
 
     private fun TestScope.customizations() = RoundCustomizations(owner, backgroundScope) { what, _ -> failures += what }
@@ -163,7 +172,7 @@ class RoundCustomizationsTest {
     @Test
     fun aRoundLearnsByItsSpace() = runTest {
         val other = CustomizationContext.Evaluation(OTHER_SESSION)
-        val learning = CustomizationSpace(other, CustomizationStore(other, MemoryRows(), { 1_000L }), FakeRecentContacts(), FakeScreenshotConsent(), learningSwitch = true) { RoundOverrides.NONE }
+        val learning = space(other, CustomizationStore(other, MemoryRows(), { 1_000L }), learningSwitch = true)
         val spaces = mapOf(SESSION to sessionSpace, OTHER_SESSION to learning)
         val customizations = customizations().apply { evaluations = EvaluationSpaces { spaces[it] } }
 
@@ -224,7 +233,7 @@ class RoundCustomizationsTest {
             override suspend fun <T> write(block: (CustomizationTables) -> T): T = throw IOException("full")
         }
         val store = CustomizationStore(CustomizationContext.Owner, failing, { 1_000L })
-        val customizations = RoundCustomizations(CustomizationSpace(CustomizationContext.Owner, store, FakeRecentContacts(), FakeScreenshotConsent()) { RoundOverrides.NONE }, backgroundScope) { what, _ -> failures += what }
+        val customizations = RoundCustomizations(space(CustomizationContext.Owner, store), backgroundScope) { what, _ -> failures += what }
         val round = Round()
 
         val thrown = runCatching { customizations.goal(null, emptyMap(), round::pending) }.exceptionOrNull()
@@ -272,7 +281,7 @@ class RoundCustomizationsTest {
             }
         }
         val store = CustomizationStore(CustomizationContext.Owner, gated, { 1_000L })
-        val customizations = RoundCustomizations(CustomizationSpace(CustomizationContext.Owner, store, FakeRecentContacts(), FakeScreenshotConsent()) { RoundOverrides.NONE }, backgroundScope) { what, _ -> failures += what }
+        val customizations = RoundCustomizations(space(CustomizationContext.Owner, store), backgroundScope) { what, _ -> failures += what }
         val round = Round()
         var result: RoundSetup? = null
         val cancelled = launch { result = customizations.goal(null, emptyMap(), round::pending) }

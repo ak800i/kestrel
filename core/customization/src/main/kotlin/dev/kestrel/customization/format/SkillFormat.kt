@@ -58,12 +58,12 @@ object SkillFormat {
     private val KNOWN = setOf(NAME, DESCRIPTION, LICENSE, COMPATIBILITY, METADATA, ALLOWED_TOOLS, DISABLE_MODEL, USER_INVOCABLE)
     private val SPACES = Regex("""\s+""")
 
-    fun read(path: String, bytes: ByteArray): SkillRead {
-        val folder = when (val check = Layout.check(path)) {
-            is PathCheck.Skill -> check.skill
-            is PathCheck.Refused -> return notUsed(NotUsedReason.Path(check.reason))
-            is PathCheck.Instructions, is PathCheck.Memory, is PathCheck.Routine, is PathCheck.SkillFile -> return notUsed(NotUsedReason.Path(PathRefusal.NOT_SKILL))
-        }
+    /**
+     * The `SKILL.md` of the skill folder that [skill] names, with [bytes]. Only a path that [Layout] reads as a skill's
+     * `SKILL.md` reaches it (`ItemRead.of`), so its folder's name is the one that the `name` must equal.
+     */
+    fun read(skill: PathCheck.Skill, bytes: ByteArray): SkillRead {
+        val folder = skill.skill
         val text = when (val read = TextFile.read(bytes)) {
             is TextRead.Text -> read.text
             is TextRead.Refused -> return notUsed(NotUsedReason.Text(read.reason))

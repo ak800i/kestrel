@@ -49,7 +49,24 @@ class Harness(
     val model = ScriptedModel(replies, model)
     val reports = mutableListOf<TaskReport>()
 
-    val agent: Agent get() = Agent(AgentPorts(screen, eyes, data, owner, model, apps, contacts, screenshots, log, clock, goal, history, guidance), settings)
+    val agent: Agent get() = Agent(ports, settings)
+
+    /** The ports of this harness's fakes. */
+    val ports: AgentPorts get() = AgentPorts(
+        screen,
+        eyes,
+        data,
+        owner,
+        model,
+        apps,
+        contacts,
+        screenshots,
+        log,
+        clock,
+        goal,
+        history,
+        guidance,
+    )
 
     /** Runs [text] as a task to its end and returns its one report. */
     suspend fun run(text: String, knownNames: Set<String> = emptySet()): TaskReport = run(TaskRequest(ID, text, knownNames))

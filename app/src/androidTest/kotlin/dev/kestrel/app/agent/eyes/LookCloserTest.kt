@@ -100,7 +100,21 @@ class LookCloserTest {
         var numbersShown = 0
         owner.onAsk = { question -> if (question == "Which number should I use?") numbersShown = session.numberBadges.size }
         val eyes = AppEyes({ session }, { VoiceTests.graph.models }, { emptySet() }) { _, _ -> }
-        val ports = AgentPorts(SessionScreen(session), eyes, FakeData(), owner, model, FakeApps(), FakeRecentContacts(), FakeScreenshotConsent(), FakeLog(), FakeClock(), NoGoal, NoHistory, NoGuidance)
+        val ports = AgentPorts(
+            SessionScreen(session),
+            eyes,
+            FakeData(),
+            owner,
+            model,
+            FakeApps(),
+            FakeRecentContacts(),
+            FakeScreenshotConsent(),
+            FakeLog(),
+            FakeClock(),
+            NoGoal,
+            NoHistory,
+            NoGuidance,
+        )
         var report: TaskReport? = null
 
         Agent(ports, AgentSettings(datamarking = false)).run(TaskRequest("task-1-0c0ffee0", "Show the details on the test canvas")) { report = it }

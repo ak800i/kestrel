@@ -44,19 +44,20 @@ import kotlinx.coroutines.withContext
 import kotlin.random.Random
 
 /**
- * What each round of a goal needs from Kestrel's phone (design D1, D2, D12, D13, D16 and D19 of sub-project 5; design 5.5
- * and 7.1 of sub-project 7). A round of a goal needs Kestrel's accessibility service and the touch watcher: without the
- * service it cannot start, and when the watcher's window cannot be added it does not run; both end the goal as
- * [EndReason.NO_SCREEN]. "Save that as" ([RoundGuidance.Routine]) needs only the model and the routines. [models] chooses
- * the model, and a round without one ends as [EndReason.NO_PROFILE]. The settings come from the encrypted store when the round starts: the mode, test mode and the
- * owner's names, the agent-free apps with the owner's changes, Android's emergency-number check and the phone apps with
- * the default one. A round of a goal forgets the call backstop's last action, gives the backstop every action of its own
- * ([CallBackstop.acted]), its owner port is [GoalOwner] over the conversation's, and its goal is [WatchedGoal], which
- * starts the watcher again after a screen turn that waited. [eyes] and the badge functions are
- * read at each round, because plan 5C sets them. Release stops the watcher and drops the round's media items. A goal's
- * round reads the customizations, the found contacts, the screenshot approvals and the safety overrides of its context's
- * space ([customizations]; spec 22.5.2 and 22.9.1); "save that as" writes the routine to the routines of the saved goal's
- * context, which its start's [RoundGuidance.Routine] names (plan 8F).
+ * What each round of a goal needs from Kestrel's phone (design D1, D2, D12, D13, D16 and D19 of sub-project 5; design
+ * 5.5 and 7.1 of sub-project 7). A round of a goal needs Kestrel's accessibility service and the touch watcher: without
+ * the service it cannot start, and when the watcher's window cannot be added it does not run; both end the goal as
+ * [EndReason.NO_SCREEN]. "Save that as" ([RoundGuidance.Routine]) needs only the model and the routines. [models]
+ * chooses the model, and a round without one ends as [EndReason.NO_PROFILE]. The settings come from the encrypted store
+ * when the round starts: the mode, test mode and the owner's names, the agent-free apps with the owner's changes,
+ * Android's emergency-number check and the phone apps with the default one. A round of a goal forgets the call
+ * backstop's last action, gives the backstop every action of its own ([CallBackstop.acted]), its owner port is
+ * [GoalOwner] over the conversation's, and its goal is [WatchedGoal], which starts the watcher again after a screen
+ * turn that waited. [eyes] and the badge functions are read at each round, because plan 5C sets them. Release stops the
+ * watcher and drops the round's media items. A goal's round reads the customizations, the found contacts, the
+ * screenshot approvals and the safety overrides of its context's space ([customizations]; spec 22.5.2 and 22.9.1);
+ * "save that as" writes the routine to the routines of the saved goal's context, which its start's
+ * [RoundGuidance.Routine] names (plan 8F).
  */
 internal class AppGoalEnvironment(
     private val context: Context,

@@ -194,7 +194,7 @@ internal class RunEvents(
         val closing = buildList {
             call?.let { current ->
                 call = null
-                current.asking?.let { add(decision(open, current, it.category, DecisionKind.CONFIRM, it.text, DecisionAnswer.CANCELLED, it.rule)) }
+                current.asking?.let { add(decision(open, current, it.category, DecisionKind.CONFIRM, it.text, DecisionAnswer.CANCELLED, it.rule, before = null)) }
                 open.steps++
                 add(TurnEvent.ResultSent(open.id, current.id, current.request, current.step, current.tool, CallStatus.atEnd(end), null, null, screenshot = false, actionMillis = null))
                 for (other in current.others) add(other(open, other, current.request, current.step))
@@ -230,7 +230,7 @@ internal class RunEvents(
         text: String?,
         answer: DecisionAnswer?,
         rule: SafetyRule,
-        before: BeforeTestMode? = null,
+        before: BeforeTestMode?,
     ) = TurnEvent.CallDecided(open.id, current.id, current.request, current.tool, category?.wire, decision, text?.let(redactor::redact), answer, rule, before)
 
     // A call of response [request] that no step ran: not run, or invalid when Kestrel could not use its reply.

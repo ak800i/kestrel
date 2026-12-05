@@ -57,6 +57,7 @@ import dev.kestrel.agent.port.ScreenshotConsent
 import dev.kestrel.agent.port.TaskLog
 import dev.kestrel.agent.port.TravelMode
 import dev.kestrel.agent.transcript.TurnEvent
+import dev.kestrel.commands.text.Normalizer
 import dev.kestrel.providers.chat.ImageType
 import dev.kestrel.providers.chat.Part
 import dev.kestrel.safety.Confirmation
@@ -638,7 +639,8 @@ class FakeLearning : Learning {
 
 /**
  * A context's routines as a test keeps them (plan 8F): [routines] are the approved ones, [save] replaces a routine with
- * the same name and returns its path `skills/<name>/routine.json`, and [signatures] counts each signature's runs.
+ * the same name by [Normalizer], as the store does, and returns its path `skills/<name>/routine.json`, and [signatures]
+ * counts each signature's runs.
  */
 class FakeRoutineWrites : RoutineWrites {
     val routines = mutableListOf<Routine>()
@@ -647,7 +649,7 @@ class FakeRoutineWrites : RoutineWrites {
     override suspend fun approved(): List<Routine> = routines.toList()
 
     override suspend fun save(routine: Routine): String {
-        routines.removeAll { it.name == routine.name }
+        routines.removeAll { Normalizer.normalize(it.name) == Normalizer.normalize(routine.name) }
         routines += routine
         return "skills/${routine.name.lowercase().replace(' ', '-')}/routine.json"
     }

@@ -218,6 +218,8 @@ internal class CustomizationsModel(
         override suspend fun refresh() = this@CustomizationsModel.refresh()
 
         override suspend fun share(gone: String, address: suspend (File) -> String?, prepare: suspend () -> ShareOffer?) = offer(gone, address, prepare)
+
+        override fun plainCopiesLeft(path: String, notice: (String) -> String) = plainCopyLeft(path, notice)
     }
 
     /** The Skills tab's actions (spec 22.3.7 and 22.3.8; plan 8F, Task 7), over this screen's state. */

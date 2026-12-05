@@ -47,16 +47,16 @@ class RoundPlan(
 
 /**
  * A round's `TaskRequest` (design 7.1, 7.6, 8.4 and 12.1 of sub-project 7; plan 7A's "Interfaces for 7B"). Every round
- * names the skill that the owner started the command with by its `/`, from its record (spec 22.6.3; plan 8F). A first round
- * gets the owner's words, the records block of the earlier commands, their owner's words (requests, answers and steering)
- * and their allowance. A resumed round's text is the goal's first command as its record holds it, with its checklist and
- * its ledger in a `ResumeNote`, with the names that its earlier runs loaded with `skill` (plan 8F) and every steer that the
- * goal's earlier rounds took, so that a steer that an
- * interruption cut before the model acted on it still reaches the model as an instruction; its owner's words and
- * allowance add the goal's own inputs (answers, steering and
- * "continue") and its steering's allowance, because a new run starts a new `TaskSafety`. The block never holds the goal's
- * own record. A steering message that resumes the goal reaches the run through its inbox instead. The block is quoted with
- * the round's [Quoting], the one that its run quotes its own data with (design D13 of sub-project 6), and the request
+ * names the skill that the owner started the command with by its `/`, from its record (spec 22.6.3; plan 8F). A first
+ * round gets the owner's words (after a skill's `/`, only the task after its name: spec 22.5.4; plan 8F, fix 93), the
+ * records block of the earlier commands, their owner's words (requests, answers and steering) and their allowance. A
+ * resumed round's text is the goal's first command as its record holds it, with its checklist and its ledger in a
+ * `ResumeNote`, with the names that its earlier runs loaded with `skill` (plan 8F) and every steer that the goal's
+ * earlier rounds took, so that a steer that an interruption cut before the model acted on it still reaches the model as
+ * an instruction; its owner's words and allowance add the goal's own inputs (answers, steering and "continue") and its
+ * steering's allowance, because a new run starts a new `TaskSafety`. The block never holds the goal's own record. A
+ * steering message that resumes the goal reaches the run through its inbox instead. The block is quoted with the
+ * round's [Quoting], the one that its run quotes its own data with (design D13 of sub-project 6), and the request
  * carries the untrusted texts that the block holds, for the evaluation's record (spec 16.5).
  */
 object GoalRequests {

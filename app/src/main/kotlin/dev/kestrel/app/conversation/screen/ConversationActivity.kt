@@ -140,10 +140,12 @@ class ConversationActivity : ComponentActivity() {
         /**
          * The Skills tab's "Run" (spec 22.3.7 and 22.6.3; plan 8F, change to the design 6): the screen in front, which
          * takes the `/name ` that the tab offered to the [ComposerHandoff] into its field, never from its intent, which
-         * carries nothing.
+         * carries nothing. It starts from the application's [context], which outlives every screen, as a new task's
+         * start, which brings back the one screen (singleTask), so that the Customizations screen's view model holds no
+         * activity while its action runs (fix 93).
          */
         internal fun showOffer(context: Context) {
-            context.startActivity(Intent(context, ConversationActivity::class.java))
+            context.startActivity(Intent(context, ConversationActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }
     }
 }

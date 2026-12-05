@@ -48,12 +48,12 @@ internal object TaskText {
     const val TEST_MODE_NOTE = "Test mode is on: Kestrel sends only to the owner's own chats, and it never calls anyone."
 
     /**
-     * The context of [task] (spec 22.5.1): the [standing] block first, the same for every command, so that the providers'
-     * caches keep it beside the system prompt; then the test-mode note when [testMode] is on, the records block as it came
-     * (each of its parts was redacted once, when it entered its run), and the [facts] that the command names, redacted here
-     * (plan 8E: an app's routes are lines of its instructions file, which the scoped guidance brings); and last the
-     * [guidance] of the run's start: the scoped guidance and the skill that the owner started with its `/` (plan 8F). The
-     * standing block and the guidance were redacted as they entered (`RunGuidance`). Null
+     * The context of [task] (spec 22.5.1): the [standing] block first, the same for every command, so that the
+     * providers' caches keep it beside the system prompt; then the test-mode note when [testMode] is on, the records
+     * block as it came (each of its parts was redacted once, when it entered its run), and the [facts] that the command
+     * names, redacted here (plan 8E: an app's routes are lines of its instructions file, which the scoped guidance
+     * brings); and last the [guidance] of the run's start: the scoped guidance and the skill that the owner started
+     * with its `/` (plan 8F). The standing block and the guidance were redacted as they entered (`RunGuidance`). Null
      * when there is none. It never names the owner's agent-free apps (review B M6 of sub-project 5).
      */
     fun context(task: TaskRequest, testMode: Boolean, facts: String?, redactor: Redactor, standing: Redacted?, guidance: Redacted?): RunContext? {

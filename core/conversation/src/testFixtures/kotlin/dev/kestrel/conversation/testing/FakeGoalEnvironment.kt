@@ -79,7 +79,21 @@ class FakeGoalEnvironment(
         refusal?.let { return it }
         val choice = resolved ?: if (start.model is ModelChoice.Pinned) RunChoice.PINNED else RunChoice.AUTO
         val watched: ModelPort = Watched(model, choice, images, { beforeCall(it) }) { afterCall(it) }
-        val ports = AgentPorts(screen, eyes, data, start.owner, watched, apps, contacts, screenshots, log, clock, start.goal, start.history, guidance)
+        val ports = AgentPorts(
+            screen,
+            eyes,
+            data,
+            start.owner,
+            watched,
+            apps,
+            contacts,
+            screenshots,
+            log,
+            clock,
+            start.goal,
+            start.history,
+            guidance,
+        )
         val (context, roundPin) = when (val guidance = start.guidance) {
             RoundGuidance.PinFirst -> pin.context to pin
             is RoundGuidance.Pinned -> guidance.pin.context to guidance.pin
