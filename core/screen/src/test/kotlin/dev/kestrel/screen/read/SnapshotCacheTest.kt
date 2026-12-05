@@ -1,5 +1,6 @@
 package dev.kestrel.screen.read
 
+import dev.kestrel.screen.model.IntRect
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
@@ -270,6 +271,74 @@ class SnapshotCacheTest {
         assertEquals(ScreenChangeTracker.TRANSITION_STEP_MILLIS, testScheduler.currentTime)
     }
 
+    /**
+     * A window of an app that does not draw edge to edge, as on the A71 (fix 95 of plan 8F, review), which Android reports
+     * at [midway] until [arrivesAfter] after the clock's start and then where it rests, inside the status bar and the
+     * navigation bar of [PHONE]. Its place check judges the bounds by [PHONE]'s resting place.
+     */
+    private class InsetWindow(private val clock: () -> Long, private val midway: IntRect, private val arrivesAfter: Long) {
+        private val start = clock()
+
+        fun reported(): IntRect = if (clock() - start < arrivesAfter) midway else RESTS_INSIDE_THE_BARS
+
+        val places = object : PlaceCheck<IntRect> {
+            override suspend fun inPlace(value: IntRect, windows: Set<Int>): Boolean = value == reported()
+
+            override fun mayBeMidway(value: IntRect, window: Int): Boolean = !PHONE.holds(value)
+
+            override fun forget() = Unit
+        }
+    }
+
+    @Test
+    fun aWindowThatRestsInsideTheSystemBarsCountsAsInPlaceAtTheFirstReadThatFindsItThere() = runTest {
+        val tracker = ScreenChangeTracker { testScheduler.currentTime }
+        val window = InsetWindow({ testScheduler.currentTime }, midway = RESTS_INSIDE_THE_BARS, arrivesAfter = 0)
+        val cache = SnapshotCache(tracker, window.places) { window.reported() }
+        tracker.onScreenChanged(window = 4)
+
+        assertEquals(RESTS_INSIDE_THE_BARS, cache.current())
+        assertEquals(ScreenChangeTracker.SNAPSHOT_QUIET_MILLIS + ScreenChangeTracker.SETTLE_CHECK_MILLIS, testScheduler.currentTime)
+    }
+
+    @Test
+    fun aWindowInsideTheSystemBarsAtAMidwayPointIsStillHeld() = runTest {
+        val tracker = ScreenChangeTracker { testScheduler.currentTime }
+        val window = InsetWindow({ testScheduler.currentTime }, midway = IntRect(73, 80, 1153, 2274), arrivesAfter = 420)
+        val cache = SnapshotCache(tracker, window.places) { window.reported() }
+        tracker.onScreenChanged(window = 4)
+        launch {
+            delay(420)
+            tracker.onScreenChanged(window = 4)
+        }
+
+        assertEquals(RESTS_INSIDE_THE_BARS, cache.current())
+        assertTrue(testScheduler.currentTime >= 420L)
+    }
+
+    // A pane of a dialog's window, such as a bottom sheet's, appears and goes every 300 ms: its events never restart the
+    // hold of the window, which no event has moved since it opened, so the dialog counts as in place a step after it
+    // opened rather than at the check's limit.
+    @Test
+    fun theEventsOfAWindowsPanesDoNotHoldTheWindowLonger() = runTest {
+        val tracker = ScreenChangeTracker { testScheduler.currentTime }
+        val dialog = SteppedWindow({ testScheduler.currentTime }, midway = 500, arrivesAfter = Long.MAX_VALUE)
+        val cache = SnapshotCache(tracker, dialog.places) { dialog.reported() }
+        tracker.onScreenChanged(window = 4)
+        val panes = launch {
+            while (true) {
+                delay(300)
+                tracker.onScreenChanged(window = 4, pane = true)
+            }
+        }
+
+        val value = cache.current()
+        panes.cancel()
+
+        assertEquals(500L, value)
+        assertTrue(testScheduler.currentTime < ScreenChangeTracker.SETTLE_MAX_MILLIS)
+    }
+
     @Test
     fun aWindowThatFillsTheScreenWaitsOnlyForTheReadThatFindsItInPlace() = runTest {
         val tracker = ScreenChangeTracker { testScheduler.currentTime }
@@ -374,5 +443,9 @@ class SnapshotCacheTest {
 
     private companion object {
         const val BUILD_MILLIS = 100L
+
+        // A portrait phone of 1080 x 2400 with a status bar of 80 px and a 3-button navigation bar of 126 px.
+        val PHONE = RestingPlace(IntRect(0, 0, 1080, 2400), listOf(EdgeInsets(0, 80, 0, 126)))
+        val RESTS_INSIDE_THE_BARS = IntRect(0, 80, 1080, 2274)
     }
 }

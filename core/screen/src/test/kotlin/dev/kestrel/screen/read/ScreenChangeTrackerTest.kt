@@ -197,25 +197,39 @@ class ScreenChangeTrackerTest {
         val removed = AccessibilityEvent.WINDOWS_CHANGE_REMOVED
 
         // An app that opens, a window that moves or goes, and the shade's window.
-        assertTrue(events.movesWindow(AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED, "com.example.mail", "com.example.mail.Inbox", 7, 0))
-        assertTrue(events.movesWindow(AccessibilityEvent.TYPE_WINDOWS_CHANGED, null, null, 7, added))
-        assertTrue(events.movesWindow(AccessibilityEvent.TYPE_WINDOWS_CHANGED, null, null, 7, AccessibilityEvent.WINDOWS_CHANGE_BOUNDS))
-        assertTrue(events.movesWindow(AccessibilityEvent.TYPE_WINDOWS_CHANGED, null, null, 3, removed))
+        assertTrue(events.moves(AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED, "com.example.mail", "com.example.mail.Inbox", 7, 0))
+        assertTrue(events.moves(AccessibilityEvent.TYPE_WINDOWS_CHANGED, null, null, 7, added))
+        assertTrue(events.moves(AccessibilityEvent.TYPE_WINDOWS_CHANGED, null, null, 7, AccessibilityEvent.WINDOWS_CHANGE_BOUNDS))
+        assertTrue(events.moves(AccessibilityEvent.TYPE_WINDOWS_CHANGED, null, null, 3, removed))
         // A window that only became active, and a change of content, move nothing.
-        assertFalse(events.movesWindow(AccessibilityEvent.TYPE_WINDOWS_CHANGED, null, null, 7, AccessibilityEvent.WINDOWS_CHANGE_ACTIVE))
-        assertFalse(events.movesWindow(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, "com.example.mail", null, 7, 0))
+        assertFalse(events.moves(AccessibilityEvent.TYPE_WINDOWS_CHANGED, null, null, 7, AccessibilityEvent.WINDOWS_CHANGE_ACTIVE))
+        assertFalse(events.moves(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, "com.example.mail", null, 7, 0))
 
         // Kestrel's touch watcher: its state event names Kestrel and the overlays' root class, and the change of the
         // window list that follows names only the window.
-        assertFalse(events.movesWindow(AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED, "dev.kestrel", OVERLAY, 9, 0))
-        assertFalse(events.movesWindow(AccessibilityEvent.TYPE_WINDOWS_CHANGED, null, null, 9, added))
-        assertFalse(events.movesWindow(AccessibilityEvent.TYPE_WINDOWS_CHANGED, null, null, 9, removed))
+        assertFalse(events.moves(AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED, "dev.kestrel", OVERLAY, 9, 0))
+        assertFalse(events.moves(AccessibilityEvent.TYPE_WINDOWS_CHANGED, null, null, 9, added))
+        assertFalse(events.moves(AccessibilityEvent.TYPE_WINDOWS_CHANGED, null, null, 9, removed))
         // Once removed, the ID is no longer Kestrel's.
-        assertTrue(events.movesWindow(AccessibilityEvent.TYPE_WINDOWS_CHANGED, null, null, 9, added))
+        assertTrue(events.moves(AccessibilityEvent.TYPE_WINDOWS_CHANGED, null, null, 9, added))
 
         // Kestrel's settings app is an app like another: its window slides into place too.
-        assertTrue(events.movesWindow(AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED, "dev.kestrel", "dev.kestrel.app.MainActivity", 11, 0))
-        assertTrue(events.movesWindow(AccessibilityEvent.TYPE_WINDOWS_CHANGED, null, null, 11, added))
+        assertTrue(events.moves(AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED, "dev.kestrel", "dev.kestrel.app.MainActivity", 11, 0))
+        assertTrue(events.moves(AccessibilityEvent.TYPE_WINDOWS_CHANGED, null, null, 11, added))
+    }
+
+    // Fix 95 of plan 8F, review: a pane that appears, goes or gets a new title is the app's own view inside a window that
+    // stays where it is, so it never names the window as moved.
+    @Test
+    fun aPaneOfAnotherAppsWindowChangesItsContentButDoesNotMoveTheWindow() {
+        val events = WindowEvents(ownPackage = "dev.kestrel", overlayClass = OVERLAY)
+        val state = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+
+        for (pane in listOf(AccessibilityEvent.CONTENT_CHANGE_TYPE_PANE_APPEARED, AccessibilityEvent.CONTENT_CHANGE_TYPE_PANE_DISAPPEARED, AccessibilityEvent.CONTENT_CHANGE_TYPE_PANE_TITLE)) {
+            assertEquals(WindowChange.PANE, events.change(state, "com.example.mail", "android.widget.FrameLayout", 7, 0, pane))
+        }
+        assertEquals(WindowChange.WINDOW, events.change(state, "com.example.mail", "com.example.mail.Inbox", 7, 0, AccessibilityEvent.CONTENT_CHANGE_TYPE_UNDEFINED))
+        assertEquals(WindowChange.NONE, events.change(state, "dev.kestrel", OVERLAY, 9, 0, AccessibilityEvent.CONTENT_CHANGE_TYPE_PANE_APPEARED))
     }
 
     @Test
@@ -223,11 +237,11 @@ class ScreenChangeTrackerTest {
         val events = WindowEvents(ownPackage = "dev.kestrel", overlayClass = OVERLAY)
         val added = AccessibilityEvent.WINDOWS_CHANGE_ADDED
         // Each overlay that is shown is a new window; those that take no touches never fire a removal.
-        for (id in 100..116) assertFalse(events.movesWindow(AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED, "dev.kestrel", OVERLAY, id, 0))
+        for (id in 100..116) assertFalse(events.moves(AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED, "dev.kestrel", OVERLAY, id, 0))
 
-        assertTrue(events.movesWindow(AccessibilityEvent.TYPE_WINDOWS_CHANGED, null, null, 100, added))
-        assertFalse(events.movesWindow(AccessibilityEvent.TYPE_WINDOWS_CHANGED, null, null, 101, added))
-        assertFalse(events.movesWindow(AccessibilityEvent.TYPE_WINDOWS_CHANGED, null, null, 116, added))
+        assertTrue(events.moves(AccessibilityEvent.TYPE_WINDOWS_CHANGED, null, null, 100, added))
+        assertFalse(events.moves(AccessibilityEvent.TYPE_WINDOWS_CHANGED, null, null, 101, added))
+        assertFalse(events.moves(AccessibilityEvent.TYPE_WINDOWS_CHANGED, null, null, 116, added))
     }
 
     @Test
@@ -245,6 +259,10 @@ class ScreenChangeTrackerTest {
         now += ScreenChangeTracker.SETTLE_MAX_MILLIS
         assertEquals(emptySet<Int>(), tracker.movingWindows())
     }
+
+    // The window events that the earlier tests read as booleans: whether the event may move the window itself.
+    private fun WindowEvents.moves(eventType: Int, packageName: CharSequence?, className: CharSequence?, windowId: Int, windowChanges: Int) =
+        change(eventType, packageName, className, windowId, windowChanges, AccessibilityEvent.CONTENT_CHANGE_TYPE_UNDEFINED) == WindowChange.WINDOW
 
     private companion object {
         const val OVERLAY = "dev.kestrel.screen.overlay.Overlay"

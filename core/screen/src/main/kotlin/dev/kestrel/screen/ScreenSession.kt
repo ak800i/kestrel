@@ -34,10 +34,12 @@ import dev.kestrel.screen.overlay.QuestionCard
 import dev.kestrel.screen.overlay.TouchWatcher
 import dev.kestrel.screen.read.LiveSnapshot
 import dev.kestrel.screen.read.PlaceCheck
+import dev.kestrel.screen.read.RestingPlace
 import dev.kestrel.screen.read.ScreenChangeTracker
 import dev.kestrel.screen.read.ScreenEvents
 import dev.kestrel.screen.read.ScreenReader
 import dev.kestrel.screen.read.SnapshotCache
+import dev.kestrel.screen.read.WindowChange
 import dev.kestrel.screen.read.WindowEvents
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -102,7 +104,7 @@ class ScreenSession(service: AccessibilityService, private val errors: Coroutine
             override suspend fun inPlace(value: LiveSnapshot, windows: Set<Int>) =
                 withContext(Dispatchers.IO) { reader.inPlace(value, windows) }
 
-            override fun mayBeMidway(value: LiveSnapshot, window: Int) = value.mayBeMidway(window, overlays.screenBounds())
+            override fun mayBeMidway(value: LiveSnapshot, window: Int) = value.mayBeMidway(window, overlays.restingPlace())
 
             override fun forget() = reader.forget()
         },
@@ -170,6 +172,9 @@ class ScreenSession(service: AccessibilityService, private val errors: Coroutine
 
     /** The whole screen in pixels, for the swipes and pinches that the owner names (design spec, section 9.3). */
     val screenBounds: IntRect get() = overlays.screenBounds()
+
+    /** Where Android rests an app's window on the screen now, which the place check reads (design spec, section 9.2). */
+    val restingPlace: RestingPlace get() = overlays.restingPlace()
 
     /** The feedback bar's text now, or null while the bar is hidden. */
     val feedbackText: String? get() = feedback.text
@@ -356,8 +361,11 @@ class ScreenSession(service: AccessibilityService, private val errors: Coroutine
     /** Kestrel's accessibility service passes every event here. */
     fun onAccessibilityEvent(event: AccessibilityEvent) {
         if (ScreenEvents.isNotification(event.eventType)) return
-        val window = windowEvents.movesWindow(event.eventType, event.packageName, event.className, event.windowId, event.windowChanges)
-        if (window || ScreenEvents.changesScreen(event.eventType)) tracker.onScreenChanged(if (window) event.windowId else null)
+        val change = windowEvents.change(event.eventType, event.packageName, event.className, event.windowId, event.windowChanges, event.contentChangeTypes)
+        val window = change != WindowChange.NONE
+        if (window || ScreenEvents.changesScreen(event.eventType)) {
+            tracker.onScreenChanged(if (window) event.windowId else null, pane = change == WindowChange.PANE)
+        }
         signalOwner(event)
     }
 

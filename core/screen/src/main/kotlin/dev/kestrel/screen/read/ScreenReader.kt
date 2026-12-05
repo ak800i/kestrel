@@ -21,11 +21,10 @@ class LiveSnapshot internal constructor(
 
     /**
      * Whether this snapshot shows [window] where Android may still hold it at a midway point of a transition (design spec,
-     * section 9.2): the snapshot has the window, and its bounds are not [screen]'s, where an app's window comes to rest. A
-     * slide or a scale moves a window's bounds away from the screen's, so a window that fills the screen is at no such
-     * point; a window that the snapshot does not have has no position to hold.
+     * section 9.2): the snapshot has the window, and its bounds are not where Android rests an app's window ([rest]). A
+     * window that the snapshot does not have has no position to hold.
      */
-    fun mayBeMidway(window: Int, screen: IntRect): Boolean = snapshot.windows.firstOrNull { it.id == window }?.let { it.bounds != screen } ?: false
+    fun mayBeMidway(window: Int, rest: RestingPlace): Boolean = snapshot.windows.firstOrNull { it.id == window }?.let { !rest.holds(it.bounds) } ?: false
 
     /**
      * Whether the windows in [moving] are still where this snapshot saw them (design spec, section 9.2): up to three

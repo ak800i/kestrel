@@ -5,10 +5,13 @@ import android.content.Context
 import android.graphics.PixelFormat
 import android.view.Gravity
 import android.view.View
+import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.WindowManager.LayoutParams
 import android.view.accessibility.AccessibilityEvent
 import dev.kestrel.screen.model.IntRect
+import dev.kestrel.screen.read.EdgeInsets
+import dev.kestrel.screen.read.RestingPlace
 
 /**
  * Shows Kestrel's overlay windows. They are accessibility overlays, so Kestrel needs no "display over other apps"
@@ -70,6 +73,21 @@ class OverlayHost(private val service: AccessibilityService) {
 
     /** The whole screen, system bars included, in screen pixels. */
     fun screenBounds(): IntRect = windowManager.maximumWindowMetrics.bounds.let { IntRect(it.left, it.top, it.right, it.bottom) }
+
+    /**
+     * Where Android rests an app's window on the screen now (design spec, section 9.2): the whole screen, or inside the
+     * system bars or the display cutout on any of its edges. It is read at each call, so that it follows a rotation.
+     */
+    fun restingPlace(): RestingPlace {
+        val metrics = windowManager.maximumWindowMetrics
+        fun inset(types: Int) = metrics.windowInsets.getInsetsIgnoringVisibility(types).let { EdgeInsets(it.left, it.top, it.right, it.bottom) }
+        val bars = WindowInsets.Type.systemBars()
+        val cutout = WindowInsets.Type.displayCutout()
+        return RestingPlace(
+            metrics.bounds.let { IntRect(it.left, it.top, it.right, it.bottom) },
+            listOf(inset(bars), inset(cutout), inset(bars or cutout)),
+        )
+    }
 
     /** Removes every overlay for good. Later calls of [show] show nothing. */
     fun close() {

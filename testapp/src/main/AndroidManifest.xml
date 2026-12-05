@@ -68,6 +68,9 @@
             android:name=".SecureActivity"
             android:exported="true" />
         <activity
+            android:name=".InsetActivity"
+            android:exported="true" />
+        <activity
             android:name=".HookProbeActivity"
             android:exported="true" />
         <activity

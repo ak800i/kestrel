@@ -25,8 +25,9 @@ class ScreenChangeTracker(private val drainEvents: suspend () -> Unit = {}, priv
     @Volatile
     private var lastChangeAt = clock()
 
-    // An event of another app's window: when it came, and how many window events came up to it.
-    private class WindowEvent(val at: Long, val count: Long)
+    // An event of another app's window: when it came, how many window events came up to it, and when the newest event
+    // that may have moved the window itself came, not only a pane of it (null when none did since the window settled).
+    private class WindowEvent(val at: Long, val count: Long, val movedAt: Long?)
 
     // The newest event of each window that may still be moving into place, by window ID.
     private val windowEvents = ConcurrentHashMap<Int, WindowEvent>()
@@ -35,21 +36,26 @@ class ScreenChangeTracker(private val drainEvents: suspend () -> Unit = {}, priv
     /** Counts the changes so far. A snapshot built at one version is stale at any later version. */
     val version: StateFlow<Long> = versions.asStateFlow()
 
-    /** How long ago the newest event of [window] came, or null when the tracker remembers none. */
-    fun sinceEvent(window: Int): Long? = windowEvents[window]?.let { clock() - it.at }
+    /**
+     * How long ago the newest event that may have moved [window] itself came, or null when the tracker remembers none:
+     * the events that named only a pane of it do not count (design spec, section 9.2).
+     */
+    fun sinceMoved(window: Int): Long? = windowEvents[window]?.movedAt?.let { clock() - it }
 
     /** The time on this tracker's clock, for [awaitQuiet]'s `since`. */
     fun now(): Long = clock()
 
     /**
      * Notes a change of the screen. A [window] ID says that the change is an event of that window of another app,
-     * which may still be sliding into place for a while, see [movingWindows].
+     * which may still be sliding into place for a while, see [movingWindows]; [pane] says that the event named only a
+     * pane of the window, whose content may slide while the window stays where it is.
      */
-    fun onScreenChanged(window: Int? = null) {
+    fun onScreenChanged(window: Int? = null, pane: Boolean = false) {
         val now = clock()
         if (window != null) {
             windowEvents.values.removeIf { now - it.at >= SETTLE_MAX_MILLIS }
-            windowEvents[window] = WindowEvent(now, windowEventCount.incrementAndGet())
+            val movedAt = if (pane) windowEvents[window]?.movedAt else now
+            windowEvents[window] = WindowEvent(now, windowEventCount.incrementAndGet(), movedAt)
         }
         lastChangeAt = now
         versions.update { it + 1 }

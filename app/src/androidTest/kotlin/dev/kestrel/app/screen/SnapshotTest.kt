@@ -16,6 +16,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -193,6 +194,45 @@ class SnapshotTest {
         }
     }
 
+    /**
+     * Fix 95 of plan 8F, review: an app's window that Android lays out inside the system bars and the display cutout, as
+     * it lays out an app that does not draw edge to edge, rests there, in portrait and in landscape. The place check
+     * reads where Android rests a window at the time of the check, so it follows the rotation, and it holds such a window
+     * no longer than one that draws edge to edge.
+     */
+    @Test
+    fun aWindowInsideTheSystemBarsRestsThereInPortraitAndInLandscape() = runBlocking {
+        val saved = listOf("accelerometer_rotation", "user_rotation").associateWith { screen.shell("settings get system $it").trim() }
+        try {
+            screen.shell("settings put system accelerometer_rotation 0")
+            for (rotation in listOf(0, 1)) {
+                screen.shell("settings put system user_rotation $rotation")
+                withTimeout(WAIT_MILLIS) {
+                    while (screen.session.screenBounds.let { it.right - it.left > it.bottom - it.top } != (rotation == 1)) delay(100)
+                }
+                screen.open("InsetActivity", "Inset fixture")
+
+                val live = screen.session.snapshots.current()
+                val window = live.snapshot.windows.single { it.kind == WindowKind.APPLICATION && it.packageName == FIXTURES }
+                assertNotEquals("Rotation $rotation: Android laid the fixture out edge to edge", screen.session.screenBounds, window.bounds)
+                assertFalse("Rotation $rotation: the fixture's window counts as midway", live.mayBeMidway(window.id, screen.session.restingPlace))
+            }
+        } finally {
+            fun restore(name: String) {
+                val value = saved.getValue(name)
+                screen.shell(if (value == "null") "settings delete system $name" else "settings put system $name $value")
+            }
+            // The rotation first, while it is still locked, and back in it before the lock goes: Android writes the
+            // rotation that the screen has into user_rotation when the lock changes.
+            restore("user_rotation")
+            val landscape = saved["user_rotation"] == "1" || saved["user_rotation"] == "3"
+            withTimeout(WAIT_MILLIS) {
+                while (screen.session.screenBounds.let { it.right - it.left > it.bottom - it.top } != landscape) delay(100)
+            }
+            restore("accelerometer_rotation")
+            restore("user_rotation")
+        }
+    }
     private companion object {
         const val COST_RUNS = 21
         const val COST_TAG = "TextBoundsCost"
