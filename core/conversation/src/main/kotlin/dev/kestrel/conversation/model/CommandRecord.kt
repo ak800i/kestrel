@@ -10,7 +10,8 @@ import kotlinx.serialization.Serializable
  * search reads and from which the conversation screen draws its transcript. Every text was redacted once when it entered,
  * and names each vault value by its kind's words. [answer] is the final sentence in its spoken form and [end] the goal's
  * end, both null while the goal works. [allowance] holds the wire names of the categories that the request and its
- * steering asked for (D16). [droppedLines] and [droppedData] count what the store's bounds left out. [condensed] is set
+ * steering asked for (D16). [request] is the owner's words: after a skill's `/`, only the task that he typed after its
+ * name, because the name is the skill's author's words (spec 22.5.4; plan 8F, fix 93). [droppedLines] and [droppedData] count what the store's bounds left out. [condensed] is set
  * once, when a newer command made this one an older record of the block (design 8.3). [pin] is the approved revisions
  * that the command pinned at its first round, with their context (spec 22.5.2; plan 8C), which every later round of it
  * reads. [secretTyped] is set, for good, once a round of the command's goal is about to type a vault value (plan 8E):
@@ -42,6 +43,13 @@ data class CommandRecord(
     val loaded: List<String> = emptyList(),
     val skill: String? = null,
 ) {
+    /**
+     * The command as the owner typed it, for the screens and the search only (spec 22.6.3; plan 8F, fix 93): `/<skill>`
+     * and the [request] after it when he started a skill, else the [request]. Nothing that grants, matches or counts as
+     * his words reads it: the skill's name is its author's words.
+     */
+    fun typed(): String = skill?.let { name -> listOf("/$name", request).filter { it.isNotEmpty() }.joinToString(" ") } ?: request
+
     override fun toString(): String =
         "CommandRecord(number=$number, channel=$channel, request=${request.length} chars, lines=${lines.size}, " +
             "answer=${answer?.length}, end=$end, data=${data.size}, apps=${apps.size}, ledger=${ledger.size}, " +

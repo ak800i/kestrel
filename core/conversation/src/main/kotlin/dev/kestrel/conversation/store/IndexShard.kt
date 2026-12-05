@@ -90,7 +90,7 @@ class IndexShard private constructor(val number: Int, val conversations: List<Pa
         /** What the list shows of [snapshot], its first request cut at [PastIndex.FIRST_REQUEST] characters. */
         internal fun listed(snapshot: ConversationSnapshot): PastConversation = PastConversation(
             snapshot.id, snapshot.openedAtWall, snapshot.lastWall, snapshot.records.size,
-            snapshot.records.firstOrNull()?.request?.let { ScreenText.cut(it, PastIndex.FIRST_REQUEST) },
+            snapshot.records.firstOrNull()?.typed()?.let { ScreenText.cut(it, PastIndex.FIRST_REQUEST) },
         )
     }
 }

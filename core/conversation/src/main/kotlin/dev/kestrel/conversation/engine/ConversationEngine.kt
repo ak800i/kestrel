@@ -688,9 +688,12 @@ class ConversationEngine(
 
     private fun startGoal(effect: ConversationEffect.StartGoal) {
         val id = checkNotNull(state.id) { "A goal starts in an open conversation" }
-        // Spec 22.6.3 (plan 8F): only a typed command starts a skill with its `/`; by voice there is no slash.
-        val skill = SkillStart.parse(effect.text)?.takeIf { effect.input.channel == InputChannel.TEXT }?.name
-        newRecord(id, effect.record, effect.input.channel, effect.text, skill)
+        // Spec 22.6.3 (plan 8F): only a typed command starts a skill with its `/`; by voice there is no slash. The skill's
+        // name is its author's words, never the owner's (spec 22.5.4; fix 93): the record keeps it apart, and its request,
+        // which the allowance, the owner's words and the routine matcher read, is only the task after it.
+        val start = SkillStart.parse(effect.text)?.takeIf { effect.input.channel == InputChannel.TEXT }
+        val request = start?.task ?: effect.text
+        newRecord(id, effect.record, effect.input.channel, request, start?.name)
         val goal = RunningGoal(effect.record, effect.command, effect.input.options, emptyList(), listener(id, effect.record))
         goal.actedFor(effect.input.id)
         running = goal
@@ -698,7 +701,7 @@ class ConversationEngine(
         roundBehindCommand = false
         roundLedgerFrom = 0
         owner.startWork()
-        goals.run(scope, goal, plan(id, goal, effect.text, resume = null), owner)
+        goals.run(scope, goal, plan(id, goal, request, resume = null), owner)
     }
 
     // Design 7.6: a held goal's next round, with the options of the input that resumed it (a yes on the card keeps the

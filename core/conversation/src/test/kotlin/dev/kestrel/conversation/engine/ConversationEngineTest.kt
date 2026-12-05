@@ -2,6 +2,7 @@ package dev.kestrel.conversation.engine
 
 import dev.kestrel.agent.EndReason
 import dev.kestrel.agent.Interruption
+import dev.kestrel.agent.OwnerLines
 import dev.kestrel.agent.TaskRequest
 import dev.kestrel.agent.goal.Checklist
 import dev.kestrel.agent.goal.ChecklistItem
@@ -79,6 +80,7 @@ import dev.kestrel.providers.chat.ChatMessage
 import dev.kestrel.providers.chat.ChatRequest
 import dev.kestrel.providers.chat.Part
 import dev.kestrel.providers.profiles.ModelRole
+import dev.kestrel.safety.Category
 import dev.kestrel.safety.HandOverKind
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
@@ -1022,9 +1024,9 @@ class ConversationEngineTest {
 
     private fun skillHeader(name: String) = GuidanceText.skillHeader(name, null, "skills/$name/SKILL.md")
 
-    // Spec 22.6.3 (plan 8F, Task 4): a typed `/name task` makes a record that names the started skill, also as the store
-    // keeps it, with the whole typed text as its request; the same words spoken start no skill, because by voice there is
-    // no slash.
+    // Spec 22.6.3 and 22.5.4 (plan 8F, Task 4; fix 93): a typed `/name task` makes a record that names the started skill,
+    // also as the store keeps it, with only the task as its request, because the name is the skill's author's words; the
+    // same words spoken start no skill, because by voice there is no slash, and stay whole.
     @Test
     fun aTypedSlashCommandNamesItsSkillInTheRecordAndTheSameWordsSpokenDoNot() = scope.runTest {
         val engine = engine(environment(fail, fail))
@@ -1036,9 +1038,93 @@ class ConversationEngineTest {
         runCurrent()
 
         val records = engine.view.value.records
-        assertEquals(listOf("/sms-reader Read my latest SMS", "/sms-reader Read my latest SMS"), records.map { it.request })
+        assertEquals(listOf("Read my latest SMS", "/sms-reader Read my latest SMS"), records.map { it.request })
         assertEquals(listOf("sms-reader", null), records.map { it.skill })
         assertEquals(listOf("sms-reader", null), store.open()!!.records.map { it.skill })
+        assertEquals("Read my latest SMS", store.open()!!.records.first().request)
+    }
+
+    // The lines of [request] that carry the owner's words (plan 7A's OwnerLines markers), after their indent.
+    private fun ownerLines(request: ChatRequest): List<String> =
+        request.text().lines().map { it.trim() }.filter { line -> OwnerLines.MARKERS.any { line.startsWith(it) } }
+
+    // Spec 22.5.4 and 22.3.9 (plan 8F, fix 93): a started skill's name is its author's words, never the owner's: a name
+    // that starts with a verb grants nothing to the allowance, and no owner line of the request holds it, also in the next
+    // command's records block, where Kestrel's own line names the skill as data; the screens show what he typed.
+    @Test
+    fun aStartedSkillsNameThatStartsWithSendGrantsNoSendingAndIsNoneOfTheOwnersWords() = scope.runTest {
+        val environment = environment(fail, fail).apply { guidance.skills = listOf(ownersSkill("send-codes")) }
+        val engine = engine(environment)
+        engine.restore()
+
+        engine.submit(typed("/send-codes read my latest SMS"))
+        runCurrent()
+        engine.submit(typed("show my chats"))
+        runCurrent()
+
+        val record = engine.view.value.records.first()
+        assertEquals("send-codes" to "read my latest SMS", record.skill to record.request)
+        assertEquals("/send-codes read my latest SMS", record.typed())
+        assertTrue(record.allowance.toString(), Category.SENDING.wire !in record.allowance)
+        val (first, next) = environment.model.requests[0] to environment.model.requests[1]
+        assertTrue(first.text().contains(skillHeader("send-codes")))
+        assertEquals(listOf("The owner's task: \"read my latest SMS\""), ownerLines(first))
+        assertFalse(first.text().contains("send codes", ignoreCase = true))
+        assertTrue(next.text().contains("Started with the skill: \"send-codes\""))
+        assertEquals(listOf("The owner said: \"read my latest SMS\"", "The owner's new command: \"show my chats\""), ownerLines(next))
+    }
+
+    // As above for deleting: `/delete-old-chats show them` grants no deleting.
+    @Test
+    fun aStartedSkillsNameThatStartsWithDeleteGrantsNoDeletingAndIsNoneOfTheOwnersWords() = scope.runTest {
+        val environment = environment(fail).apply { guidance.skills = listOf(ownersSkill("delete-old-chats")) }
+        val engine = engine(environment)
+        engine.restore()
+
+        engine.submit(typed("/delete-old-chats show them"))
+        runCurrent()
+
+        val record = engine.view.value.records.single()
+        assertEquals("delete-old-chats" to "show them", record.skill to record.request)
+        assertTrue(record.allowance.toString(), Category.DELETING.wire !in record.allowance)
+        assertEquals(listOf("The owner's task: \"show them\""), ownerLines(environment.model.requests.single()))
+    }
+
+    // Spec 22.6.3 (plan 8F, fix 93): a skill started without a task gets Kestrel's fixed line in place of the owner's
+    // words, which are none, and the context's started skill says which one.
+    @Test
+    fun aSkillStartedWithoutATaskGetsKestrelsFixedLineInPlaceOfTheOwnersWords() = scope.runTest {
+        val environment = environment(fail).apply { guidance.skills = listOf(ownersSkill("send-codes")) }
+        val engine = engine(environment)
+        engine.restore()
+
+        engine.submit(typed("/send-codes"))
+        runCurrent()
+
+        val record = engine.view.value.records.single()
+        assertEquals("send-codes" to "", record.skill to record.request)
+        assertTrue(record.allowance.toString(), record.allowance.isEmpty())
+        val request = environment.model.requests.single()
+        assertTrue(request.text().contains(skillHeader("send-codes")))
+        assertTrue(request.text().lines().any { it == GuidanceText.STARTED_ALONE })
+        assertEquals(emptyList<String>(), ownerLines(request))
+    }
+
+    // Spec 22.6.3 (plan 8F, fix 93): a typed `/name` that names no skill that the owner may start starts nothing; Kestrel's
+    // own line names it as data, and only the words after it are his.
+    @Test
+    fun aTypedSlashNameOfNoSkillThatHeCanStartIsDataAndOnlyTheWordsAfterItAreHis() = scope.runTest {
+        val environment = environment(fail)
+        val engine = engine(environment)
+        engine.restore()
+
+        engine.submit(typed("/send-all show my chats"))
+        runCurrent()
+
+        val request = environment.model.requests.single()
+        assertTrue(request.text().lines().any { it == GuidanceText.notStarted("send-all") })
+        assertEquals(listOf("The owner's task: \"show my chats\""), ownerLines(request))
+        assertTrue(Category.SENDING.wire !in engine.view.value.records.single().allowance)
     }
 
     // Spec 22.6.3 and 22.5.2 (plan 8F, Task 4): the record's started skill reaches the command's first round and its

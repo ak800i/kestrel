@@ -63,6 +63,19 @@ object GuidanceText {
     /** The last line of a file that a load cut at its budget (spec 22.6.2). */
     const val CUT_LINE = "(Kestrel cut this file to fit; the rest was left out.)"
 
+    /**
+     * Kestrel's line in place of the owner's words when he started a skill with its `/` and typed no task after its name
+     * (spec 22.6.3; plan 8F, fix 93): the skill's name is its author's words, never his, so the context's started skill
+     * alone says what to do.
+     */
+    const val STARTED_ALONE = "The owner started the skill in the context with its / and typed no task; do what that skill says."
+
+    /**
+     * Kestrel's line when the owner typed `/` and [name] but the command's pin holds no skill of that name that he may
+     * start (spec 22.6.3; plan 8F, fix 93): the name is data, never his words, and starts nothing.
+     */
+    fun notStarted(name: String): String = "The owner typed / and the name ${ScreenText.quoteWhole(name)}, which is no skill that he can start."
+
     /** The words that start the gate's result, by which the scripted model knows that the gate held its call. */
     const val NOT_YET = "Not run yet: first read the owner's instructions for "
 

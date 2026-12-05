@@ -13,7 +13,7 @@ import dev.kestrel.conversation.model.RecordLine
  */
 internal object RecordEvents {
     fun started(record: CommandRecord): List<TranscriptEvent> =
-        listOf(TranscriptEvent.OwnerLine(OwnerLineKind.REQUEST, record.request, record.channel))
+        listOf(TranscriptEvent.OwnerLine(OwnerLineKind.REQUEST, record.typed(), record.channel))
 
     fun changed(before: CommandRecord, after: CommandRecord): List<TranscriptEvent> {
         val added = (after.lines.size + after.droppedLines) - (before.lines.size + before.droppedLines)

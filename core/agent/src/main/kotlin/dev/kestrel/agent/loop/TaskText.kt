@@ -8,6 +8,7 @@ import dev.kestrel.agent.goal.ChecklistRules
 import dev.kestrel.agent.goal.ChecklistText
 import dev.kestrel.agent.goal.ResumeNote
 import dev.kestrel.agent.goal.Steer
+import dev.kestrel.agent.guidance.GuidanceText
 import dev.kestrel.agent.observe.Quoting
 import dev.kestrel.agent.observe.WrittenBy
 import dev.kestrel.agent.transcript.InputPart
@@ -78,16 +79,31 @@ internal object TaskText {
      * The task message of [task], whose owner's words are [request], at [date]. His words are on their own line, quoted
      * and escaped and never cut; the [allowance]'s sentence and a routine's [note] are built from parts that were redacted
      * already. A resumed goal's message starts with Kestrel's own lines instead (design 7.6 of sub-project 7), whose data
-     * [quoting] marks with datamarking (design D13 of sub-project 6).
+     * [quoting] marks with datamarking (design D13 of sub-project 6). A command that the owner [started] with a skill's `/`
+     * holds that skill in its context; his words are only the task after its name ([owner]).
      */
-    fun message(task: TaskRequest, request: Redacted, date: String, allowance: TaskAllowance, note: String?, quoting: Quoting): Redacted {
+    fun message(task: TaskRequest, request: Redacted, date: String, allowance: TaskAllowance, note: String?, quoting: Quoting, started: Boolean): Redacted {
         val resume = task.resume
         val opening = when {
-            resume != null -> resumed(task.checklist, request, resume, quoting)
-            task.conversation == null -> listOf(OwnerLines.task(request.text))
-            else -> listOf(OwnerLines.newCommand(request.text))
+            resume != null -> resumed(task, request, resume, quoting, started)
+            task.conversation == null -> owner(task, request.text, started, OwnerLines::task)
+            else -> owner(task, request.text, started, OwnerLines::newCommand)
         }
         return Redacted.kestrel((opening + listOfNotNull("Today is $date.", allowance.describe(), note)).joinToString("\n"))
+    }
+
+    // The owner's [words] on the line that [line] builds (spec 22.6.3 and 22.5.4; plan 8F, fix 93). A skill's name is its
+    // author's words, never his, so the record keeps it apart from them: when the run's context holds the skill that he
+    // [started] and he typed no task, Kestrel's fixed line stands in their place; when the pin holds no such skill that he
+    // may start, Kestrel's line names what he typed after `/` as data.
+    private fun owner(task: TaskRequest, words: String, started: Boolean, line: (String) -> String): List<String> {
+        val skill = task.skill ?: return listOf(line(words))
+        val own = line(words).takeIf { words.isNotBlank() }
+        return when {
+            !started -> listOfNotNull(GuidanceText.notStarted(skill), own)
+            own == null -> listOf(GuidanceText.STARTED_ALONE)
+            else -> listOf(own)
+        }
     }
 
     // A resumed goal's own lines (design 7.6 of sub-project 7): the goal, why it resumes, its checklist, what Kestrel did,
@@ -95,11 +111,10 @@ internal object TaskText {
     // ledger's lines hold labels from the screen and contacts' names, so both are quoted as data, and no line break in
     // them can start a line of Kestrel's own; the goal and the steering are the owner's own words, whole, in their
     // record's form, which was redacted once already. The checklist and the notes are data, which [quoting] marks.
-    private fun resumed(checklist: Checklist?, goal: Redacted, resume: ResumeNote, quoting: Quoting): List<String> =
-        listOfNotNull(
-            OwnerLines.goal(goal.text),
+    private fun resumed(task: TaskRequest, goal: Redacted, resume: ResumeNote, quoting: Quoting, started: Boolean): List<String> =
+        owner(task, goal.text, started, OwnerLines::goal) + listOfNotNull(
             "You are continuing this goal after ${resume.after.words}.",
-            checklist?.let { checklistLine(it, quoting) },
+            task.checklist?.let { checklistLine(it, quoting) },
             doneLine(resume.done, quoting),
             loadedLine(resume.loaded),
         ) + resume.steered.map { OwnerLines.added(it.channel, EARLIER_ROUND, it.text) } + "Look at the screen afresh; it may have changed."

@@ -540,7 +540,7 @@ private class Builder(private val source: TranscriptSource) {
     private fun record(record: CommandRecord): List<TranscriptItem> = buildList {
         val key = "record/${record.number}"
         continued(record.number)?.let { add(it) }
-        add(TranscriptItem.OwnerWords("$key/request", OwnerLine.COMMAND, record.request, record.channel, record.atWall))
+        add(TranscriptItem.OwnerWords("$key/request", OwnerLine.COMMAND, record.typed(), record.channel, record.atWall))
         if (record.droppedLines > 0 || record.droppedData > 0) add(TranscriptItem.LeftOut("$key/left-out", record.droppedLines, record.droppedData))
         record.lines.forEachIndexed { index, line ->
             val at = "$key/$index"

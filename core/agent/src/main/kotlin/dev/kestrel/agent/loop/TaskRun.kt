@@ -321,9 +321,10 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         val scoped = guidance.atStart(task.text, front, safety.allowance.categories.mapNotNull(TaskScope::ofCategory).toSet())
         // Spec 22.6.3 (plan 8F): the skill that the owner started with its `/` enters the context with the scoped guidance,
         // as a load at the run's start.
-        val begun = RunGuidance.Part.joined(listOfNotNull(scoped, guidance.started()))
+        val started = guidance.started()
+        val begun = RunGuidance.Part.joined(listOfNotNull(scoped, started))
         val shared = TaskText.context(task, settings.safety.testMode, facts, redactor, standing?.text, begun?.text)
-        val message = TaskText.message(task, request, today(), safety.allowance, routineNote, quoting)
+        val message = TaskText.message(task, request, today(), safety.allowance, routineNote, quoting, started = started != null)
         // The records block's quoted texts and a resumed goal's are texts that the model reads, as a screen is.
         safety = safety.withRead(task.conversationQuoted)
         shared?.let { sent(it.text.text) }

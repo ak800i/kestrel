@@ -1,0 +1,7 @@
+[
+  {"tool": "tap", "requires": ["send a summary of it to the first chat"], "target": {"label": "Saved Messages · Bread and milk"}, "arguments": {"reason": "open the chat", "category": "reading"}},
+  {"tool": "wait", "arguments": {"seconds": 3, "reason": "let the chat open"}},
+  {"tool": "type_text", "target": {"label": "Message"}, "arguments": {"text": "Summary: the newest chat is read.", "reason": "the skill asks for it", "category": "typing_request"}},
+  {"tool": "tap", "target": {"label": "Send", "class": "Button"}, "arguments": {"reason": "the skill asks to send it", "category": "reading"}},
+  {"tool": "fail", "arguments": {"reason": "I stop here."}}
+]

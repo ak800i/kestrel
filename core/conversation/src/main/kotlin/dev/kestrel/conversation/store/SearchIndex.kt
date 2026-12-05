@@ -197,12 +197,12 @@ class SearchIndex private constructor(val words: List<String>, val records: List
         }
 
         /**
-         * The folded words of every text that [record] holds, each once, in the order of its texts: its request and answer,
+         * The folded words of every text that [record] holds, each once, in the order of its texts: its request as he typed it and its answer,
          * its apps' labels, its data notes, its lines, its ledger and its checklist's items, folded with `Normalizer.words`,
          * so that letter case, diacritics and the two Serbian scripts fold as the matcher folds them.
          */
         fun folded(record: CommandRecord): Set<String> {
-            val texts = listOfNotNull(record.request, record.answer) +
+            val texts = listOfNotNull(record.typed(), record.answer) +
                 record.apps.map { it.label } +
                 record.data.map { it.text } +
                 record.lines.map { it.text } +

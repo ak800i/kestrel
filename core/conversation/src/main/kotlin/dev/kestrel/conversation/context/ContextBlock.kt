@@ -85,6 +85,7 @@ object ContextBlock {
     private fun head(record: CommandRecord, zone: ZoneId, cap: Int, quoting: Quoting): List<String> = listOfNotNull(
         RecordLines.head(record, zone),
         RecordLines.request(record, cap),
+        RecordLines.skill(record, quoting),
         RecordLines.answer(record, minOf(cap, ANSWER_CAP), quoting),
         RecordLines.end(record),
         RecordLines.apps(record, quoting),
