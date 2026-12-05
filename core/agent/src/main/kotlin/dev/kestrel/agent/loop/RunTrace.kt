@@ -48,6 +48,12 @@ internal class RunTrace(
      */
     suspend fun secretTyped() = traced(TraceEntry.SecretTyped)
 
+    /**
+     * The run's context holds the skill that the owner started the command with by its `/` (spec 22.6.3; plan 8F): the
+     * record keeps that it started, so that later commands' records never call a `/name` that started nothing a skill.
+     */
+    suspend fun skillStarted() = traced(TraceEntry.SkillStarted)
+
     /** What Kestrel said: a `say`, a hand-over's sentence or a permission request's reason. */
     suspend fun said(text: String) = traced(TraceEntry.Said(recordText(text)))
 

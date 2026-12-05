@@ -128,6 +128,12 @@ sealed interface TraceEntry {
     data class Loaded(val name: String) : TraceEntry {
         override fun toString(): String = "Loaded(${name.length} chars)"
     }
+
+    /**
+     * The run's context holds the skill that the owner started the command with by its `/` (spec 22.6.3; plan 8F): the
+     * record keeps that it started, which a `/name` of no skill that he may start never did.
+     */
+    data object SkillStarted : TraceEntry
 }
 
 /** The goal of a round that serves no goal, as "save that as" (plan 7D): no steering, and nothing kept or shown. */

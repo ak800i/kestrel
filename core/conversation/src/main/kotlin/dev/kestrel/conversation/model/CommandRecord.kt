@@ -18,8 +18,9 @@ import kotlinx.serialization.Serializable
  * every later round of it, also one restored after Kestrel's process ended, learns no route. [loaded] names, each once and
  * in the order of their first load, the skills and instructions files that the goal's runs loaded with `skill` (spec
  * 22.6.2; plan 8F), which a resumed round's task message names. [skill] names the skill that the owner started the
- * command with by its `/` (spec 22.6.3; plan 8F), which every round of the command holds in its context. toString prints
- * only counts.
+ * command with by its `/` (spec 22.6.3; plan 8F), which every round of the command holds in its context. [skillStarted] is
+ * set once a run of the command held that skill in its context; a `/name` of no skill that the owner could start never sets
+ * it, and a record stored before the field (an earlier plan 8F build) reads as not started. toString prints only counts.
  */
 @Serializable
 data class CommandRecord(
@@ -42,6 +43,7 @@ data class CommandRecord(
     val secretTyped: Boolean = false,
     val loaded: List<String> = emptyList(),
     val skill: String? = null,
+    val skillStarted: Boolean = false,
 ) {
     /**
      * The command as the owner typed it, for the screens and the search only (spec 22.6.3; plan 8F, fix 93): `/<skill>`
@@ -54,7 +56,7 @@ data class CommandRecord(
         "CommandRecord(number=$number, channel=$channel, request=${request.length} chars, lines=${lines.size}, " +
             "answer=${answer?.length}, end=$end, data=${data.size}, apps=${apps.size}, ledger=${ledger.size}, " +
             "checklist=$checklist, allowance=${allowance.sorted()}, dropped=$droppedLines/$droppedData, condensed=$condensed, pin=$pin, secretTyped=$secretTyped, loaded=${loaded.size}, " +
-            "skill=${skill?.length})"
+            "skill=${skill?.length}, skillStarted=$skillStarted)"
 }
 
 /**

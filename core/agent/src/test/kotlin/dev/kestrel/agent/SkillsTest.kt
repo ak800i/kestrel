@@ -374,6 +374,25 @@ class SkillsTest {
         assertNull(notStartable.part(InputPartKind.GUIDANCE))
     }
 
+    // Spec 22.6.3 (plan 8F, gate 94): a run whose context holds the skill that the owner started traces it for the record
+    // once; a `/name` of no skill or of one that he may not start traces nothing, because it started nothing.
+    @Test
+    fun aStartedSkillIsTracedForTheRecordAndASlashThatStartedNoSkillIsNot() = runTest {
+        val started = FakeGuidance.skill("started", "Started.", "Do it.\n")
+        val hidden = FakeGuidance.skill("hidden", "Not for the slash.", "Hidden.\n", userInvocable = false)
+        val harness = harness(listOf(fail), started)
+        val nothing = harness(listOf(fail), started, hidden)
+        val notStartable = harness(listOf(fail), started, hidden)
+
+        harness.run(TaskRequest(Harness.ID, "Do it", skill = "started"))
+        nothing.run(TaskRequest(Harness.ID, "Do it", skill = "nothing"))
+        notStartable.run(TaskRequest(Harness.ID, "Do it", skill = "hidden"))
+
+        assertEquals(listOf(TraceEntry.SkillStarted), harness.goal.traces.filterIsInstance<TraceEntry.SkillStarted>())
+        assertEquals(emptyList<TraceEntry>(), nothing.goal.traces.filterIsInstance<TraceEntry.SkillStarted>())
+        assertEquals(emptyList<TraceEntry>(), notStartable.goal.traces.filterIsInstance<TraceEntry.SkillStarted>())
+    }
+
     // Spec 22.6.2 and section 11.7: the first load of a text is a data step with progress; a refused load is neither.
     @Test
     fun theFirstLoadIsADataStepWithProgressAndARefusedLoadIsNone() = runTest {

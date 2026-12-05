@@ -49,6 +49,7 @@ object RecordBuilder {
         is TraceEntry.Pinned -> record.copy(pin = entry.pin)
         TraceEntry.SecretTyped -> record.copy(secretTyped = true)
         is TraceEntry.Loaded -> loaded(record, cut(entry.name))
+        TraceEntry.SkillStarted -> record.copy(skillStarted = true)
     }
 
     /** [record] with one more line; the oldest go past [MAX_LINES]. */

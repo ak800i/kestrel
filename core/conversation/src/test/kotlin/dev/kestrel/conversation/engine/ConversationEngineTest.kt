@@ -1127,6 +1127,28 @@ class ConversationEngineTest {
         assertTrue(Category.SENDING.wire !in engine.view.value.records.single().allowance)
     }
 
+    // Spec 22.6.3 (plan 8F, gate 94): the record keeps whether its `/` started a skill, from the run's context, so that the
+    // next command's records block never calls a `/name` that started nothing a started skill; a started one it does.
+    @Test
+    fun theNextCommandsRecordsSayWhetherATypedSlashStartedItsSkill() = scope.runTest {
+        val environment = environment(fail, fail, fail).apply { guidance.skills = listOf(ownersSkill("send-codes")) }
+        val engine = engine(environment)
+        engine.restore()
+
+        engine.submit(typed("/send-all show my chats"))
+        runCurrent()
+        engine.submit(typed("/send-codes read my latest SMS"))
+        runCurrent()
+        engine.submit(typed("show my chats"))
+        runCurrent()
+
+        assertEquals(listOf(false, true, false), store.open()!!.records.map { it.skillStarted })
+        val lines = environment.model.requests[2].text().lines().map { it.trim() }
+        assertTrue(lines.contains("The owner typed / and the name \"send-all\", which started no skill."))
+        assertTrue(lines.contains("Started with the skill: \"send-codes\""))
+        assertFalse(lines.any { it.contains("Started with the skill: \"send-all\"") })
+    }
+
     // Spec 22.6.3 and 22.5.2 (plan 8F, Task 4): the record's started skill reaches the command's first round and its
     // resumed round, whose contexts both hold its SKILL.md; a typed `/name …` message while the goal works is steering text,
     // which starts no skill.

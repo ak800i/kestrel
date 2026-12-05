@@ -320,8 +320,9 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         val front = ScreenTree.frontWindow(snapshot)?.packageName
         val scoped = guidance.atStart(task.text, front, safety.allowance.categories.mapNotNull(TaskScope::ofCategory).toSet())
         // Spec 22.6.3 (plan 8F): the skill that the owner started with its `/` enters the context with the scoped guidance,
-        // as a load at the run's start.
+        // as a load at the run's start, and the command's record learns that it started.
         val started = guidance.started()
+        if (started != null) trace.skillStarted()
         val begun = RunGuidance.Part.joined(listOfNotNull(scoped, started))
         val shared = TaskText.context(task, settings.safety.testMode, facts, redactor, standing?.text, begun?.text)
         val message = TaskText.message(task, request, today(), safety.allowance, routineNote, quoting, started = started != null)

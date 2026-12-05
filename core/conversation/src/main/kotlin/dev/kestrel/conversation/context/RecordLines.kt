@@ -45,10 +45,15 @@ internal object RecordLines {
     fun request(record: CommandRecord, cap: Int): String = "  " + OwnerLines.said(record.request, cap)
 
     /**
-     * The skill that the owner started the command with by its `/` (spec 22.6.3; plan 8F, fix 93), as data: its name is
-     * its author's words, never his, so it stands on Kestrel's own line, apart from his request; null for no skill.
+     * The skill that the owner typed the command with by its `/` (spec 22.6.3; plan 8F, fix 93), as data: its name is its
+     * author's words, never his, so it stands on Kestrel's own line, apart from his request. The line says that the skill
+     * started only when the command's run held it in its context ([CommandRecord.skillStarted]); a `/name` of no skill that
+     * he could start is named as one that started nothing. Null for a command without a `/`.
      */
-    fun skill(record: CommandRecord, quoting: Quoting): String? = record.skill?.let { "  Started with the skill: " + quoted(it, ScreenText.LABEL_LIMIT, quoting) }
+    fun skill(record: CommandRecord, quoting: Quoting): String? = record.skill?.let { name ->
+        val shown = quoted(name, ScreenText.LABEL_LIMIT, quoting)
+        if (record.skillStarted) "  Started with the skill: $shown" else "  The owner typed / and the name $shown, which started no skill."
+    }
 
     fun answer(record: CommandRecord, cap: Int, quoting: Quoting): String =
         record.answer?.let { "  Kestrel answered: " + written(it, cap, quoting, WrittenBy.MODEL) } ?: "  Kestrel gave no final answer."

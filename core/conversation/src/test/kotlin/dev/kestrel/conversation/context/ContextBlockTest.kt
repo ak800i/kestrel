@@ -49,6 +49,28 @@ class ContextBlockTest {
     private fun text(earlier: List<CommandRecord>, budget: Int = ContextBlock.BUDGET, note: String? = null): String =
         ContextBlock.build(earlier, budget, zone, Quoting.OFF, note)!!.text
 
+    // Spec 22.6.3 (plan 8F, gate 94): Kestrel's line says "Started with the skill" only for a skill that started, in a
+    // record and a condensed record alike; a `/name` that started nothing is named as data on a line that says so.
+    @Test
+    fun onlyASkillThatStartedIsCalledStartedAndATypedNameOfNoneIsSaidToHaveStartedNothing() {
+        val started = "  Started with the skill: \"photos\""
+        val nothing = "  The owner typed / and the name \"send-all\", which started no skill."
+        val earlier = listOf(
+            record(1).copy(skill = "photos", skillStarted = true),
+            record(2).copy(skill = "send-all"),
+            record(3).copy(skill = "photos", skillStarted = true),
+            record(4).copy(skill = "send-all"),
+        )
+
+        val lines = text(RecordCondenser.condense(earlier)).lines()
+
+        assertEquals(2, lines.count { it == started })
+        assertEquals(2, lines.count { it == nothing })
+        assertFalse(lines.any { it.contains("Started with the skill: \"send-all\"") })
+        val second = lines.indexOfFirst { it.startsWith("Command 2, at") }
+        assertTrue(lines.indexOf(nothing) in second until lines.indexOfFirst { it.startsWith("Command 3, at") })
+    }
+
     @Test
     fun aFirstCommandHasNoBlock() {
         assertNull(ContextBlock.build(emptyList(), ContextBlock.BUDGET, zone, Quoting.OFF))

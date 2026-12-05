@@ -59,6 +59,21 @@ class RecordBuilderTest {
         assertFalse(Json.decodeFromString(CommandRecord.serializer(), older).secretTyped)
     }
 
+    // Spec 22.6.3 (plan 8F, gate 94): the record learns that the skill of its `/` started from its run's trace, keeps it in
+    // its stored form, and a record stored without the field, by an earlier build, reads as not started.
+    @Test
+    fun aStartedSkillMarksTheRecordAndAnEarlierRecordReadsAsNotStarted() {
+        val typed = started().copy(skill = "photos")
+        val marked = RecordBuilder.traced(typed, TraceEntry.SkillStarted, InputChannel.TEXT)
+        val stored = Json { encodeDefaults = true }.encodeToString(CommandRecord.serializer(), marked)
+
+        assertFalse(typed.skillStarted)
+        assertTrue(marked.skillStarted)
+        assertTrue(Json.decodeFromString(CommandRecord.serializer(), stored).skillStarted)
+        val older = """{"number":1,"atWall":0,"channel":"TEXT","request":"x","skill":"photos"}"""
+        assertFalse(Json.decodeFromString(CommandRecord.serializer(), older).skillStarted)
+    }
+
     @Test
     fun eachTraceLandsInItsPartOfTheRecord() {
         val entries = listOf(
