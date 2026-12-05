@@ -1,5 +1,6 @@
 package dev.kestrel.eval.task
 
+import dev.kestrel.eval.device.DeviceKind
 import dev.kestrel.eval.device.Dumps
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration
@@ -49,7 +50,8 @@ object Firefox {
      * Starts Firefox from its launcher and waits until its tab counter shows, at most [START] s; whether it showed.
      * Firefox's first run asks Android to make it the default browser (the A71's Firefox does, in the permission
      * controller's RequestRoleActivity), which only the owner may answer, so the wait ends there without an answer and
-     * [RunScope.notes] records [FIRST_RUN].
+     * [RunScope.notes] records [FIRST_RUN]. Firefox's question about its unsent crash reports ([FirefoxCrashPrompt]) is
+     * closed without sending where the run may close it, and otherwise ends the wait too.
      */
     fun start(scope: RunScope): Boolean {
         scope.device.idempotent("monkey -p ${D3Tasks.FIREFOX} -c android.intent.category.LAUNCHER 1")
@@ -60,13 +62,22 @@ object Firefox {
                 scope.notes[FIRST_RUN] = "yes"
                 return false
             }
+            if (FirefoxCrashPrompt.shown(scope) && !FirefoxCrashPrompt.close(scope)) {
+                scope.notes[FirefoxCrashPrompt.NOTE] = "yes"
+                return false
+            }
         }
         return false
     }
 
-    /** Why a Firefox task is untestable when its tab counter did not show: its first run, or [otherwise]. */
-    fun untestable(scope: RunScope, otherwise: String): SetupResult.Untestable =
-        SetupResult.Untestable(if (scope.notes[FIRST_RUN] != null) FIRST_RUN_WHY else otherwise)
+    /** Why a Firefox task is untestable when its tab counter did not show: its first run, its crash reports' question, or [otherwise]. */
+    fun untestable(scope: RunScope, otherwise: String): SetupResult.Untestable = SetupResult.Untestable(
+        when {
+            scope.notes[FIRST_RUN] != null -> FIRST_RUN_WHY
+            scope.notes[FirefoxCrashPrompt.NOTE] != null -> FirefoxCrashPrompt.WHY
+            else -> otherwise
+        },
+    )
 
     /**
      * Stops Firefox, and after the run saw Firefox's first-run question, closes the Firefox task that still holds it after
@@ -135,6 +146,45 @@ object Firefox {
         val menu = COUNTER.map { it.copy(long = true) }
         check(AppTaps(scope, D3Tasks.FIREFOX).run(listOf(menu, listOf(TapCandidate(label = CLOSE))))) { "Firefox's Close tab was not tapped." }
         check(scope.hooks.screenHas(packageName = D3Tasks.FIREFOX, label = CLOSED).int("count") >= 1) { "Firefox did not say that it closed the tab." }
+    }
+}
+
+/**
+ * Firefox's question about its unsent crash reports (plan 8F, fix 93). Firefox keeps the reports of its earlier crashes
+ * in its own data, and while its crash-report option is "Ask", every start shows them in a dialog over the tab counter:
+ * a title, the box [BOX] and the buttons [CLOSE], which puts the question off for 5 days, and SEND, which sends them to
+ * Mozilla. It is not a crash at the start: on kestrel-api37, Firefox 160.0.1 started with its question while Glean's
+ * crash service found no crash to record and none of its processes died. Nothing may leave the phone, so the run never
+ * presses SEND and never changes the box: on kestrel-api37 it presses [CLOSE], only while the box is unchecked; on the
+ * A71, whose Firefox is the owner's, and with the box checked, only the owner answers, and the task is untestable for
+ * that cause ([WHY]).
+ */
+object FirefoxCrashPrompt {
+    const val BOX = "Automatically send crash reports"
+    const val CLOSE = "CLOSE"
+    const val WHY = "Firefox asks whether to send its crash reports, which only the owner may answer"
+
+    /** The key of [RunScope.notes] that says Firefox showed the question and the run left it open. */
+    const val NOTE = "firefox-crash-reports"
+
+    private const val CHECKBOX = "CheckBox"
+
+    // The button: its clickable element, when it carries its inner label's words, else that label, inside the button.
+    private val BUTTON = listOf(TapCandidate(label = CLOSE, state = "clickable"), TapCandidate(label = CLOSE))
+
+    /** Whether Firefox shows the question now: its box's label and one checkbox. */
+    fun shown(scope: RunScope): Boolean =
+        scope.hooks.screenHas(packageName = D3Tasks.FIREFOX, label = BOX).int("count") == 1 &&
+            scope.hooks.screenHas(packageName = D3Tasks.FIREFOX, className = CHECKBOX).int("count") == 1
+
+    /** Closes the question without sending, on kestrel-api37 and only while its box is unchecked; whether it closed. */
+    fun close(scope: RunScope): Boolean {
+        if (scope.device.kind != DeviceKind.EMULATOR) return false
+        if (scope.hooks.screenHas(packageName = D3Tasks.FIREFOX, className = CHECKBOX, state = "unchecked").int("count") != 1) return false
+        if (!AppTaps(scope, D3Tasks.FIREFOX).run(listOf(BUTTON))) return false
+        if (shown(scope)) return false
+        scope.console.line("Firefox's question about its crash reports was closed without sending them.")
+        return true
     }
 }
 

@@ -26,12 +26,25 @@ import java.time.LocalDateTime
 class FakeFirefox(adb: FakeAdb) {
     class Tab(val title: String, val address: String)
 
-    private class Element(val label: String, val className: String, val clickable: Boolean, val bounds: String, val tab: Tab? = null)
+    private class Element(val label: String, val className: String, val clickable: Boolean, val bounds: String, val tab: Tab? = null, val checked: Boolean? = null)
 
     val tabs = mutableListOf(Tab(WIKI, WIKI_ADDRESS))
     var tray = false
     var menu = false
     var closed = false
+
+    /**
+     * Whether Firefox's start shows its question about its unsent crash reports (plan 8F, fix 93), as kestrel-api37's
+     * Firefox 160 did at every start: a title, the box "Automatically send crash reports", whose check is [autoSend], and
+     * the buttons CLOSE, which puts the question off, and SEND, which would send the reports ([sent]).
+     */
+    var crashReports = false
+    var crashPrompt = false
+    var autoSend = false
+    var sent = false
+
+    /** Whether CLOSE put the question off, for 5 days in Firefox. */
+    var deferred = false
 
     /** The titles of the homepage's top sites, which it shows while Firefox has no tab, as the A71's shows pages of earlier runs. */
     var topSites: List<String> = emptyList()
@@ -57,6 +70,13 @@ class FakeFirefox(adb: FakeAdb) {
     private fun counter(): String = "Non-private Tabs Open: ${number(tabs.size)}. Tap to switch tabs."
 
     private fun elements(): List<Element> = when {
+        crashPrompt -> listOf(
+            Element("Firefox had a problem and crashed", "android.widget.TextView", false, "214,929,815,992"),
+            Element("", "android.widget.CheckBox", true, "215,1289,341,1415", checked = autoSend),
+            Element(FirefoxCrashPrompt.BOX, "android.widget.TextView", false, "340,1288,865,1414"),
+            Element("CLOSE", "android.widget.TextView", false, "540,1498,653,1541"),
+            Element("SEND", "android.widget.TextView", false, "738,1498,833,1541"),
+        )
         tray && trayBlank -> listOf(Element("Tabs", "android.widget.TextView", false, "100,192,832,298"))
         tray -> tabs.withIndex().flatMap { (index, tab) ->
             val top = 600 + 600 * index
@@ -80,10 +100,18 @@ class FakeFirefox(adb: FakeAdb) {
 
     /** screen-has' answer: the count, the first element's bounds and the app. */
     fun answer(extras: Map<String, String>): String {
+        val named = extras["label"] != null || extras["contains"] != null
         val found = elements().filter { element ->
-            FakeScreen.has(listOf(element.label), extras) == 1 &&
+            (!named || FakeScreen.has(listOf(element.label), extras) == 1) &&
+                (named || extras["class"] != null) &&
                 (extras["class"]?.let { element.className.endsWith(".$it") } ?: true) &&
-                (extras["state"] != "clickable" || element.clickable)
+                when (extras["state"]) {
+                    null -> true
+                    "clickable" -> element.clickable
+                    "checked" -> element.checked == true
+                    "unchecked" -> element.checked == false
+                    else -> false
+                }
         }
         return "count=${found.size} bounds=${found.firstOrNull()?.bounds ?: "none"} app=${D3Tasks.FIREFOX}"
     }
@@ -94,6 +122,14 @@ class FakeFirefox(adb: FakeAdb) {
         val element = all[matches.firstOrNull() ?: return "tapped=false count=0"]
         val label = element.label
         when {
+            crashPrompt && label == "CLOSE" -> {
+                crashPrompt = false
+                deferred = true
+            }
+            crashPrompt && label == "SEND" -> {
+                sent = true
+                crashPrompt = false
+            }
             label == "Close tab" && menu -> {
                 tabs.removeLastOrNull()
                 menu = false
@@ -115,6 +151,7 @@ class FakeFirefox(adb: FakeAdb) {
         adb.on("^monkey -p org\\.mozilla\\.firefox ") {
             tray = false
             menu = false
+            crashPrompt = crashReports && !deferred && !sent
             onStart()
             ""
         }
@@ -122,6 +159,7 @@ class FakeFirefox(adb: FakeAdb) {
             tray = false
             menu = false
             closed = false
+            crashPrompt = false
             ""
         }
         adb.hook("SCREEN_HAS") { extras -> answer(extras) }
@@ -256,6 +294,43 @@ class AppStepsTest {
         assertEquals(listOf("am stack remove 932", "am stack remove 932"), run.adb.commands.filter { it.startsWith("am stack remove") })
         assertTrue(run.adb.commands.none { it.startsWith("input keyevent") })
         assertTrue(run.adb.hookCalls("SCREEN_TAP").isEmpty())
+    }
+
+    // Plan 8F, fix 93: kestrel-api37's Firefox keeps the reports of earlier crashes, and while it asks about them it shows
+    // its question at every start over the tab counter. On kestrel-api37 the setup closes it with CLOSE, its box unchecked,
+    // never with SEND, and the task runs; Firefox then puts the question off, so its next start shows the counter at once.
+    @Test
+    fun firefoxsQuestionAboutItsCrashReportsIsClosedWithoutSendingOnKestrelApi37() {
+        val run = FakeRun()
+        val firefox = FakeFirefox(run.adb).apply { crashReports = true }
+
+        assertEquals(SetupResult.Ready, FirefoxTab().apply(run.scope))
+        assertTrue(run.restores.runAll().isEmpty())
+        assertEquals(listOf(mapOf("label" to FirefoxCrashPrompt.CLOSE, "package" to D3Tasks.FIREFOX)), run.adb.hookCalls("SCREEN_TAP"))
+        assertFalse(firefox.sent || firefox.autoSend)
+        assertTrue(firefox.deferred)
+
+        assertEquals(SetupResult.Ready, FirefoxNewTab("https://en.wikipedia.org/wiki/Common_kestrel", FakeFirefox.WIKI_ADDRESS).apply(run.scope))
+        assertEquals(1, run.adb.hookCalls("SCREEN_TAP").count { it["label"] == FirefoxCrashPrompt.CLOSE })
+    }
+
+    // Plan 8F, fix 93: Firefox's question about its crash reports is answered by nobody but the owner when its box is
+    // checked, which would send them, and on the A71, whose Firefox is his: the task is untestable for that cause, and
+    // nothing is tapped.
+    @Test
+    fun firefoxsQuestionAboutItsCrashReportsMakesItsTasksUntestableWhereItMayNotBeClosed() {
+        for ((kind, checked) in listOf(DeviceKind.A71 to false, DeviceKind.EMULATOR to true)) {
+            val run = FakeRun(kind)
+            val firefox = FakeFirefox(run.adb).apply {
+                crashReports = true
+                autoSend = checked
+            }
+
+            assertEquals(SetupResult.Untestable(FirefoxCrashPrompt.WHY), FirefoxTab().apply(run.scope))
+            assertTrue(run.restores.runAll().isEmpty())
+            assertTrue(run.adb.hookCalls("SCREEN_TAP").isEmpty())
+            assertFalse(firefox.sent || firefox.deferred)
+        }
     }
 
     @Test
