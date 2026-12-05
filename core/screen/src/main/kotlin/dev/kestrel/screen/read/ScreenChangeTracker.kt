@@ -35,6 +35,9 @@ class ScreenChangeTracker(private val drainEvents: suspend () -> Unit = {}, priv
     /** Counts the changes so far. A snapshot built at one version is stale at any later version. */
     val version: StateFlow<Long> = versions.asStateFlow()
 
+    /** How long ago the newest event of [window] came, or null when the tracker remembers none. */
+    fun sinceEvent(window: Int): Long? = windowEvents[window]?.let { clock() - it.at }
+
     /** The time on this tracker's clock, for [awaitQuiet]'s `since`. */
     fun now(): Long = clock()
 
@@ -119,5 +122,12 @@ class ScreenChangeTracker(private val drainEvents: suspend () -> Unit = {}, priv
 
         /** The time between a snapshot and the second read that checks that its windows have stopped moving. */
         const val SETTLE_CHECK_MILLIS = 100L
+
+        /**
+         * How long a window that may be at a midway point of a transition must have had no further event before its
+         * position counts as final: Android reports such a transition in steps and keeps the window, its bounds and its
+         * nodes, at each step until the next; on kestrel-api37 the next step came up to 0.46 s later (fix 95 of plan 8F).
+         */
+        const val TRANSITION_STEP_MILLIS = 600L
     }
 }

@@ -6,10 +6,14 @@ import android.util.Log
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.kestrel.app.screen.ScreenServiceRule.Companion.FIXTURES
+import dev.kestrel.screen.act.ActionMethod
+import dev.kestrel.screen.act.ActionResult
 import dev.kestrel.screen.model.ElementAction
 import dev.kestrel.screen.model.ReadingOrder
 import dev.kestrel.screen.model.WindowKind
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -158,8 +162,46 @@ class SnapshotTest {
         Unit
     }
 
+    /**
+     * Fix 95 of plan 8F: Android reports the slide of a chat that opens in steps, and holds the window, its bounds and its
+     * nodes alike, at a midway point until the next step, up to 0.46 s later on kestrel-api37. A snapshot from that point
+     * passed the place check, the agent's confirmation captured the field's bounds there, and the read after the yes found
+     * the field elsewhere. The first snapshot that shows the chat must show it where it comes to rest, filling the screen,
+     * with the field where it stays; each open is the agent's tap on the chat's row.
+     */
+    @Test
+    fun theFirstSnapshotOfAnOpeningChatShowsItWhereItComesToRest() = runBlocking {
+        screen.open("MessengerActivity", "Chats")
+        val screenBounds = screen.session.screenBounds
+        repeat(OPENS) { open ->
+            val row = screen.awaitElement { it.clickable && it.label?.contains("Bread and milk") == true }
+            assertEquals(ActionResult.Done(ActionMethod.ACTION), screen.session.actions.tap(row.key))
+
+            val field = screen.awaitElement { it.packageName == FIXTURES && it.editable && it.label == "Message" }
+            val window = screen.session.snapshots.current().snapshot.windows.single { it.id == field.windowId }
+            delay(REST_MILLIS)
+            screen.session.snapshots.invalidate()
+            val rested = screen.session.snapshots.current().snapshot.element(field.key)
+
+            assertEquals("Open ${open + 1}: the chat's window", screenBounds, window.bounds)
+            assertEquals("Open ${open + 1}: the message field", rested?.bounds, field.bounds)
+            screen.shell("input keyevent KEYCODE_BACK")
+            // Back at the list, with the chat's window gone, so that the next open's field is the new chat's.
+            withTimeout(WAIT_MILLIS) {
+                while (screen.session.snapshots.current().snapshot.elements.any { it.packageName == FIXTURES && it.editable }) delay(100)
+            }
+        }
+    }
+
     private companion object {
         const val COST_RUNS = 21
         const val COST_TAG = "TextBoundsCost"
+
+        // Enough opens that the gap showed: before the fix, the first open already gave a snapshot from a midway point.
+        const val OPENS = 8
+
+        // Longer than a whole transition (design spec, section 9.2).
+        const val REST_MILLIS = 1_500L
+        const val WAIT_MILLIS = 5_000L
     }
 }

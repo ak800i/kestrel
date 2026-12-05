@@ -17,6 +17,12 @@ interface PlaceCheck<T> {
      */
     suspend fun inPlace(value: T, windows: Set<Int>): Boolean
 
+    /**
+     * Whether [value] shows [window] where Android may still hold it at a midway point of a transition: [value] has the
+     * window, and the window does not fill the screen, where an app's window comes to rest.
+     */
+    fun mayBeMidway(value: T, window: Int): Boolean
+
     /** Drops what earlier reads cached, so that the next snapshot reads the windows anew. */
     fun forget()
 }
@@ -27,9 +33,14 @@ interface PlaceCheck<T> {
  * screen that never goes quiet, such as a stopwatch (design spec, section 9.2). While windows of other apps may still
  * slide into place after their events ([ScreenChangeTracker.movingWindows]), which may end without a further event,
  * [places] checks each new snapshot [ScreenChangeTracker.SETTLE_CHECK_MILLIS] later, and the snapshot is built again
- * until the check finds those windows in place. The checks of one call end [ScreenChangeTracker.SETTLE_MAX_MILLIS]
- * after its first snapshot, however many events come meanwhile, and the newest snapshot then counts; a build or a check
- * that is under way at that time ends first, so one call can take that long plus one build.
+ * until the check finds those windows in place. Android reports a transition in steps and holds a window, bounds and
+ * nodes alike, at each step until the next. So a window that the snapshot shows where it may be at a midway point
+ * ([PlaceCheck.mayBeMidway]) counts as in place only once it has had no event for
+ * [ScreenChangeTracker.TRANSITION_STEP_MILLIS], and it is read again every [ScreenChangeTracker.SETTLE_CHECK_MILLIS]
+ * until then; a window that fills the screen counts as in place as soon as one read finds it there. The checks of one
+ * call end [ScreenChangeTracker.SETTLE_MAX_MILLIS] after its first snapshot, however many events come meanwhile, and the
+ * newest snapshot then counts; a build or a check that is under way at that time ends first, so one call can take that
+ * long plus one build.
  */
 class SnapshotCache<T : Any>(
     private val tracker: ScreenChangeTracker,
@@ -60,15 +71,23 @@ class SnapshotCache<T : Any>(
                 var value = build()
                 // Set once, so that no later window event makes this call wait longer.
                 val until = tracker.now() + ScreenChangeTracker.SETTLE_MAX_MILLIS
-                while (places != null && tracker.now() + ScreenChangeTracker.SETTLE_CHECK_MILLIS <= until) {
+                var wait = ScreenChangeTracker.SETTLE_CHECK_MILLIS
+                while (places != null && tracker.now() + wait <= until) {
                     if (tracker.movingWindows().isEmpty()) break
-                    delay(ScreenChangeTracker.SETTLE_CHECK_MILLIS)
+                    delay(wait)
                     val moving = tracker.movingWindows()
                     if (moving.isEmpty()) break
                     if (places.inPlace(value, moving)) {
-                        tracker.settled(events)
-                        break
+                        val held = holdLeft(places, value, moving)
+                        if (held == 0L) {
+                            tracker.settled(events)
+                            break
+                        }
+                        // Still where the snapshot saw it, which may be a midway point: read again until the hold ends.
+                        wait = minOf(ScreenChangeTracker.SETTLE_CHECK_MILLIS, held)
+                        continue
                     }
+                    wait = ScreenChangeTracker.SETTLE_CHECK_MILLIS
                     // At the deadline, the newest snapshot counts.
                     if (tracker.now() >= until) break
                     places.forget()
@@ -97,6 +116,13 @@ class SnapshotCache<T : Any>(
     fun invalidate() {
         invalidations.incrementAndGet()
     }
+
+    // How much longer the windows of [moving] that [value] shows at a possible midway point must keep their position, from
+    // their newest event, before it counts as final; 0 when none of them may be at such a point.
+    private fun holdLeft(places: PlaceCheck<T>, value: T, moving: Set<Int>): Long =
+        moving.filter { places.mayBeMidway(value, it) }
+            .maxOfOrNull { window -> ScreenChangeTracker.TRANSITION_STEP_MILLIS - (tracker.sinceEvent(window) ?: ScreenChangeTracker.TRANSITION_STEP_MILLIS) }
+            ?.coerceAtLeast(0L) ?: 0L
 
     /** The cached snapshot, if the screen has not changed and nobody has called [invalidate] since its build started. */
     private fun fresh(): T? =

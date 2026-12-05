@@ -204,7 +204,8 @@ class SnapshotCacheTest {
 
         fun position(): Long = maxOf(0L, slideMillis - (clock() - start))
 
-        // The fake read of the bounds, past any cache, that compares the window's position now with a snapshot's.
+        // The fake read of the bounds, past any cache, that compares the window's position now with a snapshot's. Only a
+        // window that has arrived, at position 0, fills the screen.
         val places = object : PlaceCheck<Long> {
             override suspend fun inPlace(value: Long, windows: Set<Int>): Boolean {
                 reads++
@@ -212,8 +213,74 @@ class SnapshotCacheTest {
                 return value == position()
             }
 
+            override fun mayBeMidway(value: Long, window: Int): Boolean = value != 0L
+
             override fun forget() = Unit
         }
+    }
+
+    /**
+     * A window that another app opens at the clock's [start] and that Android reports, as kestrel-api37 did (fix 95 of
+     * plan 8F), in steps: at [midway] with an event at once, and there, with every read of its bounds and nodes, until
+     * [arrivesAfter] later, when the next event reports it at its place, 0, where it fills the screen.
+     */
+    private class SteppedWindow(private val clock: () -> Long, private val midway: Long, private val arrivesAfter: Long) {
+        private val start = clock()
+
+        fun reported(): Long = if (clock() - start < arrivesAfter) midway else 0L
+
+        val places = object : PlaceCheck<Long> {
+            override suspend fun inPlace(value: Long, windows: Set<Int>): Boolean = value == reported()
+
+            override fun mayBeMidway(value: Long, window: Int): Boolean = value != 0L
+
+            override fun forget() = Unit
+        }
+    }
+
+    @Test
+    fun aWindowThatAndroidHoldsAtAMidwayPointOfItsTransitionIsNotHandedOutThere() = runTest {
+        val tracker = ScreenChangeTracker { testScheduler.currentTime }
+        val window = SteppedWindow({ testScheduler.currentTime }, midway = 73, arrivesAfter = 420)
+        val built = mutableListOf<Long>()
+        val cache = SnapshotCache(tracker, window.places) { window.reported().also { built += it } }
+        tracker.onScreenChanged(window = 4)
+        launch {
+            delay(420)
+            tracker.onScreenChanged(window = 4)
+        }
+
+        // The first snapshot shows the window at its midway point, and a read 100 ms later finds it there still; the
+        // snapshot that counts is the one of the window at its place, built after the step that brought it there.
+        assertEquals(0L, cache.current())
+        assertEquals(73L, built.first())
+        assertTrue(testScheduler.currentTime >= 420L)
+    }
+
+    @Test
+    fun aWindowThatDoesNotFillTheScreenCountsAsInPlaceOnceItsPositionHeldForAStepOfATransition() = runTest {
+        val tracker = ScreenChangeTracker { testScheduler.currentTime }
+        // A dialog, which rests where it does not fill the screen, and whose event was its last.
+        val dialog = SteppedWindow({ testScheduler.currentTime }, midway = 500, arrivesAfter = Long.MAX_VALUE)
+        val cache = SnapshotCache(tracker, dialog.places) { dialog.reported() }
+        tracker.onScreenChanged(window = 4)
+
+        assertEquals(500L, cache.current())
+        // Read again every 100 ms after the snapshot of 150 ms, and last when its event lies a step of a transition back.
+        assertEquals(ScreenChangeTracker.TRANSITION_STEP_MILLIS, testScheduler.currentTime)
+    }
+
+    @Test
+    fun aWindowThatFillsTheScreenWaitsOnlyForTheReadThatFindsItInPlace() = runTest {
+        val tracker = ScreenChangeTracker { testScheduler.currentTime }
+        val arrived = SteppedWindow({ testScheduler.currentTime }, midway = 0, arrivesAfter = 0)
+        var builds = 0L
+        val cache = SnapshotCache(tracker, arrived.places) { 0L.also { builds++ } }
+        tracker.onScreenChanged(window = 4)
+
+        assertEquals(0L, cache.current())
+        assertEquals(ScreenChangeTracker.SNAPSHOT_QUIET_MILLIS + ScreenChangeTracker.SETTLE_CHECK_MILLIS, testScheduler.currentTime)
+        assertEquals(1L, builds)
     }
 
     @Test

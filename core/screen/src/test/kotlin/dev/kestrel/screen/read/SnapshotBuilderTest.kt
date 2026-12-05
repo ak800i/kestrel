@@ -300,6 +300,22 @@ class SnapshotBuilderTest {
     }
 
     @Test
+    fun aWindowMayBeAtAMidwayPointOfATransitionOnlyWhereItDoesNotFillTheScreen() {
+        val screen = IntRect(0, 0, 1080, 2400)
+        val arrived = FakeWindow(FakeNode(text = "Messages"), id = 1)
+        // Where kestrel-api37 reported a chat that opened, part of the way in from the right (fix 95 of plan 8F).
+        val sliding = FakeWindow(FakeNode(text = "Chat"), id = 2, bounds = IntRect(73, 0, 1153, 2400), layer = 1)
+        val dialog = FakeWindow(FakeNode(text = "Delete?"), id = 3, bounds = IntRect(100, 900, 980, 1500), layer = 2)
+        val result = build(arrived, sliding, dialog)
+        val live = LiveSnapshot(result.snapshot, result.nodes, result.anchors)
+
+        assertFalse(live.mayBeMidway(1, screen))
+        assertTrue(live.mayBeMidway(2, screen))
+        assertTrue(live.mayBeMidway(3, screen))
+        assertFalse("A window that the snapshot does not have holds no position", live.mayBeMidway(9, screen))
+    }
+
+    @Test
     fun aWindowWithoutActionableElementsIsCheckedByItsRootsFirstVisibleChildren() {
         val banner = FakeNode(className = "android.widget.ImageView", bounds = IntRect(0, 100, 1080, 400))
         val hidden = FakeNode(visible = false, bounds = IntRect(0, 0, 10, 10))

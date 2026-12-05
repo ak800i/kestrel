@@ -102,6 +102,8 @@ class ScreenSession(service: AccessibilityService, private val errors: Coroutine
             override suspend fun inPlace(value: LiveSnapshot, windows: Set<Int>) =
                 withContext(Dispatchers.IO) { reader.inPlace(value, windows) }
 
+            override fun mayBeMidway(value: LiveSnapshot, window: Int) = value.mayBeMidway(window, overlays.screenBounds())
+
             override fun forget() = reader.forget()
         },
     ) {
