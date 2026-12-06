@@ -73,8 +73,11 @@ class TaskAllowance(val categories: Set<Category>) {
         private val REMEMBER = setOf("remember", "memorize", "zapamti", "upamti", "zapamtite", "upamtite")
         private val NOT_A_MEMORY = setOf("to", "when", "how", "what", "where", "who", "if", "whether")
 
-        // The objects of "forget" that name no entry, as Kestrel's own "forget" reads them (`Requests.kt`).
-        private val NO_KEYS = setOf("it", "that", "this", "everything", "about it")
+        /**
+         * The objects of "forget" that name no memory entry, so that "Kestrel, forget it" stays a task: the one list, which
+         * Kestrel's own "forget" (`:app`'s `Requests`) and the allowance of remembering read alike.
+         */
+        val NO_KEYS: Set<String> = setOf("it", "that", "this", "everything", "about it")
 
         /**
          * The allowance of [request]. A verb counts at the start or after "and", "then", "please", "also" or "Kestrel".

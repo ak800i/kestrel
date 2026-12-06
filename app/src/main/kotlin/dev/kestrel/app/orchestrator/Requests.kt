@@ -1,6 +1,7 @@
 package dev.kestrel.app.orchestrator
 
 import dev.kestrel.conversation.model.InputIntent
+import dev.kestrel.safety.TaskAllowance
 
 /** What a transcript asks of Kestrel itself (design spec, sections 8.3, 8.5 and 11.10, and Appendix A). */
 sealed interface Request {
@@ -171,9 +172,6 @@ object Requests {
         listOf("go", "back", "to", "the", "conversation"),
         listOf("go", "back", "to", "our", "conversation"),
     )
-
-    // Forms of "forget" that are no fact's name: "Kestrel, forget it" stays a task, as before (Appendix A).
-    private val NO_KEYS = setOf("it", "that", "this", "everything", "about it")
 
     // "Wake up" word by word, for the misheard words of wakeUpDistance().
     private val WAKE_UP = listOf("wake", "up")
@@ -424,7 +422,7 @@ object Requests {
                 val split = (3 until words.size - 1).firstOrNull { words[it] == "is" } ?: return null
                 Request.Remember(from(2, split), from(split + 1))
             }
-            words.size >= 2 && words[0] == "forget" && phrase(rest.drop(1)) !in NO_KEYS -> Request.Forget(from(1))
+            words.size >= 2 && words[0] == "forget" && phrase(rest.drop(1)) !in TaskAllowance.NO_KEYS -> Request.Forget(from(1))
             words.size >= 4 && words[0] == "save" && words[1] in setOf("that", "this") && words[2] == "as" -> Request.SaveRoutine(from(3))
             else -> null
         }
