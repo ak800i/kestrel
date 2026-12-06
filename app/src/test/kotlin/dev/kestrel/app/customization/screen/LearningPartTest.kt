@@ -14,6 +14,7 @@ import dev.kestrel.app.customization.LearningSwitch
 import dev.kestrel.app.customization.SkillDrafter
 import dev.kestrel.app.customization.folder.CustomizationsFolder
 import dev.kestrel.app.customization.transfer.ShareCache
+import dev.kestrel.conversation.ConversationTexts
 import dev.kestrel.customization.folder.Choice
 import dev.kestrel.customization.folder.FolderStatus
 import dev.kestrel.customization.folder.GrantCheck
@@ -85,7 +86,13 @@ class LearningPartTest {
         override fun note(note: CustomizationNote) = Unit
     }
     private val folder = RecordingFolder()
-    private val model by lazy { CustomizationsModel(store, desk, SkillDrafter { null }, LearningSwitch(MemorySettings.store()), shares, log, folder, ComposerHandoff()) }
+
+    // What the model's "Draft it" gets from its drafter, which a test sets.
+    private var drafting: DraftStaging? = null
+    private val draftedOffers = mutableListOf<String>()
+    private val model by lazy {
+        CustomizationsModel(store, desk, SkillDrafter { offer -> drafting.also { draftedOffers += offer } }, LearningSwitch(MemorySettings.store()), shares, log, folder, ComposerHandoff())
+    }
     private val state get() = model.state.value
 
     @After
@@ -242,6 +249,68 @@ class LearningPartTest {
         assertTrue(state.learning!!.outOfDate.isEmpty())
     }
 
+    // Task 9's review, M2: Edit opens each out-of-date unit's editor on the tab that lists its item: an entry's draft at its
+    // spot on the Memory tab, a route line's app file on the Instructions tab and a skill's SKILL.md on the Skills tab, as
+    // a stopped routine's Edit opens its routine.json there; an entry that its item no longer holds says so.
+    @Test
+    fun editOpensEachUnitsEditorOnTheTabOfItsItemAndAGoneEntrySaysSo() = runTest {
+        val memory = save(MEMORY, "- bike = shed\n- gate = blue\n")
+        lineFailed(memory.item, entryLine(MEMORY, "- gate = blue\n"))
+        val line = RouteLines.line("tap \"Chats\"", null, null)
+        val app = save(APP, RouteLines.withRoute(null, TELEGRAM, line))
+        lineFailed(app.item, line)
+        val photos = save("skills/photos/SKILL.md", skill("photos"))
+        itemFailed(photos.item)
+        val viber = save(VIBER, ROUTINE)
+        routineOff(viber.item, step = 1)
+        model.refresh()
+        val (entry, route, skill) = state.learning!!.outOfDate.sortedBy { it.kind }
+
+        model.learning.editOutOfDate(entry)
+
+        assertEquals(CustomizationsTab.MEMORY, state.tab)
+        assertNull(state.open)
+        assertEquals(mapOf(EntryKey(memory.item, memory.revision, 1) to entryLine(MEMORY, "- gate = blue\n").removePrefix("- ")), state.entryDrafts)
+
+        val opened = listOf(route, skill).map { unit ->
+            model.learning.editOutOfDate(unit)
+            state.tab to (state.open as OpenPart.Item).summary.id
+        }
+        model.learning.editRoutine(state.learning!!.stopped.single())
+
+        assertEquals(listOf(CustomizationsTab.INSTRUCTIONS to app.item, CustomizationsTab.SKILLS to photos.item), opened)
+        assertEquals(CustomizationsTab.SKILLS to viber.item, state.tab to (state.open as OpenPart.Item).summary.id)
+        assertNull(state.message)
+
+        save(MEMORY, "- bike = shed\n", memory.item, memory.revision)
+        model.refresh()
+        model.learning.editOutOfDate(entry)
+
+        assertEquals(CustomizationTexts.CHANGED, state.message)
+    }
+
+    // Task 9's review, M2: "Draft it" on the Review tab: a staged draft shows the Review tab, an offer that went and a draft
+    // that failed each say so, and the tab stays where it was.
+    @Test
+    fun draftItShowsTheReviewTabOrSaysThatTheOfferWentOrTheDraftFailed() = runTest {
+        model.refresh()
+        val outcomes = listOf(DraftStaging.Staged("group-1", 2, "Fixtures open"), DraftStaging.Gone, null).map { result ->
+            model.select(CustomizationsTab.SKILLS)
+            drafting = result
+            model.learning.draft("offer-1")
+            state.tab to state.message
+        }
+
+        assertEquals(
+            listOf(
+                CustomizationsTab.REVIEW to null,
+                CustomizationsTab.SKILLS to CustomizationTexts.SUGGESTION_GONE,
+                CustomizationsTab.SKILLS to ConversationTexts.SKILL_NOT_DRAFTED,
+            ),
+            outcomes,
+        )
+        assertEquals(listOf("offer-1", "offer-1", "offer-1"), draftedOffers)
+    }
     private suspend fun entries() = store.view().items.single { it.path == MEMORY }.let { ItemLines.of(MEMORY, store.itemDetail(it.id)!!.text!!.encodeToByteArray()).entries }
 
     private suspend fun routes() = RouteLines.lines(store.view().items.single { it.path == APP }.let { store.itemDetail(it.id)!!.text!! })
