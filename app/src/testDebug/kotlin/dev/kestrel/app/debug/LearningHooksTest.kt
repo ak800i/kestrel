@@ -45,7 +45,7 @@ class LearningHooksTest {
     private var ids = 0
     private val store = CustomizationStore(CustomizationContext.Evaluation(SESSION), rows, { now }, { "id${++ids}" })
     private val desk = SuggestionDesk(store)
-    private val recording = Recording("open the fixture chat", listOf(RoutineStep(Tools.TAP, key = "chat", label = "\"Saved Messages\"")), SIGNATURE, 900)
+    private val recording = Recording("open the fixture chat", listOf(RoutineStep(Tools.TAP, key = "chat", label = "\"Saved Messages\"")), SIGNATURE)
 
     // The hooks of this test's one open session, whose dry scripts are [scripts] by their names.
     private fun hooks(scope: CoroutineScope, scripts: Map<String, String> = emptyMap()) = LearningHooks(

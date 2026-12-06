@@ -56,7 +56,7 @@ internal object SkillOffers : SuggestionKindRules<SkillOfferDraft, RowCodec.Skil
     }
 
     override fun accept(write: StoreWrite, waiting: RowCodec.SkillOffer): SuggestionOutcome =
-        SuggestionOutcome.DraftWanted(waiting.id, Recording(waiting.request, waiting.steps, waiting.signature, waiting.created), waiting.conversation)
+        SuggestionOutcome.DraftWanted(waiting.id, Recording(waiting.request, waiting.steps, waiting.signature), waiting.conversation)
 
     override fun edit(write: StoreWrite, waiting: RowCodec.SkillOffer): SuggestionEdit? = null
 

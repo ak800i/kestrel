@@ -91,7 +91,7 @@ class ToStringTest {
             RouteStep("tap", marker),
             step,
             routine,
-            Recording(marker, listOf(step), marker, 0),
+            Recording(marker, listOf(step), marker),
             RoutineMatch(routine, mapOf("text" to marker)),
             SaveResult.NotSaved(marker),
             AgentCall.Tap(1, marker, Category.READING),

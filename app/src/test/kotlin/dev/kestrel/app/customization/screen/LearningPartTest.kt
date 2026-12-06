@@ -120,7 +120,7 @@ class LearningPartTest {
 
     // A skill offer's draft, staged as a drafted skill's group of two pending candidates.
     private suspend fun drafted(name: String = "Fixtures open"): DraftStaging.Staged {
-        val recording = Recording("Open the fixtures' button", listOf(RoutineStep(Tools.TAP, key = "open", label = "\"Open\"")), SIGNATURE, 900)
+        val recording = Recording("Open the fixtures' button", listOf(RoutineStep(Tools.TAP, key = "open", label = "\"Open\"")), SIGNATURE)
         val offer = desk.offerSkill(SIGNATURE, recording, null)!!
         val draft = SkillDraft(name, "Opens the fixtures' button.", "Tap Open in Kestrel fixtures.", routine(name), SIGNATURE)
         return desk.stageDraft(offer.id, draft) as DraftStaging.Staged

@@ -59,7 +59,6 @@ class RoutineMakerTest {
             ),
         ),
         signature = "messaging.send_text.fixtures",
-        finishedAtMillis = 0,
     )
 
     private fun template(

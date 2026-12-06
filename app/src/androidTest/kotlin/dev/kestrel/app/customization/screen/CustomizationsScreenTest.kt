@@ -517,7 +517,7 @@ class CustomizationsScreenTest {
     @Test
     fun aSkillOffersDraftItStagesTheDraftAndApproveAllMakesThePrivateSkillFolder() {
         val desk = SuggestionDesk(store)
-        val recording = Recording("Open the fixtures' button", listOf(RoutineStep(Tools.TAP, key = "open", label = "\"Open\"")), "fixtures.open.button", 900)
+        val recording = Recording("Open the fixtures' button", listOf(RoutineStep(Tools.TAP, key = "open", label = "\"Open\"")), "fixtures.open.button")
         runBlocking { desk.offerSkill("fixtures.open.button", recording, null) }
         val drafting = SkillDrafting(
             drafts = SkillDrafts(scope, { FakeLog() }, {}) { _, error -> failures += error.javaClass.name },

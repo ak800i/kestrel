@@ -1030,7 +1030,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         if (!learnsFromGoal() || recorded.isEmpty()) {
             null
         } else {
-            Recording(request.text, recorded.toList(), signature, ports.clock.elapsedMillis())
+            Recording(request.text, recorded.toList(), signature)
         }
 
     /** Model text that Kestrel speaks (D24): placeholders as their kind's words, at most 600 characters. */

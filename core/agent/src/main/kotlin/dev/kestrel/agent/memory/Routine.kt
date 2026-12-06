@@ -60,6 +60,6 @@ data class Routine(
  * save that as <name>" can use it. [request] is the owner's request, redacted; a task that typed a vault value is never
  * recorded. toString prints only counts.
  */
-data class Recording(val request: String, val steps: List<RoutineStep>, val signature: String?, val finishedAtMillis: Long) {
+data class Recording(val request: String, val steps: List<RoutineStep>, val signature: String?) {
     override fun toString(): String = "Recording(requestLength=${request.length}, steps=${steps.size}, signature=${signature != null})"
 }

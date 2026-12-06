@@ -67,7 +67,7 @@ class SkillDraftingTest {
 
         override fun note(note: CustomizationNote) = Unit
     }
-    private val recording = Recording("Open the fixtures' button", listOf(RoutineStep(Tools.TAP, key = "open", label = "\"Open\"")), "fixtures.open.button", 900)
+    private val recording = Recording("Open the fixtures' button", listOf(RoutineStep(Tools.TAP, key = "open", label = "\"Open\"")), "fixtures.open.button")
 
     private val draftReply = ScriptedModel.json(
         mapOf(

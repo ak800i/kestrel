@@ -56,7 +56,7 @@ class SkillOffersTest {
         RoutineStep(Tools.TAP, key = "row", label = "\"Ana Petrović\"", title = "Ana Petrović"),
         RoutineStep(Tools.TYPE_TEXT, key = "compose", label = "\"Message\"", text = "I'm late"),
     )
-    private val recording = Recording("Send Ana a fixtures message that I'm late", steps, SIGNATURE, 900)
+    private val recording = Recording("Send Ana a fixtures message that I'm late", steps, SIGNATURE)
 
     private fun routine(name: String = "Late to Ana", phrasings: List<String> = PHRASINGS) = Routine(
         name, phrasings, listOf(Slot("contact", SlotType.CONTACT), Slot("text", SlotType.TEXT)),
