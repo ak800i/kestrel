@@ -1,6 +1,8 @@
 package dev.kestrel.customization.store
 
 import dev.kestrel.customization.format.FrontMatter
+import dev.kestrel.customization.format.Layout
+import dev.kestrel.customization.format.PathCheck
 import dev.kestrel.customization.format.TextFile
 import dev.kestrel.customization.format.TextRead
 import dev.kestrel.customization.memory.EntryText
@@ -23,19 +25,26 @@ object ItemLines {
 
     private val NONE = Lines(emptyList(), emptyList(), own = false)
 
-    /** The units of [bytes] at [path]; none for a skill's files and for a path that is no item's. */
-    fun of(path: String, bytes: ByteArray): Lines = when (val read = ItemRead.of(path, bytes)) {
-        is ItemRead.Memory, is ItemRead.Facts -> Lines(MemoryFiles.entries(read).map { EntryText.line(it.entry) }, emptyList(), own = false)
-        is ItemRead.Instructions -> instructions(path, bytes)
-        is ItemRead.Skill, is ItemRead.Routine, is ItemRead.SkillFile, null -> NONE
+    /**
+     * The units of [bytes] at [path]; none for a skill's files and for a path that is no item's. An instructions file is
+     * read here once, not through [ItemRead.of], because its units are in its text whether Kestrel uses the file or not,
+     * so that a front matter that the owner broke for a while keeps its lines' identities.
+     */
+    fun of(path: String, bytes: ByteArray): Lines {
+        if (Layout.check(path) is PathCheck.Instructions) return instructions(path, bytes)
+        return when (val read = ItemRead.of(path, bytes)) {
+            is ItemRead.Memory, is ItemRead.Facts -> Lines(MemoryFiles.entries(read).map { EntryText.line(it.entry) }, emptyList(), own = false)
+            is ItemRead.Instructions, is ItemRead.Skill, is ItemRead.Routine, is ItemRead.SkillFile, null -> NONE
+        }
     }
 
-    // An app file's route lines and its own text outside "Routes"; any other instructions file's own text.
+    // An app file's route lines and its own text outside "Routes"; any other instructions file's own text. Both come from
+    // its body without front matter, the one source, so that nothing in the front matter reads as a heading or a line.
     private fun instructions(path: String, bytes: ByteArray): Lines {
         val text = (TextFile.read(bytes) as? TextRead.Text)?.text ?: return NONE
         val body = FrontMatter.read(text).body
         return if (RouteLines.packageOf(path) != null) {
-            Lines(emptyList(), RouteLines.lines(text), own(RouteLines.outside(body)))
+            Lines(emptyList(), RouteLines.lines(body), own(RouteLines.outside(body)))
         } else {
             Lines(emptyList(), emptyList(), own(body.lines()))
         }

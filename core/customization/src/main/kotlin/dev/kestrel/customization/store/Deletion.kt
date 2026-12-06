@@ -1,7 +1,5 @@
 package dev.kestrel.customization.store
 
-import dev.kestrel.customization.learning.RemovalLedger
-
 /**
  * The store's one deletion (spec 22.3.8 and 22.4.5; plan 8F, "Changes to the design" 18): one item's, the owner's or an
  * approved deletion in the folder, and a skill folder's items, all in this transaction. [shown] gives each item's id and

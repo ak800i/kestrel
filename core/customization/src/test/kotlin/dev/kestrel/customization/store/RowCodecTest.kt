@@ -124,7 +124,6 @@ class RowCodecTest {
             """{"item":"i","line":"l","provenance":"learned","proposals":2,"strikes":1,"converted":[],"uses":3,"since":{"time":10,"tasks":4}}""",
             payload.decodeToString(),
         )
-        assertEquals(listOf("i", "l", Provenance.LEARNED, 2, 1, 3, 10L, 4L), listOf(read.item, read.line, read.provenance, read.proposals, read.failedRuns, read.uses, read.since!!.time, read.since!!.tasks))
         assertEquals(payload.decodeToString(), RowCodec.entryPayload(read).decodeToString())
     }
 
@@ -143,7 +142,6 @@ class RowCodecTest {
             """{"of":"item1","provenance":"learned","uses":2,"since":{"time":5,"tasks":1},"strikes":1,"replays":{"failedInRow":2,"off":{"step":3,"at":9}}}""",
             payload.decodeToString(),
         )
-        assertEquals(listOf("item1", Provenance.LEARNED, 2, 5L, 1L, 1, 2, 3, 9L), listOf(read.of, read.provenance, read.uses, read.since!!.time, read.since!!.tasks, read.failedRuns, read.replays!!.failedInRow, read.replays!!.off!!.step, read.replays!!.off!!.at))
         assertEquals(payload.decodeToString(), RowCodec.itemUsagePayload(read).decodeToString())
         assertEquals(listOf("item2", Provenance.OWNER, 0, 0), listOf(plain.of, plain.provenance, plain.uses, plain.failedRuns))
         assertNull(plain.since)

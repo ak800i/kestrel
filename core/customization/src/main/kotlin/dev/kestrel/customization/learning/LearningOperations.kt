@@ -7,11 +7,17 @@ import dev.kestrel.customization.format.RoutineRead
 import dev.kestrel.customization.format.SkillRead
 import dev.kestrel.customization.skills.SkillOperations
 import dev.kestrel.customization.store.CustomizationStore
+import dev.kestrel.customization.store.DueFolder
 import dev.kestrel.customization.store.EntryUsage
 import dev.kestrel.customization.store.Item
 import dev.kestrel.customization.store.ItemKind
 import dev.kestrel.customization.store.ItemLines
 import dev.kestrel.customization.store.ItemRead
+import dev.kestrel.customization.store.RemovalKind
+import dev.kestrel.customization.store.RemovalLedger
+import dev.kestrel.customization.store.RemovalRecord
+import dev.kestrel.customization.store.RemovalSummary
+import dev.kestrel.customization.store.RemovedFile
 import dev.kestrel.customization.store.Revision
 import dev.kestrel.customization.store.UseRows
 import dev.kestrel.customization.store.removeItems
@@ -27,8 +33,9 @@ enum class UnitKind(val wire: String) {
 
 /**
  * A unit that "May be out of date" (spec 22.8.2): its [unit] (its usage row's id, which Keep names), its [kind], its
- * [item] and that item's [path], its [text] (an entry's or a route line's line as the item holds it, a file's or a
- * skill's name) and its failed runs since its last successful use ([failedRuns]). toString prints only kinds and counts.
+ * [item] and that item's [path], its [text] (an entry's canonical line, [EntryText.line], which may differ from the
+ * file's own writing of it; a route line as its app file writes it; a file's or a skill's name) and its failed runs since
+ * its last successful use ([failedRuns]). toString prints only kinds and counts.
  */
 class OutOfDate(val unit: String, val kind: UnitKind, val item: String, val path: String, val text: String, val failedRuns: Int) {
     override fun toString(): String = "OutOfDate(kind=$kind, text=${text.length} chars, failedRuns=$failedRuns)"
@@ -132,8 +139,7 @@ class LearningOperations(private val store: CustomizationStore) {
     }
 
     /**
-     * "Put back" of removal [removal] (spec 22.8.2; plan 8H, decision 18): see [PuttingBack]. [PutBack.Gone] when no record
-     * has that id now.
+     * "Put back" of removal [removal] (spec 22.8.2; plan 8H, decision 18): see [PuttingBack] and [PutBack].
      */
     suspend fun putBack(removal: String): PutBack = store.writing { PuttingBack(it).putBack(removal) }
 

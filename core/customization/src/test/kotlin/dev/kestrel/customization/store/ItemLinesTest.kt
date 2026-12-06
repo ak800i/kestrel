@@ -63,6 +63,19 @@ class ItemLinesTest {
         assertEquals(emptyList<String>(), own.entries)
     }
 
+    // Task 1's review, M1: an app file's route lines and its own text come from one source, its body without front matter,
+    // so that a YAML comment "## Routes" in its front matter hides no route line under its real heading.
+    @Test
+    fun anAppFilesRouteLinesAndOwnTextAreReadFromItsBodyAlone() {
+        val path = "instructions/apps/org.telegram.messenger.instructions.md"
+        val text = "---\n## Routes\napplyTo: 'app:org.telegram.messenger'\n---\nUse Saved Messages.\n## Routes\n- tap \"Chats\"\n"
+
+        val lines = ItemLines.of(path, text.encodeToByteArray())
+
+        assertEquals(listOf("- tap \"Chats\""), lines.routes)
+        assertTrue(lines.own)
+    }
+
     // Decision 24: a heading and a paragraph between entries change no entry's position among MemoryFile.entries.
     @Test
     fun anEntrysPositionIsItsPlaceAmongTheEntriesNotAmongTheLines() {

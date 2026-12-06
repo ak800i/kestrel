@@ -25,10 +25,10 @@ import androidx.compose.ui.unit.dp
 import dev.kestrel.app.R
 import dev.kestrel.customization.format.Layout
 import dev.kestrel.customization.learning.OutOfDate
-import dev.kestrel.customization.learning.RemovalKind
-import dev.kestrel.customization.learning.RemovalSummary
 import dev.kestrel.customization.learning.StoppedRoutine
 import dev.kestrel.customization.learning.UnitKind
+import dev.kestrel.customization.store.RemovalKind
+import dev.kestrel.customization.store.RemovalSummary
 
 // The Review tab's learning (spec 22.3.7, 22.8 and 22.8.2; plan 8H, Task 9): the switch, the units that may be out of date,
 // the stopped routines and the removals, each with its buttons. A deletion asks once, as the Skills tab's does.

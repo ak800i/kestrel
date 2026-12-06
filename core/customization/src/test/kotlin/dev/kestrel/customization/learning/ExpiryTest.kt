@@ -11,6 +11,7 @@ import dev.kestrel.customization.format.RoutineFormat
 import dev.kestrel.customization.routes.RouteLines
 import dev.kestrel.customization.store.ChangeResult
 import dev.kestrel.customization.store.CustomizationStore
+import dev.kestrel.customization.store.DueFolder
 import dev.kestrel.customization.store.EntryUsage
 import dev.kestrel.customization.store.ItemUsage
 import dev.kestrel.customization.store.LineOrigin
@@ -19,6 +20,8 @@ import dev.kestrel.customization.store.Origin
 import dev.kestrel.customization.store.OwnEdit
 import dev.kestrel.customization.store.Privacy
 import dev.kestrel.customization.store.Provenance
+import dev.kestrel.customization.store.RemovalKind
+import dev.kestrel.customization.store.RemovalSummary
 import dev.kestrel.customization.store.UseRows
 import dev.kestrel.customization.store.UseStamp
 import dev.kestrel.customization.store.with

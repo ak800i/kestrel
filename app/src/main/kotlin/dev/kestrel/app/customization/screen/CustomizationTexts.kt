@@ -327,6 +327,9 @@ internal object CustomizationTexts {
     const val REMOVED = "Kestrel removed this after 60 days and 20 tasks without a successful use."
     const val NAME_TAKEN = "A skill of that name exists now."
 
+    /** "Put back" of a line whose file Kestrel can't add it to as the file is now (spec 22.8.2): the removal stays listed. */
+    const val CANNOT_PUT_BACK = "Kestrel can't add this line to its file as the file is now. It stays here, so you can put it back later."
+
     /** A unit that "May be out of date" (spec 22.8.2), with the failed tasks in which it was used since it last helped. */
     fun outOfDate(failed: Int): String = "May be out of date: it was used in $failed tasks that failed since it last helped"
 

@@ -81,7 +81,7 @@ internal class LearningPart(
     /** "Turn on again" (spec 22.8.2): routine [item] runs again when its phrasings match. */
     suspend fun turnOn(item: String) = answered(operations.turnOn(item))
 
-    /** "Put back" (spec 22.8.2): the removal [removal] is written again; a skill whose name an active skill took stays removed, and the screen says so. */
+    /** "Put back" (spec 22.8.2): the removal [removal] is written again; one that a skill of its name or its line's file refuses now stays removed, and the screen says so. */
     suspend fun putBack(removal: String) {
         val result = operations.putBack(removal)
         if (result == PutBack.Done) folder.changed()
@@ -90,6 +90,7 @@ internal class LearningPart(
             when (result) {
                 PutBack.Done -> null
                 PutBack.NameTaken -> CustomizationTexts.NAME_TAKEN
+                PutBack.Refused -> CustomizationTexts.CANNOT_PUT_BACK
                 PutBack.Gone -> CustomizationTexts.CHANGED
             },
         )

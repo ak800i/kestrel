@@ -10,6 +10,7 @@ import dev.kestrel.agent.memory.RoutineStep
 import dev.kestrel.customization.format.RoutineFormat
 import dev.kestrel.customization.store.ChangeResult
 import dev.kestrel.customization.store.CustomizationStore
+import dev.kestrel.customization.store.DueFolder
 import dev.kestrel.customization.store.Fingerprint
 import dev.kestrel.customization.store.ItemKind
 import dev.kestrel.customization.store.ItemUsage
@@ -19,6 +20,11 @@ import dev.kestrel.customization.store.Origin
 import dev.kestrel.customization.store.OwnEdit
 import dev.kestrel.customization.store.Privacy
 import dev.kestrel.customization.store.Provenance
+import dev.kestrel.customization.store.RemovalKind
+import dev.kestrel.customization.store.RemovalLedger
+import dev.kestrel.customization.store.RemovalRecord
+import dev.kestrel.customization.store.RemovalSummary
+import dev.kestrel.customization.store.Removals
 import dev.kestrel.customization.store.SkipReason
 import dev.kestrel.customization.store.StagedFile
 import dev.kestrel.customization.store.UseRows
@@ -115,6 +121,23 @@ class RemovalsTest {
         assertEquals(notesBefore, detail(notes.item)!!.approved!!.id)
         assertEquals(emptyList<RemovalSummary>(), removals())
         assertEquals(PutBack.Gone, operations.putBack(milk.id))
+    }
+
+    // Task 5's review, M1: a line that its file cannot take as it is now (a memory file that Kestrel cannot use) is Refused,
+    // never Gone, and its record stays, so that it can be put back later.
+    @Test
+    fun putBackOfALineThatItsFileCannotTakeIsRefusedAndItsRecordStays() = runTest {
+        val memory = learned(MEMORY, "- tea\n- milk\n", "- milk")
+        ageAll()
+        expire()
+        val milk = removals().single()
+        owner(MEMORY, "---\napplyTo: 'planet:mars'\n---\n- tea\n", ChangeResult.Done(memory.item, detail(memory.item)!!.approved!!.id))
+        val shown = detail(memory.item)!!.approved!!.id
+
+        assertEquals(PutBack.Refused, operations.putBack(milk.id))
+
+        assertEquals(listOf(milk.id), removals().map { it.id })
+        assertEquals(shown, detail(memory.item)!!.approved!!.id)
     }
 
     // Behaviour 9: "Put back" of a skill makes its items again, private and learned, at their paths, and keeps the ignored

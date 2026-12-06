@@ -98,11 +98,11 @@ class StoreGuidance(
     private fun link(file: String, path: String, revision: Revision): SkillLink? =
         SkillLink(file, path, revision.id).takeIf { (ItemRead.of(path, revision.content) as? ItemRead.SkillFile)?.loadable == true }
 
-    // Spec 22.6.2 and 22.8.2 (plan 8H, "Changes to the design" 11 and 12): the time of each item's last successful use, by
-    // its id, read now: a usage row's stamp is a use's only when it has uses, else its creation's or its first stamp's.
-    // Uses are recorded only at a run's end, so one run's index never changes while it runs.
+    // Spec 22.6.2 and 22.8.2 (plan 8H, "Changes to the design" 11 and 12): the time of each item's last successful use
+    // ([ItemUsage.lastUse]), by its id, read now. Uses are recorded only at a run's end, so one run's index never changes
+    // while it runs.
     private suspend fun lastUses(): Map<String, Long> = store.reading { UseRows.items(it.tables) }.values
-        .mapNotNull { usage -> usage.since?.takeIf { usage.uses > 0 }?.let { usage.of to it.time } }
+        .mapNotNull { usage -> usage.lastUse?.let { usage.of to it.time } }
         .toMap()
 
     override fun toString(): String = "StoreGuidance($pin)"

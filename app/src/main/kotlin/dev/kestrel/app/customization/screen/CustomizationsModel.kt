@@ -22,7 +22,6 @@ import dev.kestrel.customization.format.Layout
 import dev.kestrel.customization.format.PathCheck
 import dev.kestrel.customization.learning.LearningView
 import dev.kestrel.customization.learning.OutOfDate
-import dev.kestrel.customization.learning.RemovalSummary
 import dev.kestrel.customization.learning.StoppedRoutine
 import dev.kestrel.customization.memory.MemoryWriter
 import dev.kestrel.customization.routes.SuggestionDesk
@@ -40,6 +39,7 @@ import dev.kestrel.customization.store.ItemSummary
 import dev.kestrel.customization.store.Origin
 import dev.kestrel.customization.store.OwnEdit
 import dev.kestrel.customization.store.Privacy
+import dev.kestrel.customization.store.RemovalSummary
 import dev.kestrel.customization.store.StoreView
 import dev.kestrel.customization.transfer.ExportPlan
 import dev.kestrel.customization.transfer.ImportRead

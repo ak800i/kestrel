@@ -6,6 +6,7 @@ import dev.kestrel.customization.format.TextRead
 import dev.kestrel.customization.memory.EntryText
 import dev.kestrel.customization.memory.MemoryFiles
 import dev.kestrel.customization.routes.RouteLines
+import dev.kestrel.customization.store.DueFolder
 import dev.kestrel.customization.store.Item
 import dev.kestrel.customization.store.ItemKind
 import dev.kestrel.customization.store.ItemState
@@ -14,6 +15,9 @@ import dev.kestrel.customization.store.LineOrigin
 import dev.kestrel.customization.store.Origin
 import dev.kestrel.customization.store.Privacy
 import dev.kestrel.customization.store.Provenance
+import dev.kestrel.customization.store.RemovalKind
+import dev.kestrel.customization.store.RemovalLedger
+import dev.kestrel.customization.store.RemovalRecord
 import dev.kestrel.customization.store.Revision
 import dev.kestrel.customization.store.StoreWrite
 import dev.kestrel.customization.store.UseRows

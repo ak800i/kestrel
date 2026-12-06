@@ -33,8 +33,8 @@ class ConvertedNote(
 
 /**
  * The wall [time] and the count of verified [tasks] at a unit's last successful use, or at its creation or its first
- * stamp (spec 22.8.2; plan 8H, decision 10), from which expiry counts 60 days and 20 verified tasks. toString prints only
- * the count.
+ * stamp (spec 22.8.2; plan 8H, decision 10), from which expiry counts 60 days and 20 verified tasks. So a stamp is a
+ * successful use's only when its unit has uses: [ItemUsage.lastUse] holds that rule. toString prints only the count.
  */
 @Serializable
 class UseStamp(val time: Long, val tasks: Long) {
@@ -82,6 +82,12 @@ class ItemUsage(
     @SerialName("strikes") val failedRuns: Int = 0,
     val replays: Replays? = null,
 ) {
+    /**
+     * The stamp of the unit's last successful use (spec 22.6.2 and 22.8.2; plan 8H, "Changes to the design" 11 and 12):
+     * [since] only when it has [uses], because without one [since] is its creation's or its first stamp's; null otherwise.
+     */
+    val lastUse: UseStamp? get() = since?.takeIf { uses > 0 }
+
     override fun toString(): String = "ItemUsage(provenance=$provenance, uses=$uses, stamped=${since != null}, failedRuns=$failedRuns, replays=$replays)"
 }
 

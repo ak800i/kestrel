@@ -113,6 +113,12 @@ class LearningOperationsTest {
         store.save(OwnEdit(viber.item, path, RoutineFormat.write(VIBER.copy(steps = listOf(RoutineStep("back"), RoutineStep("back")))).decodeToString(), viber.revision))
 
         assertEquals(emptyList<Any>(), operations.view().stopped)
+
+        // Task 3's choice 1 (review M2): failures of the revision that ran before the owner's new one count no more, so
+        // they never turn his new steps off.
+        failTwice(viber, path, 3)
+
+        assertEquals(emptyList<Any>(), operations.view().stopped)
     }
 
     // Behaviour 10: a command's routines leave out one that went off after its pin, and give it again once it is on.
