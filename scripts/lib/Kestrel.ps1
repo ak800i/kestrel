@@ -456,20 +456,26 @@ function Find-EmulatorSerial([string]$AvdName) {
 
 # Kestrel is tested only on kestrel-api37 and the Galaxy A71 (SM-A715F). The Galaxy S23+ (SM-S916*) is the
 # owner's daily phone and is accepted only with -AllowDailyPhone (design spec, D20). Every other device is refused.
-# It remembers what it accepted, so that Invoke-SettingsCommand runs its commands only on that device.
+# It remembers what it accepted, so that Invoke-SettingsCommand runs its commands only on that device. Each of its adb
+# calls may take $TestDeviceAnswerSeconds, because a frozen emulator, which adb still lists, never answers 'adb shell':
+# every script checks its device here first, and would otherwise wait without a limit (docs\testing.md, the emulator).
 function Assert-TestDevice([string]$Serial, [switch]$AllowDailyPhone) {
     $adb = Get-Adb
-    # Windows PowerShell 5.1 would stop at adb's first error line, before the second and third check.
-    $ErrorActionPreference = 'Continue'
     $KestrelTestDevices.Remove($Serial)
+    $ask = { param([string[]]$Words) Invoke-TimedProcess -FilePath $adb -ArgumentList (@('-s', $Serial) + $Words) -TimeoutSeconds $TestDeviceAnswerSeconds }
+    $silent = $false
     # A busy emulator sometimes answers a query with nothing, so a refusal is checked twice more before it counts.
     foreach ($try in 1..3) {
         if ($try -gt 1) { Start-Sleep -Seconds 2 }
-        $state = "$(& $adb -s $Serial get-state 2>$null)".Trim()
+        $answer = & $ask @('get-state')
+        $state = "$($answer.Output)".Trim()
         if ($state -ne 'device') { continue }
-        $model = "$(& $adb -s $Serial shell getprop ro.product.model)".Trim()
+        $modelAnswer = & $ask @('shell', 'getprop ro.product.model')
         # Emulators report their AVD name here, however adb reaches them.
-        $avd = "$(& $adb -s $Serial shell getprop ro.boot.qemu.avd_name)".Trim()
+        $avdAnswer = & $ask @('shell', 'getprop ro.boot.qemu.avd_name')
+        $silent = -not ($modelAnswer.Completed -and $avdAnswer.Completed)
+        $model = "$($modelAnswer.Output)".Trim()
+        $avd = "$($avdAnswer.Output)".Trim()
         $device = if ($avd -eq 'kestrel-api37') {
             @{ Property = 'ro.boot.qemu.avd_name'; Pattern = 'kestrel-api37' }
         } elseif ($model -like 'SM-A715F*') {
@@ -483,8 +489,15 @@ function Assert-TestDevice([string]$Serial, [switch]$AllowDailyPhone) {
         }
     }
     if ($state -ne 'device') { throw "Device $Serial is not connected." }
+    if ($silent) {
+        throw ("Device $Serial did not answer 'adb shell' within $TestDeviceAnswerSeconds s, 3 times, so it may have frozen. " +
+            "$(Get-UnansweredEmulatorAdvice -Serial $Serial).")
+    }
     throw "Refusing to use $Serial (model '$model', AVD '$avd'). Kestrel is tested only on kestrel-api37 and the Galaxy A71."
 }
+
+# The longest that each adb call of Assert-TestDevice may take; kestrel-api37 and the A71 answer within a second.
+$TestDeviceAnswerSeconds = 30
 
 # Whether Assert-TestDevice accepted the serial as the emulator kestrel-api37, and not as a phone. Throws when
 # Assert-TestDevice has not accepted the serial.

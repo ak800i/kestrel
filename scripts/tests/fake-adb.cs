@@ -38,6 +38,7 @@
 //   installFails  whether 'adb install' fails, as on a full device
 //   installs    the files of the APK that 'adb install' puts in place of each package's, by package, as in 'apks'
 //   unreadableApks  the packages whose APK the device's unzip cannot open
+//   frozen      whether the device's shell never answers, as a frozen emulator's: every 'shell' call waits 20 s and fails
 //   pids        the answers of 'pidof dev.kestrel' in turn, each a process id or empty for none; the last one stays
 //   settingsRows  Kestrel's settings rows by name, each as a text that stands for its stored bytes
 //   damagedRows the rows of settingsRows that fail their check. A 'content call' or an 'am' command other than
@@ -109,6 +110,11 @@ public static class FakeAdb {
         string command = string.Join(" ", args.Skip(3));
 
         JsonObject state = (JsonObject)FakeJson.Parse(File.ReadAllText(statePath));
+        // A frozen emulator: adb's server still lists it, but its shell never answers.
+        if (FakeJson.Truthy(state["frozen"])) {
+            System.Threading.Thread.Sleep(20000);
+            return 1;
+        }
         avd = FakeJson.Text(state["avd"]);
         model = FakeJson.Text(state["model"]);
         sdk = FakeJson.Truthy(state["sdk"]) ? FakeJson.Number(state["sdk"]) : 37;

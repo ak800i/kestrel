@@ -92,6 +92,19 @@ Describe 'The settings helpers' {
     }
 
     Context 'The device check' {
+        It 'stops with a clear reason, instead of waiting without a limit, when the device''s shell does not answer, as a frozen emulator''s' {
+            $state = [ordered]@{ avd = 'kestrel-api37'; model = 'sdk_gphone64_x86_64'; frozen = $true; calls = @(); refused = @() }
+            [IO.File]::WriteAllText($env:KESTREL_FAKE_ADB, (ConvertTo-Json -InputObject $state))
+            $TestDeviceAnswerSeconds = 1
+            $KestrelTestDevices.Clear()
+            $watch = [Diagnostics.Stopwatch]::StartNew()
+
+            $thrown = { Assert-TestDevice -Serial emulator-5554 } | Should -Throw -PassThru
+
+            $watch.Elapsed.TotalSeconds | Should -BeLessThan 30
+            $thrown.Exception.Message | Should -BeLike ("Device emulator-5554 did not answer 'adb shell' within 1 s, 3 times, so it may have frozen. If kestrel-api37 does not answer 'adb shell', only the operator closes it, *")
+            $KestrelTestDevices.ContainsKey('emulator-5554') | Should -BeFalse
+        }
         It 'runs commands only on the device that Assert-TestDevice accepted: <Name>' -ForEach @(
             @{ Name = 'kestrel-api37'; Avd = 'kestrel-api37'; Model = 'sdk_gphone64_x86_64'; Daily = $false; OtherAvd = 'zoran'; OtherModel = 'sdk_gphone64_x86_64' }
             @{ Name = 'the Galaxy A71'; Avd = ''; Model = 'SM-A715F'; Daily = $false; OtherAvd = ''; OtherModel = 'SM-S916B' }
