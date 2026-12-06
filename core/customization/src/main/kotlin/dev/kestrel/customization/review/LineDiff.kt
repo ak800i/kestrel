@@ -35,14 +35,20 @@ object LineDiff {
     }
 
     /**
-     * The lines that Myers' diff of [old] and [new] pairs inside each changed block (spec 22.8.3; B77; plan 8H, "Changes to
-     * the design" 5): by position, as many as both sides of the block have, each new line's index by its old line's. A
-     * line that only one side has, inserted or deleted, pairs with none.
+     * The changed lines that a new revision pairs with old ones (spec 22.8.3; B77; plan 8H, "Changes to the design" 5), each
+     * new line's index by its old line's. First every line that the other side still holds is the same line, wherever it
+     * moved, and takes no place in a block; then, inside each changed block of Myers' diff, the rest pair by position, as
+     * many as both sides have. A line that only one side has, inserted or deleted, pairs with none.
      */
-    fun pairs(old: List<String>, new: List<String>): Map<Int, Int> =
-        DiffUtils.diff(old, new).deltas.filter { it.type == DeltaType.CHANGE }.flatMap { delta ->
-            (0 until minOf(delta.source.size(), delta.target.size())).map { delta.source.position + it to delta.target.position + it }
+    fun pairs(old: List<String>, new: List<String>): Map<Int, Int> {
+        val held = old.toSet()
+        val holds = new.toSet()
+        return DiffUtils.diff(old, new).deltas.filter { it.type == DeltaType.CHANGE }.flatMap { delta ->
+            val gone = delta.source.lines.indices.map { delta.source.position + it }.filter { old[it] !in holds }
+            val added = delta.target.lines.indices.map { delta.target.position + it }.filter { new[it] !in held }
+            gone.zip(added)
         }.toMap()
+    }
 
     // The file's lines by the one line rule ([Normalizer.lines]), without the empty line after a final line break.
     private fun lines(text: String): List<String> =

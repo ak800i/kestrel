@@ -18,7 +18,9 @@ import dev.kestrel.safety.Category
  * context after the test-mode note (design 8.4), and [conversationQuoted] are the untrusted texts that the block quotes,
  * without marks, which the evaluation's record reads as texts that the model read (spec 16.5); [ownerHistory] are the
  * owner's words of its earlier commands, answers and steering, which count as his own text (D8); [carried] is the
- * allowance of its earlier commands, of which only the categories of `TaskAllowance.CARRIES` count (D16); [checklist] and
+ * allowance of its earlier commands, of which only the categories of `TaskAllowance.CARRIES` count (D16); [goalAllowance]
+ * is the allowance that this command's own words gave in its goal's earlier rounds (its request and his steering, as its
+ * record holds it), which counts whole, because no earlier command's (plan 8H, review I2 of Task 2); [checklist] and
  * [resume] are set when a goal resumes in a new run (design 7.6); and [limits] are one round's limits (D7). [skill] names
  * the skill that the owner started the command with by its `/` (spec 22.6.3; plan 8F), which every run of the command
  * holds in its context when the pin holds it and he may start it. [commandWords] are the owner's words of this command
@@ -38,10 +40,11 @@ data class TaskRequest(
     val conversationQuoted: List<String> = emptyList(),
     val skill: String? = null,
     val commandWords: List<String> = listOf(text),
+    val goalAllowance: Set<Category> = emptySet(),
 ) {
     override fun toString(): String =
         "TaskRequest(idLength=${id.length}, textLength=${text.length}, knownNames=${knownNames.size}, " +
-            "conversation=${conversation?.text?.length}, ownerHistory=${ownerHistory.size}, carried=${carried.sorted()}, " +
+            "conversation=${conversation?.text?.length}, ownerHistory=${ownerHistory.size}, carried=${carried.sorted()}, goalAllowance=${goalAllowance.sorted()}, " +
             "checklist=$checklist, resume=$resume, limits=$limits, conversationQuoted=${conversationQuoted.size}, skill=${skill?.length}, " +
             "commandWords=${commandWords.size})"
 

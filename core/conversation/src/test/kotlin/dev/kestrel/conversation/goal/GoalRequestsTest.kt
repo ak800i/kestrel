@@ -124,7 +124,8 @@ class GoalRequestsTest {
         assertEquals(ResumeNote(ResumeCause.INTERRUPTION, listOf("opened Gmail"), listOf(Steer("only the ones from 2025", SteerChannel.TYPED))), request.resume)
         assertEquals(checklist, request.checklist)
         assertEquals(listOf("Send Ana the photo", "Ana Jović", "and Mila too", "only the ones from 2025", "continue", "and the ones from Mila"), request.ownerHistory)
-        assertEquals(setOf(Category.SENDING, Category.DELETING), request.carried)
+        assertEquals(setOf(Category.SENDING), request.carried)
+        assertEquals(setOf(Category.DELETING), request.goalAllowance)
         assertTrue(!request.conversation!!.text.contains("Archive my newsletters"))
     }
 

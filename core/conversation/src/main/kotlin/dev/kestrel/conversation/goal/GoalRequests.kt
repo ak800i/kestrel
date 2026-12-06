@@ -53,11 +53,13 @@ class RoundPlan(
  * resumed round's text is the goal's first command as its record holds it, with its checklist and its ledger in a
  * `ResumeNote`, with the names that its earlier runs loaded with `skill` (plan 8F) and every steer that the goal's
  * earlier rounds took, so that a steer that an interruption cut before the model acted on it still reaches the model as
- * an instruction; its owner's words and allowance add the goal's own inputs (answers, steering and "continue") and its
- * steering's allowance, because a new run starts a new `TaskSafety`. The block never holds the goal's own record. A
- * steering message that resumes the goal reaches the run through its inbox instead. The block is quoted with the
- * round's [Quoting], the one that its run quotes its own data with (design D13 of sub-project 6), and the request
- * carries the untrusted texts that the block holds, for the evaluation's record (spec 16.5). Every round carries the
+ * an instruction; its owner's words add the goal's own inputs (answers, steering and "continue"), and every round gets the
+ * goal's own allowance as its record holds it (its request's and its steering's verbs), because a new run starts a new
+ * `TaskSafety`; it is no earlier command's carry, which `TaskAllowance.CARRIES` filters (plan 8H, review I2 of Task 2).
+ * The block never holds the goal's own record. A steering message that resumes the goal reaches the run through its
+ * inbox instead. The block is quoted with the round's [Quoting], the one that its run quotes its own data with (design
+ * D13 of sub-project 6), and the request carries the untrusted texts that the block holds, for the evaluation's record
+ * (spec 16.5). Every round carries the
  * command's own words ([commandWords]; plan 8H, "Changes to the design" 14).
  */
 object GoalRequests {
@@ -76,6 +78,7 @@ object GoalRequests {
                 conversation = block,
                 ownerHistory = words,
                 carried = carried,
+                goalAllowance = categories(plan.record.allowance),
                 limits = plan.limits,
                 conversationQuoted = blockQuoted,
                 skill = plan.record.skill,
@@ -87,7 +90,8 @@ object GoalRequests {
             knownNames = knownNames,
             conversation = block,
             ownerHistory = words + goalInputs(plan.record),
-            carried = carried + categories(plan.record.allowance),
+            carried = carried,
+            goalAllowance = categories(plan.record.allowance),
             checklist = plan.record.checklist,
             resume = ResumeNote(resume, plan.record.ledger, steered(plan.record, plan.waiting), plan.record.loaded),
             limits = plan.limits,

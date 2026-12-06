@@ -36,6 +36,9 @@ class ReviewTextTest {
         assertEquals(mapOf(1 to 1, 2 to 2), LineDiff.pairs(listOf("a", "b", "c", "d"), listOf("a", "B", "C", "d")))
         assertEquals(mapOf(1 to 1, 2 to 2), LineDiff.pairs(listOf("a", "b", "c", "d"), listOf("a", "B", "C", "X", "d")))
         assertEquals(mapOf(0 to 0), LineDiff.pairs(listOf("b", "c", "d"), listOf("B", "d")))
+        // A line that the other side still holds takes no place in its block: a moved line, and a removed duplicate.
+        assertEquals(mapOf(1 to 0, 2 to 1), LineDiff.pairs(listOf("M", "P", "R", "Z"), listOf("Q", "S", "Z", "M")))
+        assertEquals(mapOf(2 to 1), LineDiff.pairs(listOf("A", "A", "B"), listOf("A", "C")))
     }
 
     @Test

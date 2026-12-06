@@ -13,9 +13,12 @@ import dev.kestrel.safety.TaskSafety
  * share and delete, and every call is still handed over.
  */
 internal object OwnerWords {
-    /** The run's first safety: [task]'s words and allowance, with [names] the names that the allowance reads. */
+    /**
+     * The run's first safety: [task]'s words and allowance, with [names] the names that the allowance reads: its request's,
+     * its goal's own from earlier rounds (whole: steering is this command's words, plan 8H), and the earlier commands' carry.
+     */
     fun seeded(task: TaskRequest, names: Set<String>, memoryValues: List<String>): TaskSafety = TaskSafety(
-        allowance = TaskAllowance.from(task.text, names) + TaskAllowance.carried(task.carried),
+        allowance = TaskAllowance.from(task.text, names) + TaskAllowance(task.goalAllowance) + TaskAllowance.carried(task.carried),
         owner = OwnerText.of(listOf(task.text) + task.ownerHistory),
         memoryValues = memoryValues,
     )

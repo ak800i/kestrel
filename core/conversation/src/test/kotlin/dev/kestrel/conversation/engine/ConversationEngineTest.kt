@@ -12,6 +12,10 @@ import dev.kestrel.agent.goal.ItemState
 import dev.kestrel.agent.guidance.CustomizationContext
 import dev.kestrel.agent.guidance.GuidancePin
 import dev.kestrel.agent.guidance.GuidanceText
+import dev.kestrel.agent.guidance.MemoryChange
+import dev.kestrel.agent.guidance.MemoryCheck
+import dev.kestrel.agent.guidance.MemoryRefusal
+import dev.kestrel.agent.guidance.MemorySource
 import dev.kestrel.agent.guidance.MemoryTexts
 import dev.kestrel.agent.guidance.PinnedSkill
 import dev.kestrel.agent.guidance.SuggestionKind
@@ -701,6 +705,35 @@ class ConversationEngineTest {
         assertTrue(resumed.contains("What Kestrel did so far, in its own notes: \"opened Gmail\"\n"))
         assertTrue(resumed.contains("The owner added (typed) before the first step: \"only the ones from 2025\""))
         assertNull(engine.view.value.goal)
+    }
+
+    // Review I2 of plan 8H's Task 2: the goal's own steering asked for a memory write in its first round ("and remember that
+    // …"), which its record's allowance keeps; a resumed round reads that allowance as the goal's own, never as an earlier
+    // command's carry, so its add is the owner's (decision 21).
+    @Test
+    fun aResumedRoundKeepsTheRememberingThatTheGoalsSteeringAsked() = scope.runTest {
+        val now = ManualConversationClock.BASE
+        val record = CommandRecord(
+            1, now - 60_000, InputChannel.TEXT, "Open Viber",
+            lines = listOf(RecordLine(LineKind.OWNER_STEERED, "and remember that mom is Mama", InputChannel.TEXT)),
+            allowance = setOf(Category.REMEMBERING.wire),
+        )
+        store.save(
+            ConversationSnapshot(
+                ConversationId("0123456789abcdef0123456789abcdef"), now - 60_000, now - 30_000, open = true, testMode = false,
+                records = listOf(record), goal = GoalState(1, GoalPhase.ACTING, now - 30_000),
+            ),
+        )
+        val add = ScriptedModel.call("memory", null, null, null, "action" to "add", "entry" to "mom → contact Mama")
+        val environment = environment(add, fail).apply { guidance.writes.decide = { MemoryCheck.Refused(MemoryRefusal.SAME) } }
+        val engine = engine(environment, ArchivedConversationStore(archive, backgroundScope) {})
+        assertEquals(RestoreResult.GOAL_HELD, engine.restore())
+        runCurrent()
+
+        engine.submit(input(InputChannel.VOICE, InputIntent.Answer(ChannelAnswer.Yes)))
+        runCurrent()
+
+        assertEquals(listOf(MemorySource.OWNER_ASKED), environment.guidance.writes.checks.map { (it as MemoryChange.Add).source })
     }
 
     // Plan 7B's decision 10 (plan 7F): the engine's channels take each output as the engine emits it, also while an earlier

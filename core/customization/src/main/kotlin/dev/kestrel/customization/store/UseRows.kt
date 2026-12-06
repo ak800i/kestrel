@@ -41,10 +41,9 @@ object UseRows {
         val old = before?.let(::units).orEmpty()
         val new = units(after)
         val held = old.toSet()
-        val holds = new.toSet()
         val rows = entries(tables).filterValues { it.item == item }
         val byLine = rows.entries.groupBy({ it.value.line }, { it.key to it.value }).mapValues { it.value.first() }
-        val paired = LineDiff.pairs(old, new).entries.filter { (o, n) -> old[o] !in holds && new[n] !in held }.associate { (o, n) -> new[n] to old[o] }
+        val paired = LineDiff.pairs(old, new).entries.associate { (o, n) -> new[n] to old[o] }
         val seeds = lines.seeds.entries.associate { (line, seed) -> lineFingerprint(line) to seed }
         val kept = mutableSetOf<String>()
         for (line in new.distinct()) {

@@ -106,6 +106,20 @@ class LineIdentityTest {
         assertEquals(5, entries().size)
     }
 
+    // Review I1 of Task 2: a line that moves out of a changed block takes no place in it, so the block's other lines still
+    // pair by position.
+    @Test
+    fun aNeighboursMoveLeavesTheChangedBlocksPairsInPlace() = runTest {
+        val first = kestrel(MEMORY, "- coffee\n- tea\n- juice\n- milk\n", learned("- tea", "- juice"))
+        val tea = rowOf("- tea")!!.first
+        val juice = rowOf("- juice")!!.first
+
+        owner(first, MEMORY, "- green tea\n- orange juice\n- milk\n- coffee\n")
+
+        assertEquals(tea to juice, rowOf("- green tea")?.first to rowOf("- orange juice")?.first)
+        assertEquals(2, entries().size)
+    }
+
     // Behaviour 6: a line that the new revision no longer holds loses its row.
     @Test
     fun aRemovedLinesRowIsDeleted() = runTest {
