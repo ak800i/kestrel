@@ -832,7 +832,8 @@ class GoalRunnerTest {
         val owner = FakeOwner().apply { answers += Answer.Yes }
 
         runner(environment, drafts = drafts).run(this, RunningGoal(1, 1, emptyMap(), emptyList(), listener), plan(record()), owner)
-        advanceUntilIdle()
+        // runCurrent, not advanceUntilIdle, which would advance the test's clock to the draft's time limit.
+        runCurrent()
         assertTrue(listener.ends.isEmpty())
         gate.complete(Unit)
         advanceUntilIdle()

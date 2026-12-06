@@ -510,7 +510,7 @@ class AppGraph(context: Context) {
      * tab, the transcript's card and the yes by voice share; each draft's call goes to the activity log under its own task id,
      * and a staged draft counts among the changes to review at once (Task 9's review, M1).
      */
-    internal val skillDrafts: SkillDrafts by lazy { SkillDrafts(scope, { taskId -> LogTaskLog(taskId, { logs.append(it) }, reportFailure) }, ::refreshReviewCount, reportFailure) }
+    internal val skillDrafts: SkillDrafts by lazy { SkillDrafts(scope, { taskId -> LogTaskLog(taskId, { logs.append(it) }, reportFailure) }, ::refreshReviewCount, report = reportFailure) }
 
     /** "Draft it" on a skill offer of the owner's (plan 8H), which every screen uses. */
     internal val skillDrafting: SkillDrafting by lazy { SkillDrafting(this) }
