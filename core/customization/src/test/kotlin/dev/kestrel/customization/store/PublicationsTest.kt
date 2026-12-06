@@ -4,6 +4,7 @@ import dev.kestrel.agent.guidance.CustomizationContext
 import dev.kestrel.agent.guidance.MemoryAuthor
 import dev.kestrel.agent.guidance.MemoryChange
 import dev.kestrel.agent.guidance.MemoryCheck
+import dev.kestrel.agent.guidance.MemorySource
 import dev.kestrel.agent.memory.Routine
 import dev.kestrel.agent.memory.RoutineStep
 import dev.kestrel.customization.conversion.LegacyFact
@@ -42,9 +43,9 @@ class PublicationsTest {
         MemoryConversion(rows, { 1_000L }, { "c${++ids}" }).run()
         store.skills.saveRoutine(routine("saved"))
         val writer = MemoryWriter(store)
-        writer.apply(writer.check(MemoryChange.Add("tea = green", "notes")) as MemoryCheck.Ready, MemoryAuthor.KESTREL)
+        writer.apply(writer.check(MemoryChange.Add("tea = green", "notes", MemorySource.OWNER_ASKED)) as MemoryCheck.Ready, MemoryAuthor.KESTREL)
         store.save(OwnEdit(null, "instructions/a.instructions.md", "---\ndescription: a\n---\nOne.\n", null))
-        store.kestrelWrites { it.commit(OwnEdit(null, "instructions/b.instructions.md", "---\ndescription: b\n---\nThe code is 483920.\n", null), Privacy.PRIVATE) }
+        store.kestrelWrites { it.commit(OwnEdit(null, "instructions/b.instructions.md", "---\ndescription: b\n---\nThe code is 483920.\n", null), Privacy.PRIVATE, LineOrigin.OWNER) }
 
         val listed = store.publishable()
 

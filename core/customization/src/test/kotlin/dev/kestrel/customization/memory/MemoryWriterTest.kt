@@ -8,15 +8,20 @@ import dev.kestrel.agent.guidance.MemoryEffect
 import dev.kestrel.agent.guidance.MemoryEntry
 import dev.kestrel.agent.guidance.MemoryKeys
 import dev.kestrel.agent.guidance.MemoryRefusal
+import dev.kestrel.agent.guidance.MemorySource
 import dev.kestrel.agent.guidance.MemorySpot
 import dev.kestrel.agent.guidance.MemoryTexts
 import dev.kestrel.agent.guidance.MemoryWrite
 import dev.kestrel.customization.format.Layout
 import dev.kestrel.customization.store.ChangeResult
 import dev.kestrel.customization.store.CustomizationStore
+import dev.kestrel.customization.store.LineOrigin
+import dev.kestrel.customization.store.LineSeed
 import dev.kestrel.customization.store.Origin
 import dev.kestrel.customization.store.OwnEdit
 import dev.kestrel.customization.store.Privacy
+import dev.kestrel.customization.store.Provenance
+import dev.kestrel.customization.store.UseRows
 import dev.kestrel.customization.testing.MemoryRows
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -37,12 +42,41 @@ class MemoryWriterTest {
     private suspend fun text(path: String) = store.memory().first { it.path == path }.entries
 
     private suspend fun facts(vararg facts: StoredFact) =
-        store.writing { it.commit(null, Layout.CONVERTED_FACTS, FactsFormat.write(facts.toList()), Origin.Conversion("facts"), Privacy.PRIVATE) }
+        store.writing { it.commit(null, Layout.CONVERTED_FACTS, FactsFormat.write(facts.toList()), Origin.Conversion("facts"), Privacy.PRIVATE, LineOrigin.OWNER) }
+
+    // Plan 8H, decision 21 (behaviour 8): the line that a change writes is the owner's, unless the model proposed it
+    // without his asking (MemorySource.MODEL_PROPOSED), when it is learned; a changed learned entry pairs with its row.
+    @Test
+    fun eachChangeWritesItsLineWithTheProvenanceOfWhoAskedForIt() = runTest {
+        suspend fun provenance(line: String, change: (MemorySpot) -> MemoryChange): Provenance {
+            var n = 0
+            val own = CustomizationStore(CustomizationContext.Owner, MemoryRows(), { 1_000L }, { "p${++n}" })
+            val seeds = mapOf("- tea = green" to LineSeed(Provenance.LEARNED))
+            val done = own.commitKestrel(OwnEdit(null, Layout.OWNER_MEMORY, "- tea = green\n", null), Privacy.PRIVATE, LineOrigin.ByLine(Provenance.OWNER, seeds)) as ChangeResult.Done
+            val ownWriter = MemoryWriter(own)
+            val check = ownWriter.check(change(MemorySpot(Layout.OWNER_MEMORY, 0, done.revision))) as MemoryCheck.Ready
+            assertEquals(MemoryWrite.Done(Layout.OWNER_MEMORY), ownWriter.apply(check, MemoryAuthor.KESTREL))
+            val row = own.reading { UseRows.entries(it.tables) }.values.singleOrNull { it.line == UseRows.lineFingerprint(line) }
+            return row?.provenance ?: Provenance.OWNER
+        }
+
+        assertEquals(
+            listOf(Provenance.OWNER, Provenance.OWNER, Provenance.OWNER, Provenance.LEARNED, Provenance.OWNER, Provenance.LEARNED),
+            listOf(
+                provenance("- tea = black") { MemoryChange.Remember("tea", "black") },
+                provenance("- tea = black") { MemoryChange.Edited("tea = black", Layout.OWNER_MEMORY, it) },
+                provenance("- milk = oat") { MemoryChange.Add("milk = oat", source = MemorySource.OWNER_ASKED) },
+                provenance("- milk = oat") { MemoryChange.Add("milk = oat", source = MemorySource.MODEL_PROPOSED) },
+                provenance("- tea = black") { MemoryChange.Change("tea", "tea = black", MemorySource.OWNER_ASKED) },
+                provenance("- tea = black") { MemoryChange.Change("tea", "tea = black", MemorySource.MODEL_PROPOSED) },
+            ),
+        )
+    }
 
     // Spec 22.5.5: an add makes Kestrel's own revision only after apply, into memory/owner.md, which a new file starts private.
     @Test
     fun anAddIsCheckedFirstAndWrittenOnlyByApply() = runTest {
-        val check = ready(MemoryChange.Add("- mom → contact Mama"))
+        val check = ready(MemoryChange.Add("- mom → contact Mama", source = MemorySource.OWNER_ASKED))
 
         assertEquals("memory/owner.md", check.path)
         assertEquals("mom → contact Mama", check.shown)
@@ -56,20 +90,20 @@ class MemoryWriterTest {
 
     @Test
     fun anEntryThatIsNotOneReadableLineWithinItsLimitIsRefused() = runTest {
-        assertEquals(MemoryCheck.Refused(MemoryRefusal.NOT_ONE_LINE), writer.check(MemoryChange.Add("a = b\nc = d")))
-        assertEquals(MemoryCheck.Refused(MemoryRefusal.EMPTY), writer.check(MemoryChange.Add("   ")))
-        assertEquals(MemoryCheck.Refused(MemoryRefusal.TOO_LONG), writer.check(MemoryChange.Add("x".repeat(EntryText.LIMIT + 1))))
-        assertEquals(MemoryCheck.Refused(MemoryRefusal.UNREADABLE), writer.check(MemoryChange.Add("k = \"open")))
-        assertEquals(MemoryCheck.Refused(MemoryRefusal.BAD_FILE), writer.check(MemoryChange.Add("a = b", file = "../owner")))
+        assertEquals(MemoryCheck.Refused(MemoryRefusal.NOT_ONE_LINE), writer.check(MemoryChange.Add("a = b\nc = d", source = MemorySource.OWNER_ASKED)))
+        assertEquals(MemoryCheck.Refused(MemoryRefusal.EMPTY), writer.check(MemoryChange.Add("   ", source = MemorySource.OWNER_ASKED)))
+        assertEquals(MemoryCheck.Refused(MemoryRefusal.TOO_LONG), writer.check(MemoryChange.Add("x".repeat(EntryText.LIMIT + 1), source = MemorySource.OWNER_ASKED)))
+        assertEquals(MemoryCheck.Refused(MemoryRefusal.UNREADABLE), writer.check(MemoryChange.Add("k = \"open", source = MemorySource.OWNER_ASKED)))
+        assertEquals(MemoryCheck.Refused(MemoryRefusal.BAD_FILE), writer.check(MemoryChange.Add("a = b", file = "../owner", source = MemorySource.OWNER_ASKED)))
     }
 
     // Spec 22.5.5: no placeholder, and the redactor changes nothing in the entry or its decoded values.
     @Test
     fun aPlaceholderOrASecretInTheEntryOrItsDecodedValuesIsRefused() = runTest {
-        assertEquals(MemoryCheck.Refused(MemoryRefusal.PLACEHOLDER), writer.check(MemoryChange.Add("code = [OTP_1]")))
-        assertEquals(MemoryCheck.Refused(MemoryRefusal.PLACEHOLDER), writer.check(MemoryChange.Add("code = \"\\u005BOTP_1]\"")))
+        assertEquals(MemoryCheck.Refused(MemoryRefusal.PLACEHOLDER), writer.check(MemoryChange.Add("code = [OTP_1]", source = MemorySource.OWNER_ASKED)))
+        assertEquals(MemoryCheck.Refused(MemoryRefusal.PLACEHOLDER), writer.check(MemoryChange.Add("code = \"\\u005BOTP_1]\"", source = MemorySource.OWNER_ASKED)))
         assertEquals(MemoryCheck.Refused(MemoryRefusal.SECRET), writer.check(MemoryChange.Remember("card", "4111 1111 1111 1111")))
-        assertEquals(MemoryCheck.Refused(MemoryRefusal.SECRET), writer.check(MemoryChange.Add("card = \"\\u0034\\u0031\\u0031\\u0031 1111 1111 1111\"")))
+        assertEquals(MemoryCheck.Refused(MemoryRefusal.SECRET), writer.check(MemoryChange.Add("card = \"\\u0034\\u0031\\u0031\\u0031 1111 1111 1111\"", source = MemorySource.OWNER_ASKED)))
         assertTrue(store.memory().isEmpty())
     }
 
@@ -77,7 +111,7 @@ class MemoryWriterTest {
     @Test
     fun aWriteIsRefusedWhenTheFileChangedSinceItsCheck() = runTest {
         val first = store.save(OwnEdit(null, "memory/owner.md", "- a = 1\n", null)) as ChangeResult.Done
-        val check = ready(MemoryChange.Add("b = 2"))
+        val check = ready(MemoryChange.Add("b = 2", source = MemorySource.OWNER_ASKED))
         store.save(OwnEdit(first.item, "memory/owner.md", "- a = 3\n", first.revision))
 
         assertEquals(MemoryWrite.Changed, writer.apply(check, MemoryAuthor.KESTREL))
@@ -90,7 +124,7 @@ class MemoryWriterTest {
         facts(StoredFact("gate code", "blue", FactWord.FACT, 5))
         store.save(OwnEdit(null, "memory/owner.md", "# Mine\n- Gate Code = red\n- I prefer Waze.\n", null))
 
-        val change = ready(MemoryChange.Change("gate code", "gate code = green"))
+        val change = ready(MemoryChange.Change("gate code", "gate code = green", source = MemorySource.OWNER_ASKED))
         assertEquals(Layout.CONVERTED_FACTS, change.path)
         assertEquals("gate code = blue", (change.effect as MemoryEffect.Replace).previous)
         writer.apply(change, MemoryAuthor.KESTREL)
@@ -100,7 +134,7 @@ class MemoryWriterTest {
         assertEquals(listOf<MemoryEntry>(MemoryEntry.Fact("Gate Code", "red")), text("memory/owner.md"))
         assertEquals(MemoryCheck.Refused(MemoryRefusal.NO_SUCH_ENTRY), writer.check(MemoryChange.Remove("nothing like it")))
         assertEquals(Layout.CONVERTED_FACTS, ready(MemoryChange.Remove("gate code")).path)
-        assertEquals(MemoryCheck.Refused(MemoryRefusal.SAME), writer.check(MemoryChange.Change("Gate Code = red", "Gate Code = red")))
+        assertEquals(MemoryCheck.Refused(MemoryRefusal.SAME), writer.check(MemoryChange.Change("Gate Code = red", "Gate Code = red", source = MemorySource.OWNER_ASKED)))
     }
 
     // Task 12's review M2: the Memory tab acts at an entry's spot, never by its text or key, so that deleting or editing
@@ -139,7 +173,7 @@ class MemoryWriterTest {
     fun aFactsItemsEntryStaysAnAliasOrAFactAndPrivate() = runTest {
         facts(StoredFact("mom", "contact Mama", FactWord.ALIAS, 5), StoredFact("x", "y", FactWord.FACT, 6))
 
-        assertEquals(MemoryCheck.Refused(MemoryRefusal.STRUCTURED), writer.check(MemoryChange.Change("mom", "just a note")))
+        assertEquals(MemoryCheck.Refused(MemoryRefusal.STRUCTURED), writer.check(MemoryChange.Change("mom", "just a note", source = MemorySource.OWNER_ASKED)))
         writer.apply(ready(MemoryChange.Remove("x")), MemoryAuthor.KESTREL)
 
         val read = FactsFormat.read(store.itemDetail(store.view().items.single().id)!!.approved!!.content) as FactsRead.Used
@@ -167,7 +201,7 @@ class MemoryWriterTest {
         // 65 lines of 1,002 bytes: 65,130 bytes, and one more entry passes 65,536.
         store.save(OwnEdit(null, "memory/owner.md", ("- " + "y".repeat(999) + "\n").repeat(65), null))
 
-        assertEquals(MemoryCheck.Refused(MemoryRefusal.FILE_FULL), writer.check(MemoryChange.Add("z".repeat(999))))
+        assertEquals(MemoryCheck.Refused(MemoryRefusal.FILE_FULL), writer.check(MemoryChange.Add("z".repeat(999), source = MemorySource.OWNER_ASKED)))
     }
 
     // Review: an edited "remember" of a key that a facts item holds stays a change of that fact, which no second definition shadows.
@@ -196,8 +230,8 @@ class MemoryWriterTest {
         val full = "note " + "n".repeat(EntryText.LIMIT - 5)
 
         assertEquals(MemoryCheck.Refused(MemoryRefusal.TOO_LONG), writer.check(MemoryChange.Remember("k", quotes)))
-        assertEquals(MemoryCheck.Refused(MemoryRefusal.TOO_LONG), writer.check(MemoryChange.Change("k", "k = x" + "\"".repeat(990))))
-        val ready = ready(MemoryChange.Add(full))
+        assertEquals(MemoryCheck.Refused(MemoryRefusal.TOO_LONG), writer.check(MemoryChange.Change("k", "k = x" + "\"".repeat(990), source = MemorySource.OWNER_ASKED)))
+        val ready = ready(MemoryChange.Add(full, source = MemorySource.OWNER_ASKED))
         assertEquals("Remember this: '$full'?", MemoryTexts.question(ready))
     }
 
@@ -205,7 +239,7 @@ class MemoryWriterTest {
     @Test
     fun anEditOfAnEntryThatChangedMeanwhileIsRefused() = runTest {
         val first = store.save(OwnEdit(null, "memory/owner.md", "- a = 1\n", null)) as ChangeResult.Done
-        val question = ready(MemoryChange.Change("a", "a = 2"))
+        val question = ready(MemoryChange.Change("a", "a = 2", source = MemorySource.OWNER_ASKED))
         store.save(OwnEdit(first.item, "memory/owner.md", "- a = 3\n", first.revision))
 
         assertEquals(MemoryCheck.Refused(MemoryRefusal.CHANGED), writer.check(question.edited("a = 4")!!))
@@ -217,7 +251,7 @@ class MemoryWriterTest {
     fun theOwnersEditIsHisRevisionAndAPlainFileStaysPlainWhenItPassesTheGate() = runTest {
         val saved = store.save(OwnEdit(null, "memory/travel.md", "- home → Main Street 1\n", null)) as ChangeResult.Done
 
-        assertEquals(MemoryWrite.Done("memory/travel.md"), writer.apply(ready(MemoryChange.Add("I prefer Waze.", file = "travel")), MemoryAuthor.OWNER))
+        assertEquals(MemoryWrite.Done("memory/travel.md"), writer.apply(ready(MemoryChange.Add("I prefer Waze.", file = "travel", source = MemorySource.OWNER_ASKED)), MemoryAuthor.OWNER))
 
         assertEquals(listOf(MemoryEntry.Alias("home", "Main Street 1"), MemoryEntry.Note("I prefer Waze.")), text("memory/travel.md"))
         val revision = store.itemDetail(store.view().items.single().id)!!.approved!!

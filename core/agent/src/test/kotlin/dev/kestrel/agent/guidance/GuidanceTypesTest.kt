@@ -156,7 +156,7 @@ class GuidanceTypesTest {
     fun theMemorysTypesPrintNoWordsOfTheOwners() {
         val entries = listOf(MemoryEntry.Alias("mom", "contact Mama"), MemoryEntry.Fact("gate colour", "blue"), MemoryEntry.Note("I prefer Waze."))
         val file = MemoryFile("memory/owner.md", "r1", "Owner", Applies.Always, private = true, structured = false, entries = entries)
-        val printed = (entries + file + MemoryChange.Add("mom → contact Mama") + MemoryChange.Remember("gate colour", "blue")).joinToString(" ")
+        val printed = (entries + file + MemoryChange.Add("mom → contact Mama", source = MemorySource.MODEL_PROPOSED) + MemoryChange.Remember("gate colour", "blue")).joinToString(" ")
 
         for (word in listOf("mom", "Mama", "gate", "blue", "Waze", "owner.md")) assertFalse(word, word in printed)
         assertEquals(listOf("mom", "gate colour", null), entries.map { it.key })
@@ -187,7 +187,7 @@ class GuidanceTypesTest {
             MemoryChange.Remember("gate code", "green"), MemoryEffect.Replace("gate code = blue", spot), spot.path, "gate code = green",
             "i1", "r1", ByteArray(0),
         )
-        val add = MemoryCheck.Ready(MemoryChange.Add(long), MemoryEffect.Add, "memory/owner.md", long, "i2", "r2", ByteArray(0))
+        val add = MemoryCheck.Ready(MemoryChange.Add(long, source = MemorySource.MODEL_PROPOSED), MemoryEffect.Add, "memory/owner.md", long, "i2", "r2", ByteArray(0))
         val remove = MemoryCheck.Ready(MemoryChange.Remove("x"), MemoryEffect.Remove(spot), spot.path, "x = y", "i1", "r1", ByteArray(0))
 
         assertEquals("Change 'gate code = blue' to 'gate code = green'?", MemoryTexts.question(replace))

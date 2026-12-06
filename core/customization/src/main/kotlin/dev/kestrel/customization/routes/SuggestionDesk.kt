@@ -11,9 +11,10 @@ import dev.kestrel.customization.format.TextFile
 import dev.kestrel.customization.format.TextRead
 import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.customization.store.Decoded
-import dev.kestrel.customization.store.EntryUsage
 import dev.kestrel.customization.store.Fingerprint
 import dev.kestrel.customization.store.Item
+import dev.kestrel.customization.store.LineOrigin
+import dev.kestrel.customization.store.LineSeed
 import dev.kestrel.customization.store.Origin
 import dev.kestrel.customization.store.Privacy
 import dev.kestrel.customization.store.Provenance
@@ -21,7 +22,6 @@ import dev.kestrel.customization.store.RowCodec
 import dev.kestrel.customization.store.StoreWrite
 import dev.kestrel.customization.store.UsageIds
 import dev.kestrel.customization.store.UsageRow
-import dev.kestrel.customization.store.UseRows
 
 /**
  * What "Edit" on a suggestion gives Kestrel's editor (spec 22.8.1): the app's file at [path] ([item] at its approved
@@ -71,7 +71,7 @@ sealed interface SuggestionEditing {
  * oldest going), which no prompt reads; the same route's second proposal is a suggestion in `suggestions`, unless the
  * app's file holds it, it waits already, or the owner rejected it (`rejected-suggestions`). Accept adds its line under
  * "Routes" as Kestrel's own revision by the store's rule of privacy (a new app file private, an existing one as it is),
- * with the line's [EntryUsage]; Reject keeps its fingerprint; Edit takes it for the editor. A suggestion goes after
+ * the line learned with the suggestion's counts (plan 8H); Reject keeps its fingerprint; Edit takes it for the editor. A suggestion goes after
  * [LIFETIME_MILLIS] without an answer. Each call is one transaction of [store].
  */
 class SuggestionDesk(private val store: CustomizationStore) : Learning {
@@ -160,8 +160,9 @@ class SuggestionDesk(private val store: CustomizationStore) : Learning {
         if (current != null && RouteLines.holds(current, suggestion.path)) return SuggestionOutcome.Accepted(path)
         val line = line(suggestion)
         val bytes = RouteLines.withRoute(current, suggestion.packageName, line).encodeToByteArray()
-        val done = write.commit(item, path, bytes, Origin.Kestrel, privacyOf(item))
-        UseRows.putEntry(write.tables, write.newId(), EntryUsage(done.item, UseRows.lineFingerprint(line), Provenance.LEARNED, suggestion.proposals, suggestion.failedRuns))
+        // Plan 8H, decision 4: the accepted line is learned, with the suggestion's counts; the commit makes its one row.
+        val seed = LineSeed(Provenance.LEARNED, suggestion.proposals, suggestion.failedRuns)
+        write.commit(item, path, bytes, Origin.Kestrel, privacyOf(item), LineOrigin.ByLine(Provenance.OWNER, mapOf(line to seed)))
         return SuggestionOutcome.Accepted(path)
     }
 

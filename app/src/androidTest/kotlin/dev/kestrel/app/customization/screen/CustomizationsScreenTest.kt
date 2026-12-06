@@ -42,6 +42,7 @@ import dev.kestrel.customization.routes.SuggestionDesk
 import dev.kestrel.customization.store.ChangeResult
 import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.customization.store.ItemKind
+import dev.kestrel.customization.store.LineOrigin
 import dev.kestrel.customization.store.OwnEdit
 import dev.kestrel.customization.store.Privacy
 import dev.kestrel.customization.store.StagedFile
@@ -237,7 +238,7 @@ class CustomizationsScreenTest {
     // Spec 22.3.7: the Memory tab lists a file's entries with its lock, and adds an entry.
     @Test
     fun theMemoryTabShowsEntriesWithTheLockAndAddsOne() {
-        runBlocking { store.commitKestrel(OwnEdit(null, "memory/owner.md", "- gate = blue\n", null), Privacy.PRIVATE) }
+        runBlocking { store.commitKestrel(OwnEdit(null, "memory/owner.md", "- gate = blue\n", null), Privacy.PRIVATE, LineOrigin.OWNER) }
         show(model())
         compose.onNodeWithText(text(R.string.customizations_tab_memory)).performClick()
 
@@ -254,7 +255,7 @@ class CustomizationsScreenTest {
     // never enter the saved state, which Android writes outside Kestrel's encrypted store; the model holds them.
     @Test
     fun theMemoryTabsTextsNeverEnterTheSavedState() {
-        runBlocking { store.commitKestrel(OwnEdit(null, "memory/owner.md", "- $ENTRY_KEY = $ENTRY_VALUE\n", null), Privacy.PRIVATE) }
+        runBlocking { store.commitKestrel(OwnEdit(null, "memory/owner.md", "- $ENTRY_KEY = $ENTRY_VALUE\n", null), Privacy.PRIVATE, LineOrigin.OWNER) }
         val registry = SaveableStateRegistry(restoredValues = null) { true }
         val model = model()
         show(model, registry)
@@ -363,7 +364,7 @@ class CustomizationsScreenTest {
     fun aSkillsShareNamesThePrivateFileThatItLeftOut() {
         runBlocking {
             store.save(OwnEdit(null, PHOTOS, PHOTOS_TEXT, base = null))
-            store.commitKestrel(OwnEdit(null, MINE, "Mine.\n", base = null), Privacy.PRIVATE)
+            store.commitKestrel(OwnEdit(null, MINE, "Mine.\n", base = null), Privacy.PRIVATE, LineOrigin.OWNER)
         }
         val model = model()
         show(model)

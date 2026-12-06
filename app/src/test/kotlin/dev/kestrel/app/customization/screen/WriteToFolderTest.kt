@@ -4,6 +4,7 @@ import dev.kestrel.agent.guidance.CustomizationContext
 import dev.kestrel.agent.guidance.MemoryAuthor
 import dev.kestrel.agent.guidance.MemoryChange
 import dev.kestrel.agent.guidance.MemoryCheck
+import dev.kestrel.agent.guidance.MemorySource
 import dev.kestrel.agent.memory.Routine
 import dev.kestrel.agent.memory.RoutineStep
 import dev.kestrel.app.conversation.ComposerHandoff
@@ -20,6 +21,7 @@ import dev.kestrel.customization.format.Layout
 import dev.kestrel.customization.memory.MemoryWriter
 import dev.kestrel.customization.routes.SuggestionDesk
 import dev.kestrel.customization.store.CustomizationStore
+import dev.kestrel.customization.store.LineOrigin
 import dev.kestrel.customization.store.OwnEdit
 import dev.kestrel.customization.store.Privacy
 import dev.kestrel.customization.store.publishable
@@ -85,8 +87,8 @@ class WriteToFolderTest {
         MemoryConversion(rows, { 1_000L }, { "c${++ids}" }).run()
         val routine = store.skills.saveRoutine(Routine("Viber late", listOf("tell mila late"), emptyList(), listOf(RoutineStep("back")), 1L))
         val writer = MemoryWriter(store)
-        writer.apply(writer.check(MemoryChange.Add("tea = green", "notes")) as MemoryCheck.Ready, MemoryAuthor.KESTREL)
-        store.kestrelWrites { it.commit(OwnEdit(null, SECRET, "---\ndescription: b\n---\nThe code is 483920.\n", null), Privacy.PRIVATE) }
+        writer.apply(writer.check(MemoryChange.Add("tea = green", "notes", MemorySource.OWNER_ASKED)) as MemoryCheck.Ready, MemoryAuthor.KESTREL)
+        store.kestrelWrites { it.commit(OwnEdit(null, SECRET, "---\ndescription: b\n---\nThe code is 483920.\n", null), Privacy.PRIVATE, LineOrigin.OWNER) }
         model.refresh()
 
         model.writeToFolder.open()

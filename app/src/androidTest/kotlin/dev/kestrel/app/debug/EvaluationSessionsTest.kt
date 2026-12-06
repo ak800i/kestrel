@@ -13,6 +13,7 @@ import dev.kestrel.agent.guidance.MemoryAuthor
 import dev.kestrel.agent.guidance.MemoryChange
 import dev.kestrel.agent.guidance.MemoryCheck
 import dev.kestrel.agent.guidance.MemoryEntry
+import dev.kestrel.agent.guidance.MemorySource
 import dev.kestrel.agent.guidance.MemoryWrite
 import dev.kestrel.agent.testing.FakeApps
 import dev.kestrel.agent.testing.FakeClock
@@ -397,7 +398,7 @@ class EvaluationSessionsTest {
     // The test alias at [KEY] with [value] in [space]'s store, by the memory's writer as Kestrel's own revision (plan 8E).
     private suspend fun remember(space: CustomizationSpace, value: String) {
         val writer = MemoryWriter(space.store)
-        val ready = writer.check(MemoryChange.Add(EntryText.written(MemoryEntry.Alias(KEY, value)))) as MemoryCheck.Ready
+        val ready = writer.check(MemoryChange.Add(EntryText.written(MemoryEntry.Alias(KEY, value)), source = MemorySource.OWNER_ASKED)) as MemoryCheck.Ready
         assertTrue(writer.apply(ready, MemoryAuthor.KESTREL) is MemoryWrite.Done)
     }
 

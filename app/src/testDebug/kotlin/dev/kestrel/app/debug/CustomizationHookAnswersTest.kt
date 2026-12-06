@@ -26,6 +26,7 @@ import dev.kestrel.customization.store.ChangeResult
 import dev.kestrel.customization.store.CustomizationRows
 import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.customization.store.CustomizationTables
+import dev.kestrel.customization.store.LineOrigin
 import dev.kestrel.customization.store.OwnEdit
 import dev.kestrel.customization.store.Privacy
 import dev.kestrel.customization.store.StagedFile
@@ -500,7 +501,7 @@ class CustomizationHookAnswersTest {
             OwnerCanaries.routesPath(token) to "## Routes\n- tap \"canary $token\"\n",
             OwnerCanaries.routinePath(token) to RoutineFormat.write(OwnerCanaries.routine(token)).decodeToString(),
         )
-        for ((path, text) in texts) assertTrue(owner.store.commitKestrel(OwnEdit(null, path, text, null), Privacy.PRIVATE) is ChangeResult.Done)
+        for ((path, text) in texts) assertTrue(owner.store.commitKestrel(OwnEdit(null, path, text, null), Privacy.PRIVATE, LineOrigin.OWNER) is ChangeResult.Done)
     }
 
     // Plan 8E: the conversion's state is counts and fixed words only; the old keys are counted by kind, or named unreadable.

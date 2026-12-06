@@ -197,7 +197,7 @@ class CustomizationStoreTest {
     // outside the store, so its deletion records no ignored version; the store's ignored versions do not grow with it.
     @Test
     fun deletingANeverPublishedPrivateItemOfKestrelsRecordsNothing() = runTest {
-        val made = store.commitKestrel(OwnEdit(null, TRAVEL, "---\ndescription: a\n---\nA\n", null), Privacy.PRIVATE) as ChangeResult.Done
+        val made = store.commitKestrel(OwnEdit(null, TRAVEL, "---\ndescription: a\n---\nA\n", null), Privacy.PRIVATE, LineOrigin.OWNER) as ChangeResult.Done
         assertTrue(store.itemDetail(made.item)!!.approved!!.private)
 
         assertTrue(store.delete(made.item, made.revision))
@@ -214,7 +214,7 @@ class CustomizationStoreTest {
         stage(file(TRAVEL, imported))
         val first = store.approve(ref(TRAVEL)) as ChangeResult.Done
         val private = "---\ndescription: a\n---\nKestrel's.\n"
-        val made = store.commitKestrel(OwnEdit(first.item, TRAVEL, private, first.revision), Privacy.PRIVATE) as ChangeResult.Done
+        val made = store.commitKestrel(OwnEdit(first.item, TRAVEL, private, first.revision), Privacy.PRIVATE, LineOrigin.OWNER) as ChangeResult.Done
 
         assertTrue(store.delete(made.item, made.revision))
 
@@ -481,7 +481,7 @@ class CustomizationStoreTest {
     // Plan 8E: a revision of Kestrel's own is private when its caller says so, however clean its bytes are.
     @Test
     fun aKestrelRevisionIsPrivateWhenItsCallerSaysSo() = runTest {
-        val done = store.commitKestrel(OwnEdit(null, MEMORY, "- gate colour = blue\n", null), Privacy.PRIVATE) as ChangeResult.Done
+        val done = store.commitKestrel(OwnEdit(null, MEMORY, "- gate colour = blue\n", null), Privacy.PRIVATE, LineOrigin.OWNER) as ChangeResult.Done
 
         val revision = store.itemDetail(done.item)!!.approved!!
         assertEquals(Origin.Kestrel, revision.origin)
@@ -521,7 +521,7 @@ class CustomizationStoreTest {
     // Spec 22.5.6 (review): the owner's clean edit of a private item in Kestrel's editor keeps it private.
     @Test
     fun aCleanEditOfAPrivateItemKeepsItPrivate() = runTest {
-        val converted = store.commitKestrel(OwnEdit(null, APP, "## Routes\n- tap \"Chats\"\n", null), Privacy.PRIVATE) as ChangeResult.Done
+        val converted = store.commitKestrel(OwnEdit(null, APP, "## Routes\n- tap \"Chats\"\n", null), Privacy.PRIVATE, LineOrigin.OWNER) as ChangeResult.Done
 
         val edited = store.save(OwnEdit(converted.item, APP, "## Routes\n- tap \"Calls\"\n", converted.revision)) as ChangeResult.Done
 
@@ -532,10 +532,10 @@ class CustomizationStoreTest {
     // Spec 22.5.6 (review): an approved candidate of an import or of the folder never makes a private item public.
     @Test
     fun anApprovedCandidateKeepsAPrivateItemPrivate() = runTest {
-        val converted = store.commitKestrel(OwnEdit(null, APP, "## Routes\n- tap \"Chats\"\n", null), Privacy.PRIVATE) as ChangeResult.Done
+        val converted = store.commitKestrel(OwnEdit(null, APP, "## Routes\n- tap \"Chats\"\n", null), Privacy.PRIVATE, LineOrigin.OWNER) as ChangeResult.Done
         stage(file(APP, "## Routes\n- tap \"Search\"\n"))
         store.folder.apply("folder-1", listOf(FolderFinding.Changed(MEMORY, "- a = b\n".encodeToByteArray())), emptyList())
-        store.commitKestrel(OwnEdit(null, MEMORY, "- a = c\n", null), Privacy.PRIVATE)
+        store.commitKestrel(OwnEdit(null, MEMORY, "- a = c\n", null), Privacy.PRIVATE, LineOrigin.OWNER)
 
         for (pending in store.view().pending) assertTrue(store.approve(store.review(pending.id)!!.ref) is ChangeResult.Done)
 
@@ -546,11 +546,11 @@ class CustomizationStoreTest {
     // Spec 22.5.6 (review): Kestrel's own change of a private item stays private; of a plain one, it follows the write gate.
     @Test
     fun kestrelsChangeInheritsThePrivacyOfTheItem() = runTest {
-        val private = store.commitKestrel(OwnEdit(null, MEMORY, "- a = b\n", null), Privacy.PRIVATE) as ChangeResult.Done
+        val private = store.commitKestrel(OwnEdit(null, MEMORY, "- a = b\n", null), Privacy.PRIVATE, LineOrigin.OWNER) as ChangeResult.Done
         val plain = store.save(OwnEdit(null, TRAVEL, "Use the train.\n", null)) as ChangeResult.Done
 
-        store.commitKestrel(OwnEdit(private.item, MEMORY, "- a = c\n", private.revision), Privacy.INHERIT)
-        store.commitKestrel(OwnEdit(plain.item, TRAVEL, "Use the bus.\n", plain.revision), Privacy.INHERIT)
+        store.commitKestrel(OwnEdit(private.item, MEMORY, "- a = c\n", private.revision), Privacy.INHERIT, LineOrigin.OWNER)
+        store.commitKestrel(OwnEdit(plain.item, TRAVEL, "Use the bus.\n", plain.revision), Privacy.INHERIT, LineOrigin.OWNER)
 
         assertTrue(store.itemDetail(private.item)!!.approved!!.private)
         assertFalse(store.itemDetail(plain.item)!!.approved!!.private)
@@ -559,9 +559,9 @@ class CustomizationStoreTest {
     // Plan 8E: only the explicit publication makes a private item public, and only bytes that pass the gate; never a facts item.
     @Test
     fun onlyThePublicationMakesAPrivateItemPublic() = runTest {
-        val clean = store.commitKestrel(OwnEdit(null, MEMORY, "- a = b\n", null), Privacy.PRIVATE) as ChangeResult.Done
-        val secret = store.commitKestrel(OwnEdit(null, "memory/codes.md", "- card = 4111 1111 1111 1111\n", null), Privacy.PRIVATE) as ChangeResult.Done
-        val facts = store.writing { it.commit(null, FACTS, FactsFormat.write(listOf(StoredFact("a", "b", FactWord.FACT, 0))), Origin.Conversion("facts"), Privacy.PRIVATE) }
+        val clean = store.commitKestrel(OwnEdit(null, MEMORY, "- a = b\n", null), Privacy.PRIVATE, LineOrigin.OWNER) as ChangeResult.Done
+        val secret = store.commitKestrel(OwnEdit(null, "memory/codes.md", "- card = 4111 1111 1111 1111\n", null), Privacy.PRIVATE, LineOrigin.OWNER) as ChangeResult.Done
+        val facts = store.writing { it.commit(null, FACTS, FactsFormat.write(listOf(StoredFact("a", "b", FactWord.FACT, 0))), Origin.Conversion("facts"), Privacy.PRIVATE, LineOrigin.OWNER) }
 
         val published = store.publish(clean.item, clean.revision)
 
@@ -580,7 +580,7 @@ class CustomizationStoreTest {
         val own = store.save(OwnEdit(null, APP, "## Routes\n- tap \"Chats\"\n", null)) as ChangeResult.Done
         assertFalse(store.itemDetail(own.item)!!.approved!!.private)
         val converted = store.writing { write ->
-            write.commit(write.read.item(own.item), APP, "## Routes\n- tap \"Chats\" (version 1.0, en-US)\n".encodeToByteArray(), Origin.Conversion("route-notes"), Privacy.PRIVATE)
+            write.commit(write.read.item(own.item), APP, "## Routes\n- tap \"Chats\" (version 1.0, en-US)\n".encodeToByteArray(), Origin.Conversion("route-notes"), Privacy.PRIVATE, LineOrigin.OWNER)
         }
 
         val undone = store.undo(own.item, converted.revision) as ChangeResult.Done
@@ -601,7 +601,7 @@ class CustomizationStoreTest {
         val created = store.save(OwnEdit(null, TRAVEL, "Use the train.\n", null)) as ChangeResult.Done
 
         assertEquals(ChangeResult.KindChanged, store.save(OwnEdit(created.item, MEMORY, "- a = b\n", created.revision)))
-        assertEquals(ChangeResult.KindChanged, store.commitKestrel(OwnEdit(created.item, MEMORY, "- a = b\n", created.revision), Privacy.PRIVATE))
+        assertEquals(ChangeResult.KindChanged, store.commitKestrel(OwnEdit(created.item, MEMORY, "- a = b\n", created.revision), Privacy.PRIVATE, LineOrigin.OWNER))
 
         assertEquals(listOf(TRAVEL to created.revision), store.view().items.map { it.path to it.approved })
         assertEquals(ItemKind.INSTRUCTIONS, store.itemDetail(created.item)!!.item.kind)
@@ -701,7 +701,7 @@ class CustomizationStoreTest {
         val (renamed, _) = once { counted.save(OwnEdit(changed.item, THIRD, "${text}D\n", changed.revision)) as ChangeResult.Done }
         val (_, undoneAt) = once { counted.undo(renamed.item, renamed.revision) as ChangeResult.Done }
         assertEquals(undoneAt, itemChanged(renamed.item))
-        val (kestrels, _) = once { counted.commitKestrel(OwnEdit(null, MEMORY, "- a = b\n", null), Privacy.PRIVATE) as ChangeResult.Done }
+        val (kestrels, _) = once { counted.commitKestrel(OwnEdit(null, MEMORY, "- a = b\n", null), Privacy.PRIVATE, LineOrigin.OWNER) as ChangeResult.Done }
         val (published, publishedAt) = once { counted.publish(kestrels.item, kestrels.revision) as PublishResult.Done }
         assertEquals(publishedAt to publishedAt, itemChanged(kestrels.item) to revisionMade(published.revision))
         val (_, scannedAt) = once { counted.folder.apply("folder", listOf(FolderFinding.Deleted(all.item, OTHER)), emptyList()) }

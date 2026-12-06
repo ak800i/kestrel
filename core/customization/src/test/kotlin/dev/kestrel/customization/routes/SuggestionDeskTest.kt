@@ -13,6 +13,9 @@ import dev.kestrel.customization.store.Origin
 import dev.kestrel.customization.store.OwnEdit
 import dev.kestrel.customization.store.Privacy
 import dev.kestrel.customization.store.Provenance
+import dev.kestrel.customization.store.RowCodec
+import dev.kestrel.customization.store.UsageIds
+import dev.kestrel.customization.store.UsageRow
 import dev.kestrel.customization.store.UseRows
 import dev.kestrel.customization.testing.MemoryRows
 import kotlinx.coroutines.test.runTest
@@ -103,6 +106,21 @@ class SuggestionDeskTest {
         // A route that the file holds is never proposed again.
         assertEquals(emptyList<Any>(), desk.proposeRoutes(listOf(chats, chats)))
         assertTrue(desk.proposeRoutes(listOf(chats)).isEmpty())
+    }
+
+    // Plan 8H, decision 4 (behaviour 13): the accepted line's row is made by its commit's seed alone, with the suggestion's
+    // proposals and failed runs, and the line has exactly one row.
+    @Test
+    fun anAcceptedRoutesRowKeepsTheSuggestionsCountsAndIsTheLinesOnlyRow() = runTest {
+        val first = RowCodec.RouteProposal(TELEGRAM, "Telegram", chats.path, chats.version, chats.language, now, proposals = 2, failedRuns = 3)
+        rows.write { it.putUsage(UsageRow(UsageIds.ROUTE_PROPOSALS, RowCodec.proposalsPayload(RowCodec.RouteProposals(listOf(first))))) }
+        val id = desk.proposeRoutes(listOf(chats)).single().id
+
+        desk.answer(id, SuggestionAnswer.ACCEPT)
+
+        val usage = store.reading { read -> UseRows.entries(read.tables) }.values.toList()
+        assertEquals(listOf(UseRows.lineFingerprint("- ${chats.path} (version 13.3.1, en-US)")), usage.map { it.line })
+        assertEquals(Triple(Provenance.LEARNED, 3, 3), usage.single().let { Triple(it.provenance, it.proposals, it.failedRuns) })
     }
 
     // Plan 8E (Task 16's gate): a row's label as the model sees it ("A · B") and as 1.1.0 stored the row's element label

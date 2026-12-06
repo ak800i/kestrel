@@ -2,7 +2,9 @@ package dev.kestrel.safety
 
 /**
  * The ten rows of spec 12.3's table, in their order (design D13 of sub-project 5): a later row is more restrictive, so
- * the action's category is the highest that any source suggests. [wire] is the name in the tools' `category` enum.
+ * the action's category is the highest that any source suggests. [wire] is the name in the tools' `category` enum and in
+ * a record's allowance. [REMEMBERING] is no row of the table: no action has it, only the owner's command (plan 8H,
+ * "Changes to the design" 21), so the tools name only [ACTIONS].
  */
 enum class Category(val wire: String) {
     READING("reading"),
@@ -15,9 +17,15 @@ enum class Category(val wire: String) {
     PAYMENTS("payments"),
     CREDENTIALS("credentials"),
     PROTECTED("protected"),
+
+    /** The owner's command asks Kestrel to remember or forget something (spec 22.5.5 and 12.3; plan 8H, decision 21). */
+    REMEMBERING("remembering"),
     ;
 
     companion object {
+        /** The categories that an action has: spec 12.3's ten rows, in their order. */
+        val ACTIONS: List<Category> = entries - REMEMBERING
+
         fun fromWire(name: String): Category? = entries.firstOrNull { it.wire == name }
     }
 }

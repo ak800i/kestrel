@@ -17,6 +17,7 @@ import dev.kestrel.customization.guidance.StoreGuidance
 import dev.kestrel.customization.memory.FactsFormat
 import dev.kestrel.customization.memory.FactsRead
 import dev.kestrel.customization.routes.RouteLines
+import dev.kestrel.customization.store.ChangeResult
 import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.customization.store.ItemKind
 import dev.kestrel.customization.store.Origin
@@ -150,6 +151,31 @@ class MemoryConversionTest {
         assertEquals(1 to 0, converted.counts["merged"] to converted.counts["lines"])
         assertEquals(own, text(app).text)
         assertEquals(5, usages().single().proposals)
+    }
+
+    // Plan 8H, decision 4 (behaviour 12): the app file is one commit whose seeds give each line its row: the added lines
+    // learned and the joined line the owner's, each with its converted notes, and every line has exactly one row.
+    @Test
+    fun theRoutesConversionCommitsOneFileWhoseLinesEachHaveOneRowWithTheirNotes() = runTest {
+        val own = "---\napplyTo: 'app:$telegram'\n---\n## Routes\n- tap \"Chats\"\n"
+        val saved = store.save(OwnEdit(null, app, own, null)) as ChangeResult.Done
+        rows.legacyNotes = mapOf(
+            telegram to listOf(note("tap \"Chats\"", proposals = 2, strikes = 1), note("tap \"Search\"", proposals = 3), note("tap \"Calls\"", proposals = 4, strikes = 2)),
+        )
+
+        conversion.run()
+
+        val detail = text(app)
+        assertEquals(saved.revision, detail.item.previous)
+        val lines = listOf("- tap \"Chats\"", "- tap \"Search\" (version 13.3.1, en-US)", "- tap \"Calls\" (version 13.3.1, en-US)")
+        val byLine = lines.map { line -> usages().filter { it.line == UseRows.lineFingerprint(line) } }
+        assertEquals(listOf(1, 1, 1), byLine.map { it.size })
+        assertEquals(3, usages().size)
+        assertEquals(
+            listOf(Triple(Provenance.OWNER, 2, 1), Triple(Provenance.LEARNED, 3, 0), Triple(Provenance.LEARNED, 4, 2)),
+            byLine.map { Triple(it.single().provenance, it.single().proposals, it.single().failedRuns) },
+        )
+        assertEquals(listOf(listOf(2), listOf(3), listOf(4)), byLine.map { rows -> rows.single().converted.map { it.proposals } })
     }
 
     // Review: an app file whose every route joined the owner's lines still gets the conversion's private revision.

@@ -12,6 +12,7 @@ import dev.kestrel.customization.store.Decoded
 import dev.kestrel.customization.store.Item
 import dev.kestrel.customization.store.ItemKind
 import dev.kestrel.customization.store.ItemState
+import dev.kestrel.customization.store.LineOrigin
 import dev.kestrel.customization.store.Origin
 import dev.kestrel.customization.store.Privacy
 import dev.kestrel.customization.store.deleteItems
@@ -66,11 +67,12 @@ class FactsPublisher(private val store: CustomizationStore) {
     suspend fun write(item: String, approved: String, shown: FactsPlan): FactsWrite = store.writing { write ->
         val planned = FactsRule.of(write.read, item, approved, store.gate)?.takeIf { it.plan == shown } ?: return@writing FactsWrite.Changed
         if (planned.files.isEmpty()) return@writing FactsWrite.Done(emptyList())
-        planned.files.forEach { write.commit(null, it.path, it.bytes, Origin.Kestrel, Privacy.INHERIT) }
+        // Plan 8H: the entries that move from the facts item into files stay the owner's.
+        planned.files.forEach { write.commit(null, it.path, it.bytes, Origin.Kestrel, Privacy.INHERIT, LineOrigin.OWNER) }
         if (planned.remaining.isEmpty()) {
             check(write.deleteItems(mapOf(item to approved), members = null, fingerprints = emptyMap())) { "The facts item was read in this transaction" }
         } else {
-            write.commit(planned.item, planned.item.path, FactsFormat.write(planned.remaining), Origin.Kestrel, Privacy.INHERIT)
+            write.commit(planned.item, planned.item.path, FactsFormat.write(planned.remaining), Origin.Kestrel, Privacy.INHERIT, LineOrigin.OWNER)
         }
         FactsWrite.Done(planned.files.map { it.path })
     }

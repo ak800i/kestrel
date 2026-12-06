@@ -12,7 +12,8 @@ data class DiffLine(val kind: DiffKind, val text: String) {
 }
 
 /**
- * A candidate's line diff against its base (spec 22.3.4; B77): Myers' diff of java-diff-utils over the two texts' lines,
+ * A candidate's line diff against its base (spec 22.3.4; B77), and the lines that a new revision pairs with its old ones
+ * ([pairs]; plan 8H): Myers' diff of java-diff-utils over the two texts' lines,
  * with CRLF and LF alike, every line of the candidate in order, a removed line before the line that replaces it. A new
  * file has no base, so all its lines are added.
  */
@@ -32,6 +33,16 @@ object LineDiff {
         while (at < old.size) out += DiffLine(DiffKind.SAME, old[at++])
         return out
     }
+
+    /**
+     * The lines that Myers' diff of [old] and [new] pairs inside each changed block (spec 22.8.3; B77; plan 8H, "Changes to
+     * the design" 5): by position, as many as both sides of the block have, each new line's index by its old line's. A
+     * line that only one side has, inserted or deleted, pairs with none.
+     */
+    fun pairs(old: List<String>, new: List<String>): Map<Int, Int> =
+        DiffUtils.diff(old, new).deltas.filter { it.type == DeltaType.CHANGE }.flatMap { delta ->
+            (0 until minOf(delta.source.size(), delta.target.size())).map { delta.source.position + it to delta.target.position + it }
+        }.toMap()
 
     // The file's lines by the one line rule ([Normalizer.lines]), without the empty line after a final line break.
     private fun lines(text: String): List<String> =

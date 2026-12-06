@@ -145,6 +145,28 @@ class GoalRequestsTest {
         assertEquals(emptyList<String>(), older.loaded)
     }
 
+    // Plan 8H, decision 14 (behaviour 16): a command's words are its request and the owner's answers and steering in every
+    // round of its goal, never an earlier command's, and no "continue".
+    @Test
+    fun everyRoundOfAGoalGetsItsCommandsWordsAndNoneOfAnEarlierCommand() {
+        val opened = CommandRecord(2, 0, InputChannel.TEXT, "Archive my newsletters")
+        val goal = opened.copy(
+            lines = listOf(
+                RecordLine(LineKind.KESTREL_ASKED, "Which ones?"),
+                RecordLine(LineKind.OWNER_ANSWERED, "the old ones", InputChannel.TEXT),
+                RecordLine(LineKind.OWNER_STEERED, "only the ones from 2025", InputChannel.TEXT),
+                RecordLine(LineKind.OWNER_CONTINUED, "continue", InputChannel.VOICE),
+                RecordLine(LineKind.OWNER_STEERED, "and the ones from Mila", InputChannel.VOICE),
+            ),
+        )
+
+        val first = GoalRequests.request(plan(opened, listOf(earlier)), "task-2-0a1b2c3d", emptySet(), ContextBlock.BUDGET, Quoting.OFF)
+        val later = GoalRequests.request(plan(goal, listOf(earlier), resume = ResumeCause.INTERRUPTION), "task-3-0a1b2c3d", emptySet(), ContextBlock.BUDGET, Quoting.OFF)
+
+        assertEquals(listOf("Archive my newsletters"), first.commandWords)
+        assertEquals(listOf("Archive my newsletters", "the old ones", "only the ones from 2025", "and the ones from Mila"), later.commandWords)
+    }
+
     @Test
     fun aContinuedConversationsBlockSaysSoWithTheCurrentTestMode() {
         val second = CommandRecord(2, 0, InputChannel.TEXT, "And to Marko")

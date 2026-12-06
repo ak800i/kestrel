@@ -7,6 +7,7 @@ import dev.kestrel.customization.format.Layout
 import dev.kestrel.customization.format.Limits
 import dev.kestrel.customization.store.ChangeResult
 import dev.kestrel.customization.store.CustomizationStore
+import dev.kestrel.customization.store.LineOrigin
 import dev.kestrel.customization.store.Origin
 import dev.kestrel.customization.store.OwnEdit
 import dev.kestrel.customization.store.Privacy
@@ -27,7 +28,7 @@ class FactsPublisherTest {
     // A private facts item at [path], as the conversion makes one, with [entries] as facts in their order.
     private suspend fun facts(vararg entries: Pair<String, String>, path: String = Layout.CONVERTED_FACTS): ChangeResult.Done = store.writing { write ->
         val stored = entries.mapIndexed { index, (key, value) -> StoredFact(key, value, FactWord.FACT, index.toLong()) }
-        write.commit(null, path, FactsFormat.write(stored), Origin.Conversion("facts"), Privacy.PRIVATE)
+        write.commit(null, path, FactsFormat.write(stored), Origin.Conversion("facts"), Privacy.PRIVATE, LineOrigin.OWNER)
     }
 
     private suspend fun file(path: String, text: String) = store.save(OwnEdit(null, path, text, null)) as ChangeResult.Done

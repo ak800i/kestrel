@@ -6,6 +6,7 @@ import dev.kestrel.agent.guidance.MemoryCheck
 import dev.kestrel.agent.guidance.MemoryEffect
 import dev.kestrel.agent.guidance.MemoryEntry
 import dev.kestrel.agent.guidance.MemoryRefusal
+import dev.kestrel.agent.guidance.MemorySource
 import dev.kestrel.agent.guidance.MemorySpot
 import dev.kestrel.agent.guidance.MemoryWrite
 import dev.kestrel.agent.guidance.MemoryWrites
@@ -19,8 +20,11 @@ import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.customization.store.Decoded
 import dev.kestrel.customization.store.Item
 import dev.kestrel.customization.store.ItemState
+import dev.kestrel.customization.store.LineOrigin
+import dev.kestrel.customization.store.LineSeed
 import dev.kestrel.customization.store.Origin
 import dev.kestrel.customization.store.Privacy
+import dev.kestrel.customization.store.Provenance
 
 /**
  * The owner's memory as Kestrel changes it (spec 22.5.5; D44; plan 8E), for the `memory` tool, Kestrel's own "remember"
@@ -30,7 +34,8 @@ import dev.kestrel.customization.store.Privacy
  * memory file (no placeholder; the redactor changes nothing in it or its decoded values), and the file stays within 64 KB.
  * [apply] commits that content only while the item is still what the check read (a compare and set), as Kestrel's own
  * revision or the owner's edit, by the store's one rule of privacy: a new memory file that Kestrel makes is private, and
- * any other revision inherits its item's privacy ([Privacy.INHERIT]). The model's and Kestrel's own words find an entry
+ * any other revision inherits its item's privacy ([Privacy.INHERIT]); its line is learned only when the model proposed it
+ * without the owner asking ([MemorySource.MODEL_PROPOSED]; plan 8H). The model's and Kestrel's own words find an entry
  * ([locate]) by its line or its key, first in the store's order, the `facts` items first, whose entries stay aliases or
  * facts; the owner's own edit ([MemoryChange.Edited]) and the Memory tab's deletion ([MemoryChange.Deleted]) act at their
  * spot, while its item's revision holds.
@@ -46,8 +51,23 @@ class MemoryWriter(private val store: CustomizationStore, private val gate: Writ
         // store's one rule, so that the owner's memory never becomes a plain file without his explicit publication.
         val privacy = if (item == null && author == MemoryAuthor.KESTREL) Privacy.PRIVATE else Privacy.INHERIT
         val origin = if (author == MemoryAuthor.KESTREL) Origin.Kestrel else Origin.OwnerEditor
-        write.commit(item, ready.path, ready.bytes, origin, privacy)
+        write.commit(item, ready.path, ready.bytes, origin, privacy, lines(ready))
         MemoryWrite.Done(ready.path)
+    }
+
+    // Plan 8H, "Changes to the design" 4 and 21: the written line is the owner's, unless the model proposed it without his
+    // asking, when the new line is learned; the owner's own words, his edits and every removal are his.
+    private fun lines(ready: MemoryCheck.Ready): LineOrigin = when (val change = ready.change) {
+        is MemoryChange.Add -> by(change.source, ready)
+        is MemoryChange.Change -> by(change.source, ready)
+        is MemoryChange.Remember, is MemoryChange.Remove, is MemoryChange.Edited, is MemoryChange.Deleted -> LineOrigin.OWNER
+    }
+
+    // The new line of [ready] ([MemoryCheck.Ready.shown] is the new entry's written form), learned when the model proposed
+    // it, in the canonical form that `ItemLines` reads.
+    private fun by(source: MemorySource, ready: MemoryCheck.Ready): LineOrigin = when (source) {
+        MemorySource.OWNER_ASKED -> LineOrigin.OWNER
+        MemorySource.MODEL_PROPOSED -> LineOrigin.ByLine(Provenance.OWNER, mapOf(EntryText.lineOf(ready.shown) to LineSeed(Provenance.LEARNED)))
     }
 
     // An entry of an active item's approved revision, as [MemoryFiles] read it: its item, that revision (the file's text or

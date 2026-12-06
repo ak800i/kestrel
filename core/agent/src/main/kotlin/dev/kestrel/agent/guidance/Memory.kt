@@ -107,9 +107,9 @@ object MemoryKeys {
  * toString prints only lengths.
  */
 sealed interface MemoryChange {
-    /** The model's `add`: [entry], one line as a memory file holds it, into the memory file named [file]. */
-    data class Add(val entry: String, val file: String = OWNER_FILE) : MemoryChange {
-        override fun toString(): String = "Add(entry=${entry.length}, file=${file.length})"
+    /** The model's `add`: [entry], one line as a memory file holds it, into the memory file named [file], asked for by [source]. */
+    data class Add(val entry: String, val file: String = OWNER_FILE, val source: MemorySource) : MemoryChange {
+        override fun toString(): String = "Add(entry=${entry.length}, file=${file.length}, source=$source)"
     }
 
     /** Kestrel's own "remember that [key] is [value]" (section 11.1): a fact, which the writer writes in its JSON string form when it needs one. */
@@ -117,9 +117,12 @@ sealed interface MemoryChange {
         override fun toString(): String = "Remember(key=${key.length}, value=${value.length})"
     }
 
-    /** The model's `change`: the entry [entry] (its line, or an alias's or fact's key), first in the store's order, becomes [replacement], one line. */
-    data class Change(val entry: String, val replacement: String) : MemoryChange {
-        override fun toString(): String = "Change(entry=${entry.length}, replacement=${replacement.length})"
+    /**
+     * The model's `change`: the entry [entry] (its line, or an alias's or fact's key), first in the store's order, becomes
+     * [replacement], one line, asked for by [source].
+     */
+    data class Change(val entry: String, val replacement: String, val source: MemorySource) : MemoryChange {
+        override fun toString(): String = "Change(entry=${entry.length}, replacement=${replacement.length}, source=$source)"
     }
 
     /** The model's `remove` and Kestrel's own "forget": the entry [entry] (its line, or an alias's or fact's key), first in the store's order. */
@@ -152,6 +155,17 @@ sealed interface MemoryChange {
         /** A memory file's name as `add` takes it: lower-case letters, digits and hyphens, as a path segment never holds more. */
         val FILE_NAME = Regex("[a-z0-9][a-z0-9-]{0,63}")
     }
+}
+
+/**
+ * Who asked for the `memory` tool's `add` or `change` (spec 22.5.5 and 22.8.3; plan 8H, "Changes to the design" 21): the
+ * owner's command, when the run's allowance holds [dev.kestrel.safety.Category.REMEMBERING] at that step
+ * ([OWNER_ASKED], whose line is the owner's), or the model on its own ([MODEL_PROPOSED], whose line is learned). The run
+ * sets it from its own record, never from the model's arguments. [wire] is its fixed word.
+ */
+enum class MemorySource(val wire: String) {
+    OWNER_ASKED("owner-asked"),
+    MODEL_PROPOSED("model-proposed"),
 }
 
 /**

@@ -4,6 +4,7 @@ import dev.kestrel.agent.guidance.CustomizationContext
 import dev.kestrel.customization.format.Layout
 import dev.kestrel.customization.store.ChangeResult
 import dev.kestrel.customization.store.CustomizationStore
+import dev.kestrel.customization.store.LineOrigin
 import dev.kestrel.customization.store.OwnEdit
 import dev.kestrel.customization.store.Privacy
 import dev.kestrel.customization.store.WriteState
@@ -272,8 +273,8 @@ class FolderSyncTest {
         folder.put(A, own)
         sync.sync()
         val fromFolder = store.approve(store.review(store.view().pending.single().id)!!.ref) as ChangeResult.Done
-        val other = store.commitKestrel(OwnEdit(fromFolder.item, A, onDemand("a", "Kestrel's."), fromFolder.revision), Privacy.PRIVATE) as ChangeResult.Done
-        val same = store.commitKestrel(OwnEdit(fromFolder.item, A, own, other.revision), Privacy.PRIVATE) as ChangeResult.Done
+        val other = store.commitKestrel(OwnEdit(fromFolder.item, A, onDemand("a", "Kestrel's."), fromFolder.revision), Privacy.PRIVATE, LineOrigin.OWNER) as ChangeResult.Done
+        val same = store.commitKestrel(OwnEdit(fromFolder.item, A, own, other.revision), Privacy.PRIVATE, LineOrigin.OWNER) as ChangeResult.Done
         store.commandEnded(store.pin())
         assertEquals(null, store.itemOfRevision(fromFolder.revision))
 
@@ -290,7 +291,7 @@ class FolderSyncTest {
     @Test
     fun aPrivateItemsBytesThatAScanReadInTheFolderStayIgnoredAfterARename() = runTest {
         val text = onDemand("a", "Private.")
-        val made = store.commitKestrel(OwnEdit(null, A, text, null), Privacy.PRIVATE) as ChangeResult.Done
+        val made = store.commitKestrel(OwnEdit(null, A, text, null), Privacy.PRIVATE, LineOrigin.OWNER) as ChangeResult.Done
         folder.put(A, text)
         sync.sync()
         assertEquals(emptyList<String>(), store.view().pending.map { it.path })
@@ -310,7 +311,7 @@ class FolderSyncTest {
         val a = item(A, text)
         sync.sync()
         assertEquals(text, folder.text(A))
-        val made = store.commitKestrel(OwnEdit(a.item, A, onDemand("a", "Private."), a.revision), Privacy.PRIVATE) as ChangeResult.Done
+        val made = store.commitKestrel(OwnEdit(a.item, A, onDemand("a", "Private."), a.revision), Privacy.PRIVATE, LineOrigin.OWNER) as ChangeResult.Done
 
         assertTrue(store.delete(made.item, made.revision))
         folder.metadata = false

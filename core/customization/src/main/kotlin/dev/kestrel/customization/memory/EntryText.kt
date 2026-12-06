@@ -54,7 +54,10 @@ object EntryText {
     }
 
     /** [entry] as a memory file's line: `- ` and its written form. */
-    fun line(entry: MemoryEntry): String = "- " + written(entry)
+    fun line(entry: MemoryEntry): String = lineOf(written(entry))
+
+    /** An entry's [written] form as a memory file's line, as [line] writes it. */
+    fun lineOf(written: String): String = "- $written"
 
     /** Whether [part] must be written as a JSON string (spec 22.3.5). */
     fun needsQuoting(part: String): Boolean = part.isEmpty() || part != part.trim() || MARKS.any { it in part }

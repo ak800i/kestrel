@@ -176,16 +176,17 @@ class CustomizationStore(
      * The owner's edit in Kestrel's editor (spec 22.3.4): Kestrel's own revision, approved at once, if its base still holds.
      * A new path is a rename, and the item leaves its old path by the rule of every item that leaves one ([Decoded.leave]).
      * Its [privacy] is the draft's: [Privacy.PRIVATE] for a draft that a suggestion made from the owner's route notes, as
-     * its Accept would make it (Task 12's review I2 of plan 8E), else [Privacy.INHERIT].
+     * its Accept would make it (Task 12's review I2 of plan 8E), else [Privacy.INHERIT]. Every line of it is the owner's (plan 8H).
      */
     suspend fun save(edit: OwnEdit, privacy: Privacy = Privacy.INHERIT): ChangeResult =
-        rows.write { tables -> edit(transaction(tables), edit, Origin.OwnerEditor, privacy) }
+        rows.write { tables -> edit(transaction(tables), edit, Origin.OwnerEditor, privacy, LineOrigin.OWNER) }
 
     /**
      * Kestrel's own revision of [edit] (spec 22.3.4), approved at once if its base still holds, by [privacy]: every
-     * revision of the owner's memory that Kestrel makes (plan 8E). One [kestrelWrites] transaction.
+     * revision of the owner's memory that Kestrel makes (plan 8E), with the provenance per line of [lines] (plan 8H). One
+     * [kestrelWrites] transaction.
      */
-    suspend fun commitKestrel(edit: OwnEdit, privacy: Privacy): ChangeResult = kestrelWrites { it.commit(edit, privacy) }
+    suspend fun commitKestrel(edit: OwnEdit, privacy: Privacy, lines: LineOrigin): ChangeResult = kestrelWrites { it.commit(edit, privacy, lines) }
 
     /**
      * One write transaction of Kestrel's own revisions (plan 8E): [block] reads the memory and the active items' paths as
@@ -209,8 +210,8 @@ class CustomizationStore(
         /** [routines] with their items, which a routine's save gives a new revision (plan 8F, fix 93). */
         internal fun routineItems(): List<Pair<Item, Routine>> = SkillOperations.routines(write.read)
 
-        /** Kestrel's own revision of [edit], approved at once if its base still holds, by [privacy]. */
-        fun commit(edit: OwnEdit, privacy: Privacy): ChangeResult = edit(write, edit, Origin.Kestrel, privacy)
+        /** Kestrel's own revision of [edit], approved at once if its base still holds, by [privacy], with [lines]' provenance. */
+        fun commit(edit: OwnEdit, privacy: Privacy, lines: LineOrigin): ChangeResult = edit(write, edit, Origin.Kestrel, privacy, lines)
 
         override fun toString(): String = "KestrelWrites"
     }
@@ -312,7 +313,8 @@ class CustomizationStore(
      * The command of [pin] ended (spec 22.3.1 and 22.5.2): its pin leaves the open pins, and the store keeps each item's
      * approved and previous revisions and every revision that another open pin names; a deleted item goes with its
      * revisions once no open pin names one of them. The store keeps this rule itself, whatever runs at the same time
-     * (review minor 6). A deleted item's usage row goes with it. Returns how many items and revisions went.
+     * (review minor 6). A deleted item's usage rows go with it: its deletion dropped them, and a use that a command
+     * recorded after it by a pinned revision goes now (plan 8H). Returns how many items and revisions went.
      */
     suspend fun commandEnded(pin: GuidancePin): Int = rows.write { tables ->
         require(pin.context == context) { "A pin is released in its own context" }
@@ -371,7 +373,8 @@ class CustomizationStore(
         val path = item?.path ?: candidate.path
         admits(read, item, path, candidate.bytes)?.let { return it }
         write.tables.deleteCandidate(candidate.id)
-        return write.commit(item, path, candidate.bytes, candidate.origin, Privacy.INHERIT, candidate.fingerprint)
+        // The owner's approval makes the candidate's lines his (plan 8H, "Changes to the design" 4).
+        return write.commit(item, path, candidate.bytes, candidate.origin, Privacy.INHERIT, LineOrigin.OWNER, candidate.fingerprint)
     }
 
     // The candidate of [ref] while it is still what the screen showed: its id, the path that it was staged at, and its
@@ -389,9 +392,10 @@ class CustomizationStore(
         else -> null
     }
 
-    // An edit approved at once (spec 22.3.4), the owner's in Kestrel's editor or Kestrel's own, from [origin] by [privacy]:
-    // at an item's path, while its base still holds, by the rules of every change of what is approved ([admits]).
-    private fun edit(write: StoreWrite, edit: OwnEdit, origin: Origin, privacy: Privacy): ChangeResult {
+    // An edit approved at once (spec 22.3.4), the owner's in Kestrel's editor or Kestrel's own, from [origin] by [privacy]
+    // with [lines]' provenance: at an item's path, while its base still holds, by the rules of every change of what is
+    // approved ([admits]).
+    private fun edit(write: StoreWrite, edit: OwnEdit, origin: Origin, privacy: Privacy, lines: LineOrigin): ChangeResult {
         if (Layout.check(edit.path) !is PathCheck.Item) return ChangeResult.BadPath
         val read = write.read
         val item = when (edit.item) {
@@ -401,7 +405,7 @@ class CustomizationStore(
         if (item?.approved != edit.base) return ChangeResult.Changed
         val bytes = edit.text.encodeToByteArray()
         admits(read, item, edit.path, bytes)?.let { return it }
-        return write.commit(item, edit.path, bytes, origin, privacy)
+        return write.commit(item, edit.path, bytes, origin, privacy, lines)
     }
 
     // One write transaction over [tables]: its one [Decoded], at the one time that the store's clock gives it (plan 8E),

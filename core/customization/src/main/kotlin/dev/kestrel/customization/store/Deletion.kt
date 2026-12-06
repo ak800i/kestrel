@@ -7,8 +7,9 @@ package dev.kestrel.customization.store
  * deletion's scope must hold now (a skill folder's), so that a file approved into it or deleted from it since the screen
  * read it refuses the deletion; [fingerprints] gives, per item, the folder's bytes to keep as ignored versions of its
  * path. It deletes nothing unless every item is still active at its shown revision and the scope holds exactly them. Each
- * item then leaves its path by the store's one rule ([Decoded.leave]), its pending candidates go, and it is marked
- * deleted; its revisions stay until the command that may have pinned them ends.
+ * item then leaves its path by the store's one rule ([Decoded.leave]), its pending candidates go, its usage rows of both
+ * kinds go ([UseRows.dropItem]; plan 8H), and it is marked deleted; its revisions stay until the command that may have
+ * pinned them ends.
  */
 internal fun StoreWrite.deleteItems(shown: Map<String, String?>, members: Set<String>?, fingerprints: Map<String, Set<String>>): Boolean {
     if (shown.isEmpty() || (members != null && members != shown.keys)) return false
@@ -17,6 +18,7 @@ internal fun StoreWrite.deleteItems(shown: Map<String, String?>, members: Set<St
     for (item in items) {
         read.leave(item, candidates, fingerprints[item.id].orEmpty())
         candidates.filter { it.item == item.id }.forEach { tables.deleteCandidate(it.id) }
+        UseRows.dropItem(tables, item.id)
         tables.putItem(read.itemRow(read.item(item.id) ?: item, state = ItemState.DELETED, changed = read.now))
     }
     return true

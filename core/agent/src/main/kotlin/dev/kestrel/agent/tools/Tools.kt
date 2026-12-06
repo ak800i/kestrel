@@ -113,7 +113,7 @@ object Tools {
     private val category = "category" to string(
         "The kind of this action: reading, typing the owner's request, ordinary settings, typing text from the screen, sending, " +
             "calls, deleting, payments, credentials or protected settings. Kestrel's code checks it.",
-        Category.entries.map { it.wire },
+        Category.ACTIONS.map { it.wire },
     )
     private val direction = "direction" to string("Which way to move the content's view: up, down, left or right.", DIRECTIONS)
 

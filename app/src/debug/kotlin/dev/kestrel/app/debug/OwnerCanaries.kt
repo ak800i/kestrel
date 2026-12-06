@@ -12,6 +12,7 @@ import dev.kestrel.customization.format.RoutineFormat
 import dev.kestrel.customization.memory.EntryText
 import dev.kestrel.customization.store.ChangeResult
 import dev.kestrel.customization.store.CustomizationStore
+import dev.kestrel.customization.store.LineOrigin
 import dev.kestrel.customization.store.OwnEdit
 import dev.kestrel.customization.store.Privacy
 import dev.kestrel.privacy.settings.SettingsTables
@@ -271,7 +272,7 @@ internal object OwnerCanaries {
     // Kestrel's own private revision of a canary's new item in the set's transaction; any other result fails the set, and
     // its transaction writes nothing.
     private fun commit(writes: CustomizationStore.KestrelWrites, path: String, text: String) {
-        val result = writes.commit(OwnEdit(null, path, text, null), Privacy.PRIVATE)
+        val result = writes.commit(OwnEdit(null, path, text, null), Privacy.PRIVATE, LineOrigin.OWNER)
         check(result is ChangeResult.Done) { "A canary's item was not written: ${result::class.simpleName}" }
     }
 

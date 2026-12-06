@@ -57,7 +57,8 @@ class RoundPlan(
  * steering's allowance, because a new run starts a new `TaskSafety`. The block never holds the goal's own record. A
  * steering message that resumes the goal reaches the run through its inbox instead. The block is quoted with the
  * round's [Quoting], the one that its run quotes its own data with (design D13 of sub-project 6), and the request
- * carries the untrusted texts that the block holds, for the evaluation's record (spec 16.5).
+ * carries the untrusted texts that the block holds, for the evaluation's record (spec 16.5). Every round carries the
+ * command's own words ([commandWords]; plan 8H, "Changes to the design" 14).
  */
 object GoalRequests {
     fun request(plan: RoundPlan, taskId: String, knownNames: Set<String>, budget: Int, quoting: Quoting): TaskRequest {
@@ -78,6 +79,7 @@ object GoalRequests {
                 limits = plan.limits,
                 conversationQuoted = blockQuoted,
                 skill = plan.record.skill,
+                commandWords = commandWords(plan.record),
             )
         return TaskRequest(
             id = taskId,
@@ -91,6 +93,7 @@ object GoalRequests {
             limits = plan.limits,
             conversationQuoted = blockQuoted,
             skill = plan.record.skill,
+            commandWords = commandWords(plan.record),
         )
     }
 
@@ -98,6 +101,9 @@ object GoalRequests {
     fun ownerWords(records: List<CommandRecord>): List<String> = records.flatMap { record ->
         listOf(record.request) + record.lines.filter { it.kind in WORDS }.map { it.text }
     }
+
+    /** The owner's words of the command of [record]: its request, and his answers and steering in every round of its goal. */
+    fun commandWords(record: CommandRecord): List<String> = ownerWords(listOf(record))
 
     /** The goal's steering that its earlier rounds took, oldest first: its record's steering but the last [waiting]. */
     fun steered(record: CommandRecord, waiting: Int): List<Steer> =

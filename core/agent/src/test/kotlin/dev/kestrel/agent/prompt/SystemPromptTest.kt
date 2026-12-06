@@ -20,7 +20,7 @@ class SystemPromptTest {
 
     @Test
     fun thePromptNamesEveryCategoryAndHoldsNothingThatChangesPerTask() {
-        Category.entries.forEach { assertTrue(it.wire, SystemPrompt.TEXT.contains(it.wire)) }
+        Category.ACTIONS.forEach { assertTrue(it.wire, SystemPrompt.TEXT.contains(it.wire)) }
         assertFalse(Regex("""\d{1,2}:\d{2}|20\d\d""").containsMatchIn(SystemPrompt.TEXT))
         // Plan 8C's section on the owner's instructions took the prompt past 7,500 characters, and plan 8F's skills past 8,500.
         assertTrue(SystemPrompt.TEXT.length in 3_500..9_000)

@@ -10,6 +10,7 @@ import dev.kestrel.agent.guidance.MemoryChange
 import dev.kestrel.agent.guidance.MemoryCheck
 import dev.kestrel.agent.guidance.MemoryEntry
 import dev.kestrel.agent.guidance.MemoryKeys
+import dev.kestrel.agent.guidance.MemorySource
 import dev.kestrel.agent.guidance.MemoryWrite
 import dev.kestrel.agent.port.DataResult
 import dev.kestrel.agent.port.MediaKinds
@@ -269,7 +270,7 @@ internal class AgentTaskHooks(private val graph: AppGraph, private val context: 
             extras.getBoolean(EXTRA_ADD, false) -> {
                 val value = extras.getString(EXTRA_TEXT)?.trim()?.takeIf { it.isNotEmpty() } ?: throw HookError("add --es text <value>")
                 val alias = EntryText.written(MemoryEntry.Alias(key, value))
-                when (val check = writer.check(MemoryChange.Add(alias))) {
+                when (val check = writer.check(MemoryChange.Add(alias, source = MemorySource.OWNER_ASKED))) {
                     is MemoryCheck.Refused -> throw HookError("the alias was refused: ${check.reason.wire}")
                     is MemoryCheck.Ready -> if (writer.apply(check, MemoryAuthor.KESTREL) !is MemoryWrite.Done) throw HookError("the memory changed meanwhile")
                 }

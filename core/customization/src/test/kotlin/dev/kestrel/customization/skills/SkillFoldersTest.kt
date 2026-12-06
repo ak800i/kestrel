@@ -14,6 +14,7 @@ import dev.kestrel.customization.review.Notice
 import dev.kestrel.customization.store.ChangeResult
 import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.customization.store.ItemKind
+import dev.kestrel.customization.store.LineOrigin
 import dev.kestrel.customization.store.OwnEdit
 import dev.kestrel.customization.store.Privacy
 import dev.kestrel.customization.testing.MemoryRows
@@ -46,7 +47,7 @@ class SkillFoldersTest {
         save("skills/photos/notes.txt", "Notes.\n")
         save("skills/photos/assets/a.png", "PNG\u0000")
         save("skills/photos/scripts/run.sh", "echo hi\n")
-        store.commitKestrel(OwnEdit(null, "skills/photos/references/mine.md", "Mine.\n", null), Privacy.PRIVATE)
+        store.commitKestrel(OwnEdit(null, "skills/photos/references/mine.md", "Mine.\n", null), Privacy.PRIVATE, LineOrigin.OWNER)
         save("skills/photos/routine.json", RoutineFormat.write(VIBER).decodeToString())
         save("skills/broken/SKILL.md", skill("other-name", "Never read.\n"))
         save("skills/viber-late/routine.json", RoutineFormat.write(VIBER.copy(name = "Viber late two")).decodeToString())

@@ -17,9 +17,10 @@ import dev.kestrel.customization.store.ConvertedNote
 import dev.kestrel.customization.store.CustomizationRows
 import dev.kestrel.customization.store.CustomizationTables
 import dev.kestrel.customization.store.Decoded
-import dev.kestrel.customization.store.EntryUsage
 import dev.kestrel.customization.store.Ids
 import dev.kestrel.customization.store.Item
+import dev.kestrel.customization.store.LineOrigin
+import dev.kestrel.customization.store.LineSeed
 import dev.kestrel.customization.store.Origin
 import dev.kestrel.customization.store.Privacy
 import dev.kestrel.customization.store.Provenance
@@ -27,7 +28,6 @@ import dev.kestrel.customization.store.RowCodec
 import dev.kestrel.customization.store.StoreWrite
 import dev.kestrel.customization.store.UsageIds
 import dev.kestrel.customization.store.UsageRow
-import dev.kestrel.customization.store.UseRows
 import kotlin.coroutines.cancellation.CancellationException
 
 /**
@@ -99,7 +99,8 @@ class MemoryConversion(
         if (facts.isNotEmpty()) {
             val write = StoreWrite(Decoded(tables, clock()), newId, gate)
             val stored = facts.map { StoredFact(it.key, it.value, if (it.kind == LegacyFactKind.ALIAS) FactWord.ALIAS else FactWord.FACT, it.created) }
-            write.commit(null, free(write), FactsFormat.write(stored), Origin.Conversion(ConversionDomain.FACTS.wire), Privacy.PRIVATE)
+            // Plan 8H: 1.1.0's facts and aliases are the owner's own.
+            write.commit(null, free(write), FactsFormat.write(stored), Origin.Conversion(ConversionDomain.FACTS.wire), Privacy.PRIVATE, LineOrigin.OWNER)
         }
         legacy.deleteFacts()
         return converted(
@@ -145,26 +146,25 @@ class MemoryConversion(
                 continue
             }
             var next = text
-            val added = mutableListOf<Pair<String, List<LegacyRouteNote>>>()
-            val joined = mutableListOf<Pair<String, List<LegacyRouteNote>>>()
+            // Plan 8H, decision 4: each line takes its notes whole as its seed, an added line learned and a joined line the
+            // owner's (or the row that it has already), so that the commit gives every line one row.
+            val seeds = mutableMapOf<String, LineSeed>()
             for ((route, group) in groups) {
                 val existing = next?.let { RouteLines.lineOf(it, route) }
                 if (existing != null) {
-                    joined += existing to group
+                    seeds[existing] = seed(Provenance.OWNER, group)
+                    merged++
                     continue
                 }
                 val newest = group.maxBy { it.created }
                 val line = RouteLines.line(route, newest.version, newest.language)
                 next = RouteLines.withRoute(next, packageName, line)
-                added += line to group
+                seeds[line] = seed(Provenance.LEARNED, group)
+                lines++
             }
             // Spec 22.5.6: the file holds the owner's memory now, so it is private, also when every route joined a line of his.
             val origin = Origin.Conversion(ConversionDomain.ROUTE_NOTES.wire)
-            val done = write.commit(item, path, requireNotNull(next).encodeToByteArray(), origin, Privacy.PRIVATE)
-            added.forEach { (line, group) -> keep(write, done.item, line, Provenance.LEARNED, group) }
-            joined.forEach { (line, group) -> keep(write, done.item, line, Provenance.OWNER, group) }
-            lines += added.size
-            merged += joined.size
+            write.commit(item, path, requireNotNull(next).encodeToByteArray(), origin, Privacy.PRIVATE, LineOrigin.ByLine(Provenance.OWNER, seeds))
             apps++
         }
         if (waiting.isNotEmpty()) {
@@ -203,7 +203,8 @@ class MemoryConversion(
         for (routine in routines) {
             val slug = SkillNames.slug(routine.name, taken)
             taken += slug
-            write.commit(null, Layout.routinePath(slug), RoutineFormat.write(routine), origin, Privacy.PRIVATE)
+            // Plan 8H: 1.1.0's routines were saved by the owner's "save that as", so they are his.
+            write.commit(null, Layout.routinePath(slug), RoutineFormat.write(routine), origin, Privacy.PRIVATE, LineOrigin.OWNER)
         }
         if (signatures.isNotEmpty()) {
             val earlier = tables.usage(UsageIds.ROUTINE_SIGNATURES)?.payload?.let(RowCodec::signatures)?.counts.orEmpty()
@@ -225,20 +226,14 @@ class MemoryConversion(
     private fun proposal(packageName: String, path: String, note: LegacyRouteNote) =
         RowCodec.RouteProposal(packageName, packageName, path, note.version, note.language, note.created, note.proposals, note.strikes)
 
-    // The usage of [line] of item [item], which takes the [group]'s notes whole: added to the row that the line has already
-    // (a line that a suggestion added), or a new row of [provenance].
-    private fun keep(write: StoreWrite, item: String, line: String, provenance: Provenance, group: List<LegacyRouteNote>) {
-        val fingerprint = UseRows.lineFingerprint(line)
-        val notes = group.map { ConvertedNote(it.version, it.language, it.proposals, it.strikes, it.created) }
-        val earlier = UseRows.entries(write.tables).entries.firstOrNull { (_, usage) -> usage.item == item && usage.line == fingerprint }
-        val usage = EntryUsage(
-            item, fingerprint, earlier?.value?.provenance ?: provenance,
-            (earlier?.value?.proposals ?: 0) + group.sumOf { it.proposals },
-            (earlier?.value?.failedRuns ?: 0) + group.sumOf { it.strikes },
-            earlier?.value?.converted.orEmpty() + notes,
-        )
-        UseRows.putEntry(write.tables, earlier?.key ?: write.newId(), usage)
-    }
+    // The seed of a line that takes the [group]'s notes whole, with their sums as its proposals and failed runs, which join
+    // the row that the line has already (a line that a suggestion added) or make one of [provenance].
+    private fun seed(provenance: Provenance, group: List<LegacyRouteNote>) = LineSeed(
+        provenance,
+        group.sumOf { it.proposals },
+        group.sumOf { it.strikes },
+        group.map { ConvertedNote(it.version, it.language, it.proposals, it.strikes, it.created) },
+    )
 
     // The conversion's facts item's path, or the first of converted-2.facts, converted-3.facts, … that no active item has.
     private fun free(write: StoreWrite): String {

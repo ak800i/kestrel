@@ -28,6 +28,16 @@ class ReviewTextTest {
         )
     }
 
+    // Plan 8H, "Changes to the design" 5: only a changed block pairs its lines, by position, as many as both sides have.
+    @Test
+    fun theDiffPairsTheLinesOfEachChangedBlockByPosition() {
+        assertEquals(emptyMap<Int, Int>(), LineDiff.pairs(listOf("a", "b"), listOf("a", "x", "b")))
+        assertEquals(emptyMap<Int, Int>(), LineDiff.pairs(listOf("a", "x", "b"), listOf("a", "b")))
+        assertEquals(mapOf(1 to 1, 2 to 2), LineDiff.pairs(listOf("a", "b", "c", "d"), listOf("a", "B", "C", "d")))
+        assertEquals(mapOf(1 to 1, 2 to 2), LineDiff.pairs(listOf("a", "b", "c", "d"), listOf("a", "B", "C", "X", "d")))
+        assertEquals(mapOf(0 to 0), LineDiff.pairs(listOf("b", "c", "d"), listOf("B", "d")))
+    }
+
     @Test
     fun aNewFileIsAllAddedAndCrlfAgainstLfChangesNothing() {
         assertEquals(listOf(DiffLine(DiffKind.ADDED, "x"), DiffLine(DiffKind.ADDED, "y")), LineDiff.of(null, "x\ny\n"))

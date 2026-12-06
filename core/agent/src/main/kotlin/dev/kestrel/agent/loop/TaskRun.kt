@@ -387,9 +387,10 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     // end before it.
     private suspend fun steer() {
         for (steer in ports.goal.takeSteering()) {
-            val before = safety.allowance
+            val before = safety.allowance.describe()
             safety = OwnerWords.steered(safety, steer.text, names)
-            val message = TaskText.steered(steer, replies, safety.allowance.describe().takeIf { safety.allowance != before }, redactor)
+            // Only a sentence that the steering changed is repeated: remembering joins the allowance but not its sentence (plan 8H).
+            val message = TaskText.steered(steer, replies, safety.allowance.describe().takeIf { it != before }, redactor)
             conversation.addOwnerMessage(replies, message)
             // Spec 22.5.3: steering that names an app or a contact or adds a category gets its guidance right after it, in
             // a message of Kestrel's own, so that a file's words never become the owner's (D43).

@@ -4,8 +4,9 @@ import dev.kestrel.commands.text.Normalizer
 
 /**
  * Which of sending, calls and deleting the owner's own words ask for (design D13 of sub-project 5; decision 6; research
- * r52's tool filter). It reads verbs in a command position, never nouns, and never screen text: [from] takes only the
- * owner's request and the names that memory and the contacts know.
+ * r52's tool filter), and whether they ask Kestrel to remember or forget something ([Category.REMEMBERING]; plan 8H,
+ * "Changes to the design" 21). It reads verbs in a command position, never nouns, and never screen text: [from] takes
+ * only the owner's request and the names that memory and the contacts know.
  */
 class TaskAllowance(val categories: Set<Category>) {
     /** Reading, typing the request and ordinary settings always; typing screen text when sending is allowed. */
@@ -44,7 +45,8 @@ class TaskAllowance(val categories: Set<Category>) {
         /**
          * The categories that carry from a conversation's earlier commands to its later ones: sending, calls and deleting,
          * the three that the owner's words can ask for (D16 of sub-project 7). Typing screen text never carries, so data
-         * from an earlier result stays data (D8 of sub-project 7).
+         * from an earlier result stays data (D8 of sub-project 7), and neither does remembering, which only the command's
+         * own words ask for (plan 8H, decision 21).
          */
         val CARRIES: Set<Category> = setOf(Category.SENDING, Category.CALLS, Category.DELETING)
 
@@ -67,12 +69,22 @@ class TaskAllowance(val categories: Set<Category>) {
             "tell" to Category.SENDING, "javi" to Category.SENDING, "call" to Category.CALLS,
         )
 
+        // Plan 8H, decision 21: the verbs of remembering, and the words after them that make a reminder or a question.
+        private val REMEMBER = setOf("remember", "memorize", "zapamti", "upamti", "zapamtite", "upamtite")
+        private val NOT_A_MEMORY = setOf("to", "when", "how", "what", "where", "who", "if", "whether")
+
+        // The objects of "forget" that name no entry, as Kestrel's own "forget" reads them (`Requests.kt`).
+        private val NO_KEYS = setOf("it", "that", "this", "everything", "about it")
+
         /**
          * The allowance of [request]. A verb counts at the start or after "and", "then", "please", "also" or "Kestrel".
          * "message", "text", "e-mail", "answer", "tell", "javi" and "call" need a name after them that is not "me",
          * "my", "mi", "meni", an article, a determiner or a number, and either a message after it ("that", "saying",
          * "to say", "about", "da", a colon or a quote) or a name of [knownNames]; "forward" and "post" need an object that is
-         * no number or length of time; "reply" needs "to"; "clear" needs a noun.
+         * no number or length of time; "reply" needs "to"; "clear" needs a noun. Remembering (plan 8H, decision 21) is
+         * "remember", "memorize", "zapamti", "upamti", "zapamtite" or "upamtite" not followed by "to", "when", "how",
+         * "what", "where", "who", "if" or "whether"; "note that" or "note down"; "keep in mind"; or "forget" with an
+         * object up to the next command position that is not "it", "that", "this", "everything" or "about it".
          */
         fun from(request: String, knownNames: Set<String> = emptySet()): TaskAllowance {
             val folded = Normalizer.withOffsets(request)
@@ -95,8 +107,17 @@ class TaskAllowance(val categories: Set<Category>) {
                     "forward", "post" -> if (isObject(rest)) found += Category.SENDING
                     "clear" -> if (rest.isNotEmpty() && rest.first().none(Char::isDigit)) found += Category.DELETING
                 }
+                if (remembers(word, rest)) found += Category.REMEMBERING
             }
             return TaskAllowance(found)
+        }
+
+        private fun remembers(word: String, rest: List<String>): Boolean = when (word) {
+            in REMEMBER -> rest.firstOrNull() !in NOT_A_MEMORY
+            "note" -> rest.firstOrNull() == "that" || rest.firstOrNull() == "down"
+            "keep" -> rest.take(2) == listOf("in", "mind")
+            "forget" -> rest.takeWhile { it !in POSITIONS }.joinToString(" ").let { it.isNotEmpty() && it !in NO_KEYS }
+            else -> false
         }
 
         private fun namesSomeone(after: List<String>, rawAfter: String, known: List<List<String>>): Boolean {

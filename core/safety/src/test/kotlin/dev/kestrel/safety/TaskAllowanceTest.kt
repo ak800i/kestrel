@@ -15,6 +15,31 @@ class TaskAllowanceTest {
         assertEquals(TaskAllowance.NONE, TaskAllowance.carried(Category.entries.toSet() - TaskAllowance.CARRIES))
     }
 
+    // Plan 8H, decision 21: the owner's command asks for a memory write by a verb of remembering in a command position, never
+    // by a reminder, a question, a negation, "forget" without an object, or the words of a message; it never carries.
+    @Test
+    fun rememberingIsAskedOnlyByAVerbOfRememberingInACommandPosition() {
+        fun remembers(request: String) = Category.REMEMBERING in allowed(request)
+
+        assertTrue("remember that", remembers("remember that the gate code is blue"))
+        assertTrue("after kestrel", remembers("Kestrel, remember Ana's number"))
+        assertTrue("after and", remembers("open Viber and remember that Ana is my sister"))
+        assertTrue("keep in mind", remembers("keep in mind I prefer Waze"))
+        assertTrue("note that", remembers("note that I take Waze"))
+        assertTrue("forget an object", remembers("forget my old address, it's Main Street 5 now"))
+        assertTrue("zapamti da", remembers("zapamti da je kapija plava"))
+        assertTrue("Cyrillic", remembers("запамти да је капија плава"))
+        assertFalse("a reminder", remembers("remember to call mom"))
+        assertFalse("inside a message", remembers("send Ana on Viber: remember the milk"))
+        assertFalse("after to", remembers("tell Ana to remember the keys"))
+        assertFalse("can't", remembers("I can't remember Ana's number"))
+        assertFalse("a question", remembers("do you remember what I said"))
+        assertFalse("a negation", remembers("don't remember that"))
+        assertFalse("forget it", remembers("forget it"))
+        assertFalse("remember when", remembers("remember when we met"))
+        assertEquals(TaskAllowance.NONE, TaskAllowance.carried(setOf(Category.REMEMBERING)))
+    }
+
     @Test
     fun theSixTasksOfTheDesign() {
         assertEquals(setOf(Category.SENDING), allowed("Send Ana a Viber message that I'm 10 minutes late"))

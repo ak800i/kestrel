@@ -14,6 +14,7 @@ import dev.kestrel.customization.store.Decoded
 import dev.kestrel.customization.store.Item
 import dev.kestrel.customization.store.ItemKind
 import dev.kestrel.customization.store.ItemRead
+import dev.kestrel.customization.store.LineOrigin
 import dev.kestrel.customization.store.OwnEdit
 import dev.kestrel.customization.store.Privacy
 import dev.kestrel.customization.store.RowCodec
@@ -65,7 +66,8 @@ class SkillOperations internal constructor(private val store: CustomizationStore
         val name = Normalizer.normalize(routine.name)
         val same = writes.routineItems().firstOrNull { (_, saved) -> Normalizer.normalize(saved.name) == name }?.first
         val path = same?.path ?: Layout.routinePath(SkillNames.slug(routine.name, writes.paths().mapNotNull(Layout::skillOf).toSet()))
-        val result = writes.commit(OwnEdit(same?.id, path, text, same?.approved), if (same != null) Privacy.INHERIT else Privacy.PRIVATE)
+        // "Save that as" is the owner's own request, so the routine is his (plan 8H).
+        val result = writes.commit(OwnEdit(same?.id, path, text, same?.approved), if (same != null) Privacy.INHERIT else Privacy.PRIVATE, LineOrigin.OWNER)
         // In its one transaction nothing can change the item's base, take the new folder's path or change its kind.
         check(result is ChangeResult.Done) { "A routine's save was refused: $result" }
         path

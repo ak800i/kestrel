@@ -17,6 +17,7 @@ import dev.kestrel.customization.format.RoutineFormat
 import dev.kestrel.customization.routes.SuggestionDesk
 import dev.kestrel.customization.store.ChangeResult
 import dev.kestrel.customization.store.CustomizationStore
+import dev.kestrel.customization.store.LineOrigin
 import dev.kestrel.customization.store.OwnEdit
 import dev.kestrel.customization.store.Privacy
 import dev.kestrel.customization.testing.MemoryRows
@@ -78,7 +79,7 @@ class SkillsPartTest {
     fun cancelShares() = sharesScope.cancel()
 
     private suspend fun save(path: String, text: String, privacy: Privacy = Privacy.INHERIT) =
-        store.kestrelWrites { it.commit(OwnEdit(null, path, text, null), privacy) } as ChangeResult.Done
+        store.kestrelWrites { it.commit(OwnEdit(null, path, text, null), privacy, LineOrigin.OWNER) } as ChangeResult.Done
 
     private fun skill(name: String, fields: String = "") = "---\nname: $name\ndescription: The $name skill.\n$fields---\nSteps.\n"
 

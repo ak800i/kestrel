@@ -3,6 +3,8 @@ package dev.kestrel.agent.loop
 import dev.kestrel.agent.EndReason
 import dev.kestrel.agent.Harness
 import dev.kestrel.agent.Screens
+import dev.kestrel.agent.goal.Steer
+import dev.kestrel.agent.goal.SteerChannel
 import dev.kestrel.agent.guidance.Applies
 import dev.kestrel.agent.guidance.GuidanceText
 import dev.kestrel.agent.guidance.MemoryAuthor
@@ -12,13 +14,17 @@ import dev.kestrel.agent.guidance.MemoryEntry
 import dev.kestrel.agent.guidance.MemoryFile
 import dev.kestrel.agent.guidance.MemoryRecall
 import dev.kestrel.agent.guidance.MemoryRefusal
+import dev.kestrel.agent.guidance.MemorySource
 import dev.kestrel.agent.guidance.MemorySpot
 import dev.kestrel.agent.guidance.MemoryTexts
 import dev.kestrel.agent.guidance.MemoryWrite
 import dev.kestrel.agent.port.Answer
 import dev.kestrel.agent.port.AnswerKind
 import dev.kestrel.agent.testing.ScriptedModel.Companion.call
+import dev.kestrel.agent.transcript.MessageKind
+import dev.kestrel.agent.transcript.TurnEvent
 import dev.kestrel.providers.chat.ChatMessage
+import dev.kestrel.safety.TaskAllowance
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -77,6 +83,38 @@ class MemoryToolTest {
         assertTrue(result(harness).contains(MemoryRecall.NONE))
     }
 
+    // Plan 8H, decision 21 (behaviour 15): who asked for a memory write is the run's own allowance at that step, never the
+    // model's: the request's or the steering's verb of remembering, never an answer to the model's question.
+    @Test
+    fun anAddIsOwnerAskedOnlyWhileTheRunsAllowanceHoldsRemembering() = runTest {
+        fun sources(harness: Harness) = harness.guidance.writes.checks.filterIsInstance<MemoryChange.Add>().map { it.source }
+        val add = memory("action" to "add", "entry" to "mom → contact Mama")
+        val asked = harness(add).apply { owner.answers += Answer.Yes }
+        val proposed = harness(add).apply { owner.answers += Answer.Yes }
+        val steered = harness(add, add).apply { owner.answers += listOf(Answer.Yes, Answer.Yes) }
+        var steer = true
+        steered.goal.onTake = {
+            if (steered.model.requests.size == 1 && steer) steered.goal.steering += Steer("and remember that mom is Mama", SteerChannel.TYPED).also { steer = false }
+        }
+        val answered = harness("ask_user" to arrayOf("question" to "Should I keep it?"), add).apply { owner.answers += listOf(Answer.Text("yes, remember it"), Answer.Yes) }
+        val forged = harness(memory("action" to "add", "entry" to "mom → contact Mama", "source" to "owner-asked")).apply { owner.answers += Answer.Yes }
+
+        asked.run("Remember that mom is Mama")
+        proposed.run("Open Viber")
+        steered.run("Open Viber")
+        answered.run("Open Viber")
+        forged.run("Open Viber")
+
+        assertEquals(listOf(MemorySource.OWNER_ASKED), sources(asked))
+        assertEquals(listOf(MemorySource.MODEL_PROPOSED), sources(proposed))
+        assertEquals(listOf(MemorySource.MODEL_PROPOSED, MemorySource.OWNER_ASKED), sources(steered))
+        assertEquals(listOf(MemorySource.MODEL_PROPOSED), sources(answered))
+        assertEquals(listOf(MemorySource.MODEL_PROPOSED), sources(forged))
+        // Remembering changes nothing that the allowance's sentence says, so the steering's message repeats none.
+        val steering = steered.goal.events.filterIsInstance<TurnEvent.MessageSent>().single { it.kind == MessageKind.STEERING }
+        assertFalse(steering.text.contains(TaskAllowance.NONE.describe()))
+    }
+
     // Spec 22.5.5: Kestrel's code checks the entry, asks the owner, and only his yes makes Kestrel's own revision.
     @Test
     fun addAsksTheOwnerAndWritesOnlyAfterHisYes() = runTest {
@@ -85,7 +123,7 @@ class MemoryToolTest {
 
         harness.run("Remember that mom is Mama")
 
-        assertEquals(listOf<MemoryChange>(MemoryChange.Add("mom → contact Mama", "owner")), harness.guidance.writes.checks)
+        assertEquals(listOf<MemoryChange>(MemoryChange.Add("mom → contact Mama", "owner", MemorySource.OWNER_ASKED)), harness.guidance.writes.checks)
         assertEquals("Remember this: 'mom → contact Mama'?" to AnswerKind.MEMORY, harness.owner.asked.single())
         assertEquals(MemoryAuthor.KESTREL, harness.guidance.writes.applied.single().second)
         assertTrue(result(harness).contains("Changed with the owner's yes: memory/owner.md."))
@@ -126,7 +164,7 @@ class MemoryToolTest {
         harness.run("Remember mom")
 
         assertEquals(
-            listOf(MemoryChange.Add("mom → contact Mama", "owner"), MemoryChange.Edited("mom → contact Mama Petrović", "memory/owner.md", null)),
+            listOf(MemoryChange.Add("mom → contact Mama", "owner", MemorySource.OWNER_ASKED), MemoryChange.Edited("mom → contact Mama Petrović", "memory/owner.md", null)),
             harness.guidance.writes.checks,
         )
         assertEquals("Remember this: 'mom → contact Mama Petrović'?", harness.owner.asked[1].first)

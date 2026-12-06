@@ -7,9 +7,11 @@ import dev.kestrel.agent.guidance.MemoryChange
 import dev.kestrel.agent.guidance.MemoryDialogue
 import dev.kestrel.agent.guidance.MemoryOutcome
 import dev.kestrel.agent.guidance.MemoryRecall
+import dev.kestrel.agent.guidance.MemorySource
 import dev.kestrel.agent.guidance.MemoryTexts
 import dev.kestrel.agent.port.AnswerKind
 import dev.kestrel.agent.tools.AgentCall
+import dev.kestrel.safety.Category
 import dev.kestrel.safety.Redactor
 
 /**
@@ -21,15 +23,20 @@ import dev.kestrel.safety.Redactor
  * about again, at most [MemoryDialogue.MAX_EDITS] times, the last round without "Edit…" ([AnswerKind.MEMORY_FINAL]):
  * [MemoryDialogue], which Kestrel's own requests share), and only his yes writes, as Kestrel's own revision of what the
  * question showed. A store that fails to check or to write is logged and is no write ([MemoryTexts.FAILED]). The result
- * says what happened, in [MemoryTexts]' words.
+ * says what happened, in [MemoryTexts]' words. Each `add` and `change` carries who asked for it ([MemorySource]; plan 8H).
  */
 internal class MemorySteps(private val run: TaskRun) {
     suspend fun step(call: AgentCall.Memory): Done = when (call) {
         is AgentCall.Memory.Recall -> recall(call)
-        is AgentCall.Memory.Add -> change(call, MemoryChange.Add(call.entry, call.file))
-        is AgentCall.Memory.Change -> change(call, MemoryChange.Change(call.entry, call.replacement))
+        is AgentCall.Memory.Add -> change(call, MemoryChange.Add(call.entry, call.file, source()))
+        is AgentCall.Memory.Change -> change(call, MemoryChange.Change(call.entry, call.replacement, source()))
         is AgentCall.Memory.Remove -> change(call, MemoryChange.Remove(call.entry))
     }
+
+    // Plan 8H, decision 21: the owner asked for the write when his command's words, or his steering so far, ask to remember
+    // or forget (the run's allowance at this step); an answer to the model's question never does, nor the model's arguments.
+    private fun source(): MemorySource =
+        if (run.safety.allowance.allows(Category.REMEMBERING)) MemorySource.OWNER_ASKED else MemorySource.MODEL_PROPOSED
 
     private fun recall(call: AgentCall.Memory.Recall): Done {
         val matches = MemoryRecall.matches(run.memory.files, call.query)

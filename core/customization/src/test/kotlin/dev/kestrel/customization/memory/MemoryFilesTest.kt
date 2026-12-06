@@ -7,6 +7,7 @@ import dev.kestrel.agent.guidance.MemoryKeys
 import dev.kestrel.customization.guidance.StoreGuidance
 import dev.kestrel.customization.store.ChangeResult
 import dev.kestrel.customization.store.CustomizationStore
+import dev.kestrel.customization.store.LineOrigin
 import dev.kestrel.customization.store.OwnEdit
 import dev.kestrel.customization.testing.MemoryRows
 import kotlinx.coroutines.test.runTest
@@ -24,7 +25,7 @@ class MemoryFilesTest {
     private suspend fun save(path: String, text: String) = store.save(OwnEdit(null, path, text, null)) as ChangeResult.Done
 
     private suspend fun facts(vararg facts: StoredFact) =
-        store.writing { it.commit(null, "memory/converted.facts", FactsFormat.write(facts.toList()), dev.kestrel.customization.store.Origin.Conversion("facts"), dev.kestrel.customization.store.Privacy.PRIVATE) }
+        store.writing { it.commit(null, "memory/converted.facts", FactsFormat.write(facts.toList()), dev.kestrel.customization.store.Origin.Conversion("facts"), dev.kestrel.customization.store.Privacy.PRIVATE, LineOrigin.OWNER) }
 
     // Spec 22.3.5: the structured facts items first, then the memory files by path: the store's one order, also in a pin.
     @Test
