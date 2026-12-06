@@ -10,7 +10,8 @@ import kotlinx.serialization.Serializable
 interface GuidancePort {
     /**
      * Every pinned instructions file that Kestrel can use, in the store's order (`instructions/kestrel-instructions.md`
-     * first, then by path), each with its decoded text; files that are "Not used" are left out.
+     * first, then by path), each with its decoded text and its last successful use (plan 8H); files that are "Not used"
+     * are left out.
      */
     suspend fun instructions(): List<InstructionFile>
 
@@ -37,7 +38,8 @@ interface GuidancePort {
 
     /**
      * Every pinned skill that Kestrel can use (spec 22.5.2 and 22.6.2; plan 8F), in the store's order, each with the files
-     * that its `SKILL.md` links to that the pin holds and the model may read; a `SKILL.md` that is "Not used" is left out.
+     * that its `SKILL.md` links to that the pin holds and the model may read, and its last successful use (plan 8H); a
+     * `SKILL.md` that is "Not used" is left out.
      */
     suspend fun skills(): List<PinnedSkill>
 
@@ -82,7 +84,9 @@ enum class GuidanceKind { INSTRUCTIONS, MEMORY }
 /**
  * One pinned instructions file (spec 22.3.5 and 22.5.3): its [path] and [revision], its [name] (the front matter's, or
  * the file's name), its [description], where it [applies], and its [text]: the body without front matter, decoded (spec
- * 22.3.3), which the run redacts once as it enters. toString prints only kinds and lengths.
+ * 22.3.3), which the run redacts once as it enters. [lastUse] is the time of its last successful use as the command's
+ * guidance read it (spec 22.6.2 and 22.8.2; plan 8H), null when it was never used; the index demotes by it. toString
+ * prints only kinds and lengths.
  */
 class InstructionFile(
     val path: String,
@@ -93,11 +97,13 @@ class InstructionFile(
     val text: String,
     /** A memory file's guidance enters under the memory's header (plan 8E); an instructions file under the instructions'. */
     val kind: GuidanceKind = GuidanceKind.INSTRUCTIONS,
+    val lastUse: Long? = null,
 ) {
     val reference: GuidanceReference get() = GuidanceReference(path, revision)
 
     override fun toString(): String =
-        "InstructionFile(path=${path.length} chars, name=${name.length} chars, description=${description?.length}, applies=$applies, text=${text.length} chars)"
+        "InstructionFile(path=${path.length} chars, name=${name.length} chars, description=${description?.length}, applies=$applies, " +
+            "text=${text.length} chars, used=${lastUse != null})"
 }
 
 /** Where a file applies (spec 22.5.3): always (`applyTo: '**'`), in its scopes, or on demand through `skill`. */

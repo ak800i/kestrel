@@ -144,6 +144,64 @@ class SkillsTest {
         assertTrue(GuidanceText.tokens(many.joinToString("\n")) <= 1_000)
     }
 
+    // Plan 8H, Task 6, behaviour 1 (spec 22.6.2; "Changes to the design" 12): within its budget the index is 8F's text for
+    // the same entries, in the order by name, whatever their last uses.
+    @Test
+    fun anIndexWithinItsBudgetIsTheSameTextWhateverTheUses() {
+        val zebra = FakeGuidance.skill("zebra", "Zebras.", "Do it.\n")
+        val plain = guidance(listOf(travel), listOf(zebra, photos)).standing()!!.text.text
+
+        val used = guidance(
+            listOf(FakeGuidance.file("travel", Applies.OnDemand, "Book with Ana.\n", description = "How the owner books trips.", lastUse = 5L)),
+            listOf(FakeGuidance.skill("zebra", "Zebras.", "Do it.\n", lastUse = 9L), photos),
+        ).standing()!!.text.text
+
+        assertEquals(plain, used)
+    }
+
+    // Plan 8H, Task 6, behaviour 2 (spec 22.6.2; "Changes to the design" 12): past the budget, the entries that show their
+    // names only are the least recently used, the never used after the used and among them by name, and every shown line
+    // keeps its place in the order by name, so that full and name-only lines are interleaved.
+    @Test
+    fun pastItsBudgetTheIndexShowsTheLeastRecentlyUsedByNameOnlyInTheOrderByName() {
+        fun described(number: Int, lastUse: Long?) =
+            FakeGuidance.skill("skill-%02d".format(number), "Does a thing for the owner. ".repeat(6), "Do it.\n", lastUse = lastUse)
+
+        // The last five by name are the only used ones; the others were never used.
+        val lastFive = guidance(emptyList(), (1..30).map { described(it, if (it > 25) 100L - it else null) }).standing()!!.text.text.lines()
+        // Every one used, the later by name the more recently.
+        val allUsed = guidance(emptyList(), (1..30).reversed().map { described(it, it.toLong()) }).standing()!!.text.text.lines()
+
+        val names = (1..30).map { "skill-%02d".format(it) }
+        assertEquals(names, lastFive.drop(1).map { it.removePrefix("- ").substringBefore(':') })
+        val fullOfFive = lastFive.drop(1).filter { it.contains(": ") }.map { it.removePrefix("- ").substringBefore(':') }
+        assertTrue(fullOfFive.size in 6 until 30)
+        assertEquals(names.take(fullOfFive.size - 5) + names.takeLast(5), fullOfFive)
+        assertEquals(names, allUsed.drop(1).map { it.removePrefix("- ").substringBefore(':') })
+        val nameOnly = allUsed.drop(1).filterNot { it.contains(": ") }.map { it.removePrefix("- ") }
+        assertTrue(nameOnly.isNotEmpty() && nameOnly.size < 30)
+        assertEquals(names.take(nameOnly.size), nameOnly)
+        assertTrue(GuidanceText.tokens(lastFive.joinToString("\n")) <= 1_000 && GuidanceText.tokens(allUsed.joinToString("\n")) <= 1_000)
+    }
+
+    // Plan 8H, Task 6, behaviour 3 (spec 22.6.2; "Changes to the design" 12): past the names' budget, the "N more" line
+    // counts the least recently used, in its unchanged text, and the names shown keep the order by name.
+    @Test
+    fun pastTheNamesBudgetTheCountLineCountsTheLeastRecentlyUsed() {
+        val names = (1..200).map { "a-long-skill-name-that-fills-the-index-quickly-%03d".format(it) }
+        // The even ones were used, the later by name the more recently; the odd ones never.
+        val skills = names.mapIndexed { at, name -> FakeGuidance.skill(name, "Does it.", "Do it.\n", lastUse = (at + 1).takeIf { it % 2 == 0 }?.toLong()) }
+
+        val lines = guidance(emptyList(), skills.shuffled(java.util.Random(7))).standing()!!.text.text.lines()
+
+        val shown = lines.drop(1).dropLast(1)
+        assertTrue(shown.isNotEmpty() && shown.size < 100)
+        val mostRecent = names.filterIndexed { at, _ -> (at + 1) % 2 == 0 }.takeLast(shown.size)
+        assertEquals(mostRecent.map { "- $it" }, shown)
+        assertEquals("${200 - shown.size} more; use skill with a query to find them.", lines.last())
+        assertTrue(GuidanceText.tokens(lines.joinToString("\n")) <= 1_000)
+    }
+
     // Spec 22.6.2 and 22.6.3: a query finds a skill that holds half of its words, and never one that the owner starts himself.
     @Test
     fun aQueryFindsASkillByHalfItsWordsAndNeverOneThatTheOwnerStartsHimself() {

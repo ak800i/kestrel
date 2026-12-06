@@ -83,10 +83,14 @@ internal class RunGuidance(
         /** Its path in the store, by which the run knows what it loaded. */
         val path: String
 
+        /** The time of its last successful use as the command's guidance read it, null when never used (plan 8H). */
+        val lastUse: Long?
+
         class Instructions(val file: InstructionFile) : Named {
             override val name: String get() = file.name
             override val description: String? get() = file.description
             override val path: String get() = file.path
+            override val lastUse: Long? get() = file.lastUse
 
             override fun toString(): String = "Instructions($file)"
         }
@@ -95,6 +99,7 @@ internal class RunGuidance(
             override val name: String get() = skill.name
             override val description: String get() = skill.description
             override val path: String get() = skill.path
+            override val lastUse: Long? get() = skill.lastUse
 
             override fun toString(): String = "Skill($skill)"
         }
@@ -434,15 +439,23 @@ internal class RunGuidance(
     /**
      * The index (spec 22.6.2): the skills that the model may start, the files that load on demand and the always-on
      * files that the standing block left out, sorted by name (case folded, then exact), each `- <name>: <description>`
-     * ([entry]), within the index's budget: past it, the last entries show their names only, and past that one line
-     * counts the rest. Each layout is measured by a trial; only the one shown is redacted by the run's redactor.
+     * ([entry]), within the index's budget: past it, some entries show their names only, and past that one line counts
+     * the rest. Which ones is decided by use, never by the name (plan 8H, "Changes to the design" 12): the least recently
+     * used lose their descriptions first and are counted first ([BY_USE]), while every line that is shown keeps its place in
+     * the order by name, so that the block stays stable for the caches while everything fits. Each layout is measured by a
+     * trial; only the one shown is redacted by the run's redactor.
      */
     private fun index(): String? {
-        val entries = indexed().sortedWith(compareBy({ it.name.lowercase() }, { it.name }))
+        val entries = indexed().sortedWith(BY_NAME)
         if (entries.isEmpty()) return null
-        // The first [full] entries in full, the rest of the first [shown] by name, and a line that counts the others.
+        val ranked = entries.sortedWith(BY_USE)
+
+        // The [full] most recently used in full, the rest of the [shown] most recently used by name, in the order by name,
+        // and a line that counts the others.
         fun text(full: Int, shown: Int, with: Redactor): String {
-            val lines = entries.take(shown).mapIndexed { at, named -> entry(named, at < full, with) } +
+            val inFull = ranked.take(full).toSet()
+            val named = ranked.take(shown).toSet()
+            val lines = entries.filter { it in named }.map { entry(it, it in inFull, with) } +
                 listOfNotNull("${entries.size - shown} more; use skill with a query to find them.".takeIf { shown < entries.size })
             return (listOf(GuidanceText.INDEX_HEADER) + lines).joinToString("\n")
         }
@@ -475,5 +488,12 @@ internal class RunGuidance(
 
     private companion object {
         const val MAX_MATCHES = 10
+
+        // The index's order (spec 22.6.2): by name, letter case folded, then exact.
+        val BY_NAME: Comparator<Named> = compareBy({ it.name.lowercase() }, { it.name })
+
+        // The index's rank of use (plan 8H, "Changes to the design" 12): the most recently used first, the never used last,
+        // and among equals by name.
+        val BY_USE: Comparator<Named> = compareBy<Named, Long?>(nullsLast(reverseOrder())) { it.lastUse }.then(BY_NAME)
     }
 }

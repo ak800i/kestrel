@@ -35,7 +35,9 @@ import dev.kestrel.customization.store.UseRows
  * (plan 8F). [writes] is the memory's writer (spec 22.5.5), which checks a change against the approved memory and commits
  * it only by a compare and set on what its question showed; [routineWrites] are the store's routines (spec 22.6.4).
  * [uses] records the run's use in the store ([UseLedger]) unless the learning loop is [LearningScope.OFF], and
- * [routines] leaves out a routine that its own replays turned off (spec 22.8.2; plan 8H).
+ * [routines] leaves out a routine that its own replays turned off (spec 22.8.2; plan 8H). [instructions] and [skills] give
+ * each item's last successful use as its usage holds it when they read it, by which the skills index demotes (spec 22.6.2;
+ * plan 8H).
  */
 class StoreGuidance(
     private val store: CustomizationStore,
@@ -46,9 +48,13 @@ class StoreGuidance(
      */
     scope: LearningScope,
 ) : GuidancePort {
-    override suspend fun instructions(): List<InstructionFile> = store.pinned(pin).mapNotNull { (path, revision) ->
-        val read = InstructionsFormat.read(path, revision.content) as? InstructionsRead.Used ?: return@mapNotNull null
-        InstructionFile(path, revision.id, read.name, read.description, read.applies, read.body)
+    override suspend fun instructions(): List<InstructionFile> {
+        val pinned = store.pinned(pin)
+        val lastUses = lastUses()
+        return pinned.mapNotNull { (path, revision) ->
+            val read = InstructionsFormat.read(path, revision.content) as? InstructionsRead.Used ?: return@mapNotNull null
+            InstructionFile(path, revision.id, read.name, read.description, read.applies, read.body, lastUse = lastUses[revision.item])
+        }
     }
 
     override suspend fun memory(): List<MemoryFile> = store.pinnedMemory(pin)
@@ -66,12 +72,16 @@ class StoreGuidance(
     override suspend fun skills(): List<PinnedSkill> {
         val pinned = store.pinned(pin)
         val byPath = pinned.toMap()
+        val lastUses = lastUses()
         return pinned.mapNotNull { (path, revision) ->
             val used = (ItemRead.of(path, revision.content) as? ItemRead.Skill)?.read as? SkillRead.Used ?: return@mapNotNull null
             val folder = path.substringBeforeLast('/') + "/"
             val links = used.links.mapNotNull { file -> byPath[folder + file]?.let { link(file, folder + file, it) } }
             val head = used.head
-            PinnedSkill(head.name, path, revision.id, head.description, head.version, head.modelInvocable, head.userInvocable, used.body, links)
+            PinnedSkill(
+                head.name, path, revision.id, head.description, head.version, head.modelInvocable, head.userInvocable, used.body, links,
+                lastUses[revision.item],
+            )
         }
     }
 
@@ -97,6 +107,13 @@ class StoreGuidance(
     // A linked [file] of a skill at [path] in the pin's [revision], when the model may read it.
     private fun link(file: String, path: String, revision: Revision): SkillLink? =
         SkillLink(file, path, revision.id).takeIf { (ItemRead.of(path, revision.content) as? ItemRead.SkillFile)?.loadable == true }
+
+    // Spec 22.6.2 and 22.8.2 (plan 8H, "Changes to the design" 11 and 12): the time of each item's last successful use, by
+    // its id, read now: a usage row's stamp is a use's only when it has uses, else its creation's or its first stamp's.
+    // Uses are recorded only at a run's end, so one run's index never changes while it runs.
+    private suspend fun lastUses(): Map<String, Long> = store.reading { UseRows.items(it.tables) }.values
+        .mapNotNull { usage -> usage.since?.takeIf { usage.uses > 0 }?.let { usage.of to it.time } }
+        .toMap()
 
     override fun toString(): String = "StoreGuidance($pin)"
 }

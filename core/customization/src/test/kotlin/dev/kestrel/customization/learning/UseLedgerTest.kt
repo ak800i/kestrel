@@ -329,6 +329,26 @@ class UseLedgerTest {
         assertEquals(30, store.reading { UseRows.entries(it.tables) }.values.count { it.item == memory.item && it.uses == 1 })
     }
 
+    // Plan 8H, Task 6, behaviour 4 (spec 22.6.2; "Changes to the design" 11): the guidance gives a skill's and an on-demand
+    // instructions file's last successful use from their usage, the time of the stamp of a use, and null for one never used,
+    // also when its row was stamped without a use.
+    @Test
+    fun theGuidanceGivesTheLastSuccessfulUseOfASkillAndAnOnDemandFile() = runTest {
+        val photos = owner(PHOTOS, skill("photos"))
+        val maps = owner(MAPS_SKILL, skill("maps"))
+        val trips = owner(TRIPS, onDemand("How the owner books trips."))
+        owner(VISAS, onDemand("Visas."))
+        putItem("m", ItemUsage(maps.item, Provenance.OWNER, since = UseStamp(500L, 0), failedRuns = 1))
+        now = 7_000L
+        ledger.record(use(RunCourse.VERIFIED, files = listOf(ref(TRIPS, trips)), skills = listOf(ref(PHOTOS, photos))))
+        now = 9_000L
+
+        val guidance = StoreGuidance(store, store.pin(), LearningScope.FULL)
+
+        assertEquals(mapOf(MAPS_SKILL to null, PHOTOS to 7_000L), guidance.skills().associate { it.path to it.lastUse })
+        assertEquals(mapOf(TRIPS to 7_000L, VISAS to null), guidance.instructions().associate { it.path to it.lastUse })
+    }
+
     // [routine]'s routine.json, saved as "save that as" saves it.
     private suspend fun routine(routine: Routine): ChangeResult.Done {
         val path = store.skills.saveRoutine(routine)
@@ -371,10 +391,15 @@ class UseLedgerTest {
 
     private fun skill(name: String) = "---\nname: $name\ndescription: The $name skill.\n---\nSteps.\n"
 
+    private fun onDemand(description: String) = "---\ndescription: $description\n---\nBook with Ana.\n"
+
     private companion object {
         const val MEMORY = "memory/owner.md"
         const val TRAVEL = "memory/travel.md"
         const val PHOTOS = "skills/photos/SKILL.md"
+        const val MAPS_SKILL = "skills/maps/SKILL.md"
+        const val TRIPS = "instructions/trips.instructions.md"
+        const val VISAS = "instructions/visas.instructions.md"
         const val TELEGRAM_APP = "org.telegram.messenger"
         const val SETTINGS_APP = "com.android.settings"
         const val MAPS_APP = "com.google.android.apps.maps"

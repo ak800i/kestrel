@@ -6,8 +6,9 @@ import dev.kestrel.agent.memory.Routine
  * One skill as a command pinned it (spec 22.5.2 and 22.6.2; plan 8F): its `SKILL.md` at [path] in [revision], its [name]
  * (its folder's), [description] and [version], whether the model may load it ([modelInvocable]) and the owner may start it
  * with `/` ([userInvocable]), its [body] after the front matter, and the files that it links to that the pin holds and
- * the model may read ([links], in link order). The run redacts the texts once, as they enter. toString prints only lengths
- * and counts.
+ * the model may read ([links], in link order). The run redacts the texts once, as they enter. [lastUse] is the time of its
+ * last successful use as the command's guidance read it (spec 22.6.2 and 22.8.2; plan 8H), null when it was never used;
+ * the index demotes by it. toString prints only lengths and counts.
  */
 class PinnedSkill(
     val name: String,
@@ -19,10 +20,11 @@ class PinnedSkill(
     val userInvocable: Boolean,
     val body: String,
     val links: List<SkillLink>,
+    val lastUse: Long? = null,
 ) {
     override fun toString(): String =
         "PinnedSkill(name=${name.length} chars, description=${description.length} chars, version=${version?.length}, " +
-            "modelInvocable=$modelInvocable, userInvocable=$userInvocable, body=${body.length} chars, links=${links.size})"
+            "modelInvocable=$modelInvocable, userInvocable=$userInvocable, body=${body.length} chars, links=${links.size}, used=${lastUse != null})"
 }
 
 /**

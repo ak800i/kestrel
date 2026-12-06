@@ -555,13 +555,17 @@ class FakeGuidance(
     override fun toString(): String = "FakeGuidance(files=${files.size}, memory=${memory.size}, skills=${skills.size}, routines=${routines.size}, reads=$reads)"
 
     companion object {
-        /** A file at `instructions/<name>.instructions.md` (or [path]) of revision `r-<name>` with [text]. */
-        fun file(name: String, applies: Applies, text: String, description: String? = null, path: String? = null) =
-            InstructionFile(path ?: "instructions/$name.instructions.md", "r-$name", name, description, applies, text)
+        /**
+         * A file at `instructions/<name>.instructions.md` (or [path]) of revision `r-<name>` with [text], last used
+         * successfully at [lastUse] (plan 8H).
+         */
+        fun file(name: String, applies: Applies, text: String, description: String? = null, path: String? = null, lastUse: Long? = null) =
+            InstructionFile(path ?: "instructions/$name.instructions.md", "r-$name", name, description, applies, text, lastUse = lastUse)
 
         /**
          * A usable skill at `skills/<name>/SKILL.md` of revision `r-<name>` with [body] (plan 8F), linking to [links], each a
-         * file of the folder of revision `r-<name>/<file>`, whose texts a test puts into [skillTexts] by [linkRevision].
+         * file of the folder of revision `r-<name>/<file>`, whose texts a test puts into [skillTexts] by [linkRevision], and
+         * last used successfully at [lastUse] (plan 8H).
          */
         fun skill(
             name: String,
@@ -571,9 +575,10 @@ class FakeGuidance(
             modelInvocable: Boolean = true,
             userInvocable: Boolean = true,
             links: List<String> = emptyList(),
+            lastUse: Long? = null,
         ) = PinnedSkill(
             name, "skills/$name/SKILL.md", "r-$name", description, version, modelInvocable, userInvocable, body,
-            links.map { SkillLink(it, "skills/$name/$it", linkRevision(name, it)) },
+            links.map { SkillLink(it, "skills/$name/$it", linkRevision(name, it)) }, lastUse,
         )
 
         /** The revision of [skill]'s linked [file] as [skill] makes it. */
