@@ -335,10 +335,12 @@ class CustomizationStore(
      * [pin]'s revisions with the paths that they were made at (review minor 5: a rename during the command never changes
      * what a pinned file applies to), in the store's order; a revision that "Delete all customizations" took is left out.
      */
-    suspend fun pinned(pin: GuidancePin): List<Pair<String, Revision>> = rows.read { tables ->
+    suspend fun pinned(pin: GuidancePin): List<Pair<String, Revision>> = rows.read { tables -> pinnedIn(Decoded(tables, clock()), pin) }
+
+    // [pin]'s revisions in [read]'s transaction, as [pinned] gives them.
+    internal fun pinnedIn(read: Decoded, pin: GuidancePin): List<Pair<String, Revision>> {
         require(pin.context == context) { "A pin is read in its own context" }
-        val read = Decoded(tables, clock())
-        pin.revisions.mapNotNull { id -> read.revision(id)?.let { it.path to it } }.sortedWith(compareBy(ORDER) { it.first })
+        return pin.revisions.mapNotNull { id -> read.revision(id)?.let { it.path to it } }.sortedWith(compareBy(ORDER) { it.first })
     }
 
     /** Revision [id] when [pin] holds it (plan 8F: a skill's file that the model loads), at the path that it was made at; else null. */

@@ -192,16 +192,13 @@ internal object CustomizationHookAnswers {
     fun cleared(removed: Int, left: Int): String = "removed=$removed left=$left"
 
     /**
-     * `do=routine-match`'s answer (spec 22.9.1; plans 8F and 8H): whether [text] matches an approved routine of [store], the
-     * context's own, with its memory's aliases, as a round's start would match it: a routine that its own replays turned
-     * off is left out (spec 22.8.2); read only.
+     * `do=routine-match`'s answer (spec 22.9.1; plans 8F and 8H): whether [text] matches a routine of [store], the context's
+     * own, with its memory's aliases, by the store's one rule of what a request may match, which a round's start reads too
+     * (`SkillOperations.routinesOn`: a routine that its own replays turned off is left out, spec 22.8.2); read only.
      */
     suspend fun routineMatch(text: String, store: CustomizationStore): String {
         val aliases = MemoryKeys.byKey(store.memory()).values.filterIsInstance<MemoryEntry.Alias>().map { it.key }.toSet()
-        val off = LearningOperations(store).view().stopped.map { it.item }.toSet()
-        val routines = store.approvedFiles().filter { it.item !in off }
-            .mapNotNull { file -> ((ItemRead.of(file.path, file.bytes) as? ItemRead.Routine)?.read as? RoutineRead.Used)?.routine }
-        return "match=${yes(RoutineMatcher.match(text, routines, aliases, emptySet()) != null)}"
+        return "match=${yes(RoutineMatcher.match(text, store.skills.routinesOn(), aliases, emptySet()) != null)}"
     }
 
     // A key's count by a strict read: 0 when absent, its [count] when read, `unreadable` when it fails its check.

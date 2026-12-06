@@ -13,12 +13,19 @@ import dev.kestrel.customization.format.RoutineFormat
 import dev.kestrel.customization.guidance.StoreGuidance
 import dev.kestrel.customization.learning.LearningScope
 import dev.kestrel.customization.store.ChangeResult
+import dev.kestrel.customization.store.CustomizationRows
 import dev.kestrel.customization.store.CustomizationStore
+import dev.kestrel.customization.store.CustomizationTables
 import dev.kestrel.customization.store.Fingerprint
+import dev.kestrel.customization.store.ItemUsage
 import dev.kestrel.customization.store.Origin
 import dev.kestrel.customization.store.OwnEdit
+import dev.kestrel.customization.store.Provenance
 import dev.kestrel.customization.store.PublishResult
+import dev.kestrel.customization.store.Replays
+import dev.kestrel.customization.store.RoutineOff
 import dev.kestrel.customization.store.StagedFile
+import dev.kestrel.customization.store.UseRows
 import dev.kestrel.customization.testing.MemoryRows
 import dev.kestrel.safety.Redactor
 import dev.kestrel.safety.Vault
@@ -171,6 +178,32 @@ class SkillOperationsTest {
         assertEquals(VIBER, routines.map(PinnedRoutine::routine).single())
         assertEquals(1, store.view().pending.size)
         assertEquals(2, guidance().routines().size)
+    }
+
+    // Spec 22.8.2 (plan 8H, Task 11's review I1): a routine that its own replays turned off is left out by the one rule of
+    // what a request may match, for the store's approved routines (routine-match's) and for a round's pinned routines
+    // alike, each read in one transaction; "save that as" still sees every approved routine.
+    @Test
+    fun aRoutineTurnedOffIsLeftOutOfWhatARequestMayMatchAndOfARoundsRoutinesInOneRead() = runTest {
+        val memory = MemoryRows()
+        var reads = 0
+        val rows = object : CustomizationRows by memory {
+            override suspend fun <T> read(block: (CustomizationTables) -> T): T = memory.read(block).also { reads++ }
+        }
+        val counted = CustomizationStore(CustomizationContext.Owner, rows, { now }, { "id${++ids}" })
+        val viber = counted.save(OwnEdit(null, "skills/viber-late/routine.json", RoutineFormat.write(VIBER).decodeToString(), null)) as ChangeResult.Done
+        val late = VIBER.copy(name = "Late", phrasings = listOf("tell {contact} on telegram that i'm late"))
+        counted.save(OwnEdit(null, "skills/late/routine.json", RoutineFormat.write(late).decodeToString(), null))
+        memory.write { UseRows.putItem(it, "off", ItemUsage(viber.item, Provenance.OWNER, replays = Replays(2, RoutineOff(step = 1, at = 5)))) }
+        val guidance = StoreGuidance(counted, counted.pin(), LearningScope.OFF)
+
+        reads = 0
+        assertEquals(listOf(late), counted.skills.routinesOn())
+        assertEquals(1, reads)
+        reads = 0
+        assertEquals(listOf("skills/late/routine.json"), guidance.routines().map { it.path })
+        assertEquals(1, reads)
+        assertEquals(2, counted.skills.approvedRoutines().size)
     }
 
     // Spec 22.6.4 (plan 8F, "Changes to the design" 16): a new routine is Kestrel's private revision, approved at once, in

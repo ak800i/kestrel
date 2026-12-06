@@ -22,6 +22,8 @@ import dev.kestrel.customization.conversion.MemoryConversion
 import dev.kestrel.customization.conversion.StoreCounts
 import dev.kestrel.customization.folder.FolderState
 import dev.kestrel.customization.format.RoutineFormat
+import dev.kestrel.customization.guidance.StoreGuidance
+import dev.kestrel.customization.learning.LearningScope
 import dev.kestrel.customization.routes.RouteLines
 import dev.kestrel.customization.store.ChangeResult
 import dev.kestrel.customization.store.CustomizationRows
@@ -656,8 +658,12 @@ class CustomizationHookAnswersTest {
         session.skills.saveRoutine(owned("lights", "turn the evening lights on"))
         assertEquals("match=yes", CustomizationHookAnswers.routineMatch(request, session))
         val routine = session.view().items.single().id
+        val pin = session.pin()
         sessionRows.write { UseRows.putItem(it, "off", ItemUsage(routine, Provenance.OWNER, replays = Replays(2, RoutineOff(step = 1, at = 5)))) }
+        // Task 11's review I1: the hook answers by the rule of a round's start, which leaves the routine out too.
         assertEquals("match=no", CustomizationHookAnswers.routineMatch(request, session))
+        assertEquals(emptyList<Any>(), StoreGuidance(session, pin, LearningScope.OFF).routines())
+        session.commandEnded(pin)
     }
 
     // Plan 8F: owner-check's memory= hashes the contacts that recent tasks found, so a series that changed them is seen.

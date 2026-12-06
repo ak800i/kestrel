@@ -1,5 +1,7 @@
 package dev.kestrel.customization.skills
 
+import dev.kestrel.agent.guidance.GuidancePin
+import dev.kestrel.agent.guidance.PinnedRoutine
 import dev.kestrel.agent.guidance.RoutineWrites
 import dev.kestrel.agent.memory.Routine
 import dev.kestrel.commands.text.Normalizer
@@ -20,6 +22,7 @@ import dev.kestrel.customization.store.Privacy
 import dev.kestrel.customization.store.RowCodec
 import dev.kestrel.customization.store.UsageIds
 import dev.kestrel.customization.store.UsageRow
+import dev.kestrel.customization.store.UseRows
 import dev.kestrel.customization.store.deleteItems
 import dev.kestrel.customization.transfer.ExportPlan
 import dev.kestrel.customization.transfer.ZipExport
@@ -38,8 +41,28 @@ class SkillChoice(val name: String, val description: String) {
  * the store's one rule ([Privacy.INHERIT]).
  */
 class SkillOperations internal constructor(private val store: CustomizationStore) {
-    /** The approved routines that Kestrel can use, in the store's order. */
+    /** The approved routines that Kestrel can use, in the store's order; "save that as" and a draft check against all of them. */
     suspend fun approvedRoutines(): List<Routine> = store.reading { read -> routines(read).map { it.second } }
+
+    /**
+     * The approved routines that a request may match now, in one transaction: [approvedRoutines] without those that their
+     * own replays turned off ([on]; spec 22.8.2, plan 8H). `customization-eval do=routine-match` reads it, so that it
+     * answers by the rule of a round's start ([pinnedRoutines]).
+     */
+    suspend fun routinesOn(): List<Routine> = store.reading { read -> on(read, routines(read)) { it.first.id }.map { it.second } }
+
+    /**
+     * The routines of [pin] that a round may match now, in one transaction (spec 22.6.4 and 22.8.2; plans 8F and 8H): the
+     * pinned revisions that are routines that Kestrel can use, each at the path that it was made at, without those that
+     * their own replays turned off ([on]) by their state now, not at the pin, so that turning one off protects every later
+     * round of the command.
+     */
+    suspend fun pinnedRoutines(pin: GuidancePin): List<PinnedRoutine> = store.reading { read ->
+        on(read, store.pinnedIn(read, pin)) { it.second.item }.mapNotNull { (path, revision) ->
+            val used = (ItemRead.of(path, revision.content) as? ItemRead.Routine)?.read as? RoutineRead.Used ?: return@mapNotNull null
+            PinnedRoutine(path, revision.id, used.routine)
+        }
+    }
 
     /**
      * These routines as the agent's port (spec 22.6.4; plan 8F): a command's guidance and `save that as` of this store's
@@ -115,5 +138,14 @@ class SkillOperations internal constructor(private val store: CustomizationStore
                 val revision = item.approved?.let(read::revision) ?: return@mapNotNull null
                 (RoutineFormat.read(revision.content) as? RoutineRead.Used)?.let { item to it.routine }
             }
+
+        /**
+         * The one rule of which routines a request may match (spec 22.8.2; plan 8H, decision 9): [routines], each of the
+         * item that [item] names, without those that their own replays turned off ([UseRows.off]) in [read]'s transaction.
+         */
+        fun <T> on(read: Decoded, routines: List<T>, item: (T) -> String): List<T> {
+            val off = UseRows.off(read.tables)
+            return routines.filter { item(it) !in off }
+        }
     }
 }

@@ -90,17 +90,8 @@ class StoreGuidance(
     override suspend fun skillFile(link: SkillLink): String? =
         store.pinnedRevision(pin, link.revision)?.takeIf { it.path == link.path }?.let { SkillFileText.of(link.file, it.content) }
 
-    // Spec 22.8.2 (plan 8H, decision 9): a routine that its own replays turned off is left out by its state now, not at the
-    // pin, so that its turning off protects every later round of the command.
-    override suspend fun routines(): List<PinnedRoutine> {
-        val pinned = store.pinned(pin)
-        val off = store.reading { UseRows.off(it.tables) }
-        return pinned.mapNotNull { (path, revision) ->
-            if (revision.item in off) return@mapNotNull null
-            val used = (ItemRead.of(path, revision.content) as? ItemRead.Routine)?.read as? RoutineRead.Used ?: return@mapNotNull null
-            PinnedRoutine(path, revision.id, used.routine)
-        }
-    }
+    // Spec 22.8.2 (plan 8H, decision 9): the routines that a round may match, by the store's one rule ([SkillOperations.pinnedRoutines]).
+    override suspend fun routines(): List<PinnedRoutine> = store.skills.pinnedRoutines(pin)
 
     override val routineWrites: RoutineWrites = store.skills.routineWrites
 
