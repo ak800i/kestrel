@@ -1,8 +1,8 @@
 package dev.kestrel.eval.run
 
 import dev.kestrel.eval.device.Deadline
-import dev.kestrel.eval.device.DeviceChanged
 import dev.kestrel.eval.device.DeviceCommandFailed
+import dev.kestrel.eval.device.DeviceUnusable
 import dev.kestrel.eval.device.waitUntil
 import dev.kestrel.eval.hook.HookAnswer
 import dev.kestrel.eval.hook.HookError
@@ -248,7 +248,7 @@ internal class TurnRunner(
         block()
         null
     } catch (e: Exception) {
-        if (e is DeviceChanged || e is Stopping || e is OwnerBusy) throw e
+        if (e is DeviceUnusable || e is Stopping || e is OwnerBusy) throw e
         state.stepFailed = true
         console.warn("Task ${task.name}, run $number: turn ${index + 1}, $what, failed (${e.message ?: e.javaClass.simpleName}); the run fails, and the next run goes on.")
         TurnsEnd.CUT

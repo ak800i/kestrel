@@ -3,7 +3,7 @@ package dev.kestrel.eval.run
 import dev.kestrel.eval.config.LocalConfig
 import dev.kestrel.eval.device.Clock
 import dev.kestrel.eval.device.Device
-import dev.kestrel.eval.device.DeviceChanged
+import dev.kestrel.eval.device.DeviceUnusable
 import dev.kestrel.eval.device.waitUntil
 import dev.kestrel.eval.hook.Hooks
 import dev.kestrel.eval.task.ProcessSetup
@@ -182,7 +182,7 @@ class Runner(
             val result = try {
                 step.apply(scope)
             } catch (e: Exception) {
-                if (e is DeviceChanged || e is Stopping || e is OwnerBusy) throw e
+                if (e is DeviceUnusable || e is Stopping || e is OwnerBusy) throw e
                 console.warn("Task ${task.name}, run $number: the setup failed (${e.message ?: e.javaClass.simpleName}); the run fails, and the next run goes on.")
                 return Verdict(RunResult.FAIL, CheckResult.SKIPPED, Reason.SETUP)
             }

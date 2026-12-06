@@ -19,6 +19,12 @@ class FakeAdb(
     var consoleName = avd
     var state = "device"
 
+    /**
+     * Whether adb still lists the device; false makes every call fail as adb does for a device that it does not know, such
+     * as kestrel-api37 after its emulator ended.
+     */
+    var listed = true
+
     /** The commands inside the guard, in their order. */
     val commands = mutableListOf<String>()
 
@@ -147,6 +153,7 @@ class FakeAdb(
     @Synchronized
     override fun shell(command: String, timeout: Duration): ShellResult {
         take(timeout, command)
+        if (!listed) return ShellResult(1, "", "adb.exe: device '$serial' not found")
         val guard = GUARD.matchEntire(command)
         if (guard == null) {
             commands.add(command)
@@ -179,6 +186,7 @@ class FakeAdb(
     override fun host(args: List<String>, timeout: Duration): ShellResult {
         take(timeout, args.joinToString(" "))
         hostCommands.add(args)
+        if (!listed) return ShellResult(1, "", "error: device '$serial' not found")
         if (args.size == 3 && args[0] == "push" && args[2] == FIXTURE_ZIP) fixtureFiles = zipEntries(args[1])
         return when {
             args == listOf("get-state") -> ShellResult(0, "$state\n", "")

@@ -4,6 +4,7 @@ import dev.kestrel.eval.config.LocalConfig
 import dev.kestrel.eval.config.Redactions
 import dev.kestrel.eval.device.DeviceChanged
 import dev.kestrel.eval.device.DeviceKind
+import dev.kestrel.eval.device.DeviceLost
 import dev.kestrel.eval.device.FakeAdb
 import dev.kestrel.eval.device.Refusal
 import dev.kestrel.eval.hook.HookAnswer
@@ -813,6 +814,24 @@ class RunnerTest {
         assertEquals(listOf("1 fail stopped unknown"), writer.lines.map { "${it.run} ${it.result.wire} ${it.reason.wire} ${it.credits}" })
         assertFalse(writer.writeOnce("stand-in-hotspot", 1, RunLine("stand-in-hotspot", 1, RunResult.FAIL, null, CheckResult.SKIPPED, Reason.STOPPED), RunDetail.empty("stand-in-hotspot", 1)))
         assertEquals(1, writer.lines.size)
+    }
+
+    // The freeze of 5 December 2026: a device that stops answering during a run, as kestrel-api37 when its emulator ends, ends the task's
+    // runs at once: the run's restores fail at once with the reason, no further run starts, and every run gets its line.
+    @Test
+    fun aDeviceThatStopsAnsweringDuringARunEndsTheRunsAtOnce() {
+        run.adb.hook("AGENT_TASK") {
+            run.adb.listed = false
+            "state=running"
+        }
+        val start = run.clock.time
+
+        val lost = assertThrows(DeviceLost::class.java) { runner().runAll(task(), DryScripts("[]"), 3) }
+
+        assertTrue(lost.message!!.startsWith("kestrel-api37 (emulator-5554) stopped answering: adb no longer lists it"))
+        assertEquals(listOf("1 fail stopped", "2 fail stopped", "3 fail stopped"), writer.lines.map { "${it.run} ${it.result.wire} ${it.reason.wire}" })
+        assertTrue("The runs took ${run.clock.time - start}", run.clock.time - start < 1.minutes)
+        assertTrue(run.console.warnings.any { it.startsWith("Not put back:") && "stopped answering" in it })
     }
 
     @Test

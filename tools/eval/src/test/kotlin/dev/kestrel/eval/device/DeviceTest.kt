@@ -5,6 +5,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Test
 import java.nio.file.Paths
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
@@ -69,6 +70,69 @@ class DeviceTest {
         assertEquals(listOf("37"), device.read("getprop ro.build.version.sdk"))
         assertEquals(2, adb.commands.size)
         assertEquals(listOf(2.seconds), clock.sleeps)
+        // Before the second try, adb still listed the device and its console still answered.
+        assertEquals(listOf(listOf("get-state"), listOf("emu", "avd", "name")), adb.hostCommands)
+    }
+
+    // The freeze of 5 December 2026: a device that adb no longer lists, as kestrel-api37 after its emulator ended, is lost. The command
+    // fails at once with the reason, and nothing more is sent to the device, also by a copy of it for a wait.
+    @Test
+    fun aDeviceThatAdbNoLongerListsIsLostAndGetsNothingMore() {
+        adb.listed = false
+
+        val lost = assertThrows(DeviceLost::class.java) { device.read("dumpsys battery") }
+
+        assertEquals(
+            "kestrel-api37 (emulator-5554) stopped answering: adb no longer lists it (error: device 'emulator-5554' not found). " +
+                "Its emulator ended or froze (docs/testing.md, the emulator), so nothing more runs on it.",
+            lost.message,
+        )
+        assertEquals(listOf(2.seconds, 2.seconds), clock.sleeps)
+        val sent = adb.timeouts.size
+        assertThrows(DeviceLost::class.java) { device.idempotent("am force-stop org.mozilla.firefox") }
+        assertThrows(DeviceLost::class.java) { device.until(Deadline(clock, 10.seconds)).once("input keyevent KEYCODE_HOME") }
+        assertThrows(DeviceLost::class.java) { device.emu(listOf("sms", "send", "+12025550177", "maple")) }
+        assertEquals(sent, adb.timeouts.size)
+    }
+
+    // A frozen emulator: adb's server still lists it, but neither its shell nor its console answers.
+    @Test
+    fun anEmulatorWhoseConsoleNoLongerAnswersIsLost() {
+        adb.slow(clock, 1.hours) { it != "get-state" }
+
+        val lost = assertThrows(DeviceLost::class.java) { device.read("dumpsys battery") }
+
+        assertEquals(
+            "kestrel-api37 (emulator-5554) stopped answering: its console did not answer 'emu avd name' within 20s. " +
+                "Its emulator ended or froze (docs/testing.md, the emulator), so nothing more runs on it.",
+            lost.message,
+        )
+        assertEquals(listOf(60.seconds) + List(6) { 20.seconds }, adb.timeouts)
+    }
+
+    @Test
+    fun theA71IsLostWhenAdbNoLongerListsIt() {
+        val phone = FakeAdb(serial = "R58N66RVD7Z", model = "SM-A715F", avd = "")
+        val a71 = Device(phone, TestDevice("R58N66RVD7Z", DeviceKind.A71, 33), clock)
+        phone.listed = false
+
+        val lost = assertThrows(DeviceLost::class.java) { a71.read("dumpsys battery") }
+
+        assertEquals(
+            "the A71 (R58N66RVD7Z) stopped answering: adb no longer lists it (error: device 'R58N66RVD7Z' not found). " +
+                "Check its USB cable; nothing more runs on it.",
+            lost.message,
+        )
+    }
+
+    // A wait bounded by a deadline does not stop to ask whether the device is still there; its commands end with the wait.
+    @Test
+    fun aWaitWithADeadlineDoesNotAskWhetherTheDeviceIsThere() {
+        adb.listed = false
+
+        assertThrows(DeviceCommandFailed::class.java) { device.until(Deadline(clock, 10.seconds)).read("dumpsys battery") }
+
+        assertEquals(emptyList<List<String>>(), adb.hostCommands)
     }
 
     @Test

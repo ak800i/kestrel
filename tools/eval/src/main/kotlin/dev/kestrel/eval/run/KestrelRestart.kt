@@ -2,8 +2,8 @@ package dev.kestrel.eval.run
 
 import dev.kestrel.eval.device.Clock
 import dev.kestrel.eval.device.Device
-import dev.kestrel.eval.device.DeviceChanged
 import dev.kestrel.eval.device.DeviceCommandFailed
+import dev.kestrel.eval.device.DeviceUnusable
 import dev.kestrel.eval.device.waitUntil
 import dev.kestrel.eval.hook.Hooks
 import dev.kestrel.eval.task.CrashGuardPassed
@@ -44,7 +44,7 @@ class KestrelRestart(private val device: Device, private val hooks: Hooks, priva
         try {
             listening()
         } catch (e: Exception) {
-            if (e is DeviceChanged) throw e
+            if (e is DeviceUnusable) throw e
             throw IllegalStateException(
                 "Kestrel did not listen after its process started again (${e.message ?: e.javaClass.simpleName}); its guard against a " +
                     "crash loop keeps it off after a crash soon after a restore turned it on (main spec 8.5)",

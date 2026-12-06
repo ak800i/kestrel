@@ -9,8 +9,17 @@ import kotlin.time.Duration.Companion.seconds
 /** A command on the device that failed three times, with the device's last complaint. */
 class DeviceCommandFailed(message: String) : Exception(message)
 
+/** The device that :tools:eval accepted can take no more commands, so the command that runs on it stops. */
+sealed class DeviceUnusable(message: String) : Exception(message)
+
 /** The serial no longer names the device that [DeviceGuard] accepted, so nothing more runs on it. */
-class DeviceChanged(message: String) : Exception(message)
+class DeviceChanged(message: String) : DeviceUnusable(message)
+
+/**
+ * The device stopped answering adb: kestrel-api37's emulator ended or froze, or the A71 left USB (docs/testing.md, the emulator).
+ * Nothing more runs on it, so the commands that are left fail at once instead of each waiting out its time.
+ */
+class DeviceLost(message: String) : DeviceUnusable(message)
 
 /**
  * The device that [DeviceGuard] accepted (design D3 of sub-project 6). Every shell command runs inside the check of
@@ -24,18 +33,27 @@ class DeviceChanged(message: String) : Exception(message)
  *
  * A device bounded by a wait's [Deadline] ([until]) gives each adb call at most the time left, starts no retry whose pause
  * would end past it, and sends nothing once it has passed, so that the wait ends at its deadline however slow adb is.
+ *
+ * After an answer that adb lost, a device without a deadline asks whether the device is still there ([absence]) before it
+ * tries again: whether adb still lists it, and on kestrel-api37 whether the emulator's console still answers. When the
+ * device stays away for [PRESENCE_TRIES] asks, 2 s apart, it is lost for good, for this device and every copy of it for a
+ * wait: the command throws [DeviceLost], and every later one throws it at once, without adb. So a series whose device has
+ * gone ends within seconds instead of each restore waiting out its time.
  */
-class Device(
+class Device private constructor(
     private val adb: Adb,
     val test: TestDevice,
-    private val clock: Clock = SystemClock,
-    private val deadline: Deadline? = null,
+    private val clock: Clock,
+    private val deadline: Deadline?,
+    private val presence: Presence,
 ) {
+    constructor(adb: Adb, test: TestDevice, clock: Clock = SystemClock) : this(adb, test, clock, null, Presence())
+
     val serial: String get() = test.serial
     val kind: DeviceKind get() = test.kind
 
     /** This device for a wait that ends at [deadline]. */
-    fun until(deadline: Deadline): Device = Device(adb, test, clock, deadline)
+    fun until(deadline: Deadline): Device = Device(adb, test, clock, deadline, presence)
 
     private val property = if (test.kind == DeviceKind.EMULATOR) "ro.boot.qemu.avd_name" else "ro.product.model"
     private val pattern = if (test.kind == DeviceKind.EMULATOR) DeviceGuard.EMULATOR_AVD else "${DeviceGuard.A71_MODEL}*"
@@ -62,8 +80,11 @@ class Device(
     /** A command of the emulator's console, right after the check that the console still belongs to kestrel-api37. */
     fun emu(args: List<String>, timeout: Duration = TIMEOUT): String {
         if (kind != DeviceKind.EMULATOR) throw DeviceChanged("Only kestrel-api37 has an emulator console; $serial is ${kind.label}.")
+        presence.check()
         val what = "emu ${args.joinToString(" ")}"
-        if (DeviceGuard.consoleName(adb, hostTime(DeviceGuard.QUICK, what)) != DeviceGuard.EMULATOR_AVD) throw DeviceChanged(changed(what))
+        val name = DeviceGuard.consoleName(adb, hostTime(DeviceGuard.QUICK, what))
+        if (name.isEmpty()) confirmPresent()
+        if (name != DeviceGuard.EMULATOR_AVD) throw DeviceChanged(changed(what))
         return adb.host(listOf("emu") + args, hostTime(timeout, what)).out
     }
 
@@ -154,10 +175,12 @@ class Device(
         time(timeout) ?: throw DeviceCommandFailed("Did not run 'adb $what' on $serial: $OUT_OF_TIME")
 
     private fun attempt(command: String, timeout: Duration): Answer {
+        presence.check()
         val time = time(timeout) ?: return Answer.Lost(OUT_OF_TIME)
         val result = try {
             adb.shell(guarded(command), time)
         } catch (e: AdbException) {
+            confirmPresent()
             return Answer.Lost(e.message.orEmpty())
         }
         val lines = result.out.replace("\r\n", "\n").split('\n').let { if (it.lastOrNull() == "") it.dropLast(1) else it }
@@ -170,7 +193,43 @@ class Device(
             }
             REFUSED -> throw DeviceChanged(changed(command))
         }
+        confirmPresent()
         return Answer.Lost(complaint(result))
+    }
+
+    /**
+     * After an answer that adb lost: throws [DeviceLost], and marks the device lost for good, when it stays away for
+     * [PRESENCE_TRIES] asks ([absence]), 2 s apart. A device bounded by a wait's deadline does not ask, so that the wait ends
+     * at its deadline; the next command without one asks.
+     */
+    private fun confirmPresent() {
+        if (deadline != null) return
+        var why = absence() ?: return
+        repeat(PRESENCE_TRIES - 1) {
+            clock.sleep(RETRY)
+            why = absence() ?: return
+        }
+        val lost = when (kind) {
+            DeviceKind.EMULATOR -> "kestrel-api37 ($serial) stopped answering: $why. Its emulator ended or froze (docs/testing.md, the emulator), so nothing more runs on it."
+            DeviceKind.A71 -> "the A71 ($serial) stopped answering: $why. Check its USB cable; nothing more runs on it."
+        }
+        presence.lose(lost)
+    }
+
+    /**
+     * Why the device does not answer now, or null when it does: adb lists it (`get-state` answers `device`), and on
+     * kestrel-api37 the emulator's console answers `emu avd name`, which a frozen emulator does not, while adb still lists it.
+     * A console that names another AVD is no absence: the guard's check of the next command refuses that device.
+     */
+    private fun absence(): String? {
+        val state = try {
+            adb.host(listOf("get-state"), PRESENCE)
+        } catch (e: AdbException) {
+            return "adb did not answer 'get-state' within $PRESENCE"
+        }
+        if (state.exitCode != 0 || state.out.trim() != "device") return "adb no longer lists it (${complaint(state)})"
+        if (kind == DeviceKind.EMULATOR && DeviceGuard.consoleName(adb, PRESENCE).isEmpty()) return "its console did not answer 'emu avd name' within $PRESENCE"
+        return null
     }
 
     private fun changed(command: String) = "Refusing to run '$command' on $serial: it is no longer the test device that :tools:eval accepted."
@@ -184,6 +243,22 @@ class Device(
         data class Lost(val reason: String) : Answer
     }
 
+    /** Whether the device was lost, shared by a device and its copies for waits; once lost, it stays lost. */
+    private class Presence {
+        @Volatile
+        private var lost: String? = null
+
+        /** Throws [DeviceLost] when the device was lost. */
+        fun check() {
+            lost?.let { throw DeviceLost(it) }
+        }
+
+        fun lose(why: String): Nothing {
+            lost = why
+            throw DeviceLost(why)
+        }
+    }
+
     companion object {
         const val END = "kestrel-end"
         const val REFUSED = "kestrel-refused"
@@ -192,5 +267,9 @@ class Device(
         private val PUSH_TIMEOUT = 2.minutes
         private val RETRY = 2.seconds
         private const val TRIES = 3
+
+        /** How long each ask of [absence] may take, and how many asks, 2 s apart, a lost device fails. */
+        private val PRESENCE = 20.seconds
+        private const val PRESENCE_TRIES = 3
     }
 }

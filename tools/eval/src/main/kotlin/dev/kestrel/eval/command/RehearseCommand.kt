@@ -1,6 +1,6 @@
 package dev.kestrel.eval.command
 
-import dev.kestrel.eval.device.DeviceChanged
+import dev.kestrel.eval.device.DeviceUnusable
 import dev.kestrel.eval.device.Refusal
 import dev.kestrel.eval.hook.HookAnswer
 import dev.kestrel.eval.run.EvaluationSession
@@ -72,7 +72,7 @@ class RehearseCommand(private val environment: Environment, private val command:
                     is Rehearsal.Steps -> if (task.check.all { it.passes(scope, HookAnswer.EMPTY) }) "pass" to "ok" else "fail" to "check"
                 }
             }
-        } catch (e: DeviceChanged) {
+        } catch (e: DeviceUnusable) {
             throw e
         } catch (e: Stopping) {
             throw e
