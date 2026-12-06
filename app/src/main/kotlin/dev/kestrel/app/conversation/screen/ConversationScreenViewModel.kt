@@ -137,7 +137,7 @@ internal class ConversationScreenViewModel(private val graph: AppGraph) : ViewMo
      * accepted route tells the owner's folder, as the Customizations screen's approved changes do, and a skill offer's
      * "Draft it" drafts its skill here, which then waits on the Review tab.
      */
-    val suggestions = SuggestionReads(viewModelScope, graph.suggestions, SkillDrafting(graph), graph.ownerFolder::changed, graph::report)
+    val suggestions = SuggestionReads(viewModelScope, graph.suggestions, graph.skillDrafting, graph.skillDrafts.states, graph.ownerFolder::changed, graph::report)
 
     /** The wall clock of the conversation's times, which the transcript's seconds count on. */
     val nowWall: () -> Long = AndroidConversationClock::wallMillis

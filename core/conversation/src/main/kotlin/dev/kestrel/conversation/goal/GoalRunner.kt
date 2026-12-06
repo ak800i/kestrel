@@ -20,6 +20,7 @@ import dev.kestrel.agent.memory.Recording
 import dev.kestrel.agent.memory.RoutineMaker
 import dev.kestrel.agent.memory.SaveResult
 import dev.kestrel.agent.memory.SkillDraft
+import dev.kestrel.agent.memory.SkillDrafts
 import dev.kestrel.agent.port.Answer
 import dev.kestrel.agent.port.AnswerKind
 import dev.kestrel.agent.port.ModelChoice
@@ -69,7 +70,7 @@ import java.util.concurrent.atomic.AtomicReference
  * A command's first round pins its customizations and its record keeps the pin, which every later round reads; the
  * conversation tells [commandEnded] once it has stored the command's end (spec 22.5.2; plan 8C).
  * [run] and the goal's `interrupt` and `cancel` are called from one coroutine, the conversation engine's. [report] gets a
- * failure by its class. Each round's agent records its run's use on [recording] (plan 8H, "Changes to the design" 23):
+ * failure by its class; a skill's draft by voice runs as its offer's one flight in [drafts] (plan 8H, review I2). Each round's agent records its run's use on [recording] (plan 8H, "Changes to the design" 23):
  * `Dispatchers.IO`, or a test's own dispatcher when the test drives its own time.
  */
 class GoalRunner(
@@ -78,6 +79,7 @@ class GoalRunner(
     private val history: HistorySearch,
     private val clock: ConversationClock,
     private val report: (String, Throwable) -> Unit,
+    private val drafts: SkillDrafts,
     private val recording: CoroutineDispatcher = Dispatchers.IO,
 ) {
     // The newest finished goal's steps, when it finished and the context that it ran in, for "save that as" (design D23 of
@@ -343,21 +345,21 @@ class GoalRunner(
         }
     }
 
-    // The draft of offer [offer] after the owner's yes: what Kestrel says of it. A draft that fails leaves the offer waiting.
+    // The draft of offer [offer] after the owner's yes: what Kestrel says of it. The draft is the offer's one flight in
+    // [drafts] (review I2): a draft that the screen runs already is joined, with no second model call, and a stop of the round
+    // leaves it running. Its call goes to the draft's own log, never the round's (review I1). A draft that fails leaves the
+    // offer waiting.
     private suspend fun drafted(ready: RoundSetup.Ready, offer: String): String {
         val learning = ready.ports.guidance.learning
-        val wanted = learning.answer(offer, SuggestionAnswer.ACCEPT) as? SuggestionOutcome.DraftWanted ?: return ConversationTexts.SKILL_GONE
-        val draft = try {
-            maker(ready, RoutineMaker.logging(ready.ports.log)).draft(wanted.recording, SkillDraft.taskId(wanted.offer))
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            report("Drafting a skill", e)
-            null
-        } ?: return ConversationTexts.SKILL_NOT_DRAFTED
-        return when (learning.stageDraft(wanted.offer, draft)) {
-            is DraftStaging.Staged -> ConversationTexts.skillDrafted(draft.name)
+        val staging = drafts.draft(offer) {
+            val wanted = learning.answer(offer, SuggestionAnswer.ACCEPT) as? SuggestionOutcome.DraftWanted ?: return@draft DraftStaging.Gone
+            val draft = maker(ready, RoutineMaker.logging(drafts.log(wanted.offer))).draft(wanted.recording, SkillDraft.taskId(wanted.offer))
+            draft?.let { learning.stageDraft(wanted.offer, it) }
+        }
+        return when (staging) {
+            is DraftStaging.Staged -> ConversationTexts.skillDrafted(staging.name)
             DraftStaging.Gone -> ConversationTexts.SKILL_GONE
+            null -> ConversationTexts.SKILL_NOT_DRAFTED
         }
     }
 

@@ -21,6 +21,7 @@ import dev.kestrel.agent.guidance.MemoryTexts
 import dev.kestrel.agent.guidance.SuggestionAnswer
 import dev.kestrel.agent.guidance.SuggestionRef
 import dev.kestrel.agent.memory.RoutineMaker
+import dev.kestrel.agent.memory.SkillDrafts
 import dev.kestrel.agent.port.Answer
 import dev.kestrel.agent.port.AnswerKind
 import dev.kestrel.agent.port.DataField
@@ -32,6 +33,7 @@ import dev.kestrel.agent.port.OwnerPort
 import dev.kestrel.agent.port.TaskLog
 import dev.kestrel.agent.prompt.SystemPrompt
 import dev.kestrel.agent.testing.FakeGuidance
+import dev.kestrel.agent.testing.FakeLog
 import dev.kestrel.agent.testing.FakeOwner
 import dev.kestrel.agent.testing.ScreenBuilder
 import dev.kestrel.agent.testing.ScriptedModel
@@ -163,10 +165,18 @@ class GoalRunnerTest {
         screen: ScreenTurn = FakeScreenTurn { false },
         store: ConversationStore = ArchivedConversationStore(MemoryArchive(), backgroundScope) {},
         report: (String, Throwable) -> Unit = { _, error -> throw error },
+        drafts: SkillDrafts = drafts(),
     ): GoalRunner {
         val clock = ManualConversationClock({ testScheduler.currentTime })
-        return GoalRunner(environment, screen, HistorySearch(store, { 30 }, clock), clock, report, Dispatchers.Unconfined)
+        return GoalRunner(environment, screen, HistorySearch(store, { 30 }, clock), clock, report, drafts, Dispatchers.Unconfined)
     }
+
+    // The drafts' one flight per offer in the test's own scope, whose idle waits for them (plan 8H, review I2), with each draft's own log in
+    // [draftLogs] and its failures in [draftFailures].
+    private val draftLogs = mutableMapOf<String, FakeLog>()
+    private val draftFailures = mutableListOf<Pair<String, Throwable>>()
+
+    private fun TestScope.drafts() = SkillDrafts(this, { taskId -> draftLogs.getOrPut(taskId) { FakeLog() } }, {}) { what, error -> draftFailures += what to error }
 
     private fun environment(vararg replies: JsonObject) = FakeGoalEnvironment(replies.toList()).apply { data.answer("list_sms", sms) }
 
@@ -441,7 +451,7 @@ class GoalRunnerTest {
         }
         val clock = ManualConversationClock({ testScheduler.currentTime })
         val failures = mutableListOf<String>()
-        val runner = GoalRunner(failing, FakeScreenTurn { false }, HistorySearch(ArchivedConversationStore(MemoryArchive(), backgroundScope) {}, { 30 }, clock), clock, { what, _ -> failures += what }, Dispatchers.Unconfined)
+        val runner = GoalRunner(failing, FakeScreenTurn { false }, HistorySearch(ArchivedConversationStore(MemoryArchive(), backgroundScope) {}, { 30 }, clock), clock, { what, _ -> failures += what }, drafts(), Dispatchers.Unconfined)
 
         runner.run(this, RunningGoal(1, 1, emptyMap(), emptyList(), listener), plan(record()), FakeOwner())
         advanceUntilIdle()
@@ -772,7 +782,6 @@ class GoalRunnerTest {
     @Test
     fun byVoiceAYesToTheSkillOfferDraftsOnceAndStagesIt() = runTest {
         val environment = offering(after = listOf(draftReply()))
-        environment.guidance.learning.staging = DraftStaging.Staged("group-1", 2)
         val owner = FakeOwner().apply { answers += Answer.Yes }
 
         runner(environment).run(this, RunningGoal(1, 1, emptyMap(), emptyList(), listener), plan(record()), owner)
@@ -787,7 +796,9 @@ class GoalRunnerTest {
         assertEquals("skill-draft-${OFFER.id}", draft.meta.taskId)
         assertEquals(listOf(OFFER.id to "Fixtures open"), learning.staged.map { (offer, staged) -> offer to staged.name })
         assertEquals(ConversationTexts.skillDrafted("Fixtures open"), end.reply)
-        assertTrue(environment.log.texts(TaskLog.Kind.REPLY).last().startsWith("draft_skill; in="))
+        // Review I1: the draft's call is in its own log, under its task id, and in no round's.
+        assertTrue(draftLogs.getValue("skill-draft-${OFFER.id}").texts(TaskLog.Kind.REPLY).single().startsWith("draft_skill; in="))
+        assertTrue(environment.log.texts(TaskLog.Kind.REPLY).none { it.startsWith("draft_skill") })
         assertEquals(listOf("Should I save this as a skill?"), owner.asked.map { it.first })
     }
 
@@ -797,17 +808,39 @@ class GoalRunnerTest {
         val environment = offering(after = listOf(draftReply()))
         environment.beforeCall = { call -> if (call == 3) throw IllegalStateException("The test's model failed") }
         val owner = FakeOwner().apply { answers += Answer.Yes }
-        val failures = mutableListOf<Pair<String, Throwable>>()
 
-        runner(environment, report = { what, error -> failures += what to error }).run(this, RunningGoal(1, 1, emptyMap(), emptyList(), listener), plan(record()), owner)
+        runner(environment).run(this, RunningGoal(1, 1, emptyMap(), emptyList(), listener), plan(record()), owner)
         advanceUntilIdle()
 
         val end = listener.ends.single()
         assertEquals(ConversationTexts.SKILL_NOT_DRAFTED, end.reply)
-        assertEquals(listOf("Drafting a skill" to IllegalStateException::class.java), failures.map { (what, error) -> what to error.javaClass })
+        assertEquals(listOf("Drafting a skill" to IllegalStateException::class.java), draftFailures.map { (what, error) -> what to error.javaClass })
         val learning = environment.guidance.learning
         assertTrue(learning.staged.isEmpty())
         assertEquals(listOf(OFFER.id to SuggestionAnswer.ACCEPT), learning.answers)
+    }
+
+    // Review I2: a yes by voice while the screen drafts the same offer joins that draft: no second model call, and Kestrel
+    // says how the screen's draft ended.
+    @Test
+    fun aVoiceYesWhileTheScreenDraftsJoinsThatDraft() = runTest {
+        val environment = offering(after = listOf(draftReply()))
+        val drafts = drafts()
+        val gate = CompletableDeferred<Unit>()
+        val screen = async { drafts.draft(OFFER.id) { gate.await(); DraftStaging.Staged("group-1", 2, "Screen's draft") } }
+        runCurrent()
+        val owner = FakeOwner().apply { answers += Answer.Yes }
+
+        runner(environment, drafts = drafts).run(this, RunningGoal(1, 1, emptyMap(), emptyList(), listener), plan(record()), owner)
+        advanceUntilIdle()
+        assertTrue(listener.ends.isEmpty())
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(ConversationTexts.skillDrafted("Screen's draft"), listener.ends.single().reply)
+        assertEquals(DraftStaging.Staged("group-1", 2, "Screen's draft"), screen.await())
+        assertEquals(2, environment.model.requests.size)
+        assertTrue(environment.guidance.learning.answers.isEmpty())
     }
 
     // Plan 8H, behaviour 15: without a question after the report, nothing is asked and no model is called for the offer,

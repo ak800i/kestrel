@@ -19,6 +19,7 @@ import dev.kestrel.agent.guidance.MemorySource
 import dev.kestrel.agent.guidance.MemoryTexts
 import dev.kestrel.agent.guidance.PinnedSkill
 import dev.kestrel.agent.guidance.SuggestionRef
+import dev.kestrel.agent.memory.SkillDrafts
 import dev.kestrel.agent.port.AccessKind
 import dev.kestrel.agent.port.DataField
 import dev.kestrel.agent.port.DataLine
@@ -26,6 +27,7 @@ import dev.kestrel.agent.port.DataResult
 import dev.kestrel.agent.port.HandOverEnd
 import dev.kestrel.agent.port.ModelChoice
 import dev.kestrel.agent.port.PermissionEnd
+import dev.kestrel.agent.testing.FakeLog
 import dev.kestrel.agent.testing.ScreenBuilder
 import dev.kestrel.agent.testing.ScriptedModel
 import dev.kestrel.agent.transcript.RunCause
@@ -148,7 +150,7 @@ class ConversationEngineTest {
         engineScope: CoroutineScope = backgroundScope,
     ): ConversationEngine {
         val search = HistorySearch(store, { settings.value.keptDays }, clock)
-        val goals = GoalRunner(environment, screen, search, clock, { _, error -> throw error }, Dispatchers.Unconfined)
+        val goals = GoalRunner(environment, screen, search, clock, { _, error -> throw error }, SkillDrafts(backgroundScope, { FakeLog() }, {}) { _, error -> throw error }, Dispatchers.Unconfined)
         val local = LocalRequests({ environment.guidance.writes }, store, search, goals::saveRoutine, clock) { _, error -> throw error }
         val engine = ConversationEngine(
             engineScope, store, transcript, goals, local, mapOf(InputChannel.VOICE to voice, InputChannel.TEXT to text), { PermissionEnd.GRANTED },

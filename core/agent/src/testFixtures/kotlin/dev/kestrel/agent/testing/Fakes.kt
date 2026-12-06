@@ -648,7 +648,7 @@ class FakeLearning : Learning {
     val offered = mutableListOf<Triple<String, Recording, String?>>()
     var offer: SuggestionRef.SkillOffer? = null
     val staged = mutableListOf<Pair<String, SkillDraft>>()
-    var staging: DraftStaging = DraftStaging.Staged("group-1", 2)
+    var staging: (SkillDraft) -> DraftStaging = { DraftStaging.Staged("group-1", 2, it.name) }
 
     override suspend fun proposeRoutes(drafts: List<RouteDraft>): List<SuggestionRef> {
         calls++
@@ -669,7 +669,7 @@ class FakeLearning : Learning {
 
     override suspend fun stageDraft(offer: String, draft: SkillDraft): DraftStaging {
         staged += offer to draft
-        return staging
+        return staging(draft)
     }
 
     override suspend fun answer(id: String, answer: SuggestionAnswer): SuggestionOutcome {

@@ -172,7 +172,7 @@ class CustomizationStore(
             val gated = gate.check(path, bytes)
             tables.putCandidate(CandidateRow(newId(), null, group, read.now, RowCodec.candidatePayload(bytes, Fingerprint.of(bytes), origin, null, path, gated, index)))
         }
-        DraftStaging.Staged(group, files.size)
+        DraftStaging.Staged(group, files.size, draft.name)
     }
 
     /** "Approve all" of import [importId] (spec 22.3.4): each candidate of [refs] that is still pending, by its own compare and set. */

@@ -144,7 +144,7 @@ class SkillOffersTest {
         val (offer, staged) = drafted()
 
         val candidates = group(staged.group)
-        assertEquals(DraftStaging.Staged(SkillOffers.fingerprint(SIGNATURE), 2), staged)
+        assertEquals(DraftStaging.Staged(SkillOffers.fingerprint(SIGNATURE), 2, "Late to Ana"), staged)
         assertEquals(listOf(Layout.skillPath("late-to-ana-5"), Layout.routinePath("late-to-ana-5")), candidates.map { it.path })
         assertTrue(candidates.all { it.origin == Origin.Drafted("Late to Ana") && it.item == null })
         val skill = SkillFormat.read(Layout.check(candidates[0].path) as PathCheck.Skill, store.review(candidates[0].id)!!.text!!.encodeToByteArray()) as SkillRead.Used

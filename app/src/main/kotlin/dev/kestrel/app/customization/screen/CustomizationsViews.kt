@@ -328,7 +328,7 @@ private fun ReviewList(state: CustomizationsState, actions: CustomizationsAction
     for (part in review) {
         when (part) {
             is ReviewPart.Candidates -> ReviewGroupList(part.group, actions)
-            is ReviewPart.Waiting -> SuggestionList(part.suggestions, actions.acceptSuggestion, actions.editSuggestion, actions.rejectSuggestion, actions.draftSkill)
+            is ReviewPart.Waiting -> SuggestionList(part.suggestions, actions.acceptSuggestion, actions.editSuggestion, actions.rejectSuggestion, actions.draftSkill, state.offerDrafts)
             is ReviewPart.Outdated -> OutOfDateCard(part.unit, actions)
             is ReviewPart.Stopped -> StoppedRoutineCard(part.routine, actions)
             is ReviewPart.Removed -> RemovalCard(part.removal, state.folder.state != FolderState.NONE, actions)

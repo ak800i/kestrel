@@ -12,12 +12,14 @@ import android.util.Log
 import dev.kestrel.agent.guidance.CustomizationContext
 import dev.kestrel.agent.guidance.MemoryEntry
 import dev.kestrel.agent.guidance.MemoryKeys
+import dev.kestrel.agent.memory.SkillDrafts
 import dev.kestrel.agent.port.EyesPort
 import dev.kestrel.agent.port.NoEyes
 import dev.kestrel.app.agent.AppGoalEnvironment
 import dev.kestrel.app.agent.AppModels
 import dev.kestrel.app.agent.CacheState
 import dev.kestrel.app.agent.CallBackstop
+import dev.kestrel.app.agent.LogTaskLog
 import dev.kestrel.app.agent.PermissionActivity
 import dev.kestrel.app.agent.Permissions
 import dev.kestrel.app.agent.RoundModels
@@ -58,6 +60,7 @@ import dev.kestrel.app.customization.RoomCustomizationRows
 import dev.kestrel.app.customization.RoundCustomizations
 import dev.kestrel.app.customization.RoundOverrides
 import dev.kestrel.app.customization.SettingsTransaction
+import dev.kestrel.app.customization.SkillDrafting
 import dev.kestrel.app.customization.folder.ContextFolder
 import dev.kestrel.app.customization.folder.FolderPass
 import dev.kestrel.app.customization.folder.FolderScheduler
@@ -495,6 +498,16 @@ class AppGraph(context: Context) {
     /** The owner's suggestions, route lines and memory entries (spec 22.5.7 and 22.8.1; plans 8E and 8H), which the transcript's card and the Review tab answer. */
     internal val suggestions: SuggestionDesk by lazy { SuggestionDesk(customizations) }
 
+    /**
+     * The one draft of each skill offer at a time (spec 22.8.1; plan 8H, review I2), in the app's [scope], which the Review
+     * tab, the transcript's card and the yes by voice share; each draft's call goes to the activity log under its own task id,
+     * and a staged draft counts among the changes to review at once (Task 9's review, M1).
+     */
+    internal val skillDrafts: SkillDrafts by lazy { SkillDrafts(scope, { taskId -> LogTaskLog(taskId, { logs.append(it) }, reportFailure) }, ::refreshReviewCount, reportFailure) }
+
+    /** "Draft it" on a skill offer of the owner's (plan 8H), which every screen uses. */
+    internal val skillDrafting: SkillDrafting by lazy { SkillDrafting(this) }
+
     /** The store whose skills the conversation field's `/` list offers (spec 22.6.3; plan 8F); a debug build's device test may set its own. */
     internal val startableStore: StartableStore by lazy { StartableStore(debuggable) { customizations } }
 
@@ -697,7 +710,7 @@ class AppGraph(context: Context) {
     }
 
     private val goalRunner: GoalRunner by lazy {
-        GoalRunner(goalEnvironment, screenTurns, conversationSearch, AndroidConversationClock, reportFailure)
+        GoalRunner(goalEnvironment, screenTurns, conversationSearch, AndroidConversationClock, reportFailure, skillDrafts)
     }
 
     /**

@@ -217,6 +217,8 @@ internal data class CustomizationsState(
     val learning: LearningView? = null,
     /** Whether "Suggest memories, instructions and skills" is on (plan 8H); null until the first read. */
     val suggesting: Boolean? = null,
+    /** How the skill offers' drafts stand (plan 8H, review I2): "Drafting…" while one runs, and how it ended. */
+    val offerDrafts: Map<String, OfferDraft> = emptyMap(),
 ) {
     /** What the Instructions tab lists: the instructions files alone, since memory and skills have tabs of their own (plans 8E and 8F). */
     val instructions: List<ItemSummary> get() = view?.items.orEmpty().filter { it.kind == ItemKind.INSTRUCTIONS }
@@ -598,6 +600,17 @@ internal class CustomizationsModel(
         if (outcome is SuggestionOutcome.Accepted) folder.changed()
         refresh()
         if (outcome !is SuggestionOutcome.Accepted) say(CustomizationTexts.SUGGESTION_GONE)
+    }
+
+    /**
+     * How the skill offers' drafts stand now, as the app's one flight of each draft says (plan 8H, review I2): the Review tab
+     * shows "Drafting…" while one runs, and a draft that ended since, also one that a screen left meanwhile asked for, makes
+     * the screen read the store again, so that its group or its offer shows.
+     */
+    suspend fun offerDrafts(drafts: Map<String, OfferDraft>) {
+        val before = mutable.value.offerDrafts
+        mutable.update { it.copy(offerDrafts = drafts) }
+        if (drafts.any { (offer, draft) -> draft != OfferDraft.DRAFTING && before[offer] != draft }) refresh()
     }
 
     /** "Reject" on a suggestion: never suggested again (spec 22.8.1). */

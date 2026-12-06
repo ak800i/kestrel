@@ -29,6 +29,7 @@ import dev.kestrel.agent.memory.Recording
 import dev.kestrel.agent.memory.Routine
 import dev.kestrel.agent.memory.RoutineMaker
 import dev.kestrel.agent.memory.RoutineStep
+import dev.kestrel.agent.memory.SkillDrafts
 import dev.kestrel.agent.memory.Slot
 import dev.kestrel.agent.memory.SlotType
 import dev.kestrel.agent.observe.Quoting
@@ -519,14 +520,13 @@ class CustomizationsScreenTest {
         val recording = Recording("Open the fixtures' button", listOf(RoutineStep(Tools.TAP, key = "open", label = "\"Open\"")), "fixtures.open.button", 900)
         runBlocking { desk.offerSkill("fixtures.open.button", recording, null) }
         val drafting = SkillDrafting(
+            drafts = SkillDrafts(scope, { FakeLog() }, {}) { _, error -> failures += error.javaClass.name },
             learning = desk,
             routines = store.skills.routineWrites,
             choiceOf = { null },
             models = { ScriptedModel(listOf(DRAFT_REPLY)) },
             quoting = { Quoting.OFF },
-            log = { FakeLog() },
             nowMillis = System::currentTimeMillis,
-            report = { _, error -> failures += error.javaClass.name },
         )
         val model = CustomizationsModel(store, desk, drafting, LearningSwitch(settings), ShareCache(shareFolder, System::currentTimeMillis, scope), log, CustomizationsFolder.NONE, ComposerHandoff())
         show(model)

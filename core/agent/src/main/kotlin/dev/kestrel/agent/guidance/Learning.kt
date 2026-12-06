@@ -99,10 +99,13 @@ sealed interface SuggestionOutcome {
     }
 }
 
-/** What [Learning.stageDraft] did (plan 8H): the draft's two files wait for review in [Staged.group], or the offer was [Gone]. */
+/**
+ * What [Learning.stageDraft] did (plan 8H): the draft's files wait for review in [Staged.group], with the skill's [Staged.name]
+ * that the draft gave it, or the offer was [Gone].
+ */
 sealed interface DraftStaging {
-    data class Staged(val group: String, val files: Int) : DraftStaging {
-        override fun toString(): String = "Staged(files=$files)"
+    data class Staged(val group: String, val files: Int, val name: String) : DraftStaging {
+        override fun toString(): String = "Staged(files=$files, name=${name.length} chars)"
     }
 
     /** The offer was answered already, rejected, expired or of another context, so nothing was staged. */

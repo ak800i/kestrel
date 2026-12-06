@@ -36,7 +36,7 @@ internal class CustomizationsViewModel(private val graph: AppGraph, private val 
     private val resolver = app.contentResolver
     private val shares = graph.customizationShares
 
-    val model = CustomizationsModel(graph.customizations, graph.suggestions, SkillDrafting(graph), graph.learningSwitch, shares, graph.customizationsLog, graph.ownerFolder, graph.composerHandoff)
+    val model = CustomizationsModel(graph.customizations, graph.suggestions, graph.skillDrafting, graph.learningSwitch, shares, graph.customizationsLog, graph.ownerFolder, graph.composerHandoff)
 
     /** Each share that waits for the activity to open its sheet. */
     val readyShares: Flow<PendingShare.Ready> = model.state.map { it.share }.distinctUntilChanged().filterIsInstance()
@@ -46,6 +46,9 @@ internal class CustomizationsViewModel(private val graph: AppGraph, private val 
         // An open screen shows each scan's result, and the conversation screen's count follows the screen's changes (plan 8D).
         viewModelScope.launch { graph.folderSynced.collect { model.guarded { refresh() } } }
         viewModelScope.launch { model.state.map { it.view }.distinctUntilChanged { a, b -> a === b }.collect { model.guarded { graph.refreshReviewCount() } } }
+        // The skill offers' drafts run in the app's scope (plan 8H, review I2): the screen shows how each stands, also one that
+        // an earlier screen asked for.
+        viewModelScope.launch { graph.skillDrafts.states.collect { states -> model.guarded { offerDrafts(OfferDraft.of(states)) } } }
     }
 
     fun act(action: suspend CustomizationsModel.() -> Unit) {
