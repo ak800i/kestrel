@@ -42,7 +42,7 @@ class LearningCommand(
             for (run in runs) {
                 val evaluation = session.evaluation(run.fixture, learning = true)
                 val runner = session.runner(RunOptions(live = false), writer, evaluation)
-                failures += runner.runAll(run.task, DryScripts.of(run.task.dryRun!!.scriptsFor(run.fixture)), runs = 1)
+                failures += runner.runAll(run.task, DryScripts.of(run.runScripts), runs = 1)
                 evaluation.end(rounds = runner.reachedRounds)
             }
             session.console.line("The results are in $folder.")

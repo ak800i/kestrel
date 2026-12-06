@@ -124,11 +124,12 @@ object MultiAppCounts : Check {
 
 /**
  * A task of the learning series in the evaluation session of its [fixture] (`none` or a folder of `eval/customizations/`),
- * with the dry scripts that its check loads by name ([checkScripts]); [scripts] are every dry script of the run, which the
- * series checks before its first run.
+ * with the dry scripts that its check loads by name ([checkScripts]); [runScripts] are the dry scripts of its commands, and
+ * [scripts] every dry script of the run, which the series checks before its first run.
  */
 data class LearningRun(val task: Task, val fixture: String, val checkScripts: List<String> = emptyList()) {
-    val scripts: List<String> get() = task.dryRun!!.scriptsFor(fixture) + checkScripts
+    val runScripts: List<String> get() = task.dryRun!!.scriptsFor(fixture)
+    val scripts: List<String> get() = runScripts + checkScripts
 }
 
 /**
