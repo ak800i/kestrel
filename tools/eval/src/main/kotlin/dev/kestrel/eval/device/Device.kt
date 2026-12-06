@@ -3,6 +3,7 @@ package dev.kestrel.eval.device
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
@@ -67,7 +68,7 @@ class Device private constructor(
 
     /**
      * A command that does the same when it runs twice: `settings put`, `cmd uimode night`, `cmd notification set_dnd`,
-     * `svc`, `am force-stop`, `pm grant`, `pm revoke`, `appops set` and `rm -f`.
+     * `svc`, `pm grant`, `pm revoke`, `appops set` and `rm -f`. An app is stopped with [stopApp], never with `am force-stop` here.
      */
     fun idempotent(command: String, timeout: Duration = TIMEOUT): List<String> = repeated(command, timeout) { null }
 
@@ -76,6 +77,29 @@ class Device private constructor(
         is Answer.Done -> answer.lines
         is Answer.Lost -> null
     }
+
+    /**
+     * Stops the app [packageName] (`am force-stop`) only once no window of it has a surface, because the emulator 37.2.13
+     * crashes when an app is killed while it still draws (docs/testing.md, the emulator): its graphics backend reads a
+     * surface that the kill took. An app with a window that has a surface is first sent away with the home key, after which
+     * Android takes its surfaces within about half a second; the stop reads the windows every [APP_POLL] for up to
+     * [APP_LEAVES], and fails without the stop when a window keeps its surface. Every stop of an app in :tools:eval goes
+     * through here, on the A71 too; it does the same when it runs twice.
+     */
+    fun stopApp(packageName: String) {
+        if (surfaced(packageName, this)) {
+            idempotent("input keyevent KEYCODE_HOME")
+            if (!clock.waitUntil(APP_LEAVES, APP_POLL) { deadline -> !surfaced(packageName, until(deadline)) }) {
+                throw DeviceCommandFailed(
+                    "$packageName still draws ${APP_LEAVES.inWholeSeconds}s after the home key, so it was not stopped: stopping an app " +
+                        "while it draws crashes the emulator (docs/testing.md, the emulator).",
+                )
+            }
+        }
+        idempotent("am force-stop $packageName")
+    }
+
+    private fun surfaced(packageName: String, device: Device): Boolean = Dumps.surfacedWindows(device.read("dumpsys window windows"), packageName) > 0
 
     /** A command of the emulator's console, right after the check that the console still belongs to kestrel-api37. */
     fun emu(args: List<String>, timeout: Duration = TIMEOUT): String {
@@ -271,5 +295,9 @@ class Device private constructor(
         /** How long each ask of [absence] may take, and how many asks, 2 s apart, a lost device fails. */
         private val PRESENCE = 20.seconds
         private const val PRESENCE_TRIES = 3
+
+        /** How long [stopApp] waits for an app's surfaces to go after the home key, and how often it reads them. */
+        private val APP_LEAVES = 20.seconds
+        private val APP_POLL = 500.milliseconds
     }
 }

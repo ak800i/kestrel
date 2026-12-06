@@ -152,10 +152,13 @@ class FakeFirefox(adb: FakeAdb) {
             tray = false
             menu = false
             crashPrompt = crashReports && !deferred && !sent
+            // Firefox in front draws into its window's surface until the home key takes it.
+            adb.drawing.add(D3Tasks.FIREFOX)
             onStart()
             ""
         }
         adb.on("^am force-stop org\\.mozilla\\.firefox$") {
+            if (adb.drawing.remove(D3Tasks.FIREFOX)) adb.stoppedWhileDrawing.add(D3Tasks.FIREFOX)
             tray = false
             menu = false
             closed = false
@@ -214,6 +217,9 @@ class AppStepsTest {
         assertEquals(SetupResult.Ready, FirefoxTab().apply(run.scope))
         assertTrue(run.restores.runAll().isEmpty())
         assertEquals(listOf(FakeFirefox.WIKI, FakeFirefox.GITHUB), firefox.titles())
+        // Firefox was stopped only after the home key had taken its window's surface, never while it drew.
+        assertEquals(emptyList<String>(), run.adb.stoppedWhileDrawing)
+        assertTrue(run.adb.commands.contains("input keyevent KEYCODE_HOME"))
     }
 
     @Test

@@ -23,7 +23,7 @@ data object HotspotOff : Setup {
             scope.device.idempotent("am start -W -a android.settings.TETHER_SETTINGS")
             scope.clock.sleep(2.seconds)
             val entries = scope.hooks.screenHas(packageName = Hotspots.SETTINGS, contains = "Wi-Fi hotspot").int("count")
-            scope.device.idempotent("am force-stop ${Hotspots.SETTINGS}")
+            scope.device.stopApp(Hotspots.SETTINGS)
             if (entries < 1) return SetupResult.Untestable("Settings shows no Wi-Fi hotspot here")
         }
         scope.restores.push("the hotspot off", "Settings > Network > Hotspot and tethering: turn the hotspot off, and Wi-Fi on.") {
@@ -88,7 +88,7 @@ object Hotspots {
             scope.console.warn("The hotspot's switch could not be found on ${scope.device.serial}.")
         } finally {
             try {
-                scope.device.idempotent("am force-stop $SETTINGS")
+                scope.device.stopApp(SETTINGS)
             } catch (e: DeviceCommandFailed) {
                 scope.console.warn("Settings could not be stopped on ${scope.device.serial}.")
             }

@@ -44,7 +44,8 @@ class StepsTest {
 
         run.restores.runAll()
 
-        assertEquals(listOf("am force-stop org.mozilla.firefox", "am force-stop org.mozilla.firefox"), run.adb.commands)
+        // Each stop first reads whether a window of the app still has a surface (Device.stopApp).
+        assertEquals(List(2) { listOf("dumpsys window windows", "am force-stop org.mozilla.firefox") }.flatten(), run.adb.commands)
     }
 
     @Test
@@ -185,6 +186,7 @@ class StepsTest {
                 "run-as dev.kestrel.testapp sh -c 'cat files/presses.log 2>/dev/null; true'",
                 "run-as dev.kestrel.testapp sh -c 'cat files/presses.log 2>/dev/null; true'",
                 "run-as dev.kestrel.testapp sh -c 'cat files/presses.log 2>/dev/null; true'",
+                "dumpsys window windows",
                 "am force-stop dev.kestrel.testapp",
                 "run-as dev.kestrel.testapp rm -f files/presses.log",
             ),

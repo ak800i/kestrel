@@ -85,7 +85,7 @@ object SettingsTasks {
 
     val WIFI_SETTINGS = task(
         "wifi-settings", "open the Wi-Fi settings", listOf(WifiPage), listOf(WifiPageShown),
-        Rehearsal.Steps(listOf(Shell("am start -W -a android.settings.WIFI_SETTINGS", "am force-stop ${Hotspots.SETTINGS}", settle = 2.seconds))),
+        Rehearsal.Steps(listOf(OpenAction("android.settings.WIFI_SETTINGS", Hotspots.SETTINGS))),
     )
 
     val BATTERY_LEVEL = task(

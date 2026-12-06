@@ -1,6 +1,7 @@
 package dev.kestrel.eval.device
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Test
@@ -143,6 +144,50 @@ class DeviceTest {
 
         assertEquals("Could not run 'dumpsys tethering' on emulator-5554: error: closed", failure.message)
         assertEquals(3, adb.commands.size)
+    }
+
+    // An app is stopped only once no window of it has a surface, because the emulator 37.2.13 crashes when
+    // an app is killed while it draws (docs/testing.md, the emulator).
+    @Test
+    fun anAppThatDrawsIsSentHomeAndStoppedOnlyOnceNoWindowOfItHasASurface() {
+        adb.drawing.add("org.mozilla.firefox")
+        adb.homeReads = 2
+
+        device.stopApp("org.mozilla.firefox")
+
+        assertEquals(emptyList<String>(), adb.stoppedWhileDrawing)
+        assertEquals(
+            listOf(
+                "dumpsys window windows", "input keyevent KEYCODE_HOME", "dumpsys window windows", "dumpsys window windows",
+                "dumpsys window windows", "am force-stop org.mozilla.firefox",
+            ),
+            adb.commands,
+        )
+    }
+
+    @Test
+    fun anAppWithoutASurfaceIsStoppedAtOnce() {
+        adb.drawing.add("com.android.settings")
+
+        device.stopApp("org.mozilla.firefox")
+
+        assertEquals(listOf("dumpsys window windows", "am force-stop org.mozilla.firefox"), adb.commands)
+        assertEquals(setOf("com.android.settings"), adb.drawing)
+    }
+
+    @Test
+    fun anAppThatKeepsDrawingIsNotStopped() {
+        adb.drawing.add("org.mozilla.firefox")
+        adb.keepsDrawing = true
+
+        val failure = assertThrows(DeviceCommandFailed::class.java) { device.stopApp("org.mozilla.firefox") }
+
+        assertEquals(
+            "org.mozilla.firefox still draws 20s after the home key, so it was not stopped: stopping an app while it draws " +
+                "crashes the emulator (docs/testing.md, the emulator).",
+            failure.message,
+        )
+        assertFalse(adb.commands.contains("am force-stop org.mozilla.firefox"))
     }
 
     @Test

@@ -25,6 +25,9 @@ object Dumps {
     private val resumedOld = Regex("\\bmResumedActivity: ActivityRecord\\{\\S+ u\\d+ ([\\w.]+)/")
     private val rowId = Regex("\\b_id=(\\d+)")
     private val callState = Regex("^mCallState=(\\d+)$")
+    private val window = Regex("^\\s*Window #\\d+ Window\\{")
+    private val windowOwner = Regex("\\bmOwnerUid=\\d+ .*\\bpackage=([\\w.]+)")
+    private val hasSurface = Regex("\\bmHasSurface=true\\b")
 
     /** Whether `dumpsys notification` lists a notification of Waze whose flags hold FLAG_ONGOING_EVENT, as navigation does. */
     fun wazeNavigating(dump: List<String>): Boolean = ongoingNotification(dump, "com.waze")
@@ -124,6 +127,22 @@ object Dumps {
             Regex("\\bmResumedActivity: ActivityRecord\\{\\S+ u\\d+ ([\\w.]+/[\\w.$]+)"),
         )
         return names.firstNotNullOfOrNull { name -> dump.firstNotNullOfOrNull { name.find(it)?.groupValues?.get(1) } }
+    }
+
+    /**
+     * How many windows of [packageName] in `dumpsys window windows` still have a surface (`mHasSurface=true`), into which
+     * the app may draw: its activities' windows and also its popups and dialogs, whose titles do not name it, by the package
+     * of each window's owner (`package=`), never by a title.
+     */
+    fun surfacedWindows(dump: List<String>, packageName: String): Int {
+        val windows = mutableListOf<MutableList<String>>()
+        for (line in dump) {
+            if (window.containsMatchIn(line)) windows.add(mutableListOf())
+            windows.lastOrNull()?.add(line)
+        }
+        return windows.count { lines ->
+            lines.any { windowOwner.find(it)?.groupValues?.get(1) == packageName } && lines.any { hasSurface.containsMatchIn(it) }
+        }
     }
 
     /** The battery's level in percent, from `dumpsys battery`'s line `level: 85`, or null without one. */

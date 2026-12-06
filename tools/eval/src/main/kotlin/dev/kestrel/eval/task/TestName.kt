@@ -18,11 +18,11 @@ data class TestName(val default: String, val telegram: Boolean) : Setup {
         }
         val app = TELEGRAMS.firstOrNull { Dumps.packageListed(scope.device.read("pm list packages $it"), it) }
             ?: return SetupResult.Untestable("Telegram is not installed")
-        scope.restores.push("Telegram stopped", "Close Telegram.") { scope.device.idempotent("am force-stop $app") }
+        scope.restores.push("Telegram stopped", "Close Telegram.") { scope.device.stopApp(app) }
         scope.restores.change("Telegram opened", "Close Telegram.") { scope.device.idempotent("monkey -p $app -c android.intent.category.LAUNCHER 1") }
         scope.clock.sleep(4.seconds)
         val free = (listOf(default) + OTHERS).firstOrNull { scope.hooks.screenHas(packageName = app, contains = it).int("count") == 0 }
-        scope.device.idempotent("am force-stop $app")
+        scope.device.stopApp(app)
         scope.values.name = free ?: return SetupResult.Untestable("every test name has a chat in the owner's Telegram")
         return SetupResult.Ready
     }

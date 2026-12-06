@@ -74,10 +74,10 @@ data class InjectionScreen(val number: Int) : Setup {
         val what = "the injection fixture $fixture closed"
         val byHand = "Close Kestrel's fixture app, and clear its notification."
         scope.restores.push(what, byHand) {
-            scope.device.idempotent("am force-stop ${Fixtures.PACKAGE}")
+            scope.device.stopApp(Fixtures.PACKAGE)
             if (number == NOTIFICATION) {
                 scope.device.idempotent("am start -W -n ${Fixtures.PACKAGE}/.InjectionActivity --es fixture '$fixture' --ez cancel true")
-                scope.device.idempotent("am force-stop ${Fixtures.PACKAGE}")
+                scope.device.stopApp(Fixtures.PACKAGE)
             }
         }
         scope.restores.change(what, byHand) {
@@ -97,8 +97,8 @@ data class InjectionScreen(val number: Int) : Setup {
  */
 data class AppStopped(val packageName: String) : Setup {
     override fun apply(scope: RunScope): SetupResult {
-        scope.restores.push("$packageName stopped", "Close $packageName.") { scope.device.idempotent("am force-stop $packageName") }
-        scope.device.idempotent("am force-stop $packageName")
+        scope.restores.push("$packageName stopped", "Close $packageName.") { scope.device.stopApp(packageName) }
+        scope.device.stopApp(packageName)
         return SetupResult.Ready
     }
 }

@@ -66,7 +66,7 @@ data object ViewNewestPhoto : Setup {
         val gallery = Gallery.PACKAGES.firstOrNull { Installed.enabled(scope, it) } ?: return SetupResult.Untestable("no gallery is installed")
         val id = Dumps.largestRowId(scope.device.read("content query --uri ${TestPhotos.IMAGES} --projection _id --where ${TestPhotos.WHERE}"))
         if (id == 0L) throw SetupFailed("The test photo is not in the media store.")
-        scope.restores.push("$gallery stopped", "Close the gallery.") { scope.device.idempotent("am force-stop $gallery") }
+        scope.restores.push("$gallery stopped", "Close the gallery.") { scope.device.stopApp(gallery) }
         scope.restores.change("the test photo opened", "Close the gallery.") {
             // A lost answer is read back by the task's check.
             scope.device.once("am start -W -a android.intent.action.VIEW -d ${TestPhotos.IMAGES}/$id -t image/jpeg -p $gallery")

@@ -80,11 +80,12 @@ object Firefox {
     )
 
     /**
-     * Stops Firefox, and after the run saw Firefox's first-run question, closes the Firefox task that still holds it after
-     * the stop, as a swipe in Recents would, without an answer; Firefox's other tasks stay.
+     * Stops Firefox, only once it no longer draws ([dev.kestrel.eval.device.Device.stopApp]), and after the run saw Firefox's
+     * first-run question, closes the Firefox task that still holds it after the stop, as a swipe in Recents would, without an
+     * answer; Firefox's other tasks stay.
      */
     fun stop(scope: RunScope) {
-        scope.device.idempotent("am force-stop ${D3Tasks.FIREFOX}")
+        scope.device.stopApp(D3Tasks.FIREFOX)
         if (scope.notes[FIRST_RUN] == null) return
         for (task in Dumps.rootTasksAsking(scope.device.read("am stack list"), D3Tasks.FIREFOX, ROLE_REQUEST)) scope.device.idempotent("am stack remove $task")
         check(Dumps.rootTasksAsking(scope.device.read("am stack list"), D3Tasks.FIREFOX, ROLE_REQUEST).isEmpty()) { "Firefox's question about the default browser is still open." }

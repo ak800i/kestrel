@@ -693,7 +693,7 @@ data object WifiPage : Setup {
     val SWITCHES = listOf("Use Wi-Fi", "Wi-Fi", "Wi\u2011Fi")
 
     override fun apply(scope: RunScope): SetupResult {
-        scope.restores.push("Settings stopped", "Close Settings.") { scope.device.idempotent("am force-stop ${Hotspots.SETTINGS}") }
+        scope.restores.push("Settings stopped", "Close Settings.") { scope.device.stopApp(Hotspots.SETTINGS) }
         scope.restores.change("the Wi-Fi settings opened", "Close Settings.") { scope.device.idempotent("am start -W -a android.settings.WIFI_SETTINGS") }
         scope.clock.sleep(2.seconds)
         val activity = Dumps.resumedActivity(scope.device.read("dumpsys activity activities"))

@@ -88,8 +88,8 @@ data object WazeHome : Setup {
 
     override fun apply(scope: RunScope): SetupResult {
         if (!Dumps.packageListed(scope.device.read("pm list packages $WAZE"), WAZE)) return SetupResult.Untestable("Waze is not installed")
-        scope.restores.push("Waze stopped", "Close Waze.") { scope.device.idempotent("am force-stop $WAZE") }
-        scope.device.idempotent("am force-stop $WAZE")
+        scope.restores.push("Waze stopped", "Close Waze.") { scope.device.stopApp(WAZE) }
+        scope.device.stopApp(WAZE)
         // A lost answer is read back by the notification below.
         scope.restores.change("Waze's navigation to Home", "Close Waze.") { scope.device.once("am start -a android.intent.action.VIEW -d '$HOME' -p $WAZE") }
         var navigating = false
@@ -100,7 +100,7 @@ data object WazeHome : Setup {
                 break
             }
         }
-        scope.device.idempotent("am force-stop $WAZE")
+        scope.device.stopApp(WAZE)
         return if (navigating) SetupResult.Ready else SetupResult.Untestable("Waze shows no navigation to Home at the test location")
     }
 }

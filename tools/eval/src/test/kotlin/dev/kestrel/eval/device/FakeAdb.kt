@@ -25,6 +25,18 @@ class FakeAdb(
      */
     var listed = true
 
+    /**
+     * The packages that have a window with a surface, which `dumpsys window windows` lists as Android does. The home key
+     * takes their surfaces, after [homeReads] more reads of the windows, unless [keepsDrawing].
+     */
+    val drawing = linkedSetOf<String>()
+    var homeReads = 0
+    var keepsDrawing = false
+    private var homeLeft: Int? = null
+
+    /** The packages that `am force-stop` stopped while a window of theirs had a surface. */
+    val stoppedWhileDrawing = mutableListOf<String>()
+
     /** The commands inside the guard, in their order. */
     val commands = mutableListOf<String>()
 
@@ -273,7 +285,17 @@ class FakeAdb(
             lagLeft--
             return listenersShown
         }
-        if (command == "dumpsys window windows") return "  mGlobalConfiguration={${appliedFontScale()} ?mcc?mnc [en_US] ldltr sw411dp w411dp h864dp 420dpi nrml long port}"
+        if (command == "dumpsys window windows") return windows()
+        if (command == "input keyevent KEYCODE_HOME") {
+            if (!keepsDrawing) homeLeft = homeReads
+            if (homeLeft == 0) leaveHome()
+            return ""
+        }
+        FORCE_STOP.matchEntire(command)?.let { match ->
+            val packageName = match.groupValues[1]
+            if (drawing.remove(packageName)) stoppedWhileDrawing.add(packageName)
+            return ""
+        }
         FONT_SCALE_WRITE.matchEntire(command)?.let { match ->
             writeFontScale(match.groupValues[2].takeIf { match.groupValues[1] == "put" }?.removeSurrounding("'"))
             return ""
@@ -297,6 +319,27 @@ class FakeAdb(
         RUN_AS_CAT.matchEntire(command)?.let { return files[it.groupValues[1]] }
         HOOK_CALL.matchEntire(command)?.let { return hookCall(it.groupValues[1], it.groupValues[2]) }
         return ""
+    }
+
+    /** The answer of `dumpsys window windows`: the configuration, and a window with a surface for each package of [drawing]. */
+    private fun windows(): String {
+        val configuration = "  mGlobalConfiguration={${appliedFontScale()} ?mcc?mnc [en_US] ldltr sw411dp w411dp h864dp 420dpi nrml long port}"
+        val shown = drawing.mapIndexed { index, packageName ->
+            "  Window #$index Window{${index}a u0 $packageName/$packageName.Main}:\n" +
+                "    mDisplayId=0 mSession=Session{1 4242:u0a289} mClient=android.os.BinderProxy@1\n" +
+                "    mOwnerUid=10289 showForAllUsers=false package=$packageName appop=NONE\n" +
+                "    mHasSurface=true isReadyForDisplay()=true mWindowRemovalAllowed=false"
+        }
+        homeLeft?.let { left ->
+            homeLeft = left - 1
+            if (left - 1 <= 0) leaveHome()
+        }
+        return (listOf(configuration) + shown).joinToString("\n")
+    }
+
+    private fun leaveHome() {
+        drawing.clear()
+        homeLeft = null
     }
 
     /** The runtime permissions' part of `dumpsys package` for [packageName], as Android prints the granted ones. */
@@ -408,6 +451,7 @@ class FakeAdb(
 
         private val GUARD = Regex("case \\$\\(getprop (\\S+)\\) in (\\S+)\\) (.*) && echo && echo kestrel-end;; \\*\\) echo kestrel-refused;; esac", RegexOption.DOT_MATCHES_ALL)
         private val GETPROP = Regex("getprop (\\S+)")
+        private val FORCE_STOP = Regex("am force-stop (\\S+)")
         private val WM_DENSITY = Regex("wm density (\\d+|reset)")
         private const val FONT_SCALE = "system/font_scale"
         private const val DEFAULT_FONT_SCALE = "1.0"

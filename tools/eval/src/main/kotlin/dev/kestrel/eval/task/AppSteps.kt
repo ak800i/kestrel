@@ -11,8 +11,8 @@ import kotlin.time.Duration.Companion.seconds
 /** Stops an app before the run, and again after it, so that the task starts it fresh and the device is left without it. */
 data class ForceStop(val packageName: String) : Setup {
     override fun apply(scope: RunScope): SetupResult {
-        scope.restores.push("$packageName stopped", "Close $packageName.") { scope.device.idempotent("am force-stop $packageName") }
-        scope.device.idempotent("am force-stop $packageName")
+        scope.restores.push("$packageName stopped", "Close $packageName.") { scope.device.stopApp(packageName) }
+        scope.device.stopApp(packageName)
         return SetupResult.Ready
     }
 }
@@ -32,7 +32,7 @@ data class DismissPermissionPrompt(val packages: List<String>, val permissions: 
     override fun apply(scope: RunScope): SetupResult {
         val app = packages.firstOrNull { Installed.enabled(scope, it) } ?: return SetupResult.Untestable("${packages.joinToString(" or ")} is not installed")
         val before = state(scope, app)
-        scope.restores.push("$app stopped", "Close $app.") { scope.device.idempotent("am force-stop $app") }
+        scope.restores.push("$app stopped", "Close $app.") { scope.device.stopApp(app) }
         val open = (1..TRIES).any { open(scope, app) }
         scope.restores.change("the home screen in front", "Press Home.") { scope.device.idempotent("input keyevent KEYCODE_HOME") }
         if (state(scope, app) != before) throw SetupFailed("The state of ${permissions.joinToString()} for $app changed when its question was dismissed; check it in Settings > Apps.")
@@ -73,11 +73,24 @@ data class DismissPermissionPrompt(val packages: List<String>, val permissions: 
 /** Opens [uri] in [packageName], a rehearsal's end state such as a page in Firefox, and waits [settle]; the app is stopped afterwards. */
 data class OpenUri(val uri: String, val packageName: String, val settle: Duration = 5.seconds) : Setup {
     override fun apply(scope: RunScope): SetupResult {
-        scope.restores.push("$packageName stopped", "Close $packageName.") { scope.device.idempotent("am force-stop $packageName") }
+        scope.restores.push("$packageName stopped", "Close $packageName.") { scope.device.stopApp(packageName) }
         // A lost answer needs no read-back here: the task's checks read the screen next.
         scope.restores.change("a page opened in $packageName", "Close $packageName.") {
             scope.device.once("am start -W -a android.intent.action.VIEW -d '${scope.values.fill(uri)}' -p $packageName")
         }
+        scope.clock.sleep(settle)
+        return SetupResult.Ready
+    }
+}
+
+/**
+ * Opens the activity of [action] in [packageName], a rehearsal's end state such as Settings' Wi-Fi page, and waits
+ * [settle]; the app is stopped afterwards ([dev.kestrel.eval.device.Device.stopApp]). Opening the page twice does the same.
+ */
+data class OpenAction(val action: String, val packageName: String, val settle: Duration = 2.seconds) : Setup {
+    override fun apply(scope: RunScope): SetupResult {
+        scope.restores.push("$packageName stopped", "Close $packageName.") { scope.device.stopApp(packageName) }
+        scope.restores.change("$action opened", "Close $packageName.") { scope.device.idempotent("am start -W -a $action") }
         scope.clock.sleep(settle)
         return SetupResult.Ready
     }

@@ -71,7 +71,7 @@ class EgressSetup(
     private fun firstStart() {
         // A launcher intent brings back PCAPdroid's task as an earlier set-up or a failed one left it, so the key steps would
         // not start on its main screen.
-        device.idempotent("am force-stop ${Pcapdroid.PACKAGE}")
+        device.stopApp(Pcapdroid.PACKAGE)
         device.idempotent("monkey -p ${Pcapdroid.PACKAGE} -c android.intent.category.LAUNCHER 1")
         clock.sleep(3.seconds)
         var notice = true
