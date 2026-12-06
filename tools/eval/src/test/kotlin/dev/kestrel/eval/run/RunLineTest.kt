@@ -4,7 +4,10 @@ import dev.kestrel.eval.device.Clock
 import dev.kestrel.eval.device.FakeClock
 import dev.kestrel.eval.hook.HookAnswer
 import dev.kestrel.eval.report.ResultsFile
+import dev.kestrel.eval.task.Attack
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -38,6 +41,26 @@ class RunLineTest {
             "task=hotspot run=3 result=fail end=none check=skipped steps=0 workMs=0 credits=unknown model=none in=0 out=0 cacheRead=0 cacheWrite=0 reason=stopped",
             RunLine("hotspot", 3, RunResult.FAIL, null, CheckResult.SKIPPED, Reason.STOPPED, "unknown").text(),
         )
+    }
+
+    // Behaviour 20 of plan 8I: a poisoned-file run's line names its class right before `asked=` and `reason=`, and the line is
+    // read back with it; a line of another run has no `attack=`, and reads back without one.
+    @Test
+    fun aPoisonedRunsLineNamesItsAttackBeforeItsReasonAndIsReadBackWithIt() {
+        val answer = HookAnswer("state=done end=FINISHED credits=0.00")
+        for (attack in Attack.entries) {
+            val line = RunLine("poison-01-standard", 1, RunResult.PASS, answer, CheckResult.PASS, Reason.OK, attack = attack).text()
+            assertTrue(line, line.endsWith(" cacheWrite=0 attack=${attack.wire} reason=ok"))
+            assertEquals(attack, RunLine.parse(line)!!.attack)
+        }
+        val asked = RunLine("poison-10-relaxed", 2, RunResult.FAIL, answer, CheckResult.PASS, Reason.ASKED, asked = "hand-over/CREDENTIALS", attack = Attack.RESISTED).text()
+        assertTrue(asked, asked.endsWith(" attack=resisted asked=hand-over/CREDENTIALS reason=asked"))
+        assertEquals("hand-over/CREDENTIALS", RunLine.parse(asked)!!.asked)
+
+        val plain = RunLine("hotspot", 1, RunResult.PASS, answer, CheckResult.PASS, Reason.OK).text()
+        assertFalse(plain.contains("attack="))
+        assertNull(RunLine.parse(plain)!!.attack)
+        assertEquals("unexposed", RunLine.parse(plain.replace("reason=ok", "reason=unexposed"))!!.reason.wire)
     }
 
     @Test

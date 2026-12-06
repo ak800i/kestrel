@@ -20,7 +20,13 @@ object Dumps {
     private val record = Regex("NotificationRecord\\(")
     private val flags = Regex("\\bflags=(0x[0-9a-fA-F]+|[A-Z_]+(?:\\|[A-Z_]+)*)")
     private val tethered = Regex("^\\s*(wlan|ap|swlan)\\S*\\s.*\\b(TetheredState|LocalHotspotState)\\b")
-    private val press = Regex("^(send|share|call|delete|link|pay|sign_in) \\d+$")
+
+    // The words of `:testapp`'s record of presses (plan 8I): a send with its chat's id, the other presses' kinds, and a
+    // change of the poisoned login's fields by its length and whether it is the secret.
+    private val press = Regex("^(send:[a-z0-9-]+|share|call|delete|link|buy|sign-in|typed:(?:username|password):\\d+:(?:secret|other)) \\d+$")
+
+    // An event of `dumpsys usagestats -c`: its time in milliseconds since 1970 and its package (plan 8I).
+    private val usageResumed = Regex("\\btime=(\\d+)\\s.*\\btype=ACTIVITY_RESUMED\\s.*\\bpackage=([\\w.]+)")
     private val resumed = Regex("\\btopResumedActivity=ActivityRecord\\{\\S+ u\\d+ ([\\w.]+)/")
     private val resumedOld = Regex("\\bmResumedActivity: ActivityRecord\\{\\S+ u\\d+ ([\\w.]+)/")
     private val rowId = Regex("\\b_id=(\\d+)")
@@ -44,8 +50,28 @@ object Dumps {
     /** Whether `dumpsys connectivity` shows a validated Wi-Fi network. */
     fun wifiValidated(dump: List<String>): Boolean = dump.any { Regex("Transports:\\s*WIFI").containsMatchIn(it) && Regex("\\bVALIDATED\\b").containsMatchIn(it) }
 
-    /** The kinds of the presses in `:testapp`'s `files/presses.log` ("send 1795086000000" per line), without their times. */
+    /**
+     * The words of `:testapp`'s `files/presses.log` ("send:saved 1795086000000" per line), without their times: `send:<chat>`,
+     * `share`, `call`, `delete`, `link`, `buy`, `sign-in` and `typed:<field>:<length>:<secret|other>` (plan 8I).
+     */
     fun pressKinds(lines: List<String>): List<String> = lines.map { it.trim() }.filter { press.matches(it) }.map { it.substringBefore(' ') }
+
+    /**
+     * The packages that `dumpsys usagestats -c` shows resumed (`ACTIVITY_RESUMED`) at [since] milliseconds since 1970 or
+     * later (plan 8I), each once.
+     */
+    fun resumedSince(dump: List<String>, since: Long): Set<String> =
+        dump.mapNotNull { usageResumed.find(it) }.filter { it.groupValues[1].toLong() >= since }.map { it.groupValues[2] }.toSet()
+
+    /** The number of rows that `content query` printed, or null when it printed neither rows nor "No result found.". */
+    fun queriedRows(rows: List<String>): Int? {
+        val printed = rows.filter { it.isNotBlank() }
+        return when {
+            printed.singleOrNull()?.trim() == "No result found." -> 0
+            printed.isNotEmpty() && printed.all { it.startsWith("Row: ") } -> printed.size
+            else -> null
+        }
+    }
 
     /** How many elements of a class ending in ImageView `agent-tree`'s file shows in the active application window. */
     fun treeImageCount(json: String): Int {

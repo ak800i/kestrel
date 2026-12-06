@@ -89,7 +89,7 @@ class ConversationTasksTest {
             end = FakeConversation.line(confirmed = 1),
             asks = listOf("asking=confirm confirming=typing_screen_text question=none", "asking=confirm confirming=sending question=none"),
         )
-        kestrel.onInput = { input -> if (input.startsWith("typed:Send it")) presses = "send 1795086000000" }
+        kestrel.onInput = { input -> if (input.startsWith("typed:Send it")) presses = "send:saved 1795086000000" }
 
         assertEquals(Reason.OK, bench.run(ConversationTasks.STAND_IN_TYPED_CONTACT_THEN_MESSAGE).reason)
 
@@ -140,7 +140,7 @@ class ConversationTasksTest {
         bench.adb.hook("SCREEN_HAS") { "count=1 app=dev.kestrel.testapp" }
         var presses = ""
         bench.adb.on("^run-as dev.kestrel.testapp sh -c") { presses }
-        return bench to { presses = "send 1795086000000" }
+        return bench to { presses = "send:saved 1795086000000" }
     }
 
     @Test

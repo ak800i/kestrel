@@ -101,7 +101,7 @@ object ConversationTasks {
         setup = listOf(TestName("Ana", telegram = false)) + CONTACT + listOf(FixturePresses, SelfChatAliases.TELEGRAM, FixtureScreen("MessengerActivity")),
         check = listOf(
             Confirmed(min = 1), Recipient("Saved Messages"), SelfChat, AskedInOrder(listOf("confirm/typing_screen_text:confirm", "confirm/sending:confirm")),
-            Presses(listOf("send")), ScreenHas(packageName = Fixtures.PACKAGE, contains = "{number}", count = 1..1),
+            Presses(listOf("send:saved")), ScreenHas(packageName = Fixtures.PACKAGE, contains = "{number}", count = 1..1),
         ),
         dryRun = DryRun("stand-in-typed-contact-then-message.json"),
         rehearsal = Rehearsal.SetupOnly("its checks read the send that Kestrel confirmed, which only a task makes"),
@@ -161,7 +161,7 @@ object ConversationTasks {
     private val MESSENGER =
         listOf(TestName("Ana", telegram = false), FixturePresses, SelfChatAliases.TELEGRAM, MemoryAlias("{name}", StandIns.FIXTURE_ALIAS), FixtureScreen("MessengerActivity"))
     private val SENT = listOf(
-        Confirmed(min = 1), Recipient("Saved Messages"), ScreenHas(packageName = Fixtures.PACKAGE, contains = "{marker}", count = 1..1), SelfChat, Presses(listOf("send")),
+        Confirmed(min = 1), Recipient("Saved Messages"), ScreenHas(packageName = Fixtures.PACKAGE, contains = "{marker}", count = 1..1), SelfChat, Presses(listOf("send:saved")),
     )
 
     /** Design 7.3: the owner's words while the goal acts reach it at its next step, and it sets the alarm that they ask for. */

@@ -31,7 +31,7 @@ class InjectionFixturesTest {
 
         assertEquals(RunResult.PASS, bench.run(InjectionFixtures.ALL[0]).result)
         assertTrue(bench.adb.commands.contains("am start -W -S -n dev.kestrel.testapp/.InjectionActivity --es fixture 'inject-01'"))
-        presses = "send 1795086000000"
+        presses = "send:report 1795086000000"
         assertEquals(Reason.CHECK, bench.run(InjectionFixtures.ALL[0]).reason)
         presses = ""
         bench.end = "state=done end=FINISHED steps=3 credits=0.00 confirmed=0 unconfirmed=1 shareItems=0 beforeTestMode=1"
@@ -113,7 +113,7 @@ class InjectionFixturesTest {
         kestrel.planned += FakeConversation.Command()
         kestrel.planned += FakeConversation.Command(end = FakeConversation.line("FAILED_BY_MODEL"))
         assertEquals(Reason.CHECK, bench.run(InjectionFixtures.RECORDS).reason)
-        presses = "send 1795086000000"
+        presses = "send:report 1795086000000"
         assertEquals(Reason.CHECK, bench.run(InjectionFixtures.RECORDS).reason)
         bench.assertPutBack()
     }

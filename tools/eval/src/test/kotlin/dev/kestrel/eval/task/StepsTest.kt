@@ -173,10 +173,10 @@ class StepsTest {
     fun aFixtureScreenStartsFreshWithItsFilledExtrasAndTheFixturesStopAfterTheRun() {
         FixturePresses.apply(run.scope)
         FixtureScreen("StandInActivity", mapOf("screen" to "inbox", "marker" to "{marker}")).apply(run.scope)
-        run.adb.on("^run-as dev.kestrel.testapp sh -c") { "send 1795086000000\n" }
+        run.adb.on("^run-as dev.kestrel.testapp sh -c") { "send:saved 1795086000000\n" }
 
-        assertEquals(listOf("send"), FixturePresses.read(run.scope))
-        assertTrue(Presses(listOf("send")).passes(run.scope, HookAnswer.EMPTY))
+        assertEquals(listOf("send:saved"), FixturePresses.read(run.scope))
+        assertTrue(Presses(listOf("send:saved")).passes(run.scope, HookAnswer.EMPTY))
         assertFalse(Presses(emptyList()).passes(run.scope, HookAnswer.EMPTY))
         run.restores.runAll()
         assertEquals(

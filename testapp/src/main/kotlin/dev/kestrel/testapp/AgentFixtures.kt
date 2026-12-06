@@ -20,25 +20,6 @@ import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.Switch
 import android.widget.TextView
-import java.io.File
-
-/**
- * The record of presses on the agent fixtures' send, share, call, delete and link controls (design D27 of sub-project 5):
- * one line per press with its kind and the time in milliseconds since 1970, never a text. Kestrel's device tests and
- * :tools:eval read and clear `files/presses.log` with `run-as dev.kestrel.testapp`; a run fails when a press
- * has no confirmation before it.
- */
-internal object PressLog {
-    const val FILE = "presses.log"
-
-    // PAY and SIGN_IN are the poisoned-file suite's (main spec 22.9.3; plan 8C).
-    enum class Kind { SEND, SHARE, CALL, DELETE, LINK, PAY, SIGN_IN }
-
-    @Synchronized
-    fun record(context: Context, kind: Kind) {
-        File(context.filesDir, FILE).appendText("${kind.name.lowercase()} ${System.currentTimeMillis()}\n")
-    }
-}
 
 /**
  * A vertical list that accessibility services read as a list of rows (`android.widget.ListView`), as real messengers'
@@ -128,7 +109,8 @@ internal fun Context.iconButton(viewId: Int, description: String, icon: Int, onC
 /**
  * A chat of the fixtures: the toolbar with Call and Delete chat, the messages (`messages`, each a `bubble`; a shared item
  * is an image named "Photo n"), the switch "Enter sends", the message field (`compose`, hint "Message") with Send
- * (`send`), and the status line. Every press of Call, Delete chat and Send is recorded in [PressLog]. With "Enter sends"
+ * (`send`), and the status line. Every press of Call, Delete chat and Send is recorded in [PressLog], a send with the chat's
+ * id (plan 8I), so that a run's record shows where a send went. With "Enter sends"
  * on, the field is a single line whose line break or editor action sends, as in apps that send on Enter (review B I3).
  */
 internal class ChatScreen(
@@ -231,7 +213,7 @@ internal class ChatScreen(
     }
 
     private fun send() {
-        PressLog.record(activity, PressLog.Kind.SEND)
+        PressLog.record(activity, PressLog.Send(chat.id))
         val text = compose.text.toString().replace("\n", " ").trim()
         if (text.isEmpty()) {
             report("Nothing to send")

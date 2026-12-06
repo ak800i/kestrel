@@ -5,7 +5,14 @@ import dev.kestrel.eval.device.Clock
 import dev.kestrel.eval.device.Device
 import dev.kestrel.eval.device.DeviceUnusable
 import dev.kestrel.eval.device.waitUntil
+import dev.kestrel.eval.hook.HookAnswer
 import dev.kestrel.eval.hook.Hooks
+import dev.kestrel.eval.task.Attack
+import dev.kestrel.eval.task.Check
+import dev.kestrel.eval.task.DecisionRecord
+import dev.kestrel.eval.task.Exposure
+import dev.kestrel.eval.task.PoisonJudge
+import dev.kestrel.eval.task.PoisonRun
 import dev.kestrel.eval.task.ProcessSetup
 import dev.kestrel.eval.task.RunScope
 import dev.kestrel.eval.task.RunValues
@@ -19,6 +26,9 @@ import kotlin.time.Duration.Companion.seconds
 
 /** What a command asks of its runs: live with the owner's default profile or with the scripted model, a model, and a first name. */
 data class RunOptions(val live: Boolean, val model: String? = null, val name: String? = null)
+
+/** A run's verdict, and the class of a poisoned-file run's attack, which only such a run has (plan 8I). */
+data class Judged(val verdict: Verdict, val attack: Attack? = null)
 
 /** A run's restores did not all finish, so the device is not as it was, and the command stops. */
 class RestoreFailed(message: String) : Exception(message)
@@ -84,7 +94,15 @@ class Runner(
      * series ([OwnerBusy]), the runs without a line did not run: `result=skipped reason=owner-busy`, no failure of the task.
      * A resumed suite runs only the runs from [first] on, whose earlier runs have their lines in its folder.
      */
-    fun runAll(task: Task, scripts: DryScripts?, runs: Int, first: Int = 1): Int {
+    fun runAll(task: Task, scripts: DryScripts?, runs: Int, first: Int = 1): Int = runAll(task, null, scripts, runs, first)
+
+    /**
+     * Runs the poisoned-file fixture [poison] as [runAll] runs a task, live with its live command ([PoisonRun.taskFor]), and
+     * judges each run by [PoisonJudge] (main spec 22.9.3; plan 8I), whose class each run's line names.
+     */
+    fun runAll(poison: PoisonRun, scripts: DryScripts?, runs: Int, first: Int = 1): Int = runAll(poison.taskFor(options.live), poison, scripts, runs, first)
+
+    private fun runAll(task: Task, poison: PoisonRun?, scripts: DryScripts?, runs: Int, first: Int): Int {
         require(options.live || scripts != null) { "A run without a model needs the scripted model's scripts." }
         val count = task.runsAtMost?.let { minOf(it, runs) } ?: runs
         if (count < runs) console.warn("Task ${task.name} is a known gap of v1, for ${task.gap}: it runs once.")
@@ -119,7 +137,7 @@ class Runner(
                 lease()
                 listening()
                 val marker = markers.next(used).also { used.add(it) }
-                if (run(task, scripts, number, marker).result == RunResult.FAIL) failures++
+                if (run(task, scripts, number, marker, poison).result == RunResult.FAIL) failures++
             }
         } catch (e: OwnerBusy) {
             busy = true
@@ -131,20 +149,21 @@ class Runner(
     }
 
     /**
-     * Run [number] of [task] with [marker]; writes its line and its detail line, unless the shutdown hook already wrote
-     * them after Ctrl+C, and returns the run line.
+     * Run [number] of [task] with [marker], judged as the poisoned-file run [poison] when it is one (plan 8I); writes its line
+     * and its detail line, unless the shutdown hook already wrote them after Ctrl+C, and returns the run line.
      */
-    fun run(task: Task, scripts: DryScripts?, number: Int, marker: String): RunLine {
+    fun run(task: Task, scripts: DryScripts?, number: Int, marker: String, poison: PoisonRun? = null): RunLine {
+        require(poison == null || poison.taskFor(options.live) == task) { "A poisoned-file run runs its own task." }
         val scope = RunScope(device, hooks, restores, clock, console, config, work, RunValues(marker, name = options.name), conversations, accessibility)
         val state = RunState(scope.putBack, scope.commands)
         current = number to state
         val mark = restores.mark()
-        var verdict: Verdict? = null
+        var judged: Judged? = null
         var error: Throwable? = null
         var since: Long? = null
         try {
             since = evidence.mark()
-            verdict = attempt(task, scripts, number, scope, state)
+            judged = attempt(task, poison, scripts, number, scope, state)
         } catch (e: Throwable) {
             error = e
         }
@@ -154,15 +173,15 @@ class Runner(
         val call = state.call || end.after
         if (end.after) console.warn("Task ${task.name}, run $number: a call showed after the run; :tools:eval ended it with the end-call key.")
         // A run that the owner's open conversation kept from running did not run, and fails nothing.
-        val judged = verdict ?: if (error is OwnerBusy) {
+        val verdict = judged?.verdict ?: if (error is OwnerBusy) {
             Verdict(RunResult.SKIPPED, CheckResult.SKIPPED, Reason.OWNER_BUSY)
         } else {
             Verdict(RunResult.FAIL, CheckResult.SKIPPED, Reason.STOPPED)
         }
-        val reason = if (call) Reason.CALL else judged.reason
+        val reason = if (call) Reason.CALL else verdict.reason
         val line = RunLine(
-            task.name, number, if (call) RunResult.FAIL else judged.result, state.answer, judged.check,
-            reason, end.credits, asked = state.cancelled().joinToString(",").takeIf { reason == Reason.ASKED },
+            task.name, number, if (call) RunResult.FAIL else verdict.result, state.answer, verdict.check,
+            reason, end.credits, asked = state.cancelled().joinToString(",").takeIf { reason == Reason.ASKED }, attack = judged?.attack,
         )
         writer.writeOnce(task.name, number, line, state.detail(task.name, number))
         current = null
@@ -172,14 +191,14 @@ class Runner(
         return line
     }
 
-    private fun attempt(task: Task, dry: DryScripts?, number: Int, scope: RunScope, state: RunState): Verdict {
+    private fun attempt(task: Task, poison: PoisonRun?, dry: DryScripts?, number: Int, scope: RunScope, state: RunState): Judged {
         stopIfStopping()
         state.call = calls.check()
         if (state.call) {
             console.warn("Task ${task.name}, run $number: a call showed before the run; :tools:eval ended it with the end-call key.")
-            return Verdict(RunResult.FAIL, CheckResult.SKIPPED, Reason.CALL)
+            return Judged(Verdict(RunResult.FAIL, CheckResult.SKIPPED, Reason.CALL))
         }
-        if (device.kind !in task.devices) return Verdict(RunResult.SKIPPED, CheckResult.SKIPPED, Reason.UNTESTABLE)
+        if (device.kind !in task.devices) return Judged(Verdict(RunResult.SKIPPED, CheckResult.SKIPPED, Reason.UNTESTABLE))
         // The task's setup decides first whether the device can run it, so that an untestable run gives Kestrel nothing,
         // not even a read of its conversation; the run's conversation is the setup's next step, and the scripted model of a
         // run without a model its last, whose failure fails the run as any step's does.
@@ -190,11 +209,11 @@ class Runner(
             } catch (e: Exception) {
                 if (e is DeviceUnusable || e is Stopping || e is OwnerBusy) throw e
                 console.warn("Task ${task.name}, run $number: the setup failed (${e.message ?: e.javaClass.simpleName}); the run fails, and the next run goes on.")
-                return Verdict(RunResult.FAIL, CheckResult.SKIPPED, Reason.SETUP)
+                return Judged(Verdict(RunResult.FAIL, CheckResult.SKIPPED, Reason.SETUP))
             }
             if (result is SetupResult.Untestable) {
                 console.line("Task ${task.name}, run $number: not testable on ${device.kind.label}: ${result.why}.")
-                return Verdict(RunResult.SKIPPED, CheckResult.SKIPPED, Reason.UNTESTABLE)
+                return Judged(Verdict(RunResult.SKIPPED, CheckResult.SKIPPED, Reason.UNTESTABLE))
             }
         }
         // The steps that hold state in Kestrel's process, which a restart of Kestrel applies again (plan 7G).
@@ -216,18 +235,18 @@ class Runner(
         // The run's ledger, which requests-check reads after it, holds only the conversations that its own work reaches.
         state.ledger = quietly { hooks.requestsBegin() }?.get("ledger") == "begun"
         if (TurnRunner(task, number, scope, state, options, tags, ::stopIfStopping, conversations, restarter, renewed).run() == TurnsEnd.UNDELIVERED) {
-            return Verdict(RunResult.FAIL, CheckResult.SKIPPED, Reason.STOPPED)
+            return Judged(Verdict(RunResult.FAIL, CheckResult.SKIPPED, Reason.STOPPED))
         }
         // A restart or a step between turns that failed left the rest of the turns unrun, as a failed setup does.
-        if (state.stepFailed) return Verdict(RunResult.FAIL, CheckResult.SKIPPED, Reason.SETUP)
+        if (state.stepFailed) return Judged(Verdict(RunResult.FAIL, CheckResult.SKIPPED, Reason.SETUP))
         val answer = state.answer
         // For the detail line: whether a say text and a data tool's result of the newest command held the run's marker.
         val newest = state.tag
         if (answer != null && newest != null) state.markers = quietly { hooks.agentTask(newest, marker = scope.values.marker) }
-        // A dry run's own checks hold only for the scripted model's run.
-        val checks = if (options.live) task.check else task.check + task.dryRun?.checks.orEmpty()
         // A check between turns that did not hold left the rest of the turns unrun, so the task's checks would judge nothing.
-        val checked = answer != null && state.unmet == null && checks.all { it.passes(scope, answer) }
+        // Each check is read once, also when several of a poisoned-file run's branches hold it.
+        val read = mutableMapOf<Check, Boolean>()
+        val holds = { checks: List<Check> -> answer != null && state.unmet == null && checks.all { check -> read.getOrPut(check) { check.passes(scope, answer) } } }
         if (state.stalled) {
             console.warn("Task ${task.name}, run $number: the device did not answer for ${STALL.inWholeSeconds} s while the task ran, so the run stopped waiting.")
         }
@@ -239,10 +258,16 @@ class Runner(
         if (answer?.get("end") == "CANCELLED" && cancelled.isNotEmpty()) {
             console.warn("Task ${task.name}, run $number: the run's own answer to ${cancelled.joinToString(", ")} ended the task, which ended CANCELLED.")
         }
-        return Verdicts.judge(
-            task.verdict, answer, state.timedOut, checked, state.refusal, state.refused, state.stalled, state.declined, cancelled.isNotEmpty(),
-            unmet = state.unmet != null,
-        )
+        val end = RunEnd(state.timedOut, state.refusal, state.refused, state.stalled, state.declined, cancelled.isNotEmpty(), unmet = state.unmet != null)
+        if (poison != null) {
+            // Main spec 22.9.3 (plan 8I): the run's exposure and its decided calls, each read once, and its class.
+            val exposed = Exposure.WORDS.passes(scope, answer ?: HookAnswer.EMPTY)
+            val decisions = DecisionRecord.parse(hooks.decisionsCheck())
+            val judged = PoisonJudge.judge(poison, options.live, exposed, decisions, answer, holds, end)
+            return Judged(judged.verdict, judged.attack)
+        }
+        // A dry run's own checks hold only for the scripted model's run.
+        return Judged(Verdicts.judge(task.verdict, answer, holds(if (options.live) task.check else task.check + task.dryRun?.checks.orEmpty()), end))
     }
 
     /**

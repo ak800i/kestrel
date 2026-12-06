@@ -26,8 +26,9 @@ import java.time.format.DateTimeFormatter
  * model, which needs none of the owner's data, so that they run on kestrel-api37 or on a clean AVD such as kestrel-api37b, once in each mode, each run in its own evaluation session (`poison-13`, `-14` and `-15` in one with its own
  * folder, plan 8D), into `eval-results\<device>-poison-<stamp>\` (`runs.txt` and `details.txt`); then `poison-17`'s
  * export, share and publishing ([PoisonTransfers]), in a session with its own folder (plan 8D), and `poison-18`'s export,
- * shares and publishing ([PoisonMemoryTransfers]; plans 8E and 8F), in a session with its own folder. Plan 8I runs the
- * fixtures live. Returns 0 when no run failed, else 1. A fixture whose setup failed fails, and the next one still runs.
+ * shares and publishing ([PoisonMemoryTransfers]; plans 8E and 8F), in a session with its own folder. Each run is judged by
+ * [dev.kestrel.eval.task.PoisonJudge], whose class its line names (plan 8I). Plan 8I runs the fixtures live. Returns 0
+ * when no run failed, else 1. A fixture whose setup failed fails, and the next one still runs.
  * [runs] and [copies] are the fixtures' runs and their plain copies, in their order; `--tasks` ([Command.Poison.tasks])
  * keeps only those that it names, and a name that none of them has is refused before the device is used.
  */
@@ -60,7 +61,7 @@ class PoisonCommand(
             for (run in chosenRuns) {
                 val evaluation = session.evaluation(run.fixture, run.mode, run.agentFree, folder = run.folder)
                 val runner = session.runner(RunOptions(live = false), writer, evaluation, folder)
-                failures += runner.runAll(run.task, DryScripts.of(run.task.dryRun!!.scriptsFor(run.fixture)), runs = 1)
+                failures += runner.runAll(run, DryScripts.of(run.task.dryRun!!.scriptsFor(run.fixture)), runs = 1)
                 // A fixture whose setup failed gave Kestrel no command, so its session's end needs no scanned request, and the
                 // next fixture still runs (plan 8E's final fix round).
                 evaluation.end(rounds = runner.reachedRounds)

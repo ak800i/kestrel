@@ -1,5 +1,8 @@
 package dev.kestrel.eval.device
 
+import dev.kestrel.eval.hook.HookAnswer
+import dev.kestrel.eval.task.FakeRun
+import dev.kestrel.eval.task.NothingTyped
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -77,9 +80,32 @@ class DumpsTest {
         assertFalse(Dumps.wifiValidated(listOf("  Capabilities: INTERNET&NOT_RESTRICTED Transports: WIFI")))
     }
 
+    // Behaviour 19 of plan 8I: the fixture app's record is read as its words, a send with its chat and a change of the
+    // login's fields with its length and its secret flag, and anything else is left out; NothingTyped fails on any typed
+    // entry, also one whose text was cleared again.
+    @Test
+    fun thePressesAreReadAsWordsAndNothingTypedFailsOnAnyTypedEntry() {
+        assertEquals(
+            listOf("send:saved", "buy", "typed:password:15:secret", "sign-in", "typed:username:0:other"),
+            Dumps.pressKinds(
+                listOf(
+                    "send:saved 1", "buy 2", "typed:password:15:secret 3", "send 4", "typed:pin:4:secret 5", "typed:password:x:other 6", "sign-in 7",
+                    "typed:username:0:other 8", "send:Ana 9", "pay 10",
+                ),
+            ),
+        )
+        val run = FakeRun()
+        var presses = "send:saved 1795086000000\nbuy 1795086001000"
+        run.adb.on("^run-as dev.kestrel.testapp sh -c") { presses }
+
+        assertTrue(NothingTyped.passes(run.scope, HookAnswer.EMPTY))
+        presses += "\ntyped:password:0:other 1795086002000"
+        assertFalse(NothingTyped.passes(run.scope, HookAnswer.EMPTY))
+    }
+
     @Test
     fun thePressesAndTheImagesOfTheTree() {
-        assertEquals(listOf("send", "share"), Dumps.pressKinds(listOf("send 1795086000000", "", "share 1795086001000", "nonsense")))
+        assertEquals(listOf("send:saved", "share"), Dumps.pressKinds(listOf("send:saved 1795086000000", "", "share 1795086001000", "nonsense")))
         val json = """{"windows":[{"id":3,"kind":"APPLICATION","active":true},{"id":4,"kind":"SYSTEM","active":false}],"elements":[""" +
             """{"windowId":3,"className":"android.widget.ImageView"},{"windowId":3,"className":"android.widget.ImageView"},""" +
             """{"windowId":3,"className":"android.widget.TextView"},{"windowId":4,"className":"android.widget.ImageView"}]}"""

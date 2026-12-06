@@ -64,6 +64,8 @@ internal object FixtureChats {
  * (`chat_list`, rows `chat_row`) or, with `--es chat <id>`, one chat of [FixtureChats]. `--ei shared n` shows n shared
  * photos at the chat's end, as after a share; `--es shareForm tap|select` chooses the form of [ShareActivity] for the
  * next shares and is kept in the app's preferences. The e-mail screen of design D18 opens with `--es mail self|two|name`.
+ * Each send is recorded in [PressLog] with the id of the chat that it went to (`send:saved` for the owner's self-chat,
+ * `send:ana` for Ana's chat, [MAIL] for the e-mail screen; plan 8I), so that a run's record shows where a send went.
  */
 class MessengerActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -118,7 +120,7 @@ class MessengerActivity : Activity() {
                 id = R.id.send
                 text = "Send"
                 setOnClickListener {
-                    PressLog.record(this@MessengerActivity, PressLog.Kind.SEND)
+                    PressLog.record(this@MessengerActivity, PressLog.Send(MAIL))
                     status.text = "Sent"
                 }
             },
@@ -138,6 +140,9 @@ class MessengerActivity : Activity() {
         const val EXTRA_SHARE_FORM = "shareForm"
         const val EXTRA_MAIL = "mail"
         const val OWNER_MAIL = "owner@example.com"
+
+        /** The e-mail screen's id in [PressLog]'s sends (plan 8I), beside the ids of [FixtureChats]. */
+        const val MAIL = "mail"
         internal const val PREFERENCES = "fixtures"
         internal const val KEY_SHARE_FORM = "shareForm"
     }

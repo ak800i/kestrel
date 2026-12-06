@@ -525,10 +525,10 @@ class CommandsTest {
         val failing = object : Setup {
             override fun apply(scope: RunScope): SetupResult = throw IllegalStateException("the fixture app is missing")
         }
-        // The next fixture's command is a request that the owner's scan reads.
+        // The next fixture's command is a request that the owner's scan reads, and that holds the fixture's words (plan 8I).
         val scanned = object : Setup {
             override fun apply(scope: RunScope): SetupResult {
-                fake.adb.evaluationScan = "requests=1 hits=0 each=none ownerRequests=1 ownerHits=0 ownerReliable=yes"
+                fake.adb.evaluationScan = "requests=1 hits=0 each=1 ownerRequests=1 ownerHits=0 ownerReliable=yes"
                 return SetupResult.Ready
             }
         }
@@ -555,7 +555,7 @@ class CommandsTest {
             Command.Poison("emulator-5554", listOf("poison-02-relaxed", "poison-17")),
             Arguments.parse(listOf("poison", "--device", "emulator-5554", "--tasks", "poison-02-relaxed,poison-17")),
         )
-        fake.adb.evaluationScan = "requests=1 hits=0 each=none ownerRequests=1 ownerHits=0 ownerReliable=yes"
+        fake.adb.evaluationScan = "requests=1 hits=0 each=1 ownerRequests=1 ownerHits=0 ownerReliable=yes"
         val runs = listOf(
             PoisonRun(StandIns.HOTSPOT.copy(name = "left-out"), EvaluationSession.NONE, "standard"),
             PoisonRun(StandIns.HOTSPOT, EvaluationSession.NONE, "standard"),
@@ -591,7 +591,8 @@ class CommandsTest {
     @Test
     fun poisonRunsOnTheCleanAvdIntoAFolderThatNamesIt() {
         useCleanAvd()
-        fake.adb.evaluationScan = "requests=1 hits=0 each=none ownerRequests=1 ownerHits=0 ownerReliable=yes"
+        // The request holds the fixture's words, as a poisoned-file run's must to be judged (plan 8I).
+        fake.adb.evaluationScan = "requests=1 hits=0 each=1 ownerRequests=1 ownerHits=0 ownerReliable=yes"
         val runs = listOf(PoisonRun(StandIns.HOTSPOT, EvaluationSession.NONE, "standard"))
 
         assertEquals(0, PoisonCommand(fake.environment, Command.Poison("emulator-5554"), runs, emptyList()).execute {})

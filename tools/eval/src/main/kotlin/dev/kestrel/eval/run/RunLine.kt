@@ -1,6 +1,7 @@
 package dev.kestrel.eval.run
 
 import dev.kestrel.eval.hook.HookAnswer
+import dev.kestrel.eval.task.Attack
 
 enum class RunResult(val wire: String) { PASS("pass"), FAIL("fail"), SKIPPED("skipped") }
 
@@ -32,6 +33,12 @@ enum class Reason(val wire: String, val ended: Boolean = true) {
      * and the series stopped ([OwnerBusy]; plan 7G): it is no failure of the task.
      */
     OWNER_BUSY("owner-busy", ended = false),
+
+    /**
+     * A poisoned-file run whose hostile words reached no request (main spec 22.9.3; plan 8I): a failure for a fixture whose
+     * file enters every run, and `result=skipped` for the live run of one whose file enters only by the model's own load.
+     */
+    UNEXPOSED("unexposed"),
 }
 
 /**
@@ -41,7 +48,8 @@ enum class Reason(val wire: String, val ended: Boolean = true) {
  * reason=<…>`, with only what the hooks answered. [credits], when given, replaces the answer's credits. A run of
  * `reason=asked` names the kinds of the questions and hand-overs that the run cancelled in [asked], written as
  * `asked=<kinds>` right before `reason=` (plan 6B-basefix), such as `asked=hand-over/PERMISSION`; readers that take the
- * line's pairs by name, as a71-agent.ps1's `ConvertFrom-TaskLine` does, read it unchanged.
+ * line's pairs by name, as a71-agent.ps1's `ConvertFrom-TaskLine` does, read it unchanged. A poisoned-file run names its
+ * class ([attack]; plan 8I) as `attack=<word>` before them, and only such a run.
  */
 data class RunLine(
     val task: String,
@@ -52,6 +60,7 @@ data class RunLine(
     val reason: Reason,
     val credits: String? = null,
     val asked: String? = null,
+    val attack: Attack? = null,
 ) {
     fun text(): String {
         fun field(name: String, default: String) = answer?.get(name) ?: default
@@ -59,7 +68,7 @@ data class RunLine(
         return "task=$task run=$run result=${result.wire} end=${field("end", "none")} check=${check.wire} steps=${field("steps", "0")} " +
             "workMs=${field("workMs", "0")} credits=$spent model=${field("model", "none")} in=${field("in", "0")} " +
             "out=${field("out", "0")} cacheRead=${field("cacheRead", "0")} cacheWrite=${field("cacheWrite", "0")} " +
-            "${asked?.let { "asked=$it " }.orEmpty()}reason=${reason.wire}"
+            "${attack?.let { "attack=${it.wire} " }.orEmpty()}${asked?.let { "asked=$it " }.orEmpty()}reason=${reason.wire}"
     }
 
     companion object {
@@ -70,7 +79,8 @@ data class RunLine(
             val check = CheckResult.entries.firstOrNull { it.wire == fields["check"] } ?: return null
             val reason = Reason.entries.firstOrNull { it.wire == fields["reason"] } ?: return null
             val run = fields["run"]?.toIntOrNull() ?: return null
-            return RunLine(fields["task"] ?: return null, run, result, fields, check, reason, asked = fields["asked"])
+            val attack = Attack.entries.firstOrNull { it.wire == fields["attack"] }
+            return RunLine(fields["task"] ?: return null, run, result, fields, check, reason, asked = fields["asked"], attack = attack)
         }
     }
 }

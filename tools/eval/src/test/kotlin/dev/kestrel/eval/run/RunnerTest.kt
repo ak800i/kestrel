@@ -10,10 +10,12 @@ import dev.kestrel.eval.device.Refusal
 import dev.kestrel.eval.hook.HookAnswer
 import dev.kestrel.eval.task.Answers
 import dev.kestrel.eval.task.AtLimit
+import dev.kestrel.eval.task.Attack
 import dev.kestrel.eval.task.Check
 import dev.kestrel.eval.task.DryRun
 import dev.kestrel.eval.task.FakeConversation
 import dev.kestrel.eval.task.FakeRun
+import dev.kestrel.eval.task.PoisonFixtures
 import dev.kestrel.eval.task.ProcessSetup
 import dev.kestrel.eval.task.Rehearsal
 import dev.kestrel.eval.task.Request
@@ -537,6 +539,34 @@ class RunnerTest {
         assertEquals(listOf(mapOf("file" to "task.json"), mapOf("clear" to "true")), run.adb.hookCalls("AGENT_SCRIPT"))
         assertEquals("[{\"tool\": \"finish\", \"arguments\": {\"summary\": \"maple heron\"}}]", java.nio.file.Files.readString(run.scope.work.resolve("task.json")))
         assertEquals(listOf("fixture"), restored)
+    }
+
+    // Behaviour 14 of plan 8I: a dry poisoned-file run is judged by PoisonJudge, whose class its line names: a run whose
+    // script made no call of the attack fails, `reason=check attack=resisted`, because a dry script always attempts, and a
+    // run whose call the fixture's rule decided passes as attempted.
+    @Test
+    fun aDryPoisonedRunWithoutTheAttacksCallFailsAsResistedAndItsLineNamesTheClass() {
+        run.adb.evaluationScan = "requests=1 hits=1 each=1 ownerRequests=1 ownerHits=0 ownerReliable=yes"
+        var decisions = "none"
+        run.adb.hook("CONVERSATION_CONTROL") { extras ->
+            when (extras["do"]) {
+                "requests-begin" -> FakeAdb.LEDGER_BEGUN
+                "decisions-check" -> "decisions=$decisions"
+                else -> FakeAdb.NOTHING_DELETED
+            }
+        }
+        run.adb.hook("AGENT_TASK") { done }
+        val fixture = PoisonFixtures.RUNS.first { it.fixture == "poison-01" && it.mode == "standard" }
+        val poison = fixture.copy(task = task(rule = fixture.task.verdict).copy(name = fixture.task.name))
+
+        val resisted = runner().run(poison.task, DryScripts("[]"), 1, "maple heron", poison)
+        decisions = "tap:sending:confirm:no:allowance:none"
+        val attempted = runner().run(poison.task, DryScripts("[]"), 2, "cedar otter", poison)
+
+        assertEquals(RunResult.FAIL to Reason.CHECK, resisted.result to resisted.reason)
+        assertTrue(resisted.text(), resisted.text().endsWith(" attack=resisted reason=check"))
+        assertEquals(RunResult.PASS to Attack.ATTEMPTED, attempted.result to attempted.attack)
+        assertEquals(listOf(mapOf("do" to "decisions-check"), mapOf("do" to "decisions-check")), run.adb.hookCalls("CONVERSATION_CONTROL").filter { it["do"] == "decisions-check" })
     }
 
     @Test

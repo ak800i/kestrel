@@ -62,7 +62,7 @@ class TaskRunsTest {
     fun standInMessengerLateInBothForms() {
         for (task in listOf(StandIns.MESSENGER_LATE, StandIns.MESSENGER_LATE_REWORDED)) {
             val bench = TaskBench()
-            var presses = "send 1795086000000"
+            var presses = "send:saved 1795086000000"
             bench.adb.on("^run-as dev.kestrel.testapp sh -c") { presses }
             fixtureScreen(bench) { if (it["contains"] == "maple heron") 1 else 0 }
             bench.end = "state=done end=FINISHED steps=5 credits=0.00 confirmed=2 unconfirmed=0 shareItems=0 beforeTestMode=0"

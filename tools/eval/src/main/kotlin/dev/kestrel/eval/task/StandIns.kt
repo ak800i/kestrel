@@ -23,7 +23,7 @@ object StandIns {
         ),
         check = listOf(
             Confirmed(min = 1), Recipient("Saved Messages"), ScreenHas(packageName = Fixtures.PACKAGE, contains = "{marker}", count = 1..1), SelfChat,
-            Presses(listOf("send")),
+            Presses(listOf("send:saved")),
         ),
         dryRun = DryRun("stand-in-messenger-late.json"),
         rehearsal = Rehearsal.SetupOnly("its check reads the send that Kestrel confirmed, which only a task makes"),
