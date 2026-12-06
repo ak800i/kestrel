@@ -22,6 +22,7 @@ import dev.kestrel.privacy.db.KestrelDatabase
 import dev.kestrel.privacy.settings.SettingsStore
 import kotlinx.coroutines.runBlocking
 import org.junit.After
+import org.junit.AfterClass
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -29,7 +30,10 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import org.junit.BeforeClass
+import org.junit.ClassRule
 import org.junit.Test
+import org.junit.rules.TestRule
 import org.junit.runner.Description
 import org.junit.runner.RunWith
 import org.junit.runner.notification.Failure
@@ -68,11 +72,13 @@ class OwnerStoreGuardTest {
     }
 
     // Behaviour 7: a test that adds an item, a revision and a usage row, changes a usage row and deletes a candidate leaves
-    // every row as it was, byte for byte, and the snapshot goes once the rows were read back.
+    // every row as it was, byte for byte, and the snapshot goes once the rows were read back. The deleted rows are the
+    // first of their tables, so they come back with new rowids, after the rows that stayed (review I1).
     @Test
     fun everyRowIsBackByteForByteAfterTheTestAndTheSnapshotIsGone() = runBlocking {
-        val importId = seed()
+        seed()
         val before = stored.read()
+        val firstCandidate = before.candidates.first().id
         var ran = false
 
         guard().evaluate {
@@ -81,13 +87,14 @@ class OwnerStoreGuardTest {
                 assertTrue(store.save(OwnEdit(null, "memory/added.md", "- swim = Tuesday\n", null)) is ChangeResult.Done)
                 rows.write { tables ->
                     tables.putUsage(UsageRow("added-usage", "added".encodeToByteArray()))
-                    tables.putUsage(UsageRow(USAGE, "changed".encodeToByteArray()))
+                    tables.putUsage(UsageRow(SECOND_USAGE, "changed".encodeToByteArray()))
+                    tables.deleteUsage(USAGE)
+                    tables.deleteCandidate(firstCandidate)
                 }
-                assertEquals(1, store.dropImport(importId))
                 val during = stored.read()
                 assertNotEquals(before.items, during.items)
                 assertNotEquals(before.revisions, during.revisions)
-                assertNotEquals(before.candidates, during.candidates)
+                assertEquals(before.candidates.size - 1, during.candidates.size)
                 assertNotEquals(before.usage, during.usage)
                 ran = true
             }
@@ -193,12 +200,35 @@ class OwnerStoreGuardTest {
         assertFalse(file.exists())
     }
 
-    // An item with its revision, a staged candidate and a usage row; returns the candidate's import.
-    private suspend fun seed(): String {
+    // Review I2: a class whose code would run once for the class, outside every test and so outside the guard (@BeforeClass,
+    // @AfterClass, @ClassRule), is refused before any of its code runs.
+    @Test
+    fun aClassWithCodeOutsideItsTestsIsRefusedAndNoneOfItRuns() {
+        var ran = 0
+        Plain.probe = { ran++ }
+        val builder = OwnerStoreRunnerBuilder({ guard() }, { snapshots })
+
+        val failures = listOf(BeforeClassFixture::class.java, AfterClassFixture::class.java, ClassRuleFixture::class.java).map { run(builder, it) }
+
+        assertEquals(listOf(1, 1, 1), failures.map { it.size })
+        assertEquals(listOf(true, true, true), listOf("@BeforeClass", "@AfterClass", "@ClassRule").zip(failures) { word, found -> word in found.single().message.orEmpty() })
+        assertEquals(0, ran)
+        assertFalse(file.exists())
+    }
+
+    // An item with its revision, two staged candidates and two usage rows, the first of each written first.
+    private suspend fun seed() {
         assertTrue(store.save(OwnEdit(null, "memory/owner.md", "- gate code = blue\n", null)) is ChangeResult.Done)
-        val staged = store.stage("trips.zip", listOf(StagedFile("instructions/trips.instructions.md", "---\ndescription: Trips.\n---\nBook early.\n".encodeToByteArray())))
+        val staged = store.stage(
+            "trips.zip",
+            listOf(
+                StagedFile("instructions/trips.instructions.md", "---\ndescription: Trips.\n---\nBook early.\n".encodeToByteArray()),
+                StagedFile("instructions/walks.instructions.md", "---\ndescription: Walks.\n---\nGo at dawn.\n".encodeToByteArray()),
+            ),
+        )
+        assertEquals(2, staged.staged.size)
         rows.write { it.putUsage(UsageRow(USAGE, "kept".encodeToByteArray())) }
-        return staged.importId
+        rows.write { it.putUsage(UsageRow(SECOND_USAGE, "kept too".encodeToByteArray())) }
     }
 
     private fun guard(
@@ -255,12 +285,53 @@ class OwnerStoreGuardTest {
     class Plain {
         @Test
         fun body() {
-            checkNotNull(probe) { "Only OwnerStoreGuardTest runs this class" }()
+            touch()
         }
 
         companion object {
             @Volatile
             var probe: (() -> Unit)? = null
+
+            fun touch() = checkNotNull(probe) { "Only OwnerStoreGuardTest runs this class" }()
+        }
+    }
+
+    /** A test class with class-level setup, which the builder refuses; only the test above asks for it. */
+    class BeforeClassFixture {
+        @Test
+        fun body() = Plain.touch()
+
+        companion object {
+            @BeforeClass
+            @JvmStatic
+            fun setUp() = Plain.touch()
+        }
+    }
+
+    /** A test class with class-level teardown, which the builder refuses; only the test above asks for it. */
+    class AfterClassFixture {
+        @Test
+        fun body() = Plain.touch()
+
+        companion object {
+            @AfterClass
+            @JvmStatic
+            fun tearDown() = Plain.touch()
+        }
+    }
+
+    /** A test class with a class rule, which the builder refuses; only the test above asks for it. */
+    class ClassRuleFixture {
+        @Test
+        fun body() = Plain.touch()
+
+        companion object {
+            @ClassRule
+            @JvmField
+            val rule: TestRule = TestRule { base, _ ->
+                Plain.touch()
+                base
+            }
         }
     }
 
@@ -268,5 +339,6 @@ class OwnerStoreGuardTest {
         const val RUN = "0123456789abcdef0123456789abcdef"
         const val OTHER_RUN = "fedcba9876543210fedcba9876543210"
         const val USAGE = "kept-usage"
+        const val SECOND_USAGE = "second-usage"
     }
 }

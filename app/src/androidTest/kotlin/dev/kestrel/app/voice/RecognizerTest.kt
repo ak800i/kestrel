@@ -11,7 +11,6 @@ import dev.kestrel.voice.SAMPLE_RATE
 import dev.kestrel.voice.Transcript
 import dev.kestrel.voice.models.Engine
 import kotlinx.coroutines.runBlocking
-import org.junit.AfterClass
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -75,24 +74,13 @@ class RecognizerTest {
     }
 
     companion object {
-        // Loading takes seconds and about 700 MB, so the tests share one recogniser.
-        private var shared: Recognizer? = null
-
-        @Synchronized
-        private fun recognizer(): Recognizer = shared ?: run {
+        // Loading takes seconds and about 700 MB, so the tests share one recogniser, which closes when they end.
+        private fun recognizer(): Recognizer = SharedRecognizer.of(RecognizerTest::class.java) {
             val before = pssMegabytes()
             val started = SystemClock.elapsedRealtime()
             runBlocking { graph.voice.recognizer() }.also {
                 log("recognizer: loaded in ${SystemClock.elapsedRealtime() - started} ms; memory (PSS) $before MB -> ${pssMegabytes()} MB")
-                shared = it
             }
-        }
-
-        @JvmStatic
-        @AfterClass
-        fun closeTheRecognizer() {
-            shared?.close()
-            shared = null
         }
     }
 }

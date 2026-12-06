@@ -13,7 +13,6 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import org.junit.AfterClass
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -82,16 +81,7 @@ class ListeningTest {
     }
 
     companion object {
-        // Loading Parakeet takes seconds, so the tests share one recogniser.
-        private var shared: Recognizer? = null
-
-        private fun recognizer(): Recognizer = shared ?: runBlocking { VoiceTests.graph.voice.recognizer() }.also { shared = it }
-
-        @AfterClass
-        @JvmStatic
-        fun closeRecognizer() {
-            shared?.close()
-            shared = null
-        }
+        // Loading Parakeet takes seconds, so the tests share one recogniser, which closes when they end.
+        private fun recognizer(): Recognizer = SharedRecognizer.of(ListeningTest::class.java) { runBlocking { VoiceTests.graph.voice.recognizer() } }
     }
 }

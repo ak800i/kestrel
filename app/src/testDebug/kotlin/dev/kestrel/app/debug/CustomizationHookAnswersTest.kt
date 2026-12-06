@@ -802,7 +802,28 @@ class CustomizationHookAnswersTest {
     private fun sha256(text: String): String =
         java.security.MessageDigest.getInstance("SHA-256").digest(text.encodeToByteArray()).joinToString("") { "%02x".format(it) }
 
-    // The owner's four tables as stored, in memory: a put back makes them hold exactly its rows, or throws [failure].
+    // Plan 8H, Task 10 (review I1): a row that a test deleted goes back after the rows that it kept, as SQLite gives it a
+    // new rowid, and the put back still reads as the snapshot, so the file goes and nothing is left for a later run.
+    @Test
+    fun rowsThatComeBackInAnotherOrderAreTheSnapshotsAndTheFileGoes() {
+        val first = OwnerStoreRows.Candidate("c1", null, "import-1", 11, "BgcI")
+        val second = OwnerStoreRows.Candidate("c2", null, "import-1", 12, "DA0O")
+        val kept = stored(STORED.items.toList(), STORED.revisions.toList(), listOf(first, second), listOf(OwnerStoreRows.Usage("u1", "CQoL"), OwnerStoreRows.Usage("u2", "DxAR")))
+        val tables = StoredRows(kept)
+        val file = File(Files.createTempDirectory("owner-store").toFile(), OwnerStoreSnapshots.FILE)
+        val snapshots = OwnerStoreSnapshots(file, tables)
+
+        snapshots.take(RUN)
+        tables.rows = stored(kept.items.toList(), kept.revisions.toList(), listOf(second), listOf(OwnerStoreRows.Usage("u2", "DxAR")))
+
+        assertEquals("restored=yes rows=2", CustomizationHookAnswers.ownerStoreRestored(snapshots.restore(RUN)))
+        assertEquals(listOf("c2", "c1"), tables.rows.candidates.map { it.id })
+        assertEquals(kept, tables.rows)
+        assertFalse(file.exists())
+    }
+
+    // The owner's four tables as stored, in memory, in the order of SQLite's rowids: a put back deletes rows, updates an
+    // item or a usage row in place and appends every row that it writes anew, as the database does; or throws [failure].
     private class StoredRows(var rows: OwnerStoreRows) : StoredCustomizations {
         var failure: Exception? = null
 
@@ -810,8 +831,20 @@ class CustomizationHookAnswersTest {
 
         override fun putBack(rows: OwnerStoreRows): Int {
             failure?.let { throw it }
-            return RestoreSteps.of(this.rows, rows).count.also { this.rows = rows }
+            val steps = RestoreSteps.of(this.rows, rows)
+            val items = put(this.rows.items.filter { it.id !in steps.deleteItems }, steps.putItems, OwnerStoreRows.Item::id)
+            val kept = items.map { it.id }.toSet()
+            this.rows = stored(
+                items,
+                this.rows.revisions.filter { it.item in kept && it.id !in steps.deleteRevisions } + steps.insertRevisions,
+                this.rows.candidates.filter { (it.item == null || it.item in kept) && it.id !in steps.deleteCandidates } + steps.insertCandidates,
+                put(this.rows.usage.filter { it.id !in steps.deleteUsage }, steps.putUsage, OwnerStoreRows.Usage::id),
+            )
+            return steps.count
         }
+
+        private fun <T> put(rows: List<T>, puts: List<T>, id: (T) -> String): List<T> =
+            rows.map { row -> puts.firstOrNull { id(it) == id(row) } ?: row } + puts.filter { put -> rows.none { id(it) == id(put) } }
     }
 
     private companion object {
@@ -823,7 +856,7 @@ class CustomizationHookAnswersTest {
         const val OTHER_RUN = "fedcba9876543210fedcba9876543210"
 
         // Stored rows: their payloads stand for the encrypted bytes, which the snapshot never decrypts.
-        val STORED = OwnerStoreRows(
+        val STORED = stored(
             items = listOf(OwnerStoreRows.Item("i1", "file", "active", 10, "AAEC")),
             revisions = listOf(OwnerStoreRows.Revision("r1", "i1", 10, "AwQF")),
             candidates = listOf(OwnerStoreRows.Candidate("c1", null, "import-1", 11, "BgcI")),
@@ -831,11 +864,19 @@ class CustomizationHookAnswersTest {
         )
 
         // A test's changes: one more revision, a changed usage row and a deleted candidate, three rows to put back.
-        val CHANGED = OwnerStoreRows(
-            items = STORED.items,
-            revisions = STORED.revisions + OwnerStoreRows.Revision("r2", "i1", 12, "DA0O"),
+        val CHANGED = stored(
+            items = STORED.items.toList(),
+            revisions = STORED.revisions.toList() + OwnerStoreRows.Revision("r2", "i1", 12, "DA0O"),
             candidates = emptyList(),
             usage = listOf(OwnerStoreRows.Usage("u1", "DxAR")),
         )
+
+        // The tables' rows in the order in which the database returns them.
+        fun stored(
+            items: List<OwnerStoreRows.Item>,
+            revisions: List<OwnerStoreRows.Revision>,
+            candidates: List<OwnerStoreRows.Candidate>,
+            usage: List<OwnerStoreRows.Usage>,
+        ) = OwnerStoreRows(items.toCollection(LinkedHashSet()), revisions.toCollection(LinkedHashSet()), candidates.toCollection(LinkedHashSet()), usage.toCollection(LinkedHashSet()))
     }
 }

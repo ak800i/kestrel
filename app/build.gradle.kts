@@ -32,8 +32,11 @@ android {
 }
 
 // Every :app device test runs inside OwnerStoreGuard, which keeps the owner's store as stored around it, by the runner
-// builder that wraps each test class (plan 8H, "Changes to the design" 19).
-addDeviceTestRunnerArguments(mapOf("runnerBuilder" to "dev.kestrel.app.OwnerStoreRunnerBuilder"))
+// builder that wraps each test class (plan 8H, "Changes to the design" 19). The builder refuses class-level code, so the
+// recogniser that a voice test class shares is closed at the class's end by a runner listener instead (review I2).
+addDeviceTestRunnerArguments(
+    mapOf("runnerBuilder" to "dev.kestrel.app.OwnerStoreRunnerBuilder", "listener" to "dev.kestrel.app.voice.SharedRecognizerClose"),
+)
 
 dependencies {
     implementation(project(":core:commands"))

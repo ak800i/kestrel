@@ -18,10 +18,12 @@ import java.util.concurrent.Callable
 /**
  * Every row of the owner's four customization tables as stored (plan 8H, "Changes to the design" 19): the plain columns
  * and the encrypted payloads, in Base64, never decrypted. The same key encrypts the rows and each row's id is its
- * associated data, so rows written back byte for byte read as before. toString prints counts only.
+ * associated data, so rows written back byte for byte read as before. Each table is a set of rows, each with its own
+ * primary key: the order in which SQLite returns them (their rowids, which a row deleted and written back changes) means
+ * nothing, so no comparison of two readings depends on it. toString prints counts only.
  */
 @Serializable
-internal data class OwnerStoreRows(val items: List<Item>, val revisions: List<Revision>, val candidates: List<Candidate>, val usage: List<Usage>) {
+internal data class OwnerStoreRows(val items: Set<Item>, val revisions: Set<Revision>, val candidates: Set<Candidate>, val usage: Set<Usage>) {
     @Serializable
     data class Item(val id: String, val kind: String, val state: String, val changedMillis: Long, val payload: String) {
         override fun toString(): String = "Item(kind=$kind, state=$state)"
@@ -68,18 +70,18 @@ internal class RestoreSteps(
 
     companion object {
         fun of(current: OwnerStoreRows, wanted: OwnerStoreRows): RestoreSteps = RestoreSteps(
-            putItems = wanted.items - current.items.toSet(),
+            putItems = (wanted.items - current.items).toList(),
             deleteItems = ids(current.items, wanted.items, OwnerStoreRows.Item::id),
-            deleteRevisions = (current.revisions - wanted.revisions.toSet()).map { it.id },
-            insertRevisions = wanted.revisions - current.revisions.toSet(),
-            deleteCandidates = (current.candidates - wanted.candidates.toSet()).map { it.id },
-            insertCandidates = wanted.candidates - current.candidates.toSet(),
-            putUsage = wanted.usage - current.usage.toSet(),
+            deleteRevisions = (current.revisions - wanted.revisions).map { it.id },
+            insertRevisions = (wanted.revisions - current.revisions).toList(),
+            deleteCandidates = (current.candidates - wanted.candidates).map { it.id },
+            insertCandidates = (wanted.candidates - current.candidates).toList(),
+            putUsage = (wanted.usage - current.usage).toList(),
             deleteUsage = ids(current.usage, wanted.usage, OwnerStoreRows.Usage::id),
         )
 
         // The ids of the rows of [current] that [wanted] has no row of.
-        private fun <T> ids(current: List<T>, wanted: List<T>, id: (T) -> String): List<String> = current.map(id) - wanted.map(id).toSet()
+        private fun <T> ids(current: Set<T>, wanted: Set<T>, id: (T) -> String): List<String> = current.map(id) - wanted.map(id).toSet()
     }
 }
 
@@ -121,10 +123,10 @@ internal class RoomStoredCustomizations(private val database: KestrelDatabase) :
     private fun rows(): OwnerStoreRows {
         val items = dao.items()
         return OwnerStoreRows(
-            items = items.map { OwnerStoreRows.Item(it.id, it.kind, it.state, it.changedMillis, text(it.payload)) },
-            revisions = items.flatMap { dao.revisions(it.id) }.map { OwnerStoreRows.Revision(it.id, it.itemId, it.createdMillis, text(it.payload)) },
-            candidates = dao.candidates().map { OwnerStoreRows.Candidate(it.id, it.itemId, it.importId, it.createdMillis, text(it.payload)) },
-            usage = dao.usages().map { OwnerStoreRows.Usage(it.id, text(it.payload)) },
+            items = items.mapTo(LinkedHashSet()) { OwnerStoreRows.Item(it.id, it.kind, it.state, it.changedMillis, text(it.payload)) },
+            revisions = items.flatMap { dao.revisions(it.id) }.mapTo(LinkedHashSet()) { OwnerStoreRows.Revision(it.id, it.itemId, it.createdMillis, text(it.payload)) },
+            candidates = dao.candidates().mapTo(LinkedHashSet()) { OwnerStoreRows.Candidate(it.id, it.itemId, it.importId, it.createdMillis, text(it.payload)) },
+            usage = dao.usages().mapTo(LinkedHashSet()) { OwnerStoreRows.Usage(it.id, text(it.payload)) },
         )
     }
 
