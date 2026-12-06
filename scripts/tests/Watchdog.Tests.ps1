@@ -168,6 +168,21 @@ Describe 'The stall rule' {
         Get-WatchProgress -LogBytes 100 -Notices $notices | Should -Not -Be $before
         Get-WatchProgress -LogBytes 100 -Notices @() | Should -Be (Get-WatchProgress -LogBytes 100 -Notices @())
     }
+
+    It 'sees a progress file written again a moment later' {
+        $folder = Join-Path $TestDrive 'progress-time'
+        New-Item -ItemType Directory -Path $folder | Out-Null
+        $file = Join-Path $folder 'test-result.pb'
+        [IO.File]::WriteAllText($file, 'x')
+        $notices = @([pscustomobject]@{ Progress = @($folder) })
+        $time = [DateTime]::new(2026, 12, 6, 21, 0, 0, [DateTimeKind]::Utc)
+        (Get-Item -LiteralPath $file).LastWriteTimeUtc = $time
+        $before = Get-WatchProgress -LogBytes 100 -Notices $notices
+
+        (Get-Item -LiteralPath $file).LastWriteTimeUtc = $time.AddTicks(10)
+
+        Get-WatchProgress -LogBytes 100 -Notices $notices | Should -Not -Be $before
+    }
 }
 
 Describe 'The notices' {

@@ -406,7 +406,9 @@ function Get-WatchProgress([long]$LogBytes, $Notices) {
                 if ($item.PSIsContainer) { Get-ChildItem -LiteralPath $item.FullName -Recurse -File -Force -ErrorAction SilentlyContinue } else { $item }
             }
         })
-    $newest = if ($files) { (@($files | ForEach-Object { $_.LastWriteTimeUtc.Ticks }) | Measure-Object -Maximum).Maximum } else { 0 }
+    # The ticks as whole numbers: Measure-Object would give a double, which drops the last digits.
+    $newest = [long]0
+    foreach ($file in $files) { if ($file.LastWriteTimeUtc.Ticks -gt $newest) { $newest = $file.LastWriteTimeUtc.Ticks } }
     "log=$LogBytes files=$($files.Count) newest=$newest"
 }
 
