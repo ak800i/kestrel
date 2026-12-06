@@ -17,13 +17,10 @@ import dev.kestrel.customization.conversion.LegacyFactKind
 import dev.kestrel.customization.conversion.LegacyRouteNote
 import dev.kestrel.customization.conversion.StoreCounts
 import dev.kestrel.customization.folder.FolderState
-import dev.kestrel.customization.format.RoutineRead
 import dev.kestrel.customization.format.ValuesRead
 import dev.kestrel.customization.gate.GateReading
-import dev.kestrel.customization.learning.LearningOperations
 import dev.kestrel.customization.store.CustomizationRows
 import dev.kestrel.customization.store.CustomizationStore
-import dev.kestrel.customization.store.ItemRead
 import dev.kestrel.customization.transfer.ImportRead
 import dev.kestrel.privacy.settings.StoredSetting
 import kotlinx.serialization.json.Json

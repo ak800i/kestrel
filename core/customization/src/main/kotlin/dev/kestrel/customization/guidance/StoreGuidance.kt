@@ -15,7 +15,6 @@ import dev.kestrel.agent.guidance.SkillLink
 import dev.kestrel.agent.guidance.UseRecorder
 import dev.kestrel.customization.format.InstructionsFormat
 import dev.kestrel.customization.format.InstructionsRead
-import dev.kestrel.customization.format.RoutineRead
 import dev.kestrel.customization.format.SkillFileText
 import dev.kestrel.customization.format.SkillRead
 import dev.kestrel.customization.learning.LearningScope
