@@ -6,7 +6,7 @@ import dev.kestrel.customization.review.LineDiff
  * The usage rows of a store's transaction (spec 22.3.2, 22.8.2 and 22.8.3; plans 8E and 8H): each line's [EntryUsage] and
  * each whole item's [ItemUsage], found among the usage rows by their payloads, each by its random id, the unit's stable
  * id; the lines' rows following their lines through each new revision ([follow]); both kinds gone with their item
- * ([dropItem]); every row's first stamp ([stampAll]); the routines that their replays turned off ([off]); and the count of
+ * ([dropItem]); the rows of one transaction read once, with every row's first stamp ([snapshot]); the routines that their replays turned off ([off]); and the count of
  * verified tasks in its fixed row ([UsageIds.VERIFIED_TASKS]).
  */
 object UseRows {
@@ -84,10 +84,51 @@ object UseRows {
         putItem(tables, id, usage.with(provenance = Provenance.OWNER, replays = null))
     }
 
-    /** Stamps every usage row of both kinds that has no stamp yet with [stamp] (plan 8H, decision 10): 8E's and 8F's rows. */
-    fun stampAll(tables: CustomizationTables, stamp: UseStamp) {
-        for ((id, usage) in entries(tables)) if (usage.since == null) putEntry(tables, id, usage.with(since = stamp))
-        for ((id, usage) in items(tables)) if (usage.since == null) putItem(tables, id, usage.with(since = stamp))
+    /** The usage rows of both kinds in [tables], read once (plan 8H, review I1 of Task 3): see [Snapshot]. */
+    fun snapshot(tables: CustomizationTables): Snapshot {
+        val entries = mutableMapOf<Pair<String, String>, Pair<String, EntryUsage>>()
+        val items = mutableMapOf<String, Pair<String, ItemUsage>>()
+        for (row in tables.usages()) {
+            val payload = row.payload ?: continue
+            RowCodec.entry(payload)?.let { entries[it.item to it.line] = row.id to it } ?: RowCodec.itemUsage(payload)?.let { items[it.of] = row.id to it }
+        }
+        return Snapshot(tables, entries, items)
+    }
+
+    /**
+     * The usage rows of one transaction's [tables], read once, because each read of every row decrypts each of them (plan
+     * 8H, review I1 of Task 3): each line's row by its item and line fingerprint, each item's row by its item. Its puts
+     * write through to [tables] and keep the snapshot equal to them; only one writer of the usage rows uses it in a
+     * transaction.
+     */
+    class Snapshot internal constructor(
+        private val tables: CustomizationTables,
+        private val entries: MutableMap<Pair<String, String>, Pair<String, EntryUsage>>,
+        private val items: MutableMap<String, Pair<String, ItemUsage>>,
+    ) {
+        /** The row of the line with fingerprint [line] of [item], by its id; null when it has none. */
+        fun entry(item: String, line: String): Pair<String, EntryUsage>? = entries[item to line]
+
+        /** The row of the item [item], by its id; null when it has none. */
+        fun item(item: String): Pair<String, ItemUsage>? = items[item]
+
+        fun putEntry(id: String, usage: EntryUsage) {
+            putEntry(tables, id, usage)
+            entries[usage.item to usage.line] = id to usage
+        }
+
+        fun putItem(id: String, usage: ItemUsage) {
+            putItem(tables, id, usage)
+            items[usage.of] = id to usage
+        }
+
+        /** Stamps every usage row of both kinds that has no stamp yet with [stamp] (plan 8H, decision 10): 8E's and 8F's rows. */
+        fun stampAll(stamp: UseStamp) {
+            for ((id, usage) in entries.values.toList()) if (usage.since == null) putEntry(id, usage.with(since = stamp))
+            for ((id, usage) in items.values.toList()) if (usage.since == null) putItem(id, usage.with(since = stamp))
+        }
+
+        override fun toString(): String = "Snapshot(entries=${entries.size}, items=${items.size})"
     }
 
     /** The items, by id, of the routines that their own replays turned off (plan 8H, decision 9). */

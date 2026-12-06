@@ -17,7 +17,9 @@ import dev.kestrel.customization.guidance.StoreGuidance
 import dev.kestrel.customization.routes.RouteLines
 import dev.kestrel.customization.routes.SuggestionDesk
 import dev.kestrel.customization.store.ChangeResult
+import dev.kestrel.customization.store.CustomizationRows
 import dev.kestrel.customization.store.CustomizationStore
+import dev.kestrel.customization.store.CustomizationTables
 import dev.kestrel.customization.store.EntryUsage
 import dev.kestrel.customization.store.ItemUsage
 import dev.kestrel.customization.store.LineOrigin
@@ -25,6 +27,8 @@ import dev.kestrel.customization.store.LineSeed
 import dev.kestrel.customization.store.OwnEdit
 import dev.kestrel.customization.store.Privacy
 import dev.kestrel.customization.store.Provenance
+import dev.kestrel.customization.store.RevisionRow
+import dev.kestrel.customization.store.UsageRow
 import dev.kestrel.customization.store.UseRows
 import dev.kestrel.customization.store.UseStamp
 import dev.kestrel.customization.testing.MemoryRows
@@ -38,9 +42,10 @@ import org.junit.Test
 /** A run's use in the store (spec 22.8.2 and 22.8.3; plan 8H, Task 3, "Changes to the design" 1, 6 to 11 and 24): [UseLedger]. */
 class UseLedgerTest {
     private val rows = MemoryRows()
+    private val counting = CountingRows(rows)
     private var now = 1_000L
     private var ids = 0
-    private val store = CustomizationStore(CustomizationContext.Owner, rows, { now }, { "id${++ids}" })
+    private val store = CustomizationStore(CustomizationContext.Owner, counting, { now }, { "id${++ids}" })
     private val ledger = UseLedger(store)
 
     // Kestrel's revision of [text] at [path] whose [learned] lines are learned with [strikes]; a new item.
@@ -304,6 +309,26 @@ class UseLedgerTest {
         assertEquals(listOf(0, 1, 0), listOf("- first", "- second", "- third").map { line(memory.item, it)!!.uses })
     }
 
+    // Review I1 (decision 23's bound): a record reads the usage rows once and each revision that the run names once,
+    // however many units of it the run used, because each usage row's read decrypts it and each revision's read parses it.
+    @Test
+    fun aRecordReadsTheUsageRowsOnceAndEachRevisionOnce() = runTest {
+        val entries = (1..30).map { "- fact $it" }
+        val routes = (1..5).map { "- tap \"Item $it\"" }
+        val memory = learned(MEMORY, entries.joinToString("") { "$it\n" }, *entries.toTypedArray())
+        val app = learned(TELEGRAM, app(TELEGRAM_APP, "Use Saved Messages.\n", *routes.toTypedArray()), *routes.toTypedArray())
+        val skill = owner(PHOTOS, skill("photos"))
+        val routine = routine(VIBER)
+        val replayed = RoutineUse(pathOf(routine), routine.revision, ReplayOutcome.Replayed)
+        counting.reset()
+
+        ledger.record(use(RunCourse.VERIFIED, listOf(ref(TELEGRAM, app)), entries.indices.map { EntryUse(MEMORY, memory.revision, it) }, listOf(ref(PHOTOS, skill)), setOf(TELEGRAM_APP), replayed))
+
+        assertEquals(1, counting.usageReads)
+        assertEquals(listOf(app.revision, memory.revision, routine.revision, skill.revision).sorted(), counting.revisionReads.sorted())
+        assertEquals(30, store.reading { UseRows.entries(it.tables) }.values.count { it.item == memory.item && it.uses == 1 })
+    }
+
     // [routine]'s routine.json, saved as "save that as" saves it.
     private suspend fun routine(routine: Routine): ChangeResult.Done {
         val path = store.skills.saveRoutine(routine)
@@ -317,6 +342,28 @@ class UseLedgerTest {
     private suspend fun replays(routine: ChangeResult.Done, vararg outcomes: ReplayOutcome) {
         val path = pathOf(routine)
         for (outcome in outcomes) ledger.record(use(RunCourse.OUTSIDE, routine = RoutineUse(path, routine.revision, outcome)))
+    }
+
+    // The store's rows, counting a write's reads of every usage row and of each revision (review I1).
+    private class CountingRows(private val rows: MemoryRows) : CustomizationRows by rows {
+        var usageReads = 0
+            private set
+        val revisionReads = mutableListOf<String>()
+
+        fun reset() {
+            usageReads = 0
+            revisionReads.clear()
+        }
+
+        override suspend fun <T> write(block: (CustomizationTables) -> T): T = rows.write { tables ->
+            block(
+                object : CustomizationTables by tables {
+                    override fun usages(): List<UsageRow> = tables.usages().also { usageReads++ }
+
+                    override fun revision(id: String): RevisionRow? = tables.revision(id).also { revisionReads += id }
+                },
+            )
+        }
     }
 
     private fun app(packageName: String, own: String, vararg routes: String) =

@@ -51,17 +51,35 @@ private sealed interface UsedUnit {
     data class Whole(val item: String) : UsedUnit
 }
 
-// A pinned revision whose item is still active: the units that the run read ([pinned]) and those that the item's
-// approved revision holds now ([approved]).
-private class Present(val item: Item, val revision: Revision, val pinned: ItemLines.Lines, val approved: ItemLines.Lines)
+// A pinned revision whose item is still active, read once per record (review I1): the fingerprints of the entries and
+// route lines that the run read ([entries], [routes]) and whether it read the item's own text ([own]), each against the
+// item's approved revision now ([holds]).
+private class Present(val item: Item, val revision: Revision, pinned: ItemLines.Lines, approved: ItemLines.Lines) {
+    private val held: Set<String> = (approved.entries + approved.routes).map(UseRows::lineFingerprint).toSet()
 
-// The one transaction of a record.
+    val entries: List<String> = pinned.entries.map(UseRows::lineFingerprint)
+
+    /** The route lines that the run read and the approved revision still holds. */
+    val routes: List<String> = pinned.routes.map(UseRows::lineFingerprint).filter(::holds)
+
+    val own: Boolean = pinned.own && approved.own
+
+    /** Whether the approved revision still holds the line with fingerprint [line]. */
+    fun holds(line: String): Boolean = line in held
+}
+
+// The one transaction of a record. It reads the usage rows once ([rows]) and each revision and its units once
+// ([revision], [present]), because each read of a usage row decrypts it (review I1, decision 23's bound).
 private class Recording(private val write: StoreWrite, private val use: RunUse) {
     private val read = write.read
     private val tables = write.tables
+    private val rows = UseRows.snapshot(tables)
+    private val revisions = mutableMapOf<String, Revision?>()
+    private val lines = mutableMapOf<String, ItemLines.Lines>()
+    private val presents = mutableMapOf<String, Present?>()
 
     fun record() {
-        UseRows.stampAll(tables, UseStamp(read.now, UseRows.verified(tables)))
+        rows.stampAll(UseStamp(read.now, UseRows.verified(tables)))
         val tasks = if (use.course == RunCourse.VERIFIED) UseRows.countVerified(tables) else UseRows.verified(tables)
         val stamp = UseStamp(read.now, tasks)
         when (use.course) {
@@ -79,13 +97,13 @@ private class Recording(private val write: StoreWrite, private val use: RunUse) 
         for (file in use.files) {
             val present = present(file.revision, INSTRUCTIONS) ?: continue
             val app = RouteLines.packageOf(present.revision.path)
-            if (app != null && acted(app)) held(present.pinned.routes, present.approved.routes).forEach { units += UsedUnit.Line(present.item.id, it) }
-            if (present.pinned.own && present.approved.own) units += UsedUnit.Whole(present.item.id)
+            if (app != null && acted(app)) present.routes.forEach { units += UsedUnit.Line(present.item.id, it) }
+            if (present.own) units += UsedUnit.Whole(present.item.id)
         }
         for (entry in use.entries) {
             val present = present(entry.revision, MEMORY) ?: continue
-            val line = present.pinned.entries.getOrNull(entry.index) ?: continue
-            held(listOf(line), present.approved.entries).forEach { units += UsedUnit.Line(present.item.id, it) }
+            val line = present.entries.getOrNull(entry.index)?.takeIf(present::holds) ?: continue
+            units += UsedUnit.Line(present.item.id, line)
         }
         for (skill in use.skills) present(skill.revision, SKILL)?.let { units += UsedUnit.Whole(it.item.id) }
         return units
@@ -93,30 +111,33 @@ private class Recording(private val write: StoreWrite, private val use: RunUse) 
 
     // Pinned revision [revision] while its item is active and of one of [kinds]; null once the store let either go.
     private fun present(revision: String, kinds: Set<ItemKind>): Present? {
-        val pinned = read.revision(revision) ?: return null
-        val item = read.item(pinned.item)?.takeIf { it.state == ItemState.ACTIVE && it.kind in kinds } ?: return null
-        val approved = item.approved?.let(read::revision) ?: return null
-        return Present(item, pinned, ItemLines.of(pinned.path, pinned.content), ItemLines.of(approved.path, approved.content))
+        val present = if (revision in presents) presents[revision] else presentOf(revision).also { presents[revision] = it }
+        return present?.takeIf { it.item.kind in kinds }
     }
 
-    // The fingerprints of [lines] that [approved] still holds.
-    private fun held(lines: List<String>, approved: List<String>): List<String> {
-        val holds = approved.map(UseRows::lineFingerprint).toSet()
-        return lines.map(UseRows::lineFingerprint).filter { it in holds }
+    // [presents]' one reading of a pinned revision, also when it finds none.
+    private fun presentOf(id: String): Present? {
+        val pinned = revision(id) ?: return null
+        val item = read.item(pinned.item)?.takeIf { it.state == ItemState.ACTIVE } ?: return null
+        val approved = item.approved?.let(::revision) ?: return null
+        return Present(item, pinned, linesOf(pinned), linesOf(approved))
     }
+
+    private fun revision(id: String): Revision? = if (id in revisions) revisions[id] else read.revision(id).also { revisions[id] = it }
+
+    private fun linesOf(revision: Revision): ItemLines.Lines = lines.getOrPut(revision.id) { ItemLines.of(revision.path, revision.content) }
 
     // [unit]'s counts changed by [change]; a unit without a row gets the owner's, stamped as made now ([stamp]).
     private fun count(unit: UsedUnit, stamp: UseStamp, change: (Counts) -> Counts) = when (unit) {
         is UsedUnit.Line -> {
-            val (id, usage) = UseRows.entries(tables).entries.firstOrNull { it.value.item == unit.item && it.value.line == unit.line }?.toPair()
-                ?: (write.newId() to EntryUsage(unit.item, unit.line, Provenance.OWNER, 0, 0, since = stamp))
+            val (id, usage) = rows.entry(unit.item, unit.line) ?: (write.newId() to EntryUsage(unit.item, unit.line, Provenance.OWNER, 0, 0, since = stamp))
             val counts = change(Counts(usage.uses, usage.since, usage.failedRuns))
-            UseRows.putEntry(tables, id, usage.with(counts.uses, counts.since, counts.failedRuns))
+            rows.putEntry(id, usage.with(counts.uses, counts.since, counts.failedRuns))
         }
         is UsedUnit.Whole -> {
-            val (id, usage) = UseRows.itemRow(tables, unit.item) ?: (write.newId() to ItemUsage(unit.item, Provenance.OWNER, since = stamp))
+            val (id, usage) = rows.item(unit.item) ?: (write.newId() to ItemUsage(unit.item, Provenance.OWNER, since = stamp))
             val counts = change(Counts(usage.uses, usage.since, usage.failedRuns))
-            UseRows.putItem(tables, id, usage.with(uses = counts.uses, since = counts.since, failedRuns = counts.failedRuns))
+            rows.putItem(id, usage.with(uses = counts.uses, since = counts.since, failedRuns = counts.failedRuns))
         }
     }
 
@@ -126,7 +147,7 @@ private class Recording(private val write: StoreWrite, private val use: RunUse) 
         val outcome = routine.outcome
         if (outcome == ReplayOutcome.NotCounted) return
         val present = present(routine.revision, ROUTINE)?.takeIf { it.item.approved == it.revision.id } ?: return
-        val (id, usage) = UseRows.itemRow(tables, present.item.id) ?: (write.newId() to ItemUsage(present.item.id, Provenance.OWNER, since = stamp))
+        val (id, usage) = rows.item(present.item.id) ?: (write.newId() to ItemUsage(present.item.id, Provenance.OWNER, since = stamp))
         val off = usage.replays?.off
         val next = when (outcome) {
             ReplayOutcome.Replayed -> usage.with(uses = usage.uses + 1, since = stamp, replays = off?.let { Replays(0, it) })
@@ -136,9 +157,8 @@ private class Recording(private val write: StoreWrite, private val use: RunUse) 
             }
             ReplayOutcome.NotCounted -> return
         }
-        UseRows.putItem(tables, id, next)
+        rows.putItem(id, next)
     }
-
     private companion object {
         val INSTRUCTIONS = setOf(ItemKind.INSTRUCTIONS)
         val MEMORY = setOf(ItemKind.MEMORY, ItemKind.FACTS)
