@@ -8,6 +8,7 @@ import dev.kestrel.agent.guidance.MemorySource
 import dev.kestrel.agent.memory.Routine
 import dev.kestrel.agent.memory.RoutineStep
 import dev.kestrel.app.conversation.ComposerHandoff
+import dev.kestrel.app.customization.SkillDrafter
 import dev.kestrel.app.customization.folder.CustomizationsFolder
 import dev.kestrel.app.customization.transfer.ShareCache
 import dev.kestrel.customization.conversion.LegacyFact
@@ -72,7 +73,7 @@ class WriteToFolderTest {
         override fun note(note: CustomizationNote) = Unit
     }
     private val folder = CountingFolder()
-    private val model by lazy { CustomizationsModel(store, SuggestionDesk(store), shares, log, folder, ComposerHandoff()) }
+    private val model by lazy { CustomizationsModel(store, SuggestionDesk(store), SkillDrafter { null }, shares, log, folder, ComposerHandoff()) }
     private val state get() = model.state.value
 
     @After

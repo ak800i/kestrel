@@ -10,6 +10,7 @@ import dev.kestrel.agent.TaskReport
 import dev.kestrel.agent.TaskRequest
 import dev.kestrel.agent.goal.TraceEntry
 import dev.kestrel.agent.guidance.Applies
+import dev.kestrel.agent.guidance.DraftStaging
 import dev.kestrel.agent.guidance.GuidanceBudgets
 import dev.kestrel.agent.guidance.GuidancePort
 import dev.kestrel.agent.guidance.GuidanceScope
@@ -338,7 +339,7 @@ class MemoryTest {
         ).apply { screen.onTap("Ana Petrović", Screens.chat("Ana Petrović", "Hi")) }
         val countedReport = counted.runWith("Open Ana's chat", guidance = Uncounted(counted.guidance))
         assertEquals(EndReason.FINISHED, countedReport.end)
-        assertFalse(countedReport.offerRoutine)
+        assertTrue(counted.guidance.learning.offered.isEmpty())
         assertEquals(listOf("memory: java.io.IOException"), counted.log.texts(TaskLog.Kind.ERROR))
     }
 
@@ -585,6 +586,10 @@ class MemoryTest {
             override suspend fun proposeRoutes(drafts: List<RouteDraft>): List<SuggestionRef> = throw IOException("the store is full")
 
             override suspend fun proposeMemory(drafts: List<MemoryDraft>): List<SuggestionRef> = throw IOException("the store is full")
+
+            override suspend fun offerSkill(signature: String, recording: Recording, conversation: String?): SuggestionRef? = throw IOException("the store is full")
+
+            override suspend fun stageDraft(offer: String, draft: SkillDraft): DraftStaging = NoLearning.stageDraft(offer, draft)
 
             override suspend fun answer(id: String, answer: SuggestionAnswer): SuggestionOutcome = NoLearning.answer(id, answer)
         }

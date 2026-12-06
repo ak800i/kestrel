@@ -81,13 +81,11 @@ enum class Interruption {
  * agent-free app's label, a block's reason, the model's `fail` reason or the profile check's sentence. [sends] are
  * Kestrel's lines for the confirmed sends ("Sent to My Notes on Viber."), [recipients] the confirmed recipients, and the
  * counts are those that the debug hook `agent-task -Result` reports (D28). A `FINISHED` task that typed no vault value
- * carries its [recording], which `:app` keeps for 10 minutes for "Kestrel, save that as <name>" (D23); [offerRoutine] is
- * true after the second `FINISHED` run with the same `finish` signature, and then `:app` asks `RoutineMaker.offer` after
- * it has spoken the report (never for a tagged test task). [checklist] is the run's checklist at its end, which the
+ * carries its [recording], which `:app` keeps for 10 minutes for "Kestrel, save that as <name>" (D23). [checklist] is the run's checklist at its end, which the
  * report of a round's limit names (plan 7A; design 7.4 of sub-project 7). [interruption] is what interrupted an
  * [EndReason.INTERRUPTED] run, and null for every other end. [path] names each of the run's steps for the evaluation's
  * record ([StepNote]; spec 16.5), which `agent-task -Result` answers. [suggestions] are the suggestions of a verified task:
- * its memory entries' first, then its routes' (plans 8E and 8H). toString prints only kinds and counts (D25).
+ * its memory entries' first, then its routes', then its skill offer (plans 8E and 8H). toString prints only kinds and counts (D25).
  */
 data class TaskReport(
     val end: EndReason,
@@ -110,10 +108,9 @@ data class TaskReport(
     val shareItems: Int = 0,
     val modelId: String? = null,
     val recording: Recording? = null,
-    val offerRoutine: Boolean = false,
     /**
      * The suggestions that this verified task made (spec 22.5.7 and 22.8.1), which the conversation offers the owner: its
-     * memory entries' first, then its routes' (plan 8H, "Changes to the design" 16).
+     * memory entries' first, then its routes', then the offer to save it as a skill (plan 8H, "Changes to the design" 15 and 16).
      */
     val suggestions: List<SuggestionRef> = emptyList(),
     val checklist: Checklist? = null,
@@ -128,6 +125,6 @@ data class TaskReport(
         "TaskReport(end=$end, error=$error, detail=${detail?.length}, summary=${summary?.length}, ledger=${ledger.size}, " +
             "sends=${sends.size}, recipients=${recipients.size}, steps=$steps, workMillis=$workMillis, credits=$credits, " +
             "tokens=${inputTokens + outputTokens}, cacheRead=$cacheRead, confirmed=$confirmed, unconfirmed=$unconfirmed, " +
-            "beforeTestMode=$beforeTestMode, shareItems=$shareItems, recording=${recording != null}, offerRoutine=$offerRoutine, " +
+            "beforeTestMode=$beforeTestMode, shareItems=$shareItems, recording=${recording != null}, " +
             "suggestions=${suggestions.size}, checklist=$checklist, interruption=$interruption, path=${path.size})"
 }

@@ -7,6 +7,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.kestrel.app.AppGraph
 import dev.kestrel.app.SettingKeys
+import dev.kestrel.app.customization.SkillDrafting
 import dev.kestrel.app.customization.folder.KestrelFolderSeed
 import dev.kestrel.app.customization.transfer.ExportFile
 import dev.kestrel.app.customization.transfer.PickReader
@@ -35,7 +36,7 @@ internal class CustomizationsViewModel(private val graph: AppGraph, private val 
     private val resolver = app.contentResolver
     private val shares = graph.customizationShares
 
-    val model = CustomizationsModel(graph.customizations, graph.suggestions, shares, graph.customizationsLog, graph.ownerFolder, graph.composerHandoff)
+    val model = CustomizationsModel(graph.customizations, graph.suggestions, SkillDrafting(graph), shares, graph.customizationsLog, graph.ownerFolder, graph.composerHandoff)
 
     /** Each share that waits for the activity to open its sheet. */
     val readyShares: Flow<PendingShare.Ready> = model.state.map { it.share }.distinctUntilChanged().filterIsInstance()

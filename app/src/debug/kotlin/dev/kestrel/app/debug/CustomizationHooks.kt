@@ -277,7 +277,8 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
         val lines = when (oldest) {
             is SuggestionRef.Route -> accepted?.let { store.itemDetail(it.id)?.text }?.let { RouteLines.routes(it).size }
             is SuggestionRef.Memory -> accepted?.read?.let(MemoryFiles::entries)?.size
-            null -> null
+            // A skill offer's Accept wants its draft and writes nothing (plan 8H, decision 15).
+            is SuggestionRef.SkillOffer, null -> null
         } ?: 0
         return CustomizationHookAnswers.suggestionAccepted(pending.size, accepted != null, lines, accepted?.private == true)
     }

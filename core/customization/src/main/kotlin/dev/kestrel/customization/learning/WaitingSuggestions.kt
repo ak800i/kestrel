@@ -17,7 +17,7 @@ import dev.kestrel.customization.store.WaitingRow
  * One kind's rules in the ledger of waiting suggestions (spec 22.8.1; plan 8H, "Changes to the design" 22): its own row
  * ([stored], [store]), how a verified task's drafts [D] become waiting suggestions [W] ([propose], given the kind's
  * suggestions that wait and the rejected fingerprints), what Accept writes ([accept]), what Edit gives the editor
- * ([edit]), and the fingerprint by which a rejection keeps it away ([fingerprint], whose hash input starts with the
+ * ([edit], none for a kind without Edit), and the fingerprint by which a rejection keeps it away ([fingerprint], whose hash input starts with the
  * kind's own word, so that no two kinds' inputs are equal). Every call runs inside the ledger's transaction.
  */
 internal interface SuggestionKindRules<D, W : WaitingRow> {
@@ -34,7 +34,8 @@ internal interface SuggestionKindRules<D, W : WaitingRow> {
 
     fun accept(write: StoreWrite, waiting: W): SuggestionOutcome
 
-    fun edit(write: StoreWrite, waiting: W): SuggestionEdit
+    /** Null for a kind that has no Edit: a skill offer, which holds no text before its draft (plan 8H, decision 15). */
+    fun edit(write: StoreWrite, waiting: W): SuggestionEdit?
 
     fun fingerprint(waiting: W): String
 }
@@ -43,7 +44,8 @@ internal interface SuggestionKindRules<D, W : WaitingRow> {
  * The one ledger of the suggestions that wait for the owner (spec 22.8.1 and 22.5.7; plan 8H, "Changes to the design"
  * 22), for every kind of [kinds]: a suggestion waits [LIFETIME_MILLIS] from its creation and then goes; [answer] and
  * [edit] find one by its id across the kinds' rows; Reject keeps its fingerprint in the shared `rejected-suggestions` set,
- * which plan 8E's route fingerprints are part of; [pending] lists them, oldest first. Each kind supplies only its rules
+ * which plan 8E's route fingerprints are part of; [pending] lists them, oldest first. An Accept that only asks for work,
+ * a skill offer's draft ([SuggestionOutcome.DraftWanted]), leaves its suggestion waiting until that work takes it ([take]). Each kind supplies only its rules
  * ([SuggestionKindRules]). Every call runs inside one transaction of its caller.
  */
 internal class WaitingSuggestions(private val kinds: List<SuggestionKindRules<*, *>>) {
@@ -61,7 +63,7 @@ internal class WaitingSuggestions(private val kinds: List<SuggestionKindRules<*,
 
     /**
      * "Edit" on suggestion [id]: its kind's edit, which the suggestion leaves the ledger for only when [takes] accepts it;
-     * otherwise it still waits.
+     * otherwise it still waits. A suggestion of a kind without Edit is no suggestion that Edit can take: [SuggestionEditing.Gone].
      */
     fun edit(write: StoreWrite, id: String, takes: (SuggestionEdit) -> Boolean): SuggestionEditing =
         kinds.firstNotNullOfOrNull { edited(write, it, id, takes) } ?: SuggestionEditing.Gone
@@ -72,21 +74,20 @@ internal class WaitingSuggestions(private val kinds: List<SuggestionKindRules<*,
     private fun <W : WaitingRow> answered(write: StoreWrite, rules: SuggestionKindRules<*, W>, id: String, answer: SuggestionAnswer): SuggestionOutcome? {
         val waiting = live(write.read, rules)
         val suggestion = waiting.firstOrNull { it.id == id } ?: return null
-        rules.store(write, waiting - suggestion)
         return when (answer) {
             SuggestionAnswer.REJECT -> {
-                val rejected = rejected(write.read) + rules.fingerprint(suggestion)
-                write.tables.putUsage(UsageRow(UsageIds.REJECTED, RowCodec.rejectedPayload(RowCodec.RejectedSuggestions(rejected.sorted()))))
+                rules.store(write, waiting - suggestion)
+                reject(write, rules.fingerprint(suggestion))
                 SuggestionOutcome.Rejected
             }
-            SuggestionAnswer.ACCEPT -> rules.accept(write, suggestion)
+            SuggestionAnswer.ACCEPT -> rules.accept(write, suggestion).also { if (it !is SuggestionOutcome.DraftWanted) rules.store(write, waiting - suggestion) }
         }
     }
 
     private fun <W : WaitingRow> edited(write: StoreWrite, rules: SuggestionKindRules<*, W>, id: String, takes: (SuggestionEdit) -> Boolean): SuggestionEditing? {
         val waiting = live(write.read, rules)
         val suggestion = waiting.firstOrNull { it.id == id } ?: return null
-        val edit = rules.edit(write, suggestion)
+        val edit = rules.edit(write, suggestion) ?: return SuggestionEditing.Gone
         if (!takes(edit)) return SuggestionEditing.Waits(edit)
         rules.store(write, waiting - suggestion)
         return SuggestionEditing.Taken(edit)
@@ -94,11 +95,6 @@ internal class WaitingSuggestions(private val kinds: List<SuggestionKindRules<*,
 
     private fun <W : WaitingRow> listed(read: Decoded, rules: SuggestionKindRules<*, W>): List<Pair<Long, SuggestionRef>> =
         live(read, rules).map { it.created to rules.ref(it) }
-
-    // The kind's suggestions that have not passed their 7 days at this transaction's time.
-    private fun <W : WaitingRow> live(read: Decoded, rules: SuggestionKindRules<*, W>): List<W> = rules.stored(read).filter { it.created + LIFETIME_MILLIS >= read.now }
-
-    private fun rejected(read: Decoded): Set<String> = read.tables.usage(UsageIds.REJECTED)?.payload?.let(RowCodec::rejected)?.rejected.orEmpty().toSet()
 
     override fun toString(): String = "WaitingSuggestions(kinds=${kinds.size})"
 
@@ -108,5 +104,25 @@ internal class WaitingSuggestions(private val kinds: List<SuggestionKindRules<*,
 
         /** A rejection's fingerprint: the SHA-256 of [input], which starts with its kind's own word (plan 8H, decision 22). */
         fun fingerprint(input: String): String = Fingerprint.of(input.encodeToByteArray())
+
+        /** The suggestions of [rules]' kind that have not passed their 7 days at [read]'s time. */
+        fun <W : WaitingRow> live(read: Decoded, rules: SuggestionKindRules<*, W>): List<W> = rules.stored(read).filter { it.created + LIFETIME_MILLIS >= read.now }
+
+        /** Suggestion [id] of [rules]' kind, which leaves the ledger now; null when none of the kind waits by that id. */
+        fun <W : WaitingRow> take(write: StoreWrite, rules: SuggestionKindRules<*, W>, id: String): W? {
+            val waiting = live(write.read, rules)
+            val taken = waiting.firstOrNull { it.id == id } ?: return null
+            rules.store(write, waiting - taken)
+            return taken
+        }
+
+        /** The rejected suggestions' fingerprints in [read]'s transaction. */
+        fun rejected(read: Decoded): Set<String> = read.tables.usage(UsageIds.REJECTED)?.payload?.let(RowCodec::rejected)?.rejected.orEmpty().toSet()
+
+        /** Keeps [fingerprint] among the rejected ones, so that what it names is not suggested again. */
+        fun reject(write: StoreWrite, fingerprint: String) {
+            val rejected = rejected(write.read) + fingerprint
+            write.tables.putUsage(UsageRow(UsageIds.REJECTED, RowCodec.rejectedPayload(RowCodec.RejectedSuggestions(rejected.sorted()))))
+        }
     }
 }

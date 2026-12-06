@@ -15,10 +15,12 @@ import dev.kestrel.agent.goal.Steer
 import dev.kestrel.agent.goal.SteerChannel
 import dev.kestrel.agent.goal.TraceEntry
 import dev.kestrel.agent.guidance.CustomizationContext
+import dev.kestrel.agent.guidance.DraftStaging
 import dev.kestrel.agent.guidance.GuidancePin
 import dev.kestrel.agent.guidance.MemoryTexts
 import dev.kestrel.agent.guidance.SuggestionAnswer
 import dev.kestrel.agent.guidance.SuggestionRef
+import dev.kestrel.agent.memory.RoutineMaker
 import dev.kestrel.agent.port.Answer
 import dev.kestrel.agent.port.AnswerKind
 import dev.kestrel.agent.port.DataField
@@ -67,6 +69,8 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.yield
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -164,11 +168,12 @@ class GoalRunnerTest {
         return GoalRunner(environment, screen, HistorySearch(store, { 30 }, clock), clock, report, Dispatchers.Unconfined)
     }
 
-    private fun environment(vararg replies: kotlinx.serialization.json.JsonObject) = FakeGoalEnvironment(replies.toList()).apply { data.answer("list_sms", sms) }
+    private fun environment(vararg replies: JsonObject) = FakeGoalEnvironment(replies.toList()).apply { data.answer("list_sms", sms) }
 
-    // A goal whose finish offers a routine (design D23 of sub-project 5): a finish with its signature came once before,
-    // unless not [offers]; its finish notes [routes] in the fixtures' app (plan 8E).
-    private fun offering(offers: Boolean = true, routes: List<String> = emptyList()): FakeGoalEnvironment {
+    // A goal whose finish offers to save it as a skill, [offer] (plan 8H): a finish with its signature came once before,
+    // unless [offer] is null; its finish notes [routes] in the fixtures' app (plan 8E); [after] are the model's replies after
+    // the finish, such as a skill's draft.
+    private fun offering(offer: SuggestionRef.SkillOffer? = OFFER, routes: List<String> = emptyList(), after: List<JsonObject> = emptyList()): FakeGoalEnvironment {
         val start = ScreenBuilder.screen("dev.kestrel.testapp", "Kestrel fixtures") { button("Open", 300) }
         val opened = ScreenBuilder.screen("dev.kestrel.testapp", "Kestrel fixtures") { text("Opened", 300) }
         val tap = ScriptedModel.call("tap", "Open", null, null, "reason" to "open it", "category" to "reading")
@@ -176,9 +181,10 @@ class GoalRunnerTest {
             "summary" to "Opened.", "evidence" to listOf(mapOf("target" to mapOf("label" to "Opened"))), "signature" to "fixtures.open.button",
         ) + listOfNotNull(routes.takeIf { it.isNotEmpty() }?.let { notes -> "notes" to notes.map { mapOf("app" to "Kestrel fixtures", "note" to it) } })
         val done = ScriptedModel.call("finish", null, null, null, *finish.toTypedArray())
-        return FakeGoalEnvironment(listOf(tap, done), first = start).apply {
+        return FakeGoalEnvironment(listOf(tap, done) + after, first = start).apply {
             screen.onTap("Open", opened)
-            if (offers) guidance.routineWrites.signatures["fixtures.open.button"] = 1
+            if (offer != null) guidance.routineWrites.signatures["fixtures.open.button"] = 1
+            guidance.learning.offer = offer
         }
     }
 
@@ -187,16 +193,16 @@ class GoalRunnerTest {
     private lateinit var guidance: FakeGuidance
 
     // One round of a goal that finishes verified after a tap in the fixtures' app, whose route its learning answers with
-    // [suggestions] (plan 8E); with [offerRoutine], its finish offers a routine too. The listener's reply channel is
-    // [channel], and a [stopped] round is stopped right after its report, as aRoundStoppedAfterItsReportOffersNoRoutine
-    // stops it. Returns the round's end.
+    // [suggestions] (plan 8E); with [offer], its finish offers to save it as a skill too (plan 8H). The listener's reply
+    // channel is [channel], and a [stopped] round is stopped right after its report, as
+    // aRoundStoppedAfterItsReportAsksNoSkillOffer stops it. Returns the round's end.
     private suspend fun TestScope.runRound(
         suggestions: List<SuggestionRef>,
         channel: InputChannel,
         stopped: Boolean = false,
-        offerRoutine: Boolean = false,
+        offer: SuggestionRef.SkillOffer? = null,
     ): RoundEnd {
-        val environment = offering(offers = offerRoutine, routes = listOf("tap \"Open\""))
+        val environment = offering(offer, routes = listOf("tap \"Open\""))
         environment.guidance.learning.suggestions = suggestions
         guidance = environment.guidance
         listener.channel = channel
@@ -596,9 +602,10 @@ class GoalRunnerTest {
         assertFalse(answer.contains("482913"))
     }
 
+    // Plan 8H, behaviour 13: by voice, a turn with the skill offer alone says the report and asks the offer's fixed question;
+    // with no answer, the goal keeps the report as its answer and the offer waits.
     @Test
-    fun aRoutineOfferSaysTheReportFirstAndTheGoalKeepsItAsItsAnswer() = runTest {
-        // The owner gives no answer to the offer.
+    fun aSkillOfferSaysTheReportFirstAndTheGoalKeepsItAsItsAnswer() = runTest {
         val environment = offering()
         val owner = FakeOwner()
 
@@ -606,10 +613,12 @@ class GoalRunnerTest {
         advanceUntilIdle()
 
         val end = listener.ends.single()
-        assertTrue(end.report.offerRoutine)
+        assertEquals(listOf(OFFER.id), end.suggestions)
+        assertEquals(listOf("Should I save this as a skill?" to AnswerKind.YES_NO), owner.asked)
         assertEquals(FakeGoalEnvironment.sentenceOf(end.report), end.answer)
         assertNull(end.reply)
         assertEquals(end.answer, owner.said.last())
+        assertTrue(environment.guidance.learning.answers.isEmpty())
     }
 
     // Spec 22.5.7: a verified round's suggestions join its turn, on every channel.
@@ -676,21 +685,22 @@ class GoalRunnerTest {
         assertTrue(stopped.suggestions.isEmpty())
     }
 
-    // Plan 8E: after a routine offer, the suggestions wait on the Review tab, so that a turn ends with one question at most.
+    // Plan 8H, "Changes to the design" 16: the skill offer comes after the turn's other suggestions, so by voice the first of
+    // those is asked, and the offer waits on the Review tab.
     @Test
-    fun aRoutineOfferLeavesTheSuggestionsToTheReviewTab() = runTest {
+    fun aSkillOfferWaitsBehindTheTurnsOtherSuggestions() = runTest {
         val ref = SuggestionRef.Route("s1", "org.telegram.messenger", "Telegram", "tap \"Chats\"", "- tap \"Chats\"")
 
-        val end = runRound(listOf(ref), channel = InputChannel.VOICE, offerRoutine = true)
+        val end = runRound(listOf(ref), channel = InputChannel.VOICE, offer = OFFER)
 
-        assertTrue(end.report.offerRoutine)
-        assertTrue(owner.asked.none { it.first == MemoryTexts.suggestion(ref) })
-        assertEquals(listOf("s1"), end.suggestions)
+        assertEquals(listOf(MemoryTexts.suggestion(ref) to AnswerKind.MEMORY_FINAL), owner.asked)
+        assertEquals(listOf("s1", OFFER.id), end.suggestions)
     }
 
-    // "Stop", a touch or the call backstop ends the offer too; the end keeps the report, which was said already.
+    // "Stop", a touch or the call backstop ends the skill offer's question too; the end keeps the report, which was said
+    // already, and nothing is drafted.
     @Test
-    fun aStopEndsTheRoutineOffer() = runTest {
+    fun aStopEndsTheSkillOffersQuestion() = runTest {
         val environment = offering()
         val goal = RunningGoal(1, 1, emptyMap(), emptyList(), listener)
         val owner = FakeOwner().apply { answers += Answer.Yes }
@@ -707,13 +717,14 @@ class GoalRunnerTest {
         assertEquals(FakeGoalEnvironment.sentenceOf(end.report), end.answer)
         assertNull(end.reply)
         assertEquals(1, owner.asked.size)
+        assertTrue(environment.guidance.learning.staged.isEmpty())
         assertEquals(1, environment.released)
     }
 
     // The agent logs its end before it reports it, so a stop there comes after the report: the round ends as the agent
-    // reported, and a round that was stopped offers no routine.
+    // reported, with its offer, and a round that was stopped asks nothing.
     @Test
-    fun aRoundStoppedAfterItsReportOffersNoRoutine() = runTest {
+    fun aRoundStoppedAfterItsReportAsksNoSkillOffer() = runTest {
         val environment = offering()
         val goal = RunningGoal(1, 1, emptyMap(), emptyList(), listener)
         val stopping = Changed(environment) { ready ->
@@ -733,12 +744,87 @@ class GoalRunnerTest {
 
         val end = listener.ends.single()
         assertEquals(EndReason.FINISHED, end.report.end)
-        assertTrue(end.report.offerRoutine)
+        assertEquals(listOf<SuggestionRef>(OFFER), end.report.suggestions)
         assertEquals(FakeGoalEnvironment.sentenceOf(end.report), end.answer)
         assertEquals(end.answer, end.reply)
         assertTrue(owner.asked.isEmpty())
         assertTrue(owner.said.isEmpty())
         assertEquals(1, environment.released)
+    }
+
+    // A skill's draft of the fixtures' button: no slot, and three phrasings.
+    private fun draftReply(): JsonObject = ScriptedModel.json(
+        mapOf(
+            "tool" to RoutineMaker.DRAFT_TOOL_NAME,
+            "arguments" to mapOf(
+                "slots" to emptyList<Any>(),
+                "uses" to emptyList<Any>(),
+                "phrasings" to listOf("open the fixtures button", "press open in fixtures", "tap the fixtures open button"),
+                "name" to "Fixtures open",
+                "description" to "Opens the fixtures' button.",
+                "instructions" to "Tap Open in Kestrel fixtures.",
+            ),
+        ),
+    ).jsonObject
+
+    // Plan 8H, behaviour 13: by voice, yes to the offer drafts the skill with one call of the round's model, stages it and
+    // says so; nothing approves it.
+    @Test
+    fun byVoiceAYesToTheSkillOfferDraftsOnceAndStagesIt() = runTest {
+        val environment = offering(after = listOf(draftReply()))
+        environment.guidance.learning.staging = DraftStaging.Staged("group-1", 2)
+        val owner = FakeOwner().apply { answers += Answer.Yes }
+
+        runner(environment).run(this, RunningGoal(1, 1, emptyMap(), emptyList(), listener), plan(record()), owner)
+        advanceUntilIdle()
+
+        val end = listener.ends.single()
+        val learning = environment.guidance.learning
+        assertEquals(listOf(OFFER.id to SuggestionAnswer.ACCEPT), learning.answers)
+        assertEquals(3, environment.model.requests.size)
+        val draft = environment.model.requests.last()
+        assertEquals(listOf(RoutineMaker.DRAFT_TOOL_NAME), draft.tools.map { it.name })
+        assertEquals("skill-draft-${OFFER.id}", draft.meta.taskId)
+        assertEquals(listOf(OFFER.id to "Fixtures open"), learning.staged.map { (offer, staged) -> offer to staged.name })
+        assertEquals(ConversationTexts.skillDrafted("Fixtures open"), end.reply)
+        assertTrue(environment.log.texts(TaskLog.Kind.REPLY).last().startsWith("draft_skill; in="))
+        assertEquals(listOf("Should I save this as a skill?"), owner.asked.map { it.first })
+    }
+
+    // Plan 8H, behaviour 14: a draft that fails says so, is reported by its class, and leaves the offer waiting.
+    @Test
+    fun aDraftThatFailsSaysSoAndLeavesTheOffer() = runTest {
+        val environment = offering(after = listOf(draftReply()))
+        environment.beforeCall = { call -> if (call == 3) throw IllegalStateException("The test's model failed") }
+        val owner = FakeOwner().apply { answers += Answer.Yes }
+        val failures = mutableListOf<Pair<String, Throwable>>()
+
+        runner(environment, report = { what, error -> failures += what to error }).run(this, RunningGoal(1, 1, emptyMap(), emptyList(), listener), plan(record()), owner)
+        advanceUntilIdle()
+
+        val end = listener.ends.single()
+        assertEquals(ConversationTexts.SKILL_NOT_DRAFTED, end.reply)
+        assertEquals(listOf("Drafting a skill" to IllegalStateException::class.java), failures.map { (what, error) -> what to error.javaClass })
+        val learning = environment.guidance.learning
+        assertTrue(learning.staged.isEmpty())
+        assertEquals(listOf(OFFER.id to SuggestionAnswer.ACCEPT), learning.answers)
+    }
+
+    // Plan 8H, behaviour 15: without a question after the report, nothing is asked and no model is called for the offer,
+    // whose id the end carries.
+    @Test
+    fun withoutAQuestionAfterTheReportTheOfferOnlyJoinsTheTurn() = runTest {
+        val environment = offering(after = listOf(draftReply())).apply { asksAfterReport = false }
+        val owner = FakeOwner().apply { answers += Answer.Yes }
+
+        runner(environment).run(this, RunningGoal(1, 1, emptyMap(), emptyList(), listener), plan(record()), owner)
+        advanceUntilIdle()
+
+        val end = listener.ends.single()
+        assertEquals(listOf(OFFER.id), end.suggestions)
+        assertEquals(2, environment.model.requests.size)
+        assertTrue(owner.asked.isEmpty())
+        assertTrue(environment.guidance.learning.answers.isEmpty())
     }
 
     // A touch or a stop can come before the round's coroutine first runs (the engine's loop and the round run on
@@ -1108,5 +1194,9 @@ class GoalRunnerTest {
         assertTrue(inbox.drain().isEmpty())
         assertEquals(2, changes)
         assertNull(inbox.pending().firstOrNull())
+    }
+
+    private companion object {
+        val OFFER = SuggestionRef.SkillOffer("o1")
     }
 }

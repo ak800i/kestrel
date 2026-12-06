@@ -31,6 +31,7 @@ import dev.kestrel.app.R
 import dev.kestrel.app.conversation.ComposerHandoff
 import dev.kestrel.app.customization.LegacyKeys
 import dev.kestrel.app.customization.RoomCustomizationRows
+import dev.kestrel.app.customization.SkillDrafter
 import dev.kestrel.app.customization.folder.CustomizationsFolder
 import dev.kestrel.app.customization.transfer.ShareCache
 import dev.kestrel.customization.conversion.LegacyFact
@@ -123,7 +124,7 @@ class CustomizationsScreenTest {
     )
 
     // The screen with the model that the activity's view model builds, over this test's store: its desk, no folder.
-    private fun model() = CustomizationsModel(store, SuggestionDesk(store), ShareCache(shareFolder, System::currentTimeMillis, scope), log, CustomizationsFolder.NONE, ComposerHandoff())
+    private fun model() = CustomizationsModel(store, SuggestionDesk(store), SkillDrafter { null }, ShareCache(shareFolder, System::currentTimeMillis, scope), log, CustomizationsFolder.NONE, ComposerHandoff())
 
     private fun show(model: CustomizationsModel, registry: SaveableStateRegistry? = null) {
         runBlocking { model.refresh() }
@@ -145,7 +146,7 @@ class CustomizationsScreenTest {
     fun anApprovalOfAFileWhoseBaseChangedWhileItWasShownChangesNothing() {
         val first = runBlocking { store.save(OwnEdit(null, TRAVEL, A, base = null)) } as ChangeResult.Done
         runBlocking { store.stage("b.zip", listOf(StagedFile(TRAVEL, B.encodeToByteArray()))) }
-        val model = CustomizationsModel(store, SuggestionDesk(store), ShareCache(shareFolder, System::currentTimeMillis, scope), log, CustomizationsFolder.NONE, ComposerHandoff())
+        val model = CustomizationsModel(store, SuggestionDesk(store), SkillDrafter { null }, ShareCache(shareFolder, System::currentTimeMillis, scope), log, CustomizationsFolder.NONE, ComposerHandoff())
         runBlocking { model.refresh() }
         compose.setContent {
             MaterialTheme {
@@ -186,7 +187,7 @@ class CustomizationsScreenTest {
     fun aFileShowsRenderedAndAsSourceAndACandidateRendered() {
         val saved = runBlocking { store.save(OwnEdit(null, TRAVEL, TRIPS, base = null)) } as ChangeResult.Done
         runBlocking { store.stage("c.zip", listOf(StagedFile(PACKING, PACKING_TEXT.encodeToByteArray()))) }
-        val model = CustomizationsModel(store, SuggestionDesk(store), ShareCache(shareFolder, System::currentTimeMillis, scope), log, CustomizationsFolder.NONE, ComposerHandoff())
+        val model = CustomizationsModel(store, SuggestionDesk(store), SkillDrafter { null }, ShareCache(shareFolder, System::currentTimeMillis, scope), log, CustomizationsFolder.NONE, ComposerHandoff())
         runBlocking { model.openReference(TRAVEL, saved.revision) }
         compose.setContent {
             MaterialTheme {
@@ -213,7 +214,7 @@ class CustomizationsScreenTest {
     fun withTheFontAtTwiceItsSizeTheListAndApproveAreReachable() {
         runBlocking { store.save(OwnEdit(null, TRAVEL, A, base = null)) }
         runBlocking { store.stage("b.zip", listOf(StagedFile(TRAVEL, B.encodeToByteArray()))) }
-        val model = CustomizationsModel(store, SuggestionDesk(store), ShareCache(shareFolder, System::currentTimeMillis, scope), log, CustomizationsFolder.NONE, ComposerHandoff())
+        val model = CustomizationsModel(store, SuggestionDesk(store), SkillDrafter { null }, ShareCache(shareFolder, System::currentTimeMillis, scope), log, CustomizationsFolder.NONE, ComposerHandoff())
         runBlocking { model.refresh() }
         compose.setContent {
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = 2f)) {

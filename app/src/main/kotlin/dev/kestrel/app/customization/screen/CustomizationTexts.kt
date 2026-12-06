@@ -54,6 +54,9 @@ internal object CustomizationTexts {
     const val REFERENCE_GONE = "That file is no longer in your customizations."
     const val DOES_NOT_FIT = "The always-on instructions would no longer fit in a request. Make them shorter first."
     const val PATH_TAKEN = "Another file has this name already."
+
+    /** A drafted routine that an approved routine overlaps by now (plan 8H, "Changes to the design" 15). */
+    const val OVERLAPS = "A routine with this name or these phrasings exists now."
     const val KIND_CHANGED = "A file keeps its kind: instructions, memory, a skill's SKILL.md, a routine and a skill's other files can't become each other. Make a new file instead."
     const val BAD_PATH = "An instructions file is instructions/<name>.instructions.md, or instructions/kestrel-instructions.md."
     const val EXPORT_FAILED = "The export failed, so Kestrel emptied the file."
@@ -170,6 +173,7 @@ internal object CustomizationTexts {
         ChangeResult.PathTaken -> PATH_TAKEN
         ChangeResult.KindChanged -> KIND_CHANGED
         ChangeResult.BadPath -> BAD_PATH
+        ChangeResult.Overlaps -> OVERLAPS
     }
 
     fun gate(result: GateResult): String = when (result) {
@@ -306,6 +310,9 @@ internal object CustomizationTexts {
     const val ACCEPT = "Accept"
     const val EDIT = "Edit"
     const val REJECT = "Reject"
+
+    /** A skill offer's yes on its card (plan 8H, "Changes to the design" 15), which drafts the skill; an offer has no Edit. */
+    const val DRAFT_IT = "Draft it"
     const val NO_MEMORY = "No memory yet."
     const val NEW_MEMORY_FILE = "New memory file (its name)"
     const val ADD_ENTRY = "New entry: name → what it names, key = value, or a note"
@@ -462,9 +469,10 @@ internal object CustomizationTexts {
         }
     }
 
-    /** A group of the review (spec 22.3.4): one per import, by the name of the pick. */
+    /** A group of the review (spec 22.3.4): one per import, by the name of the pick, and one per drafted skill (plan 8H). */
     fun group(origin: Origin, count: Int): String = when (origin) {
         is Origin.Import -> "Imported from ${origin.name}, ${files(count)}"
+        is Origin.Drafted -> "Drafted skill ${origin.name}, ${files(count)}"
         Origin.Folder -> "Changed in the folder, ${files(count)}"
         Origin.Kestrel, Origin.OwnerEditor, is Origin.Conversion -> "Other, ${files(count)}"
     }

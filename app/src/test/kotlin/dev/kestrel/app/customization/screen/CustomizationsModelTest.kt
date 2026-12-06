@@ -7,6 +7,7 @@ import dev.kestrel.agent.guidance.MemorySpot
 import dev.kestrel.agent.guidance.RouteDraft
 import dev.kestrel.agent.memory.MemoryDraft
 import dev.kestrel.app.conversation.ComposerHandoff
+import dev.kestrel.app.customization.SkillDrafter
 import dev.kestrel.app.customization.folder.CustomizationsFolder
 import dev.kestrel.app.customization.transfer.ShareCache
 import dev.kestrel.customization.conversion.LegacyMemory
@@ -115,7 +116,7 @@ class CustomizationsModelTest {
     }
 
     private val folder = RecordingFolder()
-    private val model by lazy { CustomizationsModel(store, SuggestionDesk(store), shares, log, folder, ComposerHandoff()) }
+    private val model by lazy { CustomizationsModel(store, SuggestionDesk(store), SkillDrafter { null }, shares, log, folder, ComposerHandoff()) }
     private val state get() = model.state.value
 
     @After
@@ -417,7 +418,7 @@ class CustomizationsModelTest {
             },
             { now }, { "id${++ids}" },
         )
-        val model = CustomizationsModel(keeping, SuggestionDesk(keeping), shares, log, folder, ComposerHandoff())
+        val model = CustomizationsModel(keeping, SuggestionDesk(keeping), SkillDrafter { null }, shares, log, folder, ComposerHandoff())
         val plain = saved(TRAVEL, A)
         val waiting = shares.write(ZipExport.plan(listOf(store.approvedFile(plain.item)!!)), "travel")
         assertTrue(waiting.exists())
@@ -462,7 +463,7 @@ class CustomizationsModelTest {
             },
             { now }, { "id${++ids}" },
         )
-        val model = CustomizationsModel(failing, SuggestionDesk(failing), shares, log, folder, ComposerHandoff())
+        val model = CustomizationsModel(failing, SuggestionDesk(failing), SkillDrafter { null }, shares, log, folder, ComposerHandoff())
 
         model.guarded { refresh() }
 

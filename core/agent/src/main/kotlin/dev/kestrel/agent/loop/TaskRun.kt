@@ -226,7 +226,6 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     private var routine: RoutineUse? = null
     private var ending: Pair<TaskReport, RunCourse>? = null
     private var finished: Recording? = null
-    private var offerRoutine = false
     private var suggestions: List<SuggestionRef> = emptyList()
 
     var safety = TaskSafety(TaskAllowance.NONE)
@@ -987,9 +986,13 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         val signature = call.signature
         val recording = recording(signature)
         finished = recording
-        // `:app` offers to save the task after it has spoken the report (D23), counted in the command's context (plan 8F); a
-        // store that cannot count makes no offer, and a goal without a recording counts nothing.
-        offerRoutine = recording != null && signature != null && recalled(0) { ports.guidance.routineWrites.countSignature(signature) } == OFFER_AT
+        // Spec 22.8.1 and section 11.9 (plan 8H, "Changes to the design" 15): a task kind's verified run, counted in the
+        // command's context (plan 8F) at least twice, offers to save it as a skill, after its other suggestions; the offer is
+        // fixed words, so no model is called for it. A store that cannot count makes no offer, and a goal without a
+        // recording counts nothing.
+        if (recording != null && signature != null && recalled(0) { ports.guidance.routineWrites.countSignature(signature) } >= OFFER_AT) {
+            recalled(null) { ports.guidance.learning.offerSkill(signature, recording, ports.goal.conversation) }?.let { suggestions = suggestions + it }
+        }
         throw Ended(EndReason.FINISHED, RunCourse.VERIFIED, summary = spoken(call.summary))
     }
 
@@ -1004,7 +1007,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
      * Whether this round may learn from its goal (spec 22.5.7; design D23 of sub-project 5; plans 8E and 8F): never after a
      * vault value was typed, in this round or in an earlier round of the goal ([GoalPort.secretTyped]), also one before a
      * restart of Kestrel's process. It gives its routes to the learning, and keeps its recording for "save that as" and the
-     * routine offer, only then.
+     * skill offer, only then.
      */
     private fun learnsFromGoal(): Boolean = !typedSecret && !ports.goal.secretTyped
 
@@ -1020,7 +1023,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     }
 
     /**
-     * The task's steps for "Kestrel, save that as <name>" and the routine offer, or null when its goal typed a vault value
+     * The task's steps for "Kestrel, save that as <name>" and the skill offer, or null when its goal typed a vault value
      * ([learnsFromGoal]) or it did nothing (D23; note 8 of plan 8F).
      */
     private fun recording(signature: String?): Recording? =
@@ -1087,7 +1090,6 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         shareItems = sends.shareItems,
         modelId = ports.model.model.lightweight.id,
         recording = finished.takeIf { reason == EndReason.FINISHED },
-        offerRoutine = offerRoutine && reason == EndReason.FINISHED,
         suggestions = suggestions.takeIf { reason == EndReason.FINISHED }.orEmpty(),
         checklist = checklists.checklist,
         path = path.notes,

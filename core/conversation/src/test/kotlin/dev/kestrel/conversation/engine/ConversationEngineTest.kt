@@ -1212,7 +1212,8 @@ class ConversationEngineTest {
         assertTrue(environment.model.requests.none { it.text().contains(skillHeader("chats")) })
     }
 
-    // A goal whose finish offers a routine (design D23 of sub-project 5): a finish with its signature came once before.
+    // A goal whose finish offers to save it as a skill (plan 8H): a finish with its signature came once before; a spoken
+    // command's turn asks the offer after its report.
     private fun offering(): FakeGoalEnvironment {
         val start = ScreenBuilder.screen("dev.kestrel.testapp", "Kestrel fixtures") { button("Open", 300) }
         val opened = ScreenBuilder.screen("dev.kestrel.testapp", "Kestrel fixtures") { text("Opened", 300) }
@@ -1224,6 +1225,7 @@ class ConversationEngineTest {
         return FakeGoalEnvironment(listOf(tap, done), first = start).apply {
             screen.onTap("Open", opened)
             guidance.routineWrites.signatures["fixtures.open.button"] = 1
+            guidance.learning.offer = SuggestionRef.SkillOffer("o1")
         }
     }
 
@@ -1302,7 +1304,7 @@ class ConversationEngineTest {
         assertEquals(listOf(environment.pin), environment.ended)
     }
 
-    // Spec 22.5.2 (plan 8C): a finished goal's routine offer waits with its command open, and the command ends only once
+    // Spec 22.5.2 (plan 8C): a finished goal's skill offer waits with its command open, and the command ends only once
     // the store holds the conversation without the goal.
     @Test
     fun aFinishedGoalsCommandEndsOnlyOnceTheStoreHoldsTheConversationWithoutIt() = scope.runTest {
@@ -1310,16 +1312,16 @@ class ConversationEngineTest {
         val gated = GatedStore(store)
         val engine = engine(environment, gated)
         engine.restore()
-        engine.submit(typed("Open it"))
+        engine.submit(spoken("Open it"))
         runCurrent()
-        assertTrue(text.asked.isNotEmpty())
+        assertTrue(voice.asked.isNotEmpty())
         assertNotNull(store.open()!!.goal)
         assertEquals(environment.pin, store.open()!!.records.single().pin)
         assertEquals(emptyList<GuidancePin>(), environment.ended)
 
         val gate = CompletableDeferred<Unit>()
         gated.gate = gate
-        engine.submit(input(InputChannel.TEXT, InputIntent.Answer(ChannelAnswer.No)))
+        engine.submit(input(InputChannel.VOICE, InputIntent.Answer(ChannelAnswer.No)))
         runCurrent()
         assertNull(engine.view.value.goal)
         assertEquals(emptyList<GuidancePin>(), environment.ended)
@@ -1330,14 +1332,14 @@ class ConversationEngineTest {
         assertEquals(listOf(environment.pin), environment.ended)
     }
 
-    // A restart while the routine offer waits, before the store held the goal's end, resumes the goal with the command's
+    // A restart while the skill offer waits, before the store held the goal's end, resumes the goal with the command's
     // whole pin, which the earlier process never ended; the resumed round pins nothing new.
     @Test
     fun aRestartBeforeTheGoalsEndWasStoredResumesItWithItsWholePin() = scope.runTest {
         val first = offering()
         val cut = engine(first)
         cut.restore()
-        cut.submit(typed("Open it"))
+        cut.submit(spoken("Open it"))
         runCurrent()
         assertNotNull(store.open()!!.goal)
 
@@ -1431,12 +1433,12 @@ class ConversationEngineTest {
         val environment = offering()
         val engine = engine(environment, report = { _, error -> failures += error })
         engine.restore()
-        engine.submit(typed("Open it"))
+        engine.submit(spoken("Open it"))
         runCurrent()
         val held = store.open()!!
         assertNotNull(held.goal)
         archive.failures["write"] = IOException("The disk is full")
-        engine.submit(input(InputChannel.TEXT, InputIntent.Answer(ChannelAnswer.No)))
+        engine.submit(input(InputChannel.VOICE, InputIntent.Answer(ChannelAnswer.No)))
         runCurrent()
         engine.endQuietTime()
         runCurrent()
@@ -1881,7 +1883,7 @@ class ConversationEngineTest {
         assertEquals(listOf(EndReason.FINISHED, EndReason.FINISHED), engine.view.value.records.map { it.end })
     }
 
-    // A message that comes after the round gave its final words, here while its routine offer's report is shown, is named
+    // A message that comes after the round gave its final words, here while its skill offer's report is shown, is named
     // as too late at once; the record keeps it so, and no "Got it." says that a round will take it.
     @Test
     fun aSteerAfterTheGoalsFinalWordsIsNamedTooLateAtOnce() = scope.runTest {
@@ -1895,12 +1897,13 @@ class ConversationEngineTest {
         val environment = FakeGoalEnvironment(listOf(tap, done), first = start).apply {
             screen.onTap("Open", opened)
             guidance.routineWrites.signatures["fixtures.open.button"] = 1
+            guidance.learning.offer = SuggestionRef.SkillOffer("o1")
         }
-        // The owner says no to the routine offer.
-        text.answers += ChannelAnswer.No
+        // The owner says no to the skill offer, which a spoken command's turn asks.
+        voice.answers += ChannelAnswer.No
         val engine = engine(environment)
         var steered = false
-        text.onShow = {
+        voice.onShow = {
             if (it is ChannelOutput.Said && it.text.startsWith("Ended finished") && !steered) {
                 steered = true
                 engine.submit(typed("Now send it to Ana"))
@@ -1908,7 +1911,7 @@ class ConversationEngineTest {
         }
         engine.restore()
 
-        engine.submit(typed("Open it"))
+        engine.submit(spoken("Open it"))
         runCurrent()
 
         assertTrue(steered)

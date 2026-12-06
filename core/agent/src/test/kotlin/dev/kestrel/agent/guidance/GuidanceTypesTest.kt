@@ -230,9 +230,11 @@ class GuidanceTypesTest {
     // Spec 22.5.7 and 22.8.1: a suggestion's kind and an answer are stored and sent by fixed words.
     @Test
     fun aSuggestionsKindAndItsAnswersAreFixedWords() {
-        assertEquals(listOf("route", "memory"), SuggestionKind.entries.map { it.wire })
+        assertEquals(listOf("route", "memory", "skill-offer"), SuggestionKind.entries.map { it.wire })
         assertEquals(listOf("accept", "reject"), SuggestionAnswer.entries.map { it.wire })
         assertEquals(SuggestionKind.ROUTE, SuggestionKind.of("route"))
+        // Plan 8H: a skill offer is its fixed question, with no model text.
+        assertEquals("Should I save this as a skill?", MemoryTexts.suggestion(SuggestionRef.SkillOffer("o1")))
         assertNull(SuggestionKind.of("skill"))
         val line = "- open \"Chats\" → tap \"New chat\" (version 13.3.1, en-US)"
         val ref = SuggestionRef.Route("s1", "org.telegram.messenger", "Telegram", "open \"Chats\" → tap \"New chat\"", line)

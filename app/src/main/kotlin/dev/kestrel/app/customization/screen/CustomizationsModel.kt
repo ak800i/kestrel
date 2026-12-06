@@ -1,5 +1,6 @@
 package dev.kestrel.app.customization.screen
 
+import dev.kestrel.agent.guidance.DraftStaging
 import dev.kestrel.agent.guidance.MemoryAuthor
 import dev.kestrel.agent.guidance.MemoryChange
 import dev.kestrel.agent.guidance.MemoryCheck
@@ -10,8 +11,10 @@ import dev.kestrel.agent.guidance.SuggestionAnswer
 import dev.kestrel.agent.guidance.SuggestionOutcome
 import dev.kestrel.agent.guidance.SuggestionRef
 import dev.kestrel.app.conversation.ComposerHandoff
+import dev.kestrel.app.customization.SkillDrafter
 import dev.kestrel.app.customization.folder.CustomizationsFolder
 import dev.kestrel.app.customization.transfer.ShareCache
+import dev.kestrel.conversation.ConversationTexts
 import dev.kestrel.customization.folder.FolderState
 import dev.kestrel.customization.folder.FolderStatus
 import dev.kestrel.customization.folder.PickResult
@@ -198,6 +201,7 @@ internal data class CustomizationsState(
 internal class CustomizationsModel(
     private val store: CustomizationStore,
     private val desk: SuggestionDesk,
+    private val drafting: SkillDrafter,
     private val shares: ShareCache,
     private val log: CustomizationsLog,
     private val folder: CustomizationsFolder,
@@ -532,6 +536,20 @@ internal class CustomizationsModel(
         if (outcome is SuggestionOutcome.Accepted) folder.changed()
         refresh()
         if (outcome !is SuggestionOutcome.Accepted) say(CustomizationTexts.SUGGESTION_GONE)
+    }
+
+    /**
+     * "Draft it" on a skill offer (spec 22.8.1; plan 8H, "Changes to the design" 15): [drafting] drafts the skill off the main
+     * thread, and the Review tab shows its group of pending candidates; a draft that failed leaves the offer and says so.
+     */
+    suspend fun draftSkill(id: String) {
+        val staged = drafting.draft(id)
+        refresh()
+        when (staged) {
+            is DraftStaging.Staged -> mutable.update { it.copy(tab = CustomizationsTab.REVIEW, open = null) }
+            DraftStaging.Gone -> say(CustomizationTexts.SUGGESTION_GONE)
+            null -> say(ConversationTexts.SKILL_NOT_DRAFTED)
+        }
     }
 
     /** "Reject" on a suggestion: never suggested again (spec 22.8.1). */

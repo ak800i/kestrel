@@ -56,6 +56,12 @@ interface GoalPort {
      * a goal that did gives no route to the learning (spec 22.5.7). A run without a goal around it knows none.
      */
     val secretTyped: Boolean get() = false
+
+    /**
+     * The id of the conversation whose goal this is (plan 8H): a skill offer keeps it, so that its draft uses that
+     * conversation's model choice. A run without a goal around it has none.
+     */
+    val conversation: String? get() = null
 }
 
 /** How the owner gave a steering message (design 7.3 and D9 of sub-project 7): spoken after "Kestrel", or typed. */

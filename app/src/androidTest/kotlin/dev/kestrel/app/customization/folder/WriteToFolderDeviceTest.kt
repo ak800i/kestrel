@@ -10,6 +10,7 @@ import dev.kestrel.app.KestrelApplication
 import dev.kestrel.app.conversation.ComposerHandoff
 import dev.kestrel.app.customization.LegacyKeys
 import dev.kestrel.app.customization.RoomCustomizationRows
+import dev.kestrel.app.customization.SkillDrafter
 import dev.kestrel.app.customization.screen.CustomizationNote
 import dev.kestrel.app.customization.screen.CustomizationsLog
 import dev.kestrel.app.customization.screen.CustomizationsModel
@@ -92,7 +93,7 @@ class WriteToFolderDeviceTest {
 
         override fun note(note: CustomizationNote) = Unit
     }
-    private val model = CustomizationsModel(store, SuggestionDesk(store), ShareCache(shareFolder, System::currentTimeMillis, scope), log, folder, ComposerHandoff())
+    private val model = CustomizationsModel(store, SuggestionDesk(store), SkillDrafter { null }, ShareCache(shareFolder, System::currentTimeMillis, scope), log, folder, ComposerHandoff())
     private var path = ""
 
     @Before

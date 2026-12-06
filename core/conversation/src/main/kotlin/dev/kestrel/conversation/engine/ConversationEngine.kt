@@ -1141,6 +1141,8 @@ class ConversationEngine(
     }
 
     private fun listener(conversation: ConversationId, record: Int): GoalListener = object : GoalListener {
+        override val conversationId: String = conversation.value
+
         override fun stepStarted(step: Int) {
             inbox.trySend(Message.Step(conversation, record, step))
         }

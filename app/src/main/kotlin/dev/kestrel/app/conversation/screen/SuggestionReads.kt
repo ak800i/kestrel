@@ -14,7 +14,8 @@ import kotlinx.coroutines.launch
 
 /**
  * What the transcript's Suggestions cards read and do (spec 22.8.1; plan 8E): the owner's suggestions that wait ([waiting],
- * null until the first read ends), a new read of them, and Accept, Edit and Reject by a suggestion's id. [NONE] has none.
+ * null until the first read ends), a new read of them, and Accept, Edit and Reject by a suggestion's id, and a skill offer's
+ * "Draft it" (plan 8H), which the Customizations screen runs and whose Review tab shows the draft. [NONE] has none.
  */
 internal class TranscriptSuggestions(
     val waiting: StateFlow<List<SuggestionRef>?>,
@@ -22,11 +23,12 @@ internal class TranscriptSuggestions(
     val accept: (String) -> Unit,
     val edit: (String) -> Unit,
     val reject: (String) -> Unit,
+    val draft: (String) -> Unit,
 ) {
     override fun toString(): String = "TranscriptSuggestions(waiting=${waiting.value?.size})"
 
     companion object {
-        val NONE = TranscriptSuggestions(MutableStateFlow(emptyList()), {}, {}, {}, {})
+        val NONE = TranscriptSuggestions(MutableStateFlow(emptyList()), {}, {}, {}, {}, {})
     }
 }
 

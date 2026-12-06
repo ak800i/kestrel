@@ -109,6 +109,16 @@ object ConversationTexts {
     const val MEMORY_REJECTED = "OK, I won't suggest remembering it again."
     const val MEMORY_GONE = "That suggestion is no longer there."
 
+    /**
+     * A skill offer's answers by voice (spec 22.8.1; plan 8H, "Changes to the design" 15): the yes drafts the skill, which
+     * waits for the owner's approval on the screen.
+     */
+    fun skillDrafted(name: String): String = "I drafted the skill '$name'. Read it in Customizations and approve it to save it."
+
+    const val SKILL_NOT_DRAFTED = "I couldn't draft the skill."
+    const val SKILL_REJECTED = "OK, I won't offer to save it as a skill again."
+    const val SKILL_GONE = "That suggestion is no longer there."
+
     /** "Friday, 20 November". */
     fun day(wall: Long, zone: ZoneId): String = DAY.format(Instant.ofEpochMilli(wall).atZone(zone))
 

@@ -1,5 +1,6 @@
 package dev.kestrel.customization.store
 
+import dev.kestrel.agent.memory.RoutineStep
 import dev.kestrel.customization.gate.GateResult
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
@@ -48,8 +49,9 @@ internal object RowCodec {
      * ([UsageIds.PINS]), and, from plan 8E, the routes' first proposals ([UsageIds.ROUTE_PROPOSALS]), the waiting
      * suggestions ([UsageIds.SUGGESTIONS]), the rejected ones ([UsageIds.REJECTED]) and each route line's [EntryUsage], by a
      * random id; from plan 8F, the routines' signature counts ([UsageIds.ROUTINE_SIGNATURES]); from plan 8H, each whole
-     * item's [ItemUsage], by a random id, the count of verified tasks ([UsageIds.VERIFIED_TASKS]) and the learning loop's
-     * removals ([UsageIds.REMOVALS]).
+     * item's [ItemUsage], by a random id, the count of verified tasks ([UsageIds.VERIFIED_TASKS]), the learning loop's
+     * removals ([UsageIds.REMOVALS]), the memory suggestions ([UsageIds.MEMORY_SUGGESTIONS]) and the skill offers
+     * ([UsageIds.SKILL_OFFERS]).
      */
     @Serializable
     class IgnoredVersions(val fingerprints: List<String>)
@@ -111,6 +113,28 @@ internal object RowCodec {
     /** The memory entries' waiting suggestions, by the field word `memory`, which no other payload has. */
     @Serializable
     class MemorySuggestions(val memory: List<MemorySuggestion>)
+
+    /**
+     * An offer to save a task kind as a skill that waits for the owner ([UsageIds.SKILL_OFFERS]; spec 22.8.1; plan 8H,
+     * "Changes to the design" 15): its random id, the task's [signature], the [conversation] whose model choice its draft
+     * uses (null without one), the task's [request] and recorded [steps] that the draft reads, and its time.
+     */
+    @Serializable
+    class SkillOffer(
+        override val id: String,
+        val signature: String,
+        val conversation: String?,
+        val request: String,
+        val steps: List<RoutineStep>,
+        override val created: Long,
+    ) : WaitingRow
+
+    /**
+     * The skill offers that wait, by the field word `offers`, and the fingerprints of the newest signatures that became
+     * skills ([made], oldest first), which no other payload has.
+     */
+    @Serializable
+    class SkillOffers(val offers: List<SkillOffer>, val made: List<String>)
 
     @Serializable
     class RejectedSuggestions(val rejected: List<String>)
@@ -205,6 +229,10 @@ internal object RowCodec {
     fun memorySuggestionsPayload(payload: MemorySuggestions): ByteArray = encode(MemorySuggestions.serializer(), payload)
 
     fun memorySuggestions(bytes: ByteArray): MemorySuggestions? = decode(MemorySuggestions.serializer(), bytes)
+
+    fun skillOffersPayload(payload: SkillOffers): ByteArray = encode(SkillOffers.serializer(), payload)
+
+    fun skillOffers(bytes: ByteArray): SkillOffers? = decode(SkillOffers.serializer(), bytes)
 
     fun rejectedPayload(payload: RejectedSuggestions): ByteArray = encode(RejectedSuggestions.serializer(), payload)
 

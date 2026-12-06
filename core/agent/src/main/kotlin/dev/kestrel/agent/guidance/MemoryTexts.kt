@@ -21,11 +21,13 @@ object MemoryTexts {
      * A suggestion's question and card line (spec 22.8.1), by its kind: the whole line that Accept writes
      * ([SuggestionRef.line]), never shortened, so that the owner's yes authorizes exactly the text that is written (plan
      * 8E's final fix round, the rule of [question]); a memory entry's is the memory question, "Remember this: '…'?" (plan
-     * 8H, "Changes to the design" 13). Asked as [dev.kestrel.agent.port.AnswerKind.MEMORY_FINAL], literally.
+     * 8H, "Changes to the design" 13); a skill offer's is its fixed question (plan 8H, decision 15). Asked as
+     * [dev.kestrel.agent.port.AnswerKind.MEMORY_FINAL], literally, but a skill offer's, which writes nothing.
      */
     fun suggestion(ref: SuggestionRef): String = when (ref) {
         is SuggestionRef.Route -> "Should I add this line under \"Routes\" in ${ref.appLabel}'s instructions? ${ref.line}"
         is SuggestionRef.Memory -> remember(ref.line)
+        is SuggestionRef.SkillOffer -> ref.line
     }
 
     // The question of a new entry, whose [shown] form is the written line.

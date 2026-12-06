@@ -2,20 +2,29 @@ package dev.kestrel.customization.store
 
 import dev.kestrel.agent.guidance.Applies
 import dev.kestrel.agent.guidance.CustomizationContext
+import dev.kestrel.agent.guidance.DraftStaging
 import dev.kestrel.agent.guidance.GuidancePin
 import dev.kestrel.agent.guidance.GuidanceText
 import dev.kestrel.agent.guidance.MemoryFile
 import dev.kestrel.agent.memory.Routine
+import dev.kestrel.agent.memory.RoutineMatcher
+import dev.kestrel.agent.memory.SkillDraft
+import dev.kestrel.commands.text.Normalizer
 import dev.kestrel.customization.conversion.MemoryConversion
 import dev.kestrel.customization.format.InstructionsFormat
 import dev.kestrel.customization.format.InstructionsRead
 import dev.kestrel.customization.format.Layout
 import dev.kestrel.customization.format.PathCheck
+import dev.kestrel.customization.format.RoutineFormat
 import dev.kestrel.customization.format.RoutineRead
+import dev.kestrel.customization.format.SkillNames
 import dev.kestrel.customization.format.SkillRead
 import dev.kestrel.customization.format.TextFile
 import dev.kestrel.customization.format.TextRead
 import dev.kestrel.customization.gate.WriteGate
+import dev.kestrel.customization.learning.DraftedSkill
+import dev.kestrel.customization.learning.SkillOffers
+import dev.kestrel.customization.learning.WaitingSuggestions
 import dev.kestrel.customization.memory.MemoryFiles
 import dev.kestrel.customization.review.LineDiff
 import dev.kestrel.customization.review.Notice
@@ -143,6 +152,29 @@ class CustomizationStore(
     /** "Approve" (spec 22.3.4): one compare and set on what the screen showed ([ref]). */
     suspend fun approve(ref: CandidateRef): ChangeResult = rows.write { tables -> approveIn(transaction(tables), ref) }
 
+    /**
+     * Stages [draft], which the versatile model drafted after the owner's yes to the skill offer [offer] (spec 22.8.1 and
+     * 22.6.4; plan 8H, "Changes to the design" 15), in one transaction: the offer leaves the ledger of waiting suggestions,
+     * and the skill's `SKILL.md`, which Kestrel's code builds, and its `routine.json` become two pending candidates of
+     * [Origin.Drafted] in one group, named by the task kind's identity ([SkillOffers.fingerprint]), at the first skill
+     * folder's name under which the store holds nothing ([Decoded.skillNamesInUse]). Nothing is approved: the owner reads and approves
+     * them on the Review tab. [DraftStaging.Gone] when the offer no longer waits, or the draft is of another task kind.
+     */
+    suspend fun stageDrafted(draft: SkillDraft, offer: String): DraftStaging = rows.write { tables ->
+        val write = transaction(tables)
+        val waiting = WaitingSuggestions.take(write, SkillOffers, offer)?.takeIf { it.signature == draft.signature } ?: return@write DraftStaging.Gone
+        val read = write.read
+        val slug = SkillNames.slug(draft.name, read.skillNamesInUse())
+        val group = SkillOffers.fingerprint(waiting.signature)
+        val origin = Origin.Drafted(draft.name)
+        val files = listOf(Layout.skillPath(slug) to DraftedSkill.text(slug, draft), Layout.routinePath(slug) to RoutineFormat.write(draft.routine))
+        files.forEachIndexed { index, (path, bytes) ->
+            val gated = gate.check(path, bytes)
+            tables.putCandidate(CandidateRow(newId(), null, group, read.now, RowCodec.candidatePayload(bytes, Fingerprint.of(bytes), origin, null, path, gated, index)))
+        }
+        DraftStaging.Staged(group, files.size)
+    }
+
     /** "Approve all" of import [importId] (spec 22.3.4): each candidate of [refs] that is still pending, by its own compare and set. */
     suspend fun approveAll(importId: String, refs: List<CandidateRef>): List<ChangeResult> = refs.map { ref ->
         rows.write { tables ->
@@ -165,10 +197,16 @@ class CustomizationStore(
         true
     }
 
-    /** "Drop this import" (spec 22.3.4): the candidates of [importId] that are still pending; returns how many. */
+    /**
+     * "Drop this import" (spec 22.3.4), or "Drop this draft" (plan 8H): the candidates of [importId] that are still pending;
+     * returns how many. A drafted skill's group is its task kind's identity, which the drop keeps among the rejected
+     * suggestions, as Reject of its offer does, because another draft would differ only by the model's words.
+     */
     suspend fun dropImport(importId: String): Int = rows.write { tables ->
-        val dropped = Decoded(tables, clock()).candidates().filter { it.importId == importId }
+        val write = transaction(tables)
+        val dropped = write.read.candidates().filter { it.importId == importId }
         dropped.forEach { tables.deleteCandidate(it.id) }
+        if (dropped.any { it.origin is Origin.Drafted }) WaitingSuggestions.reject(write, importId)
         dropped.size
     }
 
@@ -372,9 +410,30 @@ class CustomizationStore(
         }
         val path = item?.path ?: candidate.path
         admits(read, item, path, candidate.bytes)?.let { return it }
+        val drafted = candidate.origin as? Origin.Drafted
+        if (drafted != null && overlaps(read, path, candidate.bytes)) return ChangeResult.Overlaps
         write.tables.deleteCandidate(candidate.id)
-        // The owner's approval makes the candidate's lines his (plan 8H, "Changes to the design" 4).
-        return write.commit(item, path, candidate.bytes, candidate.origin, Privacy.INHERIT, LineOrigin.OWNER, candidate.fingerprint)
+        if (drafted == null) {
+            // The owner's approval makes the candidate's lines his (plan 8H, "Changes to the design" 4).
+            return write.commit(item, path, candidate.bytes, candidate.origin, Privacy.INHERIT, LineOrigin.OWNER, candidate.fingerprint)
+        }
+        // Plan 8H, decision 15: a drafted file is the learning loop's idea, so its approval commits Kestrel's own private
+        // revision, learned, stamped now; its task kind became a skill.
+        val done = write.commit(item, path, candidate.bytes, Origin.Kestrel, Privacy.PRIVATE, LineOrigin.All(Provenance.LEARNED), candidate.fingerprint)
+        UseRows.putItem(write.tables, write.newId(), ItemUsage(done.item, Provenance.LEARNED, since = UseStamp(read.now, UseRows.verified(write.tables))))
+        candidate.importId?.let { SkillOffers.made(write, it) }
+        return done
+    }
+
+    // Whether an approved routine overlaps the drafted routine of [bytes] at [path] by now, by its name or a phrasing (plan
+    // 8H, decision 15): a drafted routine replaces none.
+    private fun overlaps(read: Decoded, path: String, bytes: ByteArray): Boolean {
+        if (ItemKinds.ofPath(path) != ItemKind.ROUTINE) return false
+        val drafted = (RoutineFormat.read(bytes) as? RoutineRead.Used)?.routine ?: return false
+        return SkillOperations.routines(read).any { (_, routine) ->
+            Normalizer.normalize(routine.name) == Normalizer.normalize(drafted.name) ||
+                routine.phrasings.any { approved -> drafted.phrasings.any { RoutineMatcher.phrasingsOverlap(approved, it) } }
+        }
     }
 
     // The candidate of [ref] while it is still what the screen showed: its id, the path that it was staged at, and its
@@ -579,6 +638,16 @@ internal class Decoded(val tables: CustomizationTables, val now: Long) {
     }
 
     fun importsSeen(): Int = tables.usage(UsageIds.IMPORTS)?.payload?.let(RowCodec::imports)?.count ?: 0
+
+    /**
+     * The skill folders' names under which the store holds something (plan 8H, review 2, m7): an active item, a pending
+     * candidate, a document that an item's folder record names, or an ignored version of a path that no item has; a drafted
+     * skill takes none of them, so that it never meets a folder's file that was staged or ignored meanwhile.
+     */
+    fun skillNamesInUse(): Set<String> {
+        val paths = active().map { it.path } + candidates().map { it.path } + items().mapNotNull { it.folder?.document?.name } + newPaths().keys
+        return paths.mapNotNull { path -> path.takeIf { it.startsWith(Layout.SKILLS) }?.removePrefix(Layout.SKILLS)?.takeIf { '/' in it }?.substringBefore('/') }.toSet()
+    }
 
     fun countImport(number: Int) {
         tables.putUsage(UsageRow(UsageIds.IMPORTS, RowCodec.importsPayload(RowCodec.ImportCount(number))))

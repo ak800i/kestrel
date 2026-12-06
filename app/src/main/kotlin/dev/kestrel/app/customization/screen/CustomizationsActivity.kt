@@ -74,6 +74,9 @@ class CustomizationsActivity : ComponentActivity() {
         }
         // "Edit" on the transcript's Suggestions card (spec 22.8.1; plan 8E), once: the suggestion goes into the editor.
         if (savedInstanceState == null) intent.getStringExtra(EXTRA_SUGGESTION)?.let { id -> screen.act { editSuggestion(id) } }
+        // "Draft it" on the transcript's skill offer (plan 8H, "Changes to the design" 15), once: the draft runs here, and
+        // the Review tab shows its group or why there is none.
+        if (savedInstanceState == null) intent.getStringExtra(EXTRA_DRAFT)?.let { id -> screen.act { draftSkill(id) } }
         // The setup step "Choose Kestrel's folder" and the conversation screen's "N changes to review" open this screen.
         if (savedInstanceState == null) {
             if (intent.getBooleanExtra(EXTRA_REVIEW, false)) screen.model.select(CustomizationsTab.REVIEW)
@@ -125,6 +128,9 @@ class CustomizationsActivity : ComponentActivity() {
         /** The id of the suggestion whose "Edit" opened the screen (plan 8E); the id names no words. */
         internal const val EXTRA_SUGGESTION = "suggestion"
 
+        /** The id of the skill offer whose "Draft it" opened the screen (plan 8H); the id names no words. */
+        private const val EXTRA_DRAFT = "draft"
+
         /**
          * Opens the screen, or with [reference] (plan 8C) the file that a command used, with [review] its Review tab, and
          * with [choose] the picker of Kestrel's folder (plan 8D); an extra only opens, never changes.
@@ -140,5 +146,9 @@ class CustomizationsActivity : ComponentActivity() {
         /** The screen with suggestion [id] taken into Kestrel's editor (spec 22.8.1; plan 8E): an explicit intent that names no words. */
         internal fun editSuggestion(context: Context, id: String): Intent =
             Intent(context, CustomizationsActivity::class.java).putExtra(EXTRA_SUGGESTION, id)
+
+        /** The screen drafting the skill of offer [id] (plan 8H): an explicit intent that names no words. */
+        internal fun draftSkill(context: Context, id: String): Intent =
+            Intent(context, CustomizationsActivity::class.java).putExtra(EXTRA_DRAFT, id)
     }
 }

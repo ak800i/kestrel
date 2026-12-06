@@ -91,6 +91,7 @@ internal class CustomizationsActions(
     val acceptSuggestion: (String) -> Unit,
     val editSuggestion: (String) -> Unit,
     val rejectSuggestion: (String) -> Unit,
+    val draftSkill: (String) -> Unit,
     val openSkill: (name: String) -> Unit,
     val runSkill: (name: String) -> Unit,
     val shareSkill: (name: String) -> Unit,
@@ -136,6 +137,7 @@ internal class CustomizationsActions(
             acceptSuggestion = { id -> act { accept(id) } },
             editSuggestion = { id -> act { editSuggestion(id) } },
             rejectSuggestion = { id -> act { reject(id) } },
+            draftSkill = { id -> act { draftSkill(id) } },
             openSkill = { name -> act { skills.open(name) } },
             runSkill = { name -> act { skills.run(name, platform.openConversation) } },
             shareSkill = platform.shareSkill,
@@ -301,7 +303,7 @@ private fun Editor(item: String?, path: String, text: String, base: String?, dra
 private fun ReviewList(state: CustomizationsState, actions: CustomizationsActions) {
     if (state.groups.isEmpty() && state.suggestions.isEmpty()) Text(stringResource(R.string.customizations_review_none), style = MaterialTheme.typography.bodyMedium)
     // Spec 22.3.7: the learning loop's suggestions come first, before the candidates' groups (plan 8E).
-    if (state.suggestions.isNotEmpty()) SuggestionList(state.suggestions, actions.acceptSuggestion, actions.editSuggestion, actions.rejectSuggestion)
+    if (state.suggestions.isNotEmpty()) SuggestionList(state.suggestions, actions.acceptSuggestion, actions.editSuggestion, actions.rejectSuggestion, actions.draftSkill)
     for (group in state.groups) {
         Text(group.title, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleMedium)
         for (candidate in group.candidates) {

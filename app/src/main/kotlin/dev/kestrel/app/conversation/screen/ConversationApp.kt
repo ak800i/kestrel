@@ -72,6 +72,8 @@ internal fun ConversationApp(
                 // Spec 22.8.1: "Edit" takes the suggestion into Kestrel's editor on the Customizations screen.
                 edit = { id -> context.startActivity(CustomizationsActivity.editSuggestion(context, id)) },
                 reject = { id -> screen.suggestions.answer(id, SuggestionAnswer.REJECT) },
+                // Plan 8H: "Draft it" drafts the skill on the Customizations screen, whose Review tab shows the draft.
+                draft = { id -> context.startActivity(CustomizationsActivity.draftSkill(context, id)) },
             ),
         )
     }

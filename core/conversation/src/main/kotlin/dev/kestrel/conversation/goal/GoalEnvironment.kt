@@ -83,7 +83,7 @@ sealed interface RoundSetup {
     /**
      * Everything that the round's agent needs: its [ports] and [settings], its [taskId] for the logs, the contact names
      * that the allowance may read ([knownNames]), the owner's [touches] while the watcher runs, whether a finished goal
-     * may ask after its report, its routine offer or a suggestion ([asksAfterReport]: never in a debuggable build, plan 8E),
+     * may ask after its report, by voice its first suggestion ([asksAfterReport]: never in a debuggable build, plan 8E),
      * the customization [context] that the round runs in, whose memory its ports hold, the [pin] that the round reads, as
      * its start's [RoundGuidance] says, which is of that context, and [release], which stops the watcher.
      */

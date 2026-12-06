@@ -75,6 +75,17 @@ sealed interface Origin {
         override fun toString(): String = "Import(number=$number, name=${name.length} chars)"
     }
 
+    /**
+     * A skill that the versatile model drafted after the owner's yes to its offer (spec 22.8.1; plan 8H, "Changes to the
+     * design" 15), by the [name] that the draft gave it: a pending candidate's origin only, because its approval commits
+     * Kestrel's own revision ([Kestrel]).
+     */
+    @Serializable
+    @SerialName("drafted")
+    data class Drafted(val name: String) : Origin {
+        override fun toString(): String = "Drafted(name=${name.length} chars)"
+    }
+
     /** Whether a revision of this origin brought bytes that exist outside the store: a folder's file or an import's (plan 8E). */
     val outside: Boolean get() = this == Folder || this is Import
 }

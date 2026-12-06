@@ -61,6 +61,9 @@ interface GoalListener {
     /** The round could not use the pinned model [choice] and runs as Auto (spec 22.2.6; plan 8B). Must not block. */
     fun modelFellBack(choice: ModelChoice.Pinned)
 
+    /** The id of the goal's conversation (plan 8H), which a skill offer keeps for its draft's model choice; null without one. */
+    val conversationId: String? get() = null
+
     /** The channel that the conversation's replies follow now (D30), which decides whether a suggestion is asked by voice. */
     fun replyChannel(): InputChannel
 
@@ -141,6 +144,8 @@ class RunningGoal(
     private var typed = secretTyped
 
     override val secretTyped: Boolean get() = typed
+
+    override val conversation: String? get() = listener.conversationId
 
     // The mark is this goal's at once, and the record keeps it before the round dispatches the typing (TaskRun.act).
     override suspend fun traced(entry: TraceEntry) {

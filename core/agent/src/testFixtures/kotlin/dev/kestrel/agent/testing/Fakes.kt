@@ -8,6 +8,7 @@ import dev.kestrel.agent.goal.HistoryResult
 import dev.kestrel.agent.goal.Steer
 import dev.kestrel.agent.goal.TraceEntry
 import dev.kestrel.agent.guidance.Applies
+import dev.kestrel.agent.guidance.DraftStaging
 import dev.kestrel.agent.guidance.GuidancePort
 import dev.kestrel.agent.guidance.InstructionFile
 import dev.kestrel.agent.guidance.Learning
@@ -30,7 +31,9 @@ import dev.kestrel.agent.guidance.SuggestionOutcome
 import dev.kestrel.agent.guidance.SuggestionRef
 import dev.kestrel.agent.guidance.UseRecorder
 import dev.kestrel.agent.memory.MemoryDraft
+import dev.kestrel.agent.memory.Recording
 import dev.kestrel.agent.memory.Routine
+import dev.kestrel.agent.memory.SkillDraft
 import dev.kestrel.agent.port.ActionOutcome
 import dev.kestrel.agent.port.AgentClock
 import dev.kestrel.agent.port.Answer
@@ -445,6 +448,11 @@ class FakeGoal : GoalPort {
 
     override val secretTyped: Boolean get() = earlierSecret || TraceEntry.SecretTyped in traces
 
+    /** The id of the goal's conversation (plan 8H), none by default. */
+    var conversationId: String? = null
+
+    override val conversation: String? get() = conversationId
+
     /** Answers each of the goal's screen turns: true when it waited for an instant command (design 6.5 of sub-project 7). */
     var screenTurn: suspend () -> Boolean = { false }
     var screenTurns = 0
@@ -625,7 +633,9 @@ class FakeMemoryWrites : MemoryWrites {
 /**
  * The learning loop as a test sees it (plan 8E): [calls] counts the proposals' calls of both kinds, [proposed] records the
  * routes' drafts and [proposedMemory] the memory entries' (plan 8H), and [suggestions] and [memories] are what a route's and
- * a memory entry's proposal return.
+ * a memory entry's proposal return. [offered] records the skill offers' signatures, recordings and conversations, which
+ * [offer] answers (none by default), and [staged] the drafts that the owner's yes brought, which [staging] answers; Accept
+ * of [offer]'s id wants its draft with the offered recording (plan 8H).
  */
 class FakeLearning : Learning {
     var calls = 0
@@ -635,6 +645,10 @@ class FakeLearning : Learning {
     var suggestions: List<SuggestionRef> = emptyList()
     var memories: List<SuggestionRef> = emptyList()
     val answers = mutableListOf<Pair<String, SuggestionAnswer>>()
+    val offered = mutableListOf<Triple<String, Recording, String?>>()
+    var offer: SuggestionRef.SkillOffer? = null
+    val staged = mutableListOf<Pair<String, SkillDraft>>()
+    var staging: DraftStaging = DraftStaging.Staged("group-1", 2)
 
     override suspend fun proposeRoutes(drafts: List<RouteDraft>): List<SuggestionRef> {
         calls++
@@ -648,12 +662,27 @@ class FakeLearning : Learning {
         return memories
     }
 
-    override suspend fun answer(id: String, answer: SuggestionAnswer): SuggestionOutcome {
-        answers += id to answer
-        return if (answer == SuggestionAnswer.ACCEPT) SuggestionOutcome.Accepted("instructions/apps/x.instructions.md") else SuggestionOutcome.Rejected
+    override suspend fun offerSkill(signature: String, recording: Recording, conversation: String?): SuggestionRef? {
+        offered += Triple(signature, recording, conversation)
+        return offer
     }
 
-    override fun toString(): String = "FakeLearning(proposed=${proposed.size}, proposedMemory=${proposedMemory.size})"
+    override suspend fun stageDraft(offer: String, draft: SkillDraft): DraftStaging {
+        staged += offer to draft
+        return staging
+    }
+
+    override suspend fun answer(id: String, answer: SuggestionAnswer): SuggestionOutcome {
+        answers += id to answer
+        val offered = offered.lastOrNull()
+        return when {
+            answer == SuggestionAnswer.REJECT -> SuggestionOutcome.Rejected
+            id == offer?.id && offered != null -> SuggestionOutcome.DraftWanted(id, offered.second, offered.third)
+            else -> SuggestionOutcome.Accepted("instructions/apps/x.instructions.md")
+        }
+    }
+
+    override fun toString(): String = "FakeLearning(proposed=${proposed.size}, proposedMemory=${proposedMemory.size}, offered=${offered.size})"
 }
 
 /**

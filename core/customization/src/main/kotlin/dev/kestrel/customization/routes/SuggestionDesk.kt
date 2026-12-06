@@ -1,12 +1,17 @@
 package dev.kestrel.customization.routes
 
+import dev.kestrel.agent.guidance.DraftStaging
 import dev.kestrel.agent.guidance.Learning
 import dev.kestrel.agent.guidance.RouteDraft
 import dev.kestrel.agent.guidance.SuggestionAnswer
 import dev.kestrel.agent.guidance.SuggestionOutcome
 import dev.kestrel.agent.guidance.SuggestionRef
 import dev.kestrel.agent.memory.MemoryDraft
+import dev.kestrel.agent.memory.Recording
+import dev.kestrel.agent.memory.SkillDraft
 import dev.kestrel.customization.learning.MemorySuggestions
+import dev.kestrel.customization.learning.SkillOfferDraft
+import dev.kestrel.customization.learning.SkillOffers
 import dev.kestrel.customization.learning.WaitingSuggestions
 import dev.kestrel.customization.memory.EntryText
 import dev.kestrel.customization.memory.MemoryFormat
@@ -88,13 +93,14 @@ sealed interface SuggestionEditing {
 /**
  * The learning loop's suggestions in the owner's store (spec 22.5.7 and 22.8.1; plans 8E and 8H): the one [Learning] over
  * the one ledger of waiting suggestions ([WaitingSuggestions], "Changes to the design" 22 of plan 8H), whose kinds are
- * the route lines ([RouteSuggestions]) and the memory entries ([MemorySuggestions]). A suggestion waits
- * [WaitingSuggestions.LIFETIME_MILLIS] without an answer; Accept writes it as Kestrel's own revision, Reject keeps its
- * fingerprint, Edit takes it for the editor. Each call is one transaction of [store].
+ * the route lines ([RouteSuggestions]), the memory entries ([MemorySuggestions]) and the skill offers ([SkillOffers]). A
+ * suggestion waits [WaitingSuggestions.LIFETIME_MILLIS] without an answer; Accept writes it as Kestrel's own revision, or
+ * for a skill offer wants its draft, which [stageDraft] stages for review; Reject keeps its fingerprint; Edit takes it for
+ * the editor. Each call is one transaction of [store].
  */
 class SuggestionDesk(private val store: CustomizationStore) : Learning {
     private val memory = MemorySuggestions(MemoryWriter(store))
-    private val ledger = WaitingSuggestions(listOf(RouteSuggestions, memory))
+    private val ledger = WaitingSuggestions(listOf(RouteSuggestions, memory, SkillOffers))
 
     override suspend fun proposeRoutes(drafts: List<RouteDraft>): List<SuggestionRef> {
         // No route, no transaction: the usage rows stay as they are.
@@ -106,6 +112,11 @@ class SuggestionDesk(private val store: CustomizationStore) : Learning {
         if (drafts.isEmpty()) return emptyList()
         return store.writing { write -> ledger.propose(write, memory, drafts) }
     }
+
+    override suspend fun offerSkill(signature: String, recording: Recording, conversation: String?): SuggestionRef? =
+        store.writing { write -> ledger.propose(write, SkillOffers, listOf(SkillOfferDraft(signature, recording, conversation))).singleOrNull() }
+
+    override suspend fun stageDraft(offer: String, draft: SkillDraft): DraftStaging = store.stageDrafted(draft, offer)
 
     override suspend fun answer(id: String, answer: SuggestionAnswer): SuggestionOutcome = store.writing { write -> ledger.answer(write, id, answer) }
 

@@ -11,6 +11,7 @@ import dev.kestrel.agent.goal.HistoryResult
 import dev.kestrel.agent.goal.NoGoal
 import dev.kestrel.agent.goal.NoHistory
 import dev.kestrel.agent.guidance.CustomizationContext
+import dev.kestrel.agent.guidance.DraftStaging
 import dev.kestrel.agent.guidance.MemoryTexts
 import dev.kestrel.agent.guidance.SuggestionAnswer
 import dev.kestrel.agent.guidance.SuggestionOutcome
@@ -18,6 +19,7 @@ import dev.kestrel.agent.guidance.SuggestionRef
 import dev.kestrel.agent.memory.Recording
 import dev.kestrel.agent.memory.RoutineMaker
 import dev.kestrel.agent.memory.SaveResult
+import dev.kestrel.agent.memory.SkillDraft
 import dev.kestrel.agent.port.Answer
 import dev.kestrel.agent.port.AnswerKind
 import dev.kestrel.agent.port.ModelChoice
@@ -32,6 +34,8 @@ import dev.kestrel.conversation.model.GoalHold
 import dev.kestrel.conversation.model.InputChannel
 import dev.kestrel.conversation.model.RoundEnd
 import dev.kestrel.conversation.store.HistorySearch
+import dev.kestrel.providers.chat.ChatRequest
+import dev.kestrel.providers.client.PricedResponse
 import dev.kestrel.safety.Redactor
 import dev.kestrel.safety.TaskAllowance
 import dev.kestrel.safety.Vault
@@ -57,9 +61,11 @@ import java.util.concurrent.atomic.AtomicReference
  * environment's refusal, the call backstop's when it stopped the goal, or the environment's sentence. A goal that ended
  * for good names the steering that came too late, in its record's form; a round whose end holds the goal (`GoalHold.of`)
  * keeps it for the next round, and when the conversation ends such a goal instead ("stop" overtook the hold), [endHeld]
- * names it. A finished goal's recording is kept for "save that as" for [RECORDING_MILLIS], and the routine offer of design
- * D23 of sub-project 5 is made after its report was said, when the environment allows it and the round was not stopped;
- * without it, a verified round's suggestions join its turn, and by voice the first is asked after the report (plan 8E).
+ * names it. A finished goal's recording is kept for "save that as" for [RECORDING_MILLIS]. A verified round's suggestions
+ * join its turn, and by voice the first is asked after the report, when the environment allows it and the round was not
+ * stopped (plans 8E and 8H): a route line's and a memory entry's literally, and a skill offer's fixed question, whose yes
+ * drafts the skill with the round's model and stages it for the owner's approval on the screen (plan 8H, "Changes to the
+ * design" 15).
  * A command's first round pins its customizations and its record keeps the pin, which every later round reads; the
  * conversation tells [commandEnded] once it has stored the command's end (spec 22.5.2; plan 8C).
  * [run] and the goal's `interrupt` and `cancel` are called from one coroutine, the conversation engine's. [report] gets a
@@ -143,7 +149,7 @@ class GoalRunner(
         if (setup is RoundSetup.Refused) return setup.sentence
         val ready = setup as RoundSetup.Ready
         try {
-            return when (val saved = maker(ready, owner).save(name, recording, ready.taskId)) {
+            return when (val saved = maker(ready).save(name, recording, ready.taskId, owner)) {
                 is SaveResult.Saved -> null
                 is SaveResult.NotSaved -> saved.sentence
             }
@@ -244,7 +250,7 @@ class GoalRunner(
     // sub-project 5): the end can start the next round at once, and a release after it would stop that round's touch
     // watcher. A verified round's end, neither stopped nor held, carries its suggestions (plan 8E). The listener gets the
     // end exactly once, in the finally: when Kestrel's words for it fail,
-    // ConversationTexts.COULD_NOT stands in for them, and when the routine offer or a suggestion's question fails or a stop
+    // ConversationTexts.COULD_NOT stands in for them, and when a suggestion's question or a skill's draft fails or a stop
     // cancels it, the end keeps what was said. A round that was [stopped] asks nothing after its report; its question stays
     // cancellable.
     private suspend fun finish(goal: RunningGoal, ready: RoundSetup.Ready?, owner: OwnerPort, result: TaskReport, refused: String?, stopped: Boolean) {
@@ -264,18 +270,12 @@ class GoalRunner(
             if (!stopped) end = end.copy(suggestions = result.suggestions.map { it.id })
             if (stopped || !ready.asksAfterReport) return
             // One question at most follows the report, which is said first and not again; the record keeps it as the goal's
-            // answer (D3): the routine offer, or else by voice the first suggestion, whose others wait on the Review tab.
-            when {
-                recording != null && result.offerRoutine -> {
-                    owner.say(answer)
-                    end = end.copy(reply = null)
-                    offered(ready, owner, recording)?.let { end = end.copy(reply = it) }
-                }
-                result.suggestions.isNotEmpty() && goal.listener.replyChannel() == InputChannel.VOICE -> {
-                    owner.say(answer)
-                    end = end.copy(reply = null)
-                    suggestion(ready, owner, result.suggestions.first())?.let { end = end.copy(reply = it) }
-                }
+            // answer (D3): by voice the first suggestion, whose others wait on the Review tab (plan 8H, "Changes to the
+            // design" 16).
+            if (result.suggestions.isNotEmpty() && goal.listener.replyChannel() == InputChannel.VOICE) {
+                owner.say(answer)
+                end = end.copy(reply = null)
+                suggestion(ready, owner, result.suggestions.first())?.let { end = end.copy(reply = it) }
             }
         } catch (e: CancellationException) {
             throw e
@@ -304,28 +304,14 @@ class GoalRunner(
     private fun stopped(sentence: String, result: TaskReport): String =
         "$sentence ${Ledger.sentence(result.ledger) ?: ConversationTexts.NOTHING_CHANGED}"
 
-    // The routine offer of design D23 of sub-project 5, after the report was said: the sentence that it ends with, if any.
-    private suspend fun offered(ready: RoundSetup.Ready, owner: OwnerPort, recording: Recording): String? =
-        try {
-            (maker(ready, owner).offer(recording, ready.taskId) as? SaveResult.NotSaved)?.sentence
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            report("Offering a routine", e)
-            null
-        }
-
-    // Spec 22.8.1: one suggestion asked after the report; yes accepts it, no rejects it, and no answer leaves it on the Review tab.
-    // The question names the line that yes writes, so it is asked literally, as a memory question's last round is; the
-    // answer's words are its kind's (plan 8H).
+    // Spec 22.8.1: one suggestion asked after the report; yes accepts it, no rejects it, and no answer leaves it on the Review
+    // tab; the answer's words are its kind's (plan 8H).
     private suspend fun suggestion(ready: RoundSetup.Ready, owner: OwnerPort, ref: SuggestionRef): String? =
         try {
-            val learning = ready.ports.guidance.learning
-            val words = AnswerWords.of(ref)
-            when (owner.ask(MemoryTexts.suggestion(ref), AnswerKind.MEMORY_FINAL)) {
-                Answer.Yes -> if (learning.answer(ref.id, SuggestionAnswer.ACCEPT) is SuggestionOutcome.Accepted) words.added else words.gone
-                Answer.No -> words.rejected.takeIf { learning.answer(ref.id, SuggestionAnswer.REJECT) == SuggestionOutcome.Rejected } ?: words.gone
-                else -> null
+            when (ref) {
+                is SuggestionRef.Route -> literal(ready, owner, ref, AnswerWords.ROUTE)
+                is SuggestionRef.Memory -> literal(ready, owner, ref, AnswerWords.MEMORY)
+                is SuggestionRef.SkillOffer -> skillOffer(ready, owner, ref)
             }
         } catch (e: CancellationException) {
             throw e
@@ -334,21 +320,57 @@ class GoalRunner(
             null
         }
 
-    // What Kestrel says after the owner's answer to a suggestion of one kind (spec 22.8.1).
-    private class AnswerWords(val added: String, val rejected: String, val gone: String) {
-        companion object {
-            private val ROUTE = AnswerWords(ConversationTexts.ROUTE_ADDED, ConversationTexts.ROUTE_REJECTED, ConversationTexts.ROUTE_GONE)
-            private val MEMORY = AnswerWords(ConversationTexts.MEMORY_ADDED, ConversationTexts.MEMORY_REJECTED, ConversationTexts.MEMORY_GONE)
-
-            fun of(ref: SuggestionRef): AnswerWords = when (ref) {
-                is SuggestionRef.Route -> ROUTE
-                is SuggestionRef.Memory -> MEMORY
-            }
+    // A route line's or a memory entry's question names the line that yes writes, so it is asked literally, as a memory
+    // question's last round is.
+    private suspend fun literal(ready: RoundSetup.Ready, owner: OwnerPort, ref: SuggestionRef, words: AnswerWords): String? {
+        val learning = ready.ports.guidance.learning
+        return when (owner.ask(MemoryTexts.suggestion(ref), AnswerKind.MEMORY_FINAL)) {
+            Answer.Yes -> if (learning.answer(ref.id, SuggestionAnswer.ACCEPT) is SuggestionOutcome.Accepted) words.added else words.gone
+            Answer.No -> words.rejected.takeIf { learning.answer(ref.id, SuggestionAnswer.REJECT) == SuggestionOutcome.Rejected } ?: words.gone
+            else -> null
         }
     }
 
-    private fun maker(ready: RoundSetup.Ready, owner: OwnerPort) =
-        RoutineMaker(ready.ports.model, owner, ready.ports.guidance.routineWrites, Redactor(Vault()), ready.settings.quoting, nowMillis = clock::wallMillis)
+    // Plan 8H, "Changes to the design" 15: a skill offer's fixed question; yes drafts the skill with one call of the round's
+    // versatile model and stages it as pending candidates, which only the owner's approval on the screen saves, so no
+    // spoken answer approves it; no rejects the task kind.
+    private suspend fun skillOffer(ready: RoundSetup.Ready, owner: OwnerPort, ref: SuggestionRef.SkillOffer): String? {
+        val learning = ready.ports.guidance.learning
+        return when (owner.ask(ref.line, AnswerKind.YES_NO)) {
+            Answer.Yes -> drafted(ready, ref.id)
+            Answer.No -> ConversationTexts.SKILL_REJECTED.takeIf { learning.answer(ref.id, SuggestionAnswer.REJECT) == SuggestionOutcome.Rejected } ?: ConversationTexts.SKILL_GONE
+            else -> null
+        }
+    }
+
+    // The draft of offer [offer] after the owner's yes: what Kestrel says of it. A draft that fails leaves the offer waiting.
+    private suspend fun drafted(ready: RoundSetup.Ready, offer: String): String {
+        val learning = ready.ports.guidance.learning
+        val wanted = learning.answer(offer, SuggestionAnswer.ACCEPT) as? SuggestionOutcome.DraftWanted ?: return ConversationTexts.SKILL_GONE
+        val draft = try {
+            maker(ready, RoutineMaker.logging(ready.ports.log)).draft(wanted.recording, SkillDraft.taskId(wanted.offer))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            report("Drafting a skill", e)
+            null
+        } ?: return ConversationTexts.SKILL_NOT_DRAFTED
+        return when (learning.stageDraft(wanted.offer, draft)) {
+            is DraftStaging.Staged -> ConversationTexts.skillDrafted(draft.name)
+            DraftStaging.Gone -> ConversationTexts.SKILL_GONE
+        }
+    }
+
+    // What Kestrel says after the owner's answer to a route line's or a memory entry's suggestion (spec 22.8.1).
+    private class AnswerWords(val added: String, val rejected: String, val gone: String) {
+        companion object {
+            val ROUTE = AnswerWords(ConversationTexts.ROUTE_ADDED, ConversationTexts.ROUTE_REJECTED, ConversationTexts.ROUTE_GONE)
+            val MEMORY = AnswerWords(ConversationTexts.MEMORY_ADDED, ConversationTexts.MEMORY_REJECTED, ConversationTexts.MEMORY_GONE)
+        }
+    }
+
+    private fun maker(ready: RoundSetup.Ready, onCall: suspend (ChatRequest, PricedResponse?) -> Unit = { _, _ -> }) =
+        RoutineMaker(ready.ports.model, ready.ports.guidance.routineWrites, Redactor(Vault()), ready.settings.quoting, onCall, clock::wallMillis)
 
     private fun cancelled(e: CancellationException): TaskReport {
         val cancellation = e as? TaskCancellation

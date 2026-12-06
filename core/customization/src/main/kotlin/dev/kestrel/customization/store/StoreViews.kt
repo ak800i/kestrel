@@ -149,6 +149,12 @@ sealed interface ChangeResult {
 
     /** A path that is no instructions file's. */
     data object BadPath : ChangeResult
+
+    /**
+     * A drafted routine that an approved routine overlaps by now, by its name or a phrasing (plan 8H, "Changes to the design"
+     * 15): "A routine with this name or these phrasings exists now."
+     */
+    data object Overlaps : ChangeResult
 }
 
 /** What a scan's staging did (plan 8D): how many findings became candidates, and how many needed nothing. */

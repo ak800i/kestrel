@@ -372,7 +372,7 @@ private fun SuggestionsCard(item: TranscriptItem.Suggestions, suggestions: Trans
             when {
                 waiting == null -> Text(TranscriptWords.LOADING, style = MaterialTheme.typography.bodyMedium)
                 waiting.isEmpty() -> Text(CustomizationTexts.SUGGESTIONS_DONE, style = MaterialTheme.typography.bodyMedium)
-                else -> SuggestionList(waiting, suggestions.accept, suggestions.edit, suggestions.reject)
+                else -> SuggestionList(waiting, suggestions.accept, suggestions.edit, suggestions.reject, suggestions.draft)
             }
         }
     }
