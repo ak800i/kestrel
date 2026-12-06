@@ -55,18 +55,20 @@
 # Example: scripts\a71-agent.ps1 -Serial R58N66RVD7Z -EmulatorSerial emulator-5554 -Sitting 1 -LockHeld
 #Requires -Version 7.3
 param(
-    [string]$Serial,
-    [string]$EmulatorSerial = 'emulator-5554',
-    [ValidateSet('1', '2')][string]$Sitting = '1',
+    [Parameter(Position = 0)][string]$Serial,
+    [Parameter(Position = 1)][string]$EmulatorSerial = 'emulator-5554',
+    [Parameter(Position = 2)][ValidateSet('1', '2')][string]$Sitting = '1',
     # The lightweight model of sitting 2's comparison (design D32 item 35), as Copilot names it. Plan 4D's providers run
     # passed GPT-6 Luna, GPT-6.1 Terra and Gemini 3.8 Flash on both devices and got 404 for Claude Haiku 5.5.
-    [string]$CompareModel = 'gemini-3.8-flash',
+    [Parameter(Position = 3)][string]$CompareModel = 'gemini-3.8-flash',
     [switch]$DryRun,
     [switch]$LockHeld,
-    [string[]]$Step,
+    [Parameter(Position = 4)][string[]]$Step,
     # A call of sitting 2 with -Step after a stop at a run whose AI Credits are unknown: each such run of the earlier calls
     # counts as this many AI Credits, which the owner approves, and the ceiling of 150 applies to the sum.
-    [ValidateScript({ $_ -gt 0 })][double]$AssumeUnknownCredits = 0
+    [Parameter(Position = 5)][ValidateScript({ $_ -gt 0 })][double]$AssumeUnknownCredits = 0,
+    [Nullable[int]]$WatchIntervalMinutes,
+    [switch]$ProofInterval
 )
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\lib\Kestrel.ps1"
@@ -77,6 +79,8 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\lib\Speaker.ps1"
 . "$PSScriptRoot\lib\AutoCheck.ps1"
 . "$PSScriptRoot\lib\AgentChecks.ps1"
+# The watchdog of long device runs (scripts\lib\Watchdog.ps1) runs this script's work in a child process and watches it.
+if (-not (Test-WatchedRun)) { exit (Invoke-WatchedRun -Script $PSCommandPath -Parameters $PSBoundParameters -Serial $(if ($DryRun) { $EmulatorSerial } else { @($Serial, $EmulatorSerial) }) -WatchIntervalMinutes $WatchIntervalMinutes -ProofInterval:$ProofInterval) }
 Use-KestrelToolchain
 
 $stepNames = @{
@@ -372,7 +376,7 @@ function Request-OwnerItem([string]$Prompt, [string]$DryRunAnswer = 'go') {
         return $DryRunAnswer
     }
     try { [console]::Beep(880, 300) } catch { Write-Verbose 'This console cannot beep.' }
-    $answer = "$(Read-Host $Prompt)".Trim().ToLowerInvariant()
+    $answer = "$(Read-OwnerAnswer $Prompt)".Trim().ToLowerInvariant()
     if ($answer -eq 'q') { throw (New-SittingStop 'The owner stopped the sitting.') }
     if ($answer -in 's', 'skip') { 'skip' } else { 'go' }
 }

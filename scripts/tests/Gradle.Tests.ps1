@@ -10,7 +10,7 @@ Describe 'gradle.ps1' {
         $root = Join-Path $TestDrive 'repository'
         New-Item -ItemType Directory -Path (Join-Path $root 'scripts\lib') | Out-Null
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\gradle.ps1') -Destination (Join-Path $root 'scripts')
-        foreach ($library in 'Kestrel.ps1', 'Repository.ps1', 'DeviceGuard.ps1') {
+        foreach ($library in 'Kestrel.ps1', 'Watchdog.ps1', 'Repository.ps1', 'DeviceGuard.ps1') {
             Copy-Item -LiteralPath (Join-Path $PSScriptRoot "..\lib\$library") -Destination (Join-Path $root 'scripts\lib')
         }
         $arguments = Join-Path $root 'gradlew-arguments.txt'

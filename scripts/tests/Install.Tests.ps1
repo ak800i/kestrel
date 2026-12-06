@@ -16,7 +16,7 @@ Describe 'install.ps1' {
         $root = Join-Path $TestDrive 'repository'
         New-Item -ItemType Directory -Path (Join-Path $root 'scripts\lib') | Out-Null
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\install.ps1') -Destination (Join-Path $root 'scripts')
-        foreach ($library in 'Kestrel.ps1', 'Session.ps1', 'Repository.ps1', 'DeviceGuard.ps1') {
+        foreach ($library in 'Kestrel.ps1', 'Watchdog.ps1', 'Session.ps1', 'Repository.ps1', 'DeviceGuard.ps1') {
             Copy-Item -LiteralPath (Join-Path $PSScriptRoot "..\lib\$library") -Destination (Join-Path $root 'scripts\lib')
         }
         $install = Join-Path $root 'scripts\install.ps1'

@@ -12,11 +12,15 @@
 # Example: scripts\spike-s4.ps1 -Serial emulator-5554 -Browser chrome, firefox
 #Requires -Version 7.3
 param(
-    [Parameter(Mandatory = $true)][string]$Serial,
-    [ValidateSet('chrome', 'firefox', 'samsung')][string[]]$Browser = @('chrome', 'firefox')
+    [Parameter(Mandatory = $true, Position = 0)][string]$Serial,
+    [Parameter(Position = 1)][ValidateSet('chrome', 'firefox', 'samsung')][string[]]$Browser = @('chrome', 'firefox'),
+    [Nullable[int]]$WatchIntervalMinutes,
+    [switch]$ProofInterval
 )
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\lib\Kestrel.ps1"
+# The watchdog of long device runs (scripts\lib\Watchdog.ps1) runs this script's work in a child process and watches it.
+if (-not (Test-WatchedRun)) { exit (Invoke-WatchedRun -Script $PSCommandPath -Parameters $PSBoundParameters -Serial $Serial -WatchIntervalMinutes $WatchIntervalMinutes -ProofInterval:$ProofInterval) }
 Use-KestrelToolchain
 Assert-TestDevice -Serial $Serial
 $adb = Get-Adb
@@ -65,7 +69,7 @@ function Open-Page([string]$Package) {
             Invoke-Shell "am start -W -a android.intent.action.VIEW -d $address $Package" | Out-Null
         }
     }
-    Read-Host "Finish the browser's first-run screens, open $url on the device, then press Enter" | Out-Null
+    Read-OwnerAnswer "Finish the browser's first-run screens, open $url on the device, then press Enter" | Out-Null
     Get-Snapshot
 }
 

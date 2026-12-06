@@ -112,15 +112,19 @@
 # Example: scripts\listen-check.ps1 -Serial emulator-5554 -Reboot
 #Requires -Version 7.3
 param(
-    [Parameter(Mandatory = $true)][string]$Serial,
+    [Parameter(Mandatory = $true, Position = 0)][string]$Serial,
     [switch]$Reboot,
-    [ValidateSet('notification', 'tile', 'shortcut', 'settings', 'call', 'restart', 'start', 'memory', 'role')][string[]]$Only
+    [Parameter(Position = 1)][ValidateSet('notification', 'tile', 'shortcut', 'settings', 'call', 'restart', 'start', 'memory', 'role')][string[]]$Only,
+    [Nullable[int]]$WatchIntervalMinutes,
+    [switch]$ProofInterval
 )
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\lib\Kestrel.ps1"
 . "$PSScriptRoot\lib\Session.ps1"
 . "$PSScriptRoot\lib\Oracle.ps1"
 . "$PSScriptRoot\lib\DeviceGuard.ps1"
+# The watchdog of long device runs (scripts\lib\Watchdog.ps1) runs this script's work in a child process and watches it.
+if (-not (Test-WatchedRun)) { exit (Invoke-WatchedRun -Script $PSCommandPath -Parameters $PSBoundParameters -Serial $Serial -WatchIntervalMinutes $WatchIntervalMinutes -ProofInterval:$ProofInterval) }
 Use-KestrelToolchain
 # No command reaches the device before this check.
 Assert-TestDevice -Serial $Serial
@@ -877,22 +881,29 @@ function Invoke-RebootCheck {
         }
     } else {
         $bootId = ((Invoke-Checked 'cat /proc/sys/kernel/random/boot_id') -join '').Trim()
-        # A phone that does not come back must not keep the script waiting, so 'adb reboot' gets 60 s.
-        $call = Invoke-TimedProcess -FilePath $adb -ArgumentList '-s', $Serial, 'reboot' -TimeoutSeconds 60
-        if (-not $call.Completed) {
-            $script:deviceLost = $true
-            return "failed: 'adb reboot' did not return within 60 s"
-        }
-        $started = Wait-Reboot $bootId
-        if ($started -eq 'lost') {
-            $script:deviceLost = $true
-            return "failed: $Serial did not start again within 5 minutes of the reboot"
-        }
+        # In a watched run, the phone may not answer until it has started again and the device check below passed: 60 s
+        # for 'adb reboot', 5 minutes for the start and about 3 for the check.
+        $notice = Open-WatchNotice -Reason "the reboot of $Serial" -Minutes 12 -Offline $Serial
         try {
-            Assert-TestDevice -Serial $Serial
-        } catch {
-            $script:deviceLost = $true
-            return "failed: $($_.Exception.Message)"
+            # A phone that does not come back must not keep the script waiting, so 'adb reboot' gets 60 s.
+            $call = Invoke-TimedProcess -FilePath $adb -ArgumentList '-s', $Serial, 'reboot' -TimeoutSeconds 60
+            if (-not $call.Completed) {
+                $script:deviceLost = $true
+                return "failed: 'adb reboot' did not return within 60 s"
+            }
+            $started = Wait-Reboot $bootId
+            if ($started -eq 'lost') {
+                $script:deviceLost = $true
+                return "failed: $Serial did not start again within 5 minutes of the reboot"
+            }
+            try {
+                Assert-TestDevice -Serial $Serial
+            } catch {
+                $script:deviceLost = $true
+                return "failed: $($_.Exception.Message)"
+            }
+        } finally {
+            Close-WatchNotice $notice
         }
         if ($started -eq 'locked') {
             # The phone answers adb, so the restores still run; only the checks that need Kestrel running are skipped.

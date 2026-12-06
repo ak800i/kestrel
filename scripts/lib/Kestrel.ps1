@@ -1,4 +1,6 @@
-# Shared helpers for Kestrel's scripts. Dot-source this file; it changes only the current process.
+# Shared helpers for Kestrel's scripts. Dot-source this file; it changes only the current process. It loads the
+# watchdog of long device runs (Watchdog.ps1), whose notices its emulator restart gives.
+. "$PSScriptRoot\Watchdog.ps1"
 
 function Use-KestrelToolchain {
     # Gradle runs on the JDK that comes with Android Studio (design spec, section 6).
@@ -1021,6 +1023,10 @@ function Stop-KestrelEmulator([string]$Serial) {
     if ($left) { return "kestrel-api37 did not close within 2 minutes of 'adb emu kill' (its qemu process has the ID $($left[0].ProcessId))" }
 }
 
+# The longest that Restart-KestrelEmulator may take in a watched run: the close, at most about 5 minutes, the boot, at
+# most 5, and the checks after it, at most about 4.
+$EmulatorRestartMinutes = 20
+
 # Closes the emulator kestrel-api37 on $Serial (Stop-KestrelEmulator) and starts it again through
 # scripts\start-emulator.ps1, with its window when $Window, from a cold boot when $ColdBoot, and with the GPU mode $Gpu
 # ($KestrelEmulatorGpu unless asked otherwise). It reads and closes
@@ -1028,7 +1034,8 @@ function Stop-KestrelEmulator([string]$Serial) {
 # snapshot that the emulator saves when it closes, so its apps and settings are as they were. When Kestrel's package had
 # its APK before, it must have it after the start too: no script installs Kestrel again by itself, because that is the
 # operator's decision. Returns nothing when kestrel-api37 answers again with the same serial, Kestrel's APK and the asked
-# window type, and otherwise why not.
+# window type, and otherwise why not. In a watched run, the close and the start are a notice that kestrel-api37 is
+# offline for at most $EmulatorRestartMinutes (Open-WatchNotice).
 function Restart-KestrelEmulator([string]$Serial, [bool]$Window, [switch]$ColdBoot, [string]$Gpu = $KestrelEmulatorGpu) {
     try { Assert-EmulatorGpuMode $Gpu } catch { return "$($_.Exception.Message) kestrel-api37 was not closed" }
     if (-not (Test-KestrelEmulatorConsole -Serial $Serial)) { return "$Serial is not the emulator kestrel-api37, so it was not closed" }
@@ -1037,6 +1044,18 @@ function Restart-KestrelEmulator([string]$Serial, [bool]$Window, [switch]$ColdBo
     } catch {
         return "Kestrel's APK on $Serial could not be read before the restart ($($_.Exception.Message)), so kestrel-api37 was not closed"
     }
+    $notice = Open-WatchNotice -Reason "the restart of kestrel-api37 ($Serial)" -Minutes $EmulatorRestartMinutes -Offline $Serial
+    try {
+        Restart-AnsweringEmulator -Serial $Serial -Window $Window -ColdBoot:$ColdBoot -Gpu $Gpu -HadApk $hadApk
+    } finally {
+        Close-WatchNotice $notice
+    }
+}
+
+# The part of Restart-KestrelEmulator after its checks, from the close on: returns nothing when kestrel-api37 answers
+# again with the same serial, Kestrel's APK when it had one before ($HadApk) and the asked window type, and otherwise why
+# not.
+function Restart-AnsweringEmulator([string]$Serial, [bool]$Window, [switch]$ColdBoot, [string]$Gpu, [bool]$HadApk) {
     $stopped = Stop-KestrelEmulator -Serial $Serial
     if ($stopped) { return $stopped }
     try {
@@ -1047,7 +1066,7 @@ function Restart-KestrelEmulator([string]$Serial, [bool]$Window, [switch]$ColdBo
     if ($started -ne $Serial) { return "kestrel-api37 started again as '$started', not as $Serial" }
     # The serial now names a new emulator, so the device check runs again before any other command.
     try { Assert-TestDevice -Serial $Serial } catch { return $_.Exception.Message }
-    if ($hadApk) {
+    if ($HadApk) {
         $hasApk = try { Test-KestrelApk -Serial $Serial } catch { return "Kestrel's APK on $Serial could not be read after the restart ($($_.Exception.Message))" }
         if (-not $hasApk) {
             return ("Kestrel's package dev.kestrel on $Serial has no APK after the restart ('pm path dev.kestrel' names none), " +

@@ -16,7 +16,7 @@ function Add-SessionResult([string]$Path, [string]$Step, [string]$Text) {
 # Asks $Prompt until the answer, in any letter case, is a key of $Choices, and returns that key's value; any other
 # answer, also an empty one, asks again with $Again, so that a stray Enter or a typo is never taken as an answer. $Read
 # reads one answer; the tests give their own.
-function Read-Choice([string]$Prompt, [hashtable]$Choices, [string]$Again, [scriptblock]$Read = { param($Text) Read-Host $Text }) {
+function Read-Choice([string]$Prompt, [hashtable]$Choices, [string]$Again, [scriptblock]$Read = { param($Text) Read-OwnerAnswer $Text }) {
     $text = $Prompt
     while ($true) {
         $answer = "$(& $Read $text)".Trim().ToLowerInvariant()
@@ -26,7 +26,7 @@ function Read-Choice([string]$Prompt, [hashtable]$Choices, [string]$Again, [scri
 }
 
 # A yes-or-no question of the sessions (Read-Choice): y or yes gives 'y', n or no gives 'n', in any letter case.
-function Read-YesNoAnswer([string]$Prompt, [scriptblock]$Read = { param($Text) Read-Host $Text }) {
+function Read-YesNoAnswer([string]$Prompt, [scriptblock]$Read = { param($Text) Read-OwnerAnswer $Text }) {
     Read-Choice -Prompt $Prompt -Choices @{ y = 'y'; yes = 'y'; n = 'n'; no = 'n' } -Again 'Type y or yes, or n or no, and press Enter' -Read $Read
 }
 

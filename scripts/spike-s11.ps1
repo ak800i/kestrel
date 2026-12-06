@@ -21,7 +21,7 @@
 # Example: scripts\spike-s11.ps1 -Serial emulator-5554
 # -CleanOnly cleans up a run that died, from its record, and does nothing else.
 #Requires -Version 7.3
-param([Parameter(Mandatory = $true)][string]$Serial, [switch]$CleanOnly)
+param([Parameter(Mandatory = $true, Position = 0)][string]$Serial, [switch]$CleanOnly, [Nullable[int]]$WatchIntervalMinutes, [switch]$ProofInterval)
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\lib\Kestrel.ps1"
 . "$PSScriptRoot\lib\Session.ps1"
@@ -29,6 +29,8 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\lib\DeviceGuard.ps1"
 . "$PSScriptRoot\lib\Picker.ps1"
 . "$PSScriptRoot\lib\Journal.ps1"
+# The watchdog of long device runs (scripts\lib\Watchdog.ps1) runs this script's work in a child process and watches it.
+if (-not (Test-WatchedRun)) { exit (Invoke-WatchedRun -Script $PSCommandPath -Parameters $PSBoundParameters -Serial $Serial -WatchIntervalMinutes $WatchIntervalMinutes -ProofInterval:$ProofInterval) }
 Use-KestrelToolchain
 Assert-TestDevice -Serial $Serial
 if (-not (Test-KestrelEmulatorDevice -Serial $Serial)) { throw "Spike S11 runs on kestrel-api37 only in plan 8D; $Serial is no kestrel-api37 (main spec 18.8)." }

@@ -17,7 +17,7 @@ Describe 'connected-test.ps1' {
         $root = Join-Path $TestDrive 'repository'
         New-Item -ItemType Directory -Path (Join-Path $root 'scripts\lib') | Out-Null
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\connected-test.ps1') -Destination (Join-Path $root 'scripts')
-        foreach ($library in 'Kestrel.ps1', 'Session.ps1', 'Repository.ps1', 'DeviceGuard.ps1') {
+        foreach ($library in 'Kestrel.ps1', 'Watchdog.ps1', 'WatchedRun.ps1', 'Session.ps1', 'Repository.ps1', 'DeviceGuard.ps1') {
             Copy-Item -LiteralPath (Join-Path $PSScriptRoot "..\lib\$library") -Destination (Join-Path $root 'scripts\lib')
         }
         $connectedTest = Join-Path $root 'scripts\connected-test.ps1'
@@ -37,6 +37,7 @@ Describe 'connected-test.ps1' {
             '[IO.File]::WriteAllText((Join-Path $PSScriptRoot ''gradlew-arguments.txt''), ($args -join [char]10))'
             '[IO.File]::WriteAllText((Join-Path $PSScriptRoot ''gradlew-serial.txt''), "$env:ANDROID_SERIAL")'
             '[IO.File]::WriteAllText((Join-Path $PSScriptRoot ''gradlew-folder.txt''), (Get-Location).ProviderPath)'
+            '[IO.File]::WriteAllText((Join-Path $PSScriptRoot ''gradlew-notices.txt''), ((Get-ChildItem -LiteralPath "$env:KESTREL_WATCH_LOG.watch" -Filter ''notice-*.json'' | ForEach-Object { [IO.File]::ReadAllText($_.FullName) }) -join [char]10))'
             '$state = [IO.File]::ReadAllText($env:KESTREL_FAKE_ADB) | ConvertFrom-Json'
             'switch ($env:KESTREL_FAKE_GRADLE) {'
             '    ''uninstall'' { $state.packages.PSObject.Properties.Remove(''dev.kestrel'') }'
@@ -56,13 +57,16 @@ Describe 'connected-test.ps1' {
             '-Pandroid.testInstrumentationRunnerArguments.clearPackageData=false'
         )
         $saved = @{}
-        foreach ($name in 'JAVA_HOME', 'ANDROID_HOME', 'ANDROID_AVD_HOME', 'ANDROID_SERIAL', 'KESTREL_FAKE_ADB', 'KESTREL_FAKE_GRADLE') {
+        foreach ($name in 'JAVA_HOME', 'ANDROID_HOME', 'ANDROID_AVD_HOME', 'ANDROID_SERIAL', 'KESTREL_FAKE_ADB', 'KESTREL_FAKE_GRADLE', 'KESTREL_WATCH_LOG') {
             $saved[$name] = [Environment]::GetEnvironmentVariable($name)
         }
         # Use-KestrelToolchain needs a JDK and an Android SDK folder, which the fakes do not use.
         $env:JAVA_HOME = $TestDrive
         $env:ANDROID_HOME = $TestDrive
         $env:KESTREL_FAKE_ADB = Join-Path $TestDrive 'device.json'
+        # The script runs as inside a watched run (scripts\lib\Watchdog.ps1), so it runs its work in the test's PowerShell.
+        $env:KESTREL_WATCH_LOG = Join-Path $TestDrive 'run.log'
+        New-Item -ItemType Directory -Path "$env:KESTREL_WATCH_LOG.watch" | Out-Null
         Mock Get-Adb { $fakeAdb }
         Mock Start-Sleep {}
 
@@ -122,6 +126,15 @@ Describe 'connected-test.ps1' {
         (Get-Content -LiteralPath $gradleSerial) | Should -BeExactly 'emulator-5554'
         $env:ANDROID_SERIAL | Should -BeExactly 'caller-serial'
         Should -Invoke Get-KestrelProfiles -Times 2 -Exactly
+    }
+
+    It 'tells its watchdog, while Gradle runs, that the files of the tests'' results show their progress' {
+        $run = Invoke-ConnectedTest -Arguments @(':app:connectedDebugAndroidTest')
+
+        $run.Code | Should -Be 0
+        $notice = [IO.File]::ReadAllText((Join-Path $root 'gradlew-notices.txt')) | ConvertFrom-Json
+        @($notice.progress) | Should -Be @((Join-Path $root '*\build\outputs\androidTest-results'), (Join-Path $root '*\*\build\outputs\androidTest-results'))
+        @(Get-ChildItem -LiteralPath "$env:KESTREL_WATCH_LOG.watch").Count | Should -Be 0
     }
 
     It 'runs the Gradle build of its own repository when it runs from another folder' {

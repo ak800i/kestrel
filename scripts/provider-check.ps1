@@ -20,17 +20,21 @@
 # Example: scripts\provider-check.ps1 -Serial emulator-5554 -Case text -Model 'GPT-6 Luna'
 #Requires -Version 7.3
 param(
-    [Parameter(Mandatory = $true)][string]$Serial,
-    [ValidateSet('text', 'tool', 'image', 'json', 'allowance')][string]$Case,
-    [string]$Model,
-    [string]$Headers,
-    [string]$MessagesPath,
-    [int]$TimeoutSeconds = 240,
+    [Parameter(Mandatory = $true, Position = 0)][string]$Serial,
+    [Parameter(Position = 1)][ValidateSet('text', 'tool', 'image', 'json', 'allowance')][string]$Case,
+    [Parameter(Position = 2)][string]$Model,
+    [Parameter(Position = 3)][string]$Headers,
+    [Parameter(Position = 4)][string]$MessagesPath,
+    [Parameter(Position = 5)][int]$TimeoutSeconds = 240,
     [switch]$RequireStandIn,
-    [switch]$PassThru
+    [switch]$PassThru,
+    [Nullable[int]]$WatchIntervalMinutes,
+    [switch]$ProofInterval
 )
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\lib\Kestrel.ps1"
+# The watchdog of long device runs (scripts\lib\Watchdog.ps1) runs this script's work in a child process and watches it.
+if (-not (Test-WatchedRun)) { exit (Invoke-WatchedRun -Script $PSCommandPath -Parameters $PSBoundParameters -Serial $Serial -WatchIntervalMinutes $WatchIntervalMinutes -ProofInterval:$ProofInterval) }
 Use-KestrelToolchain
 
 # The session's cases (design D20): each entry is a case and the models to try in order.

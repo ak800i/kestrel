@@ -6,6 +6,8 @@
 param()
 
 BeforeAll {
+    # Request-OwnerItem asks through Read-OwnerAnswer.
+    . "$PSScriptRoot\..\lib\Watchdog.ps1"
     . "$PSScriptRoot\..\lib\Session.ps1"
     . "$PSScriptRoot\..\lib\Corpus.ps1"
     $tokens = $null

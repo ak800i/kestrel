@@ -6,6 +6,8 @@
 param()
 
 BeforeAll {
+    # The reboot check tells a watched run's watchdog that the phone restarts; outside a watched run that does nothing.
+    . "$PSScriptRoot\..\lib\Watchdog.ps1"
     $tokens = $null
     $errors = $null
     $tree = [System.Management.Automation.Language.Parser]::ParseFile("$PSScriptRoot\..\listen-check.ps1", [ref]$tokens, [ref]$errors)

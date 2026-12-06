@@ -25,6 +25,8 @@ captures/
 # The results of :tools:eval (scripts\eval.ps1), which can hold personal data, and its local keys (design spec, section 16.5)
 /eval-results/
 /eval/local/
+# The logs of the watched device runs (scripts\lib\Watchdog.ps1), with their notices and the evidence of a stall
+/run-logs/
 # The release signing key, which lives only in the owner's folders and in GitHub's secrets.
 /release-key/
 *.p12

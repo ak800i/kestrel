@@ -1,0 +1,472 @@
+# Tests of scripts\lib\Watchdog.ps1, the watchdog of long device runs. The watched runs are small PowerShell scripts in
+# the test drive, which the watchdog starts as real child processes; the device and emulator probes, 'adb devices' and
+# the clock of the notices are fakes, and the timing is in seconds instead of minutes, so no test needs adb or a device.
+# The last tests check that every long device script of the repository starts with the watchdog's entry point.
+# scripts\test-scripts.ps1 runs these tests in Windows PowerShell 5.1 and in PowerShell 7.
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseDeclaredVarsMoreThanAssignments', '',
+    Justification = 'Pester shares the variables of BeforeAll with the It blocks.')]
+param()
+
+BeforeAll {
+    . "$PSScriptRoot\..\lib\Kestrel.ps1"
+    $library = (Resolve-Path "$PSScriptRoot\..\lib").ProviderPath
+
+    # The watchdog's times, in seconds instead of minutes.
+    function New-TestTiming([double]$Interval = 2, [double]$Grace = 5) {
+        [pscustomobject]@{
+            Interval = [TimeSpan]::FromSeconds($Interval); Confirm = [TimeSpan]::FromMilliseconds(500); Grace = [TimeSpan]::FromSeconds($Grace)
+            Leaf = [TimeSpan]::FromSeconds(1); Round = [TimeSpan]::FromMilliseconds(300); Poll = [TimeSpan]::FromMilliseconds(100)
+        }
+    }
+
+    # Fake probes. $Answered and $Suspended get the number of the device probe (1 for the first) and say whether the
+    # device answered and whether the emulator is suspended; the emulator probe answers only for an emulator's serial, as
+    # Read-WatchEmulator does. $OnProbe runs at each device probe, with the probe's number.
+    function New-FakeProbes([scriptblock]$Answered = { $true }, [scriptblock]$Suspended = { $false }, [scriptblock]$OnProbe = {}) {
+        $calls = [pscustomobject]@{ Device = 0 }
+        [pscustomobject]@{
+            Calls = $calls
+            Device = {
+                param($Serial)
+                $calls.Device++
+                $null = & $OnProbe $calls.Device
+                $answer = [bool](& $Answered $calls.Device)
+                [pscustomobject]@{ Serial = $Serial; Answered = $answer; Text = "fake get-state $($calls.Device): $(if ($answer) { 'device' } else { 'no answer' })" }
+            }.GetNewClosure()
+            Emulator = {
+                param($Serial)
+                if ($Serial -notlike 'emulator-*') { return $null }
+                $suspended = [bool](& $Suspended $calls.Device)
+                [pscustomobject]@{ Serial = $Serial; Suspended = $suspended; Text = "fake qemu: $(if ($suspended) { 'Wait/Suspended 297' } else { 'Running 2, Wait/UserRequest 295' })" }
+            }.GetNewClosure()
+            Devices = { "List of devices attached`nfake-serial device" }
+        }
+    }
+
+    # A script in the test drive with the text $Text, for a watched run.
+    function New-RunScript([string]$Text) {
+        $path = Join-Path $TestDrive "run-$([guid]::NewGuid().ToString('N')).ps1"
+        [IO.File]::WriteAllText($path, $Text)
+        $path
+    }
+
+    # Runs $Script with $Parameters as a watched run under the fake probes and the test timing, and returns the result with
+    # the run and what the watchdog showed on the console.
+    function Invoke-TestRun([string]$Script, [hashtable]$Parameters = @{}, [string[]]$Serial = @('fake-serial'), $Probes = (New-FakeProbes), $Timing = (New-TestTiming)) {
+        $shown = [Text.StringBuilder]::new()
+        $run = Start-WatchedRun -Script $Script -Parameters $Parameters -LogFolder (Join-Path $TestDrive 'run-logs')
+        $result = Watch-Run -Run $run -Serial $Serial -Timing $Timing -Probes $Probes -Echo { param($Text) $null = $shown.Append($Text) }.GetNewClosure()
+        [pscustomobject]@{ ExitCode = $result.ExitCode; Stall = $result.Stall; Run = $run; Shown = $shown.ToString() }
+    }
+
+    # A run that prints $Lines numbered lines and then waits $Seconds in ping.exe, a child process that the watchdog can
+    # end, then writes $Marker in its finally block and ends with exit code 5.
+    $waiting = New-RunScript @'
+param([int]$Lines = 0, [int]$Seconds = 60, [string]$Marker)
+foreach ($number in 1..$Lines) { if ($Lines) { 'line {0:000}' -f $number } }
+try {
+    & ping.exe -n ($Seconds + 1) 127.0.0.1 | Out-Null
+} finally {
+    if ($Marker) { [IO.File]::WriteAllText($Marker, 'finally ran') }
+    'the finally block ran'
+}
+exit 5
+'@
+    # A run that never starts a process and loops in PowerShell, so that nothing at the end of its tree can be ended.
+    $looping = New-RunScript @'
+param([string]$Marker)
+'started'
+try { while ($true) { Start-Sleep -Milliseconds 200 } } finally { [IO.File]::WriteAllText($Marker, 'finally ran') }
+'@
+    # A run that prints a line every 200 ms for $Seconds and ends with exit code $Code.
+    $printing = New-RunScript @'
+param([double]$Seconds = 3, [int]$Code = 0)
+$watch = [Diagnostics.Stopwatch]::StartNew()
+while ($watch.Elapsed.TotalSeconds -lt $Seconds) { "busy $($watch.Elapsed.TotalSeconds)"; Start-Sleep -Milliseconds 200 }
+exit $Code
+'@
+    # A run that prints one line, opens a notice with $Kind and stays silent for $Seconds, writing a file into $Folder every
+    # 200 ms when $Kind is Progress, and ends with exit code 0.
+    $noticing = New-RunScript (@'
+param([string]$Kind, [double]$Seconds = 4, [string]$Folder)
+. '{0}\Watchdog.ps1'
+'started'
+$notice = switch ($Kind) {{
+    'Quiet' {{ Open-WatchNotice -Reason 'a quiet step' -Minutes 5 -Quiet }}
+    'Offline' {{ Open-WatchNotice -Reason 'a restart' -Minutes 5 -Offline 'fake-serial' }}
+    'Progress' {{ Open-WatchNotice -Reason 'the tests' -Minutes 5 -ProgressPath (Join-Path $Folder '*') }}
+}}
+$watch = [Diagnostics.Stopwatch]::StartNew()
+while ($watch.Elapsed.TotalSeconds -lt $Seconds) {{
+    if ($Kind -eq 'Progress') {{ [IO.File]::WriteAllText((Join-Path $Folder "result-$($watch.ElapsedMilliseconds).txt"), 'x') }}
+    Start-Sleep -Milliseconds 200
+}}
+Close-WatchNotice $notice
+exit 0
+'@ -f $library)
+}
+
+Describe 'Get-WatchInterval' {
+    It 'gives 10 minutes by default and accepts 10 to 15 minutes for a real run' {
+        (Get-WatchInterval -Minutes $null).TotalMinutes | Should -Be 10
+        foreach ($minutes in 10, 12, 15) { (Get-WatchInterval -Minutes $minutes).TotalMinutes | Should -Be $minutes }
+    }
+
+    It 'refuses a real run''s interval outside 10 to 15 minutes, also 1 or 2 without -ProofInterval' {
+        foreach ($minutes in 0, 1, 2, 9, 16, 60) { { Get-WatchInterval -Minutes $minutes } | Should -Throw '*must be 10 to 15*' }
+    }
+
+    It 'accepts only 1 or 2 minutes with -ProofInterval' {
+        foreach ($minutes in 1, 2) { (Get-WatchInterval -Minutes $minutes -ProofInterval).TotalMinutes | Should -Be $minutes }
+        foreach ($minutes in 0, 3, 10) { { Get-WatchInterval -Minutes $minutes -ProofInterval } | Should -Throw '*1 or 2 minutes*' }
+        { Get-WatchInterval -Minutes $null -ProofInterval } | Should -Throw '*1 or 2 minutes*'
+    }
+}
+
+Describe 'The stall rule' {
+    It 'stalls a run only when it made no progress at two checks in a row' {
+        $state = [pscustomobject]@{ Progress = 'log=0'; Silent = 0 }
+        Step-WatchSilence -State $state -Progress 'log=10' -Quiet $false | Should -BeFalse
+        Step-WatchSilence -State $state -Progress 'log=10' -Quiet $false | Should -BeFalse
+        Step-WatchSilence -State $state -Progress 'log=12' -Quiet $false | Should -BeFalse
+        Step-WatchSilence -State $state -Progress 'log=12' -Quiet $false | Should -BeFalse
+        Step-WatchSilence -State $state -Progress 'log=12' -Quiet $false | Should -BeTrue
+    }
+
+    It 'starts the count of silent checks again at a check while a notice expects the run to be quiet' {
+        $state = [pscustomobject]@{ Progress = 'log=10'; Silent = 0 }
+        Step-WatchSilence -State $state -Progress 'log=10' -Quiet $false | Should -BeFalse
+        Step-WatchSilence -State $state -Progress 'log=10' -Quiet $true | Should -BeFalse
+        Step-WatchSilence -State $state -Progress 'log=10' -Quiet $false | Should -BeFalse
+        Step-WatchSilence -State $state -Progress 'log=10' -Quiet $false | Should -BeTrue
+    }
+
+    It 'names a suspended emulator first, then a device that did not answer, and nothing when all answered' {
+        $fine = [pscustomobject]@{ Serial = 'R58'; Device = [pscustomobject]@{ Answered = $true; Text = 'ok' }; Emulator = $null }
+        $silent = [pscustomobject]@{ Serial = 'emulator-5554'; Device = [pscustomobject]@{ Answered = $false; Text = 'no answer' }; Emulator = [pscustomobject]@{ Suspended = $false; Text = 'running' } }
+        $frozen = [pscustomobject]@{ Serial = 'emulator-5554'; Device = [pscustomobject]@{ Answered = $false; Text = 'no answer' }; Emulator = [pscustomobject]@{ Suspended = $true; Text = 'suspended' } }
+
+        Get-WatchHealthFailure @($fine) | Should -BeNullOrEmpty
+        $failure = Get-WatchHealthFailure @($fine, $silent)
+        $failure.Signal | Should -Be 'device-unanswered'
+        $failure.Serial | Should -Be 'emulator-5554'
+        (Get-WatchHealthFailure @($fine, $frozen)).Signal | Should -Be 'emulator-suspended'
+    }
+
+    It 'probes no device that an open notice expects offline' {
+        $notices = @([pscustomobject]@{ Offline = @('emulator-5554') })
+        Get-WatchProbeSerials -Serial 'emulator-5554', 'R58' -Notices $notices | Should -Be @('R58')
+        Get-WatchProbeSerials -Serial 'emulator-5554', 'R58' -Notices @() | Should -Be @('emulator-5554', 'R58')
+    }
+
+    It 'counts the files that a notice names as progress' {
+        $folder = Join-Path $TestDrive 'progress'
+        New-Item -ItemType Directory -Path $folder | Out-Null
+        $notices = @([pscustomobject]@{ Progress = @($folder) })
+        $before = Get-WatchProgress -LogBytes 100 -Notices $notices
+        [IO.File]::WriteAllText((Join-Path $folder 'logcat-test.txt'), 'x')
+        Get-WatchProgress -LogBytes 100 -Notices $notices | Should -Not -Be $before
+        Get-WatchProgress -LogBytes 100 -Notices @() | Should -Be (Get-WatchProgress -LogBytes 100 -Notices @())
+    }
+}
+
+Describe 'The notices' {
+    BeforeEach { $savedLog = $env:KESTREL_WATCH_LOG }
+    AfterEach { $env:KESTREL_WATCH_LOG = $savedLog }
+
+    It 'do nothing outside a watched run' {
+        $env:KESTREL_WATCH_LOG = $null
+        Test-WatchedRun | Should -BeFalse
+        Open-WatchNotice -Reason 'a step' -Minutes 5 -Quiet | Should -BeNullOrEmpty
+    }
+
+    It 'reach the watchdog with their kind and their time limit, which stalls the run once it has passed' {
+        $log = Join-Path $TestDrive 'notices.log'
+        New-Item -ItemType Directory -Path "$log.watch" -Force | Out-Null
+        $env:KESTREL_WATCH_LOG = $log
+        Test-WatchedRun | Should -BeTrue
+        $opened = [DateTime]::UtcNow
+
+        $notice = Open-WatchNotice -Reason 'the restart of kestrel-api37' -Minutes 20 -Offline 'emulator-5554'
+        $read = @(Read-WatchNotices "$log.watch")
+
+        $read.Count | Should -Be 1
+        $read[0].Reason | Should -Be 'the restart of kestrel-api37'
+        $read[0].Quiet | Should -BeTrue
+        $read[0].Offline | Should -Be @('emulator-5554')
+        ($read[0].Deadline - $opened).TotalMinutes | Should -BeGreaterOrEqual 19.9
+        ($read[0].Deadline - $opened).TotalMinutes | Should -BeLessOrEqual 20.1
+        Get-OverranNotice -Notices $read -Now $opened.AddMinutes(19) | Should -BeNullOrEmpty
+        (Get-OverranNotice -Notices $read -Now $opened.AddMinutes(21)).Reason | Should -Be 'the restart of kestrel-api37'
+        Close-WatchNotice $notice
+        @(Read-WatchNotices "$log.watch").Count | Should -Be 0
+    }
+}
+
+Describe 'The probes' {
+    It 'count a device as answering only when get-state says device and the shell echoes its word' {
+        Mock Get-Adb { 'adb.exe' }
+        Mock Invoke-TimedProcess { [pscustomobject]@{ Completed = $true; ExitCode = 0; Output = "device`r`n" } } -ParameterFilter { $ArgumentList -contains 'get-state' }
+        Mock Invoke-TimedProcess { [pscustomobject]@{ Completed = $true; ExitCode = 0; Output = "kestrel-watchdog`r`n" } } -ParameterFilter { $ArgumentList -contains 'shell' }
+        (Read-WatchDevice -Serial 'emulator-5554').Answered | Should -BeTrue
+
+        Mock Invoke-TimedProcess { [pscustomobject]@{ Completed = $false; ExitCode = $null; Output = '' } } -ParameterFilter { $ArgumentList -contains 'shell' }
+        $reading = Read-WatchDevice -Serial 'emulator-5554'
+        $reading.Answered | Should -BeFalse
+        $reading.Text | Should -Be "get-state: exit code 0, 'device', in 0 s; shell echo: no answer within 30 s"
+
+        Mock Invoke-TimedProcess { [pscustomobject]@{ Completed = $true; ExitCode = 0; Output = "offline`r`n" } } -ParameterFilter { $ArgumentList -contains 'get-state' }
+        $reading = Read-WatchDevice -Serial 'emulator-5554'
+        $reading.Answered | Should -BeFalse
+        $reading.Text | Should -BeLike "*'offline'*shell echo: not asked"
+    }
+
+    It 'count a process as suspended only when every one of its threads waits with the reason Suspended' {
+        $suspended = @(1..3 | ForEach-Object { [pscustomobject]@{ ThreadState = 'Wait'; WaitReason = 'Suspended' } })
+        $counts = Get-ThreadStateCounts $suspended
+        $counts['Wait/Suspended'] | Should -Be 3
+        Test-ThreadsSuspended $counts | Should -BeTrue
+        Test-ThreadsSuspended (Get-ThreadStateCounts ($suspended + [pscustomobject]@{ ThreadState = 'Running'; WaitReason = $null })) | Should -BeFalse
+        Test-ThreadsSuspended (Get-ThreadStateCounts ($suspended + [pscustomobject]@{ ThreadState = 'Wait'; WaitReason = 'UserRequest' })) | Should -BeFalse
+        Test-ThreadsSuspended (Get-ThreadStateCounts @()) | Should -BeFalse
+    }
+}
+
+Describe 'The watched run''s command' {
+    It 'gives the script its parameters as they were bound, and the process the script''s exit code' {
+        $echo = New-RunScript @'
+param([string]$Text, [string[]]$List, [switch]$On, [switch]$Off, [int]$Number, [double]$Fraction, [string]$Empty, [string]$Out)
+[IO.File]::WriteAllText($Out, (ConvertTo-Json -Compress -InputObject @{ Text = $Text; List = $List; On = [bool]$On; Off = [bool]$Off; Number = $Number; Fraction = $Fraction; Empty = $Empty; Count = $PSBoundParameters.Count }))
+exit 7
+'@
+        $out = Join-Path $TestDrive 'parameters.json'
+        $parameters = [ordered]@{
+            Text = "it's `"`$HOME`" $([char]0x2018)quoted$([char]0x2019) & 100%"; List = @('a', 'b c', ''); On = [switch]$true; Off = [switch]$false
+            Number = -3; Fraction = 0.25; Empty = ''; Out = $out
+        }
+        $command = Format-WatchedCommand -Script $echo -Parameters $parameters
+        $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
+        & (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File (Join-Path $library 'WatchedRun.ps1') $encoded
+        $LASTEXITCODE | Should -Be 7
+        $read = [IO.File]::ReadAllText($out) | ConvertFrom-Json
+        $read.Text | Should -BeExactly $parameters.Text
+        $read.List | Should -Be @('a', 'b c', '')
+        $read.On | Should -BeTrue
+        $read.Off | Should -BeFalse
+        $read.Number | Should -Be -3
+        $read.Fraction | Should -Be 0.25
+        $read.Count | Should -Be 8
+    }
+
+    It 'refuses a value that it cannot pass on' {
+        { ConvertTo-WatchLiteral @{ a = 1 } } | Should -Throw '*cannot pass a value of the type*'
+    }
+}
+
+Describe 'Watch-Run' {
+    BeforeEach {
+        $savedAlert = $env:KESTREL_ALERT_DIR
+        $env:KESTREL_ALERT_DIR = $null
+    }
+    AfterEach { $env:KESTREL_ALERT_DIR = $savedAlert }
+
+    It 'lets a run that keeps printing end with its own exit code and its output in the log and on the console, without an alarm' {
+        $result = Invoke-TestRun -Script $printing -Parameters @{ Seconds = 4; Code = 3 }
+
+        $result.ExitCode | Should -Be 3
+        $result.Stall | Should -BeNullOrEmpty
+        $result.Shown | Should -Match 'busy'
+        $result.Shown | Should -Not -Match 'STALLED'
+        [IO.File]::ReadAllText($result.Run.Log) | Should -Match 'busy'
+        Test-Path -LiteralPath $result.Run.Evidence | Should -BeFalse
+    }
+
+    It 'does not stall a run whose device was slow once but answered when it was asked again' {
+        $probes = New-FakeProbes -Answered { param($Number) $Number -ne 1 }
+        $result = Invoke-TestRun -Script $printing -Parameters @{ Seconds = 6 } -Probes $probes
+
+        $result.ExitCode | Should -Be 0
+        $result.Stall | Should -BeNullOrEmpty
+        # The first check and its confirmation, and a later check.
+        $probes.Calls.Device | Should -BeGreaterThan 2
+    }
+
+    It 'stalls a run whose device does not answer at the check nor at the confirmation, with the line STALLED first and exit code 20' {
+        $marker = Join-Path $TestDrive 'unanswered.txt'
+        $result = Invoke-TestRun -Script $waiting -Parameters @{ Lines = 2; Marker = $marker } -Probes (New-FakeProbes -Answered { $false })
+
+        $result.ExitCode | Should -Be 20
+        $result.Stall.Signal | Should -Be 'device-unanswered'
+        $lines = @($result.Shown -split '\r?\n')
+        $stalled = [array]::IndexOf($lines, "STALLED: device-unanswered on fake-serial; evidence: $($result.Run.Evidence)")
+        $stalled | Should -BeGreaterThan 0
+        # The STALLED line is the watchdog's first line after the run's own lines.
+        @($lines[0..($stalled - 1)] | Where-Object { $_ -like "Kestrel's watchdog*" }).Count | Should -Be 1
+        $lines[$stalled + 1] | Should -BeLike "Kestrel's watchdog: fake get-state * It stops the run*"
+    }
+
+    It 'stalls a run whose emulator is suspended' {
+        $probes = New-FakeProbes -Suspended { $true }
+        $result = Invoke-TestRun -Script $waiting -Parameters @{ Lines = 1 } -Serial 'emulator-5554' -Probes $probes
+
+        $result.ExitCode | Should -Be 20
+        $result.Stall.Signal | Should -Be 'emulator-suspended'
+        $result.Stall.Serial | Should -Be 'emulator-5554'
+        $result.Shown | Should -Match 'STALLED: emulator-suspended on emulator-5554; evidence: '
+    }
+
+    It 'stalls a run that made no progress at two checks in a row although its device answered' {
+        $result = Invoke-TestRun -Script $waiting -Parameters @{ Lines = 1 }
+
+        $result.ExitCode | Should -Be 20
+        $result.Stall.Signal | Should -Be 'run-silent'
+    }
+
+    It 'does not stall a silent run while a notice expects it to be quiet, or its device offline, or while its progress files change' {
+        foreach ($kind in 'Quiet', 'Offline', 'Progress') {
+            $folder = Join-Path $TestDrive "results-$kind"
+            New-Item -ItemType Directory -Path $folder | Out-Null
+            $probes = New-FakeProbes -Answered { $false }
+            $serial = @(if ($kind -eq 'Offline') { 'fake-serial' })
+
+            # The first check comes after the notice, which the run opens right after it started.
+            $result = Invoke-TestRun -Script $noticing -Parameters @{ Kind = $kind; Seconds = 8; Folder = $folder } -Serial $serial -Probes $probes -Timing (New-TestTiming -Interval 3)
+
+            $result.Stall | Should -BeNullOrEmpty -Because $kind
+            $result.ExitCode | Should -Be 0 -Because $kind
+            if ($kind -eq 'Offline') { $probes.Calls.Device | Should -BeLessOrEqual 1 -Because 'the notice comes right after the first line' }
+        }
+    }
+
+    It 'writes the evidence with the signal, the probes, adb devices and only the run log''s last 40 lines' {
+        $result = Invoke-TestRun -Script $waiting -Parameters @{ Lines = 100 } -Probes (New-FakeProbes -Answered { $false })
+
+        $evidence = [IO.File]::ReadAllText($result.Run.Evidence)
+        $evidence | Should -Match "signal: device-unanswered on fake-serial: fake get-state \d+: no answer"
+        $evidence | Should -Match ([regex]::Escape("run log: $($result.Run.Log), "))
+        $evidence | Should -Match 'fake-serial device'
+        $evidence | Should -Match 'probes at the check \(.*\):\n  fake-serial: fake get-state 1: no answer'
+        $evidence | Should -Match 'probes at the confirmation \(.*\):\n  fake-serial: fake get-state 2: no answer'
+        $evidence | Should -Match '\| line 061\n'
+        $evidence | Should -Match '\| line 100\n'
+        $evidence | Should -Not -Match 'line 060'
+        @([regex]::Matches($evidence, '(?m)^\| ')).Count | Should -BeLessOrEqual 80
+    }
+
+    It 'asks a run to stop by ending the process that it waits for, so that its finally block runs' {
+        $marker = Join-Path $TestDrive 'honoured.txt'
+        $result = Invoke-TestRun -Script $waiting -Parameters @{ Lines = 1; Marker = $marker } -Probes (New-FakeProbes -Answered { $false })
+
+        $result.ExitCode | Should -Be 20
+        Test-Path -LiteralPath $marker | Should -BeTrue
+        $result.Shown | Should -Match 'the finally block ran'
+        $result.Shown | Should -Match "The watchdog's stop: it ended PING\.EXE \(\d+\) at the end of the run's tree; the run ended by itself \d+ s after the stop began, with exit code 5, so its finally blocks ran"
+        [IO.File]::ReadAllText($result.Run.Evidence) | Should -Match "the run ended by itself"
+    }
+
+    It 'ends the whole tree of a run that does not stop, by its IDs, after the grace period' {
+        $marker = Join-Path $TestDrive 'ignored.txt'
+        $tree = [System.Collections.Generic.List[int]]::new()
+        $holder = [pscustomobject]@{ Run = $null }
+        # A closure finds no function of the test's scope, so it gets this one as a variable.
+        $readTree = ${function:Get-WatchRunTree}
+        $probes = New-FakeProbes -Answered { $false } -OnProbe { param($Number) if ($Number -eq 1) { foreach ($process in & $readTree $holder.Run) { $tree.Add([int]$process.ProcessId) } } }.GetNewClosure()
+        $shown = [Text.StringBuilder]::new()
+        $holder.Run = Start-WatchedRun -Script $looping -Parameters @{ Marker = $marker } -LogFolder (Join-Path $TestDrive 'run-logs')
+        $started = [DateTime]::UtcNow
+
+        $result = Watch-Run -Run $holder.Run -Serial 'fake-serial' -Timing (New-TestTiming -Grace 3) -Probes $probes -Echo { param($Text) $null = $shown.Append($Text) }.GetNewClosure()
+
+        $result.ExitCode | Should -Be 20
+        ([DateTime]::UtcNow - $started).TotalSeconds | Should -BeGreaterThan 3
+        $tree.Count | Should -BeGreaterOrEqual 2
+        foreach ($id in $tree) { Get-Process -Id $id -ErrorAction SilentlyContinue | Should -BeNullOrEmpty -Because "process $id was in the run's tree" }
+        Test-Path -LiteralPath $marker | Should -BeFalse
+        $shown.ToString() | Should -Match 'the run did not end within the grace period, so the watchdog ended its process tree \(.*cmd\.exe \(\d+\)\)'
+    }
+
+    It 'writes an alert with the evidence''s path and the stop into the folder that KESTREL_ALERT_DIR names' {
+        $alerts = Join-Path $TestDrive 'alerts'
+        $env:KESTREL_ALERT_DIR = $alerts
+
+        $result = Invoke-TestRun -Script $waiting -Parameters @{ Lines = 1 } -Probes (New-FakeProbes -Answered { $false })
+
+        $files = @(Get-ChildItem -LiteralPath $alerts -File)
+        $files.Count | Should -Be 1
+        $text = @([IO.File]::ReadAllLines($files[0].FullName))
+        $text[0] | Should -Be "STALLED: device-unanswered on fake-serial; evidence: $($result.Run.Evidence)"
+        $text | Should -Contain "run log: $($result.Run.Log)"
+        $text[-1] | Should -BeLike "The watchdog's stop: *the run ended by itself*"
+    }
+
+    It 'writes no alert without KESTREL_ALERT_DIR' {
+        Write-WatchAlert -Run ([pscustomobject]@{ Script = 'x.ps1'; Log = 'x.log'; Evidence = 'x.log.stall.txt'; Process = [pscustomobject]@{ Id = 1 } }) `
+            -Stall ([pscustomobject]@{ Signal = 'run-silent'; Serial = '' }) | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Get-WatchLeaves' {
+    It 'names the processes at the end of the tree below the run''s shell, without console hosts and emulators' {
+        $time = [DateTime]::new(2026, 12, 6, 12, 0, 0)
+        $tree = @(
+            [pscustomobject]@{ ProcessId = 1; ParentProcessId = 0; Name = 'cmd.exe'; CreationDate = $time }
+            [pscustomobject]@{ ProcessId = 2; ParentProcessId = 1; Name = 'pwsh.exe'; CreationDate = $time }
+            [pscustomobject]@{ ProcessId = 3; ParentProcessId = 2; Name = 'java.exe'; CreationDate = $time }
+            [pscustomobject]@{ ProcessId = 4; ParentProcessId = 3; Name = 'adb.exe'; CreationDate = $time }
+            [pscustomobject]@{ ProcessId = 5; ParentProcessId = 4; Name = 'conhost.exe'; CreationDate = $time }
+            [pscustomobject]@{ ProcessId = 6; ParentProcessId = 2; Name = 'emulator.exe'; CreationDate = $time }
+            [pscustomobject]@{ ProcessId = 7; ParentProcessId = 6; Name = 'qemu-system-x86_64.exe'; CreationDate = $time }
+        )
+        @(Get-WatchLeaves -Tree $tree -RootId 1 | ForEach-Object { $_.ProcessId }) | Should -Be @(4)
+        @(Get-WatchLeaves -Tree $tree[0..1] -RootId 1).Count | Should -Be 0
+    }
+}
+
+Describe 'The long device scripts' {
+    BeforeAll {
+        # The commands and scripts through which a script reaches a device.
+        $deviceCommands = 'Get-Adb', 'Assert-TestDevice', 'Invoke-TimedProcess', 'Start-EmulatorProcess', 'Restart-KestrelEmulator', 'Invoke-KestrelColdBoot'
+        $deviceScripts = 'hook', 'install', 'connected-test', 'eval', 'push-models', 'cold-boot', 'start-emulator', 'stop-emulator', 'listen-check', 'voice-test'
+        $entry = '^if \(-not \(Test-WatchedRun\)\) \{ exit \(Invoke-WatchedRun -Script \$PSCommandPath -Parameters \$PSBoundParameters -Serial (.+) -WatchIntervalMinutes \$WatchIntervalMinutes -ProofInterval:\$ProofInterval\) \}$'
+        $scripts = @(foreach ($file in Get-ChildItem "$PSScriptRoot\..\*.ps1") {
+                $tokens = $null
+                $errors = $null
+                $tree = [System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$tokens, [ref]$errors)
+                $commands = @($tree.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] }, $true) | ForEach-Object { $_.CommandElements[0].Extent.Text })
+                $usesDevice = @($commands | Where-Object { $_ -in $deviceCommands -or $_ -match "\\($($deviceScripts -join '|'))\.ps1""?$" }).Count -gt 0
+                [pscustomobject]@{ Name = $file.Name; Tree = $tree; UsesDevice = $usesDevice }
+            })
+        $long = @($scripts | Where-Object { $_.UsesDevice -and -not (Get-ShortDeviceScripts).ContainsKey($_.Name) })
+    }
+
+    It 'are found, and the short ones exist' {
+        $long.Count | Should -BeGreaterOrEqual 12
+        foreach ($name in 'connected-test.ps1', 'eval.ps1', 'voice-test.ps1', 'command-test.ps1', 'listen-check.ps1', 'a71-agent.ps1') { $long.Name | Should -Contain $name }
+        foreach ($name in (Get-ShortDeviceScripts).Keys) { Test-Path -LiteralPath "$PSScriptRoot\..\$name" | Should -BeTrue -Because $name }
+    }
+
+    It 'each start with the watchdog''s entry point, before any statement other than the libraries, $ErrorActionPreference and functions' {
+        foreach ($script in $long) {
+            $statements = @($script.Tree.EndBlock.Statements)
+            $at = -1
+            for ($index = 0; $index -lt $statements.Count; $index++) {
+                if ($statements[$index].Extent.Text -match $entry) { $at = $index; break }
+            }
+            $at | Should -BeGreaterOrEqual 0 -Because "$($script.Name) must start with the watchdog's entry point"
+            foreach ($before in $statements[0..$at] | Select-Object -SkipLast 1) {
+                $allowed = $before -is [System.Management.Automation.Language.FunctionDefinitionAst] -or
+                    $before.Extent.Text -match '^\$ErrorActionPreference = ''Stop''$' -or
+                    $before.Extent.Text -match '^\. "\$PSScriptRoot\\lib\\\w+\.ps1"$'
+                $allowed | Should -BeTrue -Because "$($script.Name) runs '$($before.Extent.Text)' before the watchdog's entry point"
+            }
+            @($script.Tree.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Invoke-WatchedRun' }, $true)).Count |
+                Should -Be 1 -Because $script.Name
+        }
+    }
+
+    It 'leave the watchdog''s rule to scripts\lib\Watchdog.ps1' {
+        foreach ($file in Get-ChildItem "$PSScriptRoot\..\*.ps1", "$PSScriptRoot\..\lib\*.ps1" | Where-Object { $_.Name -notin 'Watchdog.ps1', 'WatchedRun.ps1' }) {
+            [IO.File]::ReadAllText($file.FullName) | Should -Not -Match 'KESTREL_WATCH_LOG|KESTREL_ALERT_DIR|Get-NetTCPConnection|WaitReason|Read-WatchDevice|Watch-Run\b' -Because $file.Name
+        }
+    }
+}

@@ -49,15 +49,20 @@
 # Example: scripts\connected-test.ps1 -Serial emulator-5554 -RestoreOwnerStore 0123456789abcdef0123456789abcdef
 [CmdletBinding(DefaultParameterSetName = 'Tests')]
 param(
-    [Parameter(Mandatory = $true)][string]$Serial,
-    [Parameter(Mandatory = $true, ParameterSetName = 'Tests', ValueFromRemainingArguments = $true)][string[]]$Tasks,
-    [Parameter(Mandatory = $true, ParameterSetName = 'RestoreOwnerStore')][ValidatePattern('^[0-9a-f]{32}$')][string]$RestoreOwnerStore
+    [Parameter(Mandatory = $true, Position = 0)][string]$Serial,
+    [Parameter(Mandatory = $true, ParameterSetName = 'Tests', ValueFromRemainingArguments = $true, Position = 1)][string[]]$Tasks,
+    [Parameter(Mandatory = $true, ParameterSetName = 'RestoreOwnerStore')][ValidatePattern('^[0-9a-f]{32}$')][string]$RestoreOwnerStore,
+    [Nullable[int]]$WatchIntervalMinutes,
+    [switch]$ProofInterval
 )
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\lib\Kestrel.ps1"
 . "$PSScriptRoot\lib\Session.ps1"
 . "$PSScriptRoot\lib\Repository.ps1"
 . "$PSScriptRoot\lib\DeviceGuard.ps1"
+# The watchdog of long device runs (scripts\lib\Watchdog.ps1) runs this script's work in a child process and watches it,
+# also -RestoreOwnerStore.
+if (-not (Test-WatchedRun)) { exit (Invoke-WatchedRun -Script $PSCommandPath -Parameters $PSBoundParameters -Serial $Serial -WatchIntervalMinutes $WatchIntervalMinutes -ProofInterval:$ProofInterval) }
 
 if ($PSCmdlet.ParameterSetName -eq 'RestoreOwnerStore') {
     Use-KestrelToolchain
@@ -123,8 +128,18 @@ $refusal = $null
 try {
     # The Android Gradle plugin runs connected tests only on the devices listed in ANDROID_SERIAL.
     $env:ANDROID_SERIAL = $Serial
-    Invoke-RepositoryGradle $gradleArguments
-    $code = $LASTEXITCODE
+    # In a watched run (scripts\lib\Watchdog.ps1): Gradle prints nothing while the tests run, but the Android Gradle plugin
+    # writes each test's files into its module's build\outputs\androidTest-results when the test ends, which shows the
+    # tests' progress. A whole run of :app's tests takes about 25 minutes, the instant commands' longer.
+    $root = Get-RepositoryRoot
+    $progress = Open-WatchNotice -Reason 'the connected tests in Gradle' -Minutes 240 -ProgressPath @(
+        (Join-Path $root '*\build\outputs\androidTest-results'), (Join-Path $root '*\*\build\outputs\androidTest-results'))
+    try {
+        Invoke-RepositoryGradle $gradleArguments
+        $code = $LASTEXITCODE
+    } finally {
+        Close-WatchNotice $progress
+    }
     $testsEnded = $true
 } catch {
     $failed = $true

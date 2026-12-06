@@ -58,18 +58,22 @@
 # Example: scripts\a71-providers.ps1 -Serial R58N12345AB -EmulatorSerial emulator-5554 -LockHeld
 #Requires -Version 7.3
 param(
-    [string]$Serial,
-    [string]$EmulatorSerial = 'emulator-5554',
+    [Parameter(Position = 0)][string]$Serial,
+    [Parameter(Position = 1)][string]$EmulatorSerial = 'emulator-5554',
     [switch]$DryRun,
     [switch]$Unattended,
     [switch]$LockHeld,
-    [string[]]$Step
+    [Parameter(Position = 2)][string[]]$Step,
+    [Nullable[int]]$WatchIntervalMinutes,
+    [switch]$ProofInterval
 )
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\lib\Kestrel.ps1"
 . "$PSScriptRoot\lib\Session.ps1"
 . "$PSScriptRoot\lib\DeviceGuard.ps1"
 . "$PSScriptRoot\lib\Oracle.ps1"
+# The watchdog of long device runs (scripts\lib\Watchdog.ps1) runs this script's work in a child process and watches it.
+if (-not (Test-WatchedRun)) { exit (Invoke-WatchedRun -Script $PSCommandPath -Parameters $PSBoundParameters -Serial $(if ($DryRun) { $EmulatorSerial } else { @($Serial, $EmulatorSerial) }) -WatchIntervalMinutes $WatchIntervalMinutes -ProofInterval:$ProofInterval) }
 Use-KestrelToolchain
 
 $stepNames = @('install', 'a71-signin', 'emulator-live', 'a71-tests', 'a71-live', 'a71-restart', 'end')
@@ -162,7 +166,7 @@ function Request-OwnerItem([string]$Prompt, [string]$DryRunAnswer = 'skip') {
         return 'skip'
     }
     try { [console]::Beep(880, 300) } catch { Write-Verbose 'This console cannot beep.' }
-    $answer = "$(Read-Host $Prompt)".Trim().ToLowerInvariant()
+    $answer = "$(Read-OwnerAnswer $Prompt)".Trim().ToLowerInvariant()
     if ($answer -eq 'q') { throw 'The owner stopped the session.' }
     if ($answer -in 's', 'skip') { 'skip' } else { 'go' }
 }

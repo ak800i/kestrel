@@ -10,10 +10,14 @@
 # Example: scripts\spike-s1.ps1 -Serial emulator-5554
 #Requires -Version 7.3
 param(
-    [Parameter(Mandatory = $true)][string]$Serial
+    [Parameter(Mandatory = $true, Position = 0)][string]$Serial,
+    [Nullable[int]]$WatchIntervalMinutes,
+    [switch]$ProofInterval
 )
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\lib\Kestrel.ps1"
+# The watchdog of long device runs (scripts\lib\Watchdog.ps1) runs this script's work in a child process and watches it.
+if (-not (Test-WatchedRun)) { exit (Invoke-WatchedRun -Script $PSCommandPath -Parameters $PSBoundParameters -Serial $Serial -WatchIntervalMinutes $WatchIntervalMinutes -ProofInterval:$ProofInterval) }
 Use-KestrelToolchain
 Assert-TestDevice -Serial $Serial
 $adb = Get-Adb

@@ -11,13 +11,17 @@
 # Example: scripts\make-corpus.ps1 -Serial emulator-5554 -Voice kokoro -List checks
 #Requires -Version 7.3
 param(
-    [Parameter(Mandatory = $true)][string]$Serial,
-    [ValidateSet('piper', 'kokoro')][string]$Voice = 'piper',
-    [ValidateSet('commands', 'checks')][string]$List = 'commands'
+    [Parameter(Mandatory = $true, Position = 0)][string]$Serial,
+    [Parameter(Position = 1)][ValidateSet('piper', 'kokoro')][string]$Voice = 'piper',
+    [Parameter(Position = 2)][ValidateSet('commands', 'checks')][string]$List = 'commands',
+    [Nullable[int]]$WatchIntervalMinutes,
+    [switch]$ProofInterval
 )
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\lib\Kestrel.ps1"
 . "$PSScriptRoot\lib\Corpus.ps1"
+# The watchdog of long device runs (scripts\lib\Watchdog.ps1) runs this script's work in a child process and watches it.
+if (-not (Test-WatchedRun)) { exit (Invoke-WatchedRun -Script $PSCommandPath -Parameters $PSBoundParameters -Serial $Serial -WatchIntervalMinutes $WatchIntervalMinutes -ProofInterval:$ProofInterval) }
 Use-KestrelToolchain
 Assert-TestDevice -Serial $Serial
 $rows = @(Read-Corpus -Path (Join-Path $PSScriptRoot "..\corpus\$List.txt"))
@@ -31,7 +35,10 @@ function Invoke-Hook([string]$Command, [hashtable]$With = @{}) {
 }
 
 try {
+    $done = 0
     foreach ($row in $rows) {
+        Write-RunProgress "$done of $($rows.Count) clips made"
+        $done++
         # A generated clip's name starts with gen-, so that the evaluation hook may show what Kestrel heard in it.
         Invoke-Hook voice-synth @{ Text = $row.Text; File = "gen-$($row.Id)"; Voice = $Voice } | Out-Null
         Invoke-AdbCopy -Serial $Serial -Direction pull -From "$remote/gen-$($row.Id).wav" -To (Join-Path $folder "$($row.Id).wav")

@@ -18,12 +18,16 @@
 # Example: scripts\upgrade-test.ps1 -From release-check\kestrel-1.0.0.apk -To release-check\kestrel-1.1.0-rc.1.apk
 #Requires -Version 7.3
 param(
-    [Parameter(Mandatory = $true)][string]$From,
-    [Parameter(Mandatory = $true)][string]$To
+    [Parameter(Mandatory = $true, Position = 0)][string]$From,
+    [Parameter(Mandatory = $true, Position = 1)][string]$To,
+    [Nullable[int]]$WatchIntervalMinutes,
+    [switch]$ProofInterval
 )
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\lib\Kestrel.ps1"
 . "$PSScriptRoot\lib\UpgradeTest.ps1"
+# The watchdog of long device runs (scripts\lib\Watchdog.ps1) runs this script's work in a child process and watches it.
+if (-not (Test-WatchedRun)) { exit (Invoke-WatchedRun -Script $PSCommandPath -Parameters $PSBoundParameters -Serial @() -WatchIntervalMinutes $WatchIntervalMinutes -ProofInterval:$ProofInterval) }
 Use-KestrelToolchain
 # The emulator's port, so that the AVD's serial is emulator-5580, and the port of the stub model server on this
 # computer, which the AVD reaches at 127.0.0.1 through adb reverse.

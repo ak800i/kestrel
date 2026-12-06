@@ -74,12 +74,20 @@
 # Example: scripts\a71-commands.ps1 -Serial R58N12345AB
 #Requires -Version 7.3
 param(
-    [Parameter(Mandatory = $true)][string]$Serial,
+    [Parameter(Mandatory = $true, Position = 0)][string]$Serial,
     [switch]$DryRun,
     [switch]$Unattended,
-    [string[]]$Step
+    [Parameter(Position = 1)][string[]]$Step,
+    [Nullable[int]]$WatchIntervalMinutes,
+    [switch]$ProofInterval
 )
 $ErrorActionPreference = 'Stop'
+. "$PSScriptRoot\lib\Kestrel.ps1"
+. "$PSScriptRoot\lib\Corpus.ps1"
+. "$PSScriptRoot\lib\Session.ps1"
+. "$PSScriptRoot\lib\Speaker.ps1"
+. "$PSScriptRoot\lib\Oracle.ps1"
+. "$PSScriptRoot\lib\AutoCheck.ps1"
 
 # The steps that -Step names, split at commas, as pwsh -File passes '-Step text,calls' as one text. Throws for a name that
 # is no step.
@@ -212,18 +220,14 @@ function Format-AirTotals([string]$Voice, $Totals) {
     "not matched or wrong: $missed"
 }
 
+# The watchdog of long device runs (scripts\lib\Watchdog.ps1) runs this script's work in a child process and watches it.
+if (-not (Test-WatchedRun)) { exit (Invoke-WatchedRun -Script $PSCommandPath -Parameters $PSBoundParameters -Serial $Serial -WatchIntervalMinutes $WatchIntervalMinutes -ProofInterval:$ProofInterval) }
 $stepNames = @('install', 'owner', 'screen', 'swipes', 'notifications', 'global', 'profiles', 'radios', 'sound', 'text', 'calls',
     'timing', 'air', 'corpus')
 $Step = Get-SessionSteps -Step $Step -Names $stepNames
 # Before any command reaches a device: a dry run answers for the owner, so it must never reach a phone.
 if ($DryRun -and $Serial -notlike 'emulator-*') { throw 'A dry run runs only on the emulator kestrel-api37.' }
 
-. "$PSScriptRoot\lib\Kestrel.ps1"
-. "$PSScriptRoot\lib\Corpus.ps1"
-. "$PSScriptRoot\lib\Session.ps1"
-. "$PSScriptRoot\lib\Speaker.ps1"
-. "$PSScriptRoot\lib\Oracle.ps1"
-. "$PSScriptRoot\lib\AutoCheck.ps1"
 Use-KestrelToolchain
 
 $owner = Join-Path $PSScriptRoot '..\corpus\owner'
@@ -296,7 +300,7 @@ function Request-OwnerItem([string]$Prompt, [string]$DryRunAnswer = 'go') {
         return 'skip'
     }
     Invoke-Beep
-    $answer = "$(Read-Host $Prompt)".Trim().ToLowerInvariant()
+    $answer = "$(Read-OwnerAnswer $Prompt)".Trim().ToLowerInvariant()
     if ($answer -eq 'q') { throw 'The owner stopped the session.' }
     if ($answer -in 's', 'skip') { 'skip' } else { 'go' }
 }
@@ -1555,6 +1559,7 @@ function Invoke-TimingStep {
         $withLabels = [System.Collections.Generic.List[double]]::new()
         $without = [System.Collections.Generic.List[double]]::new()
         foreach ($row in $rows) {
+            Write-RunProgress "timing: $($withLabels.Count) of $($rows.Count) command clips transcribed"
             Invoke-AdbCopy -Serial $Serial -Direction push -From (Join-Path $folder "$($row.Id).wav") -To "$remote/gen-timing.wav"
             $options = @{ File = 'gen-timing'; Expected = $row.Text; Kind = 'skip'; Group = $row.Group; ScreenLabels = $true }
             $withLabels.Add([double](ConvertFrom-HookAnswer (Invoke-Hook voice-eval $options)).millis)
@@ -1688,7 +1693,10 @@ function Measure-DirectLines([string]$Voice, [object[]]$Rows) {
     Stop-Kestrel
     try {
         Initialize-EvalRecognizer
+        $done = 0
         foreach ($row in $Rows) {
+            Write-RunProgress "corpus: ${Voice}, $done of $($Rows.Count) lines fed in directly"
+            $done++
             Invoke-AdbCopy -Serial $Serial -Direction push -From (Join-Path $generated "$Voice\$($row.Id).wav") -To "$remote/gen-direct.wav"
             $options = @{ File = 'gen-direct'; Expected = $row.Text; Kind = 'skip' } + (Get-CorpusLineOptions -Row $row -Scenes $corpusScenes -Contacts $corpusContacts)
             $answer = ConvertFrom-HookAnswer (Invoke-Hook voice-eval $options)
@@ -1712,7 +1720,10 @@ function Measure-RecordedLines([string]$Voice, [object[]]$Rows) {
     Stop-Kestrel
     try {
         Initialize-EvalRecognizer
+        $done = 0
         foreach ($row in $Rows) {
+            Write-RunProgress "corpus: ${Voice}, $done of $($Rows.Count) lines recorded through the air"
+            $done++
             $clip = Get-PassClip -Id $row.Id -Say $row.Text
             # 16 kHz, 16-bit mono after a header of 44 bytes, and 1.5 s more for this computer's output delay.
             $seconds = [int][math]::Min(15, [math]::Ceiling(((Get-Item -LiteralPath $clip.Path).Length - 44) / 32000 + 1.5))
@@ -1765,7 +1776,10 @@ function Invoke-CorpusStep {
             Start-Kestrel
             $totals = New-AirTotals
             $air = New-CommandTotals
+            $done = 0
             foreach ($row in $lines) {
+                Write-RunProgress "corpus: ${voice}, $done of $($lines.Count) lines through the air"
+                $done++
                 $tag = New-CheckTag
                 $options = @{ Text = $row.Text; Tag = $tag; Seconds = 15; NoRun = $true } + (Get-CorpusLineOptions -Row $row -Scenes $corpusScenes -Contacts $corpusContacts)
                 Invoke-Hook voice-expect $options | Out-Null

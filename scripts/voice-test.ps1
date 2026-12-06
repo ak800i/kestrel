@@ -32,7 +32,7 @@
 # with its 6 CPUs and -gpu swiftshader, to cold-boot it when it has degraded, or to wait for the job that runs there
 # when it stays busy.
 # Example: scripts\voice-test.ps1 -Serial emulator-5554
-param([Parameter(Mandatory = $true)][string]$Serial)
+param([Parameter(Mandatory = $true, Position = 0)][string]$Serial, [Nullable[int]]$WatchIntervalMinutes, [switch]$ProofInterval)
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\lib\Kestrel.ps1"
 . "$PSScriptRoot\lib\DeviceGuard.ps1"
@@ -51,6 +51,8 @@ function Invoke-DeviceRestore([string]$What, [string]$Command) {
     }
 }
 
+# The watchdog of long device runs (scripts\lib\Watchdog.ps1) runs this script's work in a child process and watches it.
+if (-not (Test-WatchedRun)) { exit (Invoke-WatchedRun -Script $PSCommandPath -Parameters $PSBoundParameters -Serial $Serial -WatchIntervalMinutes $WatchIntervalMinutes -ProofInterval:$ProofInterval) }
 $code = 1
 $ended = $false
 $failed = $false

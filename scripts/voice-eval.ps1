@@ -19,16 +19,20 @@
 # Example: scripts\voice-eval.ps1 -Serial emulator-5554 -Corpus generated -Voice piper -Show
 #Requires -Version 7.3
 param(
-    [Parameter(Mandatory = $true)][string]$Serial,
-    [Parameter(Mandatory = $true)][ValidateSet('generated', 'owner')][string]$Corpus,
-    [ValidateSet('piper', 'kokoro')][string]$Voice = 'piper',
+    [Parameter(Mandatory = $true, Position = 0)][string]$Serial,
+    [Parameter(Mandatory = $true, Position = 1)][ValidateSet('generated', 'owner')][string]$Corpus,
+    [Parameter(Position = 2)][ValidateSet('piper', 'kokoro')][string]$Voice = 'piper',
     [switch]$Show,
     [switch]$NoBoost,
-    [switch]$NoLabels
+    [switch]$NoLabels,
+    [Nullable[int]]$WatchIntervalMinutes,
+    [switch]$ProofInterval
 )
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\lib\Kestrel.ps1"
 . "$PSScriptRoot\lib\Corpus.ps1"
+# The watchdog of long device runs (scripts\lib\Watchdog.ps1) runs this script's work in a child process and watches it.
+if (-not (Test-WatchedRun)) { exit (Invoke-WatchedRun -Script $PSCommandPath -Parameters $PSBoundParameters -Serial $Serial -WatchIntervalMinutes $WatchIntervalMinutes -ProofInterval:$ProofInterval) }
 if ($Show -and $Corpus -eq 'owner') { throw 'The owner''s recordings are private, so -Show works only with -Corpus generated.' }
 Use-KestrelToolchain
 Assert-TestDevice -Serial $Serial
@@ -68,7 +72,10 @@ try {
     }
     if ($state -notmatch '^ready words=(\d+) kept=(\d+)$') { throw "Kestrel's recogniser for the evaluation did not load: $state" }
     Write-Host "Boost words of Kestrel's voice session: $($Matches[1]), of which the recogniser keeps $($Matches[2])$(if ($NoBoost) { '; this run does not use them' })."
+    $done = 0
     foreach ($row in $rows) {
+        Write-RunProgress "$done of $($rows.Count) clips measured"
+        $done++
         Invoke-AdbCopy -Serial $Serial -Direction push -From (Join-Path $folder "$($row.Id).wav") -To "$remote/$clip.wav"
         $kind = if ($row.Expected -eq '-') { 'skip' } else { $row.Expected }
         $options = @{

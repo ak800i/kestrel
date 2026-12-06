@@ -23,9 +23,11 @@
 # Example: scripts\command-test.ps1 -Serial emulator-5554
 #          scripts\command-test.ps1 -Serial emulator-5554 -Class TouchCommandsTest,GestureCommandsTest#swipeUpOnANumber
 param(
-    [Parameter(Mandatory = $true)][string]$Serial,
+    [Parameter(Mandatory = $true, Position = 0)][string]$Serial,
     # Test classes of dev.kestrel.app.commands by their simple names, each with an optional '#method'.
-    [string[]]$Class = @()
+    [Parameter(Position = 1)][string[]]$Class = @(),
+    [Nullable[int]]$WatchIntervalMinutes,
+    [switch]$ProofInterval
 )
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\lib\Kestrel.ps1"
@@ -62,6 +64,8 @@ function Read-DeviceValue([string]$Command) {
     ((Invoke-SettingsCommand -Serial $Serial -Command $Command) -join "`n").Trim()
 }
 
+# The watchdog of long device runs (scripts\lib\Watchdog.ps1) runs this script's work in a child process and watches it.
+if (-not (Test-WatchedRun)) { exit (Invoke-WatchedRun -Script $PSCommandPath -Parameters $PSBoundParameters -Serial $Serial -WatchIntervalMinutes $WatchIntervalMinutes -ProofInterval:$ProofInterval) }
 $code = 1
 $ended = $false
 $failed = $false

@@ -82,10 +82,12 @@
 # Example: scripts\a71-session.ps1 -Serial R58N12345AB
 #Requires -Version 7.3
 param(
-    [Parameter(Mandatory = $true)][string]$Serial,
+    [Parameter(Mandatory = $true, Position = 0)][string]$Serial,
     [switch]$DryRun,
     [switch]$Unattended,
-    [string[]]$Step
+    [Parameter(Position = 1)][string[]]$Step,
+    [Nullable[int]]$WatchIntervalMinutes,
+    [switch]$ProofInterval
 )
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\lib\Kestrel.ps1"
@@ -93,6 +95,8 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\lib\Session.ps1"
 . "$PSScriptRoot\lib\Speaker.ps1"
 . "$PSScriptRoot\lib\Oracle.ps1"
+# The watchdog of long device runs (scripts\lib\Watchdog.ps1) runs this script's work in a child process and watches it.
+if (-not (Test-WatchedRun)) { exit (Invoke-WatchedRun -Script $PSCommandPath -Parameters $PSBoundParameters -Serial $Serial -WatchIntervalMinutes $WatchIntervalMinutes -ProofInterval:$ProofInterval) }
 Use-KestrelToolchain
 
 $stepNames = @('install', 'earbuds', 'voice-tests', 'failures', 'listen-check', 'battery-rules', 'activation', 'assistant',
@@ -143,7 +147,7 @@ function Request-OwnerItem([string]$Prompt, [string]$DryRunAnswer = 'go') {
         return 'skip'
     }
     Invoke-Beep
-    $answer = "$(Read-Host $Prompt)".Trim().ToLowerInvariant()
+    $answer = "$(Read-OwnerAnswer $Prompt)".Trim().ToLowerInvariant()
     if ($answer -eq 'q') { throw 'The owner stopped the session.' }
     if ($answer -in 's', 'skip') { 'skip' } else { 'go' }
 }
@@ -1628,6 +1632,7 @@ function Measure-Battery([string]$Name, [double]$Minutes, [string]$Uid, [scriptb
             }
             # Each poll runs in Kestrel's process, so the script polls only every 30 s.
             Start-Sleep -Seconds ([math]::Min(30, [math]::Max(1, ($Minutes - $watch.Elapsed.TotalMinutes) * 60)))
+            Write-RunProgress "battery: $Name, $([math]::Floor($watch.Elapsed.TotalMinutes)) of $Minutes minutes measured"
             $state = Get-VoiceState
             if ($state -and $state.Contains('command')) { $lastCommand = [long]$state['command'] }
             # The room's talk could hold a call command; the A71 has no SIM card, but the measure stops and ends any call.

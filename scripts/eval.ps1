@@ -1,4 +1,5 @@
-# Runs :tools:eval, the agent's task suite on the PC (design spec, section 16.5), with this script's own arguments, and
+# Runs :tools:eval, the agent's task suite on the PC (design spec, section 16.5), with this script's own arguments (but
+# -WatchIntervalMinutes and -ProofInterval, which are its watchdog's: scripts\lib\Watchdog.ps1), and
 # ends with the tool's exit code: 0 when every run passed or was skipped with a reason, 1 when a run failed, 2 for a
 # refusal before any run (a device, the live gate, a missing configuration, or a build of the tool that failed), 3
 # when the owner's open conversation with Kestrel stopped the runs (owner-busy), and three of this script's own, for which
@@ -17,6 +18,13 @@
 # (scripts\eval.ps1 without arguments prints them). In PowerShell, quote a list, as in --tasks
 # 'stand-in-hotspot,stand-in-read', because PowerShell would pass a,b on as two arguments.
 # Example: scripts\eval.ps1 run --device emulator-5554 --task stand-in-hotspot --dry-run
+[CmdletBinding(PositionalBinding = $false)]
+param(
+    [Nullable[int]]$WatchIntervalMinutes,
+    [switch]$ProofInterval,
+    # The arguments of :tools:eval, as they are.
+    [Parameter(ValueFromRemainingArguments = $true)][string[]]$EvalArguments
+)
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\lib\Kestrel.ps1"
 . "$PSScriptRoot\lib\Session.ps1"
@@ -147,5 +155,7 @@ function Invoke-EvalScript([string]$Root, [string[]]$Arguments) {
     Invoke-Java (Join-Path $env:JAVA_HOME 'bin\java.exe') (@('-classpath', $library, 'dev.kestrel.eval.MainKt') + $Arguments) $Root
 }
 
+# The watchdog of long device runs (scripts\lib\Watchdog.ps1) runs this script's work in a child process and watches it.
+if (-not (Test-WatchedRun)) { exit (Invoke-WatchedRun -Script $PSCommandPath -Parameters $PSBoundParameters -Serial (Get-EvalDevice @($EvalArguments)) -WatchIntervalMinutes $WatchIntervalMinutes -ProofInterval:$ProofInterval) }
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
-exit (Invoke-EvalScript $root $args)
+exit (Invoke-EvalScript $root @($EvalArguments))
