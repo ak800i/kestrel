@@ -10,6 +10,7 @@ import dev.kestrel.agent.port.TaskLog
 import dev.kestrel.agent.testing.FakeLog
 import dev.kestrel.agent.testing.ScriptedModel
 import dev.kestrel.agent.tools.Tools
+import dev.kestrel.app.agent.MemorySettings
 import dev.kestrel.app.conversation.ComposerHandoff
 import dev.kestrel.app.customization.folder.CustomizationsFolder
 import dev.kestrel.app.customization.screen.CustomizationNote
@@ -102,10 +103,10 @@ class SkillDraftingTest {
             report = { _, error -> failures += error },
             io = io,
         )
-        val screen = CustomizationsModel(store, desk, drafting, shares, log, CustomizationsFolder.NONE, ComposerHandoff())
+        val screen = CustomizationsModel(store, desk, drafting, LearningSwitch(MemorySettings.store()), shares, log, CustomizationsFolder.NONE, ComposerHandoff())
         val offer = desk.offerSkill("fixtures.open.button", recording, "c-1")!!
 
-        screen.draftSkill(offer.id)
+        screen.learning.draft(offer.id)
 
         assertEquals(listOf<ModelChoice>(pinned), chosen)
         assertEquals("skill-draft-${offer.id}", model.requests.single().meta.taskId)
@@ -120,7 +121,7 @@ class SkillDraftingTest {
         model = ScriptedModel(listOf(buildJsonObject { put("error", "ServerError") }))
         val second = desk.offerSkill("fixtures.close.button", recording.copy(signature = "fixtures.close.button"), "gone")!!
 
-        screen.draftSkill(second.id)
+        screen.learning.draft(second.id)
 
         assertEquals(ModelChoice.Auto, chosen.last())
         assertEquals(ConversationTexts.SKILL_NOT_DRAFTED, screen.state.value.message)

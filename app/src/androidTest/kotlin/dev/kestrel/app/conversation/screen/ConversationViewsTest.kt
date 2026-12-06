@@ -31,12 +31,16 @@ import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextInput
 import dev.kestrel.agent.goal.ItemState
 import dev.kestrel.agent.guidance.GuidanceReference
+import dev.kestrel.agent.guidance.MemoryTexts
+import dev.kestrel.agent.guidance.SuggestionRef
 import dev.kestrel.agent.port.ModelChoice
 import dev.kestrel.app.R
 import dev.kestrel.app.agent.PickerModel
 import dev.kestrel.app.agent.PickerProfile
 import dev.kestrel.app.conversation.CardChoice
 import dev.kestrel.app.conversation.OwnerCard
+import dev.kestrel.app.customization.screen.CustomizationTexts
+import dev.kestrel.app.customization.screen.OfferDraft
 import dev.kestrel.app.goal.GoalTexts
 import dev.kestrel.conversation.ConversationTexts
 import dev.kestrel.conversation.channel.QuestionKind
@@ -44,6 +48,7 @@ import dev.kestrel.conversation.engine.ConversationView
 import dev.kestrel.conversation.model.GoalPhase
 import dev.kestrel.conversation.model.InputChannel
 import dev.kestrel.screen.overlay.CARD_ARMING_MILLIS
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -409,5 +414,47 @@ class ConversationViewsTest {
         compose.onNodeWithText(text(R.string.customizations_title)).performClick()
 
         assertEquals(listOf("customizations"), done)
+    }
+
+    // Spec 22.8.1 (plan 8H, Task 9, behaviour 12): the turn's Suggestions card asks a memory entry's question with Accept,
+    // Edit and Reject, and a skill offer's fixed question with "Draft it" and Reject; after "Draft it", the card says that
+    // the draft waits on the Review tab, which a tap opens.
+    @Test
+    fun theSuggestionsCardAsksEachKindsQuestionAndADraftWaitsOnTheReviewTab() {
+        val memory = SuggestionRef.Memory("m-1", "memory/owner.md", "- mom → contact Mama")
+        val offer = SuggestionRef.SkillOffer("s-1")
+        val waiting = MutableStateFlow<List<SuggestionRef>?>(listOf(memory, offer))
+        val drafts = MutableStateFlow<Map<String, OfferDraft>>(emptyMap())
+        val suggestions = TranscriptSuggestions(
+            waiting, drafts, read = {},
+            accept = { id -> done += "accept $id" },
+            edit = { id -> done += "edit $id" },
+            reject = { id -> done += "reject $id" },
+            draft = { id ->
+                done += "draft $id"
+                drafts.value = mapOf(id to OfferDraft.WAITS)
+                waiting.value = listOf(memory)
+            },
+            openReview = { done += "review" },
+        )
+        val actions = TranscriptActions({}, {}, {}, {}, {}, { _, _ -> null }, {}, { 0L }, {}, suggestions)
+        compose.setContent {
+            MaterialTheme {
+                TranscriptList(listOf(TranscriptItem.Suggestions("suggestions/1", listOf("m-1", "s-1"))), atConversationEnd = true, zone, actions, { }, Modifier.fillMaxSize())
+            }
+        }
+
+        compose.onNodeWithText(MemoryTexts.suggestion(memory)).assertIsDisplayed()
+        compose.onNodeWithText(MemoryTexts.suggestion(offer)).assertIsDisplayed()
+        compose.onAllNodesWithText(CustomizationTexts.ACCEPT).assertCountEquals(1)
+        compose.onAllNodesWithText(CustomizationTexts.EDIT).assertCountEquals(1)
+        compose.onAllNodesWithText(CustomizationTexts.REJECT).assertCountEquals(2)
+        compose.onNodeWithText(CustomizationTexts.ACCEPT).performClick()
+        compose.onNodeWithText(CustomizationTexts.EDIT).performClick()
+        compose.onNodeWithText(CustomizationTexts.DRAFT_IT).performClick()
+
+        compose.onNodeWithText(CustomizationTexts.DRAFT_WAITS).performClick()
+        compose.onAllNodesWithText(MemoryTexts.suggestion(offer)).assertCountEquals(0)
+        assertEquals(listOf("accept m-1", "edit m-1", "draft s-1", "review"), done)
     }
 }

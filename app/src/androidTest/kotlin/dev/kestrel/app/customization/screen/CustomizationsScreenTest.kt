@@ -22,16 +22,27 @@ import androidx.room.Room
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.kestrel.agent.guidance.CustomizationContext
 import dev.kestrel.agent.guidance.MemoryEntry
+import dev.kestrel.agent.guidance.MemoryTexts
 import dev.kestrel.agent.guidance.RouteDraft
+import dev.kestrel.agent.memory.MemoryDraft
+import dev.kestrel.agent.memory.Recording
 import dev.kestrel.agent.memory.Routine
+import dev.kestrel.agent.memory.RoutineMaker
 import dev.kestrel.agent.memory.RoutineStep
 import dev.kestrel.agent.memory.Slot
 import dev.kestrel.agent.memory.SlotType
+import dev.kestrel.agent.observe.Quoting
+import dev.kestrel.agent.testing.FakeLog
+import dev.kestrel.agent.testing.ScriptedModel
+import dev.kestrel.agent.tools.Tools
 import dev.kestrel.app.R
+import dev.kestrel.app.SettingKeys
 import dev.kestrel.app.conversation.ComposerHandoff
+import dev.kestrel.app.customization.LearningSwitch
 import dev.kestrel.app.customization.LegacyKeys
 import dev.kestrel.app.customization.RoomCustomizationRows
 import dev.kestrel.app.customization.SkillDrafter
+import dev.kestrel.app.customization.SkillDrafting
 import dev.kestrel.app.customization.folder.CustomizationsFolder
 import dev.kestrel.app.customization.transfer.ShareCache
 import dev.kestrel.customization.conversion.LegacyFact
@@ -39,14 +50,21 @@ import dev.kestrel.customization.conversion.LegacyRouteNote
 import dev.kestrel.customization.conversion.MemoryConversion
 import dev.kestrel.customization.format.RoutineFormat
 import dev.kestrel.customization.format.RoutineText
+import dev.kestrel.customization.guidance.StoreGuidance
+import dev.kestrel.customization.learning.LearningOperations
+import dev.kestrel.customization.learning.LearningScope
 import dev.kestrel.customization.routes.SuggestionDesk
 import dev.kestrel.customization.store.ChangeResult
 import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.customization.store.ItemKind
+import dev.kestrel.customization.store.ItemLines
 import dev.kestrel.customization.store.LineOrigin
 import dev.kestrel.customization.store.OwnEdit
 import dev.kestrel.customization.store.Privacy
 import dev.kestrel.customization.store.StagedFile
+import dev.kestrel.customization.store.UsageIds
+import dev.kestrel.customization.store.UsageRow
+import dev.kestrel.customization.store.UseRows
 import dev.kestrel.privacy.PrivacyStore
 import dev.kestrel.privacy.crypto.AesGcmFieldCipher
 import dev.kestrel.privacy.crypto.KeystoreErasableKey
@@ -57,6 +75,7 @@ import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.jsonObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -124,7 +143,7 @@ class CustomizationsScreenTest {
     )
 
     // The screen with the model that the activity's view model builds, over this test's store: its desk, no folder.
-    private fun model() = CustomizationsModel(store, SuggestionDesk(store), SkillDrafter { null }, ShareCache(shareFolder, System::currentTimeMillis, scope), log, CustomizationsFolder.NONE, ComposerHandoff())
+    private fun model() = CustomizationsModel(store, SuggestionDesk(store), SkillDrafter { null }, LearningSwitch(settings), ShareCache(shareFolder, System::currentTimeMillis, scope), log, CustomizationsFolder.NONE, ComposerHandoff())
 
     private fun show(model: CustomizationsModel, registry: SaveableStateRegistry? = null) {
         runBlocking { model.refresh() }
@@ -146,7 +165,7 @@ class CustomizationsScreenTest {
     fun anApprovalOfAFileWhoseBaseChangedWhileItWasShownChangesNothing() {
         val first = runBlocking { store.save(OwnEdit(null, TRAVEL, A, base = null)) } as ChangeResult.Done
         runBlocking { store.stage("b.zip", listOf(StagedFile(TRAVEL, B.encodeToByteArray()))) }
-        val model = CustomizationsModel(store, SuggestionDesk(store), SkillDrafter { null }, ShareCache(shareFolder, System::currentTimeMillis, scope), log, CustomizationsFolder.NONE, ComposerHandoff())
+        val model = CustomizationsModel(store, SuggestionDesk(store), SkillDrafter { null }, LearningSwitch(settings), ShareCache(shareFolder, System::currentTimeMillis, scope), log, CustomizationsFolder.NONE, ComposerHandoff())
         runBlocking { model.refresh() }
         compose.setContent {
             MaterialTheme {
@@ -187,7 +206,7 @@ class CustomizationsScreenTest {
     fun aFileShowsRenderedAndAsSourceAndACandidateRendered() {
         val saved = runBlocking { store.save(OwnEdit(null, TRAVEL, TRIPS, base = null)) } as ChangeResult.Done
         runBlocking { store.stage("c.zip", listOf(StagedFile(PACKING, PACKING_TEXT.encodeToByteArray()))) }
-        val model = CustomizationsModel(store, SuggestionDesk(store), SkillDrafter { null }, ShareCache(shareFolder, System::currentTimeMillis, scope), log, CustomizationsFolder.NONE, ComposerHandoff())
+        val model = CustomizationsModel(store, SuggestionDesk(store), SkillDrafter { null }, LearningSwitch(settings), ShareCache(shareFolder, System::currentTimeMillis, scope), log, CustomizationsFolder.NONE, ComposerHandoff())
         runBlocking { model.openReference(TRAVEL, saved.revision) }
         compose.setContent {
             MaterialTheme {
@@ -214,7 +233,7 @@ class CustomizationsScreenTest {
     fun withTheFontAtTwiceItsSizeTheListAndApproveAreReachable() {
         runBlocking { store.save(OwnEdit(null, TRAVEL, A, base = null)) }
         runBlocking { store.stage("b.zip", listOf(StagedFile(TRAVEL, B.encodeToByteArray()))) }
-        val model = CustomizationsModel(store, SuggestionDesk(store), SkillDrafter { null }, ShareCache(shareFolder, System::currentTimeMillis, scope), log, CustomizationsFolder.NONE, ComposerHandoff())
+        val model = CustomizationsModel(store, SuggestionDesk(store), SkillDrafter { null }, LearningSwitch(settings), ShareCache(shareFolder, System::currentTimeMillis, scope), log, CustomizationsFolder.NONE, ComposerHandoff())
         runBlocking { model.refresh() }
         compose.setContent {
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = 2f)) {
@@ -380,7 +399,164 @@ class CustomizationsScreenTest {
         assertEquals(emptyList<String>(), failures)
     }
 
+    // The learning loop's stored rows in their stored shapes (plan 8H, Task 9), as its recording leaves them in this test's
+    // store: an entry's usage with [failed] failed runs, a routine turned off at [step], and a removed line.
+    private fun entryFailed(item: String, line: String, failed: Int) =
+        usage("usage-entry", """{"item":"$item","line":"${UseRows.lineFingerprint(line)}","provenance":"learned","proposals":0,"strikes":$failed}""")
+
+    private fun routineOff(item: String, step: Int) =
+        usage("usage-routine", """{"of":"$item","provenance":"owner","replays":{"failedInRow":2,"off":{"step":$step,"at":${System.currentTimeMillis()}}}}""")
+
+    private fun removedLine(item: String, line: String) = usage(
+        UsageIds.REMOVALS,
+        """{"removals":[{"id":"r1","kind":"entry","item":"$item","path":"$OWNER_MD","line":"$line","files":null,"ignored":null,"removed":${System.currentTimeMillis()}}],"dueFolders":[]}""",
+    )
+
+    private fun usage(id: String, payload: String) = runBlocking { rows.write { it.putUsage(UsageRow(id, payload.encodeToByteArray())) } }
+
+    private fun saved(path: String, text: String) = runBlocking { store.save(OwnEdit(null, path, text, base = null)) as ChangeResult.Done }
+
+    private fun openReview(waiting: Int = 0) = compose.onNodeWithText(text(R.string.customizations_review, waiting)).performClick()
+
+    // Behaviour 6 (spec 22.8.2): an entry used in three tasks that failed since it last helped is listed as "May be out of
+    // date"; Keep takes it off the list.
+    @Test
+    fun anEntryWithThreeFailedRunsIsListedAsOutOfDateAndKeepTakesItOff() {
+        val memory = saved(OWNER_MD, "- bike = shed\n")
+        entryFailed(memory.item, ItemLines.of(OWNER_MD, "- bike = shed\n".encodeToByteArray()).entries.single(), failed = 3)
+        show(model())
+        openReview()
+
+        compose.onNodeWithText(CustomizationTexts.outOfDate(3)).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(CustomizationTexts.KEEP).performScrollTo().performClick()
+
+        compose.waitUntil(5_000) { !shows(CustomizationTexts.outOfDate(3)) }
+        assertTrue(runBlocking { LearningOperations(store).view() }.outOfDate.isEmpty())
+        assertEquals(emptyList<String>(), failures)
+    }
+
+    // Behaviour 7 (spec 22.8.2): a routine that its replays turned off is listed with its sentence; "Turn on again" takes it
+    // off the list, and the routine matches again.
+    @Test
+    fun aStoppedRoutineIsListedAndTurnOnAgainMakesItMatchAgain() {
+        val routine = saved("skills/viber-late/routine.json", RoutineFormat.write(VIBER).decodeToString())
+        routineOff(routine.item, step = 4)
+        assertTrue(runBlocking { StoreGuidance(store, store.pin(), LearningScope.FULL).routines() }.isEmpty())
+        show(model())
+        openReview()
+
+        compose.onNodeWithText(CustomizationTexts.stopped("Viber late", 4)).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(CustomizationTexts.TURN_ON).performScrollTo().performClick()
+
+        compose.waitUntil(5_000) { !shows(CustomizationTexts.stopped("Viber late", 4)) }
+        assertEquals(1, runBlocking { StoreGuidance(store, store.pin(), LearningScope.FULL).routines() }.size)
+        assertEquals(emptyList<String>(), failures)
+    }
+
+    // Behaviour 8 (spec 22.8.2): the learning loop's removal is listed with "Put back", which writes its line again.
+    @Test
+    fun aRemovalIsListedAndPutBackWritesItsLineAgain() {
+        val memory = saved(OWNER_MD, "- bike = shed\n")
+        removedLine(memory.item, "- gate = blue")
+        show(model())
+        openReview()
+
+        compose.onNodeWithText(CustomizationTexts.REMOVED).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(CustomizationTexts.PUT_BACK).performScrollTo().performClick()
+
+        compose.waitUntil(5_000) { runBlocking { store.memory() }.single().entries.size == 2 }
+        compose.waitUntil(5_000) { !shows(CustomizationTexts.REMOVED) }
+        assertEquals(emptyList<String>(), failures)
+    }
+
+    // Behaviour 9 (spec 22.8; D49): the switch "Suggest memories, instructions and skills" turns off and on, and its
+    // setting, in this test's own settings store, reads back each time.
+    @Test
+    fun theSwitchTurnsOffAndOnAndItsSettingReadsBack() {
+        val model = model()
+        show(model)
+        openReview()
+        compose.onNodeWithText(CustomizationTexts.SWITCH).assertIsDisplayed()
+        assertTrue(runBlocking { settings.get(SettingKeys.LEARNING_SUGGESTIONS) })
+
+        compose.onNodeWithText(CustomizationTexts.SWITCH).performClick()
+        compose.waitUntil(5_000) { !runBlocking { settings.get(SettingKeys.LEARNING_SUGGESTIONS) } }
+        compose.waitUntil(5_000) { model.state.value.suggesting == false }
+        compose.onNodeWithText(CustomizationTexts.SWITCH).performClick()
+
+        compose.waitUntil(5_000) { runBlocking { settings.get(SettingKeys.LEARNING_SUGGESTIONS) } }
+        compose.waitUntil(5_000) { model.state.value.suggesting == true }
+        assertEquals(emptyList<String>(), failures)
+    }
+
+    // Behaviour 10 (spec 22.8.1; plan 8H, decisions 13 and 17): a memory entry's suggestion on the Review tab asks its whole
+    // line, and Accept writes the line into memory/owner.md, also with the switch off, which stops only what Kestrel does
+    // on its own.
+    @Test
+    fun aMemorySuggestionOnTheReviewTabIsAcceptedIntoOwnerMd() {
+        val ref = runBlocking { SuggestionDesk(store).proposeMemory(listOf(MemoryDraft("- mom → contact Mama"))) }.single()
+        val model = model()
+        show(model)
+        openReview(waiting = 1)
+        compose.onNodeWithText(CustomizationTexts.SWITCH).performClick()
+        compose.waitUntil(5_000) { model.state.value.suggesting == false }
+
+        compose.onNodeWithText(MemoryTexts.suggestion(ref)).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(CustomizationTexts.ACCEPT).performScrollTo().performClick()
+
+        compose.waitUntil(5_000) {
+            runBlocking { store.memory() }.any { it.path == OWNER_MD && MemoryEntry.Alias("mom", "contact Mama") in it.entries }
+        }
+        assertEquals(emptyList<String>(), failures)
+    }
+
+    // Behaviour 11 (spec 22.8.1 and 22.6.4; plan 8H, decision 15): "Draft it" on a skill offer on the Review tab drafts the
+    // skill with a drafter of this test's own, whose scripted model answers, and the tab shows the draft's group; "Approve
+    // all" makes the skill folder, private.
+    @Test
+    fun aSkillOffersDraftItStagesTheDraftAndApproveAllMakesThePrivateSkillFolder() {
+        val desk = SuggestionDesk(store)
+        val recording = Recording("Open the fixtures' button", listOf(RoutineStep(Tools.TAP, key = "open", label = "\"Open\"")), "fixtures.open.button", 900)
+        runBlocking { desk.offerSkill("fixtures.open.button", recording, null) }
+        val drafting = SkillDrafting(
+            learning = desk,
+            routines = store.skills.routineWrites,
+            choiceOf = { null },
+            models = { ScriptedModel(listOf(DRAFT_REPLY)) },
+            quoting = { Quoting.OFF },
+            log = { FakeLog() },
+            nowMillis = System::currentTimeMillis,
+            report = { _, error -> failures += error.javaClass.name },
+        )
+        val model = CustomizationsModel(store, desk, drafting, LearningSwitch(settings), ShareCache(shareFolder, System::currentTimeMillis, scope), log, CustomizationsFolder.NONE, ComposerHandoff())
+        show(model)
+        openReview(waiting = 1)
+
+        compose.onNodeWithText(CustomizationTexts.DRAFT_IT).performScrollTo().performClick()
+        compose.waitUntil(10_000) { shows(CustomizationTexts.draftGroup("Fixtures open", 2)) }
+        compose.onNodeWithText(CustomizationTexts.DROP_DRAFT).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.customizations_approve_all)).performScrollTo().performClick()
+
+        compose.waitUntil(5_000) { runBlocking { store.view() }.items.count { it.path.startsWith("skills/fixtures-open/") } == 2 }
+        assertTrue(runBlocking { store.view() }.items.filter { it.path.startsWith("skills/fixtures-open/") }.all { it.private })
+        assertEquals(emptyList<String>(), failures)
+    }
+
     private companion object {
+        const val OWNER_MD = "memory/owner.md"
+        val DRAFT_REPLY = ScriptedModel.json(
+            mapOf(
+                "tool" to RoutineMaker.DRAFT_TOOL_NAME,
+                "arguments" to mapOf(
+                    "slots" to emptyList<Any>(),
+                    "uses" to emptyList<Any>(),
+                    "phrasings" to listOf("open the fixtures button", "press open in fixtures", "tap the fixtures open button"),
+                    "name" to "Fixtures open",
+                    "description" to "Opens the fixtures' button.",
+                    "instructions" to "Tap Open in Kestrel fixtures.",
+                ),
+            ),
+        ).jsonObject
         const val PHOTOS = "skills/photos/SKILL.md"
         const val PHOTOS_DESCRIPTION = "Share photos on a test chat."
         const val PHOTOS_TEXT = "---\nname: photos\ndescription: $PHOTOS_DESCRIPTION\nmetadata:\n  version: \"3.0\"\n---\nRead [the steps](references/steps.md).\n"

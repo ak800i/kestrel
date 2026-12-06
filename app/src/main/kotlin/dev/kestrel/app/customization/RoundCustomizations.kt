@@ -9,6 +9,7 @@ import dev.kestrel.agent.guidance.MemoryWrites
 import dev.kestrel.agent.guidance.RoutineWrites
 import dev.kestrel.agent.port.RecentContacts
 import dev.kestrel.agent.port.ScreenshotConsent
+import dev.kestrel.app.SettingKeys
 import dev.kestrel.app.customization.folder.CustomizationsFolder
 import dev.kestrel.conversation.ConversationTexts
 import dev.kestrel.conversation.goal.RoundGuidance
@@ -17,6 +18,7 @@ import dev.kestrel.customization.guidance.StoreGuidance
 import dev.kestrel.customization.learning.LearningScope
 import dev.kestrel.customization.memory.MemoryWriter
 import dev.kestrel.customization.store.CustomizationStore
+import dev.kestrel.privacy.settings.SettingsStore
 import dev.kestrel.safety.AgentFreeApps
 import dev.kestrel.safety.Mode
 import kotlinx.coroutines.CancellationException
@@ -56,10 +58,24 @@ internal data class RoundOverrides(val mode: String? = null, val agentFreeAdded:
 }
 
 /**
+ * The owner's switch "Suggest memories, instructions and skills" (spec 22.8 and 22.3.2; D49; plan 8H, "Changes to the
+ * design" 17), his setting [SettingKeys.LEARNING_SUGGESTIONS] in [settings]: his rounds read it at each start, and the
+ * Review tab shows and changes it.
+ */
+internal class LearningSwitch(private val settings: SettingsStore) {
+    suspend fun on(): Boolean = settings.get(SettingKeys.LEARNING_SUGGESTIONS)
+
+    suspend fun set(on: Boolean) = settings.set(SettingKeys.LEARNING_SUGGESTIONS, on)
+
+    override fun toString(): String = "LearningSwitch"
+}
+
+/**
  * The storage of one customization context (spec 22.9.1; plans 8C, 8F and 8H): its store, with its routines' writes
  * ([routineWrites]), its folder, inside whose deletion the learning loop removes a due skill folder ([folder]; plan 8H),
- * the contacts that its tasks found and its screenshot approvals, which are no customizations, and what it changes of the
- * owner's safety settings for its rounds. The owner's space holds the owner's; a session's holds its own.
+ * the contacts that its tasks found and its screenshot approvals, which are no customizations, its learning switch, and
+ * what it changes of the owner's safety settings for its rounds. The owner's space holds the owner's; a session's holds its
+ * own.
  */
 internal class CustomizationSpace(
     val context: CustomizationContext,
@@ -68,27 +84,31 @@ internal class CustomizationSpace(
     val screenshots: ScreenshotConsent,
     val folder: CustomizationsFolder,
     /**
-     * An evaluation session's debug-only learning switch (plan 8E): set only by a debug build's `EvaluationSessions`, for a
-     * session opened with it; never for the owner's space, and never in a release build, which has no evaluation session.
+     * The space's learning switch, read at each round's start (plan 8H): the owner's "Suggest memories, instructions and
+     * skills" ([LearningSwitch]) for his space; an evaluation session's debug-only switch (plan 8E), set only by a debug
+     * build's `EvaluationSessions` for a session opened with it, for a session's.
      */
-    learningSwitch: Boolean = false,
+    private val learningSwitch: suspend () -> Boolean,
     val overrides: suspend () -> RoundOverrides,
 ) {
     /**
-     * How far the learning loop runs in this space's rounds (spec 22.8.3; plans 8E and 8H), the one rule of who learns: the
-     * owner's fully, an evaluation session's fully only by its [learningSwitch], and else not at all.
+     * How far the learning loop runs in this space's round that starts now (spec 22.8 and 22.8.3; plans 8E and 8H), the one
+     * rule of who learns: fully while its switch is on; with it off, the owner's only counts, and a session's not at all.
      */
-    val scope: LearningScope = if (context == CustomizationContext.Owner || learningSwitch) LearningScope.FULL else LearningScope.OFF
+    suspend fun scope(): LearningScope = when {
+        learningSwitch() -> LearningScope.FULL
+        context == CustomizationContext.Owner -> LearningScope.COUNTS
+        else -> LearningScope.OFF
+    }
 
     /** The routines of this context, which `save that as` writes (spec 22.6.4; plan 8F). */
     val routineWrites: RoutineWrites get() = store.skills.routineWrites
 
     init {
         require(store.context == context) { "A space's store is of its own context" }
-        require(!learningSwitch || context is CustomizationContext.Evaluation) { "Only an evaluation session's space learns by its switch" }
     }
 
-    override fun toString(): String = "CustomizationSpace(${context::class.simpleName}, scope=$scope)"
+    override fun toString(): String = "CustomizationSpace(${context::class.simpleName})"
 }
 
 /** The evaluation sessions' spaces, which a debug build installs (Task 12): null for a session that is not open. */
@@ -149,7 +169,7 @@ internal class RoundCustomizations(
             val roundPin = pin ?: firstPin(space).also { made = it }
             // The pin's write is never cancelled half-way, so a cancellation that came during it ends the round here.
             currentCoroutineContext().ensureActive()
-            return pending.ready(roundPin, StoreGuidance(space.store, roundPin, space.scope))
+            return pending.ready(roundPin, StoreGuidance(space.store, roundPin, space.scope()))
         } catch (e: Throwable) {
             made?.let(::ended)
             withContext(NonCancellable) { pending.release() }

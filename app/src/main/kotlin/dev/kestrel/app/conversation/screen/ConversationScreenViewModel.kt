@@ -7,6 +7,7 @@ import dev.kestrel.app.AppGraph
 import dev.kestrel.app.conversation.AndroidConversationClock
 import dev.kestrel.app.conversation.CardChoice
 import dev.kestrel.app.conversation.OwnerCard
+import dev.kestrel.app.customization.SkillDrafting
 import dev.kestrel.conversation.engine.ConversationView
 import dev.kestrel.conversation.model.ConversationId
 import dev.kestrel.conversation.model.InputIntent
@@ -132,10 +133,11 @@ internal class ConversationScreenViewModel(private val graph: AppGraph) : ViewMo
     fun takeOffer(): String? = graph.composerHandoff.take()
 
     /**
-     * The owner's suggestions that the transcript's Suggestions cards show and answer (spec 22.8.1; plan 8E); an accepted
-     * route tells the owner's folder, as the Customizations screen's approved changes do.
+     * The owner's suggestions that the transcript's Suggestions cards show and answer (spec 22.8.1; plans 8E and 8H); an
+     * accepted route tells the owner's folder, as the Customizations screen's approved changes do, and a skill offer's
+     * "Draft it" drafts its skill here, which then waits on the Review tab.
      */
-    val suggestions = SuggestionReads(viewModelScope, graph.suggestions, graph.ownerFolder::changed, graph::report)
+    val suggestions = SuggestionReads(viewModelScope, graph.suggestions, SkillDrafting(graph), graph.ownerFolder::changed, graph::report)
 
     /** The wall clock of the conversation's times, which the transcript's seconds count on. */
     val nowWall: () -> Long = AndroidConversationClock::wallMillis

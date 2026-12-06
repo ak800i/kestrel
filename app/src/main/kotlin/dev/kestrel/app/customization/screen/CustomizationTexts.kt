@@ -313,6 +313,31 @@ internal object CustomizationTexts {
 
     /** A skill offer's yes on its card (plan 8H, "Changes to the design" 15), which drafts the skill; an offer has no Edit. */
     const val DRAFT_IT = "Draft it"
+
+    /** The transcript's card after "Draft it" (plan 8H, Task 9): a tap opens the Review tab. */
+    const val DRAFT_WAITS = "The draft waits on the Review tab."
+    const val DRAFTING = "Drafting the skill…"
+
+    /** The Review tab's learning (spec 22.3.7, 22.8 and 22.8.2; plan 8H, Task 9). */
+    const val SWITCH = "Suggest memories, instructions and skills"
+    const val KEEP = "Keep"
+    const val TURN_ON = "Turn on again"
+    const val PUT_BACK = "Put back"
+    const val DROP_DRAFT = "Drop this draft"
+    const val REMOVED = "Kestrel removed this after 60 days and 20 tasks without a successful use."
+    const val NAME_TAKEN = "A skill of that name exists now."
+
+    /** A unit that "May be out of date" (spec 22.8.2), with the failed tasks in which it was used since it last helped. */
+    fun outOfDate(failed: Int): String = "May be out of date: it was used in $failed tasks that failed since it last helped"
+
+    /** A routine that its own replays turned off (spec 22.8.2), at the step at which its replay failed last. */
+    fun stopped(name: String, step: Int): String = "Routine '$name' stopped: its replay failed twice at step $step"
+
+    /** A removed skill's plain copies in a chosen folder (spec 22.3.8), which the learning loop's removal leaves there as a deletion does. */
+    fun removedPlainCopies(name: String): String = deletePlainCopies(name)
+
+    /** A drafted skill's group on the Review tab (spec 22.3.4; plan 8H). */
+    fun draftGroup(name: String, files: Int): String = "Drafted skill $name, ${count(files, "file", "files")}"
     const val NO_MEMORY = "No memory yet."
     const val NEW_MEMORY_FILE = "New memory file (its name)"
     const val ADD_ENTRY = "New entry: name → what it names, key = value, or a note"
@@ -472,7 +497,7 @@ internal object CustomizationTexts {
     /** A group of the review (spec 22.3.4): one per import, by the name of the pick, and one per drafted skill (plan 8H). */
     fun group(origin: Origin, count: Int): String = when (origin) {
         is Origin.Import -> "Imported from ${origin.name}, ${files(count)}"
-        is Origin.Drafted -> "Drafted skill ${origin.name}, ${files(count)}"
+        is Origin.Drafted -> draftGroup(origin.name, count)
         Origin.Folder -> "Changed in the folder, ${files(count)}"
         Origin.Kestrel, Origin.OwnerEditor, is Origin.Conversion -> "Other, ${files(count)}"
     }
@@ -518,15 +543,19 @@ internal object CustomizationTexts {
     fun exported(plan: ExportPlan): String = "Exported ${files(plan.included.size)}." +
         if (plan.leftOut.isEmpty()) "" else " Left out, because Kestrel keeps them only in its encrypted store: ${plan.leftOut.joinToString(", ") { it.path }}."
 
-    /** "Approve all"'s last words (spec 22.3.4). */
+    /**
+     * "Approve all"'s last words (spec 22.3.4): what it approved, what changed or no longer fits, and a drafted routine that
+     * an approved routine overlaps by now (plan 8H), which stays for the owner to drop.
+     */
     fun approvedAll(results: List<ChangeResult>): String {
         val done = results.count { it is ChangeResult.Done }
-        val rest = results.size - done
+        val overlaps = results.count { it == ChangeResult.Overlaps }
+        val rest = results.size - done - overlaps
         return "Approved ${files(done)}." + when (rest) {
             0 -> ""
             1 -> " 1 file changed or no longer fits; review it on its own."
             else -> " $rest files changed or no longer fit; review them one by one."
-        }
+        } + if (overlaps > 0) " $OVERLAPS" else ""
     }
 
     fun unreadable(count: Int): String = "Kestrel could not read ${count(count, "stored row", "stored rows")}, and leaves it out."

@@ -67,13 +67,16 @@ internal fun ConversationApp(
             openReference = onReference,
             suggestions = TranscriptSuggestions(
                 waiting = screen.suggestions.waiting,
+                drafts = screen.suggestions.drafts,
                 read = screen.suggestions::read,
                 accept = { id -> screen.suggestions.answer(id, SuggestionAnswer.ACCEPT) },
                 // Spec 22.8.1: "Edit" takes the suggestion into Kestrel's editor on the Customizations screen.
                 edit = { id -> context.startActivity(CustomizationsActivity.editSuggestion(context, id)) },
                 reject = { id -> screen.suggestions.answer(id, SuggestionAnswer.REJECT) },
-                // Plan 8H: "Draft it" drafts the skill on the Customizations screen, whose Review tab shows the draft.
-                draft = { id -> context.startActivity(CustomizationsActivity.draftSkill(context, id)) },
+                // Plan 8H, Task 9: "Draft it" drafts the skill here; the card then says that the draft waits on the Review
+                // tab, which a tap opens.
+                draft = screen.suggestions::draft,
+                openReview = openReview,
             ),
         )
     }

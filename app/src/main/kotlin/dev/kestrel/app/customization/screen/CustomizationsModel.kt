@@ -1,25 +1,29 @@
 package dev.kestrel.app.customization.screen
 
-import dev.kestrel.agent.guidance.DraftStaging
 import dev.kestrel.agent.guidance.MemoryAuthor
 import dev.kestrel.agent.guidance.MemoryChange
 import dev.kestrel.agent.guidance.MemoryCheck
 import dev.kestrel.agent.guidance.MemoryKeys
+import dev.kestrel.agent.guidance.MemoryRefusal
 import dev.kestrel.agent.guidance.MemorySpot
 import dev.kestrel.agent.guidance.MemoryWrite
 import dev.kestrel.agent.guidance.SuggestionAnswer
 import dev.kestrel.agent.guidance.SuggestionOutcome
 import dev.kestrel.agent.guidance.SuggestionRef
 import dev.kestrel.app.conversation.ComposerHandoff
+import dev.kestrel.app.customization.LearningSwitch
 import dev.kestrel.app.customization.SkillDrafter
 import dev.kestrel.app.customization.folder.CustomizationsFolder
 import dev.kestrel.app.customization.transfer.ShareCache
-import dev.kestrel.conversation.ConversationTexts
 import dev.kestrel.customization.folder.FolderState
 import dev.kestrel.customization.folder.FolderStatus
 import dev.kestrel.customization.folder.PickResult
 import dev.kestrel.customization.format.Layout
 import dev.kestrel.customization.format.PathCheck
+import dev.kestrel.customization.learning.LearningView
+import dev.kestrel.customization.learning.OutOfDate
+import dev.kestrel.customization.learning.RemovalSummary
+import dev.kestrel.customization.learning.StoppedRoutine
 import dev.kestrel.customization.memory.MemoryWriter
 import dev.kestrel.customization.routes.SuggestionDesk
 import dev.kestrel.customization.routes.SuggestionEdit
@@ -33,6 +37,7 @@ import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.customization.store.ItemDetail
 import dev.kestrel.customization.store.ItemKind
 import dev.kestrel.customization.store.ItemSummary
+import dev.kestrel.customization.store.Origin
 import dev.kestrel.customization.store.OwnEdit
 import dev.kestrel.customization.store.Privacy
 import dev.kestrel.customization.store.StoreView
@@ -155,9 +160,42 @@ internal class ShareOffer(val plan: ExportPlan, val name: String, val nothing: S
     override fun toString(): String = "ShareOffer($plan, done=${done != null})"
 }
 
-/** One group of the review (spec 22.3.4): an import's pending candidates, as the list showed them. */
+/**
+ * One group of the review (spec 22.3.4): an import's pending candidates, or a drafted skill's (plan 8H, [drafted]), as the
+ * list showed them.
+ */
 internal class ReviewGroup(val importId: String?, val title: String, val candidates: List<CandidateSummary>) {
-    override fun toString(): String = "ReviewGroup(candidates=${candidates.size})"
+    /** Whether the group is a drafted skill's (plan 8H, decision 15), which the owner drops with "Drop this draft". */
+    val drafted: Boolean get() = candidates.firstOrNull()?.origin is Origin.Drafted
+
+    override fun toString(): String = "ReviewGroup(candidates=${candidates.size}, drafted=$drafted)"
+}
+
+/**
+ * One part of the Review tab (spec 22.3.7; plan 8H, Task 9), in the order that [CustomizationsState.review] gives: the
+ * pending candidates' groups, the suggestions, the units that may be out of date, the stopped routines and the removals.
+ */
+internal sealed interface ReviewPart {
+    class Candidates(val group: ReviewGroup) : ReviewPart {
+        override fun toString(): String = "Candidates($group)"
+    }
+
+    /** The suggestions of every kind that wait, oldest first, which the tab lists as one list. */
+    class Waiting(val suggestions: List<SuggestionRef>) : ReviewPart {
+        override fun toString(): String = "Waiting(${suggestions.size})"
+    }
+
+    class Outdated(val unit: OutOfDate) : ReviewPart {
+        override fun toString(): String = "Outdated($unit)"
+    }
+
+    class Stopped(val routine: StoppedRoutine) : ReviewPart {
+        override fun toString(): String = "Stopped($routine)"
+    }
+
+    class Removed(val removal: RemovalSummary) : ReviewPart {
+        override fun toString(): String = "Removed($removal)"
+    }
 }
 
 internal data class CustomizationsState(
@@ -175,14 +213,28 @@ internal data class CustomizationsState(
     val skills: List<SkillFolder> = emptyList(),
     /** "Write to the folder…"'s dialog while it is open (plan 8F, Task 8). */
     val writing: WriteChoice? = null,
+    /** The learning loop's "May be out of date", stopped routines and removals (plan 8H); null until the first read. */
+    val learning: LearningView? = null,
+    /** Whether "Suggest memories, instructions and skills" is on (plan 8H); null until the first read. */
+    val suggesting: Boolean? = null,
 ) {
     /** What the Instructions tab lists: the instructions files alone, since memory and skills have tabs of their own (plans 8E and 8F). */
     val instructions: List<ItemSummary> get() = view?.items.orEmpty().filter { it.kind == ItemKind.INSTRUCTIONS }
 
+    /**
+     * What the Review tab lists below its switch, in its order (spec 22.3.7; plan 8H, Task 9): the pending candidates'
+     * groups, the suggestions of every kind, oldest first, then "May be out of date", the stopped routines and the removals.
+     */
+    val review: List<ReviewPart>
+        get() = groups.map(ReviewPart::Candidates) + listOfNotNull(suggestions.takeIf { it.isNotEmpty() }?.let(ReviewPart::Waiting)) +
+            learning?.outOfDate.orEmpty().map(ReviewPart::Outdated) + learning?.stopped.orEmpty().map(ReviewPart::Stopped) +
+            learning?.removals.orEmpty().map(ReviewPart::Removed)
+
     override fun toString(): String =
         "CustomizationsState(tab=$tab, items=${view?.items?.size}, groups=${groups.size}, open=${open?.javaClass?.simpleName}, " +
             "message=${message != null}, drafts=${drafts.size}, share=$share, folder=${folder.state}, " +
-            "suggestions=${suggestions.size}, entryDrafts=${entryDrafts.size}, skills=${skills.size}, writing=$writing)"
+            "suggestions=${suggestions.size}, entryDrafts=${entryDrafts.size}, skills=${skills.size}, writing=$writing, " +
+            "learning=$learning, suggesting=$suggesting)"
 }
 
 /**
@@ -195,13 +247,15 @@ internal data class CustomizationsState(
  * approved one. The transfers' Android parts are the callers' ([export], [share]); the share's zips that wait are
  * [shares]', and the one share that waits for its sheet is the state's [CustomizationsState.share]. The Memory tab's
  * changes go through the memory's writer as the owner's own revisions, with no question, and the suggestions through
- * [desk] (plan 8E); the Skills tab's are [skills]', and "Write to the folder…" is [writeToFolder] (plan 8F); each
+ * [desk] (plan 8E); the Skills tab's are [skills]', and "Write to the folder…" is [writeToFolder] (plan 8F); the Review tab's
+ * learning, its switch ([switch]) and a skill offer's draft ([drafting]) are [learning]'s (plan 8H); each
  * approved change tells [folder]. Every action runs through [guarded], which logs a failure to [log] and says it.
  */
 internal class CustomizationsModel(
     private val store: CustomizationStore,
     private val desk: SuggestionDesk,
-    private val drafting: SkillDrafter,
+    drafting: SkillDrafter,
+    switch: LearningSwitch,
     private val shares: ShareCache,
     private val log: CustomizationsLog,
     private val folder: CustomizationsFolder,
@@ -212,14 +266,16 @@ internal class CustomizationsModel(
     private val mutable = MutableStateFlow(CustomizationsState())
     val state: StateFlow<CustomizationsState> = mutable.asStateFlow()
 
-    // What the Skills tab's part and "Write to the folder…" may do on this screen: its state, a read of the store, and a
-    // share by the screen's one way.
-    private val host = object : SkillsHost, WriteHost {
+    // What the Skills tab's part, "Write to the folder…" and the Review tab's learning may do on this screen: its state, a
+    // read of the store, an item's editor, and a share by the screen's one way.
+    private val host = object : SkillsHost, WriteHost, LearningHost {
         override val state: CustomizationsState get() = mutable.value
 
         override fun update(change: (CustomizationsState) -> CustomizationsState) = mutable.update(change)
 
         override suspend fun refresh() = this@CustomizationsModel.refresh()
+
+        override suspend fun openItem(id: String) = this@CustomizationsModel.openItem(id)
 
         override suspend fun share(gone: String, address: suspend (File) -> String?, prepare: suspend () -> ShareOffer?) = offer(gone, address, prepare)
 
@@ -231,6 +287,9 @@ internal class CustomizationsModel(
 
     /** "Write to the folder…" (spec 22.5.6; plan 8F, Task 8), over this screen's state. */
     val writeToFolder = WriteToFolderPart(store, folder, host)
+
+    /** The Review tab's learning and its switch (spec 22.3.7 and 22.8; plan 8H, Task 9), over this screen's state. */
+    val learning = LearningPart(store, folder, switch, drafting, skills, host)
 
     /** Runs [action]; a failure of it is logged by its classes and the screen says that it could not finish. */
     suspend fun guarded(action: suspend CustomizationsModel.() -> Unit) {
@@ -260,6 +319,7 @@ internal class CustomizationsModel(
         val suggestions = desk.pending()
         val status = folder.status()
         val folders = store.skills.folders()
+        val learned = learning.read()
         mutable.update { state ->
             state.copy(
                 view = view,
@@ -270,6 +330,8 @@ internal class CustomizationsModel(
                 folder = status,
                 shadowed = shadowed,
                 suggestions = suggestions,
+                learning = learned.view,
+                suggesting = learned.suggesting,
             )
         }
     }
@@ -538,20 +600,6 @@ internal class CustomizationsModel(
         if (outcome !is SuggestionOutcome.Accepted) say(CustomizationTexts.SUGGESTION_GONE)
     }
 
-    /**
-     * "Draft it" on a skill offer (spec 22.8.1; plan 8H, "Changes to the design" 15): [drafting] drafts the skill off the main
-     * thread, and the Review tab shows its group of pending candidates; a draft that failed leaves the offer and says so.
-     */
-    suspend fun draftSkill(id: String) {
-        val staged = drafting.draft(id)
-        refresh()
-        when (staged) {
-            is DraftStaging.Staged -> mutable.update { it.copy(tab = CustomizationsTab.REVIEW, open = null) }
-            DraftStaging.Gone -> say(CustomizationTexts.SUGGESTION_GONE)
-            null -> say(ConversationTexts.SKILL_NOT_DRAFTED)
-        }
-    }
-
     /** "Reject" on a suggestion: never suggested again (spec 22.8.1). */
     suspend fun reject(id: String) {
         desk.answer(id, SuggestionAnswer.REJECT)
@@ -668,16 +716,9 @@ internal class CustomizationsModel(
     // The owner's change of the memory on the Memory tab: checked by the writer, written as his own revision, no question.
     // Its draft goes only when the change is written; a refusal keeps it, so that the owner can correct it.
     private suspend fun memoryChanged(change: MemoryChange, draft: EntryKey?) {
-        var written = false
-        val message = when (val check = writer.check(change)) {
-            is MemoryCheck.Refused -> CustomizationTexts.memoryRefused(check.reason)
-            is MemoryCheck.Ready -> when (writer.apply(check, MemoryAuthor.OWNER)) {
-                is MemoryWrite.Done -> null.also { written = true; folder.changed() }
-                MemoryWrite.Changed -> CustomizationTexts.CHANGED
-                is MemoryWrite.Refused -> CustomizationTexts.FAILED
-            }
-        }
-        if (written && draft != null) draftEntry(draft, null)
+        val message = writer.ownChange(change)
+        if (message == null) folder.changed()
+        if (message == null && draft != null) draftEntry(draft, null)
         refresh()
         mutable.update { it.copy(tab = CustomizationsTab.MEMORY, message = message) }
     }
@@ -711,5 +752,20 @@ internal class CustomizationsModel(
     companion object {
         /** Where the folder picker opens when nothing better is known (spec 22.4.1). */
         const val PICKER_FALLBACK = "Documents"
+    }
+}
+
+/**
+ * The owner's own [change] of the memory on the Customizations screen (spec 22.3.7; plans 8E and 8H): checked by the
+ * writer and written as his revision, with no question; null when it was written, else what the screen says. A revision
+ * that changed since the screen showed it says the screen's one sentence for that, [CustomizationTexts.CHANGED], on the
+ * Memory tab and the Review tab alike.
+ */
+internal suspend fun MemoryWriter.ownChange(change: MemoryChange): String? = when (val check = check(change)) {
+    is MemoryCheck.Refused -> if (check.reason == MemoryRefusal.CHANGED) CustomizationTexts.CHANGED else CustomizationTexts.memoryRefused(check.reason)
+    is MemoryCheck.Ready -> when (apply(check, MemoryAuthor.OWNER)) {
+        is MemoryWrite.Done -> null
+        MemoryWrite.Changed -> CustomizationTexts.CHANGED
+        is MemoryWrite.Refused -> CustomizationTexts.FAILED
     }
 }

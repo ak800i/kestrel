@@ -52,6 +52,7 @@ import dev.kestrel.app.conversation.storedConversationSettings
 import dev.kestrel.app.customization.ArchiveSettings
 import dev.kestrel.app.customization.ConversionStart
 import dev.kestrel.app.customization.CustomizationSpace
+import dev.kestrel.app.customization.LearningSwitch
 import dev.kestrel.app.customization.RecentContactsStore
 import dev.kestrel.app.customization.RoomCustomizationRows
 import dev.kestrel.app.customization.RoundCustomizations
@@ -264,6 +265,12 @@ object SettingKeys {
      * the counts that it read. An operational setting, which "Delete all customizations" keeps.
      */
     val CUSTOMIZATION_CONVERTED = SettingKey("customization-converted", ListSerializer(ConvertedDomain.serializer()), emptyList())
+
+    /**
+     * The owner's switch "Suggest memories, instructions and skills" (spec 22.8 and 22.3.2; D49; plan 8H, "Changes to the
+     * design" 17), on by default: an operational setting outside the store's key, which "Delete all customizations" keeps.
+     */
+    val LEARNING_SUGGESTIONS = SettingKey("learning-suggestions", Boolean.serializer(), true)
 
     /** The owner's folder: its grant, state and backoff (spec 22.3.2, `CUSTOMIZATION_FOLDER`; plan 8D). */
     val CUSTOMIZATION_FOLDER = SettingsFolderStore.FOLDER
@@ -558,10 +565,13 @@ class AppGraph(context: Context) {
         pendingReviews.value = customizations.view().pending.size
     }
 
+    /** The owner's switch "Suggest memories, instructions and skills" (spec 22.8; plan 8H), which his rounds and the Review tab read. */
+    internal val learningSwitch: LearningSwitch by lazy { LearningSwitch(settings) }
+
     /** Which customizations each round reads (spec 22.5.2 and 22.9.1); a debug build's hooks install the evaluation's sessions. */
     internal val roundCustomizations: RoundCustomizations by lazy {
         RoundCustomizations(
-            CustomizationSpace(CustomizationContext.Owner, customizations, recentContacts, screenshotApprovals, ownerFolder) { RoundOverrides.NONE },
+            CustomizationSpace(CustomizationContext.Owner, customizations, recentContacts, screenshotApprovals, ownerFolder, learningSwitch::on) { RoundOverrides.NONE },
             scope,
             reportFailure,
         )

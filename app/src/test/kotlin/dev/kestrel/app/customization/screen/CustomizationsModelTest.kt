@@ -6,7 +6,9 @@ import dev.kestrel.agent.guidance.MemoryRefusal
 import dev.kestrel.agent.guidance.MemorySpot
 import dev.kestrel.agent.guidance.RouteDraft
 import dev.kestrel.agent.memory.MemoryDraft
+import dev.kestrel.app.agent.MemorySettings
 import dev.kestrel.app.conversation.ComposerHandoff
+import dev.kestrel.app.customization.LearningSwitch
 import dev.kestrel.app.customization.SkillDrafter
 import dev.kestrel.app.customization.folder.CustomizationsFolder
 import dev.kestrel.app.customization.transfer.ShareCache
@@ -116,7 +118,7 @@ class CustomizationsModelTest {
     }
 
     private val folder = RecordingFolder()
-    private val model by lazy { CustomizationsModel(store, SuggestionDesk(store), SkillDrafter { null }, shares, log, folder, ComposerHandoff()) }
+    private val model by lazy { CustomizationsModel(store, SuggestionDesk(store), SkillDrafter { null }, LearningSwitch(MemorySettings.store()), shares, log, folder, ComposerHandoff()) }
     private val state get() = model.state.value
 
     @After
@@ -418,7 +420,7 @@ class CustomizationsModelTest {
             },
             { now }, { "id${++ids}" },
         )
-        val model = CustomizationsModel(keeping, SuggestionDesk(keeping), SkillDrafter { null }, shares, log, folder, ComposerHandoff())
+        val model = CustomizationsModel(keeping, SuggestionDesk(keeping), SkillDrafter { null }, LearningSwitch(MemorySettings.store()), shares, log, folder, ComposerHandoff())
         val plain = saved(TRAVEL, A)
         val waiting = shares.write(ZipExport.plan(listOf(store.approvedFile(plain.item)!!)), "travel")
         assertTrue(waiting.exists())
@@ -463,7 +465,7 @@ class CustomizationsModelTest {
             },
             { now }, { "id${++ids}" },
         )
-        val model = CustomizationsModel(failing, SuggestionDesk(failing), SkillDrafter { null }, shares, log, folder, ComposerHandoff())
+        val model = CustomizationsModel(failing, SuggestionDesk(failing), SkillDrafter { null }, LearningSwitch(MemorySettings.store()), shares, log, folder, ComposerHandoff())
 
         model.guarded { refresh() }
 
@@ -631,7 +633,7 @@ class CustomizationsModelTest {
 
         assertNull(deleted)
         assertEquals(listOf(MemoryEntry.Alias("home", "Main Street 1"), MemoryEntry.Fact("gate", "red")), store.memory().single().entries)
-        assertEquals(CustomizationTexts.memoryRefused(MemoryRefusal.CHANGED), model.state.value.message)
+        assertEquals(CustomizationTexts.CHANGED, model.state.value.message)
     }
 
     // Kestrel's code refuses what a memory file must never hold, also from the owner's editor, and the screen says why.

@@ -15,11 +15,11 @@ internal class LearningUpkeep(private val space: CustomizationSpace) {
     private val operations = LearningOperations(space.store)
 
     suspend fun run() {
-        if (space.scope != LearningScope.FULL) return
+        if (space.scope() != LearningScope.FULL) return
         for (folder in operations.dueFolders()) {
             space.folder.deletingItems(folder.shown.keys) { fingerprints -> operations.removeDue(folder, fingerprints) }
         }
     }
 
-    override fun toString(): String = "LearningUpkeep(${space.scope})"
+    override fun toString(): String = "LearningUpkeep($space)"
 }

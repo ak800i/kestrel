@@ -40,6 +40,8 @@ import dev.kestrel.app.conversation.screen.GuardWindow
 import dev.kestrel.customization.folder.FolderState
 import dev.kestrel.customization.format.FrontMatter
 import dev.kestrel.customization.format.Layout
+import dev.kestrel.customization.learning.OutOfDate
+import dev.kestrel.customization.learning.StoppedRoutine
 import dev.kestrel.customization.review.DiffKind
 import dev.kestrel.customization.store.CandidateRef
 import dev.kestrel.customization.store.CandidateReview
@@ -92,6 +94,14 @@ internal class CustomizationsActions(
     val editSuggestion: (String) -> Unit,
     val rejectSuggestion: (String) -> Unit,
     val draftSkill: (String) -> Unit,
+    val keep: (unit: String) -> Unit,
+    val turnOn: (item: String) -> Unit,
+    val putBack: (removal: String) -> Unit,
+    val editOutOfDate: (OutOfDate) -> Unit,
+    val deleteOutOfDate: (OutOfDate) -> Unit,
+    val editRoutine: (StoppedRoutine) -> Unit,
+    val deleteRoutine: (StoppedRoutine) -> Unit,
+    val suggest: (on: Boolean) -> Unit,
     val openSkill: (name: String) -> Unit,
     val runSkill: (name: String) -> Unit,
     val shareSkill: (name: String) -> Unit,
@@ -137,7 +147,15 @@ internal class CustomizationsActions(
             acceptSuggestion = { id -> act { accept(id) } },
             editSuggestion = { id -> act { editSuggestion(id) } },
             rejectSuggestion = { id -> act { reject(id) } },
-            draftSkill = { id -> act { draftSkill(id) } },
+            draftSkill = { id -> act { learning.draft(id) } },
+            keep = { unit -> act { learning.keep(unit) } },
+            turnOn = { item -> act { learning.turnOn(item) } },
+            putBack = { removal -> act { learning.putBack(removal) } },
+            editOutOfDate = { unit -> act { learning.editOutOfDate(unit) } },
+            deleteOutOfDate = { unit -> act { learning.deleteOutOfDate(unit) } },
+            editRoutine = { routine -> act { learning.editRoutine(routine) } },
+            deleteRoutine = { routine -> act { learning.deleteRoutine(routine) } },
+            suggest = { on -> act { learning.setSwitch(on) } },
             openSkill = { name -> act { skills.open(name) } },
             runSkill = { name -> act { skills.run(name, platform.openConversation) } },
             shareSkill = platform.shareSkill,
@@ -299,27 +317,43 @@ private fun Editor(item: String?, path: String, text: String, base: String?, dra
     }
 }
 
+// Spec 22.3.7 (plan 8H, Task 9): the switch "Suggest memories, instructions and skills" at the top, then the tab's parts in
+// the model's order (CustomizationsState.review): the pending candidates' groups, a drafted skill's by its sentence with
+// "Approve all" and "Drop this draft", the suggestions, "May be out of date", the stopped routines and the removals.
 @Composable
 private fun ReviewList(state: CustomizationsState, actions: CustomizationsActions) {
-    if (state.groups.isEmpty() && state.suggestions.isEmpty()) Text(stringResource(R.string.customizations_review_none), style = MaterialTheme.typography.bodyMedium)
-    // Spec 22.3.7: the learning loop's suggestions come first, before the candidates' groups (plan 8E).
-    if (state.suggestions.isNotEmpty()) SuggestionList(state.suggestions, actions.acceptSuggestion, actions.editSuggestion, actions.rejectSuggestion, actions.draftSkill)
-    for (group in state.groups) {
-        Text(group.title, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleMedium)
-        for (candidate in group.candidates) {
-            Card(onClick = { actions.openCandidate(candidate.id) }, modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(12.dp)) {
-                    Text(candidate.path, style = MaterialTheme.typography.bodyMedium, fontFamily = FontFamily.Monospace)
-                    if (candidate.item == null) Text(CustomizationTexts.NEW_FILE, style = MaterialTheme.typography.bodySmall)
-                    CustomizationTexts.candidate(candidate)?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-                    if (!candidate.gate.passes) Text(CustomizationTexts.gate(candidate.gate), style = MaterialTheme.typography.bodySmall)
-                }
+    state.suggesting?.let { SuggestionsSwitch(it, actions.suggest) }
+    val review = state.review
+    if (review.isEmpty()) Text(stringResource(R.string.customizations_review_none), style = MaterialTheme.typography.bodyMedium)
+    for (part in review) {
+        when (part) {
+            is ReviewPart.Candidates -> ReviewGroupList(part.group, actions)
+            is ReviewPart.Waiting -> SuggestionList(part.suggestions, actions.acceptSuggestion, actions.editSuggestion, actions.rejectSuggestion, actions.draftSkill)
+            is ReviewPart.Outdated -> OutOfDateCard(part.unit, actions)
+            is ReviewPart.Stopped -> StoppedRoutineCard(part.routine, actions)
+            is ReviewPart.Removed -> RemovalCard(part.removal, state.folder.state != FolderState.NONE, actions)
+        }
+    }
+}
+
+@Composable
+private fun ReviewGroupList(group: ReviewGroup, actions: CustomizationsActions) {
+    Text(group.title, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleMedium)
+    for (candidate in group.candidates) {
+        Card(onClick = { actions.openCandidate(candidate.id) }, modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(12.dp)) {
+                Text(candidate.path, style = MaterialTheme.typography.bodyMedium, fontFamily = FontFamily.Monospace)
+                if (candidate.item == null) Text(CustomizationTexts.NEW_FILE, style = MaterialTheme.typography.bodySmall)
+                CustomizationTexts.candidate(candidate)?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                if (!candidate.gate.passes) Text(CustomizationTexts.gate(candidate.gate), style = MaterialTheme.typography.bodySmall)
             }
         }
-        if (group.importId != null) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { actions.approveAll(group) }) { Text(stringResource(R.string.customizations_approve_all)) }
-                OutlinedButton(onClick = { actions.dropImport(group) }) { Text(stringResource(R.string.customizations_drop_import)) }
+    }
+    if (group.importId != null) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { actions.approveAll(group) }) { Text(stringResource(R.string.customizations_approve_all)) }
+            OutlinedButton(onClick = { actions.dropImport(group) }) {
+                Text(if (group.drafted) CustomizationTexts.DROP_DRAFT else stringResource(R.string.customizations_drop_import))
             }
         }
     }

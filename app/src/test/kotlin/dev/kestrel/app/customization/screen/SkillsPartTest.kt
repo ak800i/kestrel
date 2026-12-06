@@ -5,7 +5,9 @@ import dev.kestrel.agent.memory.Routine
 import dev.kestrel.agent.memory.RoutineStep
 import dev.kestrel.agent.memory.Slot
 import dev.kestrel.agent.memory.SlotType
+import dev.kestrel.app.agent.MemorySettings
 import dev.kestrel.app.conversation.ComposerHandoff
+import dev.kestrel.app.customization.LearningSwitch
 import dev.kestrel.app.customization.SkillDrafter
 import dev.kestrel.app.customization.folder.CustomizationsFolder
 import dev.kestrel.app.customization.transfer.ShareCache
@@ -73,7 +75,7 @@ class SkillsPartTest {
     }
     private val folder = RecordingFolder()
     private val handoff = ComposerHandoff()
-    private val model by lazy { CustomizationsModel(store, SuggestionDesk(store), SkillDrafter { null }, shares, log, folder, handoff) }
+    private val model by lazy { CustomizationsModel(store, SuggestionDesk(store), SkillDrafter { null }, LearningSwitch(MemorySettings.store()), shares, log, folder, handoff) }
     private val state get() = model.state.value
 
     @After

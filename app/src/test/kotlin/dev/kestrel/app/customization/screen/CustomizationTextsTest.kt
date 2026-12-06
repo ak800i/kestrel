@@ -32,6 +32,20 @@ import java.io.File
 
 /** The screen's sentences (spec 22.3.3, 22.3.4 and 22.3.8; plan 8C). */
 class CustomizationTextsTest {
+    // Spec 22.8.2, 22.3.4 and 22.3.8 (plan 8H, Task 9, behaviour 5): the Review tab's learning sentences carry their numbers
+    // and names.
+    @Test
+    fun theLearningSentencesCarryTheirNumbersAndNames() {
+        assertEquals("May be out of date: it was used in 3 tasks that failed since it last helped", CustomizationTexts.outOfDate(3))
+        assertEquals("May be out of date: it was used in 7 tasks that failed since it last helped", CustomizationTexts.outOfDate(7))
+        assertEquals("Routine 'Viber late' stopped: its replay failed twice at step 4", CustomizationTexts.stopped("Viber late", 4))
+        assertEquals("Drafted skill Late to Ana, 2 files", CustomizationTexts.draftGroup("Late to Ana", 2))
+        assertEquals("Drafted skill Late to Ana, 1 file", CustomizationTexts.draftGroup("Late to Ana", 1))
+        assertEquals(CustomizationTexts.draftGroup("Late to Ana", 2), CustomizationTexts.group(Origin.Drafted("Late to Ana"), 2))
+        assertEquals("Delete skills/late-to-ana/ in your file manager to remove the plain copies.", CustomizationTexts.removedPlainCopies("late-to-ana"))
+        assertEquals("Approved 1 file. A routine with this name or these phrasings exists now.", CustomizationTexts.approvedAll(listOf(ChangeResult.Done("i", "r"), ChangeResult.Overlaps)))
+    }
+
     // Spec 22.3.3: the review says before an approval that a file stays in the encrypted store, and why.
     @Test
     fun theGateSaysWhatKeepsAFileInTheStore() {

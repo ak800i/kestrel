@@ -113,7 +113,7 @@ class StandInRoundTest {
     }
 
     private fun space(context: CustomizationContext) =
-        CustomizationSpace(context, CustomizationStore(context, MemoryRows(), { 0L }), FakeRecentContacts(), FakeScreenshotConsent(), CustomizationsFolder.NONE) { RoundOverrides.NONE }
+        CustomizationSpace(context, CustomizationStore(context, MemoryRows(), { 0L }), FakeRecentContacts(), FakeScreenshotConsent(), CustomizationsFolder.NONE, { false }) { RoundOverrides.NONE }
 
     private fun TestScope.customizations() = RoundCustomizations(space(CustomizationContext.Owner), backgroundScope) { _, _ -> }
 

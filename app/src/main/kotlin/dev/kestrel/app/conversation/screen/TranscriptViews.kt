@@ -48,6 +48,8 @@ import dev.kestrel.app.R
 import dev.kestrel.app.conversation.OwnerCard
 import dev.kestrel.app.conversation.markdown.MarkdownView
 import dev.kestrel.app.customization.screen.CustomizationTexts
+import dev.kestrel.app.customization.screen.DraftsWaiting
+import dev.kestrel.app.customization.screen.OfferDraft
 import dev.kestrel.app.customization.screen.SuggestionList
 import dev.kestrel.conversation.ConversationTexts
 import dev.kestrel.conversation.model.CommandRecord
@@ -358,21 +360,25 @@ private fun Item(
     }
 }
 
-// Spec 22.8.1 (plan 8E): a turn's suggestions that still wait, each with Accept, Edit and Reject, or that all are answered.
-// The card reads the owner's suggestions when it comes and on each of the screen's visits in front, so that an answer given
-// elsewhere (the Review tab, the editor, the voice) shows here; TalkBack reads how many wait (spec 22.2.4).
+// Spec 22.8.1 (plans 8E and 8H): a turn's suggestions that still wait, each with its kind's answers, or that all are
+// answered, and each skill that a "Draft it" here staged, which waits on the Review tab that a tap opens. The card reads the
+// owner's suggestions when it comes and on each of the screen's visits in front, so that an answer given elsewhere (the
+// Review tab, the editor, the voice) shows here; TalkBack reads how many wait (spec 22.2.4).
 @Composable
 private fun SuggestionsCard(item: TranscriptItem.Suggestions, suggestions: TranscriptSuggestions, modifier: Modifier) {
     val visit = LocalScreenVisit.current
     LaunchedEffect(item.key, visit) { suggestions.read() }
     val all by suggestions.waiting.collectAsState()
+    val drafts by suggestions.drafts.collectAsState()
     val waiting = all?.filter { it.id in item.ids }
+    val drafted = item.ids.count { drafts[it] == OfferDraft.WAITS }
     Card(modifier.semantics { contentDescription = CustomizationTexts.suggestionsWaiting(waiting?.size ?: 0) }) {
         Column(Modifier.padding(12.dp)) {
+            if (waiting != null) DraftsWaiting(drafted, suggestions.openReview)
             when {
                 waiting == null -> Text(TranscriptWords.LOADING, style = MaterialTheme.typography.bodyMedium)
                 waiting.isEmpty() -> Text(CustomizationTexts.SUGGESTIONS_DONE, style = MaterialTheme.typography.bodyMedium)
-                else -> SuggestionList(waiting, suggestions.accept, suggestions.edit, suggestions.reject, suggestions.draft)
+                else -> SuggestionList(waiting, suggestions.accept, suggestions.edit, suggestions.reject, suggestions.draft, drafts)
             }
         }
     }

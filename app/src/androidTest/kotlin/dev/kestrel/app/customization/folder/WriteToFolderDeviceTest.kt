@@ -8,6 +8,7 @@ import dev.kestrel.agent.memory.Routine
 import dev.kestrel.agent.memory.RoutineStep
 import dev.kestrel.app.KestrelApplication
 import dev.kestrel.app.conversation.ComposerHandoff
+import dev.kestrel.app.customization.LearningSwitch
 import dev.kestrel.app.customization.LegacyKeys
 import dev.kestrel.app.customization.RoomCustomizationRows
 import dev.kestrel.app.customization.SkillDrafter
@@ -93,7 +94,7 @@ class WriteToFolderDeviceTest {
 
         override fun note(note: CustomizationNote) = Unit
     }
-    private val model = CustomizationsModel(store, SuggestionDesk(store), SkillDrafter { null }, ShareCache(shareFolder, System::currentTimeMillis, scope), log, folder, ComposerHandoff())
+    private val model = CustomizationsModel(store, SuggestionDesk(store), SkillDrafter { null }, LearningSwitch(legacy), ShareCache(shareFolder, System::currentTimeMillis, scope), log, folder, ComposerHandoff())
     private var path = ""
 
     @Before

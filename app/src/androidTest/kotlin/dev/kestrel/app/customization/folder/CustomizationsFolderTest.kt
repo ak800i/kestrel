@@ -15,6 +15,7 @@ import dev.kestrel.agent.guidance.CustomizationContext
 import dev.kestrel.app.KestrelApplication
 import dev.kestrel.app.R
 import dev.kestrel.app.conversation.ComposerHandoff
+import dev.kestrel.app.customization.LearningSwitch
 import dev.kestrel.app.customization.RoomCustomizationRows
 import dev.kestrel.app.customization.SkillDrafter
 import dev.kestrel.app.customization.screen.CustomizationNote
@@ -80,10 +81,11 @@ class CustomizationsFolderTest {
     private val alias = "kestrel.test.folder-screen.${System.nanoTime()}"
     private val settingsAlias = "$alias.settings"
     private val database = Room.inMemoryDatabaseBuilder(context, KestrelDatabase::class.java).build()
+    private val testSettings = SettingsStore(database.settingsDao(), AesGcmFieldCipher { KeystoreErasableKey.of(settingsAlias).get() })
     private val evaluation = CustomizationContext.Evaluation(EvaluationSessions.newId())
     private val store = CustomizationStore(
         evaluation,
-        RoomCustomizationRows(CustomizationArchiveStore(database.customizationDao(), PrivacyStore.transactionsOf(database), KeystoreErasableKey.of(alias), SettingsStore(database.settingsDao(), AesGcmFieldCipher { KeystoreErasableKey.of(settingsAlias).get() }))),
+        RoomCustomizationRows(CustomizationArchiveStore(database.customizationDao(), PrivacyStore.transactionsOf(database), KeystoreErasableKey.of(alias), testSettings)),
         System::currentTimeMillis,
     )
     private val settings = MemoryFolderSettings()
@@ -106,7 +108,7 @@ class CustomizationsFolderTest {
 
         override fun note(note: CustomizationNote) = Unit
     }
-    private val model = CustomizationsModel(store, SuggestionDesk(store), SkillDrafter { null }, ShareCache(shareFolder, System::currentTimeMillis, scope), log, folder, ComposerHandoff())
+    private val model = CustomizationsModel(store, SuggestionDesk(store), SkillDrafter { null }, LearningSwitch(testSettings), ShareCache(shareFolder, System::currentTimeMillis, scope), log, folder, ComposerHandoff())
     private var path = ""
 
     @Before

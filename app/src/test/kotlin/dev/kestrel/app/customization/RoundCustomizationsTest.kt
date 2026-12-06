@@ -72,14 +72,15 @@ class RoundCustomizationsTest {
     private val ownerRows = MemoryRows()
     private val ownerStore = CustomizationStore(CustomizationContext.Owner, ownerRows, { 1_000L })
 
-    // A space of [context] over [store] whose found contacts and screenshot approvals are fakes; its rounds use [overrides].
+    // A space of [context] over [store] whose found contacts and screenshot approvals are fakes; its rounds use [overrides],
+    // and its learning switch is [learningSwitch], which is on for the owner's unless a test says otherwise.
     private fun space(
         context: CustomizationContext,
         store: CustomizationStore,
-        learningSwitch: Boolean = false,
+        learningSwitch: Boolean = context == CustomizationContext.Owner,
         folder: CustomizationsFolder = CustomizationsFolder.NONE,
         overrides: suspend () -> RoundOverrides = { RoundOverrides.NONE },
-    ) = CustomizationSpace(context, store, FakeRecentContacts(), FakeScreenshotConsent(), folder, learningSwitch, overrides)
+    ) = CustomizationSpace(context, store, FakeRecentContacts(), FakeScreenshotConsent(), folder, { learningSwitch }, overrides)
 
     private val owner = space(CustomizationContext.Owner, ownerStore)
     private val session = CustomizationContext.Evaluation(SESSION)
@@ -188,11 +189,33 @@ class RoundCustomizationsTest {
         val spaces = mapOf(SESSION to sessionSpace, OTHER_SESSION to learning)
         val customizations = customizations().apply { evaluations = EvaluationSpaces { spaces[it] } }
 
-        assertEquals(listOf(LearningScope.FULL, LearningScope.OFF, LearningScope.FULL), listOf(owner, sessionSpace, learning).map { it.scope })
+        assertEquals(listOf(LearningScope.FULL, LearningScope.OFF, LearningScope.FULL), listOf(owner, sessionSpace, learning).map { it.scope() })
         val learned = listOf(emptyMap(), mapOf(RoundCustomizations.OPTION to SESSION), mapOf(RoundCustomizations.OPTION to OTHER_SESSION)).map { options ->
             (customizations.goal(null, options, Round()::pending) as RoundSetup.Ready).ports.guidance.let { (it.learning !== NoLearning) to (it.uses !== NoUses) }
         }
         assertEquals(listOf(true to true, false to false, true to true), learned)
+    }
+
+    // Spec 22.8 (D49; plan 8H, Task 9, behaviour 1): the owner's scope is full while "Suggest memories, instructions and
+    // skills" is on and only counts while it is off, read at each round's start, so that a round started after the owner
+    // turned it off offers nothing and still counts; a session's scope stays by its own switch.
+    @Test
+    fun theOwnersScopeFollowsHisSwitchAtEachRoundsStart() = runTest {
+        var on = true
+        val owner = CustomizationSpace(CustomizationContext.Owner, ownerStore, FakeRecentContacts(), FakeScreenshotConsent(), CustomizationsFolder.NONE, { on }) { RoundOverrides.NONE }
+        val customizations = RoundCustomizations(owner, backgroundScope) { what, _ -> failures += what }.apply { evaluations = EvaluationSpaces { sessionSpace } }
+        suspend fun round(options: Map<String, String> = emptyMap()) = (customizations.goal(null, options, Round()::pending) as RoundSetup.Ready).ports.guidance
+            .let { (it.learning !== NoLearning) to (it.uses !== NoUses) }
+
+        val first = round()
+        on = false
+        val second = round()
+        val session = round(mapOf(RoundCustomizations.OPTION to SESSION))
+        on = true
+        val third = round()
+
+        assertEquals(listOf(true to true, false to true, false to false, true to true), listOf(first, second, session, third))
+        assertEquals(listOf(LearningScope.FULL, LearningScope.OFF), listOf(owner.scope(), sessionSpace.scope()))
     }
 
     // A session that is not open (a release build has none) refuses the round before its preparation; it never falls back

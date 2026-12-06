@@ -351,10 +351,12 @@ class EvaluationSessionsTest {
         val learning = open(learning = true).getValue("session").also { made += it }
         val plain = open(learning = false).getValue("session").also { made += it }
 
-        assertEquals(LearningScope.FULL, EvaluationSessions.of(graph).open(learning)!!.scope)
-        assertEquals(LearningScope.OFF, EvaluationSessions.of(graph).open(plain)!!.scope)
-        // The owner's space learns by its context (spec 22.8.3), the one rule of CustomizationSpace.scope.
-        assertEquals(LearningScope.FULL, graph.roundCustomizations.owner.scope)
+        assertEquals(LearningScope.FULL, EvaluationSessions.of(graph).open(learning)!!.scope())
+        assertEquals(LearningScope.OFF, EvaluationSessions.of(graph).open(plain)!!.scope())
+        // The owner's space learns by his own switch (spec 22.8; plan 8H), the one rule of CustomizationSpace.scope; the test
+        // reads the switch and never changes it.
+        val owner = if (graph.learningSwitch.on()) LearningScope.FULL else LearningScope.COUNTS
+        assertEquals(owner, graph.roundCustomizations.owner.scope())
     }
 
     // Plan 8E: the switch is the session's own setting, so a session opened again after a restart still learns. The session
@@ -367,12 +369,12 @@ class EvaluationSessionsTest {
         val session = first.create(RoundOverrides.NONE, learning = true)
         var holder = first
         try {
-            assertEquals(LearningScope.FULL, first.open(session)!!.scope)
+            assertEquals(LearningScope.FULL, first.open(session)!!.scope())
 
             first.release()
             val restarted = EvaluationSessions(context, owner, graph::report).also { holder = it }
 
-            assertEquals(LearningScope.FULL, restarted.open(session)!!.scope)
+            assertEquals(LearningScope.FULL, restarted.open(session)!!.scope())
         } finally {
             holder.close(session)
         }
