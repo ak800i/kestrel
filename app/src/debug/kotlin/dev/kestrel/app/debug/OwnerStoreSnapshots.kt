@@ -217,8 +217,8 @@ internal class OwnerStoreSnapshots(private val file: File, private val tables: S
         const val UNREADABLE = "unreadable"
         private const val FORMAT = 1
 
-        /** A run's id, which `scripts\connected-test.ps1` makes for each run: 32 hexadecimal digits. */
-        val RUN = Regex("[0-9a-f]{32}")
+        /** A run's id, which `scripts\connected-test.ps1` makes for each run: 32 lower-case hexadecimal digits. */
+        val RUN = Regex("^[0-9a-f]{32}$")
 
         private val JSON = Json
 
@@ -226,8 +226,17 @@ internal class OwnerStoreSnapshots(private val file: File, private val tables: S
         fun of(context: Context): OwnerStoreSnapshots =
             OwnerStoreSnapshots(File(context.noBackupFilesDir, FILE), RoomStoredCustomizations(KestrelDatabase.get(context)))
 
-        /** What a run's left snapshot asks of the controller (decision 19). */
-        fun leftover(run: String): String =
+        /**
+         * What a run's left snapshot asks of the controller (decision 19): to put back [run]'s, or, for one that cannot be
+         * read ([UNREADABLE]), which no run's id puts back, to keep a copy, check the owner's store and remove the file.
+         * `scripts\lib\DeviceGuard.ps1` holds the same words, and [RUN]'s pattern (OwnerStoreScriptWordsTest).
+         */
+        fun leftover(run: String): String = if (run == UNREADABLE) {
+            "A test run left an owner's store snapshot that cannot be read, so no run can put it back. Keep a copy of it " +
+                "(adb -s <serial> exec-out run-as dev.kestrel cat no_backup/$FILE), check that the owner's memory, skills and " +
+                "routines in Kestrel's Customizations are as he left them, then remove it (adb -s <serial> shell run-as dev.kestrel rm no_backup/$FILE)."
+        } else {
             "A test run left the owner's store snapshot of run $run; check it, then run scripts\\connected-test.ps1 -RestoreOwnerStore $run."
+        }
     }
 }
