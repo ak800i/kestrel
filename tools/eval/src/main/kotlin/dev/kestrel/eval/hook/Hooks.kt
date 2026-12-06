@@ -57,8 +57,8 @@ class Hooks(
     fun customizationList(): HookAnswer = read("customization-eval", Extra.Text("do", "list"))
 
     /**
-     * customization-eval do=owner-check: hashes of the owner's store, memory, safety settings and folder (`folder=<hash>` or
-     * `folder=incomplete`; plan 8D), and `ownerFolder=none|present|unreadable`, never a value.
+     * customization-eval do=owner-check: hashes of the owner's store, memory, safety settings, usage rows (`usage=`; plan 8H)
+     * and folder (`folder=<hash>` or `folder=incomplete`; plan 8D), and `ownerFolder=none|present|unreadable`, never a value.
      */
     fun ownerCheck(): HookAnswer = read("customization-eval", Extra.Text("do", "owner-check"))
 

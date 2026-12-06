@@ -2,6 +2,7 @@ import com.android.build.api.artifact.SingleArtifact
 import dev.kestrel.build.BuildCommitTask
 import dev.kestrel.build.CopyAssetsTask
 import dev.kestrel.build.MergedManifestArgument
+import dev.kestrel.build.addDeviceTestRunnerArguments
 
 plugins {
     id("kestrel.android.application")
@@ -29,6 +30,10 @@ android {
         }
     }
 }
+
+// Every :app device test runs inside OwnerStoreGuard, which keeps the owner's store as stored around it, by the runner
+// builder that wraps each test class (plan 8H, "Changes to the design" 19).
+addDeviceTestRunnerArguments(mapOf("runnerBuilder" to "dev.kestrel.app.OwnerStoreRunnerBuilder"))
 
 dependencies {
     implementation(project(":core:commands"))

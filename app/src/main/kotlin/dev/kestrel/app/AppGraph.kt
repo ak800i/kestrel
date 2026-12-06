@@ -147,6 +147,7 @@ import dev.kestrel.customization.folder.FolderOwnership
 import dev.kestrel.customization.folder.FolderSync
 import dev.kestrel.customization.folder.FolderTree
 import dev.kestrel.customization.routes.SuggestionDesk
+import dev.kestrel.customization.store.CustomizationRows
 import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.customization.store.Ids
 import dev.kestrel.privacy.PrivacyStore
@@ -490,9 +491,15 @@ class AppGraph(context: Context) {
      */
     internal val recentContacts: RecentContactsStore by lazy { RecentContactsStore(settings) }
 
+    /**
+     * The owner's rows of customizations (plan 8C), which his store and his conversion use, and which the debug hook
+     * `owner-check` hashes its usage rows from (plan 8H, Task 10).
+     */
+    internal val customizationRows: CustomizationRows by lazy { RoomCustomizationRows(store.customizations) }
+
     /** The owner's store of customizations (main spec 22.3; plan 8C): the rounds, the Customizations screen and its transfers use it. */
     internal val customizations: CustomizationStore by lazy {
-        CustomizationStore(CustomizationContext.Owner, RoomCustomizationRows(store.customizations), System::currentTimeMillis)
+        CustomizationStore(CustomizationContext.Owner, customizationRows, System::currentTimeMillis)
     }
 
     /** The owner's suggestions, route lines and memory entries (spec 22.5.7 and 22.8.1; plans 8E and 8H), which the transcript's card and the Review tab answer. */
@@ -595,7 +602,7 @@ class AppGraph(context: Context) {
      * calls it right before the conversation's restore, so before any input.
      */
     internal suspend fun convertMemory() {
-        ConversionStart(RoomCustomizationRows(store.customizations), System::currentTimeMillis, { logs.post(it, scope) }, reportFailure).run()
+        ConversionStart(customizationRows, System::currentTimeMillis, { logs.post(it, scope) }, reportFailure).run()
     }
 
     /**

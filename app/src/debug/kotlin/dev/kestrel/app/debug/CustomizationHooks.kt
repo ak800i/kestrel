@@ -38,7 +38,8 @@ import java.io.File
  *   start; `do=list`: the sessions whose files exist.
  * - `do=owner-check`: hashes of the owner's store (its fingerprints), of his memory's settings (the four old memory keys
  *   and the contacts that recent tasks found, plan 8F) and of his safety settings, with his screenshot approvals, which
- *   the series compares before and after it (spec 22.9.1), and `ownerFolder=none|present|unreadable`,
+ *   the series compares before and after it (spec 22.9.1), `usage=`, the hash of every usage row of his store by its id
+ *   and its decrypted payload's SHA-256, or `unreadable` (plan 8H), and `ownerFolder=none|present|unreadable`,
  *   the precondition of every device run of plan 8D ([OwnerFolderPrecondition], read strictly, which repairs nothing):
  *   `none` only while the owner has no folder and no change of it is under way; and `folder=`, the hash of the owner's
  *   folder's evidence ([OwnerFolderEvidence]: its record, its recorded work, its grant and its whole inventory), or
@@ -71,6 +72,11 @@ import java.io.File
  *   Accept does, by the production `SuggestionDesk` (plans 8E and 8H); `pending=<n> accepted=yes|no lines=<n>
  *   private=yes|no`, the suggestions that waited, and the lines of the suggestion's kind (route lines or memory entries)
  *   and the privacy of the file that the Accept changed.
+ * - `do=owner-store-state`: the owner's store snapshot that the device tests' `OwnerStoreGuard` keeps ([OwnerStoreSnapshots],
+ *   plan 8H), read only: `snapshot=none`, or `snapshot=present run=<id>`.
+ * - `do=owner-store-restore --es run <id>`: puts back the snapshot of run `<id>` only: `restored=yes rows=<rows changed>`,
+ *   `restored=none` without one, `restored=stale run=<the snapshot's run>` for another run's, which stays as it is, or
+ *   `restored=failed reason=<class>`.
  * Plan 8D, the session's disposable folder ([SessionFolder]), each with `--es session s`, unless it says otherwise:
  * - `do=folder-pick`: records the pick's request at `Documents/KestrelEval/<session>`, which the series made, and answers
  *   `picking=yes request=<request> generation=<16 hex>`; adb's shell then starts [PickerActivity] with `--es request` and
@@ -120,6 +126,8 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
             Eval.IMPORT -> import(session(extras), extras.getString(EXTRA_FIXTURE))
             Eval.FOLDER_RESERVE -> folderReserve(extras.getString(EXTRA_TEXT))
             Eval.FOLDER_UNRESERVE -> folderUnreserve(extras.getString(EXTRA_TEXT))
+            Eval.OWNER_STORE_STATE -> withContext(Dispatchers.IO) { CustomizationHookAnswers.ownerStoreState(OwnerStoreSnapshots.of(context).state()) }
+            Eval.OWNER_STORE_RESTORE -> ownerStoreRestore(extras.getString(EXTRA_RUN))
         }
         else -> throw HookError("unknown command '$command'")
     }
@@ -177,7 +185,8 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
         // incomplete evidence answers folder=incomplete, which the series never takes for an unchanged folder.
         val folderPart = OwnerFolderEvidence.read(graph, context.contentResolver).lines()
         return "store=${CustomizationHookAnswers.hash(files + pending)} memory=${CustomizationHookAnswers.hash(memory)} " +
-            "settings=${CustomizationHookAnswers.hash(settings)} ownerFolder=${OwnerFolderPrecondition.word(OwnerFolderPrecondition.read(graph.settings))} " +
+            "settings=${CustomizationHookAnswers.hash(settings)} usage=${CustomizationHookAnswers.usage(graph.customizationRows)} " +
+            "ownerFolder=${OwnerFolderPrecondition.word(OwnerFolderPrecondition.read(graph.settings))} " +
             "folder=${folderPart?.let(CustomizationHookAnswers::hash) ?: "incomplete"}"
     }
 
@@ -332,6 +341,13 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
     private fun sessionFolder(path: String?): String =
         path?.takeIf { SESSION_FOLDER.matches(it) } ?: throw HookError("add --es text with Documents/KestrelEval/<session>")
 
+    // Plan 8H, Task 10: puts back the owner's store snapshot of the given run only, which scripts\connected-test.ps1 asks
+    // right after its Gradle run, or the controller with -RestoreOwnerStore; another run's stays as it is.
+    private suspend fun ownerStoreRestore(run: String?): String {
+        val id = run?.takeIf(OwnerStoreSnapshots.RUN::matches) ?: throw HookError("add --es run with the run's id of 32 hexadecimal digits")
+        return withContext(NonCancellable + Dispatchers.IO) { CustomizationHookAnswers.ownerStoreRestored(OwnerStoreSnapshots.of(context).restore(id)) }
+    }
+
     private fun session(extras: Bundle): String =
         extras.getString(EXTRA_SESSION)?.takeIf(CustomizationContext.SESSION::matches) ?: throw HookError("add --es session with the session's id")
 
@@ -361,6 +377,8 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
         IMPORT("import"),
         FOLDER_RESERVE("folder-reserve"),
         FOLDER_UNRESERVE("folder-unreserve"),
+        OWNER_STORE_STATE("owner-store-state"),
+        OWNER_STORE_RESTORE("owner-store-restore"),
         ;
 
         companion object {
@@ -380,6 +398,7 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
         private const val EXTRA_ITEM_PATH = "itemPath"
         private const val EXTRA_REMOVE = "remove"
         private const val EXTRA_LEARNING = "learning"
+        private const val EXTRA_RUN = "run"
         private val SESSION_FOLDER = Regex("Documents/KestrelEval/[0-9a-f]{32}")
 
         private val SETTINGS_KEYS = listOf(SettingKeys.SAFETY, SettingKeys.AGENT_FREE_APPS, SettingKeys.ADVANCED, SettingKeys.SCREENSHOT_APPROVALS)

@@ -383,7 +383,7 @@ class FakeAdb(
         "list" -> "sessions=0 ids=none"
         "open" -> "session=$EVALUATION_SESSION fixture=${extras["fixture"]} approved=${if (extras["fixture"] == "none") 0 else fixtureFiles}"
         "close" -> "closed=yes"
-        "owner-check" -> "store=0 memory=0 settings=0 folder=0 ownerFolder=none"
+        "owner-check" -> "store=0 memory=0 settings=0 usage=0 folder=0 ownerFolder=none"
         "owner-canaries" -> "present=4"
         "owner-lease" -> "renewed=yes"
         "routine-match" -> "match=${if (extras["session"] == null) "yes" else "no"}"

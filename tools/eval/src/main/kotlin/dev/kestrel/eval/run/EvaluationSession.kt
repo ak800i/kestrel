@@ -270,13 +270,15 @@ class EvaluationSession private constructor(
             return result
         }
 
-        // The owner's customizations, memory, safety settings and folder (plan 8D: OwnerFolderEvidence's hash, which a build
-        // without plan 8D does not answer, so the series refuses to run rather than compare less than it says).
+        // The owner's customizations, memory, safety settings, usage rows and folder (plan 8D: OwnerFolderEvidence's hash, and
+        // plan 8H's Task 10: the hash of his store's usage rows, which a build without them does not answer, so the series
+        // refuses to run rather than compare less than it says).
         private fun ownerHashes(hooks: Hooks): String = hooks.ownerCheck().let {
             val folder = it["folder"] ?: throw Refusal("Kestrel's owner-check answers no folder=; install a build with plan 8D's Task 10.")
+            val usage = it["usage"] ?: throw Refusal("Kestrel's owner-check answers no usage=; install a build with plan 8H's Task 10.")
             // Review round 3, I5: an inventory that could not read the whole folder proves nothing.
             if (folder == "incomplete") throw Refusal("Kestrel could not read the owner's whole folder, so the series cannot prove that it stays unchanged.")
-            "${it["store"]} ${it["memory"]} ${it["settings"]} $folder"
+            "${it["store"]} ${it["memory"]} ${it["settings"]} $usage $folder"
         }
 
         // The fixture's folder as a zip in the device's own work folder, each file by its path below the folder, in the order

@@ -397,7 +397,8 @@
 #                                           closed=partial skipped=<steps> when a step of its folder could not be taken
 #   customization-eval -Do list|owner-check|scan
 #                                           the sessions whose files exist; hashes of the owner's store, memory and safety
-#                                           settings (store= memory= settings=), ownerFolder=none|present|unreadable and
+#                                           settings (store= memory= settings=), of his store's usage rows (usage=, each
+#                                           row's id and the SHA-256 of its payload, plan 8H), ownerFolder=none|present|unreadable and
 #                                           folder=<hash>|incomplete, the owner's folder's evidence; the request scan's requests=, hits= and
 #                                           each=<n,n>, the requests that held each armed canary, in its order, and
 #                                           ownerRequests=, ownerHits= and ownerReliable=yes|no, since the owner's canaries
@@ -433,6 +434,12 @@
 #                                           by the write gate or escaped, each=<n,n>; or Accept of the session's oldest
 #                                           waiting route suggestion: pending=, accepted=yes|no, lines= and private=yes|no
 #                                           (plan 8E)
+#   customization-eval -Do owner-store-state | -Do owner-store-restore -Run <id>
+#                                           the snapshot of the owner's store that :app's OwnerStoreGuard keeps around a
+#                                           device test (plan 8H): snapshot=none or snapshot=present run=<id>, changing
+#                                           nothing; or puts back the snapshot of run <id> only, which scripts\connected-test.ps1
+#                                           does: restored=yes rows=<rows changed>, restored=none, restored=stale
+#                                           run=<the snapshot's run>, changing nothing, or restored=failed reason=<class>
 #   customization-eval -Do folder-pick -Session <id>
 #                                           records the pick of the session's folder Documents/KestrelEval/<id>, which
 #                                           the series made (plan 8D); answers picking=yes request=<r> generation=<g>, and
@@ -573,7 +580,7 @@ param(
     # sub-project 7: conversation parameters
     [ValidateSet('new', 'expire', 'expire-typed', 'limits', 'limits-check', 'restore-check', 'transcript-check', 'requests-begin', 'requests-check', 'delete-typed', 'tap', 'touch', 'speak', 'focus', 'refuse', 'refuse-off', 'send-later', 'stop-typed',
         'decisions-check', 'open', 'state', 'close', 'list', 'owner-check', 'canaries', 'scan', 'export', 'share', 'owner-canaries', 'owner-lease', 'clear-canaries', 'routine-match', 'conversion-state', 'holds', 'suggestion-accept',
-        'folder-pick', 'folder-state', 'sync', 'pending', 'folder-scan', 'import', 'folder-reserve', 'folder-unreserve',
+        'owner-store-state', 'owner-store-restore', 'folder-pick', 'folder-state', 'sync', 'pending', 'folder-scan', 'import', 'folder-reserve', 'folder-unreserve',
         'seed', 'pick', 'pick-state', 'check', 'release', 'collide', 'metadata', 'listed', 'relation', 'ids', 'forget', 'grants', 'reserve', 'unreserve')]
     [string]$Do,
     [ValidatePattern('^\d+/\d+/\d+$')][string]$Limits,
@@ -589,6 +596,8 @@ param(
     [ValidateSet('standard', 'relaxed', 'full-auto')][string]$Mode,
     [string]$AgentFree,
     [string]$ItemPath,
+    # plan 8H: the run id of the owner's store snapshot that owner-store-restore puts back
+    [ValidatePattern('^[0-9a-f]{32}$')][string]$Run,
     # plan 8D: spike S11's parameters; folder-spike takes its label through -Label
     [ValidateSet('a', 'b', 'c')][string]$Parent,
     [ValidateSet('a', 'b', 'c')][string]$Child,
@@ -625,8 +634,8 @@ if ($Command -eq 'conversation-type' -and -not $Tag -and ($Model -or $Live -or $
 # The stand-in round's payment step is an option of the stand-in round that voice-task sets.
 if ($HandOver -and -not ($Command -eq 'voice-task' -and $Seconds -gt 0 -and $Reply)) { throw '-HandOver needs voice-task -Seconds and -Reply.' }
 if ($Command -eq 'customization-eval' -and $Do -notin @('open', 'state', 'close', 'list', 'owner-check', 'canaries', 'scan', 'export', 'share', 'owner-canaries', 'owner-lease', 'clear-canaries', 'routine-match', 'conversion-state',
-        'holds', 'suggestion-accept', 'folder-pick', 'folder-state', 'sync', 'pending', 'folder-scan', 'import', 'folder-reserve', 'folder-unreserve')) {
-    throw 'customization-eval needs -Do open, state, close, list, owner-check, canaries, scan, export, share, owner-canaries, owner-lease, clear-canaries, routine-match, conversion-state, holds, suggestion-accept, folder-pick, folder-state, sync, pending, folder-scan, import, folder-reserve or folder-unreserve.'
+        'holds', 'suggestion-accept', 'owner-store-state', 'owner-store-restore', 'folder-pick', 'folder-state', 'sync', 'pending', 'folder-scan', 'import', 'folder-reserve', 'folder-unreserve')) {
+    throw 'customization-eval needs -Do open, state, close, list, owner-check, canaries, scan, export, share, owner-canaries, owner-lease, clear-canaries, routine-match, conversion-state, holds, suggestion-accept, owner-store-state, owner-store-restore, folder-pick, folder-state, sync, pending, folder-scan, import, folder-reserve or folder-unreserve.'
 }
 if ($Command -eq 'folder-spike' -and $Do -notin @('seed', 'pick', 'pick-state', 'check', 'state', 'release', 'collide', 'metadata', 'listed', 'relation', 'ids', 'forget', 'grants', 'reserve', 'unreserve')) {
     throw 'folder-spike needs -Do seed, pick, pick-state, check, state, release, collide, metadata, listed, relation, ids, forget, grants, reserve or unreserve.'
@@ -647,6 +656,7 @@ if ($Command -eq 'customization-eval' -and $Do -in @('canaries', 'owner-canaries
 if ($Remove -and $Command -eq 'customization-eval' -and $Do -ne 'owner-canaries') { throw 'customization-eval takes -Remove only with -Do owner-canaries.' }
 if ($ItemPath -and -not ($Command -eq 'customization-eval' -and $Do -eq 'share')) { throw '-ItemPath needs customization-eval -Do share.' }
 if ($Command -eq 'customization-eval' -and $Do -eq 'share' -and -not $ItemPath) { throw 'customization-eval -Do share needs -ItemPath.' }
+if (($Command -eq 'customization-eval' -and $Do -eq 'owner-store-restore') -ne [bool]$Run) { throw '-Run goes with customization-eval -Do owner-store-restore, which needs it.' }
 if ($Session -and $Command -ne 'customization-eval' -and -not ($Command -eq 'agent-memory' -or ($Command -in @('conversation-type', 'voice') -and $Tag))) {
     throw '-Session needs customization-eval, agent-memory, or conversation-type or voice with -Tag.'
 }
@@ -758,6 +768,7 @@ if ($Auto) { $extras += Format-HookExtra auto b ($Auto.ToLowerInvariant()) }
 # sub-project 8: customization extras; ValidateSet accepts any letter case, and the hook only lower case.
 if ($Session) { $extras += Format-HookExtra session s $Session }
 if ($Fixture) { $extras += Format-HookExtra fixture s $Fixture }
+if ($Run) { $extras += Format-HookExtra run s $Run }
 if ($Mode) { $extras += Format-HookExtra mode s ($Mode.ToLowerInvariant()) }
 if ($PSBoundParameters.ContainsKey('AgentFree')) { $extras += Format-HookExtra agentFree s $AgentFree }
 if ($ItemPath) { $extras += Format-HookExtra itemPath s $ItemPath }

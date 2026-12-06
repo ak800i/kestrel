@@ -36,17 +36,48 @@
 # fails, or Ctrl+C interrupts the script while it puts the device back, it warns with the commands that do it by hand;
 # if the device check fails, it puts nothing back. After Ctrl+C, it ends with exit code 1. ANDROID_SERIAL, which names
 # the device for Gradle, gets the caller's value back at the end.
+# The owner's store (plan 8H, Task 10): :app's OwnerStoreGuard keeps every row of Kestrel's store of customizations, as
+# stored, in a snapshot around each device test, under the id that the script makes for each run and passes as the
+# instrumentation argument kestrelRunId, and deletes it once the rows are back. Before Gradle's run, the script stops
+# with exit code 1, changing nothing, when a snapshot that an earlier run left is there; right after Gradle's run, once
+# Kestrel and any test that still runs are stopped, it puts back the snapshot of its own run, which only a test whose
+# process ended can have left, and a snapshot that it put back, another run's or one that Kestrel could not put back
+# fail the run (Complete-OwnerStoreSnapshot in scripts\lib\DeviceGuard.ps1). It never puts back another run's snapshot:
+# the controller checks it, then puts it back with -RestoreOwnerStore <id>, which does only that and ends with exit
+# code 0 when it put the snapshot back or there was none.
 # Example: scripts\connected-test.ps1 -Serial emulator-5554 :core:privacy:connectedDebugAndroidTest
+# Example: scripts\connected-test.ps1 -Serial emulator-5554 -RestoreOwnerStore 0123456789abcdef0123456789abcdef
+[CmdletBinding(DefaultParameterSetName = 'Tests')]
 param(
     [Parameter(Mandatory = $true)][string]$Serial,
-    [Parameter(Mandatory = $true, ValueFromRemainingArguments = $true)][string[]]$Tasks
+    [Parameter(Mandatory = $true, ParameterSetName = 'Tests', ValueFromRemainingArguments = $true)][string[]]$Tasks,
+    [Parameter(Mandatory = $true, ParameterSetName = 'RestoreOwnerStore')][ValidatePattern('^[0-9a-f]{32}$')][string]$RestoreOwnerStore
 )
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\lib\Kestrel.ps1"
 . "$PSScriptRoot\lib\Session.ps1"
 . "$PSScriptRoot\lib\Repository.ps1"
 . "$PSScriptRoot\lib\DeviceGuard.ps1"
-$gradleArguments = Get-ConnectedTestArguments -Arguments $Tasks
+
+if ($PSCmdlet.ParameterSetName -eq 'RestoreOwnerStore') {
+    Use-KestrelToolchain
+    Assert-TestDevice -Serial $Serial
+    # Kestrel stops before and after, so that nothing writes the owner's store while it is put back and Kestrel ends stopped.
+    & (Get-Adb) -s $Serial shell am force-stop dev.kestrel | Out-Null
+    $result = Invoke-OwnerStoreRestore -Serial $Serial -Run $RestoreOwnerStore
+    & (Get-Adb) -s $Serial shell am force-stop dev.kestrel | Out-Null
+    switch ($result.Restored) {
+        'yes' { Write-Host "Put back the owner's store snapshot of run $RestoreOwnerStore on $Serial ($($result.Rows) rows changed)."; exit 0 }
+        'none' { Write-Host "There is no snapshot of the owner's store on $Serial."; exit 0 }
+        'stale' { Write-Error -Message "The snapshot on $Serial is not of run $RestoreOwnerStore. $(Get-OwnerStoreLeftover $result.Run)" -ErrorAction Continue }
+        default { Write-Error -Message "Kestrel on $Serial did not put back the snapshot of run $RestoreOwnerStore ($($result.Restored): $($result.Reason))." -ErrorAction Continue }
+    }
+    exit 1
+}
+
+# Each run's own id, under which :app's OwnerStoreGuard keeps the owner's store.
+$runId = New-OwnerStoreRunId
+$gradleArguments = Get-ConnectedTestArguments -Arguments $Tasks -RunId $runId
 Use-KestrelToolchain
 Assert-TestDevice -Serial $Serial
 # Plan 8D: the first device action: the owner's folder must be unchosen on kestrel-api37 (AGENTS.md), before anything that
@@ -56,6 +87,16 @@ Assert-NoOwnerFolder -Serial $Serial
 Assert-EmulatorHealthy -Serial $Serial
 # :app's connected tests install the repository's Kestrel, which must not have an older database than the device's.
 Assert-NoDatabaseDowngrade -Serial $Serial -BuildVersion (Get-RepositoryDatabaseVersion) -Build "the build of $(Get-RepositoryRoot)"
+# Plan 8H, Task 10: a snapshot of the owner's store that an earlier run left is never put back by this run, which stops
+# before any change; a Kestrel that does not answer, as one without plan 8H's Task 10, is noted and the run goes on.
+$ownerStore = Get-OwnerStoreSnapshot -Serial $Serial
+if ($ownerStore.State -eq 'Present') {
+    Write-Error -Message (Get-OwnerStoreLeftover $ownerStore.Run) -ErrorAction Continue
+    exit 1
+}
+if ($ownerStore.State -eq 'Unanswered') {
+    Write-Warning "Kestrel on $Serial does not answer owner-store-state ($($ownerStore.Reason)), so the script could not check for a snapshot of the owner's store that an earlier run left."
+}
 # The device tests replace the list of enabled accessibility services, and Android then clears the shortcuts of the
 # services that it turns off. So the accessibility settings are put back afterwards, even when the tests fail or are
 # interrupted. If they cannot be read, the tests do not start.
@@ -98,6 +139,10 @@ try {
         try { Assert-TestDevice -Serial $Serial } catch { $refusal = $_.Exception.Message; throw }
         # The restore must run even when a command before it fails.
         $ErrorActionPreference = 'Continue'
+        # Plan 8H, Task 10: right after Gradle's run, Kestrel stops, and with it any test that still runs after an
+        # interrupted Gradle, so that nothing writes the owner's store after its snapshot of this run is put back.
+        & (Get-Adb) -s $Serial shell am force-stop dev.kestrel | Out-Null
+        if (-not (Complete-OwnerStoreSnapshot -Serial $Serial -Run $runId -Answered ($ownerStore.State -ne 'Unanswered')) -and $code -eq 0) { $code = 1 }
         # A run fails when the owner's data changed. Reading Kestrel's profiles starts Kestrel's process, so it comes
         # before the stop below, after which Kestrel stays stopped on every device.
         if ($ownerBefore) {

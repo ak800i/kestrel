@@ -16,6 +16,7 @@ import dev.kestrel.customization.conversion.StoreCounts
 import dev.kestrel.customization.folder.FolderState
 import dev.kestrel.customization.format.ValuesRead
 import dev.kestrel.customization.gate.GateReading
+import dev.kestrel.customization.store.CustomizationRows
 import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.customization.transfer.ImportRead
 import dev.kestrel.privacy.settings.StoredSetting
@@ -42,7 +43,34 @@ internal object CustomizationHookAnswers {
     fun hash(parts: List<String>): String {
         val digest = java.security.MessageDigest.getInstance("SHA-256")
         parts.forEach { digest.update((it + "\n").encodeToByteArray()) }
-        return digest.digest().joinToString("") { "%02x".format(it) }.take(12)
+        return hex(digest.digest()).take(12)
+    }
+
+    /**
+     * `owner-check`'s `usage=` (plan 8H, Task 10): the [hash] of every usage row of [rows], in the order of their ids, each
+     * as `<id> <SHA-256 of its decrypted payload>`, or `<id> unreadable` for a row that fails its check; so a run that
+     * changed a count, a stamp, a removal or a routine's state is seen, and nothing of a row's content leaves.
+     */
+    suspend fun usage(rows: CustomizationRows): String = hash(
+        rows.read { tables -> tables.usages() }.sortedBy { it.id }.map { row -> "${row.id} ${row.payload?.let(::sha256) ?: UNREADABLE}" },
+    )
+
+    private fun sha256(bytes: ByteArray): String = hex(java.security.MessageDigest.getInstance("SHA-256").digest(bytes))
+
+    private fun hex(bytes: ByteArray): String = bytes.joinToString("") { "%02x".format(it) }
+
+    /** `do=owner-store-restore`'s answer (plan 8H, Task 10): fixed words, the rows that it changed, a run's id or a class. */
+    fun ownerStoreRestored(result: OwnerStoreSnapshots.Restore): String = when (result) {
+        is OwnerStoreSnapshots.Restore.Restored -> "restored=yes rows=${result.rows}"
+        OwnerStoreSnapshots.Restore.None -> "restored=none"
+        is OwnerStoreSnapshots.Restore.Stale -> "restored=stale run=${result.run}"
+        is OwnerStoreSnapshots.Restore.Failed -> "restored=failed reason=${result.reason}"
+    }
+
+    /** `do=owner-store-state`'s answer (plan 8H, Task 10). */
+    fun ownerStoreState(state: OwnerStoreSnapshots.State): String = when (state) {
+        OwnerStoreSnapshots.State.None -> "snapshot=none"
+        is OwnerStoreSnapshots.State.Present -> "snapshot=present run=${state.run}"
     }
 
     /** A folder's state by its fixed word. */

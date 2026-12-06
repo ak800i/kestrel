@@ -101,6 +101,8 @@ Describe 'connected-test.ps1' {
         Mock Read-EmulatorHealth { [pscustomobject]@{ SensorsCpuPercent = 1.2; BusyCpus = 0.05; Cpus = 6; Seconds = 10.0 } }
         Mock Write-Host {}
         Mock Read-OwnerFolderAnswer { 'store=a1 memory=b2 settings=c3 ownerFolder=none' }
+        Mock Read-OwnerStoreSnapshot { 'snapshot=none' }
+        Mock Restore-OwnerStoreSnapshot { 'restored=none' }
     }
 
     AfterAll {
@@ -114,7 +116,9 @@ Describe 'connected-test.ps1' {
 
         $run.Code | Should -Be 0
         $run.Errors | Should -BeNullOrEmpty
-        (Get-Content -LiteralPath $arguments) | Should -BeExactly (@('--console=plain') + $caller + $keep)
+        $passed = @(Get-Content -LiteralPath $arguments)
+        $passed[0..($passed.Count - 2)] | Should -BeExactly (@('--console=plain') + $caller + $keep)
+        $passed[-1] | Should -Match '^-Pandroid\.testInstrumentationRunnerArguments\.kestrelRunId=[0-9a-f]{32}$'
         (Get-Content -LiteralPath $gradleSerial) | Should -BeExactly 'emulator-5554'
         $env:ANDROID_SERIAL | Should -BeExactly 'caller-serial'
         Should -Invoke Get-KestrelProfiles -Times 2 -Exactly
@@ -220,20 +224,21 @@ Describe 'connected-test.ps1' {
     }
 
     It 'reads Kestrel''s profiles after the tests before it stops Kestrel, so that Kestrel ends stopped' {
-        # Each read writes down whether Kestrel had been stopped already; the hook would start Kestrel again after the stop.
+        # Each read writes down how many times Kestrel had been stopped already: once after the tests, before the restore of
+        # the owner's store (plan 8H, Task 10), whose hook starts Kestrel again, as the reads do, so a stop follows them.
         $reads = Join-Path $TestDrive 'reads.txt'
         Remove-Item -LiteralPath $reads -ErrorAction SilentlyContinue
         Mock Get-KestrelProfiles {
             $calls = @(([IO.File]::ReadAllText($env:KESTREL_FAKE_ADB) | ConvertFrom-Json).calls)
-            Add-Content -LiteralPath (Join-Path (Split-Path $env:KESTREL_FAKE_ADB) 'reads.txt') -Value ($calls -contains 'am force-stop dev.kestrel')
+            Add-Content -LiteralPath (Join-Path (Split-Path $env:KESTREL_FAKE_ADB) 'reads.txt') -Value @($calls | Where-Object { $_ -eq 'am force-stop dev.kestrel' }).Count
             [pscustomobject]@{ Profile = 'copilot'; Copilot = 1; Id = 'profile-1'; Credential = 'present' }
         }
 
         $run = Invoke-ConnectedTest -Arguments @(':app:connectedDebugAndroidTest')
 
         $run.Code | Should -Be 0
-        Get-Content -LiteralPath $reads | Should -Be @('False', 'False')
-        @(([IO.File]::ReadAllText($env:KESTREL_FAKE_ADB) | ConvertFrom-Json).calls) | Should -Contain 'am force-stop dev.kestrel'
+        Get-Content -LiteralPath $reads | Should -Be @('0', '1')
+        @(@(([IO.File]::ReadAllText($env:KESTREL_FAKE_ADB) | ConvertFrom-Json).calls) | Where-Object { $_ -eq 'am force-stop dev.kestrel' }) | Should -HaveCount 2
     }
 
     It 'says so when Kestrel''s profiles cannot be read before the tests, and then compares only the accounts' {
@@ -305,5 +310,87 @@ Describe 'connected-test.ps1' {
         $arguments | Should -Not -Exist
         @(([IO.File]::ReadAllText($env:KESTREL_FAKE_ADB) | ConvertFrom-Json).calls | Where-Object { $_ -notmatch '^pm list packages ' }) |
             Should -BeNullOrEmpty
+    }
+
+    # Plan 8H, Task 10: each run passes a run id of its own, under which :app's OwnerStoreGuard keeps the owner's store, and
+    # right after Gradle's run, once Kestrel and any test that still runs are stopped, it puts back a snapshot of that id
+    # only: one that a test's ended process left (yes), another run's (stale) or one that Kestrel could not put back
+    # (failed) fail the run. A caller's own run id or runner builder, which would take the guard away, is refused.
+    It 'passes a fresh run id and right after Gradle''s run restores a snapshot of that id only, failing on yes, stale and failed' {
+        $order = [System.Collections.Generic.List[string]]::new()
+        $restoredRuns = [System.Collections.Generic.List[string]]::new()
+        # The mock's own scope has a variable $arguments, so it reads the fake Gradle's file by another name.
+        $gradleFile = $arguments
+        Mock Get-KestrelProfiles {
+            $order.Add('profiles')
+            [pscustomobject]@{ Profile = 'copilot'; Copilot = 1; Id = 'profile-1'; Credential = 'present' }
+        }
+        Mock Restore-OwnerStoreSnapshot {
+            $calls = @(([IO.File]::ReadAllText($env:KESTREL_FAKE_ADB) | ConvertFrom-Json).calls)
+            $order.Add("restore stopped=$($calls -contains 'am force-stop dev.kestrel') gradle=$(Test-Path -LiteralPath $gradleFile)")
+            $restoredRuns.Add($Run)
+            $restoreAnswer
+        }
+        $other = 'fedcba9876543210fedcba9876543210'
+        $cases = @(
+            @{ Answer = 'restored=none'; Code = 0; Errors = @() }
+            @{ Answer = 'restored=yes rows=2'; Code = 1; Errors = @('A test''s process ended with the owner''s store changed on emulator-5554, and Kestrel put back the snapshot of run * (2 rows changed).') }
+            @{ Answer = "restored=stale run=$other"; Code = 1; Errors = @("A test run left the owner's store snapshot of run $other; check it, then run scripts\connected-test.ps1 -RestoreOwnerStore $other.") }
+            @{ Answer = 'restored=failed reason=IllegalStateException'; Code = 1; Errors = @('Kestrel could not put back the owner''s store snapshot of run * on emulator-5554 (IllegalStateException). A test run left the owner''s store snapshot of run *; check it, then run scripts\connected-test.ps1 -RestoreOwnerStore *.') }
+        )
+
+        $ids = foreach ($case in $cases) {
+            $order.Clear()
+            $restoreAnswer = $case.Answer
+            Remove-Item -LiteralPath $arguments -ErrorAction SilentlyContinue
+            Set-FakeDevice
+
+            $run = Invoke-ConnectedTest -Arguments @(':app:connectedDebugAndroidTest')
+
+            $id = (@(Get-Content -LiteralPath $arguments)[-1]) -replace '^-Pandroid\.testInstrumentationRunnerArguments\.kestrelRunId=', ''
+            $id | Should -Match '^[0-9a-f]{32}$'
+            $restoredRuns[-1] | Should -BeExactly $id
+            $run.Code | Should -Be $case.Code
+            $run.Errors | Should -HaveCount $case.Errors.Count
+            for ($index = 0; $index -lt $case.Errors.Count; $index++) { $run.Errors[$index] | Should -BeLike $case.Errors[$index] }
+            if ($case.Answer -notlike '*stale*' -and $case.Code -eq 1) { $run.Errors[0] | Should -BeLike "*$id*" }
+            @($order) | Should -BeExactly @('profiles', 'restore stopped=True gradle=True', 'profiles')
+            $id
+        }
+
+        @($ids | Select-Object -Unique) | Should -HaveCount 4
+        { & $connectedTest -Serial emulator-5554 ':app:connectedDebugAndroidTest' "-Pandroid.testInstrumentationRunnerArguments.kestrelRunId=$other" } |
+            Should -Throw -ExpectedMessage "Refusing the Gradle argument '-Pandroid.testInstrumentationRunnerArguments.kestrelRunId=$other'. *"
+        { & $connectedTest -Serial emulator-5554 ':app:connectedDebugAndroidTest' '-Pandroid.testInstrumentationRunnerArguments.runnerBuilder=a.B' } |
+            Should -Throw -ExpectedMessage "Refusing the Gradle argument '-Pandroid.testInstrumentationRunnerArguments.runnerBuilder=a.B'. *"
+    }
+
+    # Plan 8H, Task 10: a snapshot that an earlier run left is never put back by a later run: the script stops before Gradle
+    # with exit code 1 and the message, and changes nothing; the controller, after checking the leftover, puts back that
+    # run's snapshot with -RestoreOwnerStore, which ends with exit code 0 on yes or none and 1 otherwise.
+    It 'stops before Gradle when a snapshot is left, and -RestoreOwnerStore restores that run only' {
+        $left = 'fedcba9876543210fedcba9876543210'
+        $leftover = "A test run left the owner's store snapshot of run $left; check it, then run scripts\connected-test.ps1 -RestoreOwnerStore $left."
+        Mock Read-OwnerStoreSnapshot { "snapshot=present run=$left" }
+
+        $run = Invoke-ConnectedTest -Arguments @(':app:connectedDebugAndroidTest')
+
+        $run.Code | Should -Be 1
+        $run.Errors | Should -BeExactly @($leftover)
+        $arguments | Should -Not -Exist
+        Should -Invoke Restore-OwnerStoreSnapshot -Times 0 -Exactly
+        @(([IO.File]::ReadAllText($env:KESTREL_FAKE_ADB) | ConvertFrom-Json).calls | Where-Object { $_ -match '^(settings put|settings delete|am force-stop)' }) |
+            Should -BeNullOrEmpty
+
+        Mock Restore-OwnerStoreSnapshot { $restoreAnswer }
+        $codes = foreach ($answer in 'restored=yes rows=3', 'restored=none', 'restored=stale run=0123456789abcdef0123456789abcdef') {
+            $restoreAnswer = $answer
+            & $connectedTest -Serial emulator-5554 -RestoreOwnerStore $left 2>&1 3>&1 | Out-Null
+            $LASTEXITCODE
+        }
+
+        $codes | Should -BeExactly @(0, 0, 1)
+        Should -Invoke Restore-OwnerStoreSnapshot -Times 3 -Exactly -ParameterFilter { $Run -eq $left }
+        $arguments | Should -Not -Exist
     }
 }

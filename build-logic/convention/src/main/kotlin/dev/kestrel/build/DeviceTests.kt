@@ -33,7 +33,44 @@ private fun Project.hasDeviceTestSources(): Boolean =
  */
 internal fun Project.syncInstallsAtDeviceTestStart() {
     if (!hasDeviceTestSources()) return
-    extensions.getByType(CommonExtension::class.java).defaultConfig.testInstrumentationRunnerArguments["listener"] =
-        "dev.kestrel.devicetest.SyncAtRunStart"
+    addDeviceTestRunnerArguments(mapOf("listener" to DeviceTestRunner.SYNC_LISTENER))
     dependencies.add("androidTestImplementation", project(":devicetest"))
+}
+
+/**
+ * Adds [arguments] to the instrumentation runner's arguments of this module's device tests, beside those that the
+ * convention plugins set, never in their place (plan 8H, Task 10): `:app` adds its `runnerBuilder`, which puts the owner's
+ * store guard around every device test, and a listener of a module's own runs after SyncAtRunStart ([DeviceTestRunner.join]).
+ */
+fun Project.addDeviceTestRunnerArguments(arguments: Map<String, String>) {
+    val current = extensions.getByType(CommonExtension::class.java).defaultConfig.testInstrumentationRunnerArguments
+    val joined = DeviceTestRunner.join(current, arguments)
+    current.clear()
+    current.putAll(joined)
+}
+
+/** The instrumentation runner's arguments of the device tests (plan 8H, Task 10). */
+internal object DeviceTestRunner {
+    const val SYNC_LISTENER = "dev.kestrel.devicetest.SyncAtRunStart"
+
+    // AndroidJUnitRunner's arguments that take a list of class names, split by commas.
+    private val LISTS = setOf("listener", "runnerBuilder", "filter")
+
+    /**
+     * [current] with [added]: a list argument that is set already keeps its classes and gains the new ones after them,
+     * once each; any other argument may be set only once, so a second value throws rather than replace the first.
+     */
+    fun join(current: Map<String, String>, added: Map<String, String>): Map<String, String> {
+        val joined = LinkedHashMap(current)
+        for ((name, value) in added) {
+            val before = joined[name]
+            joined[name] = when {
+                before == null -> value
+                name in LISTS -> (before.split(',') + value.split(',')).distinct().joinToString(",")
+                before == value -> value
+                else -> throw IllegalStateException("The device tests' runner argument $name is set already")
+            }
+        }
+        return joined
+    }
 }

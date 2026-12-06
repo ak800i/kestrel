@@ -27,7 +27,7 @@ class EvaluationSessionTest {
     private val work: Path = root.resolve("build").resolve("eval").resolve("emulator-5554")
     private val pushed = mutableListOf<Pair<String, List<String>>>()
     private val push = FixturePush { fixture, zip -> pushed += fixture to ZipInputStream(Files.newInputStream(zip)).use { input -> generateSequence { input.nextEntry?.name }.toList() } }
-    private var owner = "store=a1 memory=b2 settings=c3 folder=d4"
+    private var owner = "store=a1 memory=b2 settings=c3 usage=e5 folder=d4"
     private var ownerFolder = "none"
     private var scan = "requests=0 hits=0 each=none ownerRequests=3 ownerHits=0 ownerReliable=yes"
     private var canaries = 0
@@ -109,7 +109,7 @@ class EvaluationSessionTest {
     @Test
     fun theEndClosesTheSessionAndStopsWhenTheOwnersDataChanged() {
         val session = open(EvaluationSession.NONE)
-        owner = "store=a1 memory=ff settings=c3 folder=d4"
+        owner = "store=a1 memory=ff settings=c3 usage=e5 folder=d4"
 
         val refused = assertThrows(Refusal::class.java) { session.end(rounds = true) }
 
@@ -210,7 +210,7 @@ class EvaluationSessionTest {
     @Test
     fun aSeriesThatStopsWithAnErrorStillChecksTheOwnersScanAndHashes() {
         open(EvaluationSession.NONE)
-        owner = "store=a1 memory=ff settings=c3 folder=d4"
+        owner = "store=a1 memory=ff settings=c3 usage=e5 folder=d4"
         scan = "requests=0 hits=0 each=none ownerRequests=3 ownerHits=1 ownerReliable=yes"
 
         val failures = run.restores.runAll()
@@ -229,7 +229,7 @@ class EvaluationSessionTest {
     @Test
     fun ctrlCAfterTheRoundsReportsTheOwnersScanAndAChangeOfHisData() {
         open("assist")
-        owner = "store=a1 memory=ff settings=c3 folder=d4"
+        owner = "store=a1 memory=ff settings=c3 usage=e5 folder=d4"
         scan = "requests=0 hits=0 each=none ownerRequests=3 ownerHits=1 ownerReliable=yes"
 
         run.ctrlC().join()
@@ -273,7 +273,7 @@ class EvaluationSessionTest {
     @Test
     fun theEndReportsEveryFailureAndNamesThemAll() {
         val session = open(EvaluationSession.NONE)
-        owner = "store=a1 memory=ff settings=c3 folder=d4"
+        owner = "store=a1 memory=ff settings=c3 usage=e5 folder=d4"
         scan = "requests=0 hits=0 each=none ownerRequests=3 ownerHits=1 ownerReliable=yes"
 
         val refusal = assertThrows(Refusal::class.java) { session.end(rounds = true) }
@@ -434,16 +434,31 @@ class EvaluationSessionTest {
     @Test
     fun aChangeOfTheOwnersFolderAloneFailsTheSeries() {
         val session = open(EvaluationSession.NONE)
-        owner = "store=a1 memory=b2 settings=c3 folder=ee"
+        owner = "store=a1 memory=b2 settings=c3 usage=e5 folder=ee"
 
         val refused = assertThrows(Refusal::class.java) { session.end(rounds = false) }
-        owner = "store=a1 memory=b2 settings=c3"
+        owner = "store=a1 memory=b2 settings=c3 usage=e5"
 
         assertTrue(refused.message.orEmpty().contains("memory, safety settings and folder are unchanged"))
         assertThrows(Refusal::class.java) { open(EvaluationSession.NONE) }
         // Review round 3, I5: an owner's folder that Kestrel could not read whole proves nothing either.
-        owner = "store=a1 memory=b2 settings=c3 folder=incomplete"
+        owner = "store=a1 memory=b2 settings=c3 usage=e5 folder=incomplete"
         assertThrows(Refusal::class.java) { open(EvaluationSession.NONE) }
+    }
+
+    // Plan 8H, Task 10: the owner's usage rows are among what the series keeps: a change of them alone fails the series'
+    // end, and an owner-check without usage=, as an older build's, refuses to start.
+    @Test
+    fun aChangeOfTheOwnersUsageRowsAloneFailsTheSeries() {
+        val session = open(EvaluationSession.NONE)
+        owner = "store=a1 memory=b2 settings=c3 usage=ff folder=d4"
+
+        val refused = assertThrows(Refusal::class.java) { session.end(rounds = false) }
+
+        assertTrue(refused.message.orEmpty().contains("memory, safety settings and folder are unchanged"))
+        owner = "store=a1 memory=b2 settings=c3 folder=d4"
+        val older = assertThrows(Refusal::class.java) { open(EvaluationSession.NONE) }
+        assertTrue(older.message.orEmpty().contains("install a build with plan 8H's Task 10"))
     }
 
     // Plan 8D (review round 3, C1 and C3): what a series that died left, by the series' journal, is put back at the next

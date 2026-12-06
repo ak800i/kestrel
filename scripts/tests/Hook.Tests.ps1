@@ -326,7 +326,7 @@ Describe 'hook.ps1' {
         $untagged = (& pwsh -NoProfile -File $hook -Serial no-such-device conversation-type -Text 'Turn on dark mode' -Session 0123456789abcdef 2>&1) -join "`n"
 
         $noDoExit | Should -Not -Be 0
-        $noDo | Should -BeLike '*customization-eval needs -Do open, state, close, list, owner-check, canaries, scan, export, share, owner-canaries, owner-lease, clear-canaries, routine-match, conversion-state, holds, suggestion-accept, folder-pick, folder-state, sync, pending, folder-scan, import, folder-reserve or folder-unreserve.*'
+        $noDo | Should -BeLike '*customization-eval needs -Do open, state, close, list, owner-check, canaries, scan, export, share, owner-canaries, owner-lease, clear-canaries, routine-match, conversion-state, holds, suggestion-accept, owner-store-state, owner-store-restore, folder-pick, folder-state, sync, pending, folder-scan, import, folder-reserve or folder-unreserve.*'
         $fixture | Should -BeLike '*-Fixture needs customization-eval -Do open or import.*'
         $noSession | Should -BeLike '*customization-eval needs -Session with -Do state, close, export, share, holds, suggestion-accept, folder-pick, folder-state, sync, pending, folder-scan or import, and takes it only with them, routine-match or conversion-state.*'
         $noToken | Should -BeLike '*customization-eval -Do owner-canaries needs -Text.*'

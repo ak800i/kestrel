@@ -30,6 +30,8 @@ import dev.kestrel.customization.store.LineOrigin
 import dev.kestrel.customization.store.OwnEdit
 import dev.kestrel.customization.store.Privacy
 import dev.kestrel.customization.store.StagedFile
+import dev.kestrel.customization.store.UsageIds
+import dev.kestrel.customization.store.UsageRow
 import dev.kestrel.customization.testing.MemoryRows
 import dev.kestrel.customization.transfer.ImportRead
 import dev.kestrel.customization.transfer.LeftOut
@@ -51,6 +53,7 @@ import kotlinx.serialization.json.buildJsonObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -693,10 +696,131 @@ class CustomizationHookAnswersTest {
         assertEquals("pending=1 accepted=yes lines=1 private=yes", CustomizationHookAnswers.suggestionAccepted(pending = 1, accepted = true, lines = 1, private = true))
     }
 
+    // Plan 8H, Task 10: owner-check's usage= hashes every usage row by its id, in the order of the ids, with the SHA-256 of
+    // its decrypted payload, so that a changed payload changes it, and names a row that fails its check unreadable.
+    @Test
+    fun ownerChecksUsageHashFollowsEveryUsageRowAndNamesAnUnreadableOne() = runTest {
+        val rows = MemoryRows()
+        rows.write { tables ->
+            tables.putUsage(UsageRow("b2", "two".encodeToByteArray()))
+            tables.putUsage(UsageRow("a1", "one".encodeToByteArray()))
+        }
+        val before = CustomizationHookAnswers.usage(rows)
+        assertEquals(CustomizationHookAnswers.hash(listOf("a1 ${sha256("one")}", "b2 ${sha256("two")}")), before)
+
+        rows.write { it.putUsage(UsageRow("b2", "two, once more".encodeToByteArray())) }
+        assertNotEquals(before, CustomizationHookAnswers.usage(rows))
+        rows.write { it.putUsage(UsageRow("b2", "two".encodeToByteArray())) }
+        assertEquals(before, CustomizationHookAnswers.usage(rows))
+
+        rows.write { it.putUsage(UsageRow("b2", null)) }
+        assertEquals(CustomizationHookAnswers.hash(listOf("a1 ${sha256("one")}", "b2 ${CustomizationHookAnswers.UNREADABLE}")), CustomizationHookAnswers.usage(rows))
+    }
+
+    // Plan 8H, Task 10: the owner's canaries make no usage row, so their set and their clear leave usage= as it was.
+    @Test
+    fun theOwnersCanariesLeaveTheUsageRowsAsTheyWere() = runTest {
+        val rows = MemoryRows()
+        val store = CustomizationStore(CustomizationContext.Owner, rows, { 1_000L })
+        assertTrue(store.save(OwnEdit(null, OWNERS, "- gate code = blue\n", null)) is ChangeResult.Done)
+        rows.write { it.putUsage(UsageRow(UsageIds.VERIFIED_TASKS, "{\"verified\":3}".encodeToByteArray())) }
+        val scan = OwnerScan(null)
+        val before = CustomizationHookAnswers.usage(rows)
+
+        assertEquals(4, OwnerCanaries.set(store, scan, TOKEN, now = 5))
+        assertEquals(before, CustomizationHookAnswers.usage(rows))
+        assertEquals(4, OwnerCanaries.clear(store, scan))
+        assertEquals(before, CustomizationHookAnswers.usage(rows))
+    }
+
+    // Plan 8H, Task 10: owner-store-restore puts back only a snapshot of its own run: none without a file; yes with the rows
+    // that it changed, after which the file is gone; stale for another run's, changing no row and not the file; failed by
+    // the failure's class, keeping the file.
+    @Test
+    fun ownerStoreRestorePutsBackOnlyTheSnapshotOfItsOwnRun() {
+        val tables = StoredRows(STORED)
+        val file = File(Files.createTempDirectory("owner-store").toFile(), OwnerStoreSnapshots.FILE)
+        val snapshots = OwnerStoreSnapshots(file, tables)
+        fun restore(run: String) = CustomizationHookAnswers.ownerStoreRestored(snapshots.restore(run))
+
+        assertEquals("restored=none", restore(RUN))
+
+        snapshots.take(RUN)
+        tables.rows = CHANGED
+        assertEquals("restored=yes rows=3", restore(RUN))
+        assertEquals(STORED, tables.rows)
+        assertFalse(file.exists())
+
+        snapshots.take(RUN)
+        tables.rows = CHANGED
+        val left = file.readBytes()
+        assertEquals("restored=stale run=$RUN", restore(OTHER_RUN))
+        assertEquals(CHANGED, tables.rows)
+        assertArrayEquals(left, file.readBytes())
+
+        tables.failure = IllegalStateException("the rows cannot be written")
+        assertEquals("restored=failed reason=IllegalStateException", restore(RUN))
+        assertEquals(CHANGED, tables.rows)
+        assertArrayEquals(left, file.readBytes())
+    }
+
+    // Plan 8H, Task 10: owner-store-state answers none, or the run of the snapshot that is there, and changes nothing.
+    @Test
+    fun ownerStoreStateAnswersTheSnapshotsRunAndChangesNothing() {
+        val tables = StoredRows(STORED)
+        val file = File(Files.createTempDirectory("owner-store").toFile(), OwnerStoreSnapshots.FILE)
+        val snapshots = OwnerStoreSnapshots(file, tables)
+        fun state() = CustomizationHookAnswers.ownerStoreState(snapshots.state())
+
+        assertEquals("snapshot=none", state())
+        assertFalse(file.exists())
+
+        snapshots.take(RUN)
+        tables.rows = CHANGED
+        val left = file.readBytes()
+        assertEquals("snapshot=present run=$RUN", state())
+        assertEquals("snapshot=present run=$RUN", state())
+        assertArrayEquals(left, file.readBytes())
+        assertEquals(CHANGED, tables.rows)
+    }
+
+    private fun sha256(text: String): String =
+        java.security.MessageDigest.getInstance("SHA-256").digest(text.encodeToByteArray()).joinToString("") { "%02x".format(it) }
+
+    // The owner's four tables as stored, in memory: a put back makes them hold exactly its rows, or throws [failure].
+    private class StoredRows(var rows: OwnerStoreRows) : StoredCustomizations {
+        var failure: Exception? = null
+
+        override fun read(): OwnerStoreRows = rows
+
+        override fun putBack(rows: OwnerStoreRows): Int {
+            failure?.let { throw it }
+            return RestoreSteps.of(this.rows, rows).count.also { this.rows = rows }
+        }
+    }
+
     private companion object {
         const val TOKEN = "kestrelowner0123456789abcdef"
         const val LEFT = "kestrelownerfedcba9876543210"
         const val START = 1_000_000L
         const val OWNERS = "memory/owner.md"
+        const val RUN = "0123456789abcdef0123456789abcdef"
+        const val OTHER_RUN = "fedcba9876543210fedcba9876543210"
+
+        // Stored rows: their payloads stand for the encrypted bytes, which the snapshot never decrypts.
+        val STORED = OwnerStoreRows(
+            items = listOf(OwnerStoreRows.Item("i1", "file", "active", 10, "AAEC")),
+            revisions = listOf(OwnerStoreRows.Revision("r1", "i1", 10, "AwQF")),
+            candidates = listOf(OwnerStoreRows.Candidate("c1", null, "import-1", 11, "BgcI")),
+            usage = listOf(OwnerStoreRows.Usage("u1", "CQoL")),
+        )
+
+        // A test's changes: one more revision, a changed usage row and a deleted candidate, three rows to put back.
+        val CHANGED = OwnerStoreRows(
+            items = STORED.items,
+            revisions = STORED.revisions + OwnerStoreRows.Revision("r2", "i1", 12, "DA0O"),
+            candidates = emptyList(),
+            usage = listOf(OwnerStoreRows.Usage("u1", "DxAR")),
+        )
     }
 }

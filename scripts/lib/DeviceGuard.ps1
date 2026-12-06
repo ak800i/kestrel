@@ -156,13 +156,21 @@ $KestrelDataProperties = [ordered]@{
 $ConnectedTestFlags = @('--info', '--quiet', '-q', '--stacktrace', '--console=plain', '--offline', '--continue', '--rerun-tasks',
     '--no-configuration-cache')
 
+# The instrumentation arguments that a caller may not give scripts\connected-test.ps1 (plan 8H, Task 10): the run's id,
+# which the script makes itself for each run and under which :app's OwnerStoreGuard keeps the owner's store, and the
+# runner builder that :app's build sets, which puts that guard around every :app device test and which a caller's value
+# would replace.
+$ConnectedTestOwnRunnerArguments = @('kestrelRunId', 'runnerBuilder')
+
 # Returns the Gradle arguments of scripts\connected-test.ps1: the caller's arguments, then the properties of
-# $KestrelDataProperties. It accepts only connected test tasks by their full names, instrumentation arguments
-# (-Pandroid.testInstrumentationRunnerArguments.<name>=<value>), '-x <task>' or '--exclude-task <task>', the flags of
-# $ConnectedTestFlags and the script's own properties as the script passes them, which it then passes once. It refuses
-# every other argument: one that sets a property of $KestrelDataProperties otherwise, and also Gradle's other options,
-# such as an init script, another project folder or another Gradle user home, which could change what the plugin does.
-function Get-ConnectedTestArguments([string[]]$Arguments) {
+# $KestrelDataProperties, then, when $RunId is given, the run's id as the instrumentation argument kestrelRunId. It
+# accepts only connected test tasks by their full names, instrumentation arguments
+# (-Pandroid.testInstrumentationRunnerArguments.<name>=<value>) other than those of $ConnectedTestOwnRunnerArguments,
+# '-x <task>' or '--exclude-task <task>', the flags of $ConnectedTestFlags and the script's own properties as the script
+# passes them, which it then passes once. It refuses every other argument: one that sets a property of
+# $KestrelDataProperties otherwise, and also Gradle's other options, such as an init script, another project folder or
+# another Gradle user home, which could change what the plugin does.
+function Get-ConnectedTestArguments([string[]]$Arguments, [string]$RunId) {
     $own = @(foreach ($name in $KestrelDataProperties.Keys) { "-P$name=$($KestrelDataProperties[$name])" })
     $passed = [System.Collections.Generic.List[string]]::new()
     for ($index = 0; $index -lt $Arguments.Count; $index++) {
@@ -172,6 +180,12 @@ function Get-ConnectedTestArguments([string[]]$Arguments) {
             if ($argument -like "*$name*") {
                 throw ("Refusing the Gradle argument '$argument'. connected-test.ps1 itself sets $name=$($KestrelDataProperties[$name]), " +
                     'so that the run keeps Kestrel and its data.')
+            }
+        }
+        foreach ($name in $ConnectedTestOwnRunnerArguments) {
+            if ($argument -like "*testInstrumentationRunnerArguments.$name=*") {
+                throw ("Refusing the Gradle argument '$argument'. connected-test.ps1 and :app's build set $name themselves, so that " +
+                    'OwnerStoreGuard keeps the owner''s store around every device test.')
             }
         }
         if ($argument -like '--serial*') { throw "Refusing the Gradle argument '$argument'. Choose the device with -Serial." }
@@ -192,7 +206,8 @@ function Get-ConnectedTestArguments([string[]]$Arguments) {
         }
         $passed.Add($argument)
     }
-    @($passed) + $own
+    $runArgument = if ($RunId) { @("-Pandroid.testInstrumentationRunnerArguments.kestrelRunId=$RunId") } else { @() }
+    @($passed) + $own + $runArgument
 }
 
 # The packages on the device ----------------------------------------------------------------------------------------
@@ -449,21 +464,28 @@ function ConvertFrom-StandInAnswer([string]$Text) {
     $pairs
 }
 
-# Reads Kestrel's profiles on the device through the debug hook provider-standin, which changes nothing: the kind of the
-# default profile (none, copilot or other), the number of Copilot profiles, the default profile's ID and whether its
-# credential is stored (ConvertFrom-StandInAnswer). The hook's content call starts Kestrel's process, also after 'am
-# force-stop', because Android takes a package out of its stopped state when a caller acquires one of its providers.
-# scripts\hook.ps1 needs PowerShell 7.3, so it runs in pwsh. Throws when Kestrel does not answer, and
-# System.IO.InvalidDataException when it answers in another form.
-function Get-KestrelProfiles([string]$Serial) {
+# Runs scripts\hook.ps1 -Command $Command with $Arguments on $Serial and returns its answer. scripts\hook.ps1 needs
+# PowerShell 7.3, so it runs in pwsh. The hook's content call starts Kestrel's process, also after 'am force-stop',
+# because Android takes a package out of its stopped state when a caller acquires one of its providers. Throws when
+# Kestrel does not answer within 60 s or the hook fails.
+function Invoke-KestrelHook([string]$Serial, [string]$Command, [string[]]$Arguments = @()) {
     $pwsh = Get-Command pwsh -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     if (-not $pwsh) { throw 'PowerShell 7 (pwsh), which scripts\hook.ps1 needs, is not installed' }
     $hook = Join-Path $PSScriptRoot '..\hook.ps1'
-    $run = Invoke-TimedProcess -FilePath $pwsh.Source -TimeoutSeconds 60 -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $hook,
-        '-Serial', $Serial, '-Command', 'provider-standin')
-    if (-not $run.Completed) { throw 'scripts\hook.ps1 provider-standin did not end within 60 s' }
-    if ($run.ExitCode -ne 0) { throw "scripts\hook.ps1 provider-standin ended with exit code $($run.ExitCode)" }
-    $answer = ConvertFrom-StandInAnswer $run.Output
+    $run = Invoke-TimedProcess -FilePath $pwsh.Source -TimeoutSeconds 60 -ArgumentList (@('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $hook,
+        '-Serial', $Serial, '-Command', $Command) + $Arguments)
+    $name = (@("scripts\hook.ps1 $Command") + $Arguments) -join ' '
+    if (-not $run.Completed) { throw "$name did not end within 60 s" }
+    if ($run.ExitCode -ne 0) { throw "$name ended with exit code $($run.ExitCode)" }
+    $run.Output
+}
+
+# Reads Kestrel's profiles on the device through the debug hook provider-standin, which changes nothing: the kind of the
+# default profile (none, copilot or other), the number of Copilot profiles, the default profile's ID and whether its
+# credential is stored (ConvertFrom-StandInAnswer). Throws when Kestrel does not answer (Invoke-KestrelHook), and
+# System.IO.InvalidDataException when it answers in another form.
+function Get-KestrelProfiles([string]$Serial) {
+    $answer = ConvertFrom-StandInAnswer (Invoke-KestrelHook -Serial $Serial -Command 'provider-standin')
     [pscustomobject]@{ Profile = "$($answer['profile'])"; Copilot = [int]$answer['copilot']; Id = "$($answer['id'])"; Credential = "$($answer['credential'])" }
 }
 
@@ -473,14 +495,97 @@ function Get-KestrelProfiles([string]$Serial) {
 # Read-OwnerFolderAnswer asks it, which changes nothing; it starts Kestrel's process, which runs the owner's own startup
 # work, as any start does. Throws when Kestrel does not answer.
 function Read-OwnerFolderAnswer([string]$Serial) {
-    $pwsh = Get-Command pwsh -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-    if (-not $pwsh) { throw 'PowerShell 7 (pwsh), which scripts\hook.ps1 needs, is not installed' }
-    $hook = Join-Path $PSScriptRoot '..\hook.ps1'
-    $run = Invoke-TimedProcess -FilePath $pwsh.Source -TimeoutSeconds 60 -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $hook,
-        '-Serial', $Serial, '-Command', 'customization-eval', '-Do', 'owner-check')
-    if (-not $run.Completed) { throw 'scripts\hook.ps1 customization-eval -Do owner-check did not end within 60 s' }
-    if ($run.ExitCode -ne 0) { throw "scripts\hook.ps1 customization-eval -Do owner-check ended with exit code $($run.ExitCode)" }
-    $run.Output
+    Invoke-KestrelHook -Serial $Serial -Command 'customization-eval' -Arguments @('-Do', 'owner-check')
+}
+
+# The owner's store around the device tests ------------------------------------------------------------------------
+
+# Plan 8H, Task 10: :app's OwnerStoreGuard keeps every row of the owner's store, as stored, in a snapshot in Kestrel's
+# no-backup storage around each device test, under the run id that scripts\connected-test.ps1 passes as the
+# instrumentation argument kestrelRunId, and deletes it once the rows are back. A snapshot that is still there after a
+# run is a test whose process ended with the owner's store changed, or rows that could not be put back: only the same
+# invocation of the script puts it back, right after Gradle's run, or the controller with -RestoreOwnerStore after he
+# checked it (Kestrel's OwnerStoreSnapshots).
+
+# A new run id: 32 hexadecimal digits, which Kestrel's hooks and the guard accept.
+function New-OwnerStoreRunId { [guid]::NewGuid().ToString('N') }
+
+# What a run's left snapshot asks of the controller.
+function Get-OwnerStoreLeftover([string]$Run) {
+    "A test run left the owner's store snapshot of run $Run; check it, then run scripts\connected-test.ps1 -RestoreOwnerStore $Run."
+}
+
+# The answer of 'customization-eval -Do owner-store-state', which changes nothing: snapshot=none, or snapshot=present
+# run=<id>. Throws when Kestrel does not answer.
+function Read-OwnerStoreSnapshot([string]$Serial) {
+    Invoke-KestrelHook -Serial $Serial -Command 'customization-eval' -Arguments @('-Do', 'owner-store-state')
+}
+
+# The answer of 'customization-eval -Do owner-store-restore -Run $Run', which puts back the snapshot of run $Run only:
+# restored=yes rows=<rows that it changed>, restored=none without a snapshot, restored=stale run=<the snapshot's run>
+# for another run's, which it leaves as it is, or restored=failed reason=<class>. Throws when Kestrel does not answer.
+function Restore-OwnerStoreSnapshot([string]$Serial, [string]$Run) {
+    Invoke-KestrelHook -Serial $Serial -Command 'customization-eval' -Arguments @('-Do', 'owner-store-restore', '-Run', $Run)
+}
+
+# The owner's store snapshot on $Serial: State None or Present, with its Run, or Unanswered, with the Reason, when Kestrel
+# does not answer owner-store-state, as a build before plan 8H's Task 10 or a Kestrel that is not installed.
+function Get-OwnerStoreSnapshot([string]$Serial) {
+    try {
+        $pairs = ConvertFrom-HookPairs (Read-OwnerStoreSnapshot -Serial $Serial)
+    } catch {
+        return [pscustomobject]@{ State = 'Unanswered'; Run = $null; Reason = $_.Exception.Message }
+    }
+    switch ("$($pairs['snapshot'])") {
+        'none' { return [pscustomobject]@{ State = 'None'; Run = $null; Reason = $null } }
+        'present' { return [pscustomobject]@{ State = 'Present'; Run = "$($pairs['run'])"; Reason = $null } }
+    }
+    [pscustomobject]@{ State = 'Unanswered'; Run = $null; Reason = 'not an answer of owner-store-state' }
+}
+
+# Puts back the snapshot of run $Run on $Serial: Restored is yes (with Rows, the rows that it changed), none, stale (with
+# Run, the snapshot's own run), failed (with Reason, the failure's class) or unanswered (with Reason, why Kestrel did not
+# answer).
+function Invoke-OwnerStoreRestore([string]$Serial, [string]$Run) {
+    try {
+        $pairs = ConvertFrom-HookPairs (Restore-OwnerStoreSnapshot -Serial $Serial -Run $Run)
+    } catch {
+        return [pscustomobject]@{ Restored = 'unanswered'; Rows = $null; Run = $null; Reason = $_.Exception.Message }
+    }
+    $restored = "$($pairs['restored'])"
+    if ($restored -notin 'yes', 'none', 'stale', 'failed') {
+        return [pscustomobject]@{ Restored = 'unanswered'; Rows = $null; Run = $null; Reason = 'not an answer of owner-store-restore' }
+    }
+    [pscustomobject]@{ Restored = $restored; Rows = $pairs['rows']; Run = $pairs['run']; Reason = $pairs['reason'] }
+}
+
+# After a run of connected tests on $Serial: puts back the snapshot of the run's own id $Run, which only a test whose
+# process ended can have left, and returns $true when there was none. It writes an error and returns $false when it put
+# one back, when the snapshot there is another run's, when Kestrel could not put it back, and when Kestrel does not answer
+# although it answered owner-store-state before the run ($Answered); without that answer it only warns.
+function Complete-OwnerStoreSnapshot([string]$Serial, [string]$Run, [bool]$Answered) {
+    $result = Invoke-OwnerStoreRestore -Serial $Serial -Run $Run
+    switch ($result.Restored) {
+        'none' { return $true }
+        'yes' {
+            Write-Error -Message ("A test's process ended with the owner's store changed on $Serial, and Kestrel put back the snapshot of run " +
+                "$Run ($($result.Rows) rows changed).") -ErrorAction Continue
+        }
+        'stale' { Write-Error -Message (Get-OwnerStoreLeftover $result.Run) -ErrorAction Continue }
+        'failed' {
+            Write-Error -Message ("Kestrel could not put back the owner's store snapshot of run $Run on $Serial ($($result.Reason)). " +
+                (Get-OwnerStoreLeftover $Run)) -ErrorAction Continue
+        }
+        default {
+            if (-not $Answered) {
+                Write-Warning "Kestrel on $Serial does not answer owner-store-restore ($($result.Reason)), as before the tests, so no snapshot of the owner's store was checked."
+                return $true
+            }
+            Write-Error -Message ("Kestrel on $Serial did not answer owner-store-restore after the tests ($($result.Reason)), so the owner's store snapshot " +
+                "of run $Run may be left there. $(Get-OwnerStoreLeftover $Run)") -ErrorAction Continue
+        }
+    }
+    $false
 }
 
 # What an owner-check's answer says of the owner's folder: None (ownerFolder=none), Present (present, or any other word),
