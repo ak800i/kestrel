@@ -59,19 +59,46 @@ BeforeAll {
         [pscustomobject]@{ ExitCode = $result.ExitCode; Stall = $result.Stall; Run = $run; Shown = $shown.ToString() }
     }
 
-    # A run that prints $Lines numbered lines and then waits $Seconds in ping.exe, a child process that the watchdog can
-    # end, then writes $Marker in its finally block and ends with exit code 5.
+    # A run that prints $Lines numbered lines and then waits $Seconds in a child PowerShell, which the watchdog can end
+    # and whose command line names the test drive (Get-LeftProcess), then writes $Marker in its finally block and ends
+    # with exit code 5.
     $waiting = New-RunScript @'
 param([int]$Lines = 0, [int]$Seconds = 60, [string]$Marker)
 foreach ($number in 1..$Lines) { if ($Lines) { 'line {0:000}' -f $number } }
 try {
-    & ping.exe -n ($Seconds + 1) 127.0.0.1 | Out-Null
+    & (Get-Process -Id $PID).Path -NoProfile -Command "Start-Sleep -Seconds $Seconds # $PSScriptRoot"
 } finally {
     if ($Marker) { [IO.File]::WriteAllText($Marker, 'finally ran') }
     'the finally block ran'
 }
 exit 5
 '@
+    # The processes that a test started and that still run: those created since $Since whose command line names the test
+    # drive, as the watched runs' cmd.exe (their log) and the waiting run's child do, or whose encoded command does, as
+    # the PowerShell of a watched run (scripts\lib\WatchedRun.ps1) does.
+    function Get-LeftProcess([datetime]$Since) {
+        foreach ($process in @(Get-CimInstance Win32_Process)) {
+            if ($process.CreationDate -lt $Since -or $process.ProcessId -eq $PID) { continue }
+            $line = "$($process.CommandLine)"
+            if ($line -match 'WatchedRun\.ps1"?\s+(\S+)\s*$') {
+                try { $line += [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($Matches[1])) } catch { $line += '' }
+            }
+            if ($line.Contains($TestDrive)) { $process }
+        }
+    }
+
+    # Every test ends everything that it started, also when it failed, and fails when it left a process or a job behind,
+    # so that no run of a test writes into a test drive after its test: each Describe runs these before and after each
+    # of its tests.
+    function Start-TestRecord { [pscustomobject]@{ Since = (Get-Date).AddSeconds(-2); Jobs = @(Get-Job).Count } }
+    function Assert-NothingLeft($Record) {
+        $left = @(Get-LeftProcess -Since $Record.Since)
+        foreach ($process in $left) { Stop-Process -Id $process.ProcessId -Force -ErrorAction SilentlyContinue }
+        foreach ($process in $left) { Wait-Process -Id $process.ProcessId -Timeout 10 -ErrorAction SilentlyContinue }
+        @(Get-Job).Count | Should -Be $Record.Jobs -Because 'a test must not leave a job behind'
+        @($left | ForEach-Object { "$($_.Name) ($($_.ProcessId))" }) | Should -BeNullOrEmpty -Because 'a test must not leave a process behind'
+    }
+
     # A run that never starts a process and loops in PowerShell, so that nothing at the end of its tree can be ended.
     $looping = New-RunScript @'
 param([string]$Marker)
@@ -106,7 +133,11 @@ exit 0
 '@ -f $library)
 }
 
+
 Describe 'Get-WatchInterval' {
+    BeforeEach { $testRecord = Start-TestRecord }
+    AfterEach { Assert-NothingLeft $testRecord }
+
     It 'gives 10 minutes by default and accepts 10 to 15 minutes for a real run' {
         (Get-WatchInterval -Minutes $null).TotalMinutes | Should -Be 10
         foreach ($minutes in 10, 12, 15) { (Get-WatchInterval -Minutes $minutes).TotalMinutes | Should -Be $minutes }
@@ -124,6 +155,9 @@ Describe 'Get-WatchInterval' {
 }
 
 Describe 'The stall rule' {
+    BeforeEach { $testRecord = Start-TestRecord }
+    AfterEach { Assert-NothingLeft $testRecord }
+
     It 'stalls a run only when it made no progress at two checks in a row' {
         $state = [pscustomobject]@{ Progress = 'log=0'; Silent = 0 }
         Step-WatchSilence -State $state -Progress 'log=10' -Quiet $false | Should -BeFalse
@@ -186,8 +220,14 @@ Describe 'The stall rule' {
 }
 
 Describe 'The notices' {
-    BeforeEach { $savedLog = $env:KESTREL_WATCH_LOG }
-    AfterEach { $env:KESTREL_WATCH_LOG = $savedLog }
+    BeforeEach {
+        $testRecord = Start-TestRecord
+        $savedLog = $env:KESTREL_WATCH_LOG
+    }
+    AfterEach {
+        $env:KESTREL_WATCH_LOG = $savedLog
+        Assert-NothingLeft $testRecord
+    }
 
     It 'do nothing outside a watched run' {
         $env:KESTREL_WATCH_LOG = $null
@@ -234,6 +274,9 @@ Describe 'The notices' {
 }
 
 Describe 'The probes' {
+    BeforeEach { $testRecord = Start-TestRecord }
+    AfterEach { Assert-NothingLeft $testRecord }
+
     It 'count a device as answering only when get-state says device and the shell echoes its word' {
         Mock Get-Adb { 'adb.exe' }
         Mock Invoke-TimedProcess { [pscustomobject]@{ Completed = $true; ExitCode = 0; Output = "device`r`n" } } -ParameterFilter { $ArgumentList -contains 'get-state' }
@@ -263,6 +306,9 @@ Describe 'The probes' {
 }
 
 Describe 'The watched run''s command' {
+    BeforeEach { $testRecord = Start-TestRecord }
+    AfterEach { Assert-NothingLeft $testRecord }
+
     It 'gives the script its parameters as they were bound, and the process the script''s exit code' {
         $echo = New-RunScript @'
 param([string]$Text, [string[]]$List, [switch]$On, [switch]$Off, [int]$Number, [double]$Fraction, [string]$Empty, [string]$Out)
@@ -295,10 +341,14 @@ exit 7
 
 Describe 'Watch-Run' {
     BeforeEach {
+        $testRecord = Start-TestRecord
         $savedAlert = $env:KESTREL_ALERT_DIR
         $env:KESTREL_ALERT_DIR = $null
     }
-    AfterEach { $env:KESTREL_ALERT_DIR = $savedAlert }
+    AfterEach {
+        $env:KESTREL_ALERT_DIR = $savedAlert
+        Assert-NothingLeft $testRecord
+    }
 
     It 'lets a run that keeps printing end with its own exit code and its output in the log and on the console, without an alarm' {
         $result = Invoke-TestRun -Script $printing -Parameters @{ Seconds = 4; Code = 3 }
@@ -394,7 +444,7 @@ Describe 'Watch-Run' {
         $result.ExitCode | Should -Be 20
         Test-Path -LiteralPath $marker | Should -BeTrue
         $result.Shown | Should -Match 'the finally block ran'
-        $result.Shown | Should -Match "The watchdog's stop: it ended PING\.EXE \(\d+\) at the end of the run's tree; the run ended by itself \d+ s after the stop began, with exit code 5, so its finally blocks ran"
+        $result.Shown | Should -Match "The watchdog's stop: it ended (pwsh|powershell)\.exe \(\d+\) at the end of the run's tree; the run ended by itself \d+ s after the stop began, with exit code 5, so its finally blocks ran"
         [IO.File]::ReadAllText($result.Run.Evidence) | Should -Match "the run ended by itself"
     }
 
@@ -440,6 +490,9 @@ Describe 'Watch-Run' {
 }
 
 Describe 'Get-WatchLeaves' {
+    BeforeEach { $testRecord = Start-TestRecord }
+    AfterEach { Assert-NothingLeft $testRecord }
+
     It 'names the processes at the end of the tree below the run''s shell, without console hosts and emulators' {
         $time = [DateTime]::new(2026, 12, 6, 12, 0, 0)
         $tree = @(
@@ -457,6 +510,9 @@ Describe 'Get-WatchLeaves' {
 }
 
 Describe 'The long device scripts' {
+    BeforeEach { $testRecord = Start-TestRecord }
+    AfterEach { Assert-NothingLeft $testRecord }
+
     BeforeAll {
         # The commands and scripts through which a script reaches a device.
         $deviceCommands = 'Get-Adb', 'Assert-TestDevice', 'Invoke-TimedProcess', 'Start-EmulatorProcess', 'Restart-KestrelEmulator', 'Invoke-KestrelColdBoot'
