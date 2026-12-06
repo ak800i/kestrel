@@ -6,7 +6,8 @@
 # the tool did not run (Get-EmulatorHealthRefusal in scripts\lib\DeviceGuard.ps1): 4 when kestrel-api37 has degraded,
 # and the emulator must be cold-booted with scripts\cold-boot.ps1 before a run again, 5 when it stayed busy, because
 # another job runs on it, which a run must wait for and a cold boot would end, and 6 when it does not run with its 6 CPUs
-# and -gpu swiftshader (Get-EmulatorSetupProblem), which scripts\create-avd.ps1 and a cold boot set again.
+# and -gpu swiftshader (Get-EmulatorSetupProblem), which scripts\create-avd.ps1 and a cold boot set again; and 20 when
+# its watchdog stopped the run because it stalled (scripts\lib\Watchdog.ps1).
 # It rebuilds the tool's installed copy (tools\eval\build\install\eval) with scripts\gradle.ps1 :tools:eval:installDist
 # only when a file of tools\eval or of build-logic (outside the output folders of each Gradle build and project there),
 # or gradle\libs.versions.toml or settings.gradle.kts is newer than the stamp tools\eval\build\eval-built.stamp, which it
