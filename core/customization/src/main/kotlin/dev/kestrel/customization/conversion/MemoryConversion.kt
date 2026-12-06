@@ -17,7 +17,6 @@ import dev.kestrel.customization.store.ConvertedNote
 import dev.kestrel.customization.store.CustomizationRows
 import dev.kestrel.customization.store.CustomizationTables
 import dev.kestrel.customization.store.Decoded
-import dev.kestrel.customization.store.EntryRows
 import dev.kestrel.customization.store.EntryUsage
 import dev.kestrel.customization.store.Ids
 import dev.kestrel.customization.store.Item
@@ -28,6 +27,7 @@ import dev.kestrel.customization.store.RowCodec
 import dev.kestrel.customization.store.StoreWrite
 import dev.kestrel.customization.store.UsageIds
 import dev.kestrel.customization.store.UsageRow
+import dev.kestrel.customization.store.UseRows
 import kotlin.coroutines.cancellation.CancellationException
 
 /**
@@ -228,16 +228,16 @@ class MemoryConversion(
     // The usage of [line] of item [item], which takes the [group]'s notes whole: added to the row that the line has already
     // (a line that a suggestion added), or a new row of [provenance].
     private fun keep(write: StoreWrite, item: String, line: String, provenance: Provenance, group: List<LegacyRouteNote>) {
-        val fingerprint = EntryRows.lineFingerprint(line)
+        val fingerprint = UseRows.lineFingerprint(line)
         val notes = group.map { ConvertedNote(it.version, it.language, it.proposals, it.strikes, it.created) }
-        val earlier = EntryRows.of(write.tables).entries.firstOrNull { (_, usage) -> usage.item == item && usage.line == fingerprint }
+        val earlier = UseRows.entries(write.tables).entries.firstOrNull { (_, usage) -> usage.item == item && usage.line == fingerprint }
         val usage = EntryUsage(
             item, fingerprint, earlier?.value?.provenance ?: provenance,
             (earlier?.value?.proposals ?: 0) + group.sumOf { it.proposals },
             (earlier?.value?.failedRuns ?: 0) + group.sumOf { it.strikes },
             earlier?.value?.converted.orEmpty() + notes,
         )
-        EntryRows.put(write.tables, earlier?.key ?: write.newId(), usage)
+        UseRows.putEntry(write.tables, earlier?.key ?: write.newId(), usage)
     }
 
     // The conversion's facts item's path, or the first of converted-2.facts, converted-3.facts, … that no active item has.

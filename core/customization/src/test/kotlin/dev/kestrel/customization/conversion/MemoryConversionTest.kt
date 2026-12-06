@@ -18,13 +18,13 @@ import dev.kestrel.customization.memory.FactsFormat
 import dev.kestrel.customization.memory.FactsRead
 import dev.kestrel.customization.routes.RouteLines
 import dev.kestrel.customization.store.CustomizationStore
-import dev.kestrel.customization.store.EntryRows
 import dev.kestrel.customization.store.ItemKind
 import dev.kestrel.customization.store.Origin
 import dev.kestrel.customization.store.OwnEdit
 import dev.kestrel.customization.store.Provenance
 import dev.kestrel.customization.store.RowCodec
 import dev.kestrel.customization.store.UsageIds
+import dev.kestrel.customization.store.UseRows
 import dev.kestrel.customization.testing.MemoryRows
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertArrayEquals
@@ -45,7 +45,7 @@ class MemoryConversionTest {
     private fun note(path: String, proposals: Int, strikes: Int = 0, created: Long = 1, version: String? = "13.3.1") =
         LegacyRouteNote(telegram, path, version, "en-US", proposals, strikes, created)
 
-    private suspend fun usages() = store.reading { EntryRows.of(it.tables) }.values.toList()
+    private suspend fun usages() = store.reading { UseRows.entries(it.tables) }.values.toList()
 
     private suspend fun waiting() = rows.read { it.usage(UsageIds.ROUTE_PROPOSALS)?.payload?.let(RowCodec::proposals) }?.proposals.orEmpty()
 
@@ -114,7 +114,7 @@ class MemoryConversionTest {
         assertEquals(1, converted.counts["merged"])
         assertEquals(own + "- tap \"Search\" (version 13.3.1, en-US)\n", text(app).text)
         assertTrue(text(app).approved!!.private)
-        val joined = usages().single { it.line == EntryRows.lineFingerprint("- tap  \"Chats\"") }
+        val joined = usages().single { it.line == UseRows.lineFingerprint("- tap  \"Chats\"") }
         assertEquals(Provenance.OWNER, joined.provenance)
         assertEquals(listOf(Triple("13.3.1", 2, 1)), joined.converted.map { Triple(it.version, it.proposals, it.failedRuns) })
     }

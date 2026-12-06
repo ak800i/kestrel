@@ -122,4 +122,16 @@ object UsageIds {
 
     /** The usage row that keeps the counts of `FINISHED` runs by a task's signature, for the routine offer (spec 11.9; plan 8F). */
     const val ROUTINE_SIGNATURES = "routine-signatures"
+
+    /** The usage row that keeps the count of verified tasks, from which expiry counts (spec 22.8.2; plan 8H). */
+    const val VERIFIED_TASKS = "verified-tasks"
+
+    /** The usage row that keeps the learning loop's removals, which "Put back" undoes (spec 22.8.2; plan 8H). */
+    const val REMOVALS = "removals"
+
+    /** The usage row that keeps the memory suggestions that wait for the owner (spec 22.8.1; plan 8H). */
+    const val MEMORY_SUGGESTIONS = "memory-suggestions"
+
+    /** The usage row that keeps the skill offers that wait for the owner (spec 22.8.1; plan 8H). */
+    const val SKILL_OFFERS = "skill-offers"
 }

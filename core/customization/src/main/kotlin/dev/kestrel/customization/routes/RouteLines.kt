@@ -3,6 +3,7 @@ package dev.kestrel.customization.routes
 import dev.kestrel.agent.memory.RoutePath
 import dev.kestrel.agent.memory.RouteStep
 import dev.kestrel.commands.text.Normalizer
+import dev.kestrel.customization.format.Layout
 
 /**
  * The one rule of a route's line (spec 22.5.7; plan 8E): `- <path> (version <version>, <language>)` under the heading
@@ -11,11 +12,18 @@ import dev.kestrel.commands.text.Normalizer
  */
 object RouteLines {
     const val HEADING = "## Routes"
+    private const val APPS = "instructions/apps/"
     private const val ITEM = "- "
     private const val TAIL_START = " ("
     private const val TAIL_END = ")"
 
-    fun path(packageName: String): String = "instructions/apps/$packageName.instructions.md"
+    fun path(packageName: String): String = "$APPS$packageName${Layout.SUFFIX}"
+
+    /** The app whose file [path] is ([path]'s inverse; plan 8H), or null for any other path. */
+    fun packageOf(path: String): String? {
+        if (!path.startsWith(APPS) || !path.endsWith(Layout.SUFFIX)) return null
+        return path.substring(APPS.length, path.length - Layout.SUFFIX.length).takeIf { it.isNotEmpty() && '/' !in it }
+    }
 
     /**
      * A route's line: [path], in its one written form, and its [version] and [language] in parentheses, each left out
@@ -56,7 +64,7 @@ object RouteLines {
         var after = heading
         for (index in heading + 1 until lines.size) {
             val current = lines[index]
-            if (current.startsWith("#")) break
+            if (isHeading(current)) break
             if (current.startsWith(ITEM)) after = index
         }
         lines.add(after + 1, line)
@@ -78,13 +86,36 @@ object RouteLines {
         return routeLines(text).firstOrNull { RoutePath.key(it.second) == key }?.first
     }
 
+    /** The lines under "Routes" in [text] that hold a route, each as the file writes it, in order (plan 8H: the route lines' units). */
+    fun lines(text: String): List<String> = routeLines(text).map { it.first }
+
+    /**
+     * The lines of [text] outside "Routes", without their line ends (plan 8H): every line but the heading "Routes" and the
+     * lines under it up to the next heading.
+     */
+    fun outside(text: String): List<String> {
+        val lines = text.lines().map { it.removeSuffix("\r") }
+        val section = section(lines) ?: return lines
+        return lines.filterIndexed { index, _ -> index !in section }
+    }
+
+    /** Whether [line] is a heading, which ends the section "Routes". */
+    fun isHeading(line: String): Boolean = line.startsWith("#")
+
     // Each line under "Routes" in [text] that holds a route, as the file writes it, with its route in its one written form.
     private fun routeLines(text: String): List<Pair<String, String>> {
         val lines = text.lines().map { it.removeSuffix("\r") }
-        val heading = lines.indexOfFirst { it.trim() == HEADING }
-        if (heading < 0) return emptyList()
-        return lines.drop(heading + 1).takeWhile { !it.startsWith("#") }.filter { it.startsWith(ITEM) }
+        val section = section(lines) ?: return emptyList()
+        return lines.slice(section).drop(1).filter { it.startsWith(ITEM) }
             .mapNotNull { line -> split(line.removePrefix(ITEM))?.let { line to RoutePath.format(it) } }
+    }
+
+    // The indices of the section "Routes" in [lines]: its heading and the lines under it up to the next heading.
+    private fun section(lines: List<String>): IntRange? {
+        val start = lines.indexOfFirst { it.trim() == HEADING }
+        if (start < 0) return null
+        val next = (start + 1 until lines.size).firstOrNull { isHeading(lines[it]) } ?: lines.size
+        return start until next
     }
 
     // The one reading of a line's content, the inverse of [line]: its route's steps, followed by nothing or by a tail in

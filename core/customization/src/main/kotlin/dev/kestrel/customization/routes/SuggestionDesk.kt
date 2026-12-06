@@ -11,7 +11,6 @@ import dev.kestrel.customization.format.TextFile
 import dev.kestrel.customization.format.TextRead
 import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.customization.store.Decoded
-import dev.kestrel.customization.store.EntryRows
 import dev.kestrel.customization.store.EntryUsage
 import dev.kestrel.customization.store.Fingerprint
 import dev.kestrel.customization.store.Item
@@ -22,6 +21,7 @@ import dev.kestrel.customization.store.RowCodec
 import dev.kestrel.customization.store.StoreWrite
 import dev.kestrel.customization.store.UsageIds
 import dev.kestrel.customization.store.UsageRow
+import dev.kestrel.customization.store.UseRows
 
 /**
  * What "Edit" on a suggestion gives Kestrel's editor (spec 22.8.1): the app's file at [path] ([item] at its approved
@@ -161,7 +161,7 @@ class SuggestionDesk(private val store: CustomizationStore) : Learning {
         val line = line(suggestion)
         val bytes = RouteLines.withRoute(current, suggestion.packageName, line).encodeToByteArray()
         val done = write.commit(item, path, bytes, Origin.Kestrel, privacyOf(item))
-        EntryRows.put(write.tables, write.newId(), EntryUsage(done.item, EntryRows.lineFingerprint(line), Provenance.LEARNED, suggestion.proposals, suggestion.failedRuns))
+        UseRows.putEntry(write.tables, write.newId(), EntryUsage(done.item, UseRows.lineFingerprint(line), Provenance.LEARNED, suggestion.proposals, suggestion.failedRuns))
         return SuggestionOutcome.Accepted(path)
     }
 

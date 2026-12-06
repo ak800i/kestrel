@@ -9,11 +9,11 @@ import dev.kestrel.customization.guidance.StoreGuidance
 import dev.kestrel.customization.store.CustomizationRows
 import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.customization.store.CustomizationTables
-import dev.kestrel.customization.store.EntryRows
 import dev.kestrel.customization.store.Origin
 import dev.kestrel.customization.store.OwnEdit
 import dev.kestrel.customization.store.Privacy
 import dev.kestrel.customization.store.Provenance
+import dev.kestrel.customization.store.UseRows
 import dev.kestrel.customization.testing.MemoryRows
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -96,7 +96,7 @@ class SuggestionDeskTest {
         val revision = store.itemDetail(store.view().items.single().id)!!.approved!!
         assertEquals(Origin.Kestrel, revision.origin)
         assertTrue(revision.private)
-        val usage = store.reading { read -> EntryRows.of(read.tables) }.values.single()
+        val usage = store.reading { read -> UseRows.entries(read.tables) }.values.single()
         assertEquals(Provenance.LEARNED, usage.provenance)
         assertEquals(2, usage.proposals)
         assertEquals(SuggestionOutcome.Gone, desk.answer(id, SuggestionAnswer.ACCEPT))
@@ -232,7 +232,7 @@ class SuggestionDeskTest {
         assertEquals(SuggestionOutcome.Accepted(RouteLines.path(TELEGRAM)), desk.answer(id, SuggestionAnswer.ACCEPT))
 
         assertEquals(own, file())
-        assertEquals(emptyMap<String, Any>(), store.reading { read -> EntryRows.of(read.tables) })
+        assertEquals(emptyMap<String, Any>(), store.reading { read -> UseRows.entries(read.tables) })
         assertEquals(emptyList<Any>(), desk.pending())
     }
 
@@ -242,15 +242,15 @@ class SuggestionDeskTest {
         store.save(OwnEdit(null, RouteLines.path(TELEGRAM), "---\napplyTo: 'app:$TELEGRAM'\n---\nUse Saved Messages.\n", null))
         desk.proposeRoutes(listOf(chats))
         desk.answer(desk.proposeRoutes(listOf(chats)).single().id, SuggestionAnswer.ACCEPT)
-        assertEquals(1, store.reading { read -> EntryRows.of(read.tables) }.size)
+        assertEquals(1, store.reading { read -> UseRows.entries(read.tables) }.size)
         val item = store.view().items.single()
 
         store.undo(item.id, item.approved!!)
 
-        assertEquals(emptyMap<String, Any>(), store.reading { read -> EntryRows.of(read.tables) })
+        assertEquals(emptyMap<String, Any>(), store.reading { read -> UseRows.entries(read.tables) })
         desk.proposeRoutes(listOf(chats))
         desk.answer(desk.proposeRoutes(listOf(chats)).single().id, SuggestionAnswer.ACCEPT)
-        assertEquals(1, store.reading { read -> EntryRows.of(read.tables) }.size)
+        assertEquals(1, store.reading { read -> UseRows.entries(read.tables) }.size)
     }
 
     // Section 11.9: at most 20 first proposals per app, the oldest going.

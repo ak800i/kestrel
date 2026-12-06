@@ -94,7 +94,7 @@ internal class StoreWrite(
         val current = read.item(item.id) ?: item
         val evidence = outside?.let { read.outsideWith(current, it, approved, previous) } ?: current.outside
         tables.putItem(read.itemRow(current, path = path, approved = approved, previous = previous, changed = read.now, outside = evidence))
-        EntryRows.carry(tables, item.id, (TextFile.read(bytes) as? TextRead.Text)?.text)
+        UseRows.carry(tables, item.id, (TextFile.read(bytes) as? TextRead.Text)?.text)
     }
 
     // [item] has [path] now: an item that moves leaves its old path by the store's one rule (plan 8D), and takes the new one.

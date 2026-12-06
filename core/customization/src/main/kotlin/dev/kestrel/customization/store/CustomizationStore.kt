@@ -326,7 +326,7 @@ class CustomizationStore(
             if (item.state == ItemState.DELETED && revisions.none { it.id in held }) {
                 tables.deleteItem(item.id)
                 tables.deleteUsage(item.id)
-                EntryRows.dropItem(tables, item.id)
+                UseRows.dropItem(tables, item.id)
                 gone += 1 + revisions.size
                 continue
             }

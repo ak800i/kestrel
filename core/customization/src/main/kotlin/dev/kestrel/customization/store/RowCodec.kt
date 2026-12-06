@@ -47,7 +47,8 @@ internal object RowCodec {
      * ([UsageIds.NEW_PATHS]), the store's count of imports ([UsageIds.IMPORTS]) and the open commands' pins
      * ([UsageIds.PINS]), and, from plan 8E, the routes' first proposals ([UsageIds.ROUTE_PROPOSALS]), the waiting
      * suggestions ([UsageIds.SUGGESTIONS]), the rejected ones ([UsageIds.REJECTED]) and each route line's [EntryUsage], by a
-     * random id; from plan 8F, the routines' signature counts ([UsageIds.ROUTINE_SIGNATURES]).
+     * random id; from plan 8F, the routines' signature counts ([UsageIds.ROUTINE_SIGNATURES]); from plan 8H, each whole
+     * item's [ItemUsage], by a random id, and the count of verified tasks ([UsageIds.VERIFIED_TASKS]).
      */
     @Serializable
     class IgnoredVersions(val fingerprints: List<String>)
@@ -108,6 +109,13 @@ internal object RowCodec {
         override fun toString(): String = "Signatures(${counts.size})"
     }
 
+    /**
+     * The count of verified tasks ([UsageIds.VERIFIED_TASKS]; spec 22.8.2; plan 8H), by the field word `verified`, never
+     * `count`, so that it is never read as an [ImportCount].
+     */
+    @Serializable
+    class VerifiedTasks(val verified: Long)
+
     class RevisionPart(val content: ByteArray, val fingerprint: String, val origin: Origin, val private: Boolean, val base: String?, val path: String)
 
     class CandidatePart(
@@ -161,6 +169,14 @@ internal object RowCodec {
     fun entryPayload(payload: EntryUsage): ByteArray = encode(EntryUsage.serializer(), payload)
 
     fun entry(bytes: ByteArray): EntryUsage? = decode(EntryUsage.serializer(), bytes)
+
+    fun itemUsagePayload(payload: ItemUsage): ByteArray = encode(ItemUsage.serializer(), payload)
+
+    fun itemUsage(bytes: ByteArray): ItemUsage? = decode(ItemUsage.serializer(), bytes)
+
+    fun verifiedPayload(payload: VerifiedTasks): ByteArray = encode(VerifiedTasks.serializer(), payload)
+
+    fun verified(bytes: ByteArray): VerifiedTasks? = decode(VerifiedTasks.serializer(), bytes)
 
     fun revisionPayload(content: ByteArray, fingerprint: String, origin: Origin, private: Boolean, base: String?, path: String): ByteArray =
         frame(json.encodeToString(RevisionHeader.serializer(), RevisionHeader(fingerprint, origin, private, base, path)), content)
