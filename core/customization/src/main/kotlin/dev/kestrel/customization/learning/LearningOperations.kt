@@ -116,9 +116,14 @@ class LearningOperations(private val store: CustomizationStore) {
         val marked = folder in ledger.marks()
         ledger.unmark(folder.name)
         if (!marked) return@writing false
+        // Review I1 of Task 5: a use since the mark (a replay, or a record outside the full scope, which marks nothing)
+        // may have made the folder no longer due, so its removal checks the mark's rule again, now.
+        val active = SkillOperations.members(read, folder.name)
+        val usages = UseRows.items(write.tables).values.associateBy { it.of }
+        if (!Expiry.dueFolder(active, usages::get, read.now, UseRows.verified(write.tables))) return@writing false
         val files = folder.shown.keys.mapNotNull { id -> read.item(id)?.let { item -> write.approvedOf(item)?.let { item to it } } }
             .sortedWith(compareBy(CustomizationStore.ORDER) { it.first.path })
-        val members = SkillOperations.members(read, folder.name).map { it.id }.toSet()
+        val members = active.map { it.id }.toSet()
         val ignored = write.removeItems(folder.shown, members, fingerprints) ?: return@writing false
         val item = files.firstOrNull { it.first.kind == ItemKind.SKILL }?.first?.id ?: folder.shown.keys.first()
         val removed = files.map { (member, approved) -> RemovedFile(member.path, approved.content, approved.private) }

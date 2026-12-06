@@ -36,6 +36,7 @@ import dev.kestrel.customization.folder.Choice
 import dev.kestrel.customization.folder.FolderStatus
 import dev.kestrel.customization.folder.GrantCheck
 import dev.kestrel.customization.folder.PickResult
+import dev.kestrel.customization.learning.Expiry
 import dev.kestrel.customization.learning.LearningOperations
 import dev.kestrel.customization.learning.LearningScope
 import dev.kestrel.customization.store.ChangeResult
@@ -429,12 +430,19 @@ class RoundCustomizationsTest {
     }
 
     // A skill folder "photos" in [store] that expiry marked as due, with its members at their approved revisions, as the
-    // removals' stored shape holds the mark (plan 8H, Task 5).
+    // removals' stored shape holds the mark (plan 8H, Task 5); its SKILL.md is learned and due, as the usage rows' stored
+    // shapes hold that, so that the removal's check of the mark's rule passes (review I1 of Task 5).
     private suspend fun markedSkill(store: CustomizationStore, rows: MemoryRows): Map<String, String?> {
         val skill = save(store, "skills/photos/SKILL.md", "---\nname: photos\ndescription: Photos.\n---\nSteps.\n")
         val shown = mapOf(skill.item to skill.revision)
         val mark = """{"removals":[],"dueFolders":[{"name":"photos","shown":{"${skill.item}":"${skill.revision}"}}]}"""
-        rows.write { it.putUsage(UsageRow(UsageIds.REMOVALS, mark.encodeToByteArray())) }
+        val since = 1_000L - Expiry.AFTER_MILLIS
+        val usage = """{"of":"${skill.item}","provenance":"learned","uses":0,"since":{"time":$since,"tasks":0},"strikes":0,"replays":null}"""
+        rows.write {
+            it.putUsage(UsageRow(UsageIds.REMOVALS, mark.encodeToByteArray()))
+            it.putUsage(UsageRow("usage-${skill.item}", usage.encodeToByteArray()))
+            it.putUsage(UsageRow(UsageIds.VERIFIED_TASKS, """{"verified":${Expiry.AFTER_TASKS}}""".encodeToByteArray()))
+        }
         return shown
     }
 

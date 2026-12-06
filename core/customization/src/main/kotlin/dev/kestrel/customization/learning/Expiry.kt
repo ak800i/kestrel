@@ -9,6 +9,7 @@ import dev.kestrel.customization.routes.RouteLines
 import dev.kestrel.customization.store.Item
 import dev.kestrel.customization.store.ItemKind
 import dev.kestrel.customization.store.ItemState
+import dev.kestrel.customization.store.ItemUsage
 import dev.kestrel.customization.store.LineOrigin
 import dev.kestrel.customization.store.Origin
 import dev.kestrel.customization.store.Privacy
@@ -32,6 +33,14 @@ object Expiry {
      */
     fun due(since: UseStamp, now: Long, verified: Long): Boolean =
         now >= since.time && now - since.time >= AFTER_MILLIS && verified - since.tasks >= AFTER_TASKS
+
+    /**
+     * Whether a skill folder of active [members] is due (plan 8H, decision 18): each member has a learned whole-item row
+     * ([usage] by its item's id) that is [due]; a member without one (a file that the owner added, or a SKILL.md that he
+     * edited, whose row became his) keeps the folder. The one rule that marks a folder and that its removal checks again.
+     */
+    internal fun dueFolder(members: List<Item>, usage: (String) -> ItemUsage?, now: Long, verified: Long): Boolean = members.isNotEmpty() &&
+        members.all { member -> usage(member.id)?.let { it.provenance == Provenance.LEARNED && it.since?.let { since -> due(since, now, verified) } == true } == true }
 }
 
 /**
@@ -61,7 +70,7 @@ internal class Expiring(private val write: StoreWrite, private val rows: UseRows
     private fun due(since: UseStamp?): Boolean = since != null && Expiry.due(since, read.now, verified)
 
     private fun dueFolders(): List<DueFolder> = read.active().groupBy { Layout.skillOf(it.path) }.mapNotNull { (name, members) ->
-        val due = name != null && members.all { member -> rows.item(member.id)?.second?.let { it.provenance == Provenance.LEARNED && due(it.since) } == true }
+        val due = name != null && Expiry.dueFolder(members, { rows.item(it)?.second }, read.now, verified)
         if (due) DueFolder(requireNotNull(name), members.associate { it.id to it.approved }) else null
     }.sortedBy { it.name }
 

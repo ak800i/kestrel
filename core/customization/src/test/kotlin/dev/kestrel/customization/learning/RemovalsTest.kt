@@ -1,6 +1,8 @@
 package dev.kestrel.customization.learning
 
 import dev.kestrel.agent.guidance.CustomizationContext
+import dev.kestrel.agent.guidance.ReplayOutcome
+import dev.kestrel.agent.guidance.RoutineUse
 import dev.kestrel.agent.guidance.RunCourse
 import dev.kestrel.agent.guidance.RunUse
 import dev.kestrel.agent.memory.Routine
@@ -195,6 +197,25 @@ class RemovalsTest {
         assertTrue(copy.single() in record.ignored!!.getValue("skills/photos/SKILL.md"))
         assertEquals(emptyList<DueFolder>(), operations.dueFolders())
         assertNull(store.view().items.firstOrNull { it.kind == ItemKind.SKILL && it.path.startsWith("skills/photos/") })
+    }
+
+    // Review I1 of Task 5: a mark that a successful use made stale since removes nothing: the routine's replay restamped
+    // it outside a verified run, so removeDue finds the folder no longer due, deletes nothing, records nothing and unmarks it.
+    @Test
+    fun removeDueLeavesAFolderThatAUseMadeNoLongerDue() = runTest {
+        val photos = dueFolder("photos")
+        ageAll()
+        expire()
+        val marked = operations.dueFolders().single()
+        now += DAY
+        val replayed = RoutineUse("skills/photos/routine.json", photos[1].revision, ReplayOutcome.Replayed)
+        ledger.record(RunUse(RunCourse.REPLAYED, emptyList(), emptyList(), emptyList(), emptySet(), replayed))
+
+        assertFalse(operations.removeDue(marked, emptyMap()))
+
+        assertEquals(listOf("skills/photos/SKILL.md", "skills/photos/routine.json"), store.view().items.map { it.path })
+        assertEquals(emptyList<RemovalRecord>(), records())
+        assertEquals(emptyList<DueFolder>(), operations.dueFolders())
     }
 
     private fun skill(name: String) = "---\nname: $name\ndescription: The $name skill.\n---\nSteps.\n"
