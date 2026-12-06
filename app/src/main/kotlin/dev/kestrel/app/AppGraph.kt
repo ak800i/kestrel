@@ -560,7 +560,11 @@ class AppGraph(context: Context) {
 
     /** Which customizations each round reads (spec 22.5.2 and 22.9.1); a debug build's hooks install the evaluation's sessions. */
     internal val roundCustomizations: RoundCustomizations by lazy {
-        RoundCustomizations(CustomizationSpace(CustomizationContext.Owner, customizations, recentContacts, screenshotApprovals) { RoundOverrides.NONE }, scope, reportFailure)
+        RoundCustomizations(
+            CustomizationSpace(CustomizationContext.Owner, customizations, recentContacts, screenshotApprovals, ownerFolder) { RoundOverrides.NONE },
+            scope,
+            reportFailure,
+        )
     }
 
     /**

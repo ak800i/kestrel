@@ -59,7 +59,7 @@ class StoreGuidance(
     // only the full scope suggests, and every scope but OFF counts the runs' uses (plan 8H).
     override val learning: Learning = if (scope == LearningScope.FULL) SuggestionDesk(store) else NoLearning
 
-    override val uses: UseRecorder = if (scope == LearningScope.OFF) NoUses else UseLedger(store)
+    override val uses: UseRecorder = if (scope == LearningScope.OFF) NoUses else UseLedger(store, scope)
 
     // Spec 22.6.2 (plan 8F): a skill's links are the files of its folder that the pin holds and the model may read, in
     // link order; a link to a file that the pin does not hold, or that is not loadable, is left out.

@@ -90,6 +90,18 @@ object RouteLines {
     fun lines(text: String): List<String> = routeLines(text).map { it.first }
 
     /**
+     * [text] without the route lines under "Routes" that [drop] names, each as [lines] gives it, every other line and line
+     * end as it is (plan 8H: the learning loop's expiry of a route line).
+     */
+    fun without(text: String, drop: (String) -> Boolean): String {
+        val parts = text.split("\n")
+        val lines = parts.map { it.removeSuffix("\r") }
+        val section = section(lines) ?: return text
+        val gone = section.drop(1).filter { index -> lines[index].let { it.startsWith(ITEM) && split(it.removePrefix(ITEM)) != null && drop(it) } }.toSet()
+        return parts.filterIndexed { index, _ -> index !in gone }.joinToString("\n")
+    }
+
+    /**
      * The lines of [text] outside "Routes", without their line ends (plan 8H): every line but the heading "Routes" and the
      * lines under it up to the next heading.
      */

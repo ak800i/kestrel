@@ -68,6 +68,13 @@ object FactsFormat {
         }
     }
 
+    /** [entry] as a stored fact saved at [created], [entries]' inverse; null for a note, which a `facts` item never holds. */
+    fun fact(entry: MemoryEntry, created: Long): StoredFact? = when (entry) {
+        is MemoryEntry.Alias -> StoredFact(entry.key, entry.value, FactWord.ALIAS, created)
+        is MemoryEntry.Fact -> StoredFact(entry.key, entry.value, FactWord.FACT, created)
+        is MemoryEntry.Note -> null
+    }
+
     /** The gate's decoded reading: each fact's key and value. */
     fun values(text: String): ValuesRead = when (val read = read(text.encodeToByteArray())) {
         is FactsRead.Used -> ValuesRead.Values(read.facts.map { listOf(it.key, it.value) }, escapes = 0)

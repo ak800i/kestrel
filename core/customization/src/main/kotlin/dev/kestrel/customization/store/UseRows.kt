@@ -112,6 +112,9 @@ object UseRows {
         /** The row of the item [item], by its id; null when it has none. */
         fun item(item: String): Pair<String, ItemUsage>? = items[item]
 
+        /** Every line's row, by its id, as the transaction holds it now. */
+        fun entryRows(): List<Pair<String, EntryUsage>> = entries.values.toList()
+
         fun putEntry(id: String, usage: EntryUsage) {
             putEntry(tables, id, usage)
             entries[usage.item to usage.line] = id to usage

@@ -48,7 +48,8 @@ internal object RowCodec {
      * ([UsageIds.PINS]), and, from plan 8E, the routes' first proposals ([UsageIds.ROUTE_PROPOSALS]), the waiting
      * suggestions ([UsageIds.SUGGESTIONS]), the rejected ones ([UsageIds.REJECTED]) and each route line's [EntryUsage], by a
      * random id; from plan 8F, the routines' signature counts ([UsageIds.ROUTINE_SIGNATURES]); from plan 8H, each whole
-     * item's [ItemUsage], by a random id, and the count of verified tasks ([UsageIds.VERIFIED_TASKS]).
+     * item's [ItemUsage], by a random id, the count of verified tasks ([UsageIds.VERIFIED_TASKS]) and the learning loop's
+     * removals ([UsageIds.REMOVALS]).
      */
     @Serializable
     class IgnoredVersions(val fingerprints: List<String>)
@@ -116,6 +117,38 @@ internal object RowCodec {
     @Serializable
     class VerifiedTasks(val verified: Long)
 
+    /**
+     * The learning loop's removals and its marks of due skill folders ([UsageIds.REMOVALS]; spec 22.8.2; plan 8H, Task 5),
+     * by the field words `removals` and `dueFolders`, which no other payload has, so that it is never read as another.
+     */
+    @Serializable
+    class RemovalsRow(val removals: List<StoredRemoval>, val dueFolders: List<DueMark>)
+
+    /**
+     * One removal: its random [id], its kind's fixed word (`entry`, `route-line`, `skill`), the [item] that it was removed
+     * from (a skill's: its SKILL.md's, else a member's), its [path], the removed [line] or the skill folder's [files] and
+     * the folder's documents that its deletion recorded as ignored ([ignored], by path), and when it was [removed].
+     */
+    @Serializable
+    class StoredRemoval(
+        val id: String,
+        val kind: String,
+        val item: String,
+        val path: String,
+        val line: String?,
+        val files: List<StoredFile>?,
+        val ignored: Map<String, List<String>>?,
+        val removed: Long,
+    )
+
+    /** A removed skill folder's file: its [path], its [bytes] in Base64 and whether its revision was [private]. */
+    @Serializable
+    class StoredFile(val path: String, val bytes: String, val private: Boolean)
+
+    /** A skill folder that expiry found due: its [name], and its members with the approved revisions that the mark saw. */
+    @Serializable
+    class DueMark(val name: String, val shown: Map<String, String?>)
+
     class RevisionPart(val content: ByteArray, val fingerprint: String, val origin: Origin, val private: Boolean, val base: String?, val path: String)
 
     class CandidatePart(
@@ -177,6 +210,10 @@ internal object RowCodec {
     fun verifiedPayload(payload: VerifiedTasks): ByteArray = encode(VerifiedTasks.serializer(), payload)
 
     fun verified(bytes: ByteArray): VerifiedTasks? = decode(VerifiedTasks.serializer(), bytes)
+
+    fun removalsPayload(payload: RemovalsRow): ByteArray = encode(RemovalsRow.serializer(), payload)
+
+    fun removals(bytes: ByteArray): RemovalsRow? = decode(RemovalsRow.serializer(), bytes)
 
     fun revisionPayload(content: ByteArray, fingerprint: String, origin: Origin, private: Boolean, base: String?, path: String): ByteArray =
         frame(json.encodeToString(RevisionHeader.serializer(), RevisionHeader(fingerprint, origin, private, base, path)), content)

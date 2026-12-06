@@ -18,6 +18,7 @@ import dev.kestrel.app.customization.CustomizationSpace
 import dev.kestrel.app.customization.EvaluationSpaces
 import dev.kestrel.app.customization.RoundCustomizations
 import dev.kestrel.app.customization.RoundOverrides
+import dev.kestrel.app.customization.folder.CustomizationsFolder
 import dev.kestrel.app.settings.AdvancedSettings
 import dev.kestrel.conversation.goal.RoundGuidance
 import dev.kestrel.conversation.goal.RoundSetup
@@ -112,7 +113,7 @@ class StandInRoundTest {
     }
 
     private fun space(context: CustomizationContext) =
-        CustomizationSpace(context, CustomizationStore(context, MemoryRows(), { 0L }), FakeRecentContacts(), FakeScreenshotConsent()) { RoundOverrides.NONE }
+        CustomizationSpace(context, CustomizationStore(context, MemoryRows(), { 0L }), FakeRecentContacts(), FakeScreenshotConsent(), CustomizationsFolder.NONE) { RoundOverrides.NONE }
 
     private fun TestScope.customizations() = RoundCustomizations(space(CustomizationContext.Owner), backgroundScope) { _, _ -> }
 

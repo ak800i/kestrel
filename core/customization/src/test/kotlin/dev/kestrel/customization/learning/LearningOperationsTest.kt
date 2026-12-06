@@ -34,7 +34,7 @@ class LearningOperationsTest {
     private var now = 1_000L
     private var ids = 0
     private val store = CustomizationStore(CustomizationContext.Owner, MemoryRows(), { now }, { "id${++ids}" })
-    private val ledger = UseLedger(store)
+    private val ledger = UseLedger(store, LearningScope.FULL)
     private val operations = LearningOperations(store)
 
     // Kestrel's revision of [text] at [path] whose lines of [strikes] are learned with their failed runs; a new item.

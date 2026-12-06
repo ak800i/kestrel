@@ -29,8 +29,14 @@ import dev.kestrel.agent.testing.FakeRecentContacts
 import dev.kestrel.agent.testing.FakeScreen
 import dev.kestrel.agent.testing.FakeScreenshotConsent
 import dev.kestrel.agent.testing.ScriptedModel
+import dev.kestrel.app.customization.folder.CustomizationsFolder
 import dev.kestrel.conversation.ConversationTexts
 import dev.kestrel.conversation.goal.RoundSetup
+import dev.kestrel.customization.folder.Choice
+import dev.kestrel.customization.folder.FolderStatus
+import dev.kestrel.customization.folder.GrantCheck
+import dev.kestrel.customization.folder.PickResult
+import dev.kestrel.customization.learning.LearningOperations
 import dev.kestrel.customization.learning.LearningScope
 import dev.kestrel.customization.store.ChangeResult
 import dev.kestrel.customization.store.CustomizationRows
@@ -38,6 +44,7 @@ import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.customization.store.CustomizationTables
 import dev.kestrel.customization.store.OwnEdit
 import dev.kestrel.customization.store.UsageIds
+import dev.kestrel.customization.store.UsageRow
 import dev.kestrel.customization.testing.MemoryRows
 import dev.kestrel.safety.AgentFreeApps
 import dev.kestrel.safety.Mode
@@ -69,8 +76,9 @@ class RoundCustomizationsTest {
         context: CustomizationContext,
         store: CustomizationStore,
         learningSwitch: Boolean = false,
+        folder: CustomizationsFolder = CustomizationsFolder.NONE,
         overrides: suspend () -> RoundOverrides = { RoundOverrides.NONE },
-    ) = CustomizationSpace(context, store, FakeRecentContacts(), FakeScreenshotConsent(), learningSwitch, overrides)
+    ) = CustomizationSpace(context, store, FakeRecentContacts(), FakeScreenshotConsent(), folder, learningSwitch, overrides)
 
     private val owner = space(CustomizationContext.Owner, ownerStore)
     private val session = CustomizationContext.Evaluation(SESSION)
@@ -376,6 +384,78 @@ class RoundCustomizationsTest {
         val kept = GuidancePin(CustomizationContext.Owner, listOf(second.revision, third.revision))
         assertEquals(listOf(second.revision, third.revision).sortedBy { it }, ownerStore.pinned(kept).map { it.second.id }.sortedBy { it })
         assertEquals(emptyList<String>(), failures)
+    }
+
+    // Spec 22.8.2 (plan 8H, Task 5, behaviour 12): after a command's end, outside its run, each skill folder that expiry
+    // marked in the pin's context is removed inside that context's folder's deletion (the owner's, or a session's own),
+    // and recorded; a removal that fails is reported by its class, and the next round and the next end still run.
+    @Test
+    fun aCommandsEndRemovesItsContextsDueSkillFoldersInsideItsFolder() = runTest {
+        val ownerFolder = RecordingFolder()
+        val sessionFolder = RecordingFolder()
+        val learning = CustomizationContext.Evaluation(OTHER_SESSION)
+        val learningRows = MemoryRows()
+        val learningStore = CustomizationStore(learning, learningRows, { 1_000L })
+        val ownerSpace = space(CustomizationContext.Owner, ownerStore, folder = ownerFolder)
+        val learningSpace = space(learning, learningStore, learningSwitch = true, folder = sessionFolder)
+        val customizations = RoundCustomizations(ownerSpace, backgroundScope) { what, _ -> failures += what }
+            .apply { evaluations = EvaluationSpaces { id -> learningSpace.takeIf { id == OTHER_SESSION } } }
+        val ownerSkill = markedSkill(ownerStore, ownerRows)
+        val sessionSkill = markedSkill(learningStore, learningRows)
+
+        customizations.ended(ownerStore.pin())
+        customizations.ended(learningStore.pin())
+        runCurrent()
+
+        assertEquals(listOf(ownerSkill.keys), ownerFolder.deletions)
+        assertEquals(listOf(sessionSkill.keys), sessionFolder.deletions)
+        for (store in listOf(ownerStore, learningStore)) {
+            assertEquals(emptyList<Any>(), store.view().items)
+            assertEquals(listOf("photos"), LearningOperations(store).view().removals.map { it.text })
+        }
+
+        val again = markedSkill(ownerStore, ownerRows)
+        ownerFolder.failure = IOException("unreachable")
+        customizations.ended(ownerStore.pin())
+        runCurrent()
+
+        assertEquals(listOf("The learning loop's upkeep"), failures)
+        assertEquals(again.keys, ownerStore.view().items.map { it.id }.toSet())
+        assertTrue(customizations.goal(null, emptyMap(), Round()::pending) is RoundSetup.Ready)
+        ownerFolder.failure = null
+        customizations.ended(ownerStore.pin())
+        runCurrent()
+        assertEquals(emptyList<Any>(), ownerStore.view().items)
+    }
+
+    // A skill folder "photos" in [store] that expiry marked as due, with its members at their approved revisions, as the
+    // removals' stored shape holds the mark (plan 8H, Task 5).
+    private suspend fun markedSkill(store: CustomizationStore, rows: MemoryRows): Map<String, String?> {
+        val skill = save(store, "skills/photos/SKILL.md", "---\nname: photos\ndescription: Photos.\n---\nSteps.\n")
+        val shown = mapOf(skill.item to skill.revision)
+        val mark = """{"removals":[],"dueFolders":[{"name":"photos","shown":{"${skill.item}":"${skill.revision}"}}]}"""
+        rows.write { it.putUsage(UsageRow(UsageIds.REMOVALS, mark.encodeToByteArray())) }
+        return shown
+    }
+
+    // A context's folder that records each deletion's items, and fails it with [failure] when that is set.
+    private class RecordingFolder : CustomizationsFolder {
+        val deletions = mutableListOf<Set<String>>()
+        var failure: Exception? = null
+
+        override suspend fun status(): FolderStatus = FolderStatus.NONE
+
+        override suspend fun deletingItems(items: Set<String>, delete: suspend (Map<String, Set<String>>) -> Boolean): Boolean {
+            failure?.let { throw it }
+            deletions += items
+            return delete(items.associateWith { setOf("folder-bytes") })
+        }
+
+        override suspend fun deletingAll(erase: suspend () -> Boolean): Boolean = erase()
+
+        override suspend fun choose(pick: PickResult): Choice = Choice.Refused(GrantCheck.TREE)
+
+        override fun changed() = Unit
     }
 
     // Spec 22.9.3: a session's rounds may run in another mode and with more agent-free apps; the owner's rounds never do.

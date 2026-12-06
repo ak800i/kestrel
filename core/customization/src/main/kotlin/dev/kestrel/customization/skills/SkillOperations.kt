@@ -103,11 +103,12 @@ class SkillOperations internal constructor(private val store: CustomizationStore
      */
     suspend fun sharePlan(name: String): ExportPlan = ZipExport.plan(store.approvedFiles().filter { Layout.skillOf(it.path) == name })
 
-    private fun members(read: Decoded, name: String): List<Item> = read.active().filter { Layout.skillOf(it.path) == name }
-
     override fun toString(): String = "SkillOperations"
 
     internal companion object {
+        /** The active items of the skill folder [name] in [read]'s transaction: the members that its deletion must hold exactly. */
+        fun members(read: Decoded, name: String): List<Item> = read.active().filter { Layout.skillOf(it.path) == name }
+
         /** The approved routines that Kestrel can use in [read]'s transaction, with their items, in the store's order. */
         fun routines(read: Decoded): List<Pair<Item, Routine>> =
             read.active().filter { it.kind == ItemKind.ROUTINE }.sortedWith(compareBy(CustomizationStore.ORDER) { it.path }).mapNotNull { item ->

@@ -5,6 +5,7 @@ import dev.kestrel.customization.format.Layout
 import dev.kestrel.customization.format.RoutineFormat
 import dev.kestrel.customization.format.RoutineRead
 import dev.kestrel.customization.format.SkillRead
+import dev.kestrel.customization.skills.SkillOperations
 import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.customization.store.EntryUsage
 import dev.kestrel.customization.store.Item
@@ -13,6 +14,7 @@ import dev.kestrel.customization.store.ItemLines
 import dev.kestrel.customization.store.ItemRead
 import dev.kestrel.customization.store.Revision
 import dev.kestrel.customization.store.UseRows
+import dev.kestrel.customization.store.removeItems
 import dev.kestrel.customization.store.with
 
 /** What a listed unit of the learning loop is (spec 22.8.2; plan 8H, decision 2), by a fixed word. */
@@ -40,15 +42,20 @@ class StoppedRoutine(val item: String, val path: String, val name: String, val s
     override fun toString(): String = "StoppedRoutine(step=$step)"
 }
 
-/** What the Review tab lists of the learning loop (spec 22.3.7 and 22.8.2): the units that [outOfDate] and the routines that [stopped]. */
-class LearningView(val outOfDate: List<OutOfDate>, val stopped: List<StoppedRoutine>) {
-    override fun toString(): String = "LearningView(outOfDate=${outOfDate.size}, stopped=${stopped.size})"
+/**
+ * What the Review tab lists of the learning loop (spec 22.3.7 and 22.8.2): the units that [outOfDate], the routines that
+ * [stopped], and the learning loop's [removals], oldest first, each with "Put back" (plan 8H, Task 5).
+ */
+class LearningView(val outOfDate: List<OutOfDate>, val stopped: List<StoppedRoutine>, val removals: List<RemovalSummary>) {
+    override fun toString(): String = "LearningView(outOfDate=${outOfDate.size}, stopped=${stopped.size}, removals=${removals.size})"
 }
 
 /**
- * The learning loop's reports and the owner's answers to them (spec 22.3.7 and 22.8.2; D49; plan 8H, Task 3), each one
- * transaction of [store]: what "May be out of date" and the stopped routines list ([view]), Keep ([keep]) and "Turn on
- * again" ([turnOn]). A routine is never listed as out of date: its own rule turns it off.
+ * The learning loop's reports and the owner's answers to them (spec 22.3.7 and 22.8.2; D49; plan 8H, Tasks 3 and 5),
+ * each one transaction of [store]: what "May be out of date", the stopped routines and the removals list ([view]), Keep
+ * ([keep]), "Turn on again" ([turnOn]) and "Put back" ([putBack]); and the removal of a skill folder that expiry marked
+ * ([dueFolders], [removeDue]), which `:app` runs after the command's end inside the folder's lock. A routine is never
+ * listed as out of date: its own rule turns it off.
  */
 class LearningOperations(private val store: CustomizationStore) {
     /**
@@ -74,7 +81,7 @@ class LearningOperations(private val store: CustomizationStore) {
             }
             outOfDate += lines(item, approved, entries[item.id].orEmpty().map { it.key to it.value })
         }
-        LearningView(outOfDate, stopped)
+        LearningView(outOfDate, stopped, RemovalLedger.of(read.tables).records(read.now).map(RemovalRecord::summary))
     }
 
     /** Keep (spec 22.8.2): unit [unit]'s failed runs go back to none; false when no usage row has that id. */
@@ -92,6 +99,38 @@ class LearningOperations(private val store: CustomizationStore) {
         UseRows.putItem(write.tables, id, usage.with(replays = null))
         true
     }
+
+    /** The skill folders that expiry marked as due (plan 8H, decision 18), each with its members at the revisions that the mark saw. */
+    suspend fun dueFolders(): List<DueFolder> = store.reading { RemovalLedger.of(it.tables).marks() }
+
+    /**
+     * Removes the due skill folder [folder] (spec 22.8.2; plan 8H, decision 18) by the store's one deletion, with
+     * [fingerprints], the folder's documents to keep as ignored by item, and records the removal with the members' files
+     * and the versions that the deletion kept as ignored, all in one transaction; only while [folder] is still marked and
+     * its active members are exactly its marked ones at their marked revisions. It unmarks [folder] either way. Returns
+     * whether it removed it.
+     */
+    suspend fun removeDue(folder: DueFolder, fingerprints: Map<String, Set<String>>): Boolean = store.writing { write ->
+        val read = write.read
+        val ledger = RemovalLedger.of(write.tables)
+        val marked = folder in ledger.marks()
+        ledger.unmark(folder.name)
+        if (!marked) return@writing false
+        val files = folder.shown.keys.mapNotNull { id -> read.item(id)?.let { item -> write.approvedOf(item)?.let { item to it } } }
+            .sortedWith(compareBy(CustomizationStore.ORDER) { it.first.path })
+        val members = SkillOperations.members(read, folder.name).map { it.id }.toSet()
+        val ignored = write.removeItems(folder.shown, members, fingerprints) ?: return@writing false
+        val item = files.firstOrNull { it.first.kind == ItemKind.SKILL }?.first?.id ?: folder.shown.keys.first()
+        val removed = files.map { (member, approved) -> RemovedFile(member.path, approved.content, approved.private) }
+        ledger.add(listOf(RemovalRecord(write.newId(), RemovalKind.SKILL, item, Layout.skillPath(folder.name), null, removed, ignored, read.now)), read.now)
+        true
+    }
+
+    /**
+     * "Put back" of removal [removal] (spec 22.8.2; plan 8H, decision 18): see [PuttingBack]. [PutBack.Gone] when no record
+     * has that id now.
+     */
+    suspend fun putBack(removal: String): PutBack = store.writing { PuttingBack(it).putBack(removal) }
 
     // [item]'s lines at [MAY_BE_OUT_OF_DATE_AT] failed runs or more, in the order of its approved revision's units.
     private fun lines(item: Item, approved: Revision, rows: List<Pair<String, EntryUsage>>): List<OutOfDate> {

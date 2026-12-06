@@ -9,6 +9,7 @@ import dev.kestrel.agent.guidance.MemoryWrites
 import dev.kestrel.agent.guidance.RoutineWrites
 import dev.kestrel.agent.port.RecentContacts
 import dev.kestrel.agent.port.ScreenshotConsent
+import dev.kestrel.app.customization.folder.CustomizationsFolder
 import dev.kestrel.conversation.ConversationTexts
 import dev.kestrel.conversation.goal.RoundGuidance
 import dev.kestrel.conversation.goal.RoundSetup
@@ -55,15 +56,17 @@ internal data class RoundOverrides(val mode: String? = null, val agentFreeAdded:
 }
 
 /**
- * The storage of one customization context (spec 22.9.1; plans 8C and 8F): its store, with its routines' writes
- * ([routineWrites]), the contacts that its tasks found and its screenshot approvals, which are no customizations, and what
- * it changes of the owner's safety settings for its rounds. The owner's space holds the owner's; a session's holds its own.
+ * The storage of one customization context (spec 22.9.1; plans 8C, 8F and 8H): its store, with its routines' writes
+ * ([routineWrites]), its folder, inside whose deletion the learning loop removes a due skill folder ([folder]; plan 8H),
+ * the contacts that its tasks found and its screenshot approvals, which are no customizations, and what it changes of the
+ * owner's safety settings for its rounds. The owner's space holds the owner's; a session's holds its own.
  */
 internal class CustomizationSpace(
     val context: CustomizationContext,
     val store: CustomizationStore,
     val contacts: RecentContacts,
     val screenshots: ScreenshotConsent,
+    val folder: CustomizationsFolder,
     /**
      * An evaluation session's debug-only learning switch (plan 8E): set only by a debug build's `EvaluationSessions`, for a
      * session opened with it; never for the owner's space, and never in a release build, which has no evaluation session.
@@ -101,7 +104,8 @@ internal fun interface EvaluationSpaces {
  * round that is refused, fails or is cancelled leaves no open pin that no command will end. "Save that as" reads no
  * customizations, and writes only the routines of the saved goal's context ([routine]). A session that is not open refuses
  * the round with [ConversationTexts.SESSION_ENDED]: nothing of it ever falls back to the owner's store. A command's end
- * prunes the store of its pin's context in [scope], and [report] names a failure by its class.
+ * prunes the store of its pin's context in [scope] and then runs the learning loop's upkeep there ([LearningUpkeep]; plan
+ * 8H), and [report] names a failure by its class.
  */
 internal class RoundCustomizations(
     val owner: CustomizationSpace,
@@ -184,16 +188,27 @@ internal class RoundCustomizations(
         is CustomizationContext.Evaluation -> evaluations?.open(context.session)
     }
 
+    /**
+     * The command of [pin] ended: in [scope], the store of its pin's context lets go of what the pin held, and then the
+     * learning loop's upkeep removes the skill folders that expiry marked ([LearningUpkeep]; plan 8H), outside the run.
+     * Each step's failure is reported by its class, and the next step and the next round still run.
+     */
     fun ended(pin: GuidancePin) {
         scope.launch {
-            try {
-                space(pin.context)?.store?.commandEnded(pin)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                report("The end of a command's customizations", e)
-            }
+            val space = reporting("The end of a command's customizations") { space(pin.context) } ?: return@launch
+            reporting("The end of a command's customizations") { space.store.commandEnded(pin) }
+            reporting("The learning loop's upkeep") { LearningUpkeep(space).run() }
         }
+    }
+
+    // [block]'s result, or null when it failed, which [report] names with [what].
+    private suspend fun <T> reporting(what: String, block: suspend () -> T): T? = try {
+        block()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        report(what, e)
+        null
     }
 
     // A command's first pin. The store's write is not cancelled half-way, and a pin that the round can no longer get,

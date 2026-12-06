@@ -31,12 +31,13 @@ import dev.kestrel.customization.store.with
  * [RunCourse.OUTSIDE] change no unit. Whatever the course, the replayed routine counts its own outcome, and two failures of
  * its own in a row turn it off ([TURNS_OFF_AT]). The run names what it used by its pinned revisions, which the store maps
  * to their items here; a unit whose item the store let go or deleted, or whose line the item's approved revision no longer
- * holds, is left out, and a unit without a row gets one, the owner's, only when its counts change.
+ * holds, is left out, and a unit without a row gets one, the owner's, only when its counts change. In the [LearningScope.FULL]
+ * scope, a verified run's record then expires the learned units that are due ([Expiring]; plan 8H, Task 5).
  */
-class UseLedger(private val store: CustomizationStore) : UseRecorder {
-    override suspend fun record(use: RunUse) = store.writing { write -> Recording(write, use).record() }
+class UseLedger(private val store: CustomizationStore, private val scope: LearningScope) : UseRecorder {
+    override suspend fun record(use: RunUse) = store.writing { write -> Recording(write, use, scope).record() }
 
-    override fun toString(): String = "UseLedger"
+    override fun toString(): String = "UseLedger($scope)"
 
     companion object {
         /** How many failures of a routine's own replay in a row turn it off (spec 22.8.2). */
@@ -70,7 +71,7 @@ private class Present(val item: Item, val revision: Revision, pinned: ItemLines.
 
 // The one transaction of a record. It reads the usage rows once ([rows]) and each revision and its units once
 // ([revision], [present]), because each read of a usage row decrypts it (review I1, decision 23's bound).
-private class Recording(private val write: StoreWrite, private val use: RunUse) {
+private class Recording(private val write: StoreWrite, private val use: RunUse, private val scope: LearningScope) {
     private val read = write.read
     private val tables = write.tables
     private val rows = UseRows.snapshot(tables)
@@ -88,6 +89,8 @@ private class Recording(private val write: StoreWrite, private val use: RunUse) 
             RunCourse.REPLAYED, RunCourse.OUTSIDE -> Unit
         }
         use.routine?.let { replay(it, stamp) }
+        // Spec 22.8.2 (plan 8H, decision 17): only the full scope removes what the owner did not write, after the counts.
+        if (scope == LearningScope.FULL && use.course == RunCourse.VERIFIED) Expiring(write, rows, tasks).run()
     }
 
     // The units that the run used, each once: the route lines of each present file whose app [acted] (decision 8) and

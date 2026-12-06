@@ -9,6 +9,7 @@ import dev.kestrel.app.customization.EvaluationSpaces
 import dev.kestrel.app.customization.RecentContactsStore
 import dev.kestrel.app.customization.RoomCustomizationRows
 import dev.kestrel.app.customization.RoundOverrides
+import dev.kestrel.app.customization.folder.ContextFolder
 import dev.kestrel.app.debug.TestHooks.HookError
 import dev.kestrel.customization.conversion.MemoryConversion
 import dev.kestrel.customization.folder.CleanupEnd
@@ -220,8 +221,10 @@ internal class EvaluationSessions(
     // session's space has the learning loop's full scope by the switch in its own settings, and else none (plan 8H), so a
     // session opened again after a restart keeps it.
     private suspend fun opened(session: String, storage: SessionStore, converted: Boolean): Opened {
-        val space = space(session, storage, learningSwitch = storage.settings.get(LEARNING))
-        return Opened(storage, space, SessionFolder(session, storage, space.store, context.contentResolver, owner), converted)
+        val evaluation = CustomizationContext.Evaluation(session)
+        val store = CustomizationStore(evaluation, RoomCustomizationRows(storage.customizations), System::currentTimeMillis)
+        val folder = SessionFolder(session, storage, store, context.contentResolver, owner)
+        return Opened(storage, space(evaluation, storage, store, folder, learningSwitch = storage.settings.get(LEARNING)), folder, converted)
     }
 
     private suspend fun convert(storage: SessionStore) {
@@ -230,17 +233,18 @@ internal class EvaluationSessions(
         check(report.unreadable.isEmpty()) { "the session's ${report.unreadable.joinToString(" and ") { it.wire }} cannot be read" }
     }
 
-    private fun space(session: String, storage: SessionStore, learningSwitch: Boolean): CustomizationSpace {
-        val evaluation = CustomizationContext.Evaluation(session)
-        val store = CustomizationStore(evaluation, RoomCustomizationRows(storage.customizations), System::currentTimeMillis)
-        return CustomizationSpace(
+    // The session's space over its store and its own folder, whose deletion the learning loop's removal of a due skill
+    // folder runs inside (plan 8H). A session's folder syncs only when its hook asks for it (plan 8D), so a change requests
+    // no sync of it.
+    private fun space(evaluation: CustomizationContext.Evaluation, storage: SessionStore, store: CustomizationStore, folder: SessionFolder, learningSwitch: Boolean) =
+        CustomizationSpace(
             evaluation,
             store,
             RecentContactsStore(storage.settings),
             ScreenshotApprovals(storage.settings),
+            ContextFolder(folder.sync, folder.choice) {},
             learningSwitch = learningSwitch,
         ) { storage.settings.get(OVERRIDES) }
-    }
 
     override fun toString(): String = "EvaluationSessions(opened=${opened.size}, closing=${closing.size})"
 

@@ -46,7 +46,7 @@ class UseLedgerTest {
     private var now = 1_000L
     private var ids = 0
     private val store = CustomizationStore(CustomizationContext.Owner, counting, { now }, { "id${++ids}" })
-    private val ledger = UseLedger(store)
+    private val ledger = UseLedger(store, LearningScope.FULL)
 
     // Kestrel's revision of [text] at [path] whose [learned] lines are learned with [strikes]; a new item.
     private suspend fun learned(path: String, text: String, vararg learned: String, strikes: Int = 0) = store.commitKestrel(

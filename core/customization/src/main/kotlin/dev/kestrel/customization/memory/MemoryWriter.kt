@@ -186,13 +186,8 @@ class MemoryWriter(private val store: CustomizationStore, private val gate: Writ
         val facts = found.memory.facts
         val bytes = when {
             facts != null -> {
-                val kind = when (entry) {
-                    is MemoryEntry.Alias -> FactWord.ALIAS
-                    is MemoryEntry.Fact -> FactWord.FACT
-                    is MemoryEntry.Note -> return refused(MemoryRefusal.STRUCTURED)
-                }
-                val old = facts[found.index]
-                FactsFormat.write(facts.toMutableList().also { it[found.index] = StoredFact(requireNotNull(entry.key), valueOf(entry), kind, old.created) })
+                val fact = FactsFormat.fact(entry, facts[found.index].created) ?: return refused(MemoryRefusal.STRUCTURED)
+                FactsFormat.write(facts.toMutableList().also { it[found.index] = fact })
             }
             else -> MemoryFormat.replaced(requireNotNull(found.memory.text), found.index, EntryText.line(entry)).encodeToByteArray().also {
                 if (it.size > Limits.forPath(found.item.path)) return refused(MemoryRefusal.FILE_FULL)
@@ -204,17 +199,10 @@ class MemoryWriter(private val store: CustomizationStore, private val gate: Writ
         )
     }
 
-    private fun removed(change: MemoryChange, found: Found): MemoryCheck {
-        val facts = found.memory.facts
-        val bytes = if (facts != null) {
-            FactsFormat.write(facts.filterIndexed { index, _ -> index != found.index })
-        } else {
-            MemoryFormat.removed(requireNotNull(found.memory.text), found.index).encodeToByteArray()
-        }
-        return MemoryCheck.Ready(
-            change, MemoryEffect.Remove(found.spot), found.item.path, EntryText.written(found.entry), found.item.id, found.item.approved, bytes,
-        )
-    }
+    private fun removed(change: MemoryChange, found: Found): MemoryCheck = MemoryCheck.Ready(
+        change, MemoryEffect.Remove(found.spot), found.item.path, EntryText.written(found.entry), found.item.id, found.item.approved,
+        found.memory.without(setOf(found.index)),
+    )
 
     // The first entry in the store's order whose key is [text] after `Normalizer`, or, unless [keyOnly], whose written line
     // is [text]: the model's and Kestrel's own words, never the Memory tab's, which acts at a spot.
@@ -230,11 +218,6 @@ class MemoryWriter(private val store: CustomizationStore, private val gate: Writ
     // Every entry of the active memory in the store's order, by [MemoryFiles]' one rule; none of a file that is "Not used".
     private fun entries(read: Decoded): Sequence<Found> =
         MemoryFiles.active(read).asSequence().flatMap { active -> active.memory.entries.map { Found(active.item, active.memory, it) } }
-    private fun valueOf(entry: MemoryEntry): String = when (entry) {
-        is MemoryEntry.Alias -> entry.value
-        is MemoryEntry.Fact -> entry.value
-        is MemoryEntry.Note -> entry.text
-    }
 
     private fun refused(reason: MemoryRefusal) = MemoryCheck.Refused(reason)
 

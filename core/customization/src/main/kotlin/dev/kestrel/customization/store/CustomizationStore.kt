@@ -531,11 +531,14 @@ internal class Decoded(val tables: CustomizationTables, val now: Long) {
      * not see, may hold it), one from a folder or an import, or one whose bytes are in the evidence. A private revision with
      * no evidence was never published, exported or shared and came from no folder or import, so its bytes cannot be in a
      * folder, and it adds nothing (plan 8E, the second round of Task 11's review, M2). [candidates] are the transaction's.
+     * Returns the versions that it keeps as ignored at the path, which the learning loop's removal of a skill folder
+     * records (plan 8H).
      */
-    fun leave(item: Item, candidates: List<Candidate>, folderFingerprints: Set<String>) {
+    fun leave(item: Item, candidates: List<Candidate>, folderFingerprints: Set<String>): Set<String> {
         val approved = item.approved?.let(::revision)?.takeIf { !it.private || it.origin.outside || it.fingerprint in item.outside }
         val held = held(item, candidates) + item.outside + setOfNotNull(approved?.fingerprint) + folderFingerprints
         held.forEach { ignore(null, item.path, it) }
+        return held
     }
 
     /**
