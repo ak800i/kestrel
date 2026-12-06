@@ -118,9 +118,10 @@ function Close-WatchNotice([string]$Notice) {
     if ($Notice) { Remove-Item -LiteralPath $Notice -Force -ErrorAction SilentlyContinue }
 }
 
-# Asks the owner $Prompt and returns his answer; in a watched run, the wait is a quiet notice of $WatchdogOwnerMinutes.
+# Asks the owner $Prompt and returns his answer; in a watched run, the wait is a quiet notice of $WatchdogOwnerMinutes,
+# which leaves the prompt's text out of the watchdog's evidence.
 function Read-OwnerAnswer([string]$Prompt) {
-    $notice = Open-WatchNotice -Reason "the owner's answer to '$Prompt'" -Minutes $WatchdogOwnerMinutes -Quiet
+    $notice = Open-WatchNotice -Reason "the owner's answer to a prompt" -Minutes $WatchdogOwnerMinutes -Quiet
     try { Read-Host $Prompt } finally { Close-WatchNotice $notice }
 }
 

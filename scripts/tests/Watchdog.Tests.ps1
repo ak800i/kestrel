@@ -201,6 +201,21 @@ Describe 'The notices' {
         Close-WatchNotice $notice
         @(Read-WatchNotices "$log.watch").Count | Should -Be 0
     }
+
+    It 'keep the text of a prompt out of the notice that waits for the owner''s answer' {
+        $log = Join-Path $TestDrive 'prompt.log'
+        New-Item -ItemType Directory -Path "$log.watch" -Force | Out-Null
+        $env:KESTREL_WATCH_LOG = $log
+        $during = [System.Collections.Generic.List[object]]::new()
+        Mock Read-Host { foreach ($notice in Read-WatchNotices "$log.watch") { $during.Add($notice) }; 'y' }
+
+        Read-OwnerAnswer 'Type 4711 when the phone shows it' | Should -Be 'y'
+
+        $during.Count | Should -Be 1
+        $during[0].Quiet | Should -BeTrue
+        $during[0].Reason | Should -Not -Match '4711'
+        @(Read-WatchNotices "$log.watch").Count | Should -Be 0
+    }
 }
 
 Describe 'The probes' {
