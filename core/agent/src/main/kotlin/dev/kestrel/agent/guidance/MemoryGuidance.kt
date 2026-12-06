@@ -11,15 +11,27 @@ package dev.kestrel.agent.guidance
 object MemoryGuidance {
     fun files(memory: List<MemoryFile>): List<InstructionFile> {
         val shadowed = MemoryKeys.shadowed(memory)
-        return memory.filterNot { it.structured }.mapNotNull { file ->
+        return memory.mapNotNull { file ->
+            // A note's decoded form is its text, so a file without applyTo gives its notes as they are.
+            val entries = held(file, shadowed).map { file.entries[it] }.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+            InstructionFile(file.path, file.revision, file.name, null, file.applies, entries.joinToString("\n") { it.decoded }, GuidanceKind.MEMORY)
+        }
+    }
+
+    /**
+     * The positions in [file]'s entries of the entries that its guidance holds when it enters (plan 8H, "Changes to the
+     * design" 24): a file without `applyTo` its notes, a scoped file its entries that no earlier key of [memory] shadows,
+     * and a `facts` item none.
+     */
+    fun held(file: MemoryFile, memory: List<MemoryFile>): List<Int> = held(file, MemoryKeys.shadowed(memory))
+
+    private fun held(file: MemoryFile, shadowed: Set<Pair<String, Int>>): List<Int> {
+        if (file.structured) return emptyList()
+        return file.entries.indices.filter { index ->
             when (file.applies) {
-                Applies.Always -> file.entries.filterIsInstance<MemoryEntry.Note>().takeIf { it.isNotEmpty() }?.let { notes ->
-                    InstructionFile(file.path, file.revision, file.name, null, Applies.Always, notes.joinToString("\n") { it.text }, GuidanceKind.MEMORY)
-                }
-                is Applies.Scoped -> file.entries.filterIndexed { index, _ -> (file.path to index) !in shadowed }.takeIf { it.isNotEmpty() }?.let { entries ->
-                    InstructionFile(file.path, file.revision, file.name, null, file.applies, entries.joinToString("\n") { it.decoded }, GuidanceKind.MEMORY)
-                }
-                Applies.OnDemand -> null
+                Applies.Always -> file.entries[index] is MemoryEntry.Note
+                is Applies.Scoped -> (file.path to index) !in shadowed
+                Applies.OnDemand -> false
             }
         }
     }

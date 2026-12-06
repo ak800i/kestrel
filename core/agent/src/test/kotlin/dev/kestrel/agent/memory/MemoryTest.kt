@@ -43,6 +43,7 @@ import dev.kestrel.providers.chat.ChatMessage
 import dev.kestrel.providers.chat.Part
 import dev.kestrel.safety.Redactor
 import dev.kestrel.safety.Vault
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -605,7 +606,7 @@ class MemoryTest {
             history,
             guidance,
         )
-        Agent(ports, settings).run(TaskRequest(Harness.ID, text, emptySet())) { reports += it }
+        Agent(ports, settings, Dispatchers.Unconfined).run(TaskRequest(Harness.ID, text, emptySet())) { reports += it }
         return reports.single()
     }
 }

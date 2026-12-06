@@ -25,6 +25,7 @@ import dev.kestrel.conversation.goal.RoundStart
 import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.customization.testing.MemoryRows
 import dev.kestrel.safety.HandOverKind
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.currentTime
@@ -47,7 +48,7 @@ class StandInRoundTest {
         // Plan 6C's whole-plan review, Minor 2: its rounds mark untrusted text as Kestrel's default says.
         assertEquals(AdvancedSettings.DATAMARKING_DEFAULT, setup.settings.datamarking)
         var report: TaskReport? = null
-        Agent(setup.ports, setup.settings).run(TaskRequest(setup.taskId, "Read me the news")) { report = it }
+        Agent(setup.ports, setup.settings, Dispatchers.Unconfined).run(TaskRequest(setup.taskId, "Read me the news")) { report = it }
 
         val ended = report!!
         assertEquals(EndReason.FINISHED, ended.end)
@@ -66,7 +67,7 @@ class StandInRoundTest {
 
         val setup = standIn.prepare(RoundStart(1, emptyMap(), owner, NoGoal, NoHistory, ModelChoice.Auto, RoundGuidance.PinFirst)) as RoundSetup.Ready
         var report: TaskReport? = null
-        Agent(setup.ports, setup.settings).run(TaskRequest(setup.taskId, "Pay the bill")) { report = it }
+        Agent(setup.ports, setup.settings, Dispatchers.Unconfined).run(TaskRequest(setup.taskId, "Pay the bill")) { report = it }
 
         assertEquals(listOf(HandOverKind.PAYMENT), owner.handOvers.map { it.kind })
         assertEquals(EndReason.FINISHED, report!!.end)

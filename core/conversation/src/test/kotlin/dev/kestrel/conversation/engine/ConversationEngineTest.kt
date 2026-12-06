@@ -91,6 +91,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Delay
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.InternalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
@@ -148,7 +149,7 @@ class ConversationEngineTest {
         engineScope: CoroutineScope = backgroundScope,
     ): ConversationEngine {
         val search = HistorySearch(store, { settings.value.keptDays }, clock)
-        val goals = GoalRunner(environment, screen, search, clock) { _, error -> throw error }
+        val goals = GoalRunner(environment, screen, search, clock, { _, error -> throw error }, Dispatchers.Unconfined)
         val local = LocalRequests({ environment.guidance.writes }, store, search, goals::saveRoutine, clock) { _, error -> throw error }
         val engine = ConversationEngine(
             engineScope, store, transcript, goals, local, mapOf(InputChannel.VOICE to voice, InputChannel.TEXT to text), { PermissionEnd.GRANTED },

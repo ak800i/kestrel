@@ -36,9 +36,11 @@ import dev.kestrel.safety.Redactor
 import dev.kestrel.safety.TaskAllowance
 import dev.kestrel.safety.Vault
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.DelicateCoroutinesApi
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
@@ -61,7 +63,8 @@ import java.util.concurrent.atomic.AtomicReference
  * A command's first round pins its customizations and its record keeps the pin, which every later round reads; the
  * conversation tells [commandEnded] once it has stored the command's end (spec 22.5.2; plan 8C).
  * [run] and the goal's `interrupt` and `cancel` are called from one coroutine, the conversation engine's. [report] gets a
- * failure by its class.
+ * failure by its class. Each round's agent records its run's use on [recording] (plan 8H, "Changes to the design" 23):
+ * `Dispatchers.IO`, or a test's own dispatcher when the test drives its own time.
  */
 class GoalRunner(
     private val environment: GoalEnvironment,
@@ -69,6 +72,7 @@ class GoalRunner(
     private val history: HistorySearch,
     private val clock: ConversationClock,
     private val report: (String, Throwable) -> Unit,
+    private val recording: CoroutineDispatcher = Dispatchers.IO,
 ) {
     // The newest finished goal's steps, when it finished and the context that it ran in, for "save that as" (design D23 of
     // sub-project 5), whose routine goes into the memory of that context (plan 8C).
@@ -229,7 +233,7 @@ class GoalRunner(
         coroutineScope {
             val touches = launch { ready.touches.collect { goal.listener.touched() } }
             try {
-                Agent(ready.ports, settings).run(request, reported)
+                Agent(ready.ports, settings, recording).run(request, reported)
             } finally {
                 touches.cancel()
             }

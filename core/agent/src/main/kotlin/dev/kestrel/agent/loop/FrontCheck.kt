@@ -2,6 +2,7 @@ package dev.kestrel.agent.loop
 
 import dev.kestrel.agent.EndReason
 import dev.kestrel.agent.Interruption
+import dev.kestrel.agent.guidance.RunCourse
 import dev.kestrel.agent.port.GlobalKind
 import dev.kestrel.agent.port.ScreenAction
 import dev.kestrel.safety.AgentFreeApps
@@ -46,7 +47,7 @@ internal class FrontCheck(private val run: TaskRun) {
             current = pastKestrel(current) { run.fresh() }
             val front = ScreenTree.frontWindow(current)?.packageName
             when {
-                run.settings.agentFree.isAgentFree(front) -> throw Ended(EndReason.AGENT_FREE, detail = run.label(front) ?: front)
+                run.settings.agentFree.isAgentFree(front) -> throw Ended(EndReason.AGENT_FREE, RunCourse.OUTSIDE, detail = run.label(front) ?: front)
                 PlayServices.handsOver(current) -> run.handOverOnly(HandOver.of(HandOverKind.PLAY_SERVICES))
                 crashed(current) -> {
                     // Back acts on the screen, so it passes the pause gate first (D2; plan 7E). A gate that held the run
@@ -66,8 +67,8 @@ internal class FrontCheck(private val run: TaskRun) {
         // The screen after the last round is checked too: it is never observed while it shows one of these.
         current = pastKestrel(current) { run.fresh() }
         val front = ScreenTree.frontWindow(current)?.packageName
-        if (run.settings.agentFree.isAgentFree(front)) throw Ended(EndReason.AGENT_FREE, detail = run.label(front) ?: front)
-        if (PlayServices.handsOver(current) || crashed(current)) throw Ended(EndReason.STUCK)
+        if (run.settings.agentFree.isAgentFree(front)) throw Ended(EndReason.AGENT_FREE, RunCourse.OUTSIDE, detail = run.label(front) ?: front)
+        if (PlayServices.handsOver(current) || crashed(current)) throw Ended(EndReason.STUCK, RunCourse.OUTSIDE)
         return current
     }
 
@@ -89,7 +90,7 @@ internal class FrontCheck(private val run: TaskRun) {
         return current
     }
 
-    private fun kestrelStayed(): Ended = Ended(EndReason.INTERRUPTED, interruption = Interruption.KESTREL_SCREEN)
+    private fun kestrelStayed(): Ended = Ended(EndReason.INTERRUPTED, RunCourse.OUTSIDE, interruption = Interruption.KESTREL_SCREEN)
 
     private fun crashed(snapshot: ScreenSnapshot): Boolean {
         val system = snapshot.windows.filter { it.packageName == ANDROID }.map { it.id }.toSet()

@@ -641,11 +641,16 @@ class FakeLearning : Learning {
     override fun toString(): String = "FakeLearning(proposed=${proposed.size})"
 }
 
-/** The store's recorder of a run's use as a test sees it (plan 8H): [recorded] holds each use that it got, in order. */
+/**
+ * The store's recorder of a run's use as a test sees it (plan 8H): [recorded] holds each use that it got, in order;
+ * [onRecord] runs first on each, where a test may make the recording fail or block its thread.
+ */
 class FakeUses : UseRecorder {
     val recorded = mutableListOf<RunUse>()
+    var onRecord: suspend (RunUse) -> Unit = {}
 
     override suspend fun record(use: RunUse) {
+        onRecord(use)
         recorded += use
     }
 

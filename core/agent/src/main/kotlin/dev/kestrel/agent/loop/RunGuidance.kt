@@ -38,6 +38,10 @@ import dev.kestrel.safety.Redactor
  * linked files, and a linked file under its own header, each one bounded text ([GuidanceText.skillText]). A skill with
  * `disable-model-invocation` is in no index and no search, and loads only in a command that the owner [started] with its
  * `/` ([mayLoad]); that skill enters the context at the run's start as a load ([started]).
+ *
+ * For the learning loop (spec 22.8.2; plan 8H) it keeps what the run's requests held: a part or a load that it made is
+ * present once the run sends its next request ([sent]), so that guidance that arrived after the run's last request, or a
+ * standing block of a run that only replayed a routine, counts for nothing ([present], [presentMemory], [presentSkills]).
  */
 internal class RunGuidance(
     private val files: List<InstructionFile>,
@@ -111,6 +115,13 @@ internal class RunGuidance(
 
     // The paths of the files that entered this run, in the standing block, the context, at a later point or by skill.
     private val entered = mutableSetOf<String>()
+
+    // Plan 8H ("Changes to the design" 7 and 11): the files and skills of the parts and loads that the run made, which wait
+    // for its next request, and those that a sent request held.
+    private val enteringFiles = linkedSetOf<InstructionFile>()
+    private val presentFiles = linkedSetOf<InstructionFile>()
+    private val enteringSkills = linkedSetOf<GuidanceReference>()
+    private val presentSkills = linkedSetOf<GuidanceReference>()
 
     // The always-on files that the standing block's budget left out, which the index lists and skill loads.
     private var leftOutAlways: List<InstructionFile> = emptyList()
@@ -258,9 +269,13 @@ internal class RunGuidance(
      * An instructions file counts as entered from now on, so that no scope adds it again.
      */
     fun load(named: Named): Loaded {
-        if (named is Named.Instructions) {
-            entered += named.path
-            loaded += named.path
+        when (named) {
+            is Named.Instructions -> {
+                entered += named.path
+                loaded += named.path
+                enteringFiles += named.file
+            }
+            is Named.Skill -> enteringSkills += named.skill.reference
         }
         return Loaded(shownName(named.name, redactor), null, loading(named, redactor))
     }
@@ -270,10 +285,13 @@ internal class RunGuidance(
 
     /**
      * The [text] of [skill]'s linked file [link] as `skill` loads it (spec 22.6.2): under its header, redacted once by the
-     * run's redactor and cut at the budget of a file, with the skill's name and the file as the result line shows them.
+     * run's redactor and cut at the budget of a file, with the skill's name and the file as the result line shows them. The
+     * skill counts as used by its `SKILL.md` (plan 8H, "Changes to the design" 11).
      */
-    fun loadFile(skill: PinnedSkill, link: SkillLink, text: String): Loaded =
-        Loaded(shownName(skill.name, redactor), shownName(link.file, redactor), fileLoading(link, text, redactor))
+    fun loadFile(skill: PinnedSkill, link: SkillLink, text: String): Loaded {
+        enteringSkills += skill.reference
+        return Loaded(shownName(skill.name, redactor), shownName(link.file, redactor), fileLoading(link, text, redactor))
+    }
 
     /**
      * The skill that the owner started with its `/` (spec 22.6.3; plan 8F), as a load at the run's start: under its header
@@ -285,8 +303,29 @@ internal class RunGuidance(
         val text = loading(Named.Skill(skill), redactor)
         startedIn = true
         startedTokens = GuidanceText.tokens(text.text)
-        return Part(text, listOf(GuidanceReference(skill.path, skill.revision)))
+        enteringSkills += skill.reference
+        return Part(text, listOf(skill.reference))
     }
+
+    /**
+     * A request that holds every part and load that the run made so far went to the model (spec 22.8.2; plan 8H, "Changes
+     * to the design" 7): from now on they are present.
+     */
+    fun sent() {
+        presentFiles += enteringFiles
+        enteringFiles.clear()
+        presentSkills += enteringSkills
+        enteringSkills.clear()
+    }
+
+    /** The instructions files that a sent request held (plan 8H), in the order in which they entered; never a memory file. */
+    fun present(): List<GuidanceReference> = presentFiles.filter { it.kind == GuidanceKind.INSTRUCTIONS }.map { it.reference }
+
+    /** The memory items whose guidance a sent request held (plan 8H), whose entries the run's memory counts. */
+    fun presentMemory(): List<GuidanceReference> = presentFiles.filter { it.kind == GuidanceKind.MEMORY }.map { it.reference }
+
+    /** The skills that a sent request held loaded, started with `/` or with a linked file loaded (plan 8H), each by its `SKILL.md`. */
+    fun presentSkills(): List<GuidanceReference> = presentSkills.toList()
 
     /**
      * The index's texts whose name or description hold at least half of [query]'s words (spec 22.6.2), folded as the
@@ -364,6 +403,7 @@ internal class RunGuidance(
                 kept += Entering(file, GuidanceText.entering(file.path, file.text, redactor, file.kind))
                 used += tokens
                 entered += file.path
+                enteringFiles += file
             } else {
                 left += file
             }
@@ -429,6 +469,9 @@ internal class RunGuidance(
     private fun oneLine(text: String): String = Normalizer.lines(text).joinToString(" ")
 
     override fun toString(): String = "RunGuidance(files=${files.size}, skills=${skills.size}, entered=${entered.size}, started=$startedIn)"
+
+    // A skill as its `SKILL.md` at its pinned revision.
+    private val PinnedSkill.reference: GuidanceReference get() = GuidanceReference(path, revision)
 
     private companion object {
         const val MAX_MATCHES = 10

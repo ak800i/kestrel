@@ -13,6 +13,10 @@ import dev.kestrel.agent.goal.GoalPort
 import dev.kestrel.agent.guidance.GuidanceBudgets
 import dev.kestrel.agent.guidance.GuidanceText
 import dev.kestrel.agent.guidance.MemoryGuidance
+import dev.kestrel.agent.guidance.ReplayOutcome
+import dev.kestrel.agent.guidance.RoutineUse
+import dev.kestrel.agent.guidance.RunCourse
+import dev.kestrel.agent.guidance.RunUse
 import dev.kestrel.agent.guidance.SuggestionRef
 import dev.kestrel.agent.guidance.TaskScope
 import dev.kestrel.agent.memory.Recording
@@ -82,9 +86,13 @@ import kotlinx.serialization.json.JsonPrimitive
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-/** Ends a task from anywhere in its loop with its reason; it carries no stack trace and no text of the screen. */
+/**
+ * Ends a task from anywhere in its loop with its reason and its [course] for the learning loop, which only the throw site
+ * knows (spec 22.8.2; plan 8H, "Changes to the design" 6); it carries no stack trace and no text of the screen.
+ */
 internal class Ended(
     val reason: EndReason,
+    val course: RunCourse,
     val detail: String? = null,
     val error: ProviderError? = null,
     val summary: String? = null,
@@ -210,6 +218,11 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     private val path = StepPath()
     private var typedSecret = false
     private var routineNote: String? = null
+
+    // Plan 8H: the routine that the run replayed, with its replay's outcome, and the report that the run made at its end
+    // with its course (spec 22.8.2).
+    private var routine: RoutineUse? = null
+    private var ending: Pair<TaskReport, RunCourse>? = null
     private var finished: Recording? = null
     private var offerRoutine = false
     private var suggestions: List<SuggestionRef> = emptyList()
@@ -271,14 +284,34 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         @Suppress("UNREACHABLE_CODE")
         throw IllegalStateException()
     } catch (e: Ended) {
-        report(e.reason, e.detail, e.error, e.summary, e.interruption)
+        report(e.reason, e.detail, e.error, e.summary, e.interruption, e.course)
     }
 
     /**
      * The report of a task that was cancelled with [reason], and [interruption] when a touch interrupted it, from what it
-     * had done so far (D24, D32 item 4).
+     * had done so far (D24, D32 item 4); its course is outside the agent's (plan 8H).
      */
-    fun cancelled(reason: EndReason, interruption: Interruption? = null): TaskReport = report(reason, null, null, null, interruption)
+    fun cancelled(reason: EndReason, interruption: Interruption? = null): TaskReport = report(reason, null, null, null, interruption, RunCourse.OUTSIDE)
+
+    /**
+     * What this run used and how it ended (spec 22.8.2; plan 8H, "Changes to the design" 6, 7 and 8), for the [report] that
+     * it made at its end, whose course it carries; a report that the run did not make counts as an end outside its course.
+     * It holds the instructions files, memory entries and skills that a sent request held, the apps in whose windows a step
+     * acted, and the routine that it replayed with its replay's outcome.
+     */
+    fun use(report: TaskReport): RunUse {
+        val course = ending?.takeIf { it.first === report }?.second ?: RunCourse.OUTSIDE
+        // A run that ended before it made its guidance (a cancellation at its start) sent no request.
+        val made = ::guidance.isInitialized
+        return RunUse(
+            course = course,
+            files = if (made) guidance.present() else emptyList(),
+            entries = memory.present(if (made) guidance.presentMemory() else emptyList()),
+            skills = if (made) guidance.presentSkills() else emptyList(),
+            actedApps = memory.actedApps,
+            routine = routine,
+        )
+    }
 
     private suspend fun start() {
         // Spec 22.5.1: the standing block passes the run's redactor before anything else of the run, so that its
@@ -303,17 +336,26 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         // A resumed goal replays no routine: it continues from its checklist (design 7.6 of sub-project 7). The routines are
         // the command's pinned ones (spec 22.5.2 and 22.6.4; plan 8F): one approved after the pin, or pending, never matches.
         if (task.resume == null) {
-            val routines = advisory("guidance", emptyList()) { ports.guidance.routines() }.map { it.routine }
-            RoutineMatcher.match(task.text, routines, memory.aliasKeys, task.knownNames)?.let { match ->
+            val routines = advisory("guidance", emptyList()) { ports.guidance.routines() }
+            RoutineMatcher.match(task.text, routines.map { it.routine }, memory.aliasKeys, task.knownNames)?.let { match ->
                 log(TaskLog.Kind.START, "routine matched")
                 events.started(RunKind.ROUTINE, RunCause.COMMAND, ports.model.model, routine = redactor.redact(match.routine.name))
-                routineNote = RoutineReplayer(this).replay(match)
-                    ?: throw Ended(EndReason.FINISHED, summary = "I ran the routine '${match.routine.name}'.")
+                // Spec 22.8.2 (plan 8H): the routine's outcome is its replay's; an end or a cancellation during it counts nothing.
+                val pinned = routines.first { it.routine === match.routine }
+                fun replay(outcome: ReplayOutcome) = RoutineUse(pinned.path, pinned.revision, outcome)
+                routine = replay(ReplayOutcome.NotCounted)
+                val failure = RoutineReplayer(this).replay(match)
+                if (failure == null) {
+                    routine = replay(ReplayOutcome.Replayed)
+                    throw Ended(EndReason.FINISHED, RunCourse.REPLAYED, summary = "I ran the routine '${match.routine.name}'.")
+                }
+                routine = replay(failure.outcome)
+                routineNote = failure.note
                 events.handedToAgent()
                 observation = observe(fresh(), last = null, targetKey = null)
             }
         }
-        ports.model.model.lightweight.unusable?.let { throw Ended(EndReason.MODEL_UNUSABLE, it) }
+        ports.model.model.lightweight.unusable?.let { throw Ended(EndReason.MODEL_UNUSABLE, RunCourse.OUTSIDE, it) }
         gating = true
         val model = ports.model.model
         // Spec 22.5.3: the app in front of the run's own first checked observation, after a routine's replay too.
@@ -404,6 +446,8 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
 
     private suspend fun act(message: ChatMessage.Assistant, reply: Reply.Act) {
         val signature = observation.signature
+        // The app in front of the screen that the model saw, in whose window a step without a target acts (plan 8H).
+        val front = ScreenTree.frontWindow(snapshot)?.packageName
         val started = ports.clock.elapsedMillis()
         events.calling(reply.callId, reply.name, replies, ofResponse = true, others = reply.notRun)
 
@@ -478,6 +522,9 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         if (done.outcome is Outcome.DataOk) okDataSteps += replies
         if (done.result == OWNER_DID_IT_RESULT) ownerSteps += replies
         if (done.executed && !failed && done.tool in Tools.ACTING) actedSteps += replies
+        // Spec 22.8.2 (plan 8H, "Changes to the design" 8): the app in whose window a step acted on the screen; opening an
+        // app acts in none, nor does a data step.
+        if (done.executed && !failed && done.tool in IN_WINDOW) (target?.packageName ?: front)?.let(memory::actedIn)
         checklists.stepped(done.tool)
         if (done.invalid) {
             handle(escalation.invalid(progress))
@@ -591,7 +638,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         is AgentCall.AskUser -> dialogue.askUser(call)
         is AgentCall.Say -> dialogue.say(call)
         is AgentCall.Finish -> finish(call)
-        is AgentCall.Fail -> throw Ended(EndReason.FAILED_BY_MODEL, detail = spoken(call.reason))
+        is AgentCall.Fail -> throw Ended(EndReason.FAILED_BY_MODEL, RunCourse.AGENT_FAILED, detail = spoken(call.reason))
         is AgentCall.Memory -> memories.step(call)
         is AgentCall.UpdateChecklist -> checklists.update(call, actedSteps + okDataSteps + ownerSteps)
         is AgentCall.SearchConversations -> searches.search(call)
@@ -609,9 +656,12 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
             val choice = choices.choice(current.id, reasoning)
             // A local Ollama model's history fits the window of the model that gets the request, also after a switch.
             conversation.budget = Conversation.budget(ports.model.model.localOllama, current.contextWindow)
-            val request = conversation.request(choice, reasoning, replies + 1) ?: throw Ended(EndReason.CONTEXT_TOO_SMALL)
+            val request = conversation.request(choice, reasoning, replies + 1) ?: throw Ended(EndReason.CONTEXT_TOO_SMALL, RunCourse.OUTSIDE)
             log(TaskLog.Kind.PROMPT, "model=${current.id} role=$role new: $pendingPrompt")
             events.requestSent(replies + 1, role, current, conversation.shrunkSteps, conversation.leftOutSteps)
+            // Plan 8H: what this request holds is present in the run from now on.
+            guidance.sent()
+            memory.sent()
             try {
                 return ports.model.call(role, request, replies + 1)
             } catch (e: ProviderException) {
@@ -623,7 +673,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
                     error is ProviderError.BadRequest && current.signedThinking && !conversation.growsOnly -> conversation.growOnly()
                     error == ProviderError.Malformed -> return null
                     escalation.switchesFor(error, progress) -> continue
-                    else -> throw Ended(EndReason.PROVIDER, error = error)
+                    else -> throw Ended(EndReason.PROVIDER, RunCourse.OUTSIDE, error = error)
                 }
             }
         }
@@ -659,8 +709,8 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         // The third interruption in a row counts as no answer, which keeps a goal open.
         when (talk.ask(question, AnswerKind.LIMIT)) {
             Answer.Yes -> limits.nextRound(replies)
-            Answer.Silence -> throw Ended(EndReason.PAUSED_AT_LIMIT)
-            else -> throw Ended(EndReason.STOPPED_AT_LIMIT)
+            Answer.Silence -> throw Ended(EndReason.PAUSED_AT_LIMIT, RunCourse.OUTSIDE)
+            else -> throw Ended(EndReason.STOPPED_AT_LIMIT, RunCourse.OUTSIDE)
         }
     }
 
@@ -668,15 +718,15 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         when (escalate) {
             Escalate.NOTHING -> Unit
             Escalate.SWITCHED -> log(TaskLog.Kind.ACTION, "switched to the versatile model")
-            Escalate.ASK_STUCK -> if (talk.yes(Limits.STUCK_QUESTION)) escalation.keepTrying(progress) else throw Ended(EndReason.STUCK)
-            Escalate.END_INVALID -> throw Ended(EndReason.INVALID_CALLS)
-            Escalate.END_STUCK -> throw Ended(EndReason.STUCK, detail = ports.model.model.versatile.unusable)
+            Escalate.ASK_STUCK -> if (talk.yes(Limits.STUCK_QUESTION)) escalation.keepTrying(progress) else throw Ended(EndReason.STUCK, RunCourse.AGENT_FAILED)
+            Escalate.END_INVALID -> throw Ended(EndReason.INVALID_CALLS, RunCourse.OUTSIDE)
+            Escalate.END_STUCK -> throw Ended(EndReason.STUCK, RunCourse.AGENT_FAILED, detail = ports.model.model.versatile.unusable)
         }
     }
 
     // --- The screen ---
 
-    suspend fun fresh(): ScreenSnapshot = ports.screen.snapshot() ?: throw Ended(EndReason.NO_SCREEN)
+    suspend fun fresh(): ScreenSnapshot = ports.screen.snapshot() ?: throw Ended(EndReason.NO_SCREEN, RunCourse.OUTSIDE)
 
     /** The front app's launcher label, which the observation and the safety check name (D8, D13). */
     suspend fun label(packageName: String?): String? = packageName?.let { ports.apps.label(it) }
@@ -785,7 +835,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         log(TaskLog.Kind.SAFETY, "question: ${redactor.redact(confirmation.question)} answer: $end")
         if (end == ConfirmEnd.NO || end == ConfirmEnd.TIMEOUT) {
             declined = true
-            throw Ended(EndReason.DECLINED)
+            throw Ended(EndReason.DECLINED, RunCourse.OUTSIDE)
         }
         return end
     }
@@ -807,10 +857,10 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
             HandOverEnd.CONTINUED -> Unit
             HandOverEnd.DONE_BY_ITSELF -> if (handOver.kind == HandOverKind.CALL) {
                 // D15 names the person, by the title of the screen that the owner called from.
-                throw Ended(EndReason.FINISHED, summary = observation.title?.let { spoken("You placed the call to $it.") } ?: CALL_PLACED)
+                throw Ended(EndReason.FINISHED, RunCourse.OUTSIDE, summary = observation.title?.let { spoken("You placed the call to $it.") } ?: CALL_PLACED)
             }
-            HandOverEnd.CANCELLED -> throw Ended(EndReason.CANCELLED)
-            HandOverEnd.EXPIRED -> throw Ended(EndReason.HAND_OVER_EXPIRED)
+            HandOverEnd.CANCELLED -> throw Ended(EndReason.CANCELLED, RunCourse.OUTSIDE)
+            HandOverEnd.EXPIRED -> throw Ended(EndReason.HAND_OVER_EXPIRED, RunCourse.OUTSIDE)
         }
     }
 
@@ -866,7 +916,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
                 if (confirm(decision.confirmation, assessment.rule) != ConfirmEnd.YES) {
                     if (!talk.interrupted()) return Clearance.Again
                     declined = true
-                    throw Ended(EndReason.DECLINED)
+                    throw Ended(EndReason.DECLINED, RunCourse.OUTSIDE)
                 }
                 talk.countAgain()
                 confirmed++
@@ -890,7 +940,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
 
     /** A blocked action: test mode's block ends the task (D18); any other block is the model's to read. */
     fun blocked(assessment: Assessment, reason: String, tool: String, target: TableEntry?, after: ScreenSnapshot): Done {
-        if (assessment.beforeTestMode !is Decision.Block) throw Ended(EndReason.TEST_MODE, detail = reason)
+        if (assessment.beforeTestMode !is Decision.Block) throw Ended(EndReason.TEST_MODE, RunCourse.OUTSIDE, detail = reason)
         return Done(tool, Outcome.Refused(reason, assessment.rule), target, after = after)
     }
 
@@ -901,17 +951,17 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         // unverified while an item is open (design 7.2 of sub-project 7).
         checklists.finishRefusal()?.let { return finishFailed(call, it, CallFault(CallRule.FINISH_OPEN_ITEMS), after = null) }
         // A lock or a call while the model answered: the check cannot run on the screen that the model saw (D21).
-        if (gate()) throw Ended(EndReason.UNVERIFIED, summary = spoken(call.summary))
+        if (gate()) throw Ended(EndReason.UNVERIFIED, RunCourse.OUTSIDE, summary = spoken(call.summary))
         // Kestrel's own screen in front is waited for as before every observation; when it stays, the task ends as
         // interrupted (design 10.2 of sub-project 7).
         val fresh = frontCheck.pastKestrel(ports.screen.snapshot()) { ports.screen.snapshot() }
         val front = fresh?.let { ScreenTree.frontWindow(it)?.packageName }
         if (fresh == null || settings.agentFree.isAgentFree(front) || PlayServices.handsOver(fresh)) {
-            throw Ended(EndReason.UNVERIFIED, summary = spoken(call.summary))
+            throw Ended(EndReason.UNVERIFIED, RunCourse.OUTSIDE, summary = spoken(call.summary))
         }
         when (val verdict = CompletionCheck.check(call, observation.table, fresh, label(front), okDataSteps + ownerSteps, actedSteps, sends.confirmed, lastChecked, lastSlider, safety::hide)) {
             Verdict.Passed -> Unit
-            Verdict.Unverifiable -> throw Ended(EndReason.UNVERIFIED, summary = spoken(call.summary))
+            Verdict.Unverifiable -> throw Ended(EndReason.UNVERIFIED, RunCourse.AGENT_FAILED, summary = spoken(call.summary))
             is Verdict.Missing -> return finishFailed(call, verdict.what, CallFault(verdict.rule, step = verdict.step), after = fresh)
         }
         // Spec 22.5.7: the verified task's routes go to the context's learning, which returns the suggestions that they made;
@@ -927,7 +977,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         // `:app` offers to save the task after it has spoken the report (D23), counted in the command's context (plan 8F); a
         // store that cannot count makes no offer, and a goal without a recording counts nothing.
         offerRoutine = recording != null && signature != null && recalled(0) { ports.guidance.routineWrites.countSignature(signature) } == OFFER_AT
-        throw Ended(EndReason.FINISHED, summary = spoken(call.summary))
+        throw Ended(EndReason.FINISHED, RunCourse.VERIFIED, summary = spoken(call.summary))
     }
 
     // A finish that the run refuses is an invalid call with [fault], whose result says what is missing; [after] is the
@@ -991,7 +1041,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         line?.let(ledger::add)
     }
 
-    private fun report(reason: EndReason, detail: String?, error: ProviderError?, summary: String?, interruption: Interruption?): TaskReport = TaskReport(
+    private fun report(reason: EndReason, detail: String?, error: ProviderError?, summary: String?, interruption: Interruption?, course: RunCourse): TaskReport = TaskReport(
         end = reason,
         interruption = interruption,
         detail = detail?.let(vault::spoken),
@@ -1017,7 +1067,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         suggestions = suggestions.takeIf { reason == EndReason.FINISHED }.orEmpty(),
         checklist = checklists.checklist,
         path = path.notes,
-    )
+    ).also { ending = it to course }
 
     /** Writes [text] to the activity log; a failure of the log never ends the task. */
     suspend fun log(kind: TaskLog.Kind, text: String) {
@@ -1099,5 +1149,8 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
 
         /** The data tools whose result may first name a contact (spec 22.5.3). */
         private val CONTACT_TOOLS = setOf(Tools.FIND_CONTACT, Tools.LIST_SMS, Tools.LIST_CALLS)
+
+        /** The tools that act on the screen in an app's window (plan 8H, "Changes to the design" 8). */
+        private val IN_WINDOW = Tools.WITH_CATEGORY + Tools.BACK
     }
 }

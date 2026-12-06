@@ -1,7 +1,10 @@
 package dev.kestrel.agent.memory
 
+import dev.kestrel.agent.guidance.EntryUse
+import dev.kestrel.agent.guidance.GuidanceReference
 import dev.kestrel.agent.guidance.MemoryEntry
 import dev.kestrel.agent.guidance.MemoryFile
+import dev.kestrel.agent.guidance.MemoryGuidance
 import dev.kestrel.agent.guidance.MemoryKeys
 import dev.kestrel.agent.guidance.RouteDraft
 import dev.kestrel.agent.observe.ScreenText
@@ -19,13 +22,25 @@ import java.util.Locale
  * name ([alias]) or counts as one ([aliasKeys]); a key that two items define counts where it comes first in the store's
  * order ([MemoryKeys.byKey]). It also keeps the run's part of the route notes (spec 22.10): the labels that the run's own
  * steps acted on per app ([acted]), and the routes of a verified finish that pass section 11.9's rules ([admitted]), which
- * the run gives to `GuidancePort.learning`. The facts are the owner's own words and stay unmarked; nothing here is logged.
+ * the run gives to `GuidancePort.learning`. For the learning loop (spec 22.8.2; plan 8H) it keeps the entries that were
+ * present in the run, each by its position in its item's entries, and the apps in whose windows a step acted
+ * ([actedApps]). The facts are the owner's own words and stay unmarked; nothing here is logged.
  */
 class TaskMemory(private val redactor: Redactor) {
     private var keyed: List<MemoryEntry> = emptyList()
     private var launcher: List<LauncherApp> = emptyList()
     private val used = mutableListOf<MemoryEntry>()
     private val acted = mutableMapOf<String, MutableSet<String>>()
+
+    // Plan 8H ("Changes to the design" 7 and 24): the entries that wait for the run's next request, those that a sent
+    // request held or Kestrel's code resolved, whether a request has gone, and the apps where a step acted.
+    private val entering = linkedSetOf<Spot>()
+    private val present = linkedSetOf<Spot>()
+    private var requested = false
+    private val actedIn = linkedSetOf<String>()
+
+    // An entry by its item's path and revision and its position in that item's entries.
+    private data class Spot(val path: String, val revision: String, val index: Int)
 
     /** The pinned memory that [load] took. */
     var files: List<MemoryFile> = emptyList()
@@ -37,6 +52,9 @@ class TaskMemory(private val redactor: Redactor) {
     /** The keys of the aliases, which count as names for the run's allowance and the routines' slots (D13, D23). */
     val aliasKeys: Set<String> get() = keyed.filterIsInstance<MemoryEntry.Alias>().map { it.key }.toSet()
 
+    /** The packages of the apps in whose windows a step of the run acted (plan 8H, "Changes to the design" 8), in order. */
+    val actedApps: Set<String> get() = actedIn.toSet()
+
     /** Takes the command's pinned [memory] and the launcher's apps that the run may name ([launcher]). */
     fun load(memory: List<MemoryFile>, launcher: List<LauncherApp>) {
         files = memory
@@ -46,26 +64,61 @@ class TaskMemory(private val redactor: Redactor) {
 
     /**
      * The aliases and facts that [request] names, at most [MAX_FACTS], as the context's part "Facts the owner saved:", his
-     * own words, which `TaskText.context` redacts with the context; null when it names none.
+     * own words, which `TaskText.context` redacts with the context; null when it names none. They are present once the
+     * run's first request has gone.
      */
     fun context(request: String): String? {
         val words = Normalizer.words(request)
         used.clear()
         used += keyed.filter { entry -> MemoryKeys.names(words, entry.key!!) }.take(MAX_FACTS)
+        enter(used)
         return used.takeIf { it.isNotEmpty() }
             ?.joinToString("\n", prefix = "$FACTS_HEADER\n") { "- ${ScreenText.quoteWhole(it.key!!)} = ${ScreenText.quoteWhole(valueOf(it)!!)}" }
     }
 
-    /** The value that an alias gives [name], for `find_contact` ("mom → contact Mama" gives "Mama") and `navigate`. */
+    /**
+     * The value that an alias gives [name], for `find_contact` ("mom → contact Mama" gives "Mama"), `navigate` and a
+     * routine's slot. The alias that resolves is present at once in a run whose model was asked, else from its first request
+     * (plan 8H: a routine's replay that finished the task counts only the routine).
+     */
     fun alias(name: String): String? {
         val alias = keyed.filterIsInstance<MemoryEntry.Alias>().firstOrNull { MemoryKeys.decide(name, it.key) } ?: return null
+        spot(alias)?.let { if (requested) present += it else entering += it }
         return alias.value.removePrefix("contact ").removePrefix("Contact ").trim()
+    }
+
+    /** The entries that a `memory` recall returned (plan 8H), which are present from the request after its step. */
+    fun recalled(entries: List<MemoryEntry>) = enter(entries)
+
+    /** A request that holds everything that entered so far went to the model (plan 8H, "Changes to the design" 7). */
+    fun sent() {
+        requested = true
+        present += entering
+        entering.clear()
+    }
+
+    /**
+     * The entries that were present in the run (spec 22.8.2; plan 8H), each by its position in its item's entries: those of
+     * the memory items whose guidance a sent request held ([guidance], by [MemoryGuidance.held]'s rule), the aliases and
+     * facts of the context, the aliases that resolved and the entries that a recall returned, once each.
+     */
+    fun present(guidance: List<GuidanceReference>): List<EntryUse> {
+        val held = guidance.flatMap { reference ->
+            val file = files.firstOrNull { it.reference == reference } ?: return@flatMap emptyList()
+            MemoryGuidance.held(file, files).map { Spot(file.path, file.revision, it) }
+        }
+        return (held + present).distinct().map { EntryUse(it.path, it.revision, it.index) }
     }
 
     /** The run's own step acted on an element that the model saw named [label] (`TableEntry.viewLabel`) in [packageName] (section 11.9's admission rule). */
     fun acted(packageName: String?, label: String?) {
         if (packageName == null || label.isNullOrBlank()) return
         acted.getOrPut(packageName) { mutableSetOf() } += label
+    }
+
+    /** A step of the run acted on the screen in a window of [packageName] (plan 8H, "Changes to the design" 8). */
+    fun actedIn(packageName: String) {
+        actedIn += packageName
     }
 
     /**
@@ -92,10 +145,21 @@ class TaskMemory(private val redactor: Redactor) {
         is MemoryEntry.Note -> null
     }
 
+    // [entries] go into the run's next request, which makes them present.
+    private fun enter(entries: List<MemoryEntry>) {
+        entering += entries.mapNotNull(::spot)
+    }
+
+    // Where [entry] is in the pinned memory: the same entry object, so that two equal entries of a file stay apart.
+    private fun spot(entry: MemoryEntry): Spot? = files.firstNotNullOfOrNull { file ->
+        file.entries.indexOfFirst { it === entry }.takeIf { it >= 0 }?.let { Spot(file.path, file.revision, it) }
+    }
+
     private fun appFor(name: String): LauncherApp? =
         launcher.firstOrNull { it.packageName == name } ?: (NamePick.pick(name, launcher, { it.label }, { false }) as? Pick.One)?.item
 
-    override fun toString(): String = "TaskMemory(files=${files.size}, keyed=${keyed.size}, used=${used.size})"
+    override fun toString(): String =
+        "TaskMemory(files=${files.size}, keyed=${keyed.size}, used=${used.size}, present=${present.size}, actedApps=${actedIn.size})"
 
     companion object {
         const val MAX_FACTS = 20

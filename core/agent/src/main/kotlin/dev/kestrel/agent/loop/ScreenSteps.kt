@@ -1,6 +1,7 @@
 package dev.kestrel.agent.loop
 
 import dev.kestrel.agent.EndReason
+import dev.kestrel.agent.guidance.RunCourse
 import dev.kestrel.agent.observe.ScreenText
 import dev.kestrel.agent.observe.TableEntry
 import dev.kestrel.agent.port.Capture
@@ -125,7 +126,7 @@ internal class ScreenSteps(private val run: TaskRun) {
     private fun confirmedOn(screen: ScreenSnapshot, proposal: Proposal, yes: Confirmation, entry: TableEntry?): Boolean {
         val again = SafetyCheck.assess(proposal, screen, run.safety, run.settings.safety, run.settings.environment)
         val decision = again.decision
-        if (decision is Decision.Block && again.beforeTestMode !is Decision.Block) throw Ended(EndReason.TEST_MODE, detail = decision.reason)
+        if (decision is Decision.Block && again.beforeTestMode !is Decision.Block) throw Ended(EndReason.TEST_MODE, RunCourse.OUTSIDE, detail = decision.reason)
         return decision is Decision.Confirm && decision.confirmation.sameAs(yes) && (entry == null || entry.ocr || fits(entry, screen))
     }
 

@@ -1,6 +1,5 @@
 package dev.kestrel.agent.memory
 
-import dev.kestrel.agent.loop.Outcome
 import dev.kestrel.agent.loop.RunEvents
 import dev.kestrel.agent.loop.TaskRun
 import dev.kestrel.agent.observe.ObservationTable
@@ -35,45 +34,53 @@ import kotlinx.serialization.json.contentOrNull
  * leaves out the window's ID, which Android gives each new window, so a routine replays in a later session of the app. A
  * recorded target without a key or a slot (an OCR line) never replays by its old number: the step fails. Each step that
  * ran gets its `ACTION` entry and its ledger line (D24, D25). A mismatch, or a pause that withdrew a step, returns the
- * note for the agent, which goes on from the screen as it is. A touch cancels a replay as it cancels a task.
+ * step's [ReplayFailure] with its note for the agent, which goes on from the screen as it is (plan 8H). A touch cancels a
+ * replay as it cancels a task.
  */
 internal class RoutineReplayer(private val run: TaskRun) {
-    /** Null when every step ran; else `Routine "<name>" failed at step <n> of <m>: <what differed>.`, the name quoted as data. */
-    suspend fun replay(match: RoutineMatch): String? {
+    /**
+     * Null when every step ran; else the step at which the replay stopped, by its [ReplayFault] (plan 8H), with the note
+     * `Routine "<name>" failed at step <n> of <m>: <what differed>.` for the agent, the name quoted as data.
+     */
+    suspend fun replay(match: RoutineMatch): ReplayFailure? {
         val routine = match.routine
         val total = routine.steps.size
         val values = values(match)
         for ((index, step) in routine.steps.withIndex()) {
-            fun failed(what: String) = "Routine ${ScreenText.quote(run.redactor.redact(routine.name), ScreenText.LABEL_LIMIT)} failed at step ${index + 1} of $total: $what."
+            fun failed(fault: ReplayFault, what: String) = ReplayFailure(
+                index + 1,
+                total,
+                fault,
+                "Routine ${ScreenText.quote(run.redactor.redact(routine.name), ScreenText.LABEL_LIMIT)} failed at step ${index + 1} of $total: $what.",
+            )
             val observation = run.observe(run.fresh(), last = null, targetKey = null)
             if (step.tool in ON_SCREEN && step.before != null && !step.before.sameScreen(observation.signature)) {
-                return failed("the screen before it was not the recorded one")
+                return failed(ReplayFault.SCREEN_BEFORE, "the screen before it was not the recorded one")
             }
-            val arguments = arguments(step, routine, values, observation.table) ?: return failed("its element was not on the screen")
+            val arguments = arguments(step, routine, values, observation.table) ?: return failed(ReplayFault.NO_ELEMENT, "its element was not on the screen")
             val call = (ToolArguments.parse(step.tool, arguments, observation.table, run.vault) as? ParsedCall.Valid)?.call
-                ?: return failed("its arguments did not fit the screen")
+                ?: return failed(ReplayFault.ARGUMENTS, "its arguments did not fit the screen")
             val started = run.ports.clock.elapsedMillis()
             // The step's decisions and its result belong to the routine's own step, which no model chose (plan 8A).
             run.events.calling(RunEvents.routineCall(index + 1), step.tool, index + 1, ofResponse = false)
             val done = run.execute(call)
             run.replayed(done, started, index + 1)
-            if (!done.executed) return failed("the task was paused")
-            when (val outcome = done.outcome) {
-                is Outcome.Failed, is Outcome.Refused, is Outcome.CheckFailed, Outcome.PermissionRefused -> return failed(outcome.words(run.quoting))
-                else -> Unit
-            }
+            if (!done.executed) return failed(ReplayFault.PAUSED, "the task was paused")
+            done.outcome?.let { outcome -> ReplayFault.of(outcome)?.let { return failed(it, outcome.words(run.quoting)) } }
             // A step that brought up no screen (a wait, or a data tool that opened nothing) recorded the screen that the owner
             // happened to be on, so only a step that acts on the screen or opened one checks the screen after it; the next
             // step that acts on the screen checks its own screen before it.
             val after = done.after ?: run.fresh()
             val brought = step.tool in ON_SCREEN || (step.tool != Tools.WAIT && done.after != null)
-            if (brought && step.after != null && !step.after.sameScreen(ScreenSignature.of(after))) return failed("the screen after it was not the recorded one")
+            if (brought && step.after != null && !step.after.sameScreen(ScreenSignature.of(after))) {
+                return failed(ReplayFault.SCREEN_AFTER, "the screen after it was not the recorded one")
+            }
             val titleSlot = step.titleSlot
             if (titleSlot != null) {
-                val window = ScreenTree.frontWindow(after) ?: return failed("no app was in front")
+                val window = ScreenTree.frontWindow(after) ?: return failed(ReplayFault.NO_APP, "no app was in front")
                 val title = ScreenTitle.of(after, window, run.label(window.packageName), withRule3 = false)
                 if (title == null || !names(routine, titleSlot, values[titleSlot].orEmpty(), listOf(title))) {
-                    return failed("the screen's title was not the one asked for")
+                    return failed(ReplayFault.TITLE, "the screen's title was not the one asked for")
                 }
             }
         }

@@ -2,6 +2,7 @@ package dev.kestrel.agent.loop
 
 import dev.kestrel.agent.DataResultText
 import dev.kestrel.agent.EndReason
+import dev.kestrel.agent.guidance.RunCourse
 import dev.kestrel.agent.observe.ScreenText
 import dev.kestrel.agent.port.DataLine
 import dev.kestrel.agent.port.DataPort
@@ -63,7 +64,7 @@ internal class DataSteps(private val run: TaskRun) {
                 mediaNote = null
                 run.talk.say(note)
             }
-            if (call.items.size > MAX_SILENT_SHARE && !run.talk.yes("Share ${call.items.size} items?")) throw Ended(EndReason.DECLINED)
+            if (call.items.size > MAX_SILENT_SHARE && !run.talk.yes("Share ${call.items.size} items?")) throw Ended(EndReason.DECLINED, RunCourse.OUTSIDE)
         }
         // delete_contact names a contact of the newest find_contact by its number there; its ID stays on the phone.
         val contact = (call as? AgentCall.DeleteContact)?.let { delete ->
@@ -123,8 +124,8 @@ internal class DataSteps(private val run: TaskRun) {
             }
             is DataResult.NeedsAccess -> {
                 when (run.waitForOwner { run.ports.owner.handOver(HandOver.of(HandOverKind.ACCESS)) }) {
-                    HandOverEnd.CANCELLED -> throw Ended(EndReason.CANCELLED)
-                    HandOverEnd.EXPIRED -> throw Ended(EndReason.HAND_OVER_EXPIRED)
+                    HandOverEnd.CANCELLED -> throw Ended(EndReason.CANCELLED, RunCourse.OUTSIDE)
+                    HandOverEnd.EXPIRED -> throw Ended(EndReason.HAND_OVER_EXPIRED, RunCourse.OUTSIDE)
                     else -> Unit
                 }
             }

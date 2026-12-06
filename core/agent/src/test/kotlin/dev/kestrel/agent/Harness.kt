@@ -20,6 +20,7 @@ import dev.kestrel.providers.chat.ChatMessage
 import dev.kestrel.providers.chat.Part
 import dev.kestrel.safety.SafetySettings
 import dev.kestrel.screen.model.ScreenSnapshot
+import kotlinx.coroutines.Dispatchers
 import kotlinx.serialization.json.JsonObject
 
 /**
@@ -49,7 +50,8 @@ class Harness(
     val model = ScriptedModel(replies, model)
     val reports = mutableListOf<TaskReport>()
 
-    val agent: Agent get() = Agent(ports, settings)
+    // The run's use is recorded in the test's own thread, so that the test's time decides alone when the run ends.
+    val agent: Agent get() = Agent(ports, settings, Dispatchers.Unconfined)
 
     /** The ports of this harness's fakes. */
     val ports: AgentPorts get() = AgentPorts(

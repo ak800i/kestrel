@@ -48,6 +48,8 @@ internal class MemorySteps(private val run: TaskRun) {
         } ?: 0
         if (shown == 0) return done(call, MemoryRecall.NONE, progress = false, last = "memory recall → none")
         val text = Redacted.of(run.redactor, MemoryRecall.text(matches, shown))
+        // Plan 8H: the entries that the result shows are present from the request after this step.
+        run.memory.recalled(matches.take(shown))
         return Done(
             call.tool,
             result = "found $shown ${if (shown == 1) "entry" else "entries"} of the owner's memory.",
