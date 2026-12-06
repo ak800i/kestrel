@@ -288,7 +288,7 @@ try {
     New-KestrelImageAvd -Name $UpgradeTestAvd | Out-Null
     $emulator = Start-EmulatorProcess -ArgumentList @(
         '-avd', $UpgradeTestAvd, '-port', "$UpgradeTestPort", '-no-window', '-no-snapshot', '-no-boot-anim', '-no-audio',
-        '-gpu', 'swiftshader_indirect', '-crash-report-mode', 'never', '-no-metrics')
+        '-gpu', 'swiftshader_indirect')
     $boot = Wait-Value { Get-BootState $emulator } { param($state) $state -ne 'booting' } 360 5000
     if ($boot -eq 'ended') { throw "The emulator ended with exit code $($emulator.ExitCode) before $UpgradeTestAvd booted." }
     if ($boot -ne 'booted') { throw "$UpgradeTestAvd did not boot within 6 minutes." }

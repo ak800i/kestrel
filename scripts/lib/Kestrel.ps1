@@ -697,9 +697,11 @@ function Start-DetachedProcess([string]$FilePath, [string[]]$ArgumentList = @(),
 
 # Starts Android's emulator with $ArgumentList, outside the caller's process tree and job (Start-DetachedProcess), in a
 # minimized console that shows its output, and returns its process. Every script starts an emulator only through this
-# function, so that ending a hung command never closes an emulator without the sync (Stop-KestrelEmulator).
+# function, so that ending a hung command never closes an emulator without the sync (Stop-KestrelEmulator), and so that
+# every emulator runs with its crash reporter off ($EmulatorCrashReportMode) and sends no usage metrics.
 function Start-EmulatorProcess([string[]]$ArgumentList) {
-    Start-DetachedProcess -FilePath (Join-Path $env:ANDROID_HOME 'emulator\emulator.exe') -ArgumentList $ArgumentList -WindowStyle Minimized
+    $options = @($ArgumentList) + @('-crash-report-mode', $EmulatorCrashReportMode, '-no-metrics')
+    Start-DetachedProcess -FilePath (Join-Path $env:ANDROID_HOME 'emulator\emulator.exe') -ArgumentList $options -WindowStyle Minimized
 }
 
 # Runs a program, such as adb, and waits at most $TimeoutSeconds for it to end, because an adb call to a frozen emulator
@@ -811,10 +813,20 @@ function Get-EmulatorWindowWarning([string]$AvdName, [string]$WindowType, [bool]
 $EmulatorGpuModes = @('swiftshader', 'host')
 $KestrelEmulatorGpu = 'swiftshader'
 
+# The emulator's crash reporter stays off (-crash-report-mode disabled) in every emulator that a script starts
+# (Start-EmulatorProcess). With it on, also as 'never', which keeps the reports on this computer and which the scripts
+# used until December 2026, a crash of the emulator goes to its crashpad_handler.exe, which first suspends every thread of
+# the emulator's qemu process for its dump. On this computer the handler then fails itself, at its check of kernel32.dll's
+# version information (system_snapshot_win.cc:48, a breakpoint at crashpad_handler.exe+0x7965), every time since November
+# 2026, so qemu stays suspended without an end: the emulator freezes, with no adb and no console, until someone ends it.
+# With the reporter off, a crash ends the emulator within seconds, and Windows records it in its Application log
+# (Application Error, event 1000) with a dump in %LOCALAPPDATA%\CrashDumps (docs\testing.md, the emulator).
+$EmulatorCrashReportMode = 'disabled'
+
 # The CPUs of kestrel-api37 (hw.cpu.ncore in its config.ini, which scripts\create-avd.ps1 writes): the most that the
 # emulator gives an x86_64 AVD. With 6 instead of 4 the instant commands' tests all passed and took 1 to 3 % less time
-# (emu-config-report.md). The gates refuse a kestrel-api37 that runs with another number, or with another GPU mode than
-# $KestrelEmulatorGpu (Get-EmulatorSetupProblem in scripts\lib\DeviceGuard.ps1).
+# (emu-config-report.md). The gates refuse a kestrel-api37 that runs with another number, with another GPU mode than
+# $KestrelEmulatorGpu, or with its crash reporter on (Get-EmulatorSetupProblem in scripts\lib\DeviceGuard.ps1).
 $KestrelEmulatorCpus = 6
 
 # The system image and the device profile of kestrel-api37, from which scripts\create-avd.ps1 makes kestrel-api37 and
@@ -871,11 +883,17 @@ function Assert-EmulatorGpuMode([string]$Gpu) {
     }
 }
 
-# The value of the -gpu option in an emulator's command line, or $null when it has none.
-function ConvertFrom-EmulatorGpuCommandLine([string]$CommandLine) {
-    if ($CommandLine -match '(?:^|\s)-gpu\s+(\S+)') { return $Matches[1] }
+# The value of the option -$Name in an emulator's command line, or $null when it has none.
+function ConvertFrom-EmulatorOptionCommandLine([string]$CommandLine, [string]$Name) {
+    if ($CommandLine -match "(?:^|\s)-$([regex]::Escape($Name))\s+(\S+)") { return $Matches[1] }
     return $null
 }
+
+# The value of the -gpu option in an emulator's command line, or $null when it has none.
+function ConvertFrom-EmulatorGpuCommandLine([string]$CommandLine) { ConvertFrom-EmulatorOptionCommandLine $CommandLine 'gpu' }
+
+# The value of the -crash-report-mode option in an emulator's command line, or $null when it has none.
+function ConvertFrom-EmulatorCrashReportCommandLine([string]$CommandLine) { ConvertFrom-EmulatorOptionCommandLine $CommandLine 'crash-report-mode' }
 
 # The warning for a running emulator that renders with $RunningGpu (ConvertFrom-EmulatorGpuCommandLine) when
 # scripts\start-emulator.ps1 was asked for $Gpu; $null when it runs as asked. $CloseCommand closes the emulator.

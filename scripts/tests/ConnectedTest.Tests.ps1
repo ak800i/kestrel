@@ -97,7 +97,7 @@ Describe 'connected-test.ps1' {
         Remove-Item -LiteralPath $arguments, $gradleSerial, $gradleFolder -ErrorAction SilentlyContinue
         $env:ANDROID_SERIAL = 'caller-serial'
         Mock Get-KestrelProfiles { [pscustomobject]@{ Profile = 'copilot'; Copilot = 1; Id = 'profile-1'; Credential = 'present' } }
-        Mock Read-EmulatorSetup { [pscustomobject]@{ Cpus = 6; CpusAnswer = '6'; Process = $true; Gpu = 'swiftshader' } }
+        Mock Read-EmulatorSetup { [pscustomobject]@{ Cpus = 6; CpusAnswer = '6'; Process = $true; Gpu = 'swiftshader'; CrashReports = 'disabled' } }
         Mock Read-EmulatorHealth { [pscustomobject]@{ SensorsCpuPercent = 1.2; BusyCpus = 0.05; Cpus = 6; Seconds = 10.0 } }
         Mock Write-Host {}
         Mock Read-OwnerFolderAnswer { 'store=a1 memory=b2 settings=c3 ownerFolder=none' }
@@ -277,7 +277,7 @@ Describe 'connected-test.ps1' {
     }
 
     It 'stops before Gradle runs, with the advice to set it up, when kestrel-api37 runs with the graphics card' {
-        Mock Read-EmulatorSetup { [pscustomobject]@{ Cpus = 6; CpusAnswer = '6'; Process = $true; Gpu = 'host' } }
+        Mock Read-EmulatorSetup { [pscustomobject]@{ Cpus = 6; CpusAnswer = '6'; Process = $true; Gpu = 'host'; CrashReports = 'disabled' } }
 
         { & $connectedTest -Serial emulator-5554 ':app:connectedDebugAndroidTest' } |
             Should -Throw -ExpectedMessage 'Refusing to start on emulator-5554: kestrel-api37 is not set up for a run: it runs with -gpu host, not with -gpu swiftshader.*scripts\cold-boot.ps1 -Serial emulator-5554*'

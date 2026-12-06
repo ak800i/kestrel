@@ -1056,6 +1056,28 @@ Describe 'Start-DetachedProcess' {
     }
 }
 
+Describe 'Start-EmulatorProcess' {
+    BeforeAll {
+        . "$PSScriptRoot\..\lib\Kestrel.ps1"
+        $androidHome = $env:ANDROID_HOME
+        $env:ANDROID_HOME = 'D:\sdk'
+    }
+
+    AfterAll {
+        $env:ANDROID_HOME = $androidHome
+    }
+
+    It 'starts the emulator detached and minimized, with the caller''s options, its crash reporter off and no usage metrics' {
+        Mock Start-DetachedProcess { [pscustomobject]@{ FilePath = $FilePath; ArgumentList = $ArgumentList; WindowStyle = $WindowStyle } }
+
+        $started = Start-EmulatorProcess -ArgumentList '-avd', 'kestrel-api37', '-gpu', 'swiftshader'
+
+        $started.FilePath | Should -BeExactly 'D:\sdk\emulator\emulator.exe'
+        $started.ArgumentList | Should -Be @('-avd', 'kestrel-api37', '-gpu', 'swiftshader', '-crash-report-mode', 'disabled', '-no-metrics')
+        $started.WindowStyle | Should -BeExactly 'Minimized'
+    }
+}
+
 Describe 'Get-EmulatorProcess' {
     BeforeAll {
         . "$PSScriptRoot\..\lib\Kestrel.ps1"
@@ -1181,6 +1203,12 @@ Describe 'The emulator''s GPU mode' {
         ConvertFrom-EmulatorGpuCommandLine 'qemu-system-x86_64-headless.exe -avd kestrel-api37 -no-boot-anim -gpu host -no-window' | Should -BeExactly 'host'
         ConvertFrom-EmulatorGpuCommandLine 'qemu-system-x86_64.exe -avd kestrel-api37 -gpu swiftshader' | Should -BeExactly 'swiftshader'
         ConvertFrom-EmulatorGpuCommandLine 'qemu-system-x86_64.exe -avd kestrel-api37-gpu -no-window' | Should -BeNullOrEmpty
+    }
+
+    It 'reads the -crash-report-mode option from an emulator''s command line, and nothing from one without it' {
+        ConvertFrom-EmulatorCrashReportCommandLine 'qemu-system-x86_64-headless.exe -avd kestrel-api37 -gpu swiftshader -crash-report-mode never -no-metrics' | Should -BeExactly 'never'
+        ConvertFrom-EmulatorCrashReportCommandLine 'qemu-system-x86_64-headless.exe -avd kestrel-api37 -crash-report-mode disabled' | Should -BeExactly 'disabled'
+        ConvertFrom-EmulatorCrashReportCommandLine 'qemu-system-x86_64.exe -avd kestrel-api37 -gpu swiftshader -no-window' | Should -BeNullOrEmpty
     }
 
     It 'warns, with the commands that fix it, only when the emulator renders otherwise than asked' {

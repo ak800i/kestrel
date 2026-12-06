@@ -894,16 +894,20 @@ $EmulatorBusySeconds = 120
 $EmulatorBusyPauseSeconds = 20
 
 # The setup of kestrel-api37 for every run (AGENTS.md, docs\testing.md): $KestrelEmulatorCpus CPUs, from hw.cpu.ncore in
-# its config.ini, which scripts\create-avd.ps1 writes, and software rendering, $KestrelEmulatorGpu, which
+# its config.ini, which scripts\create-avd.ps1 writes, software rendering, $KestrelEmulatorGpu, which
 # scripts\start-emulator.ps1 and scripts\cold-boot.ps1 start it with ($KestrelEmulatorGpu in scripts\lib\Kestrel.ps1
-# says why). A gate refuses an emulator that runs otherwise, rather than warn and run: with the graphics card the instant
-# commands' tests failed and slowed down within 25 minutes (emu-config-report.md), so a run would end in failures that
-# are not Kestrel's, after a long suite, and a warning goes unread in its output; a refusal changes nothing on the
-# device, and its fix, a cold boot after create-avd.ps1, takes minutes.
+# says why), and the emulator's crash reporter off, $EmulatorCrashReportMode, which every script's start gives it
+# (Start-EmulatorProcess; $EmulatorCrashReportMode says why). A gate refuses an emulator that runs otherwise, rather than
+# warn and run: with the graphics card the instant commands' tests failed and slowed down within 25 minutes
+# (emu-config-report.md), and with the crash reporter on a crash of the emulator leaves it frozen instead of ended, so a
+# run would end in failures that are not Kestrel's, or wait on a frozen emulator, after a long suite, and a warning goes
+# unread in its output; a refusal changes nothing on the device, and its fix, a cold boot after create-avd.ps1, takes
+# minutes.
 
 # Reads how the running kestrel-api37 is set up: the CPUs that Android counts ('nproc'), as Cpus, or $null with
-# CpusAnswer saying what came instead; whether the emulator's qemu process was found (Process); and the -gpu option of
-# its command line (Gpu, $null without one). Assert-TestDevice must have accepted the serial.
+# CpusAnswer saying what came instead; whether the emulator's qemu process was found (Process); and the -gpu and
+# -crash-report-mode options of its command line (Gpu and CrashReports, each $null without one). Assert-TestDevice must
+# have accepted the serial.
 function Read-EmulatorSetup([string]$Serial) {
     $answer = try { "$(@(Invoke-SettingsCommand -Serial $Serial -Command 'nproc') -join ' ')".Trim() } catch { $_.Exception.Message }
     $process = Get-EmulatorProcess 'kestrel-api37' | Select-Object -First 1
@@ -912,6 +916,7 @@ function Read-EmulatorSetup([string]$Serial) {
         CpusAnswer = $answer
         Process = [bool]$process
         Gpu = if ($process) { ConvertFrom-EmulatorGpuCommandLine $process.CommandLine } else { $null }
+        CrashReports = if ($process) { ConvertFrom-EmulatorCrashReportCommandLine $process.CommandLine } else { $null }
     }
 }
 
@@ -924,20 +929,29 @@ function Get-EmulatorSetupProblem($Setup, [string]$Serial) {
         $problems += "it runs with $($Setup.Cpus) CPUs, not $KestrelEmulatorCpus"
     }
     if (-not $Setup.Process) {
-        $problems += 'its qemu process was not found, so its GPU mode is unknown'
-    } elseif ($Setup.Gpu -cne $KestrelEmulatorGpu) {
-        $running = if ($Setup.Gpu) { "with -gpu $($Setup.Gpu)" } else { 'without a -gpu option' }
-        $problems += "it runs $running, not with -gpu $KestrelEmulatorGpu"
+        $problems += 'its qemu process was not found, so its GPU mode and its crash reporter are unknown'
+    } else {
+        if ($Setup.Gpu -cne $KestrelEmulatorGpu) {
+            $running = if ($Setup.Gpu) { "with -gpu $($Setup.Gpu)" } else { 'without a -gpu option' }
+            $problems += "it runs $running, not with -gpu $KestrelEmulatorGpu"
+        }
+        if (-not $Setup.CrashReports) {
+            $problems += 'it runs without a -crash-report-mode option, so its crash reporter is on'
+        } elseif ($Setup.CrashReports -cne $EmulatorCrashReportMode) {
+            $problems += "it runs with -crash-report-mode $($Setup.CrashReports), not with -crash-report-mode $EmulatorCrashReportMode"
+        }
     }
     if ($problems.Count -eq 0) { return }
-    $coldBoot = "scripts\cold-boot.ps1 -Serial $Serial, which starts it with -gpu $KestrelEmulatorGpu"
+    $coldBoot = "scripts\cold-boot.ps1 -Serial $Serial, which starts it with -gpu $KestrelEmulatorGpu and -crash-report-mode $EmulatorCrashReportMode"
     $fix = if ($null -ne $Setup.Cpus -and $Setup.Cpus -ne $KestrelEmulatorCpus) {
         "Run scripts\create-avd.ps1, which sets hw.cpu.ncore=$KestrelEmulatorCpus in its config.ini, and then cold-boot it with $coldBoot"
     } else {
         "Cold-boot it with $coldBoot"
     }
-    "kestrel-api37 is not set up for a run: $($problems -join '; '). Every run needs $KestrelEmulatorCpus CPUs and -gpu " +
-    "$KestrelEmulatorGpu, because with the graphics card the instant commands' tests failed (docs\testing.md). $fix, and then run this again."
+    "kestrel-api37 is not set up for a run: $($problems -join '; '). Every run needs $KestrelEmulatorCpus CPUs, -gpu " +
+    "$KestrelEmulatorGpu and the emulator's crash reporter off (-crash-report-mode $EmulatorCrashReportMode): with the " +
+    "graphics card the instant commands' tests failed, and after a crash the crash reporter leaves the emulator frozen " +
+    "(docs\testing.md). $fix, and then run this again."
 }
 
 # The refusal of a gate on a device that Assert-TestDevice accepted: on kestrel-api37, when it is not set up for a run

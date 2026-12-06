@@ -35,10 +35,10 @@ if (-not $serial) {
     $running = Get-EmulatorProcess $name
     if ($ColdBoot -and $running) { Write-Warning "$name is still starting or closing, so -ColdBoot does nothing." }
     if (-not $running) {
-        # After a crash, the emulator would ask for consent to send a crash report and wait for the answer before it
-        # starts Android. Kestrel's tests send nothing to Google, so it neither asks nor sends, and it sends no usage
-        # metrics either.
-        $arguments = @('-avd', $name, '-no-boot-anim', '-gpu', $Gpu, '-crash-report-mode', 'never', '-no-metrics')
+        # Start-EmulatorProcess adds the options that every emulator of the scripts runs with: its crash reporter off,
+        # which also keeps it from asking for consent to send a crash report before it starts Android, and no usage
+        # metrics.
+        $arguments = @('-avd', $name, '-no-boot-anim', '-gpu', $Gpu)
         if ($ColdBoot) { $arguments += '-no-snapshot-load' }
         if (-not $Window) { $arguments += '-no-window' }
         $started = Start-EmulatorProcess -ArgumentList $arguments
