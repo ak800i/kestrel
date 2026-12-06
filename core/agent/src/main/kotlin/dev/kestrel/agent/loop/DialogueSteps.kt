@@ -19,6 +19,7 @@ internal class DialogueSteps(private val run: TaskRun) {
         }
         if (text == null) return Done(call.tool, Outcome.NoAnswer)
         run.safety = run.safety.withOwnerWords(text)
+        run.heard(text)
         // His answer is his own words, never cut (design 7.3 of sub-project 7).
         return Done(call.tool, Outcome.Answered, extra = Redacted.kestrel(OwnerLines.said(Redacted.of(run.redactor, text).text)))
     }

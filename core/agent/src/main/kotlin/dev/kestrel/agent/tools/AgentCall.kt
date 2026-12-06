@@ -206,11 +206,12 @@ sealed interface AgentCall {
         override fun toString(): String = "Say(text=${text.length} chars)"
     }
 
-    data class Finish(val summary: String, val evidence: List<Evidence>, val signature: String?, val notes: List<NoteDraft>) : AgentCall {
+    /** [memory] holds at most 2 entries for the owner's memory, made of his own words (spec 22.8.1; plan 8H). */
+    data class Finish(val summary: String, val evidence: List<Evidence>, val signature: String?, val notes: List<NoteDraft>, val memory: List<String>) : AgentCall {
         override val tool: String get() = Tools.FINISH
 
         override fun toString(): String =
-            "Finish(summary=${summary.length} chars, evidence=${evidence.size}, signature=${signature?.length ?: 0} chars, notes=${notes.size})"
+            "Finish(summary=${summary.length} chars, evidence=${evidence.size}, signature=${signature?.length ?: 0} chars, notes=${notes.size}, memory=${memory.size})"
     }
 
     data class Fail(override val reason: String) : AgentCall {

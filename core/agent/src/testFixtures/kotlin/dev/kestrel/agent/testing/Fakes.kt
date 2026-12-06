@@ -29,6 +29,7 @@ import dev.kestrel.agent.guidance.SuggestionAnswer
 import dev.kestrel.agent.guidance.SuggestionOutcome
 import dev.kestrel.agent.guidance.SuggestionRef
 import dev.kestrel.agent.guidance.UseRecorder
+import dev.kestrel.agent.memory.MemoryDraft
 import dev.kestrel.agent.memory.Routine
 import dev.kestrel.agent.port.ActionOutcome
 import dev.kestrel.agent.port.AgentClock
@@ -622,14 +623,17 @@ class FakeMemoryWrites : MemoryWrites {
 }
 
 /**
- * The learning loop as a test sees it (plan 8E): [calls] counts the proposals' calls, [proposed] records their drafts, and
- * [suggestions] is what a proposal returns.
+ * The learning loop as a test sees it (plan 8E): [calls] counts the proposals' calls of both kinds, [proposed] records the
+ * routes' drafts and [proposedMemory] the memory entries' (plan 8H), and [suggestions] and [memories] are what a route's and
+ * a memory entry's proposal return.
  */
 class FakeLearning : Learning {
     var calls = 0
         private set
     val proposed = mutableListOf<RouteDraft>()
+    val proposedMemory = mutableListOf<MemoryDraft>()
     var suggestions: List<SuggestionRef> = emptyList()
+    var memories: List<SuggestionRef> = emptyList()
     val answers = mutableListOf<Pair<String, SuggestionAnswer>>()
 
     override suspend fun proposeRoutes(drafts: List<RouteDraft>): List<SuggestionRef> {
@@ -638,12 +642,18 @@ class FakeLearning : Learning {
         return suggestions
     }
 
+    override suspend fun proposeMemory(drafts: List<MemoryDraft>): List<SuggestionRef> {
+        calls++
+        proposedMemory += drafts
+        return memories
+    }
+
     override suspend fun answer(id: String, answer: SuggestionAnswer): SuggestionOutcome {
         answers += id to answer
         return if (answer == SuggestionAnswer.ACCEPT) SuggestionOutcome.Accepted("instructions/apps/x.instructions.md") else SuggestionOutcome.Rejected
     }
 
-    override fun toString(): String = "FakeLearning(proposed=${proposed.size})"
+    override fun toString(): String = "FakeLearning(proposed=${proposed.size}, proposedMemory=${proposedMemory.size})"
 }
 
 /**

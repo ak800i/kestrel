@@ -18,7 +18,6 @@ import dev.kestrel.agent.guidance.MemoryRefusal
 import dev.kestrel.agent.guidance.MemorySource
 import dev.kestrel.agent.guidance.MemoryTexts
 import dev.kestrel.agent.guidance.PinnedSkill
-import dev.kestrel.agent.guidance.SuggestionKind
 import dev.kestrel.agent.guidance.SuggestionRef
 import dev.kestrel.agent.port.AccessKind
 import dev.kestrel.agent.port.DataField
@@ -332,7 +331,7 @@ class ConversationEngineTest {
         assertEquals(1, events.mapNotNull { it.runId }.distinct().size)
     }
 
-    private val route = SuggestionRef("s1", SuggestionKind.ROUTE, "dev.kestrel.testapp", "Kestrel fixtures", "tap \"Open\"", "- tap \"Open\"")
+    private val route = SuggestionRef.Route("s1", "dev.kestrel.testapp", "Kestrel fixtures", "tap \"Open\"", "- tap \"Open\"")
 
     // A goal that finishes verified after a tap in the fixtures' app with a route note, whose learning makes [route] its
     // suggestion (plan 8E).

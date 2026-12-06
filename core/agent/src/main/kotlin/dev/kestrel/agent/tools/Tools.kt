@@ -9,6 +9,7 @@ import dev.kestrel.safety.Category
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import java.util.Locale
 
 /**
  * The agent's tools (design D10 to D12 of sub-project 5; spec 11.4), in one fixed order, byte for byte the same in every
@@ -79,6 +80,7 @@ object Tools {
     internal const val NUMBER_LIMIT = 40
     internal const val QUERY_LIMIT = 200
     internal const val ENTRY_LIMIT = 1_000
+    internal const val MEMORIES_PER_TASK = 2
 
     internal val DIRECTIONS = listOf("up", "down", "left", "right")
     internal val DAYS = listOf("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
@@ -298,6 +300,12 @@ object Tools {
                         "scroll, each with the label of the element that it acts on, and back; at most ${RoutePath.MAX_STEPS} steps. Kestrel " +
                         "keeps only a path whose labels your own steps acted on.",
                     objectOf(listOf("app" to string("The app's name."), "note" to string("The path; at most $NOTE_LIMIT characters.")), listOf("app", "note")),
+                ),
+                // Spec 22.8.1 (plan 8H): Kestrel keeps an entry only when each of its words is the owner's in this task.
+                "memory" to array(
+                    "At most $MEMORIES_PER_TASK entries for the owner's memory, each one line of at most ${"%,d".format(Locale.ROOT, ENTRY_LIMIT)} characters: an alias, a fact or " +
+                        "a note, made only of the owner's own words in this task, such as the name he chose when you asked which contact he meant.",
+                    string("One entry."),
                 ),
             ),
             listOf("summary", "evidence"),

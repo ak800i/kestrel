@@ -84,8 +84,8 @@ internal sealed interface OpenPart {
 
 /**
  * The editor's text of a file that the owner has not saved yet: its [path] and [text], and the [privacy] that its save
- * commits by: [Privacy.PRIVATE] when the text came from the owner's route notes through a suggestion's "Edit" (Task 12's
- * review I2 of plan 8E). toString prints only lengths and the privacy.
+ * commits by: [Privacy.PRIVATE] when the text came from the owner's route notes or memory through a suggestion's "Edit"
+ * into a new file (Task 12's review I2 of plan 8E; plan 8H). toString prints only lengths and the privacy.
  */
 internal data class Draft(val path: String, val text: String, val privacy: Privacy = Privacy.INHERIT) {
     override fun toString(): String = "Draft(text=${text.length} chars, privacy=$privacy)"
@@ -541,24 +541,31 @@ internal class CustomizationsModel(
     }
 
     /**
-     * "Edit" on a suggestion (spec 22.8.1): the suggestion goes, and Kestrel's editor opens the app's file with its line,
-     * unsaved, by the privacy that its Accept would give (Task 12's review I2). Unsaved text of that file stays, with the
-     * line added to it; while the new file's editor holds another file's unsaved text, the suggestion waits, the editor
-     * opens on that text, and the screen says so (Task 12's review M1). One edit of a suggestion runs at a time
-     * ([suggestionEdits]), and the editor's check and its draft's write are one step of the state inside the desk's
-     * transaction ([joined]), so that two quick taps for two apps never put one app's line into the other's draft (plan
-     * 8E's final fix round).
+     * "Edit" on a suggestion (spec 22.8.1): the suggestion goes, and Kestrel's editor opens its file with its line, unsaved,
+     * by the privacy that its Accept would give (Task 12's review I2): a route's app file, or a memory entry's new entry of
+     * `memory/owner.md` on the Memory tab, in the new file's editor while that file does not exist (plan 8H). Unsaved text
+     * of that file stays, with the line added to it; while the new file's editor holds another file's unsaved text, or the
+     * memory file's new entry holds another entry that the owner typed, the suggestion waits, the editor opens on that
+     * text, and the screen says so (Task 12's review M1). One edit of a suggestion runs at a time ([suggestionEdits]), and
+     * the editor's check and its draft's write are one step of the state inside the desk's transaction ([joined]), so that
+     * two quick taps for two apps never put one app's line into the other's draft (plan 8E's final fix round).
      */
     suspend fun editSuggestion(id: String) = suggestionEdits.withLock {
         when (val editing = desk.edit(id, ::joined)) {
             is SuggestionEditing.Taken -> {
                 refresh()
-                val item = editing.edit.item
-                if (item == null) mutable.update { it.copy(open = OpenPart.NewFile) } else openItem(item)
+                val edit = editing.edit
+                val item = edit.item
+                when {
+                    edit.entry() -> mutable.update { it.copy(tab = CustomizationsTab.MEMORY, open = null) }
+                    item == null -> mutable.update { it.copy(tab = it.tabOf(edit), open = OpenPart.NewFile) }
+                    else -> openItem(item)
+                }
             }
             is SuggestionEditing.Waits -> {
                 refresh()
-                mutable.update { it.copy(open = OpenPart.NewFile, message = CustomizationTexts.SUGGESTION_WAITS) }
+                val open = if (editing.edit.entry()) null else OpenPart.NewFile
+                mutable.update { it.copy(tab = it.tabOf(editing.edit), open = open, message = CustomizationTexts.SUGGESTION_WAITS) }
             }
             SuggestionEditing.Gone -> {
                 refresh()
@@ -567,26 +574,50 @@ internal class CustomizationsModel(
         }
     }
 
-    // Adds [edit]'s line to the draft of its file when the editor can take it ([takes]), judged on the state that the same
+    // Adds [edit]'s line to the draft that its editor holds when that editor can take it, judged on the state that the same
     // atomic update writes; whether it did.
     private fun joined(edit: SuggestionEdit): Boolean {
-        val key = DraftKey(edit.item, edit.base)
         var took = false
         mutable.update { state ->
-            val current = state.drafts[key]
-            took = takes(current, edit)
-            if (!took) return@update state
-            val unsaved = current?.takeIf { it.unsaved() }
-            val draft = unsaved?.copy(text = edit.onto(unsaved.text), privacy = stricter(unsaved.privacy, edit.privacy)) ?: Draft(edit.path, edit.text, edit.privacy)
-            state.copy(drafts = state.drafts + (key to draft))
+            val next = if (edit is SuggestionEdit.Memory && edit.entry()) withEntry(state, edit) else withFile(state, edit)
+            took = next != null
+            next ?: state
         }
         return took
+    }
+
+    // [edit]'s file with its line as the draft of that file, or null when the editor cannot take it ([takes]).
+    private fun withFile(state: CustomizationsState, edit: SuggestionEdit): CustomizationsState? {
+        val key = DraftKey(edit.item, edit.base)
+        val current = state.drafts[key]
+        if (!takes(current, edit)) return null
+        val unsaved = current?.takeIf { it.unsaved() }
+        val draft = unsaved?.copy(text = edit.onto(unsaved.text), privacy = stricter(unsaved.privacy, edit.privacy)) ?: Draft(edit.path, edit.text, edit.privacy)
+        return state.copy(drafts = state.drafts + (key to draft))
+    }
+
+    // A memory entry's line as the Memory tab's new entry of its existing file, which the owner's save adds as his own
+    // entry (plan 8H); null when he typed another entry there, which the line never replaces.
+    private fun withEntry(state: CustomizationsState, edit: SuggestionEdit.Memory): CustomizationsState? {
+        val key = EntryKey(edit.item, edit.base, null)
+        val typed = state.entryDrafts[key]
+        if (!typed.isNullOrBlank() && typed != edit.line) return null
+        return state.copy(entryDrafts = state.entryDrafts + (key to edit.line))
     }
 
     // Whether the editor can take [edit] beside its [unsaved] draft at the same key: a draft of an item is that file's,
     // and so is a new file's draft at the same path; a new file's draft of another path is not.
     private fun takes(unsaved: Draft?, edit: SuggestionEdit): Boolean = !unsaved.unsaved() || edit.item != null || unsaved?.path == edit.path
 
+    // Whether [this] goes to the Memory tab's new entry of an existing memory file, rather than to a file's editor.
+    private fun SuggestionEdit.entry(): Boolean = this is SuggestionEdit.Memory && item != null
+
+    // The tab under a suggestion's editor: a memory entry's is the Memory tab (plan 8H); a route's editor opens over the tab
+    // that the owner is on.
+    private fun CustomizationsState.tabOf(edit: SuggestionEdit): CustomizationsTab = when (edit) {
+        is SuggestionEdit.Memory -> CustomizationsTab.MEMORY
+        is SuggestionEdit.Route -> tab
+    }
     private fun stricter(one: Privacy, other: Privacy): Privacy = if (one == Privacy.PRIVATE || other == Privacy.PRIVATE) Privacy.PRIVATE else Privacy.INHERIT
 
     // Whether a draft holds text that the owner has not saved: only a blank draft may be replaced.

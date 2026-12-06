@@ -22,7 +22,6 @@ import dev.kestrel.agent.guidance.NoLearning
 import dev.kestrel.agent.guidance.RouteDraft
 import dev.kestrel.agent.guidance.RoutineWrites
 import dev.kestrel.agent.guidance.SuggestionAnswer
-import dev.kestrel.agent.guidance.SuggestionKind
 import dev.kestrel.agent.guidance.SuggestionOutcome
 import dev.kestrel.agent.guidance.SuggestionRef
 import dev.kestrel.agent.observe.Quoting
@@ -421,7 +420,7 @@ class MemoryTest {
     // a goal whose earlier round typed one proposes nothing either.
     @Test
     fun aCommandThatTypedAVaultValueProposesNoRoute() = runTest {
-        val ref = SuggestionRef("s1", SuggestionKind.ROUTE, Screens.MESSENGER, "Kestrel fixtures", "tap \"Ana Petrović\"", "- tap \"Ana Petrović\"")
+        val ref = SuggestionRef.Route("s1", Screens.MESSENGER, "Kestrel fixtures", "tap \"Ana Petrović\"", "- tap \"Ana Petrović\"")
         // One learning for both executions, as the store's is, which would make the second one's route a suggestion.
         val learning = FakeLearning().apply { suggestions = listOf(ref) }
         repeat(2) {
@@ -561,7 +560,7 @@ class MemoryTest {
     @Test
     fun aRoutesSuggestionReachesTheReport() = runTest {
         val harness = noteTask("tap \"Ana Petrović\"")
-        val ref = SuggestionRef("s1", SuggestionKind.ROUTE, Screens.MESSENGER, "Kestrel fixtures", "tap \"Ana Petrović\"", "- tap \"Ana Petrović\"")
+        val ref = SuggestionRef.Route("s1", Screens.MESSENGER, "Kestrel fixtures", "tap \"Ana Petrović\"", "- tap \"Ana Petrović\"")
         harness.guidance.learning.suggestions = listOf(ref)
 
         val report = harness.run("Open Ana's chat")
@@ -584,6 +583,8 @@ class MemoryTest {
     private class BrokenLearning(guidance: GuidancePort) : GuidancePort by guidance {
         override val learning: Learning = object : Learning {
             override suspend fun proposeRoutes(drafts: List<RouteDraft>): List<SuggestionRef> = throw IOException("the store is full")
+
+            override suspend fun proposeMemory(drafts: List<MemoryDraft>): List<SuggestionRef> = throw IOException("the store is full")
 
             override suspend fun answer(id: String, answer: SuggestionAnswer): SuggestionOutcome = NoLearning.answer(id, answer)
         }

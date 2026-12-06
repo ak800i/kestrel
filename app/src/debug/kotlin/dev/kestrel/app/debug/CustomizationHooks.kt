@@ -5,10 +5,12 @@ import android.os.Bundle
 import dev.kestrel.agent.guidance.CustomizationContext
 import dev.kestrel.agent.guidance.SuggestionAnswer
 import dev.kestrel.agent.guidance.SuggestionOutcome
+import dev.kestrel.agent.guidance.SuggestionRef
 import dev.kestrel.app.AppGraph
 import dev.kestrel.app.SettingKeys
 import dev.kestrel.app.customization.transfer.PickReader
 import dev.kestrel.app.debug.TestHooks.HookError
+import dev.kestrel.customization.memory.MemoryFiles
 import dev.kestrel.customization.routes.RouteLines
 import dev.kestrel.customization.routes.SuggestionDesk
 import dev.kestrel.customization.store.ChangeResult
@@ -65,9 +67,10 @@ import java.io.File
  *   legacy=<facts,aliases,notes,routines,signatures> canaries=<n>`.
  * - `do=holds --es session s`: for each armed canary, how many of the session's items hold it, raw or decoded by the write
  *   gate's reading, in any of its forms (`CanaryForms`); `each=<counts>` (plan 8E).
- * - `do=suggestion-accept --es session s`: accepts the session's oldest waiting suggestion as the owner's Accept does, by
- *   the production `SuggestionDesk` (plan 8E); `pending=<n> accepted=yes|no lines=<n> private=yes|no`, the suggestions that
- *   waited, and the route lines and privacy of the file that the Accept changed.
+ * - `do=suggestion-accept --es session s`: accepts the session's oldest waiting suggestion, of any kind, as the owner's
+ *   Accept does, by the production `SuggestionDesk` (plans 8E and 8H); `pending=<n> accepted=yes|no lines=<n>
+ *   private=yes|no`, the suggestions that waited, and the lines of the suggestion's kind (route lines or memory entries)
+ *   and the privacy of the file that the Accept changed.
  * Plan 8D, the session's disposable folder ([SessionFolder]), each with `--es session s`, unless it says otherwise:
  * - `do=folder-pick`: records the pick's request at `Documents/KestrelEval/<session>`, which the series made, and answers
  *   `picking=yes request=<request> generation=<16 hex>`; adb's shell then starts [PickerActivity] with `--es request` and
@@ -260,16 +263,22 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
         return CustomizationHookAnswers.holds(texts, RequestScans.canaries())
     }
 
-    // Plan 8E: the owner's Accept of the session's oldest waiting suggestion, by the production SuggestionDesk.answer, and
-    // the file that it changed: how many suggestions waited, whether the Accept took, how many route lines the file holds
-    // and whether it is private. Only the session's store is read and written, and only counts and yes or no leave.
+    // Plan 8E: the owner's Accept of the session's oldest waiting suggestion, of any kind, by the production
+    // SuggestionDesk.answer, and the file that it changed: how many suggestions waited, whether the Accept took, how many
+    // lines of the suggestion's kind the file holds (a route's route lines, a memory entry's entries; plan 8H) and whether
+    // it is private. Only the session's store is read and written, and only counts and yes or no leave.
     private suspend fun suggestionAccept(session: String): String {
         val store = space(session).store
         val desk = SuggestionDesk(store)
         val pending = desk.pending()
-        val outcome = pending.firstOrNull()?.let { desk.answer(it.id, SuggestionAnswer.ACCEPT) }
+        val oldest = pending.firstOrNull()
+        val outcome = oldest?.let { desk.answer(it.id, SuggestionAnswer.ACCEPT) }
         val accepted = (outcome as? SuggestionOutcome.Accepted)?.let { done -> store.view().items.firstOrNull { it.path == done.path } }
-        val lines = accepted?.let { store.itemDetail(it.id)?.text }?.let { RouteLines.routes(it).size } ?: 0
+        val lines = when (oldest) {
+            is SuggestionRef.Route -> accepted?.let { store.itemDetail(it.id)?.text }?.let { RouteLines.routes(it).size }
+            is SuggestionRef.Memory -> accepted?.read?.let(MemoryFiles::entries)?.size
+            null -> null
+        } ?: 0
         return CustomizationHookAnswers.suggestionAccepted(pending.size, accepted != null, lines, accepted?.private == true)
     }
 

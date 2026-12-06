@@ -111,7 +111,7 @@ class ToolArgumentsTest {
             valid("set_alarm", """{"hour": 7, "minute": 30, "days": ["monday", "friday"]}"""),
         )
         assertEquals(
-            AgentCall.Finish("Sent.", listOf(Evidence(1, null, null), Evidence(null, 4, true)), null, listOf(NoteDraft("Viber", "Send is at the bottom right."))),
+            AgentCall.Finish("Sent.", listOf(Evidence(1, null, null), Evidence(null, 4, true)), null, listOf(NoteDraft("Viber", "Send is at the bottom right.")), emptyList()),
             valid("finish", """{"summary": "Sent.", "evidence": [{"target": 1}, {"step": 4, "checked": true}], "notes": [{"app": "Viber", "note": "Send is at the bottom right."}]}"""),
         )
     }
@@ -143,6 +143,22 @@ class ToolArgumentsTest {
         assertEquals("At most 3 notes per app.", invalid("finish", """{"summary": "Done.", "evidence": [{"target": 1}], "notes": [$notes]}"""))
     }
 
+    // Spec 22.8.1 (plan 8H, Task 7): `finish` may propose at most 2 memory entries, each one line of at most 1,000 characters.
+    @Test
+    fun finishKeepsAtMostTwoMemoryEntriesOfAtMostAThousandCharacters() {
+        val evidence = """"summary": "Done.", "evidence": [{"target": 1}]"""
+        val two = valid("finish", """{$evidence, "memory": ["Ana → contact Ana Petrović", "gym = Tuesday"]}""") as AgentCall.Finish
+        assertEquals(listOf("Ana → contact Ana Petrović", "gym = Tuesday"), two.memory)
+        assertEquals(emptyList<String>(), (valid("finish", "{$evidence}") as AgentCall.Finish).memory)
+
+        val three = """{$evidence, "memory": ["a = 1", "b = 2", "c = 3"]}"""
+        assertEquals(ParsedCall.Invalid("At most 2 memory entries.", CallFault(CallRule.TOO_MANY_MEMORIES, "memory")), parse("finish", three))
+        assertEquals("too-many-memories", CallRule.TOO_MANY_MEMORIES.wire)
+        val long = """{$evidence, "memory": ["${"x".repeat(1_001)}"]}"""
+        assertEquals(CallFault(CallRule.TOO_LONG, "memory"), fault("finish", long))
+        assertEquals(1_000, (valid("finish", """{$evidence, "memory": ["${"x".repeat(1_000)}"]}""") as AgentCall.Finish).memory.single().length)
+    }
+
     @Test
     fun aTargetMustBeInTheNewestObservationAndFitTheTool() {
         assertEquals("The newest observation has no [9].", invalid("tap", """{"target": 9, "reason": "r", "category": "reading"}"""))
@@ -163,7 +179,7 @@ class ToolArgumentsTest {
         )
         assertEquals(AgentCall.Say("The code is [OTP_1]."), valid("say", """{"text": "The code is [OTP_1]."}"""))
         assertEquals(
-            AgentCall.Finish("I read [OTP_1].", listOf(Evidence(1, null, null)), null, emptyList()),
+            AgentCall.Finish("I read [OTP_1].", listOf(Evidence(1, null, null)), null, emptyList(), emptyList()),
             valid("finish", """{"summary": "I read [OTP_1].", "evidence": [{"target": 1}]}"""),
         )
         assertEquals(AgentCall.Fail("[OTP_1] expired."), valid("fail", """{"reason": "[OTP_1] expired."}"""))
@@ -207,7 +223,7 @@ class ToolArgumentsTest {
             parse("set_slider", """{"target": 2, "percent": 101, "reason": "r", "category": "reading"}"""),
         )
         assertEquals(
-            ParsedCall.Valid(AgentCall.Finish("Dim.", listOf(Evidence(2, null, null, 30)), null, emptyList())),
+            ParsedCall.Valid(AgentCall.Finish("Dim.", listOf(Evidence(2, null, null, 30)), null, emptyList(), emptyList())),
             parse("finish", """{"summary": "Dim.", "evidence": [{"target": 2, "percent": 30}]}"""),
         )
     }

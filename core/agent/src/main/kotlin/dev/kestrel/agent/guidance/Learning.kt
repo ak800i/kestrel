@@ -1,5 +1,7 @@
 package dev.kestrel.agent.guidance
 
+import dev.kestrel.agent.memory.MemoryDraft
+
 /**
  * A route that a verified task admitted (spec 22.5.7; section 11.9's rules): the app's [packageName] and its launcher
  * [appLabel], the [path] of fixed verbs and quoted labels in its one written form (`RoutePath.format`), and the app's
@@ -9,9 +11,10 @@ class RouteDraft(val packageName: String, val appLabel: String, val path: String
     override fun toString(): String = "RouteDraft(path=${path.length}, version=${version != null}, language=${language != null})"
 }
 
-/** What a suggestion offers (spec 22.8.1), by a fixed word; plan 8H adds memory entries and skills. */
+/** What a suggestion offers (spec 22.8.1), by a fixed word: a route line (plan 8E) or a memory entry (plan 8H). */
 enum class SuggestionKind(val wire: String) {
     ROUTE("route"),
+    MEMORY("memory"),
     ;
 
     companion object {
@@ -26,12 +29,28 @@ enum class SuggestionAnswer(val wire: String) {
 }
 
 /**
- * One suggestion that waits for the owner (spec 22.5.7 and 22.8.1): its random [id], its [kind], the app's [packageName]
- * and [appLabel], the route's [path], and the whole [line] that Accept writes into the app's file, which its question
- * shows and says (plan 8E's final fix round). toString prints only lengths.
+ * One suggestion that waits for the owner (spec 22.5.7 and 22.8.1): its random [id], its [kind], and the whole [line] that
+ * Accept writes, which its question shows and says (plan 8E's final fix round; plan 8H, "Changes to the design" 13). Each
+ * kind's toString prints only lengths.
  */
-class SuggestionRef(val id: String, val kind: SuggestionKind, val packageName: String, val appLabel: String, val path: String, val line: String) {
-    override fun toString(): String = "SuggestionRef(kind=$kind, path=${path.length}, line=${line.length})"
+sealed interface SuggestionRef {
+    val id: String
+    val kind: SuggestionKind
+    val line: String
+
+    /** A route line (plan 8E): the app's [packageName] and [appLabel], and the route's [path], whose [line] goes under "Routes". */
+    data class Route(override val id: String, val packageName: String, val appLabel: String, val path: String, override val line: String) : SuggestionRef {
+        override val kind: SuggestionKind get() = SuggestionKind.ROUTE
+
+        override fun toString(): String = "Route(path=${path.length}, line=${line.length})"
+    }
+
+    /** A memory entry (plan 8H): its written [line], which Accept adds to the memory file [file] (`owner`, spec 22.5.5). */
+    data class Memory(override val id: String, val file: String, override val line: String) : SuggestionRef {
+        override val kind: SuggestionKind get() = SuggestionKind.MEMORY
+
+        override fun toString(): String = "Memory(file=${file.length}, line=${line.length})"
+    }
 }
 
 /** What an answer did: the route is a line of the file at [Accepted.path], the suggestion was [Rejected], or it was [Gone] already. */
@@ -49,11 +68,14 @@ sealed interface SuggestionOutcome {
 /**
  * The learning loop's part of a context (spec 22.5.7 and 22.8; plan 8E has the route notes): a verified task's admitted
  * routes go to [proposeRoutes], which records a first proposal as a candidate and returns the suggestions that a second
- * one made; [answer] takes the owner's answer to one. The Evaluation context has [NoLearning] (spec 22.8.3), unless an
- * evaluation session's debug-only learning switch is on.
+ * one made; its admitted memory entries go to [proposeMemory], which makes each a suggestion at once unless the memory or
+ * the owner's earlier answers refuse it (plan 8H); [answer] takes the owner's answer to one. The Evaluation context has
+ * [NoLearning] (spec 22.8.3), unless an evaluation session's debug-only learning switch is on.
  */
 interface Learning {
     suspend fun proposeRoutes(drafts: List<RouteDraft>): List<SuggestionRef>
+
+    suspend fun proposeMemory(drafts: List<MemoryDraft>): List<SuggestionRef>
 
     suspend fun answer(id: String, answer: SuggestionAnswer): SuggestionOutcome
 }
@@ -61,6 +83,8 @@ interface Learning {
 /** The learning of a round that learns nothing: an evaluation session's, "save that as", the stand-in and tests. */
 object NoLearning : Learning {
     override suspend fun proposeRoutes(drafts: List<RouteDraft>): List<SuggestionRef> = emptyList()
+
+    override suspend fun proposeMemory(drafts: List<MemoryDraft>): List<SuggestionRef> = emptyList()
 
     override suspend fun answer(id: String, answer: SuggestionAnswer): SuggestionOutcome = SuggestionOutcome.Gone
 }

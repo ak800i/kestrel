@@ -77,7 +77,7 @@ class ToolCallsTest {
 
         val marked = ToolCalls.read(response(call("a", Tools.FINISH, finish)), table, vault, Quoting(marked = true)) as Reply.Act
 
-        assertEquals(AgentCall.Finish("Sent to Ana.", listOf(Evidence(1, null, null)), null, listOf(NoteDraft("Kestrel fixtures", "open \"New chat\" → tap \"Send\""))), marked.call)
+        assertEquals(AgentCall.Finish("Sent to Ana.", listOf(Evidence(1, null, null)), null, listOf(NoteDraft("Kestrel fixtures", "open \"New chat\" → tap \"Send\"")), emptyList()), marked.call)
         assertEquals(arguments("""{"summary": "Sent to Ana.", "evidence": [{"target": 1}], "notes": [{"app": "Kestrel fixtures", "note": "open \"New chat\" → tap \"Send\""}]}"""), marked.arguments)
         // A run of marks becomes a run of spaces, because a field's text stays as the model wrote it.
         val contact = ToolCalls.read(response(call("b", Tools.ADD_CONTACT, arguments("""{"name": "Maple\u02C6\u02C6Heron", "number": "+1\u02C6202 555 0160"}"""))), table, vault, Quoting(marked = true))

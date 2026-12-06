@@ -316,13 +316,15 @@ class GoalRunner(
         }
 
     // Spec 22.8.1: one suggestion asked after the report; yes accepts it, no rejects it, and no answer leaves it on the Review tab.
-    // The question names the line that yes writes, so it is asked literally, as a memory question's last round is.
+    // The question names the line that yes writes, so it is asked literally, as a memory question's last round is; the
+    // answer's words are its kind's (plan 8H).
     private suspend fun suggestion(ready: RoundSetup.Ready, owner: OwnerPort, ref: SuggestionRef): String? =
         try {
             val learning = ready.ports.guidance.learning
+            val words = AnswerWords.of(ref)
             when (owner.ask(MemoryTexts.suggestion(ref), AnswerKind.MEMORY_FINAL)) {
-                Answer.Yes -> if (learning.answer(ref.id, SuggestionAnswer.ACCEPT) is SuggestionOutcome.Accepted) ConversationTexts.ROUTE_ADDED else ConversationTexts.ROUTE_GONE
-                Answer.No -> ConversationTexts.ROUTE_REJECTED.takeIf { learning.answer(ref.id, SuggestionAnswer.REJECT) == SuggestionOutcome.Rejected } ?: ConversationTexts.ROUTE_GONE
+                Answer.Yes -> if (learning.answer(ref.id, SuggestionAnswer.ACCEPT) is SuggestionOutcome.Accepted) words.added else words.gone
+                Answer.No -> words.rejected.takeIf { learning.answer(ref.id, SuggestionAnswer.REJECT) == SuggestionOutcome.Rejected } ?: words.gone
                 else -> null
             }
         } catch (e: CancellationException) {
@@ -331,6 +333,19 @@ class GoalRunner(
             report("Asking about a suggestion", e)
             null
         }
+
+    // What Kestrel says after the owner's answer to a suggestion of one kind (spec 22.8.1).
+    private class AnswerWords(val added: String, val rejected: String, val gone: String) {
+        companion object {
+            private val ROUTE = AnswerWords(ConversationTexts.ROUTE_ADDED, ConversationTexts.ROUTE_REJECTED, ConversationTexts.ROUTE_GONE)
+            private val MEMORY = AnswerWords(ConversationTexts.MEMORY_ADDED, ConversationTexts.MEMORY_REJECTED, ConversationTexts.MEMORY_GONE)
+
+            fun of(ref: SuggestionRef): AnswerWords = when (ref) {
+                is SuggestionRef.Route -> ROUTE
+                is SuggestionRef.Memory -> MEMORY
+            }
+        }
+    }
 
     private fun maker(ready: RoundSetup.Ready, owner: OwnerPort) =
         RoutineMaker(ready.ports.model, owner, ready.ports.guidance.routineWrites, Redactor(Vault()), ready.settings.quoting, nowMillis = clock::wallMillis)

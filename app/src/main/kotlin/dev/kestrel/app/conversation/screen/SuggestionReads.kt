@@ -33,8 +33,9 @@ internal class TranscriptSuggestions(
 /**
  * The owner's suggestions for the conversation screen's Suggestions cards (spec 22.8.1; plan 8E): [read] reads those that
  * wait from [desk] in [scope], whose store reads off the main thread, and a newer read replaces one that has not ended, so
- * that none lands late. [answer] answers one through the desk and reads again; an accepted route is a change of the
- * owner's store that his folder may publish ([changed], as the Customizations screen's approved changes do). A failure is
+ * that none lands late. [answer] answers one through the desk and reads again; an accepted suggestion, a route line or a
+ * memory entry (plan 8H), is a change of the owner's store that his folder may publish ([changed], as the Customizations
+ * screen's approved changes do). A failure is
  * reported to [report] by its class, and the cards keep what they showed; the next read tries again. Only the main thread
  * calls [read] and [answer].
  */

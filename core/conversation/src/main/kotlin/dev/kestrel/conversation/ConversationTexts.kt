@@ -104,6 +104,11 @@ object ConversationTexts {
     const val ROUTE_REJECTED = "OK, I won't suggest it again."
     const val ROUTE_GONE = "That suggestion is no longer there."
 
+    /** A memory entry's suggestion's answers by voice (spec 22.8.1; plan 8H). */
+    const val MEMORY_ADDED = "I'll remember that."
+    const val MEMORY_REJECTED = "OK, I won't suggest remembering it again."
+    const val MEMORY_GONE = "That suggestion is no longer there."
+
     /** "Friday, 20 November". */
     fun day(wall: Long, zone: ZoneId): String = DAY.format(Instant.ofEpochMilli(wall).atZone(zone))
 

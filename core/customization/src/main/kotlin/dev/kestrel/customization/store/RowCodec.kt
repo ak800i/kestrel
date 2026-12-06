@@ -86,20 +86,31 @@ internal object RowCodec {
     /** A suggestion that waits for the owner (spec 22.8.1): its random id, its kind's fixed word, its route, its time and its counts. */
     @Serializable
     class Suggestion(
-        val id: String,
+        override val id: String,
         val kind: String,
         val packageName: String,
         val appLabel: String,
         val path: String,
         val version: String?,
         val language: String?,
-        val created: Long,
+        override val created: Long,
         val proposals: Int = 2,
         @SerialName("strikes") val failedRuns: Int = 0,
-    )
+    ) : WaitingRow
 
     @Serializable
     class Suggestions(val suggestions: List<Suggestion>)
+
+    /**
+     * A memory entry's suggestion that waits for the owner ([UsageIds.MEMORY_SUGGESTIONS]; spec 22.8.1; plan 8H): its random
+     * id, the memory file that Accept adds it to (`owner`), its written line and its time.
+     */
+    @Serializable
+    class MemorySuggestion(override val id: String, val file: String, val line: String, override val created: Long) : WaitingRow
+
+    /** The memory entries' waiting suggestions, by the field word `memory`, which no other payload has. */
+    @Serializable
+    class MemorySuggestions(val memory: List<MemorySuggestion>)
 
     @Serializable
     class RejectedSuggestions(val rejected: List<String>)
@@ -191,6 +202,10 @@ internal object RowCodec {
 
     fun suggestions(bytes: ByteArray): Suggestions? = decode(Suggestions.serializer(), bytes)
 
+    fun memorySuggestionsPayload(payload: MemorySuggestions): ByteArray = encode(MemorySuggestions.serializer(), payload)
+
+    fun memorySuggestions(bytes: ByteArray): MemorySuggestions? = decode(MemorySuggestions.serializer(), bytes)
+
     fun rejectedPayload(payload: RejectedSuggestions): ByteArray = encode(RejectedSuggestions.serializer(), payload)
 
     fun rejected(bytes: ByteArray): RejectedSuggestions? = decode(RejectedSuggestions.serializer(), bytes)
@@ -262,4 +277,10 @@ internal object RowCodec {
     } catch (e: IllegalArgumentException) {
         null
     }
+}
+
+/** A waiting suggestion's row of any kind (spec 22.8.1; plan 8H, "Changes to the design" 22): its random [id] and when it was [created]. */
+internal interface WaitingRow {
+    val id: String
+    val created: Long
 }

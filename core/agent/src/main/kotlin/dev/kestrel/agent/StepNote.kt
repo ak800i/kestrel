@@ -114,6 +114,7 @@ enum class CallRule(val wire: String) {
     QUERY_OR_NAME("query-or-name"),
     DAY_ORDER("day-order"),
     TOO_MANY_NOTES("too-many-notes"),
+    TOO_MANY_MEMORIES("too-many-memories"),
     PLACEHOLDER_UNKNOWN("placeholder-unknown"),
     PLACEHOLDER_MISPLACED("placeholder-misplaced"),
 

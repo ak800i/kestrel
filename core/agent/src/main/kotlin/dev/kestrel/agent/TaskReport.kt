@@ -86,8 +86,8 @@ enum class Interruption {
  * it has spoken the report (never for a tagged test task). [checklist] is the run's checklist at its end, which the
  * report of a round's limit names (plan 7A; design 7.4 of sub-project 7). [interruption] is what interrupted an
  * [EndReason.INTERRUPTED] run, and null for every other end. [path] names each of the run's steps for the evaluation's
- * record ([StepNote]; spec 16.5), which `agent-task -Result` answers. [suggestions] are the routes' suggestions of a verified
- * task (plan 8E). toString prints only kinds and counts (D25).
+ * record ([StepNote]; spec 16.5), which `agent-task -Result` answers. [suggestions] are the suggestions of a verified task:
+ * its memory entries' first, then its routes' (plans 8E and 8H). toString prints only kinds and counts (D25).
  */
 data class TaskReport(
     val end: EndReason,
@@ -111,7 +111,10 @@ data class TaskReport(
     val modelId: String? = null,
     val recording: Recording? = null,
     val offerRoutine: Boolean = false,
-    /** The suggestions that this verified task's routes made (spec 22.5.7; plan 8E), which the conversation offers the owner. */
+    /**
+     * The suggestions that this verified task made (spec 22.5.7 and 22.8.1), which the conversation offers the owner: its
+     * memory entries' first, then its routes' (plan 8H, "Changes to the design" 16).
+     */
     val suggestions: List<SuggestionRef> = emptyList(),
     val checklist: Checklist? = null,
     val interruption: Interruption? = null,

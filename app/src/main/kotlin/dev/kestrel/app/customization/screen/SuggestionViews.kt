@@ -14,8 +14,9 @@ import dev.kestrel.agent.guidance.MemoryTexts
 import dev.kestrel.agent.guidance.SuggestionRef
 
 /**
- * The suggestions that wait for the owner (spec 22.8.1; plan 8E), each with Accept, Edit and Reject, on the Review tab and
- * on the transcript's card alike. A route's labels came from a screen, which the line says.
+ * The suggestions that wait for the owner (spec 22.8.1; plans 8E and 8H), memory entries and route lines alike, each with
+ * Accept, Edit and Reject, on the Review tab and on the transcript's card alike. A route's labels came from a screen, which
+ * the line says; a memory entry is the owner's own words.
  */
 @Composable
 internal fun SuggestionList(suggestions: List<SuggestionRef>, onAccept: (String) -> Unit, onEdit: (String) -> Unit, onReject: (String) -> Unit) {
@@ -25,7 +26,7 @@ internal fun SuggestionList(suggestions: List<SuggestionRef>, onAccept: (String)
             Card(Modifier.padding(vertical = 4.dp)) {
                 Column(Modifier.padding(12.dp)) {
                     Text(MemoryTexts.suggestion(suggestion), style = MaterialTheme.typography.bodyMedium)
-                    Text(CustomizationTexts.FROM_SCREEN, style = MaterialTheme.typography.labelSmall)
+                    if (suggestion is SuggestionRef.Route) Text(CustomizationTexts.FROM_SCREEN, style = MaterialTheme.typography.labelSmall)
                     Row {
                         TextButton(onClick = { onAccept(suggestion.id) }) { Text(CustomizationTexts.ACCEPT) }
                         TextButton(onClick = { onEdit(suggestion.id) }) { Text(CustomizationTexts.EDIT) }

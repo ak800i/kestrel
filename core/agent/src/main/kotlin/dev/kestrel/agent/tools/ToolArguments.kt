@@ -196,7 +196,7 @@ object ToolArguments {
         Tools.NAVIGATE -> AgentCall.Navigate(r.choice("app", NAVIGATION), r.string("to"), r.optionalChoice("mode", MODES))
         Tools.ASK_USER -> AgentCall.AskUser(r.string("question", Tools.QUESTION_LIMIT))
         Tools.SAY -> AgentCall.Say(r.string("text", Tools.SAY_LIMIT))
-        Tools.FINISH -> AgentCall.Finish(r.string("summary", Tools.SUMMARY_LIMIT), evidence(r), r.optionalString("signature"), notes(r))
+        Tools.FINISH -> AgentCall.Finish(r.string("summary", Tools.SUMMARY_LIMIT), evidence(r), r.optionalString("signature"), notes(r), memories(r))
         Tools.FAIL -> AgentCall.Fail(r.string("reason", Tools.FAIL_LIMIT))
         Tools.MEMORY -> memory(r)
         Tools.SET_SLIDER -> AgentCall.SetSlider(r.target(slider = true), r.int("percent", 0..100), reason(r), category(r))
@@ -337,5 +337,17 @@ object ToolArguments {
             r.bad("At most ${Tools.NOTES_PER_APP} notes per app.", CallRule.TOO_MANY_NOTES, "notes")
         }
         return notes
+    }
+
+    /** finish's memory entries (spec 22.8.1; plan 8H): at most 2, each a text of at most the memory's 1,000 characters. */
+    private fun memories(r: Reader): List<String> {
+        val entries = r.array("memory").orEmpty()
+        if (entries.size > Tools.MEMORIES_PER_TASK) r.bad("At most ${Tools.MEMORIES_PER_TASK} memory entries.", CallRule.TOO_MANY_MEMORIES, "memory")
+        return entries.map { entry ->
+            val text = (entry as? JsonPrimitive)?.takeIf { it.isString }?.content ?: r.bad("Each memory entry must be a string.", CallRule.NOT_STRING, "memory")
+            if (text.isBlank()) r.bad("A memory entry is empty.", CallRule.EMPTY, "memory")
+            if (text.length > Tools.ENTRY_LIMIT) r.bad("A memory entry is longer than ${Tools.ENTRY_LIMIT} characters.", CallRule.TOO_LONG, "memory")
+            text
+        }
     }
 }

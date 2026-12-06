@@ -95,7 +95,7 @@ internal class DataSteps(private val run: TaskRun) {
                 Opened(launch.target.takeIf { opens.front }, opens.done)
             }
             val ok = launched?.let { DataResult.Ok(listOf(DataLine(it.done, emptyList()))) } ?: result as DataResult.Ok
-            remember(call, ok)
+            remember(call, ok, asked)
             if (contact != null) deleted(go, contact)
             // A share or a new SMS always starts the share flow, also when Android names no app for it (D14).
             val opens = call is AgentCall.ShareMedia || call is AgentCall.ComposeSms
@@ -164,11 +164,14 @@ internal class DataSteps(private val run: TaskRun) {
         else -> call
     }
 
-    // What the task learns from a result: the contacts that it found (D32 item 44) and find_media's kinds per item.
-    private suspend fun remember(call: AgentCall, ok: DataResult.Ok) {
+    // What the task learns from a result: the contacts that it found (D32 item 44), for the model's query as it [asked] it,
+    // before an alias resolved it (spec 22.8.1; plan 8H: a memory proposal may name the contacts found for his words), and
+    // find_media's kinds per item.
+    private suspend fun remember(call: AgentCall, ok: DataResult.Ok, asked: AgentCall) {
         if (call is AgentCall.FindContact) {
             val names = ok.lines.flatMap { line -> line.fields.filter { it.name == NAME_FIELD }.map { it.value } }
             if (names.isNotEmpty()) run.remembering { run.ports.contacts.add(names) }
+            if (asked is AgentCall.FindContact) run.found(asked.name, names)
             found = ok.lines.map { line ->
                 val name = line.fields.firstOrNull { it.name == NAME_FIELD }
                 FoundContact(

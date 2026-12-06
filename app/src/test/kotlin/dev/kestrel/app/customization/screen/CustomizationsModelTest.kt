@@ -5,6 +5,7 @@ import dev.kestrel.agent.guidance.MemoryEntry
 import dev.kestrel.agent.guidance.MemoryRefusal
 import dev.kestrel.agent.guidance.MemorySpot
 import dev.kestrel.agent.guidance.RouteDraft
+import dev.kestrel.agent.memory.MemoryDraft
 import dev.kestrel.app.conversation.ComposerHandoff
 import dev.kestrel.app.customization.folder.CustomizationsFolder
 import dev.kestrel.app.customization.transfer.ShareCache
@@ -806,6 +807,71 @@ class CustomizationsModelTest {
         val draft = RouteDraft(packageName, packageName, path, null, null)
         desk.proposeRoutes(listOf(draft))
         return desk.proposeRoutes(listOf(draft)).single().id.also { model.refresh() }
+    }
+
+    // A memory entry's suggestion of [line] (plan 8H), which waits at once; its id.
+    private suspend fun remembered(line: String): String =
+        SuggestionDesk(store).proposeMemory(listOf(MemoryDraft(line))).single().id.also { model.refresh() }
+
+    // 14. Plan 8H: Edit on a memory entry's suggestion opens the Memory tab's new entry of memory/owner.md with the line, and
+    // the suggestion leaves the list; the owner's save of it is his own entry.
+    @Test
+    fun editOfAMemorySuggestionOpensTheMemoryTabsNewEntryWithTheLine() = runTest {
+        val file = store.save(OwnEdit(null, OWNER, "- gym = Tuesday\n", null)) as ChangeResult.Done
+        val id = remembered("Ana → contact Ana Petrović")
+        model.select(CustomizationsTab.REVIEW)
+
+        model.editSuggestion(id)
+
+        val key = EntryKey(file.item, file.revision, null)
+        assertEquals(CustomizationsTab.MEMORY, state.tab)
+        assertNull(state.open)
+        assertEquals("Ana → contact Ana Petrović", state.entryDrafts[key])
+        assertTrue(state.suggestions.isEmpty())
+
+        model.addEntry(OWNER, state.entryDrafts.getValue(key), key)
+
+        assertEquals("- gym = Tuesday\n- Ana → contact Ana Petrović\n", store.itemDetail(file.item)!!.text)
+        assertEquals(Origin.OwnerEditor, store.itemDetail(file.item)!!.approved!!.origin)
+        assertNull(state.entryDrafts[key])
+    }
+
+    // 15. Plan 8H: without memory/owner.md, Edit opens the new file's editor on it with the line, and its save makes it private,
+    // as Accept would.
+    @Test
+    fun aMemorySuggestionsNewOwnerFileSavedFromTheEditorIsPrivate() = runTest {
+        val id = remembered("Ana → contact Ana Petrović")
+
+        model.editSuggestion(id)
+        val draft = state.drafts.getValue(DraftKey.NEW)
+        assertEquals(OpenPart.NewFile, state.open)
+        assertEquals(CustomizationsTab.MEMORY, state.tab)
+        assertEquals(Draft(OWNER, "- Ana → contact Ana Petrović\n", Privacy.PRIVATE), draft)
+
+        model.save(OwnEdit(null, draft.path, draft.text, null))
+
+        val item = store.view().items.single()
+        assertEquals(OWNER, item.path)
+        assertTrue(item.private)
+        assertTrue(state.suggestions.isEmpty())
+    }
+
+    // 16. Plan 8H: while the new file's editor holds another file's unsaved text, Edit on a memory entry's suggestion leaves
+    // that text, the suggestion waits, and the screen says so.
+    @Test
+    fun aMemorySuggestionWaitsWhileTheNewFilesEditorHoldsAnotherFile() = runTest {
+        val id = remembered("Ana → contact Ana Petrović")
+        model.newFile()
+        val typed = Draft("instructions/x.instructions.md", "Mine.\n")
+        model.edit(DraftKey.NEW, typed)
+
+        model.editSuggestion(id)
+
+        assertEquals(CustomizationTexts.SUGGESTION_WAITS, state.message)
+        assertEquals(listOf(id), state.suggestions.map { it.id })
+        assertEquals(typed, state.drafts.getValue(DraftKey.NEW))
+        assertEquals(OpenPart.NewFile, state.open)
+        assertTrue(store.view().items.isEmpty())
     }
 
     // Review round 2: the Memory tab's unsaved text has one home, the model, keyed to its target: a refused save keeps it,

@@ -19,6 +19,7 @@ import dev.kestrel.agent.guidance.RunCourse
 import dev.kestrel.agent.guidance.RunUse
 import dev.kestrel.agent.guidance.SuggestionRef
 import dev.kestrel.agent.guidance.TaskScope
+import dev.kestrel.agent.memory.MemoryProposals
 import dev.kestrel.agent.memory.Recording
 import dev.kestrel.agent.memory.RoutineMatcher
 import dev.kestrel.agent.memory.RoutineReplayer
@@ -53,6 +54,7 @@ import dev.kestrel.agent.transcript.ModelOutput
 import dev.kestrel.agent.transcript.RequestFailure
 import dev.kestrel.agent.transcript.RunCause
 import dev.kestrel.agent.transcript.RunKind
+import dev.kestrel.commands.text.Normalizer
 import dev.kestrel.providers.chat.AssistantPart
 import dev.kestrel.providers.chat.ChatMessage
 import dev.kestrel.providers.chat.Part
@@ -228,6 +230,12 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     private var suggestions: List<SuggestionRef> = emptyList()
 
     var safety = TaskSafety(TaskAllowance.NONE)
+
+    // Spec 22.8.1 (plan 8H, "Changes to the design" 14): the owner's words of this command, folded (its request and his
+    // answers and steering in every round of its goal, never an earlier command's), and the contact names that
+    // find_contact returned for a query of his words only, which a memory proposal may use as his.
+    private val commandWords = task.commandWords.flatMapTo(mutableSetOf(), Normalizer::words)
+    private val hisContacts = mutableListOf<String>()
 
     // The names that the allowance reads: the request's known contact names and memory's aliases (D13).
     private var names: Set<String> = emptySet()
@@ -431,6 +439,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         for (steer in ports.goal.takeSteering()) {
             val before = safety.allowance.describe()
             safety = OwnerWords.steered(safety, steer.text, names)
+            heard(steer.text)
             // Only a sentence that the steering changed is repeated: remembering joins the allowance but not its sentence (plan 8H).
             val message = TaskText.steered(steer, replies, safety.allowance.describe().takeIf { it != before }, redactor)
             conversation.addOwnerMessage(replies, message)
@@ -964,12 +973,16 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
             Verdict.Unverifiable -> throw Ended(EndReason.UNVERIFIED, RunCourse.AGENT_FAILED, summary = spoken(call.summary))
             is Verdict.Missing -> return finishFailed(call, verdict.what, CallFault(verdict.rule, step = verdict.step), after = fresh)
         }
-        // Spec 22.5.7: the verified task's routes go to the context's learning, which returns the suggestions that they made;
-        // a command that typed a vault value, in this round or an earlier one of its goal, learns nothing (review round 2);
-        // a finish without an admitted route asks nothing of the learning.
+        // Spec 22.5.7 and 22.8.1: the verified task's memory entries of the owner's own words and its routes go to the
+        // context's learning, which returns the suggestions that they made, memory entries first (plan 8H, "Changes to the
+        // design" 16); a command that typed a vault value, in this round or an earlier one of its goal, learns nothing
+        // (review round 2); a finish without an admitted entry or route asks nothing of the learning.
         if (learnsFromGoal()) {
+            val entries = MemoryProposals.admitted(call.memory, commandWords, hisContacts)
+            val remembered = if (entries.isEmpty()) emptyList() else recalled(emptyList()) { ports.guidance.learning.proposeMemory(entries) }
             val routes = memory.admitted(call.notes)
-            if (routes.isNotEmpty()) suggestions = recalled(emptyList()) { ports.guidance.learning.proposeRoutes(routes) }
+            val routed = if (routes.isEmpty()) emptyList() else recalled(emptyList()) { ports.guidance.learning.proposeRoutes(routes) }
+            suggestions = remembered + routed
         }
         val signature = call.signature
         val recording = recording(signature)
@@ -994,6 +1007,17 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
      * routine offer, only then.
      */
     private fun learnsFromGoal(): Boolean = !typedSecret && !ports.goal.secretTyped
+
+    /** The owner said [text] in this command, an answer or steering, whose words a memory proposal may use (spec 22.8.1). */
+    fun heard(text: String) {
+        commandWords += Normalizer.words(text)
+    }
+
+    /** `find_contact` returned [names] for [query]: names of his own when each word of [query] is his (spec 22.8.1). */
+    fun found(query: String, names: List<String>) {
+        val words = Normalizer.words(query)
+        if (words.isNotEmpty() && commandWords.containsAll(words)) hisContacts += names
+    }
 
     /**
      * The task's steps for "Kestrel, save that as <name>" and the routine offer, or null when its goal typed a vault value

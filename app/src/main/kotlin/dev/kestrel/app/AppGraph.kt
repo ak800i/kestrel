@@ -485,7 +485,7 @@ class AppGraph(context: Context) {
         CustomizationStore(CustomizationContext.Owner, RoomCustomizationRows(store.customizations), System::currentTimeMillis)
     }
 
-    /** The owner's route suggestions (spec 22.5.7 and 22.8.1; plan 8E), which the transcript's card and the Review tab answer. */
+    /** The owner's suggestions, route lines and memory entries (spec 22.5.7 and 22.8.1; plans 8E and 8H), which the transcript's card and the Review tab answer. */
     internal val suggestions: SuggestionDesk by lazy { SuggestionDesk(customizations) }
 
     /** The store whose skills the conversation field's `/` list offers (spec 22.6.3; plan 8F); a debug build's device test may set its own. */

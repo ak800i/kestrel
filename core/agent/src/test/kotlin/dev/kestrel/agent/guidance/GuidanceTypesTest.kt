@@ -230,14 +230,18 @@ class GuidanceTypesTest {
     // Spec 22.5.7 and 22.8.1: a suggestion's kind and an answer are stored and sent by fixed words.
     @Test
     fun aSuggestionsKindAndItsAnswersAreFixedWords() {
-        assertEquals(listOf("route"), SuggestionKind.entries.map { it.wire })
+        assertEquals(listOf("route", "memory"), SuggestionKind.entries.map { it.wire })
         assertEquals(listOf("accept", "reject"), SuggestionAnswer.entries.map { it.wire })
         assertEquals(SuggestionKind.ROUTE, SuggestionKind.of("route"))
         assertNull(SuggestionKind.of("skill"))
         val line = "- open \"Chats\" → tap \"New chat\" (version 13.3.1, en-US)"
-        val ref = SuggestionRef("s1", SuggestionKind.ROUTE, "org.telegram.messenger", "Telegram", "open \"Chats\" → tap \"New chat\"", line)
+        val ref = SuggestionRef.Route("s1", "org.telegram.messenger", "Telegram", "open \"Chats\" → tap \"New chat\"", line)
         // Plan 8E's final fix round (I1): the question names the whole line that Accept writes, as the memory's questions do.
         assertEquals("Should I add this line under \"Routes\" in Telegram's instructions? $line", MemoryTexts.suggestion(ref))
         assertEquals(RoutePath.parse("open \"Chats\" → tap \"New chat\""), RoutePath.parse(ref.path))
+        // Plan 8H, "Changes to the design" 13: a memory entry's suggestion asks the memory question with its whole written line.
+        val memory = SuggestionRef.Memory("m1", "owner", "Ana → contact Ana Petrović")
+        assertEquals(SuggestionKind.MEMORY, memory.kind)
+        assertEquals("Remember this: 'Ana → contact Ana Petrović'?", MemoryTexts.suggestion(memory))
     }
 }

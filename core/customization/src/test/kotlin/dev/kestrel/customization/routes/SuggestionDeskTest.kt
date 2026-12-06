@@ -5,8 +5,10 @@ import dev.kestrel.agent.guidance.NoLearning
 import dev.kestrel.agent.guidance.RouteDraft
 import dev.kestrel.agent.guidance.SuggestionAnswer
 import dev.kestrel.agent.guidance.SuggestionOutcome
+import dev.kestrel.agent.guidance.SuggestionRef
 import dev.kestrel.customization.guidance.StoreGuidance
 import dev.kestrel.customization.learning.LearningScope
+import dev.kestrel.customization.learning.WaitingSuggestions
 import dev.kestrel.customization.store.CustomizationRows
 import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.customization.store.CustomizationTables
@@ -83,7 +85,7 @@ class SuggestionDeskTest {
 
         assertEquals(1, made.size)
         assertEquals(listOf(made.single().id), desk.pending().map { it.id })
-        assertEquals("Telegram", made.single().appLabel)
+        assertEquals("Telegram", (made.single() as SuggestionRef.Route).appLabel)
         // The same route again while it waits makes no second suggestion.
         assertEquals(emptyList<Any>(), desk.proposeRoutes(listOf(chats)))
     }
@@ -159,7 +161,7 @@ class SuggestionDeskTest {
     fun aSuggestionWaitsSevenDaysAndThenGoes() = runTest {
         desk.proposeRoutes(listOf(chats))
         val id = desk.proposeRoutes(listOf(chats)).single().id
-        now += SuggestionDesk.LIFETIME_MILLIS
+        now += WaitingSuggestions.LIFETIME_MILLIS
 
         assertEquals(listOf(id), desk.pending().map { it.id })
         now += 1
@@ -184,7 +186,7 @@ class SuggestionDeskTest {
         desk.proposeRoutes(listOf(chats))
         val id = desk.proposeRoutes(listOf(chats)).single().id
 
-        val edit = (desk.edit(id) as SuggestionEditing.Taken).edit
+        val edit = (desk.edit(id) as SuggestionEditing.Taken).edit as SuggestionEdit.Route
 
         assertEquals(RouteLines.path(TELEGRAM), edit.path)
         assertNull(edit.item)

@@ -12,17 +12,24 @@ object MemoryTexts {
      * (at most 1,000 characters, which the writer checks in its written form) and the whole entry that it replaces or removes.
      */
     fun question(ready: MemoryCheck.Ready): String = when (val effect = ready.effect) {
-        MemoryEffect.Add -> "Remember this: '${ready.shown}'?"
+        MemoryEffect.Add -> remember(ready.shown)
         is MemoryEffect.Replace -> "Change '${effect.previous}' to '${ready.shown}'?"
         is MemoryEffect.Remove -> "Forget '${ready.shown}'?"
     }
 
     /**
-     * A route suggestion's question and card line (spec 22.8.1): the whole line that Accept writes into the app's file
+     * A suggestion's question and card line (spec 22.8.1), by its kind: the whole line that Accept writes
      * ([SuggestionRef.line]), never shortened, so that the owner's yes authorizes exactly the text that is written (plan
-     * 8E's final fix round, the rule of [question]). Asked as [dev.kestrel.agent.port.AnswerKind.MEMORY_FINAL], literally.
+     * 8E's final fix round, the rule of [question]); a memory entry's is the memory question, "Remember this: '…'?" (plan
+     * 8H, "Changes to the design" 13). Asked as [dev.kestrel.agent.port.AnswerKind.MEMORY_FINAL], literally.
      */
-    fun suggestion(ref: SuggestionRef): String = "Should I add this line under \"Routes\" in ${ref.appLabel}'s instructions? ${ref.line}"
+    fun suggestion(ref: SuggestionRef): String = when (ref) {
+        is SuggestionRef.Route -> "Should I add this line under \"Routes\" in ${ref.appLabel}'s instructions? ${ref.line}"
+        is SuggestionRef.Memory -> remember(ref.line)
+    }
+
+    // The question of a new entry, whose [shown] form is the written line.
+    private fun remember(shown: String) = "Remember this: '$shown'?"
 
     /** The `memory` tool's result for the owner's no. */
     const val DECLINED = "Not changed: the owner said no."

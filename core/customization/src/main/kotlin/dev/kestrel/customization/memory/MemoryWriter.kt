@@ -25,6 +25,7 @@ import dev.kestrel.customization.store.LineSeed
 import dev.kestrel.customization.store.Origin
 import dev.kestrel.customization.store.Privacy
 import dev.kestrel.customization.store.Provenance
+import dev.kestrel.customization.store.StoreWrite
 
 /**
  * The owner's memory as Kestrel changes it (spec 22.5.5; D44; plan 8E), for the `memory` tool, Kestrel's own "remember"
@@ -43,16 +44,22 @@ import dev.kestrel.customization.store.Provenance
 class MemoryWriter(private val store: CustomizationStore, private val gate: WriteGate = WriteGate()) : MemoryWrites {
     override suspend fun check(change: MemoryChange): MemoryCheck = store.reading { read -> checked(read, change) }
 
-    override suspend fun apply(ready: MemoryCheck.Ready, author: MemoryAuthor): MemoryWrite = store.writing { write ->
+    override suspend fun apply(ready: MemoryCheck.Ready, author: MemoryAuthor): MemoryWrite = store.writing { write -> applied(write, ready, author) }
+
+    /**
+     * [apply] inside the transaction [write] of another of this module's writers (plan 8H: an accepted memory suggestion),
+     * so that the suggestion's answer and its revision are one transaction.
+     */
+    internal fun applied(write: StoreWrite, ready: MemoryCheck.Ready, author: MemoryAuthor): MemoryWrite {
         val item = ready.item?.let { id -> write.read.item(id)?.takeIf { it.state == ItemState.ACTIVE } }
         val unchanged = if (ready.item == null) write.read.activeAt(ready.path) == null else item != null && item.approved == ready.base && item.path == ready.path
-        if (!unchanged) return@writing MemoryWrite.Changed
+        if (!unchanged) return MemoryWrite.Changed
         // Plan 8E: a memory file that Kestrel makes is private; every other revision inherits its item's privacy, by the
         // store's one rule, so that the owner's memory never becomes a plain file without his explicit publication.
         val privacy = if (item == null && author == MemoryAuthor.KESTREL) Privacy.PRIVATE else Privacy.INHERIT
         val origin = if (author == MemoryAuthor.KESTREL) Origin.Kestrel else Origin.OwnerEditor
         write.commit(item, ready.path, ready.bytes, origin, privacy, lines(ready))
-        MemoryWrite.Done(ready.path)
+        return MemoryWrite.Done(ready.path)
     }
 
     // Plan 8H, "Changes to the design" 4 and 21: the written line is the owner's, unless the model proposed it without his
@@ -78,7 +85,8 @@ class MemoryWriter(private val store: CustomizationStore, private val gate: Writ
         val spot: MemorySpot get() = MemorySpot(item.path, index, requireNotNull(item.approved))
     }
 
-    private fun checked(read: Decoded, change: MemoryChange): MemoryCheck = when (change) {
+    /** [check] on the rows [read] of a transaction of another of this module's readers (plan 8H: the memory suggestions). */
+    internal fun checked(read: Decoded, change: MemoryChange): MemoryCheck = when (change) {
         is MemoryChange.Add ->
             if (!MemoryChange.FILE_NAME.matches(change.file)) {
                 refused(MemoryRefusal.BAD_FILE)

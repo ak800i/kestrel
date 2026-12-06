@@ -31,7 +31,7 @@ class CompletionCheckTest {
 
     private fun rule(verdict: Verdict) = (verdict as Verdict.Missing).rule
 
-    private fun finish(vararg evidence: Evidence) = AgentCall.Finish("Done.", evidence.toList(), null, emptyList())
+    private fun finish(vararg evidence: Evidence) = AgentCall.Finish("Done.", evidence.toList(), null, emptyList(), emptyList())
 
     private fun check(
         finish: AgentCall.Finish,
