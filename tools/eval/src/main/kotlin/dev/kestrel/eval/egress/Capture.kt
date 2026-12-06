@@ -4,9 +4,9 @@ import dev.kestrel.eval.device.Clock
 import dev.kestrel.eval.device.Device
 import dev.kestrel.eval.device.Dumps
 import dev.kestrel.eval.device.Refusal
-import dev.kestrel.eval.hook.HookAnswer
 import dev.kestrel.eval.hook.Hooks
 import dev.kestrel.eval.report.EgressSummary
+import dev.kestrel.eval.report.NetworkAllowlist
 import dev.kestrel.eval.run.Restores
 import dev.kestrel.eval.run.Stopping
 import java.nio.file.Files
@@ -41,7 +41,10 @@ class Capture(
     private lateinit var stamp: String
     private var expectNone = false
     private var uid = 0
-    private val allowlists = mutableListOf<HookAnswer>()
+    private val allowlists = mutableListOf<NetworkAllowlist>()
+
+    /** The allowlist that Kestrel answered at the capture's start, which the series records in suite.json (plan 8I, Task 2). */
+    val allowlist: NetworkAllowlist get() = synchronized(this) { allowlists.first() }
 
     // Guarded by this object's lock, which the restore (on the shutdown hook's thread, too) and the main thread share.
     private var capturing = false
@@ -62,7 +65,7 @@ class Capture(
         this.stamp = stamp
         this.expectNone = expectNone
         restores.push("PCAPdroid's capture stopped, judged and its file deleted", "Open PCAPdroid, stop its capture, and delete Download/PCAPdroid/$file.") { close() }
-        allowlists.add(hooks.networkAllowlist())
+        allowlists.add(NetworkAllowlist.of(hooks.networkAllowlist()))
         restores.change("PCAPdroid's capture started", "Open PCAPdroid and stop its capture.") {
             EgressSetup.control(
                 device, key, "start",
@@ -93,8 +96,8 @@ class Capture(
             val local = folder.resolve("capture-$stamp.pcap")
             device.pull(remote, local)
             device.idempotent("rm -f $remote")
-            allowlists.add(hooks.networkAllowlist())
-            val checked = EgressCheck.judge(PcapReader.read(Files.readAllBytes(local)), uid, names("hosts"), names("modelHosts"))
+            allowlists.add(NetworkAllowlist.of(hooks.networkAllowlist()))
+            val checked = EgressCheck.judge(PcapReader.read(Files.readAllBytes(local)), uid, allowlists.flatMap { it.hosts }.distinct(), allowlists.flatMap { it.modelHosts }.distinct())
             val outcome = if (expectNone && checked.connections.isNotEmpty()) {
                 checked.copy(failures = checked.failures + "a run without a model made ${checked.connections.size} connection(s)")
             } else {
@@ -140,8 +143,6 @@ class Capture(
     private fun leavePcapdroid() {
         device.idempotent("input keyevent KEYCODE_HOME")
     }
-
-    private fun names(field: String): List<String> = allowlists.flatMap { it[field].orEmpty().split(',') }.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
 
     private fun waitFor(state: Boolean): Boolean {
         repeat(10) {

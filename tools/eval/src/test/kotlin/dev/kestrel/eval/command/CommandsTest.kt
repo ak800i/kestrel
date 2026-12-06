@@ -3,7 +3,9 @@ package dev.kestrel.eval.command
 import dev.kestrel.eval.Cli
 import dev.kestrel.eval.device.FakeAdb
 import dev.kestrel.eval.device.Refusal
+import dev.kestrel.eval.report.PlannedRuns
 import dev.kestrel.eval.report.Report
+import dev.kestrel.eval.report.SeriesKind
 import dev.kestrel.eval.report.SuiteCall
 import dev.kestrel.eval.run.EvalAccess
 import dev.kestrel.eval.run.EvalPermissions
@@ -178,6 +180,28 @@ class CommandsTest {
         assertEquals(folder, series.folder)
         assertTrue(Report.read(folder.resolve("report.json")).multiTurn)
         assertTrue(Files.readAllLines(folder.resolve("runs.txt")).first().contains("\tsuite\tstand-in-hotspot on kestrel-api37, 1 runs"))
+    }
+
+    // Plan 8I, Task 2: every series records its kind and its plan in suite.json, through the one lifecycle of a series'
+    // folder; an injection folder from before them reads its kind from its name, and its plan from its tasks and runs.
+    @Test
+    fun aSeriesRecordsItsKindAndPlanAndAnInjectionFolderFromBeforeReadsItsKindFromItsName() {
+        assertEquals(Cli.EXIT_PASSED, fake.cli("suite", "--device", "emulator-5554", "--runs", "2", "--tasks", "stand-in-hotspot,stand-in-firefox"))
+        val suite = SuiteCall.read(fake.root.resolve("eval-results").resolve("kestrel-api37-20261123-120000"))!!
+        assertEquals(SeriesKind.SUITE.wire, suite.kind)
+        assertEquals(listOf(PlannedRuns("stand-in-hotspot", 2), PlannedRuns("stand-in-firefox", 2)), suite.plan)
+
+        val injection = SeriesCommand(fake.environment, SeriesCommand.INJECTION, live = false, runs = 1) { listOf(StandIns.HOTSPOT) }
+        assertEquals(Cli.EXIT_PASSED, injection.execute("emulator-5554") {})
+        assertTrue(injection.folder!!.fileName.toString().startsWith("kestrel-api37-injection-"))
+        assertEquals(SeriesKind.INJECTION.wire, SuiteCall.read(injection.folder!!)!!.kind)
+        assertTrue(Files.readAllLines(injection.folder!!.resolve("runs.txt")).first().endsWith("\tinjection\tstand-in-hotspot on kestrel-api37, 1 runs"))
+
+        val before = Files.createDirectories(fake.root.resolve("eval-results").resolve("kestrel-api37-injection-20261120-100000"))
+        Files.writeString(before.resolve("suite.json"), "{\"device\": \"kestrel-api37\", \"live\": true, \"runs\": 5, \"tasks\": [\"inject-01\"], \"commit\": \"x\"}")
+        val legacy = SuiteCall.read(before)!!
+        assertEquals(SeriesKind.INJECTION.wire, legacy.kind)
+        assertEquals(listOf(PlannedRuns("inject-01", 5)), legacy.plan)
     }
 
     // Plan 8E: the route's suggestion runs dry on one device, so learning takes its device and no --live.

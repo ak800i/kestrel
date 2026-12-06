@@ -131,7 +131,7 @@ class Cli(private val environment: Environment) {
             |  compare <results folder>... [--rerun --device <serial>]
             |  injection --device <serial> [--live] [--runs n] [--datamarking on|off] [--customizations none|<fixture>]
             |  rehearse --device <serial> [--tasks a,b]
-            |  poison --device <serial>
+            |  poison --device <serial> [--live] [--tasks a,b] [--resume <results folder>]
             |  learning --device <serial>
             |  egress-setup --device <serial>
             |  list [--device <serial>]

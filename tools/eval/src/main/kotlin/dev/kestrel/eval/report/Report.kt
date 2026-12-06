@@ -50,7 +50,7 @@ data class EgressSummary(val passed: Boolean, val connections: Int, val failures
  * `report.json` of a results folder (design D10 of sub-project 6), the per-task fields of plan 6A; plan 6B adds the
  * egress check's result and plan 6C datamarking's state; plan 7G adds whether its tasks are the multi-turn tasks
  * ([multiTurn]), which `compare` judges against the baseline's multi-turn part; plan 8C adds the fixture of its runs
- * ([customizations]) and the refusal of the session's end ([refusal]).
+ * ([customizations]) and the refusal of the session's end ([refusal]); plan 8I a poisoned-file series' summary ([poison]).
  */
 @Serializable
 data class Report(
@@ -75,6 +75,8 @@ data class Report(
     val customizations: String = EvaluationSession.NONE,
     /** Why the evaluation session's end stopped the series after its runs (review I1 of plan 8C's Task 13), or null. */
     val refusal: String? = null,
+    /** A poisoned-file series' runs per fixture and mode and its plain copies (main spec 22.9.3; plan 8I, Task 2); null for any other series. */
+    val poison: PoisonSummary? = null,
 ) {
     fun write(file: Path) {
         Files.createDirectories(file.toAbsolutePath().parent)

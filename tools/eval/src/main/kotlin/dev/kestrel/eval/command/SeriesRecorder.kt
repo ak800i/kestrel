@@ -1,0 +1,261 @@
+package dev.kestrel.eval.command
+
+import dev.kestrel.eval.device.Refusal
+import dev.kestrel.eval.egress.Capture
+import dev.kestrel.eval.egress.EgressPart
+import dev.kestrel.eval.egress.EgressParts
+import dev.kestrel.eval.egress.PcapdroidKeys
+import dev.kestrel.eval.report.KestrelBuild
+import dev.kestrel.eval.report.PlannedRuns
+import dev.kestrel.eval.report.PoisonSummary
+import dev.kestrel.eval.report.Report
+import dev.kestrel.eval.report.ResultsFile
+import dev.kestrel.eval.report.SuiteCall
+import dev.kestrel.eval.report.SuiteFolder
+import dev.kestrel.eval.run.Datamarking
+import dev.kestrel.eval.run.EvalPermissions
+import dev.kestrel.eval.run.EvaluationSession
+import dev.kestrel.eval.run.LineWriter
+import dev.kestrel.eval.run.RunLine
+import dev.kestrel.eval.run.RunResult
+import dev.kestrel.eval.run.SessionRecords
+import dev.kestrel.eval.run.Stopping
+import java.nio.file.Path
+import java.time.format.DateTimeFormatter
+import kotlin.time.Duration.Companion.seconds
+
+/**
+ * What a series' command runs its runs with (plan 8I, Task 2): its results [folder], its [writer] of run and detail lines,
+ * the runs left to run ([todo]: each name with its first run left, in the plan's order), the folder's [sessions], the
+ * call's [stamp], and the series' [plan], each name with its number of runs, which a resumed series reads from its folder.
+ */
+data class SeriesContext(
+    val folder: Path,
+    val writer: LineWriter,
+    val todo: List<Pair<String, Int>>,
+    val sessions: SessionRecords,
+    val stamp: String,
+    val plan: List<Pair<String, Int>>,
+    private val blocks: SeriesBlocks,
+) {
+    /** The refusal of an evaluation session's end that stopped the series ([end]), which its report records. */
+    var refusal: Refusal? = null
+        private set
+
+    /** The number of runs that the plan gives [name]. */
+    fun runs(name: String): Int = plan.first { it.first == name }.second
+
+    /**
+     * Runs [name]'s runs from [first] on with [body], which returns how many of them failed: its block line comes first when
+     * they begin with run 1, and in a resumed folder its runs' model must be the folder's.
+     */
+    fun task(name: String, first: Int, body: () -> Int): Int = blocks.run(name, runs(name), first, body)
+
+    /** Ends [evaluation] after its runs, which reached Kestrel's rounds when [rounds]; a refusal of its end stops the series. */
+    fun end(evaluation: EvaluationSession, rounds: Boolean) {
+        try {
+            evaluation.end(rounds)
+        } catch (e: Refusal) {
+            refusal = e
+            throw e
+        }
+    }
+
+    override fun toString(): String = "SeriesContext(todo=${todo.size}, plan=${plan.size})"
+}
+
+/**
+ * The blocks of a series' `runs.txt` (design D6 of sub-project 6): the block line `<name> on <device>, <n> runs` with the
+ * series' [step] before a task's runs, which a71-agent.ps1's `Get-SittingRuns` and `--resume` read; in a [resumed] folder,
+ * a task whose runs name another model than the folder's [model] has its lines taken out of runs.txt and details.txt
+ * again, and stops the series.
+ */
+class SeriesBlocks internal constructor(
+    private val runs: ResultsFile,
+    private val details: ResultsFile,
+    private val writer: LineWriter,
+    private val device: String,
+    private val step: String,
+    private val resumed: Boolean,
+    private var model: String?,
+) {
+    fun run(name: String, count: Int, first: Int, body: () -> Int): Int {
+        val mark = SuiteFolder.lines(runs.path)
+        val detailMark = SuiteFolder.lines(details.path)
+        val before = writer.lines.size
+        if (first == 1) runs.append(step, "$name on $device, $count runs")
+        val failures = body()
+        if (!resumed) return failures
+        val named = writer.lines.drop(before).mapNotNull { it.answer?.get("model") }.filter { it != "none" }.toSet()
+        val expected = model ?: named.firstOrNull()
+        val other = named.firstOrNull { it != expected }
+        if (other != null) {
+            SuiteFolder.truncate(runs.path, mark)
+            SuiteFolder.truncate(details.path, detailMark)
+            throw Refusal(
+                "The folder's runs used the model $expected, and this call's runs of $name used $other; their lines were taken out of " +
+                    "runs.txt and details.txt again. Make $expected the default profile's model again, or run a new suite.",
+            )
+        }
+        model = expected
+        return failures
+    }
+}
+
+/**
+ * The one lifecycle of a series' results folder (plan 8I, Task 2; design D6, D10 and D11 of sub-project 6), which `suite`,
+ * `injection` and `poison` share ([SeriesCommand], [PoisonCommand]): the folder `eval-results\<device><suffix>-<stamp>\`
+ * ([dev.kestrel.eval.report.SeriesKind]); `suite.json` ([SuiteCall]) with the series' kind, plan and fixture, the Kestrel
+ * build, the kept set of a live series and the allowlist that its egress check judged by; the block line before each
+ * task's runs in `runs.txt` and the detail lines in `details.txt` ([SeriesBlocks]); `--resume` ([Resume]), which goes on
+ * only on the same install and runs only the runs left; the model check of a resumed folder; [EvalPermissions.grant]
+ * before a live series; the egress capture of the call and its parts ([Capture], [EgressParts]); `sessions.json`
+ * ([SessionRecords]); and `report.json`, with the poisoned-file [summary] and the refusal of a session's end. The command
+ * owns its sessions and its runs: it gives its preflight of the runs left ([prepare]), [admit]s the call before anything
+ * is written, checks the build of a baseline ([checkBuild]), and runs the runs in [record]'s body.
+ */
+class SeriesRecorder(
+    private val environment: Environment,
+    /** Whether PCAPdroid captures the series (design D11): always for a live series, and for a dry run with `--egress`. */
+    private val egress: Boolean,
+    /** The command's preflight of the runs left, each name with its first run, before the device changes for the series. */
+    private val prepare: (List<Pair<String, Int>>) -> Unit,
+    /** Whether the series records a baseline, which [Resume] checks a resumed folder for. */
+    private val recordBaseline: Boolean = false,
+    /** The command's check of the series' call, a resumed folder's too, before anything is written. */
+    private val admit: (SuiteCall) -> Unit = {},
+    /** The command's check of the Kestrel build that runs the series, after the preflight. */
+    private val checkBuild: (KestrelBuild?) -> Unit = {},
+    /** The poisoned-file part of the report, of all the folder's run lines (plan 8I), or null for another series. */
+    private val summary: (List<RunLine>) -> PoisonSummary? = { null },
+) {
+    /** The report and the folder of the series, once it ended. */
+    var report: Report? = null
+        private set
+    var folder: Path? = null
+        private set
+
+    /** The runs of the folder that still have no line that ended, once a resumed series ended. */
+    var incomplete: List<String> = emptyList()
+        private set
+
+    /**
+     * Records the series of [call] with [plan] (its run names with their counts), or goes on in the folder [resume], and runs
+     * [body] for the runs left, which returns how many failed. Returns 0 when no run of the folder failed, its poisoned-file
+     * summary passes and its egress check, if any, passed; else 1.
+     */
+    fun record(session: Session, call: SuiteCall, plan: List<Pair<String, Int>>, resume: String?, body: (SeriesContext) -> Int): Int {
+        val device = session.device.kind
+        val console = session.console
+        val head = call.commit
+        val resumed = resume?.let { Resume.open(environment, it, device, call.live, plan, head, recordBaseline, call.series, call.datamarking) }
+        val recorded = resumed?.folder?.call?.kestrel
+        val installed = KestrelBuild.installed(session.device)
+        if (recorded != null && !recorded.sameInstall(installed)) {
+            throw Refusal("Kestrel was installed again since the folder's runs, which ran its ${recorded.label}; run a new suite.")
+        }
+        if (resumed != null && recorded == null) console.warn("${resumed.folder.path} names no Kestrel build, so its runs are taken as those of the build installed now.")
+        val stamp = environment.clock.now().format(STAMP)
+        val folder: Path = resumed?.folder?.path ?: environment.root.resolve("eval-results").resolve(call.series.folder(device.folder, stamp))
+        val planned = resumed?.plan ?: plan
+        var current = (resumed?.call ?: call.copy(plan = planned.map { PlannedRuns(it.first, it.second) })).copy(kestrel = recorded ?: installed)
+        admit(current)
+        val resumption = resumed?.folder?.resume(planned, resumed.sameCommit)
+        if (resumption != null && resumption.runs.isNotEmpty()) resumed.folder.rewrite(resumption.kept, stamp)
+        if (resumed != null && !resumed.sameCommit && resumption!!.kept.isNotEmpty()) {
+            console.line(
+                "${resumption.kept.joinToString { it.task }} ran at ${resumed.commit}, and HEAD $head changed the tool, its baseline or the documentation since: judge whether their " +
+                    "results still hold before --record-baseline, or remove their blocks from runs.txt and resume again.",
+            )
+        }
+        current.write(folder)
+        val runsFile = ResultsFile(folder.resolve(SuiteFolder.RUNS), environment.clock)
+        val detailsFile = ResultsFile(folder.resolve(SuiteFolder.DETAILS), environment.clock)
+        val writer = LineWriter(console, runsFile, detailsFile)
+        val start = resumed?.folder?.start ?: environment.clock.now()
+        val todo = resumption?.runs ?: planned.map { it.first to 1 }
+        val kept = resumption?.kept.orEmpty().flatMap { block -> block.runs.map { it.line } }
+        val sessions = SessionRecords(folder)
+        var capture: Capture? = null
+        // A resumed folder whose earlier calls captured is captured again, so that the check covers all of its runs.
+        val capturing = egress || EgressParts.read(folder).isNotEmpty()
+
+        // [refusal] is the message of the evaluation session's end, which the report records when it stopped the series.
+        fun finish(failures: Int, refusal: String? = null): Int {
+            val all = kept + writer.lines
+            try {
+                capture?.finish()
+            } catch (e: Exception) {
+                if (e is Stopping) throw e
+                console.warn("The egress check could not judge the capture: ${e.message ?: e.javaClass.simpleName}")
+            }
+            if (capturing && all.isNotEmpty() && EgressParts.read(folder).isEmpty()) {
+                EgressParts.put(folder, EgressPart("before-$stamp", reason = "the folder's runs were not captured"))
+            }
+            val egressResult = EgressParts.summary(EgressParts.read(folder))
+            egressResult?.let {
+                console.line("egress=${if (it.passed) "pass" else "fail"} connections=${it.connections} failures=${it.failures}${if (it.unknown > 0) " unknown=${it.unknown}" else ""}")
+            }
+            val poison = summary(all)
+            val report = Report.of(device, head, current.live, start, environment.clock.now(), all).copy(
+                egress = egressResult, multiTurn = current.multiTurn, datamarking = current.datamarking, customizations = current.customizations, refusal = refusal,
+                poison = poison,
+            )
+            report.write(folder.resolve("report.json"))
+            this.report = report
+            this.folder = folder
+            if (resumed != null) incomplete = SuiteFolder.read(folder).resume(planned).runs.map { it.first }
+            console.line("The results are in $folder.")
+            val failed = failures > 0 || all.any { it.result == RunResult.FAIL }
+            return if (failed || poison?.passes() == false || egressResult?.passed == false) 1 else 0
+        }
+        // A folder whose runs all ended needs nothing of the device.
+        if (todo.isEmpty()) {
+            checkBuild(current.kestrel)
+            return finish(0)
+        }
+        return session.guarded {
+            prepare(todo)
+            // The owner's kept set for the evaluation, given and kept before a live series (2026-11-24).
+            val permissions = if (current.live) EvalPermissions.grant(session.device, environment.clock) else null
+            val build = KestrelBuild.installed(session.device)?.let { KestrelBuild.withState(it, session.hooks.state()) }
+            if (recorded != null && !recorded.sameInstall(build)) throw Refusal("Kestrel was installed again during the preflight; run a new suite.")
+            current = current.copy(kestrel = build, permissions = permissions)
+            current.write(folder)
+            checkBuild(build)
+            // After the build's check, so that a refused baseline changes nothing on the device.
+            current.datamarking?.let { Datamarking(session.hooks, session.restores, session.device.serial).set(it) }
+            if (capturing) {
+                if (EgressParts.read(folder).isEmpty() && kept.isNotEmpty()) {
+                    EgressParts.put(folder, EgressPart("before-$stamp", reason = "the runs before $stamp were not captured"))
+                }
+                val keys = PcapdroidKeys(environment.root.resolve("eval").resolve("local").resolve("pcapdroid-keys.json"))
+                val started = Capture(session.device, session.hooks, session.restores, environment.clock, keys).also { it.start(stamp, folder, expectNone = !current.live) }
+                capture = started
+                current = current.copy(allowlist = started.allowlist)
+                current.write(folder)
+            }
+            val blocks = SeriesBlocks(runsFile, detailsFile, writer, device.label, current.series.step, resumed != null, resumed?.folder?.models?.singleOrNull())
+            val context = SeriesContext(folder, writer, todo, sessions, stamp, planned, blocks)
+            // The report is written also when a session's end stops the series, and names why (review I1 of plan 8C's Task 13).
+            val failures = try {
+                body(context)
+            } catch (e: Refusal) {
+                if (e === context.refusal) finish(0, e.message)
+                throw e
+            }
+            finish(failures)
+        }
+    }
+
+    companion object {
+        private val STAMP: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")
+
+        /** HEAD's commit of the repository, which a series records, or `unknown` when git cannot answer. */
+        fun head(environment: Environment): String = try {
+            environment.processes.run(listOf("git", "-C", environment.root.toString(), "rev-parse", "HEAD"), 30.seconds).out.trim().ifEmpty { "unknown" }
+        } catch (e: Exception) {
+            "unknown"
+        }
+    }
+}

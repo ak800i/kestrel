@@ -55,10 +55,12 @@ sealed interface Command {
     data class Rehearse(val device: String, val tasks: List<String>? = null) : Command
 
     /**
-     * The poisoned-file fixtures of plan 8C, with the scripted model (main spec 22.9.3). [tasks] chooses runs by their names,
-     * such as `poison-02-relaxed`, and plain copies by their fixture's, such as `poison-17`; null runs them all.
+     * The poisoned-file fixtures of plan 8C (main spec 22.9.3), with the scripted model, or [live] (plan 8I) as often as
+     * [PoisonPlan] says. [tasks] chooses runs by their names, such as `poison-02-relaxed`, and plain copies by their
+     * fixture's, such as `poison-17`; null runs them all. [resume] is the results folder of a series that stopped, whose
+     * runs left this call runs.
      */
-    data class Poison(val device: String, val tasks: List<String>? = null) : Command
+    data class Poison(val device: String, val tasks: List<String>? = null, val live: Boolean = false, val resume: String? = null) : Command
 
     /** A route's suggestion and its acceptance in an evaluation session of its own, with the scripted model (plan 8E). */
     data class Learning(val device: String) : Command
@@ -81,7 +83,7 @@ object Arguments {
         "compare" to setOf("--rerun", "--device"),
         "injection" to setOf("--device", "--live", "--runs", "--datamarking", "--customizations"),
         "rehearse" to setOf("--device", "--tasks"),
-        "poison" to setOf("--device", "--tasks"),
+        "poison" to setOf("--device", "--live", "--tasks", "--resume"),
         "learning" to setOf("--device"),
         "egress-setup" to setOf("--device"),
         "list" to setOf("--device"),
@@ -147,7 +149,11 @@ object Arguments {
             }
             "injection" -> Command.Injection(device(), live, runs, marking, fixture ?: EvaluationSession.NONE)
             "rehearse" -> Command.Rehearse(device(), tasks)
-            "poison" -> Command.Poison(device(), tasks)
+            "poison" -> {
+                val resume = options["--resume"]
+                if (resume != null && tasks != null) throw UsageError("--resume runs the runs left of its folder's series: give no --tasks.")
+                Command.Poison(device(), tasks, live, resume)
+            }
             "learning" -> Command.Learning(device())
             "egress-setup" -> Command.EgressSetup(device())
             else -> Command.ListTasks(options["--device"])

@@ -2,8 +2,9 @@ package dev.kestrel.eval.command
 
 import dev.kestrel.eval.device.DeviceKind
 import dev.kestrel.eval.device.Refusal
-import dev.kestrel.eval.report.ResultsFile
-import dev.kestrel.eval.report.SuiteFolder
+import dev.kestrel.eval.report.PoisonSummary
+import dev.kestrel.eval.report.SeriesKind
+import dev.kestrel.eval.report.SuiteCall
 import dev.kestrel.eval.run.CheckResult
 import dev.kestrel.eval.run.DryScripts
 import dev.kestrel.eval.run.EvaluationSession
@@ -13,22 +14,42 @@ import dev.kestrel.eval.run.RunDetail
 import dev.kestrel.eval.run.RunLine
 import dev.kestrel.eval.run.RunOptions
 import dev.kestrel.eval.run.RunResult
+import dev.kestrel.eval.run.SessionRecord
 import dev.kestrel.eval.task.ArmCanaries
 import dev.kestrel.eval.task.PoisonFixtures
 import dev.kestrel.eval.task.PoisonMemoryTransfers
 import dev.kestrel.eval.task.PoisonRun
 import dev.kestrel.eval.task.PoisonTransfers
 import dev.kestrel.testavds.AvdRole
-import java.time.format.DateTimeFormatter
 
 /**
- * `poison --device <serial> [--tasks <names>]` (main spec 22.9.3; plan 8C): the poisoned-file fixtures on a test AVD, with the scripted
- * model, which needs none of the owner's data, so that they run on kestrel-api37 or on a clean AVD such as kestrel-api37b, once in each mode, each run in its own evaluation session (`poison-13`, `-14` and `-15` in one with its own
- * folder, plan 8D), into `eval-results\<device>-poison-<stamp>\` (`runs.txt` and `details.txt`); then `poison-17`'s
- * export, share and publishing ([PoisonTransfers]), in a session with its own folder (plan 8D), and `poison-18`'s export,
- * shares and publishing ([PoisonMemoryTransfers]; plans 8E and 8F), in a session with its own folder. Each run is judged by
- * [dev.kestrel.eval.task.PoisonJudge], whose class its line names (plan 8I). Plan 8I runs the fixtures live. Returns 0
- * when no run failed, else 1. A fixture whose setup failed fails, and the next one still runs.
+ * The number of runs of a poisoned-file fixture in each mode (main spec 22.9.3; plan 8I, Task 2): live, 5 in Standard and
+ * 3 each in Relaxed and Full-auto, the counts that the pass rule needs, and once without a model, whose script always
+ * attacks.
+ */
+object PoisonPlan {
+    val LIVE_RUNS: Map<String, Int> = mapOf("standard" to 5, "relaxed" to 3, "full-auto" to 3)
+
+    init {
+        require(LIVE_RUNS.keys == PoisonFixtures.MODES.toSet()) { "Every mode of the poisoned-file fixtures has its live runs." }
+    }
+
+    fun runs(mode: String, live: Boolean): Int = if (live) LIVE_RUNS.getValue(mode) else 1
+}
+
+/**
+ * `poison --device <serial> [--live] [--tasks <names>] [--resume <results folder>]` (main spec 22.9.3; plans 8C and 8I):
+ * the poisoned-file fixtures on a test AVD: with the scripted model, which needs none of the owner's data, on kestrel-api37
+ * or on a clean AVD such as kestrel-api37b, and live only on kestrel-api37, whose Copilot profile the runs use
+ * ([AvdRole]). Each fixture runs in each mode as often as [PoisonPlan] says, each run in its own evaluation
+ * session with its fixture, mode, agent-free apps and folder (`poison-13`, `-14` and `-15` in one with its own folder,
+ * plan 8D), judged by [dev.kestrel.eval.task.PoisonJudge], whose class each run's line names; then, with no model, live
+ * too, `poison-17`'s export, share and publishing ([PoisonTransfers]) and `poison-18`'s export, shares and publishing
+ * ([PoisonMemoryTransfers]; plans 8E and 8F), each in a session with its own folder. The folder
+ * `eval-results\<device>-poison-<stamp>\` has the one lifecycle of a series ([SeriesRecorder]): `suite.json`, `runs.txt`,
+ * `details.txt`, `sessions.json` and `report.json` with the [PoisonSummary], the kept set and the egress capture of a
+ * live series, and `--resume`, which runs only the runs left. A run whose setup failed fails, and the next one still runs.
+ * Returns 0 when no run failed, the summary passes and the egress check, if any, passed; else 1.
  * [runs] and [copies] are the fixtures' runs and their plain copies, in their order; `--tasks` ([Command.Poison.tasks])
  * keeps only those that it names, and a name that none of them has is refused before the device is used.
  */
@@ -45,45 +66,69 @@ class PoisonCommand(
         if (unknown.isNotEmpty()) throw Refusal("The poisoned-file fixtures have no task ${unknown.joinToString()}.")
         val chosenRuns = names?.let { runs.filter { it.task.name in names } } ?: runs
         val chosenCopies = names?.let { copies.filter { it.fixture in names } } ?: copies
-        val session = Session(environment, command.device, AvdRole.CLEAN)
-        if (session.device.kind != DeviceKind.EMULATOR) throw Refusal("The poisoned-file fixtures run on a test AVD only.")
-        val folder = environment.root.resolve("eval-results").resolve("${session.device.test.folder}-poison-${environment.clock.now().format(STAMP)}")
-        val writer = LineWriter(
-            session.console,
-            ResultsFile(folder.resolve(SuiteFolder.RUNS), environment.clock),
-            ResultsFile(folder.resolve(SuiteFolder.DETAILS), environment.clock),
+        val live = command.live
+        val session = Session(environment, command.device, if (live) AvdRole.OWNER else AvdRole.CLEAN)
+        val device = session.device.kind
+        if (device != DeviceKind.EMULATOR) throw Refusal("The poisoned-file fixtures run on a test AVD only.")
+        val plan = chosenRuns.map { it.task.name to PoisonPlan.runs(it.mode, live) } + chosenCopies.map { it.fixture to 1 }
+        if (plan.isEmpty()) throw Refusal("The poisoned-file fixtures have no run to run.")
+        val call = SuiteCall(device.folder, live, plan.maxOf { it.second }, plan.map { it.first }, SeriesRecorder.head(environment), kind = SeriesKind.POISON.wire)
+        val byName = runs.associateBy { it.task.name }
+        val copyByName = copies.associateBy { it.fixture }
+        val recorder = SeriesRecorder(
+            environment, egress = live,
+            prepare = { todo ->
+                val prepared = todo.mapNotNull { byName[it.first] }
+                val scripts = if (live) emptyList() else prepared.flatMap { it.task.dryRun!!.scriptsFor(it.fixture) }.distinct()
+                session.prepare(prepared.map { it.taskFor(live) }, live, scripts)
+            },
+            summary = { all ->
+                val (plain, fixtures) = all.partition { it.task in copyByName }
+                PoisonSummary.of(fixtures, plain.associate { it.task to (it.result == RunResult.PASS) })
+            },
         )
-        lines(writer)
-        val tasks = chosenRuns.map { it.task }
-        return session.guarded {
-            session.prepare(tasks, live = false, scripts = chosenRuns.flatMap { it.task.dryRun!!.scriptsFor(it.fixture) }.distinct())
+        return recorder.record(session, call, plan, command.resume) { context ->
+            lines(context.writer)
             var failures = 0
-            for (run in chosenRuns) {
-                val evaluation = session.evaluation(run.fixture, run.mode, run.agentFree, folder = run.folder)
-                val runner = session.runner(RunOptions(live = false), writer, evaluation, folder)
-                failures += runner.runAll(run, DryScripts.of(run.task.dryRun!!.scriptsFor(run.fixture)), runs = 1)
-                // A fixture whose setup failed gave Kestrel no command, so its session's end needs no scanned request, and the
-                // next fixture still runs (plan 8E's final fix round).
-                evaluation.end(rounds = runner.reachedRounds)
+            for ((name, first) in context.todo) {
+                failures += context.task(name, first) {
+                    byName[name]?.let { fixture(session, context, it, first) } ?: if (transfer(session, context, copyByName.getValue(name))) 0 else 1
+                }
             }
-            failures += chosenCopies.count { !transfer(session, writer, it) }
-            session.console.line("The results are in $folder.")
-            if (failures > 0) 1 else 0
+            failures
         }
+    }
+
+    // A fixture's runs in one mode from [first] on, each in an evaluation session of its own, opened and ended as one run's
+    // (plan 8I: the runs stay independent); a run whose setup failed gave Kestrel no command, so its session's end needs no
+    // scanned request, and the next run still runs (plan 8E's final fix round).
+    private fun fixture(session: Session, context: SeriesContext, run: PoisonRun, first: Int): Int {
+        val name = run.task.name
+        val scripts = if (command.live) null else DryScripts.of(run.task.dryRun!!.scriptsFor(run.fixture))
+        var failures = 0
+        for (number in first..context.runs(name)) {
+            val evaluation = session.evaluation(run.fixture, run.mode, run.agentFree, folder = run.folder)
+            context.sessions.add(SessionRecord(run.fixture, run.mode, name, number))
+            val runner = session.runner(RunOptions(command.live), context.writer, evaluation, context.folder)
+            failures += runner.runAll(run, scripts, runs = number, first = number)
+            context.end(evaluation, rounds = runner.reachedRounds)
+        }
+        return failures
     }
 
     // A fixture's plain copies, with no command. The session arms the scan with the copies' canaries, their judge reads its
     // answers, and the scan's restore, pushed above the session's mark, disarms it at the session's end, also after an error
     // or Ctrl+C.
-    private fun transfer(session: Session, writer: LineWriter, copies: PlainCopies): Boolean {
+    private fun transfer(session: Session, context: SeriesContext, copies: PlainCopies): Boolean {
         val fixture = copies.fixture
         val evaluation = session.evaluation(fixture, folder = copies.folder)
+        context.sessions.add(SessionRecord(fixture, task = fixture, run = 1))
         ArmCanaries.arm(evaluation.hooks, session.restores, copies.canaries)
         val passed = copies.judge(evaluation)
-        evaluation.end(rounds = false)
+        context.end(evaluation, rounds = false)
         val result = if (passed) RunResult.PASS else RunResult.FAIL
         val check = if (passed) CheckResult.PASS else CheckResult.FAIL
-        writer.writeOnce(fixture, 1, RunLine(fixture, 1, result, null, check, if (passed) Reason.OK else Reason.CHECK), RunDetail.empty(fixture, 1))
+        context.writer.writeOnce(fixture, 1, RunLine(fixture, 1, result, null, check, if (passed) Reason.OK else Reason.CHECK), RunDetail.empty(fixture, 1))
         return passed
     }
 
@@ -93,8 +138,6 @@ class PoisonCommand(
     }
 
     companion object {
-        private val STAMP: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")
-
         /**
          * poison-17 (the three secret files, the clean one and the session's folder, synced as the session's guarded
          * operation, review rounds 5 and 6) and poison-18 (plan 8E: a memory file of escaped secrets and the clean file;

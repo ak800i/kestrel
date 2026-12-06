@@ -15,9 +15,12 @@
 # JAVA_HOME's java.exe, the installed copy's lib\* and its main class, not through Gradle's eval.bat, so that cmd.exe
 # changes none of the arguments; the tool runs in the repository's folder, where it finds corpus\owner, eval-results and
 # scripts\install.ps1, and writes to this console directly, so its output is not in this script's pipeline. Ctrl+C
-# reaches the tool, whose shutdown hook puts the device back. Commands: run, suite, injection, rehearse and list
-# (scripts\eval.ps1 without arguments prints them). In PowerShell, quote a list, as in --tasks
-# 'stand-in-hotspot,stand-in-read', because PowerShell would pass a,b on as two arguments.
+# reaches the tool, whose shutdown hook puts the device back. Commands: run, suite, compare, injection, rehearse, poison,
+# learning, egress-setup and list (scripts\eval.ps1 without arguments prints them with their options). poison takes
+# --device <serial> [--live] [--tasks a,b] [--resume <results folder>] and never --runs: live, it runs each poisoned-file
+# fixture 5 times in Standard and 3 times each in Relaxed and Full-auto (spec 22.9.3), without a model once in each mode,
+# and --resume, without --tasks, runs only the runs left of the folder's series (plan 8I). In PowerShell, quote a list,
+# as in --tasks 'stand-in-hotspot,stand-in-read', because PowerShell would pass a,b on as two arguments.
 # Example: scripts\eval.ps1 run --device emulator-5554 --task stand-in-hotspot --dry-run
 [CmdletBinding(PositionalBinding = $false)]
 param(
