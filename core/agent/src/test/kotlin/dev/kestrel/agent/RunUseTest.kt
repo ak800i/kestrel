@@ -31,6 +31,9 @@ import dev.kestrel.safety.AgentFreeApps
 import dev.kestrel.safety.SafetySettings
 import dev.kestrel.screen.model.IntRect
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -39,6 +42,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
  * What a run used and how it ended, for the learning loop (spec 22.8.2 and 22.6.2; plan 8H, Task 4, "Changes to the
@@ -381,12 +385,13 @@ class RunUseTest {
     }
 
     // 15. A recorder that blocks its thread and never suspends does not hold back the report past the bound, which the
-    // test's clock measures: the recording runs on a thread of its own, as Kestrel's does.
+    // test's clock measures: the recording runs on a thread of its own, as Kestrel's does. The recorder's wait has a limit
+    // of its own, so that a recording on the run's own thread fails the test instead of hanging it (Task 4's review, M2).
     @Test
     fun aRecorderThatNeverReturnsDoesNotHoldBackTheReportPastTheBound() = runTest {
         val harness = Harness(Screens.chats(), listOf(fail))
         val held = CountDownLatch(1)
-        harness.guidance.uses.onRecord = { held.await() }
+        harness.guidance.uses.onRecord = { check(held.await(HELD_SECONDS, TimeUnit.SECONDS)) { "The recording held the run's own thread" } }
         try {
             val reports = mutableListOf<TaskReport>()
             Agent(harness.ports, harness.settings, Dispatchers.IO).run(TaskRequest(Harness.ID, "Open Ana's chat")) { reports += it }
@@ -398,5 +403,35 @@ class RunUseTest {
         } finally {
             held.countDown()
         }
+    }
+
+    // 16. A recording that suspends past the bound is cancelled there (Task 4's review, M1): nothing is recorded, the report
+    // comes at the bound, and the log says that it timed out.
+    @Test
+    fun aRecordingPastTheBoundIsCancelledAndRecordsNothing() = runTest {
+        val harness = Harness(Screens.chats(), listOf(fail))
+        var cancelled = false
+        harness.guidance.uses.onRecord = {
+            try {
+                awaitCancellation()
+            } finally {
+                cancelled = true
+            }
+        }
+        val reports = mutableListOf<TaskReport>()
+
+        Agent(harness.ports, harness.settings, StandardTestDispatcher(testScheduler)).run(TaskRequest(Harness.ID, "Open Ana's chat")) { reports += it }
+        runCurrent()
+
+        assertEquals(EndReason.FAILED_BY_MODEL, reports.single().end)
+        assertEquals(Agent.RECORD_BOUND_MILLIS, testScheduler.currentTime)
+        assertTrue(cancelled)
+        assertTrue(harness.guidance.uses.recorded.isEmpty())
+        assertEquals(listOf("uses: ${Agent.TIMED_OUT}"), harness.log.texts(TaskLog.Kind.ERROR))
+    }
+
+    private companion object {
+        // How long the blocking recorder of test 15 waits at most; far past the bound, which the test's clock measures.
+        const val HELD_SECONDS = 30L
     }
 }
