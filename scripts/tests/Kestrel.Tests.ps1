@@ -615,7 +615,10 @@ Describe 'The settings helpers' {
             $result = Install-DeviceApk -Serial emulator-5554 -Path 'C:\apk\app-debug.apk' 6>&1
 
             $result[-1] | Should -Be 1
-            "$($result[-2])" | Should -BeExactly 'adb: failed to install C:\apk\app-debug.apk: Failure [INSTALL_FAILED_INSUFFICIENT_STORAGE]'
+            # adb writes its progress to its output and the failure to its errors, two pipes whose lines reach the script in
+            # either order, so the shown lines are compared without their order.
+            @($result[0..($result.Count - 2)] | ForEach-Object { "$_" } | Sort-Object) |
+                Should -BeExactly @('adb: failed to install C:\apk\app-debug.apk: Failure [INSTALL_FAILED_INSUFFICIENT_STORAGE]', 'Performing Streamed Install')
 
             (Get-FakeDevice).calls | Should -BeExactly @('install -r C:\apk\app-debug.apk')
         }
