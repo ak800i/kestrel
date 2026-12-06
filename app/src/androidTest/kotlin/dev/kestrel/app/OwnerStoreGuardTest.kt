@@ -30,6 +30,7 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import org.junit.AssumptionViolatedException
 import org.junit.BeforeClass
 import org.junit.ClassRule
 import org.junit.Test
@@ -136,6 +137,22 @@ class OwnerStoreGuardTest {
 
         assertSame(own, thrown)
         assertEquals(1, thrown.suppressed.size)
+        assertEquals(OwnerStoreSnapshots.State.Present(RUN), snapshots.state())
+    }
+
+    // Task 10's review, M2: a skipped test (a failed assumption) whose rows cannot be put back fails by the guard's failure,
+    // with the skip suppressed, because JUnit reports nothing that a skip suppresses; the snapshot stays.
+    @Test
+    fun aFailureToPutTheRowsBackAfterASkippedTestFailsTheTest() = runBlocking {
+        seed()
+        val failing = object : StoredCustomizations by stored {
+            override fun putBack(rows: OwnerStoreRows): Int = throw IllegalStateException("the rows cannot be written")
+        }
+        val skip = AssumptionViolatedException("the device lacks a part")
+
+        val thrown = assertThrows(AssertionError::class.java) { guard(snapshots = OwnerStoreSnapshots(file, failing)).evaluate { throw skip } }
+
+        assertEquals(listOf<Throwable>(skip), thrown.suppressed.toList())
         assertEquals(OwnerStoreSnapshots.State.Present(RUN), snapshots.state())
     }
 

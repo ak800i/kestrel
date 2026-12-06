@@ -9,6 +9,7 @@ import dev.kestrel.conversation.model.GoalPhase
 import dev.kestrel.conversation.model.InputChannel
 import dev.kestrel.conversation.model.InputIntent
 import dev.kestrel.conversation.model.OwnerInput
+import dev.kestrel.devicetest.GuardedOutcome
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.rules.TestRule
@@ -31,7 +32,8 @@ import org.junit.runners.model.Statement
  * the snapshot for the script, which puts it back once the test's process has ended.
  *
  * Its failures name fixed words, run ids and classes only, never a row; a failure after the test is added to the test's
- * own failure as suppressed, never in its place.
+ * own failure as suppressed, never in its place, except after a skipped test, whose skip it replaces, with the skip
+ * suppressed, so that JUnit reports it ([GuardedOutcome]).
  */
 class OwnerStoreGuard internal constructor(
     private val snapshots: () -> OwnerStoreSnapshots,
@@ -73,9 +75,7 @@ class OwnerStoreGuard internal constructor(
             } catch (e: Throwable) {
                 listOf(e)
             }
-            val thrown = failure ?: after.firstOrNull() ?: return
-            after.filter { it !== thrown }.forEach(thrown::addSuppressed)
-            throw thrown
+            GuardedOutcome.of(failure, after)?.let { throw it }
         }
     }
 
