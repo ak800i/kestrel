@@ -8,6 +8,7 @@ For people who use Kestrel:
 - [Instant commands](instant-commands.md): what you can say without Kestrel's name, to drive the screen, dictate and edit text, and drive the phone.
 - [Providers](providers.md): the AI providers, how a profile signs in, and how Kestrel counts the cost.
 - [Privacy rules](privacy.md): what leaves the phone, the network allowlist and the build-time audit.
+- [Customizations](customizations.md): instructions, memory, skills and routines, the Customizations screen, Kestrel's folder and the learning loop.
 
 For people who build and test Kestrel:
 
