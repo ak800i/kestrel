@@ -18,6 +18,62 @@ $UpgradeTestModel = 'kestrel-upgrade-model'
 # The SHA-256 digest of the certificate of Kestrel's release key, which .github\workflows\release.yml checks too.
 $ReleaseCertificateDigest = 'ad26dda70846e874d1624783c7983b09f209301c00aa92c157d46571c16003f5'
 
+# The fixture app (:testapp, 'Kestrel fixtures') in which the old release's agent earns the test's route notes and its
+# routine: the worktree's debug build of it, which is no release of Kestrel's and keeps its labels across Kestrel's
+# releases, so the same screens serve the old release and the new one.
+$UpgradeTestFixturePackage = 'dev.kestrel.testapp'
+$UpgradeTestFixtureLabel = 'Kestrel fixtures'
+
+# The memory that the test saves in the old release, which the new release's first start converts (design spec, 18.8's
+# plan R3, and 22.5.6): a fact of more than 1,000 characters with a line break and an '=', an alias, a route that two
+# verified tasks proposed (active), one that only the first proposed (waiting) and a routine. The fact's two lines start
+# and end with words that no other text holds, so that a request that holds both holds the whole fact.
+$UpgradeTestFactKey = 'upgrade note'
+$UpgradeTestAliasKey = 'mom'
+$UpgradeTestAliasValue = 'contact Upgrade Mom'
+$UpgradeTestRoutineName = 'Upgrade views'
+$UpgradeTestSignature = 'fixtures.show.views'
+# The routine's phrasings, which the stub gives for make_routine: each holds the fixture app's name, as Kestrel requires
+# of a routine that opens an app; the first is the new release's command that must replay the routine.
+$UpgradeTestPhrasings = @('show the views page in kestrel fixtures', 'go to the views page in kestrel fixtures', 'bring up the views page in kestrel fixtures')
+# Datamarking's mark, which stands for a space inside a quoted text of a request (Normalizer.DATAMARK).
+$UpgradeTestDatamark = [char]0x02C6
+
+# The typed task of the old release's two runs (Fixture), and the new release's task that names the fixture app, the
+# alias and the fact (Guidance).
+function Get-UpgradeTask([ValidateSet('Fixture', 'Guidance')][string]$Kind) {
+    if ($Kind -eq 'Fixture') { return 'Show the Views page of Kestrel fixtures' }
+    "Show the Views page of Kestrel fixtures for $UpgradeTestAliasKey with the $UpgradeTestFactKey"
+}
+
+# The two lines of the fact's value.
+function Get-UpgradeFactLines {
+    $filler = (1..24 | ForEach-Object { "part $_ of the long fact" }) -join ', '
+    @("upgradefactstart colour = blue, $filler", "the second line, $filler upgradefactend")
+}
+
+# The route notes that the stub proposes in finish, by the label of the fixture's button that the observation showed: the
+# active one, which both runs propose, and the waiting one, which only the first run proposes.
+function Get-UpgradeRoute([string]$Label, [switch]$Waiting) {
+    $tap = "tap ""$Label"""
+    if ($Waiting) { return $tap }
+    "open ""$UpgradeTestFixtureLabel"" $([char]0x2192) $tap"
+}
+
+# The activity log's sentence of the new release's first start when it converted exactly the test's memory
+# (ConversionStart.sentence).
+function Get-UpgradeConversionSentence {
+    'Kestrel moved its memory into its store of customizations: 1 fact, 1 alias, 1 route of 1 app, 1 waiting route, 1 routine.'
+}
+
+# The text $Text as one argument of 'adb shell input text': in single quotes for the device's shell, with each space as
+# %s, which input text types as a space. input text types no line break and no character outside ASCII, so the caller
+# types a line break with a key event; a quote of its own or a % would change the text, so they are refused.
+function ConvertTo-DeviceInputText([string]$Text) {
+    if ($Text -match "['%\r\n]|[^\x20-\x7E]") { throw 'adb shell input text cannot type this text.' }
+    "'" + $Text.Replace(' ', '%s') + "'"
+}
+
 # Whether an emulator console's answer to 'avd name' names exactly the test's AVD.
 function Test-UpgradeTestAvdAnswer($Answer) { (ConvertFrom-AvdNameAnswer $Answer) -ceq $UpgradeTestAvd }
 
@@ -30,46 +86,122 @@ function Get-UpgradeTestAvdLeft([string]$AvdHome) {
     }
 }
 
-# The stub's answer to one request, from its request line and headers: the model list for GET /v1/models, and 404 for
-# anything else. Authorized says whether the request carried the test key as a bearer token.
-function Get-UpgradeStubAnswer([string[]]$Head) {
-    $path = if ($Head.Count -gt 0 -and $Head[0] -match '^GET (\S+) HTTP/1\.[01]$') { $Matches[1] } else { $null }
+# The stub's answer to one request, from its request line and headers ($Head) and its body ($Body, UTF-8): the model list
+# for GET /v1/models; the scripted model's reply (Get-UpgradeModelReply) for POST /v1/chat/completions, streamed as
+# server-sent events when the request asks for a stream; and 404 for anything else. $Finished is the number of finish
+# calls that the stub has given so far, and $Number the request's own number, which names its tool call. The answer
+# holds the line that the stub records (Record, with no header's value and no text of the request), whether the request
+# carried the test key as a bearer token (Authorized), and the number of finish calls after it (Finished).
+function Get-UpgradeStubAnswer([string[]]$Head, [string]$Body = '', [int]$Finished = 0, [int]$Number = 1) {
+    $method, $path = if ($Head.Count -gt 0 -and $Head[0] -match '^(GET|POST) (\S+) HTTP/1\.[01]$') { $Matches[1], $Matches[2] } else { $null, $null }
     $authorized = $false
     foreach ($line in $Head) {
         if ($line -match '^Authorization:\s*Bearer\s+(\S+)\s*$' -and $Matches[1] -ceq $UpgradeTestKey) { $authorized = $true }
     }
-    if ($path -eq '/v1/models') {
-        $body = '{"object":"list","data":[{"id":"' + $UpgradeTestModel + '","object":"model"}]}'
-        return [pscustomobject]@{ Status = '200 OK'; Body = $body; Path = $path; Authorized = $authorized }
+    $answer = [pscustomobject]@{
+        Status = '404 Not Found'; ContentType = 'application/json'; Body = '{"error":"not found"}'; Path = $path; Authorized = $authorized
+        Finished = $Finished; Record = "request path=$path authorized=$authorized"
     }
-    [pscustomobject]@{ Status = '404 Not Found'; Body = '{"error":"not found"}'; Path = $path; Authorized = $authorized }
+    if ($method -eq 'GET' -and $path -eq '/v1/models') {
+        $answer.Status = '200 OK'
+        $answer.Body = '{"object":"list","data":[{"id":"' + $UpgradeTestModel + '","object":"model"}]}'
+    } elseif ($method -eq 'POST' -and $path -eq '/v1/chat/completions') {
+        try { $request = $Body | ConvertFrom-Json } catch { $request = $null }
+        if ($null -eq $request) {
+            $answer.Status = '400 Bad Request'
+            $answer.Body = '{"error":"the body is no JSON"}'
+            $answer.Record += ' kind=unreadable'
+            return $answer
+        }
+        $reply = Get-UpgradeModelReply -Request $request -Finished $Finished
+        $marks = Get-UpgradeGuidanceMarks ((@(Get-UpgradeRequestTexts $request)) -join "`n")
+        $stream = $request.stream -eq $true
+        $answer.Status = '200 OK'
+        $answer.ContentType = if ($stream) { 'text/event-stream' } else { 'application/json' }
+        $answer.Body = ConvertTo-UpgradeChatBody -Reply $reply -Stream $stream -Number $Number
+        if ($reply.Tool -eq 'finish') { $answer.Finished = $Finished + 1 }
+        $answer.Record += " kind=$($reply.Kind) reply=$(if ($reply.Tool) { $reply.Tool } else { 'text' }) routes=$($marks.Routes) alias=$($marks.Alias) fact=$($marks.Fact)"
+    }
+    $answer
 }
 
-# Serves one connection of the stub model server: reads the request's line and headers, answers them as
-# Get-UpgradeStubAnswer says, closes the connection, and returns the line that the stub records, 'request path=<path>
-# authorized=<True|False>', with no header's value. A connection that sends no whole request head within
-# $TimeoutMilliseconds, or ends before it, is recorded as 'request incomplete' and gets no answer, so that no client can
-# hold the stub, and with it the end of the test, without a limit.
-function Invoke-UpgradeStubClient([System.Net.Sockets.TcpClient]$Client, [int]$TimeoutMilliseconds = 5000) {
+# Reads one HTTP request from $Stream: the head up to its empty line, as lines, and the body that Content-Length or a
+# chunked Transfer-Encoding gives, as UTF-8. Complete is false when the stream ended, failed or timed out before the
+# whole request, or when the head is longer than 64 KB. The caller sets the stream's time-outs.
+function Read-UpgradeHttpRequest([System.IO.Stream]$Stream) {
+    $incomplete = [pscustomobject]@{ Complete = $false; Head = @(); Body = '' }
+    $body = New-Object System.IO.MemoryStream
+    # Reads $Count bytes of the body, or returns $false when the stream ends before them.
+    $readBody = {
+        param([int]$Count)
+        $buffer = New-Object byte[] 8192
+        while ($Count -gt 0) {
+            $read = $Stream.Read($buffer, 0, [math]::Min($buffer.Length, $Count))
+            if ($read -le 0) { return $false }
+            $body.Write($buffer, 0, $read)
+            $Count -= $read
+        }
+        $true
+    }
+    # Reads one line of the chunked encoding without its line break, or returns $null when the stream ends first.
+    $readLine = {
+        $line = New-Object System.Text.StringBuilder
+        while ($true) {
+            $byte = $Stream.ReadByte()
+            if ($byte -lt 0) { return $null }
+            if ($byte -eq 10) { return $line.ToString().TrimEnd("`r") }
+            [void]$line.Append([char]$byte)
+        }
+    }
+    try {
+        $head = New-Object System.IO.MemoryStream
+        $last = [long]0
+        while ($last -ne 0x0D0A0D0A) {
+            $byte = $Stream.ReadByte()
+            if ($byte -lt 0 -or $head.Length -ge 65536) { return $incomplete }
+            $head.WriteByte([byte]$byte)
+            $last = (($last -shl 8) -bor $byte) -band 0xFFFFFFFFL
+        }
+        $lines = @([System.Text.Encoding]::ASCII.GetString($head.ToArray()) -split "`r`n" | Where-Object { $_ -ne '' })
+        $length = 0
+        $chunked = $false
+        foreach ($line in $lines) {
+            if ($line -match '^Content-Length:\s*(\d+)\s*$') { $length = [int]$Matches[1] }
+            if ($line -match '^Transfer-Encoding:\s*chunked\s*$') { $chunked = $true }
+        }
+        if ($chunked) {
+            while ($true) {
+                $size = & $readLine
+                if ($null -eq $size -or $size -notmatch '^([0-9A-Fa-f]+)') { return $incomplete }
+                $count = [Convert]::ToInt32($Matches[1], 16)
+                if ($count -eq 0) { break }
+                if (-not (& $readBody $count) -or $null -eq (& $readLine)) { return $incomplete }
+            }
+            # The trailer's end: the empty line after the last chunk.
+            if ($null -eq (& $readLine)) { return $incomplete }
+        } elseif (-not (& $readBody $length)) {
+            return $incomplete
+        }
+        [pscustomobject]@{ Complete = $true; Head = $lines; Body = [System.Text.Encoding]::UTF8.GetString($body.ToArray()) }
+    } catch [System.IO.IOException] {
+        $incomplete
+    }
+}
+
+# Serves one connection of the stub model server: reads the request (Read-UpgradeHttpRequest), answers it as
+# Get-UpgradeStubAnswer says, closes the connection, and returns the answer, whose Record the stub writes. A connection
+# that sends no whole request within $TimeoutMilliseconds, or ends before it, gets no answer and is recorded as 'request
+# incomplete', so that no client can hold the stub, and with it the end of the test, without a limit.
+function Invoke-UpgradeStubClient([System.Net.Sockets.TcpClient]$Client, [int]$TimeoutMilliseconds = 5000, [int]$Finished = 0, [int]$Number = 1) {
     try {
         $Client.ReceiveTimeout = $TimeoutMilliseconds
         $Client.SendTimeout = $TimeoutMilliseconds
         $stream = $Client.GetStream()
-        $reader = New-Object System.IO.StreamReader($stream, [System.Text.Encoding]::ASCII, $false, 1024, $true)
-        $head = @()
-        $complete = $false
-        try {
-            while ($null -ne ($line = $reader.ReadLine())) {
-                if ($line -eq '') { $complete = $true; break }
-                $head += $line
-            }
-        } catch [System.IO.IOException] {
-            $complete = $false
-        }
-        if (-not $complete) { return 'request incomplete' }
-        $answer = Get-UpgradeStubAnswer $head
+        $request = Read-UpgradeHttpRequest $stream
+        if (-not $request.Complete) { return [pscustomobject]@{ Record = 'request incomplete'; Finished = $Finished } }
+        $answer = Get-UpgradeStubAnswer -Head $request.Head -Body $request.Body -Finished $Finished -Number $Number
         $body = [System.Text.Encoding]::UTF8.GetBytes($answer.Body)
-        $header = [System.Text.Encoding]::ASCII.GetBytes("HTTP/1.1 $($answer.Status)`r`nContent-Type: application/json`r`nContent-Length: $($body.Length)`r`nConnection: close`r`n`r`n")
+        $header = [System.Text.Encoding]::ASCII.GetBytes("HTTP/1.1 $($answer.Status)`r`nContent-Type: $($answer.ContentType)`r`nContent-Length: $($body.Length)`r`nConnection: close`r`n`r`n")
         try {
             $stream.Write($header, 0, $header.Length)
             $stream.Write($body, 0, $body.Length)
@@ -78,31 +210,169 @@ function Invoke-UpgradeStubClient([System.Net.Sockets.TcpClient]$Client, [int]$T
             # The client left before the answer; its request still reached the stub.
             Write-Verbose 'The client closed the connection before the answer.'
         }
-        "request path=$($answer.Path) authorized=$($answer.Authorized)"
+        $answer
     } finally {
         $Client.Close()
     }
 }
 
-# The stub's record so far, from its lines: Total, the number of connections, whole requests or not, and Authorized, the
-# number of requests for the model list that carried the test key.
-function Measure-UpgradeStubRequest([string[]]$Lines) {
-    $requests = @($Lines | Where-Object { "$_" -match '^request ' })
+# The texts of a chat request's messages, in their order: a message's content as one text (a string, or the text parts of
+# a list), with datamarking's marks as spaces, so that a quoted label reads as the screen shows it.
+function Get-UpgradeRequestTexts($Request) {
+    foreach ($message in @($Request.messages)) {
+        $content = $message.content
+        $text = if ($content -is [string]) { $content } else { (@($content) | Where-Object { $_.type -eq 'text' } | ForEach-Object { $_.text }) -join "`n" }
+        if ($text) { $text.Replace([string]$UpgradeTestDatamark, ' ') }
+    }
+}
+
+# The newest observation of a chat request (ObservationBuilder's text: a line 'Observation <n> | App: <label> (<package>)
+# | ...', whose separators are middle dots, then one line '[<number>] ... "<label>" ...' per element): its app's package
+# and its elements' numbers with their first
+# quoted label, in the letter case that the screen gave it. $null when the request holds no observation.
+function Get-UpgradeObservation($Request) {
+    $texts = @(Get-UpgradeRequestTexts $Request)
+    for ($i = $texts.Count - 1; $i -ge 0; $i--) {
+        $lines = @($texts[$i] -split '\r?\n')
+        $start = -1
+        for ($j = $lines.Count - 1; $j -ge 0; $j--) {
+            if ($lines[$j] -match '^Observation \d+ \u00B7 App: ') { $start = $j; break }
+        }
+        if ($start -lt 0) { continue }
+        $package = if ($lines[$start] -match '\u00B7 App: [^\u00B7]*\(([A-Za-z0-9_.]+)\)') { $Matches[1] } else { $null }
+        $elements = foreach ($line in @($lines | Select-Object -Skip ($start + 1))) {
+            if ($line -notmatch '^\[(\d+)\]\*? (.*)$') { continue }
+            $number = [int]$Matches[1]
+            $label = if ($Matches[2] -match '"((?:[^"\\]|\\.)*)"') { $Matches[1] -replace '\\(.)', '$1' } else { $null }
+            [pscustomobject]@{ Number = $number; Label = $label }
+        }
+        return [pscustomobject]@{ Package = $package; Elements = @($elements) }
+    }
+    $null
+}
+
+# The scripted model's reply to a chat request, as Kind ('agent', 'routine' or 'other'), Tool and Arguments, or Text:
+# - with the tool make_routine (RoutineMaker), the routine without slots and with $UpgradeTestPhrasings;
+# - without tools, a short text;
+# - for the agent, by the newest observation: open the fixture app; on its list, tap 'Views'; on the Views page, finish
+#   with the page's title as the evidence, the test's signature, and the route notes by the label of the list's button,
+#   the waiting one only in the first finish ($Finished is the number of finish calls before), so that the second makes
+#   the active one; on any other screen of the fixture app, fail.
+function Get-UpgradeModelReply($Request, [int]$Finished) {
+    $tools = @($Request.tools | ForEach-Object { $_.function.name })
+    if ($tools -contains 'make_routine') {
+        return [pscustomobject]@{ Kind = 'routine'; Tool = 'make_routine'; Arguments = [ordered]@{ slots = @(); uses = @(); phrasings = $UpgradeTestPhrasings }; Text = $null }
+    }
+    if ($tools.Count -eq 0) { return [pscustomobject]@{ Kind = 'other'; Tool = $null; Arguments = $null; Text = 'OK' } }
+    $act = { param($Tool, $Arguments) [pscustomobject]@{ Kind = 'agent'; Tool = $Tool; Arguments = $Arguments; Text = $null } }
+    $observation = Get-UpgradeObservation $Request
+    if (-not $observation -or $observation.Package -ne $UpgradeTestFixturePackage) {
+        return & $act 'open_app' ([ordered]@{ name = $UpgradeTestFixtureLabel; reason = 'The task is in the Kestrel fixtures app.' })
+    }
+    $title = @($observation.Elements | Where-Object { $_.Label -ieq 'Views fixture' }) | Select-Object -First 1
+    $button = @($observation.Elements | Where-Object { $_.Label -ieq 'Views' }) | Select-Object -First 1
+    if ($title) {
+        $label = Get-UpgradeRouteLabel $Request
+        $notes = @([ordered]@{ app = $UpgradeTestFixtureLabel; note = (Get-UpgradeRoute $label) })
+        if ($Finished -eq 0) { $notes += [ordered]@{ app = $UpgradeTestFixtureLabel; note = (Get-UpgradeRoute $label -Waiting) } }
+        return & $act 'finish' ([ordered]@{
+                summary = 'The Views page of Kestrel fixtures is open.'
+                evidence = @([ordered]@{ target = $title.Number })
+                signature = $UpgradeTestSignature
+                notes = $notes
+            })
+    }
+    if ($button) { return & $act 'tap' ([ordered]@{ target = $button.Number; reason = 'Open the Views page.'; category = 'reading' }) }
+    & $act 'fail' ([ordered]@{ reason = 'The fixture app shows neither its list nor its Views page.' })
+}
+
+# The label of the fixture list's button 'Views' as the request's observations showed it, in its own letter case, which
+# a route note must name exactly; 'Views' when no observation showed it.
+function Get-UpgradeRouteLabel($Request) {
+    foreach ($text in @(Get-UpgradeRequestTexts $Request)) {
+        foreach ($line in @($text -split '\r?\n')) {
+            if ($line -match '^\[\d+\]\*? [^"]*"(views)"') { return $Matches[1] }
+        }
+    }
+    'Views'
+}
+
+# The body of the stub's reply to a chat request: Chat Completions' JSON, or with $Stream its server-sent events, one
+# chunk with the reply and one with its finish reason, then [DONE]. A tool call's id names the request's $Number.
+function ConvertTo-UpgradeChatBody($Reply, [bool]$Stream, [int]$Number) {
+    $message = [ordered]@{ role = 'assistant' }
+    if ($Reply.Tool) {
+        $arguments = ConvertTo-Json -InputObject $Reply.Arguments -Depth 8 -Compress
+        $message.tool_calls = @([ordered]@{ index = 0; id = "call_$Number"; type = 'function'; function = [ordered]@{ name = $Reply.Tool; arguments = $arguments } })
+        $reason = 'tool_calls'
+    } else {
+        $message.content = $Reply.Text
+        $reason = 'stop'
+    }
+    $id = "kestrel-upgrade-$Number"
+    if (-not $Stream) {
+        $body = [ordered]@{ id = $id; object = 'chat.completion'; model = $UpgradeTestModel; choices = @([ordered]@{ index = 0; message = $message; finish_reason = $reason }) }
+        return ConvertTo-Json -InputObject $body -Depth 10 -Compress
+    }
+    $chunk = {
+        param($Delta, $Finish)
+        ConvertTo-Json -InputObject ([ordered]@{ id = $id; object = 'chat.completion.chunk'; model = $UpgradeTestModel; choices = @([ordered]@{ index = 0; delta = $Delta; finish_reason = $Finish }) }) -Depth 10 -Compress
+    }
+    "data: $(& $chunk $message $null)`n`ndata: $(& $chunk ([ordered]@{}) $reason)`n`ndata: [DONE]`n`n"
+}
+
+# What of the test's memory a request's text (Get-UpgradeRequestTexts, joined) holds: the active route's line, by its
+# 'tap "Views"' (Routes), the alias's value (Alias), and the whole fact, by the first and the last word of its value
+# (Fact). Only these booleans are recorded, never the text.
+function Get-UpgradeGuidanceMarks([string]$Text) {
     [pscustomobject]@{
-        Total = $requests.Count
-        Authorized = @($requests | Where-Object { "$_" -ceq 'request path=/v1/models authorized=True' }).Count
+        Routes = $Text -match 'tap\s+"Views"'
+        Alias = $Text.Contains(($UpgradeTestAliasValue -replace '^contact ', ''))
+        Fact = $Text.Contains('upgradefactstart') -and $Text.Contains('upgradefactend')
+    }
+}
+
+# One of the stub's record lines as an object: Path, Authorized, Kind ('models', 'agent', 'routine', 'other',
+# 'unreadable', or $null for a path that the stub does not serve and for an incomplete request), Reply (the tool or
+# 'text'), and the guidance marks Routes, Alias and Fact. $null for a line that is no record.
+function ConvertFrom-UpgradeStubRecord([string]$Line) {
+    if ($Line -notmatch '^request ') { return $null }
+    $field = { param($Name) if ($Line -match "\b$Name=(\S+)") { $Matches[1] } else { $null } }
+    $path = & $field 'path'
+    [pscustomobject]@{
+        Path = $path
+        Authorized = (& $field 'authorized') -eq 'True'
+        Kind = if ($path -eq '/v1/models') { 'models' } else { & $field 'kind' }
+        Reply = & $field 'reply'
+        Routes = (& $field 'routes') -eq 'True'
+        Alias = (& $field 'alias') -eq 'True'
+        Fact = (& $field 'fact') -eq 'True'
+    }
+}
+
+# The stub's record so far, from its lines: Total, the number of connections, whole requests or not; Authorized, the
+# number of requests for the model list that carried the test key; Chats, the requests of the chat model; and Records,
+# each connection as ConvertFrom-UpgradeStubRecord reads it, in their order.
+function Measure-UpgradeStubRequest([string[]]$Lines) {
+    $records = @($Lines | ForEach-Object { ConvertFrom-UpgradeStubRecord "$_" } | Where-Object { $_ })
+    [pscustomobject]@{
+        Total = $records.Count
+        Authorized = @($records | Where-Object { $_.Kind -eq 'models' -and $_.Authorized }).Count
+        Chats = @($records | Where-Object { $_.Path -eq '/v1/chat/completions' }).Count
+        Records = $records
     }
 }
 
 # A message for each thing that the stub's records (Measure-UpgradeStubRequest) show wrong about the update: $Before was
-# taken before the update, $Read after the new release's data was read, and $Refresh after the profile's refresh of its
-# models. The network log's entry must be the old release's, so the new release must not reach the stub before its log
-# is read; and the refresh must carry the profile's key, which shows that the credential and its Keystore key survived.
-function Get-UpgradeRequestChange($Before, $Read, $Refresh) {
+# taken before the update, $Read after the new release's data was read, $RefreshBase right before the profile's refresh
+# of its models and $Refresh after it. The network log's entry must be the old release's, so the new release must not
+# reach the stub before its log is read; and the refresh must carry the profile's key, which shows that the credential
+# and its Keystore key survived.
+function Get-UpgradeRequestChange($Before, $Read, $RefreshBase, $Refresh) {
     if ($Read.Total -ne $Before.Total) {
         "network log: the new release reached the stub before its log was read (connections: $($Read.Total - $Before.Total)), so the entry may be its own"
     }
-    if ($Refresh.Authorized -le $Read.Authorized) { 'key: the refresh after the update did not carry the profile''s key' }
+    if ($Refresh.Authorized -le $RefreshBase.Authorized) { 'key: the refresh after the update did not carry the profile''s key' }
 }
 
 # Test mode as the home page in a 'uiautomator dump' shows it: 'on', 'off', or 'unknown' when it shows neither.
@@ -126,10 +396,58 @@ function ConvertFrom-Badging([string]$Line) {
     [pscustomobject]@{ Package = $Matches[1]; VersionCode = [int]$Matches[2]; VersionName = $Matches[3] }
 }
 
-# Whether 'apksigner verify --print-certs' names exactly one signer, Kestrel's release key.
-function Test-ReleaseSigner([string[]]$Certificates) {
+# The SHA-256 digest of the certificate that both APKs of the test must carry alone (-Signer): Kestrel's release key for
+# a release, or this computer's debug key in a rehearsal (Get-DebugCertificateDigest).
+function Get-UpgradeSignerDigest([ValidateSet('Release', 'Debug')][string]$Signer) {
+    if ($Signer -eq 'Release') { return $ReleaseCertificateDigest }
+    Get-DebugCertificateDigest
+}
+
+# Whether 'apksigner verify --print-certs' names exactly one signer, the certificate whose SHA-256 digest is $Digest:
+# Kestrel's release key ($ReleaseCertificateDigest) for a release, or this computer's debug key in a rehearsal.
+function Test-SoleSigner([string[]]$Certificates, [string]$Digest) {
     $signers = @($Certificates | Where-Object { $_ -match '^Signer #\d+ certificate DN:' }).Count
-    $signers -eq 1 -and @($Certificates) -contains "Signer #1 certificate SHA-256 digest: $ReleaseCertificateDigest"
+    $signers -eq 1 -and @($Certificates) -contains "Signer #1 certificate SHA-256 digest: $Digest"
+}
+
+# The SHA-256 digest of a certificate, in lower case without colons, from the lines of 'keytool -list -v'; $null when
+# they name none.
+function ConvertFrom-KeytoolDigest([string[]]$Lines) {
+    foreach ($line in $Lines) {
+        if ($line -match '^\s*SHA256:\s*([0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){31})\s*$') { return $Matches[1].Replace(':', '').ToLowerInvariant() }
+    }
+    $null
+}
+
+# The SHA-256 digest of the certificate of this computer's debug key (Get-DebugSigningEnvironment), which a rehearsal's
+# APKs carry.
+function Get-DebugCertificateDigest {
+    $signing = Get-DebugSigningEnvironment
+    $keytool = Join-Path $env:JAVA_HOME 'bin\keytool.exe'
+    $list = Invoke-TimedProcess -FilePath $keytool -ArgumentList '-list', '-v', '-keystore', $signing.KESTREL_KEYSTORE, '-alias', $signing.KESTREL_KEY_ALIAS, '-storepass', $signing.KESTREL_KEYSTORE_PASSWORD -TimeoutSeconds 60
+    $digest = if ($list.Completed -and $list.ExitCode -eq 0) { ConvertFrom-KeytoolDigest @("$($list.Output)" -split '\r?\n') } else { $null }
+    if (-not $digest) { throw "keytool named no SHA-256 digest of the debug key in $($signing.KESTREL_KEYSTORE)." }
+    $digest
+}
+
+# Whether the file $Apk has the SHA-256 hash that its release's hash file ($HashFile, 'sha256sum' output: the hash, then
+# the file's name) names.
+function Test-ApkHash([string]$Apk, [string]$HashFile) {
+    $named = "$((Get-Content -LiteralPath $HashFile -TotalCount 1))".Trim() -split '\s+' | Select-Object -First 1
+    $named -and (Get-FileHash -LiteralPath $Apk -Algorithm SHA256).Hash.ToLowerInvariant() -ceq $named.ToLowerInvariant()
+}
+
+# A tool of the Android SDK's build tools that the test and its rehearsal use, such as aapt2.exe or apksigner.bat.
+function Get-UpgradeBuildTool([string]$Name) { Join-Path $env:ANDROID_HOME "build-tools\36.0.0\$Name" }
+
+# Writes a copy of $Apk to $Destination, signed with this computer's debug key alone in place of its own signer, as a
+# rehearsal's old release: the published APK's code and resources, with the signer of the rehearsal's new release.
+function New-DebugSignedCopy([string]$Apk, [string]$Destination) {
+    $signing = Get-DebugSigningEnvironment
+    $arguments = @('sign', '--ks', $signing.KESTREL_KEYSTORE, '--ks-pass', "pass:$($signing.KESTREL_KEYSTORE_PASSWORD)",
+        '--ks-key-alias', $signing.KESTREL_KEY_ALIAS, '--key-pass', "pass:$($signing.KESTREL_KEY_PASSWORD)", '--out', $Destination, $Apk)
+    $call = Invoke-TimedProcess -FilePath (Get-UpgradeBuildTool 'apksigner.bat') -ArgumentList $arguments -TimeoutSeconds 300
+    if (-not $call.Completed -or $call.ExitCode -ne 0) { throw "apksigner could not sign a copy of $Apk with the debug key." }
 }
 
 # The line of the Providers page that names the test profile's two models. The page shows it as one line of the
@@ -153,25 +471,28 @@ $UpgradeTestKeyLabel = 'Key (optional)'
 
 # The editable field of a 'uiautomator dump' that $Label names: a node of the class android.widget.EditText, as which
 # uiautomator shows Compose's OutlinedTextField, whose own hint is $Label or that holds a node whose whole text is $Label,
-# its label. A text outside such a node, as a heading or a card, names no field. Returns the field's centre (X and Y),
+# its label. A text outside such a node, as a heading or a card, names no field. With $Last, the last such field of the
+# dump, as the field of a new entry below cards whose fields have the same label. Returns the field's centre (X and Y),
 # whether it has the focus (Focused) and the text that it holds (Text); $null when no field has that label, or when the
 # dump is not XML. A dump can hold the owner's notifications, so this only searches it and never prints it.
-function Find-UpgradeField([string]$Dump, [string]$Label) {
+function Find-UpgradeField([string]$Dump, [string]$Label, [switch]$Last) {
     $xml = New-Object System.Xml.XmlDocument
     try { $xml.LoadXml($Dump) } catch { return $null }
+    $found = $null
     foreach ($field in @($xml.SelectNodes("//node[@class='android.widget.EditText']"))) {
         $labelled = $field.GetAttribute('hint') -ceq $Label -or
             @($field.SelectNodes('.//node') | Where-Object { $_.GetAttribute('text') -ceq $Label }).Count -gt 0
         if ($labelled -and $field.GetAttribute('bounds') -match '^\[(\d+),(\d+)\]\[(\d+),(\d+)\]$') {
-            return [pscustomobject]@{
+            $found = [pscustomobject]@{
                 X = [int][math]::Floor(([int]$Matches[1] + [int]$Matches[3]) / 2)
                 Y = [int][math]::Floor(([int]$Matches[2] + [int]$Matches[4]) / 2)
                 Focused = $field.GetAttribute('focused') -eq 'true'
                 Text = $field.GetAttribute('text')
             }
+            if (-not $Last) { return $found }
         }
     }
-    $null
+    $found
 }
 
 # The page of the add flow that a 'uiautomator dump' shows: 'form', the address form, by its two fields; 'method', the
@@ -217,4 +538,113 @@ function Get-UpgradeDataChange($Before, $After) {
         if (-not $Before.$name) { "${label}: not made before the update" }
         elseif (-not $After.$name) { "${label}: shown before the update, not after it" }
     }
+}
+
+# Whether the test has the memory of the old release $From to make for the new release $To (version names): 1.1.x's
+# memory, which 1.2.0 and every later release convert at their first start.
+function Test-UpgradeMemoryScenario([string]$From, [string]$To) {
+    $parse = { param($Name) if ($Name -match '^(\d+)\.(\d+)\.(\d+)$') { [version]$Name } else { $null } }
+    $old = & $parse $From
+    $new = & $parse $To
+    $null -ne $old -and $null -ne $new -and $old.Major -eq 1 -and $old.Minor -eq 1 -and $new -ge [version]'1.2.0'
+}
+
+# The nodes of several 'uiautomator dump's of one scrolled page, as XML nodes; a dump that is not XML gives none.
+function Get-UiDumpNodes([string[]]$Dumps) {
+    foreach ($dump in $Dumps) {
+        $xml = New-Object System.Xml.XmlDocument
+        try { $xml.LoadXml($dump) } catch { continue }
+        @($xml.SelectNodes('//node'))
+    }
+}
+
+# Whether a node of a 'uiautomator dump' has a text that holds $Text, as a card's or a transcript's text holds Kestrel's
+# sentence among others. A dump can hold the owner's notifications, so this only searches it and never prints it.
+function Test-UiTextHeld([string]$Dump, [string]$Text) {
+    @(Get-UiDumpNodes @($Dump) | Where-Object { $_.GetAttribute('text').Contains($Text) }).Count -gt 0
+}
+
+# What the old release's Memory page (1.1.0's MemoryPage), read as the dumps of its scrolled screens, shows of the test's
+# memory: the fact by its key and its whole value of two lines (Fact), the alias by its key and its mark (Alias), the
+# route notes in their path form, in any letter case of the fixture's button, the active one without the mark of a note
+# that only one task found and the waiting one with it (ActiveRoute, WaitingRoute), and the routine by its name (Routine).
+function Get-UpgradeOldMemory([string[]]$Dumps) {
+    $nodes = @(Get-UiDumpNodes $Dumps)
+    $fields = @($nodes | Where-Object { $_.GetAttribute('class') -eq 'android.widget.EditText' })
+    $new = 'new: not used until a second task finds the same route'
+    # Whether the card of a note's field shows the mark of a note that only one task found.
+    $marked = { param($Field) @($Field.ParentNode.SelectNodes('.//node') | Where-Object { $_.GetAttribute('text').Contains($new) }).Count -gt 0 }
+    $route = { param($Path) @($fields | Where-Object { $_.GetAttribute('text') -ieq $Path }) }
+    $active = @(& $route (Get-UpgradeRoute 'Views'))
+    $waiting = @(& $route (Get-UpgradeRoute 'Views' -Waiting))
+    [pscustomobject]@{
+        Fact = @($nodes | Where-Object { $_.GetAttribute('text') -ceq $UpgradeTestFactKey }).Count -gt 0 -and
+            @($fields | Where-Object { $_.GetAttribute('text') -ceq ((Get-UpgradeFactLines) -join "`n") }).Count -gt 0
+        Alias = @($nodes | Where-Object { $_.GetAttribute('text') -ceq $UpgradeTestAliasKey }).Count -gt 0 -and
+            @($nodes | Where-Object { $_.GetAttribute('text') -ceq 'Alias' }).Count -gt 0
+        ActiveRoute = $active.Count -gt 0 -and -not @($active | Where-Object { & $marked $_ }).Count
+        WaitingRoute = @($waiting | Where-Object { & $marked $_ }).Count -gt 0
+        Routine = @($fields | Where-Object { $_.GetAttribute('text') -ceq $UpgradeTestRoutineName }).Count -gt 0
+    }
+}
+
+# What the new release's activity log, in a dump of its page, shows of the conversion: how many entries are exactly its
+# sentence for the test's memory (Get-UpgradeConversionSentence), and whether an entry says that a part of the memory
+# saved before 1.2.0 did not move (ConversionStart.failed and .unreadable).
+function Get-UpgradeConversionLog([string]$Dump) {
+    $nodes = @(Get-UiDumpNodes @($Dump))
+    [pscustomobject]@{
+        Sentences = @($nodes | Where-Object { $_.GetAttribute('text') -ceq (Get-UpgradeConversionSentence) }).Count
+        Failed = @($nodes | Where-Object { $_.GetAttribute('text') -match '^Kestrel could not (move|read) the .* saved before 1\.2\.0' }).Count -gt 0
+    }
+}
+
+# What the new release's Customizations screen shows of the converted memory, from the dumps of its tabs: the Memory
+# tab's facts saved before 1.2.0 with the private mark (Facts), the fixture app's instructions file on the Instructions
+# tab (AppInstructions), the routine's skill folder on the Skills tab (Routine), and the folder's line with no folder
+# (NoFolder).
+function Get-UpgradeCustomizations([string[]]$Memory, [string[]]$Instructions, [string[]]$Skills) {
+    $texts = { param($Dumps) @(Get-UiDumpNodes $Dumps | ForEach-Object { $_.GetAttribute('text') } | Where-Object { $_ }) }
+    $memory = & $texts $Memory
+    [pscustomobject]@{
+        Facts = ($memory -ccontains 'Saved before 1.2.0') -and @($memory | Where-Object { $_.Contains("Kept only in Kestrel's encrypted store.") }).Count -gt 0
+        AppInstructions = @(& $texts $Instructions | Where-Object { $_.Contains("instructions/apps/$UpgradeTestFixturePackage.instructions.md") }).Count -gt 0
+        Routine = @(& $texts $Skills | Where-Object { $_.Contains((Get-UpgradeSkillName)) }).Count -gt 0
+        NoFolder = $memory -ccontains 'Kestrel has no folder yet.'
+    }
+}
+
+# The skill folder's name of the converted routine: its name in lower case, other characters as hyphens (spec 22.5.6).
+function Get-UpgradeSkillName { ($UpgradeTestRoutineName.ToLowerInvariant() -replace '[^a-z0-9]+', '-').Trim('-') }
+
+# A message for each piece of the test's memory that the old release's Memory page ($Before, Get-UpgradeOldMemory) does
+# not show.
+function Get-UpgradeOldMemoryChange($Before) {
+    foreach ($name in 'Fact', 'Alias', 'ActiveRoute', 'WaitingRoute', 'Routine') {
+        if (-not $Before.$name) { "memory: the old release's Memory page does not show the $($name.ToLowerInvariant()) that the test made" }
+    }
+}
+
+# A message for each thing that the new release shows wrong of the converted memory ($After): Conversion and Restarted
+# (Get-UpgradeConversionLog after the first start and after a second one), Customizations (Get-UpgradeCustomizations),
+# Guidance (the stub's record of the first request of the task that names the app, the alias and the fact), Replayed
+# (whether the routine's phrasing brought up the fixture's Views page and the transcript's sentence of the routine's run)
+# and ReplayRequests (the chat requests during it).
+function Get-UpgradeNewMemoryChange($After) {
+    if ($After.Conversion.Sentences -ne 1) { "conversion: the activity log holds $($After.Conversion.Sentences) entries '$(Get-UpgradeConversionSentence)', not 1" }
+    if ($After.Conversion.Failed -or $After.Restarted.Failed) { 'conversion: the activity log says that a part of the memory did not move' }
+    if ($After.Restarted.Sentences -ne 1) { "conversion: after a second start the activity log holds $($After.Restarted.Sentences) entries of the conversion, not 1" }
+    $screen = $After.Customizations
+    if (-not $screen.Facts) { 'customizations: the Memory tab does not show the private facts saved before 1.2.0' }
+    if (-not $screen.AppInstructions) { "customizations: the Instructions tab does not show the fixture app's instructions file" }
+    if (-not $screen.Routine) { "customizations: the Skills tab does not show the routine's skill" }
+    if (-not $screen.NoFolder) { 'customizations: the folder line does not say that Kestrel has no folder' }
+    if (-not $After.Guidance) { 'guidance: the task that names the fixture app, the alias and the fact sent no request' }
+    else {
+        if (-not $After.Guidance.Routes) { "guidance: the first request of the task that names the fixture app holds no line of its routes" }
+        if (-not $After.Guidance.Alias) { 'guidance: the first request of the task that names the alias does not hold its value' }
+        if (-not $After.Guidance.Fact) { 'guidance: the first request of the task that names the fact does not hold its whole value' }
+    }
+    if (-not $After.Replayed) { 'routine: its phrasing did not replay it to the Views page' }
+    if ($After.ReplayRequests -gt 0) { "routine: its replay sent $($After.ReplayRequests) requests to the model" }
 }

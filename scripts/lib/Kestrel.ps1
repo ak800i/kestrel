@@ -1412,3 +1412,16 @@ function Get-DebugSigningEnvironment([string]$AndroidUserHome = $(Get-AndroidUse
         KESTREL_KEY_PASSWORD      = 'android'
     }
 }
+
+# Runs $Script with the environment variables $Variables set in this process, and puts back each one's value from before,
+# also when the script fails: a script runs in its caller's process, so the caller's window gets its own values back.
+function Invoke-WithEnvironment([System.Collections.IDictionary]$Variables, [scriptblock]$Script) {
+    $before = @{}
+    foreach ($name in $Variables.Keys) { $before[$name] = [Environment]::GetEnvironmentVariable($name) }
+    try {
+        foreach ($name in $Variables.Keys) { [Environment]::SetEnvironmentVariable($name, $Variables[$name]) }
+        & $Script
+    } finally {
+        foreach ($name in $Variables.Keys) { [Environment]::SetEnvironmentVariable($name, $before[$name]) }
+    }
+}

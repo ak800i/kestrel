@@ -58,17 +58,8 @@ if ($TestApp) {
     exit (Install-DeviceApk -Serial $Serial -Path (Join-Path $root 'testapp\build\outputs\apk\debug\testapp-debug.apk'))
 }
 if ($Release) {
-    $signing = Get-DebugSigningEnvironment
-    $before = @{}
-    foreach ($name in $signing.Keys) { $before[$name] = [Environment]::GetEnvironmentVariable($name) }
-    try {
-        foreach ($name in $signing.Keys) { Set-Item -Path "env:$name" -Value $signing[$name] }
-        Invoke-RepositoryGradle @(':app:assembleRelease', 'kestrelAudit')
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    } finally {
-        # A script runs in its caller's process, so the caller's window gets its own values back.
-        foreach ($name in $signing.Keys) { [Environment]::SetEnvironmentVariable($name, $before[$name]) }
-    }
+    Invoke-WithEnvironment (Get-DebugSigningEnvironment) { Invoke-RepositoryGradle @(':app:assembleRelease', 'kestrelAudit') }
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     $apk = Join-Path $root 'app\build\outputs\apk\release\app-release.apk'
 } else {
     Invoke-RepositoryGradle @(':app:assembleDebug', 'kestrelAudit')

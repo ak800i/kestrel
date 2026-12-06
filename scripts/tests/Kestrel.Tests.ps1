@@ -1701,6 +1701,29 @@ Describe 'Get-DebugSigningEnvironment' {
     }
 }
 
+Describe 'Invoke-WithEnvironment' {
+    BeforeAll { . "$PSScriptRoot\..\lib\Kestrel.ps1" }
+
+    It 'sets the variables for its script only, and puts back a value and an unset variable, also after a failure' {
+        $names = 'KESTREL_TEST_SET', 'KESTREL_TEST_UNSET'
+        [Environment]::SetEnvironmentVariable('KESTREL_TEST_SET', 'before')
+        [Environment]::SetEnvironmentVariable('KESTREL_TEST_UNSET', $null)
+        try {
+            $seen = Invoke-WithEnvironment ([ordered]@{ KESTREL_TEST_SET = 'during'; KESTREL_TEST_UNSET = 'set' }) {
+                "$env:KESTREL_TEST_SET $env:KESTREL_TEST_UNSET"
+            }
+            $seen | Should -BeExactly 'during set'
+            $env:KESTREL_TEST_SET | Should -BeExactly 'before'
+            [Environment]::GetEnvironmentVariable('KESTREL_TEST_UNSET') | Should -BeNullOrEmpty
+
+            { Invoke-WithEnvironment ([ordered]@{ KESTREL_TEST_SET = 'failing' }) { throw 'the build failed' } } | Should -Throw 'the build failed'
+            $env:KESTREL_TEST_SET | Should -BeExactly 'before'
+        } finally {
+            foreach ($name in $names) { [Environment]::SetEnvironmentVariable($name, $null) }
+        }
+    }
+}
+
 Describe 'The shared storage paths that the scripts give the device''s shell' {
     # Plan 8D's whole-plan review, M7: a path below /sdcard that a script builds from a variable is one single-quoted word
     # of the device's shell, so that no name with a space or a shell character splits it or changes the command.

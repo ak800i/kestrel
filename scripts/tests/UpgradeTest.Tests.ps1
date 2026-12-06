@@ -37,13 +37,32 @@ Describe 'The upgrade test' {
         (ConvertFrom-Badging 'not badging').Package | Should -BeNullOrEmpty
     }
 
-    It 'accepts only an APK whose one signer is the release key' {
+    It 'accepts only an APK whose one signer is the expected key' {
         $release = @('Signer #1 certificate DN: CN=Kestrel, O=ak800i', "Signer #1 certificate SHA-256 digest: $ReleaseCertificateDigest")
         $debug = @('Signer #1 certificate DN: CN=Android Debug, O=Android, C=US', 'Signer #1 certificate SHA-256 digest: 00ff')
 
-        Test-ReleaseSigner $release | Should -BeTrue
-        Test-ReleaseSigner $debug | Should -BeFalse
-        Test-ReleaseSigner ($release + @('Signer #2 certificate DN: CN=Other', 'Signer #2 certificate SHA-256 digest: 00ff')) | Should -BeFalse
+        Test-SoleSigner $release $ReleaseCertificateDigest | Should -BeTrue
+        Test-SoleSigner $debug $ReleaseCertificateDigest | Should -BeFalse
+        Test-SoleSigner $debug '00ff' | Should -BeTrue
+        Test-SoleSigner ($release + @('Signer #2 certificate DN: CN=Other', 'Signer #2 certificate SHA-256 digest: 00ff')) $ReleaseCertificateDigest | Should -BeFalse
+    }
+
+    It 'reads the SHA-256 digest of keytool''s listing of a certificate' {
+        $digest = (0..31 | ForEach-Object { '{0:X2}' -f ($_ * 7 % 256) }) -join ':'
+        ConvertFrom-KeytoolDigest @('Alias name: androiddebugkey', "`t SHA1: 00:11", "`t SHA256: $digest", 'Signature algorithm name: SHA256withRSA') |
+            Should -BeExactly $digest.Replace(':', '').ToLowerInvariant()
+        ConvertFrom-KeytoolDigest @('Alias name: androiddebugkey', "`t SHA1: 00:11") | Should -BeNullOrEmpty
+    }
+
+    It 'checks an APK against the hash file of its release' {
+        $apk = Join-Path $TestDrive 'kestrel-1.1.0.apk'
+        Set-Content -LiteralPath $apk -Value 'apk' -NoNewline
+        $hash = (Get-FileHash -LiteralPath $apk -Algorithm SHA256).Hash.ToLowerInvariant()
+        Set-Content -LiteralPath "$apk.sha256" -Value "$hash  kestrel-1.1.0.apk"
+        Test-ApkHash -Apk $apk -HashFile "$apk.sha256" | Should -BeTrue
+
+        Set-Content -LiteralPath "$apk.sha256" -Value "$('0' * 64)  kestrel-1.1.0.apk"
+        Test-ApkHash -Apk $apk -HashFile "$apk.sha256" | Should -BeFalse
     }
 
     It 'names every piece of the data that was missing before the update or changed with it' {
@@ -131,7 +150,7 @@ Describe 'The upgrade test' {
             $client = New-Object System.Net.Sockets.TcpClient('127.0.0.1', $port)
             $request = [System.Text.Encoding]::ASCII.GetBytes("GET /v1/models HTTP/1.1`r`nHost: 127.0.0.1`r`nAuthorization: Bearer kestrel-upgrade-test-key`r`n`r`n")
             $client.GetStream().Write($request, 0, $request.Length)
-            Invoke-UpgradeStubClient $listener.AcceptTcpClient() 2000 | Should -BeExactly 'request path=/v1/models authorized=True'
+            (Invoke-UpgradeStubClient $listener.AcceptTcpClient() 2000).Record | Should -BeExactly 'request path=/v1/models authorized=True'
             (New-Object System.IO.StreamReader($client.GetStream())).ReadToEnd() | Should -Match '(?s)^HTTP/1\.1 200 OK\r\n.*"id":"kestrel-upgrade-model"'
             $client.Close()
 
@@ -139,13 +158,13 @@ Describe 'The upgrade test' {
             $partial = [System.Text.Encoding]::ASCII.GetBytes("GET /v1/models HTTP/1.1`r`nAuthorization: Bearer kestrel-upgrade-test-key`r`n")
             $silent.GetStream().Write($partial, 0, $partial.Length)
             $watch = [System.Diagnostics.Stopwatch]::StartNew()
-            Invoke-UpgradeStubClient $listener.AcceptTcpClient() 300 | Should -BeExactly 'request incomplete'
+            (Invoke-UpgradeStubClient $listener.AcceptTcpClient() 300).Record | Should -BeExactly 'request incomplete'
             $watch.ElapsedMilliseconds | Should -BeLessThan 5000
             $silent.Close()
 
             $closed = New-Object System.Net.Sockets.TcpClient('127.0.0.1', $port)
             $closed.Close()
-            Invoke-UpgradeStubClient $listener.AcceptTcpClient() 2000 | Should -BeExactly 'request incomplete'
+            (Invoke-UpgradeStubClient $listener.AcceptTcpClient() 2000).Record | Should -BeExactly 'request incomplete'
         } finally {
             $listener.Stop()
         }
@@ -163,16 +182,231 @@ Describe 'The upgrade test' {
 
     It 'counts every connection and the requests with the key, and names what the counts show wrong about the update' {
         $record = Measure-UpgradeStubRequest @('stub: listening', 'request path=/v1/models authorized=True', 'request path=/v1/models authorized=False',
-            'request incomplete', 'request path=/api/tags authorized=True')
-        $record.Total | Should -Be 4
+            'request incomplete', 'request path=/api/tags authorized=True',
+            'request path=/v1/chat/completions authorized=True kind=agent reply=finish routes=True alias=False fact=True')
+        $record.Total | Should -Be 5
         $record.Authorized | Should -Be 1
+        $record.Chats | Should -Be 1
+        $chat = $record.Records[4]
+        $chat.Kind | Should -BeExactly 'agent'
+        $chat.Reply | Should -BeExactly 'finish'
+        $chat.Routes | Should -BeTrue
+        $chat.Alias | Should -BeFalse
+        $chat.Fact | Should -BeTrue
 
         $before = [pscustomobject]@{ Total = 2; Authorized = 1 }
-        @(Get-UpgradeRequestChange -Before $before -Read $before -Refresh ([pscustomobject]@{ Total = 3; Authorized = 2 })).Count | Should -Be 0
-        @(Get-UpgradeRequestChange -Before $before -Read $before -Refresh ([pscustomobject]@{ Total = 3; Authorized = 1 })) |
+        $base = [pscustomobject]@{ Total = 6; Authorized = 1 }
+        @(Get-UpgradeRequestChange -Before $before -Read $before -RefreshBase $base -Refresh ([pscustomobject]@{ Total = 7; Authorized = 2 })).Count | Should -Be 0
+        @(Get-UpgradeRequestChange -Before $before -Read $before -RefreshBase $base -Refresh ([pscustomobject]@{ Total = 7; Authorized = 1 })) |
             Should -Be @('key: the refresh after the update did not carry the profile''s key')
         $read = [pscustomobject]@{ Total = 3; Authorized = 2 }
-        @(Get-UpgradeRequestChange -Before $before -Read $read -Refresh ([pscustomobject]@{ Total = 4; Authorized = 3 })) |
+        @(Get-UpgradeRequestChange -Before $before -Read $read -RefreshBase $read -Refresh ([pscustomobject]@{ Total = 4; Authorized = 3 })) |
             Should -Be @('network log: the new release reached the stub before its log was read (connections: 1), so the entry may be its own')
+    }
+}
+
+Describe 'The memory of the update from 1.1.x' {
+    BeforeAll {
+        $dot = [char]0x00B7
+        $mark = [char]0x02C6
+        # A chat request as Kestrel's Chat Completions adapter sends it, read back as ConvertFrom-Json gives it to the stub.
+        function New-ChatRequest([string[]]$Texts, [string[]]$Tools = @('open_app', 'tap', 'finish'), [bool]$Stream = $true) {
+            $request = [ordered]@{
+                model = 'kestrel-upgrade-model'
+                messages = @($Texts | ForEach-Object { [ordered]@{ role = 'user'; content = $_ } })
+                tools = @($Tools | ForEach-Object { [ordered]@{ type = 'function'; function = [ordered]@{ name = $_ } } })
+                stream = $Stream
+            }
+            ConvertTo-Json -InputObject $request -Depth 8 | ConvertFrom-Json
+        }
+        $list = "Step 1: open_app`nObservation 2 $dot App: Kestrel fixtures (dev.kestrel.testapp) $dot Screen: ""Kestrel${mark}fixtures"" $dot Keyboard: hidden`n" +
+            "[1] text ""Kestrel${mark}fixtures"" @top`n[2] button ""Views"" @main`n[3] button ""Test${mark}Shop"" @main"
+        $views = "Step 2: tap`nObservation 3 $dot App: Kestrel fixtures (dev.kestrel.testapp) $dot Keyboard: hidden`n" +
+            "[1] text ""Views${mark}fixture"" @top`n[2]* checkbox ""Remember${mark}me"" unchecked @main"
+        $launcher = "Observation 1 $dot App: Pixel Launcher (com.google.android.apps.nexuslauncher) $dot Keyboard: hidden`n[1] ""Views"" @main"
+    }
+
+    It 'opens the fixture app, taps its Views button by its number, and finishes on the Views page with the route notes' {
+        $start = Get-UpgradeModelReply (New-ChatRequest @('Show the Views page of Kestrel fixtures')) 0
+        $start.Kind | Should -BeExactly 'agent'
+        $start.Tool | Should -BeExactly 'open_app'
+        $start.Arguments.name | Should -BeExactly 'Kestrel fixtures'
+        (Get-UpgradeModelReply (New-ChatRequest @('Show the Views page', $launcher)) 0).Tool | Should -BeExactly 'open_app'
+
+        $tap = Get-UpgradeModelReply (New-ChatRequest @('Show the Views page', $launcher, $list)) 0
+        $tap.Tool | Should -BeExactly 'tap'
+        $tap.Arguments.target | Should -Be 2
+        $tap.Arguments.category | Should -BeExactly 'reading'
+
+        $first = Get-UpgradeModelReply (New-ChatRequest @('Show the Views page', $launcher, $list, $views)) 0
+        $first.Tool | Should -BeExactly 'finish'
+        $first.Arguments.evidence[0].target | Should -Be 1
+        $first.Arguments.signature | Should -BeExactly 'fixtures.show.views'
+        @($first.Arguments.notes | ForEach-Object { $_.note }) | Should -Be @("open ""Kestrel fixtures"" $([char]0x2192) tap ""Views""", 'tap "Views"')
+        @($first.Arguments.notes | ForEach-Object { $_.app } | Select-Object -Unique) | Should -Be @('Kestrel fixtures')
+        $second = Get-UpgradeModelReply (New-ChatRequest @('Show the Views page', $launcher, $list.Replace('"Views"', '"VIEWS"'), $views)) 1
+        @($second.Arguments.notes | ForEach-Object { $_.note }) | Should -Be @("open ""Kestrel fixtures"" $([char]0x2192) tap ""VIEWS""")
+
+        (Get-UpgradeModelReply (New-ChatRequest @('Show the Views page', "Observation 4 $dot App: Kestrel fixtures (dev.kestrel.testapp)`n[1] ""Other"" @main")) 0).Tool | Should -BeExactly 'fail'
+    }
+
+    It 'gives the routine without slots for make_routine, and a text to a request without tools' {
+        $routine = Get-UpgradeModelReply (New-ChatRequest @('The recorded steps') @('make_routine')) 1
+        $routine.Kind | Should -BeExactly 'routine'
+        @($routine.Arguments.slots).Count | Should -Be 0
+        @($routine.Arguments.phrasings).Count | Should -BeGreaterOrEqual 3
+        foreach ($phrasing in $routine.Arguments.phrasings) { $phrasing | Should -Match 'kestrel fixtures' }
+        (Get-UpgradeModelReply (New-ChatRequest @('A title') @()) 0).Kind | Should -BeExactly 'other'
+    }
+
+    It 'answers a chat request as a stream or as JSON, with its tool call, and counts its finish' {
+        $head = @('POST /v1/chat/completions HTTP/1.1', 'Authorization: Bearer kestrel-upgrade-test-key')
+        $body = ConvertTo-Json -InputObject (New-ChatRequest @('Show the Views page', $launcher, $list, $views)) -Depth 8 -Compress
+        $answer = Get-UpgradeStubAnswer -Head $head -Body $body -Finished 0 -Number 7
+        $answer.ContentType | Should -BeExactly 'text/event-stream'
+        $answer.Finished | Should -Be 1
+        $answer.Record | Should -BeExactly 'request path=/v1/chat/completions authorized=True kind=agent reply=finish routes=False alias=False fact=False'
+        $chunks = @($answer.Body -split "`n`n" | Where-Object { $_ -like 'data: {*' } | ForEach-Object { $_.Substring(6) | ConvertFrom-Json })
+        $chunks.Count | Should -Be 2
+        $call = $chunks[0].choices[0].delta.tool_calls[0]
+        $call.id | Should -BeExactly 'call_7'
+        $call.function.name | Should -BeExactly 'finish'
+        ($call.function.arguments | ConvertFrom-Json).evidence[0].target | Should -Be 1
+        $chunks[1].choices[0].finish_reason | Should -BeExactly 'tool_calls'
+        $answer.Body | Should -Match 'data: \[DONE\]\n\n$'
+
+        $plain = Get-UpgradeStubAnswer -Head $head -Body (ConvertTo-Json -InputObject (New-ChatRequest @('Show the Views page') -Stream $false) -Depth 8) -Finished 1 -Number 8
+        $plain.ContentType | Should -BeExactly 'application/json'
+        $plain.Finished | Should -Be 1
+        ($plain.Body | ConvertFrom-Json).choices[0].message.tool_calls[0].function.name | Should -BeExactly 'open_app'
+        (Get-UpgradeStubAnswer -Head $head -Body 'not json').Status | Should -BeExactly '400 Bad Request'
+    }
+
+    It 'reads a request''s whole body by its length or its chunks, as UTF-8, and nothing from a cut one' {
+        $text = "{""a"":""m$([char]0x2192)n""}"
+        $bytes = [System.Text.Encoding]::UTF8.GetBytes($text)
+        $head = [System.Text.Encoding]::ASCII.GetBytes("POST /v1/chat/completions HTTP/1.1`r`nContent-Length: $($bytes.Length)`r`n`r`n")
+        $read = Read-UpgradeHttpRequest (New-Object System.IO.MemoryStream (, [byte[]]($head + $bytes)))
+        $read.Complete | Should -BeTrue
+        $read.Head[0] | Should -BeExactly 'POST /v1/chat/completions HTTP/1.1'
+        $read.Body | Should -BeExactly $text
+
+        $chunked = [System.Text.Encoding]::ASCII.GetBytes("POST /x HTTP/1.1`r`nTransfer-Encoding: chunked`r`n`r`n") +
+            [System.Text.Encoding]::ASCII.GetBytes("3`r`n") + $bytes[0..2] + [System.Text.Encoding]::ASCII.GetBytes("`r`n$('{0:x}' -f ($bytes.Length - 3))`r`n") +
+            $bytes[3..($bytes.Length - 1)] + [System.Text.Encoding]::ASCII.GetBytes("`r`n0`r`n`r`n")
+        (Read-UpgradeHttpRequest (New-Object System.IO.MemoryStream (, [byte[]]$chunked))).Body | Should -BeExactly $text
+
+        $cut = $head + $bytes[0..3]
+        (Read-UpgradeHttpRequest (New-Object System.IO.MemoryStream (, [byte[]]$cut))).Complete | Should -BeFalse
+    }
+
+    It 'finds the route line, the alias''s value and the whole fact in a request''s text' {
+        $lines = Get-UpgradeFactLines
+        $whole = "The owner's instructions:`n  ## Routes`n  - open ""Kestrel fixtures"" $([char]0x2192) tap ""Views"" (version 1.0, en-US)`n" +
+            "Facts: - ""mom"" = ""contact Upgrade Mom""`n - ""upgrade note"" = ""$($lines[0])\n$($lines[1])"""
+        $marks = Get-UpgradeGuidanceMarks $whole
+        $marks.Routes | Should -BeTrue
+        $marks.Alias | Should -BeTrue
+        $marks.Fact | Should -BeTrue
+        $cut = Get-UpgradeGuidanceMarks ($whole.Substring(0, $whole.IndexOf('upgradefactend')).Replace('Upgrade Mom', 'Mama').Replace('tap "Views"', 'tap "Other"'))
+        $cut.Routes | Should -BeFalse
+        $cut.Alias | Should -BeFalse
+        $cut.Fact | Should -BeFalse
+    }
+
+    It 'makes a fact of two lines, longer than 1,000 characters, with an =, that adb can type line by line' {
+        $lines = @(Get-UpgradeFactLines)
+        $lines.Count | Should -Be 2
+        ($lines -join "`n").Length | Should -BeGreaterThan 1000
+        ($lines -join "`n") | Should -Match ' = '
+        foreach ($line in $lines) { ConvertTo-DeviceInputText $line | Should -Match '^''[^ ]+''$' }
+    }
+
+    It 'gives adb''s input text a quoted text with each space as %s, and refuses what it cannot type' {
+        ConvertTo-DeviceInputText 'Show the "Views" page = 2' | Should -BeExactly '''Show%sthe%s"Views"%spage%s=%s2'''
+        foreach ($text in "it's", '50%', "two`nlines", "m$([char]0x2192)n") { { ConvertTo-DeviceInputText $text } | Should -Throw '*cannot type*' }
+    }
+
+    It 'has the memory of 1.1.x to make for 1.2.0 and later only' {
+        Test-UpgradeMemoryScenario -From '1.1.0' -To '1.2.0' | Should -BeTrue
+        Test-UpgradeMemoryScenario -From '1.1.3' -To '1.3.0' | Should -BeTrue
+        Test-UpgradeMemoryScenario -From '1.0.0' -To '1.1.0' | Should -BeFalse
+        Test-UpgradeMemoryScenario -From '1.1.0' -To '1.1.1' | Should -BeFalse
+        Test-UpgradeMemoryScenario -From '1.2.0' -To '1.2.1' | Should -BeFalse
+        Test-UpgradeMemoryScenario -From '1.1.0-rc.1' -To '1.2.0' | Should -BeFalse
+    }
+
+    It 'reads the old Memory page''s fact, alias, active and waiting route notes and routine from its scrolled screens' {
+        $fact = [System.Security.SecurityElement]::Escape(((Get-UpgradeFactLines) -join "`n")).Replace("`n", '&#10;')
+        $note = {
+            param($Path, $About)
+            '<node class="android.view.View" text="" bounds="[0,0][9,9]"><node text="' + $About + '" class="android.widget.TextView" bounds="[0,0][9,9]" />' +
+                '<node class="android.widget.EditText" text="' + [System.Security.SecurityElement]::Escape($Path) + '" bounds="[0,0][9,9]" /></node>'
+        }
+        $top = '<hierarchy><node text="upgrade note" bounds="[0,0][9,9]" />' +
+            "<node class=""android.widget.EditText"" text=""$fact"" bounds=""[0,0][9,9]"" />" +
+            '<node text="mom" bounds="[0,0][9,9]" /><node text="Alias" bounds="[0,0][9,9]" /></hierarchy>'
+        $bottom = '<hierarchy>' + (& $note (Get-UpgradeRoute 'VIEWS') 'version 1.0') +
+            (& $note (Get-UpgradeRoute 'VIEWS' -Waiting) "version 1.0 $([char]0x00B7) new: not used until a second task finds the same route") +
+            '<node class="android.widget.EditText" text="Upgrade views" bounds="[0,0][9,9]" /></hierarchy>'
+
+        $memory = Get-UpgradeOldMemory @($top, $bottom)
+        foreach ($name in 'Fact', 'Alias', 'ActiveRoute', 'WaitingRoute', 'Routine') { $memory.$name | Should -BeTrue -Because $name }
+        @(Get-UpgradeOldMemoryChange $memory).Count | Should -Be 0
+
+        $oneTask = Get-UpgradeOldMemory @($top, $bottom.Replace('<node text="version 1.0" class', "<node text=""version 1.0 $([char]0x00B7) new: not used until a second task finds the same route"" class"))
+        $oneTask.ActiveRoute | Should -BeFalse
+        @(Get-UpgradeOldMemoryChange $oneTask) | Should -Be @('memory: the old release''s Memory page does not show the activeroute that the test made')
+        (Get-UpgradeOldMemory @($top.Replace('&#10;', ' '), $bottom)).Fact | Should -BeFalse
+        (Get-UpgradeOldMemory @($top.Replace('<node text="Alias" bounds="[0,0][9,9]" />', ''), $bottom)).Alias | Should -BeFalse
+    }
+
+    It 'counts the conversion''s sentence on the activity log and finds a part that did not move' {
+        $sentence = [System.Security.SecurityElement]::Escape((Get-UpgradeConversionSentence))
+        $log = "<hierarchy><node text=""$sentence"" bounds=""[0,0][9,9]"" /><node text=""Kestrel started."" bounds=""[0,0][9,9]"" /></hierarchy>"
+        $read = Get-UpgradeConversionLog $log
+        $read.Sentences | Should -Be 1
+        $read.Failed | Should -BeFalse
+        $failed = Get-UpgradeConversionLog $log.Replace('Kestrel started.', 'Kestrel could not read the routines saved before 1.2.0. It keeps them and tries again at its next start.')
+        $failed.Failed | Should -BeTrue
+        (Get-UpgradeConversionLog $log.Replace('1 routine.', '0 routines.')).Sentences | Should -Be 0
+    }
+
+    It 'reads the Customizations screen''s converted items and the folder line with no folder' {
+        $folder = '<node text="Kestrel has no folder yet." bounds="[0,0][9,9]" />'
+        $memory = "<hierarchy>$folder<node text=""Saved before 1.2.0"" bounds=""[0,0][9,9]"" /><node text=""$([char]::ConvertFromUtf32(0x1F512)) Kept only in Kestrel&apos;s encrypted store."" bounds=""[0,0][9,9]"" /></hierarchy>"
+        $instructions = "<hierarchy>$folder<node text=""instructions/apps/dev.kestrel.testapp.instructions.md"" bounds=""[0,0][9,9]"" /></hierarchy>"
+        $skills = "<hierarchy>$folder<node text=""upgrade-views"" bounds=""[0,0][9,9]"" /></hierarchy>"
+
+        $read = Get-UpgradeCustomizations -Memory @($memory) -Instructions @($instructions) -Skills @($skills)
+        foreach ($name in 'Facts', 'AppInstructions', 'Routine', 'NoFolder') { $read.$name | Should -BeTrue -Because $name }
+        (Get-UpgradeCustomizations -Memory @($memory.Replace($folder, '<node text="Kestrel&apos;s folder is ready." bounds="[0,0][9,9]" />')) -Instructions @($instructions) -Skills @($skills)).NoFolder | Should -BeFalse
+        (Get-UpgradeCustomizations -Memory @($memory.Replace('Kept only', 'Kept')) -Instructions @($instructions) -Skills @($skills)).Facts | Should -BeFalse
+        (Get-UpgradeCustomizations -Memory @($memory) -Instructions @($instructions) -Skills @($skills.Replace('upgrade-views', 'other'))).Routine | Should -BeFalse
+    }
+
+    It 'names everything that the new release shows wrong of the converted memory' {
+        $log = [pscustomobject]@{ Sentences = 1; Failed = $false }
+        $screen = [pscustomobject]@{ Facts = $true; AppInstructions = $true; Routine = $true; NoFolder = $true }
+        $guidance = [pscustomobject]@{ Routes = $true; Alias = $true; Fact = $true }
+        $kept = [pscustomobject]@{ Conversion = $log; Restarted = $log; Customizations = $screen; Guidance = $guidance; Replayed = $true; ReplayRequests = 0 }
+        @(Get-UpgradeNewMemoryChange $kept).Count | Should -Be 0
+
+        $twice = [pscustomobject]@{ Sentences = 2; Failed = $false }
+        $lost = [pscustomobject]@{ Conversion = $log; Restarted = $twice; Customizations = $screen; Guidance = [pscustomobject]@{ Routes = $false; Alias = $true; Fact = $true }; Replayed = $false; ReplayRequests = 3 }
+        @(Get-UpgradeNewMemoryChange $lost) | Should -Be @(
+            'conversion: after a second start the activity log holds 2 entries of the conversion, not 1'
+            'guidance: the first request of the task that names the fixture app holds no line of its routes'
+            'routine: its phrasing did not replay it to the Views page'
+            'routine: its replay sent 3 requests to the model')
+        $silent = [pscustomobject]@{ Conversion = $log; Restarted = $log; Customizations = $screen; Guidance = $null; Replayed = $true; ReplayRequests = 0 }
+        @(Get-UpgradeNewMemoryChange $silent) | Should -Be @('guidance: the task that names the fixture app, the alias and the fact sent no request')
+    }
+
+    It 'finds the last field of a label, below cards whose fields have the same label' {
+        $field = { param($Text, $Top) "<node class=""android.widget.EditText"" text=""$Text"" focused=""false"" bounds=""[0,$Top][100,$($Top + 100)]""><node text=""What it means"" bounds=""[0,$Top][9,$($Top + 9)]"" /></node>" }
+        $page = '<hierarchy>' + (& $field 'contact Upgrade Mom' 100) + (& $field '' 400) + '</hierarchy>'
+        (Find-UpgradeField $page 'What it means').Y | Should -Be 150
+        (Find-UpgradeField $page 'What it means' -Last).Y | Should -Be 450
     }
 }

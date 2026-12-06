@@ -1,4 +1,4 @@
-# The upgrade test of a release (docs\release-checklist.md, step 14; plan R2). It makes the disposable AVD
+# The upgrade test of a release (docs\release-checklist.md, step 14; plans R2 and R3). It makes the disposable AVD
 # kestrel-release-test from kestrel-api37's system image, installs the previous release's APK (-From), makes data in it
 # through Kestrel's own screens, installs the new release's APK (-To) over it, and checks that the data is still there:
 # test mode, switched from its default; a vLLM profile with a key, saved with its switch "Make default" on, and its two
@@ -6,20 +6,34 @@
 # and the network log's entry of that check. The stub records every connection, so the entry after the update is the
 # old release's only when the new release has not reached the stub before its log is read. After the update the profile
 # refreshes its models, and the stub must see the key again, which shows that the credential and its Keystore key
-# survived the update. Both APKs must carry Kestrel's release key alone: such an APK never goes onto kestrel-api37, whose
-# debug build holds the owner's data. Every wait has a limit and ends as soon as its condition holds. At the end, whatever
-# happened, the script stops the stub, the emulator and every process that the emulator started, and deletes the AVD.
+# survived the update.
+# From 1.1.x to 1.2.0 and later, the test also makes 1.1.0's memory (design spec 18.8, plan R3), which the new release's
+# first start converts into its store of customizations, across its database's migrations to version 6: on the Memory
+# page, a fact of more than 1,000 characters with a line break and an '=' and an alias; and with the agent, which the
+# stub drives as a scripted model in the fixture app (-FixtureApp, the worktree's :testapp), two verified runs of one
+# task that propose an active route note and a waiting one, and the routine of the offer after the second run. After the
+# update it checks, with no folder chosen: the activity log's one sentence of the conversion, also after a second start;
+# the Customizations screen's private facts, the fixture app's instructions, the routine's skill and no folder; that a
+# task that names the app, the alias and the fact sends them in its first request; and that the routine's phrasing
+# replays it without a request. An old release of another version is refused: its memory is another test's.
+# Both APKs must carry Kestrel's release key alone (-Signer Release, the default), so such an APK never goes onto
+# kestrel-api37, whose debug build holds the owner's data; a rehearsal before the release candidate exists gives two
+# APKs that carry this computer's debug key alone (-Signer Debug; scripts\upgrade-rehearsal.ps1 makes them). Every wait
+# has a limit and ends as soon as its condition holds. At the end, whatever happened, the script stops the stub, the
+# emulator and every process that the emulator started, and deletes the AVD.
 # The emulator starts outside the process tree of the shell that runs the script (Start-EmulatorProcess in
 # scripts\lib\Kestrel.ps1), as every emulator does, so when that shell is stopped before this cleanup, the emulator of
 # kestrel-release-test keeps running: close it with 'adb -s emulator-5580 emu kill' and delete the AVD by hand. It
 # ends with 'upgrade: pass' and exit code 0, or with an error for each thing that failed, also in that cleanup, and exit
 # code 1. It prints versions, kinds and counts only; when it stops, it writes the last screen description that it read,
 # the disposable AVD's, to eval-results\upgrade-test-screen.xml and prints that path.
-# Example: scripts\upgrade-test.ps1 -From release-check\kestrel-1.0.0.apk -To release-check\kestrel-1.1.0-rc.1.apk
+# Example: scripts\upgrade-test.ps1 -From release-check\kestrel-1.1.0.apk -To release-check\kestrel-1.2.0-rc.1.apk -FixtureApp testapp\build\outputs\apk\debug\testapp-debug.apk
 #Requires -Version 7.3
 param(
     [Parameter(Mandatory = $true, Position = 0)][string]$From,
     [Parameter(Mandatory = $true, Position = 1)][string]$To,
+    [Parameter(Mandatory = $true)][string]$FixtureApp,
+    [ValidateSet('Release', 'Debug')][string]$Signer = 'Release',
     [Nullable[int]]$WatchIntervalMinutes,
     [switch]$ProofInterval
 )
@@ -39,26 +53,34 @@ $lastScreen = $null
 Remove-Item -LiteralPath $LastScreenFile -Force -ErrorAction SilentlyContinue
 $adb = Get-Adb
 $serial = Get-UpgradeTestSerial
-$buildTools = Join-Path $env:ANDROID_HOME 'build-tools\36.0.0'
 $avdManager = Join-Path $env:ANDROID_HOME 'cmdline-tools\latest\bin\avdmanager.bat'
 $avdHome = Get-AvdHome
 
-# The two APKs as full paths, resolved once in PowerShell's location, so that every program and message names the same
-# files.
-$fromApk, $toApk = foreach ($apk in $From, $To) {
+# The three APKs as full paths, resolved once in PowerShell's location, so that every program and message names the
+# same files.
+$fromApk, $toApk, $fixtureApk = foreach ($apk in $From, $To, $FixtureApp) {
     if (-not (Test-Path -LiteralPath $apk -PathType Leaf)) { throw "There is no APK at $apk (in $((Get-Location -PSProvider FileSystem).ProviderPath))." }
     (Resolve-Path -LiteralPath $apk).ProviderPath
 }
+$signerDigest = Get-UpgradeSignerDigest $Signer
+$signerName = if ($Signer -eq 'Release') { "Kestrel's release key" } else { "this computer's debug key" }
 $versions = foreach ($apk in $fromApk, $toApk) {
-    $badging = ConvertFrom-Badging "$(& (Join-Path $buildTools 'aapt2.exe') dump badging $apk | Select-Object -First 1)"
+    $badging = ConvertFrom-Badging "$(& (Get-UpgradeBuildTool 'aapt2.exe') dump badging $apk | Select-Object -First 1)"
     if ($badging.Package -ne 'dev.kestrel') { throw "$apk is not Kestrel's APK." }
-    $certificates = @(& (Join-Path $buildTools 'apksigner.bat') verify --print-certs $apk)
-    if ($LASTEXITCODE -ne 0 -or -not (Test-ReleaseSigner $certificates)) { throw "$apk is not signed with Kestrel's release key alone." }
+    $certificates = @(& (Get-UpgradeBuildTool 'apksigner.bat') verify --print-certs $apk)
+    if ($LASTEXITCODE -ne 0 -or -not (Test-SoleSigner $certificates $signerDigest)) { throw "$apk is not signed with $signerName alone." }
     $badging
+}
+if ((ConvertFrom-Badging "$(& (Get-UpgradeBuildTool 'aapt2.exe') dump badging $fixtureApk | Select-Object -First 1)").Package -ne $UpgradeTestFixturePackage) {
+    throw "$fixtureApk is not the fixture app $UpgradeTestFixturePackage."
 }
 "from: $($versions[0].VersionName) ($($versions[0].VersionCode))"
 "to: $($versions[1].VersionName) ($($versions[1].VersionCode))"
+"signer: $Signer"
 if ($versions[1].VersionCode -le $versions[0].VersionCode) { throw 'The new APK must have a higher version code than the old one.' }
+if (-not (Test-UpgradeMemoryScenario -From $versions[0].VersionName -To $versions[1].VersionName)) {
+    throw "The test makes the memory of 1.1.x, which 1.2.0 and later convert; it has no memory to make in $($versions[0].VersionName) for $($versions[1].VersionName)."
+}
 $existing = @(Get-UpgradeTestAvdLeft $avdHome)
 if ($existing) { throw "The AVD $UpgradeTestAvd exists already ($($existing -join ', ')). The test makes its own and deletes it: delete that one with avdmanager delete avd --name $UpgradeTestAvd." }
 $devices = Invoke-TimedProcess -FilePath $adb -ArgumentList 'devices' -TimeoutSeconds 30
@@ -150,24 +172,29 @@ function Wait-AddPage([string]$Page, [int]$Seconds = 20) {
     if ((Get-UpgradeAddPage $dump) -ne $Page) { throw "$(Get-UpgradeAddPageName $Page) did not show within $Seconds s." }
 }
 
-# Types $Value into the editable field that $Label names (Find-UpgradeField), in place of what it held: it taps the field
-# once it holds still, waits until it has the focus, deletes the text that it held and types $Value. Then it waits until
-# the field holds exactly $Value, unless $Secret: a key's field shows dots in place of its text, so the stub's record of
-# the profile's check shows whether the key reached it.
-function Set-Field([string]$Label, [string]$Value, [switch]$Secret) {
-    $place = Wait-StablePlace { param($screen) Find-UpgradeField $screen $Label } 15
+# Types $Value into the editable field that $Label names (Find-UpgradeField; the last one of that label with $Last), in
+# place of what it held: it taps the field once it holds still, waits until it has the focus, deletes the text that it
+# held and types $Value, each line break as the Enter key. Then it waits until the field holds exactly $Value, unless
+# $Secret: a key's field shows dots in place of its text, so the stub's record of the profile's check shows whether the
+# key reached it.
+function Set-Field([string]$Label, [string]$Value, [switch]$Secret, [switch]$Last) {
+    $place = Wait-StablePlace { param($screen) Find-UpgradeField $screen $Label -Last:$Last } 15
     if (-not $place) { throw "There is no field '$Label' on the screen." }
     Invoke-Device @('shell', 'input', 'tap', "$($place.X)", "$($place.Y)") | Out-Null
-    $field = Wait-Value { Find-UpgradeField (Read-Screen) $Label } { param($now) $now -and $now.Focused } 10
+    $field = Wait-Value { Find-UpgradeField (Read-Screen) $Label -Last:$Last } { param($now) $now -and $now.Focused } 10
     if (-not ($field -and $field.Focused)) { throw "The field '$Label' did not take the focus." }
     Invoke-Device @('shell', 'input', 'keyevent', 'KEYCODE_MOVE_END') | Out-Null
     if ($field.Text.Length -gt 0) {
         Invoke-Device (@('shell', 'input', 'keyevent') + @(1..$field.Text.Length | ForEach-Object { 'KEYCODE_DEL' })) | Out-Null
     }
-    Invoke-Device @('shell', 'input', 'text', $Value) | Out-Null
+    $lines = @($Value -split "`n")
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        if ($i -gt 0) { Invoke-Device @('shell', 'input', 'keyevent', 'KEYCODE_ENTER') | Out-Null }
+        if ($lines[$i]) { Invoke-Device @('shell', 'input', 'text', (ConvertTo-DeviceInputText $lines[$i])) -Seconds 120 | Out-Null }
+    }
     if ($Secret) { return }
-    $held = Wait-Value { Find-UpgradeField (Read-Screen) $Label } { param($now) $now -and $now.Text -ceq $Value } 10
-    if (-not ($held -and $held.Text -ceq $Value)) { throw "The field '$Label' does not hold '$Value'." }
+    $held = Wait-Value { Find-UpgradeField (Read-Screen) $Label -Last:$Last } { param($now) $now -and $now.Text -ceq $Value } 10
+    if (-not ($held -and $held.Text -ceq $Value)) { throw "The field '$Label' does not hold what the test typed." }
 }
 
 # Opens Kestrel's page $Page with an intent to MainActivity, which is singleTop in v1.0.0 and 1.1.0: it starts Kestrel,
@@ -225,8 +252,18 @@ function Start-ModelStub {
         $listener.Start()
         'stub: listening'
         try {
+            # The number of finish calls that the stub gave, which decides its route notes, and the requests' numbers.
+            $finished = 0
+            $number = 0
             while ($true) {
-                if ($listener.Pending()) { Invoke-UpgradeStubClient $listener.AcceptTcpClient() } else { Start-Sleep -Milliseconds 100 }
+                if ($listener.Pending()) {
+                    $number++
+                    $answer = Invoke-UpgradeStubClient $listener.AcceptTcpClient() -Finished $finished -Number $number
+                    $finished = $answer.Finished
+                    $answer.Record
+                } else {
+                    Start-Sleep -Milliseconds 100
+                }
             }
         } finally {
             $listener.Stop()
@@ -254,6 +291,233 @@ function Get-BootState($Emulator) {
 function Get-KestrelCrashCount {
     $log = @((Invoke-Device @('logcat', '-d') -Seconds 60) -split '\r?\n')
     @($log | Select-String 'FATAL EXCEPTION' -Context 0,1 | Where-Object { "$($_.Context.PostContext)" -match 'Process: dev\.kestrel,' }).Count
+}
+
+# The screen's description once two readings in a row are the same, so that a page that still scrolls or loads is not
+# read half-way; the last reading after $Seconds.
+function Read-StableScreen([int]$Seconds = 10) {
+    $deadline = (Get-Date).AddSeconds($Seconds)
+    $last = Read-Screen
+    while ((Get-Date) -lt $deadline) {
+        Start-Sleep -Milliseconds 500
+        $now = Read-Screen
+        if ($now -ceq $last) { return $now }
+        $last = $now
+    }
+    $last
+}
+
+# The descriptions of the page in front from its top to its end: the screen, then the screen after each swipe up, until a
+# swipe changes nothing or after $Swipes swipes.
+function Read-ScrolledPage([int]$Swipes = 15) {
+    $dumps = [System.Collections.Generic.List[string]]::new()
+    $dumps.Add((Read-StableScreen))
+    for ($i = 0; $i -lt $Swipes; $i++) {
+        Invoke-Device @('shell', 'input', 'swipe', '540', '1800', '540', '900', '300') | Out-Null
+        $dump = Read-StableScreen
+        if ($dump -ceq $dumps[$dumps.Count - 1]) { break }
+        $dumps.Add($dump)
+    }
+    , $dumps.ToArray()
+}
+
+# Turns Kestrel's accessibility service on, the only one of the disposable AVD, which the agent needs to read and act on
+# the fixture app, and waits until Android has bound it.
+function Enable-AgentService {
+    Invoke-Device @('shell', 'settings', 'put', 'secure', 'enabled_accessibility_services', $KestrelAccessibilityService) | Out-Null
+    Invoke-Device @('shell', 'settings', 'put', 'secure', 'accessibility_enabled', '1') | Out-Null
+    $bound = Wait-Value { Test-ServiceRecordBound @("$(Invoke-Device @('shell', 'dumpsys', 'activity', 'services', $KestrelAccessibilityService) -Seconds 30 -AllowFailure)" -split '\r?\n') } { param($now) $now } 60
+    if (-not $bound) { throw "Android did not bind Kestrel's accessibility service within 60 s." }
+}
+
+# Saves the alias and the fact on the old release's Memory page (1.1.0's MemoryPage: the fields 'Name' and 'What it
+# means', the box of an alias and Add, below one card per saved fact, whose own field has the label 'What it means').
+function Add-OldMemory {
+    Open-Page 'MEMORY'
+    $add = {
+        param([string]$Key, [string]$Value, [bool]$Alias)
+        Set-Field 'Name' $Key -Last
+        Set-Field 'What it means' $Value -Last
+        if ($Alias) {
+            Invoke-Tap 'It names a contact, a chat, a place or an app'
+            $box = Read-ScreenUntil { param($screen) (Get-UiSwitchState $screen 'It names a contact, a chat, a place or an app') -eq 'on' } 10
+            if ((Get-UiSwitchState $box 'It names a contact, a chat, a place or an app') -ne 'on') { throw "The box of an alias did not turn on." }
+        }
+        Invoke-Tap 'Add'
+        $saved = Read-ScreenUntil { param($screen) [bool](Get-UiNodeCentre -Dump $screen -Text $Key) } 15
+        if (-not (Get-UiNodeCentre -Dump $saved -Text $Key)) { throw "The Memory page does not show the entry '$Key' after Add." }
+    }
+    & $add $UpgradeTestAliasKey $UpgradeTestAliasValue $true
+    & $add $UpgradeTestFactKey ((Get-UpgradeFactLines) -join "`n") $false
+}
+
+# The number of the stub's records that answered with $Tool so far.
+function Get-StubReplies($Stub, [string]$Tool) { @((Get-StubRecord $Stub).Records | Where-Object { $_.Reply -eq $Tool }).Count }
+
+# Whether the goal service of Kestrel's conversations runs, which keeps a goal working while Kestrel's screen is not in
+# front (GoalService, plan 7E of sub-project 7).
+function Test-GoalServiceRuns {
+    Test-ServiceRecordBound @("$(Invoke-Device @('shell', 'dumpsys', 'activity', 'services', 'dev.kestrel/dev.kestrel.app.goal.GoalService') -Seconds 30 -AllowFailure)" -split '\r?\n')
+}
+
+# Types $Task on the conversation screen of a new conversation, with the fixture app stopped, so that open_app shows its
+# list, and sends it.
+function Send-Task([string]$Task) {
+    Invoke-Device @('shell', 'am', 'force-stop', $UpgradeTestFixturePackage) | Out-Null
+    Invoke-Device @('shell', 'am', 'start', '-W', '-n', 'dev.kestrel/dev.kestrel.app.conversation.screen.ConversationActivity') | Out-Null
+    Invoke-Tap 'New conversation'
+    $place = Wait-StablePlace { param($screen) Find-UpgradeField $screen 'Tell Kestrel what to do' } 15
+    if (-not $place) { throw 'The conversation screen shows no field for a task.' }
+    Invoke-Device @('shell', 'input', 'tap', "$($place.X)", "$($place.Y)") | Out-Null
+    Invoke-Device @('shell', 'input', 'text', (ConvertTo-DeviceInputText $Task)) -Seconds 120 | Out-Null
+    Invoke-Tap 'Send'
+}
+
+# Runs $Task as a typed goal, which the stub drives to its finish in the fixture app, and waits until its round has
+# ended: the stub's next finish, and then the end of the goal service, which keeps the goal working while Kestrel's screen
+# is not in front. Kestrel's own screen comes to the front only after that, because a completion check waits for it to
+# leave and holds the goal when it stays.
+function Invoke-FixtureTask([string]$Task) {
+    $finishes = Get-StubReplies $stub 'finish'
+    Send-Task $Task
+    $finished = Wait-Value { Get-StubReplies $stub 'finish' } { param($count) $count -gt $finishes } 120
+    if ($finished -le $finishes) { throw "The task '$Task' reached no finish within 120 s ($(Format-StubReplies $stub))." }
+    $ended = Wait-Value { -not (Test-GoalServiceRuns) } { param($now) $now } 60
+    if (-not $ended) { throw "The goal of the task '$Task' did not end within 60 s of its finish." }
+}
+
+# The stub's replies so far by tool, for a stop's message: counts only.
+function Format-StubReplies($Stub) {
+    (@((Get-StubRecord $Stub).Records | Where-Object { $_.Reply } | Group-Object Reply | ForEach-Object { "$($_.Name) $($_.Count)" }) -join ', ')
+}
+
+# Answers the routine offer after the second run: once the offer shows over the fixture app, after the run's completion
+# check, it brings the conversation screen to the front and answers there: Yes, the routine's name through the field, and
+# Yes to the read-back of its phrasings, after which the old release saves the routine.
+function Save-OfferedRoutine {
+    $finishes = Get-StubReplies $stub 'finish'
+    Send-Task (Get-UpgradeTask Fixture)
+    $finished = Wait-Value { Get-StubReplies $stub 'finish' } { param($count) $count -gt $finishes } 120
+    if ($finished -le $finishes) { throw "The second run reached no finish within 120 s ($(Format-StubReplies $stub))." }
+    $offer = 'Should I save this as a routine? Say yes or no.'
+    $over = Read-ScreenUntil { param($dump) Test-UiTextHeld $dump $offer } 60
+    if (-not (Test-UiTextHeld $over $offer)) { throw "The routine offer did not show over the fixture app within 60 s of the second run's finish." }
+    Wait-OwnerCard $offer
+    Invoke-Tap 'Yes'
+    Wait-OwnerCard 'What should I call it?'
+    $place = Wait-StablePlace { param($screen) Find-UpgradeField $screen 'Tell Kestrel what to do' } 15
+    if (-not $place) { throw 'The conversation screen shows no field for the routine''s name.' }
+    Invoke-Device @('shell', 'input', 'tap', "$($place.X)", "$($place.Y)") | Out-Null
+    Invoke-Device @('shell', 'input', 'text', (ConvertTo-DeviceInputText $UpgradeTestRoutineName)) | Out-Null
+    $routines = Get-StubReplies $stub 'make_routine'
+    Invoke-Tap 'Send'
+    $made = Wait-Value { Get-StubReplies $stub 'make_routine' } { param($count) $count -gt $routines } 60
+    if ($made -le $routines) { throw 'Kestrel did not ask the model for the routine within 60 s of its name.' }
+    Wait-OwnerCard "I'll run this when you say: $(($UpgradeTestPhrasings | ForEach-Object { "'$_'" }) -join ' or '). Save it?"
+    Invoke-Tap 'Yes'
+    $said = "Saved the routine '$UpgradeTestRoutineName'."
+    $saved = Read-ScreenUntil { param($dump) Test-UiTextHeld $dump $said } 30
+    if (-not (Test-UiTextHeld $saved $said)) { throw 'Kestrel did not say that it saved the routine.' }
+}
+
+# Brings the conversation screen to the front and waits until its card asks $Question, at most 60 s.
+function Wait-OwnerCard([string]$Question) {
+    Invoke-Device @('shell', 'am', 'start', '-W', '-n', 'dev.kestrel/dev.kestrel.app.conversation.screen.ConversationActivity') | Out-Null
+    $screen = Read-ScreenUntil { param($dump) Test-UiTextHeld $dump $Question } 60
+    if (-not (Test-UiTextHeld $screen $Question)) { throw "Kestrel's card did not ask '$Question' within 60 s." }
+}
+
+# Makes 1.1.0's memory in the old release (Test-UpgradeMemoryScenario): the alias and the fact, then two verified runs of
+# the fixture task, the first of which proposes the waiting route note, and the routine of the offer after the second.
+# Returns what its Memory page shows then (Get-UpgradeOldMemory).
+function New-OldMemory {
+    Add-OldMemory
+    Enable-AgentService
+    Invoke-FixtureTask (Get-UpgradeTask Fixture)
+    Save-OfferedRoutine
+    Open-Page 'MEMORY'
+    Get-UpgradeOldMemory (Read-ScrolledPage)
+}
+
+# The activity log's entries of the conversion (Get-UpgradeConversionLog), on the first screen of its page, where the
+# newest entries are.
+function Read-ConversionLog {
+    Open-Page 'ACTIVITY_LOG'
+    $dump = Read-ScreenUntil { param($screen) (Get-UpgradeConversionLog $screen).Sentences -gt 0 } 20
+    Get-UpgradeConversionLog $dump
+}
+
+# Ends Kestrel's process and opens its home page, which starts it again, as a second start after the update. Android
+# takes a stopped app's accessibility service off its list, so it turns the service on again for the agent.
+function Restart-Kestrel {
+    Invoke-Device @('shell', 'am', 'force-stop', 'dev.kestrel') | Out-Null
+    $null = Get-TestMode
+    Enable-AgentService
+}
+
+# Opens the Customizations screen from the conversation screen's menu and reads its Memory, Instructions and Skills tabs
+# (Get-UpgradeCustomizations).
+function Read-Customizations {
+    Invoke-Device @('shell', 'am', 'start', '-W', '-n', 'dev.kestrel/dev.kestrel.app.conversation.screen.ConversationActivity') | Out-Null
+    Invoke-Tap 'More'
+    Invoke-Tap 'Customizations'
+    $tab = {
+        param([string]$Name)
+        Invoke-Tap $Name
+        Read-ScrolledPage
+    }
+    $memory = & $tab 'Memory'
+    $instructions = & $tab 'Instructions'
+    $skills = & $tab 'Skills'
+    Get-UpgradeCustomizations -Memory $memory -Instructions $instructions -Skills $skills
+}
+
+# Runs the task that names the fixture app, the alias and the fact, and returns the stub's record of its first request.
+function Read-Guidance {
+    $before = (Get-StubRecord $stub).Chats
+    Invoke-FixtureTask (Get-UpgradeTask Guidance)
+    @((Get-StubRecord $stub).Records | Where-Object { $_.Path -eq '/v1/chat/completions' }) | Select-Object -Skip $before -First 1
+}
+
+# Types the routine's first phrasing, which the new release replays from the converted routine without the model, and
+# returns whether the fixture's Views page came to the front and the transcript says that the routine ran, with the
+# number of chat requests during it.
+function Invoke-ConvertedRoutine {
+    $before = (Get-StubRecord $stub).Chats
+    Send-Task $UpgradeTestPhrasings[0]
+    $views = Read-ScreenUntil { param($screen) [bool](Get-UiNodeCentre -Dump $screen -Text 'Views fixture') } 60
+    $front = [bool](Get-UiNodeCentre -Dump $views -Text 'Views fixture')
+    $null = Wait-Value { -not (Test-GoalServiceRuns) } { param($now) $now } 60
+    Invoke-Device @('shell', 'am', 'start', '-W', '-n', 'dev.kestrel/dev.kestrel.app.conversation.screen.ConversationActivity') | Out-Null
+    $sentence = "I ran the routine '$UpgradeTestRoutineName'."
+    $transcript = Read-ScreenUntil { param($screen) Test-UiTextHeld $screen $sentence } 30
+    [pscustomobject]@{
+        Replayed = $front -and (Test-UiTextHeld $transcript $sentence)
+        Requests = (Get-StubRecord $stub).Chats - $before
+    }
+}
+
+# What the new release does with the converted memory (Get-UpgradeMemoryChange's $After), before any folder is chosen.
+function Read-NewMemory {
+    $conversion = Read-ConversionLog
+    Restart-Kestrel
+    $restarted = Read-ConversionLog
+    $customizations = Read-Customizations
+    $guidance = Read-Guidance
+    $replay = Invoke-ConvertedRoutine
+    [pscustomobject]@{
+        Conversion = $conversion; Restarted = $restarted; Customizations = $customizations
+        Guidance = $guidance; Replayed = $replay.Replayed; ReplayRequests = $replay.Requests
+    }
+}
+
+function Format-OldMemory($Memory) { "fact=$($Memory.Fact) alias=$($Memory.Alias) activeRoute=$($Memory.ActiveRoute) waitingRoute=$($Memory.WaitingRoute) routine=$($Memory.Routine)" }
+
+function Format-NewMemory($Memory) {
+    $guidance = $Memory.Guidance
+    "conversions=$($Memory.Conversion.Sentences) afterRestart=$($Memory.Restarted.Sentences) failed=$($Memory.Conversion.Failed -or $Memory.Restarted.Failed) " +
+        "facts=$($Memory.Customizations.Facts) appInstructions=$($Memory.Customizations.AppInstructions) routine=$($Memory.Customizations.Routine) noFolder=$($Memory.Customizations.NoFolder) " +
+        "routes=$($guidance.Routes) alias=$($guidance.Alias) fact=$($guidance.Fact) replayed=$($Memory.Replayed) replayRequests=$($Memory.ReplayRequests)"
 }
 
 # The processes of $Processes that still run: the same ID and the same start, because Windows can give an ended
@@ -291,6 +555,10 @@ $failures = [System.Collections.Generic.List[string]]::new()
 $offline = Open-WatchNotice -Reason "the start of the disposable emulator $serial" -Minutes 25 -Offline $serial
 try {
     New-KestrelImageAvd -Name $UpgradeTestAvd | Out-Null
+    # kestrel-api37's memory, CPUs and hardware keyboard, so that Kestrel's agent has room and no soft keyboard covers
+    # the buttons that the test taps (Get-KestrelAvdSettings, as scripts\create-avd.ps1 writes them).
+    $config = Join-Path $avdHome "$UpgradeTestAvd.avd\config.ini"
+    Set-Content -LiteralPath $config -Value @(Set-AvdConfigLines -Lines @(Get-Content -LiteralPath $config) -Settings (Get-KestrelAvdSettings)) -Encoding ascii
     # Under the lock of the emulator starts until the boot (Use-EmulatorStartLock), which first checks this computer's
     # room beside the other emulators. The process goes into the script's $emulator, so that the cleanup closes it also
     # when the boot fails.
@@ -310,6 +578,7 @@ try {
 
     # The old release, and its data.
     if ((Invoke-Device @('install', $fromApk) -Seconds 300) -notmatch 'Success') { throw 'The old release did not install.' }
+    if ((Invoke-Device @('install', $fixtureApk) -Seconds 300) -notmatch 'Success') { throw 'The fixture app did not install.' }
     # As after every install of the scripts (Install-DeviceApk in scripts\lib\Kestrel.ps1).
     $unsynced = Invoke-DeviceSync -Serial $serial
     if ($unsynced) { throw "$unsynced after the install." }
@@ -348,8 +617,12 @@ try {
     if ($before.TestMode -eq $default) { throw 'Test mode did not change from its default.' }
     $problems = @(Get-UpgradeDataChange -Before $before -After $before)
     if ($problems.Count) { throw "The old release's data is not complete: $($problems -join '; ')" }
+    $oldMemory = New-OldMemory
+    "memory before: $(Format-OldMemory $oldMemory)"
+    $problems = @(Get-UpgradeOldMemoryChange $oldMemory)
+    if ($problems.Count) { throw "The old release's memory is not complete: $($problems -join '; ')" }
     $recordBefore = Get-StubRecord $stub
-    "requests before the update: $($recordBefore.Total), with the key: $($recordBefore.Authorized)"
+    "requests before the update: $($recordBefore.Total), with the key: $($recordBefore.Authorized), of the chat model: $($recordBefore.Chats)"
 
     # The new release over it.
     Invoke-Device @('logcat', '-c') | Out-Null
@@ -361,14 +634,22 @@ try {
     "after: $(Format-TestData $after)"
     $recordRead = Get-StubRecord $stub
     "requests before the new release's data was read: $($recordRead.Total - $recordBefore.Total)"
+    $newMemory = Read-NewMemory
+    "memory after: $(Format-NewMemory $newMemory)"
+    $withoutKey = @((Get-StubRecord $stub).Records | Where-Object { $_.Path -eq '/v1/chat/completions' -and -not $_.Authorized }).Count
+    "requests of the chat model without the key: $withoutKey"
+    $recordRefreshBase = Get-StubRecord $stub
     Open-Page 'PROVIDERS'
     Invoke-Tap (Get-UpgradeProfileTitle)
     Invoke-Tap 'Refresh models'
-    $recordRefresh = Wait-Value { Get-StubRecord $stub } { param($record) $record.Authorized -gt $recordRead.Authorized } 30
-    "requests with the key after the refresh: $($recordRefresh.Authorized - $recordRead.Authorized)"
+    $recordRefresh = Wait-Value { Get-StubRecord $stub } { param($record) $record.Authorized -gt $recordRefreshBase.Authorized } 30
+    "requests with the key after the refresh: $($recordRefresh.Authorized - $recordRefreshBase.Authorized)"
     $crashes = Get-KestrelCrashCount
     "kestrel crashes after the update: $crashes"
-    $changes = @(Get-UpgradeDataChange -Before $before -After $after) + @(Get-UpgradeRequestChange -Before $recordBefore -Read $recordRead -Refresh $recordRefresh)
+    $changes = @(Get-UpgradeDataChange -Before $before -After $after) +
+        @(Get-UpgradeRequestChange -Before $recordBefore -Read $recordRead -RefreshBase $recordRefreshBase -Refresh $recordRefresh) +
+        @(Get-UpgradeNewMemoryChange $newMemory)
+    if ($withoutKey -gt 0) { $changes += "key: $withoutKey requests of the chat model did not carry the profile's key" }
     if ($crashes -gt 0) { $changes += "crashes: $crashes after the update" }
     if ($changes.Count) { throw "The update did not keep the data: $($changes -join '; ')" }
     'upgrade: pass'
