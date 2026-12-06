@@ -5,6 +5,7 @@ import dev.kestrel.agent.guidance.CustomizationContext
 import dev.kestrel.agent.guidance.MemoryEntry
 import dev.kestrel.agent.guidance.MemoryKeys
 import dev.kestrel.customization.guidance.StoreGuidance
+import dev.kestrel.customization.learning.LearningScope
 import dev.kestrel.customization.store.ChangeResult
 import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.customization.store.LineOrigin
@@ -62,7 +63,7 @@ class MemoryFilesTest {
         val pin = store.pin()
         store.save(OwnEdit(first.item, "memory/owner.md", "- gate colour = red\n", first.revision))
 
-        val pinned = StoreGuidance(store, pin, learns = true).memory()
+        val pinned = StoreGuidance(store, pin, LearningScope.FULL).memory()
 
         assertEquals(listOf<MemoryEntry>(MemoryEntry.Fact("gate colour", "blue")), pinned.single().entries)
         assertEquals(listOf<MemoryEntry>(MemoryEntry.Fact("gate colour", "red")), store.memory().single().entries)

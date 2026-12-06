@@ -30,6 +30,12 @@ interface GuidancePort {
     val learning: Learning
 
     /**
+     * Where the run's use goes at its end (spec 22.8.2; plan 8H): the store of the command's context counts it, or
+     * [NoUses] in a context whose learning loop is off (spec 22.8.3).
+     */
+    val uses: UseRecorder
+
+    /**
      * Every pinned skill that Kestrel can use (spec 22.5.2 and 22.6.2; plan 8F), in the store's order, each with the files
      * that its `SKILL.md` links to that the pin holds and the model may read; a `SKILL.md` that is "Not used" is left out.
      */
@@ -58,6 +64,8 @@ object NoGuidance : GuidancePort {
     override val writes: MemoryWrites get() = NoMemoryWrites
 
     override val learning: Learning get() = NoLearning
+
+    override val uses: UseRecorder get() = NoUses
 
     override suspend fun skills(): List<PinnedSkill> = emptyList()
 

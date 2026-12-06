@@ -6,7 +6,8 @@ import dev.kestrel.customization.review.LineDiff
  * The usage rows of a store's transaction (spec 22.3.2, 22.8.2 and 22.8.3; plans 8E and 8H): each line's [EntryUsage] and
  * each whole item's [ItemUsage], found among the usage rows by their payloads, each by its random id, the unit's stable
  * id; the lines' rows following their lines through each new revision ([follow]); both kinds gone with their item
- * ([dropItem]); and the count of verified tasks in its fixed row ([UsageIds.VERIFIED_TASKS]).
+ * ([dropItem]); every row's first stamp ([stampAll]); the routines that their replays turned off ([off]); and the count of
+ * verified tasks in its fixed row ([UsageIds.VERIFIED_TASKS]).
  */
 object UseRows {
     /** Every line's usage row, by its id. */
@@ -77,11 +78,21 @@ object UseRows {
         if (lines == LineOrigin.OWNER) ownersItem(tables, item)
     }
 
-    // The item's own usage becomes the owner's: his revision of it (plan 8H, "Changes to the design" 4).
+    // The item's own usage becomes the owner's: his revision of it (plan 8H, "Changes to the design" 4). A routine's own
+    // failures in a row and its off state go with it, because he changed the steps that failed (decision 9).
     private fun ownersItem(tables: CustomizationTables, item: String) {
-        val (id, usage) = itemRow(tables, item)?.takeIf { it.second.provenance != Provenance.OWNER } ?: return
-        putItem(tables, id, ItemUsage(usage.of, Provenance.OWNER, usage.uses, usage.since, usage.failedRuns, usage.replays))
+        val (id, usage) = itemRow(tables, item)?.takeIf { it.second.provenance != Provenance.OWNER || it.second.replays != null } ?: return
+        putItem(tables, id, usage.with(provenance = Provenance.OWNER, replays = null))
     }
+
+    /** Stamps every usage row of both kinds that has no stamp yet with [stamp] (plan 8H, decision 10): 8E's and 8F's rows. */
+    fun stampAll(tables: CustomizationTables, stamp: UseStamp) {
+        for ((id, usage) in entries(tables)) if (usage.since == null) putEntry(tables, id, usage.with(since = stamp))
+        for ((id, usage) in items(tables)) if (usage.since == null) putItem(tables, id, usage.with(since = stamp))
+    }
+
+    /** The items, by id, of the routines that their own replays turned off (plan 8H, decision 9). */
+    fun off(tables: CustomizationTables): Set<String> = items(tables).values.filter { it.replays?.off != null }.map { it.of }.toSet()
 
     // An item's units that have lines, in their order, by their fingerprints: its memory entries and its route lines.
     private fun units(lines: ItemLines.Lines): List<String> = (lines.entries + lines.routes).map(::lineFingerprint)
@@ -106,3 +117,16 @@ object UseRows {
     private fun <T> rows(tables: CustomizationTables, read: (ByteArray) -> T?): Map<String, T> =
         tables.usages().mapNotNull { row -> row.payload?.let(read)?.let { row.id to it } }.toMap()
 }
+
+/** This line's usage with the counts given; its item, line, provenance, proposals and notes stay. */
+internal fun EntryUsage.with(uses: Int = this.uses, since: UseStamp? = this.since, failedRuns: Int = this.failedRuns): EntryUsage =
+    EntryUsage(item, line, provenance, proposals, failedRuns, converted, uses, since)
+
+/** This item's usage with the fields given; its item stays. */
+internal fun ItemUsage.with(
+    provenance: Provenance = this.provenance,
+    uses: Int = this.uses,
+    since: UseStamp? = this.since,
+    failedRuns: Int = this.failedRuns,
+    replays: Replays? = this.replays,
+): ItemUsage = ItemUsage(of, provenance, uses, since, failedRuns, replays)

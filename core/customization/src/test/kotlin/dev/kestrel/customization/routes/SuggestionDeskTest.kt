@@ -6,6 +6,7 @@ import dev.kestrel.agent.guidance.RouteDraft
 import dev.kestrel.agent.guidance.SuggestionAnswer
 import dev.kestrel.agent.guidance.SuggestionOutcome
 import dev.kestrel.customization.guidance.StoreGuidance
+import dev.kestrel.customization.learning.LearningScope
 import dev.kestrel.customization.store.CustomizationRows
 import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.customization.store.CustomizationTables
@@ -53,15 +54,15 @@ class SuggestionDeskTest {
         assertEquals(0, writes)
     }
 
-    // Spec 22.8.3 (plan 8E): a command's guidance learns when its caller's space says so (the one rule of who learns is
-    // `CustomizationSpace.learns`), and else has no learning.
+    // Spec 22.8.3 (plans 8E and 8H): a command's guidance learns when its caller's space gives it the full scope (the one
+    // rule of who learns is `CustomizationSpace.scope`), and else has no learning.
     @Test
     fun aGuidanceLearnsOnlyWhenItsSpaceSaysSo() = runTest {
         val session = CustomizationStore(CustomizationContext.Evaluation("0123456789abcdef0123456789abcdef"), MemoryRows(), { now }, { "e${++ids}" })
 
-        assertTrue(StoreGuidance(session, session.pin(), learns = false).learning === NoLearning)
-        assertTrue(StoreGuidance(session, session.pin(), learns = true).learning is SuggestionDesk)
-        assertTrue(StoreGuidance(store, store.pin(), learns = true).learning is SuggestionDesk)
+        assertTrue(StoreGuidance(session, session.pin(), LearningScope.OFF).learning === NoLearning)
+        assertTrue(StoreGuidance(session, session.pin(), LearningScope.FULL).learning is SuggestionDesk)
+        assertTrue(StoreGuidance(store, store.pin(), LearningScope.FULL).learning is SuggestionDesk)
     }
 
     @Test
@@ -71,7 +72,7 @@ class SuggestionDeskTest {
         assertNull(file())
         assertEquals(emptyList<Any>(), desk.pending())
         assertTrue(rows.usageIds.contains("route-proposals"))
-        assertEquals(emptyList<Any>(), StoreGuidance(store, store.pin(), learns = true).instructions())
+        assertEquals(emptyList<Any>(), StoreGuidance(store, store.pin(), LearningScope.FULL).instructions())
     }
 
     @Test

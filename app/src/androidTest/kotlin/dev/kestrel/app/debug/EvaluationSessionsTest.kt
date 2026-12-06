@@ -32,6 +32,7 @@ import dev.kestrel.app.customization.RoundOverrides
 import dev.kestrel.conversation.goal.RoundSetup
 import dev.kestrel.customization.conversion.LegacyFact
 import dev.kestrel.customization.conversion.LegacyFactKind
+import dev.kestrel.customization.learning.LearningScope
 import dev.kestrel.customization.memory.EntryText
 import dev.kestrel.customization.memory.MemoryWriter
 import dev.kestrel.privacy.SessionStore
@@ -343,16 +344,17 @@ class EvaluationSessionsTest {
         hooks.run("CUSTOMIZATION_EVAL", bundle).split(' ').associate { it.substringBefore('=') to it.substringAfter('=') }
     }
 
-    // Plan 8E: the hook's open with --ez learning true gives the session a space that learns; one without does not.
+    // Plan 8E: the hook's open with --ez learning true gives the session a space with the learning loop's full scope; one
+    // without has it off (plan 8H).
     @Test
     fun theHooksOpenWithLearningGivesASpaceThatLearns() = runBlocking {
         val learning = open(learning = true).getValue("session").also { made += it }
         val plain = open(learning = false).getValue("session").also { made += it }
 
-        assertTrue(EvaluationSessions.of(graph).open(learning)!!.learns)
-        assertFalse(EvaluationSessions.of(graph).open(plain)!!.learns)
-        // The owner's space learns by its context (spec 22.8.3), the one rule of CustomizationSpace.learns.
-        assertTrue(graph.roundCustomizations.owner.learns)
+        assertEquals(LearningScope.FULL, EvaluationSessions.of(graph).open(learning)!!.scope)
+        assertEquals(LearningScope.OFF, EvaluationSessions.of(graph).open(plain)!!.scope)
+        // The owner's space learns by its context (spec 22.8.3), the one rule of CustomizationSpace.scope.
+        assertEquals(LearningScope.FULL, graph.roundCustomizations.owner.scope)
     }
 
     // Plan 8E: the switch is the session's own setting, so a session opened again after a restart still learns. The session
@@ -365,12 +367,12 @@ class EvaluationSessionsTest {
         val session = first.create(RoundOverrides.NONE, learning = true)
         var holder = first
         try {
-            assertTrue(first.open(session)!!.learns)
+            assertEquals(LearningScope.FULL, first.open(session)!!.scope)
 
             first.release()
             val restarted = EvaluationSessions(context, owner, graph::report).also { holder = it }
 
-            assertTrue(restarted.open(session)!!.learns)
+            assertEquals(LearningScope.FULL, restarted.open(session)!!.scope)
         } finally {
             holder.close(session)
         }

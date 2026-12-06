@@ -11,6 +11,7 @@ import dev.kestrel.customization.format.RoutineFormat
 import dev.kestrel.customization.format.RoutineText
 import dev.kestrel.customization.gate.GateResult
 import dev.kestrel.customization.guidance.StoreGuidance
+import dev.kestrel.customization.learning.LearningScope
 import dev.kestrel.customization.memory.FactWord
 import dev.kestrel.customization.memory.FactsFormat
 import dev.kestrel.customization.memory.MemoryRead
@@ -55,7 +56,7 @@ class CustomizationStoreTest {
         assertEquals(emptyList<ItemSummary>(), view.items)
         val pin = store.pin()
         assertEquals(emptyList<String>(), pin.revisions)
-        assertEquals(emptyList<Any>(), StoreGuidance(store, pin, learns = true).instructions())
+        assertEquals(emptyList<Any>(), StoreGuidance(store, pin, LearningScope.FULL).instructions())
     }
 
     @Test
@@ -70,7 +71,7 @@ class CustomizationStoreTest {
         assertEquals(done.revision, item.approved)
         assertFalse(item.private)
         assertEquals(emptyList<CandidateSummary>(), store.view().pending)
-        val files = StoreGuidance(store, store.pin(), learns = true).instructions()
+        val files = StoreGuidance(store, store.pin(), LearningScope.FULL).instructions()
         assertEquals(listOf(TRAVEL to Applies.OnDemand), files.map { it.path to it.applies })
         assertEquals("Book with Ana.\n", files.single().text)
         assertEquals(done.revision, files.single().revision)
@@ -155,7 +156,7 @@ class CustomizationStoreTest {
         assertEquals(created.item, done.item)
         assertEquals(listOf(OTHER to done.revision, TRAVEL to taken.revision), store.view().items.map { it.path to it.approved })
         assertEquals(listOf(OTHER, TRAVEL), store.pinned(store.pin()).map { it.first })
-        assertEquals("B\n", StoreGuidance(store, store.pin(), learns = true).instructions().first { it.path == OTHER }.text)
+        assertEquals("B\n", StoreGuidance(store, store.pin(), LearningScope.FULL).instructions().first { it.path == OTHER }.text)
     }
 
     // Spec 22.3.4: "Ignore this version" keeps the approved revision and never stages the same bytes again; bytes equal
@@ -260,7 +261,7 @@ class CustomizationStoreTest {
         store.approve(review.ref)
 
         assertTrue(store.view().items.single().private)
-        assertEquals(1, StoreGuidance(store, store.pin(), learns = true).instructions().size)
+        assertEquals(1, StoreGuidance(store, store.pin(), LearningScope.FULL).instructions().size)
         assertEquals(emptyList<String>(), store.approvedFiles().filter { it.passes }.map { it.path })
     }
 
@@ -375,7 +376,7 @@ class CustomizationStoreTest {
         store.save(OwnEdit(first.item, TRAVEL, "---\ndescription: a\n---\nC\n", base = second.revision))
         assertTrue(store.delete(other.item, other.revision))
 
-        assertEquals(listOf("A\n", "O\n"), StoreGuidance(store, pin, learns = true).instructions().map { it.text }.sorted())
+        assertEquals(listOf("A\n", "O\n"), StoreGuidance(store, pin, LearningScope.FULL).instructions().map { it.text }.sorted())
         assertEquals(2, store.pinned(pin).size)
 
         val pruned = store.commandEnded(pin)
@@ -383,9 +384,9 @@ class CustomizationStoreTest {
         // TRAVEL's first revision (neither approved nor previous after two more saves), and the deleted OTHER with its one
         // revision: one row each.
         assertEquals(3, pruned)
-        assertEquals(emptyList<String>(), StoreGuidance(store, pin, learns = true).instructions().map { it.text })
+        assertEquals(emptyList<String>(), StoreGuidance(store, pin, LearningScope.FULL).instructions().map { it.text })
         assertEquals(listOf(TRAVEL), store.view().items.map { it.path })
-        assertEquals(listOf("C\n"), StoreGuidance(store, store.pin(), learns = true).instructions().map { it.text })
+        assertEquals(listOf("C\n"), StoreGuidance(store, store.pin(), LearningScope.FULL).instructions().map { it.text })
     }
 
     // Spec 22.3.8: one transaction for the rows, then the key.
@@ -422,7 +423,7 @@ class CustomizationStoreTest {
         store.save(OwnEdit(null, ALWAYS, "K\n", base = null))
         store.save(OwnEdit(null, "instructions/apps/org.telegram.messenger.instructions.md", "---\napplyTo: 'app:org.telegram.messenger'\n---\nT\n", base = null))
 
-        val files = StoreGuidance(store, store.pin(), learns = true).instructions()
+        val files = StoreGuidance(store, store.pin(), LearningScope.FULL).instructions()
 
         assertEquals(
             listOf(ALWAYS, "instructions/apps/org.telegram.messenger.instructions.md", "instructions/b.instructions.md"),

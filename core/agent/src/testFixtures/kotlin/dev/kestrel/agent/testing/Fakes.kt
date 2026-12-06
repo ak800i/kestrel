@@ -23,10 +23,12 @@ import dev.kestrel.agent.guidance.PinnedRoutine
 import dev.kestrel.agent.guidance.PinnedSkill
 import dev.kestrel.agent.guidance.RouteDraft
 import dev.kestrel.agent.guidance.RoutineWrites
+import dev.kestrel.agent.guidance.RunUse
 import dev.kestrel.agent.guidance.SkillLink
 import dev.kestrel.agent.guidance.SuggestionAnswer
 import dev.kestrel.agent.guidance.SuggestionOutcome
 import dev.kestrel.agent.guidance.SuggestionRef
+import dev.kestrel.agent.guidance.UseRecorder
 import dev.kestrel.agent.memory.Routine
 import dev.kestrel.agent.port.ActionOutcome
 import dev.kestrel.agent.port.AgentClock
@@ -501,7 +503,8 @@ class FakeHistory(var result: HistoryResult = HistoryResult(emptyList())) : Hist
  * The owner's instructions as a test pins them (plan 8C): [files] in the store's order; [reads] counts the run's reads,
  * and while [fails] is true, each read fails, as a store that cannot be read does. [learning] may be shared by the runs
  * of several harnesses, as the store's is (plan 8E). [skills], [routines] and the texts of the skills' files by their
- * revisions ([skillTexts]) are the pin's of plan 8F, and [routineWrites] its context's routines.
+ * revisions ([skillTexts]) are the pin's of plan 8F, and [routineWrites] its context's routines; [uses] records the runs'
+ * uses (plan 8H).
  */
 class FakeGuidance(
     var files: List<InstructionFile> = emptyList(),
@@ -511,6 +514,7 @@ class FakeGuidance(
     var routines: List<PinnedRoutine> = emptyList(),
     var skillTexts: Map<String, String> = emptyMap(),
     override val routineWrites: FakeRoutineWrites = FakeRoutineWrites(),
+    override val uses: FakeUses = FakeUses(),
 ) : GuidancePort {
     var reads = 0
         private set
@@ -635,6 +639,17 @@ class FakeLearning : Learning {
     }
 
     override fun toString(): String = "FakeLearning(proposed=${proposed.size})"
+}
+
+/** The store's recorder of a run's use as a test sees it (plan 8H): [recorded] holds each use that it got, in order. */
+class FakeUses : UseRecorder {
+    val recorded = mutableListOf<RunUse>()
+
+    override suspend fun record(use: RunUse) {
+        recorded += use
+    }
+
+    override fun toString(): String = "FakeUses(recorded=${recorded.size})"
 }
 
 /**

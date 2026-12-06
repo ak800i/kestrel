@@ -13,6 +13,7 @@ import dev.kestrel.agent.guidance.MemoryChange
 import dev.kestrel.agent.guidance.MemoryCheck
 import dev.kestrel.agent.guidance.NoGuidance
 import dev.kestrel.agent.guidance.NoLearning
+import dev.kestrel.agent.guidance.NoUses
 import dev.kestrel.agent.guidance.RoutineWrites
 import dev.kestrel.agent.memory.Routine
 import dev.kestrel.agent.memory.RoutineStep
@@ -30,6 +31,7 @@ import dev.kestrel.agent.testing.FakeScreenshotConsent
 import dev.kestrel.agent.testing.ScriptedModel
 import dev.kestrel.conversation.ConversationTexts
 import dev.kestrel.conversation.goal.RoundSetup
+import dev.kestrel.customization.learning.LearningScope
 import dev.kestrel.customization.store.ChangeResult
 import dev.kestrel.customization.store.CustomizationRows
 import dev.kestrel.customization.store.CustomizationStore
@@ -167,8 +169,9 @@ class RoundCustomizationsTest {
         assertNull(openPins(ownerRows))
     }
 
-    // Spec 22.8.3 (plan 8E's final fix round, M4): a space says whether its rounds learn, by one rule: the owner's always,
-    // an evaluation session's only by its debug switch; a round's guidance learns by its space.
+    // Spec 22.8.3 (plan 8E's final fix round, M4; plan 8H): a space gives its rounds the learning loop's scope, by one rule:
+    // the owner's full, an evaluation session's full only by its debug switch and else off; a round's guidance learns and
+    // counts by its space.
     @Test
     fun aRoundLearnsByItsSpace() = runTest {
         val other = CustomizationContext.Evaluation(OTHER_SESSION)
@@ -176,11 +179,11 @@ class RoundCustomizationsTest {
         val spaces = mapOf(SESSION to sessionSpace, OTHER_SESSION to learning)
         val customizations = customizations().apply { evaluations = EvaluationSpaces { spaces[it] } }
 
-        assertEquals(listOf(true, false, true), listOf(owner, sessionSpace, learning).map { it.learns })
+        assertEquals(listOf(LearningScope.FULL, LearningScope.OFF, LearningScope.FULL), listOf(owner, sessionSpace, learning).map { it.scope })
         val learned = listOf(emptyMap(), mapOf(RoundCustomizations.OPTION to SESSION), mapOf(RoundCustomizations.OPTION to OTHER_SESSION)).map { options ->
-            (customizations.goal(null, options, Round()::pending) as RoundSetup.Ready).ports.guidance.learning !== NoLearning
+            (customizations.goal(null, options, Round()::pending) as RoundSetup.Ready).ports.guidance.let { (it.learning !== NoLearning) to (it.uses !== NoUses) }
         }
-        assertEquals(listOf(true, false, true), learned)
+        assertEquals(listOf(true to true, false to false, true to true), learned)
     }
 
     // A session that is not open (a release build has none) refuses the round before its preparation; it never falls back

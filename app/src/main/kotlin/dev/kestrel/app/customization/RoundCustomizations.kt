@@ -13,6 +13,7 @@ import dev.kestrel.conversation.ConversationTexts
 import dev.kestrel.conversation.goal.RoundGuidance
 import dev.kestrel.conversation.goal.RoundSetup
 import dev.kestrel.customization.guidance.StoreGuidance
+import dev.kestrel.customization.learning.LearningScope
 import dev.kestrel.customization.memory.MemoryWriter
 import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.safety.AgentFreeApps
@@ -71,10 +72,10 @@ internal class CustomizationSpace(
     val overrides: suspend () -> RoundOverrides,
 ) {
     /**
-     * Whether this space's rounds learn routes (spec 22.8.3; plan 8E), the one rule of who learns: the owner's always, an
-     * evaluation session's only by its [learningSwitch].
+     * How far the learning loop runs in this space's rounds (spec 22.8.3; plans 8E and 8H), the one rule of who learns: the
+     * owner's fully, an evaluation session's fully only by its [learningSwitch], and else not at all.
      */
-    val learns: Boolean = context == CustomizationContext.Owner || learningSwitch
+    val scope: LearningScope = if (context == CustomizationContext.Owner || learningSwitch) LearningScope.FULL else LearningScope.OFF
 
     /** The routines of this context, which `save that as` writes (spec 22.6.4; plan 8F). */
     val routineWrites: RoutineWrites get() = store.skills.routineWrites
@@ -84,7 +85,7 @@ internal class CustomizationSpace(
         require(!learningSwitch || context is CustomizationContext.Evaluation) { "Only an evaluation session's space learns by its switch" }
     }
 
-    override fun toString(): String = "CustomizationSpace(${context::class.simpleName}, learns=$learns)"
+    override fun toString(): String = "CustomizationSpace(${context::class.simpleName}, scope=$scope)"
 }
 
 /** The evaluation sessions' spaces, which a debug build installs (Task 12): null for a session that is not open. */
@@ -144,7 +145,7 @@ internal class RoundCustomizations(
             val roundPin = pin ?: firstPin(space).also { made = it }
             // The pin's write is never cancelled half-way, so a cancellation that came during it ends the round here.
             currentCoroutineContext().ensureActive()
-            return pending.ready(roundPin, StoreGuidance(space.store, roundPin, space.learns))
+            return pending.ready(roundPin, StoreGuidance(space.store, roundPin, space.scope))
         } catch (e: Throwable) {
             made?.let(::ended)
             withContext(NonCancellable) { pending.release() }

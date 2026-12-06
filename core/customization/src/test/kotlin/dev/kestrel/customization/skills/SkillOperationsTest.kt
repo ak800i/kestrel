@@ -11,6 +11,7 @@ import dev.kestrel.agent.memory.Slot
 import dev.kestrel.agent.memory.SlotType
 import dev.kestrel.customization.format.RoutineFormat
 import dev.kestrel.customization.guidance.StoreGuidance
+import dev.kestrel.customization.learning.LearningScope
 import dev.kestrel.customization.store.ChangeResult
 import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.customization.store.Fingerprint
@@ -43,7 +44,7 @@ class SkillOperationsTest {
 
     private fun skill(name: String, body: String, fields: String = "") = "---\nname: $name\ndescription: The $name skill.\n$fields---\n$body"
 
-    private suspend fun guidance() = StoreGuidance(store, store.pin(), learns = false)
+    private suspend fun guidance() = StoreGuidance(store, store.pin(), LearningScope.OFF)
 
     // The skill folder [name]'s members as the Skills tab shows them (SkillFolder.members), which a deletion checks.
     private suspend fun members(name: String) = store.skills.folders().single { it.name == name }.members

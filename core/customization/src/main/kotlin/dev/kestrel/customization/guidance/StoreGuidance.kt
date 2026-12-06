@@ -7,20 +7,25 @@ import dev.kestrel.agent.guidance.Learning
 import dev.kestrel.agent.guidance.MemoryFile
 import dev.kestrel.agent.guidance.MemoryWrites
 import dev.kestrel.agent.guidance.NoLearning
+import dev.kestrel.agent.guidance.NoUses
 import dev.kestrel.agent.guidance.PinnedRoutine
 import dev.kestrel.agent.guidance.PinnedSkill
 import dev.kestrel.agent.guidance.RoutineWrites
 import dev.kestrel.agent.guidance.SkillLink
+import dev.kestrel.agent.guidance.UseRecorder
 import dev.kestrel.customization.format.InstructionsFormat
 import dev.kestrel.customization.format.InstructionsRead
 import dev.kestrel.customization.format.RoutineRead
 import dev.kestrel.customization.format.SkillFileText
 import dev.kestrel.customization.format.SkillRead
+import dev.kestrel.customization.learning.LearningScope
+import dev.kestrel.customization.learning.UseLedger
 import dev.kestrel.customization.memory.MemoryWriter
 import dev.kestrel.customization.routes.SuggestionDesk
 import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.customization.store.ItemRead
 import dev.kestrel.customization.store.Revision
+import dev.kestrel.customization.store.UseRows
 
 /**
  * The guidance of one command (spec 22.5.2; main spec 22.10): the instructions files, the memory, the skills and the
@@ -29,15 +34,17 @@ import dev.kestrel.customization.store.Revision
  * approval during the command changes nothing of what the command reads, and a skill's links resolve against the pin
  * (plan 8F). [writes] is the memory's writer (spec 22.5.5), which checks a change against the approved memory and commits
  * it only by a compare and set on what its question showed; [routineWrites] are the store's routines (spec 22.6.4).
+ * [uses] records the run's use in the store ([UseLedger]) unless the learning loop is [LearningScope.OFF], and
+ * [routines] leaves out a routine that its own replays turned off (spec 22.8.2; plan 8H).
  */
 class StoreGuidance(
     private val store: CustomizationStore,
     private val pin: GuidancePin,
     /**
-     * Whether this command's verified routes go to the learning loop (spec 22.8.3; plan 8E): the caller's space says it,
-     * by its one rule (the owner's context; an evaluation session only by a debug build's switch).
+     * How far the learning loop runs for this command (spec 22.8 and 22.8.3; plan 8H, "Changes to the design" 17): the
+     * caller's space says it, by its one rule.
      */
-    learns: Boolean,
+    scope: LearningScope,
 ) : GuidancePort {
     override suspend fun instructions(): List<InstructionFile> = store.pinned(pin).mapNotNull { (path, revision) ->
         val read = InstructionsFormat.read(path, revision.content) as? InstructionsRead.Used ?: return@mapNotNull null
@@ -48,8 +55,11 @@ class StoreGuidance(
 
     override val writes: MemoryWrites = MemoryWriter(store)
 
-    // Spec 22.8.3: the learning loop is off in the Evaluation context, unless a debug build's switch turned it on (plan 8E).
-    override val learning: Learning = if (learns) SuggestionDesk(store) else NoLearning
+    // Spec 22.8.3: the learning loop is off in the Evaluation context, unless a debug build's switch turned it on (plan 8E);
+    // only the full scope suggests, and every scope but OFF counts the runs' uses (plan 8H).
+    override val learning: Learning = if (scope == LearningScope.FULL) SuggestionDesk(store) else NoLearning
+
+    override val uses: UseRecorder = if (scope == LearningScope.OFF) NoUses else UseLedger(store)
 
     // Spec 22.6.2 (plan 8F): a skill's links are the files of its folder that the pin holds and the model may read, in
     // link order; a link to a file that the pin does not hold, or that is not loadable, is left out.
@@ -70,9 +80,16 @@ class StoreGuidance(
     override suspend fun skillFile(link: SkillLink): String? =
         store.pinnedRevision(pin, link.revision)?.takeIf { it.path == link.path }?.let { SkillFileText.of(link.file, it.content) }
 
-    override suspend fun routines(): List<PinnedRoutine> = store.pinned(pin).mapNotNull { (path, revision) ->
-        val used = (ItemRead.of(path, revision.content) as? ItemRead.Routine)?.read as? RoutineRead.Used ?: return@mapNotNull null
-        PinnedRoutine(path, revision.id, used.routine)
+    // Spec 22.8.2 (plan 8H, decision 9): a routine that its own replays turned off is left out by its state now, not at the
+    // pin, so that its turning off protects every later round of the command.
+    override suspend fun routines(): List<PinnedRoutine> {
+        val pinned = store.pinned(pin)
+        val off = store.reading { UseRows.off(it.tables) }
+        return pinned.mapNotNull { (path, revision) ->
+            if (revision.item in off) return@mapNotNull null
+            val used = (ItemRead.of(path, revision.content) as? ItemRead.Routine)?.read as? RoutineRead.Used ?: return@mapNotNull null
+            PinnedRoutine(path, revision.id, used.routine)
+        }
     }
 
     override val routineWrites: RoutineWrites = store.skills.routineWrites

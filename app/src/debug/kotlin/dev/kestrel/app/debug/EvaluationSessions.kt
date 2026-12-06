@@ -217,9 +217,10 @@ internal class EvaluationSessions(
     }
 
     // The one builder of a session's instance (plan 8E's amendment "8D as built", 3), which create and keptLocked call: the
-    // session's space learns by the switch in its own settings, so a session opened again after a restart keeps it.
+    // session's space has the learning loop's full scope by the switch in its own settings, and else none (plan 8H), so a
+    // session opened again after a restart keeps it.
     private suspend fun opened(session: String, storage: SessionStore, converted: Boolean): Opened {
-        val space = space(session, storage, learns = storage.settings.get(LEARNING))
+        val space = space(session, storage, learningSwitch = storage.settings.get(LEARNING))
         return Opened(storage, space, SessionFolder(session, storage, space.store, context.contentResolver, owner), converted)
     }
 
@@ -229,7 +230,7 @@ internal class EvaluationSessions(
         check(report.unreadable.isEmpty()) { "the session's ${report.unreadable.joinToString(" and ") { it.wire }} cannot be read" }
     }
 
-    private fun space(session: String, storage: SessionStore, learns: Boolean): CustomizationSpace {
+    private fun space(session: String, storage: SessionStore, learningSwitch: Boolean): CustomizationSpace {
         val evaluation = CustomizationContext.Evaluation(session)
         val store = CustomizationStore(evaluation, RoomCustomizationRows(storage.customizations), System::currentTimeMillis)
         return CustomizationSpace(
@@ -237,7 +238,7 @@ internal class EvaluationSessions(
             store,
             RecentContactsStore(storage.settings),
             ScreenshotApprovals(storage.settings),
-            learningSwitch = learns,
+            learningSwitch = learningSwitch,
         ) { storage.settings.get(OVERRIDES) }
     }
 

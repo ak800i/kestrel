@@ -15,6 +15,7 @@ import dev.kestrel.customization.conversion.ConvertedDomain
 import dev.kestrel.customization.conversion.MemoryConversion
 import dev.kestrel.customization.conversion.StoreCounts
 import dev.kestrel.customization.guidance.StoreGuidance
+import dev.kestrel.customization.learning.LearningScope
 import dev.kestrel.customization.store.CustomizationRows
 import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.customization.store.ItemKind
@@ -97,7 +98,7 @@ class RoutineConversionDeviceTest {
     private suspend fun pinnedRoutines(store: CustomizationStore): List<Routine> {
         val pin = store.pin()
         try {
-            return StoreGuidance(store, pin, learns = false).routines().map { it.routine }
+            return StoreGuidance(store, pin, LearningScope.OFF).routines().map { it.routine }
         } finally {
             store.commandEnded(pin)
         }

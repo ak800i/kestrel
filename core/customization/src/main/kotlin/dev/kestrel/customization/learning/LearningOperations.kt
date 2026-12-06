@@ -1,0 +1,136 @@
+package dev.kestrel.customization.learning
+
+import dev.kestrel.customization.format.InstructionsRead
+import dev.kestrel.customization.format.Layout
+import dev.kestrel.customization.format.RoutineFormat
+import dev.kestrel.customization.format.RoutineRead
+import dev.kestrel.customization.format.SkillRead
+import dev.kestrel.customization.store.CustomizationStore
+import dev.kestrel.customization.store.EntryUsage
+import dev.kestrel.customization.store.Item
+import dev.kestrel.customization.store.ItemKind
+import dev.kestrel.customization.store.ItemLines
+import dev.kestrel.customization.store.ItemRead
+import dev.kestrel.customization.store.Revision
+import dev.kestrel.customization.store.UseRows
+import dev.kestrel.customization.store.with
+
+/** What a listed unit of the learning loop is (spec 22.8.2; plan 8H, decision 2), by a fixed word. */
+enum class UnitKind(val wire: String) {
+    ENTRY("entry"),
+    ROUTE_LINE("route-line"),
+    FILE("file"),
+    SKILL("skill"),
+}
+
+/**
+ * A unit that "May be out of date" (spec 22.8.2): its [unit] (its usage row's id, which Keep names), its [kind], its
+ * [item] and that item's [path], its [text] (an entry's or a route line's line as the item holds it, a file's or a
+ * skill's name) and its failed runs since its last successful use ([failedRuns]). toString prints only kinds and counts.
+ */
+class OutOfDate(val unit: String, val kind: UnitKind, val item: String, val path: String, val text: String, val failedRuns: Int) {
+    override fun toString(): String = "OutOfDate(kind=$kind, text=${text.length} chars, failedRuns=$failedRuns)"
+}
+
+/**
+ * A routine that its own replays turned off (spec 22.8.2): its [item], its `routine.json`'s [path], its [name] and the
+ * [step] at which its replay failed last. toString prints only the step.
+ */
+class StoppedRoutine(val item: String, val path: String, val name: String, val step: Int) {
+    override fun toString(): String = "StoppedRoutine(step=$step)"
+}
+
+/** What the Review tab lists of the learning loop (spec 22.3.7 and 22.8.2): the units that [outOfDate] and the routines that [stopped]. */
+class LearningView(val outOfDate: List<OutOfDate>, val stopped: List<StoppedRoutine>) {
+    override fun toString(): String = "LearningView(outOfDate=${outOfDate.size}, stopped=${stopped.size})"
+}
+
+/**
+ * The learning loop's reports and the owner's answers to them (spec 22.3.7 and 22.8.2; D49; plan 8H, Task 3), each one
+ * transaction of [store]: what "May be out of date" and the stopped routines list ([view]), Keep ([keep]) and "Turn on
+ * again" ([turnOn]). A routine is never listed as out of date: its own rule turns it off.
+ */
+class LearningOperations(private val store: CustomizationStore) {
+    /**
+     * The units at [MAY_BE_OUT_OF_DATE_AT] failed runs or more, in the store's order of their items and then their lines'
+     * order, an item's own unit before its lines, and the routines that are off, in the store's order; only active items'
+     * units and lines that their approved revisions hold.
+     */
+    suspend fun view(): LearningView = store.reading { read ->
+        val entries = UseRows.entries(read.tables).entries.groupBy { it.value.item }
+        val items = UseRows.items(read.tables).entries.associate { it.value.of to (it.key to it.value) }
+        val outOfDate = mutableListOf<OutOfDate>()
+        val stopped = mutableListOf<StoppedRoutine>()
+        for (item in read.active().sortedWith(compareBy(CustomizationStore.ORDER) { it.path })) {
+            val approved = item.approved?.let(read::revision) ?: continue
+            val own = items[item.id]
+            if (item.kind == ItemKind.ROUTINE) {
+                own?.second?.replays?.off?.let { stopped += StoppedRoutine(item.id, item.path, routineName(item, approved), it.step) }
+                continue
+            }
+            val kind = wholeKind(item.kind)
+            if (own != null && kind != null && own.second.failedRuns >= MAY_BE_OUT_OF_DATE_AT) {
+                outOfDate += OutOfDate(own.first, kind, item.id, item.path, name(item, approved), own.second.failedRuns)
+            }
+            outOfDate += lines(item, approved, entries[item.id].orEmpty().map { it.key to it.value })
+        }
+        LearningView(outOfDate, stopped)
+    }
+
+    /** Keep (spec 22.8.2): unit [unit]'s failed runs go back to none; false when no usage row has that id. */
+    suspend fun keep(unit: String): Boolean = store.writing { write ->
+        val tables = write.tables
+        UseRows.entries(tables)[unit]?.let { UseRows.putEntry(tables, unit, it.with(failedRuns = 0)) }
+            ?: UseRows.items(tables)[unit]?.let { UseRows.putItem(tables, unit, it.with(failedRuns = 0)) }
+            ?: return@writing false
+        true
+    }
+
+    /** "Turn on again" (spec 22.8.2): routine [item]'s own failures and its off state go; false when it was not off. */
+    suspend fun turnOn(item: String): Boolean = store.writing { write ->
+        val (id, usage) = UseRows.itemRow(write.tables, item)?.takeIf { it.second.replays?.off != null } ?: return@writing false
+        UseRows.putItem(write.tables, id, usage.with(replays = null))
+        true
+    }
+
+    // [item]'s lines at [MAY_BE_OUT_OF_DATE_AT] failed runs or more, in the order of its approved revision's units.
+    private fun lines(item: Item, approved: Revision, rows: List<Pair<String, EntryUsage>>): List<OutOfDate> {
+        val kind = when (item.kind) {
+            ItemKind.MEMORY, ItemKind.FACTS -> UnitKind.ENTRY
+            ItemKind.INSTRUCTIONS -> UnitKind.ROUTE_LINE
+            else -> return emptyList()
+        }
+        val due = rows.filter { it.second.failedRuns >= MAY_BE_OUT_OF_DATE_AT }.associateBy { it.second.line }
+        if (due.isEmpty()) return emptyList()
+        val units = ItemLines.of(approved.path, approved.content).let { it.entries + it.routes }
+        return units.distinctBy(UseRows::lineFingerprint).mapNotNull { line ->
+            val (id, usage) = due[UseRows.lineFingerprint(line)] ?: return@mapNotNull null
+            OutOfDate(id, kind, item.id, item.path, line, usage.failedRuns)
+        }
+    }
+
+    override fun toString(): String = "LearningOperations"
+
+    companion object {
+        /** How many failed runs since a unit's last successful use list it as "May be out of date" (spec 22.8.2). */
+        const val MAY_BE_OUT_OF_DATE_AT = 3
+
+        // The kind of an item's own unit: an instructions file's text, or a skill's SKILL.md; a routine has its own rule.
+        private fun wholeKind(kind: ItemKind): UnitKind? = when (kind) {
+            ItemKind.INSTRUCTIONS -> UnitKind.FILE
+            ItemKind.SKILL -> UnitKind.SKILL
+            else -> null
+        }
+
+        // The name that the screen shows of a file or a skill: its own, or else its path's.
+        private fun name(item: Item, approved: Revision): String = when (val read = ItemRead.of(item.path, approved.content)) {
+            is ItemRead.Instructions -> (read.read as? InstructionsRead.Used)?.name
+            is ItemRead.Skill -> (read.read as? SkillRead.Used)?.head?.name
+            else -> null
+        } ?: Layout.skillOf(item.path) ?: item.path.substringAfterLast('/')
+
+        // A routine's name, or else its skill folder's.
+        private fun routineName(item: Item, approved: Revision): String =
+            (RoutineFormat.read(approved.content) as? RoutineRead.Used)?.routine?.name ?: Layout.skillOf(item.path) ?: item.path
+    }
+}

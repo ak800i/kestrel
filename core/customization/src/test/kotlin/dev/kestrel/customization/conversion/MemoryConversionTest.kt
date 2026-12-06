@@ -14,6 +14,7 @@ import dev.kestrel.customization.format.RoutineFormat
 import dev.kestrel.customization.format.RoutineProblem
 import dev.kestrel.customization.format.RoutineRead
 import dev.kestrel.customization.guidance.StoreGuidance
+import dev.kestrel.customization.learning.LearningScope
 import dev.kestrel.customization.memory.FactsFormat
 import dev.kestrel.customization.memory.FactsRead
 import dev.kestrel.customization.routes.RouteLines
@@ -80,7 +81,7 @@ class MemoryConversionTest {
 
         assertEquals(mapOf("notes" to 2, "lines" to 1, "merged" to 0, "waiting" to 1, "apps" to 1, "unusable" to 0), converted.counts)
         assertNull(rows.legacyNotes)
-        val file = StoreGuidance(store, store.pin(), learns = true).instructions().single()
+        val file = StoreGuidance(store, store.pin(), LearningScope.FULL).instructions().single()
         assertEquals(app, file.path)
         assertEquals(Applies.Scoped(listOf(GuidanceScope.App(telegram))), file.applies)
         assertEquals("## Routes\n- tap \"Chats\" (version 13.3.1, en-US)\n", file.text)
@@ -395,7 +396,7 @@ class MemoryConversionTest {
 
         conversion.run()
 
-        val memory = StoreGuidance(store, store.pin(), learns = true).memory()
+        val memory = StoreGuidance(store, store.pin(), LearningScope.FULL).memory()
         assertEquals(5_001, memory.single().entries.size)
         val byKey = MemoryKeys.byKey(memory)
         assertEquals(MemoryEntry.Fact(long.key, long.value), byKey.getValue(Normalizer.normalize(long.key)))
