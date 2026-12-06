@@ -612,7 +612,7 @@ param(
     [string]$AgentFree,
     [string]$ItemPath,
     # plan 8H: the run id of the owner's store snapshot that owner-store-restore puts back
-    [ValidatePattern('^[0-9a-f]{32}$')][string]$Run,
+    [string]$Run,
     # plan 8D: spike S11's parameters; folder-spike takes its label through -Label
     [ValidateSet('a', 'b', 'c')][string]$Parent,
     [ValidateSet('a', 'b', 'c')][string]$Child,
@@ -689,6 +689,9 @@ $clipboardClearRefused = "clipboard -Clear was refused on ${Serial}: only the em
 if ($Command -eq 'clipboard' -and $Clear -and $Serial -notlike 'emulator-*') { throw $clipboardClearRefused }
 
 . "$PSScriptRoot\lib\HookCall.ps1"
+. "$PSScriptRoot\lib\DeviceGuard.ps1"
+# plan 8H: a run's id, by the one pattern that Kestrel holds too.
+if ($Run) { Assert-OwnerStoreRunId $Run }
 
 $extras = @()
 if ($Key) { $extras += Format-HookExtra key s $Key }
@@ -802,7 +805,6 @@ if ($PrintCall) {
 }
 
 . "$PSScriptRoot\lib\Kestrel.ps1"
-. "$PSScriptRoot\lib\DeviceGuard.ps1"
 Use-KestrelToolchain
 Assert-TestDevice -Serial $Serial
 if ($Command -eq 'clipboard' -and $Clear -and $KestrelTestDevices[$Serial].Property -ne 'ro.boot.qemu.avd_name') { throw $clipboardClearRefused }

@@ -406,4 +406,21 @@ Describe 'connected-test.ps1' {
         Should -Invoke Restore-OwnerStoreSnapshot -Times 3 -Exactly -ParameterFilter { $Run -eq $left }
         $arguments | Should -Not -Exist
     }
+
+    # Plan 8H, Task 10's review, M1 and M3: -RestoreOwnerStore takes a run's id by Kestrel's one pattern, case-sensitively,
+    # and a left snapshot that cannot be read gets a message of its own, which names no run id to put back.
+    It 'refuses a run id in capitals, and a left snapshot that cannot be read asks to keep, check and remove it' {
+        $capitals = 'FEDCBA9876543210FEDCBA9876543210'
+
+        { & $connectedTest -Serial emulator-5554 -RestoreOwnerStore $capitals } | Should -Throw -ExpectedMessage "'$capitals' is not a run's id*"
+        Should -Invoke Restore-OwnerStoreSnapshot -Times 0 -Exactly
+
+        Mock Read-OwnerStoreSnapshot { 'snapshot=present run=unreadable' }
+        $run = Invoke-ConnectedTest -Arguments @(':app:connectedDebugAndroidTest')
+
+        $run.Code | Should -Be 1
+        $run.Errors | Should -BeExactly @($OwnerStoreUnreadableMessage)
+        $run.Errors[0] | Should -Not -BeLike '*-RestoreOwnerStore*'
+        $arguments | Should -Not -Exist
+    }
 }

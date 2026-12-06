@@ -44,14 +44,15 @@
 # process ended can have left, and a snapshot that it put back, another run's or one that Kestrel could not put back
 # fail the run (Complete-OwnerStoreSnapshot in scripts\lib\DeviceGuard.ps1). It never puts back another run's snapshot:
 # the controller checks it, then puts it back with -RestoreOwnerStore <id>, which does only that and ends with exit
-# code 0 when it put the snapshot back or there was none.
+# code 0 when it put the snapshot back or there was none. A snapshot that Kestrel cannot read has a message of its own,
+# because no run's id puts it back (Get-OwnerStoreLeftover in scripts\lib\DeviceGuard.ps1).
 # Example: scripts\connected-test.ps1 -Serial emulator-5554 :core:privacy:connectedDebugAndroidTest
 # Example: scripts\connected-test.ps1 -Serial emulator-5554 -RestoreOwnerStore 0123456789abcdef0123456789abcdef
 [CmdletBinding(DefaultParameterSetName = 'Tests')]
 param(
     [Parameter(Mandatory = $true, Position = 0)][string]$Serial,
     [Parameter(Mandatory = $true, ParameterSetName = 'Tests', ValueFromRemainingArguments = $true, Position = 1)][string[]]$Tasks,
-    [Parameter(Mandatory = $true, ParameterSetName = 'RestoreOwnerStore')][ValidatePattern('^[0-9a-f]{32}$')][string]$RestoreOwnerStore,
+    [Parameter(Mandatory = $true, ParameterSetName = 'RestoreOwnerStore')][string]$RestoreOwnerStore,
     [Nullable[int]]$WatchIntervalMinutes,
     [switch]$ProofInterval
 )
@@ -60,6 +61,8 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\lib\Session.ps1"
 . "$PSScriptRoot\lib\Repository.ps1"
 . "$PSScriptRoot\lib\DeviceGuard.ps1"
+# A run's id, by the one pattern that Kestrel holds too, is refused before any work, watched or not.
+if ($PSCmdlet.ParameterSetName -eq 'RestoreOwnerStore') { Assert-OwnerStoreRunId $RestoreOwnerStore }
 # The watchdog of long device runs (scripts\lib\Watchdog.ps1) runs this script's work in a child process and watches it,
 # also -RestoreOwnerStore.
 if (-not (Test-WatchedRun)) { exit (Invoke-WatchedRun -Script $PSCommandPath -Parameters $PSBoundParameters -Serial $Serial -WatchIntervalMinutes $WatchIntervalMinutes -ProofInterval:$ProofInterval) }

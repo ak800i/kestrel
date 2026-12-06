@@ -507,12 +507,27 @@ function Read-OwnerFolderAnswer([string]$Serial) {
 # invocation of the script puts it back, right after Gradle's run, or the controller with -RestoreOwnerStore after he
 # checked it (Kestrel's OwnerStoreSnapshots).
 
+# Kestrel's words for the snapshot, which OwnerStoreSnapshots holds too and a JVM test of :app ties to these lines
+# (OwnerStoreScriptWordsTest): a run's id, matched case-sensitively (-cmatch); the run that owner-store-state answers for
+# a snapshot that cannot be read; and what a left snapshot asks of the controller, by its run ({0}) or when it cannot be
+# read, which no run id puts back.
+$OwnerStoreRunPattern = '^[0-9a-f]{32}$'
+$OwnerStoreUnreadableRun = 'unreadable'
+$OwnerStoreLeftoverMessage = "A test run left the owner's store snapshot of run {0}; check it, then run scripts\connected-test.ps1 -RestoreOwnerStore {0}."
+$OwnerStoreUnreadableMessage = "A test run left an owner's store snapshot that cannot be read, so no run can put it back. Keep a copy of it (adb -s <serial> exec-out run-as dev.kestrel cat no_backup/owner-store-snapshot.json), check that the owner's memory, skills and routines in Kestrel's Customizations are as he left them, then remove it (adb -s <serial> shell run-as dev.kestrel rm no_backup/owner-store-snapshot.json)."
+
 # A new run id: 32 hexadecimal digits, which Kestrel's hooks and the guard accept.
 function New-OwnerStoreRunId { [guid]::NewGuid().ToString('N') }
 
+# Throws unless $Run is a run's id.
+function Assert-OwnerStoreRunId([string]$Run) {
+    if ($Run -cnotmatch $OwnerStoreRunPattern) { throw "'$Run' is not a run's id, which is 32 lower-case hexadecimal digits." }
+}
+
 # What a run's left snapshot asks of the controller.
 function Get-OwnerStoreLeftover([string]$Run) {
-    "A test run left the owner's store snapshot of run $Run; check it, then run scripts\connected-test.ps1 -RestoreOwnerStore $Run."
+    if ($Run -ceq $OwnerStoreUnreadableRun) { return $OwnerStoreUnreadableMessage }
+    $OwnerStoreLeftoverMessage -f $Run
 }
 
 # The answer of 'customization-eval -Do owner-store-state', which changes nothing: snapshot=none, or snapshot=present
