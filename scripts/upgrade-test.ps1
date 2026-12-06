@@ -27,11 +27,9 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\lib\Kestrel.ps1"
 . "$PSScriptRoot\lib\UpgradeTest.ps1"
 # The watchdog of long device runs (scripts\lib\Watchdog.ps1) runs this script's work in a child process and watches it.
-if (-not (Test-WatchedRun)) { exit (Invoke-WatchedRun -Script $PSCommandPath -Parameters $PSBoundParameters -Serial @() -WatchIntervalMinutes $WatchIntervalMinutes -ProofInterval:$ProofInterval) }
+if (-not (Test-WatchedRun)) { exit (Invoke-WatchedRun -Script $PSCommandPath -Parameters $PSBoundParameters -Serial (Get-UpgradeTestSerial) -WatchIntervalMinutes $WatchIntervalMinutes -ProofInterval:$ProofInterval) }
 Use-KestrelToolchain
-# The emulator's port, so that the AVD's serial is emulator-5580, and the port of the stub model server on this
-# computer, which the AVD reaches at 127.0.0.1 through adb reverse.
-$UpgradeTestPort = 5580
+# The port of the stub model server on this computer, which the AVD reaches at 127.0.0.1 through adb reverse.
 $UpgradeTestStubPort = 18080
 # The network log's entry of the profile's check, as the network page of v1.0.0 and of 1.1.0 shows it.
 $UpgradeTestLogEntry = 'GET 127.0.0.1/v1/models'
@@ -40,7 +38,7 @@ $LastScreenFile = Join-Path (Split-Path $PSScriptRoot) 'eval-results\upgrade-tes
 $lastScreen = $null
 Remove-Item -LiteralPath $LastScreenFile -Force -ErrorAction SilentlyContinue
 $adb = Get-Adb
-$serial = "emulator-$UpgradeTestPort"
+$serial = Get-UpgradeTestSerial
 $buildTools = Join-Path $env:ANDROID_HOME 'build-tools\36.0.0'
 $avdManager = Join-Path $env:ANDROID_HOME 'cmdline-tools\latest\bin\avdmanager.bat'
 $avdHome = Get-AvdHome
@@ -288,6 +286,8 @@ $emulator = $null
 $stub = $null
 # The test's failures, its own error first and then those of the cleanup, which the script writes before it ends.
 $failures = [System.Collections.Generic.List[string]]::new()
+# The disposable emulator does not answer before it has booted, nor once its close has begun.
+$offline = Open-WatchNotice -Reason "the start of the disposable emulator $serial" -Minutes 15 -Offline $serial
 try {
     New-KestrelImageAvd -Name $UpgradeTestAvd | Out-Null
     $emulator = Start-EmulatorProcess -ArgumentList @(
@@ -298,6 +298,8 @@ try {
     if ($boot -ne 'booted') { throw "$UpgradeTestAvd did not boot within 6 minutes." }
     if (-not (Test-UpgradeTestAvdAnswer (Invoke-Device @('emu', 'avd', 'name') -Seconds 30))) { throw "$serial is not $UpgradeTestAvd." }
     'avd: booted'
+    Close-WatchNotice $offline
+    $offline = $null
 
     # The old release, and its data.
     if ((Invoke-Device @('install', $fromApk) -Seconds 300) -notmatch 'Success') { throw 'The old release did not install.' }
@@ -367,6 +369,8 @@ try {
     $failures.Add($_.Exception.Message)
     Invoke-CleanupStep $failures 'save the last screen' { Save-LastScreen }
 } finally {
+    Close-WatchNotice $offline
+    $offline = Open-WatchNotice -Reason "the close of the disposable emulator $serial" -Minutes 10 -Offline $serial
     # Each step of the cleanup runs also when another one failed (Invoke-CleanupStep).
     if ($stub) { Invoke-CleanupStep $failures 'stop the stub' { Stop-Job $stub; Remove-Job $stub -Force } }
     if ($emulator) {
@@ -388,6 +392,7 @@ try {
             $failures.Add("The AVD $UpgradeTestAvd was not deleted ($how): delete $($left -join ' and ') by hand.")
         }
     }
+    Close-WatchNotice $offline
 }
 if ($failures.Count) {
     foreach ($failure in $failures) { Write-Error $failure -ErrorAction Continue }

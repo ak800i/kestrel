@@ -6,6 +6,9 @@
 # The AVD that the test makes from kestrel-api37's system image and deletes afterwards. Release-signed APKs go only
 # there, never onto kestrel-api37, whose debug build holds the owner's data.
 $UpgradeTestAvd = 'kestrel-release-test'
+# The disposable emulator's port, and its serial, which the test's watchdog watches.
+$UpgradeTestPort = 5580
+function Get-UpgradeTestSerial { "emulator-$UpgradeTestPort" }
 
 # The key of the test's profile, which is no secret, and the one model that the stub model server lists.
 $UpgradeTestKey = 'kestrel-upgrade-test-key'

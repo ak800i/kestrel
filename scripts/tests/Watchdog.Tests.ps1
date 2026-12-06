@@ -54,22 +54,37 @@ BeforeAll {
     # the run and what the watchdog showed on the console.
     function Invoke-TestRun([string]$Script, [hashtable]$Parameters = @{}, [string[]]$Serial = @('fake-serial'), $Probes = (New-FakeProbes), $Timing = (New-TestTiming)) {
         $shown = [Text.StringBuilder]::new()
-        $run = Start-WatchedRun -Script $Script -Parameters $Parameters -LogFolder (Join-Path $TestDrive 'run-logs')
+        $run = Start-WatchedRun -Script $Script -Parameters $Parameters -LogFolder (Join-Path $TestDrive 'run-logs') -Timing $Timing
         $result = Watch-Run -Run $run -Serial $Serial -Timing $Timing -Probes $Probes -Echo { param($Text) $null = $shown.Append($Text) }.GetNewClosure()
         [pscustomobject]@{ ExitCode = $result.ExitCode; Stall = $result.Stall; Run = $run; Shown = $shown.ToString() }
     }
 
-    # A run that prints $Lines numbered lines and then waits $Seconds in a child PowerShell, which the watchdog can end
-    # and whose command line names the test drive (Get-LeftProcess), then writes $Marker in its finally block and ends
-    # with exit code 5.
+    # A run that prints $Lines numbered lines and then waits $Seconds for a child PowerShell in .NET's WaitForExit, which
+    # no stop of PowerShell ends but the end of the child does; the child's command line names the test drive
+    # (Get-LeftProcess). Then it writes $Marker in its finally block, and a line to the host, as the scripts' restores do,
+    # because a stop, as Ctrl+C, lets no finally block write to the pipeline; it ends with exit code 5 unless it was
+    # stopped. With $Restore, the finally block first runs a child of $Restore seconds itself, as a restore's call, and
+    # writes that child's exit code.
     $waiting = New-RunScript @'
-param([int]$Lines = 0, [int]$Seconds = 60, [string]$Marker)
+param([int]$Lines = 0, [int]$Seconds = 60, [string]$Marker, [int]$Restore = 0)
+function Start-Child([int]$Seconds) {
+    $child = Start-Process -FilePath (Get-Process -Id $PID).Path -ArgumentList '-NoProfile', '-Command', "Start-Sleep -Seconds $Seconds # $PSScriptRoot" -NoNewWindow -PassThru
+    # Windows PowerShell 5.1 keeps the exit code only of a process whose handle was read.
+    $null = $child.Handle
+    $child
+}
+'started'
 foreach ($number in 1..$Lines) { if ($Lines) { 'line {0:000}' -f $number } }
 try {
-    & (Get-Process -Id $PID).Path -NoProfile -Command "Start-Sleep -Seconds $Seconds # $PSScriptRoot"
+    (Start-Child $Seconds).WaitForExit()
 } finally {
+    if ($Restore) {
+        $call = Start-Child $Restore
+        $call.WaitForExit()
+        [IO.File]::WriteAllText("$Marker.restore", "$($call.ExitCode)")
+    }
     if ($Marker) { [IO.File]::WriteAllText($Marker, 'finally ran') }
-    'the finally block ran'
+    Write-Host 'the finally block ran'
 }
 exit 5
 '@
@@ -80,7 +95,7 @@ exit 5
         foreach ($process in @(Get-CimInstance Win32_Process)) {
             if ($process.CreationDate -lt $Since -or $process.ProcessId -eq $PID) { continue }
             $line = "$($process.CommandLine)"
-            if ($line -match 'WatchedRun\.ps1"?\s+(\S+)\s*$') {
+            if ($line -match '-EncodedCommand\s+(\S+)') {
                 try { $line += [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($Matches[1])) } catch { $line += '' }
             }
             if ($line.Contains($TestDrive)) { $process }
@@ -99,12 +114,65 @@ exit 5
         @($left | ForEach-Object { "$($_.Name) ($($_.ProcessId))" }) | Should -BeNullOrEmpty -Because 'a test must not leave a process behind'
     }
 
-    # A run that never starts a process and loops in PowerShell, so that nothing at the end of its tree can be ended.
-    $looping = New-RunScript @'
+    # A run that waits in PowerShell, which a stop request unwinds as Ctrl+C does, and writes $Marker in its finally block.
+    $sleeping = New-RunScript @'
 param([string]$Marker)
 'started'
-try { while ($true) { Start-Sleep -Milliseconds 200 } } finally { [IO.File]::WriteAllText($Marker, 'finally ran') }
+try { Start-Sleep -Seconds 600 } finally { [IO.File]::WriteAllText($Marker, 'finally ran') }
 '@
+    # A run that waits for the owner's answer to a prompt in a watched run, with a console that never gives a line, and
+    # writes $Marker in its finally block.
+    $asking = New-RunScript (@'
+param([string]$Marker)
+. '{0}\Kestrel.ps1'
+function Get-ConsoleLine {{ [System.Threading.Tasks.TaskCompletionSource[string]]::new().Task }}
+'started'
+try {{ Read-OwnerAnswer 'Unlock the A71, then press Enter' }} finally {{ [IO.File]::WriteAllText($Marker, 'finally ran') }}
+'@ -f $library)
+    # A run that waits in a .NET call that neither a stop request nor the end of a child ends, so that only the end of its
+    # tree ends it; its finally block would write $Marker. With $InFinally, it waits so only in its finally block, after
+    # it wrote $Marker there.
+    $ignoring = New-RunScript @'
+param([string]$Marker, [switch]$InFinally)
+'started'
+try {
+    if (-not $InFinally) { [System.Threading.Thread]::Sleep(600000) }
+    Start-Sleep -Seconds 600
+} finally {
+    [IO.File]::WriteAllText($Marker, 'finally began')
+    if ($InFinally) { [System.Threading.Thread]::Sleep(600000) }
+}
+'@
+    # A watchdog in a process of its own, which a test can end by its ID: it watches $Script with $Parameters and no
+    # device, checks every minute, and gives the stop a grace period of $Grace seconds.
+    $watchdogScript = New-RunScript (@'
+param([string]$Script, [string]$Marker, [switch]$InFinally, [int]$Grace, [string]$Logs)
+. '{0}\Kestrel.ps1'
+$timing = [pscustomobject]@{{
+    Interval = [TimeSpan]::FromMinutes(1); Confirm = [TimeSpan]::FromSeconds(1); Grace = [TimeSpan]::FromSeconds($Grace)
+    Leaf = [TimeSpan]::FromSeconds(1); Round = [TimeSpan]::FromMilliseconds(300); Poll = [TimeSpan]::FromMilliseconds(100)
+}}
+$parameters = @{{ Marker = $Marker }}
+if ($InFinally) {{ $parameters.InFinally = $true }}
+$run = Start-WatchedRun -Script $Script -Parameters $parameters -LogFolder $Logs -Timing $timing
+$null = Watch-Run -Run $run -Timing $timing -Echo {{ }}
+'@ -f $library)
+
+    # Starts the watchdog of $watchdogScript in a process of its own for the run $Script, waits until the run has started,
+    # and returns the watchdog's process and the run's log folder.
+    function Start-ProcessWatchdog([string]$Script, [string]$Marker, [switch]$InFinally, [int]$Grace = 3) {
+        $logs = Join-Path $TestDrive "watchdog-logs-$([guid]::NewGuid().ToString('N'))"
+        $arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $watchdogScript, '-Script', $Script, '-Marker', $Marker, '-Grace', $Grace, '-Logs', $logs)
+        if ($InFinally) { $arguments += '-InFinally' }
+        $watchdog = Start-Process -FilePath (Get-Process -Id $PID).Path -ArgumentList $arguments -WindowStyle Hidden -PassThru
+        $deadline = (Get-Date).AddSeconds(60)
+        while ((Get-Date) -lt $deadline) {
+            $log = Get-ChildItem -LiteralPath $logs -Filter '*.log' -File -ErrorAction SilentlyContinue | Select-Object -Last 1
+            if ($log -and (Select-String -LiteralPath $log.FullName -SimpleMatch 'started' -Quiet)) { break }
+            Start-Sleep -Milliseconds 200
+        }
+        [pscustomobject]@{ Process = $watchdog; Logs = $logs }
+    }
     # A run that prints a line every 200 ms for $Seconds and ends with exit code $Code.
     $printing = New-RunScript @'
 param([double]$Seconds = 3, [int]$Code = 0)
@@ -262,7 +330,8 @@ Describe 'The notices' {
         New-Item -ItemType Directory -Path "$log.watch" -Force | Out-Null
         $env:KESTREL_WATCH_LOG = $log
         $during = [System.Collections.Generic.List[object]]::new()
-        Mock Read-Host { foreach ($notice in Read-WatchNotices "$log.watch") { $during.Add($notice) }; 'y' }
+        Mock Get-ConsoleLine { foreach ($notice in Read-WatchNotices "$log.watch") { $during.Add($notice) }; [System.Threading.Tasks.Task]::FromResult('y') }
+        Mock Write-Host { }
 
         Read-OwnerAnswer 'Type 4711 when the phone shows it' | Should -Be 'y'
 
@@ -302,6 +371,15 @@ Describe 'The probes' {
         Test-ThreadsSuspended (Get-ThreadStateCounts ($suspended + [pscustomobject]@{ ThreadState = 'Running'; WaitReason = $null })) | Should -BeFalse
         Test-ThreadsSuspended (Get-ThreadStateCounts ($suspended + [pscustomobject]@{ ThreadState = 'Wait'; WaitReason = 'UserRequest' })) | Should -BeFalse
         Test-ThreadsSuspended (Get-ThreadStateCounts @()) | Should -BeFalse
+    }
+
+    It 'read the TCP listeners and the table of processes with a time limit' {
+        Mock Get-CimInstance { }
+        $null = Read-WatchEmulator -Serial 'emulator-5554'
+        $null = Get-WatchRunTree ([pscustomobject]@{ Process = [pscustomobject]@{ Id = 1 } })
+
+        Should -Invoke Get-CimInstance -Times 1 -Exactly -ParameterFilter { $ClassName -eq 'MSFT_NetTCPConnection' -and $OperationTimeoutSec -eq 30 }
+        Should -Invoke Get-CimInstance -Times 1 -Exactly -ParameterFilter { $ClassName -eq 'Win32_Process' -and $OperationTimeoutSec -eq 30 }
     }
 }
 
@@ -444,8 +522,52 @@ Describe 'Watch-Run' {
         $result.ExitCode | Should -Be 20
         Test-Path -LiteralPath $marker | Should -BeTrue
         $result.Shown | Should -Match 'the finally block ran'
-        $result.Shown | Should -Match "The watchdog's stop: it ended (pwsh|powershell)\.exe \(\d+\) at the end of the run's tree; the run ended by itself \d+ s after the stop began, with exit code 5, so its finally blocks ran"
+        $result.Shown | Should -Match "The watchdog's stop: it asked the run to stop; it ended (pwsh|powershell)\.exe \(\d+\) at the end of the run's tree; the run ended by itself \d+ s after the stop began, with exit code \d+, so its finally blocks ran"
         [IO.File]::ReadAllText($result.Run.Evidence) | Should -Match "the run ended by itself"
+    }
+
+    It 'unwinds a run that waits in PowerShell through its finally blocks, as Ctrl+C does' {
+        $marker = Join-Path $TestDrive 'sleeping.txt'
+
+        $result = Invoke-TestRun -Script $sleeping -Parameters @{ Marker = $marker } -Probes (New-FakeProbes -Answered { $false }) -Timing (New-TestTiming -Grace 20)
+
+        $result.ExitCode | Should -Be 20
+        Test-Path -LiteralPath $marker | Should -BeTrue
+        $result.Shown | Should -Match 'the run stops, because its watchdog asked it to stop; its finally blocks run now'
+        $result.Shown | Should -Match "The watchdog's stop: it asked the run to stop; the run ended by itself \d+ s after the stop began"
+    }
+
+    It 'unwinds a run that waits for the owner''s answer through its finally blocks' {
+        $marker = Join-Path $TestDrive 'asking.txt'
+
+        $result = Invoke-TestRun -Script $asking -Parameters @{ Marker = $marker } -Probes (New-FakeProbes -Answered { $false }) -Timing (New-TestTiming -Grace 20)
+
+        $result.ExitCode | Should -Be 20
+        Test-Path -LiteralPath $marker | Should -BeTrue
+        $result.Shown | Should -Match 'the run ended by itself'
+    }
+
+    It 'lets the restores'' own calls run while the device answers again' {
+        $marker = Join-Path $TestDrive 'restore-answered.txt'
+        # The device does not answer at the check and at its confirmation, and answers during the stop.
+        $probes = New-FakeProbes -Answered { param($Number) $Number -gt 2 }
+
+        $result = Invoke-TestRun -Script $waiting -Parameters @{ Lines = 1; Marker = $marker; Restore = 4 } -Probes $probes -Timing (New-TestTiming -Grace 20)
+
+        $result.ExitCode | Should -Be 20
+        [IO.File]::ReadAllText("$marker.restore") | Should -Be '0' -Because 'the restore''s call of 4 s ended by itself'
+        $result.Shown | Should -Not -Match "ended the run's later calls"
+    }
+
+    It 'ends the restores'' calls that wait on a device that does not answer' {
+        $marker = Join-Path $TestDrive 'restore-unanswered.txt'
+
+        $result = Invoke-TestRun -Script $waiting -Parameters @{ Lines = 1; Marker = $marker; Restore = 30 } -Probes (New-FakeProbes -Answered { $false }) -Timing (New-TestTiming -Grace 20)
+
+        $result.ExitCode | Should -Be 20
+        [IO.File]::ReadAllText("$marker.restore") | Should -Not -Be '0'
+        $result.Shown | Should -Match "while the device did not answer, it ended the run's later calls (pwsh|powershell)\.exe \(\d+\)"
+        $result.Shown | Should -Match 'the run ended by itself'
     }
 
     It 'ends the whole tree of a run that does not stop, by its IDs, after the grace period' {
@@ -456,10 +578,11 @@ Describe 'Watch-Run' {
         $readTree = ${function:Get-WatchRunTree}
         $probes = New-FakeProbes -Answered { $false } -OnProbe { param($Number) if ($Number -eq 1) { foreach ($process in & $readTree $holder.Run) { $tree.Add([int]$process.ProcessId) } } }.GetNewClosure()
         $shown = [Text.StringBuilder]::new()
-        $holder.Run = Start-WatchedRun -Script $looping -Parameters @{ Marker = $marker } -LogFolder (Join-Path $TestDrive 'run-logs')
+        $timing = New-TestTiming -Grace 3
+        $holder.Run = Start-WatchedRun -Script $ignoring -Parameters @{ Marker = $marker } -LogFolder (Join-Path $TestDrive 'run-logs') -Timing $timing
         $started = [DateTime]::UtcNow
 
-        $result = Watch-Run -Run $holder.Run -Serial 'fake-serial' -Timing (New-TestTiming -Grace 3) -Probes $probes -Echo { param($Text) $null = $shown.Append($Text) }.GetNewClosure()
+        $result = Watch-Run -Run $holder.Run -Serial 'fake-serial' -Timing $timing -Probes $probes -Echo { param($Text) $null = $shown.Append($Text) }.GetNewClosure()
 
         $result.ExitCode | Should -Be 20
         ([DateTime]::UtcNow - $started).TotalSeconds | Should -BeGreaterThan 3
@@ -467,6 +590,63 @@ Describe 'Watch-Run' {
         foreach ($id in $tree) { Get-Process -Id $id -ErrorAction SilentlyContinue | Should -BeNullOrEmpty -Because "process $id was in the run's tree" }
         Test-Path -LiteralPath $marker | Should -BeFalse
         $shown.ToString() | Should -Match 'the run did not end within the grace period, so the watchdog ended its process tree \(.*cmd\.exe \(\d+\)\)'
+    }
+
+    It 'handles a fault of its own check as a stall, with the evidence, the line STALLED, the stop and exit code 20' {
+        $marker = Join-Path $TestDrive 'fault.txt'
+        $probes = New-FakeProbes
+        $probes.Device = { param($Serial) throw "the probe of $Serial broke" }
+
+        $result = Invoke-TestRun -Script $sleeping -Parameters @{ Marker = $marker } -Probes $probes -Timing (New-TestTiming -Grace 20)
+
+        $result.ExitCode | Should -Be 20
+        $result.Stall.Signal | Should -Be 'watchdog-fault'
+        $result.Shown | Should -Match "STALLED: watchdog-fault; evidence: "
+        [IO.File]::ReadAllText($result.Run.Evidence) | Should -Match "signal: watchdog-fault: the watchdog's check failed: the probe of fake-serial broke"
+        Test-Path -LiteralPath $marker | Should -BeTrue
+    }
+
+    It 'stops the run through its finally blocks when its watchdog''s process ends' {
+        $marker = Join-Path $TestDrive 'orphan.txt'
+        $watchdog = Start-ProcessWatchdog -Script $sleeping -Marker $marker
+
+        Stop-Process -Id $watchdog.Process.Id -Force
+        $deadline = (Get-Date).AddSeconds(30)
+        while (-not (Test-Path -LiteralPath $marker) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 200 }
+
+        Test-Path -LiteralPath $marker | Should -BeTrue
+        $deadline = (Get-Date).AddSeconds(30)
+        while (@(Get-LeftProcess -Since $testRecord.Since) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 200 }
+        @(Get-LeftProcess -Since $testRecord.Since) | Should -BeNullOrEmpty
+        $log = Get-ChildItem -LiteralPath $watchdog.Logs -Filter '*.log' -File | Select-Object -Last 1
+        [IO.File]::ReadAllText($log.FullName) | Should -Match 'the run stops, because its watchdog has ended'
+    }
+
+    It 'ends the run''s processes when its watchdog has ended and the stop does not end within the grace period' {
+        $marker = Join-Path $TestDrive 'orphan-stuck.txt'
+        $watchdog = Start-ProcessWatchdog -Script $ignoring -Marker $marker -InFinally -Grace 3
+
+        Stop-Process -Id $watchdog.Process.Id -Force
+        $deadline = (Get-Date).AddSeconds(40)
+        while (@(Get-LeftProcess -Since $testRecord.Since) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 200 }
+
+        @(Get-LeftProcess -Since $testRecord.Since) | Should -BeNullOrEmpty
+        [IO.File]::ReadAllText($marker) | Should -Be 'finally began'
+    }
+
+    It 'ends the run''s processes through its job when both its watchdog and its child have ended' {
+        $marker = Join-Path $TestDrive 'orphan-job.txt'
+        $watchdog = Start-ProcessWatchdog -Script $waiting -Marker $marker
+        $child = @(Get-LeftProcess -Since $testRecord.Since | Where-Object { $_.Name -ne 'cmd.exe' -and "$($_.CommandLine)" -match '-EncodedCommand' })
+        $child.Count | Should -Be 1
+
+        Stop-Process -Id $watchdog.Process.Id -Force
+        Stop-Process -Id $child[0].ProcessId -Force
+        $deadline = (Get-Date).AddSeconds(20)
+        while (@(Get-LeftProcess -Since $testRecord.Since) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 200 }
+
+        @(Get-LeftProcess -Since $testRecord.Since) | Should -BeNullOrEmpty -Because 'the job ends the run''s waiting child'
+        Test-Path -LiteralPath $marker | Should -BeFalse
     }
 
     It 'writes an alert with the evidence''s path and the stop into the folder that KESTREL_ALERT_DIR names' {
@@ -509,7 +689,7 @@ Describe 'Get-WatchLeaves' {
     }
 }
 
-Describe 'The long device scripts' {
+Describe 'The scripts of scripts\' {
     BeforeEach { $testRecord = Start-TestRecord }
     AfterEach { Assert-NothingLeft $testRecord }
 
@@ -526,16 +706,25 @@ Describe 'The long device scripts' {
                 $usesDevice = @($commands | Where-Object { $_ -in $deviceCommands -or $_ -match "\\($($deviceScripts -join '|'))\.ps1""?$" }).Count -gt 0
                 [pscustomobject]@{ Name = $file.Name; Tree = $tree; UsesDevice = $usesDevice }
             })
-        $long = @($scripts | Where-Object { $_.UsesDevice -and -not (Get-ShortDeviceScripts).ContainsKey($_.Name) })
+        # Every script that is on neither list is a long device script, also one that a later plan adds.
+        $unwatched = @((Get-ShortDeviceScripts).Keys) + @((Get-NonDeviceScripts).Keys)
+        $long = @($scripts | Where-Object { $_.Name -notin $unwatched })
     }
 
-    It 'are found, and the short ones exist' {
-        $long.Count | Should -BeGreaterOrEqual 12
-        foreach ($name in 'connected-test.ps1', 'eval.ps1', 'voice-test.ps1', 'command-test.ps1', 'listen-check.ps1', 'a71-agent.ps1') { $long.Name | Should -Contain $name }
-        foreach ($name in (Get-ShortDeviceScripts).Keys) { Test-Path -LiteralPath "$PSScriptRoot\..\$name" | Should -BeTrue -Because $name }
+    It 'are found, and the listed ones exist and are on one list only' {
+        $long.Count | Should -BeGreaterOrEqual 17
+        foreach ($name in 'connected-test.ps1', 'eval.ps1', 'voice-test.ps1', 'command-test.ps1', 'listen-check.ps1', 'a71-agent.ps1', 'upgrade-test.ps1') { $long.Name | Should -Contain $name }
+        foreach ($name in $unwatched) { Test-Path -LiteralPath "$PSScriptRoot\..\$name" | Should -BeTrue -Because $name }
+        @($unwatched | Group-Object | Where-Object { $_.Count -gt 1 }) | Should -BeNullOrEmpty
     }
 
-    It 'each start with the watchdog''s entry point, before any statement other than the libraries, $ErrorActionPreference and functions' {
+    It 'use no device when they are listed as scripts without one' {
+        foreach ($script in @($scripts | Where-Object { (Get-NonDeviceScripts).ContainsKey($_.Name) })) {
+            $script.UsesDevice | Should -BeFalse -Because "$($script.Name) is listed as a script without a device"
+        }
+    }
+
+    It 'each start with the watchdog''s entry point, with a device, before any statement other than the libraries, $ErrorActionPreference and functions' {
         foreach ($script in $long) {
             $statements = @($script.Tree.EndBlock.Statements)
             $at = -1
@@ -543,6 +732,7 @@ Describe 'The long device scripts' {
                 if ($statements[$index].Extent.Text -match $entry) { $at = $index; break }
             }
             $at | Should -BeGreaterOrEqual 0 -Because "$($script.Name) must start with the watchdog's entry point"
+            $Matches[1] | Should -Not -Be '@()' -Because "$($script.Name) must give the watchdog its device"
             foreach ($before in $statements[0..$at] | Select-Object -SkipLast 1) {
                 $allowed = $before -is [System.Management.Automation.Language.FunctionDefinitionAst] -or
                     $before.Extent.Text -match '^\$ErrorActionPreference = ''Stop''$' -or
@@ -556,7 +746,38 @@ Describe 'The long device scripts' {
 
     It 'leave the watchdog''s rule to scripts\lib\Watchdog.ps1' {
         foreach ($file in Get-ChildItem "$PSScriptRoot\..\*.ps1", "$PSScriptRoot\..\lib\*.ps1" | Where-Object { $_.Name -notin 'Watchdog.ps1', 'WatchedRun.ps1' }) {
-            [IO.File]::ReadAllText($file.FullName) | Should -Not -Match 'KESTREL_WATCH_LOG|KESTREL_ALERT_DIR|Get-NetTCPConnection|WaitReason|Read-WatchDevice|Watch-Run\b' -Because $file.Name
+            [IO.File]::ReadAllText($file.FullName) | Should -Not -Match 'KESTREL_WATCH_LOG|KESTREL_ALERT_DIR|MSFT_NetTCPConnection|WaitReason|Read-WatchDevice|Watch-Run\b|KestrelWatch\.' -Because $file.Name
         }
+    }
+}
+
+Describe 'Remove-OldRunLogs' {
+    BeforeEach { $testRecord = Start-TestRecord }
+    AfterEach { Assert-NothingLeft $testRecord }
+
+    It 'keeps the newest runs, those younger than the limit, and stalled runs until they were reviewed' {
+        $folder = Join-Path $TestDrive "retention-$([guid]::NewGuid().ToString('N'))"
+        New-Item -ItemType Directory -Path $folder | Out-Null
+        $now = [DateTime]::new(2026, 12, 20, 12, 0, 0, [DateTimeKind]::Utc)
+        # Runs 1 to 60, each a day older than the one before; run 55 stalled and was not reviewed, run 56 stalled and was.
+        foreach ($number in 1..60) {
+            $log = Join-Path $folder ('connected-test-20261101-{0:000000}-100.log' -f $number)
+            $time = $now.AddDays(-$number)
+            foreach ($path in @($log, "$log.checks.txt") + $(if ($number -in 55, 56) { "$log.stall.txt" }) + $(if ($number -eq 56) { "$log.reviewed" })) {
+                [IO.File]::WriteAllText($path, 'x')
+                (Get-Item -LiteralPath $path).LastWriteTimeUtc = $time
+            }
+            New-Item -ItemType Directory -Path "$log.watch" | Out-Null
+            (Get-Item -LiteralPath "$log.watch").LastWriteTimeUtc = $time
+        }
+        [IO.File]::WriteAllText((Join-Path $folder 'notes.txt'), 'not a run')
+
+        Remove-OldRunLogs -Folder $folder -Now $now
+
+        $left = @(Get-ChildItem -LiteralPath $folder -Filter '*.log' | ForEach-Object { [int]($_.BaseName -replace '^.*-(\d{6})-100$', '$1') } | Sort-Object)
+        $left | Should -Be (@(1..50) + 55)
+        @(Get-ChildItem -LiteralPath $folder -Filter '*.log.watch').Count | Should -Be 51
+        Test-Path -LiteralPath (Join-Path $folder 'connected-test-20261101-000056-100.log.stall.txt') | Should -BeFalse
+        Test-Path -LiteralPath (Join-Path $folder 'notes.txt') | Should -BeTrue
     }
 }
