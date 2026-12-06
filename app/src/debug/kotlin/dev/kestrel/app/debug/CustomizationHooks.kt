@@ -2,17 +2,12 @@ package dev.kestrel.app.debug
 
 import android.content.Context
 import android.os.Bundle
-import dev.kestrel.agent.guidance.CustomizationContext
-import dev.kestrel.agent.guidance.SuggestionAnswer
-import dev.kestrel.agent.guidance.SuggestionOutcome
-import dev.kestrel.agent.guidance.SuggestionRef
+import dev.kestrel.agent.observe.Quoting
 import dev.kestrel.app.AppGraph
 import dev.kestrel.app.SettingKeys
+import dev.kestrel.app.customization.RoomCustomizationRows
 import dev.kestrel.app.customization.transfer.PickReader
 import dev.kestrel.app.debug.TestHooks.HookError
-import dev.kestrel.customization.memory.MemoryFiles
-import dev.kestrel.customization.routes.RouteLines
-import dev.kestrel.customization.routes.SuggestionDesk
 import dev.kestrel.customization.store.ChangeResult
 import dev.kestrel.customization.transfer.ZipExport
 import dev.kestrel.customization.transfer.ZipImport
@@ -59,7 +54,8 @@ import java.io.File
  *   routine that the conversion moved there too, and disarms the owner's scan; `removed=<entries> left=<tokens>`. The
  *   series calls it at its start and its end, also after a failure.
  * - `do=routine-match --es text <request> [--es session s]`: whether the request matches an approved routine of the
- *   owner's store, or with a session of the session's (plan 8F); `match=yes|no`.
+ *   owner's store, or with a session of the session's (plan 8F), that its own replays did not turn off (plan 8H);
+ *   `match=yes|no`.
  * - `do=conversion-state [--es session s]`: the owner's conversion's markers, or with a session an open session's, what it
  *   read, what the store holds, what the old keys still hold and how many canary routines the context's store holds, by counts,
  *   read strictly (plans 8E and 8F); it changes nothing ([OwnerDiagnostics]); `converted=<domains|none|unreadable>
@@ -68,10 +64,20 @@ import java.io.File
  *   legacy=<facts,aliases,notes,routines,signatures> canaries=<n>`.
  * - `do=holds --es session s`: for each armed canary, how many of the session's items hold it, raw or decoded by the write
  *   gate's reading, in any of its forms (`CanaryForms`); `each=<counts>` (plan 8E).
- * - `do=suggestion-accept --es session s`: accepts the session's oldest waiting suggestion, of any kind, as the owner's
- *   Accept does, by the production `SuggestionDesk` (plans 8E and 8H); `pending=<n> accepted=yes|no lines=<n>
- *   private=yes|no`, the suggestions that waited, and the lines of the suggestion's kind (route lines or memory entries)
- *   and the privacy of the file that the Accept changed.
+ * - `do=suggestion-accept --es session s`: accepts the session's oldest waiting suggestion, a route's or a memory entry's,
+ *   as the owner's Accept does, by the production `SuggestionDesk` (plans 8E and 8H; [LearningHooks]); `kind=<route|memory|
+ *   skill-offer|none> pending=<n> accepted=yes|no lines=<n> files=<n> private=yes|no`, the suggestions that waited, the
+ *   learned lines that the Accept added, the items that it made or changed, and the privacy of the file that it changed;
+ *   a skill offer stays as it is (`kind=skill-offer accepted=no`), because `do=skill-draft` answers it.
+ * - `do=learning-state --es session s` (plan 8H): the session's learning loop by counts only, `verified= lines= linesUsed=
+ *   linesFailed= entries= entriesUsed= entriesFailed= files= filesFailed= skills= skillsUsed= skillsFailed= outOfDate=
+ *   routinesOff= offStep=<n|none> suggestions=<route>,<memory>,<skill-offer> drafts= removals=`; refused without a
+ *   session, because the owner's learning state is never a hook's.
+ * - `do=skill-draft --es session s --es script <name>` (plan 8H): the session's oldest skill offer answered yes and drafted
+ *   by the production `SkillDrafting`, with the scripted model of the dry script `files/agent-scripts/<name>` that the
+ *   series put there, never a profile or a provider; `drafted=yes|no staged=<n>`.
+ * - `do=draft-approve --es session s` (plan 8H): the session's oldest draft group approved by the production
+ *   `CustomizationStore.approveAll`, each file by its own compare and set; `approved=<n> private=yes|no`.
  * - `do=owner-store-state`: the owner's store snapshot that the device tests' `OwnerStoreGuard` keeps ([OwnerStoreSnapshots],
  *   plan 8H), read only: `snapshot=none`, or `snapshot=present run=<id>`.
  * - `do=owner-store-restore --es run <id>`: puts back the snapshot of run `<id>` only: `restored=yes rows=<rows changed>`,
@@ -97,6 +103,20 @@ import java.io.File
 internal class CustomizationHooks(private val graph: AppGraph, private val context: Context) {
     private val sessions get() = EvaluationSessions.of(graph)
 
+    // The learning loop's hooks, of open sessions only (plan 8H, Task 11): each session's store with its rows, the app's one
+    // flight of each offer's draft, and the dry scripts that the series put into Kestrel's scripts.
+    private val learning by lazy {
+        LearningHooks(
+            storage = { session ->
+                sessions.open(session)?.let { space -> sessions.kept(session)?.let { SessionStorage(space.store, RoomCustomizationRows(it.customizations)) } }
+            },
+            drafts = graph.skillDrafts,
+            scripts = AgentScripts.files(context.filesDir),
+            quoting = { Quoting(graph.settings.get(SettingKeys.ADVANCED).marking) },
+            nowMillis = System::currentTimeMillis,
+        )
+    }
+
     suspend fun run(command: String, extras: Bundle): String = when (command) {
         "CUSTOMIZATION_EVAL" -> when (Eval.CHOICE.of(extras.getString(EXTRA_DO))) {
             Eval.OPEN -> open(extras)
@@ -117,7 +137,10 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
             Eval.ROUTINE_MATCH -> routineMatch(extras)
             Eval.CONVERSION_STATE -> conversionState(extras)
             Eval.HOLDS -> holds(session(extras))
-            Eval.SUGGESTION_ACCEPT -> suggestionAccept(session(extras))
+            Eval.SUGGESTION_ACCEPT -> learning.accept(extras.getString(EXTRA_SESSION))
+            Eval.LEARNING_STATE -> learning.state(extras.getString(EXTRA_SESSION))
+            Eval.SKILL_DRAFT -> learning.draft(extras.getString(EXTRA_SESSION), extras.getString(LearningHooks.EXTRA_SCRIPT))
+            Eval.DRAFT_APPROVE -> learning.approve(extras.getString(EXTRA_SESSION))
             Eval.FOLDER_PICK -> folder(session(extras)).pick().let { "picking=yes request=${it.request} generation=${it.generation}" }
             Eval.FOLDER_STATE -> folder(session(extras)).let { CustomizationHookAnswers.folderState(it.pickState(), it.sync.state()) }
             Eval.SYNC -> folder(session(extras)).sync.sync().let { "state=${CustomizationHookAnswers.word(it.state)} staged=${it.staged} written=${it.written} failed=${it.failed} left=${it.left}" }
@@ -272,26 +295,6 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
         return CustomizationHookAnswers.holds(texts, RequestScans.canaries())
     }
 
-    // Plan 8E: the owner's Accept of the session's oldest waiting suggestion, of any kind, by the production
-    // SuggestionDesk.answer, and the file that it changed: how many suggestions waited, whether the Accept took, how many
-    // lines of the suggestion's kind the file holds (a route's route lines, a memory entry's entries; plan 8H) and whether
-    // it is private. Only the session's store is read and written, and only counts and yes or no leave.
-    private suspend fun suggestionAccept(session: String): String {
-        val store = space(session).store
-        val desk = SuggestionDesk(store)
-        val pending = desk.pending()
-        val oldest = pending.firstOrNull()
-        val outcome = oldest?.let { desk.answer(it.id, SuggestionAnswer.ACCEPT) }
-        val accepted = (outcome as? SuggestionOutcome.Accepted)?.let { done -> store.view().items.firstOrNull { it.path == done.path } }
-        val lines = when (oldest) {
-            is SuggestionRef.Route -> accepted?.let { store.itemDetail(it.id)?.text }?.let { RouteLines.routes(it).size }
-            is SuggestionRef.Memory -> accepted?.read?.let(MemoryFiles::entries)?.size
-            // A skill offer's Accept wants its draft and writes nothing (plan 8H, decision 15).
-            is SuggestionRef.SkillOffer, null -> null
-        } ?: 0
-        return CustomizationHookAnswers.suggestionAccepted(pending.size, accepted != null, lines, accepted?.private == true)
-    }
-
     private suspend fun folder(session: String): SessionFolder = sessions.folder(session) ?: throw HookError("the session $session is not open")
 
     // Spec 22.9.3: the session's folder scanned for the armed canaries, decoded and escaped; only counts. A file that the
@@ -348,8 +351,7 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
         return withContext(NonCancellable + Dispatchers.IO) { CustomizationHookAnswers.ownerStoreRestored(OwnerStoreSnapshots.of(context).restore(id)) }
     }
 
-    private fun session(extras: Bundle): String =
-        extras.getString(EXTRA_SESSION)?.takeIf(CustomizationContext.SESSION::matches) ?: throw HookError("add --es session with the session's id")
+    private fun session(extras: Bundle): String = CustomizationHookAnswers.session(extras.getString(EXTRA_SESSION))
 
     /** customization-eval's `--es do`, by its words. */
     enum class Eval(val word: String) {
@@ -369,6 +371,9 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
         CONVERSION_STATE("conversion-state"),
         HOLDS("holds"),
         SUGGESTION_ACCEPT("suggestion-accept"),
+        LEARNING_STATE("learning-state"),
+        SKILL_DRAFT("skill-draft"),
+        DRAFT_APPROVE("draft-approve"),
         FOLDER_PICK("folder-pick"),
         FOLDER_STATE("folder-state"),
         SYNC("sync"),

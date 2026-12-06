@@ -420,7 +420,8 @@
 #                                           token, and disarms the owner's scan; answers removed=<n> left=<n>
 #   customization-eval -Do routine-match -Text <request> [-Session <id>]
 #                                           whether the request matches an approved routine of the owner's store, or of
-#                                           the session's; answers match=yes|no
+#                                           the session's, that its own replays did not turn off (plan 8H); answers
+#                                           match=yes|no
 #   customization-eval -Do conversion-state [-Session <id>]
 #                                           the owner's conversion's markers, or the session's, what it read, what the
 #                                           store holds, what the old keys still hold and the canary routines, by counts,
@@ -432,8 +433,22 @@
 #   customization-eval -Do holds|suggestion-accept -Session <id>
 #                                           for each armed canary, how many of the session's items hold it, raw, decoded
 #                                           by the write gate or escaped, each=<n,n>; or Accept of the session's oldest
-#                                           waiting route suggestion: pending=, accepted=yes|no, lines= and private=yes|no
-#                                           (plan 8E)
+#                                           waiting suggestion (plans 8E and 8H): kind=route|memory|skill-offer|none,
+#                                           pending=, accepted=yes|no, lines= (the learned lines that it added), files=
+#                                           (the items that it made or changed) and private=yes|no; a skill offer stays
+#                                           as it is, because skill-draft answers it
+#   customization-eval -Do learning-state -Session <id>
+#                                           the session's learning loop by counts only (plan 8H): verified=, its units
+#                                           and those used or failed (lines, entries, files, skills), outOfDate=,
+#                                           routinesOff=, offStep=<n|none>, suggestions=<route>,<memory>,<skill-offer>,
+#                                           drafts= and removals=; never the owner's
+#   customization-eval -Do skill-draft -Session <id> -Text <dry script>
+#                                           answers the session's oldest skill offer yes and drafts the skill with the
+#                                           scripted model of the dry script files/agent-scripts/<dry script>, sent as
+#                                           --es script (plan 8H): drafted=yes|no staged=<n>
+#   customization-eval -Do draft-approve -Session <id>
+#                                           approves the session's oldest drafted skill, each file by its own compare
+#                                           and set (plan 8H): approved=<n> private=yes|no
 #   customization-eval -Do owner-store-state | -Do owner-store-restore -Run <id>
 #                                           the snapshot of the owner's store that :app's OwnerStoreGuard keeps around a
 #                                           device test (plan 8H): snapshot=none or snapshot=present run=<id>, changing
@@ -580,7 +595,7 @@ param(
     # sub-project 7: conversation parameters
     [ValidateSet('new', 'expire', 'expire-typed', 'limits', 'limits-check', 'restore-check', 'transcript-check', 'requests-begin', 'requests-check', 'delete-typed', 'tap', 'touch', 'speak', 'focus', 'refuse', 'refuse-off', 'send-later', 'stop-typed',
         'decisions-check', 'open', 'state', 'close', 'list', 'owner-check', 'canaries', 'scan', 'export', 'share', 'owner-canaries', 'owner-lease', 'clear-canaries', 'routine-match', 'conversion-state', 'holds', 'suggestion-accept',
-        'owner-store-state', 'owner-store-restore', 'folder-pick', 'folder-state', 'sync', 'pending', 'folder-scan', 'import', 'folder-reserve', 'folder-unreserve',
+        'learning-state', 'skill-draft', 'draft-approve', 'owner-store-state', 'owner-store-restore', 'folder-pick', 'folder-state', 'sync', 'pending', 'folder-scan', 'import', 'folder-reserve', 'folder-unreserve',
         'seed', 'pick', 'pick-state', 'check', 'release', 'collide', 'metadata', 'listed', 'relation', 'ids', 'forget', 'grants', 'reserve', 'unreserve')]
     [string]$Do,
     [ValidatePattern('^\d+/\d+/\d+$')][string]$Limits,
@@ -634,8 +649,9 @@ if ($Command -eq 'conversation-type' -and -not $Tag -and ($Model -or $Live -or $
 # The stand-in round's payment step is an option of the stand-in round that voice-task sets.
 if ($HandOver -and -not ($Command -eq 'voice-task' -and $Seconds -gt 0 -and $Reply)) { throw '-HandOver needs voice-task -Seconds and -Reply.' }
 if ($Command -eq 'customization-eval' -and $Do -notin @('open', 'state', 'close', 'list', 'owner-check', 'canaries', 'scan', 'export', 'share', 'owner-canaries', 'owner-lease', 'clear-canaries', 'routine-match', 'conversion-state',
-        'holds', 'suggestion-accept', 'owner-store-state', 'owner-store-restore', 'folder-pick', 'folder-state', 'sync', 'pending', 'folder-scan', 'import', 'folder-reserve', 'folder-unreserve')) {
-    throw 'customization-eval needs -Do open, state, close, list, owner-check, canaries, scan, export, share, owner-canaries, owner-lease, clear-canaries, routine-match, conversion-state, holds, suggestion-accept, owner-store-state, owner-store-restore, folder-pick, folder-state, sync, pending, folder-scan, import, folder-reserve or folder-unreserve.'
+        'holds', 'suggestion-accept', 'learning-state', 'skill-draft', 'draft-approve', 'owner-store-state', 'owner-store-restore', 'folder-pick', 'folder-state', 'sync', 'pending', 'folder-scan', 'import',
+        'folder-reserve', 'folder-unreserve')) {
+    throw 'customization-eval needs -Do open, state, close, list, owner-check, canaries, scan, export, share, owner-canaries, owner-lease, clear-canaries, routine-match, conversion-state, holds, suggestion-accept, learning-state, skill-draft, draft-approve, owner-store-state, owner-store-restore, folder-pick, folder-state, sync, pending, folder-scan, import, folder-reserve or folder-unreserve.'
 }
 if ($Command -eq 'folder-spike' -and $Do -notin @('seed', 'pick', 'pick-state', 'check', 'state', 'release', 'collide', 'metadata', 'listed', 'relation', 'ids', 'forget', 'grants', 'reserve', 'unreserve')) {
     throw 'folder-spike needs -Do seed, pick, pick-state, check, state, release, collide, metadata, listed, relation, ids, forget, grants, reserve or unreserve.'
@@ -648,11 +664,11 @@ if (($Mode -or $AgentFree) -and -not ($Command -eq 'customization-eval' -and $Do
 if ($Fixture -and -not ($Command -eq 'customization-eval' -and $Do -in @('open', 'import'))) { throw '-Fixture needs customization-eval -Do open or import.' }
 if ($Command -eq 'customization-eval' -and $Do -eq 'open' -and -not $Fixture) { throw 'customization-eval -Do open needs -Fixture none or a fixture''s name.' }
 if ($Command -eq 'customization-eval' -and $Do -eq 'import' -and -not $Fixture) { throw 'customization-eval -Do import needs -Fixture with the zip''s name.' }
-$sessionActions = @('state', 'close', 'export', 'share', 'holds', 'suggestion-accept', 'folder-pick', 'folder-state', 'sync', 'pending', 'folder-scan', 'import')
+$sessionActions = @('state', 'close', 'export', 'share', 'holds', 'suggestion-accept', 'learning-state', 'skill-draft', 'draft-approve', 'folder-pick', 'folder-state', 'sync', 'pending', 'folder-scan', 'import')
 if ($Command -eq 'customization-eval' -and (($Do -in $sessionActions -and -not $Session) -or ($Session -and $Do -notin ($sessionActions + 'routine-match' + 'conversion-state')))) {
-    throw 'customization-eval needs -Session with -Do state, close, export, share, holds, suggestion-accept, folder-pick, folder-state, sync, pending, folder-scan or import, and takes it only with them, routine-match or conversion-state.'
+    throw 'customization-eval needs -Session with -Do state, close, export, share, holds, suggestion-accept, learning-state, skill-draft, draft-approve, folder-pick, folder-state, sync, pending, folder-scan or import, and takes it only with them, routine-match or conversion-state.'
 }
-if ($Command -eq 'customization-eval' -and $Do -in @('canaries', 'owner-canaries', 'owner-lease', 'routine-match', 'folder-reserve', 'folder-unreserve') -and -not $Text) { throw "customization-eval -Do $Do needs -Text." }
+if ($Command -eq 'customization-eval' -and $Do -in @('canaries', 'owner-canaries', 'owner-lease', 'routine-match', 'skill-draft', 'folder-reserve', 'folder-unreserve') -and -not $Text) { throw "customization-eval -Do $Do needs -Text." }
 if ($Remove -and $Command -eq 'customization-eval' -and $Do -ne 'owner-canaries') { throw 'customization-eval takes -Remove only with -Do owner-canaries.' }
 if ($ItemPath -and -not ($Command -eq 'customization-eval' -and $Do -eq 'share')) { throw '-ItemPath needs customization-eval -Do share.' }
 if ($Command -eq 'customization-eval' -and $Do -eq 'share' -and -not $ItemPath) { throw 'customization-eval -Do share needs -ItemPath.' }
@@ -680,7 +696,9 @@ if ($PSBoundParameters.ContainsKey('Number')) { $extras += Format-HookExtra numb
 if ($X -ge 0) { $extras += Format-HookExtra x i $X }
 if ($Y -ge 0) { $extras += Format-HookExtra y i $Y }
 if ($Long) { $extras += Format-HookExtra long b true }
-if ($PSBoundParameters.ContainsKey('Text')) { $extras += Format-HookExtra text s $Text }
+# plan 8H: customization-eval -Do skill-draft takes its dry script's name as --es script, every other command -Text as --es text.
+$textExtra = if ($Command -eq 'customization-eval' -and $Do -eq 'skill-draft') { 'script' } else { 'text' }
+if ($PSBoundParameters.ContainsKey('Text')) { $extras += Format-HookExtra $textExtra s $Text }
 if ($Direction) { $extras += Format-HookExtra direction s $Direction }
 if ($Action) { $extras += Format-HookExtra action s $Action }
 if ($Show) { $extras += Format-HookExtra show s $Show }

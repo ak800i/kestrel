@@ -1,7 +1,10 @@
 package dev.kestrel.app.debug
 
+import dev.kestrel.agent.guidance.CustomizationContext
+import dev.kestrel.agent.guidance.DraftStaging
 import dev.kestrel.agent.guidance.MemoryEntry
 import dev.kestrel.agent.guidance.MemoryKeys
+import dev.kestrel.agent.guidance.SuggestionKind
 import dev.kestrel.agent.memory.Routine
 import dev.kestrel.agent.memory.RoutineMatcher
 import dev.kestrel.app.customization.RoundOverrides
@@ -14,15 +17,18 @@ import dev.kestrel.customization.conversion.LegacyFactKind
 import dev.kestrel.customization.conversion.LegacyRouteNote
 import dev.kestrel.customization.conversion.StoreCounts
 import dev.kestrel.customization.folder.FolderState
+import dev.kestrel.customization.format.RoutineRead
 import dev.kestrel.customization.format.ValuesRead
 import dev.kestrel.customization.gate.GateReading
+import dev.kestrel.customization.learning.LearningOperations
 import dev.kestrel.customization.store.CustomizationRows
 import dev.kestrel.customization.store.CustomizationStore
+import dev.kestrel.customization.store.ItemRead
 import dev.kestrel.customization.transfer.ImportRead
 import dev.kestrel.privacy.settings.StoredSetting
 import kotlinx.serialization.json.Json
 
-/** The rules of `customization-eval`'s arguments and answers (main spec 22.9.1; plans 8C and 8D). */
+/** The rules of `customization-eval`'s arguments and answers (main spec 22.9.1; plans 8C, 8D and 8H). */
 internal object CustomizationHookAnswers {
     private val FIXTURE = Regex("[a-z0-9-]{1,40}")
 
@@ -86,9 +92,47 @@ internal object CustomizationHookAnswers {
     fun imported(read: ImportRead, staged: Int): String =
         "staged=$staged leftOut=${read.leftOut.size} reasons=${read.leftOut.joinToString(",") { it.reason.wire }.ifEmpty { "none" }}"
 
-    /** `do=suggestion-accept`'s answer (plan 8E): counts and yes or no, never a route. */
-    fun suggestionAccepted(pending: Int, accepted: Boolean, lines: Int, private: Boolean): String =
-        "pending=$pending accepted=${if (accepted) "yes" else "no"} lines=$lines private=${if (private) "yes" else "no"}"
+    /**
+     * What an Accept of `do=suggestion-accept` did (plan 8H): the learned [lines] that it added to its file, the items that it
+     * made or changed ([files]), and whether its file is [private].
+     */
+    class Accepted(val lines: Int, val files: Int, val private: Boolean) {
+        override fun toString(): String = "Accepted(lines=$lines, files=$files, private=$private)"
+    }
+
+    /**
+     * `do=suggestion-accept`'s answer (plans 8E and 8H): the oldest waiting suggestion's [kind] by its fixed word (`none`
+     * when none waited), how many waited ([pending]), and what its Accept did, or `accepted=no` with zeros when it was not
+     * accepted ([accepted] null); counts and fixed words, never a line.
+     */
+    fun suggestionAccepted(kind: SuggestionKind?, pending: Int, accepted: Accepted?): String =
+        "kind=${kind?.wire ?: "none"} pending=$pending accepted=${yes(accepted != null)} lines=${accepted?.lines ?: 0} " +
+            "files=${accepted?.files ?: 0} private=${yes(accepted?.private == true)}"
+
+    /** The id of the session that a hook's `--es session` names ([raw]), or a [HookError] without one (spec 22.9.1). */
+    fun session(raw: String?): String = raw?.takeIf(CustomizationContext.SESSION::matches) ?: throw HookError("add --es session with the session's id")
+
+    /**
+     * `do=learning-state`'s answer (plan 8H, Task 11): the session's verified tasks, its [units] and those of them that were
+     * used or failed, the units that may be out of date ([outOfDate]), the routines that are off and the step at which the
+     * first of them failed last ([off]), the waiting suggestions of each kind in [SuggestionKind]'s order ([suggestions]),
+     * the drafts that wait for approval ([drafts]) and the removals that "Put back" lists ([removals]); counts only.
+     */
+    fun learningState(units: LearningHooks.Units, outOfDate: Int, off: List<Int>, suggestions: List<Int>, drafts: Int, removals: Int): String =
+        "verified=${units.verified} lines=${units.lines.all} linesUsed=${units.lines.used} linesFailed=${units.lines.failed} " +
+            "entries=${units.entries.all} entriesUsed=${units.entries.used} entriesFailed=${units.entries.failed} " +
+            "files=${units.files.all} filesFailed=${units.files.failed} " +
+            "skills=${units.skills.all} skillsUsed=${units.skills.used} skillsFailed=${units.skills.failed} " +
+            "outOfDate=$outOfDate routinesOff=${off.size} offStep=${off.firstOrNull() ?: "none"} " +
+            "suggestions=${suggestions.joinToString(",")} drafts=$drafts removals=$removals"
+
+    /** `do=skill-draft`'s answer (plan 8H, Task 11): whether the draft was staged, and how many files wait for review. */
+    fun drafted(staging: DraftStaging?): String = (staging as? DraftStaging.Staged).let { "drafted=${yes(it != null)} staged=${it?.files ?: 0}" }
+
+    /** `do=draft-approve`'s answer (plan 8H, Task 11): how many files it approved, and whether all of them are private. */
+    fun draftApproved(privacies: List<Boolean>): String = "approved=${privacies.size} private=${yes(privacies.isNotEmpty() && privacies.all { it })}"
+
+    private fun yes(value: Boolean): String = if (value) "yes" else "no"
 
     /** A session's close (spec 22.9.1): `closed=yes`, `closed=no` when it had no file, or the folder's steps that it skipped. */
     fun closed(close: SessionClose): String = when (close) {
@@ -148,12 +192,16 @@ internal object CustomizationHookAnswers {
     fun cleared(removed: Int, left: Int): String = "removed=$removed left=$left"
 
     /**
-     * `do=routine-match`'s answer (spec 22.9.1; plan 8F): whether [text] matches an approved routine of [store], the
-     * context's own, with its memory's aliases, as a round's start would match it; read only.
+     * `do=routine-match`'s answer (spec 22.9.1; plans 8F and 8H): whether [text] matches an approved routine of [store], the
+     * context's own, with its memory's aliases, as a round's start would match it: a routine that its own replays turned
+     * off is left out (spec 22.8.2); read only.
      */
     suspend fun routineMatch(text: String, store: CustomizationStore): String {
         val aliases = MemoryKeys.byKey(store.memory()).values.filterIsInstance<MemoryEntry.Alias>().map { it.key }.toSet()
-        return "match=${if (RoutineMatcher.match(text, store.skills.approvedRoutines(), aliases, emptySet()) != null) "yes" else "no"}"
+        val off = LearningOperations(store).view().stopped.map { it.item }.toSet()
+        val routines = store.approvedFiles().filter { it.item !in off }
+            .mapNotNull { file -> ((ItemRead.of(file.path, file.bytes) as? ItemRead.Routine)?.read as? RoutineRead.Used)?.routine }
+        return "match=${yes(RoutineMatcher.match(text, routines, aliases, emptySet()) != null)}"
     }
 
     // A key's count by a strict read: 0 when absent, its [count] when read, `unreadable` when it fails its check.

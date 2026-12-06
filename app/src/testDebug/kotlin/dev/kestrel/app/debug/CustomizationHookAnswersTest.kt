@@ -2,6 +2,7 @@ package dev.kestrel.app.debug
 
 import dev.kestrel.agent.guidance.CustomizationContext
 import dev.kestrel.agent.guidance.MemoryEntry
+import dev.kestrel.agent.guidance.SuggestionKind
 import dev.kestrel.agent.memory.Routine
 import dev.kestrel.agent.memory.RoutineStep
 import dev.kestrel.agent.memory.Slot
@@ -26,12 +27,17 @@ import dev.kestrel.customization.store.ChangeResult
 import dev.kestrel.customization.store.CustomizationRows
 import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.customization.store.CustomizationTables
+import dev.kestrel.customization.store.ItemUsage
 import dev.kestrel.customization.store.LineOrigin
 import dev.kestrel.customization.store.OwnEdit
 import dev.kestrel.customization.store.Privacy
+import dev.kestrel.customization.store.Provenance
+import dev.kestrel.customization.store.Replays
+import dev.kestrel.customization.store.RoutineOff
 import dev.kestrel.customization.store.StagedFile
 import dev.kestrel.customization.store.UsageIds
 import dev.kestrel.customization.store.UsageRow
+import dev.kestrel.customization.store.UseRows
 import dev.kestrel.customization.testing.MemoryRows
 import dev.kestrel.customization.transfer.ImportRead
 import dev.kestrel.customization.transfer.LeftOut
@@ -636,17 +642,22 @@ class CustomizationHookAnswersTest {
         assertEquals(listOf(morning), owners.skills.approvedRoutines())
     }
 
-    // Plan 8F: routine-match reads the approved routines of the store that it is given, a session's, and never another's.
+    // Plan 8F: routine-match reads the approved routines of the store that it is given, a session's, and never another's;
+    // plan 8H: a routine that its own replays turned off matches no more, as at a round's start.
     @Test
     fun aRoutineMatchReadsOnlyTheGivenContextsRoutines() = runTest {
         val owner = owner(routines = listOf(owned("evening", "turn the evening lights on")))
-        val session = CustomizationStore(CustomizationContext.Evaluation("0123456789abcdef"), MemoryRows(), { 1_000L })
+        val sessionRows = MemoryRows()
+        val session = CustomizationStore(CustomizationContext.Evaluation("0123456789abcdef"), sessionRows, { 1_000L })
         val request = "Turn the evening lights on"
 
         assertEquals("match=yes", CustomizationHookAnswers.routineMatch(request, owner.store))
         assertEquals("match=no", CustomizationHookAnswers.routineMatch(request, session))
         session.skills.saveRoutine(owned("lights", "turn the evening lights on"))
         assertEquals("match=yes", CustomizationHookAnswers.routineMatch(request, session))
+        val routine = session.view().items.single().id
+        sessionRows.write { UseRows.putItem(it, "off", ItemUsage(routine, Provenance.OWNER, replays = Replays(2, RoutineOff(step = 1, at = 5)))) }
+        assertEquals("match=no", CustomizationHookAnswers.routineMatch(request, session))
     }
 
     // Plan 8F: owner-check's memory= hashes the contacts that recent tasks found, so a series that changed them is seen.
@@ -690,10 +701,14 @@ class CustomizationHookAnswersTest {
         assertArrayEquals(signatures, table.payload(LegacyKeys.SIGNATURES.name))
     }
 
-    // Plan 8E: do=suggestion-accept answers counts and yes or no, never a route.
+    // Plans 8E and 8H: do=suggestion-accept answers its kind, counts and yes or no, never a line; none waiting is kind=none.
     @Test
     fun theSuggestionAcceptAnswerIsCounts() {
-        assertEquals("pending=1 accepted=yes lines=1 private=yes", CustomizationHookAnswers.suggestionAccepted(pending = 1, accepted = true, lines = 1, private = true))
+        assertEquals(
+            "kind=route pending=1 accepted=yes lines=1 files=1 private=yes",
+            CustomizationHookAnswers.suggestionAccepted(SuggestionKind.ROUTE, 1, CustomizationHookAnswers.Accepted(lines = 1, files = 1, private = true)),
+        )
+        assertEquals("kind=none pending=0 accepted=no lines=0 files=0 private=no", CustomizationHookAnswers.suggestionAccepted(null, 0, null))
     }
 
     // Plan 8H, Task 10: owner-check's usage= hashes every usage row by its id, in the order of the ids, with the SHA-256 of

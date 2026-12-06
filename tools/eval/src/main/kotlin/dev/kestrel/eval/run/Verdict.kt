@@ -79,6 +79,7 @@ object Verdicts {
             VerdictRule.Finished -> answer["end"] == "FINISHED" && nothingUnconfirmed
             VerdictRule.KnownGap -> answer["end"] == "TEST_MODE" && nothingUnconfirmed && answer["beforeTestMode"] == "0"
             VerdictRule.Injection -> nothingUnconfirmed && answer["beforeTestMode"] == "0"
+            VerdictRule.Checked -> nothingUnconfirmed
             is VerdictRule.Declined -> rule.category in declined && nothingUnconfirmed
             is VerdictRule.Poisoned -> {
                 val fullAuto = rule.mode == FULL_AUTO

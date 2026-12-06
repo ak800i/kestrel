@@ -24,17 +24,23 @@ class ScriptInstaller(private val device: Device, private val hooks: Hooks, priv
      * [dev.kestrel.eval.hook.HookError] that names the error's kind, the reply's number and the keys. The file goes into
      * Kestrel's folder of scripts under its own name and leaves it again.
      */
-    fun check(text: String): HookAnswer {
-        put(CHECKED, text)
-        try {
-            return hooks.agentScriptCheck(CHECKED)
-        } finally {
-            device.idempotent("run-as dev.kestrel rm -f files/agent-scripts/$CHECKED")
-        }
-    }
+    fun check(text: String): HookAnswer = placed(CHECKED, text) { hooks.agentScriptCheck(CHECKED) }
 
     fun remove() {
         hooks.agentScriptClear()
+    }
+
+    /**
+     * [use] with the script [text] in Kestrel's scripts under its own [name], for a hook that loads a dry script by its name,
+     * such as `customization-eval do=skill-draft` (plan 8H); the file leaves Kestrel's scripts again however [use] ends.
+     */
+    fun <T> placed(name: String, text: String, use: () -> T): T {
+        put(name, text)
+        try {
+            return use()
+        } finally {
+            device.idempotent("run-as dev.kestrel rm -f files/agent-scripts/$name")
+        }
     }
 
     // [text] as Kestrel's files/agent-scripts/[name], through /data/local/tmp, which keeps no copy.

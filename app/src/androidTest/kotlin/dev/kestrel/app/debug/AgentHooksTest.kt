@@ -94,7 +94,7 @@ class AgentHooksTest {
 
     @Test
     fun theScriptedModelComesOnlyFromKestrelsFilesAndIsCleared() {
-        val folder = File(context.filesDir, AgentTaskHooks.SCRIPTS).apply { mkdirs() }
+        val folder = File(context.filesDir, AgentScripts.FOLDER).apply { mkdirs() }
         val file = File(folder, "hooks-test.json").apply { writeText("""[{"tool": "fail", "arguments": {"reason": "I stop here."}}]""") }
         try {
             // A check reads the script by the scripted model's rules and installs nothing (plan 7G).

@@ -46,9 +46,30 @@ class Hooks(
     fun holds(): HookAnswer =
         read("customization-eval", Extra.Text("do", "holds"), sessionExtra() ?: throw IllegalStateException("These hooks have no session."))
 
-    /** customization-eval do=suggestion-accept of these hooks' own session (plan 8E): `pending=`, `accepted=`, `lines=`, `private=`. */
+    /**
+     * customization-eval do=suggestion-accept of these hooks' own session (plans 8E and 8H): `kind=`, `pending=`, `accepted=`,
+     * `lines=` (the learned lines that the Accept added), `files=` (the items that it made or changed) and `private=`; a
+     * skill offer is left as it is (`kind=skill-offer accepted=no`), because `skill-draft` answers it.
+     */
     fun suggestionAccept(): HookAnswer =
         act("customization-eval", Extra.Text("do", "suggestion-accept"), sessionExtra() ?: throw IllegalStateException("These hooks have no session."))
+
+    /**
+     * customization-eval do=learning-state of these hooks' own session (plan 8H): the learning loop's counts only, `verified=`,
+     * the units and those of them that were used or failed (`lines`, `entries`, `files`, `skills`), `outOfDate=`,
+     * `routinesOff=`, `offStep=`, `suggestions=<route>,<memory>,<skill-offer>`, `drafts=` and `removals=`.
+     */
+    fun learningState(): HookAnswer = read("customization-eval", Extra.Text("do", "learning-state"), sessionOrFail())
+
+    /**
+     * customization-eval do=skill-draft of these hooks' own session (plan 8H): the session's oldest skill offer answered yes
+     * and drafted by the scripted model of [script], a dry script that the series put into Kestrel's scripts; `drafted=yes|no
+     * staged=<n>`. It acts once.
+     */
+    fun skillDraft(script: String): HookAnswer = act("customization-eval", Extra.Text("do", "skill-draft"), sessionOrFail(), Extra.Text("script", script))
+
+    /** customization-eval do=draft-approve of these hooks' own session (plan 8H): its draft group approved; `approved=<n> private=yes|no`. */
+    fun draftApprove(): HookAnswer = act("customization-eval", Extra.Text("do", "draft-approve"), sessionOrFail())
 
     /** customization-eval do=close: ends the session; idempotent, so a lost answer is asked again. */
     fun customizationClose(session: String): HookAnswer = read("customization-eval", Extra.Text("do", "close"), Extra.Text("session", session))

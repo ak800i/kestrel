@@ -1,0 +1,3 @@
+[
+  {"tool": "draft_skill", "arguments": {"name": "Fixture chat", "description": "Opens Saved Messages in Kestrel's fixture app.", "instructions": "Open the chat Saved Messages in the fixture app's list of chats.", "slots": [], "uses": [], "phrasings": ["open my fixture chat", "show my fixture chat", "go to my fixture chat"]}}
+]

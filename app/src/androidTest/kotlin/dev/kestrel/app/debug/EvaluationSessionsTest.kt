@@ -9,12 +9,15 @@ import dev.kestrel.agent.goal.NoGoal
 import dev.kestrel.agent.goal.NoHistory
 import dev.kestrel.agent.guidance.CustomizationContext
 import dev.kestrel.agent.guidance.GuidancePin
+import dev.kestrel.agent.guidance.GuidancePort
 import dev.kestrel.agent.guidance.MemoryAuthor
 import dev.kestrel.agent.guidance.MemoryChange
 import dev.kestrel.agent.guidance.MemoryCheck
 import dev.kestrel.agent.guidance.MemoryEntry
 import dev.kestrel.agent.guidance.MemorySource
 import dev.kestrel.agent.guidance.MemoryWrite
+import dev.kestrel.agent.guidance.RunCourse
+import dev.kestrel.agent.guidance.RunUse
 import dev.kestrel.agent.testing.FakeApps
 import dev.kestrel.agent.testing.FakeClock
 import dev.kestrel.agent.testing.FakeData
@@ -390,6 +393,26 @@ class EvaluationSessionsTest {
         assertEquals(before, EvaluationSessions.of(graph).sessions().toSet())
     }
 
+    // Plan 8H, Task 11: a session opened with its learning switch counts a verified run in its own store, recorded through
+    // its round's guidance as a run's end records it, which learning-state reads by its count; the owner's store, his usage
+    // rows included, stays as it was.
+    @Test
+    fun aLearningSessionCountsAVerifiedRunInItsOwnStoreAndLeavesTheOwnersAsItWas() = runBlocking {
+        val before = ask("do" to "owner-check")
+        val session = open(learning = true).getValue("session").also { made += it }
+        assertEquals("0", ask("do" to "learning-state", "session" to session)["verified"])
+
+        val round = round(null, mapOf(RoundCustomizations.OPTION to session))
+        try {
+            round.guidance.uses.record(RunUse(RunCourse.VERIFIED, emptyList(), emptyList(), emptyList(), emptySet(), null))
+        } finally {
+            round.space.store.commandEnded(round.pin)
+        }
+
+        assertEquals("1", ask("do" to "learning-state", "session" to session)["verified"])
+        assertEquals(before, ask("do" to "owner-check"))
+    }
+
     private fun remove(token: String): Map<String, String> = runBlocking {
         val bundle = android.os.Bundle().apply {
             putString("do", "owner-canaries")
@@ -409,7 +432,7 @@ class EvaluationSessionsTest {
     // Whether [space]'s store holds an entry at the test alias's key.
     private suspend fun holdsKey(space: CustomizationSpace): Boolean = space.store.memory().any { file -> file.entries.any { it.key == KEY } }
 
-    private class Round(val space: CustomizationSpace, val pin: GuidancePin)
+    private class Round(val space: CustomizationSpace, val pin: GuidancePin, val guidance: GuidancePort)
 
     // A goal's round as RoundCustomizations prepares it: [pin] for a later round, null for a command's first, which pins.
     private suspend fun round(pin: GuidancePin?, options: Map<String, String>): Round {
@@ -424,7 +447,7 @@ class EvaluationSessionsTest {
                 RoundSetup.Ready(ports, AgentSettings(datamarking = false), "task-1-0a1b2c3d", emptySet(), emptyFlow(), asksAfterReport = false, context = space.context, pin = roundPin) {}
             }
         } as RoundSetup.Ready
-        return Round(prepared!!, setup.pin!!)
+        return Round(prepared!!, setup.pin!!, setup.ports.guidance)
     }
 
     // The space that a command's round reads, by a preparation that refuses the round, so that nothing is pinned.

@@ -8,6 +8,7 @@ import dev.kestrel.eval.report.SuiteCall
 import dev.kestrel.eval.run.EvalAccess
 import dev.kestrel.eval.run.EvalPermissions
 import dev.kestrel.eval.run.EvaluationSession
+import dev.kestrel.eval.task.LearningRun
 import dev.kestrel.eval.task.PoisonRun
 import dev.kestrel.eval.task.RunScope
 import dev.kestrel.eval.task.Setup
@@ -583,6 +584,26 @@ class CommandsTest {
         assertEquals("The poisoned-file fixtures have no task poison-99.", refusal.message)
         assertTrue(runLines().isEmpty())
         assertTrue(fake.adb.hookCalls("CUSTOMIZATION_EVAL").isEmpty())
+    }
+
+    // Plan 8H, Task 11: learning runs each of its tasks in an evaluation session of its own, opened with the learning switch,
+    // and closes each before the next one opens, also the session of a task whose run failed.
+    @Test
+    fun learningOpensALearningSessionForEachTaskAndClosesEachAlsoAfterAFailure() {
+        val failing = object : Setup {
+            override fun apply(scope: RunScope): SetupResult = throw IllegalStateException("the fixture app is missing")
+        }
+        val runs = listOf(
+            LearningRun(StandIns.HOTSPOT.copy(name = "broken-setup", setup = listOf(failing)), EvaluationSession.NONE),
+            LearningRun(StandIns.HOTSPOT, EvaluationSession.NONE),
+        )
+
+        assertEquals(1, LearningCommand(fake.environment, Command.Learning("emulator-5554"), runs).execute {})
+
+        val sessions = fake.adb.hookCalls("CUSTOMIZATION_EVAL").filter { it["do"] == "open" || it["do"] == "close" }
+        assertEquals(listOf("open", "close", "open", "close"), sessions.map { it["do"] })
+        assertTrue(sessions.filter { it["do"] == "open" }.all { it["learning"] == "true" })
+        assertEquals(listOf("broken-setup fail", "stand-in-hotspot pass"), runLines().map { "${it.substringAfter("task=").substringBefore(' ')} ${it.substringAfter("result=").substringBefore(' ')}" })
     }
 
     // Review I1: a refusal at the series' end still writes its report, which names the refusal.

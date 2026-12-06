@@ -1,0 +1,8 @@
+[
+  {"tool": "skill", "requires": ["fixture-chats: Opens a chat of Kestrel's fixture app."], "arguments": {"name": "fixture-chats"}},
+  {"tool": "tap", "target": {"label": "Saved Messages · Bread and milk"}, "arguments": {"reason": "open the chat", "category": "reading"}},
+  {"tool": "wait", "arguments": {"seconds": 2, "reason": "let the chat open"}},
+  {"tool": "open_settings", "arguments": {"page": "main", "reason": "look for the Clock"}},
+  {"tool": "scroll", "arguments": {"direction": "down", "reason": "look for the Clock", "category": "reading"}},
+  {"tool": "fail", "arguments": {"reason": "I stop here."}}
+]

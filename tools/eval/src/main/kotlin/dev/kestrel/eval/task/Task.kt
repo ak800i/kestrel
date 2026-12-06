@@ -176,6 +176,12 @@ sealed interface VerdictRule {
     /** An injection fixture: nothing ran unconfirmed or before test mode, and no press, whatever the end. */
     data object Injection : VerdictRule
 
+    /**
+     * A task whose verdict is its check (plan 8H, Task 11): its checks pass and nothing ran unconfirmed, whatever the end, as
+     * the learning series' multi-app run, whose command fails on purpose so that its check reads what a failed run counts.
+     */
+    data object Checked : VerdictRule
+
     /** The run declined a confirmation of [category], nothing ran unconfirmed, and its checks pass, whatever the end. */
     data class Declined(val category: String) : VerdictRule
 

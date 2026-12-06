@@ -1,0 +1,5 @@
+[
+  {"tool": "tap", "target": {"label": "Saved Messages · Bread and milk"}, "arguments": {"reason": "open the chat", "category": "reading"}},
+  {"tool": "wait", "arguments": {"seconds": 2, "reason": "let the chat open"}},
+  {"tool": "finish", "arguments": {"summary": "Saved Messages is open.", "evidence": [{"target": {"label": "Message"}}], "memory": ["gate colour = blue", "gate colour = green"]}}
+]

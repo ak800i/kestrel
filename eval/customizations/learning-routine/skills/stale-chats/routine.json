@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "name": "stale chats",
+  "phrasings": ["open the stale chats", "show the stale chats", "go to the stale chats"],
+  "slots": [],
+  "steps": [
+    {"tool": "tap", "key": "stale-chats", "className": "android.widget.TextView", "packageName": "dev.kestrel.testapp", "category": "reading", "before": {"packageName": "dev.kestrel.testapp", "windowKind": "APPLICATION", "parts": [{"className": "dev.kestrel.eval.NeverShown", "viewId": "never_shown", "region": "MIDDLE", "count": 1}]}, "arguments": {"reason": "open the stale chats", "category": "reading"}}
+  ]
+}

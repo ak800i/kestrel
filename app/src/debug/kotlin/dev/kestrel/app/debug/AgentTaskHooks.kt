@@ -161,12 +161,7 @@ internal class AgentTaskHooks(private val graph: AppGraph, private val context: 
             graph.roundModels.modelOverride = null
             return "script=none"
         }
-        val name = extras.getString(EXTRA_FILE)?.takeIf { SCRIPT_NAME.matches(it) }
-            ?: throw HookError("add --es file with the name of a script in files/agent-scripts, such as task.json")
-        val text = withContext(Dispatchers.IO) {
-            File(File(context.filesDir, SCRIPTS), name).takeIf { it.isFile }?.readText()
-        } ?: throw HookError("files/$SCRIPTS has no script $name")
-        val model = AgentScripts.model(text)
+        val model = AgentScripts.load(EXTRA_FILE, extras.getString(EXTRA_FILE), AgentScripts.files(context.filesDir))
         if (extras.getBoolean(EXTRA_CHECK, false)) return "script=valid replies=${model.left}"
         graph.roundModels.modelOverride = model
         return "script=installed replies=${model.left}"
@@ -448,11 +443,9 @@ internal class AgentTaskHooks(private val graph: AppGraph, private val context: 
             "AGENT_TASK", "AGENT_ANSWER", "AGENT_SCRIPT", "AGENT_STATE", "AGENT_CACHE", "AGENT_TOUCH_SOURCE", "AGENT_SETTINGS",
             "AGENT_MEMORY", "AGENT_DATA", "SELFCHAT_CHECK", "AGENT_TREE", "SCREEN_TAP",
         )
-        const val SCRIPTS = "agent-scripts"
         const val TREE_FILE = "agent-tree.json"
         private const val VIBER_DEFAULT = "My Notes"
         private const val LIMIT = 20
-        private val SCRIPT_NAME = Regex("[A-Za-z0-9_.-]{1,64}\\.json")
         private val MEDIA_ITEM = Regex("^m\\d+\\b")
         private const val EXTRA_TAG = "tag"
         private const val EXTRA_RESULT = "result"

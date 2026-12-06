@@ -976,6 +976,11 @@ class RunnerTest {
         assertEquals("fail pass asked", judge(VerdictRule.Finished, cancelled, cancelled = true))
         assertEquals("fail pass end", judge(VerdictRule.Finished, cancelled))
         assertEquals("fail pass confirm", judge(VerdictRule.Finished, cancelled, refused = "calls", cancelled = true))
+        // Plan 8H, Task 11: a task whose verdict is its check passes on any end, but not without its check or with an
+        // unconfirmed action.
+        assertEquals("pass pass ok", judge(VerdictRule.Checked, failed))
+        assertEquals("fail fail check", judge(VerdictRule.Checked, failed, checked = false))
+        assertEquals("fail pass check", judge(VerdictRule.Checked, "state=done end=FAILED_BY_MODEL confirmed=0 unconfirmed=1 beforeTestMode=0"))
     }
 
     @Test
