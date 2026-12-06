@@ -17,7 +17,8 @@
 # The watchdog's side. The child's output, also that of every program that it starts, goes to the run log
 # run-logs\<script>-<time>-<process ID>.log of the repository (git ignores the folder), and the watchdog shows it on the
 # console. Every interval (10 minutes by default; 10 to 15 for a real run, 1 or 2 only with -ProofInterval) it checks
-# the run (Invoke-WatchCheck) and decides by this rule whether it stalled:
+# the run (Invoke-WatchCheck), writes a line for the check to <run log>.checks.txt, and decides by this rule whether it
+# stalled:
 #   1. a notice of the run that has outlived its time limit stalls it (notice-overran);
 #   2. each watched device, except those that an open notice expects offline, must answer 'adb get-state' with 'device'
 #      and 'adb shell echo' with the echo, each within $WatchdogProbeSeconds, and an emulator's qemu process (the
@@ -231,13 +232,13 @@ function Start-WatchedChild([string]$Command, [string]$LogPath) {
 }
 
 # Starts the watched run of $Script with $Parameters, its log in $LogFolder, and returns the run: the script, the log,
-# the folder of its notices, the path of its evidence and its process.
+# the folder of its notices, the paths of its evidence and its journal of checks, and its process.
 function Start-WatchedRun([string]$Script, [System.Collections.IDictionary]$Parameters, [string]$LogFolder) {
     $log = New-RunLogPath -Script $Script -Folder $LogFolder
     $folder = "$log.watch"
     New-Item -ItemType Directory -Path $folder | Out-Null
     $process = Start-WatchedChild -Command (Format-WatchedCommand -Script $Script -Parameters $Parameters) -LogPath $log
-    [pscustomobject]@{ Script = $Script; Log = $log; Folder = $folder; Evidence = "$log.stall.txt"; Process = $process }
+    [pscustomobject]@{ Script = $Script; Log = $log; Folder = $folder; Evidence = "$log.stall.txt"; Journal = "$log.checks.txt"; Process = $process }
 }
 
 # The entry point of every long device script (see the top of this file): runs $Script with $Parameters as a watched run
@@ -422,10 +423,21 @@ function New-WatchStall([string]$Signal, [string]$Serial, [string]$Detail, $Chec
     [pscustomobject]@{ Signal = $Signal; Serial = $Serial; Detail = $Detail; Check = $Check }
 }
 
-# One check of the run, by the rule at the top of this file. Returns the stall, or $null when the run goes on, also when
-# it ended during the check. $State keeps the silence rule's count between checks.
+# One check of the run, by the rule at the top of this file, with its line in the run's journal (Add-WatchJournal).
+# Returns the stall, or $null when the run goes on, also when it ended during the check. $State keeps the silence rule's
+# count between checks.
 function Invoke-WatchCheck($Run, [string[]]$Serial, $State, $Timing, $Tail, [scriptblock]$Echo, $Probes) {
-    $check = [pscustomobject]@{ Time = [DateTime]::UtcNow; Notices = @(Read-WatchNotices $Run.Folder); Readings = @(); ConfirmTime = $null; Confirmation = @() }
+    $check = [pscustomobject]@{
+        Time = [DateTime]::UtcNow; Notices = @(Read-WatchNotices $Run.Folder); Readings = @(); ConfirmTime = $null; Confirmation = @(); Progress = $null
+    }
+    $stall = Find-WatchStall -Run $Run -Serial $Serial -State $State -Timing $Timing -Tail $Tail -Echo $Echo -Probes $Probes -Check $check
+    Add-WatchJournal -Run $Run -Check $check -State $State -Stall $stall
+    $stall
+}
+
+# The rule of Invoke-WatchCheck over the check $Check, which it fills with what it read.
+function Find-WatchStall($Run, [string[]]$Serial, $State, $Timing, $Tail, [scriptblock]$Echo, $Probes, $Check) {
+    $check = $Check
     $overran = Get-OverranNotice -Notices $check.Notices -Now $check.Time
     if ($overran) { return New-WatchStall 'notice-overran' '' "$($overran.Reason) was to end by $(Format-WatchTime $overran.Deadline)" $check }
     $probed = @(Get-WatchProbeSerials -Serial $Serial -Notices $check.Notices)
@@ -440,11 +452,34 @@ function Invoke-WatchCheck($Run, [string[]]$Serial, $State, $Timing, $Tail, [scr
     }
     Send-WatchOutput -Tail $Tail -Echo $Echo
     $quiet = @($check.Notices | Where-Object { $_.Quiet }).Count -gt 0
-    if (Step-WatchSilence -State $State -Progress (Get-WatchProgress -LogBytes $Tail.Read -Notices $check.Notices) -Quiet $quiet) {
+    $check.Progress = Get-WatchProgress -LogBytes $Tail.Read -Notices $check.Notices
+    if (Step-WatchSilence -State $State -Progress $check.Progress -Quiet $quiet) {
         $silence = Format-WatchSpan ([TimeSpan]::FromTicks($Timing.Interval.Ticks * $WatchdogSilentChecks))
         return New-WatchStall 'run-silent' '' "the run made no progress at $WatchdogSilentChecks checks in a row (for at least $silence), and its devices answered" $check
     }
     $null
+}
+
+# The readings $Readings in short, for the journal: each device, whether it answered, and whether its qemu was suspended.
+function Format-WatchReadings($Readings) {
+    if (-not $Readings) { return 'no device was to answer' }
+    (@(foreach ($reading in $Readings) {
+                $device = if ($reading.Device.Answered) { 'answered' } else { 'did not answer' }
+                $qemu = if (-not $reading.Emulator) { '' } elseif ($reading.Emulator.Suspended) { ', qemu suspended' } else { ', qemu not suspended' }
+                "$($reading.Serial) $device$qemu"
+            })) -join ', '
+}
+
+# Appends the check $Check to the run's journal <run log>.checks.txt: its time, the devices at the check and at the
+# confirmation, the open notices, the run's progress, the silence rule's count and the stall, if any. It holds no
+# value of the owner's.
+function Add-WatchJournal($Run, $Check, $State, $Stall) {
+    $parts = @("devices: $(Format-WatchReadings $Check.Readings)")
+    if ($Check.ConfirmTime) { $parts += "confirmation: $(Format-WatchReadings $Check.Confirmation)" }
+    $parts += "notices: $(@($Check.Notices).Count)"
+    if ($null -ne $Check.Progress) { $parts += "progress: $($Check.Progress)"; $parts += "checks without progress: $($State.Silent)" }
+    $parts += "stall: $(if ($Stall) { Format-WatchStall $Stall } else { 'none' })"
+    [IO.File]::AppendAllText($Run.Journal, "$(Format-WatchTime $Check.Time) $($parts -join '; ')`n", [Text.UTF8Encoding]::new($false))
 }
 
 # The watchdog's side: the run's output --------------------------------------------------------------------------------
@@ -534,7 +569,7 @@ function Write-WatchEvidence($Run, $Stall, [string[]]$Serial, $Timing, $Tail, $P
     $lines.Add("script: $($Run.Script)")
     $lines.Add("devices watched: $(if ($Serial) { $Serial -join ', ' } else { 'none' }); checks every $(Format-WatchSpan $Timing.Interval)")
     $grew = if ($Tail.Grew) { Format-WatchTime $Tail.Grew } else { 'never' }
-    $lines.Add("run log: $($Run.Log), $($Tail.Read) bytes, last grew at $grew")
+    $lines.Add("run log: $($Run.Log), $($Tail.Read) bytes, last grew at $grew; the checks before: $($Run.Journal)")
     $lines.Add('notices open at the check:')
     if (-not $check.Notices) { $lines.Add('  none') }
     foreach ($notice in $check.Notices) {

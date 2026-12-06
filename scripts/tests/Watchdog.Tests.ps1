@@ -294,6 +294,9 @@ Describe 'Watch-Run' {
         $result.Shown | Should -Not -Match 'STALLED'
         [IO.File]::ReadAllText($result.Run.Log) | Should -Match 'busy'
         Test-Path -LiteralPath $result.Run.Evidence | Should -BeFalse
+        $checks = @([IO.File]::ReadAllLines($result.Run.Journal))
+        $checks.Count | Should -BeGreaterOrEqual 1
+        $checks | ForEach-Object { $_ | Should -Match '^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d devices: fake-serial answered; notices: 0; progress: log=\d+ files=0 newest=0; checks without progress: 0; stall: none$' }
     }
 
     It 'does not stall a run whose device was slow once but answered when it was asked again' {
@@ -318,6 +321,7 @@ Describe 'Watch-Run' {
         # The STALLED line is the watchdog's first line after the run's own lines.
         @($lines[0..($stalled - 1)] | Where-Object { $_ -like "Kestrel's watchdog*" }).Count | Should -Be 1
         $lines[$stalled + 1] | Should -BeLike "Kestrel's watchdog: fake get-state * It stops the run*"
+        @([IO.File]::ReadAllLines($result.Run.Journal))[-1] | Should -BeLike '* devices: fake-serial did not answer; confirmation: fake-serial did not answer; notices: 0; stall: device-unanswered on fake-serial'
     }
 
     It 'stalls a run whose emulator is suspended' {
