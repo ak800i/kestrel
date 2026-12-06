@@ -79,27 +79,33 @@ class Device private constructor(
     }
 
     /**
-     * Stops the app [packageName] (`am force-stop`) only once no window of it has a surface, because the emulator 37.2.13
-     * crashes when an app is killed while it still draws (docs/testing.md, the emulator): its graphics backend reads a
-     * surface that the kill took. An app with a window that has a surface is first sent away with the home key, after which
-     * Android takes its surfaces within about half a second; the stop reads the windows every [APP_POLL] for up to
-     * [APP_LEAVES], and fails without the stop when a window keeps its surface. Every stop of an app in :tools:eval goes
-     * through here, on the A71 too; it does the same when it runs twice.
+     * Stops the app [packageName] (`am force-stop`). On kestrel-api37 it does so only once none of the app's activity
+     * windows has a surface, because the emulator 37.2.13 crashes when an app is killed while it still draws
+     * (docs/testing.md, the emulator): its graphics backend reads a surface that the kill took. An app whose activity has a
+     * window with a surface is first sent away with the home key, after which Android takes those surfaces within about
+     * half a second; the stop reads the windows every [APP_POLL] for up to [APP_LEAVES], and fails without the stop when an
+     * activity window keeps its surface, as when the activity stays in front. It waits only for the windows that the home
+     * key takes ([Dumps.activityWindowsDrawing]): a window that stays on the screen after it, such as an overlay, is its
+     * app's to end, as inject-06's fixture ends its overlay when its activity stops. On the A71 the app is stopped at once,
+     * as before: the crash is one of the emulator's graphics backend on this computer, which a phone does not have, and the
+     * home key would only leave the A71's screen. Every stop of an app in :tools:eval goes through here; it does the same
+     * when it runs twice.
      */
     fun stopApp(packageName: String) {
-        if (surfaced(packageName, this)) {
+        if (kind == DeviceKind.EMULATOR && activityDraws(packageName, this)) {
             idempotent("input keyevent KEYCODE_HOME")
-            if (!clock.waitUntil(APP_LEAVES, APP_POLL) { deadline -> !surfaced(packageName, until(deadline)) }) {
+            if (!clock.waitUntil(APP_LEAVES, APP_POLL) { deadline -> !activityDraws(packageName, until(deadline)) }) {
                 throw DeviceCommandFailed(
-                    "$packageName still draws ${APP_LEAVES.inWholeSeconds}s after the home key, so it was not stopped: stopping an app " +
-                        "while it draws crashes the emulator (docs/testing.md, the emulator).",
+                    "An activity of $packageName still draws ${APP_LEAVES.inWholeSeconds}s after the home key, so it was not stopped: " +
+                        "stopping an app while its activity draws crashes the emulator (docs/testing.md, the emulator).",
                 )
             }
         }
         idempotent("am force-stop $packageName")
     }
 
-    private fun surfaced(packageName: String, device: Device): Boolean = Dumps.surfacedWindows(device.read("dumpsys window windows"), packageName) > 0
+    private fun activityDraws(packageName: String, device: Device): Boolean =
+        Dumps.activityWindowsDrawing(device.read("dumpsys window windows"), packageName) > 0
 
     /** A command of the emulator's console, right after the check that the console still belongs to kestrel-api37. */
     fun emu(args: List<String>, timeout: Duration = TIMEOUT): String {

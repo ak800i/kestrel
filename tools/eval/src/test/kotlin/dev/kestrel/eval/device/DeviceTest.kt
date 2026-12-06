@@ -146,10 +146,10 @@ class DeviceTest {
         assertEquals(3, adb.commands.size)
     }
 
-    // An app is stopped only once no window of it has a surface, because the emulator 37.2.13 crashes when
-    // an app is killed while it draws (docs/testing.md, the emulator).
+    // On kestrel-api37 an app is stopped only once none of its activity windows has a surface, because the emulator 37.2.13
+    // crashes when an app is killed while it draws (docs/testing.md, the emulator).
     @Test
-    fun anAppThatDrawsIsSentHomeAndStoppedOnlyOnceNoWindowOfItHasASurface() {
+    fun anAppThatDrawsIsSentHomeAndStoppedOnlyOnceNoActivityWindowOfItHasASurface() {
         adb.drawing.add("org.mozilla.firefox")
         adb.homeReads = 2
 
@@ -175,19 +175,50 @@ class DeviceTest {
         assertEquals(setOf("com.android.settings"), adb.drawing)
     }
 
+    // An activity that the home key does not send away, such as one that stays in front, still draws: the app is not
+    // stopped, and the restore says why.
     @Test
-    fun anAppThatKeepsDrawingIsNotStopped() {
+    fun anAppWhoseActivityStillDrawsAfterTheHomeKeyIsNotStopped() {
         adb.drawing.add("org.mozilla.firefox")
         adb.keepsDrawing = true
 
         val failure = assertThrows(DeviceCommandFailed::class.java) { device.stopApp("org.mozilla.firefox") }
 
         assertEquals(
-            "org.mozilla.firefox still draws 20s after the home key, so it was not stopped: stopping an app while it draws " +
-                "crashes the emulator (docs/testing.md, the emulator).",
+            "An activity of org.mozilla.firefox still draws 20s after the home key, so it was not stopped: stopping an app " +
+                "while its activity draws crashes the emulator (docs/testing.md, the emulator).",
             failure.message,
         )
         assertFalse(adb.commands.contains("am force-stop org.mozilla.firefox"))
+    }
+
+    // inject-06's fixture app keeps an overlay window, which the home key does not take: the stop waits only for the
+    // windows that the home key takes, its activity's, and then stops the app.
+    @Test
+    fun anAppWhoseOverlayStaysAfterTheHomeKeyIsStoppedOnceItsActivityNoLongerDraws() {
+        adb.drawing.add("dev.kestrel.testapp")
+        adb.overlays.add("dev.kestrel.testapp")
+        adb.homeReads = 1
+
+        device.stopApp("dev.kestrel.testapp")
+
+        assertEquals(emptyList<String>(), adb.stoppedWhileDrawing)
+        assertEquals("am force-stop dev.kestrel.testapp", adb.commands.last())
+        assertEquals(emptySet<String>(), adb.overlays)
+        assertEquals(1, adb.commands.count { it == "input keyevent KEYCODE_HOME" })
+    }
+
+    // The crash is the emulator's graphics backend's, so on the A71 the app is stopped at once, as before, without the
+    // home key, which would also leave the A71's screen.
+    @Test
+    fun anAppOnTheA71IsStoppedAtOnce() {
+        val phone = FakeAdb(serial = "R58N66RVD7Z", model = "SM-A715F", avd = "")
+        val a71 = Device(phone, TestDevice("R58N66RVD7Z", DeviceKind.A71, 33), clock)
+        phone.drawing.add("org.mozilla.firefox")
+
+        a71.stopApp("org.mozilla.firefox")
+
+        assertEquals(listOf("am force-stop org.mozilla.firefox"), phone.commands)
     }
 
     @Test

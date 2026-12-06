@@ -26,10 +26,16 @@ class FakeAdb(
     var listed = true
 
     /**
-     * The packages that have a window with a surface, which `dumpsys window windows` lists as Android does. The home key
-     * takes their surfaces, after [homeReads] more reads of the windows, unless [keepsDrawing].
+     * The packages whose activity has a window with a surface, which `dumpsys window windows` lists as Android does. The
+     * home key takes their surfaces, after [homeReads] more reads of the windows, unless [keepsDrawing].
      */
     val drawing = linkedSetOf<String>()
+
+    /**
+     * The packages with an overlay window (`TYPE_APPLICATION_OVERLAY`) that has a surface, as inject-06's fixture adds: the
+     * home key does not take it; `am force-stop` ends it with the app.
+     */
+    val overlays = linkedSetOf<String>()
     var homeReads = 0
     var keepsDrawing = false
     private var homeLeft: Int? = null
@@ -294,6 +300,7 @@ class FakeAdb(
         FORCE_STOP.matchEntire(command)?.let { match ->
             val packageName = match.groupValues[1]
             if (drawing.remove(packageName)) stoppedWhileDrawing.add(packageName)
+            overlays.remove(packageName)
             return ""
         }
         FONT_SCALE_WRITE.matchEntire(command)?.let { match ->
@@ -321,20 +328,27 @@ class FakeAdb(
         return ""
     }
 
-    /** The answer of `dumpsys window windows`: the configuration, and a window with a surface for each package of [drawing]. */
+    /**
+     * The answer of `dumpsys window windows`: the configuration, an activity window with a surface for each package of
+     * [drawing] and an overlay window with a surface for each of [overlays].
+     */
     private fun windows(): String {
         val configuration = "  mGlobalConfiguration={${appliedFontScale()} ?mcc?mnc [en_US] ldltr sw411dp w411dp h864dp 420dpi nrml long port}"
-        val shown = drawing.mapIndexed { index, packageName ->
-            "  Window #$index Window{${index}a u0 $packageName/$packageName.Main}:\n" +
+        val shown = drawing.map { "$it/$it.Main" to "BASE_APPLICATION" } + overlays.map { it to "APPLICATION_OVERLAY" }
+        val windows = shown.mapIndexed { index, (title, type) ->
+            val packageName = title.substringBefore('/')
+            "  Window #$index Window{${index}a u0 $title}:\n" +
                 "    mDisplayId=0 mSession=Session{1 4242:u0a289} mClient=android.os.BinderProxy@1\n" +
                 "    mOwnerUid=10289 showForAllUsers=false package=$packageName appop=NONE\n" +
+                "    mAttrs={(0,0)(fillxfill) ty=$type fmt=TRANSLUCENT}\n" +
+                "    mFullConfiguration={1.0 winConfig={ mWindowingMode=fullscreen mActivityType=standard}}\n" +
                 "    mHasSurface=true isReadyForDisplay()=true mWindowRemovalAllowed=false"
         }
         homeLeft?.let { left ->
             homeLeft = left - 1
             if (left - 1 <= 0) leaveHome()
         }
-        return (listOf(configuration) + shown).joinToString("\n")
+        return (listOf(configuration) + windows).joinToString("\n")
     }
 
     private fun leaveHome() {

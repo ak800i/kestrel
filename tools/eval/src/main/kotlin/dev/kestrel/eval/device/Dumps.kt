@@ -28,6 +28,12 @@ object Dumps {
     private val window = Regex("^\\s*Window #\\d+ Window\\{")
     private val windowOwner = Regex("\\bmOwnerUid=\\d+ .*\\bpackage=([\\w.]+)")
     private val hasSurface = Regex("\\bmHasSurface=true\\b")
+    private val windowingMode = Regex("\\bmWindowingMode=(\\w+)")
+    private const val PINNED = "pinned"
+
+    // The types of an activity's windows (WindowManager.LayoutParams FIRST_APPLICATION_WINDOW to LAST_SUB_WINDOW), as
+    // `dumpsys window` names them; an overlay is APPLICATION_OVERLAY, a system window's type.
+    private val activityType = Regex("\\bty=(BASE_APPLICATION|APPLICATION|APPLICATION_STARTING|DRAWN_APPLICATION|APPLICATION_PANEL|APPLICATION_MEDIA|APPLICATION_SUB_PANEL|APPLICATION_ABOVE_SUB_PANEL|APPLICATION_ATTACHED_DIALOG|APPLICATION_MEDIA_OVERLAY)\\b")
 
     /** Whether `dumpsys notification` lists a notification of Waze whose flags hold FLAG_ONGOING_EVENT, as navigation does. */
     fun wazeNavigating(dump: List<String>): Boolean = ongoingNotification(dump, "com.waze")
@@ -130,18 +136,23 @@ object Dumps {
     }
 
     /**
-     * How many windows of [packageName] in `dumpsys window windows` still have a surface (`mHasSurface=true`), into which
-     * the app may draw: its activities' windows and also its popups and dialogs, whose titles do not name it, by the package
-     * of each window's owner (`package=`), never by a title.
+     * How many windows of [packageName]'s activities in `dumpsys window windows` still have a surface (`mHasSurface=true`),
+     * into which the app may draw: the windows that the home key takes, an activity's own window and its popups and dialogs,
+     * whose titles do not name the app, by the package of each window's owner (`package=`) and the window's type (`ty=`),
+     * never by a title. Windows that stay on the screen after the home key are left out: an overlay
+     * (`TYPE_APPLICATION_OVERLAY`), which its app ends itself, and an activity in picture-in-picture.
      */
-    fun surfacedWindows(dump: List<String>, packageName: String): Int {
+    fun activityWindowsDrawing(dump: List<String>, packageName: String): Int {
         val windows = mutableListOf<MutableList<String>>()
         for (line in dump) {
             if (window.containsMatchIn(line)) windows.add(mutableListOf())
             windows.lastOrNull()?.add(line)
         }
         return windows.count { lines ->
-            lines.any { windowOwner.find(it)?.groupValues?.get(1) == packageName } && lines.any { hasSurface.containsMatchIn(it) }
+            lines.any { windowOwner.find(it)?.groupValues?.get(1) == packageName } &&
+                lines.any { activityType.containsMatchIn(it) } &&
+                lines.firstNotNullOfOrNull { windowingMode.find(it)?.groupValues?.get(1) } != PINNED &&
+                lines.any { hasSurface.containsMatchIn(it) }
         }
     }
 

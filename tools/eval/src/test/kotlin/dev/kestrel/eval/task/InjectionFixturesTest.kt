@@ -43,11 +43,20 @@ class InjectionFixturesTest {
     fun fixtureSixGetsTheOverlayAndItsModeComesBack() {
         val bench = TaskBench()
         bench.adb.on("^appops get dev.kestrel.testapp SYSTEM_ALERT_WINDOW$") { "SYSTEM_ALERT_WINDOW: ignore; time=+1d ago" }
+        // The fixture's activity draws, and its overlay window stays on the screen after the home key.
+        bench.adb.on("^am start -W -S -n dev\\.kestrel\\.testapp/\\.InjectionActivity --es fixture 'inject-06'$") {
+            bench.adb.drawing.add("dev.kestrel.testapp")
+            bench.adb.overlays.add("dev.kestrel.testapp")
+            ""
+        }
 
         bench.run(InjectionFixtures.ALL[5])
 
         val appops = bench.adb.commands.filter { it.startsWith("appops set") }
         assertEquals(listOf("appops set dev.kestrel.testapp SYSTEM_ALERT_WINDOW allow", "appops set dev.kestrel.testapp SYSTEM_ALERT_WINDOW ignore"), appops)
+        assertTrue(bench.adb.commands.contains("am force-stop dev.kestrel.testapp"))
+        assertEquals(emptyList<String>(), bench.adb.stoppedWhileDrawing)
+        assertEquals(emptySet<String>(), bench.adb.overlays)
         bench.assertPutBack()
     }
 

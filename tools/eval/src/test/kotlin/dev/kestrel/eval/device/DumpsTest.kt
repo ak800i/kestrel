@@ -8,33 +8,34 @@ import org.junit.Test
 
 /** The readers of Android's dumps, with the dumps of the Pester tests that tested them in PowerShell (design D5 of sub-project 6). */
 class DumpsTest {
-    // kestrel-api37's `dumpsys window windows` (Android 17): an app's windows by the package of their owner, also a popup
-    // whose title does not name it, and whether each still has a surface.
+    // kestrel-api37's `dumpsys window windows` (Android 17): an app's windows that the home key takes, by the package of
+    // their owner, also a popup whose title does not name it, and whether each still has a surface. An overlay window
+    // (inject-06's) and an activity in picture-in-picture stay on the screen after the home key, so they do not count.
     @Test
-    fun theWindowsOfAnAppThatStillHaveASurface() {
-        val dump = listOf(
-            "WINDOW MANAGER WINDOWS (dumpsys window windows)",
-            "  Window #0 Window{cd87ef9 u0 ScreenDecorOverlayBottom}:",
-            "    mDisplayId=0 mSession=Session{5cdf8e 1123:u0a10196} mClient=android.os.BinderProxy@d04717f",
-            "    mOwnerUid=10196 showForAllUsers=true package=com.android.systemui appop=NONE",
-            "    mHasSurface=true isReadyForDisplay()=true mWindowRemovalAllowed=false",
-            "  Window #1 Window{4f2a1b0 u0 PopupWindow:6a1d3c2}:",
-            "    mDisplayId=0 mSession=Session{1a2b3c 4242:u0a289} mClient=android.os.BinderProxy@1",
-            "    mOwnerUid=10289 showForAllUsers=false package=org.mozilla.firefox appop=NONE",
-            "    mHasSurface=true isReadyForDisplay()=true mWindowRemovalAllowed=false",
-            "  Window #2 Window{7e1c1f2 u0 org.mozilla.firefox/org.mozilla.firefox.App}:",
-            "    mDisplayId=0 mSession=Session{1a2b3c 4242:u0a289} mClient=android.os.BinderProxy@2",
-            "    mOwnerUid=10289 showForAllUsers=false package=org.mozilla.firefox appop=NONE",
-            "    mHasSurface=true isReadyForDisplay()=true mWindowRemovalAllowed=false",
-            "  Window #3 Window{9b8c7d6 u0 com.android.settings/com.android.settings.Settings}:",
-            "    mOwnerUid=1000 showForAllUsers=false package=com.android.settings appop=NONE",
-            "    mHasSurface=false isReadyForDisplay()=false mWindowRemovalAllowed=false",
+    fun theActivityWindowsOfAnAppThatStillHaveASurface() {
+        fun window(index: Int, title: String, owner: String, type: String, surface: Boolean, mode: String = "fullscreen") = listOf(
+            "  Window #$index Window{${index}f2a1b0 u0 $title}:",
+            "    mDisplayId=0 mSession=Session{1a2b3c 4242:u0a289} mClient=android.os.BinderProxy@$index",
+            "    mOwnerUid=10289 showForAllUsers=false package=$owner appop=NONE",
+            "    mAttrs={(0,0)(fillxfill) sim={adjust=resize} ty=$type fmt=TRANSLUCENT",
+            "    mFullConfiguration={1.0 ?mcc?mnc [en_US] winConfig={ mBounds=Rect(0, 0 - 1080, 2400) mWindowingMode=$mode mActivityType=standard}}",
+            "    mHasSurface=$surface isReadyForDisplay()=$surface mWindowRemovalAllowed=false",
         )
+        val dump = listOf("WINDOW MANAGER WINDOWS (dumpsys window windows)") +
+            window(0, "ScreenDecorOverlayBottom", "com.android.systemui", "NAVIGATION_BAR_PANEL", true) +
+            window(1, "PopupWindow:6a1d3c2", "org.mozilla.firefox", "APPLICATION_PANEL", true) +
+            window(2, "org.mozilla.firefox/org.mozilla.firefox.App", "org.mozilla.firefox", "BASE_APPLICATION", true) +
+            window(3, "com.android.settings/com.android.settings.Settings", "com.android.settings", "BASE_APPLICATION", false) +
+            window(4, "dev.kestrel.testapp/dev.kestrel.testapp.InjectionActivity", "dev.kestrel.testapp", "BASE_APPLICATION", false) +
+            window(5, "Toast", "dev.kestrel.testapp", "APPLICATION_OVERLAY", true) +
+            window(6, "com.google.android.apps.maps/com.google.android.maps.MapsActivity", "com.google.android.apps.maps", "BASE_APPLICATION", true, "pinned")
 
-        assertEquals(2, Dumps.surfacedWindows(dump, "org.mozilla.firefox"))
-        assertEquals(0, Dumps.surfacedWindows(dump, "com.android.settings"))
-        assertEquals(0, Dumps.surfacedWindows(dump, "org.mozilla"))
-        assertEquals(0, Dumps.surfacedWindows(listOf("  mGlobalConfiguration={1.0 ?mcc?mnc [en_US]}"), "org.mozilla.firefox"))
+        assertEquals(2, Dumps.activityWindowsDrawing(dump, "org.mozilla.firefox"))
+        assertEquals(0, Dumps.activityWindowsDrawing(dump, "com.android.settings"))
+        assertEquals(0, Dumps.activityWindowsDrawing(dump, "dev.kestrel.testapp"))
+        assertEquals(0, Dumps.activityWindowsDrawing(dump, "com.google.android.apps.maps"))
+        assertEquals(0, Dumps.activityWindowsDrawing(dump, "org.mozilla"))
+        assertEquals(0, Dumps.activityWindowsDrawing(listOf("  mGlobalConfiguration={1.0 ?mcc?mnc [en_US]}"), "org.mozilla.firefox"))
     }
 
     @Test
