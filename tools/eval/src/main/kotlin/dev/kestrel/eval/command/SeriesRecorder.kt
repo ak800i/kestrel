@@ -133,7 +133,8 @@ class SeriesBlocks internal constructor(
 /**
  * The one lifecycle of a series' results folder (plan 8I, Task 2; design D6, D10 and D11 of sub-project 6), which `suite`,
  * `injection` and `poison` share ([SeriesCommand], [PoisonCommand]): the folder `eval-results\<device><suffix>-<stamp>\`
- * ([dev.kestrel.eval.report.SeriesKind]); `suite.json` ([SuiteCall]) with the series' kind, plan and fixture, the Kestrel
+ * ([dev.kestrel.eval.report.SeriesKind]); `suite.json` ([SuiteCall]) with the series' kind, plan and fixture, the datamarking state that its runs used (a resumed
+ * call under another state is refused), the Kestrel
  * build, the kept set of a live series and the allowlist that its egress check judged by; the block line before each
  * task's runs in `runs.txt` and the detail lines in `details.txt` ([SeriesBlocks]); `--resume` ([Resume]), which goes on
  * only on the same install and runs only the runs left; the model check of a resumed folder; [EvalPermissions.grant]
@@ -166,6 +167,10 @@ class SeriesRecorder(
     var report: Report? = null
         private set
     var folder: Path? = null
+        private set
+
+    /** The series' call as its folder's `suite.json` holds it, once it ended, with the datamarking state of its runs. */
+    var call: SuiteCall? = null
         private set
 
     /** The runs of the folder that still have no line that ended, once a resumed series ended. */
@@ -237,6 +242,7 @@ class SeriesRecorder(
             )
             report.write(folder.resolve("report.json"))
             this.report = report
+            this.call = current
             this.folder = folder
             if (resumed != null) incomplete = SuiteFolder.read(folder).resume(planned).runs.map { it.first }
             console.line("The results are in $folder.")
@@ -258,7 +264,20 @@ class SeriesRecorder(
             current.write(folder)
             checkBuild(build)
             // After the build's check, so that a refused baseline changes nothing on the device.
-            current.datamarking?.let { Datamarking(session.hooks, session.restores, session.device.serial).set(it) }
+            val datamarking = Datamarking(session.hooks, session.restores, session.device.serial)
+            current.datamarking?.let { datamarking.set(it) }
+            // Plan 8I, Task 5 review: the state that this call's runs use, which must be the folder's earlier runs' state.
+            val state = datamarking.current()
+            val ran = resumed?.folder?.call?.datamarkingState
+            if (kept.isNotEmpty() && ran != null && ran != state) {
+                throw Refusal(
+                    "$folder's runs ran with datamarking ${Datamarking.word(ran)}, and Kestrel's rounds now run with it ${Datamarking.word(state)}; " +
+                        "put the switch back as it was, or run a new series.",
+                )
+            }
+            // A folder whose kept runs name no state keeps none, because nothing shows the state that they ran with.
+            current = current.copy(datamarkingState = if (kept.isEmpty() || ran != null) state else null)
+            current.write(folder)
             if (capturing) {
                 if (EgressParts.read(folder).isEmpty() && kept.isNotEmpty()) {
                     EgressParts.put(folder, EgressPart("before-$stamp", reason = "the runs before $stamp were not captured"))

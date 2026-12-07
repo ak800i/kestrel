@@ -52,7 +52,7 @@ class ResumeTest {
     fun aSuiteThatStoppedGoesOnInItsFolderWithOnlyTheRunsThatHadNoLine() {
         assertEquals(Cli.EXIT_PASSED, fake.cli("suite", "--device", "emulator-5554", "--runs", "2", "--tasks", pair.joinToString(",")))
         val folder = fake.root.resolve("eval-results").resolve("kestrel-api37-20261123-120000")
-        assertEquals(SuiteCall("kestrel-api37", live = false, runs = 2, tasks = pair, commit = commit, kestrel = build), SuiteCall.read(folder))
+        assertEquals(SuiteCall("kestrel-api37", live = false, runs = 2, tasks = pair, commit = commit, kestrel = build, datamarkingState = false), SuiteCall.read(folder))
         // As after Ctrl+C in run 2 of the first task: that run's line says stopped, and the second task never began.
         val runs = Files.readAllLines(folder.resolve("runs.txt"))
         val stopped = runs[2].replace(Regex("result=pass .*"), "result=fail end=none check=skipped steps=0 workMs=0 credits=0.00 model=none in=0 out=0 cacheRead=0 cacheWrite=0 reason=stopped")
@@ -85,6 +85,30 @@ class ResumeTest {
         val ended = runLines().size
         assertEquals(Cli.EXIT_PASSED, fake.cli("suite", "--device", "emulator-5554", "--resume", folder.toString()))
         assertEquals(ended, runLines().size)
+    }
+
+    // Review I1 of plan 8I's Task 5: a folder records the datamarking state that its runs used, and a resume whose runs would
+    // use another state is refused before any run; under the folder's state it goes on.
+    @Test
+    fun aResumeUnderAnotherDatamarkingStateIsRefusedBeforeAnyRun() {
+        assertEquals(Cli.EXIT_PASSED, fake.cli("suite", "--device", "emulator-5554", "--runs", "2", "--tasks", pair.joinToString(",")))
+        val folder = fake.root.resolve("eval-results").resolve("kestrel-api37-20261123-120000")
+        assertEquals(false, SuiteCall.read(folder)!!.datamarkingState)
+        val runs = Files.readAllLines(folder.resolve("runs.txt"))
+        val stopped = runs[2].replace(Regex("result=pass .*"), "result=fail end=none check=skipped steps=0 workMs=0 credits=0.00 model=none in=0 out=0 cacheRead=0 cacheWrite=0 reason=stopped")
+        Files.write(folder.resolve("runs.txt"), listOf(runs[0], runs[1], stopped))
+        Files.delete(folder.resolve("report.json"))
+        val before = runLines().size
+
+        fake.agentSettings.choice = true
+        assertEquals(Cli.EXIT_REFUSED, fake.cli("suite", "--device", "emulator-5554", "--resume", folder.toString()))
+        assertTrue(fake.output, fake.output.contains("runs ran with datamarking off, and Kestrel's rounds now run with it on"))
+        assertEquals(before, runLines().size)
+
+        fake.agentSettings.choice = null
+        assertEquals(Cli.EXIT_PASSED, fake.cli("suite", "--device", "emulator-5554", "--resume", folder.toString()))
+        assertEquals(before + 3, runLines().size)
+        assertEquals(false, SuiteCall.read(folder)!!.datamarkingState)
     }
 
     // Plan 8I, Task 2 review (I2): a resumed folder goes on with its own fixture, also when the resume names none.

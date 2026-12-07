@@ -36,6 +36,13 @@ class Datamarking(private val hooks: Hooks, private val restores: Restores, priv
         hooks.agentSettings()
     }
 
+    /**
+     * The state of the switch that Kestrel's rounds use now, on or off, by the owner's choice or Kestrel's default (plan 8I,
+     * Task 5 review), which a series records for its runs; a Kestrel that does not answer it is refused.
+     */
+    fun current(): Boolean = state(hooks.agentSettings()[STATE].orEmpty())
+        ?: throw Refusal("Kestrel on $serial does not answer the state of datamarking; install a current debug build with scripts\\install.ps1 -Serial $serial.")
+
     companion object {
         /** The hook's answer: the switch's state, which the rounds use, and the owner's choice. */
         const val STATE = "datamarking"

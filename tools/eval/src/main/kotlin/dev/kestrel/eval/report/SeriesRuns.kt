@@ -23,6 +23,9 @@ data class Merged(val lines: List<RunLine>, val superseded: List<Superseded>, va
     /** The Kestrel install of the series' newest folder, which the merge's rule allowed for each of its folders. */
     val kestrel: KestrelBuild? get() = newest.call.kestrel
 
+    /** The datamarking state that the series' runs used, one for all of its folders by the merge's rule; null when unknown. */
+    val datamarkingState: Boolean? get() = newest.call.datamarkingState
+
     override fun toString(): String = "Merged(folders=${folders.size}, lines=${lines.size}, superseded=${superseded.size})"
 }
 
@@ -30,7 +33,8 @@ data class Merged(val lines: List<RunLine>, val superseded: List<Superseded>, va
  * The one merge of a series' folders (plan 8I, change 13; I6), which `compare`, `savings` and `results` use: a series may be
  * several folders, in which a later folder replaces every run of each task that it holds, or of each poisoned-file fixture,
  * all its modes, and never single runs; a plain copy of a fixture is a unit of its own. Only folders of one series join:
- * one kind, device, `--live`, fixture, datamarking and model, and installs of Kestrel that the [BuildRule] allows (change 11).
+ * one kind, device, `--live`, fixture, datamarking state that the runs used and model, and installs of Kestrel that the
+ * [BuildRule] allows (change 11).
  */
 object SeriesRuns {
     fun merge(folders: List<SeriesFiles>, builds: BuildRule = BuildRule.ONE_INSTALL): Merged {
@@ -76,7 +80,9 @@ object SeriesRuns {
         if (a.device != b.device) refuse("they ran on ${a.device} and on ${b.device}")
         if (a.live != b.live) refuse("one ran live and one did not")
         if (a.customizations != b.customizations) refuse("they ran with the customizations ${a.customizations} and ${b.customizations}")
-        if (a.datamarking != b.datamarking) refuse("they ran with datamarking ${Datamarking.choiceWord(a.datamarking)} and ${Datamarking.choiceWord(b.datamarking)}")
+        if (a.datamarkingState != b.datamarkingState) {
+            refuse("their runs used datamarking ${state(a.datamarkingState)} and ${state(b.datamarkingState)}")
+        }
         val models = listOf(first.report.model, other.report.model).filter { it != NO_MODEL }
         if (models.toSet().size > 1) refuse("their runs used the model ${models[0]} and the model ${models[1]}")
         builds.problem(a.kestrel, b.kestrel)?.let { refuse(it) }
@@ -97,4 +103,7 @@ object SeriesRuns {
 
     /** The model of a report whose runs named none. */
     private const val NO_MODEL = "none"
+
+    /** A datamarking state as the refusals name it: on, off, or unknown for a folder that records none. */
+    internal fun state(state: Boolean?): String = state?.let(Datamarking::word) ?: "unknown"
 }

@@ -20,13 +20,13 @@ class SeriesRunsTest {
             "model=$model in=100 out=10 cacheRead=0 cacheWrite=0 reason=${if (passed) "ok" else "check"}",
     )!!
 
-    private fun call(kind: SeriesKind = SeriesKind.SUITE, customizations: String = "none", datamarking: Boolean? = null, kestrel: KestrelBuild? = build, live: Boolean = true) =
-        SuiteCall("kestrel-api37", live, 3, emptyList(), commit, kestrel, datamarking = datamarking, customizations = customizations, kind = kind.wire)
+    private fun call(kind: SeriesKind = SeriesKind.SUITE, customizations: String = "none", datamarkingState: Boolean? = true, kestrel: KestrelBuild? = build, live: Boolean = true) =
+        SuiteCall("kestrel-api37", live, 3, emptyList(), commit, kestrel, datamarkingState = datamarkingState, customizations = customizations, kind = kind.wire)
 
     private fun files(name: String, start: String, lines: List<RunLine>, call: SuiteCall = call()): SeriesFiles {
         val at = LocalDateTime.parse(start)
         val report = Report.of(DeviceKind.EMULATOR, commit, call.live, at, at.plusHours(1), lines)
-            .copy(egress = EgressSummary(true, 3, 0), customizations = call.customizations, datamarking = call.datamarking)
+            .copy(egress = EgressSummary(true, 3, 0), customizations = call.customizations)
         return SeriesFiles(Path.of("eval-results", name), call, report, lines)
     }
 
@@ -76,7 +76,8 @@ class SeriesRunsTest {
         assertTrue(refusal(later(call(SeriesKind.INJECTION))).contains("kind"))
         assertTrue(refusal(later(call(customizations = "assist"))).contains("customizations"))
         assertTrue(refusal(later(model = "gpt-6-sol")).contains("model"))
-        assertTrue(refusal(later(call(datamarking = true))).contains("datamarking"))
+        // Two series of Kestrel's own choice whose runs used two datamarking states (Task 5 review I1).
+        assertTrue(refusal(later(call(datamarkingState = false))).contains("datamarking"))
         assertTrue(refusal(later(call(live = false))).contains("live"))
 
         // Change 11: one install by default; another install only by the ledger's decision, and only when its commit differs

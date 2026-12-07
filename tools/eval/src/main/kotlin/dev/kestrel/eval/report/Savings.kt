@@ -1,7 +1,6 @@
 package dev.kestrel.eval.report
 
 import dev.kestrel.eval.device.Refusal
-import dev.kestrel.eval.run.Datamarking
 import dev.kestrel.eval.run.EvaluationSession
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -32,7 +31,8 @@ data class TaskSavings(
 /**
  * The savings of a device's `assist` series against its `none` series (main spec 22.9.2: they inform and do not decide),
  * per task that both series ran, and their [totals]: the passes, runs, tokens and credits add up, and each mean's delta is
- * the mean of the tasks' deltas, so that each task weighs as one, as in the judgement's rate.
+ * the mean of the tasks' deltas, so that each task weighs as one, as in the judgement's rate. [datamarking] is the state
+ * of the switch that the runs of both series used.
  */
 @Serializable
 data class Savings(val device: String, val multiTurn: Boolean, val datamarking: Boolean?, val tasks: List<TaskSavings>, val totals: TaskSavings) {
@@ -90,7 +90,7 @@ object SavingsReport {
             guidanceTokensDelta = mean(tasks.mapNotNull { it.guidanceTokensDelta }),
             standingTokensDelta = mean(tasks.mapNotNull { it.standingTokensDelta }),
         )
-        return Savings(none.report.device, none.report.multiTurn, none.report.datamarking, tasks, totals)
+        return Savings(none.report.device, none.report.multiTurn, none.datamarkingState, tasks, totals)
     }
 
     /** The name of the totals' line. */
@@ -109,7 +109,10 @@ object SavingsReport {
         if (a.customizations == EvaluationSession.NONE) refuse("the second series ran with no customizations")
         if (n.device != a.device) refuse("the series ran on ${n.device} and on ${a.device}")
         if (n.multiTurn != a.multiTurn) refuse("one series holds the multi-turn tasks and the other the suite")
-        if (n.datamarking != a.datamarking) refuse("the series ran with datamarking ${Datamarking.choiceWord(n.datamarking)} and ${Datamarking.choiceWord(a.datamarking)}")
+        val state = none.datamarkingState
+        if (state == null || state != assist.datamarkingState) {
+            refuse("the series' runs used datamarking ${SeriesRuns.state(state)} and ${SeriesRuns.state(assist.datamarkingState)}, and the savings compare one known state")
+        }
         if (n.model != a.model) refuse("the series used the model ${n.model} and the model ${a.model}")
         builds.problem(none.kestrel, assist.kestrel)?.let { refuse(it) }
     }

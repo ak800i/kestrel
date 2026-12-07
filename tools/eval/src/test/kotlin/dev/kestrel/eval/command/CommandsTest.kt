@@ -292,11 +292,13 @@ class CommandsTest {
     fun aSeriesWithDatamarkingSetsTheSwitchRecordsItAndPutsTheChoiceBack() {
         assertEquals(Cli.EXIT_PASSED, fake.cli("suite", "--device", "emulator-5554", "--runs", "1", "--tasks", "stand-in-hotspot", "--datamarking", "on"))
 
-        assertEquals(listOf(emptyMap(), mapOf("datamarking" to "true"), mapOf("datamarking" to "default")), fake.adb.hookCalls("AGENT_SETTINGS"))
+        // The state that the runs used is read after the switch was set, and the folder records it (plan 8I, Task 5 review).
+        assertEquals(listOf(emptyMap(), mapOf("datamarking" to "true"), emptyMap(), mapOf("datamarking" to "default")), fake.adb.hookCalls("AGENT_SETTINGS"))
         assertEquals(null, fake.agentSettings.choice)
         val folder = fake.root.resolve("eval-results").resolve("kestrel-api37-20261123-120000")
         assertEquals(true, Report.read(folder.resolve("report.json")).datamarking)
         assertEquals(true, SuiteCall.read(folder)!!.datamarking)
+        assertEquals(true, SuiteCall.read(folder)!!.datamarkingState)
     }
 
     @Test

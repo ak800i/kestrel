@@ -114,12 +114,18 @@ class Cli(private val environment: Environment) {
         if (command.recordBaseline && ofNone) recordPart(series, report, report.datamarking)
         val folder = series.folder
         if (command.compare && folder != null) {
+            // Plan 8I, Task 5 review: a fixture's part records the state that the series' runs used, which must be known
+            // before compare's re-runs spend any credit.
+            val marking = if (command.recordBaseline && !ofNone) {
+                series.recordedMarking
+                    ?: throw Refusal("eval\\baseline.json was not changed: ${series.folder} records no datamarking state of its runs, which the part of ${report.customizations} records; run a new series.")
+            } else {
+                null
+            }
             val judged = CompareCommand(environment, Command.Compare(listOf(listOf(folder.toString())), rerun = true, device = command.device), budget).execute()
             code = maxOf(code, judged)
             if (command.recordBaseline && !ofNone) {
                 if (judged == EXIT_PASSED) {
-                    val marking = series.recordedMarking
-                        ?: throw Refusal("eval\\baseline.json was not changed: this call ran none of the series' runs, so it did not read the datamarking that they used.")
                     recordPart(series, report, marking)
                 } else {
                     environment.out.println("eval\\baseline.json was not changed: the series of ${report.customizations} did not pass its judgement, and its part holds no regression.")

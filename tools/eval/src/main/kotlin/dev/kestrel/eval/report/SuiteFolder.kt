@@ -105,6 +105,12 @@ data class SuiteCall(
     /** The switch "Mark untrusted text" that `--datamarking` set for the runs, or null for Kestrel's own setting (plan 6C). */
     val datamarking: Boolean? = null,
     /**
+     * The state of the switch that the runs used, as Kestrel answered it before them in every call that made runs (plan 8I,
+     * Task 5 review): a fixture's part of the baseline records it, and only folders of one state join or compare their
+     * savings; null for a folder from before it, or whose earlier runs' state is not known.
+     */
+    val datamarkingState: Boolean? = null,
+    /**
      * The evaluation session's fixture of the runs (main spec 22.9.2; plan 8C), written also when it is none;
      * [EvaluationSession.NONE] for a folder from before it, whose runs read no file.
      */

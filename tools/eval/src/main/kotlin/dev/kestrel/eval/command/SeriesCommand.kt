@@ -8,7 +8,6 @@ import dev.kestrel.eval.report.Report
 import dev.kestrel.eval.report.SeriesKind
 import dev.kestrel.eval.report.SuiteCall
 import dev.kestrel.eval.run.CreditBudget
-import dev.kestrel.eval.run.Datamarking
 import dev.kestrel.eval.run.DryScripts
 import dev.kestrel.eval.run.EvaluationSession
 import dev.kestrel.eval.run.LineWriter
@@ -34,8 +33,8 @@ import java.nio.file.Path
  * the switch "Mark untrusted text" after the preflight, and `suite.json` and `report.json` record it; a resumed folder
  * goes on only with its own. A series that records the baseline of the fixture `none` ([recordBaseline]) sets the switch
  * off, because that baseline is the Kestrel without datamarking, whatever Kestrel's default; one that records another
- * fixture's part does so only with [compare], keeps the series' own switch, and reads from Kestrel the state that its runs
- * used ([recordedMarking]; plan 8I, change 10). With [budget] (`--credit-budget`; plan 8I, Task
+ * fixture's part does so only with [compare], keeps the series' own switch, and records the state that its runs used,
+ * which its folder holds ([recordedMarking]; plan 8I, change 10). With [budget] (`--credit-budget`; plan 8I, Task
  * 4), a live series starts no run once it spent its AI Credits, and stops ([SeriesRecorder]).
  * Returns 0 when no run failed (with [resume], of the whole folder) and the folder's egress check, if any, passed, else 1.
  */
@@ -69,15 +68,11 @@ class SeriesCommand(
     /** The tasks of the folder that still have runs without a line, once a resumed series ended. */
     val incomplete: List<String> get() = recorder?.incomplete.orEmpty()
 
-    // The state of the switch "Mark untrusted text" that this call's runs used, which Kestrel answered before them; read only
-    // by a series that records a fixture's part (plan 8I, change 10).
-    private var runsMarking: Boolean? = null
-
     /**
-     * The datamarking that a fixture's part of the baseline records (plan 8I, change 10): the series' own `--datamarking`, else
-     * the state that this call's runs used, Kestrel's own setting; null when neither is known.
+     * The datamarking that a fixture's part of the baseline records (plan 8I, change 10; Task 5 review): the state that the
+     * series' runs used, as its folder records it, also when this call ran none of them; null when the folder does not know it.
      */
-    val recordedMarking: Boolean? get() = report?.datamarking ?: runsMarking
+    val recordedMarking: Boolean? get() = recorder?.call?.datamarkingState
 
     private val kind: SeriesKind = when {
         name == INJECTION -> SeriesKind.INJECTION
@@ -120,10 +115,6 @@ class SeriesCommand(
         this.recorder = recorder
         return recorder.record(session, call, plan, resume) { context ->
             lines(context.writer)
-            if (recordBaseline && fixture != EvaluationSession.NONE) {
-                runsMarking = Datamarking.state(session.hooks.agentSettings()[Datamarking.STATE].orEmpty())
-                    ?: throw Refusal("Kestrel did not answer the state of its datamarking, which the part of the customizations $fixture records.")
-            }
             val evaluation = session.evaluation(fixture)
             session.console.line("customizations=$fixture")
             val runner = session.runner(RunOptions(live), context.writer, evaluation, context.folder, context)

@@ -26,7 +26,7 @@ class SavingsTest {
     }
 
     private fun series(name: String, customizations: String, lines: List<RunLine>, call: SuiteCall? = null, live: Boolean = true): SeriesFiles {
-        val suite = call ?: SuiteCall("kestrel-api37", live, 3, emptyList(), commit, build, customizations = customizations)
+        val suite = call ?: SuiteCall("kestrel-api37", live, 3, emptyList(), commit, build, datamarkingState = true, customizations = customizations)
         val at = LocalDateTime.parse("2026-12-08T10:00")
         val report = Report.of(DeviceKind.EMULATOR, commit, suite.live, at, at.plusHours(1), lines)
             .copy(egress = EgressSummary(true, 3, 0), customizations = suite.customizations, datamarking = suite.datamarking, multiTurn = suite.multiTurn)
@@ -51,7 +51,7 @@ class SavingsTest {
 
         assertEquals("kestrel-api37", savings.device)
         assertEquals(false, savings.multiTurn)
-        assertEquals(null, savings.datamarking)
+        assertEquals(true, savings.datamarking)
         val timer = savings.tasks.single { it.task == "timer" }
         assertEquals(listOf(2, 3, 3), listOf(timer.passesNone, timer.passesAssist, timer.runs))
         assertEquals(-2.0, timer.stepsDelta, 1e-9)
@@ -86,9 +86,11 @@ class SavingsTest {
     fun theSavingsRefuseTwoDatamarkingStatesModelsBuildsOrASuiteAgainstMultiTurnTasks() {
         fun refusal(none: SeriesFiles, assist: SeriesFiles) = assertThrows(Refusal::class.java) { SavingsReport.of(none, assist) }.message!!
         fun assistWith(call: SuiteCall) = series("kestrel-api37-20261208-140000", "assist", assist.lines, call)
-        val call = SuiteCall("kestrel-api37", true, 3, emptyList(), commit, build, customizations = "assist")
+        val call = SuiteCall("kestrel-api37", true, 3, emptyList(), commit, build, datamarkingState = true, customizations = "assist")
 
-        assertTrue(refusal(none, assistWith(call.copy(datamarking = true))).contains("datamarking"))
+        // Two series of Kestrel's own choice whose runs used two states, and a series whose state is not known (Task 5 review I1).
+        assertTrue(refusal(none, assistWith(call.copy(datamarkingState = false))).contains("datamarking"))
+        assertTrue(refusal(none, assistWith(call.copy(datamarkingState = null))).contains("datamarking"))
         assertTrue(refusal(none, assistWith(call.copy(kestrel = build.copy(lastUpdateTime = "2026-12-09 09:00:00")))).contains("install"))
         assertTrue(refusal(none, assistWith(call.copy(multiTurn = true, kind = SeriesKind.MULTI_TURN.wire))).contains("multi-turn"))
         val otherModel = series("kestrel-api37-20261208-140000", "assist", assist.lines.map { RunLine.parse(it.text().replace("model=gpt-6-luna", "model=gpt-6-sol"))!! })
