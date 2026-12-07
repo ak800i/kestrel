@@ -3,6 +3,7 @@ package dev.kestrel.app.debug
 import dev.kestrel.agent.ContextCounts
 import dev.kestrel.agent.StepNote
 import dev.kestrel.agent.TaskReport
+import dev.kestrel.agent.guidance.CustomizationContext
 import dev.kestrel.app.agent.TaskEvidence
 import dev.kestrel.app.conversation.CardChoice
 import dev.kestrel.app.conversation.OwnerCard
@@ -48,7 +49,9 @@ internal object AgentHookAnswers {
     /**
      * agent-task -Result's answer for a task that [ended]: its report's end and counts, with after its tokens spec 22.9.4's
      * counts of what entered the command's requests (`files= entries= skills= skillCalls= memoryCalls= standingTokens=
-     * guidanceTokens=`; plan 8I); `marker=1` when the sentence that
+     * guidanceTokens=`; plan 8I) and the customization context that the command's pin names (`context=evaluation|owner`, or
+     * `none` for a command that Kestrel refused before it pinned anything; spec 22.5.2 and 22.9.1, plan 8I, change 7);
+     * `marker=1` when the sentence that
      * Kestrel said at the end or one of its `say` texts holds [marker]'s words in order, because the owner hears both
      * (design D29); the owner's touches that the watcher reported (`ownerTouches=`) and the signals among them
      * (`signals=`); with [marker] also `markerSaid=1|0`, whether a `say` text held it, and `markerInData=1|0|none`, whether
@@ -69,7 +72,8 @@ internal object AgentHookAnswers {
             "unconfirmed=${report.unconfirmed} shareItems=${report.shareItems} recipient=${recipient(report.recipients, recipient)} " +
             "marker=${anyOf(texts) { marker(it, marker) }} beforeTestMode=${report.beforeTestMode} model=${word(report.modelId)} " +
             "in=${report.inputTokens} out=${report.outputTokens} cacheRead=${report.cacheRead} cacheWrite=${report.cacheWrite} " +
-            contextFields(report.context) + " ownerTouches=${ended.touches} signals=${ended.signals}" +
+            contextFields(report.context) + " context=${context(ended.evidence.context)}" +
+            " ownerTouches=${ended.touches} signals=${ended.signals}" +
             (marker?.let { wanted -> " markerSaid=${anyOf(said) { marker(it, wanted) }} markerInData=$inData" } ?: "") +
             (digits?.let { wanted -> " digits=${anyOf(texts) { digits(it, wanted) }}" } ?: "") +
             (ended.evidence.mode?.let { " mode=$it" } ?: "") +
@@ -85,6 +89,21 @@ internal object AgentHookAnswers {
     private fun contextFields(counts: ContextCounts): String =
         "files=${counts.files} entries=${counts.entries} skills=${counts.skills} skillCalls=${counts.skillCalls} " +
             "memoryCalls=${counts.memoryCalls} standingTokens=${counts.standingTokens} guidanceTokens=${counts.guidanceTokens}"
+
+    // The context of a command's pin by its fixed word (plan 8I, change 7), never a session's id.
+    private fun context(context: CustomizationContext?): String = when (context) {
+        CustomizationContext.Owner -> "owner"
+        is CustomizationContext.Evaluation -> "evaluation"
+        null -> "none"
+    }
+
+    /**
+     * The `state` hook's answer about the build: the commit that it came from ([BuildCommit]), and that its agent-task
+     * answers `context=` ([CONTEXT_ANSWER]), which `:tools:eval` checks before a series' first run (plan 8I, change 7).
+     */
+    fun build(commit: String): String = "$commit $CONTEXT_ANSWER"
+
+    private const val CONTEXT_ANSWER = "contextAnswer=yes"
 
     /**
      * 1 when one number of the spoken reply holds the digits of [digits] in a row, from the start of one of its groups of

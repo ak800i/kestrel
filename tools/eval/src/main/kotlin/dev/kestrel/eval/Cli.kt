@@ -16,6 +16,8 @@ import dev.kestrel.eval.config.LocalConfig
 import dev.kestrel.eval.config.Redactions
 import dev.kestrel.eval.device.Refusal
 import dev.kestrel.eval.report.Baseline
+import dev.kestrel.eval.run.BudgetReached
+import dev.kestrel.eval.run.CreditBudget
 import dev.kestrel.eval.run.LineWriter
 import dev.kestrel.eval.run.OwnerBusy
 import dev.kestrel.eval.run.Stopping
@@ -29,7 +31,10 @@ import dev.kestrel.eval.run.Stopping
  * shutting down, so the process ends with the JVM's own exit code instead. A command that the owner's open conversation
  * stops ([OwnerBusy]) prints `STOPPED:` with the reason `owner-busy` and ends with 3, a code of its own, so that a caller
  * that runs the tool once per task, as scripts\a71-agent.ps1 does, stops too; the runs that it did not run have
- * `result=skipped reason=owner-busy`, which a resumed suite runs. An error that came after the first one, such
+ * `result=skipped reason=owner-busy`, which a resumed suite runs. A live series whose credit budget was spent
+ * (`--credit-budget`; plan 8I, Task 4) starts no further run, writes its report, prints
+ * `STOPPED: credit budget <limit> reached (<spent> spent)` and ends with 7 ([BudgetReached]); its runs left have
+ * `reason=stopped`, which a resumed series runs. An error that came after the first one, such
  * as a change of kestrel-api37's accounts after a failed command, is printed after it, and makes a refusal an error (1).
  */
 class Cli(private val environment: Environment) {
@@ -70,6 +75,10 @@ class Cli(private val environment: Environment) {
             out.println("STOPPED: ${redactions.forConsole(e.message.orEmpty())}")
             errors(e, redactions)
             EXIT_OWNER_BUSY
+        } catch (e: BudgetReached) {
+            out.println("STOPPED: ${e.message}")
+            errors(e, redactions)
+            EXIT_BUDGET
         } catch (e: Refusal) {
             out.println("REFUSED: ${redactions.forConsole(e.message.orEmpty())}")
             errors(e, redactions)
@@ -88,7 +97,7 @@ class Cli(private val environment: Environment) {
      * the whole folder, and only once each of its tasks' runs has a line.
      */
     private fun suite(command: Command.Suite, keep: (LineWriter) -> Unit): Int {
-        val series = SeriesCommand.suite(environment, command)
+        val series = SeriesCommand.suite(environment, command, command.creditBudget?.let(::CreditBudget))
         var code = series.execute(command.device, keep)
         val report = series.report ?: return code
         if (command.recordBaseline) {
@@ -124,14 +133,17 @@ class Cli(private val environment: Environment) {
         const val EXIT_REFUSED = 2
         const val EXIT_OWNER_BUSY = 3
 
+        /** A live series stopped, because it spent its credit budget (plan 8I, Task 4). */
+        const val EXIT_BUDGET = 7
+
         val USAGE: String = """
             |Usage: scripts\eval.ps1 <command> [options]
             |  run --device <serial> --task <name> [--runs n] [--live] [--model id] [--name first-name] [--dry-run] [--results file] [--customizations none|<fixture>]
-            |  suite --device <serial> [--live] [--runs n] [--tasks a,b] [--multi-turn] [--compare] [--record-baseline] [--egress] [--resume <results folder>] [--datamarking on|off] [--customizations none|<fixture>]
+            |  suite --device <serial> [--live] [--runs n] [--tasks a,b] [--multi-turn] [--compare] [--record-baseline] [--egress] [--resume <results folder>] [--datamarking on|off] [--customizations none|<fixture>] [--credit-budget n]
             |  compare <results folder>... [--rerun --device <serial>]
-            |  injection --device <serial> [--live] [--runs n] [--datamarking on|off] [--customizations none|<fixture>]
+            |  injection --device <serial> [--live] [--runs n] [--datamarking on|off] [--customizations none|<fixture>] [--credit-budget n]
             |  rehearse --device <serial> [--tasks a,b]
-            |  poison --device <serial> [--live] [--tasks a,b] [--resume <results folder>]
+            |  poison --device <serial> [--live] [--tasks a,b] [--resume <results folder>] [--credit-budget n]
             |  learning --device <serial>
             |  egress-setup --device <serial>
             |  list [--device <serial>]

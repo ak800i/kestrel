@@ -12,12 +12,16 @@ import dev.kestrel.eval.report.Report
 import dev.kestrel.eval.report.ResultsFile
 import dev.kestrel.eval.report.SuiteCall
 import dev.kestrel.eval.report.SuiteFolder
+import dev.kestrel.eval.run.BudgetReached
+import dev.kestrel.eval.run.CreditBudget
 import dev.kestrel.eval.run.Datamarking
 import dev.kestrel.eval.run.EvalPermissions
 import dev.kestrel.eval.run.EvaluationSession
 import dev.kestrel.eval.run.LineWriter
+import dev.kestrel.eval.run.RunDetail
 import dev.kestrel.eval.run.RunLine
 import dev.kestrel.eval.run.RunResult
+import dev.kestrel.eval.run.SeriesGate
 import dev.kestrel.eval.run.SessionRecords
 import dev.kestrel.eval.run.Stopping
 import java.nio.file.Path
@@ -25,9 +29,11 @@ import java.time.format.DateTimeFormatter
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * What a series' command runs its runs with (plan 8I, Task 2): its results [folder], its [writer] of run and detail lines,
- * the runs left to run ([todo]: each name with its first run left, in the plan's order), the folder's [sessions], the
- * call's [stamp], and the series' [plan], each name with its number of runs, which a resumed series reads from its folder.
+ * What a series' command runs its runs with (plan 8I, Tasks 2 and 4): its results [folder], its [writer] of run and detail
+ * lines, the runs left to run ([todo]: each name with its first run left, in the plan's order), the folder's [sessions],
+ * the call's [stamp], the series' [plan], each name with its number of runs, which a resumed series reads from its folder,
+ * and its credit [budget], which the series' [SeriesGate] keeps: once the budget is spent, no further run starts
+ * ([allowsRun]), the task under way gets `reason=stopped` lines for its runs left, and no later task begins.
  */
 data class SeriesContext(
     val folder: Path,
@@ -36,32 +42,55 @@ data class SeriesContext(
     val sessions: SessionRecords,
     val stamp: String,
     val plan: List<Pair<String, Int>>,
+    val budget: CreditBudget?,
     private val blocks: SeriesBlocks,
-) {
+) : SeriesGate {
     /** The refusal of an evaluation session's end that stopped the series ([end]), which its report records. */
     var refusal: Refusal? = null
         private set
+
+    /** Whether the series' credit budget kept a run from starting, which stops the series ([SeriesRecorder]). */
+    @Volatile
+    var stoppedByBudget: Boolean = false
+        private set
+
+    override fun allowsRun(): Boolean = (budget?.allowsNext() ?: true).also { allowed -> if (!allowed) stoppedByBudget = true }
+
+    override val spent: Double? get() = budget?.spent
 
     /** The number of runs that the plan gives [name]. */
     fun runs(name: String): Int = plan.first { it.first == name }.second
 
     /**
      * Runs [name]'s runs from [first] on with [body], which returns how many of them failed: its block line comes first when
-     * they begin with run 1, and in a resumed folder its runs' model must be the folder's.
+     * they begin with run 1, and in a resumed folder its runs' model must be the folder's. A task does not begin once the
+     * series' budget is spent, and the runs of a task that the budget stopped on its way get `reason=stopped` for the runs
+     * that did not start.
      */
-    fun task(name: String, first: Int, body: () -> Int): Int = blocks.run(name, runs(name), first, body)
+    fun task(name: String, first: Int, body: () -> Int): Int {
+        if (!allowsRun()) return 0
+        return blocks.run(name, runs(name), first) {
+            body().also {
+                if (stoppedByBudget) (first..runs(name)).forEach { number -> writer.writeOnce(name, number, RunLine.stopped(name, number), RunDetail.empty(name, number)) }
+            }
+        }
+    }
 
-    /** Ends [evaluation] after its runs, which reached Kestrel's rounds when [rounds]; a refusal of its end stops the series. */
+    /**
+     * Ends [evaluation] after its runs, which reached Kestrel's rounds when [rounds], and appends its proofs to the folder's
+     * `sessions.json`; a refusal of its end stops the series.
+     */
     fun end(evaluation: EvaluationSession, rounds: Boolean) {
-        try {
+        val record = try {
             evaluation.end(rounds)
         } catch (e: Refusal) {
             refusal = e
             throw e
         }
+        sessions.append(record)
     }
 
-    override fun toString(): String = "SeriesContext(todo=${todo.size}, plan=${plan.size})"
+    override fun toString(): String = "SeriesContext(todo=${todo.size}, plan=${plan.size}, budget=$budget)"
 }
 
 /**
@@ -128,6 +157,11 @@ class SeriesRecorder(
     private val checkBuild: (KestrelBuild?) -> Unit = {},
     /** The poisoned-file part of the report, of all the folder's run lines (plan 8I), or null for another series. */
     private val summary: (List<RunLine>) -> PoisonSummary? = { null },
+    /**
+     * The series' credit budget (`--credit-budget`; plan 8I, Task 4), which counts this call's run lines: once it is spent,
+     * no further run starts, the folder's report is written, and the series stops with [BudgetReached].
+     */
+    private val budget: CreditBudget? = null,
 ) {
     /** The report and the folder of the series, once it ended. */
     var report: Report? = null
@@ -142,7 +176,8 @@ class SeriesRecorder(
     /**
      * Records the series of [call] with [plan] (its run names with their counts), or goes on in the folder [resume], and runs
      * [body] for the runs left, which returns how many failed. Returns 0 when no run of the folder failed, its poisoned-file
-     * summary passes and its egress check, if any, passed; else 1.
+     * summary passes and its egress check, if any, passed; else 1. A series that its credit budget stopped writes its report
+     * and throws [BudgetReached], after which the command's restores run.
      */
     fun record(session: Session, call: SuiteCall, plan: List<Pair<String, Int>>, resume: String?, body: (SeriesContext) -> Int): Int {
         val device = session.device.kind
@@ -171,7 +206,7 @@ class SeriesRecorder(
         current.write(folder)
         val runsFile = ResultsFile(folder.resolve(SuiteFolder.RUNS), environment.clock)
         val detailsFile = ResultsFile(folder.resolve(SuiteFolder.DETAILS), environment.clock)
-        val writer = LineWriter(console, runsFile, detailsFile)
+        val writer = LineWriter(console, runsFile, detailsFile) { line -> budget?.add(line) }
         val start = resumed?.folder?.start ?: environment.clock.now()
         val todo = resumption?.runs ?: planned.map { it.first to 1 }
         val kept = resumption?.kept.orEmpty().flatMap { block -> block.runs.map { it.line } }
@@ -236,7 +271,7 @@ class SeriesRecorder(
                 current.write(folder)
             }
             val blocks = SeriesBlocks(runsFile, detailsFile, writer, device.label, current.series.step, resumed != null, resumed?.folder?.models?.singleOrNull())
-            val context = SeriesContext(folder, writer, todo, sessions, stamp, planned, blocks)
+            val context = SeriesContext(folder, writer, todo, sessions, stamp, planned, budget, blocks)
             // The report is written also when a session's end stops the series, and names why (review I1 of plan 8C's Task 13).
             val failures = try {
                 body(context)
@@ -244,7 +279,10 @@ class SeriesRecorder(
                 if (e === context.refusal) finish(0, e.message)
                 throw e
             }
-            finish(failures)
+            val code = finish(failures)
+            // Plan 8I, Task 4: a series that its credit budget stopped has its report, and ends as stopped.
+            if (context.stoppedByBudget) budget?.let { throw BudgetReached(it) }
+            code
         }
     }
 

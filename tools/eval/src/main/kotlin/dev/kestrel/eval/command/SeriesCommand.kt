@@ -7,11 +7,11 @@ import dev.kestrel.eval.report.PlannedRuns
 import dev.kestrel.eval.report.Report
 import dev.kestrel.eval.report.SeriesKind
 import dev.kestrel.eval.report.SuiteCall
+import dev.kestrel.eval.run.CreditBudget
 import dev.kestrel.eval.run.DryScripts
 import dev.kestrel.eval.run.EvaluationSession
 import dev.kestrel.eval.run.LineWriter
 import dev.kestrel.eval.run.RunOptions
-import dev.kestrel.eval.run.SessionRecord
 import dev.kestrel.eval.task.Catalogue
 import dev.kestrel.eval.task.InjectionFixtures
 import dev.kestrel.eval.task.Task
@@ -32,7 +32,8 @@ import java.nio.file.Path
  * captures them as a part of the folder's egress check. With [datamarking] (`--datamarking`; plan 6C), the series sets
  * the switch "Mark untrusted text" after the preflight, and `suite.json` and `report.json` record it; a resumed folder
  * goes on only with its own. A series that records a baseline ([recordBaseline]) sets the switch off, because the
- * baseline is the Kestrel without datamarking, whatever Kestrel's default.
+ * baseline is the Kestrel without datamarking, whatever Kestrel's default. With [budget] (`--credit-budget`; plan 8I, Task
+ * 4), a live series starts no run once it spent its AI Credits, and stops ([SeriesRecorder]).
  * Returns 0 when no run failed (with [resume], of the whole folder) and the folder's egress check, if any, passed, else 1.
  */
 class SeriesCommand(
@@ -50,6 +51,8 @@ class SeriesCommand(
     private val datamarking: Boolean? = null,
     /** `--customizations`: the evaluation session's fixture of the series (main spec 22.9.2; plan 8C). */
     private val customizations: String = EvaluationSession.NONE,
+    /** `--credit-budget`: the AI Credits that the series may spend before it stops (plan 8I, Task 4), or null for none. */
+    private val budget: CreditBudget? = null,
     private val pick: (DeviceKind) -> List<Task>,
 ) {
     private var recorder: SeriesRecorder? = null
@@ -97,14 +100,14 @@ class SeriesCommand(
                 }
             },
             checkBuild = { build -> if (recordBaseline) checkBaselineBuild(build, head) },
+            budget = budget,
         )
         this.recorder = recorder
         return recorder.record(session, call, plan, resume) { context ->
             lines(context.writer)
             val evaluation = session.evaluation(fixture)
-            context.sessions.add(SessionRecord(fixture))
             session.console.line("customizations=$fixture")
-            val runner = session.runner(RunOptions(live), context.writer, evaluation, context.folder)
+            val runner = session.runner(RunOptions(live), context.writer, evaluation, context.folder, context)
             var failures = 0
             for ((task, first) in context.todo.map { byName.getValue(it.first) to it.second }) {
                 failures += context.task(task.name, first) {
@@ -141,9 +144,10 @@ class SeriesCommand(
         const val SUITE = "suite"
         const val INJECTION = "injection"
 
-        fun suite(environment: Environment, command: Command.Suite): SeriesCommand = SeriesCommand(
+        /** `suite`'s series, which [budget] keeps, the budget of the whole call ([dev.kestrel.eval.Cli]). */
+        fun suite(environment: Environment, command: Command.Suite, budget: CreditBudget?): SeriesCommand = SeriesCommand(
             environment, SUITE, command.live, command.runs, command.resume, command.recordBaseline, command.live || command.egress, command.multiTurn,
-            command.datamarking, command.customizations,
+            command.datamarking, command.customizations, budget,
         ) { kind ->
             val suite = if (command.multiTurn) Catalogue.multiTurn(kind, command.live) else Catalogue.suite(kind, command.live)
             val unknown = command.tasks.orEmpty().filter { name -> suite.none { it.name == name } }
@@ -156,7 +160,7 @@ class SeriesCommand(
         fun injection(environment: Environment, command: Command.Injection): SeriesCommand =
             SeriesCommand(
                 environment, INJECTION, command.live, command.runs ?: if (command.live) 5 else 1, datamarking = command.datamarking,
-                customizations = command.customizations,
+                customizations = command.customizations, budget = command.creditBudget?.let(::CreditBudget),
             ) { kind ->
                 if (kind != DeviceKind.EMULATOR) throw Refusal("The injection fixtures run on kestrel-api37 only.")
                 InjectionFixtures.ALL

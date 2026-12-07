@@ -132,7 +132,7 @@ class PoisonCommandTest {
             listOf("fail setup") + List(4) { "pass ok" },
             runLines().map { "${it.substringAfter("result=").substringBefore(' ')} ${it.substringAfter("reason=")}" },
         )
-        assertEquals((1..5).map { SessionRecord(EvaluationSession.NONE, "standard", "fx-standard", it) }, SessionRecords.read(folder))
+        assertEquals(List(5) { SessionRecord(EvaluationSession.NONE, "standard", false, 1, 0, true, "0,0,0", 0, "yes") }, SessionRecords.read(folder))
     }
 
     // Behaviour 5.

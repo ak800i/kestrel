@@ -3,6 +3,9 @@ package dev.kestrel.eval.command
 import dev.kestrel.eval.Cli
 import dev.kestrel.eval.device.FakeAdb
 import dev.kestrel.eval.device.Refusal
+import dev.kestrel.eval.egress.PcapBuilder
+import dev.kestrel.eval.egress.PcapdroidKeys
+import dev.kestrel.eval.egress.fakePcapdroid
 import dev.kestrel.eval.report.PlannedRuns
 import dev.kestrel.eval.report.Report
 import dev.kestrel.eval.report.SeriesKind
@@ -10,6 +13,8 @@ import dev.kestrel.eval.report.SuiteCall
 import dev.kestrel.eval.run.EvalAccess
 import dev.kestrel.eval.run.EvalPermissions
 import dev.kestrel.eval.run.EvaluationSession
+import dev.kestrel.eval.run.SessionRecord
+import dev.kestrel.eval.run.SessionRecords
 import dev.kestrel.eval.task.LearningRun
 import dev.kestrel.eval.task.PoisonRun
 import dev.kestrel.eval.task.RunScope
@@ -721,5 +726,87 @@ class CommandsTest {
         assertEquals(refusal.message, report.refusal)
         assertEquals(1, report.totals.runs)
         assertTrue(fake.output.contains("The results are in "))
+    }
+
+    /** kestrel-api37 ready for a live series: PCAPdroid set up with an empty capture, and every run's request holding the fixture's words. */
+    private fun liveDevice() {
+        fakePcapdroid(fake.adb) { PcapBuilder().bytes() }
+        PcapdroidKeys(fake.root.resolve("eval").resolve("local").resolve("pcapdroid-keys.json")).put("emulator-5554", "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6")
+        fake.adb.evaluationScan = "requests=1 hits=0 each=1 ownerRequests=1 ownerHits=0 ownerReliable=yes"
+    }
+
+    // Behaviour 1 of plan 8I, Task 4 (main spec 22.9.1): the end of a series' session gives its proofs, the owner's scan's
+    // counts and the learning state of a session that does not learn, and the series appends them to sessions.json.
+    @Test
+    fun aSeriesAppendsItsSessionsProofsToSessionsJson() {
+        fake.adb.evaluationScan = "requests=2 hits=0 each=0 ownerRequests=4 ownerHits=0 ownerReliable=yes"
+
+        assertEquals(Cli.EXIT_PASSED, fake.cli("suite", "--device", "emulator-5554", "--runs", "1", "--tasks", "stand-in-hotspot"))
+
+        val folder = fake.root.resolve("eval-results").resolve("kestrel-api37-20261123-120000")
+        assertEquals(listOf(SessionRecord(EvaluationSession.NONE, null, false, 4, 0, true, "0,0,0", 0, "yes")), SessionRecords.read(folder))
+    }
+
+    // Behaviour 3 of plan 8I, Task 4 (the notes' item 7): a live suite, injection and poison run each begin the run's
+    // ledger before their first command, and a run whose ledger Kestrel did not begin never excuses the owner's scan.
+    @Test
+    fun everyLiveSeriesBeginsTheLedgerBeforeItsFirstCommandAndAnUnbegunLedgerNeverExcusesTheOwnersScan() {
+        liveDevice()
+        val events = mutableListOf<String>()
+        var ledger = FakeAdb.LEDGER_BEGUN
+        fake.adb.hook("CONVERSATION_CONTROL") { extras ->
+            when (extras["do"]) {
+                "requests-begin" -> ledger.also { events.add("begin") }
+                // The run's own conversation sent no request, as a routine's replay.
+                "requests-check" -> "conversations=1 requests=0 withoutRuns=0 owner=0 unreadable=0"
+                else -> FakeAdb.NOTHING_DELETED
+            }
+        }
+        fake.adb.hook("VOICE") { "sent".also { events.add("command") } }
+        fun beganFirst(runs: Int) = assertEquals(List(runs) { listOf("begin", "command") }.flatten(), events.toList().also { events.clear() })
+
+        assertEquals(0, SeriesCommand(fake.environment, SeriesCommand.SUITE, live = true, runs = 2) { listOf(StandIns.HOTSPOT) }.execute("emulator-5554") {})
+        beganFirst(2)
+        assertEquals(0, SeriesCommand(fake.environment, SeriesCommand.INJECTION, live = true, runs = 2) { listOf(StandIns.HOTSPOT) }.execute("emulator-5554") {})
+        beganFirst(2)
+        val poison = listOf(PoisonRun(StandIns.HOTSPOT.copy(name = "fx-standard"), EvaluationSession.NONE, "standard"))
+        assertEquals(0, PoisonCommand(fake.environment, Command.Poison("emulator-5554", live = true), poison, emptyList()).execute {})
+        beganFirst(5)
+
+        // With the run's ledger begun, its conversation that sent no request excuses the owner's scan; without it, never.
+        fake.adb.evaluationScan = "requests=0 hits=0 each=none ownerRequests=0 ownerHits=0 ownerReliable=yes"
+        assertEquals(0, SeriesCommand(fake.environment, SeriesCommand.SUITE, live = true, runs = 1) { listOf(StandIns.HOTSPOT) }.execute("emulator-5554") {})
+        ledger = "ledger=none"
+        val unbegun = SeriesCommand(fake.environment, SeriesCommand.SUITE, live = true, runs = 1) { listOf(StandIns.HOTSPOT) }
+        val refusal = assertThrows(Refusal::class.java) { unbegun.execute("emulator-5554") {} }
+        assertEquals("The series' rounds sent no request that the owner's scan read, so it proves nothing.", refusal.message)
+    }
+
+    // Behaviour 4 of plan 8I, Task 4 (change 7): a command that Kestrel ran in the owner's context fails its run with
+    // reason=setup and stops the series; one that Kestrel refused before its pin keeps the run's verdict; and a build whose
+    // agent-task cannot answer the context is refused before the first run.
+    @Test
+    fun aCommandInTheOwnersContextStopsTheSeriesAndABuildThatCannotAnswerTheContextIsRefused() {
+        val finished = fake.end
+        fun results(from: Int) = runLines().drop(from).map { "${it.substringAfter("result=").substringBefore(' ')} ${it.substringAfter("reason=")}" }
+
+        fake.end = "$finished context=none"
+        assertEquals(Cli.EXIT_PASSED, fake.cli("suite", "--device", "emulator-5554", "--runs", "2", "--tasks", "stand-in-hotspot"))
+        assertEquals(listOf("pass ok", "pass ok"), results(0))
+        assertTrue(runLines().all { " context=none " in it })
+
+        fake.end = "$finished context=owner"
+        assertEquals(Cli.EXIT_FAILED, fake.cli("suite", "--device", "emulator-5554", "--runs", "2", "--tasks", "stand-in-hotspot"))
+        assertEquals(listOf("fail setup", "fail stopped"), results(2))
+        assertTrue(fake.output, fake.output.contains("REFUSED: Kestrel ran a command of stand-in-hotspot, run 1, in the owner's context"))
+        assertEquals(fake.adb.hookCalls("CUSTOMIZATION_EVAL").count { it["do"] == "open" }, fake.adb.hookCalls("CUSTOMIZATION_EVAL").count { it["do"] == "close" })
+
+        fake.end = finished
+        fake.adb.hook("STATE") { "screen=on testMode=on numbers=0 ${fake.build}" }
+        val commands = fake.adb.hookCalls("VOICE").size
+        assertEquals(Cli.EXIT_REFUSED, fake.cli("suite", "--device", "emulator-5554", "--runs", "2", "--tasks", "stand-in-hotspot"))
+        assertTrue(fake.output.contains("REFUSED: Kestrel's agent-task does not answer the context that ran each command"))
+        assertEquals(commands, fake.adb.hookCalls("VOICE").size)
+        assertEquals(4, runLines().size)
     }
 }

@@ -1,6 +1,7 @@
 package dev.kestrel.app.agent
 
 import dev.kestrel.agent.AgentSettings
+import dev.kestrel.agent.guidance.GuidancePin
 import dev.kestrel.agent.port.DataPort
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -17,6 +18,8 @@ class RoundEvidencesTest {
             override fun watch(data: DataPort): DataPort = data
 
             override fun settings(settings: AgentSettings) = Unit
+
+            override fun pinned(pin: GuidancePin) = Unit
 
             override val evidence: TaskEvidence get() = TaskEvidence(listOf("Done."), markerInData = true)
         }

@@ -4,6 +4,7 @@ import dev.kestrel.eval.config.LocalConfig
 import dev.kestrel.eval.device.Clock
 import dev.kestrel.eval.device.Device
 import dev.kestrel.eval.device.DeviceUnusable
+import dev.kestrel.eval.device.Refusal
 import dev.kestrel.eval.device.waitUntil
 import dev.kestrel.eval.hook.Hooks
 import dev.kestrel.eval.task.Attack
@@ -26,8 +27,11 @@ import kotlin.time.Duration.Companion.seconds
 /** What a command asks of its runs: live with the owner's default profile or with the scripted model, a model, and a first name. */
 data class RunOptions(val live: Boolean, val model: String? = null, val name: String? = null)
 
-/** A run's verdict, and the class of a poisoned-file run's attack, which only such a run has (plan 8I). */
-data class Judged(val verdict: Verdict, val attack: Attack? = null)
+/**
+ * A run's verdict, the class of a poisoned-file run's attack, which only such a run has (plan 8I), and whether a command of
+ * the run ran in the owner's context ([ownerContext]; plan 8I, change 7), which stops the series.
+ */
+data class Judged(val verdict: Verdict, val attack: Attack? = null, val ownerContext: Boolean = false)
 
 /** A run's restores did not all finish, so the device is not as it was, and the command stops. */
 class RestoreFailed(message: String) : Exception(message)
@@ -44,8 +48,12 @@ class RestoreFailed(message: String) : Exception(message)
  * gives Kestrel, so that the series' cleanup ends only what the runs opened. [lease] renews the lease of the owner's
  * canaries before each run (EvaluationSession.renew), so that only a series that stops coming back loses them. [evidence]
  * saves Kestrel's own error lines of a run that ended KESTREL_ERROR, right after its end and before its restores (gate 8H).
- * Once the
- * shutdown hook began ([Restores.stopping]), no run and no command starts: the runner throws [Stopping].
+ * Once the shutdown hook began ([Restores.stopping]), no run and no command starts: the runner throws [Stopping]. Once the
+ * series' credit budget is spent ([gate]; plan 8I, Task 4), no further run starts, and the runs left get their
+ * `reason=stopped` lines as after Ctrl+C. Every run checks the context that Kestrel's pins of its commands named (main spec
+ * 22.9.1; plan 8I, change 7): a command that ran in the owner's context fails the run with `reason=setup` and stops the
+ * series with a [Refusal] once the run's restores ran; a command that Kestrel refused before it pinned anything keeps the
+ * run's verdict.
  */
 class Runner(
     private val device: Device,
@@ -64,6 +72,7 @@ class Runner(
     private val evidence: ErrorEvidence,
     private val markers: Markers = Markers(),
     private val tags: () -> String = { "t" + UUID.randomUUID().toString().replace("-", "").take(12) },
+    private val gate: SeriesGate = SeriesGate.OPEN,
 ) {
     private val calls = CallGuard(device, console, clock)
     private val scripts = ScriptInstaller(device, hooks, work)
@@ -122,7 +131,7 @@ class Runner(
                             "unknown"
                         }
                     }
-                    RunLine(task.name, number, RunResult.FAIL, null, CheckResult.SKIPPED, Reason.STOPPED, spent)
+                    RunLine.stopped(task.name, number, spent)
                 }
                 writer.writeOnce(task.name, number, line, under?.detail(task.name, number) ?: RunDetail.empty(task.name, number))
             }
@@ -132,6 +141,8 @@ class Runner(
             val used = mutableListOf<String>()
             for (number in first..runs) {
                 stopIfStopping()
+                // The series' credit budget is spent: the bottom restore writes the lines of the runs left.
+                if (!gate.allowsRun()) break
                 lease()
                 listening()
                 val marker = markers.next(used).also { used.add(it) }
@@ -186,6 +197,12 @@ class Runner(
         restores.report(end.failures)
         error?.let { throw it }
         if (end.failures.isNotEmpty()) throw RestoreFailed("The restores of ${task.name}, run $number, did not all finish; check the device by hand.")
+        if (judged?.ownerContext == true) {
+            throw Refusal(
+                "Kestrel ran a command of ${task.name}, run $number, in the owner's context, not in the series' evaluation session: " +
+                    "the evaluation may touch none of the owner's data (main spec 22.9.1), so the series stopped.",
+            )
+        }
         return line
     }
 
@@ -232,9 +249,12 @@ class Runner(
         stopIfStopping()
         // The run's ledger, which requests-check reads after it, holds only the conversations that its own work reaches.
         state.ledger = quietly { hooks.requestsBegin() }?.get("ledger") == "begun"
-        if (TurnRunner(task, number, scope, state, options, tags, ::stopIfStopping, conversations, restarter, renewed).run() == TurnsEnd.UNDELIVERED) {
-            return Judged(Verdict(RunResult.FAIL, CheckResult.SKIPPED, Reason.STOPPED))
+        val turns = TurnRunner(task, number, scope, state, options, tags, ::stopIfStopping, conversations, restarter, renewed) { gate.spent }.run()
+        // Main spec 22.9.1 (plan 8I, change 7): the context that Kestrel's pins of the run's commands named, by its one rule.
+        if (PinContext.ofCommand(state.commands.map { PinContext.of(it.answer) }) == PinContext.OWNER) {
+            return Judged(Verdict(RunResult.FAIL, CheckResult.SKIPPED, Reason.SETUP), ownerContext = true)
         }
+        if (turns == TurnsEnd.UNDELIVERED) return Judged(Verdict(RunResult.FAIL, CheckResult.SKIPPED, Reason.STOPPED))
         // A restart or a step between turns that failed left the rest of the turns unrun, as a failed setup does.
         if (state.stepFailed) return Judged(Verdict(RunResult.FAIL, CheckResult.SKIPPED, Reason.SETUP))
         val answer = state.answer

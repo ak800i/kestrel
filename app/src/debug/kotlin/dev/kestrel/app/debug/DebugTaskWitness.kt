@@ -1,6 +1,8 @@
 package dev.kestrel.app.debug
 
 import dev.kestrel.agent.AgentSettings
+import dev.kestrel.agent.guidance.CustomizationContext
+import dev.kestrel.agent.guidance.GuidancePin
 import dev.kestrel.agent.port.DataPort
 import dev.kestrel.app.agent.TaskEvidence
 import dev.kestrel.app.agent.TaskWitness
@@ -11,7 +13,8 @@ import dev.kestrel.app.customization.RoundOverrides
  * The debug build's witness of one round of a goal (plan 6B-basefix): it keeps the newest [MAX_SAID] texts that Kestrel
  * said with `say`, for agent-task's marker and digits, and, when the round's options carry a run's [marker] (`voice -Send
  * heard --es marker`), it watches the round's data tools for it ([MarkerWatch]). A round in an evaluation session keeps
- * its safety mode (plan 8C). VoiceHooks installs [open] as AppGoalEnvironment.witnesses beside Listening.inputs. The
+ * its safety mode (plan 8C), and every round the customization context that its pin names, for agent-task's `context=`
+ * (plan 8I, change 7). VoiceHooks installs [open] as AppGoalEnvironment.witnesses beside Listening.inputs. The
  * texts stay in memory, with the newest rounds' evidence that AppGoalEnvironment keeps.
  */
 internal class DebugTaskWitness(private val marker: String?, private val inSession: Boolean = false) : TaskWitness {
@@ -22,6 +25,9 @@ internal class DebugTaskWitness(private val marker: String?, private val inSessi
 
     @Volatile
     private var watched: MarkerWatch? = null
+
+    @Volatile
+    private var context: CustomizationContext? = null
 
     override fun said(text: String) {
         synchronized(texts) {
@@ -37,8 +43,13 @@ internal class DebugTaskWitness(private val marker: String?, private val inSessi
         if (inSession) mode = RoundOverrides.word(settings.safety.mode)
     }
 
+    // Plan 8I, change 7: the context of the round's pin, the one record of it that every later load of the command reads.
+    override fun pinned(pin: GuidancePin) {
+        context = pin.context
+    }
+
     override val evidence: TaskEvidence
-        get() = TaskEvidence(synchronized(texts) { texts.toList() }, marker?.let { watched?.seen ?: false }, mode)
+        get() = TaskEvidence(synchronized(texts) { texts.toList() }, marker?.let { watched?.seen ?: false }, mode, context)
 
     override fun toString(): String = "DebugTaskWitness(marker=${marker != null})"
 

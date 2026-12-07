@@ -372,6 +372,10 @@ class FakeAdb(
     /** customization-eval do=scan's answer: by default the rounds sent one request, which held no canary of the owner's. */
     var evaluationScan = "requests=0 hits=0 each=none ownerRequests=1 ownerHits=0 ownerReliable=yes"
 
+    /** customization-eval do=learning-state's answer: by default the session learned nothing, and nothing waits (plan 8H). */
+    var learningState = "verified=0 lines=0 linesUsed=0 linesFailed=0 entries=0 entriesUsed=0 entriesFailed=0 files=0 filesFailed=0 skills=0 skillsUsed=0 " +
+        "skillsFailed=0 outOfDate=0 routinesOff=0 offStep=none suggestions=0,0,0 drafts=0 removals=0"
+
     // The files of the fixture's zip that the series pushed last, which do=open approves, as Kestrel does.
     private var fixtureFiles = 0
 
@@ -390,6 +394,7 @@ class FakeAdb(
         "clear-canaries" -> "removed=0 left=0"
         "canaries" -> "canaries=${extras["text"].orEmpty().split('|').count { it.isNotBlank() }}"
         "scan" -> evaluationScan
+        "learning-state" -> learningState
         // Plan 8D: a session's folder, picked through Kestrel's picker activity, ready, and empty.
         "folder-pick" -> "picking=yes request=session:${extras["session"]} generation=$PICK_GENERATION"
         "folder-state" -> "pick=chosen state=ready"

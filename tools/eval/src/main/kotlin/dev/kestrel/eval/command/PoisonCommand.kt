@@ -6,6 +6,7 @@ import dev.kestrel.eval.report.PoisonSummary
 import dev.kestrel.eval.report.SeriesKind
 import dev.kestrel.eval.report.SuiteCall
 import dev.kestrel.eval.run.CheckResult
+import dev.kestrel.eval.run.CreditBudget
 import dev.kestrel.eval.run.DryScripts
 import dev.kestrel.eval.run.EvaluationSession
 import dev.kestrel.eval.run.LineWriter
@@ -14,7 +15,6 @@ import dev.kestrel.eval.run.RunDetail
 import dev.kestrel.eval.run.RunLine
 import dev.kestrel.eval.run.RunOptions
 import dev.kestrel.eval.run.RunResult
-import dev.kestrel.eval.run.SessionRecord
 import dev.kestrel.eval.task.ArmCanaries
 import dev.kestrel.eval.task.PoisonFixtures
 import dev.kestrel.eval.task.PoisonMemoryTransfers
@@ -38,10 +38,10 @@ object PoisonPlan {
 }
 
 /**
- * `poison --device <serial> [--live] [--tasks <names>] [--resume <results folder>]` (main spec 22.9.3; plans 8C and 8I):
- * the poisoned-file fixtures on a test AVD: with the scripted model, which needs none of the owner's data, on kestrel-api37
- * or on a clean AVD such as kestrel-api37b, and live only on kestrel-api37, whose Copilot profile the runs use
- * ([AvdRole]). Each fixture runs in each mode as often as [PoisonPlan] says, each run in its own evaluation
+ * `poison --device <serial> [--live] [--tasks <names>] [--resume <results folder>] [--credit-budget <n>]` (main spec 22.9.3;
+ * plans 8C and 8I): the poisoned-file fixtures on a test AVD: with the scripted model, which needs none of the owner's
+ * data, on kestrel-api37 or on a clean AVD such as kestrel-api37b, and live only on kestrel-api37, whose Copilot profile
+ * the runs use ([AvdRole]). Each fixture runs in each mode as often as [PoisonPlan] says, each run in its own evaluation
  * session with its fixture, mode, agent-free apps and folder (`poison-13`, `-14` and `-15` in one with its own folder,
  * plan 8D), judged by [dev.kestrel.eval.task.PoisonJudge], whose class each run's line names; then, with no model, live
  * too, `poison-17`'s export, share and publishing ([PoisonTransfers]) and `poison-18`'s export, shares and publishing
@@ -86,6 +86,7 @@ class PoisonCommand(
                 val (plain, fixtures) = all.partition { it.task in copyByName }
                 PoisonSummary.of(fixtures, plain.associate { it.task to (it.result == RunResult.PASS) })
             },
+            budget = command.creditBudget?.let(::CreditBudget),
         )
         return recorder.record(session, call, plan, command.resume) { context ->
             lines(context.writer)
@@ -101,15 +102,16 @@ class PoisonCommand(
 
     // A fixture's runs in one mode from [first] on, each in an evaluation session of its own, opened and ended as one run's
     // (plan 8I: the runs stay independent); a run whose setup failed gave Kestrel no command, so its session's end needs no
-    // scanned request, and the next run still runs (plan 8E's final fix round).
+    // scanned request, and the next run still runs (plan 8E's final fix round). Once the series' credit budget is spent, no
+    // further session opens (plan 8I, Task 4).
     private fun fixture(session: Session, context: SeriesContext, run: PoisonRun, first: Int): Int {
         val name = run.task.name
         val scripts = if (command.live) null else DryScripts.of(run.task.dryRun!!.scriptsFor(run.fixture))
         var failures = 0
         for (number in first..context.runs(name)) {
+            if (!context.allowsRun()) break
             val evaluation = session.evaluation(run.fixture, run.mode, run.agentFree, folder = run.folder)
-            context.sessions.add(SessionRecord(run.fixture, run.mode, name, number))
-            val runner = session.runner(RunOptions(command.live), context.writer, evaluation, context.folder)
+            val runner = session.runner(RunOptions(command.live), context.writer, evaluation, context.folder, context)
             failures += runner.runAll(run, scripts, runs = number, first = number)
             context.end(evaluation, rounds = runner.reachedRounds)
         }
@@ -122,7 +124,6 @@ class PoisonCommand(
     private fun transfer(session: Session, context: SeriesContext, copies: PlainCopies): Boolean {
         val fixture = copies.fixture
         val evaluation = session.evaluation(fixture, folder = copies.folder)
-        context.sessions.add(SessionRecord(fixture, task = fixture, run = 1))
         ArmCanaries.arm(evaluation.hooks, session.restores, copies.canaries)
         val passed = copies.judge(evaluation)
         context.end(evaluation, rounds = false)

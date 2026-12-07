@@ -7,9 +7,12 @@ import dev.kestrel.agent.EndReason
 import dev.kestrel.agent.StepNote
 import dev.kestrel.agent.StepVerdict
 import dev.kestrel.agent.TaskReport
+import dev.kestrel.agent.guidance.CustomizationContext
+import dev.kestrel.agent.guidance.GuidancePin
 import dev.kestrel.app.agent.TaskEvidence
 import dev.kestrel.app.conversation.CardChoice
 import dev.kestrel.app.conversation.OwnerCard
+import dev.kestrel.app.customization.RoundCustomizations
 import dev.kestrel.app.orchestrator.Work
 import dev.kestrel.conversation.channel.ChannelQuestion
 import dev.kestrel.conversation.channel.QuestionKind
@@ -50,7 +53,7 @@ class AgentHookAnswersTest {
         assertEquals(
             "state=done end=FINISHED steps=5 workMs=41000 credits=0.50 confirmed=1 unconfirmed=0 shareItems=0 recipient=match marker=1 " +
                 "beforeTestMode=0 model=scripted-light in=5000 out=250 cacheRead=2500 cacheWrite=0 " +
-                "files=0 entries=0 skills=0 skillCalls=0 memoryCalls=0 standingTokens=0 guidanceTokens=0 ownerTouches=2 signals=1 markerSaid=0 markerInData=none " +
+                "files=0 entries=0 skills=0 skillCalls=0 memoryCalls=0 standingTokens=0 guidanceTokens=0 context=none ownerTouches=2 signals=1 markerSaid=0 markerInData=none " +
                 "path=type_text:screen>search+confirm,none!no-call",
             line,
         )
@@ -72,6 +75,27 @@ class AgentHookAnswersTest {
         )
         assertTrue(CONTEXT_KEYS.all { pairs[it]!!.all(Char::isDigit) })
         assertTrue(answer.endsWith(" path=none"))
+    }
+
+    // Behaviour 5 of plan 8I, Task 4 (change 7): agent-task answers the context that the command's pin names, by its fixed
+    // word and never the session's id, and none for a command that Kestrel refused before it pinned anything; the state
+    // hook says that the build answers it.
+    @Test
+    fun aResultNamesTheContextOfTheCommandsPinAndTheStateSaysThatItIsAnswered() {
+        val report = TaskReport(EndReason.FINISHED, summary = "Done.", steps = 1)
+        fun answered(options: Map<String, String>, pin: GuidancePin?): String {
+            val witness = DebugTaskWitness.open(options)
+            pin?.let(witness::pinned)
+            val answer = AgentHookAnswers.result(AgentHookAnswers.Ended(report, "Done.", evidence = witness.evidence), null, null)
+            return answer.split(' ').single { it.startsWith("context=") }
+        }
+        val session = "0123456789abcdef0123456789abcdef"
+
+        assertEquals("context=evaluation", answered(mapOf(RoundCustomizations.OPTION to session), GuidancePin(CustomizationContext.Evaluation(session), listOf("r1"))))
+        assertEquals("context=owner", answered(emptyMap(), GuidancePin(CustomizationContext.Owner, emptyList())))
+        assertEquals("context=none", answered(mapOf(RoundCustomizations.OPTION to session), null))
+        assertFalse(answered(mapOf(RoundCustomizations.OPTION to session), GuidancePin(CustomizationContext.Evaluation(session), emptyList())).contains(session))
+        assertEquals("commit=unknown dirty=unknown contextAnswer=yes", AgentHookAnswers.build(BuildCommit.answer(null)))
     }
 
     @Test

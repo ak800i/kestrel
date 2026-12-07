@@ -162,6 +162,7 @@ internal class AppGoalEnvironment(
             }
         }
         return RoundCustomizations.Preparation.Pending(release) { pin, guidance ->
+            witness.pinned(pin)
             val ports = AgentPorts(
                 AppScreenPort.create(session, context.packageManager, showBadges, hideBadges, backstop::acted),
                 eyes(),

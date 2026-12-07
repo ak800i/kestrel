@@ -7,10 +7,16 @@ import dev.kestrel.eval.report.ResultsFile
  * and, when the command has one, in its results file with the step `task`; the detail line on the console and, in a
  * suite, in its `details.txt` with the step `detail`, so that runs.txt keeps only the run lines, which
  * scripts\a71-agent.ps1 and --resume read. The main thread and the shutdown hook may both write, so the pair is written
- * under one lock, and the writer remembers which runs have their lines: every run line has exactly one detail line.
+ * under one lock, and the writer remembers which runs have their lines: every run line has exactly one detail line. Each
+ * run line that it wrote goes to [written] too, as a series' credit budget counts them (plan 8I, Task 4).
  */
-class LineWriter(private val console: Console, private val results: ResultsFile?, private val detailsFile: ResultsFile? = null) {
-    private val written = mutableSetOf<Pair<String, Int>>()
+class LineWriter(
+    private val console: Console,
+    private val results: ResultsFile?,
+    private val detailsFile: ResultsFile? = null,
+    private val written: (RunLine) -> Unit = {},
+) {
+    private val wroteRuns = mutableSetOf<Pair<String, Int>>()
     private val all = mutableListOf<RunLine>()
     private val notes = mutableListOf<String>()
 
@@ -33,11 +39,12 @@ class LineWriter(private val console: Console, private val results: ResultsFile?
         results?.append("task", line.text())
         console.line(text)
         detailsFile?.append("detail", text)
-        written.add(task to number)
+        wroteRuns.add(task to number)
         all.add(line)
         notes.add(text)
+        written(line)
         true
     }
 
-    fun wrote(task: String, run: Int): Boolean = synchronized(this) { (task to run) in written }
+    fun wrote(task: String, run: Int): Boolean = synchronized(this) { (task to run) in wroteRuns }
 }

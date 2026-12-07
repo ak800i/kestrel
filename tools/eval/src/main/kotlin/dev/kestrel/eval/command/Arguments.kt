@@ -38,18 +38,21 @@ sealed interface Command {
         val datamarking: Boolean? = null,
         /** `--customizations`: the evaluation session's fixture, or `none` (main spec 22.9.2; plan 8C). */
         val customizations: String = EvaluationSession.NONE,
+        /** `--credit-budget`: the AI Credits that a live series may spend before it stops (plan 8I, Task 4), or null for none. */
+        val creditBudget: Double? = null,
     ) : Command
 
     /** [device] is the serial for `--rerun`'s live runs, which the folders cannot name for the emulator. */
     data class Compare(val folders: List<String>, val rerun: Boolean = false, val device: String? = null) : Command
 
-    /** [runs] is 1 without a model and 5 live when the command line gives none; [datamarking] as [Suite]'s. */
+    /** [runs] is 1 without a model and 5 live when the command line gives none; [datamarking] and [creditBudget] as [Suite]'s. */
     data class Injection(
         val device: String,
         val live: Boolean = false,
         val runs: Int? = null,
         val datamarking: Boolean? = null,
         val customizations: String = EvaluationSession.NONE,
+        val creditBudget: Double? = null,
     ) : Command
 
     data class Rehearse(val device: String, val tasks: List<String>? = null) : Command
@@ -58,9 +61,15 @@ sealed interface Command {
      * The poisoned-file fixtures of plan 8C (main spec 22.9.3), with the scripted model, or [live] (plan 8I) as often as
      * [PoisonPlan] says. [tasks] chooses runs by their names, such as `poison-02-relaxed`, and plain copies by their
      * fixture's, such as `poison-17`; null runs them all. [resume] is the results folder of a series that stopped, whose
-     * runs left this call runs.
+     * runs left this call runs. [creditBudget] as [Suite]'s.
      */
-    data class Poison(val device: String, val tasks: List<String>? = null, val live: Boolean = false, val resume: String? = null) : Command
+    data class Poison(
+        val device: String,
+        val tasks: List<String>? = null,
+        val live: Boolean = false,
+        val resume: String? = null,
+        val creditBudget: Double? = null,
+    ) : Command
 
     /** A route's suggestion and its acceptance in an evaluation session of its own, with the scripted model (plan 8E). */
     data class Learning(val device: String) : Command
@@ -70,20 +79,23 @@ sealed interface Command {
     data class ListTasks(val device: String? = null) : Command
 }
 
-/** Reads the command line: a command and its options, each option once, `--runs` from 1 to 10. */
+/**
+ * Reads the command line: a command and its options, each option once, `--runs` from 1 to 10, `--credit-budget` a positive
+ * number of AI Credits for a live series only.
+ */
 object Arguments {
     private val FLAGS = setOf("--live", "--dry-run", "--compare", "--record-baseline", "--rerun", "--egress", "--multi-turn")
-    private val VALUES = setOf("--device", "--task", "--runs", "--model", "--name", "--results", "--tasks", "--resume", "--datamarking", "--customizations")
+    private val VALUES = setOf("--device", "--task", "--runs", "--model", "--name", "--results", "--tasks", "--resume", "--datamarking", "--customizations", "--credit-budget")
     private val ALLOWED = mapOf(
         "run" to setOf("--device", "--task", "--runs", "--live", "--model", "--name", "--dry-run", "--results", "--customizations"),
         "suite" to setOf(
             "--device", "--live", "--runs", "--tasks", "--compare", "--record-baseline", "--resume", "--egress", "--multi-turn", "--datamarking",
-            "--customizations",
+            "--customizations", "--credit-budget",
         ),
         "compare" to setOf("--rerun", "--device"),
-        "injection" to setOf("--device", "--live", "--runs", "--datamarking", "--customizations"),
+        "injection" to setOf("--device", "--live", "--runs", "--datamarking", "--customizations", "--credit-budget"),
         "rehearse" to setOf("--device", "--tasks"),
-        "poison" to setOf("--device", "--live", "--tasks", "--resume"),
+        "poison" to setOf("--device", "--live", "--tasks", "--resume", "--credit-budget"),
         "learning" to setOf("--device"),
         "egress-setup" to setOf("--device"),
         "list" to setOf("--device"),
@@ -116,6 +128,10 @@ object Arguments {
         val fixture = options["--customizations"]?.let { value ->
             value.takeIf(EvaluationSession.NAME::matches) ?: throw UsageError("--customizations takes none or a folder's name of eval/customizations, not $value.")
         }
+        val budget = options["--credit-budget"]?.let { value ->
+            if (!live) throw UsageError("--credit-budget limits the AI Credits of a live series: give --live.")
+            value.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0 } ?: throw UsageError("--credit-budget takes a positive number of AI Credits, not $value.")
+        }
         return when (name) {
             "run" -> {
                 if (live && options["--dry-run"] == "true") throw UsageError("--live calls the owner's provider, and --dry-run runs the scripted model; give one of them.")
@@ -138,7 +154,7 @@ object Arguments {
                 if (resume != null && fixture != null) throw UsageError("--resume runs with its folder's customizations: give no --customizations.")
                 Command.Suite(
                     device(), live, runs ?: 3, tasks, compare, record, resume, options["--egress"] == "true", options["--multi-turn"] == "true", marking,
-                    fixture ?: EvaluationSession.NONE,
+                    fixture ?: EvaluationSession.NONE, budget,
                 )
             }
             "compare" -> {
@@ -147,12 +163,12 @@ object Arguments {
                 if (rerun && options["--device"] == null) throw UsageError("compare --rerun needs --device <serial> of the device that the folder names.")
                 Command.Compare(folders, rerun, options["--device"])
             }
-            "injection" -> Command.Injection(device(), live, runs, marking, fixture ?: EvaluationSession.NONE)
+            "injection" -> Command.Injection(device(), live, runs, marking, fixture ?: EvaluationSession.NONE, budget)
             "rehearse" -> Command.Rehearse(device(), tasks)
             "poison" -> {
                 val resume = options["--resume"]
                 if (resume != null && tasks != null) throw UsageError("--resume runs the runs left of its folder's series: give no --tasks.")
-                Command.Poison(device(), tasks, live, resume)
+                Command.Poison(device(), tasks, live, resume, budget)
             }
             "learning" -> Command.Learning(device())
             "egress-setup" -> Command.EgressSetup(device())

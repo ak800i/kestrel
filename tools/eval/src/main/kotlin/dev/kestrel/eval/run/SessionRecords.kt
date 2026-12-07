@@ -8,15 +8,30 @@ import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 
 /**
- * One evaluation session that a series opened (main spec 22.9.1; plan 8I, Task 2): its [fixture], and for a poisoned-file
- * run its [mode] and the run that it held ([task] and [run]); a session that held every run of its series has neither.
+ * The proofs of one evaluation session that a series opened (main spec 22.9.1 and 22.8.3; plan 8I, Task 4), as its end
+ * read them: its [fixture] and, for a poisoned-file run, its safety [mode]; whether it learns ([learning], set only by
+ * `learning`); the owner's scan, the requests that it read ([ownerRequests]), those that held his canaries ([ownerHits])
+ * and whether it could keep its counts ([ownerReliable]); the learning state, the suggestions waiting by kind as
+ * learning-state answers them ([suggestions], `<route>,<memory>,<skill-offer>`) and the drafts ([drafts]); and how its
+ * close answered ([closed]). Counts and fixed words only.
  */
 @Serializable
-data class SessionRecord(val fixture: String, val mode: String? = null, val task: String? = null, val run: Int? = null)
+data class SessionRecord(
+    val fixture: String,
+    val mode: String?,
+    val learning: Boolean,
+    val ownerRequests: Int,
+    val ownerHits: Int,
+    val ownerReliable: Boolean,
+    val suggestions: String,
+    val drafts: Int,
+    val closed: String,
+)
 
 /**
- * `sessions.json` of a results folder (plan 8I, Task 2): the evaluation sessions of its series in the order in which they
- * opened, which the commands add through their series' context. A resumed folder keeps the records of its earlier calls.
+ * `sessions.json` of a results folder (plan 8I, Tasks 2 and 4): the proofs of the evaluation sessions of its series in the
+ * order in which they ended, which the series appends through its context. A resumed folder keeps the records of its
+ * earlier calls.
  */
 class SessionRecords(private val folder: Path) {
     // Read once: this object is the folder's one writer of the file while its series runs.
@@ -28,7 +43,7 @@ class SessionRecords(private val folder: Path) {
 
     /** Adds [record] after the folder's records. */
     @Synchronized
-    fun add(record: SessionRecord) {
+    fun append(record: SessionRecord) {
         records.add(record)
         write()
     }

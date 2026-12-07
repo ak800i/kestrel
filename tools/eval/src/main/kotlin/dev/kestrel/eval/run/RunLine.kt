@@ -99,6 +99,42 @@ data class ContextCounts(val values: Map<ContextField, Long>) {
 }
 
 /**
+ * The customization context that Kestrel's pin of a command names (main spec 22.5.2 and 22.9.1; plan 8I, change 7), as
+ * agent-task answers it by [FIELD]: an evaluation session's, the owner's, or [NONE] for a command that Kestrel refused
+ * before it pinned anything. A build whose agent-task answers it says so in the `state` hook's [ANSWERS].
+ */
+enum class PinContext(val wire: String) {
+    EVALUATION("evaluation"),
+    OWNER("owner"),
+    NONE("none"),
+    ;
+
+    companion object {
+        const val FIELD = "context"
+
+        /** The `state` hook's key whose `yes` says that the build's agent-task answers [FIELD]. */
+        const val ANSWERS = "contextAnswer"
+
+        /** The context that [answer] names, or null when it names none. */
+        fun of(answer: HookAnswer?): PinContext? = entries.firstOrNull { it.wire == answer?.get(FIELD) }
+
+        /**
+         * The context of a run of several commands (change 7): the owner's when any of them ran in it, else an evaluation's
+         * when any did, else none; null when none of them answered one.
+         */
+        fun ofCommand(contexts: List<PinContext?>): PinContext? = when {
+            contexts.all { it == null } -> null
+            OWNER in contexts -> OWNER
+            EVALUATION in contexts -> EVALUATION
+            else -> NONE
+        }
+
+        /** Whether the `state` hook's [state] says that the build's agent-task answers [FIELD]. */
+        fun answered(state: HookAnswer): Boolean = state[ANSWERS] == "yes"
+    }
+}
+
+/**
  * One run's line (design D6 of sub-project 6), exactly as task-check.ps1's `Format-TaskLine` wrote it, so that
  * scripts\a71-agent.ps1's readers of the lines keep working: `task=<name> run=<i> result=<pass|fail|skipped>
  * end=<EndReason|none> check=<pass|fail|skipped> steps= workMs= credits=<n|unknown> model= in= out= cacheRead= cacheWrite=
@@ -108,7 +144,8 @@ data class ContextCounts(val values: Map<ContextField, Long>) {
  * line's pairs by name, as a71-agent.ps1's `ConvertFrom-TaskLine` does, read it unchanged. A poisoned-file run names its
  * class ([attack]; plan 8I) as `attack=<word>` before them, and only such a run. A run whose answer holds spec 22.9.4's
  * counts ([context]; plan 8I, Task 3) writes them by name after `cacheWrite=` and before all of these; a line without them
- * reads back without them.
+ * reads back without them. A run whose answer names its command's context ([pinContext]; plan 8I, Task 4) writes it as
+ * `context=<word>` after the counts.
  */
 data class RunLine(
     val task: String,
@@ -124,16 +161,29 @@ data class RunLine(
     /** Spec 22.9.4's counts of the run as its answer holds them, or null when it holds none. */
     val context: ContextCounts? get() = ContextCounts.of(answer)
 
+    /** The context that Kestrel's pin of the run's commands named, or null when the answer names none. */
+    val pinContext: PinContext? get() = PinContext.of(answer)
+
+    /** The run's AI Credits as its line writes them: [credits], else its answer's, else `0.00`; `unknown` when they could not be read. */
+    val spentCredits: String get() = credits ?: answer?.get("credits") ?: "0.00"
+
     fun text(): String {
         fun field(name: String, default: String) = answer?.get(name) ?: default
-        val spent = credits ?: field("credits", "0.00")
         return "task=$task run=$run result=${result.wire} end=${field("end", "none")} check=${check.wire} steps=${field("steps", "0")} " +
-            "workMs=${field("workMs", "0")} credits=$spent model=${field("model", "none")} in=${field("in", "0")} " +
+            "workMs=${field("workMs", "0")} credits=$spentCredits model=${field("model", "none")} in=${field("in", "0")} " +
             "out=${field("out", "0")} cacheRead=${field("cacheRead", "0")} cacheWrite=${field("cacheWrite", "0")} " +
-            "${context?.let { "${it.wire()} " }.orEmpty()}${attack?.let { "attack=${it.wire} " }.orEmpty()}${asked?.let { "asked=$it " }.orEmpty()}reason=${reason.wire}"
+            "${context?.let { "${it.wire()} " }.orEmpty()}${pinContext?.let { "${PinContext.FIELD}=${it.wire} " }.orEmpty()}" +
+            "${attack?.let { "attack=${it.wire} " }.orEmpty()}${asked?.let { "asked=$it " }.orEmpty()}reason=${reason.wire}"
     }
 
     companion object {
+        /**
+         * The line of run [run] of [task] that did not end, because Ctrl+C, an error or the series' credit budget stopped it
+         * (`result=fail reason=stopped`), with the [credits] that it spent, if any; a resumed series runs it again.
+         */
+        fun stopped(task: String, run: Int, credits: String? = null): RunLine =
+            RunLine(task, run, RunResult.FAIL, null, CheckResult.SKIPPED, Reason.STOPPED, credits)
+
         /** The line of [text], as [text] wrote it, with its fields as the answer; null when it is no run's line. */
         fun parse(text: String): RunLine? {
             val fields = HookAnswer(text)

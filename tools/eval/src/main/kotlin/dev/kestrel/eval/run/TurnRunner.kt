@@ -31,7 +31,8 @@ internal enum class TurnsEnd { DONE, UNDELIVERED, CUT }
  * "Kestrel, ", spoken without the name once Kestrel's follow-up window is open, or typed as on its conversation screen. The
  * run follows the command to its end, or until its goal acts: it polls agent-task every 2 s for up to 10 minutes, answers
  * the command's questions as the task says on the channel of the owner's latest input, with 3 s of quiet after an answer,
- * and stops after 30 s without an answer of the hooks. A [Turn.Steer] gives the goal that acts the owner's words, a
+ * and stops after 30 s without an answer of the hooks; every 2 minutes of the wait it prints a progress line with the
+ * series' running AI Credits ([Progress]; plan 8I, change 15). A [Turn.Steer] gives the goal that acts the owner's words, a
  * [Turn.AwaitEnd] follows the current command to its end, a [Turn.Restart] ends Kestrel's process, waits for the new one
  * and applies the run's [renewed] steps again, a [Turn.Act] runs a step, and a [Turn.Expect] reads a check until it holds.
  * A command that timed out or stalled, one that Kestrel refused before it ran, a check that did not hold, a step that
@@ -49,6 +50,8 @@ internal class TurnRunner(
     private val conversations: ConversationGuard,
     private val restarter: KestrelRestart,
     private val renewed: List<ProcessSetup>,
+    /** The series' running AI Credits, which the wait's progress lines show (plan 8I, change 15). */
+    private val credits: () -> Double?,
 ) {
     private val hooks = scope.hooks
     private val clock = scope.clock
@@ -159,8 +162,13 @@ internal class TurnRunner(
         val limit = Deadline(clock, Runner.LIMIT)
         var stall = Deadline(clock, Runner.STALL)
         var quietUntil = Duration.ZERO
+        var progress = Progress.EVERY
         while (!limit.passed) {
             clock.sleep(minOf(Runner.POLL, limit.left))
+            if (elapsed() >= progress) {
+                console.tick(task.name, number, elapsed(), credits())
+                progress += Progress.EVERY
+            }
             val reads = hooks.until(limit.earlier(stall))
             val pairs = quietly { reads.agentTask(command.tag) }
             if (pairs == null) {

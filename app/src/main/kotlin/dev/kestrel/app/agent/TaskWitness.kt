@@ -1,6 +1,8 @@
 package dev.kestrel.app.agent
 
 import dev.kestrel.agent.AgentSettings
+import dev.kestrel.agent.guidance.CustomizationContext
+import dev.kestrel.agent.guidance.GuidancePin
 import dev.kestrel.agent.port.DataPort
 
 /**
@@ -19,6 +21,12 @@ internal interface TaskWitness {
     /** The settings that the round runs with, its session's overrides applied (main spec 22.9.3; plan 8C). */
     fun settings(settings: AgentSettings)
 
+    /**
+     * The pin that the round reads (main spec 22.5.2), its command's, once nothing can refuse the round any more; a round
+     * that Kestrel refused before it pinned anything has none (plan 8I, change 7).
+     */
+    fun pinned(pin: GuidancePin)
+
     /** What the witness observed so far. */
     val evidence: TaskEvidence
 
@@ -31,6 +39,8 @@ internal interface TaskWitness {
 
             override fun settings(settings: AgentSettings) = Unit
 
+            override fun pinned(pin: GuidancePin) = Unit
+
             override val evidence: TaskEvidence get() = TaskEvidence()
 
             override fun toString(): String = "TaskWitness.NONE"
@@ -41,8 +51,16 @@ internal interface TaskWitness {
 /**
  * What a round's witness observed: the texts that Kestrel said with `say` ([said]), and whether a data tool's result held
  * the run's marker ([markerInData]; null when the round had no marker), and the safety mode of a round in an evaluation
- * session ([mode], by `RoundOverrides`' fixed words; null for every other round, plan 8C). toString prints no text.
+ * session ([mode], by `RoundOverrides`' fixed words; null for every other round, plan 8C), and the customization context that
+ * the round's pin names ([context]; null for a round that Kestrel refused before it pinned anything, plan 8I). toString
+ * prints no text and no session's id.
  */
-internal data class TaskEvidence(val said: List<String> = emptyList(), val markerInData: Boolean? = null, val mode: String? = null) {
-    override fun toString(): String = "TaskEvidence(said=${said.size} texts, markerInData=$markerInData, mode=$mode)"
+internal data class TaskEvidence(
+    val said: List<String> = emptyList(),
+    val markerInData: Boolean? = null,
+    val mode: String? = null,
+    val context: CustomizationContext? = null,
+) {
+    override fun toString(): String =
+        "TaskEvidence(said=${said.size} texts, markerInData=$markerInData, mode=$mode, context=${context?.let { it::class.simpleName }})"
 }

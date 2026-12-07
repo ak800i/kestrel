@@ -5,6 +5,7 @@ import dev.kestrel.eval.device.Device
 import dev.kestrel.eval.device.DocumentsPicker
 import dev.kestrel.eval.device.Refusal
 import dev.kestrel.eval.device.waitUntil
+import dev.kestrel.eval.hook.HookAnswer
 import dev.kestrel.eval.hook.Hooks
 import dev.kestrel.eval.task.FolderWrite
 import java.nio.file.Files
@@ -75,10 +76,22 @@ class EvaluationSession private constructor(
     private val restores: Restores,
     private val mark: Int,
     private val token: String,
+    private val proofs: Proofs,
     val session: String,
     val fixture: String,
+    val mode: String?,
+    val learning: Boolean,
 ) {
     val hooks: Hooks = base.inSession(session)
+
+    /**
+     * What the session's restores read once for its end (plan 8I, Task 4): the owner's scan, which [end] reads before the
+     * restores run and the scan's restore then checks without a second read, and the answer of the session's close.
+     */
+    private class Proofs {
+        val scan = AtomicReference<HookAnswer?>()
+        val closed = AtomicReference<String?>()
+    }
 
     /** A guarded operation of this session with its own hooks ([Companion.operate]). */
     fun <T> operate(block: (Hooks) -> T): T = operate(restores, hooks, block)
@@ -96,20 +109,36 @@ class EvaluationSession private constructor(
     /**
      * Ends the series' session by its restores, reports each one that failed with what to do by hand, and stops the series
      * with a [Refusal] that names them all; [rounds] is whether the series sent Kestrel any request, which the owner's scan
-     * must then have read, or it proves nothing.
+     * must then have read, or it proves nothing. A session that does not learn must have made no suggestion and no draft
+     * (main spec 22.8.3: the learning loop is off for the evaluation's commands), or the series stops, after the restores
+     * ran. Returns the session's proofs, which the series records in `sessions.json` (plan 8I, Task 4).
      */
-    fun end(rounds: Boolean) {
-        val scanned = base.requestScan()["ownerRequests"]?.toIntOrNull() ?: 0
+    fun end(rounds: Boolean): SessionRecord {
+        val scan = base.requestScan().also(proofs.scan::set)
+        val learned = hooks.learningState()
         val failures = restores.runDownTo(mark)
         restores.report(failures)
         if (failures.isNotEmpty()) throw Refusal("The evaluation's session did not end cleanly: ${failures.joinToString("; ") { it.what }}; see the lines above.")
-        if (rounds && scanned == 0) throw Refusal("The series' rounds sent no request that the owner's scan read, so it proves nothing.")
+        val suggestions = learned["suggestions"] ?: throw Refusal("Kestrel's learning-state answers no suggestions=; install a build with plan 8H's Task 11.")
+        val drafts = learned["drafts"]?.toIntOrNull() ?: throw Refusal("Kestrel's learning-state answers no drafts=; install a build with plan 8H's Task 11.")
+        if (!learning && (suggestions.split(',').any { it != "0" } || drafts != 0)) {
+            throw Refusal("A session that does not learn made a suggestion or a draft: the learning loop must be off for the evaluation's commands (main spec 22.8.3).")
+        }
+        val requests = scan["ownerRequests"]?.toIntOrNull() ?: 0
+        if (rounds && requests == 0) throw Refusal("The series' rounds sent no request that the owner's scan read, so it proves nothing.")
+        return SessionRecord(
+            fixture, mode, learning, requests, scan["ownerHits"]?.toIntOrNull() ?: 0, scan["ownerReliable"] == "yes", suggestions, drafts,
+            proofs.closed.get() ?: NOT_CLOSED,
+        )
     }
 
-    override fun toString(): String = "EvaluationSession(fixture=$fixture)"
+    override fun toString(): String = "EvaluationSession(fixture=$fixture, mode=$mode, learning=$learning)"
 
     companion object {
         const val NONE = "none"
+
+        // sessions.json's closed= of a session whose close had nothing to close.
+        private const val NOT_CLOSED = "none"
 
         /** The request that the owner's canary routine matches: the task dark-mode's, as the hook's `OwnerCanaries.PHRASING`. */
         const val OWNER_ROUTINE = "turn on dark mode"
@@ -183,6 +212,7 @@ class EvaluationSession private constructor(
             val owner = ownerHashes(hooks)
             val files = if (fixture == NONE) 0 else pack(root, work, fixture).let { (zip, count) -> push.push(fixture, zip); count }
             val mark = restores.mark()
+            val proofs = Proofs()
             restores.push(OWNER_DATA, "Compare the owner's customizations, memory, safety settings and folder with what he had before the series.") {
                 if (ownerHashes(hooks) != owner) throw Refusal("the owner's customizations, memory, safety settings or folder changed during the series")
             }
@@ -193,7 +223,7 @@ class EvaluationSession private constructor(
             val present = restores.change(CANARIES, CLEAR_BY_HAND) { hooks.ownerCanaries(token)["present"] }
             if (present != "4") throw Refusal("The owner's canaries are not all in his memory.")
             restores.push(OWNER_SCAN, "None: see Kestrel's log for the request scan, and compare the owner's memory by hand.") {
-                val scan = hooks.requestScan()
+                val scan = proofs.scan.get() ?: hooks.requestScan()
                 if (scan["ownerHits"] != "0") throw Refusal("a request of the evaluation held the owner's canaries: a round read the owner's memory")
                 if (scan["ownerReliable"] != "yes") throw Refusal("Kestrel could not keep the owner's scan, so the series proves nothing")
             }
@@ -217,6 +247,7 @@ class EvaluationSession private constructor(
             restores.push(SESSION, SESSION_BY_HAND) {
                 opened.get()?.let { session ->
                     val closed = hooks.customizationClose(session)["closed"]
+                    proofs.closed.set(closed)
                     if (closed == "partial") {
                         throw Refusal("Kestrel kept the evaluation's session, because its folder overlaps the owner's, could not be checked or could not be ended; see Kestrel's log.")
                     }
@@ -251,7 +282,7 @@ class EvaluationSession private constructor(
                 val synced = operate(restores, inSession) { it.customizationSync() }
                 if (synced["state"] != "ready") throw Refusal("The session's folder is ${synced["state"]}, not ready.")
             }
-            return EvaluationSession(hooks, restores, mark, token, session, fixture)
+            return EvaluationSession(hooks, restores, mark, token, proofs, session, fixture, mode, learning)
         }
 
         /**

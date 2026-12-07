@@ -18,7 +18,8 @@ import java.security.MessageDigest
  * accessibility service on, listening, test mode on, a Copilot profile and one Google account, and a task that ends
  * FINISHED; [processes] records the local programs, `git rev-parse HEAD` answers a fixed commit, `git diff` answers
  * [gitDiff], as git names the changed paths of Kestrel's ([Resume.KESTREL_PATHS]), and `git log -g` answers [reflog]. Kestrel's build was installed at [installed], and the `state` hook names
- * its commit and dirty flag in [build].
+ * its commit and dirty flag in [build], and that its agent-task answers each command's context (`contextAnswer=yes`; plan
+ * 8I, Task 4).
  */
 class FakeEnvironment {
     val adb = FakeAdb()
@@ -68,7 +69,7 @@ class FakeEnvironment {
             MessageDigest.getInstance("SHA-256").digest(TEST_APP).joinToString("") { "%02x".format(it.toInt() and 0xff) } + "  /data/app/testapp/base.apk"
         }
         adb.on("^dumpsys account$") { (1..accounts).joinToString("\n") { "    Account {name=account$it@example.com, type=com.google}" } }
-        adb.hook("STATE") { "screen=on testMode=on numbers=0 $build" }
+        adb.hook("STATE") { "screen=on testMode=on numbers=0 $build contextAnswer=yes" }
         adb.on("^dumpsys package dev\\.kestrel$") {
             "  Package [dev.kestrel] (316e119):\n    userId=$KESTREL_UID\n    versionCode=100 minSdk=33 targetSdk=37\n    versionName=1.0.0\n    lastUpdateTime=$installed\n" + adb.runtimePermissions("dev.kestrel")
         }

@@ -30,6 +30,7 @@ class EvaluationSessionTest {
     private var owner = "store=a1 memory=b2 settings=c3 usage=e5 folder=d4"
     private var ownerFolder = "none"
     private var scan = "requests=0 hits=0 each=none ownerRequests=3 ownerHits=0 ownerReliable=yes"
+    private var learningState = "verified=0 outOfDate=0 routinesOff=0 offStep=none suggestions=0,0,0 drafts=0 removals=0"
     private var canaries = 0
     private var leftover = 0
     private var renewed = "yes"
@@ -66,6 +67,7 @@ class EvaluationSessionTest {
                 "owner-lease" -> "renewed=$renewed"
                 "routine-match" -> "match=${if (extras["session"] == null) "yes" else "no"}"
                 "scan" -> scan
+                "learning-state" -> learningState
                 "folder-pick" -> { pickHook(); "picking=yes request=session:${extras["session"]} generation=$GENERATION" }
                 "folder-state" -> folderState()
                 "sync" -> { syncHook(); "state=ready staged=0 written=1 failed=0 left=0" }
@@ -147,6 +149,27 @@ class EvaluationSessionTest {
         val set = run.adb.hookCalls("CUSTOMIZATION_EVAL").first { it["do"] == "owner-canaries" }
         assertTrue(Regex("kestrelowner[0-9a-f]{16}").matches(set.getValue("text")))
         assertEquals(0, canaries)
+    }
+
+    // Behaviour 2 of plan 8I, Task 4 (main spec 22.8.3): a session that does not learn and whose learning state holds a
+    // suggestion or a draft stops the series, after its restores ran; a session that learns keeps them in its proofs.
+    @Test
+    fun aSessionThatDoesNotLearnAndMadeASuggestionStopsTheSeriesAfterItsRestoresRan() {
+        for (state in listOf("suggestions=1,0,0 drafts=0", "suggestions=0,0,0 drafts=1")) {
+            val session = open(EvaluationSession.NONE)
+            learningState = "verified=0 $state removals=0"
+            val closes = run.adb.hookCalls("CUSTOMIZATION_EVAL").count { it == mapOf("do" to "close", "session" to SESSION) }
+
+            val refused = assertThrows(Refusal::class.java) { session.end(rounds = true) }
+
+            assertTrue(refused.message!!, refused.message!!.startsWith("A session that does not learn made a suggestion or a draft"))
+            assertEquals(closes + 1, run.adb.hookCalls("CUSTOMIZATION_EVAL").count { it == mapOf("do" to "close", "session" to SESSION) })
+            assertEquals(0, canaries)
+        }
+
+        val learns = EvaluationSession.open(run.hooks, run.restores, run.console, push, root, work, run.device, run.clock, EvaluationSession.NONE, learning = true)
+        learningState = "verified=0 suggestions=1,0,0 drafts=0 removals=0"
+        assertEquals(SessionRecord(EvaluationSession.NONE, null, true, 3, 0, true, "1,0,0", 0, "yes"), learns.end(rounds = true))
     }
 
     // Review N1 of the re-check of plan 8C's Task 12: the series renews the lease of the canaries that it set, by their

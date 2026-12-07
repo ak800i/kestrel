@@ -56,10 +56,11 @@ class RunnerTest {
         live: Boolean = false,
         restores: Restores = run.restores,
         conversations: ConversationGuard = ConversationGuard(run.hooks, run.clock),
+        gate: SeriesGate = SeriesGate.OPEN,
     ) = Runner(
         run.device, run.hooks, restores, run.clock, run.console, run.scope.config, run.scope.work, writer, RunOptions(live),
         { listening() }, conversations, { lease() }, run.accessibility, ErrorEvidence(run.device, run.scope.work, run.clock), Markers(Random(1)),
-        { "t${++tagNumber}" },
+        { "t${++tagNumber}" }, gate,
     )
 
     private fun task(
@@ -116,6 +117,26 @@ class RunnerTest {
             if (extras["do"] == "expire-typed" && open && goal == "none") open = false
             if (extras["do"] == "delete-typed") "deleted=1 open=0 failed=0" else "expire=sent"
         }
+    }
+
+    // Behaviour 7 of plan 8I, Task 4 (change 15): a task's wait of 7 minutes by the clock prints a progress line every 2
+    // minutes, with the task, the run, the whole minutes and the series' running AI Credits only.
+    @Test
+    fun aLongWaitForATasksEndPrintsAProgressLineEveryTwoMinutes() {
+        run.adb.hook("AGENT_TASK") { if (run.clock.time >= 7.minutes) done else "state=running" }
+        val gate = object : SeriesGate {
+            override fun allowsRun() = true
+
+            override val spent: Double = 0.3
+        }
+
+        val line = runner(gate = gate).run(task(), DryScripts("[]"), 1, "maple heron")
+
+        assertEquals(RunResult.PASS, line.result)
+        assertEquals(
+            (1..3).map { "progress task=stand-in-hotspot run=1 minutes=${it * 2} credits=0.30" },
+            run.console.lines.filter { it.startsWith("progress ") },
+        )
     }
 
     // Design 14.1 and 6.4 of sub-project 7: the run's command opens a conversation of its own, a goal that the run left

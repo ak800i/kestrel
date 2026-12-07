@@ -3,6 +3,7 @@ package dev.kestrel.app.agent
 import dev.kestrel.agent.AgentSettings
 import dev.kestrel.agent.goal.GoalPort
 import dev.kestrel.agent.goal.NoGoal
+import dev.kestrel.agent.guidance.GuidancePin
 import dev.kestrel.agent.port.AnswerKind
 import dev.kestrel.agent.port.DataPort
 import dev.kestrel.agent.port.Gate
@@ -28,6 +29,8 @@ class GoalOwnerTest {
         override fun watch(data: DataPort): DataPort = data
 
         override fun settings(settings: AgentSettings) = Unit
+
+        override fun pinned(pin: GuidancePin) = Unit
 
         override val evidence: TaskEvidence get() = TaskEvidence(said.toList())
     }

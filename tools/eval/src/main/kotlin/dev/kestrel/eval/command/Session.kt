@@ -4,6 +4,7 @@ import dev.kestrel.eval.config.LocalConfig
 import dev.kestrel.eval.config.Redactions
 import dev.kestrel.eval.device.Device
 import dev.kestrel.eval.device.DeviceGuard
+import dev.kestrel.eval.device.Refusal
 import dev.kestrel.eval.hook.HookClient
 import dev.kestrel.eval.hook.Hooks
 import dev.kestrel.eval.run.AccountGuard
@@ -18,6 +19,7 @@ import dev.kestrel.eval.run.Installer
 import dev.kestrel.eval.run.LineWriter
 import dev.kestrel.eval.run.LiveGate
 import dev.kestrel.eval.run.LiveSession
+import dev.kestrel.eval.run.PinContext
 import dev.kestrel.eval.run.Preflight
 import dev.kestrel.eval.run.PrintConsole
 import dev.kestrel.eval.run.Restores
@@ -26,6 +28,7 @@ import dev.kestrel.eval.run.Runner
 import dev.kestrel.eval.run.ScriptAccessibilitySettings
 import dev.kestrel.eval.run.ScriptCheck
 import dev.kestrel.eval.run.ScriptInstaller
+import dev.kestrel.eval.run.SeriesGate
 import dev.kestrel.eval.task.Task
 import dev.kestrel.testavds.AvdRole
 import java.nio.file.Path
@@ -51,12 +54,20 @@ class Session(private val environment: Environment, serial: String, needs: AvdRo
     val preflight = Preflight(device, hooks, restores, environment.clock, Installer(environment.root, environment.processes), conversations)
 
     /**
-     * Before the first run: a live session left on goes off without `--live`, the preflight, the check of [scripts], the
-     * scripts that the runs without a model install ([ScriptCheck]), and with `--live` the live gate.
+     * Before the first run: a live session left on goes off without `--live`, the preflight, the check that Kestrel's
+     * agent-task answers the context of each command (main spec 22.9.1; plan 8I, change 7: the `state` hook's
+     * `contextAnswer=yes`), the check of [scripts], the scripts that the runs without a model install ([ScriptCheck]), and
+     * with `--live` the live gate.
      */
     fun prepare(tasks: List<Task>, live: Boolean, scripts: List<String>) {
         if (!live) LiveSession(hooks, console, device.serial).ensureOff()
         preflight.prepare(needsTestApp = tasks.any { it.needsTestApp })
+        if (!PinContext.answered(hooks.state())) {
+            throw Refusal(
+                "Kestrel's agent-task does not answer the context that ran each command (its state hook answers no contextAnswer=yes), so no run " +
+                    "could show that it stayed in the evaluation session; install a build with plan 8I's Task 4.",
+            )
+        }
         ScriptCheck(ScriptInstaller(device, hooks, work), device.serial).check(scripts)
         if (live) LiveGate(hooks, restores, device.serial).open()
     }
@@ -74,14 +85,15 @@ class Session(private val environment: Environment, serial: String, needs: AvdRo
         )
 
     /**
-     * The runner of the series, whose commands and memory aliases go through [evaluation]'s hooks, which renews the lease
-     * of the owner's canaries before each run, and which saves the error lines of a run that ended KESTREL_ERROR into
-     * [results], the command's results folder ([ErrorEvidence]).
+     * The runner of the series, whose commands and memory aliases go through [evaluation]'s hooks, which renews the lease of
+     * the owner's canaries before each run, which saves the error lines of a run that ended KESTREL_ERROR into [results], the
+     * command's results folder ([ErrorEvidence]), and which starts a run only while the series' [gate] allows it (plan 8I,
+     * Task 4).
      */
-    fun runner(options: RunOptions, writer: LineWriter, evaluation: EvaluationSession, results: Path): Runner =
+    fun runner(options: RunOptions, writer: LineWriter, evaluation: EvaluationSession, results: Path, gate: SeriesGate = SeriesGate.OPEN): Runner =
         Runner(
-            device, evaluation.hooks, restores, environment.clock, console, config, work, writer, options, preflight::waitListening, conversations, evaluation::renew,
-            accessibility, ErrorEvidence(device, results, environment.clock),
+            device, evaluation.hooks, restores, environment.clock, console, config, work, writer, options, preflight::waitListening, conversations,
+            evaluation::renew, accessibility, ErrorEvidence(device, results, environment.clock), gate = gate,
         )
 
     /**

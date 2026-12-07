@@ -2,7 +2,8 @@
 # -WatchIntervalMinutes and -ProofInterval, which are its watchdog's: scripts\lib\Watchdog.ps1), and
 # ends with the tool's exit code: 0 when every run passed or was skipped with a reason, 1 when a run failed, 2 for a
 # refusal before any run (a device, the live gate, a missing configuration, or a build of the tool that failed), 3
-# when the owner's open conversation with Kestrel stopped the runs (owner-busy), and three of this script's own, for which
+# when the owner's open conversation with Kestrel stopped the runs (owner-busy), 7 when a live series spent its
+# --credit-budget and stopped (plan 8I), and three of this script's own, for which
 # the tool did not run (Get-EmulatorHealthRefusal in scripts\lib\DeviceGuard.ps1): 4 when the test AVD has degraded,
 # and the emulator must be cold-booted with scripts\cold-boot.ps1 before a run again, 5 when it stayed busy, because
 # another job runs on it, which a run must wait for and a cold boot would end, and 6 when it does not run with its 6 CPUs
@@ -19,7 +20,10 @@
 # learning, egress-setup and list (scripts\eval.ps1 without arguments prints them with their options). poison takes
 # --device <serial> [--live] [--tasks a,b] [--resume <results folder>] and never --runs: live, it runs each poisoned-file
 # fixture 5 times in Standard and 3 times each in Relaxed and Full-auto (spec 22.9.3), without a model once in each mode,
-# and --resume, without --tasks, runs only the runs left of the folder's series (plan 8I). In PowerShell, quote a list,
+# and --resume, without --tasks, runs only the runs left of the folder's series (plan 8I). suite, injection and poison
+# take --credit-budget <n> with --live only: the series counts the AI Credits of its own run lines (unknown as 1.0) and
+# starts no further run once they reach n, writes its report, prints "STOPPED: credit budget <n> reached (<spent>
+# spent)" and ends with 7; its runs left have reason=stopped, which --resume runs. In PowerShell, quote a list,
 # as in --tasks 'stand-in-hotspot,stand-in-read', because PowerShell would pass a,b on as two arguments.
 # Example: scripts\eval.ps1 run --device emulator-5554 --task stand-in-hotspot --dry-run
 [CmdletBinding(PositionalBinding = $false)]
