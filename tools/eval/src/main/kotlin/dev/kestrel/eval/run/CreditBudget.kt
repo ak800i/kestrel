@@ -36,7 +36,10 @@ class CreditBudget(val limit: Double) {
         const val UNKNOWN = 1.0
 
         /** [line]'s AI Credits: its `credits=`, and [UNKNOWN] for `unknown` or anything else that is no number. */
-        fun cost(line: RunLine): Double = line.spentCredits.toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0 } ?: UNKNOWN
+        fun cost(line: RunLine): Double = known(line) ?: UNKNOWN
+
+        /** [line]'s AI Credits when its `credits=` is a number that they can be, else null: the one reading of a line's credits. */
+        fun known(line: RunLine): Double? = line.spentCredits.toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0 }
 
         /** AI Credits as the tool prints them, with two decimals. */
         fun format(credits: Double): String = String.format(Locale.ROOT, "%.2f", credits)

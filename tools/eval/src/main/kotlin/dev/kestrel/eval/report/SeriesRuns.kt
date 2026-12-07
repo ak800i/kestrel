@@ -13,10 +13,11 @@ data class Superseded(val folder: String, val by: String, val tasks: List<String
 
 /**
  * A series' runs over its [folders], in their order in time, as [SeriesRuns.merge] joined them: the run [lines] that hold,
- * the runs of earlier folders that later ones [superseded], and the [report] of the merged lines, with the series' egress
- * check over all of its folders. A poisoned-file series' summary is not in [report]: it is [PoisonSummary.of] the lines.
+ * each with its detail line from its own folder ([details], in the same order, null where there is none), the runs of
+ * earlier folders that later ones [superseded], and the [report] of the merged lines, with the series' egress check over
+ * all of its folders. A poisoned-file series' summary is not in [report]: it is [PoisonSummary.of] the lines.
  */
-data class Merged(val lines: List<RunLine>, val superseded: List<Superseded>, val folders: List<SeriesFiles>, val report: Report) {
+data class Merged(val lines: List<RunLine>, val details: List<String?>, val superseded: List<Superseded>, val folders: List<SeriesFiles>, val report: Report) {
     /** The newest folder, into which a judgement of the series is written. */
     val newest: SeriesFiles get() = folders.last()
 
@@ -44,16 +45,17 @@ object SeriesRuns {
         val first = ordered.first()
         for (other in ordered.drop(1)) refuseOther(first, other, builds)
         val kind = first.call.series
-        var kept: List<Pair<SeriesFiles, RunLine>> = emptyList()
+        // Each kept run with its folder and its detail line from that folder.
+        var kept: List<Triple<SeriesFiles, RunLine, String?>> = emptyList()
         val superseded = mutableListOf<Superseded>()
         for (files in ordered) {
             val units = files.lines.map { unit(kind, it.task) }.toSet()
             val (gone, stay) = kept.partition { unit(kind, it.second.task) in units }
             gone.groupBy({ it.first.name }, { it.second }).forEach { (folder, lines) -> superseded.add(Superseded(folder, files.name, lines.map { it.task }.distinct(), lines.size)) }
-            kept = stay + files.lines.map { files to it }
+            kept = stay + files.lines.indices.map { Triple(files, files.lines[it], files.details[it]) }
         }
         val lines = kept.map { it.second }
-        return Merged(lines, superseded, ordered, report(ordered, lines))
+        return Merged(lines, kept.map { it.third }, superseded, ordered, report(ordered, lines))
     }
 
     /**

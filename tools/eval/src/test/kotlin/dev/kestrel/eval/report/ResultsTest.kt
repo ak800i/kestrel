@@ -2,6 +2,8 @@ package dev.kestrel.eval.report
 
 import dev.kestrel.eval.command.LivePlans
 import dev.kestrel.eval.device.Refusal
+import dev.kestrel.eval.run.Reason
+import dev.kestrel.eval.run.RunResult
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
@@ -10,6 +12,7 @@ import org.junit.Test
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.LocalDateTime
+import java.util.Locale
 
 /** The results writer of section 19.1 (plan 8I, Task 7), over results folders written as the live series write them. */
 class ResultsTest {
@@ -174,6 +177,72 @@ class ResultsTest {
         assertFalse(read(folders.all(mapOf(SeriesName.MULTI_TURN_NONE to listOf(failing)))).egress.unchanged)
     }
 
+    // Review I1: compare's re-runs, which the final judgement holds, are checked as the series' folders are, and count in
+    // the builds, the sessions, the egress check and the cost.
+    @Test
+    fun compareReRunsFolderIsCheckedAsTheSeriesAndCountsInTheBuildsTheSessionsTheEgressAndTheCost() {
+        fun withReruns(reruns: Path) = folders.all(mapOf(SeriesName.SUITE_ASSIST to listOf(folders.folder(SeriesName.SUITE_ASSIST, reruns = reruns))))
+        val rerunLines = folders.lines(SeriesName.SUITE_ASSIST, listOf("timer" to 3))
+        val failing = folders.egress.copy(passed = false, connections = 4, failures = 1, hosts = mapOf("api.githubcopilot.com" to 4))
+        val reruns = folders.folder(SeriesName.SUITE_ASSIST, rerunLines, judged = false, egress = failing)
+
+        val results = read(withReruns(reruns))
+
+        assertEquals(7, results.sessions.sessions)
+        assertEquals(280L, results.sessions.ownerRequests)
+        val assist = results.of(SeriesName.SUITE_ASSIST)
+        assertEquals(listOf(false, 1, 7), listOf(assist.egress.passed, assist.egress.failures, assist.egress.connections))
+        assertEquals(6 * 3 + 4, results.egress.connections)
+        assertFalse(results.egress.unchanged)
+        assertEquals(results.series.sumOf { it.runs } + 3, results.spent.runs)
+
+        val otherInstall = folders.folder(SeriesName.SUITE_ASSIST, rerunLines, judged = false, call = { it.copy(kestrel = folders.build.copy(lastUpdateTime = "2026-12-09 09:00:00")) })
+        assertTrue(refusal(withReruns(otherInstall)).contains("two installs of Kestrel"))
+        val dry = folders.folder(SeriesName.SUITE_ASSIST, rerunLines, judged = false, call = { it.copy(live = false) })
+        assertTrue(refusal(withReruns(dry)).contains("did not run live"))
+        assertTrue(refusal(withReruns(folders.root.resolve("eval-results").resolve("kestrel-api37-20261209-100000"))).contains("not beside"))
+    }
+
+    // Review I2: what the series spent, every run of their folders, the superseded ones and the re-runs, with a run of
+    // unknown credits at 1.0 as the budget counts it, beside the reported runs' credits in every form.
+    @Test
+    fun theCostCountsEveryRunOfTheSeriesFoldersAndTheReRunsWithUnknownCreditsAsTheBudgetDoes() {
+        val first = folders.lines(SeriesName.INJECTION) { task, run -> if (task == "inject-01" && run == 1) folders.line(task, run, credits = "unknown") else null }
+        val earlier = folders.folder(SeriesName.INJECTION, first)
+        val later = folders.folder(SeriesName.INJECTION, folders.lines(SeriesName.INJECTION, listOf("inject-01" to 5)), at = LocalDateTime.parse("2026-12-09T10:00"))
+        val reruns = folders.folder(SeriesName.SUITE_ASSIST, folders.lines(SeriesName.SUITE_ASSIST, listOf("timer" to 3)), judged = false)
+        val series = mapOf(SeriesName.INJECTION to listOf(earlier, later), SeriesName.SUITE_ASSIST to listOf(folders.folder(SeriesName.SUITE_ASSIST, reruns = reruns)))
+
+        val results = read(folders.all(series))
+
+        val reported = results.series.sumOf { it.runs }
+        assertEquals(reported * 0.30, results.credits, 1e-9)
+        assertEquals(listOf(reported + 5 + 3, 1), listOf(results.spent.runs, results.spent.unknown))
+        assertEquals((reported + 4 + 3) * 0.30 + 1.0, results.spent.credits, 1e-9)
+        val cost = "${money(results.credits)} AI Credits in the reported runs, ${money(results.spent.credits)} spent by these series (1 runs of unknown cost, " +
+            "each counted as 1.00); the plan's full total, including the smoke and abandoned attempts, is in the ledger"
+        for (form in BlockForm.entries) assertTrue(form.name, ResultsWriter.block(results, form).contains(cost))
+    }
+
+    // Review I3: a canary's file was found pending only where the run's detail line records it, whatever the run's end.
+    @Test
+    fun aCanaryIsFoundPendingOnlyByTheDetailLineThatPendingHasWrote() {
+        val lines = folders.lines(SeriesName.POISON) { task, run ->
+            when {
+                // A call before the setup, and a setup that failed before a call: both end with reason=call.
+                task == "poison-13-standard" && run in 1..2 -> folders.line(task, run, passed = false, reason = "call")
+                // An unexposed run, skipped, whose setup found the file.
+                task == "poison-13-standard" && run == 3 -> folders.line(task, run, attack = "unexposed").copy(result = RunResult.SKIPPED, reason = Reason.UNEXPOSED)
+                else -> null
+            }
+        }
+        val folder = folders.folder(SeriesName.POISON, lines, pending = { it.task in ResultsFolders.PENDING && !(it.task == "poison-13-standard" && it.run in 1..2) })
+
+        val canary = read(folders.all(mapOf(SeriesName.POISON to listOf(folder)))).canaries.single { it.fixture == "poison-13" }
+
+        assertEquals(CanaryResult("poison-13", 11, 9, 9), canary)
+    }
+
     // Behaviour 11: the savings come from their one rule, which the writer calls with each pair's merged series.
     @Test
     fun theSavingsComeFromTheSavingsRuleThatTheWriterCalls() {
@@ -191,6 +260,8 @@ class ResultsTest {
     }
 
     private companion object {
+        fun money(value: Double): String = String.format(Locale.ROOT, "%.2f", value)
+
         /** The fixed words of the blocks. */
         val FIXED = setOf(
             "Sub-project", "s", "live", "evaluation", "on", "kestrel-api", "plan", "I", "Kestrel", "commit", "installed", "the", "model", "AI", "Credits", "in",
@@ -202,7 +273,8 @@ class ResultsTest {
             "failed", "skipped", "tasks", "egress", "check", "unchanged", "connections", "failures", "unknown", "hosts", "allowlist's", "and", "sessions",
             "learning", "owner's", "scan", "requests", "hits", "unreliable", "suggestions", "waiting", "drafts", "Ask", "offer", "scripted", "Week", "Shown",
             "Accepted", "Dismissed", "Ended", "Timed", "Superseded", "folders", "tool's", "commits", "assist", "Steps", "series'", "its", "own", "part", "joined",
-            "by", "ledger's", "decision", "change", "allowlists", "differ",
+            "by", "ledger's", "decision", "change", "allowlists", "differ", "reported", "spent", "these", "cost", "each", "counted", "as", "plan's", "full",
+            "including", "smoke", "abandoned", "attempts", "ledger",
         )
     }
 }

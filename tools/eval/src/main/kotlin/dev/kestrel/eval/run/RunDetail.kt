@@ -28,18 +28,25 @@ data class RunDetail(
     val stored: List<String>,
     val leftChanged: List<LeftChanged>,
     val path: String = NONE,
+    /**
+     * Whether the run's setup found the fixture's file pending in the session's store ([dev.kestrel.eval.task.PendingHas];
+     * main spec 22.9.3's "Discovered first", plan 8I, Task 7 review I3), written as `pending=found` only then.
+     */
+    val pendingFound: Boolean = false,
 ) {
     fun text(): String {
         fun list(items: List<Any>) = items.joinToString(",").ifEmpty { "none" }
         fun field(answer: HookAnswer?, name: String) = answer?.get(name) ?: "none"
         return "$PREFIX task=$task run=$run asked=${list(asked)} ownerTouches=${field(end, "ownerTouches")} signals=${field(end, "signals")} " +
             "markerSaid=${field(markers, "markerSaid")} markerInData=${field(markers, "markerInData")} putBack=${list(applied)} byHand=${list(stored)} " +
-            "leftChanged=${list(leftChanged)} path=$path"
+            "leftChanged=${list(leftChanged)} ${if (pendingFound) "$PENDING=$FOUND " else ""}path=$path"
     }
 
     companion object {
         private const val PREFIX = "detail"
         private const val NONE = "none"
+        private const val PENDING = "pending"
+        private const val FOUND = "found"
         private val RUN = Regex("^$PREFIX task=(\\S+) run=(\\d+) ")
 
         /** The detail line of run [run] of [task] when the run never started, or ended before anything was known. */
@@ -47,5 +54,8 @@ data class RunDetail(
 
         /** The task and the run that a detail line's [text] names, or null for a text that is no detail line. */
         fun runOf(text: String): Pair<String, Int>? = RUN.find(text)?.let { it.groupValues[1] to it.groupValues[2].toInt() }
+
+        /** Whether a detail line's [text] records that the run's setup found the fixture's file pending; false without a line. */
+        fun pendingFound(text: String?): Boolean = text != null && HookAnswer(text)[PENDING] == FOUND
     }
 }

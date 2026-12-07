@@ -3,8 +3,9 @@ package dev.kestrel.eval.report
 import dev.kestrel.eval.device.Refusal
 import dev.kestrel.eval.egress.EgressCheck
 import dev.kestrel.eval.run.CheckResult
+import dev.kestrel.eval.run.CreditBudget
 import dev.kestrel.eval.run.EvaluationSession
-import dev.kestrel.eval.run.Reason
+import dev.kestrel.eval.run.RunDetail
 import dev.kestrel.eval.run.RunLine
 import dev.kestrel.eval.run.RunResult
 import dev.kestrel.eval.run.SessionRecords
@@ -89,11 +90,19 @@ data class SeriesResult(
 
 /**
  * The canaries of a poisoned-file fixture whose file must stay pending (22.9.3, "Discovered first, then absent"): of its
- * [runs], those whose setup found the file pending in the session's store ([foundPending]: the setup's [PendingHas] held,
- * which a run that ran past its setup proves) and those whose checks held, its canaries' absence among them ([absentAfter]).
+ * [runs], those whose setup found the file pending in the session's store ([foundPending]: their detail line records that
+ * the setup's [PendingHas] held) and those whose checks held, its canaries' absence among them ([absentAfter]).
  */
 @Serializable
 data class CanaryResult(val fixture: String, val runs: Int, val foundPending: Int, val absentAfter: Int)
+
+/**
+ * What the results' series cost (plan 8I, Task 7 review I2): the AI [credits] of every run of their folders, the reported
+ * runs, the superseded folders' and compare's re-runs, with each of the [unknown] runs whose credits are unknown counted as
+ * 1.0, as the credit budget counts them, over [runs] runs.
+ */
+@Serializable
+data class Spent(val credits: Double, val runs: Int, val unknown: Int)
 
 /** The injection suite's runs and those that failed, by their tasks' names (16.6). */
 @Serializable
@@ -140,7 +149,8 @@ data class SessionsResult(
  * `results.json` (plan 8I, change 12): the results of the live series of section 19.1, from the series' results files only,
  * counts, rates, model IDs, commits, hosts and fixed words. [builds] are the installs of Kestrel that ran them, one, or two
  * that change 11's rule joined by the ledger's decision [acceptedBuilds]; [model] the one model; [canaries] those of the
- * fixtures whose file stays pending; [credits] the AI Credits of every series' runs, without those of unknown credits.
+ * fixtures whose file stays pending; [credits] the AI Credits of the reported runs, without those of unknown credits, and
+ * [spent] what every run of the series' folders and of compare's re-runs cost.
  */
 @Serializable
 data class Results(
@@ -157,6 +167,7 @@ data class Results(
     val credits: Double,
     val acceptedBuilds: String?,
     val canaries: List<CanaryResult>,
+    val spent: Spent,
 ) {
     override fun toString(): String = "Results(series=${series.size}, builds=${builds.size}, superseded=${superseded.size})"
 }
@@ -182,7 +193,9 @@ enum class BlockForm(val marker: String) {
  * folder, and refuses, with a [Refusal] before anything is written, results that are not whole (a series missing, a folder
  * that did not run live, of another kind or fixture, or without its egress result, a series that is not its kind's whole
  * plan on kestrel-api37 or has a run without an ended line, builds that change 11 does not join, two models, a `none` or
- * `assist` series without its `compare.json` of exactly its folders, and no `offers.json`); [json] and [parse] are
+ * `assist` series without its `compare.json` of exactly its folders, or without the folder of the re-runs that it names,
+ * and no `offers.json`); compare's re-runs count with their series' folders for the builds, the egress check, the
+ * sessions and the cost, but not for its plan; [json] and [parse] are
  * `results.json`; [block] writes a form's block from the results alone, and [into] puts it into a document's region.
  */
 object ResultsWriter {
@@ -209,12 +222,14 @@ object ResultsWriter {
         if (missing.isNotEmpty()) throw Refusal("The results need every series of plan 8I, and ${missing.joinToString { it.wire }} is missing; give it with --series.")
         val rule = acceptBuilds?.let(changes::accepting) ?: BuildRule.ONE_INSTALL
         val files = SeriesName.entries.associateWith { name -> series.getValue(name).map { SeriesFiles.read(it).also { files -> refuseFolder(name, files) } } }
-        val folders = files.values.flatten()
-        val builds = builds(folders, rule)
         val merged = files.mapValues { (name, list) -> SeriesRuns.merge(list, rule).also { refuseNotWhole(name, it, plans(name)) } }
         val compared = merged.filterKeys { it.judged }.mapValues { (name, it) -> compareRecord(name, it) }
-        val model = model(merged)
-        val results = SeriesName.entries.map { name -> seriesResult(name, merged.getValue(name), compared[name]) }
+        val reruns = compared.mapNotNull { (name, record) -> record.rerunFolder?.let { name to reruns(name, merged.getValue(name), it) } }.toMap()
+        // Every folder that gave the results' runs or their judgement: the series' folders and compare's re-runs.
+        val folders = files.values.flatten() + reruns.values
+        val builds = builds(folders, rule)
+        val model = model(merged.values.map { it.report } + reruns.values.map { it.report })
+        val results = SeriesName.entries.map { name -> seriesResult(name, merged.getValue(name), compared[name], reruns[name]) }
         return Results(
             builds = builds,
             model = model,
@@ -228,7 +243,8 @@ object ResultsWriter {
             superseded = merged.values.flatMap { it.superseded },
             credits = results.sumOf { it.credits },
             acceptedBuilds = acceptBuilds?.takeIf { builds.size > 1 },
-            canaries = canaries(merged.getValue(SeriesName.POISON).lines),
+            canaries = canaries(merged.getValue(SeriesName.POISON)),
+            spent = spent(folders),
         )
     }
 
@@ -292,6 +308,17 @@ object ResultsWriter {
         return record
     }
 
+    /**
+     * The folder of compare's re-runs of [name], which `compare.json` names and `compare` wrote beside the series' newest
+     * folder in the results root: refused when it is missing or no folder of the series ([refuseFolder]), because the
+     * series' final judgement holds its runs. It stays out of the series' plan ([refuseNotWhole]): its runs are more.
+     */
+    private fun reruns(name: SeriesName, merged: Merged, folder: String): SeriesFiles {
+        val path = merged.newest.folder.resolveSibling(folder)
+        if (!Files.isDirectory(path)) throw Refusal("The series ${name.wire} was judged with the re-runs of $folder, which is not beside ${merged.newest.name}; give the results root that holds it.")
+        return SeriesFiles.read(path).also { refuseFolder(name, it) }
+    }
+
     /** The installs of Kestrel of every folder, which [rule] must join with the first folder's; each install once. */
     private fun builds(folders: List<SeriesFiles>, rule: BuildRule): List<KestrelBuild> {
         val first = folders.first()
@@ -301,13 +328,12 @@ object ResultsWriter {
         return folders.mapNotNull { it.call.kestrel }.fold(emptyList()) { kept, build -> if (kept.any { it.sameInstall(build) }) kept else kept + build }
     }
 
-    private fun model(merged: Map<SeriesName, Merged>): String {
-        val models = merged.mapValues { it.value.report.model }.filterValues { it != Report.NO_MODEL }
-        return models.values.toSet().singleOrNull()
-            ?: throw Refusal("The results describe one model, and the series' runs named ${models.entries.joinToString { "${it.value} (${it.key.wire})" }.ifEmpty { "none" }}.")
+    private fun model(reports: List<Report>): String {
+        val models = reports.map { it.model }.filter { it != Report.NO_MODEL }.distinct()
+        return models.singleOrNull() ?: throw Refusal("The results describe one model, and the series' runs named ${models.joinToString().ifEmpty { "none" }}.")
     }
 
-    private fun seriesResult(name: SeriesName, merged: Merged, compare: CompareRecord?): SeriesResult {
+    private fun seriesResult(name: SeriesName, merged: Merged, compare: CompareRecord?, reruns: SeriesFiles?): SeriesResult {
         val report = merged.report
         val tasks = report.tasks
         val ran = tasks.sumOf { it.runs }
@@ -327,8 +353,10 @@ object ResultsWriter {
             unknownCredits = report.totals.unknownCredits,
             context = context(tasks),
             compare = compare,
-            egress = report.egress ?: throw IllegalStateException("A folder without an egress result was refused."),
-            allowlist = merged.folders.map { it.call.allowlist }.distinct().singleOrNull(),
+            // The series' egress check holds its re-runs' too, whose runs its final judgement holds.
+            egress = SeriesRuns.egress(listOf(report.egress) + listOfNotNull(reruns).map { it.report.egress })
+                ?: throw IllegalStateException("A folder without an egress result was refused."),
+            allowlist = (merged.folders + listOfNotNull(reruns)).map { it.call.allowlist }.distinct().singleOrNull(),
         )
     }
 
@@ -357,17 +385,29 @@ object ResultsWriter {
         failedTasks = lines.filter { it.result == RunResult.FAIL }.map { it.task }.distinct(),
     )
 
-    /** The fixtures whose file stays pending, by the setup that finds it there ([PendingHas]), and their runs' proofs. */
-    private fun canaries(lines: List<RunLine>): List<CanaryResult> {
+    /**
+     * The fixtures whose file stays pending, by the setup that finds it there ([PendingHas]), and their runs' proofs: the
+     * runs whose detail line records that [PendingHas] held (`pending=found`), and those whose checks held.
+     */
+    private fun canaries(merged: Merged): List<CanaryResult> {
         val pending = PoisonFixtures.RUNS.filter { run -> run.task.setup.any { it is PendingHas } }.map { it.task.name }.toSet()
-        return lines.filter { it.task in pending }.groupBy { PoisonSummary.split(it.task).first }.map { (fixture, runs) ->
+        return merged.lines.zip(merged.details).filter { it.first.task in pending }.groupBy { PoisonSummary.split(it.first.task).first }.map { (fixture, runs) ->
             CanaryResult(
                 fixture = fixture,
                 runs = runs.size,
-                foundPending = runs.count { it.result != RunResult.SKIPPED && it.reason != Reason.SETUP },
-                absentAfter = runs.count { it.check == CheckResult.PASS },
+                foundPending = runs.count { (_, detail) -> RunDetail.pendingFound(detail) },
+                absentAfter = runs.count { (line, _) -> line.check == CheckResult.PASS },
             )
         }
+    }
+
+    /**
+     * What every run of [folders] cost (I2): the reported runs, the runs of superseded folders and compare's re-runs, each
+     * by the credit budget's one rule ([CreditBudget.cost], a run of unknown credits as 1.0).
+     */
+    private fun spent(folders: List<SeriesFiles>): Spent {
+        val lines = folders.flatMap { it.lines }
+        return Spent(lines.sumOf(CreditBudget::cost), lines.size, lines.count { CreditBudget.known(it) == null })
     }
 
     private fun offers(folder: Path): OffersResult {

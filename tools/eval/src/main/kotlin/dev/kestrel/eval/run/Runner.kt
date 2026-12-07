@@ -166,7 +166,7 @@ class Runner(
     fun run(task: Task, scripts: DryScripts?, number: Int, marker: String, poison: PoisonRun? = null): RunLine {
         require(poison == null || poison.taskFor(options.live) == task) { "A poisoned-file run runs its own task." }
         val scope = RunScope(device, hooks, restores, clock, console, config, work, RunValues(marker, name = options.name), conversations, accessibility)
-        val state = RunState(scope.putBack, scope.commands)
+        val state = RunState(scope)
         current = number to state
         val mark = restores.mark()
         var judged: Judged? = null

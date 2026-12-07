@@ -1,5 +1,6 @@
 package dev.kestrel.eval.report
 
+import dev.kestrel.eval.run.CreditBudget
 import java.util.Locale
 
 /**
@@ -18,8 +19,13 @@ internal class ResultsBlock(private val r: Results) {
     private fun opening(): String {
         val builds = r.builds.joinToString("; and ") { "Kestrel ${it.versionName} (${it.versionCode}), commit `${short(it.commit)}`, installed ${it.lastUpdateTime}" }
         val joined = r.acceptedBuilds?.let { ", joined by the ledger's decision $it (change 11)" }.orEmpty()
-        return "**Sub-project 8's live evaluation on kestrel-api37 (plan 8I).** $builds$joined; the model ${r.model}; ${money(r.credits)} AI Credits in the series' runs."
+        return "**Sub-project 8's live evaluation on kestrel-api37 (plan 8I).** $builds$joined; the model ${r.model}; ${cost()}."
     }
+
+    /** The cost in every form (I2): the reported runs' AI Credits beside what the series spent, and where the plan's total is. */
+    private fun cost(): String = "${money(r.credits)} AI Credits in the reported runs, ${money(r.spent.credits)} spent by these series " +
+        "(${r.spent.unknown} runs of unknown cost, each counted as ${money(CreditBudget.UNKNOWN)}); the plan's full total, including the smoke " +
+        "and abandoned attempts, is in the ledger"
 
     private fun sections(): List<String> =
         series() + findings() + context() + savings() + poison() + injection() + egress() + sessions() + offers() + superseded() + commits()
@@ -137,7 +143,7 @@ internal class ResultsBlock(private val r: Results) {
         val failed = poison.fixtures.sumOf { it.failed } + poison.copies.values.count { !it }
         val e = r.egress
         return listOf(
-            "- The live evaluation on kestrel-api37 (plan 8I): $build, the model ${r.model}, ${money(r.credits)} AI Credits.",
+            "- The live evaluation on kestrel-api37 (plan 8I): $build, the model ${r.model}; ${cost()}.",
             "- The suite: ${judged(SeriesName.SUITE_NONE, SeriesName.SUITE_ASSIST)}.",
             "- The multi-turn tasks: ${judged(SeriesName.MULTI_TURN_NONE, SeriesName.MULTI_TURN_ASSIST)}.",
             "- The poisoned-file suite: ${if (poison.passes()) PASS else FAIL}; $failed failed, $withoutExposure fixture modes without an exposed run.",

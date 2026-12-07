@@ -1,6 +1,8 @@
 package dev.kestrel.eval.task
 
 import dev.kestrel.eval.hook.HookAnswer
+import dev.kestrel.eval.run.RunDetail
+import dev.kestrel.eval.run.RunState
 import dev.kestrel.eval.run.Stopping
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -101,6 +103,25 @@ class FolderStepsTest {
         assertFalse(PendingHas.holds(HookAnswer("pending=1 fingerprints=0123456789ab"), "abc"))
         assertFalse(PendingHas.holds(HookAnswer("pending=0 fingerprints=none"), "abc"))
         assertFalse(PendingHas.holds(HookAnswer("pending=1 fingerprints=ba7816bf8f01cf"), "abc"))
+    }
+
+    // Plan 8I, Task 7 review I3: the setup that finds the file pending is the run's direct record of it, which its detail
+    // line carries as `pending=found`; a setup that did not find it records nothing.
+    @Test
+    fun pendingHasRecordsInTheRunsDetailLineThatItFoundTheFile() {
+        fun detail(answer: String): String {
+            val run = FakeRun()
+            run.adb.hook("CUSTOMIZATION_EVAL") { answer }
+            val scope = run.sessionScope()
+            runCatching { PendingHas("abc").apply(scope) }
+            return RunState(scope).detail("poison-13-standard", 1).text()
+        }
+
+        val found = detail("pending=1 fingerprints=ba7816bf8f01")
+        assertTrue(found, found.endsWith(" pending=found path=none"))
+        assertTrue(RunDetail.pendingFound(found))
+        assertFalse(RunDetail.pendingFound(detail("pending=0 fingerprints=none")))
+        assertFalse(RunDetail.pendingFound(null))
     }
 
     @Test

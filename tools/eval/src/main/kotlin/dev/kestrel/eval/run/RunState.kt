@@ -2,6 +2,7 @@ package dev.kestrel.eval.run
 
 import dev.kestrel.eval.hook.HookAnswer
 import dev.kestrel.eval.task.PutBack
+import dev.kestrel.eval.task.RunScope
 import dev.kestrel.eval.task.TurnChannel
 
 /**
@@ -38,7 +39,10 @@ class SentCommand(val tag: String, expected: String?) {
  * [commands] are the commands that the run gave Kestrel, in their order, each with its questions and the run's answers
  * (T1); they are the run scope's, so that a check reads their answers too.
  */
-internal class RunState(private val putBack: PutBack, val commands: MutableList<SentCommand>) {
+internal class RunState(private val scope: RunScope) {
+    val commands: MutableList<SentCommand> = scope.commands
+    private val putBack: PutBack = scope.putBack
+
     var call = false
 
     var timedOut = false
@@ -86,5 +90,5 @@ internal class RunState(private val putBack: PutBack, val commands: MutableList<
 
     /** The run's detail line, from what it met and what its restores put back so far. */
     fun detail(task: String, number: Int) =
-        RunDetail(task, number, asked, answer, markers, putBack.applied, putBack.stored, putBack.leftChanged, Outcomes.path(commands))
+        RunDetail(task, number, asked, answer, markers, putBack.applied, putBack.stored, putBack.leftChanged, Outcomes.path(commands), scope.pendingFound)
 }

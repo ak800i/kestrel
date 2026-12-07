@@ -83,6 +83,7 @@ data object Synced : Setup {
 data class PendingHas(val text: String) : Setup {
     override fun apply(scope: RunScope): SetupResult {
         if (!holds(scope.hooks.customizationPending(), text)) throw SetupFailed("The session's store holds no pending candidate with the fixture's file.")
+        scope.pendingFound = true
         return SetupResult.Ready
     }
 

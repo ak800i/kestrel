@@ -93,6 +93,13 @@ class RunScope(
     /** The tag of the task that the run gave, once it gave one. */
     var tag: String? = null
 
+    /**
+     * Whether the run's setup found the fixture's file pending in the session's store ([PendingHas]; plan 8I, Task 7 review
+     * I3), which the run's detail line records; the shutdown hook's thread reads it too.
+     */
+    @Volatile
+    var pendingFound: Boolean = false
+
     /** The run's answers and the questions that it left open on purpose, command by command, which [AskedInOrder] reads. */
     val asked: List<Asked> get() = commands.flatMap { it.record.asked }
 
