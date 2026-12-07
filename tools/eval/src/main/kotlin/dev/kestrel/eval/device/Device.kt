@@ -17,7 +17,7 @@ sealed class DeviceUnusable(message: String) : Exception(message)
 class DeviceChanged(message: String) : DeviceUnusable(message)
 
 /**
- * The device stopped answering adb: kestrel-api37's emulator ended or froze, or the A71 left USB (docs/testing.md, the emulator).
+ * The device stopped answering adb: a test AVD's emulator ended or froze, or the A71 left USB (docs/testing.md, the emulator).
  * Nothing more runs on it, so the commands that are left fail at once instead of each waiting out its time.
  */
 class DeviceLost(message: String) : DeviceUnusable(message)
@@ -36,7 +36,7 @@ class DeviceLost(message: String) : DeviceUnusable(message)
  * would end past it, and sends nothing once it has passed, so that the wait ends at its deadline however slow adb is.
  *
  * After an answer that adb lost, a device without a deadline asks whether the device is still there ([absence]) before it
- * tries again: whether adb still lists it, and on kestrel-api37 whether the emulator's console still answers. When the
+ * tries again: whether adb still lists it, and on a test AVD whether the emulator's console still answers. When the
  * device stays away for [PRESENCE_TRIES] asks, 2 s apart, it is lost for good, for this device and every copy of it for a
  * wait: the command throws [DeviceLost], and every later one throws it at once, without adb. So a series whose device has
  * gone ends within seconds instead of each restore waiting out its time.
@@ -57,7 +57,7 @@ class Device private constructor(
     fun until(deadline: Deadline): Device = Device(adb, test, clock, deadline, presence)
 
     private val property = if (test.kind == DeviceKind.EMULATOR) "ro.boot.qemu.avd_name" else "ro.product.model"
-    private val pattern = if (test.kind == DeviceKind.EMULATOR) DeviceGuard.EMULATOR_AVD else "${DeviceGuard.A71_MODEL}*"
+    private val pattern = test.avd?.name ?: "${DeviceGuard.A71_MODEL}*"
 
     /**
      * A command that only reads, such as `getprop`, `settings get`, `dumpsys` or `content query`. [lost] names the reason
@@ -79,7 +79,7 @@ class Device private constructor(
     }
 
     /**
-     * Stops the app [packageName] (`am force-stop`). On kestrel-api37 it does so only once none of the app's activity
+     * Stops the app [packageName] (`am force-stop`). On a test AVD it does so only once none of the app's activity
      * windows has a surface, because the emulator 37.2.13 crashes when an app is killed while it still draws
      * (docs/testing.md, the emulator): its graphics backend reads a surface that the kill took. An app whose activity has a
      * window with a surface is first sent away with the home key, after which Android takes those surfaces within about
@@ -107,14 +107,14 @@ class Device private constructor(
     private fun activityDraws(packageName: String, device: Device): Boolean =
         Dumps.activityWindowsDrawing(device.read("dumpsys window windows"), packageName) > 0
 
-    /** A command of the emulator's console, right after the check that the console still belongs to kestrel-api37. */
+    /** A command of the emulator's console, right after the check that the console still belongs to the accepted test AVD. */
     fun emu(args: List<String>, timeout: Duration = TIMEOUT): String {
-        if (kind != DeviceKind.EMULATOR) throw DeviceChanged("Only kestrel-api37 has an emulator console; $serial is ${kind.label}.")
+        val avd = test.avd ?: throw DeviceChanged("Only an emulator has a console; $serial is ${test.label}.")
         presence.check()
         val what = "emu ${args.joinToString(" ")}"
         val name = DeviceGuard.consoleName(adb, hostTime(DeviceGuard.QUICK, what))
         if (name.isEmpty()) confirmPresent()
-        if (name != DeviceGuard.EMULATOR_AVD) throw DeviceChanged(changed(what))
+        if (name != avd.name) throw DeviceChanged(changed(what))
         return adb.host(listOf("emu") + args, hostTime(timeout, what)).out
     }
 
@@ -240,7 +240,7 @@ class Device private constructor(
             why = absence() ?: return
         }
         val lost = when (kind) {
-            DeviceKind.EMULATOR -> "kestrel-api37 ($serial) stopped answering: $why. Its emulator ended or froze (docs/testing.md, the emulator), so nothing more runs on it."
+            DeviceKind.EMULATOR -> "${test.label} ($serial) stopped answering: $why. Its emulator ended or froze (docs/testing.md, the emulator), so nothing more runs on it."
             DeviceKind.A71 -> "the A71 ($serial) stopped answering: $why. Check its USB cable; nothing more runs on it."
         }
         presence.lose(lost)
@@ -248,7 +248,7 @@ class Device private constructor(
 
     /**
      * Why the device does not answer now, or null when it does: adb lists it (`get-state` answers `device`), and on
-     * kestrel-api37 the emulator's console answers `emu avd name`, which a frozen emulator does not, while adb still lists it.
+     * a test AVD the emulator's console answers `emu avd name`, which a frozen emulator does not, while adb still lists it.
      * A console that names another AVD is no absence: the guard's check of the next command refuses that device.
      */
     private fun absence(): String? {

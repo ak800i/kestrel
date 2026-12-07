@@ -4,6 +4,7 @@ import dev.kestrel.eval.device.FakeAdb
 import dev.kestrel.eval.device.FakeClock
 import dev.kestrel.eval.device.Processes
 import dev.kestrel.eval.device.ShellResult
+import dev.kestrel.eval.device.TestAvdFixtures
 import dev.kestrel.eval.run.FakeAgentSettings
 import dev.kestrel.eval.run.Installer
 import java.io.ByteArrayOutputStream
@@ -55,6 +56,7 @@ class FakeEnvironment {
         clock,
         PrintStream(bytes, true, Charsets.UTF_8),
         {},
+        { TestAvdFixtures.ALL },
     )
     val output: String get() = bytes.toString(Charsets.UTF_8)
 

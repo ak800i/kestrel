@@ -7,6 +7,8 @@ import dev.kestrel.eval.device.ProcessAdb
 import dev.kestrel.eval.device.Processes
 import dev.kestrel.eval.device.Refusal
 import dev.kestrel.eval.device.SystemClock
+import dev.kestrel.eval.device.TestAvd
+import dev.kestrel.eval.device.TestAvds
 import java.io.PrintStream
 import java.nio.file.Files
 import java.nio.file.Path
@@ -14,7 +16,8 @@ import java.nio.file.Paths
 
 /**
  * What the commands take from this computer: the repository's folder (scripts\eval.ps1 starts the tool there), adb for a
- * serial, the local programs, the clock, the console's stream and the JVM's shutdown hook. The tests give their own.
+ * serial, the local programs, the clock, the console's stream, the JVM's shutdown hook and the test AVDs of the repository's
+ * registry ([TestAvds]), read once when a command first needs them. The tests give their own.
  */
 class Environment(
     val root: Path,
@@ -23,7 +26,10 @@ class Environment(
     val clock: Clock,
     val out: PrintStream,
     val addShutdownHook: (Thread) -> Unit,
+    readAvds: () -> List<TestAvd> = { TestAvds.read(root) },
 ) {
+    val avds: List<TestAvd> by lazy(readAvds)
+
     companion object {
         /** This computer: adb of the Android SDK in ANDROID_HOME, which scripts\eval.ps1 sets through Use-KestrelToolchain. */
         fun local(out: PrintStream): Environment = Environment(

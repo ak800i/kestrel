@@ -397,7 +397,7 @@ class CommandsTest {
     @Test
     fun aCommandThatCtrlCEndsIsNoErrorAndItsShutdownHookWritesTheRunsLeft() {
         var hook: Thread? = null
-        val environment = fake.environment.let { Environment(it.root, it.adb, it.processes, it.clock, it.out, { thread -> hook = thread }) }
+        val environment = fake.environment.let { Environment(it.root, it.adb, it.processes, it.clock, it.out, { thread -> hook = thread }, { it.avds }) }
         // Ctrl+C while run 1's task is being given: the JVM runs the shutdown hook, here on this thread.
         fake.adb.hook("VOICE") { hook?.run(); "sent" }
 
@@ -412,7 +412,7 @@ class CommandsTest {
     @Test
     fun aRehearsalThatCtrlCEndsRehearsesNoFurtherTask() {
         var hook: Thread? = null
-        val environment = fake.environment.let { Environment(it.root, it.adb, it.processes, it.clock, it.out, { thread -> hook = thread }) }
+        val environment = fake.environment.let { Environment(it.root, it.adb, it.processes, it.clock, it.out, { thread -> hook = thread }, { it.avds }) }
         // Ctrl+C during stand-in-hotspot's check: the JVM runs the shutdown hook, here on this thread.
         fake.adb.hook("SCREEN_HAS") { hook?.run(); "count=1 app=dev.kestrel.testapp" }
 
@@ -584,6 +584,68 @@ class CommandsTest {
         assertEquals("The poisoned-file fixtures have no task poison-99.", refusal.message)
         assertTrue(runLines().isEmpty())
         assertTrue(fake.adb.hookCalls("CUSTOMIZATION_EVAL").isEmpty())
+    }
+
+    // avd-98: the poisoned-file fixtures need none of the owner's data, so they run on the clean AVD kestrel-api37b too, into a
+    // results folder that names it, after the check that it holds no Google account and no Copilot profile.
+    @Test
+    fun poisonRunsOnTheCleanAvdIntoAFolderThatNamesIt() {
+        useCleanAvd()
+        fake.adb.evaluationScan = "requests=1 hits=0 each=none ownerRequests=1 ownerHits=0 ownerReliable=yes"
+        val runs = listOf(PoisonRun(StandIns.HOTSPOT, EvaluationSession.NONE, "standard"))
+
+        assertEquals(0, PoisonCommand(fake.environment, Command.Poison("emulator-5554"), runs, emptyList()).execute {})
+
+        assertEquals(listOf("stand-in-hotspot pass"), runLines().map { "${it.substringAfter("task=").substringBefore(' ')} ${it.substringAfter("result=").substringBefore(' ')}" })
+        val folders = Files.list(fake.root.resolve("eval-results")).use { list -> list.map { it.fileName.toString() }.toList() }
+        assertEquals(1, folders.size)
+        assertTrue(folders.single(), folders.single().startsWith("kestrel-api37b-poison-"))
+    }
+
+    @Test
+    fun aCleanAvdThatHoldsAGoogleAccountOrACopilotProfileIsRefusedBeforeAnyRun() {
+        useCleanAvd()
+        fake.accounts = 1
+        val runs = listOf(PoisonRun(StandIns.HOTSPOT, EvaluationSession.NONE, "standard"))
+
+        val account = assertThrows(Refusal::class.java) { PoisonCommand(fake.environment, Command.Poison("emulator-5554"), runs, emptyList()).execute {} }
+
+        assertEquals(
+            "kestrel-api37b on emulator-5554 is a clean AVD, which never holds a Google account or a Copilot profile, but before the command: emulator-5554 has 1 " +
+                "Google accounts. No step signs anything in there and none removes it: the operator checks how it got there (docs/testing.md, the test AVDs).",
+            account.message,
+        )
+        fake.accounts = 0
+        fake.adb.hook("PROVIDER_STANDIN") { "standin=off profile=copilot copilot=1 id=profile-1 credential=present" }
+
+        val profile = assertThrows(Refusal::class.java) { LearningCommand(fake.environment, Command.Learning("emulator-5554"), emptyList()).execute {} }
+
+        assertTrue(profile.message!!, profile.message!!.contains("but before the command: Kestrel on emulator-5554 has 1 Copilot profiles, and its default profile is copilot."))
+        assertTrue(runLines().isEmpty())
+        assertTrue(fake.adb.hookCalls("CUSTOMIZATION_EVAL").isEmpty())
+    }
+
+    @Test
+    fun theSuiteNeedsTheOwnersAvdAndRefusesTheCleanOne() {
+        useCleanAvd()
+        val series = SeriesCommand(fake.environment, SeriesCommand.SUITE, live = false, runs = 1) { listOf(StandIns.HOTSPOT) }
+
+        val refusal = assertThrows(Refusal::class.java) { series.execute("emulator-5554") {} }
+
+        assertEquals(
+            "Refusing emulator-5554 (kestrel-api37b): this command needs the owner's AVD kestrel-api37, which holds his Google account and Kestrel's Copilot " +
+                "profile, and kestrel-api37b is a clean AVD, which never holds them (docs/testing.md, the test AVDs).",
+            refusal.message,
+        )
+    }
+
+    // The fake device as the clean AVD kestrel-api37b, with no Google account and no profile of Kestrel's.
+    private fun useCleanAvd() {
+        val adb = fake.adb
+        adb.props["ro.boot.qemu.avd_name"] = "kestrel-api37b"
+        adb.consoleName = "kestrel-api37b"
+        fake.accounts = 0
+        adb.hook("PROVIDER_STANDIN") { "standin=off profile=none copilot=0 id=none credential=none" }
     }
 
     // Plan 8H, Task 11: learning runs each of its tasks in an evaluation session of its own, opened with the learning switch,

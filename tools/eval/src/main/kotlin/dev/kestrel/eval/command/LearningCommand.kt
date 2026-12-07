@@ -1,5 +1,6 @@
 package dev.kestrel.eval.command
 
+import dev.kestrel.eval.device.AvdRole
 import dev.kestrel.eval.device.DeviceKind
 import dev.kestrel.eval.device.Refusal
 import dev.kestrel.eval.report.ResultsFile
@@ -13,7 +14,8 @@ import java.time.format.DateTimeFormatter
 
 /**
  * `learning --device <serial>` (main spec 18.8's rows of 8E and 8H, 22.5.7 and 22.8; plans 8E and 8H): the learning series
- * on kestrel-api37, with the scripted model: a route's suggestion, a memory suggestion, a skill offer with its draft and
+ * on a test AVD, kestrel-api37 or a clean one such as kestrel-api37b, because it needs none of the owner's data, with the
+ * scripted model: a route's suggestion, a memory suggestion, a skill offer with its draft and
  * approval, a routine that its own failures stop, and a failed run that used several apps ([runs], in their order). Each
  * task runs in an evaluation session of its own, with its fixture, that learns by its debug-only switch
  * (`customization-eval do=open --ez learning true`; spec 22.8.3's amendment), so that no other task's round runs in a
@@ -27,9 +29,9 @@ class LearningCommand(
     private val runs: List<LearningRun> = LearningTasks.RUNS,
 ) {
     fun execute(lines: (LineWriter) -> Unit): Int {
-        val session = Session(environment, command.device)
-        if (session.device.kind != DeviceKind.EMULATOR) throw Refusal("The learning series runs on kestrel-api37 only.")
-        val folder = environment.root.resolve("eval-results").resolve("${session.device.kind.folder}-learning-${environment.clock.now().format(STAMP)}")
+        val session = Session(environment, command.device, AvdRole.CLEAN)
+        if (session.device.kind != DeviceKind.EMULATOR) throw Refusal("The learning series runs on a test AVD only.")
+        val folder = environment.root.resolve("eval-results").resolve("${session.device.test.folder}-learning-${environment.clock.now().format(STAMP)}")
         val writer = LineWriter(
             session.console,
             ResultsFile(folder.resolve(SuiteFolder.RUNS), environment.clock),

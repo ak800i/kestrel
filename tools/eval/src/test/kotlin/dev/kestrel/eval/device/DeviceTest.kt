@@ -14,7 +14,7 @@ import kotlin.time.Duration.Companion.seconds
 class DeviceTest {
     private val clock = FakeClock()
     private val adb = FakeAdb()
-    private val device = Device(adb, TestDevice("emulator-5554", DeviceKind.EMULATOR, 37), clock)
+    private val device = Device(adb, TestDevice("emulator-5554", DeviceKind.EMULATOR, 37, TestAvdFixtures.OWNER), clock)
 
     @Test
     fun everyCommandRunsInsideTheGuardsCheckInTheSameShellCall() {

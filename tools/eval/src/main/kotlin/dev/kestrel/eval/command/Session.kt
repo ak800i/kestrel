@@ -2,12 +2,13 @@ package dev.kestrel.eval.command
 
 import dev.kestrel.eval.config.LocalConfig
 import dev.kestrel.eval.config.Redactions
+import dev.kestrel.eval.device.AvdRole
 import dev.kestrel.eval.device.Device
 import dev.kestrel.eval.device.DeviceGuard
-import dev.kestrel.eval.device.DeviceKind
 import dev.kestrel.eval.hook.HookClient
 import dev.kestrel.eval.hook.Hooks
 import dev.kestrel.eval.run.AccountGuard
+import dev.kestrel.eval.run.CleanAvdGuard
 import dev.kestrel.eval.run.Console
 import dev.kestrel.eval.run.ConversationGuard
 import dev.kestrel.eval.run.DeviceFixturePush
@@ -30,15 +31,16 @@ import java.nio.file.Path
 
 /**
  * One command's device and what works on it (design D2 and D3 of sub-project 6): the local configuration and the
- * console's redactions, the restores, the device that [DeviceGuard] accepted (a refusal otherwise), its hooks, the
- * preflight and the runner. [guarded] runs a command's body between the reads of kestrel-api37's accounts and profile,
- * and puts the device back at its end, however it ends.
+ * console's redactions, the restores, the device that [DeviceGuard] accepted for what the command [needs] (a refusal
+ * otherwise: [AvdRole.OWNER], the default, takes only kestrel-api37, [AvdRole.CLEAN] every test AVD), its hooks, the
+ * preflight and the runner. [guarded] runs a command's body between the reads of kestrel-api37's accounts and profile, or
+ * the checks that a clean AVD holds neither, and puts the device back at its end, however it ends.
  */
-class Session(private val environment: Environment, serial: String) {
+class Session(private val environment: Environment, serial: String, needs: AvdRole = AvdRole.OWNER) {
     val config: LocalConfig = LocalConfig.read(environment.root.resolve("corpus").resolve("owner").resolve("a71-config.json"))
     val console: Console = PrintConsole(environment.out, Redactions(config))
     val restores = Restores(console, Redactions(config), environment.addShutdownHook)
-    val device: Device = environment.adb(serial).let { adb -> Device(adb, DeviceGuard(environment.clock).accept(adb), environment.clock) }
+    val device: Device = environment.adb(serial).let { adb -> Device(adb, DeviceGuard(environment.avds, environment.clock).accept(adb, needs), environment.clock) }
     val hooks = Hooks(HookClient(device))
     val work: Path = environment.root.resolve("build").resolve("eval").resolve(serial)
     val accessibility = ScriptAccessibilitySettings(HostScripts(environment.root, environment.processes), device.serial, work, console)
@@ -78,13 +80,18 @@ class Session(private val environment: Environment, serial: String) {
         Runner(device, evaluation.hooks, restores, environment.clock, console, config, work, writer, options, preflight::waitListening, conversations, evaluation::renew, accessibility)
 
     /**
-     * Runs [body], then the restores, then on kestrel-api37 the check of its accounts and profile. When the body threw, a
-     * failure of the check is added to the body's error as suppressed, so that the first error is kept and both reach
-     * the console; when the body succeeded, the check's failure is the command's error.
+     * Runs [body], then the restores, then the check of the data that only the owner's AVD holds: on kestrel-api37 that its
+     * accounts and profile are as before ([AccountGuard]), on a clean AVD that it still holds neither ([CleanAvdGuard],
+     * which also refuses the command before [body] when it holds one), on the A71 none. When the body threw, a failure of
+     * the check is added to the body's error as suppressed, so that the first error is kept and both reach the console;
+     * when the body succeeded, the check's failure is the command's error.
      */
     fun <T> guarded(body: () -> T): T {
-        val accounts = if (device.kind == DeviceKind.EMULATOR) AccountGuard(device, hooks) else null
+        val role = device.test.avd?.role
+        val accounts = if (role == AvdRole.OWNER) AccountGuard(device, hooks) else null
+        val clean = if (role == AvdRole.CLEAN) CleanAvdGuard(device, hooks) else null
         val before = accounts?.read()
+        clean?.before()
         var failure: Throwable? = null
         try {
             return body()
@@ -93,13 +100,12 @@ class Session(private val environment: Environment, serial: String) {
             throw e
         } finally {
             restores.report(restores.runAll())
-            if (accounts != null && before != null) {
-                try {
-                    accounts.check(before)
-                } catch (e: Exception) {
-                    if (failure == null) throw e
-                    failure.addSuppressed(e)
-                }
+            try {
+                if (accounts != null && before != null) accounts.check(before)
+                clean?.after()
+            } catch (e: Exception) {
+                if (failure == null) throw e
+                failure.addSuppressed(e)
             }
         }
     }

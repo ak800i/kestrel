@@ -22,6 +22,8 @@ dependencies {
 tasks.test {
     // ResumeTest asks git about the repository's own .gitattributes, which marks the paths that change no run of Kestrel.
     inputs.file("../../.gitattributes").withPathSensitivity(PathSensitivity.NONE).withPropertyName("gitattributes")
+    // TestAvdsTest reads the registry of the test AVDs, which the scripts read too.
+    inputs.file("../../scripts/lib/test-avds.json").withPathSensitivity(PathSensitivity.NONE).withPropertyName("testAvds")
     // AssistFixtureTest reads the repository's fixtures.
     inputs.dir("../../eval/customizations").withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("fixtures")
 }
