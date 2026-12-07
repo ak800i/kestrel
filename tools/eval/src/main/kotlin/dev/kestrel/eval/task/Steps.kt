@@ -11,6 +11,7 @@ import dev.kestrel.eval.run.Asked
 import dev.kestrel.eval.run.Console
 import dev.kestrel.eval.run.ConversationGuard
 import dev.kestrel.eval.run.Restores
+import dev.kestrel.eval.run.RunLedger
 import dev.kestrel.eval.run.SentCommand
 import java.net.URLEncoder
 import java.nio.file.Path
@@ -86,6 +87,8 @@ class RunScope(
      * shutdown hook's thread reads them too.
      */
     val commands: MutableList<SentCommand> = CopyOnWriteArrayList(),
+    /** The run's ledger of requests, which Kestrel begins before the run's first command (plan 8F's fix 91; plan 8I, Task 5). */
+    val ledger: RunLedger = RunLedger(),
 ) {
     /** The tag of the task that the run gave, once it gave one. */
     var tag: String? = null
@@ -99,7 +102,7 @@ class RunScope(
      * now, so that a check reads through it as through the run's scope and no read outlives the wait.
      */
     fun until(deadline: Deadline): RunScope =
-        RunScope(device.until(deadline), hooks.until(deadline), restores, clock, console, config, work, values, conversations, accessibility, notes, putBack, commands)
+        RunScope(device.until(deadline), hooks.until(deadline), restores, clock, console, config, work, values, conversations, accessibility, notes, putBack, commands, ledger)
             .also { it.tag = tag }
 }
 

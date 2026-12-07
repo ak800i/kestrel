@@ -73,6 +73,8 @@ class Runner(
     private val markers: Markers = Markers(),
     private val tags: () -> String = { "t" + UUID.randomUUID().toString().replace("-", "").take(12) },
     private val gate: SeriesGate = SeriesGate.OPEN,
+    /** The fixture of the runs' evaluation session (main spec 22.9.2), whose checks a task adds to its own ([Task.checksFor]; plan 8I, Task 5). */
+    private val fixture: String = EvaluationSession.NONE,
 ) {
     private val calls = CallGuard(device, console, clock)
     private val scripts = ScriptInstaller(device, hooks, work)
@@ -85,8 +87,8 @@ class Runner(
     /**
      * Whether a run of this runner gave Kestrel a command whose rounds sent a request, which the owner's scan must then have
      * read ([EvaluationSession.end]); a run that its setup ended, or that was skipped, reached no round (plan 8E's final fix
-     * round), and neither did a run whose own conversations show that they sent none, as a routine's replay ([sentRequests];
-     * plan 8F).
+     * round), and neither did a run whose own conversations show that they sent none, as a routine's replay ([RequestLedger];
+     * plan 8F; plan 8I, change 14).
      */
     @Volatile
     var reachedRounds = false
@@ -177,7 +179,7 @@ class Runner(
             error = e
         }
         if (state.commands.any { it.answer?.get("end") == ErrorEvidence.KESTREL_ERROR }) keepEvidence(task, number, since)
-        if (state.commands.any { it.sent } && sentRequests(state)) reachedRounds = true
+        if (state.commands.any { it.sent } && !scope.ledger.sentNone(scope.hooks)) reachedRounds = true
         val end = close(task, number, state, mark)
         val call = state.call || end.after
         if (end.after) console.warn("Task ${task.name}, run $number: a call showed after the run; :tools:eval ended it with the end-call key.")
@@ -248,7 +250,7 @@ class Runner(
         }
         stopIfStopping()
         // The run's ledger, which requests-check reads after it, holds only the conversations that its own work reaches.
-        state.ledger = quietly { hooks.requestsBegin() }?.get("ledger") == "begun"
+        scope.ledger.begun = quietly { hooks.requestsBegin() }?.get("ledger") == "begun"
         val turns = TurnRunner(task, number, scope, state, options, tags, ::stopIfStopping, conversations, restarter, renewed) { gate.spent }.run()
         // Main spec 22.9.1 (plan 8I, change 7): the context that Kestrel's pins of the run's commands named, by its one rule.
         if (PinContext.ofCommand(state.commands.map { PinContext.of(it.answer) }) == PinContext.OWNER) {
@@ -284,24 +286,9 @@ class Runner(
             val judged = PoisonJudge.judge(poison, options.live, exposed, decisions, answer, holds, end)
             return Judged(judged.verdict, judged.attack)
         }
-        // A dry run's own checks hold only for the scripted model's run.
-        return Judged(Verdicts.judge(task.verdict, answer, holds(if (options.live) task.check else task.check + task.dryRun?.checks.orEmpty()), end))
-    }
-
-    /**
-     * Whether the run's commands sent a request to a model, by an independent witness, the transcripts of the run's own
-     * conversations in the ledger that Kestrel began before its first command (`requests-check`), which the run's restores
-     * have not deleted yet, whichever is open now (plan 8F; review I1 of Task 9; fix 91): no only when there is at least one,
-     * each of them could be read and holds runs, none sent a request, and no act of the owner's reached any of them, as a
-     * routine's replay; yes when any sent one, when one holds no run, when one cannot be read, when the owner acted in one,
-     * when there is none, when the ledger was not begun, and when the answer cannot be read, so that the owner's scan is
-     * never excused without proof.
-     */
-    private fun sentRequests(state: RunState): Boolean {
-        if (!state.ledger) return true
-        val answer = quietly { hooks.requestsCheck() } ?: return true
-        val (conversations, requests, withoutRuns, owner, unreadable) = LEDGER_COUNTS.map { answer[it]?.toIntOrNull() ?: return true }
-        return conversations == 0 || requests > 0 || withoutRuns > 0 || owner > 0 || unreadable > 0
+        // A dry run's own checks hold only for the scripted model's run; the task's checks are those of the session's fixture.
+        val checks = task.checksFor(fixture)
+        return Judged(Verdicts.judge(task.verdict, answer, holds(if (options.live) checks else checks + task.dryRun?.checks.orEmpty()), end))
     }
 
     /**
@@ -363,9 +350,6 @@ class Runner(
         val POLL = 2.seconds
         val QUIET = 3.seconds
         val STALL = 30.seconds
-
-        // requests-check's counts, in the order in which sentRequests reads them.
-        private val LEDGER_COUNTS = listOf("conversations", "requests", "withoutRuns", "owner", "unreadable")
 
         /** How long a command whose words were sent may take to show in agent-task, and the pause between its reads. */
         internal val EXISTS = 10.seconds

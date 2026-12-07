@@ -10,14 +10,17 @@ import dev.kestrel.eval.command.ListCommand
 import dev.kestrel.eval.command.PoisonCommand
 import dev.kestrel.eval.command.RehearseCommand
 import dev.kestrel.eval.command.RunCommand
+import dev.kestrel.eval.command.SavingsCommand
 import dev.kestrel.eval.command.SeriesCommand
 import dev.kestrel.eval.command.UsageError
 import dev.kestrel.eval.config.LocalConfig
 import dev.kestrel.eval.config.Redactions
 import dev.kestrel.eval.device.Refusal
 import dev.kestrel.eval.report.Baseline
+import dev.kestrel.eval.report.Report
 import dev.kestrel.eval.run.BudgetReached
 import dev.kestrel.eval.run.CreditBudget
+import dev.kestrel.eval.run.EvaluationSession
 import dev.kestrel.eval.run.LineWriter
 import dev.kestrel.eval.run.OwnerBusy
 import dev.kestrel.eval.run.Stopping
@@ -61,6 +64,7 @@ class Cli(private val environment: Environment) {
                 is Command.Run -> RunCommand(environment, command).execute(keep)
                 is Command.Suite -> suite(command, keep)
                 is Command.Compare -> CompareCommand(environment, command).execute()
+                is Command.Savings -> SavingsCommand(environment, command).execute()
                 is Command.Injection -> SeriesCommand.injection(environment, command).execute(command.device, keep)
                 is Command.Rehearse -> RehearseCommand(environment, command).execute()
                 is Command.Poison -> PoisonCommand(environment, command).execute(keep)
@@ -92,34 +96,52 @@ class Cli(private val environment: Environment) {
 
     /**
      * A suite, then with `--record-baseline` its device's part of `eval\baseline.json` (design D10 of sub-project 6; with
-     * `--multi-turn`, its multi-turn part, plan 7G), and
-     * with `--compare` the judgement of its folder, with the re-runs on the same device. With `--resume`, the part is of
-     * the whole folder, and only once each of its tasks' runs has a line.
+     * `--multi-turn`, its multi-turn part, plan 7G), and with `--compare` the judgement of its folder, with the re-runs on
+     * the same device, which spend the suite's credit budget (plan 8I, m1). The part of the fixture `none` is recorded
+     * before the judgement, as the main spec's 16.5 and 16.6 say; another fixture's part only with `--compare` and after
+     * the call's final judgement passed, so that it holds no regression, from the series' first 3 runs per task, with the
+     * datamarking that its runs used (plan 8I, change 10, m5). With `--resume`, the part is of the whole folder, and only
+     * once each of its tasks' runs has a line.
      */
-    private fun suite(command: Command.Suite, keep: (LineWriter) -> Unit): Int {
-        val series = SeriesCommand.suite(environment, command, command.creditBudget?.let(::CreditBudget))
+    internal fun suite(command: Command.Suite, keep: (LineWriter) -> Unit): Int {
+        val budget = command.creditBudget?.let(::CreditBudget)
+        val series = SeriesCommand.suite(environment, command, budget)
         var code = series.execute(command.device, keep)
         val report = series.report ?: return code
-        if (command.recordBaseline) {
-            val file = environment.root.resolve("eval").resolve("baseline.json")
-            if (series.incomplete.isNotEmpty()) {
-                throw Refusal("eval\\baseline.json was not changed: ${series.incomplete.joinToString()} still have runs without a line in ${series.folder}; resume it again.")
-            }
-            Baseline.problem(report)?.let { throw Refusal("eval\\baseline.json was not changed: $it. The suite's results are still in ${series.folder}.") }
-            val baseline = Baseline.read(file)
-            val part = Baseline.part(report)
-            (if (command.multiTurn) baseline.withMultiTurn(report.device, part) else baseline.with(report.device, part)).write(file)
-            val name = if (command.multiTurn) "multi-turn part" else "part"
-            environment.out.println("eval\\baseline.json now holds the $name of ${report.device}, commit ${report.commit}, model ${report.model}.")
-            report.egress?.takeIf { !it.passed }?.let {
-                environment.out.println("The egress check of the recorded runs failed (connections=${it.connections} failures=${it.failures} unknown=${it.unknown}); see egress.txt in ${series.folder}.")
-            }
-        }
+        val ofNone = report.customizations == EvaluationSession.NONE
+        if (command.recordBaseline && ofNone) recordPart(series, report, report.datamarking)
         val folder = series.folder
         if (command.compare && folder != null) {
-            code = maxOf(code, CompareCommand(environment, Command.Compare(listOf(folder.toString()), rerun = true, device = command.device)).execute())
+            val judged = CompareCommand(environment, Command.Compare(listOf(listOf(folder.toString())), rerun = true, device = command.device), budget).execute()
+            code = maxOf(code, judged)
+            if (command.recordBaseline && !ofNone) {
+                if (judged == EXIT_PASSED) {
+                    val marking = series.recordedMarking
+                        ?: throw Refusal("eval\\baseline.json was not changed: this call ran none of the series' runs, so it did not read the datamarking that they used.")
+                    recordPart(series, report, marking)
+                } else {
+                    environment.out.println("eval\\baseline.json was not changed: the series of ${report.customizations} did not pass its judgement, and its part holds no regression.")
+                }
+            }
         }
         return code
+    }
+
+    /** Writes [report]'s part with [datamarking] into `eval\baseline.json`, once the series has a line for each of its runs. */
+    private fun recordPart(series: SeriesCommand, report: Report, datamarking: Boolean?) {
+        val file = environment.root.resolve("eval").resolve("baseline.json")
+        if (series.incomplete.isNotEmpty()) {
+            throw Refusal("eval\\baseline.json was not changed: ${series.incomplete.joinToString()} still have runs without a line in ${series.folder}; resume it again.")
+        }
+        Baseline.problem(report)?.let { throw Refusal("eval\\baseline.json was not changed: $it. The suite's results are still in ${series.folder}.") }
+        val part = Baseline.part(report, datamarking)
+        Baseline.read(file).with(report.device, part, report.multiTurn).write(file)
+        val name = if (report.multiTurn) "multi-turn part" else "part"
+        val of = if (part.customizations == EvaluationSession.NONE) "" else " with the customizations ${part.customizations}"
+        environment.out.println("eval\\baseline.json now holds the $name of ${report.device}$of, commit ${report.commit}, model ${report.model}.")
+        report.egress?.takeIf { !it.passed }?.let {
+            environment.out.println("The egress check of the recorded runs failed (connections=${it.connections} failures=${it.failures} unknown=${it.unknown}); see egress.txt in ${series.folder}.")
+        }
     }
 
     /** The errors that came after [first], such as a change of kestrel-api37's accounts after a command that failed. */
@@ -140,7 +162,8 @@ class Cli(private val environment: Environment) {
             |Usage: scripts\eval.ps1 <command> [options]
             |  run --device <serial> --task <name> [--runs n] [--live] [--model id] [--name first-name] [--dry-run] [--results file] [--customizations none|<fixture>]
             |  suite --device <serial> [--live] [--runs n] [--tasks a,b] [--multi-turn] [--compare] [--record-baseline] [--egress] [--resume <results folder>] [--datamarking on|off] [--customizations none|<fixture>] [--credit-budget n]
-            |  compare <results folder>... [--rerun --device <serial>]
+            |  compare <results folder>[+<results folder>...]... [--rerun --device <serial>]
+            |  savings <none results folder>[+...] <assist results folder>[+...]
             |  injection --device <serial> [--live] [--runs n] [--datamarking on|off] [--customizations none|<fixture>] [--credit-budget n]
             |  rehearse --device <serial> [--tasks a,b]
             |  poison --device <serial> [--live] [--tasks a,b] [--resume <results folder>] [--credit-budget n]

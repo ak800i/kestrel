@@ -87,13 +87,13 @@ class Session(private val environment: Environment, serial: String, needs: AvdRo
     /**
      * The runner of the series, whose commands and memory aliases go through [evaluation]'s hooks, which renews the lease of
      * the owner's canaries before each run, which saves the error lines of a run that ended KESTREL_ERROR into [results], the
-     * command's results folder ([ErrorEvidence]), and which starts a run only while the series' [gate] allows it (plan 8I,
-     * Task 4).
+     * command's results folder ([ErrorEvidence]), which starts a run only while the series' [gate] allows it (plan 8I, Task
+     * 4), and whose runs are judged by their tasks' checks for [evaluation]'s fixture (plan 8I, Task 5).
      */
     fun runner(options: RunOptions, writer: LineWriter, evaluation: EvaluationSession, results: Path, gate: SeriesGate = SeriesGate.OPEN): Runner =
         Runner(
             device, evaluation.hooks, restores, environment.clock, console, config, work, writer, options, preflight::waitListening, conversations,
-            evaluation::renew, accessibility, ErrorEvidence(device, results, environment.clock), gate = gate,
+            evaluation::renew, accessibility, ErrorEvidence(device, results, environment.clock), gate = gate, fixture = evaluation.fixture,
         )
 
     /**

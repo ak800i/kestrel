@@ -1,5 +1,6 @@
 package dev.kestrel.eval.report
 
+import kotlinx.serialization.Serializable
 import java.util.Locale
 
 /** A task's passes of its runs; its rate is passes ÷ runs. */
@@ -13,8 +14,9 @@ data class Rate(val passes: Int, val runs: Int) {
  * A device's judgement (design D10 of sub-project 6): its [rate] and the [baseline]'s, in percent, over the [shared]
  * tasks; whether it [passed]; the tasks whose rate [fell] below the baseline's, which the re-runs run again; the tasks
  * that fell from 3 of 3 to 1 of 3 or less in their first runs, which were 3 ([collapsed]), which are always reported; and the tasks
- * that ran only in the results or only in the baseline.
+ * that ran only in the results or only in the baseline. Serializable for `compare.json` (plan 8I, M6).
  */
+@Serializable
 data class Judgement(
     val device: String,
     val shared: List<String>,
@@ -33,6 +35,12 @@ data class Judgement(
         if (onlyResults.isNotEmpty()) add("compare=$device onlyResults=${onlyResults.joinToString(",")}")
         if (onlyBaseline.isNotEmpty()) add("compare=$device onlyBaseline=${onlyBaseline.joinToString(",")}")
     }
+
+    /**
+     * The line of a judgement against [fixture]'s own part (plan 8I, change 9), which informs and does not decide, so it
+     * names no result.
+     */
+    fun referenceLine(fixture: String): String = "compare=$device reference=$fixture rate=${percent(rate)} baseline=${percent(baseline)}"
 
     private fun percent(value: Double) = String.format(Locale.ROOT, "%.1f", value)
 }

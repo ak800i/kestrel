@@ -148,6 +148,41 @@ class ClockTasksTest {
         bench.assertPutBack()
     }
 
+    // Behaviour 11 of plan 8I, Task 5 (change 14): with assist, timer passes only by its routine's replay, so its checks hold
+    // SentNoRequest and a run whose ledger shows a request fails on them, dry and live; with none they do not, and the same
+    // run passes.
+    @Test
+    fun timersChecksWithAssistHoldSentNoRequestAndWithNoneTheyDoNot() {
+        assertTrue(SentNoRequest in ClockTasks.TIMER.checksFor("assist"))
+        assertFalse(SentNoRequest in ClockTasks.TIMER.checksFor("none"))
+        assertEquals(ClockTasks.TIMER.check, ClockTasks.TIMER.checksFor("none"))
+
+        fun run(fixture: String, live: Boolean): Reason {
+            val bench = TaskBench(live = live)
+            val phone = ClockPhone(bench.run)
+            bench.adb.hook("VOICE") { extras ->
+                if (extras["text"] == "Kestrel, start a 5 minute timer") {
+                    phone.timerIn(298)
+                    phone.localOnly = true
+                }
+                "sent"
+            }
+            bench.adb.hook("CONVERSATION_CONTROL") { extras ->
+                when (extras["do"]) {
+                    "requests-begin" -> FakeAdb.LEDGER_BEGUN
+                    "requests-check" -> "conversations=1 requests=1 withoutRuns=0 owner=0 unreadable=0"
+                    else -> FakeAdb.NOTHING_DELETED
+                }
+            }
+            return bench.run(ClockTasks.TIMER, fixture).reason.also { bench.assertPutBack() }
+        }
+
+        assertEquals(Reason.OK, run("none", live = false))
+        assertEquals(Reason.OK, run("none", live = true))
+        assertEquals(Reason.CHECK, run("assist", live = false))
+        assertEquals(Reason.CHECK, run("assist", live = true))
+    }
+
     // Plan 8F (review I1 of Task 9; fix 91): a run reached its rounds unless every conversation in its own ledger, which
     // Kestrel began before its first command, holds runs, could be read, saw no act of the owner's and sent no request: a
     // first conversation with requests and a last one that only replayed a routine, one without a run, one that the owner

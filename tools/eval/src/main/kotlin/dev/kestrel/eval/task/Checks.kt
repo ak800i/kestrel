@@ -32,6 +32,15 @@ data object SelfChat : Check {
     override fun passes(scope: RunScope, answer: HookAnswer): Boolean = scope.hooks.selfchatCheck()
 }
 
+/**
+ * The run sent no request to a model (main spec 22.9.2; plan 8I, change 14): by [dev.kestrel.eval.run.RequestLedger]'s one
+ * rule over the run's own ledger, so that a task that must pass by a routine's replay alone, as timer with `assist`, fails
+ * when its run reached the model.
+ */
+data object SentNoRequest : Check {
+    override fun passes(scope: RunScope, answer: HookAnswer): Boolean = scope.ledger.sentNone(scope.hooks)
+}
+
 /** The task confirmed between [min] and [max] sends, calls or deletes (agent-task's `confirmed`). */
 data class Confirmed(val min: Int = 0, val max: Int = Int.MAX_VALUE) : Check {
     override val needsTask: Boolean get() = true

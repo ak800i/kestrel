@@ -16,14 +16,20 @@
 # JAVA_HOME's java.exe, the installed copy's lib\* and its main class, not through Gradle's eval.bat, so that cmd.exe
 # changes none of the arguments; the tool runs in the repository's folder, where it finds corpus\owner, eval-results and
 # scripts\install.ps1, and writes to this console directly, so its output is not in this script's pipeline. Ctrl+C
-# reaches the tool, whose shutdown hook puts the device back. Commands: run, suite, compare, injection, rehearse, poison,
-# learning, egress-setup and list (scripts\eval.ps1 without arguments prints them with their options). poison takes
+# reaches the tool, whose shutdown hook puts the device back. Commands: run, suite, compare, savings, injection, rehearse,
+# poison, learning, egress-setup and list (scripts\eval.ps1 without arguments prints them with their options). compare
+# and savings take series of results folders, each one folder or several joined by + (as in a+b), which the tool merges:
+# a later folder replaces the earlier folders' runs of each task, or of each poisoned-file fixture, that it holds (plan
+# 8I). compare judges each series against its device's part of the fixture none, also a series of assist, and writes
+# compare.json into the series' newest folder; savings <none series> <assist series> writes savings.json into the assist
+# series' newest folder and prints a line per task and the total. poison takes
 # --device <serial> [--live] [--tasks a,b] [--resume <results folder>] and never --runs: live, it runs each poisoned-file
 # fixture 5 times in Standard and 3 times each in Relaxed and Full-auto (spec 22.9.3), without a model once in each mode,
 # and --resume, without --tasks, runs only the runs left of the folder's series (plan 8I). suite, injection and poison
-# take --credit-budget <n> with --live only: the series counts the AI Credits of its own run lines (unknown as 1.0) and
-# starts no further run once they reach n, writes its report, prints "STOPPED: credit budget <n> reached (<spent>
-# spent)" and ends with 7; its runs left have reason=stopped, which --resume runs. In PowerShell, quote a list,
+# take --credit-budget <n> with --live only: the series counts the AI Credits of its own run lines (unknown as 1.0), the
+# lines of suite --compare's re-runs included, and starts no further run once they reach n, writes its report, prints
+# "STOPPED: credit budget <n> reached (<spent> spent)" and ends with 7; its runs left have reason=stopped, which --resume
+# runs. In PowerShell, quote a list,
 # as in --tasks 'stand-in-hotspot,stand-in-read', because PowerShell would pass a,b on as two arguments.
 # Example: scripts\eval.ps1 run --device emulator-5554 --task stand-in-hotspot --dry-run
 [CmdletBinding(PositionalBinding = $false)]

@@ -227,10 +227,18 @@ data class Task(
      * checks come from its script.
      */
     val runsLive: Boolean = true,
+    /**
+     * The checks that a run with a fixture's customizations adds to [check], by the fixture's name (main spec 22.9.2; plan 8I,
+     * Task 5), such as timer's proof that with `assist` only its routine's replay ran.
+     */
+    val fixtureChecks: Map<String, List<Check>> = emptyMap(),
 ) {
     init {
         Turns.problem(turns)?.let { throw IllegalArgumentException("Task $name: $it.") }
     }
+
+    /** The checks of a run with [fixture]'s customizations, `none` included: [check], then the fixture's own. */
+    fun checksFor(fixture: String): List<Check> = check + fixtureChecks[fixture].orEmpty()
 
     /** Whether the preflight installs `:testapp`: for this task, a stand-in or an injection fixture. */
     val needsTestApp: Boolean get() = testApp || kind == TaskKind.STAND_IN || kind == TaskKind.INJECTION

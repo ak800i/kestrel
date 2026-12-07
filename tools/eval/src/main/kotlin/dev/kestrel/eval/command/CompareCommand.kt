@@ -2,101 +2,152 @@ package dev.kestrel.eval.command
 
 import dev.kestrel.eval.device.Refusal
 import dev.kestrel.eval.report.Baseline
-import dev.kestrel.eval.report.BaselinePart
+import dev.kestrel.eval.report.CompareRecord
 import dev.kestrel.eval.report.Comparison
+import dev.kestrel.eval.report.Judgement
+import dev.kestrel.eval.report.Merged
 import dev.kestrel.eval.report.Rate
 import dev.kestrel.eval.report.Report
+import dev.kestrel.eval.report.SeriesFiles
+import dev.kestrel.eval.report.SeriesRuns
+import dev.kestrel.eval.run.CreditBudget
 import dev.kestrel.eval.run.Datamarking
+import dev.kestrel.eval.run.EvaluationSession
 import dev.kestrel.eval.task.Catalogue
 import java.util.Locale
 
 /**
- * `compare <results folder>… [--rerun --device <serial>]` (design D2 and D10 of sub-project 6): each folder's live
- * `report.json` judged against its device's part of `eval\baseline.json`, one `compare=<device> …` line per finding, and
- * with folders of both devices the total of both. Only suites of D10's 3 runs per task are judged; a known gap may run
- * fewer. With `--rerun`, a device that fails prints its first judgement, runs the tasks whose rate fell 3 more times
- * live ([rerun], a new folder beside the first), and is judged again on the 6 runs; re-runs on another device than the
- * folder's, or of another model than the device's part, are refused. Results of another model than the device's part
- * are refused, with the way to record a new part. A report whose egress check failed or was not judged, the first or the
- * re-runs', fails its device too, and so does one without an egress result, because every live series captures, so
- * such a report comes from a series that was never captured. The re-runs of a series that `--datamarking` ran run with
- * the same switch, and a line names the series' datamarking and the part's (plan 6C). A series is judged only against a
- * part of the same fixture (`--customizations`; plan 8C), and its re-runs run with its fixture. Returns 0 when every
- * device passed, else 1.
+ * `compare <series>… [--rerun --device <serial>]` (design D2 and D10 of sub-project 6; plan 8I, changes 9 and 13): each
+ * series, one results folder or several joined by `+`, is merged by [SeriesRuns.merge] and its live runs are judged against
+ * its device's part of `eval\baseline.json` of the fixture `none`, the baselines of sub-projects 6 and 7, by 22.9.2's rule
+ * also for a series of another fixture, whose line says `fixture=<f> against=none`; one `compare=<label> …` line per
+ * finding, and with several series the total of all. Only suites of D10's 3 runs per task are judged; a known gap may run
+ * fewer. With `--rerun`, a series that fails prints its first judgement, runs the tasks whose rate fell 3 more times live
+ * ([rerun], a new folder beside the first, with the series' credit [budget]; m1), and is judged again on the 6 runs;
+ * re-runs on another device than the series', or of another model than the device's part or another fixture than the
+ * series', are refused. Results of another model than the device's part are refused, with the way to record a new part. A
+ * series whose egress check failed or was not judged, the first runs' or the re-runs', fails too, and so does one without
+ * an egress result, because every live series captures, so such a series was never captured. The re-runs of a series that
+ * `--datamarking` ran run with the same switch, and a line names the series' datamarking and the part's (plan 6C). Where
+ * the baseline holds the fixture's own part, a `reference=` line judges the series against it too, which informs and does
+ * not decide. Each series' judgement is written as `compare.json` ([CompareRecord]) into its newest folder. Returns 0 when
+ * every series passed, else 1.
  */
 class CompareCommand(
     private val environment: Environment,
     private val command: Command.Compare,
-    /** The re-runs for the tests: the device's serial, the tasks, and the folder's first report, whose switches they keep. */
-    private val rerun: ((String, List<String>, Report) -> Report)? = null,
+    /** The credit budget of the series that `suite --compare` judges (plan 8I, Task 5; m1), which its live re-runs spend; null for none. */
+    private val budget: CreditBudget? = null,
+    /** The re-runs for the tests: the device's serial, the tasks, and the series' first report, whose switches they keep. */
+    private val rerun: ((String, List<String>, Report) -> SeriesFiles)? = null,
 ) {
     fun execute(): Int {
         val baseline = Baseline.read(environment.root.resolve("eval").resolve("baseline.json"))
-        val reports = command.folders.map { Report.read(environment.root.resolve(it).resolve("report.json")) }
+        val series = command.series.map { folders -> SeriesRuns.merge(folders.map { SeriesFiles.read(environment.root.resolve(it)) }) }
         var failed = false
-        for (report in reports) {
-            if (!report.live) throw Refusal("compare judges live results only, and ${report.device}'s were not live.")
-            // The main spec's 16.5: a folder of the multi-turn tasks is judged against its device's multi-turn part only.
-            val parts = if (report.multiTurn) baseline.multiTurn else baseline.devices
-            val part = parts[report.device] ?: throw Refusal("eval\\baseline.json has no ${partName(report)} for ${report.device}; record one with ${record(report)}.")
-            val label = if (report.multiTurn) "${report.device}-multi-turn" else report.device
-            refuseOtherModel(report, part.model)
-            refuseOtherFixture(report, part)
-            // Plan 6C: a series with datamarking is judged against a part without it, and this line says so.
-            if (report.datamarking != null || part.datamarking != null) {
-                // A part from before plan 6C ran a Kestrel that had no datamarking.
-                val recorded = Datamarking.word(part.datamarking == true)
-                environment.out.println("compare=$label datamarking=${Datamarking.choiceWord(report.datamarking)} baselineDatamarking=$recorded")
-            }
-            val other = report.tasks.firstOrNull { it.task !in GAPS && it.runs + it.skipped.values.sum() != Comparison.RUNS }
-            if (other != null) {
-                throw Refusal(
-                    "compare judges suites of design D10's ${Comparison.RUNS} runs per task, and ${report.device}'s results ran ${other.task} " +
-                        "${other.runs + other.skipped.values.sum()} times.",
-                )
-            }
-            val first = report.tasks.associate { it.task to Rate(it.passes, it.runs) }
-            if (egressFailed(report)) failed = true
-            var judgement = Comparison.judge(label, first, part, GAPS)
-            val device = command.device
-            if (!judgement.passed && command.rerun && device != null && judgement.fell.isNotEmpty()) {
-                // Shown before the re-runs, so that a refusal or Ctrl+C during them still leaves the first judgement.
-                judgement.lines().forEach { environment.out.println(it) }
-                environment.out.println("compare=$label rerun=${judgement.fell.joinToString(",")} runs=${Comparison.RUNS}")
-                val again = rerun?.invoke(device, judgement.fell, report) ?: liveRerun(device, judgement.fell, report)
-                if (again.device != report.device) throw refusedDevice(again.device, report.device)
-                refuseOtherModel(again, part.model)
-                refuseOtherFixture(again, part)
-                if (egressFailed(again)) failed = true
-                val more = again.tasks.associate { it.task to Rate(it.passes, it.runs) }
-                judgement = Comparison.judge(label, first.mapValues { (task, rate) -> more[task]?.let { rate + it } ?: rate }, part, GAPS, first)
-            }
-            judgement.lines().forEach { environment.out.println(it) }
-            if (!judgement.passed) failed = true
-        }
-        if (reports.size > 1) {
+        for (merged in series) if (!judge(merged, baseline)) failed = true
+        if (series.size > 1) {
+            val reports = series.map { it.report }
             val credits = String.format(Locale.ROOT, "%.2f", reports.sumOf { it.totals.credits })
             environment.out.println("compare=total passes=${reports.sumOf { it.totals.passes }} runs=${reports.sumOf { it.totals.runs }} credits=$credits")
         }
         return if (failed) 1 else 0
     }
 
+    /** Judges one [merged] series against [baseline], writes its `compare.json`, and returns whether it passed. */
+    private fun judge(merged: Merged, baseline: Baseline): Boolean {
+        val report = merged.report
+        if (!report.live) throw Refusal("compare judges live results only, and ${report.device}'s were not live.")
+        val label = if (report.multiTurn) "${report.device}-multi-turn" else report.device
+        val fixture = report.customizations
+        // The main spec's 16.5 and 22.9.2: a series is judged against its device's part of none, the multi-turn tasks against
+        // its multi-turn part.
+        val part = baseline.part(report.device, report.multiTurn, EvaluationSession.NONE)
+            ?: throw Refusal("eval\\baseline.json has no ${partName(report)} for ${report.device}; record one with ${record(report)}.")
+        refuseOtherModel(report, part.model)
+        for (gone in merged.superseded) {
+            environment.out.println("compare=$label superseded=${gone.folder} by=${gone.by} tasks=${gone.tasks.joinToString(",")} runs=${gone.runs}")
+        }
+        if (fixture != EvaluationSession.NONE) environment.out.println("compare=$label fixture=$fixture against=${EvaluationSession.NONE}")
+        // Plan 6C: a series with datamarking is judged against a part without it, and this line says so.
+        if (report.datamarking != null || part.datamarking != null) {
+            // A part from before plan 6C ran a Kestrel that had no datamarking.
+            val recorded = Datamarking.word(part.datamarking == true)
+            environment.out.println("compare=$label datamarking=${Datamarking.choiceWord(report.datamarking)} baselineDatamarking=$recorded")
+        }
+        val other = report.tasks.firstOrNull { it.task !in GAPS && it.runs + it.skipped.values.sum() != Comparison.RUNS }
+        if (other != null) {
+            throw Refusal(
+                "compare judges suites of design D10's ${Comparison.RUNS} runs per task, and ${report.device}'s results ran ${other.task} " +
+                    "${other.runs + other.skipped.values.sum()} times.",
+            )
+        }
+        val rates = report.tasks.associate { it.task to Rate(it.passes, it.runs) }
+        var passed = !egressFailed(report)
+        val first = Comparison.judge(label, rates, part, GAPS)
+        var final = first
+        var finalRates = rates
+        var again: SeriesFiles? = null
+        val device = command.device
+        if (!first.passed && command.rerun && device != null && first.fell.isNotEmpty()) {
+            // Shown before the re-runs, so that a refusal, a spent budget or Ctrl+C during them still leaves the first judgement.
+            first.lines().forEach { environment.out.println(it) }
+            environment.out.println("compare=$label rerun=${first.fell.joinToString(",")} runs=${Comparison.RUNS}")
+            val reruns = rerun?.invoke(device, first.fell, report) ?: liveRerun(device, first.fell, report)
+            again = reruns
+            val more = reruns.report
+            if (more.device != report.device) throw refusedDevice(more.device, report.device)
+            refuseOtherModel(more, part.model)
+            if (more.customizations != fixture) {
+                throw Refusal("${report.device}'s re-runs ran with the customizations ${more.customizations}, and its series with $fixture; re-run with the series' own.")
+            }
+            if (egressFailed(more)) passed = false
+            val added = more.tasks.associate { it.task to Rate(it.passes, it.runs) }
+            finalRates = rates.mapValues { (task, rate) -> added[task]?.let { rate + it } ?: rate }
+            final = Comparison.judge(label, finalRates, part, GAPS, rates)
+        }
+        final.lines().forEach { environment.out.println(it) }
+        val reference = reference(baseline, report, label, finalRates, rates)
+        val egress = SeriesRuns.egress(listOf(report.egress) + listOfNotNull(again).map { it.report.egress })
+        CompareRecord(
+            folders = merged.folders.map { it.name } + listOfNotNull(again?.name), label = label, against = EvaluationSession.NONE, first = first, final = final,
+            rerunFolder = again?.name, egress = egress, reference = reference,
+        ).write(merged.newest.folder)
+        return passed && final.passed
+    }
+
+    /**
+     * The series' judgement against its fixture's own part (plan 8I, change 9), when the baseline holds one of the same
+     * model, printed as a line that informs and does not decide; null for the fixture `none` and without such a part.
+     */
+    private fun reference(baseline: Baseline, report: Report, label: String, rates: Map<String, Rate>, first: Map<String, Rate>): Judgement? {
+        val fixture = report.customizations
+        if (fixture == EvaluationSession.NONE) return null
+        val part = baseline.part(report.device, report.multiTurn, fixture) ?: return null
+        if (part.model != report.model) {
+            environment.out.println("compare=$label reference=$fixture model=${part.model}")
+            return null
+        }
+        return Comparison.judge(label, rates, part, GAPS, first).also { environment.out.println(it.referenceLine(fixture)) }
+    }
+
     /**
      * The re-runs: [tasks] 3 more times live on [serial], into a new results folder, of the suite's or of the multi-turn
-     * tasks, with the [first] runs' datamarking and fixture. A device of another kind than the first runs' is refused
-     * before any run.
+     * tasks, with the [first] runs' datamarking and fixture, spending the series' credit [budget]. A device of another kind
+     * than the first runs' is refused before any run.
      */
-    private fun liveRerun(serial: String, tasks: List<String>, first: Report): Report {
+    private fun liveRerun(serial: String, tasks: List<String>, first: Report): SeriesFiles {
         val folder = first.device
         val multiTurn = first.multiTurn
         val series = SeriesCommand(
             environment, SeriesCommand.SUITE, live = true, runs = 3, multiTurn = multiTurn, datamarking = first.datamarking, customizations = first.customizations,
+            budget = budget,
         ) { kind ->
             if (kind.folder != folder) throw refusedDevice(kind.folder, folder)
             (if (multiTurn) Catalogue.multiTurn(kind, live = true) else Catalogue.suite(kind, live = true)).filter { it.name in tasks }
         }
         series.execute(serial) {}
-        return series.report ?: throw IllegalStateException("The re-runs wrote no report.")
+        return SeriesFiles.read(series.folder ?: throw IllegalStateException("The re-runs wrote no report."))
     }
 
     private fun refusedDevice(device: String, folder: String) =
@@ -121,16 +172,6 @@ class CompareCommand(
     private fun refuseOtherModel(report: Report, model: String) {
         if (report.model != model) {
             throw Refusal("${report.device}'s results used the model ${report.model}, and its baseline ${partName(report)} $model; record a new one with ${record(report)}.")
-        }
-    }
-
-    /** Results, the first or the re-runs', of another fixture than the device's part, whose rates do not compare (plan 8C). */
-    private fun refuseOtherFixture(report: Report, part: BaselinePart) {
-        if (report.customizations != part.customizations) {
-            throw Refusal(
-                "${report.device}'s results ran with the customizations ${report.customizations}, and its baseline ${partName(report)} with ${part.customizations}; " +
-                    "compare only runs of the same fixture.",
-            )
         }
     }
 

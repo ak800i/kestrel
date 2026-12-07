@@ -56,12 +56,6 @@ internal class RunState(private val putBack: PutBack, val commands: MutableList<
     /** Whether a restart or a step between turns failed, which fails the run with `reason=setup`. */
     var stepFailed = false
 
-    /**
-     * Whether Kestrel began the run's ledger before its first command (`requests-begin`, plan 8F's fix 91); without it, the
-     * run counts as having sent requests.
-     */
-    var ledger = false
-
     // agent-task's answer with the run's marker, read once after the end for the newest command, for the detail line.
     @Volatile
     var markers: HookAnswer? = null

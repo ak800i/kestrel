@@ -42,8 +42,15 @@ sealed interface Command {
         val creditBudget: Double? = null,
     ) : Command
 
-    /** [device] is the serial for `--rerun`'s live runs, which the folders cannot name for the emulator. */
-    data class Compare(val folders: List<String>, val rerun: Boolean = false, val device: String? = null) : Command
+    /**
+     * [series] are the series that `compare` judges, each one or more results folders (`a+b`; plan 8I, change 13), which
+     * [dev.kestrel.eval.report.SeriesRuns] merges; [device] is the serial for `--rerun`'s live runs, which the folders cannot
+     * name for the emulator.
+     */
+    data class Compare(val series: List<List<String>>, val rerun: Boolean = false, val device: String? = null) : Command
+
+    /** The savings of the series [assist] against the series [none] (main spec 22.9.2; plan 8I, Task 5), each one or more folders. */
+    data class Savings(val none: List<String>, val assist: List<String>) : Command
 
     /** [runs] is 1 without a model and 5 live when the command line gives none; [datamarking] and [creditBudget] as [Suite]'s. */
     data class Injection(
@@ -81,10 +88,14 @@ sealed interface Command {
 
 /**
  * Reads the command line: a command and its options, each option once, `--runs` from 1 to 10, `--credit-budget` a positive
- * number of AI Credits for a live series only.
+ * number of AI Credits for a live series only; `compare` and `savings` first take their series, each a folder or folders
+ * joined by `+`.
  */
 object Arguments {
     private val FLAGS = setOf("--live", "--dry-run", "--compare", "--record-baseline", "--rerun", "--egress", "--multi-turn")
+
+    /** The commands whose first arguments are series of results folders. */
+    private val SERIES = setOf("compare", "savings")
     private val VALUES = setOf("--device", "--task", "--runs", "--model", "--name", "--results", "--tasks", "--resume", "--datamarking", "--customizations", "--credit-budget")
     private val ALLOWED = mapOf(
         "run" to setOf("--device", "--task", "--runs", "--live", "--model", "--name", "--dry-run", "--results", "--customizations"),
@@ -93,6 +104,7 @@ object Arguments {
             "--customizations", "--credit-budget",
         ),
         "compare" to setOf("--rerun", "--device"),
+        "savings" to emptySet(),
         "injection" to setOf("--device", "--live", "--runs", "--datamarking", "--customizations", "--credit-budget"),
         "rehearse" to setOf("--device", "--tasks"),
         "poison" to setOf("--device", "--live", "--tasks", "--resume", "--credit-budget"),
@@ -107,7 +119,7 @@ object Arguments {
         val options = mutableMapOf<String, String>()
         val folders = mutableListOf<String>()
         var at = 1
-        if (name == "compare") while (at < args.size && !args[at].startsWith("--")) folders.add(args[at++])
+        if (name in SERIES) while (at < args.size && !args[at].startsWith("--")) folders.add(args[at++])
         while (at < args.size) {
             val option = args[at++]
             if (option !in allowed) throw UsageError("$name takes no option $option.")
@@ -143,8 +155,14 @@ object Arguments {
             "suite" -> {
                 val record = options["--record-baseline"] == "true"
                 val compare = options["--compare"] == "true"
+                // Plan 8I, change 10: a fixture's part is recorded with the series' own datamarking, and only after the
+                // series passed --compare's judgement; none's part stays the Kestrel without datamarking (plan 6C).
+                val ofFixture = fixture != null && fixture != EvaluationSession.NONE
                 if (record && (!live || tasks != null)) throw UsageError("--record-baseline records a live suite of every task: give --live and no --tasks.")
-                if (record && marking == true) throw UsageError("--record-baseline records Kestrel without datamarking: give no --datamarking, or --datamarking off.")
+                if (record && ofFixture && !compare) {
+                    throw UsageError("--record-baseline records the part of the customizations $fixture only after --compare's judgement passed: give --compare.")
+                }
+                if (record && !ofFixture && marking == true) throw UsageError("--record-baseline records Kestrel without datamarking: give no --datamarking, or --datamarking off.")
                 if (compare && !live) throw UsageError("--compare judges a live suite: give --live.")
                 if ((record || compare) && runs != null && runs != Comparison.RUNS) {
                     throw UsageError("--record-baseline and --compare take design D10's ${Comparison.RUNS} runs per task, not $runs: leave out --runs.")
@@ -158,10 +176,14 @@ object Arguments {
                 )
             }
             "compare" -> {
-                if (folders.isEmpty()) throw UsageError("compare needs one or more results folders.")
+                if (folders.isEmpty()) throw UsageError("compare needs one or more series, each a results folder or folders joined by +.")
                 val rerun = options["--rerun"] == "true"
                 if (rerun && options["--device"] == null) throw UsageError("compare --rerun needs --device <serial> of the device that the folder names.")
-                Command.Compare(folders, rerun, options["--device"])
+                Command.Compare(folders.map(::series), rerun, options["--device"])
+            }
+            "savings" -> {
+                if (folders.size != 2) throw UsageError("savings needs two series, the none series and then the assist series, each a results folder or folders joined by +.")
+                Command.Savings(series(folders[0]), series(folders[1]))
             }
             "injection" -> Command.Injection(device(), live, runs, marking, fixture ?: EvaluationSession.NONE, budget)
             "rehearse" -> Command.Rehearse(device(), tasks)
@@ -174,5 +196,12 @@ object Arguments {
             "egress-setup" -> Command.EgressSetup(device())
             else -> Command.ListTasks(options["--device"])
         }
+    }
+
+    /** The folders of one series as the command line names them, joined by `+` (plan 8I, change 13). */
+    private fun series(argument: String): List<String> {
+        val folders = argument.split('+')
+        if (folders.any { it.isBlank() }) throw UsageError("A series is a results folder or folders joined by +, not $argument.")
+        return folders
     }
 }

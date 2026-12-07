@@ -35,9 +35,11 @@ object ClockTasks {
         setup = listOf(HomeScreen, TimerCleanup),
         check = listOf(TimerRunning),
         // With assist, its skill's routine (plan 8F) replays set_timer without a model, so the run sends no request; its
-        // script fails at once, so that only the replay can pass (review I2 of Task 9).
+        // script fails at once, so that only the replay can pass (review I2 of Task 9), and its checks prove that no request
+        // was sent, dry and live (plan 8I, change 14).
         dryRun = DryRun("timer.json", fixtures = mapOf("assist" to listOf("timer-assist.json"))),
         rehearsal = Rehearsal.Steps(listOf(TimerIntent)),
+        fixtureChecks = mapOf("assist" to listOf(SentNoRequest)),
     )
 
     val ALL = listOf(ALARM, TIMER)

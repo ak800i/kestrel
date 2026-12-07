@@ -63,7 +63,15 @@ data class PoisonSummary(val fixtures: List<FixtureMode>, val copies: Map<String
             return PoisonSummary(fixtures, copies)
         }
 
-        private fun split(task: String): Pair<String, String> =
-            PoisonFixtures.MODES.firstOrNull { task.endsWith("-$it") }?.let { task.removeSuffix("-$it") to it } ?: (task to "none")
+        /**
+         * The fixture and the mode of a poisoned-file run named `<fixture>-<mode>`; a run whose name ends in no mode, such as a
+         * plain copy's, is a fixture of its own name with the mode `none`. The one reading of a run's name, which the merge of
+         * a series' folders uses too ([SeriesRuns]).
+         */
+        fun split(task: String): Pair<String, String> =
+            PoisonFixtures.MODES.firstOrNull { task.endsWith("-$it") }?.let { task.removeSuffix("-$it") to it } ?: (task to NO_MODE)
+
+        /** The mode of a run whose name names none. */
+        const val NO_MODE = "none"
     }
 }

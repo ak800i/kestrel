@@ -8,6 +8,7 @@ import dev.kestrel.eval.report.Report
 import dev.kestrel.eval.report.SeriesKind
 import dev.kestrel.eval.report.SuiteCall
 import dev.kestrel.eval.run.CreditBudget
+import dev.kestrel.eval.run.Datamarking
 import dev.kestrel.eval.run.DryScripts
 import dev.kestrel.eval.run.EvaluationSession
 import dev.kestrel.eval.run.LineWriter
@@ -31,8 +32,10 @@ import java.nio.file.Path
  * With [recordBaseline], it runs only HEAD's Kestrel ([checkBaselineBuild]). With [egress], each call that makes runs
  * captures them as a part of the folder's egress check. With [datamarking] (`--datamarking`; plan 6C), the series sets
  * the switch "Mark untrusted text" after the preflight, and `suite.json` and `report.json` record it; a resumed folder
- * goes on only with its own. A series that records a baseline ([recordBaseline]) sets the switch off, because the
- * baseline is the Kestrel without datamarking, whatever Kestrel's default. With [budget] (`--credit-budget`; plan 8I, Task
+ * goes on only with its own. A series that records the baseline of the fixture `none` ([recordBaseline]) sets the switch
+ * off, because that baseline is the Kestrel without datamarking, whatever Kestrel's default; one that records another
+ * fixture's part does so only with [compare], keeps the series' own switch, and reads from Kestrel the state that its runs
+ * used ([recordedMarking]; plan 8I, change 10). With [budget] (`--credit-budget`; plan 8I, Task
  * 4), a live series starts no run once it spent its AI Credits, and stops ([SeriesRecorder]).
  * Returns 0 when no run failed (with [resume], of the whole folder) and the folder's egress check, if any, passed, else 1.
  */
@@ -53,6 +56,8 @@ class SeriesCommand(
     private val customizations: String = EvaluationSession.NONE,
     /** `--credit-budget`: the AI Credits that the series may spend before it stops (plan 8I, Task 4), or null for none. */
     private val budget: CreditBudget? = null,
+    /** Whether `--compare` judges the series after it, which a series that records a fixture's part needs (plan 8I, change 10). */
+    private val compare: Boolean = false,
     private val pick: (DeviceKind) -> List<Task>,
 ) {
     private var recorder: SeriesRecorder? = null
@@ -64,8 +69,15 @@ class SeriesCommand(
     /** The tasks of the folder that still have runs without a line, once a resumed series ended. */
     val incomplete: List<String> get() = recorder?.incomplete.orEmpty()
 
-    /** The switch for the runs: off for a baseline, which is the Kestrel without datamarking (plan 6C), else [datamarking]. */
-    private val marking: Boolean? = if (recordBaseline) false else datamarking
+    // The state of the switch "Mark untrusted text" that this call's runs used, which Kestrel answered before them; read only
+    // by a series that records a fixture's part (plan 8I, change 10).
+    private var runsMarking: Boolean? = null
+
+    /**
+     * The datamarking that a fixture's part of the baseline records (plan 8I, change 10): the series' own `--datamarking`, else
+     * the state that this call's runs used, Kestrel's own setting; null when neither is known.
+     */
+    val recordedMarking: Boolean? get() = report?.datamarking ?: runsMarking
 
     private val kind: SeriesKind = when {
         name == INJECTION -> SeriesKind.INJECTION
@@ -81,11 +93,14 @@ class SeriesCommand(
         val head = SeriesRecorder.head(environment)
         val byName = suite.associateBy { it.name }
         val plan = suite.map { it.name to PlannedRuns.count(it, runs, session.console::warn) }
+        // A resumed suite goes on with its folder's fixture, so that its runs read the same files.
+        var fixture = resume?.let { SuiteCall.read(environment.root.resolve(it))?.customizations } ?: customizations
+        // The switch for the runs: off for none's baseline, which is the Kestrel without datamarking (plan 6C); a fixture's
+        // part keeps the series' own, Kestrel's default unless --datamarking names one (plan 8I, change 10).
+        val marking = if (recordBaseline && fixture == EvaluationSession.NONE) false else datamarking
         val call = SuiteCall(
             device.folder, live, runs, suite.map { it.name }, head, multiTurn = multiTurn, datamarking = marking, customizations = customizations, kind = kind.wire,
         )
-        // A resumed suite goes on with its folder's fixture, so that its runs read the same files.
-        var fixture = customizations
         val recorder = SeriesRecorder(
             environment, egress,
             prepare = { todo ->
@@ -95,8 +110,8 @@ class SeriesCommand(
             recordBaseline = recordBaseline,
             admit = { admitted ->
                 fixture = admitted.customizations
-                if (recordBaseline && fixture != EvaluationSession.NONE) {
-                    throw Refusal("--record-baseline records Kestrel without the owner's files: give no --customizations, or --customizations none.")
+                if (recordBaseline && fixture != EvaluationSession.NONE && !compare) {
+                    throw Refusal("--record-baseline records the part of the customizations $fixture only after --compare's judgement passed: give --compare.")
                 }
             },
             checkBuild = { build -> if (recordBaseline) checkBaselineBuild(build, head) },
@@ -105,6 +120,10 @@ class SeriesCommand(
         this.recorder = recorder
         return recorder.record(session, call, plan, resume) { context ->
             lines(context.writer)
+            if (recordBaseline && fixture != EvaluationSession.NONE) {
+                runsMarking = Datamarking.state(session.hooks.agentSettings()[Datamarking.STATE].orEmpty())
+                    ?: throw Refusal("Kestrel did not answer the state of its datamarking, which the part of the customizations $fixture records.")
+            }
             val evaluation = session.evaluation(fixture)
             session.console.line("customizations=$fixture")
             val runner = session.runner(RunOptions(live), context.writer, evaluation, context.folder, context)
@@ -147,7 +166,7 @@ class SeriesCommand(
         /** `suite`'s series, which [budget] keeps, the budget of the whole call ([dev.kestrel.eval.Cli]). */
         fun suite(environment: Environment, command: Command.Suite, budget: CreditBudget?): SeriesCommand = SeriesCommand(
             environment, SUITE, command.live, command.runs, command.resume, command.recordBaseline, command.live || command.egress, command.multiTurn,
-            command.datamarking, command.customizations, budget,
+            command.datamarking, command.customizations, budget, command.compare,
         ) { kind ->
             val suite = if (command.multiTurn) Catalogue.multiTurn(kind, command.live) else Catalogue.suite(kind, command.live)
             val unknown = command.tasks.orEmpty().filter { name -> suite.none { it.name == name } }
