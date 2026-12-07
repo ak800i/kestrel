@@ -36,21 +36,44 @@ BeforeAll {
         $false
     }
 
+    # The names that the Kotlin source $Text gives the app's real graph, its settings store and its provider graph: each
+    # val or var that the file takes from (... as KestrelApplication).graph, and then, until no new name comes, each one
+    # that it takes from <such a name>.settings or <such a name>.providers.
+    function Find-RealGraphNames([string]$Text) {
+        $names = @([regex]::Matches($Text, '(?m)^\s*(?:private\s+|internal\s+)?va[lr]\s+(\w+)[^=\n]*=\s*\([^\n]*KestrelApplication\)\.graph\b') |
+                ForEach-Object { $_.Groups[1].Value })
+        $names = @(Add-RealGraphAliases -Text $Text -Names $names)
+        $names
+    }
+
+    # $Names with the names that $Text takes from <one of $Names>.settings or .providers, repeated until none is new.
+    function Add-RealGraphAliases([string]$Text, [string[]]$Names) {
+        do {
+            $count = $Names.Count
+            if ($count -eq 0) { break }
+            $alias = '(?m)^\s*(?:private\s+|internal\s+)?va[lr]\s+(\w+)(?:\s*:\s*[\w.<>?]+)?\s*(?:get\(\)\s*)?=\s*(?:' + ($Names -join '|') + ')\.(?:settings|providers)\s*$'
+            $Names = @(@($Names) + @([regex]::Matches($Text, $alias) | ForEach-Object { $_.Groups[1].Value }) | Select-Object -Unique)
+        } while ($Names.Count -gt $count)
+        $Names
+    }
+
+    # The calls of the app's provider graph that start a sign-in or store a profile or its credential.
+    $ProfileCalls = 'startSignIn|save|signInAgain|replaceCredential'
+
     # The writes of the owner's kind of data in the Kotlin source $Lines that no OwnerOnly covers, each as
     # '<line>: <what>'. A write is:
-    #   - SettingKeys.PROVIDERS set through the app's real graph (a name that the file takes from
-    #     (... as KestrelApplication).graph) in a function that names a Copilot profile (CatalogLoader.COPILOT or
-    #     "github-copilot");
-    #   - startSignIn on the app's real graph, except a sign-in with the tenant "not a tenant", which fails at once,
-    #     without a request (CustomTabSignInTest);
+    #   - SettingKeys.PROVIDERS set through the app's real settings store (Find-RealGraphNames), in a file that names a
+    #     Copilot profile anywhere (CatalogLoader.COPILOT or "github-copilot");
+    #   - a call of $ProfileCalls on the app's real provider graph, except a sign-in with the tenant "not a tenant", which
+    #     fails at once, without a request (CustomTabSignInTest);
     #   - AccountManager's addAccount or addAccountExplicitly.
     # It is covered when the function around it (the nearest fun above it that is indented less) or the file's class
     # carries @OwnerOnly.
     function Find-UncoveredOwnerWrites([string[]]$Lines) {
         $text = $Lines -join "`n"
-        $real = @([regex]::Matches($text, '(?m)^\s*(?:private\s+|internal\s+)?va[lr]\s+(\w+)[^=\n]*=\s*\([^\n]*KestrelApplication\)\.graph\b') |
-                ForEach-Object { $_.Groups[1].Value })
+        $real = @(Find-RealGraphNames -Text $text)
         $receiver = if ($real.Count) { "(?:\b(?:$($real -join '|'))|KestrelApplication\)\.graph)" } else { 'KestrelApplication\)\.graph' }
+        $namesCopilot = $text -cmatch 'CatalogLoader\.COPILOT|"github-copilot"'
         $classLine = -1
         for ($index = 0; $index -lt $Lines.Count; $index++) {
             if ($Lines[$index] -cmatch '^(?:\w+\s+)*class\s+\w+') { $classLine = $index; break }
@@ -59,28 +82,19 @@ BeforeAll {
         for ($index = 0; $index -lt $Lines.Count; $index++) {
             $line = $Lines[$index]
             $what = $null
-            if ($line -cmatch "$receiver(?:\.\w+)*\.settings\.set\(\s*SettingKeys\.PROVIDERS\b") { $what = 'a Copilot profile in SettingKeys.PROVIDERS' }
-            elseif ($line -cmatch "$receiver(?:\.\w+)*\.startSignIn\(" -and $line -cnotmatch 'tenant\s*=\s*"not a tenant"') { $what = 'a sign-in' }
+            if ($namesCopilot -and $line -cmatch "$receiver(?:\.settings)?\.set\(\s*SettingKeys\.PROVIDERS\b") { $what = 'a Copilot profile in SettingKeys.PROVIDERS' }
+            elseif ($line -cmatch "$receiver(?:\.providers)?\.(?:$ProfileCalls)\(" -and $line -cnotmatch 'tenant\s*=\s*"not a tenant"') { $what = 'a sign-in or a stored profile' }
             elseif ($line -cmatch '\.addAccount(?:Explicitly)?\(') { $what = 'an account' }
             if (-not $what -or $classCovered) { continue }
             $function = -1
             for ($above = $index; $above -ge 0; $above--) {
                 if ($Lines[$above] -cmatch '^\s*(?:\w+\s+)*fun\s' -and (Get-Indent $Lines[$above]) -lt [math]::Max(1, (Get-Indent $line))) { $function = $above; break }
             }
-            if ($what -like 'a Copilot profile*') {
-                # The function's body: its lines up to the next one that is not indented more than its declaration.
-                $start = [math]::Max(0, $function)
-                $end = $start + 1
-                while ($end -lt $Lines.Count -and ($Lines[$end].Trim() -eq '' -or (Get-Indent $Lines[$end]) -gt (Get-Indent $Lines[$start]))) { $end++ }
-                $body = $Lines[$start..([math]::Min($end, $Lines.Count - 1))] -join "`n"
-                if ($body -cnotmatch 'CatalogLoader\.COPILOT|"github-copilot"') { continue }
-            }
             if ($function -ge 0 -and (Test-OwnerOnlyAbove -Lines $Lines -At $function)) { continue }
             "$($index + 1): $what"
         }
     }
 }
-
 Describe 'The owner-only device tests' {
     It 'marks OwnerOnly every device test that may write a Copilot profile, a sign-in or an account: <Name>' -ForEach $sources {
         @(Find-UncoveredOwnerWrites -Lines ([IO.File]::ReadAllLines($Path))) | Should -BeNullOrEmpty -Because (
@@ -121,8 +135,48 @@ Describe 'The owner-only device tests' {
             '}'
         )
 
-        @(Find-UncoveredOwnerWrites -Lines $lines) | Should -Be @('7: a Copilot profile in SettingKeys.PROVIDERS', '15: a sign-in', '21: an account')
-        @(Find-UncoveredOwnerWrites -Lines (@('@OwnerOnly') + $lines)) | Should -BeNullOrEmpty
+        # The file names a Copilot profile, so every write of SettingKeys.PROVIDERS in it counts, the proxy's too.
+        @(Find-UncoveredOwnerWrites -Lines $lines) |
+            Should -Be @('7: a Copilot profile in SettingKeys.PROVIDERS', '11: a Copilot profile in SettingKeys.PROVIDERS', '15: a sign-in or a stored profile', '21: an account')
+        @(Find-UncoveredOwnerWrites -Lines @($lines[0], $lines[1], $lines[8], $lines[9], $lines[10], $lines[11], '}')) | Should -BeNullOrEmpty        @(Find-UncoveredOwnerWrites -Lines (@('@OwnerOnly') + $lines)) | Should -BeNullOrEmpty
+    }
+
+    It 'finds the profile writes through the names that a file gives the real graph''s settings and providers, and the Copilot profile named anywhere in the file' {
+        $lines = @(
+            'class AliasTest {'
+            '    private val graph = (context.applicationContext as KestrelApplication).graph'
+            '    private val settings = graph.settings'
+            '    private val providers get() = graph.providers'
+            '    private val copilot = Profile("p", "Copilot", CatalogLoader.COPILOT, "github-copilot")'
+            '    @Test'
+            '    fun writesThroughTheSettingsName() = runBlocking {'
+            '        settings.set(SettingKeys.PROVIDERS, setting(copilot))'
+            '    }'
+            '    @Test'
+            '    fun savesAProfile() = runBlocking {'
+            '        providers.save(draft(), credential, emptyList(), makeDefault = false)'
+            '    }'
+            '    @Test'
+            '    fun signsInAgain() = runBlocking {'
+            '        graph.providers.signInAgain("p")'
+            '    }'
+            '    @Test'
+            '    fun replacesACredential() = runBlocking {'
+            '        graph.providers.replaceCredential("p", credential)'
+            '    }'
+            '    @Test'
+            '    fun savesAConversation() = runBlocking {'
+            '        graph.conversationStore.save(snapshot)'
+            '    }'
+            '}'
+        )
+
+        @(Find-UncoveredOwnerWrites -Lines $lines) | Should -Be @(
+            '8: a Copilot profile in SettingKeys.PROVIDERS'
+            '12: a sign-in or a stored profile'
+            '16: a sign-in or a stored profile'
+            '20: a sign-in or a stored profile'
+        )
     }
 
     It 'names the annotation in connected-test.ps1''s filter as :devicetest declares it' {
