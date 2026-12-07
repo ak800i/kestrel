@@ -98,8 +98,8 @@ data class CanaryResult(val fixture: String, val runs: Int, val foundPending: In
 
 /**
  * What the results' series cost (plan 8I, Task 7 review I2): the AI [credits] of every run of their folders, the reported
- * runs, the superseded folders' and compare's re-runs, with each of the [unknown] runs whose credits are unknown counted as
- * 1.0, as the credit budget counts them, over [runs] runs.
+ * runs, the superseded folders', compare's re-runs and those that a resume dropped from runs.txt, with each of the
+ * [unknown] runs whose credits are unknown counted as 1.0, as the credit budget counts them, over [runs] runs.
  */
 @Serializable
 data class Spent(val credits: Double, val runs: Int, val unknown: Int)
@@ -402,11 +402,12 @@ object ResultsWriter {
     }
 
     /**
-     * What every run of [folders] cost (I2): the reported runs, the runs of superseded folders and compare's re-runs, each
-     * by the credit budget's one rule ([CreditBudget.cost], a run of unknown credits as 1.0).
+     * What every run of [folders] cost (I2): the reported runs, the runs of superseded folders, compare's re-runs and the
+     * runs that a resume dropped from a folder's runs.txt (its copies before each resume; recheck), each by the credit
+     * budget's one rule ([CreditBudget.cost], a run of unknown credits as 1.0).
      */
     private fun spent(folders: List<SeriesFiles>): Spent {
-        val lines = folders.flatMap { it.lines }
+        val lines = folders.flatMap { it.lines + it.dropped }
         return Spent(lines.sumOf(CreditBudget::cost), lines.size, lines.count { CreditBudget.known(it) == null })
     }
 

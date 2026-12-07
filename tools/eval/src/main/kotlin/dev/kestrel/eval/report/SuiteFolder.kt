@@ -229,7 +229,7 @@ class SuiteFolder private constructor(val path: Path, private val text: List<Str
      */
     fun rewrite(kept: List<TaskBlock>, stamp: String) {
         val file = path.resolve(RUNS)
-        Files.copy(file, path.resolve("runs-before-resume-$stamp.txt"), StandardCopyOption.REPLACE_EXISTING)
+        Files.copy(file, path.resolve("$BEFORE_RESUME$stamp.txt"), StandardCopyOption.REPLACE_EXISTING)
         write(file, kept.flatMap { block -> listOf(block.header) + block.runs.map { it.text } })
         val details = path.resolve(DETAILS)
         if (!Files.isRegularFile(details)) return
@@ -239,6 +239,39 @@ class SuiteFolder private constructor(val path: Path, private val text: List<Str
 
     companion object {
         const val RUNS = "runs.txt"
+
+        /** The start of the name of runs.txt's copy that each --resume makes before it rewrites it, `<it><stamp>.txt`. */
+        private const val BEFORE_RESUME = "runs-before-resume-"
+
+        /**
+         * The run lines that a --resume dropped from runs.txt in the folder at [path] (plan 8I, Task 7 recheck): in each
+         * copy `runs-before-resume-<stamp>.txt`, in their order, every run line that the next file, the next copy or runs.txt
+         * itself, does not hold verbatim, as a resume copies the lines that it keeps, so that each line counts once. The
+         * runs that they name were paid for, such as a cut-short task's runs that ran whole again, or a run's stopped line.
+         */
+        fun droppedByResumes(path: Path): List<RunLine> {
+            val copies = Files.list(path).use { files ->
+                files.filter { it.fileName.toString().let { name -> name.startsWith(BEFORE_RESUME) && name.endsWith(".txt") } }.sorted().toList()
+            }
+            // A Path is an Iterable of its names, so runs.txt joins the copies as a list of one.
+            val texts = (copies + listOf(path.resolve(RUNS))).map { file -> Files.readAllLines(file, Charsets.UTF_8).filter { it.isNotBlank() } }
+            return texts.zipWithNext().flatMap { (before, after) -> notKept(before, after) }.mapNotNull(::runLine)
+        }
+
+        /** The lines of [before] that [after] does not hold, each line of [after] standing for one equal line of [before]. */
+        private fun notKept(before: List<String>, after: List<String>): List<String> {
+            val left = after.groupingBy { it }.eachCount().toMutableMap()
+            return before.filter { raw ->
+                val count = left[raw] ?: 0
+                if (count > 0) left[raw] = count - 1
+                count == 0
+            }
+        }
+
+        /** The run line of runs.txt's [raw] line `<time>\ttask\t<line>`, or null for any other line. */
+        private fun runLine(raw: String): RunLine? = raw.split('\t', limit = 3).takeIf { it.size == 3 && it[1] == TASK }?.let { RunLine.parse(it[2]) }
+
+        private const val TASK = "task"
 
         /** The runs' detail lines (plan 6B-basefix), one for each run line of runs.txt, which --resume rewrites with it. */
         const val DETAILS = "details.txt"
@@ -259,7 +292,7 @@ class SuiteFolder private constructor(val path: Path, private val text: List<Str
                 if (parts.size < 3) continue
                 when (parts[1]) {
                     in SeriesKind.STEPS -> HEADER.matchEntire(parts[2])?.let { blocks.add(TaskBlock(it.groupValues[1], it.groupValues[2].toInt(), raw, emptyList())) }
-                    "task" -> {
+                    TASK -> {
                         val line = RunLine.parse(parts[2]) ?: continue
                         val run = line.task to line.run
                         val ordinal = seen.getOrDefault(run, 0).also { seen[run] = it + 1 }

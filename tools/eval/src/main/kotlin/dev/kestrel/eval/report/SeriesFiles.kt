@@ -17,6 +17,8 @@ data class SeriesFiles(
     val report: Report,
     val lines: List<RunLine>,
     val details: List<String?> = lines.map { null },
+    /** The run lines that its resumes dropped from runs.txt ([SuiteFolder.droppedByResumes]), runs that were paid for all the same. */
+    val dropped: List<RunLine> = emptyList(),
 ) {
     init {
         require(details.size == lines.size) { "A folder has one detail, or none, for each run line." }
@@ -35,7 +37,7 @@ data class SeriesFiles(
             val report = folder.resolve(REPORT)
             if (!Files.isRegularFile(report)) throw Refusal("$folder has no report.json: its series did not end; resume it with --resume.")
             val entries = runs.blocks.flatMap { block -> block.runs }
-            return SeriesFiles(folder, call, Report.read(report), entries.map { it.line }, entries.map { it.detail })
+            return SeriesFiles(folder, call, Report.read(report), entries.map { it.line }, entries.map { it.detail }, SuiteFolder.droppedByResumes(folder))
         }
 
         private const val REPORT = "report.json"

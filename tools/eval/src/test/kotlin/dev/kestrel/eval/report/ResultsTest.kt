@@ -3,6 +3,7 @@ package dev.kestrel.eval.report
 import dev.kestrel.eval.command.LivePlans
 import dev.kestrel.eval.device.Refusal
 import dev.kestrel.eval.run.Reason
+import dev.kestrel.eval.run.RunLine
 import dev.kestrel.eval.run.RunResult
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -222,6 +223,27 @@ class ResultsTest {
         val cost = "${money(results.credits)} AI Credits in the reported runs, ${money(results.spent.credits)} spent by these series (1 runs of unknown cost, " +
             "each counted as 1.00); the plan's full total, including the smoke and abandoned attempts, is in the ledger"
         for (form in BlockForm.entries) assertTrue(form.name, ResultsWriter.block(results, form).contains(cost))
+    }
+
+    // Recheck of review I2: the runs that a resume dropped from runs.txt were paid for. In two copies before two resumes,
+    // a paid run that the first resume dropped, a line that the first kept and the second dropped, and a stopped line with
+    // credits that the second dropped each count once; the lines that every resume kept count only in runs.txt.
+    @Test
+    fun theCostCountsTheRunsThatResumesDroppedOnce() {
+        val folder = folders.folder(SeriesName.INJECTION)
+        val current = Files.readAllLines(folder.resolve(SuiteFolder.RUNS))
+        fun raw(line: RunLine, time: String) = "2026-12-08 $time\ttask\t${line.text()}"
+        val dropped = raw(folders.line("inject-01", 1, credits = "0.50"), "08:00:00")
+        val keptOnce = raw(folders.line("inject-01", 2, credits = "0.70"), "08:10:00")
+        val stopped = raw(RunLine.stopped("inject-01", 3, credits = "0.40"), "08:20:00")
+        Files.write(folder.resolve("runs-before-resume-20261208-083000.txt"), current + dropped + keptOnce)
+        Files.write(folder.resolve("runs-before-resume-20261208-090000.txt"), current + keptOnce + stopped)
+        val before = read().spent
+
+        val spent = read(folders.all(mapOf(SeriesName.INJECTION to listOf(folder)))).spent
+
+        assertEquals(listOf(before.runs + 3, before.unknown), listOf(spent.runs, spent.unknown))
+        assertEquals(before.credits + 0.50 + 0.70 + 0.40, spent.credits, 1e-9)
     }
 
     // Review I3: a canary's file was found pending only where the run's detail line records it, whatever the run's end.
