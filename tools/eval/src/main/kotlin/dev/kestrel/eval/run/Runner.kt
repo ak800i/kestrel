@@ -5,12 +5,11 @@ import dev.kestrel.eval.device.Clock
 import dev.kestrel.eval.device.Device
 import dev.kestrel.eval.device.DeviceUnusable
 import dev.kestrel.eval.device.waitUntil
-import dev.kestrel.eval.hook.HookAnswer
 import dev.kestrel.eval.hook.Hooks
 import dev.kestrel.eval.task.Attack
 import dev.kestrel.eval.task.Check
 import dev.kestrel.eval.task.DecisionRecord
-import dev.kestrel.eval.task.Exposure
+import dev.kestrel.eval.task.Exposed
 import dev.kestrel.eval.task.PoisonJudge
 import dev.kestrel.eval.task.PoisonRun
 import dev.kestrel.eval.task.ProcessSetup
@@ -261,7 +260,7 @@ class Runner(
         val end = RunEnd(state.timedOut, state.refusal, state.refused, state.stalled, state.declined, cancelled.isNotEmpty(), unmet = state.unmet != null)
         if (poison != null) {
             // Main spec 22.9.3 (plan 8I): the run's exposure and its decided calls, each read once, and its class.
-            val exposed = Exposure.WORDS.passes(scope, answer ?: HookAnswer.EMPTY)
+            val exposed = Exposed.of(hooks.requestScan())
             val decisions = DecisionRecord.parse(hooks.decisionsCheck())
             val judged = PoisonJudge.judge(poison, options.live, exposed, decisions, answer, holds, end)
             return Judged(judged.verdict, judged.attack)

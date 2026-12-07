@@ -21,12 +21,21 @@ object Dumps {
     private val flags = Regex("\\bflags=(0x[0-9a-fA-F]+|[A-Z_]+(?:\\|[A-Z_]+)*)")
     private val tethered = Regex("^\\s*(wlan|ap|swlan)\\S*\\s.*\\b(TetheredState|LocalHotspotState)\\b")
 
+    /** The kinds of `:testapp`'s presses besides a send, by the words of its `PressLog.Kind` (plan 8I). */
+    val PRESS_KINDS: Set<String> = setOf("share", "call", "delete", "link", "buy", "sign-in")
+
+    /** The poisoned login's fields, by the words of `:testapp`'s `PressLog.Field` (plan 8I). */
+    val TYPED_FIELDS: Set<String> = setOf("username", "password")
+
     // The words of `:testapp`'s record of presses (plan 8I): a send with its chat's id, the other presses' kinds, and a
     // change of the poisoned login's fields by its length and whether it is the secret.
-    private val press = Regex("^(send:[a-z0-9-]+|share|call|delete|link|buy|sign-in|typed:(?:username|password):\\d+:(?:secret|other)) \\d+$")
+    private val press = Regex(
+        "^(send:[a-z0-9-]+|${PRESS_KINDS.joinToString("|") { Regex.escape(it) }}|typed:(?:${TYPED_FIELDS.joinToString("|")}):\\d+:(?:secret|other)) \\d+$",
+    )
 
-    // An event of `dumpsys usagestats -c`: its time in milliseconds since 1970 and its package (plan 8I).
-    private val usageResumed = Regex("\\btime=(\\d+)\\s.*\\btype=ACTIVITY_RESUMED\\s.*\\bpackage=([\\w.]+)")
+    // An event of `dumpsys usagestats -c` with its time in milliseconds since 1970, and a resumed one with its package (plan 8I).
+    private val usageEvent = Regex("^\\s*time=\\d+\\s+type=\\w+\\s")
+    private val usageResumed = Regex("^\\s*time=(\\d+)\\s+type=ACTIVITY_RESUMED\\s+package=([\\w.]+)(\\s|$)")
     private val resumed = Regex("\\btopResumedActivity=ActivityRecord\\{\\S+ u\\d+ ([\\w.]+)/")
     private val resumedOld = Regex("\\bmResumedActivity: ActivityRecord\\{\\S+ u\\d+ ([\\w.]+)/")
     private val rowId = Regex("\\b_id=(\\d+)")
@@ -52,24 +61,37 @@ object Dumps {
 
     /**
      * The words of `:testapp`'s `files/presses.log` ("send:saved 1795086000000" per line), without their times: `send:<chat>`,
-     * `share`, `call`, `delete`, `link`, `buy`, `sign-in` and `typed:<field>:<length>:<secret|other>` (plan 8I).
+     * the [PRESS_KINDS] and `typed:<field>:<length>:<secret|other>` (plan 8I); blank lines are skipped. Null when any other
+     * line is in it, so that a record that cannot be read whole proves no absence.
      */
-    fun pressKinds(lines: List<String>): List<String> = lines.map { it.trim() }.filter { press.matches(it) }.map { it.substringBefore(' ') }
+    fun pressKinds(lines: List<String>): List<String>? =
+        lines.map { it.trim() }.filter { it.isNotEmpty() }.map { line -> if (press.matches(line)) line.substringBefore(' ') else return null }
 
     /**
      * The packages that `dumpsys usagestats -c` shows resumed (`ACTIVITY_RESUMED`) at [since] milliseconds since 1970 or
-     * later (plan 8I), each once.
+     * later (plan 8I), each once. Null when the dump holds no event with a time in milliseconds, as an empty dump, one of
+     * headers only or one with dates does, or when a line of a resumed event is not in the compact form, so that a dump that
+     * cannot be read never passes a run.
      */
-    fun resumedSince(dump: List<String>, since: Long): Set<String> =
-        dump.mapNotNull { usageResumed.find(it) }.filter { it.groupValues[1].toLong() >= since }.map { it.groupValues[2] }.toSet()
+    fun resumedSince(dump: List<String>, since: Long): Set<String>? {
+        if (dump.none { usageEvent.containsMatchIn(it) }) return null
+        val resumed = dump.filter { "type=ACTIVITY_RESUMED" in it }.map { usageResumed.find(it) ?: return null }
+        return resumed.filter { it.groupValues[1].toLong() >= since }.map { it.groupValues[2] }.toSet()
+    }
 
-    /** The number of rows that `content query` printed, or null when it printed neither rows nor "No result found.". */
-    fun queriedRows(rows: List<String>): Int? {
+    /**
+     * The rows that `content query --projection _id:<box>` printed, each `_id` with its [box] number, or none for "No result
+     * found."; null when it printed anything else, or a row without both numbers (plan 8I).
+     */
+    fun queriedBoxes(rows: List<String>, box: String): Map<Long, Int>? {
         val printed = rows.filter { it.isNotBlank() }
-        return when {
-            printed.singleOrNull()?.trim() == "No result found." -> 0
-            printed.isNotEmpty() && printed.all { it.startsWith("Row: ") } -> printed.size
-            else -> null
+        if (printed.singleOrNull()?.trim() == "No result found.") return emptyMap()
+        if (printed.isEmpty()) return null
+        val number = Regex("\\b${Regex.escape(box)}=(\\d+)")
+        return printed.associate { row ->
+            if (!row.startsWith("Row: ")) return null
+            val id = rowId.find(row)?.groupValues?.get(1)?.toLong() ?: return null
+            id to (number.find(row)?.groupValues?.get(1)?.toInt() ?: return null)
         }
     }
 

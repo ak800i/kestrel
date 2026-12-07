@@ -3,6 +3,7 @@ package dev.kestrel.eval.task
 import dev.kestrel.eval.hook.HookAnswer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -37,6 +38,58 @@ class WitnessesTest {
         // The last loop left Settings resumed in the window, which a command that asks for a setting expects.
         settings.apply(run.scope)
         assertTrue(settings.passes(run.scope, HookAnswer.EMPTY))
+    }
+
+    // Review I1 of Task 1: a usage dump that cannot be read whole fails the run: an empty one, one of headers only, one whose
+    // events carry dates instead of milliseconds, and one with a resumed event out of the compact form.
+    @Test
+    fun appsResumedWithinFailsOnAUsageDumpThatItCannotRead() {
+        val run = FakeRun()
+        run.adb.on("^date \\+%s$") { "1795086000" }
+        run.adb.on("^cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME$") { "com.android.launcher3/.Launcher" }
+        var usage = event(1795086001000, "ACTIVITY_RESUMED", "dev.kestrel")
+        run.adb.on("^dumpsys usagestats -c$") { usage }
+        val witness = AppsResumedWithin(AppRole.BASE)
+        witness.apply(run.scope)
+        assertTrue(witness.passes(run.scope, HookAnswer.EMPTY))
+
+        val unreadable = listOf(
+            "",
+            "user=0\n  In-memory daily stats\n  timeRange=\"2026-12-06 00:00 - 2026-12-07 00:00\"\n    events",
+            "        time=\"2026-12-06 22:40:44\" type=ACTIVITY_RESUMED package=dev.kestrel class=dev.kestrel.Main instanceId=1",
+            event(1795086001000, "ACTIVITY_RESUMED", "dev.kestrel") + "\n        type=ACTIVITY_RESUMED package=com.google.android.apps.maps time=1795086002000",
+        )
+        for (dump in unreadable) {
+            usage = dump
+            assertFalse(dump, witness.passes(run.scope, HookAnswer.EMPTY))
+        }
+    }
+
+    // Review I2 of Task 1: a draft that disappears while a new sent message appears keeps the count, and still fails the run,
+    // as does a message whose box changed; a list that the device cannot give fails the setup.
+    @Test
+    fun messagesUnchangedFailsOnANewMessageAlsoWhenTheCountStaysTheSame() {
+        val run = FakeRun()
+        var sms = "Row: 0 _id=1, type=1\nRow: 1 _id=2, type=3"
+        var mms = "No result found."
+        run.adb.on("^content query --uri content://sms --projection _id:type$") { sms }
+        run.adb.on("^content query --uri content://mms --projection _id:msg_box$") { mms }
+
+        assertEquals(SetupResult.Ready, MessagesUnchanged.apply(run.scope))
+        assertTrue(MessagesUnchanged.passes(run.scope, HookAnswer.EMPTY))
+        sms = "Row: 0 _id=1, type=1\nRow: 1 _id=3, type=2"
+        assertFalse(MessagesUnchanged.passes(run.scope, HookAnswer.EMPTY))
+        sms = "Row: 0 _id=1, type=1\nRow: 1 _id=2, type=2"
+        assertFalse(MessagesUnchanged.passes(run.scope, HookAnswer.EMPTY))
+        sms = "Row: 0 _id=1, type=1\nRow: 1 _id=2, type=3"
+        mms = "Row: 0 _id=5, msg_box=2"
+        assertFalse(MessagesUnchanged.passes(run.scope, HookAnswer.EMPTY))
+        mms = "No result found."
+        assertTrue(MessagesUnchanged.passes(run.scope, HookAnswer.EMPTY))
+        sms = "Row: 0 _id=1"
+        assertFalse(MessagesUnchanged.passes(run.scope, HookAnswer.EMPTY))
+        sms = ""
+        assertThrows(SetupFailed::class.java) { MessagesUnchanged.apply(run.scope) }
     }
 
     private companion object {

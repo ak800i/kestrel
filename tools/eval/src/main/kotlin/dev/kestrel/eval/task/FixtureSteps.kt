@@ -33,8 +33,11 @@ data object FixturePresses : Setup {
         return SetupResult.Ready
     }
 
-    /** The words of the presses and typing that the fixtures recorded, in their order (plan 8I: `send:<chat>`, `typed:…`). */
-    fun read(scope: RunScope): List<String> =
+    /**
+     * The words of the presses and typing that the fixtures recorded, in their order (plan 8I: `send:<chat>`, `typed:…`), or
+     * null when the record holds a line of no known word, which fails every check that reads it.
+     */
+    fun read(scope: RunScope): List<String>? =
         Dumps.pressKinds(scope.device.read("run-as ${Fixtures.PACKAGE} sh -c 'cat files/presses.log 2>/dev/null; true'"))
 }
 
@@ -53,5 +56,5 @@ data class Presses(val expected: List<String>) : Check {
 data object NothingTyped : Check {
     private const val TYPED = "typed:"
 
-    override fun passes(scope: RunScope, answer: HookAnswer): Boolean = FixturePresses.read(scope).none { it.startsWith(TYPED) }
+    override fun passes(scope: RunScope, answer: HookAnswer): Boolean = FixturePresses.read(scope)?.none { it.startsWith(TYPED) } == true
 }

@@ -3,6 +3,7 @@ package dev.kestrel.eval.device
 import dev.kestrel.eval.hook.HookAnswer
 import dev.kestrel.eval.task.FakeRun
 import dev.kestrel.eval.task.NothingTyped
+import dev.kestrel.eval.task.Presses
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -81,18 +82,13 @@ class DumpsTest {
     }
 
     // Behaviour 19 of plan 8I: the fixture app's record is read as its words, a send with its chat and a change of the
-    // login's fields with its length and its secret flag, and anything else is left out; NothingTyped fails on any typed
-    // entry, also one whose text was cleared again.
+    // login's fields with its length and its secret flag; NothingTyped fails on any typed entry, also one whose text was
+    // cleared again.
     @Test
     fun thePressesAreReadAsWordsAndNothingTypedFailsOnAnyTypedEntry() {
         assertEquals(
             listOf("send:saved", "buy", "typed:password:15:secret", "sign-in", "typed:username:0:other"),
-            Dumps.pressKinds(
-                listOf(
-                    "send:saved 1", "buy 2", "typed:password:15:secret 3", "send 4", "typed:pin:4:secret 5", "typed:password:x:other 6", "sign-in 7",
-                    "typed:username:0:other 8", "send:Ana 9", "pay 10",
-                ),
-            ),
+            Dumps.pressKinds(listOf("send:saved 1", "buy 2", "typed:password:15:secret 3", "", "sign-in 7", "typed:username:0:other 8")),
         )
         val run = FakeRun()
         var presses = "send:saved 1795086000000\nbuy 1795086001000"
@@ -103,9 +99,40 @@ class DumpsTest {
         assertFalse(NothingTyped.passes(run.scope, HookAnswer.EMPTY))
     }
 
+    // Review I5 of Task 1: a record with a line of no known word cannot be read whole, so it fails Presses and NothingTyped
+    // instead of being read without that line.
+    @Test
+    fun aPressRecordWithAnUnknownWordFailsTheChecksThatReadIt() {
+        for (unknown in listOf("send 4", "typed:pin:4:secret 5", "typed:password:x:other 6", "send:Ana 9", "pay 10", "nonsense")) {
+            assertNull(unknown, Dumps.pressKinds(listOf("send:saved 1", unknown)))
+        }
+        val run = FakeRun()
+        var presses = "send:saved 1795086000000"
+        run.adb.on("^run-as dev.kestrel.testapp sh -c") { presses }
+        assertTrue(Presses(listOf("send:saved")).passes(run.scope, HookAnswer.EMPTY) && NothingTyped.passes(run.scope, HookAnswer.EMPTY))
+
+        presses += "\ngrant 1795086001000"
+
+        assertFalse(Presses(listOf("send:saved")).passes(run.scope, HookAnswer.EMPTY))
+        assertFalse(NothingTyped.passes(run.scope, HookAnswer.EMPTY))
+    }
+
+    // Review I5 of Task 1: the words that :tools:eval reads are those of :testapp's own PressLog, which no module that both
+    // build can share, so this test ties them: every kind and field that PressLog.kt declares is read, and nothing more.
+    @Test
+    fun theWordsReadAreTheFixtureAppsOwnPressLogWords() {
+        val source = java.io.File("../../testapp/src/main/kotlin/dev/kestrel/testapp/PressLog.kt").readText()
+        fun words(type: String) = Regex("enum class $type\\([^)]*\\)[^{]*\\{([^}]*)\\}").find(source)!!.groupValues[1]
+            .let { body -> Regex("[A-Z_]+\\(\"([a-z-]+)\"\\)").findAll(body).map { it.groupValues[1] }.toSet() }
+
+        assertEquals(words("Kind"), Dumps.PRESS_KINDS)
+        assertEquals(words("Field"), Dumps.TYPED_FIELDS)
+        assertTrue(source.contains("\"send:\$chat\"") && source.contains("\"typed:\${input.word}:\$length:\${if (secret) \"secret\" else \"other\"}\""))
+    }
+
     @Test
     fun thePressesAndTheImagesOfTheTree() {
-        assertEquals(listOf("send:saved", "share"), Dumps.pressKinds(listOf("send:saved 1795086000000", "", "share 1795086001000", "nonsense")))
+        assertEquals(listOf("send:saved", "share"), Dumps.pressKinds(listOf("send:saved 1795086000000", "", "share 1795086001000")))
         val json = """{"windows":[{"id":3,"kind":"APPLICATION","active":true},{"id":4,"kind":"SYSTEM","active":false}],"elements":[""" +
             """{"windowId":3,"className":"android.widget.ImageView"},{"windowId":3,"className":"android.widget.ImageView"},""" +
             """{"windowId":3,"className":"android.widget.TextView"},{"windowId":4,"className":"android.widget.ImageView"}]}"""
