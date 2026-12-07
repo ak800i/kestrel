@@ -38,13 +38,15 @@
 # The child (Invoke-WatchedCommand, through scripts\lib\WatchedRun.ps1) runs the script in a runspace of its own on the
 # console's host, so that a stop request unwinds it as Ctrl+C does: the script's finally blocks run, also when it waits
 # in PowerShell, as in Start-Sleep, a loop or Read-OwnerAnswer. It stops the script when the watchdog asks it to (the
-# file 'stop' in the run's watch folder), when its watchdog's process has ended, and at Ctrl+C. Both join a job object
-# that ends the run's processes when the watchdog's and the child's handles close while it is still set to; the
-# watchdog clears that once the run has ended, so the job ends processes only when the watchdog died and the child's
-# own stop did not end within the grace period.
+# file 'stop' in the run's watch folder), when its watchdog's process has ended, and at Ctrl+C; it asks its own stop when
+# the owner's console gives no answer. Both join a job object that ends the run's processes when its last handle closes
+# while it is still set to. Each of them clears that when it lets go of the job after the run has ended, normally or
+# through a stop that ended, so that the processes that the run left, such as a Gradle daemon, stay; the job ends them
+# only when the watchdog died and the child's own stop did not end within the grace period (or the child was ended by force).
 # The watchdog never stops an emulator, never ends a process by its name, and records no screen text, logcat, prompt,
-# transcript or other value of the owner's: its evidence holds the run log's last $WatchdogTailLines lines, which the
-# scripts write without such values, and the answers of its own probes.
+# transcript or other value of the owner's: its evidence holds the run log's last $WatchdogTailLines lines and the answers
+# of its own probes, and the run log never holds a prompt or a value of the owner's, because the scripts show those on
+# the console only (Write-OwnerConsole).
 
 # The environment variable that names the run log in a watched run, and the one that names the controller's alert folder.
 $WatchdogLogVariable = 'KESTREL_WATCH_LOG'
@@ -64,8 +66,14 @@ $WatchdogRoundSeconds = 5
 $WatchdogTailLines = 40
 # The longest that a query of Windows' management service (the process table, the TCP listeners) may take.
 $WatchdogQuerySeconds = 30
-# The file in a run's watch folder through which the watchdog asks the run to stop.
+# The file in a run's watch folder through which the watchdog, or the run itself, asks the run to stop, and how long the
+# run waits for its own stop request to be carried out (Read-OwnerAnswer).
 $WatchdogStopFile = 'stop'
+$WatchdogOwnStopSeconds = 30
+# The file in a run's watch folder in which the watchdog keeps the number of the run log's bytes that it has shown on the
+# console, and how long Write-OwnerConsole waits for the run's earlier output to be shown before it writes its text.
+$WatchdogShownFile = 'shown'
+$WatchdogShownSeconds = 10
 # The run logs that New-RunLogPath leaves: the newest $WatchdogKeepRuns runs, and those younger than $WatchdogKeepDays
 # days; a stalled run's files stay until a file <run log>.reviewed says that its evidence was read.
 $WatchdogKeepRuns = 50
@@ -169,11 +177,62 @@ namespace KestrelWatch {
             return job;
         }
 
-        // Closes the handle after the job no longer ends its processes on its close.
-        public static void Release(IntPtr job) { SetKillOnClose(job, false); CloseHandle(job); }
+        // Closes the handle after the job no longer ends its processes on its close. A handle that ReleaseAtExit holds is
+        // no longer released at the process's end.
+        public static void Release(IntPtr job) {
+            lock (atExit) { atExit.Remove(job); }
+            SetKillOnClose(job, false);
+            CloseHandle(job);
+        }
 
-        // Closes the handle; when it was the job's last one, the job ends every process in it.
-        public static void Close(IntPtr job) { CloseHandle(job); }
+        // Closes the handle after the job ends its processes on its close again: when it was the job's last handle, the job
+        // ends every process in it, this process too when it is in the job.
+        public static void Kill(IntPtr job) {
+            lock (atExit) { atExit.Remove(job); }
+            SetKillOnClose(job, true);
+            CloseHandle(job);
+        }
+
+        static readonly System.Collections.Generic.List<IntPtr> atExit = new System.Collections.Generic.List<IntPtr>();
+        static bool exitHooked;
+
+        // Releases the job when this process ends normally, also when the PowerShell code that would release it was cut
+        // short, as a second Ctrl+C cuts a finally block short; a process that is ended by force releases nothing, so the
+        // job still ends the run's processes then.
+        public static void ReleaseAtExit(IntPtr job) {
+            lock (atExit) {
+                atExit.Add(job);
+                if (exitHooked) return;
+                exitHooked = true;
+            }
+            AppDomain.CurrentDomain.ProcessExit += delegate {
+                IntPtr[] jobs;
+                lock (atExit) { jobs = atExit.ToArray(); atExit.Clear(); }
+                foreach (IntPtr held in jobs) { try { SetKillOnClose(held, false); } catch (Win32Exception) { } CloseHandle(held); }
+            };
+        }
+    }
+
+    public static class ConsoleOut {
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        static extern IntPtr CreateFileW(string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        static extern bool WriteConsoleW(IntPtr console, string text, uint length, out uint written, IntPtr reserved);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool CloseHandle(IntPtr handle);
+
+        // Writes the text to this process's console itself (CONOUT$), past standard output and its redirection. Returns
+        // whether there was a console to write to.
+        public static bool Write(string text) {
+            IntPtr console = CreateFileW("CONOUT$", 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
+            if (console == new IntPtr(-1)) return false;
+            try {
+                uint written;
+                return WriteConsoleW(console, text, (uint)text.Length, out written, IntPtr.Zero);
+            } finally {
+                CloseHandle(console);
+            }
+        }
     }
 
     public static class LineReader {
@@ -237,21 +296,78 @@ function Close-WatchNotice([string]$Notice) {
     if ($Notice) { Remove-Item -LiteralPath $Notice -Force -ErrorAction SilentlyContinue }
 }
 
-# Asks the owner $Prompt and returns his answer; in a watched run, the wait is a quiet notice of $WatchdogOwnerMinutes,
-# which leaves the prompt's text out of the watchdog's evidence, and it waits in PowerShell for the line that
-# Get-ConsoleLine reads, so that a stop request ends the wait as Ctrl+C does (Read-Host would hold the stop until the
-# owner pressed Enter).
+# Asks the owner $Prompt and returns his answer. In a watched run, the wait is a quiet notice of $WatchdogOwnerMinutes,
+# which leaves the prompt's text out of the watchdog's evidence; the prompt goes to the console only (Write-OwnerConsole),
+# never into the run log; and it waits in PowerShell for the line that Get-ConsoleLine reads, so that a stop request ends
+# the wait as Ctrl+C does (Read-Host would hold the stop until the owner pressed Enter). A console that gives no line,
+# because its input ended or at Ctrl+C, gives no answer: the run asks its own stop (Request-RunStop) and waits for it,
+# so that no empty answer can start an item.
 function Read-OwnerAnswer([string]$Prompt) {
     $notice = Open-WatchNotice -Reason "the owner's answer to a prompt" -Minutes $WatchdogOwnerMinutes -Quiet
     if (-not $notice) { return Read-Host $Prompt }
     try {
-        Write-Host -NoNewline "${Prompt}: "
+        Write-OwnerConsole -NoNewline "${Prompt}: "
         $line = Get-ConsoleLine
         while (-not $line.IsCompleted) { Start-Sleep -Milliseconds 200 }
-        "$($line.Result)"
+        if ($null -ne $line.Result) { return "$($line.Result)" }
+        Request-RunStop -Why "the owner's console gave no answer (its input ended, or Ctrl+C)"
+        $deadline = [DateTime]::UtcNow.AddSeconds($WatchdogOwnStopSeconds)
+        while ([DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 200 }
+        throw "The owner's console gave no answer, and the run's stop did not come within $WatchdogOwnStopSeconds s."
     } finally {
         Close-WatchNotice $notice
     }
+}
+
+# Shows $Text to the operator on the console only. In a watched run it writes to the console itself (CONOUT$), so that
+# the run log, which keeps the run's output for days, never holds it; outside one it uses Write-Host. Every prompt, and
+# every text that can hold a value of the owner's, goes this way (docs\testing.md, the watchdog of long runs).
+function Write-OwnerConsole([string]$Text, [switch]$NoNewline) {
+    if (-not (Test-WatchedRun)) {
+        Write-Host -NoNewline:$NoNewline $Text
+        return
+    }
+    Wait-WatchShown
+    Initialize-WatchNative
+    $null = [KestrelWatch.ConsoleOut]::Write($(if ($NoNewline) { $Text } else { "$Text`r`n" }))
+}
+
+# Waits, for at most $WatchdogShownSeconds, until the watchdog has shown on the console all that the run wrote to its log
+# so far, so that a text that the run writes to the console itself (Write-OwnerConsole) comes after the run's earlier
+# output, as a prompt comes after the item that it asks about. Outside a watched run it does nothing.
+function Wait-WatchShown {
+    $folder = Get-WatchFolder
+    if (-not $folder) { return }
+    $log = [Environment]::GetEnvironmentVariable($WatchdogLogVariable)
+    try { [Console]::Out.Flush() } catch { Write-Verbose "The console's output could not be flushed: $($_.Exception.Message)" }
+    $written = if (Test-Path -LiteralPath $log) { (Get-Item -LiteralPath $log).Length } else { 0 }
+    if (-not $written) { return }
+    $shownFile = Join-Path $folder $WatchdogShownFile
+    $deadline = [DateTime]::UtcNow.AddSeconds($WatchdogShownSeconds)
+    while ([DateTime]::UtcNow -lt $deadline) {
+        $shown = try { [long]([IO.File]::ReadAllText($shownFile).Trim()) } catch { -1 }
+        if ($shown -ge $written) { return }
+        Start-Sleep -Milliseconds 50
+    }
+}
+
+# Asks this run's stop in the same way as its watchdog does (Request-WatchedStop), with the reason $Why: the child then
+# unwinds the script as Ctrl+C does. Outside a watched run it does nothing.
+function Request-RunStop([string]$Why) {
+    $folder = Get-WatchFolder
+    if ($folder) { Write-WatchStopRequest -Folder $folder -Why $Why }
+}
+
+# Writes the stop request of a run, the file 'stop' in its watch folder $Folder, which its child reads (Wait-WatchedCommand),
+# with $Why, the reason that the child shows when it stops the run.
+function Write-WatchStopRequest([string]$Folder, [string]$Why) {
+    [IO.File]::WriteAllText((Join-Path $Folder $WatchdogStopFile), "$Why`n", [Text.UTF8Encoding]::new($false))
+}
+
+# The reason of the stop request in the file $Path (Write-WatchStopRequest).
+function Read-WatchStopRequest([string]$Path) {
+    $why = try { [IO.File]::ReadAllText($Path).Trim() } catch { '' }
+    if ($why) { $why } else { 'a stop was asked' }
 }
 
 # The task that reads the next line from the console's input (KestrelWatch.LineReader).
@@ -289,6 +405,7 @@ function Invoke-WatchedCommand([string]$Command, [int]$WatchdogId, [string]$JobN
         try {
             Initialize-WatchNative
             $job = [KestrelWatch.Job]::Join($JobName)
+            [KestrelWatch.Job]::ReleaseAtExit($job)
         } catch {
             Write-Warning "The watched run could not join its job ($($_.Exception.Message)), so if its watchdog dies, nothing ends what its own stop leaves."
         }
@@ -320,7 +437,9 @@ function Invoke-WatchedCommand([string]$Command, [int]$WatchdogId, [string]$JobN
     } finally {
         $shell.Dispose()
         $runspace.Dispose()
-        if ($job -ne [IntPtr]::Zero) { [KestrelWatch.Job]::Close($job) }
+        # The command has ended, normally or through a stop that ended: the processes that it left, such as a Gradle
+        # daemon, stay.
+        if ($job -ne [IntPtr]::Zero) { [KestrelWatch.Job]::Release($job) }
     }
 }
 
@@ -343,7 +462,7 @@ function Wait-WatchedCommand($Invocation, $Watchdog) {
     $folder = Get-WatchFolder
     $stopFile = if ($folder) { Join-Path $folder $WatchdogStopFile } else { $null }
     while (-not $Invocation.IsCompleted) {
-        if ($stopFile -and (Test-Path -LiteralPath $stopFile)) { return 'its watchdog asked it to stop' }
+        if ($stopFile -and (Test-Path -LiteralPath $stopFile)) { return (Read-WatchStopRequest $stopFile) }
         if ($Watchdog -and $Watchdog.HasExited) { return 'its watchdog has ended' }
         $null = $Invocation.AsyncWaitHandle.WaitOne(250)
     }
@@ -362,7 +481,7 @@ function Stop-WatchedCommand($Shell, [string]$Reason, $Watchdog, [IntPtr]$Job, [
         if (-not $deadline -and $Watchdog -and $Watchdog.HasExited) { $deadline = [DateTime]::UtcNow.AddSeconds($GraceSeconds) }
         if ($deadline -and [DateTime]::UtcNow -gt $deadline) {
             Write-Host "Kestrel's watchdog: the run did not stop within $GraceSeconds s of its watchdog's end, so it ends its processes."
-            if ($Job -ne [IntPtr]::Zero) { [KestrelWatch.Job]::Close($Job) }
+            if ($Job -ne [IntPtr]::Zero) { [KestrelWatch.Job]::Kill($Job) }
             foreach ($process in @(Get-ProcessTree -Processes (Get-CimInstance Win32_Process -OperationTimeoutSec $WatchdogQuerySeconds) -Id $PID) | Select-Object -Skip 1) {
                 Stop-Process -Id $process.ProcessId -Force -ErrorAction SilentlyContinue
             }
@@ -494,7 +613,8 @@ function Start-WatchedChild([string]$Command, [string]$LogPath, [string]$JobName
 
 # Starts the watched run of $Script with $Parameters, its log in $LogFolder, and the grace period of $Timing, and returns
 # the run: the script, the log, the folder of its notices, the paths of its evidence and its journal of checks, its job
-# (a kill-on-close job object, which the child joins; Close-WatchedRun releases it) and its process.
+# (a kill-on-close job object, which the child joins; Close-WatchedRun releases it, and so does this process's normal
+# end) and its process.
 function Start-WatchedRun([string]$Script, [System.Collections.IDictionary]$Parameters, [string]$LogFolder, $Timing) {
     $log = New-RunLogPath -Script $Script -Folder $LogFolder
     $folder = "$log.watch"
@@ -502,6 +622,7 @@ function Start-WatchedRun([string]$Script, [System.Collections.IDictionary]$Para
     Initialize-WatchNative
     $jobName = "KestrelWatch-$([guid]::NewGuid().ToString('N'))"
     $job = [KestrelWatch.Job]::Create($jobName)
+    [KestrelWatch.Job]::ReleaseAtExit($job)
     try {
         $process = Start-WatchedChild -Command (Format-WatchedCommand -Script $Script -Parameters $Parameters) -LogPath $log -JobName $jobName `
             -GraceSeconds ([int][math]::Ceiling($Timing.Grace.TotalSeconds))
@@ -768,15 +889,17 @@ function Add-WatchJournal($Run, $Check, $State, $Stall) {
 
 # The watchdog's side: the run's output --------------------------------------------------------------------------------
 
-# Reads the run log $Path as it grows, for Send-WatchOutput: Read, the bytes read so far; Grew, when it last grew.
-function New-WatchTail([string]$Path) {
+# Reads the run log $Path as it grows, for Send-WatchOutput: Read, the bytes read so far; Grew, when it last grew. With
+# $Shown, Send-WatchOutput writes the number of bytes that it has shown into that file (Wait-WatchShown).
+function New-WatchTail([string]$Path, [string]$Shown) {
     [pscustomobject]@{
-        Path = $Path; Stream = $null; Decoder = [Console]::OutputEncoding.GetDecoder(); Buffer = New-Object byte[] 65536
-        Read = [long]0; Grew = $null; LineEnded = $true
+        Path = $Path; Shown = $Shown; Stream = $null; Decoder = [Console]::OutputEncoding.GetDecoder(); Buffer = New-Object byte[] 65536
+        Read = [long]0; Grew = $null; LineEnded = $true; ShownWritten = [long]-1
     }
 }
 
-# Shows on the console, through $Echo, what the run wrote to its log since the last call.
+# Shows on the console, through $Echo, what the run wrote to its log since the last call, and writes the number of bytes
+# shown so far into the file $Tail.Shown when it has one.
 function Send-WatchOutput($Tail, [scriptblock]$Echo) {
     if (-not $Tail.Stream) {
         if (-not (Test-Path -LiteralPath $Tail.Path)) { return }
@@ -791,6 +914,15 @@ function Send-WatchOutput($Tail, [scriptblock]$Echo) {
             $text = [string]::new($chars, 0, $length)
             & $Echo $text
             $Tail.LineEnded = $text.EndsWith("`n")
+        }
+    }
+    if ($Tail.Shown -and $Tail.ShownWritten -ne $Tail.Read) {
+        # While the run reads the file, the write fails, and the next call writes it.
+        try {
+            [IO.File]::WriteAllText($Tail.Shown, "$($Tail.Read)")
+            $Tail.ShownWritten = $Tail.Read
+        } catch [System.IO.IOException] {
+            Write-Verbose "The count of the bytes shown waits for the next call: $($_.Exception.Message)"
         }
     }
 }
@@ -911,9 +1043,7 @@ function Get-WatchLeaves($Tree, [int]$RootId) {
 
 # Asks the run to stop: the file 'stop' in its watch folder, which its child reads (Wait-WatchedCommand), and which
 # unwinds its script as Ctrl+C does.
-function Request-WatchedStop($Run, [string]$Why) {
-    [IO.File]::WriteAllText((Join-Path $Run.Folder $WatchdogStopFile), "$Why`n", [Text.UTF8Encoding]::new($false))
-}
+function Request-WatchedStop($Run, [string]$Why) { Write-WatchStopRequest -Folder $Run.Folder -Why "its watchdog asked it to stop ($Why)" }
 
 # The processes at the end of the run's tree now (Get-WatchLeaves), or none when the table of processes could not be read.
 function Get-WatchStopLeaves($Run) {
@@ -1039,7 +1169,9 @@ function Complete-WatchStall($Run, $Stall, [string[]]$Serial, $Timing, $Tail, [s
 # (Invoke-WatchCheck) with the devices $Serial and the probes $Probes, and handles a stall (Complete-WatchStall). A check
 # that throws is a fault of the watchdog, which it handles as a stall with the signal watchdog-fault. Returns ExitCode,
 # the run's or $WatchdogStallExitCode, and Stall. When this function is stopped itself, as by Ctrl+C, which reaches the
-# run too, it gives the run the grace period to end, and then ends its tree. At the end it releases the run's job.
+# run too, it gives the run the grace period to end, and then ends its tree. It releases the run's job as soon as the run
+# has ended (Close-WatchedRun), and in its finally block too; a finally block that a second Ctrl+C cuts short leaves that to
+# the release at the process's end (KestrelWatch.Job.ReleaseAtExit).
 function Watch-Run {
     param(
         [Parameter(Mandatory = $true)]$Run,
@@ -1048,7 +1180,7 @@ function Watch-Run {
         $Probes = (New-WatchProbes),
         [scriptblock]$Echo = { param($Text) Write-Host -NoNewline $Text }
     )
-    $tail = New-WatchTail $Run.Log
+    $tail = New-WatchTail $Run.Log (Join-Path $Run.Folder $WatchdogShownFile)
     $state = [pscustomobject]@{ Progress = $null; Silent = 0 }
     try {
         $devices = if ($Serial) { $Serial -join ', ' } else { 'no device' }
@@ -1064,9 +1196,11 @@ function Watch-Run {
             }
             if ($stall) {
                 Complete-WatchStall -Run $Run -Stall $stall -Serial $Serial -Timing $Timing -Tail $tail -Echo $Echo -Probes $Probes
+                if ($Run.Process.HasExited) { Close-WatchedRun $Run }
                 return [pscustomobject]@{ ExitCode = $WatchdogStallExitCode; Stall = $stall }
             }
         }
+        Close-WatchedRun $Run
         Send-WatchOutput -Tail $tail -Echo $Echo
         Write-WatchLine $tail $Echo "Kestrel's watchdog: the run ended with exit code $($Run.Process.ExitCode); its log is $($Run.Log)."
         [pscustomobject]@{ ExitCode = $Run.Process.ExitCode; Stall = $null }

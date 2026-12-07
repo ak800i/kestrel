@@ -372,7 +372,7 @@ function Test-SittingStop($ErrorRecord) { [bool]$ErrorRecord.Exception.Data['Kes
 # it, s skips it and q stops the sitting. A dry run answers $DryRunAnswer itself.
 function Request-OwnerItem([string]$Prompt, [string]$DryRunAnswer = 'go') {
     if ($DryRun) {
-        Write-Host "[dry run] $Prompt"
+        Write-OwnerConsole "[dry run] $Prompt"
         return $DryRunAnswer
     }
     try { [console]::Beep(880, 300) } catch { Write-Verbose 'This console cannot beep.' }

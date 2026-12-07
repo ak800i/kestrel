@@ -158,7 +158,7 @@ $lockTaken = $false
 # it, s skips it and q stops the session. A dry run answers $DryRunAnswer itself, and an unattended run skips it.
 function Request-OwnerItem([string]$Prompt, [string]$DryRunAnswer = 'skip') {
     if ($DryRun) {
-        Write-Host "[dry run] $Prompt"
+        Write-OwnerConsole "[dry run] $Prompt"
         return $DryRunAnswer
     }
     if ($Unattended) {

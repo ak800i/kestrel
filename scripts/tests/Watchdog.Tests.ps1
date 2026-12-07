@@ -51,10 +51,13 @@ BeforeAll {
     }
 
     # Runs $Script with $Parameters as a watched run under the fake probes and the test timing, and returns the result with
-    # the run and what the watchdog showed on the console.
+    # the run and what the watchdog showed on the console. The watch begins once the run has printed its first line, so
+    # that no check of a slow start stops the run before it has entered its try block.
     function Invoke-TestRun([string]$Script, [hashtable]$Parameters = @{}, [string[]]$Serial = @('fake-serial'), $Probes = (New-FakeProbes), $Timing = (New-TestTiming)) {
         $shown = [Text.StringBuilder]::new()
         $run = Start-WatchedRun -Script $Script -Parameters $Parameters -LogFolder (Join-Path $TestDrive 'run-logs') -Timing $Timing
+        $deadline = (Get-Date).AddSeconds(60)
+        while (-not ((Test-Path -LiteralPath $run.Log) -and (Get-Item -LiteralPath $run.Log).Length) -and -not $run.Process.HasExited -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 100 }
         $result = Watch-Run -Run $run -Serial $Serial -Timing $Timing -Probes $Probes -Echo { param($Text) $null = $shown.Append($Text) }.GetNewClosure()
         [pscustomobject]@{ ExitCode = $result.ExitCode; Stall = $result.Stall; Run = $run; Shown = $shown.ToString() }
     }
@@ -123,12 +126,75 @@ try { Start-Sleep -Seconds 600 } finally { [IO.File]::WriteAllText($Marker, 'fin
     # A run that waits for the owner's answer to a prompt in a watched run, with a console that never gives a line, and
     # writes $Marker in its finally block.
     $asking = New-RunScript (@'
-param([string]$Marker)
+param([string]$Marker, [string]$Prompt = 'Unlock the A71, then press Enter')
 . '{0}\Kestrel.ps1'
 function Get-ConsoleLine {{ [System.Threading.Tasks.TaskCompletionSource[string]]::new().Task }}
 'started'
-try {{ Read-OwnerAnswer 'Unlock the A71, then press Enter' }} finally {{ [IO.File]::WriteAllText($Marker, 'finally ran') }}
+try {{ Read-OwnerAnswer $Prompt }} finally {{ [IO.File]::WriteAllText($Marker, 'finally ran') }}
 '@ -f $library)
+    # A run whose console gives no line, as at Ctrl+C or when its input has ended, when it asks the owner; with an answer
+    # it would start an item, which writes "$Marker.item". It writes $Marker in its finally block.
+    $unanswered = New-RunScript (@'
+param([string]$Marker)
+. '{0}\Kestrel.ps1'
+function Get-ConsoleLine {{
+    $line = [System.Threading.Tasks.TaskCompletionSource[string]]::new()
+    $line.SetResult([NullString]::Value)
+    $line.Task
+}}
+'started'
+try {{
+    $answer = Read-OwnerAnswer 'Press Enter to call the test contact'
+    [IO.File]::WriteAllText("$Marker.item", "the item started with the answer '$answer'")
+}} finally {{
+    [IO.File]::WriteAllText($Marker, 'finally ran')
+}}
+'@ -f $library)
+    # A process that a run leaves running, as a Gradle daemon: it writes its ID into the file $IdFile and waits 2 minutes.
+    # Its command line names the test drive (Get-LeftProcess).
+    $daemonScript = Join-Path $TestDrive 'daemon.ps1'
+    [IO.File]::WriteAllText($daemonScript, "param([string]`$IdFile)`n[IO.File]::WriteAllText(`$IdFile, `"`$PID`")`nStart-Sleep -Seconds 120`n")
+    # A run that starts $daemonScript outside its own process tree, as Gradle starts its daemon, so that only the run's job
+    # can end it, and waits until the daemon wrote its ID into "$Marker.daemon". With $End it then ends with exit code 0;
+    # else it waits in PowerShell and writes $Marker in its finally block, where it waits in .NET with $InFinally.
+    $leaving = New-RunScript (@'
+param([string]$Marker, [switch]$InFinally, [switch]$End)
+$shell = (Get-Process -Id $PID).Path
+# Start-Process -Wait would wait for the daemon too.
+(Start-Process -FilePath cmd.exe -ArgumentList "/c start `"`" /b `"$shell`" -NoProfile -ExecutionPolicy Bypass -File `"{0}`" -IdFile `"$Marker.daemon`"" -NoNewWindow -PassThru).WaitForExit()
+$deadline = (Get-Date).AddSeconds(30)
+while (-not (Test-Path -LiteralPath "$Marker.daemon") -and (Get-Date) -lt $deadline) {{ Start-Sleep -Milliseconds 100 }}
+'started'
+if ($End) {{ exit 0 }}
+try {{
+    Start-Sleep -Seconds 600
+}} finally {{
+    [IO.File]::WriteAllText($Marker, 'finally ran')
+    if ($InFinally) {{ [System.Threading.Thread]::Sleep(600000) }}
+}}
+'@ -f $daemonScript)
+    # A watchdog in a process of its own that starts the run $leaving with $Marker, ends the run's tree once its daemon
+    # has started, as after a stop's grace period, and ends without releasing the run's job itself, as when a second
+    # Ctrl+C cuts its finally block short.
+    $abandoning = New-RunScript (@'
+param([string]$Script, [string]$Marker, [string]$Logs)
+. '{0}\Kestrel.ps1'
+$run = Start-WatchedRun -Script $Script -Parameters @{{ Marker = $Marker }} -LogFolder $Logs -Timing ([pscustomobject]@{{ Grace = [TimeSpan]::FromSeconds(3) }})
+$deadline = (Get-Date).AddSeconds(30)
+while (-not (Test-Path -LiteralPath "$Marker.daemon") -and (Get-Date) -lt $deadline) {{ Start-Sleep -Milliseconds 100 }}
+$null = Stop-WatchedTree $run
+$null = $run.Process.WaitForExit(30000)
+exit 0
+'@ -f $library)
+    # The daemon of the run $leaving with $Marker, once it has written its ID, or $null.
+    function Get-LeftDaemon([string]$Marker) {
+        $deadline = (Get-Date).AddSeconds(30)
+        while (-not (Test-Path -LiteralPath "$Marker.daemon") -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 100 }
+        $id = [int]([IO.File]::ReadAllText("$Marker.daemon").Trim())
+        $daemon = Get-Process -Id $id -ErrorAction SilentlyContinue
+        if ($daemon) { $null = $daemon.Handle }
+        $daemon
+    }
     # A run that waits in a .NET call that neither a stop request nor the end of a child ends, so that only the end of its
     # tree ends it; its finally block would write $Marker. With $InFinally, it waits so only in its finally block, after
     # it wrote $Marker there.
@@ -340,6 +406,25 @@ Describe 'The notices' {
         $during[0].Reason | Should -Not -Match '4711'
         @(Read-WatchNotices "$log.watch").Count | Should -Be 0
     }
+
+    It 'show the owner''s text on the console only once the watchdog has shown the run''s earlier output, or after the time limit' {
+        $log = Join-Path $TestDrive 'shown.log'
+        New-Item -ItemType Directory -Path "$log.watch" -Force | Out-Null
+        [IO.File]::WriteAllText($log, 'x' * 100)
+        $env:KESTREL_WATCH_LOG = $log
+        $WatchdogShownSeconds = 2
+
+        [IO.File]::WriteAllText((Join-Path "$log.watch" $WatchdogShownFile), '100')
+        $watch = [Diagnostics.Stopwatch]::StartNew()
+        Write-OwnerConsole -NoNewline ''
+        $watch.Elapsed.TotalSeconds | Should -BeLessThan 1 -Because 'the watchdog has shown all of the log'
+
+        [IO.File]::WriteAllText((Join-Path "$log.watch" $WatchdogShownFile), '40')
+        $watch.Restart()
+        Write-OwnerConsole -NoNewline ''
+        $watch.Elapsed.TotalSeconds | Should -BeGreaterOrEqual 1.9 -Because 'the watchdog has not shown the last 60 bytes'
+        $watch.Elapsed.TotalSeconds | Should -BeLessThan 5
+    }
 }
 
 Describe 'The probes' {
@@ -436,6 +521,7 @@ Describe 'Watch-Run' {
         $result.Shown | Should -Match 'busy'
         $result.Shown | Should -Not -Match 'STALLED'
         [IO.File]::ReadAllText($result.Run.Log) | Should -Match 'busy'
+        [IO.File]::ReadAllText((Join-Path $result.Run.Folder $WatchdogShownFile)) | Should -Be "$((Get-Item -LiteralPath $result.Run.Log).Length)" -Because 'the run waits for this count before it writes to the console itself'
         Test-Path -LiteralPath $result.Run.Evidence | Should -BeFalse
         $checks = @([IO.File]::ReadAllLines($result.Run.Journal))
         $checks.Count | Should -BeGreaterOrEqual 1
@@ -533,7 +619,7 @@ Describe 'Watch-Run' {
 
         $result.ExitCode | Should -Be 20
         Test-Path -LiteralPath $marker | Should -BeTrue
-        $result.Shown | Should -Match 'the run stops, because its watchdog asked it to stop; its finally blocks run now'
+        $result.Shown | Should -Match 'the run stops, because its watchdog asked it to stop \(the run stalled\); its finally blocks run now'
         $result.Shown | Should -Match "The watchdog's stop: it asked the run to stop; the run ended by itself \d+ s after the stop began"
     }
 
@@ -545,6 +631,32 @@ Describe 'Watch-Run' {
         $result.ExitCode | Should -Be 20
         Test-Path -LiteralPath $marker | Should -BeTrue
         $result.Shown | Should -Match 'the run ended by itself'
+    }
+
+    It 'shows the prompt on the console only, so that neither the run log nor the evidence holds it' {
+        $marker = Join-Path $TestDrive 'prompt.txt'
+        $secret = "Privet Drive $([guid]::NewGuid().ToString('N'))"
+
+        $result = Invoke-TestRun -Script $asking -Parameters @{ Marker = $marker; Prompt = "Set Home to $secret" } -Probes (New-FakeProbes -Answered { $false }) -Timing (New-TestTiming -Grace 20)
+
+        $result.ExitCode | Should -Be 20
+        Test-Path -LiteralPath $marker | Should -BeTrue
+        [IO.File]::ReadAllText($result.Run.Log) | Should -Match 'started'
+        [IO.File]::ReadAllText($result.Run.Log) | Should -Not -Match $secret
+        [IO.File]::ReadAllText($result.Run.Evidence) | Should -Not -Match $secret
+        $result.Shown | Should -Not -Match $secret
+    }
+
+    It 'stops a run whose console gives no line to the owner''s prompt, through its finally blocks, without an answer' {
+        $marker = Join-Path $TestDrive 'unanswered.txt'
+
+        $result = Invoke-TestRun -Script $unanswered -Parameters @{ Marker = $marker } -Timing (New-TestTiming -Interval 20 -Grace 20)
+
+        $result.Stall | Should -BeNullOrEmpty
+        $result.ExitCode | Should -Be 1
+        Test-Path -LiteralPath "$marker.item" | Should -BeFalse -Because 'no item may start without the owner''s answer'
+        Test-Path -LiteralPath $marker | Should -BeTrue
+        $result.Shown | Should -Match "the run stops, because the owner's console gave no answer \(its input ended, or Ctrl\+C\); its finally blocks run now"
     }
 
     It 'lets the restores'' own calls run while the device answers again' {
@@ -647,6 +759,80 @@ Describe 'Watch-Run' {
 
         @(Get-LeftProcess -Since $testRecord.Since) | Should -BeNullOrEmpty -Because 'the job ends the run''s waiting child'
         Test-Path -LiteralPath $marker | Should -BeFalse
+    }
+
+    It 'leaves the processes that a run started, as a Gradle daemon, running after the run ended' {
+        $marker = Join-Path $TestDrive 'daemon-end.txt'
+        $daemon = $null
+        try {
+            $result = Invoke-TestRun -Script $leaving -Parameters @{ Marker = $marker; End = $true } -Timing (New-TestTiming -Interval 20)
+            $daemon = Get-LeftDaemon $marker
+            $daemon | Should -Not -BeNullOrEmpty -Because 'the run''s daemon started'
+
+            $result.ExitCode | Should -Be 0
+            Start-Sleep -Seconds 1
+            $daemon.HasExited | Should -BeFalse -Because 'the watchdog and the child let go of the job without ending its processes'
+        } finally {
+            if ($daemon -and -not $daemon.HasExited) { $daemon.Kill(); $daemon.WaitForExit() }
+        }
+    }
+
+    It 'leaves them running after a stop that followed its watchdog''s end and that ended' {
+        $marker = Join-Path $TestDrive 'daemon-stop.txt'
+        $daemon = $null
+        try {
+            $watchdog = Start-ProcessWatchdog -Script $leaving -Marker $marker
+            $daemon = Get-LeftDaemon $marker
+            $daemon | Should -Not -BeNullOrEmpty -Because 'the run''s daemon started'
+
+            Stop-Process -Id $watchdog.Process.Id -Force
+            $deadline = (Get-Date).AddSeconds(30)
+            while (@(Get-LeftProcess -Since $testRecord.Since | Where-Object { $_.ProcessId -ne $daemon.Id }) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 200 }
+
+            [IO.File]::ReadAllText($marker) | Should -Be 'finally ran'
+            @(Get-LeftProcess -Since $testRecord.Since | Where-Object { $_.ProcessId -ne $daemon.Id }) | Should -BeNullOrEmpty
+            $daemon.HasExited | Should -BeFalse -Because 'the child let go of the job without ending its processes once its stop had ended'
+        } finally {
+            if ($daemon -and -not $daemon.HasExited) { $daemon.Kill(); $daemon.WaitForExit() }
+        }
+    }
+
+    It 'leaves them running when the watchdog ended the run''s tree and its own release of the job did not run' {
+        $marker = Join-Path $TestDrive 'daemon-abandoned.txt'
+        $daemon = $null
+        try {
+            $watchdog = Start-Process -FilePath (Get-Process -Id $PID).Path -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $abandoning, `
+                '-Script', $leaving, '-Marker', $marker, '-Logs', (Join-Path $TestDrive 'abandoning-logs')
+            $watchdog.WaitForExit(60000) | Should -BeTrue
+            $daemon = Get-LeftDaemon $marker
+            $daemon | Should -Not -BeNullOrEmpty -Because 'the run''s daemon started'
+
+            Start-Sleep -Seconds 1
+            $daemon.HasExited | Should -BeFalse -Because 'the watchdog lets go of the job without ending its processes when its process ends'
+            @(Get-LeftProcess -Since $testRecord.Since | Where-Object { $_.ProcessId -ne $daemon.Id }) | Should -BeNullOrEmpty
+        } finally {
+            if ($daemon -and -not $daemon.HasExited) { $daemon.Kill(); $daemon.WaitForExit() }
+        }
+    }
+
+    It 'ends them through the job when the stop that followed its watchdog''s end did not end within the grace period' {
+        $marker = Join-Path $TestDrive 'daemon-stuck.txt'
+        $daemon = $null
+        try {
+            $watchdog = Start-ProcessWatchdog -Script $leaving -Marker $marker -InFinally -Grace 3
+            $daemon = Get-LeftDaemon $marker
+            $daemon | Should -Not -BeNullOrEmpty -Because 'the run''s daemon started'
+
+            Stop-Process -Id $watchdog.Process.Id -Force
+            $deadline = (Get-Date).AddSeconds(40)
+            while (@(Get-LeftProcess -Since $testRecord.Since) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 200 }
+
+            [IO.File]::ReadAllText($marker) | Should -Be 'finally ran'
+            $daemon.HasExited | Should -BeTrue -Because 'the job ends every process of the run after the grace period'
+            @(Get-LeftProcess -Since $testRecord.Since) | Should -BeNullOrEmpty
+        } finally {
+            if ($daemon -and -not $daemon.HasExited) { $daemon.Kill(); $daemon.WaitForExit() }
+        }
     }
 
     It 'writes an alert with the evidence''s path and the stop into the folder that KESTREL_ALERT_DIR names' {
