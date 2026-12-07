@@ -6,7 +6,7 @@ import dev.kestrel.customization.review.LineDiff
  * The usage rows of a store's transaction (spec 22.3.2, 22.8.2 and 22.8.3; plans 8E and 8H): each line's [EntryUsage] and
  * each whole item's [ItemUsage], found among the usage rows by their payloads, each by its random id, the unit's stable
  * id; the lines' rows following their lines through each new revision ([follow]); both kinds gone with their item
- * ([dropItem]); the rows of one transaction read once, with every row's first stamp ([snapshot]); the routines that their replays turned off ([off]); and the count of
+ * ([dropItems]); the rows of one transaction read once, with every row's first stamp ([snapshot]); the routines that their replays turned off ([off]); and the count of
  * verified tasks in its fixed row ([UsageIds.VERIFIED_TASKS]).
  */
 object UseRows {
@@ -140,10 +140,17 @@ object UseRows {
     // An item's units that have lines, in their order, by their fingerprints: its memory entries and its route lines.
     private fun units(lines: ItemLines.Lines): List<String> = (lines.entries + lines.routes).map(::lineFingerprint)
 
-    /** Deletes the rows of [item], which the store let go: its lines' rows and its own. */
-    fun dropItem(tables: CustomizationTables, item: String) {
-        for ((id, usage) in entries(tables)) if (usage.item == item) tables.deleteUsage(id)
-        for ((id, usage) in items(tables)) if (usage.of == item) tables.deleteUsage(id)
+    /**
+     * Deletes the rows of [items], which the store let go: their lines' rows and their own, by one read of the usage rows,
+     * because each read decrypts every row (plan 8H, Task 12); none without items.
+     */
+    fun dropItems(tables: CustomizationTables, items: Set<String>) {
+        if (items.isEmpty()) return
+        for (row in tables.usages()) {
+            val payload = row.payload ?: continue
+            val item = RowCodec.entry(payload)?.item ?: RowCodec.itemUsage(payload)?.of ?: continue
+            if (item in items) tables.deleteUsage(row.id)
+        }
     }
 
     /** How many verified tasks the store has counted (spec 22.8.2): none without the row. */

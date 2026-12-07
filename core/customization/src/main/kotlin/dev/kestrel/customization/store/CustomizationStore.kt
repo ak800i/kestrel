@@ -354,7 +354,8 @@ class CustomizationStore(
      * approved and previous revisions and every revision that another open pin names; a deleted item goes with its
      * revisions once no open pin names one of them. The store keeps this rule itself, whatever runs at the same time
      * (review minor 6). A deleted item's usage rows go with it: its deletion dropped them, and a use that a command
-     * recorded after it by a pinned revision goes now (plan 8H). Returns how many items and revisions went.
+     * recorded after it by a pinned revision goes now, for every item that goes by one read of the usage rows (plan 8H).
+     * Returns how many items and revisions went.
      */
     suspend fun commandEnded(pin: GuidancePin): Int = rows.write { tables ->
         require(pin.context == context) { "A pin is released in its own context" }
@@ -363,12 +364,13 @@ class CustomizationStore(
         read.keepPins(open)
         val held = open.flatten().toSet()
         var gone = 0
+        val deleted = mutableSetOf<String>()
         for (item in read.items()) {
             val revisions = tables.revisions(item.id)
             if (item.state == ItemState.DELETED && revisions.none { it.id in held }) {
                 tables.deleteItem(item.id)
                 tables.deleteUsage(item.id)
-                UseRows.dropItem(tables, item.id)
+                deleted += item.id
                 gone += 1 + revisions.size
                 continue
             }
@@ -379,6 +381,7 @@ class CustomizationStore(
                 }
             }
         }
+        UseRows.dropItems(tables, deleted)
         gone
     }
 

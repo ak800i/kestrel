@@ -22,19 +22,21 @@ class UseRowsTest {
         assertEquals(listOf(UsageIds.VERIFIED_TASKS), rows.read { it.usages().map(UsageRow::id) })
     }
 
-    // Spec 22.8.3: an item that the store lets go takes its lines' rows and its own row with it, and no other item's.
+    // Spec 22.8.3: the items that the store lets go take their lines' rows and their own rows with them, and no other item's.
     @Test
-    fun droppingAnItemDropsItsEntryRowsAndItsItemRowOnly() = runTest {
+    fun droppingItemsDropsTheirEntryRowsAndTheirItemRowsOnly() = runTest {
         rows.write { tables ->
             UseRows.putEntry(tables, "e1", EntryUsage("a", UseRows.lineFingerprint("- x"), Provenance.LEARNED, 2, 0))
             UseRows.putEntry(tables, "e2", EntryUsage("a", UseRows.lineFingerprint("- y"), Provenance.OWNER, 0, 1))
             UseRows.putEntry(tables, "e3", EntryUsage("b", UseRows.lineFingerprint("- x"), Provenance.LEARNED, 2, 0))
+            UseRows.putEntry(tables, "e4", EntryUsage("c", UseRows.lineFingerprint("- z"), Provenance.LEARNED, 1, 0))
             UseRows.putItem(tables, "i1", ItemUsage("a", Provenance.LEARNED, uses = 1))
             UseRows.putItem(tables, "i2", ItemUsage("b", Provenance.OWNER))
+            UseRows.putItem(tables, "i3", ItemUsage("c", Provenance.OWNER))
         }
         assertEquals("i1", rows.read { UseRows.itemRow(it, "a") }!!.first)
 
-        rows.write { UseRows.dropItem(it, "a") }
+        rows.write { UseRows.dropItems(it, setOf("a", "c")) }
 
         assertEquals(setOf("e3"), rows.read(UseRows::entries).keys)
         assertEquals(setOf("i2"), rows.read(UseRows::items).keys)

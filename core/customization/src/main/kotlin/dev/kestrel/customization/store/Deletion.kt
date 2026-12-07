@@ -8,9 +8,9 @@ package dev.kestrel.customization.store
  * read it refuses the deletion; [fingerprints] gives, per item, the folder's bytes to keep as ignored versions of its
  * path. It deletes nothing unless every item is still active at its shown revision and the scope holds exactly them. Each
  * item then leaves its path by the store's one rule ([Decoded.leave]), its pending candidates go, its usage rows of both
- * kinds go ([UseRows.dropItem]; plan 8H), and it is marked deleted; its revisions stay until the command that may have
- * pinned them ends. The owner's deletion takes the learning loop's removals at the items' paths with it (spec 22.8.2;
- * plan 8H, decision 18). Returns whether it deleted them.
+ * kinds go ([UseRows.dropItems], by one read of the usage rows; plan 8H), and it is marked deleted; its revisions stay
+ * until the command that may have pinned them ends. The owner's deletion takes the learning loop's removals at the
+ * items' paths with it (spec 22.8.2; plan 8H, decision 18). Returns whether it deleted them.
  */
 internal fun StoreWrite.deleteItems(shown: Map<String, String?>, members: Set<String>?, fingerprints: Map<String, Set<String>>): Boolean {
     val left = removeItems(shown, members, fingerprints) ?: return false
@@ -31,8 +31,8 @@ internal fun StoreWrite.removeItems(shown: Map<String, String?>, members: Set<St
     for (item in items) {
         left[item.path] = read.leave(item, candidates, fingerprints[item.id].orEmpty())
         candidates.filter { it.item == item.id }.forEach { tables.deleteCandidate(it.id) }
-        UseRows.dropItem(tables, item.id)
         tables.putItem(read.itemRow(read.item(item.id) ?: item, state = ItemState.DELETED, changed = read.now))
     }
+    UseRows.dropItems(tables, items.map { it.id }.toSet())
     return left
 }

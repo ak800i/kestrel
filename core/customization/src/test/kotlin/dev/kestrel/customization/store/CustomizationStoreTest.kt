@@ -712,6 +712,58 @@ class CustomizationStoreTest {
         assertEquals(deletedAt, itemChanged(all.item))
     }
 
+    // Plan 8H, Task 12 (on kestrel-api37, 378 deleted items held a command's end in one transaction for 12 s): a command's
+    // end lets go of every deleted item that no open pin names, with the usage rows that a run recorded for it by a pinned
+    // revision after its deletion, by one read of the usage rows, however many items go, because each read decrypts every
+    // row; another item's rows stay.
+    @Test
+    fun aCommandsEndDropsTheDeletedItemsUsageRowsByOneReadOfTheUsageRows() = runTest {
+        val counting = UsageReadsCounted(rows)
+        val store = CustomizationStore(CustomizationContext.Owner, counting, { now }, { "id${++ids}" })
+        val deleted = listOf(TRAVEL, OTHER, THIRD).map { store.save(OwnEdit(null, it, "---\ndescription: a\n---\nA\n", base = null)) as ChangeResult.Done }
+        val kept = store.save(OwnEdit(null, ALWAYS, "Answer in English.\n", base = null)) as ChangeResult.Done
+        val pin = store.pin()
+        deleted.forEach { assertTrue(store.delete(it.item, it.revision)) }
+        rows.write { tables -> (deleted + kept).forEach { UseRows.putItem(tables, "usage-${it.item}", ItemUsage(it.item, Provenance.OWNER, uses = 1)) } }
+        counting.reads = 0
+
+        assertEquals(6, store.commandEnded(pin))
+
+        assertEquals(1, counting.reads)
+        assertEquals(setOf("usage-${kept.item}"), rows.read(UseRows::items).keys)
+    }
+
+    // Plan 8H, Task 12: the deletion of a skill folder drops its members' usage rows by one read of the usage rows, however
+    // many members it has.
+    @Test
+    fun aSkillFoldersDeletionDropsItsMembersUsageRowsByOneReadOfTheUsageRows() = runTest {
+        val counting = UsageReadsCounted(rows)
+        val store = CustomizationStore(CustomizationContext.Owner, counting, { now }, { "id${++ids}" })
+        val members = listOf(PHOTOS to "---\nname: photos\ndescription: Photos.\n---\nSteps.\n", PHOTOS_NOTES to "Notes.\n", PHOTOS_MORE to "More.\n")
+            .map { (path, text) -> store.save(OwnEdit(null, path, text, base = null)) as ChangeResult.Done }
+        val kept = store.save(OwnEdit(null, ALWAYS, "Answer in English.\n", base = null)) as ChangeResult.Done
+        rows.write { tables -> (members + kept).forEach { UseRows.putItem(tables, "usage-${it.item}", ItemUsage(it.item, Provenance.OWNER, uses = 1)) } }
+        counting.reads = 0
+
+        assertTrue(store.skills.deleteSkill("photos", members.associate { it.item to it.revision }, emptyMap()))
+
+        assertEquals(1, counting.reads)
+        assertEquals(setOf("usage-${kept.item}"), rows.read(UseRows::items).keys)
+    }
+
+    // The store's rows, counting a write's reads of every usage row.
+    private class UsageReadsCounted(private val rows: MemoryRows) : CustomizationRows by rows {
+        var reads = 0
+
+        override suspend fun <T> write(block: (CustomizationTables) -> T): T = rows.write { tables ->
+            block(
+                object : CustomizationTables by tables {
+                    override fun usages(): List<UsageRow> = tables.usages().also { reads++ }
+                },
+            )
+        }
+    }
+
     private companion object {
         const val ALWAYS = "instructions/kestrel-instructions.md"
         const val TRAVEL = "instructions/travel.instructions.md"
@@ -721,5 +773,7 @@ class CustomizationStoreTest {
         const val FACTS = "memory/converted.facts"
         const val APP = "instructions/apps/org.telegram.messenger.instructions.md"
         const val PHOTOS = "skills/photos/SKILL.md"
+        const val PHOTOS_NOTES = "skills/photos/notes.md"
+        const val PHOTOS_MORE = "skills/photos/references/more.md"
     }
 }
