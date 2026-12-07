@@ -52,10 +52,17 @@ data class Totals(val passes: Int, val runs: Int, val skipped: Int, val credits:
 /**
  * The egress check's result in a report (design D11 of sub-project 6): counts only; `egress.txt` beside it names the hosts.
  * [unknown] counts the parts of the folder whose runs' traffic was not judged ([dev.kestrel.eval.egress.EgressParts]),
- * each of which fails the check.
+ * each of which fails the check. [hosts] are the hosts of the connections with their number of connections (plan 8I,
+ * Task 7; M7), which the results name and judge against the series' allowlist; none in a report from before them.
  */
 @Serializable
-data class EgressSummary(val passed: Boolean, val connections: Int, val failures: Int, val unknown: Int = 0)
+data class EgressSummary(val passed: Boolean, val connections: Int, val failures: Int, val unknown: Int = 0, val hosts: Map<String, Int> = emptyMap()) {
+    companion object {
+        /** The hosts of [summaries] with their connections summed: the one join of the hosts of several parts or folders. */
+        fun hosts(summaries: List<EgressSummary>): Map<String, Int> =
+            summaries.flatMap { it.hosts.entries }.groupingBy { it.key }.fold(0) { sum, host -> sum + host.value }.toSortedMap()
+    }
+}
 
 /**
  * `report.json` of a results folder (design D10 of sub-project 6), the per-task fields of plan 6A; plan 6B adds the
@@ -98,13 +105,16 @@ data class Report(
         private val JSON = Json { prettyPrint = true }
         private val READ = Json { ignoreUnknownKeys = true }
 
+        /** The model of a report whose runs named none, which the merge and the results take for no model. */
+        const val NO_MODEL = "none"
+
         /** The report of a results folder's `report.json`. */
         fun read(file: Path): Report = READ.decodeFromString(serializer(), Files.readString(file))
 
         /** The report of [lines], in the order of their tasks; a run that was skipped counts only among the skipped. */
         fun of(device: DeviceKind, commit: String, live: Boolean, start: LocalDateTime, end: LocalDateTime, lines: List<RunLine>): Report {
             val tasks = lines.groupBy { it.task }.map { (task, runs) -> task(task, runs) }
-            val model = lines.mapNotNull { it.answer?.get("model") }.firstOrNull { it != "none" } ?: "none"
+            val model = lines.mapNotNull { it.answer?.get("model") }.firstOrNull { it != NO_MODEL } ?: NO_MODEL
             val totals = Totals(
                 tasks.sumOf { it.passes }, tasks.sumOf { it.runs }, tasks.sumOf { it.skipped.values.sum() }, tasks.sumOf { it.credits },
                 tasks.sumOf { it.unknownCredits }, tasks.fold(Tokens()) { sum, task -> sum + task.tokens },

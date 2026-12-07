@@ -10,6 +10,7 @@ import dev.kestrel.eval.command.ListCommand
 import dev.kestrel.eval.command.OffersCommand
 import dev.kestrel.eval.command.PoisonCommand
 import dev.kestrel.eval.command.RehearseCommand
+import dev.kestrel.eval.command.ResultsCommand
 import dev.kestrel.eval.command.RunCommand
 import dev.kestrel.eval.command.SavingsCommand
 import dev.kestrel.eval.command.SeriesCommand
@@ -72,6 +73,7 @@ class Cli(private val environment: Environment) {
                 is Command.Learning -> LearningCommand(environment, command).execute(keep)
                 is Command.EgressSetup -> EgressSetupCommand(environment, command).execute()
                 is Command.Offers -> OffersCommand(environment, command).execute()
+                is Command.Results -> ResultsCommand(environment, command).execute()
                 is Command.ListTasks -> ListCommand(environment, command).execute(out)
             }
         } catch (e: Stopping) {
@@ -178,6 +180,8 @@ class Cli(private val environment: Environment) {
             |  learning --device <serial>
             |  egress-setup --device <serial>
             |  offers --device <serial> [--since <ISO-8601 instant>]
+            |  results --series <suite-none|multi-turn-none|suite-assist|multi-turn-assist|poison|injection>=<results folder>[+...]... --offers <offers folder> [--accept-builds <ledger id>] [--into <file>]...
+            |  results --from <results.json> --into <file> [--into <file>]...
             |  list [--device <serial>]
         """.trimMargin()
     }

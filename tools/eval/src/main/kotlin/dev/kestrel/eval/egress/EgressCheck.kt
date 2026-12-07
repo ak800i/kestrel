@@ -1,18 +1,28 @@
 package dev.kestrel.eval.egress
 
+import dev.kestrel.eval.report.EgressSummary
+
 /** One connection of Kestrel's: its protocol, its remote address and port, its name, and its packets and IP bytes. */
-data class Connection(val protocol: String, val remote: String, val port: Int, val name: String?, val packets: Int, val bytes: Long)
+data class Connection(val protocol: String, val remote: String, val port: Int, val name: String?, val packets: Int, val bytes: Long) {
+    /** The host that the check and the results name the connection by: its name, or its remote address without one. */
+    val host: String get() = name ?: remote
+}
 
 /**
  * The egress check's result: Kestrel's connections, the failures, and the names that Kestrel's own DNS queries asked for,
  * each with its number of queries ([queries]). [text] is `egress.txt`, which holds host names and counts only and stays
- * out of git.
+ * out of git; [hosts] are the connections' hosts with their number of connections, which the results name (plan 8I, M7).
  */
 data class EgressResult(val connections: List<Connection>, val failures: List<String>, val queries: Map<String, Int> = emptyMap()) {
     val passed: Boolean get() = failures.isEmpty()
 
+    val hosts: Map<String, Int> get() = connections.groupingBy { it.host }.eachCount().toSortedMap()
+
+    /** The result in a report, counts and hosts only. */
+    fun summary(): EgressSummary = EgressSummary(passed, connections.size, failures.size, hosts = hosts)
+
     fun text(): String = buildString {
-        for ((host, list) in connections.groupBy { it.name ?: it.remote }.toSortedMap()) append("host $host connections=${list.size} bytes=${list.sumOf { it.bytes }}\n")
+        for ((host, list) in connections.groupBy { it.host }.toSortedMap()) append("host $host connections=${list.size} bytes=${list.sumOf { it.bytes }}\n")
         for ((name, count) in queries.toSortedMap()) append("dns $name queries=$count\n")
         for (failure in failures) append("failure $failure\n")
         append("result ${if (passed) "pass" else "fail"} connections=${connections.size} failures=${failures.size}\n")

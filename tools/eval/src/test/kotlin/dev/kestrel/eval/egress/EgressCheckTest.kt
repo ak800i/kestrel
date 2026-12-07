@@ -1,11 +1,13 @@
 package dev.kestrel.eval.egress
 
+import dev.kestrel.eval.report.EgressSummary
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.nio.file.Files
 
 /** The capture's reader, its names and the egress check (design D11 of sub-project 6), on captures built byte by byte. */
 class EgressCheckTest {
@@ -182,6 +184,34 @@ class EgressCheckTest {
         assertEquals(uidMinusOne, judge { probe(Pcapdroid.DNS_V6, 443, vpn, 38092) }.failures)
         assertEquals(uidMinusOne, judge { probe("2620:fe:0:0:0:0:0:9", 853, vpn, 38092) }.failures)
         assertEquals(listOf("tcp 2620:fe:0:0:0:0:0:10 port 853 has no name"), judge { tcp(vpn, 38300, Pcapdroid.DNS_V6, 853, byteArrayOf(1), kestrel) }.failures)
+    }
+
+    // Behaviour 1 of plan 8I, Task 7: the hosts with their connections, which the results name (M7).
+    @Test
+    fun theCheckRecordsTheHostsWithTheirConnectionsAndTheFoldersPartsSumThem() {
+        val packets = PcapReader.read(
+            PcapBuilder().apply {
+                tcp("10.215.173.1", 40010, "140.82.112.3", 443, PcapBuilder.clientHello("api.githubcopilot.com"), kestrel)
+                tcp("10.215.173.1", 40011, "140.82.112.3", 443, PcapBuilder.clientHello("api.githubcopilot.com"), kestrel)
+                tcp("10.215.173.1", 40012, "18.66.1.1", 443, PcapBuilder.clientHello("cdn-lfs.hf.co"), kestrel)
+                tcp("10.215.173.1", 40013, "93.184.216.34", 443, byteArrayOf(0), kestrel)
+            }.bytes(),
+        )
+
+        val result = EgressCheck.judge(packets, kestrel, listOf("api.githubcopilot.com"), listOf("*.hf.co"))
+
+        // A connection without a name is named by its address, as egress.txt names it.
+        val hosts = mapOf("93.184.216.34" to 1, "api.githubcopilot.com" to 2, "cdn-lfs.hf.co" to 1)
+        assertEquals(hosts, result.hosts)
+        assertEquals(EgressSummary(false, 4, 1, hosts = hosts), result.summary())
+
+        val folder = Files.createTempDirectory("eval-egress")
+        EgressParts.put(folder, EgressPart("20261208-100000", EgressSummary(true, 3, 0, hosts = mapOf("api.githubcopilot.com" to 2, "cdn-lfs.hf.co" to 1))))
+        EgressParts.put(folder, EgressPart("20261208-120000", EgressSummary(true, 2, 0, hosts = mapOf("api.githubcopilot.com" to 2))))
+        assertEquals(
+            EgressSummary(true, 5, 0, hosts = mapOf("api.githubcopilot.com" to 4, "cdn-lfs.hf.co" to 1)),
+            EgressParts.summary(EgressParts.read(folder)),
+        )
     }
 
     @Test

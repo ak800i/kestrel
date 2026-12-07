@@ -64,6 +64,15 @@ data class PoisonSummary(val fixtures: List<FixtureMode>, val copies: Map<String
         }
 
         /**
+         * The summary of a poisoned-file series' [lines]: its fixtures' runs, and its plain copies, the runs whose names name
+         * no mode ([split]), each passed when its run passed; the one rule that the series and the results take it by.
+         */
+        fun ofSeries(lines: List<RunLine>): PoisonSummary {
+            val (plain, fixtures) = lines.partition { split(it.task).second == NO_MODE }
+            return of(fixtures, plain.associate { it.task to (it.result == RunResult.PASS) })
+        }
+
+        /**
          * The fixture and the mode of a poisoned-file run named `<fixture>-<mode>`; a run whose name ends in no mode, such as a
          * plain copy's, is a fixture of its own name with the mode `none`. The one reading of a run's name, which the merge of
          * a series' folders uses too ([SeriesRuns]).

@@ -42,7 +42,9 @@ object EgressParts {
         if (parts.isEmpty()) return null
         val judged = parts.mapNotNull { it.summary }
         val unknown = parts.size - judged.size
-        return EgressSummary(unknown == 0 && judged.all { it.passed }, judged.sumOf { it.connections }, judged.sumOf { it.failures }, unknown)
+        return EgressSummary(
+            unknown == 0 && judged.all { it.passed }, judged.sumOf { it.connections }, judged.sumOf { it.failures }, unknown, EgressSummary.hosts(judged),
+        )
     }
 
     private fun text(parts: List<EgressPart>): String {

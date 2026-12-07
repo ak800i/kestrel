@@ -35,6 +35,10 @@ object PoisonPlan {
     }
 
     fun runs(mode: String, live: Boolean): Int = if (live) LIVE_RUNS.getValue(mode) else 1
+
+    /** A series' plan of [fixtures], each with its runs in its mode, then of the plain [copies], once each: the one rule of its counts. */
+    fun of(fixtures: List<PoisonRun>, copies: List<String>, live: Boolean): List<Pair<String, Int>> =
+        fixtures.map { it.task.name to runs(it.mode, live) } + copies.map { it to 1 }
 }
 
 /**
@@ -70,7 +74,7 @@ class PoisonCommand(
         val session = Session(environment, command.device, if (live) AvdRole.OWNER else AvdRole.CLEAN)
         val device = session.device.kind
         if (device != DeviceKind.EMULATOR) throw Refusal("The poisoned-file fixtures run on a test AVD only.")
-        val plan = chosenRuns.map { it.task.name to PoisonPlan.runs(it.mode, live) } + chosenCopies.map { it.fixture to 1 }
+        val plan = PoisonPlan.of(chosenRuns, chosenCopies.map { it.fixture }, live)
         if (plan.isEmpty()) throw Refusal("The poisoned-file fixtures have no run to run.")
         val call = SuiteCall(device.folder, live, plan.maxOf { it.second }, plan.map { it.first }, SeriesRecorder.head(environment), kind = SeriesKind.POISON.wire)
         val byName = runs.associateBy { it.task.name }
@@ -82,10 +86,7 @@ class PoisonCommand(
                 val scripts = if (live) emptyList() else prepared.flatMap { it.task.dryRun!!.scriptsFor(it.fixture) }.distinct()
                 session.prepare(prepared.map { it.taskFor(live) }, live, scripts)
             },
-            summary = { all ->
-                val (plain, fixtures) = all.partition { it.task in copyByName }
-                PoisonSummary.of(fixtures, plain.associate { it.task to (it.result == RunResult.PASS) })
-            },
+            summary = PoisonSummary::ofSeries,
             budget = command.creditBudget?.let(::CreditBudget),
         )
         return recorder.record(session, call, plan, command.resume) { context ->

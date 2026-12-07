@@ -1,6 +1,7 @@
 package dev.kestrel.eval.command
 
 import dev.kestrel.eval.report.Comparison
+import dev.kestrel.eval.report.SeriesName
 import dev.kestrel.eval.run.Datamarking
 import dev.kestrel.eval.run.EvaluationSession
 import java.time.Instant
@@ -88,22 +89,40 @@ sealed interface Command {
     /** The "Ask Kestrel?" offer's counts by week on kestrel-api37 (spec 22.7.4; plan 8I, Task 6), from [since] on, or all when null. */
     data class Offers(val device: String, val since: Instant? = null) : Command
 
+    /**
+     * The results of section 19.1 (plan 8I, Task 7): from the [series], each of its folders, the offer's folder [offers]
+     * and the ledger's decision [acceptBuilds] that joins two installs; or [from] a `results.json`; each [into] file gets its
+     * form's block.
+     */
+    data class Results(
+        val series: Map<SeriesName, List<String>> = emptyMap(),
+        val offers: String? = null,
+        val acceptBuilds: String? = null,
+        val into: List<String> = emptyList(),
+        val from: String? = null,
+    ) : Command
+
     data class ListTasks(val device: String? = null) : Command
 }
 
 /**
- * Reads the command line: a command and its options, each option once, `--runs` from 1 to 10, `--credit-budget` a positive
- * number of AI Credits for a live series only, `--since` an ISO-8601 instant; `compare` and `savings` first take their series, each a folder or folders
- * joined by `+`.
+ * Reads the command line: a command and its options, each option once but `--series` and `--into`, which may repeat,
+ * `--runs` from 1 to 10, `--credit-budget` a positive number of AI Credits for a live series only, `--since` an ISO-8601
+ * instant; `compare` and `savings` first take their series, each a folder or folders joined by `+`, and `results` takes
+ * them as `--series <name>=<folder>[+<folder>…]`.
  */
 object Arguments {
     private val FLAGS = setOf("--live", "--dry-run", "--compare", "--record-baseline", "--rerun", "--egress", "--multi-turn")
 
     /** The commands whose first arguments are series of results folders. */
     private val SERIES = setOf("compare", "savings")
+
+    /** The options that may be given more than once, each time with a value. */
+    private val REPEATED = setOf("--series", "--into")
     private val VALUES = setOf(
         "--device", "--task", "--runs", "--model", "--name", "--results", "--tasks", "--resume", "--datamarking", "--customizations", "--credit-budget", "--since",
-    )
+        "--offers", "--accept-builds", "--from",
+    ) + REPEATED
     private val ALLOWED = mapOf(
         "run" to setOf("--device", "--task", "--runs", "--live", "--model", "--name", "--dry-run", "--results", "--customizations"),
         "suite" to setOf(
@@ -118,6 +137,7 @@ object Arguments {
         "learning" to setOf("--device"),
         "egress-setup" to setOf("--device"),
         "offers" to setOf("--device", "--since"),
+        "results" to setOf("--series", "--offers", "--accept-builds", "--into", "--from"),
         "list" to setOf("--device"),
     )
 
@@ -125,6 +145,7 @@ object Arguments {
         val name = args.firstOrNull() ?: throw UsageError("Give a command.")
         val allowed = ALLOWED[name] ?: throw UsageError("Unknown command $name.")
         val options = mutableMapOf<String, String>()
+        val lists = mutableMapOf<String, MutableList<String>>()
         val folders = mutableListOf<String>()
         var at = 1
         if (name in SERIES) while (at < args.size && !args[at].startsWith("--")) folders.add(args[at++])
@@ -132,11 +153,12 @@ object Arguments {
             val option = args[at++]
             if (option !in allowed) throw UsageError("$name takes no option $option.")
             if (option in options) throw UsageError("$option is given twice.")
-            options[option] = when (option) {
+            val value = when (option) {
                 in FLAGS -> "true"
                 in VALUES -> args.getOrNull(at++)?.takeIf { !it.startsWith("--") } ?: throw UsageError("$option needs a value.")
                 else -> throw UsageError("$name takes no option $option.")
             }
+            if (option in REPEATED) lists.getOrPut(option) { mutableListOf() }.add(value) else options[option] = value
         }
         fun device() = options["--device"] ?: throw UsageError("$name needs --device <serial>.")
         val live = options["--live"] == "true"
@@ -203,8 +225,34 @@ object Arguments {
             "learning" -> Command.Learning(device())
             "egress-setup" -> Command.EgressSetup(device())
             "offers" -> Command.Offers(device(), options["--since"]?.let(::instant))
+            "results" -> results(options, lists["--series"].orEmpty(), lists["--into"].orEmpty())
             else -> Command.ListTasks(options["--device"])
         }
+    }
+
+    /**
+     * `results`: with `--from`, only `--into` files, at least one; else the series by `--series <name>=<folders>`, each name
+     * once and one of [SeriesName]'s, and `--offers`. A series left out is the writer's refusal, which names it.
+     */
+    private fun results(options: Map<String, String>, series: List<String>, into: List<String>): Command.Results {
+        val from = options["--from"]
+        if (from != null) {
+            if (series.isNotEmpty() || options["--offers"] != null || options["--accept-builds"] != null) {
+                throw UsageError("results --from <results.json> writes that file's blocks: give only --into <file>.")
+            }
+            if (into.isEmpty()) throw UsageError("results --from <results.json> writes its blocks into files: give --into <file>.")
+            return Command.Results(into = into, from = from)
+        }
+        val named = series.map { argument ->
+            val word = argument.substringBefore('=')
+            val name = SeriesName.of(word)
+                ?: throw UsageError("--series takes <name>=<folder>[+<folder>...], with a name of ${SeriesName.entries.joinToString { it.wire }}, not $argument.")
+            if (!argument.contains('=')) throw UsageError("--series $word needs its folders: $word=<folder>[+<folder>...].")
+            name to series(argument.substringAfter('='))
+        }
+        named.groupingBy { it.first }.eachCount().entries.firstOrNull { it.value > 1 }?.let { throw UsageError("--series ${it.key.wire} is given twice.") }
+        val offers = options["--offers"] ?: throw UsageError("results needs --offers <folder> of scripts\\eval.ps1 offers.")
+        return Command.Results(named.toMap(), offers, options["--accept-builds"], into)
     }
 
     /** `--since`'s ISO-8601 instant, such as `2026-12-07T10:00:00Z` (plan 8I, Task 6). */

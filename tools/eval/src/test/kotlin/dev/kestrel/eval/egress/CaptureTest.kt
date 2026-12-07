@@ -81,7 +81,7 @@ class CaptureTest {
         assertEquals(2, pulls)
         assertTrue(Files.isRegularFile(folder.resolve("capture-20261124-120000.pcap")))
         assertTrue(Files.readString(folder.resolve("egress.txt")).startsWith("host api.githubcopilot.com connections=1 "))
-        assertEquals(EgressSummary(true, 1, 0), EgressParts.summary(EgressParts.read(folder)))
+        assertEquals(EgressSummary(true, 1, 0, hosts = mapOf("api.githubcopilot.com" to 1)), EgressParts.summary(EgressParts.read(folder)))
         val stop = run.adb.commands.indexOfLast { it.contains("CaptureCtrl -e action stop") }
         assertTrue(run.adb.commands.indexOfLast { it == "input keyevent KEYCODE_HOME" } > stop)
         assertTrue(run.adb.commands.indexOfLast { it == "rm -f /sdcard/Download/PCAPdroid/kestrel-20261124-120000.pcap" } > stop)

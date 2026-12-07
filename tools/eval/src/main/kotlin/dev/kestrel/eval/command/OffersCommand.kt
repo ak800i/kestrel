@@ -21,7 +21,7 @@ class OffersCommand(private val environment: Environment, private val command: C
             val answer = session.hooks.offerCounts(command.since)
             val record = OffersRecord.of(answer, since, KestrelBuild.current(session.device, session.hooks))
                 ?: throw Refusal("Kestrel answered offer-counts in another form; install a build with plan 8I's Task 6.")
-            val folder = environment.resultsFolder(session.device.test, "offers")
+            val folder = environment.resultsFolder(session.device.test.folder, "offers")
             record.write(folder)
             record.weeks.forEach { session.console.line("offers=${it.week} ${it.counts.words}") }
             session.console.line("offers=total ${record.total.words}")

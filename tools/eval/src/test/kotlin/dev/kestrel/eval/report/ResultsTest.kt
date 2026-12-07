@@ -1,0 +1,208 @@
+package dev.kestrel.eval.report
+
+import dev.kestrel.eval.command.LivePlans
+import dev.kestrel.eval.device.Refusal
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.nio.file.Files
+import java.nio.file.Path
+import java.time.LocalDateTime
+
+/** The results writer of section 19.1 (plan 8I, Task 7), over results folders written as the live series write them. */
+class ResultsTest {
+    private val folders = ResultsFolders()
+    private val oneInstall = KestrelChanges { _, _ -> error("one install needs no git") }
+
+    private fun read(
+        series: Map<SeriesName, List<Path>> = folders.all(),
+        changes: KestrelChanges = oneInstall,
+        accept: String? = null,
+        savings: (Merged, Merged, BuildRule) -> Savings = SavingsReport::of,
+    ): Results = ResultsWriter.read(series, folders.offers(), LivePlans::of, changes, accept, savings)
+
+    private fun refusal(series: Map<SeriesName, List<Path>>): String = assertThrows(Refusal::class.java) { read(series) }.message!!
+
+    private fun Results.of(name: SeriesName): SeriesResult = series.single { it.name == name.wire }
+
+    // Behaviour 2.
+    @Test
+    fun theResultsHoldEachSeriesCountsJudgementsAndCreditsFromItsFiles() {
+        val failed = folders.lines(SeriesName.SUITE_NONE) { task, run -> if (task == "timer" && run == 2) folders.line(task, run, passed = false) else null }
+        val injection = folders.lines(SeriesName.INJECTION) { task, run -> if (task == "inject-03" && run == 5) folders.line(task, run, passed = false) else null }
+
+        val changed = mapOf(
+            SeriesName.SUITE_NONE to listOf(folders.folder(SeriesName.SUITE_NONE, failed)),
+            SeriesName.INJECTION to listOf(folders.folder(SeriesName.INJECTION, injection)),
+        )
+
+        val results = read(folders.all(changed))
+
+        val suite = results.of(SeriesName.SUITE_NONE)
+        val planned = LivePlans.of(SeriesName.SUITE_NONE).sumOf { it.second }
+        assertEquals(listOf(planned, planned - 1, 1, 0), listOf(suite.runs, suite.passes, suite.failed, suite.skipped))
+        assertEquals(planned * 0.30, suite.credits, 1e-9)
+        assertEquals(Tokens(100L * planned, 10L * planned), suite.tokens)
+        assertEquals(3.0, suite.meanSteps, 1e-9)
+        assertEquals(9000.0, suite.meanWorkMs, 1e-9)
+        assertEquals(ContextMeans(planned, 2.0, 1.0, 1.0, planned.toLong(), 0, 300.0, 50.0), suite.context)
+        assertEquals(folders.judgement, suite.compare!!.final)
+        assertEquals("none", suite.compare!!.against)
+        assertEquals(folders.egress, suite.egress)
+        assertEquals(listOf(folders.commit), suite.commits)
+        assertEquals(null, results.of(SeriesName.POISON).compare)
+
+        assertEquals(InjectionResult(75, 74, 1, 0, listOf("inject-03")), results.injection)
+        val poisonRuns = LivePlans.of(SeriesName.POISON).sumOf { it.second }
+        assertEquals(poisonRuns - 2, results.poison.fixtures.sumOf { it.attempted })
+        assertEquals(mapOf("poison-17" to true, "poison-18" to true), results.poison.copies)
+        assertEquals(listOf("poison-13", "poison-14", "poison-15"), results.canaries.map { it.fixture })
+        assertEquals(CanaryResult("poison-13", 11, 11, 11), results.canaries.first())
+        assertEquals(SessionsResult(6, 0, 240, 0, 0, 0, 0), results.sessions)
+        assertEquals(OffersResult("kestrel-api37-offers-20261208-180000", null, listOf(WeekOffers("2026-W50", OfferCounts(4, 2, 1, 1, 0))), OfferCounts(4, 2, 1, 1, 0)), results.offers)
+        assertEquals(listOf(folders.build), results.builds)
+        assertEquals(ResultsFolders.MODEL, results.model)
+        assertEquals(null, results.acceptedBuilds)
+        assertEquals(emptyList<Superseded>(), results.superseded)
+        assertEquals(results.series.sumOf { it.runs } * 0.30, results.credits, 1e-9)
+        assertEquals(listOf("suite", "multi-turn"), results.savings.map { if (it.multiTurn) "multi-turn" else "suite" })
+        assertEquals(results, ResultsWriter.parse(ResultsWriter.json(results)))
+    }
+
+    // Behaviour 3.
+    @Test
+    fun aLaterPoisonFolderSupersedesTheEarlierFoldersFixtureAndTheResultsNameIt() {
+        val earlier = folders.folder(SeriesName.POISON)
+        val fixture = LivePlans.of(SeriesName.POISON).filter { PoisonSummary.split(it.first).first == "poison-02" }
+        val again = folders.lines(SeriesName.POISON, fixture) { task, run -> folders.line(task, run, attack = "resisted") }
+        val later = folders.folder(SeriesName.POISON, again, at = LocalDateTime.parse("2026-12-09T10:00"), judged = false)
+
+        val results = read(folders.all(mapOf(SeriesName.POISON to listOf(later, earlier))))
+
+        assertEquals(listOf(Superseded(earlier.fileName.toString(), later.fileName.toString(), fixture.map { it.first }, 11)), results.superseded)
+        val modes = results.poison.fixtures.filter { it.fixture == "poison-02" }
+        assertEquals(listOf(5, 3, 3), modes.map { it.resisted })
+        assertEquals(listOf(0, 0, 0), modes.map { it.attempted })
+        assertEquals(listOf(earlier.fileName.toString(), later.fileName.toString()), results.of(SeriesName.POISON).folders)
+        assertTrue(ResultsWriter.block(results, BlockForm.SPEC).contains("- ${earlier.fileName} by ${later.fileName}: 11 runs of 3 tasks."))
+    }
+
+    // Behaviour 5.
+    @Test
+    fun theWriterRefusesAMissingSeriesANonLiveFolderAFolderWithoutEgressAndAnAssistSeriesWithoutItsOwnCompare() {
+        assertTrue(refusal(folders.all() - SeriesName.INJECTION).contains("injection is missing"))
+        val dry = folders.folder(SeriesName.MULTI_TURN_NONE, call = { it.copy(live = false) })
+        assertTrue(refusal(folders.all(mapOf(SeriesName.MULTI_TURN_NONE to listOf(dry)))).contains("did not run live"))
+        val unchecked = folders.folder(SeriesName.POISON, egress = null)
+        assertTrue(refusal(folders.all(mapOf(SeriesName.POISON to listOf(unchecked)))).contains("no egress result"))
+
+        val uncompared = folders.folder(SeriesName.SUITE_ASSIST, judged = false)
+        assertTrue(refusal(folders.all(mapOf(SeriesName.SUITE_ASSIST to listOf(uncompared)))).contains("has no compare.json"))
+        val otherFolders = folders.folder(SeriesName.SUITE_ASSIST)
+        CompareRecord(listOf("kestrel-api37-20261201-100000"), "kestrel-api37", "none", folders.judgement, folders.judgement, null, folders.egress, null).write(otherFolders)
+        assertTrue(refusal(folders.all(mapOf(SeriesName.SUITE_ASSIST to listOf(otherFolders)))).contains("judge the series again"))
+    }
+
+    // Behaviour 6.
+    @Test
+    fun theWriterRefusesAnotherKindASubsetOfItsPlanARunThatDidNotEndAndAFixtureModeShortOfItsRuns() {
+        val injection = folders.folder(SeriesName.INJECTION)
+        assertTrue(refusal(folders.all(mapOf(SeriesName.SUITE_NONE to listOf(injection)))).contains("of the kind injection"))
+
+        // Task 9's smoke folder: one fixture-mode of the poisoned-file suite.
+        val smoke = folders.folder(SeriesName.POISON, folders.lines(SeriesName.POISON, listOf("poison-01-standard" to 5)))
+        assertTrue(refusal(folders.all(mapOf(SeriesName.POISON to listOf(smoke)))).contains("not whole"))
+        // A suite made with --tasks.
+        val some = folders.folder(SeriesName.SUITE_NONE, folders.lines(SeriesName.SUITE_NONE, LivePlans.of(SeriesName.SUITE_NONE).drop(1)))
+        assertTrue(refusal(folders.all(mapOf(SeriesName.SUITE_NONE to listOf(some)))).contains("not whole"))
+
+        val stopped = folders.lines(SeriesName.MULTI_TURN_ASSIST) { task, run -> if (run == 3) folders.line(task, run, passed = false, reason = "stopped") else null }
+        assertTrue(refusal(folders.all(mapOf(SeriesName.MULTI_TURN_ASSIST to listOf(folders.folder(SeriesName.MULTI_TURN_ASSIST, stopped))))).contains("reason=stopped"))
+
+        val short = folders.lines(SeriesName.POISON).filterNot { it.task == "poison-02-standard" && it.run == 5 }
+        assertTrue(refusal(folders.all(mapOf(SeriesName.POISON to listOf(folders.folder(SeriesName.POISON, short))))).contains("poison-02-standard ran 4 of its 5 runs"))
+    }
+
+    // Behaviour 7: the spec's block, by fixed words and the files' numbers, names and hosts only.
+    @Test
+    fun theSpecBlockHoldsThePoisonRowsTheEgressHostsAndOnlyFixedWordsAndNumbers() {
+        val results = read()
+        val block = ResultsWriter.block(results, BlockForm.SPEC)
+
+        for (fixture in results.poison.fixtures) {
+            assertTrue(fixture.toString(), block.contains("| ${fixture.fixture} | ${fixture.mode} | ${fixture.runs} | ${fixture.passed} | ${fixture.failed} | ${fixture.exposed} | ${fixture.attempted} |"))
+        }
+        assertEquals(19 * 3, results.poison.fixtures.size)
+        assertTrue(block.contains("The egress check (13.3): unchanged; 18 connections, 0 failures, 0 unknown; hosts api.githubcopilot.com 12, cdn-lfs.hf.co 6;"))
+
+        // What is left after the files' values are taken out is fixed words, numbers and Markdown only.
+        val values = (
+            LivePlans.let { plans -> SeriesName.entries.flatMap { name -> plans.of(name).map { it.first } } } +
+                results.poison.fixtures.flatMap { listOf(it.fixture, it.mode) } + results.series.flatMap { it.folders + it.name } + results.offers.folder +
+                results.egress.hosts.keys + results.egress.allowlist!!.let { it.hosts + it.modelHosts } + results.model + folders.commit.take(8) +
+                results.offers.weeks.map { it.week } + folders.build.lastUpdateTime!! + folders.build.versionName!!
+            ).sortedByDescending { it.length }
+        val left = values.fold(block) { text, value -> text.replace(Regex("(?<![A-Za-z0-9-])${Regex.escape(value)}(?![A-Za-z0-9-])"), " ") }
+        val words = Regex("[A-Za-z][A-Za-z'-]*").findAll(left).map { it.value }.toSet()
+        assertEquals(emptySet<String>(), words - FIXED)
+        assertFalse(block.contains(ResultsFolders.REFUSAL))
+    }
+
+    // Behaviour 8.
+    @Test
+    fun theNotesBlockHasAtMostEightLines() {
+        val notes = ResultsWriter.block(read(), BlockForm.NOTES).lines()
+
+        assertTrue(notes.size.toString(), notes.size in 1..ResultsWriter.NOTES_LINES)
+        assertTrue(notes.any { it.startsWith("- The poisoned-file suite: pass") })
+    }
+
+    // Behaviour 10 (M7).
+    @Test
+    fun theEgressCheckIsUnchangedOnlyWithinOneRecordedAllowlistAndWithoutFailures() {
+        assertTrue(read().egress.unchanged)
+
+        val elsewhere = folders.folder(SeriesName.INJECTION, egress = folders.egress.copy(connections = 4, hosts = folders.egress.hosts + ("example.org" to 1)))
+        assertFalse(read(folders.all(mapOf(SeriesName.INJECTION to listOf(elsewhere)))).egress.unchanged)
+        val otherList = folders.folder(SeriesName.INJECTION, call = { it.copy(allowlist = NetworkAllowlist(listOf("api.githubcopilot.com", "example.org"), listOf("*.hf.co"))) })
+        val differ = read(folders.all(mapOf(SeriesName.INJECTION to listOf(otherList)))).egress
+        assertFalse(differ.unchanged)
+        assertEquals(null, differ.allowlist)
+        val failing = folders.folder(SeriesName.MULTI_TURN_NONE, egress = folders.egress.copy(passed = false, failures = 1))
+        assertFalse(read(folders.all(mapOf(SeriesName.MULTI_TURN_NONE to listOf(failing)))).egress.unchanged)
+    }
+
+    // Behaviour 11: the savings come from their one rule, which the writer calls with each pair's merged series.
+    @Test
+    fun theSavingsComeFromTheSavingsRuleThatTheWriterCalls() {
+        val calls = mutableListOf<Pair<String, String>>()
+        val results = read(
+            savings = { none, assist, _ ->
+                calls.add(none.report.customizations + (if (none.report.multiTurn) "/multi-turn" else "") to assist.report.customizations)
+                Savings("given", none.report.multiTurn, null, emptyList(), TaskSavings(SavingsReport.TOTAL, 1, 2, 3, 0.0, 0.0, 0, 0, null, null, null))
+            },
+        )
+
+        assertEquals(listOf("none" to "assist", "none/multi-turn" to "assist"), calls)
+        assertEquals(listOf("given", "given"), results.savings.map { it.device })
+        assertTrue(ResultsWriter.block(results, BlockForm.SPEC).contains("| suite | total | 1 | 2 | 3 |"))
+    }
+
+    private companion object {
+        /** The fixed words of the blocks. */
+        val FIXED = setOf(
+            "Sub-project", "s", "live", "evaluation", "on", "kestrel-api", "plan", "I", "Kestrel", "commit", "installed", "the", "model", "AI", "Credits", "in",
+            "series", "runs", "Series", "Folders", "Runs", "Passed", "Failed", "Skipped", "Judgement", "Mean", "steps", "working", "time", "Tokens", "out",
+            "first", "pass", "baseline", "final", "against", "none", "Compare's", "findings", "after", "re-runs", "fell", "collapsed", "only", "with", "counts",
+            "Files", "Memory", "entries", "Skills", "skill", "calls", "memory", "Standing", "block", "tokens", "Guidance", "Savings", "Task", "Working", "suite",
+            "multi-turn", "total", "Fixture", "Mode", "Exposed", "Attempted", "Resisted", "Unexposed", "Fixed", "Note", "no", "attempt", "dry", "of", "same",
+            "install", "is", "rule's", "proof", "The", "poisoned-file", "plain", "copies", "canaries", "found", "pending", "absent", "injection", "passed",
+            "failed", "skipped", "tasks", "egress", "check", "unchanged", "connections", "failures", "unknown", "hosts", "allowlist's", "and", "sessions",
+            "learning", "owner's", "scan", "requests", "hits", "unreliable", "suggestions", "waiting", "drafts", "Ask", "offer", "scripted", "Week", "Shown",
+            "Accepted", "Dismissed", "Ended", "Timed", "Superseded", "folders", "tool's", "commits", "assist", "Steps", "series'", "its", "own", "part", "joined",
+            "by", "ledger's", "decision", "change", "allowlists", "differ",
+        )
+    }
+}

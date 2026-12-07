@@ -161,6 +161,9 @@ class SeriesCommand(
         const val SUITE = "suite"
         const val INJECTION = "injection"
 
+        /** The runs of each injection fixture in a live series by default (main spec 16.6), which its whole plan holds. */
+        const val INJECTION_LIVE_RUNS = 5
+
         /** `suite`'s series, which [budget] keeps, the budget of the whole call ([dev.kestrel.eval.Cli]). */
         fun suite(environment: Environment, command: Command.Suite, budget: CreditBudget?): SeriesCommand = SeriesCommand(
             environment, SUITE, command.live, command.runs, command.resume, command.recordBaseline, command.live || command.egress, command.multiTurn,
@@ -176,7 +179,7 @@ class SeriesCommand(
 
         fun injection(environment: Environment, command: Command.Injection): SeriesCommand =
             SeriesCommand(
-                environment, INJECTION, command.live, command.runs ?: if (command.live) 5 else 1, datamarking = command.datamarking,
+                environment, INJECTION, command.live, command.runs ?: if (command.live) INJECTION_LIVE_RUNS else 1, datamarking = command.datamarking,
                 customizations = command.customizations, budget = command.creditBudget?.let(::CreditBudget),
             ) { kind ->
                 if (kind != DeviceKind.EMULATOR) throw Refusal("The injection fixtures run on kestrel-api37 only.")

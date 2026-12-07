@@ -25,7 +25,8 @@ fun interface BuildRule {
  * commits differ in no path that the shipped Kestrel contains, that is only in the debug-only paths (the `kestrel-neutral`
  * paths and Kestrel's [DEBUG_SOURCE_SETS]), and when neither build had changes beyond them; and even then only by the
  * controller's decision in the ledger, because every evaluation run executes the debug code. [shipped] answers the paths
- * of the shipped Kestrel in which two commits differ (git's diff over [shippedPaths]), or null when git cannot tell.
+ * of the shipped Kestrel in which two commits differ (git's diff without the [DEBUG_ONLY] paths, `Resume.shippedChanges`),
+ * or null when git cannot tell.
  */
 class KestrelChanges(private val shipped: (from: String, to: String) -> List<String>?) {
     /**
@@ -56,13 +57,19 @@ class KestrelChanges(private val shipped: (from: String, to: String) -> List<Str
     override fun toString(): String = "KestrelChanges"
 
     companion object {
+        /**
+         * git's pathspec magic that leaves out the paths that `.gitattributes` marks `kestrel-neutral` (the tool, the baseline,
+         * the documentation and Markdown files), their one definition, which build-logic's BuildCommitTask reads too.
+         */
+        const val NEUTRAL = ":(exclude,attr:kestrel-neutral)"
+
         /** Kestrel's source sets that the shipped build does not contain, beside the `kestrel-neutral` paths (change 11). */
         val DEBUG_SOURCE_SETS = listOf("debug", "test", "testDebug", "androidTest")
 
         /**
-         * git's pathspec of the paths that the shipped Kestrel contains: [kestrelPaths], every path but the `kestrel-neutral`
-         * ones, without Kestrel's [DEBUG_SOURCE_SETS].
+         * Change 11's debug-only paths (the plan's `KestrelChanges.debugOnly`), as git's exclusions: the `kestrel-neutral`
+         * paths and Kestrel's [DEBUG_SOURCE_SETS], which the shipped Kestrel does not contain.
          */
-        fun shippedPaths(kestrelPaths: List<String>): List<String> = kestrelPaths + DEBUG_SOURCE_SETS.map { ":(exclude,glob)**/src/$it/**" }
+        val DEBUG_ONLY: List<String> = listOf(NEUTRAL) + DEBUG_SOURCE_SETS.map { ":(exclude,glob)**/src/$it/**" }
     }
 }

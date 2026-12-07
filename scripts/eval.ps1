@@ -17,7 +17,7 @@
 # changes none of the arguments; the tool runs in the repository's folder, where it finds corpus\owner, eval-results and
 # scripts\install.ps1, and writes to this console directly, so its output is not in this script's pipeline. Ctrl+C
 # reaches the tool, whose shutdown hook puts the device back. Commands: run, suite, compare, savings, injection, rehearse,
-# poison, learning, egress-setup, offers and list (scripts\eval.ps1 without arguments prints them with their options). compare
+# poison, learning, egress-setup, offers, results and list (scripts\eval.ps1 without arguments prints them with their options). compare
 # and savings take series of results folders, each one folder or several joined by + (as in a+b), which the tool merges:
 # a later folder replaces the earlier folders' runs of each task, or of each poisoned-file fixture, that it holds (plan
 # 8I). compare judges each series against its device's part of the fixture none, also a series of assist, and writes
@@ -31,7 +31,15 @@
 # "STOPPED: credit budget <n> reached (<spent> spent)" and ends with 7; its runs left have reason=stopped, which --resume
 # runs. offers --device <serial> [--since <ISO-8601 instant>], on kestrel-api37 only, counts the "Ask Kestrel?" offer's
 # notes in Kestrel's activity log by ISO week of the device's zone with the hook offer-counts, writes them with the
-# installed build into eval-results\kestrel-api37-offers-<stamp>\offers.json and prints them (plan 8I). In PowerShell, quote a list,
+# installed build into eval-results\kestrel-api37-offers-<stamp>\offers.json and prints them (plan 8I). results writes
+# section 19.1's results from the live series' files (plan 8I): results --series <name>=<folder>[+<folder>...] for each of
+# suite-none, multi-turn-none, suite-assist, multi-turn-assist, poison and injection, --offers <offers folder>
+# [--accept-builds <ledger id>] [--into <file>...] writes eval-results\kestrel-api37-results-<stamp>\results.json, and
+# results --from <results.json> --into <file>... takes that file; each --into file gets, between its one comment
+# <!-- eval-results 8i spec|evaluation|notes --> and <!-- /eval-results -->, that form's block, the rest kept byte for byte.
+# It refuses with 2 and writes nothing when the series are not whole live series of one model and one install of Kestrel
+# (two installs only with --accept-builds, when they differ in debug-only paths), or a file's comments are missing or
+# doubled. In PowerShell, quote a list,
 # as in --tasks 'stand-in-hotspot,stand-in-read', because PowerShell would pass a,b on as two arguments.
 # Example: scripts\eval.ps1 run --device emulator-5554 --task stand-in-hotspot --dry-run
 [CmdletBinding(PositionalBinding = $false)]

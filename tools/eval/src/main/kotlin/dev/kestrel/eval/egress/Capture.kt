@@ -5,7 +5,6 @@ import dev.kestrel.eval.device.Device
 import dev.kestrel.eval.device.Dumps
 import dev.kestrel.eval.device.Refusal
 import dev.kestrel.eval.hook.Hooks
-import dev.kestrel.eval.report.EgressSummary
 import dev.kestrel.eval.report.NetworkAllowlist
 import dev.kestrel.eval.run.Restores
 import dev.kestrel.eval.run.Stopping
@@ -103,7 +102,7 @@ class Capture(
             } else {
                 checked
             }
-            EgressParts.put(folder, EgressPart(stamp, EgressSummary(outcome.passed, outcome.connections.size, outcome.failures.size), outcome.text()))
+            EgressParts.put(folder, EgressPart(stamp, outcome.summary(), outcome.text()))
             result = outcome
             return outcome
         } catch (e: Exception) {

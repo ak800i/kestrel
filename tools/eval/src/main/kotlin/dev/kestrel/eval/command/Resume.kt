@@ -3,6 +3,7 @@ package dev.kestrel.eval.command
 import dev.kestrel.eval.device.DeviceKind
 import dev.kestrel.eval.device.Refusal
 import dev.kestrel.eval.report.Comparison
+import dev.kestrel.eval.report.KestrelChanges
 import dev.kestrel.eval.report.Reflog
 import dev.kestrel.eval.report.SeriesKind
 import dev.kestrel.eval.report.SuiteCall
@@ -27,10 +28,13 @@ class Resume private constructor(val folder: SuiteFolder, val call: SuiteCall, v
     companion object {
         /**
          * git's pathspec of the paths that can change a run of Kestrel: every path but those that the repository's
-         * `.gitattributes` marks `kestrel-neutral` (the tool, the baseline, the documentation and Markdown files), their
-         * one definition, which build-logic's BuildCommitTask reads through the same pathspec for a build's dirty flag.
+         * `.gitattributes` marks `kestrel-neutral` ([KestrelChanges.NEUTRAL]), the pathspec through which build-logic's
+         * BuildCommitTask reads a build's dirty flag too.
          */
-        val KESTREL_PATHS = listOf("--", ".", ":(exclude,attr:kestrel-neutral)")
+        val KESTREL_PATHS = listOf("--", ".", KestrelChanges.NEUTRAL)
+
+        /** git's pathspec of the paths that the shipped Kestrel contains (plan 8I, change 11): every path but the debug-only ones. */
+        val SHIPPED_PATHS = listOf("--", ".") + KestrelChanges.DEBUG_ONLY
 
         /**
          * The folder at [path], checked against this call: of a series of the kind [series] on [device], [live] or not,
@@ -103,8 +107,16 @@ class Resume private constructor(val folder: SuiteFolder, val call: SuiteCall, v
         }
 
         /** The files of [KESTREL_PATHS] that differ between the commits [from] and [to], or null when git failed. */
-        fun kestrelChanges(environment: Environment, from: String, to: String): List<String>? =
-            git(environment, listOf("diff", "--name-only", from, to) + KESTREL_PATHS)?.lines()?.map { it.trim() }?.filter { it.isNotEmpty() }
+        fun kestrelChanges(environment: Environment, from: String, to: String): List<String>? = changes(environment, from, to, KESTREL_PATHS)
+
+        /**
+         * The files of the shipped Kestrel ([SHIPPED_PATHS]) that differ between the commits [from] and [to], or null when git
+         * failed: change 11's comparison of two installs ([dev.kestrel.eval.report.KestrelChanges]).
+         */
+        fun shippedChanges(environment: Environment, from: String, to: String): List<String>? = changes(environment, from, to, SHIPPED_PATHS)
+
+        private fun changes(environment: Environment, from: String, to: String, paths: List<String>): List<String>? =
+            git(environment, listOf("diff", "--name-only", from, to) + paths)?.lines()?.map { it.trim() }?.filter { it.isNotEmpty() }
 
         /** git's answer in the repository's folder, or null when git failed. */
         private fun git(environment: Environment, args: List<String>): String? = try {

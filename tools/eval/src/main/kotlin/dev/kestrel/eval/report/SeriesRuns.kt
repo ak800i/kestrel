@@ -62,7 +62,7 @@ object SeriesRuns {
      */
     fun egress(parts: List<EgressSummary?>): EgressSummary? {
         val all = parts.map { it ?: return null }
-        return EgressSummary(all.all { it.passed }, all.sumOf { it.connections }, all.sumOf { it.failures }, all.sumOf { it.unknown })
+        return EgressSummary(all.all { it.passed }, all.sumOf { it.connections }, all.sumOf { it.failures }, all.sumOf { it.unknown }, EgressSummary.hosts(all))
     }
 
     // A task's runs, or a poisoned-file fixture's runs in all its modes, which a later folder replaces whole.
@@ -83,7 +83,7 @@ object SeriesRuns {
         if (a.datamarkingState != b.datamarkingState) {
             refuse("their runs used datamarking ${state(a.datamarkingState)} and ${state(b.datamarkingState)}")
         }
-        val models = listOf(first.report.model, other.report.model).filter { it != NO_MODEL }
+        val models = listOf(first.report.model, other.report.model).filter { it != Report.NO_MODEL }
         if (models.toSet().size > 1) refuse("their runs used the model ${models[0]} and the model ${models[1]}")
         builds.problem(a.kestrel, b.kestrel)?.let { refuse(it) }
     }
@@ -100,9 +100,6 @@ object SeriesRuns {
             refusal = folders.mapNotNull { it.report.refusal }.takeIf { it.isNotEmpty() }?.joinToString("; "),
         )
     }
-
-    /** The model of a report whose runs named none. */
-    private const val NO_MODEL = "none"
 
     /** A datamarking state as the refusals name it: on, off, or unknown for a folder that records none. */
     internal fun state(state: Boolean?): String = state?.let(Datamarking::word) ?: "unknown"

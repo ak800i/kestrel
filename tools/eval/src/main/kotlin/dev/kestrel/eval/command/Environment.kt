@@ -9,7 +9,6 @@ import dev.kestrel.eval.device.Refusal
 import dev.kestrel.eval.device.SystemClock
 import dev.kestrel.eval.device.TestAvd
 import dev.kestrel.eval.device.TestAvds
-import dev.kestrel.eval.device.TestDevice
 import java.io.PrintStream
 import java.nio.file.Files
 import java.nio.file.Path
@@ -37,9 +36,10 @@ class Environment(
 
     /**
      * A new results folder `eval-results\<device>-<kind>-<stamp>\` of a command that records no series, such as `learning`
-     * or `offers`, named by the [device]'s folder ([TestDevice.folder]: a test AVD's name, or the A71's).
+     * or `offers`, named by its [device]'s folder name ([dev.kestrel.eval.device.TestDevice.folder]: a test AVD's name, or
+     * the A71's).
      */
-    fun resultsFolder(device: TestDevice, kind: String): Path = root.resolve("eval-results").resolve("${device.folder}-$kind-${stamp()}")
+    fun resultsFolder(device: String, kind: String): Path = root.resolve("eval-results").resolve("$device-$kind-${stamp()}")
 
     companion object {
         private val STAMP: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")

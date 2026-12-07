@@ -30,7 +30,7 @@ class LearningCommand(
     fun execute(lines: (LineWriter) -> Unit): Int {
         val session = Session(environment, command.device, AvdRole.CLEAN)
         if (session.device.kind != DeviceKind.EMULATOR) throw Refusal("The learning series runs on a test AVD only.")
-        val folder = environment.resultsFolder(session.device.test, "learning")
+        val folder = environment.resultsFolder(session.device.test.folder, "learning")
         val writer = LineWriter(
             session.console,
             ResultsFile(folder.resolve(SuiteFolder.RUNS), environment.clock),
