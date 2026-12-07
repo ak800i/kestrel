@@ -77,7 +77,7 @@ class SeriesCommand(
         if (suite.isEmpty()) throw Refusal("The command $name has no task for ${device.label}.")
         val head = SeriesRecorder.head(environment)
         val byName = suite.associateBy { it.name }
-        val plan = suite.map { it.name to PlannedRuns.count(it, runs) }
+        val plan = suite.map { it.name to PlannedRuns.count(it, runs, session.console::warn) }
         val call = SuiteCall(
             device.folder, live, runs, suite.map { it.name }, head, multiTurn = multiTurn, datamarking = marking, customizations = customizations, kind = kind.wire,
         )

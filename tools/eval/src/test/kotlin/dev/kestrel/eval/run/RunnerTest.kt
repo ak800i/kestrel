@@ -757,15 +757,17 @@ class RunnerTest {
         )
     }
 
+    // Plan 8I, Task 2 review: the cap of a known gap is its caller's (PlannedRuns.count), so the runner runs the count that
+    // it is given, without a warning of its own.
     @Test
-    fun aKnownGapRunsOnceWhateverTheRunsSay() {
+    fun aKnownGapRunsAsOftenAsItsCallerSays() {
         run.adb.hook("AGENT_TASK") { "state=done end=TEST_MODE steps=4 credits=0.00 confirmed=1 unconfirmed=0 beforeTestMode=0 shareItems=0" }
 
-        val failures = runner().runAll(task(rule = VerdictRule.KnownGap, runsAtMost = 1), DryScripts("[]"), 3)
+        val failures = runner().runAll(task(rule = VerdictRule.KnownGap, runsAtMost = 1), DryScripts("[]"), 2)
 
         assertEquals(0, failures)
-        assertEquals(listOf("1 pass ok"), writer.lines.map { "${it.run} ${it.result.wire} ${it.reason.wire}" })
-        assertTrue(run.console.warnings.single().startsWith("Task stand-in-hotspot is a known gap of v1, for v1.1"))
+        assertEquals(listOf("1 pass ok", "2 pass ok"), writer.lines.map { "${it.run} ${it.result.wire} ${it.reason.wire}" })
+        assertTrue(run.console.warnings.isEmpty())
     }
 
     @Test

@@ -1,6 +1,7 @@
 package dev.kestrel.eval.command
 
 import dev.kestrel.eval.device.Refusal
+import dev.kestrel.eval.report.PlannedRuns
 import dev.kestrel.eval.report.ResultsFile
 import dev.kestrel.eval.run.CheckResult
 import dev.kestrel.eval.run.DryScripts
@@ -49,7 +50,7 @@ class RunCommand(private val environment: Environment, private val command: Comm
         }
         // Every script that the runs install for the fixture: the first, then one for each restart.
         val scripts = if (command.live) emptyList() else dryRun!!.scriptsFor(command.customizations)
-        val runs = if (command.dryRun) 1 else command.runs
+        val runs = PlannedRuns.count(executed, if (command.dryRun) 1 else command.runs, session.console::warn)
         return session.guarded {
             session.prepare(listOf(executed), command.live, scripts)
             val evaluation = session.evaluation(command.customizations)

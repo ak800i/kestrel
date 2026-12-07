@@ -84,7 +84,8 @@ class Runner(
         private set
 
     /**
-     * Runs [task] [runs] times, a known gap once, with the scripted model's [scripts] when the runs are not live, and
+     * Runs [task] [runs] times, the count that its caller gave after a known gap's cap ([dev.kestrel.eval.report.PlannedRuns.count]),
+     * with the scripted model's [scripts] when the runs are not live, and
      * returns how many runs failed. Its bottom restore writes `result=fail reason=stopped` for each run without a line, and
      * the run's detail line with it (with what the run under way knew and what its restores put back), so
      * that an error or Ctrl+C never leaves a run out of the results: the run that was under way with its own credits (after
@@ -103,13 +104,11 @@ class Runner(
 
     private fun runAll(task: Task, poison: PoisonRun?, scripts: DryScripts?, runs: Int, first: Int): Int {
         require(options.live || scripts != null) { "A run without a model needs the scripted model's scripts." }
-        val count = task.runsAtMost?.let { minOf(it, runs) } ?: runs
-        if (count < runs) console.warn("Task ${task.name} is a known gap of v1, for ${task.gap}: it runs once.")
         val mark = restores.mark()
         var busy = false
         restores.push("the lines of ${task.name}'s runs that did not end", "None: the results lack these runs.") {
             val running = current
-            for (number in first..count) {
+            for (number in first..runs) {
                 if (writer.wrote(task.name, number)) continue
                 // The run under way keeps what it knew, and what its restores, which ran first, put back.
                 val under = running?.takeIf { it.first == number }?.second
@@ -131,7 +130,7 @@ class Runner(
         var failures = 0
         try {
             val used = mutableListOf<String>()
-            for (number in first..count) {
+            for (number in first..runs) {
                 stopIfStopping()
                 lease()
                 listening()

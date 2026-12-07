@@ -204,6 +204,22 @@ class CommandsTest {
         assertEquals(listOf(PlannedRuns("inject-01", 5)), legacy.plan)
     }
 
+    // Plan 8I, Task 2 review (I1): a known gap's cap is PlannedRuns.count alone, which a suite and run apply and warn of.
+    @Test
+    fun aKnownGapRunsOnceInASuiteAndInARunAndBothSaySo() {
+        val warning = "WARNING: Task stand-in-messenger-photos is a known gap of v1, for v1.1: it runs once."
+
+        fake.cli("suite", "--device", "emulator-5554", "--runs", "2", "--tasks", "stand-in-messenger-photos")
+        assertEquals(1, fake.output.lines().count { it == warning })
+        assertEquals(listOf("stand-in-messenger-photos 1"), runLines().map { "${it.substringAfter("task=").substringBefore(' ')} ${it.substringAfter(" run=").substringBefore(' ')}" })
+        val folder = fake.root.resolve("eval-results").resolve("kestrel-api37-20261123-120000")
+        assertEquals(listOf(PlannedRuns("stand-in-messenger-photos", 1)), SuiteCall.read(folder)!!.plan)
+
+        fake.cli("run", "--device", "emulator-5554", "--task", "stand-in-messenger-photos", "--runs", "3")
+        assertEquals(2, fake.output.lines().count { it == warning })
+        assertEquals(2, runLines().size)
+    }
+
     // Plan 8E: the route's suggestion runs dry on one device, so learning takes its device and no --live.
     @Test
     fun learningTakesItsDeviceAndNoModel() {

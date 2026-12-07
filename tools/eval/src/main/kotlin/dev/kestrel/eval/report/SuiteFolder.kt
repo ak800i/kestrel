@@ -53,8 +53,15 @@ enum class SeriesKind(val wire: String, val suffix: String, val step: String) {
 @Serializable
 data class PlannedRuns(val task: String, val runs: Int) {
     companion object {
-        /** How many runs of [task] a series of [runs] runs: a known gap runs at most its [Task.runsAtMost]. */
-        fun count(task: Task, runs: Int): Int = task.runsAtMost?.let { minOf(it, runs) } ?: runs
+        /**
+         * How many runs of [task] a call of [runs] runs, the one cap of a known gap: it runs at most its [Task.runsAtMost],
+         * and [warn] is told so when that is fewer than [runs].
+         */
+        fun count(task: Task, runs: Int, warn: (String) -> Unit = {}): Int {
+            val count = task.runsAtMost?.let { minOf(it, runs) } ?: runs
+            if (count < runs) warn("Task ${task.name} is a known gap of v1, for ${task.gap}: it runs ${if (count == 1) "once" else "$count times"}.")
+            return count
+        }
 
         /** The plan of a series from before its plan was recorded: each of its [tasks] with its [runs], capped as [count] caps it. */
         fun of(tasks: List<String>, runs: Int): List<PlannedRuns> = tasks.map { name -> PlannedRuns(name, Catalogue.find(name)?.let { count(it, runs) } ?: runs) }

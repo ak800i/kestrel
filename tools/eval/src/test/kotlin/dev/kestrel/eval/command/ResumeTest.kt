@@ -87,6 +87,26 @@ class ResumeTest {
         assertEquals(ended, runLines().size)
     }
 
+    // Plan 8I, Task 2 review (I2): a resumed folder goes on with its own fixture, also when the resume names none.
+    @Test
+    fun aResumedSuiteKeepsItsFoldersFixture() {
+        val instructions = Files.createDirectories(fake.root.resolve("eval").resolve("customizations").resolve("assist").resolve("instructions"))
+        Files.writeString(instructions.resolve("kestrel-instructions.md"), "Answer briefly.\n")
+        assertEquals(Cli.EXIT_PASSED, fake.cli("suite", "--device", "emulator-5554", "--runs", "2", "--tasks", pair.joinToString(","), "--customizations", "assist"))
+        val folder = fake.root.resolve("eval-results").resolve("kestrel-api37-20261123-120000")
+        val runs = Files.readAllLines(folder.resolve("runs.txt"))
+        val stopped = runs[2].replace(Regex("result=pass .*"), "result=fail end=none check=skipped steps=0 workMs=0 credits=0.00 model=none in=0 out=0 cacheRead=0 cacheWrite=0 reason=stopped")
+        Files.write(folder.resolve("runs.txt"), listOf(runs[0], runs[1], stopped))
+        Files.delete(folder.resolve("report.json"))
+        val opened = fake.adb.hookCalls("CUSTOMIZATION_EVAL").count { it["do"] == "open" }
+
+        assertEquals(Cli.EXIT_PASSED, fake.cli("suite", "--device", "emulator-5554", "--resume", folder.toString()))
+
+        assertEquals(listOf(mapOf("do" to "open", "fixture" to "assist")), fake.adb.hookCalls("CUSTOMIZATION_EVAL").filter { it["do"] == "open" }.drop(opened))
+        assertEquals("assist", SuiteCall.read(folder)!!.customizations)
+        assertEquals("assist", Report.read(folder.resolve("report.json")).customizations)
+    }
+
     // Plan 7G: the owner's conversation, open past its quiet time before a run, stops the suite (owner-busy); the runs that
     // it kept from running are written as not run, no failure, the next task never begins, the tool ends with its own exit
     // code, and a resume runs them once he is done.
