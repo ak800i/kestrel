@@ -20,7 +20,11 @@ class OfferHooksTest {
     private fun at(local: String): Instant = LocalDateTime.parse(local).atZone(zone).toInstant()
 
     private fun counts(shown: Int = 0, accepted: Int = 0, dismissed: Int = 0, ended: Int = 0, timedOut: Int = 0) = mapOf(
-        OfferNote.SHOWN to shown, OfferNote.ACCEPTED to accepted, OfferNote.DISMISSED to dismissed, OfferNote.ENDED to ended, OfferNote.TIMED_OUT to timedOut,
+        OfferNote.SHOWN to shown,
+        OfferNote.ACCEPTED to accepted,
+        OfferNote.DISMISSED to dismissed,
+        OfferNote.ENDED to ended,
+        OfferNote.TIMED_OUT to timedOut,
     )
 
     // 2026-12-06 is a Sunday; at 23:30 and 00:30 in Belgrade (UTC+1) both notes fall on that Sunday in UTC, so only the zone
@@ -42,8 +46,17 @@ class OfferHooksTest {
     @Test
     fun eachNoteHasItsOwnColumnAnotherNoteIsLeftOutAndNoNoteIsNone() {
         val day = "2026-12-08T10:00"
-        val entries = listOf(OfferNote.SHOWN, OfferNote.SHOWN, OfferNote.ACCEPTED, OfferNote.DISMISSED, OfferNote.DISMISSED, OfferNote.DISMISSED, OfferNote.ENDED, OfferNote.TIMED_OUT)
-            .map { entry(day, ActivityKind.NOTE, it.text) } +
+        val notes = listOf(
+            OfferNote.SHOWN,
+            OfferNote.SHOWN,
+            OfferNote.ACCEPTED,
+            OfferNote.DISMISSED,
+            OfferNote.DISMISSED,
+            OfferNote.DISMISSED,
+            OfferNote.ENDED,
+            OfferNote.TIMED_OUT,
+        )
+        val entries = notes.map { entry(day, ActivityKind.NOTE, it.text) } +
             entry(day, ActivityKind.NOTE, "Ask Kestrel offer: shown twice") +
             entry(day, ActivityKind.ACTION, OfferNote.ACCEPTED.text)
 
