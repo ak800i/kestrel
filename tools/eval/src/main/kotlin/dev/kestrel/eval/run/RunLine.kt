@@ -43,8 +43,10 @@ enum class Reason(val wire: String, val ended: Boolean = true) {
 
 /**
  * One of spec 22.9.4's counts (plan 8I, Task 3): its name in agent-task's answer and in a run's line, in their order, and
- * how a run of several commands joins it ([ofCommand], change 8): the `skill` and `memory` calls add up, and every other
- * count is the largest, because a union of counts cannot be computed and the largest is what the run held at its largest.
+ * how a run of several commands joins it ([ofCommand], change 8): the `skill` and `memory` calls and the guidance's tokens
+ * add up, because each command's run made its own calls and sent its own guidance texts; every other count is the largest:
+ * a union of distinct files, entries and skills cannot be computed, and the standing block's tokens are its size in one
+ * request, so the largest is what the run held at its largest.
  */
 enum class ContextField(val wire: String, val ofCommand: (List<Long>) -> Long) {
     FILES("files", LARGEST),
@@ -53,7 +55,7 @@ enum class ContextField(val wire: String, val ofCommand: (List<Long>) -> Long) {
     SKILL_CALLS("skillCalls", SUM),
     MEMORY_CALLS("memoryCalls", SUM),
     STANDING_TOKENS("standingTokens", LARGEST),
-    GUIDANCE_TOKENS("guidanceTokens", LARGEST),
+    GUIDANCE_TOKENS("guidanceTokens", SUM),
 }
 
 private val LARGEST: (List<Long>) -> Long = { it.maxOrNull() ?: 0 }
