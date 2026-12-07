@@ -23,6 +23,10 @@ $ReleaseCertificateDigest = 'ad26dda70846e874d1624783c7983b09f209301c00aa92c157d
 # releases, so the same screens serve the old release and the new one.
 $UpgradeTestFixturePackage = 'dev.kestrel.testapp'
 $UpgradeTestFixtureLabel = 'Kestrel fixtures'
+# The fixture list's button that the agent taps, and the title of the page that it opens (testapp's FixturesActivity and
+# ViewsActivity).
+$UpgradeTestViewsButton = 'Views'
+$UpgradeTestViewsTitle = 'Views fixture'
 
 # The memory that the test saves in the old release, which the new release's first start converts (design spec, 18.8's
 # plan R3, and 22.5.6): a fact of more than 1,000 characters with a line break and an '=', an alias, a route that two
@@ -269,8 +273,8 @@ function Get-UpgradeModelReply($Request, [int]$Finished) {
     if (-not $observation -or $observation.Package -ne $UpgradeTestFixturePackage) {
         return & $act 'open_app' ([ordered]@{ name = $UpgradeTestFixtureLabel; reason = 'The task is in the Kestrel fixtures app.' })
     }
-    $title = @($observation.Elements | Where-Object { $_.Label -ieq 'Views fixture' }) | Select-Object -First 1
-    $button = @($observation.Elements | Where-Object { $_.Label -ieq 'Views' }) | Select-Object -First 1
+    $title = @($observation.Elements | Where-Object { $_.Label -ieq $UpgradeTestViewsTitle }) | Select-Object -First 1
+    $button = @($observation.Elements | Where-Object { $_.Label -ieq $UpgradeTestViewsButton }) | Select-Object -First 1
     if ($title) {
         $label = Get-UpgradeRouteLabel $Request
         $notes = @([ordered]@{ app = $UpgradeTestFixtureLabel; note = (Get-UpgradeRoute $label) })
@@ -291,10 +295,10 @@ function Get-UpgradeModelReply($Request, [int]$Finished) {
 function Get-UpgradeRouteLabel($Request) {
     foreach ($text in @(Get-UpgradeRequestTexts $Request)) {
         foreach ($line in @($text -split '\r?\n')) {
-            if ($line -match '^\[\d+\]\*? [^"]*"(views)"') { return $Matches[1] }
+            if ($line -match ('^\[\d+\]\*? [^"]*"(' + [regex]::Escape($UpgradeTestViewsButton) + ')"')) { return $Matches[1] }
         }
     }
-    'Views'
+    $UpgradeTestViewsButton
 }
 
 # The body of the stub's reply to a chat request: Chat Completions' JSON, or with $Stream its server-sent events, one
@@ -326,7 +330,7 @@ function ConvertTo-UpgradeChatBody($Reply, [bool]$Stream, [int]$Number) {
 # (Fact). Only these booleans are recorded, never the text.
 function Get-UpgradeGuidanceMarks([string]$Text) {
     [pscustomobject]@{
-        Routes = $Text -match 'tap\s+"Views"'
+        Routes = $Text -match ('tap\s+"' + [regex]::Escape($UpgradeTestViewsButton) + '"')
         Alias = $Text.Contains(($UpgradeTestAliasValue -replace '^contact ', ''))
         Fact = $Text.Contains('upgradefactstart') -and $Text.Contains('upgradefactend')
     }
@@ -575,8 +579,8 @@ function Get-UpgradeOldMemory([string[]]$Dumps) {
     # Whether the card of a note's field shows the mark of a note that only one task found.
     $marked = { param($Field) @($Field.ParentNode.SelectNodes('.//node') | Where-Object { $_.GetAttribute('text').Contains($new) }).Count -gt 0 }
     $route = { param($Path) @($fields | Where-Object { $_.GetAttribute('text') -ieq $Path }) }
-    $active = @(& $route (Get-UpgradeRoute 'Views'))
-    $waiting = @(& $route (Get-UpgradeRoute 'Views' -Waiting))
+    $active = @(& $route (Get-UpgradeRoute $UpgradeTestViewsButton))
+    $waiting = @(& $route (Get-UpgradeRoute $UpgradeTestViewsButton -Waiting))
     [pscustomobject]@{
         Fact = @($nodes | Where-Object { $_.GetAttribute('text') -ceq $UpgradeTestFactKey }).Count -gt 0 -and
             @($fields | Where-Object { $_.GetAttribute('text') -ceq ((Get-UpgradeFactLines) -join "`n") }).Count -gt 0

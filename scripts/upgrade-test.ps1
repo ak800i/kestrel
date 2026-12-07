@@ -360,16 +360,27 @@ function Test-GoalServiceRuns {
     Test-ServiceRecordBound @("$(Invoke-Device @('shell', 'dumpsys', 'activity', 'services', 'dev.kestrel/dev.kestrel.app.goal.GoalService') -Seconds 30 -AllowFailure)" -split '\r?\n')
 }
 
+# Brings Kestrel's conversation screen to the front, as its launcher icon does.
+function Open-ConversationScreen {
+    Invoke-Device @('shell', 'am', 'start', '-W', '-n', 'dev.kestrel/dev.kestrel.app.conversation.screen.ConversationActivity') | Out-Null
+}
+
+# Types $Text into the conversation screen's field, by its placeholder 'Tell Kestrel what to do', which shows while the
+# field is empty and goes once it holds text, so the caller checks what the text did, not the field.
+function Write-ConversationField([string]$Text) {
+    $place = Wait-StablePlace { param($screen) Find-UpgradeField $screen 'Tell Kestrel what to do' } 15
+    if (-not $place) { throw 'The conversation screen shows no empty field for a task or an answer.' }
+    Invoke-Device @('shell', 'input', 'tap', "$($place.X)", "$($place.Y)") | Out-Null
+    Invoke-Device @('shell', 'input', 'text', (ConvertTo-DeviceInputText $Text)) -Seconds 120 | Out-Null
+}
+
 # Types $Task on the conversation screen of a new conversation, with the fixture app stopped, so that open_app shows its
 # list, and sends it.
 function Send-Task([string]$Task) {
     Invoke-Device @('shell', 'am', 'force-stop', $UpgradeTestFixturePackage) | Out-Null
-    Invoke-Device @('shell', 'am', 'start', '-W', '-n', 'dev.kestrel/dev.kestrel.app.conversation.screen.ConversationActivity') | Out-Null
+    Open-ConversationScreen
     Invoke-Tap 'New conversation'
-    $place = Wait-StablePlace { param($screen) Find-UpgradeField $screen 'Tell Kestrel what to do' } 15
-    if (-not $place) { throw 'The conversation screen shows no field for a task.' }
-    Invoke-Device @('shell', 'input', 'tap', "$($place.X)", "$($place.Y)") | Out-Null
-    Invoke-Device @('shell', 'input', 'text', (ConvertTo-DeviceInputText $Task)) -Seconds 120 | Out-Null
+    Write-ConversationField $Task
     Invoke-Tap 'Send'
 }
 
@@ -405,10 +416,8 @@ function Save-OfferedRoutine {
     Wait-OwnerCard $offer
     Invoke-Tap 'Yes'
     Wait-OwnerCard 'What should I call it?'
-    $place = Wait-StablePlace { param($screen) Find-UpgradeField $screen 'Tell Kestrel what to do' } 15
-    if (-not $place) { throw 'The conversation screen shows no field for the routine''s name.' }
-    Invoke-Device @('shell', 'input', 'tap', "$($place.X)", "$($place.Y)") | Out-Null
-    Invoke-Device @('shell', 'input', 'text', (ConvertTo-DeviceInputText $UpgradeTestRoutineName)) | Out-Null
+    Write-ConversationField $UpgradeTestRoutineName
+
     $routines = Get-StubReplies $stub 'make_routine'
     Invoke-Tap 'Send'
     $made = Wait-Value { Get-StubReplies $stub 'make_routine' } { param($count) $count -gt $routines } 60
@@ -422,7 +431,7 @@ function Save-OfferedRoutine {
 
 # Brings the conversation screen to the front and waits until its card asks $Question, at most 60 s.
 function Wait-OwnerCard([string]$Question) {
-    Invoke-Device @('shell', 'am', 'start', '-W', '-n', 'dev.kestrel/dev.kestrel.app.conversation.screen.ConversationActivity') | Out-Null
+    Open-ConversationScreen
     $screen = Read-ScreenUntil { param($dump) Test-UiTextHeld $dump $Question } 60
     if (-not (Test-UiTextHeld $screen $Question)) { throw "Kestrel's card did not ask '$Question' within 60 s." }
 }
@@ -458,7 +467,7 @@ function Restart-Kestrel {
 # Opens the Customizations screen from the conversation screen's menu and reads its Memory, Instructions and Skills tabs
 # (Get-UpgradeCustomizations).
 function Read-Customizations {
-    Invoke-Device @('shell', 'am', 'start', '-W', '-n', 'dev.kestrel/dev.kestrel.app.conversation.screen.ConversationActivity') | Out-Null
+    Open-ConversationScreen
     Invoke-Tap 'More'
     Invoke-Tap 'Customizations'
     $tab = {
@@ -485,10 +494,10 @@ function Read-Guidance {
 function Invoke-ConvertedRoutine {
     $before = (Get-StubRecord $stub).Chats
     Send-Task $UpgradeTestPhrasings[0]
-    $views = Read-ScreenUntil { param($screen) [bool](Get-UiNodeCentre -Dump $screen -Text 'Views fixture') } 60
-    $front = [bool](Get-UiNodeCentre -Dump $views -Text 'Views fixture')
+    $views = Read-ScreenUntil { param($screen) [bool](Get-UiNodeCentre -Dump $screen -Text $UpgradeTestViewsTitle) } 60
+    $front = [bool](Get-UiNodeCentre -Dump $views -Text $UpgradeTestViewsTitle)
     $null = Wait-Value { -not (Test-GoalServiceRuns) } { param($now) $now } 60
-    Invoke-Device @('shell', 'am', 'start', '-W', '-n', 'dev.kestrel/dev.kestrel.app.conversation.screen.ConversationActivity') | Out-Null
+    Open-ConversationScreen
     $sentence = "I ran the routine '$UpgradeTestRoutineName'."
     $transcript = Read-ScreenUntil { param($screen) Test-UiTextHeld $screen $sentence } 30
     [pscustomobject]@{
