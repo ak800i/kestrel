@@ -3,6 +3,7 @@ package dev.kestrel.eval.command
 import dev.kestrel.eval.Cli
 import dev.kestrel.eval.device.DeviceKind
 import dev.kestrel.eval.device.FakeAdb
+import dev.kestrel.eval.device.Refusal
 import dev.kestrel.eval.egress.PcapBuilder
 import dev.kestrel.eval.egress.PcapdroidKeys
 import dev.kestrel.eval.egress.fakePcapdroid
@@ -85,6 +86,24 @@ class ResumeTest {
         val ended = runLines().size
         assertEquals(Cli.EXIT_PASSED, fake.cli("suite", "--device", "emulator-5554", "--resume", folder.toString()))
         assertEquals(ended, runLines().size)
+    }
+
+    // Recheck m4 of plan 8I's Task 5: a resumed folder whose kept runs name no datamarking state cannot give a fixture's part,
+    // so a call that records one is refused before it runs the runs left, and the folder stays as it was.
+    @Test
+    fun aResumeThatRecordsAFixturesPartIsRefusedWhenItsKeptRunsNameNoState() {
+        val folder = folder(
+            "kestrel-api37-20261124-100000",
+            SuiteCall("kestrel-api37", live = true, runs = 3, tasks = listOf("hotspot"), commit = commit, kestrel = build, customizations = "assist"),
+            "2026-11-24 10:00:00\tsuite\thotspot on kestrel-api37, 3 runs", line("hotspot", 1, "m1"),
+        )
+        val resumed = Command.Suite("emulator-5554", live = true, tasks = listOf("hotspot"), compare = true, recordBaseline = true, resume = folder.toString())
+
+        val refusal = assertThrows(Refusal::class.java) { Cli(fake.environment).suite(resumed) {} }
+
+        assertTrue(refusal.message!!, refusal.message!!.contains("kept runs name no datamarking state"))
+        assertTrue(fake.adb.hookCalls("VOICE").isEmpty())
+        assertEquals(2, Files.readAllLines(folder.resolve("runs.txt")).size)
     }
 
     // Review I1 of plan 8I's Task 5: a folder records the datamarking state that its runs used, and a resume whose runs would

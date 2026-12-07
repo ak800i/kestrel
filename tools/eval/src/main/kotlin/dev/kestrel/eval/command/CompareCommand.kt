@@ -24,8 +24,8 @@ import java.util.Locale
  * finding, and with several series the total of all. Only suites of D10's 3 runs per task are judged; a known gap may run
  * fewer. With `--rerun`, a series that fails prints its first judgement, runs the tasks whose rate fell 3 more times live
  * ([rerun], a new folder beside the first, with the series' credit [budget]; m1), and is judged again on the 6 runs;
- * re-runs on another device than the series', or of another model than the device's part or another fixture than the
- * series', are refused. Results of another model than the device's part are refused, with the way to record a new part. A
+ * re-runs on another device than the series', or of another model than the device's part, or another fixture or another
+ * datamarking state than the series' (plan 8I, Task 5 recheck), are refused. Results of another model than the device's part are refused, with the way to record a new part. A
  * series whose egress check failed or was not judged, the first runs' or the re-runs', fails too, and so does one without
  * an egress result, because every live series captures, so such a series was never captured. The re-runs of a series that
  * `--datamarking` ran run with the same switch, and a line names the series' datamarking and the part's (plan 6C). Where
@@ -93,11 +93,18 @@ class CompareCommand(
             // Shown before the re-runs, so that a refusal, a spent budget or Ctrl+C during them still leaves the first judgement.
             first.lines().forEach { environment.out.println(it) }
             environment.out.println("compare=$label rerun=${first.fell.joinToString(",")} runs=${Comparison.RUNS}")
-            val reruns = rerun?.invoke(device, first.fell, report) ?: liveRerun(device, first.fell, report)
+            val reruns = rerun?.invoke(device, first.fell, report) ?: liveRerun(device, first.fell, report, merged.datamarkingState)
             again = reruns
             val more = reruns.report
             if (more.device != report.device) throw refusedDevice(more.device, report.device)
             refuseOtherModel(more, part.model)
+            // Plan 8I, Task 5 recheck: the re-runs' rates join the series' only under the series' datamarking state.
+            if (reruns.call.datamarkingState != merged.datamarkingState) {
+                throw Refusal(
+                    "${report.device}'s re-runs ran with datamarking ${SeriesRuns.state(reruns.call.datamarkingState)}, and its series with " +
+                        "${SeriesRuns.state(merged.datamarkingState)}; re-run under the series' own.",
+                )
+            }
             if (more.customizations != fixture) {
                 throw Refusal("${report.device}'s re-runs ran with the customizations ${more.customizations}, and its series with $fixture; re-run with the series' own.")
             }
@@ -134,14 +141,14 @@ class CompareCommand(
     /**
      * The re-runs: [tasks] 3 more times live on [serial], into a new results folder, of the suite's or of the multi-turn
      * tasks, with the [first] runs' datamarking and fixture, spending the series' credit [budget]. A device of another kind
-     * than the first runs' is refused before any run.
+     * than the first runs', and a datamarking state other than the series' [state], are refused before any run.
      */
-    private fun liveRerun(serial: String, tasks: List<String>, first: Report): SeriesFiles {
+    private fun liveRerun(serial: String, tasks: List<String>, first: Report, state: Boolean?): SeriesFiles {
         val folder = first.device
         val multiTurn = first.multiTurn
         val series = SeriesCommand(
             environment, SeriesCommand.SUITE, live = true, runs = 3, multiTurn = multiTurn, datamarking = first.datamarking, customizations = first.customizations,
-            budget = budget,
+            budget = budget, expectedState = state,
         ) { kind ->
             if (kind.folder != folder) throw refusedDevice(kind.folder, folder)
             (if (multiTurn) Catalogue.multiTurn(kind, live = true) else Catalogue.suite(kind, live = true)).filter { it.name in tasks }

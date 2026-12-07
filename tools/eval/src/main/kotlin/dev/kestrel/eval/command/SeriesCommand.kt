@@ -57,6 +57,11 @@ class SeriesCommand(
     private val budget: CreditBudget? = null,
     /** Whether `--compare` judges the series after it, which a series that records a fixture's part needs (plan 8I, change 10). */
     private val compare: Boolean = false,
+    /**
+     * The datamarking state that the series' runs must use: compare's re-runs give the state of the series that they are
+     * added to (plan 8I, Task 5 recheck); null for a series that joins no other.
+     */
+    private val expectedState: Boolean? = null,
     private val pick: (DeviceKind) -> List<Task>,
 ) {
     private var recorder: SeriesRecorder? = null
@@ -111,6 +116,8 @@ class SeriesCommand(
             },
             checkBuild = { build -> if (recordBaseline) checkBaselineBuild(build, head) },
             budget = budget,
+            expectedState = expectedState,
+            recordsPart = recordBaseline && fixture != EvaluationSession.NONE,
         )
         this.recorder = recorder
         return recorder.record(session, call, plan, resume) { context ->

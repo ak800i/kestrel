@@ -162,6 +162,16 @@ class SeriesRecorder(
      * no further run starts, the folder's report is written, and the series stops with [BudgetReached].
      */
     private val budget: CreditBudget? = null,
+    /**
+     * The datamarking state that this call's runs must use, the state of the series that compare's re-runs are added to
+     * (plan 8I, Task 5 recheck), or null when they join no other series' runs.
+     */
+    private val expectedState: Boolean? = null,
+    /**
+     * Whether the series records a fixture's part of the baseline, which needs the state of every one of its runs: a resumed
+     * folder whose kept runs name no state is refused before any run (plan 8I, Task 5 recheck).
+     */
+    private val recordsPart: Boolean = false,
 ) {
     /** The report and the folder of the series, once it ended. */
     var report: Report? = null
@@ -200,6 +210,11 @@ class SeriesRecorder(
         var current = (resumed?.call ?: call.copy(plan = planned.map { PlannedRuns(it.first, it.second) })).copy(kestrel = recorded ?: installed)
         admit(current)
         val resumption = resumed?.folder?.resume(planned, resumed.sameCommit)
+        if (recordsPart && resumption != null && resumption.kept.isNotEmpty() && resumed.folder.call?.datamarkingState == null) {
+            throw Refusal(
+                "${resumed.folder.path}'s kept runs name no datamarking state, which the part of ${current.customizations} records; run a new series.",
+            )
+        }
         if (resumption != null && resumption.runs.isNotEmpty()) resumed.folder.rewrite(resumption.kept, stamp)
         if (resumed != null && !resumed.sameCommit && resumption!!.kept.isNotEmpty()) {
             console.line(
@@ -266,15 +281,11 @@ class SeriesRecorder(
             // After the build's check, so that a refused baseline changes nothing on the device.
             val datamarking = Datamarking(session.hooks, session.restores, session.device.serial)
             current.datamarking?.let { datamarking.set(it) }
-            // Plan 8I, Task 5 review: the state that this call's runs use, which must be the folder's earlier runs' state.
+            // Plan 8I, Task 5 review: the state that this call's runs use, which must be the state of the runs that they join:
+            // the folder's kept runs, or the series that compare's re-runs ([expectedState]) are added to.
             val state = datamarking.current()
-            val ran = resumed?.folder?.call?.datamarkingState
-            if (kept.isNotEmpty() && ran != null && ran != state) {
-                throw Refusal(
-                    "$folder's runs ran with datamarking ${Datamarking.word(ran)}, and Kestrel's rounds now run with it ${Datamarking.word(state)}; " +
-                        "put the switch back as it was, or run a new series.",
-                )
-            }
+            val ran = resumed?.folder?.call?.datamarkingState?.takeIf { kept.isNotEmpty() }
+            refuseOtherState(expectedState ?: ran, state, folder)
             // A folder whose kept runs name no state keeps none, because nothing shows the state that they ran with.
             current = current.copy(datamarkingState = if (kept.isEmpty() || ran != null) state else null)
             current.write(folder)
@@ -305,6 +316,20 @@ class SeriesRecorder(
     }
 
     companion object {
+        /**
+         * The one check of the datamarking state that runs join (plan 8I, Task 5 recheck): runs under [state] may join only
+         * runs of the [expected] state, a resumed folder's kept runs or the series that compare's re-runs are added to; null
+         * when they join none whose state is known.
+         */
+        fun refuseOtherState(expected: Boolean?, state: Boolean, folder: Path) {
+            if (expected != null && expected != state) {
+                throw Refusal(
+                    "The series' runs ran with datamarking ${Datamarking.word(expected)}, and Kestrel's rounds now run with it ${Datamarking.word(state)} " +
+                        "($folder); put the switch back as it was, or run a new series.",
+                )
+            }
+        }
+
         /** HEAD's commit of the repository, which a series records, or `unknown` when git cannot answer. */
         fun head(environment: Environment): String = try {
             environment.processes.run(listOf("git", "-C", environment.root.toString(), "rev-parse", "HEAD"), 30.seconds).out.trim().ifEmpty { "unknown" }

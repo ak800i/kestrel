@@ -47,7 +47,7 @@ class CompareCommandTest {
         val folder = fake.root.resolve("eval-results").resolve(name)
         val call = SuiteCall(
             report.device, report.live, 3, report.tasks.map { it.task }, report.commit, BUILD, multiTurn = report.multiTurn, datamarking = report.datamarking,
-            customizations = report.customizations,
+            datamarkingState = report.datamarking ?: false, customizations = report.customizations,
         )
         call.write(folder)
         val lines = report.tasks.flatMap { task ->
@@ -184,7 +184,7 @@ class CompareCommandTest {
         val asked = mutableListOf<Boolean?>()
         val rerun = CompareCommand(fake.environment, Command.Compare(listOf(listOf(fell)), rerun = true, device = "emulator-5554")) { _, tasks, first ->
             asked.add(first.datamarking)
-            series(RERUNS, report("kestrel-api37", "m1", tasks = tasks))
+            series(RERUNS, report("kestrel-api37", "m1", tasks = tasks).copy(datamarking = first.datamarking))
         }
 
         assertEquals(Cli.EXIT_PASSED, rerun.execute())
@@ -482,47 +482,83 @@ class CompareCommandTest {
         assertTrue(fake.adb.hookCalls("AGENT_SETTINGS").none { it.containsKey("datamarking") })
     }
 
-    // Review I1 of plan 8I's Task 5: a fixture's part records the datamarking state that the series' folder holds, so a resume
-    // whose runs all ended, after compare's re-runs spent the budget, still records it once its judgement passes; a folder
-    // that holds no state is refused before compare's re-runs spend any credit.
-    @Test
-    fun aResumeWithNoRunsLeftRecordsTheFixturesPartWithTheStateThatItsFolderHolds() {
+    /** An `assist` series that records its part, with its none part, its folder and the count of its commands. */
+    private class StoppedSeries(val file: Path, val none: BaselinePart, val folder: Path, val resumed: Command.Suite, val commands: () -> Int)
+
+    /** Which of the hotspot's commands turn it on, in [stoppedSeries]. */
+    private var turnsOn: (Int) -> Boolean = { it == 1 }
+
+    /**
+     * An `assist` series under datamarking on, Kestrel's own choice, that records its part: its 3 runs pass 1 of 3 and fall
+     * against the none part's 2 of 3, and compare's first re-run spends the rest of its budget of 2 credits (exit 7). The
+     * resume that [StoppedSeries.resumed] names has no runs left and a new budget.
+     */
+    private fun stoppedSeries(): StoppedSeries {
         val instructions = Files.createDirectories(fake.root.resolve("eval").resolve("customizations").resolve("assist").resolve("instructions"))
         Files.writeString(instructions.resolve("kestrel-instructions.md"), "Answer briefly.\n")
         val file = fake.root.resolve("eval").resolve("baseline.json")
         val none = BaselinePart("b".repeat(40), "scripted", mapOf("hotspot" to BaselineTask(2, 3)), datamarking = false)
         Baseline().with("kestrel-api37", none).write(file)
         fake.agentSettings.choice = true
-        var works: (Int) -> Boolean = { it == 1 }
-        val commands = hotspot { works(it) }
+        val commands = hotspot { turnsOn(it) }
         fake.end = fake.end.replace("credits=0.00", "credits=0.60")
         val first = Command.Suite("emulator-5554", live = true, tasks = listOf("hotspot"), compare = true, recordBaseline = true, customizations = "assist", creditBudget = 2.0)
 
-        // The series' 3 runs pass 1 and fall; the first re-run spends the rest of the budget.
         assertThrows(BudgetReached::class.java) { Cli(fake.environment).suite(first) {} }
+
         assertEquals(4, commands())
         assertEquals(Baseline().with("kestrel-api37", none), Baseline.read(file))
         val results = fake.root.resolve("eval-results")
         val folder = results.resolve(Files.list(results).use { folders -> folders.map { it.fileName.toString() }.sorted().toList() }.first())
-        val call = SuiteCall.read(folder)!!
-        assertEquals(true, call.datamarkingState)
+        assertEquals(true, SuiteCall.read(folder)!!.datamarkingState)
         val resumed = Command.Suite(
             "emulator-5554", live = true, tasks = listOf("hotspot"), compare = true, recordBaseline = true, resume = folder.toString(), creditBudget = 5.0,
         )
+        return StoppedSeries(file, none, folder, resumed, commands)
+    }
+
+    // Review I1 of plan 8I's Task 5: a fixture's part records the datamarking state that the series' folder holds, so a resume
+    // whose runs all ended, after compare's re-runs spent the budget, still records it once its judgement passes; a folder
+    // that holds no state is refused before compare's re-runs spend any credit.
+    @Test
+    fun aResumeWithNoRunsLeftRecordsTheFixturesPartWithTheStateThatItsFolderHolds() {
+        val stopped = stoppedSeries()
+        val call = SuiteCall.read(stopped.folder)!!
 
         // A folder whose runs' state is not known cannot give the part, and compare spends nothing on it.
-        call.copy(datamarkingState = null).write(folder)
-        assertTrue(assertThrows(Refusal::class.java) { Cli(fake.environment).suite(resumed) {} }.message!!.contains("datamarking state"))
-        assertEquals(4, commands())
+        call.copy(datamarkingState = null).write(stopped.folder)
+        assertTrue(assertThrows(Refusal::class.java) { Cli(fake.environment).suite(stopped.resumed) {} }.message!!.contains("datamarking state"))
+        assertEquals(4, stopped.commands())
 
         // The resume runs none of the series' runs; compare's 3 re-runs pass, and the part records the folder's state.
-        call.write(folder)
-        works = { it > 4 }
-        assertEquals(Cli.EXIT_FAILED, Cli(fake.environment).suite(resumed) {})
-        assertEquals(7, commands())
-        val part = Baseline.read(file).part("kestrel-api37", multiTurn = false, fixture = "assist")!!
+        call.write(stopped.folder)
+        turnsOn = { it > 4 }
+        assertEquals(Cli.EXIT_FAILED, Cli(fake.environment).suite(stopped.resumed) {})
+        assertEquals(7, stopped.commands())
+        val part = Baseline.read(stopped.file).part("kestrel-api37", multiTurn = false, fixture = "assist")!!
         assertEquals(mapOf("hotspot" to BaselineTask(1, 3)), part.tasks)
         assertEquals(true, part.datamarking)
+    }
+
+    // Recheck I2 of plan 8I's Task 5: compare's re-runs join the series' rates only under the series' datamarking state: after
+    // the choice changed, its own live re-runs are refused before any run starts, and so are re-runs of another state that
+    // its caller gives it; the baseline stays as it was.
+    @Test
+    fun reRunsUnderAnotherDatamarkingStateThanTheSeriesAreRefusedBeforeAnyRun() {
+        val stopped = stoppedSeries()
+        turnsOn = { true }
+        fake.agentSettings.choice = false
+
+        val refusal = assertThrows(Refusal::class.java) { Cli(fake.environment).suite(stopped.resumed) {} }
+
+        assertTrue(refusal.message!!, refusal.message!!.contains("runs ran with datamarking on, and Kestrel's rounds now run with it off"))
+        assertEquals(4, stopped.commands())
+        assertEquals(Baseline().with("kestrel-api37", stopped.none), Baseline.read(stopped.file))
+        val given = CompareCommand(fake.environment, Command.Compare(listOf(listOf(stopped.folder.toString())), rerun = true, device = "emulator-5554")) { _, tasks, _ ->
+            series(RERUNS, report("kestrel-api37", "scripted", tasks = tasks).copy(customizations = "assist"))
+        }
+        assertTrue(assertThrows(Refusal::class.java) { given.execute() }.message!!.contains("re-runs ran with datamarking off, and its series with on"))
+        assertEquals(Baseline().with("kestrel-api37", stopped.none), Baseline.read(stopped.file))
     }
 
     // Behaviour 13 of plan 8I, Task 5 (m1): suite --compare's live re-runs spend the same credit budget as the series, so they
