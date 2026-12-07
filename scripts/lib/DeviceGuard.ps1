@@ -1203,8 +1203,9 @@ function Wait-EmulatorHealthy([string]$Serial) {
 #      replaced it; on a clean AVD the check that it holds no Google account and no Copilot profile (Assert-CleanAvd).
 #      Refusing changes nothing on the device;
 #   3. Restart-KestrelEmulator -ColdBoot without a window and with the GPU mode $Gpu, which closes nothing unless the
-#      emulator's console answers exactly a test AVD's name, closes it through Stop-KestrelEmulator ('sync' in Android,
-#      then 'adb emu kill'), starts it from a cold boot with scripts\start-emulator.ps1 -Avd <name> -ColdBoot -Gpu $Gpu,
+#      emulator's console answers exactly a test AVD's name, nor when this computer has no room for it beside the other
+#      emulators (read under the lock of the emulator starts, Use-EmulatorStartLock), closes it through
+#      Stop-KestrelEmulator ('sync' in Android, then 'adb emu kill'), starts it from a cold boot with the GPU mode $Gpu,
 #      checks that Kestrel's package still has its APK ('pm path dev.kestrel'; it installs nothing when it does not),
 #      and checks that it came back headless under the same serial;
 #   4. the guard after the boot (Complete-DeviceDataGuard): the owner's data compared with the data before it, or the

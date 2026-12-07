@@ -286,16 +286,23 @@ $emulator = $null
 $stub = $null
 # The test's failures, its own error first and then those of the cleanup, which the script writes before it ends.
 $failures = [System.Collections.Generic.List[string]]::new()
-# The disposable emulator does not answer before it has booted, nor once its close has begun.
-$offline = Open-WatchNotice -Reason "the start of the disposable emulator $serial" -Minutes 15 -Offline $serial
+# The disposable emulator does not answer before it has booted, nor once its close has begun: the wait for the lock of
+# the emulator starts, at most $EmulatorStartLockWaitMinutes (15), and the boot, at most 6, with a margin.
+$offline = Open-WatchNotice -Reason "the start of the disposable emulator $serial" -Minutes 25 -Offline $serial
 try {
     New-KestrelImageAvd -Name $UpgradeTestAvd | Out-Null
-    $emulator = Start-EmulatorProcess -ArgumentList @(
-        '-avd', $UpgradeTestAvd, '-port', "$UpgradeTestPort", '-no-window', '-no-snapshot', '-no-boot-anim', '-no-audio',
-        '-gpu', 'swiftshader_indirect')
-    $boot = Wait-Value { Get-BootState $emulator } { param($state) $state -ne 'booting' } 360 5000
-    if ($boot -eq 'ended') { throw "The emulator ended with exit code $($emulator.ExitCode) before $UpgradeTestAvd booted." }
-    if ($boot -ne 'booted') { throw "$UpgradeTestAvd did not boot within 6 minutes." }
+    # Under the lock of the emulator starts until the boot (Use-EmulatorStartLock), which first checks this computer's
+    # room beside the other emulators. The process goes into the script's $emulator, so that the cleanup closes it also
+    # when the boot fails.
+    Use-EmulatorStartLock -AvdName $UpgradeTestAvd -Action {
+        param($StartLock)
+        $script:emulator = Start-EmulatorProcess -StartLock $StartLock -ArgumentList @(
+            '-avd', $UpgradeTestAvd, '-port', "$UpgradeTestPort", '-no-window', '-no-snapshot', '-no-boot-anim', '-no-audio',
+            '-gpu', 'swiftshader_indirect')
+        $boot = Wait-Value { Get-BootState $script:emulator } { param($state) $state -ne 'booting' } 360 5000
+        if ($boot -eq 'ended') { throw "The emulator ended with exit code $($script:emulator.ExitCode) before $UpgradeTestAvd booted." }
+        if ($boot -ne 'booted') { throw "$UpgradeTestAvd did not boot within 6 minutes." }
+    }
     if (-not (Test-UpgradeTestAvdAnswer (Invoke-Device @('emu', 'avd', 'name') -Seconds 30))) { throw "$serial is not $UpgradeTestAvd." }
     'avd: booted'
     Close-WatchNotice $offline
