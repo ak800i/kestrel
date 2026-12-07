@@ -142,7 +142,11 @@ class ConversationScreenTest {
         check(VoiceTests.waitUntil(10_000) { graph.conversations.view.value.id == null }) { "The conversation did not close" }
         val words = TypedTests.marked("Look at the fixture")
         compose.waitUntil(5_000) { compose.onAllNodesWithText(words).fetchSemanticsNodes().isEmpty() }
-        assertTrue(runBlocking { graph.conversationStore.list() }.any { it.firstRequest == words })
+        // The engine's writer stores the closed conversation after the screen cleared, in its turn among the database's
+        // transactions, which the owner's store's own work at the command's end can hold for seconds (plan 8H, Task 12).
+        check(VoiceTests.waitUntil(STORED_MILLIS) { runBlocking { graph.conversationStore.list() }.any { it.firstRequest == words } }) {
+            "The closed conversation did not reach the list"
+        }
     }
 
     // Spec 22.6.3 and 22.7.1 (plan 8F, Task 4): typing `/` and a prefix lists the skills that the owner may start, here
@@ -173,5 +177,8 @@ class ConversationScreenTest {
 
     private companion object {
         const val LISTED = "kestrel-slash-test"
+
+        // How long a closed conversation may take to reach the store's list after the screen cleared.
+        const val STORED_MILLIS = 30_000L
     }
 }
