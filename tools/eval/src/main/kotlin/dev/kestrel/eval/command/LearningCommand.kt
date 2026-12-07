@@ -10,7 +10,6 @@ import dev.kestrel.eval.run.RunOptions
 import dev.kestrel.eval.task.LearningRun
 import dev.kestrel.eval.task.LearningTasks
 import dev.kestrel.testavds.AvdRole
-import java.time.format.DateTimeFormatter
 
 /**
  * `learning --device <serial>` (main spec 18.8's rows of 8E and 8H, 22.5.7 and 22.8; plans 8E and 8H): the learning series
@@ -31,7 +30,7 @@ class LearningCommand(
     fun execute(lines: (LineWriter) -> Unit): Int {
         val session = Session(environment, command.device, AvdRole.CLEAN)
         if (session.device.kind != DeviceKind.EMULATOR) throw Refusal("The learning series runs on a test AVD only.")
-        val folder = environment.root.resolve("eval-results").resolve("${session.device.test.folder}-learning-${environment.clock.now().format(STAMP)}")
+        val folder = environment.resultsFolder(session.device.test, "learning")
         val writer = LineWriter(
             session.console,
             ResultsFile(folder.resolve(SuiteFolder.RUNS), environment.clock),
@@ -50,9 +49,5 @@ class LearningCommand(
             session.console.line("The results are in $folder.")
             if (failures > 0) 1 else 0
         }
-    }
-
-    private companion object {
-        val STAMP: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")
     }
 }

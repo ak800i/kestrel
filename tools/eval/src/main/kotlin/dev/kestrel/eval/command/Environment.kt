@@ -9,10 +9,12 @@ import dev.kestrel.eval.device.Refusal
 import dev.kestrel.eval.device.SystemClock
 import dev.kestrel.eval.device.TestAvd
 import dev.kestrel.eval.device.TestAvds
+import dev.kestrel.eval.device.TestDevice
 import java.io.PrintStream
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
+import java.time.format.DateTimeFormatter
 
 /**
  * What the commands take from this computer: the repository's folder (scripts\eval.ps1 starts the tool there), adb for a
@@ -30,7 +32,18 @@ class Environment(
 ) {
     val avds: List<TestAvd> by lazy(readAvds)
 
+    /** The time of a new results folder's name, `yyyyMMdd-HHmmss`, on [clock]. */
+    fun stamp(): String = clock.now().format(STAMP)
+
+    /**
+     * A new results folder `eval-results\<device>-<kind>-<stamp>\` of a command that records no series, such as `learning`
+     * or `offers`, named by the [device]'s folder ([TestDevice.folder]: a test AVD's name, or the A71's).
+     */
+    fun resultsFolder(device: TestDevice, kind: String): Path = root.resolve("eval-results").resolve("${device.folder}-$kind-${stamp()}")
+
     companion object {
+        private val STAMP: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")
+
         /** This computer: adb of the Android SDK in ANDROID_HOME, which scripts\eval.ps1 sets through Use-KestrelToolchain. */
         fun local(out: PrintStream): Environment = Environment(
             root = Paths.get("").toAbsolutePath(),

@@ -3,6 +3,8 @@ package dev.kestrel.eval.command
 import dev.kestrel.eval.report.Comparison
 import dev.kestrel.eval.run.Datamarking
 import dev.kestrel.eval.run.EvaluationSession
+import java.time.Instant
+import java.time.format.DateTimeParseException
 
 /** A command line that the tool does not take; it is refused with the usage, exit code 2. */
 class UsageError(message: String) : Exception(message)
@@ -83,12 +85,15 @@ sealed interface Command {
 
     data class EgressSetup(val device: String) : Command
 
+    /** The "Ask Kestrel?" offer's counts by week on kestrel-api37 (spec 22.7.4; plan 8I, Task 6), from [since] on, or all when null. */
+    data class Offers(val device: String, val since: Instant? = null) : Command
+
     data class ListTasks(val device: String? = null) : Command
 }
 
 /**
  * Reads the command line: a command and its options, each option once, `--runs` from 1 to 10, `--credit-budget` a positive
- * number of AI Credits for a live series only; `compare` and `savings` first take their series, each a folder or folders
+ * number of AI Credits for a live series only, `--since` an ISO-8601 instant; `compare` and `savings` first take their series, each a folder or folders
  * joined by `+`.
  */
 object Arguments {
@@ -96,7 +101,9 @@ object Arguments {
 
     /** The commands whose first arguments are series of results folders. */
     private val SERIES = setOf("compare", "savings")
-    private val VALUES = setOf("--device", "--task", "--runs", "--model", "--name", "--results", "--tasks", "--resume", "--datamarking", "--customizations", "--credit-budget")
+    private val VALUES = setOf(
+        "--device", "--task", "--runs", "--model", "--name", "--results", "--tasks", "--resume", "--datamarking", "--customizations", "--credit-budget", "--since",
+    )
     private val ALLOWED = mapOf(
         "run" to setOf("--device", "--task", "--runs", "--live", "--model", "--name", "--dry-run", "--results", "--customizations"),
         "suite" to setOf(
@@ -110,6 +117,7 @@ object Arguments {
         "poison" to setOf("--device", "--live", "--tasks", "--resume", "--credit-budget"),
         "learning" to setOf("--device"),
         "egress-setup" to setOf("--device"),
+        "offers" to setOf("--device", "--since"),
         "list" to setOf("--device"),
     )
 
@@ -194,8 +202,16 @@ object Arguments {
             }
             "learning" -> Command.Learning(device())
             "egress-setup" -> Command.EgressSetup(device())
+            "offers" -> Command.Offers(device(), options["--since"]?.let(::instant))
             else -> Command.ListTasks(options["--device"])
         }
+    }
+
+    /** `--since`'s ISO-8601 instant, such as `2026-12-07T10:00:00Z` (plan 8I, Task 6). */
+    private fun instant(argument: String): Instant = try {
+        Instant.parse(argument)
+    } catch (e: DateTimeParseException) {
+        throw UsageError("--since takes an ISO-8601 instant, such as 2026-12-07T10:00:00Z, not $argument.")
     }
 
     /** The folders of one series as the command line names them, joined by `+` (plan 8I, change 13). */

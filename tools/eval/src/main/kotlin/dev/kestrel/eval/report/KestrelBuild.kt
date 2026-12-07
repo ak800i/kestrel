@@ -2,6 +2,7 @@ package dev.kestrel.eval.report
 
 import dev.kestrel.eval.device.Device
 import dev.kestrel.eval.hook.HookAnswer
+import dev.kestrel.eval.hook.Hooks
 import kotlinx.serialization.Serializable
 
 /**
@@ -31,6 +32,9 @@ data class KestrelBuild(
 
         /** Kestrel's install on [device], from `dumpsys package`, or null when it is not installed. */
         fun installed(device: Device): KestrelBuild? = parse(device.read("dumpsys package $KESTREL"))
+
+        /** Kestrel's install on [device] with the commit and the dirty flag that its `state` hook answers, or null when it is not installed. */
+        fun current(device: Device, hooks: Hooks): KestrelBuild? = installed(device)?.let { withState(it, hooks.state()) }
 
         /** The build that `dumpsys package dev.kestrel` shows in its package's own section, or null without one. */
         fun parse(lines: List<String>): KestrelBuild? {

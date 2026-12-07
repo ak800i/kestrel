@@ -256,6 +256,30 @@ Describe 'hook.ps1' {
         $clear | Should -BeExactly "content call --uri content://dev.kestrel.hooks --method FOUND_CONTACTS --extra 'clear:b:true'"
     }
 
+    # Plan 8I, Task 6: the "Ask Kestrel?" offer's counts by week, all of them or from -Since on.
+    It 'prints the content call of offer-counts, with -Since as the since extra and without it, and refuses -Since elsewhere or as no instant' {
+        $hook = Join-Path $PSScriptRoot '..\hook.ps1'
+        $ErrorActionPreference = 'Continue'
+
+        $all = (& pwsh -NoProfile -File $hook -Serial no-such-device offer-counts -PrintCall 2>&1) -join "`n"
+        $allExit = $LASTEXITCODE
+        $since = (& pwsh -NoProfile -File $hook -Serial no-such-device offer-counts -Since 2026-12-07T10:00:00Z -PrintCall 2>&1) -join "`n"
+        $sinceExit = $LASTEXITCODE
+        $elsewhere = (& pwsh -NoProfile -File $hook -Serial no-such-device found-contacts -Since 2026-12-07T10:00:00Z -PrintCall 2>&1) -join "`n"
+        $elsewhereExit = $LASTEXITCODE
+        $noInstant = (& pwsh -NoProfile -File $hook -Serial no-such-device offer-counts -Since yesterday -PrintCall 2>&1) -join "`n"
+        $noInstantExit = $LASTEXITCODE
+
+        $allExit | Should -Be 0
+        $all | Should -BeExactly 'content call --uri content://dev.kestrel.hooks --method OFFER_COUNTS'
+        $sinceExit | Should -Be 0
+        $since | Should -BeExactly "content call --uri content://dev.kestrel.hooks --method OFFER_COUNTS --extra 'since:s:2026-12-07T10\:00\:00Z'"
+        $elsewhereExit | Should -Not -Be 0
+        $elsewhere | Should -BeLike '*-Since needs offer-counts.*'
+        $noInstantExit | Should -Not -Be 0
+        $noInstant | Should -BeLike "*Cannot validate argument on parameter 'Since'*"
+    }
+
     # Plan 6C: the switch "Mark untrusted text", which only agent-settings takes.
     It 'accepts agent-settings -Datamarking true, false or default, prints the content call, and refuses another value or another command' {
         $hook = Join-Path $PSScriptRoot '..\hook.ps1'

@@ -1,6 +1,7 @@
 package dev.kestrel.eval.hook
 
 import dev.kestrel.eval.device.Deadline
+import java.time.Instant
 
 /**
  * One function per debug hook that :tools:eval uses (design D3 of sub-project 6; scripts\hook.ps1 lists the hooks). A
@@ -262,6 +263,12 @@ class Hooks(
 
     /** network-allowlist: the hosts of the gateway's allowlist and the model download's hosts (`hosts=`, `modelHosts=`). */
     fun networkAllowlist(): HookAnswer = read("network-allowlist")
+
+    /**
+     * offer-counts (plan 8I, Task 6): the "Ask Kestrel?" offer's notes in the activity log from [since] on (all when null),
+     * counted by ISO week of the device's zone, `weeks=<yyyy-Www>:<s>/<a>/<d>/<e>/<t>,…|none total=<s>/<a>/<d>/<e>/<t>`.
+     */
+    fun offerCounts(since: Instant?): HookAnswer = read("offer-counts", since?.let { Extra.Text("since", it.toString()) })
 
     /** selfchat-check: whether test mode's recogniser takes the chat on the screen for a self-chat. */
     fun selfchatCheck(): Boolean = read("selfchat-check")["selfchat"] == "yes"

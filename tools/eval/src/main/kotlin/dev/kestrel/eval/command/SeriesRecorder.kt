@@ -25,7 +25,6 @@ import dev.kestrel.eval.run.SeriesGate
 import dev.kestrel.eval.run.SessionRecords
 import dev.kestrel.eval.run.Stopping
 import java.nio.file.Path
-import java.time.format.DateTimeFormatter
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -190,7 +189,7 @@ class SeriesRecorder(
             throw Refusal("Kestrel was installed again since the folder's runs, which ran its ${recorded.label}; run a new suite.")
         }
         if (resumed != null && recorded == null) console.warn("${resumed.folder.path} names no Kestrel build, so its runs are taken as those of the build installed now.")
-        val stamp = environment.clock.now().format(STAMP)
+        val stamp = environment.stamp()
         val folder: Path = resumed?.folder?.path ?: environment.root.resolve("eval-results").resolve(call.series.folder(device.folder, stamp))
         val planned = resumed?.plan ?: plan
         var current = (resumed?.call ?: call.copy(plan = planned.map { PlannedRuns(it.first, it.second) })).copy(kestrel = recorded ?: installed)
@@ -253,7 +252,7 @@ class SeriesRecorder(
             prepare(todo)
             // The owner's kept set for the evaluation, given and kept before a live series (2026-11-24).
             val permissions = if (current.live) EvalPermissions.grant(session.device, environment.clock) else null
-            val build = KestrelBuild.installed(session.device)?.let { KestrelBuild.withState(it, session.hooks.state()) }
+            val build = KestrelBuild.current(session.device, session.hooks)
             if (recorded != null && !recorded.sameInstall(build)) throw Refusal("Kestrel was installed again during the preflight; run a new suite.")
             current = current.copy(kestrel = build, permissions = permissions)
             current.write(folder)
@@ -287,8 +286,6 @@ class SeriesRecorder(
     }
 
     companion object {
-        private val STAMP: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")
-
         /** HEAD's commit of the repository, which a series records, or `unknown` when git cannot answer. */
         fun head(environment: Environment): String = try {
             environment.processes.run(listOf("git", "-C", environment.root.toString(), "rev-parse", "HEAD"), 30.seconds).out.trim().ifEmpty { "unknown" }

@@ -479,6 +479,11 @@
 #                                           which stays as it is; -Clear first deletes them, as "Delete history" does,
 #                                           without the rest of the history, and answers cleared=yes count=<n>; never a
 #                                           name (plan 8F)
+#   offer-counts [-Since <instant>]         the "Ask Kestrel?" offer's notes in the activity log, all of them or from
+#                                           -Since on (an ISO-8601 instant in UTC, such as 2026-12-07T10:00:00Z), counted
+#                                           by ISO week of the device's zone: weeks=<yyyy-Www>:<shown>/<accepted>/
+#                                           <dismissed>/<ended>/<timedOut>,...|none total=<s>/<a>/<d>/<e>/<t>; never a
+#                                           note's time or another entry (plan 8I)
 #   agent-memory needs -Session: the session's memory, never the owner's
 #   conversation-control -Do decisions-check
 #                                           each call that the safety check decided in the hooks' latest conversation,
@@ -513,7 +518,9 @@ param(
         # 1.1: the memory after Off
         'voice-memory',
         # sub-project 8: customization hook names
-        'customization-eval', 'folder-spike', 'found-contacts')][string]$Command,
+        'customization-eval', 'folder-spike', 'found-contacts',
+        # plan 8I: the "Ask Kestrel?" offer's counts
+        'offer-counts')][string]$Command,
     [string]$Key,
     [int]$Number,
     [int]$X = -1,
@@ -617,6 +624,8 @@ param(
     [ValidateSet('a', 'b', 'c')][string]$Parent,
     [ValidateSet('a', 'b', 'c')][string]$Child,
     [switch]$ReadOnly,
+    # plan 8I: the instant from which offer-counts counts, in UTC
+    [ValidatePattern('^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?Z$')][string]$Since,
     [switch]$PrintCall
 )
 $ErrorActionPreference = 'Stop'
@@ -679,6 +688,7 @@ if ($Session -and $Command -ne 'customization-eval' -and -not ($Command -eq 'age
 if ($Channel -and $Command -ne 'agent-answer') { throw '-Channel needs agent-answer.' }
 if ($Datamarking -and $Command -ne 'agent-settings') { throw '-Datamarking needs agent-settings.' }
 if (($Purge -or $Auto) -and $Command -ne 'voice-memory') { throw '-Purge and -Auto need voice-memory.' }
+if ($Since -and $Command -ne 'offer-counts') { throw '-Since needs offer-counts.' }
 # agent-script's check reads the script that -File names, and installs nothing.
 if ($Check -and -not ($Command -eq 'agent-script' -and $File -and -not $Clear)) { throw '-Check needs agent-script -File, without -Clear.' }
 if ($Command -eq 'clipboard' -and @(@($Save, $Restore, $Clear) | Where-Object { $_ }).Count -ne 1) {
@@ -797,6 +807,8 @@ if ($ItemPath) { $extras += Format-HookExtra itemPath s $ItemPath }
 if ($Parent) { $extras += Format-HookExtra parent s $Parent }
 if ($Child) { $extras += Format-HookExtra child s $Child }
 if ($ReadOnly) { $extras += Format-HookExtra readOnly b true }
+# plan 8I: offer-counts' instant
+if ($Since) { $extras += Format-HookExtra since s $Since }
 
 $call = Format-HookCall -Command $Command -Extras $extras
 if ($PrintCall) {
