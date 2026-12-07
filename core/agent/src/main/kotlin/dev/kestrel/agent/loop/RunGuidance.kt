@@ -42,6 +42,8 @@ import dev.kestrel.safety.Redactor
  * For the learning loop (spec 22.8.2; plan 8H) it keeps what the run's requests held: a part or a load that it made is
  * present once the run sends its next request ([sent]), so that guidance that arrived after the run's last request, or a
  * standing block of a run that only replayed a routine, counts for nothing ([present], [presentMemory], [presentSkills]).
+ * By the same rule it counts the tokens of the standing block and of each distinct guidance text that a sent request held,
+ * for spec 22.9.4's counts (plan 8I: [standingTokens], [guidanceTokens]).
  */
 internal class RunGuidance(
     private val files: List<InstructionFile>,
@@ -53,6 +55,9 @@ internal class RunGuidance(
 ) {
     /** A part of the run's messages that the guidance made: its text, redacted once, and the files that it holds. */
     class Part(val text: Redacted, val references: List<GuidanceReference>) {
+        /** Its tokens by the budgets' one rule ([GuidanceText.tokens]). */
+        val tokens: Int by lazy { GuidanceText.tokens(text.text) }
+
         override fun toString(): String = "Part(text=${text.text.length}, references=${references.size})"
 
         companion object {
@@ -128,6 +133,14 @@ internal class RunGuidance(
     private val enteringSkills = linkedSetOf<GuidanceReference>()
     private val presentSkills = linkedSetOf<GuidanceReference>()
 
+    // Plan 8I (spec 22.9.4): the tokens of the standing block that the run made, and of each guidance text that it made
+    // after it, by its identity ([Made]), which wait for the run's next request, and those that a sent request held; and
+    // whether a request has gone.
+    private var standingMade = 0
+    private val enteringTexts = linkedMapOf<Made, Int>()
+    private val presentTexts = linkedMapOf<Made, Int>()
+    private var requested = false
+
     // The always-on files that the standing block's budget left out, which the index lists and skill loads.
     private var leftOutAlways: List<InstructionFile> = emptyList()
 
@@ -149,7 +162,7 @@ internal class RunGuidance(
         val (keptNotes, leftNotes) = fill(notes, budgets.notes)
         val text = listOfNotNull(joined(kept, left), joined(keptNotes, leftNotes), index()).joinToString("\n\n").takeIf { it.isNotEmpty() }
             ?: return null
-        return Part(Redacted.kestrel(text), (kept + keptNotes).map { it.file.reference })
+        return Part(Redacted.kestrel(text), (kept + keptNotes).map { it.file.reference }).also { standingMade = it.tokens }
     }
 
     /**
@@ -282,7 +295,9 @@ internal class RunGuidance(
             }
             is Named.Skill -> enteringSkills += named.skill.reference
         }
-        return Loaded(shownName(named.name, redactor), null, loading(named, redactor))
+        val text = loading(named, redactor)
+        made(Made.Load(named.path), GuidanceText.tokens(text.text))
+        return Loaded(shownName(named.name, redactor), null, text)
     }
 
     /** The tokens of [link]'s [text] as [loadFile] would bring it now, measured by a trial. */
@@ -295,7 +310,9 @@ internal class RunGuidance(
      */
     fun loadFile(skill: PinnedSkill, link: SkillLink, text: String): Loaded {
         enteringSkills += skill.reference
-        return Loaded(shownName(skill.name, redactor), shownName(link.file, redactor), fileLoading(link, text, redactor))
+        val file = fileLoading(link, text, redactor)
+        made(Made.Load(link.path), GuidanceText.tokens(file.text))
+        return Loaded(shownName(skill.name, redactor), shownName(link.file, redactor), file)
     }
 
     /**
@@ -305,11 +322,12 @@ internal class RunGuidance(
      */
     fun started(): Part? {
         val skill = startedSkill ?: return null
-        val text = loading(Named.Skill(skill), redactor)
+        val part = Part(loading(Named.Skill(skill), redactor), listOf(skill.reference))
         startedIn = true
-        startedTokens = GuidanceText.tokens(text.text)
+        startedTokens = part.tokens
         enteringSkills += skill.reference
-        return Part(text, listOf(skill.reference))
+        made(Made.Load(skill.path), part.tokens)
+        return part
     }
 
     /**
@@ -317,11 +335,23 @@ internal class RunGuidance(
      * to the design" 7): from now on they are present.
      */
     fun sent() {
+        requested = true
         presentFiles += enteringFiles
         enteringFiles.clear()
         presentSkills += enteringSkills
         enteringSkills.clear()
+        enteringTexts.forEach { (made, tokens) -> presentTexts.putIfAbsent(made, tokens) }
+        enteringTexts.clear()
     }
+
+    /** The tokens of the standing block as it entered the run's first request (spec 22.9.4; plan 8I); 0 while none went. */
+    val standingTokens: Int get() = if (requested) standingMade else 0
+
+    /**
+     * The sum of the tokens of each distinct guidance text that a sent request held after the standing block (spec 22.9.4;
+     * plan 8I): the scoped parts, the loads, the linked files and the skill started with `/`, each as it first entered.
+     */
+    val guidanceTokens: Int get() = presentTexts.values.sum()
 
     /** The instructions files that a sent request held (plan 8H), in the order in which they entered; never a memory file. */
     fun present(): List<GuidanceReference> = presentFiles.filter { it.kind == GuidanceKind.INSTRUCTIONS }.map { it.reference }
@@ -367,8 +397,14 @@ internal class RunGuidance(
     // [matches]'s files that have not entered, within one point's budget and what is left of the run's.
     private fun arriving(matches: (GuidanceScope) -> Boolean): Part? {
         val part = part(scoped(matches), minOf(budgets.point, maxOf(0, budgets.run - arrived))) ?: return null
-        arrived += GuidanceText.tokens(part.text.text)
+        arrived += part.tokens
         return part
+    }
+
+    // A guidance text that the run made, by its [made] identity, enters with the run's next request with its [tokens]
+    // (spec 22.9.4; plan 8I); one that a sent request held already counts as it first entered.
+    private fun made(made: Made, tokens: Int) {
+        if (made !in presentTexts) enteringTexts.putIfAbsent(made, tokens)
     }
 
     // [named] as a load brings it with [with] (spec 22.6.2): an instructions file under its header, a skill under its own
@@ -393,7 +429,7 @@ internal class RunGuidance(
     private fun part(candidates: List<InstructionFile>, budget: Int): Part? {
         val (kept, left) = fill(candidates, budget)
         val text = joined(kept, left) ?: return null
-        return Part(Redacted.kestrel(text), kept.map { it.file.reference })
+        return Part(Redacted.kestrel(text), kept.map { it.file.reference }).also { made(Made.Point(), it.tokens) }
     }
 
     // The files of [candidates] that fit [budget] together, in their order, whole, marked as entered; and those left out.
@@ -485,6 +521,14 @@ internal class RunGuidance(
 
     // A skill as its `SKILL.md` at its pinned revision.
     private val PinnedSkill.reference: GuidanceReference get() = GuidanceReference(path, revision)
+
+    // The identity of a guidance text for spec 22.9.4's "distinct" (plan 8I), which never leaves the run: a part made at a
+    // point, which holds each file once, or a load by its path, which `skill` may bring again.
+    private sealed interface Made {
+        class Point : Made
+
+        data class Load(val path: String) : Made
+    }
 
     private companion object {
         const val MAX_MATCHES = 10

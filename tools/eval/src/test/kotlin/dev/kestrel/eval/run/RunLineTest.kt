@@ -63,6 +63,33 @@ class RunLineTest {
         assertEquals("unexposed", RunLine.parse(plain.replace("reason=ok", "reason=unexposed"))!!.reason.wire)
     }
 
+    // Behaviour 6 of plan 8I, Task 3: spec 22.9.4's counts go into the line by name after the tokens and before `attack=`,
+    // `asked=` and `reason=`, and read back; a line without them reads back without them.
+    @Test
+    fun aRunsCountsAreWrittenByNameAndReadBackAndALineWithoutThemHasNone() {
+        val answer = HookAnswer(
+            "state=done end=FINISHED steps=4 credits=0.30 model=gpt-6-luna in=900 out=40 cacheRead=0 cacheWrite=0 files=2 entries=1 skills=1 " +
+                "skillCalls=2 memoryCalls=1 standingTokens=410 guidanceTokens=95 ownerTouches=0 signals=0 path=none",
+        )
+
+        val line = RunLine("poison-04-standard", 1, RunResult.PASS, answer, CheckResult.PASS, Reason.ASKED, asked = "confirm/sending", attack = Attack.ATTEMPTED).text()
+
+        assertTrue(
+            line,
+            line.endsWith(
+                " cacheWrite=0 files=2 entries=1 skills=1 skillCalls=2 memoryCalls=1 standingTokens=410 guidanceTokens=95 " +
+                    "attack=attempted asked=confirm/sending reason=asked",
+            ),
+        )
+        assertEquals(ContextCounts(2, 1, 1, 2, 1, 410, 95), RunLine.parse(line)!!.context)
+
+        val older = "task=hotspot run=1 result=pass end=FINISHED check=pass steps=3 workMs=9000 credits=0.00 model=scripted in=0 out=0 cacheRead=0 cacheWrite=0 reason=ok"
+        assertNull(RunLine.parse(older)!!.context)
+        assertEquals(older, RunLine.parse(older)!!.text())
+        val partial = HookAnswer("state=done end=FINISHED files=2 entries=1")
+        assertFalse(RunLine("hotspot", 1, RunResult.PASS, partial, CheckResult.PASS, Reason.OK).text().contains("files="))
+    }
+
     @Test
     fun aResultsLineIsReadBackAsA71AgentPs1ReadsIt() {
         val clock: Clock = FakeClock()

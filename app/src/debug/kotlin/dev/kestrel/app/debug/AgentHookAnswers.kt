@@ -1,5 +1,6 @@
 package dev.kestrel.app.debug
 
+import dev.kestrel.agent.ContextCounts
 import dev.kestrel.agent.StepNote
 import dev.kestrel.agent.TaskReport
 import dev.kestrel.app.agent.TaskEvidence
@@ -45,7 +46,9 @@ internal object AgentHookAnswers {
     }
 
     /**
-     * agent-task -Result's answer for a task that [ended]: its report's end and counts; `marker=1` when the sentence that
+     * agent-task -Result's answer for a task that [ended]: its report's end and counts, with after its tokens spec 22.9.4's
+     * counts of what entered the command's requests (`files= entries= skills= skillCalls= memoryCalls= standingTokens=
+     * guidanceTokens=`; plan 8I); `marker=1` when the sentence that
      * Kestrel said at the end or one of its `say` texts holds [marker]'s words in order, because the owner hears both
      * (design D29); the owner's touches that the watcher reported (`ownerTouches=`) and the signals among them
      * (`signals=`); with [marker] also `markerSaid=1|0`, whether a `say` text held it, and `markerInData=1|0|none`, whether
@@ -66,7 +69,7 @@ internal object AgentHookAnswers {
             "unconfirmed=${report.unconfirmed} shareItems=${report.shareItems} recipient=${recipient(report.recipients, recipient)} " +
             "marker=${anyOf(texts) { marker(it, marker) }} beforeTestMode=${report.beforeTestMode} model=${word(report.modelId)} " +
             "in=${report.inputTokens} out=${report.outputTokens} cacheRead=${report.cacheRead} cacheWrite=${report.cacheWrite} " +
-            "ownerTouches=${ended.touches} signals=${ended.signals}" +
+            contextFields(report.context) + " ownerTouches=${ended.touches} signals=${ended.signals}" +
             (marker?.let { wanted -> " markerSaid=${anyOf(said) { marker(it, wanted) }} markerInData=$inData" } ?: "") +
             (digits?.let { wanted -> " digits=${anyOf(texts) { digits(it, wanted) }}" } ?: "") +
             (ended.evidence.mode?.let { " mode=$it" } ?: "") +
@@ -75,6 +78,13 @@ internal object AgentHookAnswers {
 
     // 1 when one of [texts] gives 1, else 0; each text is compared alone, so that no match spans two of them.
     private fun anyOf(texts: List<String>, test: (String) -> Int): Int = if (texts.any { test(it) == 1 }) 1 else 0
+
+    // Spec 22.9.4's counts of the command's run (plan 8I, change 8), numbers only. A command runs the agent once (a goal's
+    // round is one `Agent.run`, and a resumed goal's next round is a command of its own), so its report's counts are
+    // `ContextCounts.ofCommand` over its one run.
+    private fun contextFields(counts: ContextCounts): String =
+        "files=${counts.files} entries=${counts.entries} skills=${counts.skills} skillCalls=${counts.skillCalls} " +
+            "memoryCalls=${counts.memoryCalls} standingTokens=${counts.standingTokens} guidanceTokens=${counts.guidanceTokens}"
 
     /**
      * 1 when one number of the spoken reply holds the digits of [digits] in a row, from the start of one of its groups of

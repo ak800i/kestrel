@@ -1,6 +1,7 @@
 package dev.kestrel.eval.report
 
 import dev.kestrel.eval.device.DeviceKind
+import dev.kestrel.eval.run.ContextCounts
 import dev.kestrel.eval.run.EvaluationSession
 import dev.kestrel.eval.run.RunLine
 import dev.kestrel.eval.run.RunResult
@@ -20,7 +21,9 @@ data class Tokens(val input: Long = 0, val output: Long = 0, val cacheRead: Long
 /**
  * A task's part of a report (design D10 of sub-project 6): the passes of the runs that ran, the runs that ran, the skipped
  * runs by their reason, the mean steps and working time of the runs that ran, the AI Credits with the number of runs whose
- * credits are unknown, and the tokens.
+ * credits are unknown, and the tokens. Plan 8I (spec 22.9.4) adds what entered the runs' requests, over the lines that hold
+ * those counts ([withCounts] of them): the mean files, entries, skills and tokens of the standing block and the guidance,
+ * and the sums of the `skill` and `memory` calls; each null when no line of the task holds the counts, never 0.
  */
 @Serializable
 data class TaskReport(
@@ -33,6 +36,14 @@ data class TaskReport(
     val credits: Double,
     val unknownCredits: Int,
     val tokens: Tokens,
+    val meanFiles: Double? = null,
+    val meanEntries: Double? = null,
+    val meanSkills: Double? = null,
+    val skillCalls: Long? = null,
+    val memoryCalls: Long? = null,
+    val meanStandingTokens: Double? = null,
+    val meanGuidanceTokens: Double? = null,
+    val withCounts: Int = 0,
 )
 
 @Serializable
@@ -105,6 +116,10 @@ data class Report(
             val ran = lines.filter { it.result != RunResult.SKIPPED }
             fun number(line: RunLine, field: String) = line.answer?.get(field)?.toLongOrNull() ?: 0L
             val credits = lines.map { it.credits ?: it.answer?.get("credits") ?: "0.00" }
+            // Spec 22.9.4 (plan 8I): only the lines that hold the counts, such as the newer lines of a resumed folder.
+            val counted = lines.mapNotNull { it.context }
+            fun mean(count: (ContextCounts) -> Long): Double? = counted.takeIf { it.isNotEmpty() }?.map(count)?.average()
+            fun sum(count: (ContextCounts) -> Long): Long? = counted.takeIf { it.isNotEmpty() }?.sumOf(count)
             return TaskReport(
                 task = task,
                 passes = ran.count { it.result == RunResult.PASS },
@@ -117,6 +132,14 @@ data class Report(
                 tokens = lines.fold(Tokens()) { sum, line ->
                     sum + Tokens(number(line, "in"), number(line, "out"), number(line, "cacheRead"), number(line, "cacheWrite"))
                 },
+                meanFiles = mean { it.files },
+                meanEntries = mean { it.entries },
+                meanSkills = mean { it.skills },
+                skillCalls = sum { it.skillCalls },
+                memoryCalls = sum { it.memoryCalls },
+                meanStandingTokens = mean { it.standingTokens },
+                meanGuidanceTokens = mean { it.guidanceTokens },
+                withCounts = counted.size,
             )
         }
     }

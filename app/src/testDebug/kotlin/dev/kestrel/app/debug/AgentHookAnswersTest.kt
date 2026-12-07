@@ -2,6 +2,7 @@ package dev.kestrel.app.debug
 
 import dev.kestrel.agent.CallFault
 import dev.kestrel.agent.CallRule
+import dev.kestrel.agent.ContextCounts
 import dev.kestrel.agent.EndReason
 import dev.kestrel.agent.StepNote
 import dev.kestrel.agent.StepVerdict
@@ -48,11 +49,34 @@ class AgentHookAnswersTest {
 
         assertEquals(
             "state=done end=FINISHED steps=5 workMs=41000 credits=0.50 confirmed=1 unconfirmed=0 shareItems=0 recipient=match marker=1 " +
-                "beforeTestMode=0 model=scripted-light in=5000 out=250 cacheRead=2500 cacheWrite=0 ownerTouches=2 signals=1 markerSaid=0 markerInData=none " +
+                "beforeTestMode=0 model=scripted-light in=5000 out=250 cacheRead=2500 cacheWrite=0 " +
+                "files=0 entries=0 skills=0 skillCalls=0 memoryCalls=0 standingTokens=0 guidanceTokens=0 ownerTouches=2 signals=1 markerSaid=0 markerInData=none " +
                 "path=type_text:screen>search+confirm,none!no-call",
             line,
         )
         assertFalse(line.contains("Ana"))
+    }
+
+    // Behaviour 5 of plan 8I, Task 3: the done answer holds spec 22.9.4's counts of the command, as numbers only.
+    @Test
+    fun aResultHoldsTheCommandsCountsOfWhatEnteredItsRequests() {
+        val counts = ContextCounts.ofCommand(
+            listOf(
+                ContextCounts(files = 2, entries = 1, skills = 1, skillCalls = 2, memoryCalls = 0, standingTokens = 410, guidanceTokens = 95),
+                ContextCounts(files = 3, entries = 0, skills = 1, skillCalls = 1, memoryCalls = 2, standingTokens = 400, guidanceTokens = 120),
+            ),
+        )
+        val report = TaskReport(EndReason.FINISHED, summary = "Read it.", steps = 4, context = counts)
+
+        val answer = AgentHookAnswers.result(AgentHookAnswers.Ended(report, "Read it."), null, null)
+
+        val pairs = answer.split(' ').associate { it.substringBefore('=') to it.substringAfter('=') }
+        assertEquals(
+            mapOf("files" to "3", "entries" to "1", "skills" to "1", "skillCalls" to "3", "memoryCalls" to "2", "standingTokens" to "410", "guidanceTokens" to "120"),
+            CONTEXT_KEYS.associateWith { pairs[it] },
+        )
+        assertTrue(CONTEXT_KEYS.all { pairs[it]!!.all(Char::isDigit) })
+        assertTrue(answer.endsWith(" path=none"))
     }
 
     @Test
@@ -311,5 +335,9 @@ class AgentHookAnswersTest {
         assertEquals(CardChoice.Pick(2), AgentHookAnswers.overlayChoice("2", listOf(CardChoice.Pick(1), CardChoice.Pick(2), CardChoice.Cancel)))
         assertNull(AgentHookAnswers.overlayChoice("5", listOf(CardChoice.Pick(1), CardChoice.Cancel)))
         assertNull(AgentHookAnswers.overlayChoice("yes", listOf(CardChoice.Stop, CardChoice.Continue)))
+    }
+
+    private companion object {
+        val CONTEXT_KEYS = listOf("files", "entries", "skills", "skillCalls", "memoryCalls", "standingTokens", "guidanceTokens")
     }
 }

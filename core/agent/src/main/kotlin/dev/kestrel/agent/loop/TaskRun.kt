@@ -4,13 +4,16 @@ import dev.kestrel.agent.AgentPorts
 import dev.kestrel.agent.AgentSettings
 import dev.kestrel.agent.CallFault
 import dev.kestrel.agent.CallRule
+import dev.kestrel.agent.ContextCounts
 import dev.kestrel.agent.EndReason
 import dev.kestrel.agent.Interruption
 import dev.kestrel.agent.Ledger
 import dev.kestrel.agent.TaskReport
 import dev.kestrel.agent.TaskRequest
 import dev.kestrel.agent.goal.GoalPort
+import dev.kestrel.agent.guidance.EntryUse
 import dev.kestrel.agent.guidance.GuidanceBudgets
+import dev.kestrel.agent.guidance.GuidanceReference
 import dev.kestrel.agent.guidance.GuidanceText
 import dev.kestrel.agent.guidance.MemoryGuidance
 import dev.kestrel.agent.guidance.ReplayOutcome
@@ -276,6 +279,10 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     var unconfirmed = 0
     var beforeTestMode = 0
     private var declined = false
+
+    // The model's calls of `skill` and `memory` (spec 22.9.4; plan 8I).
+    private var skillCalls = 0
+    private var memoryCalls = 0
     private var inputTokens = 0L
     private var outputTokens = 0L
     private var cacheRead = 0L
@@ -308,15 +315,43 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
      */
     fun use(report: TaskReport): RunUse {
         val course = ending?.takeIf { it.first === report }?.second ?: RunCourse.OUTSIDE
-        // A run that ended before it made its guidance (a cancellation at its start) sent no request.
-        val made = ::guidance.isInitialized
+        val present = present()
         return RunUse(
             course = course,
-            files = if (made) guidance.present() else emptyList(),
-            entries = memory.present(if (made) guidance.presentMemory() else emptyList()),
-            skills = if (made) guidance.presentSkills() else emptyList(),
+            files = present.files,
+            entries = present.entries,
+            skills = present.skills,
             actedApps = memory.actedApps,
             routine = routine,
+        )
+    }
+
+    // What a sent request held (plan 8H): the instructions files, the memory entries and the skills, which the learning
+    // loop records, with the tokens of the standing block and of the guidance, which spec 22.9.4's counts add (plan 8I).
+    private class Present(
+        val files: List<GuidanceReference>,
+        val entries: List<EntryUse>,
+        val skills: List<GuidanceReference>,
+        val standingTokens: Int,
+        val guidanceTokens: Int,
+    )
+
+    private fun present(): Present {
+        // A run that ended before it made its guidance (a cancellation at its start) sent no request.
+        if (!::guidance.isInitialized) return Present(emptyList(), memory.present(emptyList()), emptyList(), 0, 0)
+        return Present(guidance.present(), memory.present(guidance.presentMemory()), guidance.presentSkills(), guidance.standingTokens, guidance.guidanceTokens)
+    }
+
+    // Spec 22.9.4's counts of what entered the run's sent requests (plan 8I, change 8), by the rule of [present].
+    private fun contextCounts(): ContextCounts = present().let { present ->
+        ContextCounts(
+            files = present.files.size,
+            entries = present.entries.size,
+            skills = present.skills.size,
+            skillCalls = skillCalls,
+            memoryCalls = memoryCalls,
+            standingTokens = present.standingTokens,
+            guidanceTokens = present.guidanceTokens,
         )
     }
 
@@ -463,6 +498,10 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         val front = ScreenTree.frontWindow(snapshot)?.packageName
         val started = ports.clock.elapsedMillis()
         events.calling(reply.callId, reply.name, replies, ofResponse = true, others = reply.notRun)
+        when (reply.name) {
+            Tools.SKILL -> skillCalls++
+            Tools.MEMORY -> memoryCalls++
+        }
 
         val target = when (val call = reply.call) {
             is AgentCall.Tap -> observation.table.entry(call.target)
@@ -1099,6 +1138,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         suggestions = suggestions.takeIf { reason == EndReason.FINISHED }.orEmpty(),
         checklist = checklists.checklist,
         path = path.notes,
+        context = contextCounts(),
     ).also { ending = it to course }
 
     /** Writes [text] to the activity log; a failure of the log never ends the task. */

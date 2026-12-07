@@ -75,6 +75,44 @@ enum class Interruption {
 }
 
 /**
+ * What entered one run's sent requests (spec 22.9.4; plan 8I, change 8), by count only: the distinct instructions files
+ * whose text entered ([files]: always-on, by scope, steered or loaded), the distinct memory entries ([entries]), the
+ * distinct skills whose `SKILL.md` entered, loaded or started with `/` ([skills]), the model's calls of `skill` and
+ * `memory` ([skillCalls], [memoryCalls]), the tokens of the standing block as it entered the run's first request
+ * ([standingTokens]) and the sum of the tokens of each distinct guidance text that entered after it ([guidanceTokens]:
+ * the scoped parts, the loads, the linked files and the skill started with `/`), each by `GuidanceText.tokens`, the
+ * budgets' one rule. A text that a budget left out never entered and counts nothing. Never a text, a name or a path.
+ */
+data class ContextCounts(
+    val files: Int,
+    val entries: Int,
+    val skills: Int,
+    val skillCalls: Int,
+    val memoryCalls: Int,
+    val standingTokens: Int,
+    val guidanceTokens: Int,
+) {
+    companion object {
+        val NONE = ContextCounts(0, 0, 0, 0, 0, 0, 0)
+
+        /**
+         * A command's counts over its [runs] (plan 8I, change 8): the sum of their `skill` and `memory` calls and the largest
+         * of each other count, because a union of counts cannot be computed and the largest is what the command held at its
+         * largest; [NONE] for a command without a run.
+         */
+        fun ofCommand(runs: List<ContextCounts>): ContextCounts = ContextCounts(
+            files = runs.maxOfOrNull { it.files } ?: 0,
+            entries = runs.maxOfOrNull { it.entries } ?: 0,
+            skills = runs.maxOfOrNull { it.skills } ?: 0,
+            skillCalls = runs.sumOf { it.skillCalls },
+            memoryCalls = runs.sumOf { it.memoryCalls },
+            standingTokens = runs.maxOfOrNull { it.standingTokens } ?: 0,
+            guidanceTokens = runs.maxOfOrNull { it.guidanceTokens } ?: 0,
+        )
+    }
+}
+
+/**
  * The end of one task (design D24 and D28), which `Agent.run` hands to its caller once on every path. [summary] is the
  * model's `finish` summary or the task's last words, already in their spoken form (placeholders as their kind's words, at
  * most 600 characters); it is null after a declined confirmation. [detail] is Kestrel's own part of the sentence: the
@@ -85,7 +123,8 @@ enum class Interruption {
  * report of a round's limit names (plan 7A; design 7.4 of sub-project 7). [interruption] is what interrupted an
  * [EndReason.INTERRUPTED] run, and null for every other end. [path] names each of the run's steps for the evaluation's
  * record ([StepNote]; spec 16.5), which `agent-task -Result` answers. [suggestions] are the suggestions of a verified task:
- * its memory entries' first, then its routes', then its skill offer (plans 8E and 8H). toString prints only kinds and counts (D25).
+ * its memory entries' first, then its routes', then its skill offer (plans 8E and 8H). [context] counts what entered the
+ * run's sent requests (spec 22.9.4; plan 8I). toString prints only kinds and counts (D25).
  */
 data class TaskReport(
     val end: EndReason,
@@ -116,6 +155,7 @@ data class TaskReport(
     val checklist: Checklist? = null,
     val interruption: Interruption? = null,
     val path: List<StepNote> = emptyList(),
+    val context: ContextCounts = ContextCounts.NONE,
 ) {
     init {
         require((end == EndReason.INTERRUPTED) == (interruption != null)) { "An interruption has a cause, and only it has one." }
@@ -126,5 +166,5 @@ data class TaskReport(
             "sends=${sends.size}, recipients=${recipients.size}, steps=$steps, workMillis=$workMillis, credits=$credits, " +
             "tokens=${inputTokens + outputTokens}, cacheRead=$cacheRead, confirmed=$confirmed, unconfirmed=$unconfirmed, " +
             "beforeTestMode=$beforeTestMode, shareItems=$shareItems, recording=${recording != null}, " +
-            "suggestions=${suggestions.size}, checklist=$checklist, interruption=$interruption, path=${path.size})"
+            "suggestions=${suggestions.size}, checklist=$checklist, interruption=$interruption, path=${path.size}, context=$context)"
 }

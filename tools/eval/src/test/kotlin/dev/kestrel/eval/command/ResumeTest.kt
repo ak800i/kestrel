@@ -107,6 +107,32 @@ class ResumeTest {
         assertEquals("assist", Report.read(folder.resolve("report.json")).customizations)
     }
 
+    // Behaviour 8 of plan 8I, Task 3: a folder whose earlier lines are from before spec 22.9.4's counts goes on with lines that
+    // hold them, and its report's counts are over the lines that hold them, which withCounts names.
+    @Test
+    fun aResumedFoldersCountsAreOverTheLinesThatHoldThem() {
+        fake.end = "state=done end=FINISHED steps=3 workMs=9000 credits=0.00 confirmed=0 unconfirmed=0 shareItems=0 beforeTestMode=0 model=scripted " +
+            "files=2 entries=1 skills=1 skillCalls=2 memoryCalls=1 standingTokens=400 guidanceTokens=90"
+        assertEquals(Cli.EXIT_PASSED, fake.cli("suite", "--device", "emulator-5554", "--runs", "2", "--tasks", pair.joinToString(",")))
+        val folder = fake.root.resolve("eval-results").resolve("kestrel-api37-20261123-120000")
+        val runs = Files.readAllLines(folder.resolve("runs.txt"))
+        // As a folder from before plan 8I whose run 2 of the first task Ctrl+C stopped: its lines hold no counts.
+        val older = runs[1].replace(Regex(" files=.* guidanceTokens=\\d+"), "")
+        val stopped = runs[2].replace(Regex("result=pass .*"), "result=fail end=none check=skipped steps=0 workMs=0 credits=0.00 model=none in=0 out=0 cacheRead=0 cacheWrite=0 reason=stopped")
+        Files.write(folder.resolve("runs.txt"), listOf(runs[0], older, stopped))
+        Files.delete(folder.resolve("report.json"))
+
+        fake.end = fake.end.replace("files=2", "files=4").replace("standingTokens=400", "standingTokens=500")
+        assertEquals(Cli.EXIT_PASSED, fake.cli("suite", "--device", "emulator-5554", "--resume", folder.toString()))
+
+        val tasks = Report.read(folder.resolve("report.json")).tasks
+        assertEquals(listOf(2, 2), tasks.map { it.runs })
+        assertEquals(listOf(1, 2), tasks.map { it.withCounts })
+        assertEquals(listOf(4.0, 4.0), tasks.map { it.meanFiles })
+        assertEquals(listOf(500.0, 500.0), tasks.map { it.meanStandingTokens })
+        assertEquals(listOf(2L, 4L), tasks.map { it.skillCalls })
+    }
+
     // Plan 7G: the owner's conversation, open past its quiet time before a run, stops the suite (owner-busy); the runs that
     // it kept from running are written as not run, no failure, the next task never begins, the tool ends with its own exit
     // code, and a resume runs them once he is done.
