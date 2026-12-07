@@ -44,9 +44,13 @@ param(
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\lib\Kestrel.ps1"
 . "$PSScriptRoot\lib\Models.ps1"
+. "$PSScriptRoot\lib\Session.ps1"
+. "$PSScriptRoot\lib\DeviceGuard.ps1"
 Use-KestrelToolchain
 # The models hold nothing of the owner's, so they go onto every test AVD (docs\testing.md, the test AVDs).
 Assert-TestDevice -Serial $Serial -AllowDailyPhone:$AllowDailyPhone -Needs clean
+# On a clean AVD, the check that it holds no Google account and no Copilot profile (Assert-CleanAvd).
+Assert-CleanAvd -Serial $Serial
 $manifest = Select-ModelManifest -Manifest (Read-ModelManifest -Path (Join-Path $PSScriptRoot '..\models\manifest.json')) -IncludeOptional:$Kokoro
 # Before the first download, which takes a while, so that a missing Kestrel shows at once.
 Assert-KestrelInstalled -Serial $Serial

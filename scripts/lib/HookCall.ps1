@@ -28,6 +28,18 @@ function Format-HookCall([string]$Command, [string[]]$Extras = @()) {
     (@("content call --uri $KestrelHookUri --method $method") + $Extras) -join ' '
 }
 
+# What a hook needs of a test AVD (Assert-TestDevice -Needs; docs\testing.md, the test AVDs): 'owner' for every hook that
+# calls a provider or changes Kestrel's profiles or the device's accounts, which only kestrel-api37 and the A71 may do:
+# provider-live, which calls the default profile's provider; provider-delete, which deletes Copilot profiles; -On of
+# provider-standin, which readies provider-live; agent-live -On true, which opens the live session; and every hook with
+# -Live, which may call the provider. Every other hook, provider-standin without -On too, which only reads, needs
+# 'clean', so it runs on every test AVD, and the guards of a clean AVD read its profiles through it.
+function Get-HookNeeds([string]$Command, [string]$On, [bool]$Live) {
+    $owner = $Live -or $Command -in @('provider-live', 'provider-delete') -or
+        ($Command -eq 'provider-standin' -and $On) -or ($Command -eq 'agent-live' -and $On -eq 'true')
+    if ($owner) { 'owner' } else { 'clean' }
+}
+
 # Stops with an error whose FullyQualifiedErrorId names the hook call's outcome, so that a caller can tell them apart:
 # KestrelHookSilent, KestrelHookCallerRefused or KestrelHookLost.
 function Stop-HookCall([string]$ErrorId, [string]$Message) {

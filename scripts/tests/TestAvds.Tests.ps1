@@ -68,6 +68,31 @@ Describe 'The scripts'' needs' {
         @($calls | Where-Object { $_.Extent.Text -notmatch '-Needs\s+clean\b' } | ForEach-Object { "line $($_.Extent.StartLineNumber): $($_.Extent.Text)" }) |
             Should -BeNullOrEmpty
     }
+
+    It 'checks, in a script that accepts a clean AVD, that the AVD is clean, or names why not: <Name>' -ForEach @(
+        foreach ($file in Get-ChildItem "$PSScriptRoot\..\*.ps1") { @{ Name = $file.Name; Path = $file.FullName } }
+    ) {
+        # The scripts that accept a clean AVD without checking it themselves, each with the reason.
+        $exempt = @{
+            # It is the guards' own reader: Assert-CleanAvd reads Kestrel's profiles through its provider-standin, so a
+            # check there would call itself. The hooks that need the owner's AVD are refused on a clean one (Get-HookNeeds),
+            # and the scripts that call the others check the AVD around their runs.
+            'hook.ps1' = 'the reader of the clean guard'
+            # :tools:eval checks a clean AVD before and after each command itself (CleanAvdGuard in tools\eval).
+            'eval.ps1' = 'checked by :tools:eval'
+        }
+        $tree = [System.Management.Automation.Language.Parser]::ParseFile($Path, [ref]$null, [ref]$null)
+        $commands = @($tree.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] }, $true) | ForEach-Object { $_.GetCommandName() })
+        $acceptsClean = @($tree.FindAll({
+                    param($node)
+                    $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Assert-TestDevice' -and
+                    $node.Extent.Text -match '-Needs\s' -and $node.Extent.Text -notmatch '-Needs\s+owner\b'
+                }, $true)).Count -gt 0
+        if (-not $acceptsClean -or $exempt.ContainsKey($Name)) { return }
+        $guarded = ($commands -contains 'Assert-CleanAvd') -or ($commands -contains 'Invoke-KestrelColdBoot') -or
+            (($commands -contains 'Start-DeviceDataGuard') -and ($commands -contains 'Complete-DeviceDataGuard'))
+        $guarded | Should -BeTrue -Because "$Name accepts a clean AVD, so it calls Assert-CleanAvd, or Start-DeviceDataGuard and Complete-DeviceDataGuard around its run, or is exempt with a reason"
+    }
 }
 
 Describe 'The locks of the test AVDs' {

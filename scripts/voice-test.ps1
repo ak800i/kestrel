@@ -35,6 +35,7 @@
 param([Parameter(Mandatory = $true, Position = 0)][string]$Serial, [Nullable[int]]$WatchIntervalMinutes, [switch]$ProofInterval)
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\lib\Kestrel.ps1"
+. "$PSScriptRoot\lib\Session.ps1"
 . "$PSScriptRoot\lib\DeviceGuard.ps1"
 
 # Runs a command that puts the device back, and returns whether it worked. When it did not, it warns with what is left
@@ -69,12 +70,16 @@ $assistantSettings = [ordered]@{}
 $rolePermissions = @('android.permission.READ_SMS', 'android.permission.READ_CALL_LOG')
 # Their states before the run, from Get-PermissionStates; $null until they are read.
 $rolePermissionsBefore = $null
+# The guard of the data that only the owner's AVD holds (Start-DeviceDataGuard); $null on a phone and before the check.
+$dataGuard = $null
 try {
     Use-KestrelToolchain
     # The voice tests need none of the owner's data, so they run on every test AVD (docs\testing.md, the test AVDs).
     Assert-TestDevice -Serial $Serial -Needs clean
     # Before anything that the restore would put back, so that a degraded kestrel-api37 stops the run with nothing changed.
     Assert-EmulatorHealthy -Serial $Serial
+    # The owner's data on kestrel-api37, or on a clean AVD the check that it holds no Google account and no Copilot profile.
+    $dataGuard = Start-DeviceDataGuard -Serial $Serial
     $reached = $true
     # The lock-screen test turns on a swipe lock screen and puts the setting back itself, but a test process that died in
     # between would leave it on, so on an emulator the script reads the setting first and puts it back at the end.
@@ -144,6 +149,12 @@ try {
     # A stop, such as Ctrl+C, that comes while a finally block runs ends that block at once, so the toggle is switched off
     # in a try block of its own, and the exit code is set in its finally block.
     try {
+        # The owner's data on kestrel-api37, or a clean AVD's lack of it, checked first, because the hook that reads
+        # Kestrel's profiles starts Kestrel's process, which the restores below may end.
+        foreach ($problem in @(Complete-DeviceDataGuard -Guard $dataGuard -Serial $Serial -During 'the voice tests')) {
+            Write-Error -Message $problem -ErrorAction Continue
+            $code = 1
+        }
         if ($emulator -and $reached) {
             # The tests take minutes, in which the emulator can end and another one can take its serial, so each command
             # checks the device in the same adb call. Each of them can run twice without harm, as the helper may repeat it.

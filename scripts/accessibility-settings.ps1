@@ -13,10 +13,15 @@ param(
 $ErrorActionPreference = 'Stop'
 if ([bool]$Save -eq [bool]$Restore) { throw 'accessibility-settings.ps1 needs exactly one of -Save and -Restore.' }
 . "$PSScriptRoot\lib\Kestrel.ps1"
+. "$PSScriptRoot\lib\Session.ps1"
+. "$PSScriptRoot\lib\DeviceGuard.ps1"
 Use-KestrelToolchain
 # The accessibility settings are no owner's data, so this runs on every test AVD (docs\testing.md, the test AVDs).
 Assert-TestDevice -Serial $Serial -Needs clean
 if ($Save) {
+    # Before a run, on a clean AVD, the check that it holds no Google account and no Copilot profile (Assert-CleanAvd). The
+    # restore after the run checks nothing, so that it always puts the settings back.
+    Assert-CleanAvd -Serial $Serial
     Save-AccessibilitySettingsFile -Serial $Serial -Path $Save
     exit 0
 }
