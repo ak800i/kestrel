@@ -1,9 +1,13 @@
 package dev.kestrel.eval.run
 
+import dev.kestrel.eval.device.DeviceKind
 import dev.kestrel.eval.hook.HookAnswer
+import dev.kestrel.eval.report.Report
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.LocalDateTime
 
 /** The run's commands' ends as one answer (design 14.4 of sub-project 7). */
 class OutcomesTest {
@@ -29,6 +33,39 @@ class OutcomesTest {
         assertEquals(listOf("3", "15", "20.10", "1", "1", "scripted", "7"), listOf("steps", "workMs", "credits", "confirmed", "unconfirmed", "model", "in").map { merged[it] })
         assertEquals("FAILED_BY_MODEL", Outcomes.merge(listOf(command("t1", "state=done end=FAILED_BY_MODEL"), command("t2", finished)))!!["end"])
         assertEquals("FINISHED", Outcomes.merge(listOf(command("t1", "state=done end=CANCELLED", expected = null), command("t2", finished)))!!["end"])
+    }
+
+    // Plan 8I, Task 3 (behaviour 4, moved here with ofCommand): a run of several commands adds up their `skill` and
+    // `memory` calls and takes the largest of each other count; a run without a command has zeros.
+    @Test
+    fun aRunsCountsSumItsCommandsCallsAndTakeTheLargestOfTheRest() {
+        val first = ContextCounts(files = 3, entries = 1, skills = 2, skillCalls = 2, memoryCalls = 1, standingTokens = 400, guidanceTokens = 90)
+        val second = ContextCounts(files = 1, entries = 4, skills = 1, skillCalls = 3, memoryCalls = 0, standingTokens = 380, guidanceTokens = 150)
+
+        assertEquals(ContextCounts(3, 4, 2, 5, 1, 400, 150), ContextCounts.ofCommand(listOf(first, second)))
+        assertEquals(first, ContextCounts.ofCommand(listOf(first)))
+        assertEquals(ContextCounts(0, 0, 0, 0, 0, 0, 0), ContextCounts.ofCommand(emptyList()))
+    }
+
+    // Plan 8I, Task 3 (controller's follow-up): a two-command run's line holds the commands' counts joined by ofCommand, and
+    // its report counts it among the lines with counts; when one command answered none, the run has none.
+    @Test
+    fun aTwoCommandRunsLineHoldsItsJoinedCountsOnlyWhenEveryCommandAnsweredThem() {
+        val paused = "state=done end=PAUSED_AT_LIMIT steps=2 credits=0.20 model=gpt-6-luna " +
+            "files=2 entries=1 skills=1 skillCalls=2 memoryCalls=0 standingTokens=410 guidanceTokens=95"
+        val finished = "state=done end=FINISHED steps=1 credits=0.10 model=gpt-6-luna " +
+            "files=3 entries=0 skills=1 skillCalls=1 memoryCalls=2 standingTokens=400 guidanceTokens=120"
+
+        val merged = Outcomes.merge(listOf(command("t1", paused, expected = "PAUSED_AT_LIMIT"), command("t2", finished)))
+        val line = RunLine("limit-continue", 1, RunResult.PASS, merged, CheckResult.PASS, Reason.OK).text()
+
+        assertTrue(line, line.endsWith(" files=3 entries=1 skills=1 skillCalls=3 memoryCalls=2 standingTokens=410 guidanceTokens=120 reason=ok"))
+        val report = Report.of(DeviceKind.EMULATOR, "abc1234", live = true, LocalDateTime.MIN, LocalDateTime.MIN, listOf(RunLine.parse(line)!!))
+        assertEquals(1, report.tasks.single().withCounts)
+        assertEquals(3L, report.tasks.single().skillCalls)
+
+        val older = Outcomes.merge(listOf(command("t1", "state=done end=PAUSED_AT_LIMIT steps=2", expected = "PAUSED_AT_LIMIT"), command("t2", finished)))
+        assertNull(ContextCounts.of(older))
     }
 
     // Spec 16.5: the detail line names each command's steps, as agent-task named them, and none for a command without them.

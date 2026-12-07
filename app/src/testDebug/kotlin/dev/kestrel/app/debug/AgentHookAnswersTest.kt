@@ -60,12 +60,7 @@ class AgentHookAnswersTest {
     // Behaviour 5 of plan 8I, Task 3: the done answer holds spec 22.9.4's counts of the command, as numbers only.
     @Test
     fun aResultHoldsTheCommandsCountsOfWhatEnteredItsRequests() {
-        val counts = ContextCounts.ofCommand(
-            listOf(
-                ContextCounts(files = 2, entries = 1, skills = 1, skillCalls = 2, memoryCalls = 0, standingTokens = 410, guidanceTokens = 95),
-                ContextCounts(files = 3, entries = 0, skills = 1, skillCalls = 1, memoryCalls = 2, standingTokens = 400, guidanceTokens = 120),
-            ),
-        )
+        val counts = ContextCounts(files = 3, entries = 1, skills = 1, skillCalls = 3, memoryCalls = 2, standingTokens = 410, guidanceTokens = 120)
         val report = TaskReport(EndReason.FINISHED, summary = "Read it.", steps = 4, context = counts)
 
         val answer = AgentHookAnswers.result(AgentHookAnswers.Ended(report, "Read it."), null, null)

@@ -42,31 +42,59 @@ enum class Reason(val wire: String, val ended: Boolean = true) {
 }
 
 /**
- * Spec 22.9.4's counts of one run (plan 8I, Task 3), as Kestrel's agent-task answers them: the instructions files, the
- * memory entries and the skills that entered its requests, its `skill` and `memory` calls, and the tokens of the standing
- * block and of the guidance; numbers only, never a text.
+ * One of spec 22.9.4's counts (plan 8I, Task 3): its name in agent-task's answer and in a run's line, in their order, and
+ * how a run of several commands joins it ([ofCommand], change 8): the `skill` and `memory` calls add up, and every other
+ * count is the largest, because a union of counts cannot be computed and the largest is what the run held at its largest.
  */
-data class ContextCounts(
-    val files: Long,
-    val entries: Long,
-    val skills: Long,
-    val skillCalls: Long,
-    val memoryCalls: Long,
-    val standingTokens: Long,
-    val guidanceTokens: Long,
-) {
-    /** The counts as `name=value` pairs, by [FIELDS]' names in their order. */
-    fun wire(): String = FIELDS.zip(listOf(files, entries, skills, skillCalls, memoryCalls, standingTokens, guidanceTokens)).joinToString(" ") { (name, value) -> "$name=$value" }
+enum class ContextField(val wire: String, val ofCommand: (List<Long>) -> Long) {
+    FILES("files", LARGEST),
+    ENTRIES("entries", LARGEST),
+    SKILLS("skills", LARGEST),
+    SKILL_CALLS("skillCalls", SUM),
+    MEMORY_CALLS("memoryCalls", SUM),
+    STANDING_TOKENS("standingTokens", LARGEST),
+    GUIDANCE_TOKENS("guidanceTokens", LARGEST),
+}
+
+private val LARGEST: (List<Long>) -> Long = { it.maxOrNull() ?: 0 }
+private val SUM: (List<Long>) -> Long = { it.sum() }
+
+/**
+ * Spec 22.9.4's counts of one run (plan 8I, Task 3), as Kestrel's agent-task answers them for each command: the
+ * instructions files, the memory entries and the skills that entered its requests, its `skill` and `memory` calls, and
+ * the tokens of the standing block and of the guidance, one value for each [ContextField]; numbers only, never a text.
+ */
+data class ContextCounts(val values: Map<ContextField, Long>) {
+    init {
+        require(values.keys == ContextField.entries.toSet()) { "The counts hold one value for each field." }
+    }
+
+    constructor(files: Long, entries: Long, skills: Long, skillCalls: Long, memoryCalls: Long, standingTokens: Long, guidanceTokens: Long) :
+        this(ContextField.entries.zip(listOf(files, entries, skills, skillCalls, memoryCalls, standingTokens, guidanceTokens)).toMap())
+
+    operator fun get(field: ContextField): Long = values.getValue(field)
+
+    val files: Long get() = this[ContextField.FILES]
+    val entries: Long get() = this[ContextField.ENTRIES]
+    val skills: Long get() = this[ContextField.SKILLS]
+    val skillCalls: Long get() = this[ContextField.SKILL_CALLS]
+    val memoryCalls: Long get() = this[ContextField.MEMORY_CALLS]
+    val standingTokens: Long get() = this[ContextField.STANDING_TOKENS]
+    val guidanceTokens: Long get() = this[ContextField.GUIDANCE_TOKENS]
+
+    /** The counts as `name=value` pairs, in the fields' order. */
+    fun wire(): String = ContextField.entries.joinToString(" ") { "${it.wire}=${this[it]}" }
+
+    override fun toString(): String = "ContextCounts(${wire()})"
 
     companion object {
-        /** The counts' names in agent-task's answer and in a run's line, in their order. */
-        val FIELDS = listOf("files", "entries", "skills", "skillCalls", "memoryCalls", "standingTokens", "guidanceTokens")
-
         /** The counts that [answer] holds, or null when it lacks one of them or one is not a count. */
-        fun of(answer: HookAnswer?): ContextCounts? {
-            val values = FIELDS.map { name -> answer?.get(name)?.toLongOrNull()?.takeIf { it >= 0 } ?: return null }
-            return ContextCounts(values[0], values[1], values[2], values[3], values[4], values[5], values[6])
-        }
+        fun of(answer: HookAnswer?): ContextCounts? =
+            ContextCounts(ContextField.entries.associateWith { field -> answer?.get(field.wire)?.toLongOrNull()?.takeIf { it >= 0 } ?: return null })
+
+        /** The counts of a run of several [commands] (change 8), each field joined by its own rule ([ContextField.ofCommand]). */
+        fun ofCommand(commands: List<ContextCounts>): ContextCounts =
+            ContextCounts(ContextField.entries.associateWith { field -> field.ofCommand(commands.map { it[field] }) })
     }
 }
 

@@ -81,7 +81,9 @@ enum class Interruption {
  * `memory` ([skillCalls], [memoryCalls]), the tokens of the standing block as it entered the run's first request
  * ([standingTokens]) and the sum of the tokens of each distinct guidance text that entered after it ([guidanceTokens]:
  * the scoped parts, the loads, the linked files and the skill started with `/`), each by `GuidanceText.tokens`, the
- * budgets' one rule. A text that a budget left out never entered and counts nothing. Never a text, a name or a path.
+ * budgets' one rule. A text that a budget left out never entered and counts nothing. Never a text, a name or a path. A
+ * command runs the agent once (a goal's round is one `Agent.run`), so these are its counts too; `:tools:eval` joins the
+ * counts of a run of several commands by its own `ContextCounts.ofCommand` (plan 8I, change 8).
  */
 data class ContextCounts(
     val files: Int,
@@ -94,21 +96,6 @@ data class ContextCounts(
 ) {
     companion object {
         val NONE = ContextCounts(0, 0, 0, 0, 0, 0, 0)
-
-        /**
-         * A command's counts over its [runs] (plan 8I, change 8): the sum of their `skill` and `memory` calls and the largest
-         * of each other count, because a union of counts cannot be computed and the largest is what the command held at its
-         * largest; [NONE] for a command without a run.
-         */
-        fun ofCommand(runs: List<ContextCounts>): ContextCounts = ContextCounts(
-            files = runs.maxOfOrNull { it.files } ?: 0,
-            entries = runs.maxOfOrNull { it.entries } ?: 0,
-            skills = runs.maxOfOrNull { it.skills } ?: 0,
-            skillCalls = runs.sumOf { it.skillCalls },
-            memoryCalls = runs.sumOf { it.memoryCalls },
-            standingTokens = runs.maxOfOrNull { it.standingTokens } ?: 0,
-            guidanceTokens = runs.maxOfOrNull { it.guidanceTokens } ?: 0,
-        )
     }
 }
 

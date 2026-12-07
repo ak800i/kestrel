@@ -8,7 +8,8 @@ import java.util.Locale
  * task-check.ps1's form whatever the number of its commands: the end is the first end of an earlier command that its turn
  * did not expect, else the last command's, which the task's verdict judges; the steps, the working time, the AI Credits,
  * the counts of confirmed and unconfirmed actions, shared items and test mode's decisions, the tokens, and the owner's
- * touches and signals are sums; the model is the last that a command named. A run of one command keeps its command's
+ * touches and signals are sums; the model is the last that a command named; spec 22.9.4's counts are joined by
+ * [ContextCounts.ofCommand] when every command answered them, and left out otherwise (plan 8I). A run of one command keeps its command's
  * answer as it is. Null while a command's end is not read, as for a run of one command whose end the run did not read.
  */
 object Outcomes {
@@ -22,7 +23,9 @@ object Outcomes {
         val credits = String.format(Locale.ROOT, "%.2f", answers.sumOf { it["credits"]?.toDoubleOrNull() ?: 0.0 })
         val model = answers.mapNotNull { it["model"] }.lastOrNull { it != "none" } ?: "none"
         val sums = SUMS.joinToString(" ") { field -> "$field=${answers.sumOf { it[field]?.toLongOrNull() ?: 0L }}" }
-        return HookAnswer("state=done end=$end credits=$credits model=$model $sums")
+        // Spec 22.9.4 (plan 8I, change 8): the run's counts by their own rule, only when every command answered them.
+        val counts = answers.map(ContextCounts::of).let { all -> if (null in all) null else ContextCounts.ofCommand(all.filterNotNull()) }
+        return HookAnswer("state=done end=$end credits=$credits model=$model $sums" + counts?.let { " ${it.wire()}" }.orEmpty())
     }
 
     /**

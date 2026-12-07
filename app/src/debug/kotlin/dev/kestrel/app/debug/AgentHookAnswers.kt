@@ -80,8 +80,8 @@ internal object AgentHookAnswers {
     private fun anyOf(texts: List<String>, test: (String) -> Int): Int = if (texts.any { test(it) == 1 }) 1 else 0
 
     // Spec 22.9.4's counts of the command's run (plan 8I, change 8), numbers only. A command runs the agent once (a goal's
-    // round is one `Agent.run`, and a resumed goal's next round is a command of its own), so its report's counts are
-    // `ContextCounts.ofCommand` over its one run.
+    // round is one `Agent.run`, and a resumed goal's next round is a command of its own), so its report's counts are the
+    // command's; `:tools:eval` joins a run of several commands.
     private fun contextFields(counts: ContextCounts): String =
         "files=${counts.files} entries=${counts.entries} skills=${counts.skills} skillCalls=${counts.skillCalls} " +
             "memoryCalls=${counts.memoryCalls} standingTokens=${counts.standingTokens} guidanceTokens=${counts.guidanceTokens}"

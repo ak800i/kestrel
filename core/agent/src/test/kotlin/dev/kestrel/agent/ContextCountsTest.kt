@@ -22,7 +22,7 @@ import org.junit.Test
 /**
  * Spec 22.9.4's counts of what entered each run's sent requests (plan 8I, Task 3; change 8): the instructions files, the
  * memory entries and the skills, the model's `skill` and `memory` calls, and the tokens of the standing block and of the
- * guidance by the budgets' one token rule; a command's counts over its runs.
+ * guidance by the budgets' one token rule. `:tools:eval`'s `OutcomesTest` covers how a run of several commands joins them.
  */
 class ContextCountsTest {
     private val fail = call("fail", null, null, null, "reason" to "I stop here.")
@@ -88,20 +88,6 @@ class ContextCountsTest {
         assertTrue(context.standingTokens >= entering(always))
         assertTrue(context.standingTokens < entering(large))
         assertFalse(harness.requestText(0).contains("Read every word"))
-    }
-
-    // 4. A command of two runs: the sum of their calls, and the largest of each other count.
-    @Test
-    fun aCommandsCountsSumItsRunsCallsAndTakeTheLargestOfTheRest() {
-        val first = ContextCounts(files = 3, entries = 1, skills = 2, skillCalls = 2, memoryCalls = 1, standingTokens = 400, guidanceTokens = 90)
-        val second = ContextCounts(files = 1, entries = 4, skills = 1, skillCalls = 3, memoryCalls = 0, standingTokens = 380, guidanceTokens = 150)
-
-        assertEquals(
-            ContextCounts(files = 3, entries = 4, skills = 2, skillCalls = 5, memoryCalls = 1, standingTokens = 400, guidanceTokens = 150),
-            ContextCounts.ofCommand(listOf(first, second)),
-        )
-        assertEquals(first, ContextCounts.ofCommand(listOf(first)))
-        assertEquals(ContextCounts.NONE, ContextCounts.ofCommand(emptyList()))
     }
 
     // The tokens of [skill]'s `SKILL.md` as `skill` loads it, and of its linked file's [text].
