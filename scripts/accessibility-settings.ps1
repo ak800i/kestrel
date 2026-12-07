@@ -14,7 +14,8 @@ $ErrorActionPreference = 'Stop'
 if ([bool]$Save -eq [bool]$Restore) { throw 'accessibility-settings.ps1 needs exactly one of -Save and -Restore.' }
 . "$PSScriptRoot\lib\Kestrel.ps1"
 Use-KestrelToolchain
-Assert-TestDevice -Serial $Serial
+# The accessibility settings are no owner's data, so this runs on every test AVD (docs\testing.md, the test AVDs).
+Assert-TestDevice -Serial $Serial -Needs clean
 if ($Save) {
     Save-AccessibilitySettingsFile -Serial $Serial -Path $Save
     exit 0

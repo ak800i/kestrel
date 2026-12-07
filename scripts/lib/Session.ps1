@@ -78,6 +78,39 @@ function Enter-EmulatorLock([string]$Path, [string]$Owner) {
     $true
 }
 
+# Takes the lock of the test AVD $AvdName (process rule 9) in the folder $Folder, the main worktree's .superpowers\sdd: each
+# of its lock files (Get-AvdLockPaths in scripts\lib\TestAvds.ps1), its own first and then its older names, through
+# Enter-EmulatorLock, so that a task that still knows only an older name sees it held too. Returns $true when it took them
+# all, and $false, with none of them left taken, when one exists.
+function Enter-AvdLock([string]$AvdName, [string]$Folder, [string]$Owner) {
+    $taken = [System.Collections.Generic.List[string]]::new()
+    foreach ($path in Get-AvdLockPaths -AvdName $AvdName -Folder $Folder) {
+        if (-not (Enter-EmulatorLock -Path $path -Owner $Owner)) {
+            foreach ($own in $taken) { Remove-Item -LiteralPath $own -ErrorAction SilentlyContinue }
+            return $false
+        }
+        $taken.Add($path)
+    }
+    $true
+}
+
+# Gives back the lock of the test AVD $AvdName that Enter-AvdLock took in $Folder: deletes each of its lock files.
+function Exit-AvdLock([string]$AvdName, [string]$Folder) {
+    foreach ($path in Get-AvdLockPaths -AvdName $AvdName -Folder $Folder) { Remove-Item -LiteralPath $path -ErrorAction SilentlyContinue }
+}
+
+# Whether someone holds the lock of the test AVD $AvdName in $Folder: one of its lock files exists, also the older name
+# alone, as a task that still knows only that one takes it.
+function Test-AvdLockHeld([string]$AvdName, [string]$Folder) {
+    @(Get-AvdLockPaths -AvdName $AvdName -Folder $Folder | Where-Object { Test-Path -LiteralPath $_ }).Count -gt 0
+}
+
+# The names of the lock files of the test AVD $AvdName, for a message, as '.superpowers\sdd\emulator-kestrel-api37.lock or
+# .superpowers\sdd\emulator.lock'.
+function Format-AvdLockNames([string]$AvdName) {
+    @(Get-AvdLockPaths -AvdName $AvdName -Folder '.superpowers\sdd') -join ' or '
+}
+
 # The memory of a process (PSS) in MB, from 'dumpsys meminfo <package>': its line 'TOTAL PSS:', or else the row 'TOTAL' of
 # its table, both in kB. Returns $null when the dump has neither, as when the process does not run.
 function Get-TotalPss([string[]]$Dump) {
@@ -505,17 +538,17 @@ function Get-BargeInVolumes([int]$Owner) {
     @($Owner) + @(2, 3, 4 | ForEach-Object { [math]::Max(1, $Owner - $_) } | Where-Object { $_ -lt $Owner } | Select-Object -Unique)
 }
 
-# Turns the host audio input of the emulator kestrel-api37 on or off through its console ('avd hostmicon' and 'avd
+# Turns the host audio input of a test AVD on or off through its console ('avd hostmicon' and 'avd
 # hostmicoff'), so that a dry run of the A71 sessions hears only the texts that it sends, and not the sound of this
 # computer's microphone, which can start a command of its own during a check. The console has no command that reads
-# the setting (Get-EmulatorHostMicrophone reads the state that the emulator started with). Throws for every device but
-# kestrel-api37, and when the console does not answer OK. Get-Adb comes from scripts\lib\Kestrel.ps1.
+# the setting (Get-EmulatorHostMicrophone reads the state that the emulator started with). Throws for every device but a
+# shared test AVD, and when the console does not answer OK. Get-Adb comes from scripts\lib\Kestrel.ps1.
 function Set-EmulatorHostMicrophone([string]$Serial, [bool]$On) {
     $adb = Get-Adb
     # Windows PowerShell 5.1 would stop at adb's first error line.
     $ErrorActionPreference = 'Continue'
     $answer = @(& $adb -s $Serial emu avd name 2>$null)
-    if ($Serial -notlike 'emulator-*' -or -not (Test-KestrelAvdAnswer $answer)) { throw "$Serial is not the emulator kestrel-api37." }
+    if ($Serial -notlike 'emulator-*' -or -not (Get-AnsweredTestAvd $answer)) { throw "$Serial is not a test AVD." }
     $command = if ($On) { 'hostmicon' } else { 'hostmicoff' }
     $answer = @(& $adb -s $Serial emu avd $command 2>&1 | ForEach-Object { "$_".Trim() })
     if ($answer -notcontains 'OK' -or @($answer | Where-Object { $_ -like 'KO*' }).Count -gt 0) {
@@ -540,27 +573,28 @@ function Get-EmulatorStartMicrophone([string]$WindowType, [string]$CommandLine, 
     return $false
 }
 
-# Whether kestrel-api37 on $Serial started with its host audio input on (Get-EmulatorStartMicrophone), so that a script
+# Whether the test AVD on $Serial started with its host audio input on (Get-EmulatorStartMicrophone), so that a script
 # that turns the input off for its run can put it back as it found it. Only a script changes the input through the
 # console, and each one puts it back, so the start state is the state that the script finds. Get-AvdHome,
 # Get-EmulatorProcess and Get-EmulatorWindowType come from scripts\lib\Kestrel.ps1.
 function Get-EmulatorHostMicrophone([string]$Serial) {
     $type = Get-EmulatorWindowType $Serial
-    $process = @(Get-EmulatorProcess 'kestrel-api37')
-    if ($process.Count -ne 1) { throw "Found $($process.Count) qemu processes of kestrel-api37, not 1." }
-    $settings = Join-Path (Get-AvdHome) 'kestrel-api37.avd\AVD.conf'
+    $name = (Get-AcceptedTestAvd -Serial $Serial).Name
+    $process = @(Get-EmulatorProcess $name)
+    if ($process.Count -ne 1) { throw "Found $($process.Count) qemu processes of $name, not 1." }
+    $settings = Join-Path (Get-AvdHome) "$name.avd\AVD.conf"
     $lines = if (Test-Path -LiteralPath $settings) { @(Get-Content -LiteralPath $settings) } else { @() }
     Get-EmulatorStartMicrophone -WindowType $type -CommandLine "$($process[0].CommandLine)" -AvdSettings $lines
 }
 
-# Turns kestrel-api37's host audio input off, so that this computer's sound reaches nothing that the calling script
+# Turns the test AVD's host audio input off, so that this computer's sound reaches nothing that the calling script
 # does, after it registered, through the calling script's Register-Restore, the restore that puts back the state that
 # the emulator started with (Get-EmulatorHostMicrophone): off when scripts\start-emulator.ps1 started it without a window.
 # Returns that restore, for a script that completes it itself.
 function Disable-EmulatorHostMicrophone([string]$Serial) {
     $on = Get-EmulatorHostMicrophone -Serial $Serial
     $command = if ($on) { 'hostmicon' } else { 'hostmicoff' }
-    $restore = Register-Restore 'the host audio input of kestrel-api37' "Run: & '$(Get-Adb)' -s $Serial emu avd $command" ([pscustomobject]@{ Serial = $Serial; On = $on }) {
+    $restore = Register-Restore "the host audio input of the emulator $Serial" "Run: & '$(Get-Adb)' -s $Serial emu avd $command" ([pscustomobject]@{ Serial = $Serial; On = $on }) {
         param($Data)
         Set-EmulatorHostMicrophone -Serial $Data.Serial -On $Data.On
     }

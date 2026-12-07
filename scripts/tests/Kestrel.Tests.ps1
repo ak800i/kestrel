@@ -102,7 +102,7 @@ Describe 'The settings helpers' {
             $thrown = { Assert-TestDevice -Serial emulator-5554 } | Should -Throw -PassThru
 
             $watch.Elapsed.TotalSeconds | Should -BeLessThan 30
-            $thrown.Exception.Message | Should -BeLike ("Device emulator-5554 did not answer 'adb shell' within 1 s, 3 times, so it may have frozen. If kestrel-api37 does not answer 'adb shell', only the operator closes it, *")
+            $thrown.Exception.Message | Should -BeLike ("Device emulator-5554 did not answer 'adb shell' within 1 s, 3 times, so it may have frozen. If the emulator does not answer 'adb shell', only the operator closes it, *")
             $KestrelTestDevices.ContainsKey('emulator-5554') | Should -BeFalse
         }
         It 'runs commands only on the device that Assert-TestDevice accepted: <Name>' -ForEach @(
@@ -135,6 +135,44 @@ Describe 'The settings helpers' {
             $device = Get-FakeDevice
             $device.calls | Should -BeNullOrEmpty
             $device.refused | Should -BeNullOrEmpty
+        }
+
+        It 'accepts the clean AVD kestrel-api37b only for a run that needs no owner''s data, and refuses it at once for one that does' {
+            Set-FakeDevice -Avd 'kestrel-api37b'
+            $KestrelTestDevices.Clear()
+
+            Assert-TestDevice -Serial emulator-5560 -Needs clean
+            (Get-AcceptedTestAvd -Serial emulator-5560).Name | Should -BeExactly 'kestrel-api37b'
+            Test-KestrelEmulatorDevice -Serial emulator-5560 | Should -BeTrue
+            Test-OwnerAvdDevice -Serial emulator-5560 | Should -BeFalse
+
+            $thrown = { Assert-TestDevice -Serial emulator-5560 } | Should -Throw -PassThru
+            $thrown.Exception.Message | Should -BeExactly ("Refusing to use emulator-5560 (kestrel-api37b): this run needs the owner's AVD kestrel-api37, which holds his " +
+                "Google account and Kestrel's Copilot profile, and kestrel-api37b is a clean AVD, which never holds them (docs\testing.md, the test AVDs).")
+            $KestrelTestDevices.ContainsKey('emulator-5560') | Should -BeFalse
+            # Once: a refusal by the AVD's role is not tried again.
+            Should -Invoke Start-Sleep -Times 0 -Exactly
+        }
+
+        It 'accepts the owner''s AVD for both needs, and refuses zoran and the disposable kestrel-release-test for both' {
+            Assert-TestDevice -Serial emulator-5554 -Needs clean
+            Test-OwnerAvdDevice -Serial emulator-5554 | Should -BeTrue
+
+            foreach ($avd in 'zoran', 'kestrel-release-test') {
+                Set-FakeDevice -Avd $avd
+                foreach ($needs in 'owner', 'clean') {
+                    { Assert-TestDevice -Serial emulator-5554 -Needs $needs } | Should -Throw -ExpectedMessage "Refusing to use emulator-5554 (model 'sdk_gphone64_x86_64', AVD '$avd'). This run uses only the test AVDs *"
+                }
+            }
+        }
+
+        It 'checks after a long step that the serial still names the same test AVD' {
+            $before = Get-AcceptedTestAvd -Serial emulator-5554
+            Assert-SameTestDevice -Serial emulator-5554 -Avd $before -Needs clean
+
+            Set-FakeDevice -Avd 'kestrel-api37b'
+            { Assert-SameTestDevice -Serial emulator-5554 -Avd $before -Needs clean } | Should -Throw -ExpectedMessage 'emulator-5554 is kestrel-api37b now, not kestrel-api37 as before.'
+            $KestrelTestDevices.ContainsKey('emulator-5554') | Should -BeFalse
         }
     }
 
@@ -1154,27 +1192,37 @@ Describe 'The emulator''s window and clipboard sharing' {
             Should -BeNullOrEmpty
     }
 
-    It 'names kestrel-api37 only when the first line of the console''s answer to avd name is exactly that name' {
-        Test-KestrelAvdAnswer @('kestrel-api37', 'OK') | Should -BeTrue
-        Test-KestrelAvdAnswer "kestrel-api37`r`nOK" | Should -BeTrue
-        Test-KestrelAvdAnswer @(' kestrel-api37 ', 'OK') | Should -BeTrue
-        Test-KestrelAvdAnswer @('kestrel-api37-old', 'OK') | Should -BeFalse
-        Test-KestrelAvdAnswer "kestrel-api37 x`r`nOK" | Should -BeFalse
-        Test-KestrelAvdAnswer @('zoran', 'OK') | Should -BeFalse
-        Test-KestrelAvdAnswer @('OK', 'kestrel-api37') | Should -BeFalse
-        Test-KestrelAvdAnswer $null | Should -BeFalse
+    It 'names an AVD only when the first line of the console''s answer to avd name is exactly that name' {
+        Test-AvdNameAnswer @('kestrel-api37', 'OK') 'kestrel-api37' | Should -BeTrue
+        Test-AvdNameAnswer "kestrel-api37`r`nOK" 'kestrel-api37' | Should -BeTrue
+        Test-AvdNameAnswer @(' kestrel-api37 ', 'OK') 'kestrel-api37' | Should -BeTrue
+        Test-AvdNameAnswer @('kestrel-api37-old', 'OK') 'kestrel-api37' | Should -BeFalse
+        Test-AvdNameAnswer "kestrel-api37 x`r`nOK" 'kestrel-api37' | Should -BeFalse
+        Test-AvdNameAnswer @('kestrel-api37b', 'OK') 'kestrel-api37' | Should -BeFalse
+        Test-AvdNameAnswer @('KESTREL-API37', 'OK') 'kestrel-api37' | Should -BeFalse
+        Test-AvdNameAnswer @('zoran', 'OK') 'kestrel-api37' | Should -BeFalse
+        Test-AvdNameAnswer @('OK', 'kestrel-api37') 'kestrel-api37' | Should -BeFalse
+        Test-AvdNameAnswer $null 'kestrel-api37' | Should -BeFalse
         ConvertFrom-AvdNameAnswer @('zoran', 'OK') | Should -Be 'zoran'
     }
 
-    It 'closes nothing when the console does not name kestrel-api37 exactly' {
+    It 'knows the shared test AVDs from the console''s answer, and no other AVD' {
+        (Get-AnsweredTestAvd @('kestrel-api37', 'OK')).Role | Should -BeExactly 'owner'
+        (Get-AnsweredTestAvd @('kestrel-api37b', 'OK')).Role | Should -BeExactly 'clean'
+        Get-AnsweredTestAvd @('kestrel-release-test', 'OK') | Should -BeNullOrEmpty
+        Get-AnsweredTestAvd @('zoran', 'OK') | Should -BeNullOrEmpty
+        Get-AnsweredTestAvd $null | Should -BeNullOrEmpty
+    }
+
+    It 'closes nothing when the console does not name a shared test AVD exactly' {
         Mock Get-Adb { 'adb' }
-        foreach ($name in 'zoran', 'kestrel-api37-old') {
+        foreach ($name in 'zoran', 'kestrel-api37-old', 'kestrel-release-test') {
             Mock Invoke-TimedProcess { [pscustomobject]@{ Completed = $true; ExitCode = 0; Output = "$name`r`nOK" } }
 
-            Restart-KestrelEmulator -Serial 'emulator-5554' -Window $true | Should -Be 'emulator-5554 is not the emulator kestrel-api37, so it was not closed'
+            Restart-KestrelEmulator -Serial 'emulator-5554' -Window $true | Should -Be 'emulator-5554 is not a test emulator (kestrel-api37, kestrel-api37b), so it was not closed'
         }
 
-        Should -Invoke Invoke-TimedProcess -Times 2 -Exactly
+        Should -Invoke Invoke-TimedProcess -Times 3 -Exactly
         Should -Invoke Invoke-TimedProcess -Times 0 -Exactly -ParameterFilter { $ArgumentList -contains 'kill' }
     }
 
@@ -1238,7 +1286,7 @@ Describe 'The emulator''s GPU mode' {
         Mock Invoke-TimedProcess { }
 
         Restart-KestrelEmulator -Serial 'emulator-5554' -Window $false -ColdBoot -Gpu 'Host' |
-            Should -BeExactly "'Host' is not a GPU mode of kestrel-api37; use one of: swiftshader, host. kestrel-api37 was not closed"
+            Should -BeExactly "'Host' is not a GPU mode of the test AVDs; use one of: swiftshader, host. The emulator on emulator-5554 was not closed"
         Should -Invoke Invoke-TimedProcess -Times 0 -Exactly
     }
 }
@@ -1291,7 +1339,7 @@ Describe 'Stopping kestrel-api37 after Android wrote its disk' {
     It 'closes nothing, and does not sync, on an emulator whose console does not name kestrel-api37' {
         Mock Invoke-TimedProcess { $calls.Add("$($ArgumentList | Select-Object -Skip 2)"); [pscustomobject]@{ Completed = $true; ExitCode = 0; Output = "zoran`r`nOK" } }
 
-        Stop-KestrelEmulator -Serial 'emulator-5554' | Should -BeExactly 'emulator-5554 is not the emulator kestrel-api37, so it was not closed'
+        Stop-KestrelEmulator -Serial 'emulator-5554' | Should -BeExactly 'emulator-5554 is not a test emulator (kestrel-api37, kestrel-api37b), so it was not closed'
 
         @($calls) | Should -BeExactly @('emu avd name')
     }

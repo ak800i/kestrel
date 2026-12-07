@@ -27,7 +27,7 @@
 # as well, and the run fails when it ran there; it changes nothing that the script must put back.
 # Each command at the end runs only if the serial still names the device that the script accepted at the start. If a
 # command cannot run, the script warns with the command that does it by hand and ends with exit code 1.
-# On kestrel-api37 it first checks the emulator's setup and health (Assert-EmulatorHealthy in
+# On a test AVD it first checks the emulator's setup and health (Assert-EmulatorHealthy in
 # scripts\lib\DeviceGuard.ps1), and stops before it changes anything, with the advice to set it up when it does not run
 # with its 6 CPUs and -gpu swiftshader, to cold-boot it when it has degraded, or to wait for the job that runs there
 # when it stays busy.
@@ -71,7 +71,8 @@ $rolePermissions = @('android.permission.READ_SMS', 'android.permission.READ_CAL
 $rolePermissionsBefore = $null
 try {
     Use-KestrelToolchain
-    Assert-TestDevice -Serial $Serial
+    # The voice tests need none of the owner's data, so they run on every test AVD (docs\testing.md, the test AVDs).
+    Assert-TestDevice -Serial $Serial -Needs clean
     # Before anything that the restore would put back, so that a degraded kestrel-api37 stops the run with nothing changed.
     Assert-EmulatorHealthy -Serial $Serial
     $reached = $true

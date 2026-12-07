@@ -23,7 +23,8 @@ $ErrorActionPreference = 'Stop'
 # The watchdog of long device runs (scripts\lib\Watchdog.ps1) runs this script's work in a child process and watches it.
 if (-not (Test-WatchedRun)) { exit (Invoke-WatchedRun -Script $PSCommandPath -Parameters $PSBoundParameters -Serial $Serial -WatchIntervalMinutes $WatchIntervalMinutes -ProofInterval:$ProofInterval) }
 Use-KestrelToolchain
-Assert-TestDevice -Serial $Serial
+# The corpus comes from Kestrel's voices only, with nothing of the owner's account, so it runs on every test AVD.
+Assert-TestDevice -Serial $Serial -Needs clean
 $rows = @(Read-Corpus -Path (Join-Path $PSScriptRoot "..\corpus\$List.txt"))
 $folder = Join-Path $PSScriptRoot "..\corpus\generated\$Voice"
 New-Item -ItemType Directory -Force -Path $folder | Out-Null

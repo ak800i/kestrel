@@ -1,12 +1,13 @@
-# Cold-boots the emulator kestrel-api37 on -Serial, without a window, and checks that the owner's Google accounts and
-# Kestrel's profiles there are as before the boot (Invoke-KestrelColdBoot in scripts\lib\DeviceGuard.ps1). Run it before
-# each long device suite: kestrel-api37 degrades under long test activity, the gates refuse to start on it then
+# Cold-boots the test AVD on -Serial, kestrel-api37 or its clean twin kestrel-api37b, without a window, and checks around
+# the boot that the owner's Google accounts and Kestrel's profiles on kestrel-api37 are as before, or that kestrel-api37b
+# still holds no Google account and no Copilot profile (Invoke-KestrelColdBoot in scripts\lib\DeviceGuard.ps1). Run it
+# before each long device suite: an emulator degrades under long test activity, the gates refuse to start on it then
 # (Get-EmulatorHealthRefusal), and only a cold boot brings it back. After the boot it waits until the emulator passes the
 # gates' health check, for at most 5 minutes, so that a gate started after it accepts the emulator. It refuses every
-# other device, and refuses to boot when Kestrel's profiles cannot be read first, because it could then not check that
-# the default profile keeps its ID and its credential; for an emulator that does not answer, restart it by hand as
-# docs\testing.md says ("The emulator"). It ends with an error that names the reason when a step fails, the owner's
-# data changed or the emulator stayed unhealthy.
+# other device, and refuses on kestrel-api37 to boot when Kestrel's profiles cannot be read first, because it could then
+# not check that the default profile keeps its ID and its credential; for an emulator that does not answer, restart it by
+# hand as docs\testing.md says ("The emulator"). It ends with an error that names the reason when a step fails, the
+# owner's data changed, a clean AVD holds a Google account or a Copilot profile, or the emulator stayed unhealthy.
 # -Gpu sets how the emulator renders after the boot, as scripts\start-emulator.ps1's -Gpu does, by default the mode that
 # start-emulator.ps1 uses ($KestrelEmulatorGpu in scripts\lib\Kestrel.ps1).
 # Example: scripts\cold-boot.ps1 -Serial emulator-5554

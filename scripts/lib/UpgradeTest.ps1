@@ -3,11 +3,12 @@
 # signer, what the screens show, among them the add flow's pages and fields, and the comparison of the data before and after the update. Dot-source
 # scripts\lib\Kestrel.ps1 first.
 
-# The AVD that the test makes from kestrel-api37's system image and deletes afterwards. Release-signed APKs go only
-# there, never onto kestrel-api37, whose debug build holds the owner's data.
+# The AVD that the test makes from kestrel-api37's system image and deletes afterwards, a disposable AVD of the registry of
+# the test AVDs (scripts\lib\test-avds.json), which gives its port. Release-signed APKs go only there, never onto
+# kestrel-api37, whose debug build holds the owner's data.
 $UpgradeTestAvd = 'kestrel-release-test'
 # The disposable emulator's port, and its serial, which the test's watchdog watches.
-$UpgradeTestPort = 5580
+$UpgradeTestPort = (Get-TestAvd -Name $UpgradeTestAvd).Port
 function Get-UpgradeTestSerial { "emulator-$UpgradeTestPort" }
 
 # The key of the test's profile, which is no secret, and the one model that the stub model server lists.

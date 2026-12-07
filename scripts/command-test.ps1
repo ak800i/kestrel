@@ -1,5 +1,5 @@
-# Runs the device tests of the instant commands (the package dev.kestrel.app.commands) on the kestrel-api37 emulator
-# (design spec, section 16.3), and refuses every other device, because the tests change the device's state. It reads that
+# Runs the device tests of the instant commands (the package dev.kestrel.app.commands) on a test AVD, kestrel-api37 or a
+# clean one such as kestrel-api37b (design spec, section 16.3), and refuses every other device, because the tests change the device's state. It reads that
 # state first and puts it back at the end, also when the run failed or Ctrl+C interrupted it: a call that a test left
 # active (it ends it), Wi-Fi and Bluetooth, the
 # ringer mode and the volumes of the call, ring, music, alarm and notification streams, the list of Quick Settings tiles,
@@ -81,8 +81,9 @@ $permissions = [ordered]@{
 }
 try {
     Use-KestrelToolchain
-    if ($Serial -notlike 'emulator-*') { throw "Refusing ${Serial}: the command tests run only on the kestrel-api37 emulator." }
-    Assert-TestDevice -Serial $Serial
+    if ($Serial -notlike 'emulator-*') { throw "Refusing ${Serial}: the command tests run only on a test AVD." }
+    # The command tests need none of the owner's data, so they run on every test AVD (docs\testing.md, the test AVDs).
+    Assert-TestDevice -Serial $Serial -Needs clean
     # Before the state is read, so that a degraded emulator stops the run with nothing to put back.
     Assert-EmulatorHealthy -Serial $Serial
     $selection = Get-CommandTestSelection -Class $Class

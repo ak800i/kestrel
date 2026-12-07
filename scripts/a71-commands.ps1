@@ -280,7 +280,7 @@ $play = if ($DryRun) {
 # Refuses every device but the A71 and kestrel-api37; the daily phone would need -AllowDailyPhone, which this script
 # never passes.
 Assert-TestDevice -Serial $Serial
-$isEmulator = $KestrelTestDevices[$Serial].Pattern -eq 'kestrel-api37'
+$isEmulator = Test-OwnerAvdDevice -Serial $Serial
 if ($DryRun -and -not $isEmulator) { throw 'A dry run runs only on the emulator kestrel-api37.' }
 $adb = Get-Adb
 # The owner's configuration with the A71's test PIN, only on the A71: a missing file or key stops the session here,

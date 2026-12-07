@@ -19,6 +19,8 @@
 # the build's start and the install, and runs the folder check, provider-standin and owner-check against the new build
 # right after the install, with exit code 1 when one fails (Start-InstallHandover, Complete-InstallHandover). It refuses
 # before anything when the installed APK cannot be read.
+# On a clean test AVD, such as kestrel-api37b, it refuses, before it builds anything, when the AVD holds a Google account or
+# a Copilot profile of Kestrel's (Assert-CleanAvd), which it never does (docs\testing.md, the test AVDs).
 # Installing with adb avoids Android's restricted-settings block for accessibility services.
 # -TestApp builds and installs the fixture app dev.kestrel.testapp instead, which the A71 sessions' automatic checks use
 # (plan 4D); the session that installs it also uninstalls it.
@@ -40,7 +42,9 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\lib\Repository.ps1"
 . "$PSScriptRoot\lib\DeviceGuard.ps1"
 Use-KestrelToolchain
-Assert-TestDevice -Serial $Serial -AllowDailyPhone:$AllowDailyPhone
+# An install needs none of the owner's data, so it goes onto every test AVD; a clean AVD must be clean first.
+Assert-TestDevice -Serial $Serial -AllowDailyPhone:$AllowDailyPhone -Needs clean
+Assert-CleanAvd -Serial $Serial
 # Plan 8F: over a build that reads the owner's old routines with repairs, nothing may start it (Start-InstallHandover).
 $handover = Start-InstallHandover -Serial $Serial -TestApp:$TestApp -Release:$Release
 # Plan 8D: on kestrel-api37, no install while the owner has a folder there (Assert-InstallOwnerFolder says the exact rule);

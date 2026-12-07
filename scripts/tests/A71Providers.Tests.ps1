@@ -113,9 +113,8 @@ Describe 'a71-providers.ps1' {
         $root = Join-Path $TestDrive 'repository'
         New-Item -ItemType Directory -Path (Join-Path $root 'scripts\lib') | Out-Null
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\a71-providers.ps1') -Destination (Join-Path $root 'scripts')
-        foreach ($library in 'Kestrel.ps1', 'Watchdog.ps1', 'WatchedRun.ps1', 'Session.ps1', 'DeviceGuard.ps1', 'Oracle.ps1') {
-            Copy-Item -LiteralPath (Join-Path $PSScriptRoot "..\lib\$library") -Destination (Join-Path $root 'scripts\lib')
-        }
+        . "$PSScriptRoot\ScriptLibrary.ps1"
+        Copy-ScriptLibrary -Root $root -Library 'WatchedRun.ps1', 'Session.ps1', 'DeviceGuard.ps1', 'Oracle.ps1'
         $session = Join-Path $root 'scripts\a71-providers.ps1'
         . "$PSScriptRoot\FakeProgram.ps1"
         $fakeAdb = New-FakeProgram -Name fake-adb -Folder $TestDrive

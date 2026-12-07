@@ -44,8 +44,9 @@
 # be put back and how to do it by hand; the fixture app leaves the A71 again when the sitting installed it. Each sitting
 # first closes a live session (agent-live) that an earlier run may have left open. The A71 stays awake during the sitting
 # and is locked at its end. A real sitting
-# runs inside the emulator's lock (process rule 9): with -LockHeld the controller holds .superpowers\sdd\emulator.lock
-# and the script only checks that it exists; without it, the script takes the lock itself, waits up to 60 minutes, and
+# runs inside kestrel-api37's lock (process rule 9): with -LockHeld the controller holds it, as
+# .superpowers\sdd\emulator-kestrel-api37.lock or still as .superpowers\sdd\emulator.lock, and the script only checks that
+# one exists; without it, the script takes the lock itself, waits up to 60 minutes, and
 # deletes its own lock at the end. -DryRun runs every step on kestrel-api37 inside the controller's lock, which it never
 # touches: it answers the owner's items itself, uses a fake configuration, plays the clips through Kestrel's stand-in
 # microphone and runs the stand-in variants of the tasks with the scripted model, so that no request reaches a provider;
@@ -297,7 +298,9 @@ $config = if ($DryRun) {
     Get-AgentConfig $pinConfig
 }
 if ($pinConfig) { Send-TestPin -ConfigPath $pinConfig -CheckOnly }
-$lockFile = Join-Path $PSScriptRoot '..\.superpowers\sdd\emulator.lock'
+# kestrel-api37's lock (Enter-AvdLock in scripts\lib\Session.ps1), in the main worktree's .superpowers\sdd.
+$lockFolder = Join-Path $PSScriptRoot '..\.superpowers\sdd'
+$lockAvd = (Get-OwnerAvd).Name
 $lockTaken = $false
 # "Stay awake" of each device as it was before the sitting changed it.
 $stayOn = [ordered]@{}
@@ -708,7 +711,7 @@ function Get-MissingApps([string]$Device) {
 function Set-EmulatorFix([string]$Device) {
     # Read before the if, because PSScriptAnalyzer takes a 2> in an if's condition for a comparison.
     $answer = @(& $adb -s $Device emu avd name 2>$null)
-    if (-not (Test-KestrelAvdAnswer $answer)) { throw "$Device is not the emulator kestrel-api37." }
+    if (-not (Test-AvdNameAnswer $answer (Get-OwnerAvd).Name)) { throw "$Device is not the emulator kestrel-api37." }
     $latitude, $longitude = "$($config.testLocation)" -split ','
     & $adb -s $Device emu geo fix $longitude $latitude | Out-Null
 }
@@ -2337,12 +2340,12 @@ try {
     # controller's lock and never touches it.
     if (-not $DryRun) {
         if ($LockHeld) {
-            if (-not (Test-Path -LiteralPath $lockFile)) { throw '-LockHeld says that the controller holds the emulator''s lock, but .superpowers\sdd\emulator.lock does not exist.' }
+            if (-not (Test-AvdLockHeld -AvdName $lockAvd -Folder $lockFolder)) { throw "-LockHeld says that the controller holds the emulator's lock, but neither $(Format-AvdLockNames $lockAvd) exists." }
         } else {
             $deadline = (Get-Date).AddMinutes(60)
-            while (-not (Enter-EmulatorLock -Path $lockFile -Owner "a71-agent sitting $Sitting")) {
+            while (-not (Enter-AvdLock -AvdName $lockAvd -Folder $lockFolder -Owner "a71-agent sitting $Sitting")) {
                 if ((Get-Date) -gt $deadline) { throw 'The emulator lock still exists after 60 minutes.' }
-                Write-Host 'Another task holds the emulator''s lock (.superpowers\sdd\emulator.lock); the sitting tries again in 2 minutes. If the controller holds it for this sitting, stop with Ctrl+C and start again with -LockHeld.'
+                Write-Host "Another task holds the emulator's lock ($(Format-AvdLockNames $lockAvd)); the sitting tries again in 2 minutes. If the controller holds it for this sitting, stop with Ctrl+C and start again with -LockHeld."
                 Start-Sleep -Seconds 120
             }
             $lockTaken = $true
@@ -2353,7 +2356,7 @@ try {
         # script never passes.
         Assert-TestDevice -Serial $device
     }
-    if ($KestrelTestDevices[$EmulatorSerial].Pattern -ne 'kestrel-api37') { throw "$EmulatorSerial is not kestrel-api37." }
+    if (-not (Test-OwnerAvdDevice -Serial $EmulatorSerial)) { throw "$EmulatorSerial is not kestrel-api37." }
     if (-not $DryRun -and $KestrelTestDevices[$Serial].Pattern -ne 'SM-A715F*') { throw "$Serial is not the Galaxy A71." }
     Add-Result session "sitting $Sitting started$(if ($DryRun) { ' as a dry run on kestrel-api37' })$(if ($Sitting -eq '2') { "; the comparison's model is $CompareModel" })"
     if ($Sitting -eq '2') {
@@ -2398,7 +2401,7 @@ try {
             if (-not $DryRun) {
                 try { Invoke-Device $Serial 'input keyevent KEYCODE_SLEEP' | Out-Null } catch { Write-Warning "Could not lock $Serial. Press its power button." }
             }
-            if ($lockTaken) { Remove-Item -LiteralPath $lockFile -ErrorAction SilentlyContinue }
+            if ($lockTaken) { Exit-AvdLock -AvdName $lockAvd -Folder $lockFolder }
             foreach ($restore in $pending) { Write-Warning "Could not put back $($restore.What) ($($restore.Reason)). $($restore.ByHand)" }
         }
     }

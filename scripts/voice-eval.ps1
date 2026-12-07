@@ -35,7 +35,8 @@ $ErrorActionPreference = 'Stop'
 if (-not (Test-WatchedRun)) { exit (Invoke-WatchedRun -Script $PSCommandPath -Parameters $PSBoundParameters -Serial $Serial -WatchIntervalMinutes $WatchIntervalMinutes -ProofInterval:$ProofInterval) }
 if ($Show -and $Corpus -eq 'owner') { throw 'The owner''s recordings are private, so -Show works only with -Corpus generated.' }
 Use-KestrelToolchain
-Assert-TestDevice -Serial $Serial
+# The corpus runs through Kestrel's engines only, with nothing of the owner's account, so it runs on every test AVD.
+Assert-TestDevice -Serial $Serial -Needs clean
 $root = Join-Path $PSScriptRoot '..\corpus'
 $folder = if ($Corpus -eq 'owner') { Join-Path $root 'owner\clips' } else { Join-Path $root "generated\$Voice" }
 $rows = @(Read-Corpus -Path (Join-Path $root 'commands.txt') | Where-Object { Test-Path -LiteralPath (Join-Path $folder "$($_.Id).wav") })

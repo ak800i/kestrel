@@ -806,7 +806,8 @@ if ($PrintCall) {
 
 . "$PSScriptRoot\lib\Kestrel.ps1"
 Use-KestrelToolchain
-Assert-TestDevice -Serial $Serial
+# The hooks reach Kestrel on every test AVD; the guards around a run read kestrel-api37b's profiles through them too.
+Assert-TestDevice -Serial $Serial -Needs clean
 if ($Command -eq 'clipboard' -and $Clear -and $KestrelTestDevices[$Serial].Property -ne 'ro.boot.qemu.avd_name') { throw $clipboardClearRefused }
 # kestrel-api37 keeps Kestrel's Copilot profile, so provider-delete never runs there.
 Assert-OwnerDataCommand -Serial $Serial -Command $Command

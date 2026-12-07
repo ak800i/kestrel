@@ -24,7 +24,7 @@ BeforeAll {
     function Invoke-Checked([string]$Command) { }
     function Invoke-TimedProcess([string]$FilePath, [string[]]$ArgumentList, [int]$TimeoutSeconds) { }
     function Get-ShellAnswer([string]$Command) { }
-    function Assert-TestDevice([string]$Serial) { }
+    function Assert-ListenDevice { }
     function Unlock-TestPhone([string]$Serial, [string]$ConfigPath) { }
     function Test-KeyguardShowing([string[]]$Dump) { }
     function Get-RestoreTime { }
@@ -52,7 +52,7 @@ Describe 'The reboot check of listen-check.ps1 on a phone' {
         Mock Wait-Mode { 1 }
         Mock Invoke-Checked { 'old-boot' }
         Mock Invoke-TimedProcess { [pscustomobject]@{ Completed = $true } }
-        Mock Assert-TestDevice { }
+        Mock Assert-ListenDevice { }
         Mock Get-ShellAnswer {
             switch ($Command) {
                 'cat /proc/sys/kernel/random/boot_id' { 'new-boot' }

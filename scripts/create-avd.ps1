@@ -1,14 +1,23 @@
-# Installs the Android 17 system image and creates the kestrel-api37 emulator (design spec, section 6).
+# Installs the Android 17 system image and creates the test AVD -Name: kestrel-api37 by default (design spec, section 6),
+# or its twin kestrel-api37b, which runs clean suites beside it (docs\testing.md, the test AVDs). It makes only the shared
+# test AVDs of scripts\lib\test-avds.json, each from the same system image, device profile and settings, and refuses any
+# other name, the disposable kestrel-release-test too, which scripts\upgrade-test.ps1 makes itself.
 # The image needs emulator 37.2.11 or newer. The owner approved one update of the shared emulator package
 # (35.3.11 to 37.2.13) on 12 November 2026, so this script installs only what is missing or too old and
-# never upgrades a package that already works. Other AVDs, such as zoran, are never changed. It writes kestrel-api37's
-# settings (Get-KestrelAvdSettings in scripts\lib\Kestrel.ps1, such as its 6 CPUs) into its config.ini also when the
-# AVD exists already; a running kestrel-api37 takes them at its next start.
+# never upgrades a package that already works. Other AVDs, such as zoran, are never changed. It writes the AVD's settings
+# (Get-KestrelAvdSettings in scripts\lib\Kestrel.ps1, such as its 6 CPUs) into its config.ini also when the AVD exists
+# already; a running AVD takes them at its next start. It signs nothing in: a new AVD has no Google account, and only the
+# owner adds his to kestrel-api37.
+# Example: scripts\create-avd.ps1 -Name kestrel-api37b
+param([string]$Name)
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\lib\Kestrel.ps1"
 Use-KestrelToolchain
 
-$name = 'kestrel-api37'
+if (-not $Name) { $Name = (Get-OwnerAvd).Name }
+if (-not (Get-SharedTestAvd -Name $Name)) {
+    throw "$Name is not a test AVD that this script makes; use one of: $(@(Get-SharedTestAvds | ForEach-Object { $_.Name }) -join ', ')."
+}
 $tools = Join-Path $env:ANDROID_HOME 'cmdline-tools\latest\bin'
 
 $missing = @()
