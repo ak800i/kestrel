@@ -748,3 +748,34 @@ Describe 'An "isn''t responding" dialog that has the focus' {
         Close-AnrDialog -Serial 'R58N' | Should -BeExactly 'an "isn''t responding" dialog of com.android.chrome had the focus, and a dialog still had it after the script tapped "Close app", so the checks after it may fail'
     }
 }
+Describe 'An item of the owner''s' {
+    BeforeAll {
+        . "$PSScriptRoot\..\lib\Watchdog.ps1"
+        . "$PSScriptRoot\..\lib\Session.ps1"
+    }
+    BeforeEach {
+        Mock Write-OwnerConsole { }
+        Mock Write-Host { }
+        Mock Invoke-Beep { }
+    }
+
+    It 'shows its prompt, also the echo of a dry run or an unattended run, on the console only' {
+        Request-OwnerItemAnswer -Prompt 'Set Home to Privet Drive 4' -DryRunAnswer 'go' -DryRun | Should -BeExactly 'go'
+        Request-OwnerItemAnswer -Prompt 'Set Home to Privet Drive 4' -DryRunAnswer 'go' -Unattended | Should -BeExactly 'skip'
+
+        Should -Invoke Write-OwnerConsole -Times 1 -Exactly -ParameterFilter { $Text -eq '[dry run] Set Home to Privet Drive 4' }
+        Should -Invoke Write-OwnerConsole -Times 1 -Exactly -ParameterFilter { $Text -eq '[unattended] Set Home to Privet Drive 4' }
+        Should -Invoke Write-Host -Times 0 -Exactly
+    }
+
+    It 'asks the owner, after a beep, and reads Enter as go, s or skip as skip, and q as quit' {
+        $typed = [System.Collections.Generic.Queue[string]]::new([string[]]@('', ' S ', 'skip', 'Q', 'done'))
+        Mock Read-OwnerAnswer { $typed.Dequeue() }
+
+        foreach ($expected in 'go', 'skip', 'skip', 'quit', 'go') {
+            Request-OwnerItemAnswer -Prompt 'Unlock the A71' -DryRunAnswer 'skip' | Should -BeExactly $expected
+        }
+        Should -Invoke Invoke-Beep -Times 5 -Exactly
+        Should -Invoke Read-OwnerAnswer -Times 5 -Exactly -ParameterFilter { $Prompt -eq 'Unlock the A71' }
+    }
+}

@@ -157,18 +157,9 @@ $lockTaken = $false
 # One item of the owner's: this computer beeps, and the prompt says what he does and what the screens show; Enter starts
 # it, s skips it and q stops the session. A dry run answers $DryRunAnswer itself, and an unattended run skips it.
 function Request-OwnerItem([string]$Prompt, [string]$DryRunAnswer = 'skip') {
-    if ($DryRun) {
-        Write-OwnerConsole "[dry run] $Prompt"
-        return $DryRunAnswer
-    }
-    if ($Unattended) {
-        Write-Host "[unattended] $Prompt"
-        return 'skip'
-    }
-    try { [console]::Beep(880, 300) } catch { Write-Verbose 'This console cannot beep.' }
-    $answer = "$(Read-OwnerAnswer $Prompt)".Trim().ToLowerInvariant()
-    if ($answer -eq 'q') { throw 'The owner stopped the session.' }
-    if ($answer -in 's', 'skip') { 'skip' } else { 'go' }
+    $answer = Request-OwnerItemAnswer -Prompt $Prompt -DryRunAnswer $DryRunAnswer -DryRun:$DryRun -Unattended:$Unattended
+    if ($answer -eq 'quit') { throw 'The owner stopped the session.' }
+    $answer
 }
 
 # Taps the first element of Kestrel's own windows (the package dev.kestrel) whose label is $Label (the hook screen-has

@@ -371,14 +371,9 @@ function Test-SittingStop($ErrorRecord) { [bool]$ErrorRecord.Exception.Data['Kes
 # One item of the owner's: this computer beeps, and the prompt says what he does and what the phone shows; Enter starts
 # it, s skips it and q stops the sitting. A dry run answers $DryRunAnswer itself.
 function Request-OwnerItem([string]$Prompt, [string]$DryRunAnswer = 'go') {
-    if ($DryRun) {
-        Write-OwnerConsole "[dry run] $Prompt"
-        return $DryRunAnswer
-    }
-    try { [console]::Beep(880, 300) } catch { Write-Verbose 'This console cannot beep.' }
-    $answer = "$(Read-OwnerAnswer $Prompt)".Trim().ToLowerInvariant()
-    if ($answer -eq 'q') { throw (New-SittingStop 'The owner stopped the sitting.') }
-    if ($answer -in 's', 'skip') { 'skip' } else { 'go' }
+    $answer = Request-OwnerItemAnswer -Prompt $Prompt -DryRunAnswer $DryRunAnswer -DryRun:$DryRun
+    if ($answer -eq 'quit') { throw (New-SittingStop 'The owner stopped the sitting.') }
+    $answer
 }
 
 # What the script has still to put back. Each restore enters the list before its change and leaves it when it worked;

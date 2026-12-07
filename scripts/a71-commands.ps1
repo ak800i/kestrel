@@ -291,18 +291,9 @@ if ($pinConfig) { Send-TestPin -ConfigPath $pinConfig -CheckOnly }
 # One item of the owner's step: this computer beeps, and the prompt says what he does and what the phone shows; Enter
 # starts it, s skips it and q stops the session. A dry run answers $DryRunAnswer itself, and an unattended run skips it.
 function Request-OwnerItem([string]$Prompt, [string]$DryRunAnswer = 'go') {
-    if ($DryRun) {
-        Write-OwnerConsole "[dry run] $Prompt"
-        return $DryRunAnswer
-    }
-    if ($Unattended) {
-        Write-Host "[unattended] $Prompt"
-        return 'skip'
-    }
-    Invoke-Beep
-    $answer = "$(Read-OwnerAnswer $Prompt)".Trim().ToLowerInvariant()
-    if ($answer -eq 'q') { throw 'The owner stopped the session.' }
-    if ($answer -in 's', 'skip') { 'skip' } else { 'go' }
+    $answer = Request-OwnerItemAnswer -Prompt $Prompt -DryRunAnswer $DryRunAnswer -DryRun:$DryRun -Unattended:$Unattended
+    if ($answer -eq 'quit') { throw 'The owner stopped the session.' }
+    $answer
 }
 
 function Add-Result([string]$StepName, [string]$Text) {
@@ -723,8 +714,6 @@ function Add-ClockTarget($Verdict) {
 }
 
 function Invoke-Home { Invoke-Checked 'input keyevent KEYCODE_HOME' | Out-Null }
-
-function Invoke-Beep { try { [console]::Beep(880, 300) } catch { Write-Verbose 'This console cannot beep.' } }
 
 # The clip of a check for the air pass: the clip of the line $Id of corpus\commands.txt or corpus\checks.txt in the pass's
 # voice, or for 'synth' a clip of $Say that voice-synth makes now in that voice; a dry run needs only the text.

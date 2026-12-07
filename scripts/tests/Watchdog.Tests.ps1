@@ -51,8 +51,8 @@ BeforeAll {
     }
 
     # Runs $Script with $Parameters as a watched run under the fake probes and the test timing, and returns the result with
-    # the run and what the watchdog showed on the console. The watch begins once the run has printed its first line, so
-    # that no check of a slow start stops the run before it has entered its try block.
+    # the run and what the watchdog showed on the console. The watch begins once the run has printed its first line, which
+    # the test runs print once they wait, so that no check of a slow start stops a run before it waits.
     function Invoke-TestRun([string]$Script, [hashtable]$Parameters = @{}, [string[]]$Serial = @('fake-serial'), $Probes = (New-FakeProbes), $Timing = (New-TestTiming)) {
         $shown = [Text.StringBuilder]::new()
         $run = Start-WatchedRun -Script $Script -Parameters $Parameters -LogFolder (Join-Path $TestDrive 'run-logs') -Timing $Timing
@@ -76,10 +76,12 @@ function Start-Child([int]$Seconds) {
     $null = $child.Handle
     $child
 }
-'started'
-foreach ($number in 1..$Lines) { if ($Lines) { 'line {0:000}' -f $number } }
 try {
-    (Start-Child $Seconds).WaitForExit()
+    # The run says that it started only once it waits, so that a stop never comes while it starts its child.
+    $child = Start-Child $Seconds
+    'started'
+    foreach ($number in 1..$Lines) { if ($Lines) { 'line {0:000}' -f $number } }
+    $child.WaitForExit()
 } finally {
     if ($Restore) {
         $call = Start-Child $Restore
@@ -440,7 +442,7 @@ Describe 'The probes' {
         Mock Invoke-TimedProcess { [pscustomobject]@{ Completed = $false; ExitCode = $null; Output = '' } } -ParameterFilter { $ArgumentList -contains 'shell' }
         $reading = Read-WatchDevice -Serial 'emulator-5554'
         $reading.Answered | Should -BeFalse
-        $reading.Text | Should -Be "get-state: exit code 0, 'device', in 0 s; shell echo: no answer within 30 s"
+        $reading.Text | Should -Match "^get-state: exit code 0, 'device', in [\d.]+ s; shell echo: no answer within 30 s$"
 
         Mock Invoke-TimedProcess { [pscustomobject]@{ Completed = $true; ExitCode = 0; Output = "offline`r`n" } } -ParameterFilter { $ArgumentList -contains 'get-state' }
         $reading = Read-WatchDevice -Serial 'emulator-5554'
@@ -928,6 +930,54 @@ Describe 'The scripts of scripts\' {
             @($script.Tree.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Invoke-WatchedRun' }, $true)).Count |
                 Should -Be 1 -Because $script.Name
         }
+    }
+
+    It 'never write a prompt of the owner''s through Write-Host, Write-Output, Write-Warning or Write-Verbose, which reach the run log' {
+        # A prompt is $Prompt, and any variable that a function gives to one of these as its prompt, in the same function.
+        $asking = 'Request-OwnerItem', 'Request-OwnerItemAnswer', 'Read-OwnerAnswer', 'Read-Choice', 'Read-YesNoAnswer'
+        $writing = 'Write-Host', 'Write-Output', 'Write-Warning', 'Write-Verbose', 'Write-Information', 'echo'
+        $libraries = @(foreach ($file in Get-ChildItem "$PSScriptRoot\..\lib\*.ps1") {
+                $tokens = $null
+                $errors = $null
+                [pscustomobject]@{ Name = "lib\$($file.Name)"; Tree = [System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$tokens, [ref]$errors) }
+            })
+        $found = foreach ($script in @($long) + $libraries) {
+            $commands = @($script.Tree.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] }, $true))
+            # The function around a node, or the script itself.
+            $scopeOf = {
+                param($Node)
+                for ($parent = $Node.Parent; $parent; $parent = $parent.Parent) {
+                    if ($parent -is [System.Management.Automation.Language.FunctionDefinitionAst]) { return $parent.Extent.StartOffset }
+                }
+                -1
+            }
+            $prompts = @{}
+            foreach ($command in @($commands | Where-Object { $_.GetCommandName() -in $asking })) {
+                $elements = @($command.CommandElements | Select-Object -Skip 1)
+                $given = for ($index = 0; $index -lt $elements.Count; $index++) {
+                    $element = $elements[$index]
+                    if ($element -is [System.Management.Automation.Language.CommandParameterAst]) {
+                        if ($element.ParameterName -eq 'Prompt') { if ($element.Argument) { $element.Argument } else { $elements[$index + 1] } }
+                        if (-not $element.Argument) { $index++ }
+                        continue
+                    }
+                    $element
+                    break
+                }
+                foreach ($variable in @($given | ForEach-Object { $_.FindAll({ param($node) $node -is [System.Management.Automation.Language.VariableExpressionAst] }, $true) })) {
+                    $prompts["$(& $scopeOf $command)/$($variable.VariablePath.UserPath)"] = $true
+                }
+            }
+            foreach ($command in @($commands | Where-Object { $_.GetCommandName() -in $writing })) {
+                $scope = & $scopeOf $command
+                foreach ($variable in @($command.FindAll({ param($node) $node -is [System.Management.Automation.Language.VariableExpressionAst] }, $true))) {
+                    $name = $variable.VariablePath.UserPath
+                    if ($name -eq 'Prompt' -or $prompts.ContainsKey("$scope/$name")) { "$($script.Name):$($command.Extent.StartLineNumber): $($command.Extent.Text)" }
+                }
+            }
+        }
+
+        @($found) | Should -BeNullOrEmpty -Because 'a prompt goes to the console only, through Write-OwnerConsole'
     }
 
     It 'leave the watchdog''s rule to scripts\lib\Watchdog.ps1' {

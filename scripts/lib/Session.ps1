@@ -30,6 +30,29 @@ function Read-YesNoAnswer([string]$Prompt, [scriptblock]$Read = { param($Text) R
     Read-Choice -Prompt $Prompt -Choices @{ y = 'y'; yes = 'y'; n = 'n'; no = 'n' } -Again 'Type y or yes, or n or no, and press Enter' -Read $Read
 }
 
+# One item of the owner's in an A71 session or sitting (their Request-OwnerItem): this computer beeps, and $Prompt says
+# what he does and what the screens show. Returns 'go' for Enter, 'skip' for s or skip, and 'quit' for q, which each
+# script turns into its own stop. A dry run answers $DryRunAnswer and an unattended run 'skip', without asking. The
+# prompt, also its echo in a dry run or an unattended run, goes to the console only (Write-OwnerConsole), never to the run
+# log, because it can hold a value of the owner's (docs\testing.md, the watchdog of long runs).
+function Request-OwnerItemAnswer([string]$Prompt, [string]$DryRunAnswer, [switch]$DryRun, [switch]$Unattended) {
+    if ($DryRun) {
+        Write-OwnerConsole "[dry run] $Prompt"
+        return $DryRunAnswer
+    }
+    if ($Unattended) {
+        Write-OwnerConsole "[unattended] $Prompt"
+        return 'skip'
+    }
+    Invoke-Beep
+    $answer = "$(Read-OwnerAnswer $Prompt)".Trim().ToLowerInvariant()
+    if ($answer -eq 'q') { return 'quit' }
+    if ($answer -in 's', 'skip') { 'skip' } else { 'go' }
+}
+
+# The beep that calls the owner to his item.
+function Invoke-Beep { try { [console]::Beep(880, 300) } catch { Write-Verbose 'This console cannot beep.' } }
+
 # Takes the emulator's lock (process rule 9) by creating its file, which fails when the file exists, so that two
 # processes cannot both take it; the file says who took it and when. Returns $true when it took the lock, and $false when
 # the file exists.
