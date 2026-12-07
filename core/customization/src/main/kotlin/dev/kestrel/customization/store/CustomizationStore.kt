@@ -48,14 +48,17 @@ import dev.kestrel.safety.Vault
  */
 class CustomizationStore(
     val context: CustomizationContext,
-    private val rows: CustomizationRows,
+    rows: CustomizationRows,
     private val clock: () -> Long,
     private val newId: () -> String = Ids::random,
     /** The store's write gate, which its module's readers of what may leave it share (plan 8F: "Write to the folder…"). */
     internal val gate: WriteGate = WriteGate(),
 ) {
+    // Each transaction reads the usage rows at most once (plan cln-99).
+    private val rows: CustomizationRows = UsageReadOnce.of(rows)
+
     /** The folder's transactions (plan 8D), over the same rows. */
-    val folder: FolderOperations = FolderOperations(rows, clock, newId, gate)
+    val folder: FolderOperations = FolderOperations(this.rows, clock, newId, gate)
 
     /** The skills' and routines' operations (spec 22.6; plan 8F), in this store's transactions. */
     val skills: SkillOperations = SkillOperations(this)
@@ -355,7 +358,9 @@ class CustomizationStore(
      * revisions once no open pin names one of them. The store keeps this rule itself, whatever runs at the same time
      * (review minor 6). A deleted item's usage rows go with it: its deletion dropped them, and a use that a command
      * recorded after it by a pinned revision goes now, for every item that goes by one read of the usage rows (plan 8H).
-     * Returns how many items and revisions went.
+     * It decides from the plain columns, the items' states and the revisions' items, read once each, and decrypts only the
+     * active items, whose approved and previous revisions stay (plan cln-99): a deleted item's payload and a revision's
+     * content are never needed for it. Returns how many items and revisions went.
      */
     suspend fun commandEnded(pin: GuidancePin): Int = rows.write { tables ->
         require(pin.context == context) { "A pin is released in its own context" }
@@ -363,25 +368,25 @@ class CustomizationStore(
         val open = read.openPins().toMutableList().apply { remove(pin.revisions) }
         read.keepPins(open)
         val held = open.flatten().toSet()
-        var gone = 0
-        val deleted = mutableSetOf<String>()
-        for (item in read.items()) {
-            val revisions = tables.revisions(item.id)
-            if (item.state == ItemState.DELETED && revisions.none { it.id in held }) {
-                tables.deleteItem(item.id)
-                tables.deleteUsage(item.id)
-                deleted += item.id
-                gone += 1 + revisions.size
-                continue
-            }
-            for (revision in revisions) {
-                if (revision.id != item.approved && revision.id != item.previous && revision.id !in held) {
-                    tables.deleteRevision(revision.id)
+        val revisions = tables.revisionHeads().groupBy({ it.item }, { it.id })
+        val deleted = tables.itemHeads()
+            .filter { it.state == ItemState.DELETED.wire && revisions[it.id].orEmpty().none(held::contains) }
+            .map { it.id }
+            .toSet()
+        for (item in deleted) {
+            tables.deleteItem(item)
+            tables.deleteUsage(item)
+        }
+        UseRows.dropItems(tables, deleted)
+        var gone = deleted.sumOf { 1 + revisions[it].orEmpty().size }
+        for (item in read.active()) {
+            for (revision in revisions[item.id].orEmpty()) {
+                if (revision != item.approved && revision != item.previous && revision !in held) {
+                    tables.deleteRevision(revision)
                     gone++
                 }
             }
         }
-        UseRows.dropItems(tables, deleted)
         gone
     }
 
@@ -557,7 +562,8 @@ internal class Decoded(val tables: CustomizationTables, val now: Long) {
 
     fun items(): List<Item> = tables.items().mapNotNull(::item)
 
-    fun active(): List<Item> = items().filter { it.state == ItemState.ACTIVE }
+    /** The active items, decrypted by the plain state alone, so that no deleted item's payload is read (plan cln-99). */
+    fun active(): List<Item> = tables.items(ItemState.ACTIVE.wire).mapNotNull(::item)
 
     fun activeAt(path: String): Item? = active().firstOrNull { it.path == path }
 

@@ -10,6 +10,16 @@ class ItemRow(val id: String, val kind: String, val state: String, val changedMi
     override fun toString(): String = "ItemRow(kind=$kind, state=$state, payload=${payload?.size})"
 }
 
+/** A row of `customization_items` by its plain columns alone, read without its payload and so without a decryption. */
+class ItemHead(val id: String, val kind: String, val state: String, val changedMillis: Long) {
+    override fun toString(): String = "ItemHead(kind=$kind, state=$state)"
+}
+
+/** A row of `customization_revisions` by its plain columns alone, read without its payload and so without a decryption. */
+class RevisionHead(val id: String, val item: String, val createdMillis: Long) {
+    override fun toString(): String = "RevisionHead"
+}
+
 /** A row of `customization_revisions`. */
 class RevisionRow(val id: String, val item: String, val createdMillis: Long, val payload: ByteArray?) {
     override fun toString(): String = "RevisionRow(payload=${payload?.size})"
@@ -32,10 +42,18 @@ class UsageRow(val id: String, val payload: ByteArray?) {
  * The store's four tables inside one transaction (main spec 22.3.2). The puts of an item and of usage insert or replace;
  * a revision and a candidate are immutable, so their puts only insert. Deleting an item deletes its revisions and
  * candidates with it (the tables' foreign keys), but not its usage row, which the store deletes by [deleteUsage]. In
- * [CustomizationRows.read], only the reads may be called.
+ * [CustomizationRows.read], only the reads may be called. Each payload that a read gives is a decryption, so a reader
+ * that needs only the plain columns reads the heads ([itemHeads], [revisionHeads]), and one that needs only the items of
+ * one state reads [items] of that state.
  */
 interface CustomizationTables {
     fun items(): List<ItemRow>
+
+    /** The items whose plain state is [state], each with its payload. */
+    fun items(state: String): List<ItemRow>
+
+    /** Every item's plain columns, without a payload. */
+    fun itemHeads(): List<ItemHead>
 
     fun item(id: String): ItemRow?
 
@@ -43,7 +61,8 @@ interface CustomizationTables {
 
     fun deleteItem(id: String)
 
-    fun revisions(item: String): List<RevisionRow>
+    /** Every revision's plain columns, of every item, without a payload. */
+    fun revisionHeads(): List<RevisionHead>
 
     fun revision(id: String): RevisionRow?
 

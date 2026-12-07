@@ -119,16 +119,13 @@ internal class RoomStoredCustomizations(private val database: KestrelDatabase) :
         },
     )
 
-    // Inside a transaction: a revision exists only with its item.
-    private fun rows(): OwnerStoreRows {
-        val items = dao.items()
-        return OwnerStoreRows(
-            items = items.mapTo(LinkedHashSet()) { OwnerStoreRows.Item(it.id, it.kind, it.state, it.changedMillis, text(it.payload)) },
-            revisions = items.flatMap { dao.revisions(it.id) }.mapTo(LinkedHashSet()) { OwnerStoreRows.Revision(it.id, it.itemId, it.createdMillis, text(it.payload)) },
-            candidates = dao.candidates().mapTo(LinkedHashSet()) { OwnerStoreRows.Candidate(it.id, it.itemId, it.importId, it.createdMillis, text(it.payload)) },
-            usage = dao.usages().mapTo(LinkedHashSet()) { OwnerStoreRows.Usage(it.id, text(it.payload)) },
-        )
-    }
+    // Inside a transaction, each table read once: a revision exists only with its item.
+    private fun rows(): OwnerStoreRows = OwnerStoreRows(
+        items = dao.items().mapTo(LinkedHashSet()) { OwnerStoreRows.Item(it.id, it.kind, it.state, it.changedMillis, text(it.payload)) },
+        revisions = dao.revisions().mapTo(LinkedHashSet()) { OwnerStoreRows.Revision(it.id, it.itemId, it.createdMillis, text(it.payload)) },
+        candidates = dao.candidates().mapTo(LinkedHashSet()) { OwnerStoreRows.Candidate(it.id, it.itemId, it.importId, it.createdMillis, text(it.payload)) },
+        usage = dao.usages().mapTo(LinkedHashSet()) { OwnerStoreRows.Usage(it.id, text(it.payload)) },
+    )
 
     private fun text(bytes: ByteArray): String = Base64.getEncoder().encodeToString(bytes)
 

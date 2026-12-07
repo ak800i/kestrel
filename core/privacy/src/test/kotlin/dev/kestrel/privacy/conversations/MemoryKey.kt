@@ -27,6 +27,10 @@ internal class MemoryKey(private val keystore: MemoryKeystore = MemoryKeystore()
 
     val made: Int get() = synchronized(keystore) { keystore.made }
 
+    /** How many times this key object was used with the key as it is, as each decryption uses it. */
+    var decryptions = 0
+        private set
+
     val exists: Boolean get() = synchronized(keystore) { keystore.key != null }
 
     /** The key object of the same Keystore entry in the next process, which knows nothing of this one's checks. */
@@ -39,7 +43,10 @@ internal class MemoryKey(private val keystore: MemoryKeystore = MemoryKeystore()
         }
     }
 
-    override fun <T> withExisting(block: (SecretKey?) -> T): T = synchronized(keystore) { block(keystore.key) }
+    override fun <T> withExisting(block: (SecretKey?) -> T): T = synchronized(keystore) {
+        decryptions++
+        block(keystore.key)
+    }
 
     override fun erase() = synchronized(keystore) {
         if (keystore.failingErasures > 0) {

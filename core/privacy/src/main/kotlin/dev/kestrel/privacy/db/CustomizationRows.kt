@@ -38,6 +38,21 @@ class CustomizationRevisionRow(
     val payload: ByteArray,
 )
 
+/** An item's plain columns, without its payload: a reader that needs only these decrypts nothing (plan cln-99). */
+class CustomizationItemHead(
+    val id: String,
+    val kind: String,
+    val state: String,
+    @ColumnInfo(name = "changed_millis") val changedMillis: Long,
+)
+
+/** A revision's plain columns, without its payload. */
+class CustomizationRevisionHead(
+    val id: String,
+    @ColumnInfo(name = "item_id") val itemId: String,
+    @ColumnInfo(name = "created_millis") val createdMillis: Long,
+)
+
 /** One candidate; a new file's has no item, and an item's candidates go with it. */
 @Entity(
     tableName = "customization_candidates",
@@ -66,6 +81,12 @@ abstract class CustomizationDao {
     @Query("SELECT * FROM customization_items")
     abstract fun items(): List<CustomizationItemRow>
 
+    @Query("SELECT * FROM customization_items WHERE state = :state")
+    abstract fun items(state: String): List<CustomizationItemRow>
+
+    @Query("SELECT id, kind, state, changed_millis FROM customization_items")
+    abstract fun itemHeads(): List<CustomizationItemHead>
+
     @Query("SELECT * FROM customization_items WHERE id = :id")
     abstract fun item(id: String): CustomizationItemRow?
 
@@ -75,8 +96,12 @@ abstract class CustomizationDao {
     @Query("DELETE FROM customization_items WHERE id = :id")
     abstract fun deleteItem(id: String): Int
 
-    @Query("SELECT * FROM customization_revisions WHERE item_id = :item")
-    abstract fun revisions(item: String): List<CustomizationRevisionRow>
+    /** Every revision, as stored, for the debug build's snapshot of the owner's store. */
+    @Query("SELECT * FROM customization_revisions")
+    abstract fun revisions(): List<CustomizationRevisionRow>
+
+    @Query("SELECT id, item_id, created_millis FROM customization_revisions")
+    abstract fun revisionHeads(): List<CustomizationRevisionHead>
 
     @Query("SELECT * FROM customization_revisions WHERE id = :id")
     abstract fun revision(id: String): CustomizationRevisionRow?

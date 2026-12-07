@@ -9,7 +9,9 @@ import dev.kestrel.customization.conversion.LegacyRouteNote
 import dev.kestrel.customization.store.CandidateRow
 import dev.kestrel.customization.store.CustomizationRows
 import dev.kestrel.customization.store.CustomizationTables
+import dev.kestrel.customization.store.ItemHead
 import dev.kestrel.customization.store.ItemRow
+import dev.kestrel.customization.store.RevisionHead
 import dev.kestrel.customization.store.RevisionRow
 import dev.kestrel.customization.store.UsageRow
 import kotlinx.coroutines.sync.Mutex
@@ -19,7 +21,8 @@ import kotlinx.coroutines.sync.withLock
  * The store's rows in memory, for the JVM tests (plan 8C): each write works on a copy and commits it only when its block
  * returns, as a transaction does; deleting an item deletes its revisions and candidates, as the foreign keys do.
  * [damage] makes a row fail its check, and [erased] says that "Delete all customizations" erased the key.
- * [candidateReads] counts the reads of the candidates' table, each of which decrypts every candidate in the app.
+ * [candidateReads] counts the reads of the candidates' table, each of which decrypts every candidate in the app, and
+ * [reads] counts every payload that the transactions read, each of which is one decryption in the app.
  * [legacyFacts], [legacyNotes], [legacyRoutines], [legacySignatures] and [converted] are the old memory's settings and the
  * conversion's markers (plans 8E and 8F), which a conversion ([converting]) commits with the rows or not at all, and
  * which "Delete all customizations" gives to its deletion of the old memory ([deleteAll]'s block) in the same transaction.
@@ -61,6 +64,31 @@ class MemoryRows : CustomizationRows {
     /** How many times a transaction read the candidates' table. */
     var candidateReads = 0
         private set
+
+    /**
+     * The payloads that the transactions read since [Reads.reset], by table, each one decryption in the app (plan cln-99),
+     * and how many times they listed the usage rows and the revisions, each a read of the table.
+     */
+    val reads = Reads()
+
+    class Reads {
+        var itemPayloads = 0
+        var revisionPayloads = 0
+        var usagePayloads = 0
+        var usageLists = 0
+        var revisionLists = 0
+
+        fun reset() {
+            itemPayloads = 0
+            revisionPayloads = 0
+            usagePayloads = 0
+            usageLists = 0
+            revisionLists = 0
+        }
+
+        override fun toString(): String =
+            "Reads(items=$itemPayloads, revisions=$revisionPayloads, usage=$usagePayloads, usageLists=$usageLists, revisionLists=$revisionLists)"
+    }
 
     /** How many rows the four tables hold. */
     val size: Int get() = state.items.size + state.revisions.size + state.candidates.size + state.usage.size
@@ -143,9 +171,13 @@ class MemoryRows : CustomizationRows {
     private inner class Tables(private val s: State, private val writable: Boolean) : CustomizationTables {
         private fun writing() = check(writable) { "A read transaction writes nothing" }
 
-        override fun items(): List<ItemRow> = s.items.values.toList()
+        override fun items(): List<ItemRow> = s.items.values.toList().onEach { reads.itemPayloads++ }
 
-        override fun item(id: String): ItemRow? = s.items[id]
+        override fun items(state: String): List<ItemRow> = s.items.values.filter { it.state == state }.onEach { reads.itemPayloads++ }
+
+        override fun itemHeads(): List<ItemHead> = s.items.values.map { ItemHead(it.id, it.kind, it.state, it.changedMillis) }
+
+        override fun item(id: String): ItemRow? = s.items[id]?.also { reads.itemPayloads++ }
 
         override fun putItem(row: ItemRow) {
             writing()
@@ -159,9 +191,12 @@ class MemoryRows : CustomizationRows {
             s.candidates.values.removeAll { it.item == id }
         }
 
-        override fun revisions(item: String): List<RevisionRow> = s.revisions.values.filter { it.item == item }
+        override fun revisionHeads(): List<RevisionHead> {
+            reads.revisionLists++
+            return s.revisions.values.map { RevisionHead(it.id, it.item, it.createdMillis) }
+        }
 
-        override fun revision(id: String): RevisionRow? = s.revisions[id]
+        override fun revision(id: String): RevisionRow? = s.revisions[id]?.also { reads.revisionPayloads++ }
 
         override fun putRevision(row: RevisionRow) {
             writing()
@@ -192,9 +227,12 @@ class MemoryRows : CustomizationRows {
             s.candidates.remove(id)
         }
 
-        override fun usage(id: String): UsageRow? = s.usage[id]
+        override fun usage(id: String): UsageRow? = s.usage[id]?.also { reads.usagePayloads++ }
 
-        override fun usages(): List<UsageRow> = s.usage.values.toList()
+        override fun usages(): List<UsageRow> {
+            reads.usageLists++
+            return s.usage.values.toList().onEach { reads.usagePayloads++ }
+        }
 
         override fun putUsage(row: UsageRow) {
             writing()

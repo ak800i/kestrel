@@ -5,7 +5,9 @@ import dev.kestrel.privacy.crypto.ErasableKey
 import dev.kestrel.privacy.crypto.KeyErasure
 import dev.kestrel.privacy.db.CustomizationCandidateRow
 import dev.kestrel.privacy.db.CustomizationDao
+import dev.kestrel.privacy.db.CustomizationItemHead
 import dev.kestrel.privacy.db.CustomizationItemRow
+import dev.kestrel.privacy.db.CustomizationRevisionHead
 import dev.kestrel.privacy.db.CustomizationRevisionRow
 import dev.kestrel.privacy.db.CustomizationUsageRow
 import dev.kestrel.privacy.settings.SettingsStore
@@ -43,13 +45,18 @@ class PlainUsage(val id: String, val payload: ByteArray?) {
  * once the session closed (`SessionStore`, debug builds).
  */
 interface CustomizationArchive {
-    /** The tables inside one transaction; in [read], the puts and deletions throw. */
+    /**
+     * The tables inside one transaction; in [read], the puts and deletions throw. Every payload that a read gives is
+     * decrypted; the heads ([itemHeads], [revisionHeads]) are the plain columns alone, which decrypt nothing.
+     */
     interface Tables {
         fun items(): List<PlainItem>
+        fun items(state: String): List<PlainItem>
+        fun itemHeads(): List<CustomizationItemHead>
         fun item(id: String): PlainItem?
         fun putItem(item: PlainItem)
         fun deleteItem(id: String)
-        fun revisions(item: String): List<PlainRevision>
+        fun revisionHeads(): List<CustomizationRevisionHead>
         fun revision(id: String): PlainRevision?
         fun insertRevision(revision: PlainRevision)
         fun deleteRevision(id: String)
@@ -119,9 +126,13 @@ class CustomizationArchiveStore(
     private inner class Encrypted(private val writable: Boolean) : CustomizationArchive.Tables {
         private fun writing() = check(writable) { "A read transaction writes nothing" }
 
-        override fun items() = dao.items().map { PlainItem(it.id, it.kind, it.state, it.changedMillis, open(it.payload, ITEMS, it.id, it.kind, it.state)) }
+        override fun items() = dao.items().map(::plain)
 
-        override fun item(id: String) = dao.item(id)?.let { PlainItem(it.id, it.kind, it.state, it.changedMillis, open(it.payload, ITEMS, it.id, it.kind, it.state)) }
+        override fun items(state: String) = dao.items(state).map(::plain)
+
+        override fun itemHeads() = dao.itemHeads()
+
+        override fun item(id: String) = dao.item(id)?.let(::plain)
 
         override fun putItem(item: PlainItem) {
             writing()
@@ -133,9 +144,9 @@ class CustomizationArchiveStore(
             dao.deleteItem(id)
         }
 
-        override fun revisions(item: String) = dao.revisions(item).map { PlainRevision(it.id, it.itemId, it.createdMillis, open(it.payload, REVISIONS, it.id, it.itemId)) }
+        override fun revisionHeads() = dao.revisionHeads()
 
-        override fun revision(id: String) = dao.revision(id)?.let { PlainRevision(it.id, it.itemId, it.createdMillis, open(it.payload, REVISIONS, it.id, it.itemId)) }
+        override fun revision(id: String) = dao.revision(id)?.let(::plain)
 
         override fun insertRevision(revision: PlainRevision) {
             writing()
@@ -176,6 +187,10 @@ class CustomizationArchiveStore(
             writing()
             dao.deleteUsage(id)
         }
+
+        private fun plain(row: CustomizationItemRow) = PlainItem(row.id, row.kind, row.state, row.changedMillis, open(row.payload, ITEMS, row.id, row.kind, row.state))
+
+        private fun plain(row: CustomizationRevisionRow) = PlainRevision(row.id, row.itemId, row.createdMillis, open(row.payload, REVISIONS, row.id, row.itemId))
 
         private fun seal(payload: ByteArray?, table: String, vararg columns: String?): ByteArray =
             sealing.encrypt(requireNotNull(payload) { "A row is stored with its payload" }, associatedData(table, columns))

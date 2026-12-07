@@ -5,7 +5,9 @@ import dev.kestrel.privacy.crypto.AesGcmFieldCipher
 import dev.kestrel.privacy.crypto.KeyErasure
 import dev.kestrel.privacy.db.CustomizationCandidateRow
 import dev.kestrel.privacy.db.CustomizationDao
+import dev.kestrel.privacy.db.CustomizationItemHead
 import dev.kestrel.privacy.db.CustomizationItemRow
+import dev.kestrel.privacy.db.CustomizationRevisionHead
 import dev.kestrel.privacy.db.CustomizationRevisionRow
 import dev.kestrel.privacy.db.CustomizationUsageRow
 import dev.kestrel.privacy.settings.FakeSettingsDao
@@ -108,6 +110,31 @@ class CustomizationArchiveStoreTest {
         assertFalse(key.exists)
     }
 
+    // Plan cln-99: the heads are the plain columns, read with no decryption, and the items of one state are the only ones
+    // that a read of that state decrypts.
+    @Test
+    fun theHeadsDecryptNothingAndTheItemsOfOneStateDecryptOnlyThemselves() = runTest {
+        store.write { tables ->
+            tables.putItem(PlainItem("i1", "instructions", "active", 5, "one".encodeToByteArray()))
+            tables.putItem(PlainItem("i2", "memory", "deleted", 6, "two".encodeToByteArray()))
+            tables.insertRevision(PlainRevision("r1", "i1", 7, "first".encodeToByteArray()))
+            tables.insertRevision(PlainRevision("r2", "i2", 8, "second".encodeToByteArray()))
+        }
+        val before = key.decryptions
+
+        store.read { tables ->
+            assertEquals(
+                listOf(listOf("i1", "instructions", "active", "5"), listOf("i2", "memory", "deleted", "6")),
+                tables.itemHeads().map { listOf(it.id, it.kind, it.state, it.changedMillis.toString()) },
+            )
+            assertEquals(listOf(listOf("r1", "i1", "7"), listOf("r2", "i2", "8")), tables.revisionHeads().map { listOf(it.id, it.itemId, it.createdMillis.toString()) })
+            assertEquals(before, key.decryptions)
+            assertEquals(listOf("i2" to "two"), tables.items("deleted").map { it.id to it.payload!!.decodeToString() })
+        }
+
+        assertEquals(before + 1, key.decryptions)
+    }
+
     // Plan 8E: the store lists its usage rows, each decrypted with its id.
     @Test
     fun theUsageRowsAreListedDecrypted() = runTest {
@@ -155,6 +182,8 @@ class CustomizationArchiveStoreTest {
         val usage = linkedMapOf<String, CustomizationUsageRow>()
 
         override fun items(): List<CustomizationItemRow> = items.values.toList()
+        override fun items(state: String): List<CustomizationItemRow> = items.values.filter { it.state == state }
+        override fun itemHeads(): List<CustomizationItemHead> = items.values.map { CustomizationItemHead(it.id, it.kind, it.state, it.changedMillis) }
         override fun item(id: String): CustomizationItemRow? = items[id]
         override fun putItem(row: CustomizationItemRow) { items[row.id] = row }
         override fun deleteItem(id: String): Int {
@@ -162,7 +191,8 @@ class CustomizationArchiveStoreTest {
             candidates.values.removeAll { it.itemId == id }
             return if (items.remove(id) != null) 1 else 0
         }
-        override fun revisions(item: String): List<CustomizationRevisionRow> = revisions.values.filter { it.itemId == item }
+        override fun revisions(): List<CustomizationRevisionRow> = revisions.values.toList()
+        override fun revisionHeads(): List<CustomizationRevisionHead> = revisions.values.map { CustomizationRevisionHead(it.id, it.itemId, it.createdMillis) }
         override fun revision(id: String): CustomizationRevisionRow? = revisions[id]
         override fun insertRevision(row: CustomizationRevisionRow) { revisions[row.id] = row }
         override fun deleteRevision(id: String): Int = if (revisions.remove(id) != null) 1 else 0
