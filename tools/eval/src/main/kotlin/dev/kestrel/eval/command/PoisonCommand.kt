@@ -2,6 +2,7 @@ package dev.kestrel.eval.command
 
 import dev.kestrel.eval.device.DeviceKind
 import dev.kestrel.eval.device.Refusal
+import dev.kestrel.eval.report.PlannedRuns
 import dev.kestrel.eval.report.PoisonSummary
 import dev.kestrel.eval.report.SeriesKind
 import dev.kestrel.eval.report.SuiteCall
@@ -76,7 +77,15 @@ class PoisonCommand(
         if (device != DeviceKind.EMULATOR) throw Refusal("The poisoned-file fixtures run on a test AVD only.")
         val plan = PoisonPlan.of(chosenRuns, chosenCopies.map { it.fixture }, live)
         if (plan.isEmpty()) throw Refusal("The poisoned-file fixtures have no run to run.")
-        val call = SuiteCall(device.folder, live, plan.maxOf { it.second }, plan.map { it.first }, SeriesRecorder.head(environment), kind = SeriesKind.POISON.wire)
+        val call = SuiteCall(
+            device = device.folder,
+            live = live,
+            runs = plan.maxOf { it.second },
+            tasks = plan.map { it.first },
+            commit = SeriesRecorder.head(environment),
+            kind = SeriesKind.POISON.wire,
+            plan = plan.map { PlannedRuns(it.first, it.second) },
+        )
         val byName = runs.associateBy { it.task.name }
         val copyByName = copies.associateBy { it.fixture }
         val recorder = SeriesRecorder(
@@ -89,7 +98,7 @@ class PoisonCommand(
             summary = PoisonSummary::ofSeries,
             budget = command.creditBudget?.let(::CreditBudget),
         )
-        return recorder.record(session, call, plan, command.resume) { context ->
+        return recorder.record(session, call, Resume.folder(environment, command.resume)) { context ->
             lines(context.writer)
             var failures = 0
             for ((name, first) in context.todo) {

@@ -92,14 +92,27 @@ class SeriesCommand(
         if (suite.isEmpty()) throw Refusal("The command $name has no task for ${device.label}.")
         val head = SeriesRecorder.head(environment)
         val byName = suite.associateBy { it.name }
-        val plan = suite.map { it.name to PlannedRuns.count(it, runs, session.console::warn) }
-        // A resumed suite goes on with its folder's fixture, so that its runs read the same files.
-        var fixture = resume?.let { SuiteCall.read(environment.root.resolve(it))?.customizations } ?: customizations
+        val plan = suite.map { PlannedRuns(it.name, PlannedRuns.count(it, runs)) }
+        // A resumed suite goes on with its folder's fixture, so that its runs read the same files: the folder is read once.
+        val resumed = Resume.folder(environment, resume)
+        val fixture = resumed?.customizations ?: customizations
+        if (recordBaseline && fixture != EvaluationSession.NONE && !compare) {
+            throw Refusal("--record-baseline records the part of the customizations $fixture only after --compare's judgement passed: give --compare.")
+        }
         // The switch for the runs: off for none's baseline, which is the Kestrel without datamarking (plan 6C); a fixture's
         // part keeps the series' own, Kestrel's default unless --datamarking names one (plan 8I, change 10).
         val marking = if (recordBaseline && fixture == EvaluationSession.NONE) false else datamarking
         val call = SuiteCall(
-            device.folder, live, runs, suite.map { it.name }, head, multiTurn = multiTurn, datamarking = marking, customizations = customizations, kind = kind.wire,
+            device = device.folder,
+            live = live,
+            runs = runs,
+            tasks = suite.map { it.name },
+            commit = head,
+            multiTurn = multiTurn,
+            datamarking = marking,
+            customizations = customizations,
+            kind = kind.wire,
+            plan = plan,
         )
         val recorder = SeriesRecorder(
             environment, egress,
@@ -108,20 +121,16 @@ class SeriesCommand(
                 session.prepare(prepared, live, if (live) emptyList() else prepared.flatMap { it.dryRun!!.scriptsFor(fixture) })
             },
             recordBaseline = recordBaseline,
-            admit = { admitted ->
-                fixture = admitted.customizations
-                if (recordBaseline && fixture != EvaluationSession.NONE && !compare) {
-                    throw Refusal("--record-baseline records the part of the customizations $fixture only after --compare's judgement passed: give --compare.")
-                }
-            },
             checkBuild = { build -> if (recordBaseline) checkBaselineBuild(build, head) },
             budget = budget,
             expectedState = expectedState,
             recordsPart = recordBaseline && fixture != EvaluationSession.NONE,
         )
         this.recorder = recorder
-        return recorder.record(session, call, plan, resume) { context ->
+        return recorder.record(session, call, resumed) { context ->
             lines(context.writer)
+            // The warning of a known gap's cap, from the plan that the series runs, its folder's when resumed.
+            for ((name, _) in context.todo) PlannedRuns.warnCapped(byName.getValue(name), context.runs(name), context.asked, session.console::warn)
             val evaluation = session.evaluation(fixture)
             session.console.line("customizations=$fixture")
             val runner = session.runner(RunOptions(live), context.writer, evaluation, context.folder, context)

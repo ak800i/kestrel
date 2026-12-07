@@ -111,7 +111,7 @@ class SuiteFolderTest {
 
     @Test
     fun aSuitesCallIsKeptInItsFolder() {
-        val call = SuiteCall("a71", live = true, runs = 3, tasks = listOf("dark-mode", "dnd"), commit = "c".repeat(40))
+        val call = SuiteCall("a71", live = true, runs = 3, tasks = listOf("dark-mode", "dnd"), commit = "c".repeat(40), plan = listOf(PlannedRuns("dark-mode", 3), PlannedRuns("dnd", 3)))
         call.write(folder)
 
         assertEquals(call, SuiteCall.read(folder))
@@ -143,7 +143,7 @@ class SuiteFolderTest {
     @Test
     fun suiteJsonAlwaysNamesTheFixture() {
         val folder = Files.createTempDirectory("suite-call")
-        SuiteCall("kestrel-api37", false, 1, listOf("dnd"), "c".repeat(40)).write(folder)
+        SuiteCall("kestrel-api37", false, 1, listOf("dnd"), "c".repeat(40), plan = listOf(PlannedRuns("dnd", 1))).write(folder)
 
         assertTrue(Files.readString(folder.resolve("suite.json")).contains("\"customizations\": \"none\""))
         Files.writeString(folder.resolve("suite.json"), "{\"device\": \"a71\", \"live\": true, \"runs\": 3, \"tasks\": [], \"commit\": \"x\"}")

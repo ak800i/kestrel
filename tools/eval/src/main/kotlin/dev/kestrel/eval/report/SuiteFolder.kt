@@ -11,8 +11,13 @@ import dev.kestrel.eval.task.Task
 import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
@@ -21,25 +26,24 @@ import java.time.format.DateTimeFormatter
 
 /**
  * The kinds of series that a results folder holds (plan 8I, Task 2), by their fixed [wire] word in `suite.json`, the
- * [suffix] of their folder's name, `eval-results\<device><suffix>-<yyyyMMdd-HHmmss>\`, and the [step] of the block line
- * before each task's runs in `runs.txt`: a suite and its multi-turn tasks (plan 7G) write `suite`, which a71-agent.ps1
- * reads, the injection fixtures `injection` and the poisoned-file fixtures `poison`.
+ * [folderWord] of their folder's name, `eval-results\<device>[-<folderWord>]-<yyyyMMdd-HHmmss>\`
+ * (`dev.kestrel.eval.command.Environment.resultsFolder`), and the [step] of the block line before each task's runs in
+ * `runs.txt`: a suite and its multi-turn tasks (plan 7G) write `suite`, which a71-agent.ps1 reads, the injection fixtures
+ * `injection` and the poisoned-file fixtures `poison`.
  */
-enum class SeriesKind(val wire: String, val suffix: String, val step: String) {
-    SUITE("suite", "", "suite"),
-    MULTI_TURN("multi-turn", "-multi-turn", "suite"),
-    INJECTION("injection", "-injection", "injection"),
-    POISON("poison", "-poison", "poison"),
+enum class SeriesKind(val wire: String, val folderWord: String?, val step: String) {
+    SUITE("suite", null, "suite"),
+    MULTI_TURN("multi-turn", "multi-turn", "suite"),
+    INJECTION("injection", "injection", "injection"),
+    POISON("poison", "poison", "poison"),
     ;
-
-    /** The name of a folder of this kind on [device] (`a71` or `kestrel-api37`), made at [stamp]. */
-    fun folder(device: String, stamp: String): String = "$device$suffix-$stamp"
 
     companion object {
         fun of(wire: String): SeriesKind = entries.firstOrNull { it.wire == wire } ?: throw IllegalArgumentException("No series is of the kind $wire.")
 
-        /** The kind that a folder's [name] gives by its suffix, for a folder whose `suite.json` is from before its kind (m10). */
-        fun ofFolder(name: String): SeriesKind = entries.filter { it.suffix.isNotEmpty() }.firstOrNull { Regex(".*${Regex.escape(it.suffix)}-\\d{8}-\\d{6}").matches(name) } ?: SUITE
+        /** The kind that a folder's [name] gives by its word, for a folder whose `suite.json` is from before its kind (m10). */
+        fun ofFolder(name: String): SeriesKind =
+            entries.firstOrNull { kind -> kind.folderWord?.let { Regex(".*-${Regex.escape(it)}-\\d{8}-\\d{6}").matches(name) } == true } ?: SUITE
 
         /** The steps of the block lines that the readers of a series' folder take. */
         val STEPS: Set<String> = entries.map { it.step }.toSet()
@@ -59,8 +63,13 @@ data class PlannedRuns(val task: String, val runs: Int) {
          */
         fun count(task: Task, runs: Int, warn: (String) -> Unit = {}): Int {
             val count = task.runsAtMost?.let { minOf(it, runs) } ?: runs
-            if (count < runs) warn("Task ${task.name} is a known gap of v1, for ${task.gap}: it runs ${if (count == 1) "once" else "$count times"}.")
+            warnCapped(task, count, runs, warn)
             return count
+        }
+
+        /** Tells [warn] when [task], a known gap, runs [count] times, fewer than the [runs] that its call asked for: the one warning of the cap. */
+        fun warnCapped(task: Task, count: Int, runs: Int, warn: (String) -> Unit) {
+            if (count < runs) warn("Task ${task.name} is a known gap of v1, for ${task.gap}: it runs ${if (count == 1) "once" else "$count times"}.")
         }
 
         /** The plan of a series from before its plan was recorded: each of its [tasks] with its [runs], capped as [count] caps it. */
@@ -122,9 +131,7 @@ data class SuiteCall(
     @EncodeDefault(EncodeDefault.Mode.ALWAYS)
     val kind: String = (if (multiTurn) SeriesKind.MULTI_TURN else SeriesKind.SUITE).wire,
     /** The series' run names, in their order, each with the number of runs that the series runs of it. */
-    @OptIn(ExperimentalSerializationApi::class)
-    @EncodeDefault(EncodeDefault.Mode.ALWAYS)
-    val plan: List<PlannedRuns> = PlannedRuns.of(tasks, runs),
+    val plan: List<PlannedRuns>,
     /** The allowlist that the series' egress check judged by, as Kestrel answered it at the capture's start; null without a capture. */
     val allowlist: NetworkAllowlist? = null,
 ) {
@@ -143,13 +150,22 @@ data class SuiteCall(
         private const val FILE = "suite.json"
         private val JSON = Json { prettyPrint = true }
 
-        /** The call of [folder], or null for a folder without one, such as a suite's from before `--resume`. */
+        /**
+         * The call of [folder], or null for a folder without one, such as a suite's from before `--resume`. A `suite.json`
+         * from before the series' plan gives it by [PlannedRuns.of], and one from before its kind by its folder's name.
+         */
         fun read(folder: Path): SuiteCall? {
             val file = folder.resolve(FILE).takeIf { Files.isRegularFile(it) } ?: return null
             val fields = JSON.parseToJsonElement(Files.readString(file)).jsonObject
-            val call = JSON.decodeFromJsonElement(serializer(), fields)
+            val planned = if ("plan" in fields) fields else JsonObject(fields + ("plan" to JSON.encodeToJsonElement(PLAN, legacyPlan(fields))))
+            val call = JSON.decodeFromJsonElement(serializer(), planned)
             return if ("kind" in fields) call else call.copy(kind = SeriesKind.ofFolder(folder.fileName.toString()).wire)
         }
+
+        private val PLAN = ListSerializer(PlannedRuns.serializer())
+
+        private fun legacyPlan(fields: JsonObject): List<PlannedRuns> =
+            PlannedRuns.of(JSON.decodeFromJsonElement(ListSerializer(String.serializer()), fields.getValue("tasks")), fields.getValue("runs").jsonPrimitive.int)
     }
 }
 
@@ -187,6 +203,9 @@ class SuiteFolder private constructor(val path: Path, private val text: List<Str
     private val name = NAME.matchEntire(path.fileName.toString())
 
     val call: SuiteCall? = SuiteCall.read(path)
+
+    /** The evaluation session's fixture of the folder's runs: its call's, and none for a folder from before `suite.json`, whose runs read no file. */
+    val customizations: String get() = call?.customizations ?: EvaluationSession.NONE
 
     /** The device of the folder's name (`a71` or `kestrel-api37`); null for another name, such as an injection series'. */
     val device: String? get() = name?.groupValues?.get(1)

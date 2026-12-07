@@ -11,6 +11,7 @@ import dev.kestrel.eval.report.BaselineTask
 import dev.kestrel.eval.report.CompareRecord
 import dev.kestrel.eval.report.EgressSummary
 import dev.kestrel.eval.report.KestrelBuild
+import dev.kestrel.eval.report.PlannedRuns
 import dev.kestrel.eval.report.Report
 import dev.kestrel.eval.report.SeriesFiles
 import dev.kestrel.eval.report.SuiteCall
@@ -47,7 +48,7 @@ class CompareCommandTest {
         val folder = fake.root.resolve("eval-results").resolve(name)
         val call = SuiteCall(
             report.device, report.live, 3, report.tasks.map { it.task }, report.commit, BUILD, multiTurn = report.multiTurn, datamarking = report.datamarking,
-            datamarkingState = report.datamarking ?: false, customizations = report.customizations,
+            datamarkingState = report.datamarking ?: false, customizations = report.customizations, plan = report.tasks.map { PlannedRuns(it.task, 3) },
         )
         call.write(folder)
         val lines = report.tasks.flatMap { task ->

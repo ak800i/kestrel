@@ -4,6 +4,7 @@ import dev.kestrel.eval.device.DeviceKind
 import dev.kestrel.eval.device.Refusal
 import dev.kestrel.eval.report.Comparison
 import dev.kestrel.eval.report.KestrelChanges
+import dev.kestrel.eval.report.PlannedRuns
 import dev.kestrel.eval.report.Reflog
 import dev.kestrel.eval.report.SeriesKind
 import dev.kestrel.eval.report.SuiteCall
@@ -36,13 +37,16 @@ class Resume private constructor(val folder: SuiteFolder, val call: SuiteCall, v
         /** git's pathspec of the paths that the shipped Kestrel contains (plan 8I, change 11): every path but the debug-only ones. */
         val SHIPPED_PATHS = listOf("--", ".") + KestrelChanges.DEBUG_ONLY
 
+        /** The folder that `--resume` names, [path] in the repository's folder, read once for the whole call; null without one. */
+        fun folder(environment: Environment, path: String?): SuiteFolder? = path?.let { SuiteFolder.read(environment.root.resolve(it)) }
+
         /**
-         * The folder at [path], checked against this call: of a series of the kind [series] on [device], [live] or not,
-         * with [datamarking], whose run names this tool has in [plan] (each with its runs, of a call that is not resumed).
+         * The resumed [folder], checked against this call: of a series of the kind [series] on [device], [live] or not, with
+         * [datamarking], whose run names this tool has in [plan] (each with its runs, of a call that is not resumed).
          */
         fun open(
             environment: Environment,
-            path: String,
+            folder: SuiteFolder,
             device: DeviceKind,
             live: Boolean,
             plan: List<Pair<String, Int>>,
@@ -51,7 +55,6 @@ class Resume private constructor(val folder: SuiteFolder, val call: SuiteCall, v
             series: SeriesKind,
             datamarking: Boolean?,
         ): Resume {
-            val folder = SuiteFolder.read(environment.root.resolve(path))
             val recorded = folder.call
             val name = recorded?.device ?: folder.device
                 ?: throw Refusal("${folder.path} is no suite's results folder: its name is not <device>-<yyyyMMdd-HHmmss>, and it has no suite.json.")
@@ -90,8 +93,18 @@ class Resume private constructor(val folder: SuiteFolder, val call: SuiteCall, v
                 }
             }
             // The folder goes on with its own call, its fixture included, at HEAD's commit.
-            val call = recorded?.copy(commit = head) ?: SuiteCall(device.folder, live, folder.runs ?: Comparison.RUNS, plan.map { it.first }, head, datamarking = datamarking)
+            val runs = folder.runs ?: Comparison.RUNS
             val names = plan.map { it.first }
+            val call = recorded?.copy(commit = head) ?: SuiteCall(
+                device = device.folder,
+                live = live,
+                runs = runs,
+                tasks = names,
+                commit = head,
+                datamarking = datamarking,
+                customizations = folder.customizations,
+                plan = PlannedRuns.of(names, runs),
+            )
             if (recordBaseline && (call.runs != Comparison.RUNS || call.tasks.toSet() != names.toSet())) {
                 throw Refusal("--record-baseline records a suite of every task with ${Comparison.RUNS} runs, and ${folder.path} holds ${call.tasks.size} tasks with ${call.runs} runs.")
             }

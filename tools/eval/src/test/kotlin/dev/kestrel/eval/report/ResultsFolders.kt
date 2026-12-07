@@ -68,7 +68,7 @@ class ResultsFolders(val root: Path = Files.createTempDirectory("eval-results-ro
     ): Path {
         // Each folder its own, a second later than the one before, as two calls of a series never share a stamp.
         val made = at.plusSeconds((count++).toLong())
-        val folder = root.resolve("eval-results").resolve(name.kind.folder(DeviceKind.EMULATOR.folder, made.format(STAMP)))
+        val folder = root.resolve("eval-results").resolve(listOfNotNull(DeviceKind.EMULATOR.folder, name.kind.folderWord, made.format(STAMP)).joinToString("-"))
         val tasks = lines.map { it.task }.distinct()
         val plan = tasks.map { task -> PlannedRuns(task, lines.count { it.task == task }) }
         val base = SuiteCall(

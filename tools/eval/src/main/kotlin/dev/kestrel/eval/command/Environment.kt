@@ -35,11 +35,13 @@ class Environment(
     fun stamp(): String = clock.now().format(STAMP)
 
     /**
-     * A new results folder `eval-results\<device>-<kind>-<stamp>\` of a command that records no series, such as `learning`
-     * or `offers`, named by its [device]'s folder name ([dev.kestrel.eval.device.TestDevice.folder]: a test AVD's name, or
-     * the A71's).
+     * A new results folder `eval-results\<device>[-<kind>]-<stamp>\`, the one rule of a results folder's place and name: a
+     * series' ([dev.kestrel.eval.report.SeriesKind.folderWord], none for a suite) and a command's that records no series,
+     * such as `learning` or `offers`, made at [stamp], named by its [device]'s folder name
+     * ([dev.kestrel.eval.device.TestDevice.folder]: a test AVD's name, or the A71's).
      */
-    fun resultsFolder(device: String, kind: String): Path = root.resolve("eval-results").resolve("$device-$kind-${stamp()}")
+    fun resultsFolder(device: String, kind: String?, stamp: String = stamp()): Path =
+        root.resolve("eval-results").resolve(listOfNotNull(device, kind, stamp).joinToString("-"))
 
     companion object {
         private val STAMP: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")

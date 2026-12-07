@@ -21,7 +21,7 @@ class SeriesRunsTest {
     )!!
 
     private fun call(kind: SeriesKind = SeriesKind.SUITE, customizations: String = "none", datamarkingState: Boolean? = true, kestrel: KestrelBuild? = build, live: Boolean = true) =
-        SuiteCall("kestrel-api37", live, 3, emptyList(), commit, kestrel, datamarkingState = datamarkingState, customizations = customizations, kind = kind.wire)
+        SuiteCall("kestrel-api37", live, 3, emptyList(), commit, kestrel, datamarkingState = datamarkingState, customizations = customizations, kind = kind.wire, plan = emptyList())
 
     private fun files(name: String, start: String, lines: List<RunLine>, call: SuiteCall = call()): SeriesFiles {
         val at = LocalDateTime.parse(start)

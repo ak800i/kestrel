@@ -6,7 +6,6 @@ import dev.kestrel.eval.egress.EgressPart
 import dev.kestrel.eval.egress.EgressParts
 import dev.kestrel.eval.egress.PcapdroidKeys
 import dev.kestrel.eval.report.KestrelBuild
-import dev.kestrel.eval.report.PlannedRuns
 import dev.kestrel.eval.report.PoisonSummary
 import dev.kestrel.eval.report.Report
 import dev.kestrel.eval.report.ResultsFile
@@ -31,8 +30,10 @@ import kotlin.time.Duration.Companion.seconds
  * What a series' command runs its runs with (plan 8I, Tasks 2 and 4): its results [folder], its [writer] of run and detail
  * lines, the runs left to run ([todo]: each name with its first run left, in the plan's order), the folder's [sessions],
  * the call's [stamp], the series' [plan], each name with its number of runs, which a resumed series reads from its folder,
- * and its credit [budget], which the series' [SeriesGate] keeps: once the budget is spent, no further run starts
- * ([allowsRun]), the task under way gets `reason=stopped` lines for its runs left, and no later task begins.
+ * the runs of each name that its call [asked] for (its folder's call's when resumed), which a known gap's planned runs may
+ * be fewer than, and its credit [budget], which the series' [SeriesGate] keeps: once the budget is spent, no further run
+ * starts ([allowsRun]), the task under way gets `reason=stopped` lines for its runs left, and no later task begins, so
+ * that its runs have no line, as after Ctrl+C; `--resume` runs both.
  */
 data class SeriesContext(
     val folder: Path,
@@ -41,6 +42,7 @@ data class SeriesContext(
     val sessions: SessionRecords,
     val stamp: String,
     val plan: List<Pair<String, Int>>,
+    val asked: Int,
     val budget: CreditBudget?,
     private val blocks: SeriesBlocks,
 ) : SeriesGate {
@@ -132,16 +134,17 @@ class SeriesBlocks internal constructor(
 
 /**
  * The one lifecycle of a series' results folder (plan 8I, Task 2; design D6, D10 and D11 of sub-project 6), which `suite`,
- * `injection` and `poison` share ([SeriesCommand], [PoisonCommand]): the folder `eval-results\<device><suffix>-<stamp>\`
- * ([dev.kestrel.eval.report.SeriesKind]); `suite.json` ([SuiteCall]) with the series' kind, plan and fixture, the datamarking state that its runs used (a resumed
- * call under another state is refused), the Kestrel
+ * `injection` and `poison` share ([SeriesCommand], [PoisonCommand]): the folder `eval-results\<device>[-<word>]-<stamp>\`
+ * ([Environment.resultsFolder], [dev.kestrel.eval.report.SeriesKind.folderWord]); `suite.json` ([SuiteCall]) with the
+ * series' kind, plan and fixture, the datamarking state that its runs used (a resumed call under another state is
+ * refused), the Kestrel
  * build, the kept set of a live series and the allowlist that its egress check judged by; the block line before each
  * task's runs in `runs.txt` and the detail lines in `details.txt` ([SeriesBlocks]); `--resume` ([Resume]), which goes on
  * only on the same install and runs only the runs left; the model check of a resumed folder; [EvalPermissions.grant]
  * before a live series; the egress capture of the call and its parts ([Capture], [EgressParts]); `sessions.json`
  * ([SessionRecords]); and `report.json`, with the poisoned-file [summary] and the refusal of a session's end. The command
- * owns its sessions and its runs: it gives its preflight of the runs left ([prepare]), [admit]s the call before anything
- * is written, checks the build of a baseline ([checkBuild]), and runs the runs in [record]'s body.
+ * owns its sessions and its runs: it gives its preflight of the runs left ([prepare]), checks the build of a baseline
+ * ([checkBuild]), and runs the runs in [record]'s body.
  */
 class SeriesRecorder(
     private val environment: Environment,
@@ -151,15 +154,14 @@ class SeriesRecorder(
     private val prepare: (List<Pair<String, Int>>) -> Unit,
     /** Whether the series records a baseline, which [Resume] checks a resumed folder for. */
     private val recordBaseline: Boolean = false,
-    /** The command's check of the series' call, a resumed folder's too, before anything is written. */
-    private val admit: (SuiteCall) -> Unit = {},
     /** The command's check of the Kestrel build that runs the series, after the preflight. */
     private val checkBuild: (KestrelBuild?) -> Unit = {},
     /** The poisoned-file part of the report, of all the folder's run lines (plan 8I), or null for another series. */
     private val summary: (List<RunLine>) -> PoisonSummary? = { null },
     /**
      * The series' credit budget (`--credit-budget`; plan 8I, Task 4), which counts this call's run lines: once it is spent,
-     * no further run starts, the folder's report is written, and the series stops with [BudgetReached].
+     * no further run starts, the folder's report is written, and the series stops with [BudgetReached]; the task under way
+     * has `reason=stopped` lines for its runs left, and the later tasks have no line ([SeriesContext]).
      */
     private val budget: CreditBudget? = null,
     /**
@@ -188,37 +190,38 @@ class SeriesRecorder(
         private set
 
     /**
-     * Records the series of [call] with [plan] (its run names with their counts), or goes on in the folder [resume], and runs
-     * [body] for the runs left, which returns how many failed. Returns 0 when no run of the folder failed, its poisoned-file
-     * summary passes and its egress check, if any, passed; else 1. A series that its credit budget stopped writes its report
-     * and throws [BudgetReached], after which the command's restores run.
+     * Records the series of [call], whose plan holds its run names with their counts, or goes on in the [resumed] folder,
+     * which its command read once ([Resume.folder]), and runs [body] for the runs left, which returns how many failed.
+     * Returns 0 when no run of the folder failed, its poisoned-file summary passes and its egress check, if any, passed;
+     * else 1. A series that its credit budget stopped writes its report and throws [BudgetReached], after which the
+     * command's restores run.
      */
-    fun record(session: Session, call: SuiteCall, plan: List<Pair<String, Int>>, resume: String?, body: (SeriesContext) -> Int): Int {
+    fun record(session: Session, call: SuiteCall, resumed: SuiteFolder?, body: (SeriesContext) -> Int): Int {
         val device = session.device.kind
         val console = session.console
         val head = call.commit
-        val resumed = resume?.let { Resume.open(environment, it, device, call.live, plan, head, recordBaseline, call.series, call.datamarking) }
-        val recorded = resumed?.folder?.call?.kestrel
+        val plan = call.plan.map { it.task to it.runs }
+        val resume = resumed?.let { Resume.open(environment, it, device, call.live, plan, head, recordBaseline, call.series, call.datamarking) }
+        val recorded = resume?.folder?.call?.kestrel
         val installed = KestrelBuild.installed(session.device)
         if (recorded != null && !recorded.sameInstall(installed)) {
             throw Refusal("Kestrel was installed again since the folder's runs, which ran its ${recorded.label}; run a new suite.")
         }
-        if (resumed != null && recorded == null) console.warn("${resumed.folder.path} names no Kestrel build, so its runs are taken as those of the build installed now.")
+        if (resume != null && recorded == null) console.warn("${resume.folder.path} names no Kestrel build, so its runs are taken as those of the build installed now.")
         val stamp = environment.stamp()
-        val folder: Path = resumed?.folder?.path ?: environment.root.resolve("eval-results").resolve(call.series.folder(device.folder, stamp))
-        val planned = resumed?.plan ?: plan
-        var current = (resumed?.call ?: call.copy(plan = planned.map { PlannedRuns(it.first, it.second) })).copy(kestrel = recorded ?: installed)
-        admit(current)
-        val resumption = resumed?.folder?.resume(planned, resumed.sameCommit)
-        if (recordsPart && resumption != null && resumption.kept.isNotEmpty() && resumed.folder.call?.datamarkingState == null) {
+        val folder: Path = resume?.folder?.path ?: environment.resultsFolder(session.device.test.folder, call.series.folderWord, stamp)
+        val planned = resume?.plan ?: plan
+        var current = (resume?.call ?: call).copy(kestrel = recorded ?: installed)
+        val resumption = resume?.folder?.resume(planned, resume.sameCommit)
+        if (recordsPart && resumption != null && resumption.kept.isNotEmpty() && resume.folder.call?.datamarkingState == null) {
             throw Refusal(
-                "${resumed.folder.path}'s kept runs name no datamarking state, which the part of ${current.customizations} records; run a new series.",
+                "${resume.folder.path}'s kept runs name no datamarking state, which the part of ${current.customizations} records; run a new series.",
             )
         }
-        if (resumption != null && resumption.runs.isNotEmpty()) resumed.folder.rewrite(resumption.kept, stamp)
-        if (resumed != null && !resumed.sameCommit && resumption!!.kept.isNotEmpty()) {
+        if (resumption != null && resumption.runs.isNotEmpty()) resume.folder.rewrite(resumption.kept, stamp)
+        if (resume != null && !resume.sameCommit && resumption!!.kept.isNotEmpty()) {
             console.line(
-                "${resumption.kept.joinToString { it.task }} ran at ${resumed.commit}, and HEAD $head changed the tool, its baseline or the documentation since: judge whether their " +
+                "${resumption.kept.joinToString { it.task }} ran at ${resume.commit}, and HEAD $head changed the tool, its baseline or the documentation since: judge whether their " +
                     "results still hold before --record-baseline, or remove their blocks from runs.txt and resume again.",
             )
         }
@@ -226,7 +229,7 @@ class SeriesRecorder(
         val runsFile = ResultsFile(folder.resolve(SuiteFolder.RUNS), environment.clock)
         val detailsFile = ResultsFile(folder.resolve(SuiteFolder.DETAILS), environment.clock)
         val writer = LineWriter(console, runsFile, detailsFile) { line -> budget?.add(line) }
-        val start = resumed?.folder?.start ?: environment.clock.now()
+        val start = resume?.folder?.start ?: environment.clock.now()
         val todo = resumption?.runs ?: planned.map { it.first to 1 }
         val kept = resumption?.kept.orEmpty().flatMap { block -> block.runs.map { it.line } }
         val sessions = SessionRecords(folder)
@@ -252,14 +255,18 @@ class SeriesRecorder(
             }
             val poison = summary(all)
             val report = Report.of(device, head, current.live, start, environment.clock.now(), all).copy(
-                egress = egressResult, multiTurn = current.multiTurn, datamarking = current.datamarking, customizations = current.customizations, refusal = refusal,
+                egress = egressResult,
+                multiTurn = current.multiTurn,
+                datamarking = current.datamarking,
+                customizations = current.customizations,
+                refusal = refusal,
                 poison = poison,
             )
             report.write(folder.resolve("report.json"))
             this.report = report
             this.call = current
             this.folder = folder
-            if (resumed != null) incomplete = SuiteFolder.read(folder).resume(planned).runs.map { it.first }
+            if (resume != null) incomplete = SuiteFolder.read(folder).resume(planned).runs.map { it.first }
             console.line("The results are in $folder.")
             val failed = failures > 0 || all.any { it.result == RunResult.FAIL }
             return if (failed || poison?.passes() == false || egressResult?.passed == false) 1 else 0
@@ -284,7 +291,7 @@ class SeriesRecorder(
             // Plan 8I, Task 5 review: the state that this call's runs use, which must be the state of the runs that they join:
             // the folder's kept runs, or the series that compare's re-runs ([expectedState]) are added to.
             val state = datamarking.current()
-            val ran = resumed?.folder?.call?.datamarkingState?.takeIf { kept.isNotEmpty() }
+            val ran = resume?.folder?.call?.datamarkingState?.takeIf { kept.isNotEmpty() }
             refuseOtherState(expectedState ?: ran, state, folder)
             // A folder whose kept runs name no state keeps none, because nothing shows the state that they ran with.
             current = current.copy(datamarkingState = if (kept.isEmpty() || ran != null) state else null)
@@ -299,8 +306,26 @@ class SeriesRecorder(
                 current = current.copy(allowlist = started.allowlist)
                 current.write(folder)
             }
-            val blocks = SeriesBlocks(runsFile, detailsFile, writer, device.label, current.series.step, resumed != null, resumed?.folder?.models?.singleOrNull())
-            val context = SeriesContext(folder, writer, todo, sessions, stamp, planned, budget, blocks)
+            val blocks = SeriesBlocks(
+                runs = runsFile,
+                details = detailsFile,
+                writer = writer,
+                device = session.device.test.label,
+                step = current.series.step,
+                resumed = resume != null,
+                model = resume?.folder?.models?.singleOrNull(),
+            )
+            val context = SeriesContext(
+                folder = folder,
+                writer = writer,
+                todo = todo,
+                sessions = sessions,
+                stamp = stamp,
+                plan = planned,
+                asked = current.runs,
+                budget = budget,
+                blocks = blocks,
+            )
             // The report is written also when a session's end stops the series, and names why (review I1 of plan 8C's Task 13).
             val failures = try {
                 body(context)

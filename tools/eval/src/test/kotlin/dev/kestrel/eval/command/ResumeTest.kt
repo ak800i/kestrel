@@ -12,6 +12,7 @@ import dev.kestrel.eval.report.BaselinePart
 import dev.kestrel.eval.report.BaselineTask
 import dev.kestrel.eval.report.EgressSummary
 import dev.kestrel.eval.report.KestrelBuild
+import dev.kestrel.eval.report.PlannedRuns
 import dev.kestrel.eval.report.Report
 import dev.kestrel.eval.report.SuiteCall
 import dev.kestrel.eval.task.Catalogue
@@ -30,6 +31,8 @@ class ResumeTest {
     private val pair = listOf("stand-in-hotspot", "stand-in-firefox")
     private val build = KestrelBuild(versionCode = 100, versionName = "1.0.0", lastUpdateTime = "2026-11-24 09:18:59", commit = commit, dirty = false)
 
+    private fun planOf(tasks: List<String>, runs: Int) = tasks.map { PlannedRuns(it, runs) }
+
     private fun runLines(): List<String> = fake.output.lines().filter { it.startsWith("task=") }
 
     private fun line(task: String, run: Int, model: String = "scripted", reason: String = "ok") =
@@ -45,15 +48,35 @@ class ResumeTest {
 
     /** An emulator suite of [pair] with 2 runs each, whose stand-in-hotspot ended and stand-in-firefox never began. */
     private fun halfDone(callCommit: String = commit, model: String = "scripted"): Path = folder(
-        "kestrel-api37-20261124-100000", SuiteCall("kestrel-api37", live = false, runs = 2, tasks = pair, commit = callCommit),
+        "kestrel-api37-20261124-100000", SuiteCall("kestrel-api37", live = false, runs = 2, tasks = pair, plan = planOf(pair, 2), commit = callCommit),
         "2026-11-24 10:00:00\tsuite\tstand-in-hotspot on kestrel-api37, 2 runs", line("stand-in-hotspot", 1, model), line("stand-in-hotspot", 2, model),
     )
+
+    // Recheck M of plan 8I's Task 2: the warning of a known gap's cap comes from the plan that the series runs, its folder's on
+    // --resume: a folder without the known gap gets none, whatever the device's whole suite holds, and one whose runs left
+    // hold it gets it once.
+    @Test
+    fun aResumeWarnsOfTheKnownGapsOfItsFoldersPlanOnly() {
+        val warning = "WARNING: Task stand-in-messenger-photos is a known gap of v1, for v1.1: it runs once."
+        assertTrue(Catalogue.suite(DeviceKind.EMULATOR, live = false).any { it.name == "stand-in-messenger-photos" })
+
+        fake.cli("suite", "--device", "emulator-5554", "--resume", halfDone().toString())
+        assertEquals(fake.output, 0, fake.output.lines().count { it == warning })
+
+        val photos = listOf("stand-in-messenger-photos")
+        val gap = folder(
+            "kestrel-api37-20261124-110000",
+            SuiteCall("kestrel-api37", live = false, runs = 2, tasks = photos, plan = listOf(PlannedRuns(photos.single(), 1)), commit = commit),
+        )
+        fake.cli("suite", "--device", "emulator-5554", "--resume", gap.toString())
+        assertEquals(fake.output, 1, fake.output.lines().count { it == warning })
+    }
 
     @Test
     fun aSuiteThatStoppedGoesOnInItsFolderWithOnlyTheRunsThatHadNoLine() {
         assertEquals(Cli.EXIT_PASSED, fake.cli("suite", "--device", "emulator-5554", "--runs", "2", "--tasks", pair.joinToString(",")))
         val folder = fake.root.resolve("eval-results").resolve("kestrel-api37-20261123-120000")
-        assertEquals(SuiteCall("kestrel-api37", live = false, runs = 2, tasks = pair, commit = commit, kestrel = build, datamarkingState = false), SuiteCall.read(folder))
+        assertEquals(SuiteCall("kestrel-api37", live = false, runs = 2, tasks = pair, plan = planOf(pair, 2), commit = commit, kestrel = build, datamarkingState = false), SuiteCall.read(folder))
         // As after Ctrl+C in run 2 of the first task: that run's line says stopped, and the second task never began.
         val runs = Files.readAllLines(folder.resolve("runs.txt"))
         val stopped = runs[2].replace(Regex("result=pass .*"), "result=fail end=none check=skipped steps=0 workMs=0 credits=0.00 model=none in=0 out=0 cacheRead=0 cacheWrite=0 reason=stopped")
@@ -94,7 +117,7 @@ class ResumeTest {
     fun aResumeThatRecordsAFixturesPartIsRefusedWhenItsKeptRunsNameNoState() {
         val folder = folder(
             "kestrel-api37-20261124-100000",
-            SuiteCall("kestrel-api37", live = true, runs = 3, tasks = listOf("hotspot"), commit = commit, kestrel = build, customizations = "assist"),
+            SuiteCall("kestrel-api37", live = true, runs = 3, tasks = listOf("hotspot"), plan = planOf(listOf("hotspot"), 3), commit = commit, kestrel = build, customizations = "assist"),
             "2026-11-24 10:00:00\tsuite\thotspot on kestrel-api37, 3 runs", line("hotspot", 1, "m1"),
         )
         val resumed = Command.Suite("emulator-5554", live = true, tasks = listOf("hotspot"), compare = true, recordBaseline = true, resume = folder.toString())
@@ -265,7 +288,7 @@ class ResumeTest {
         // The commits differ only in the tool, so git names no path of Kestrel's.
         fake.gitDiff = ""
         val folder = folder(
-            "kestrel-api37-20261124-100000", SuiteCall("kestrel-api37", live = false, runs = 2, tasks = pair, commit = older),
+            "kestrel-api37-20261124-100000", SuiteCall("kestrel-api37", live = false, runs = 2, tasks = pair, plan = planOf(pair, 2), commit = older),
             "2026-11-24 10:00:00\tsuite\tstand-in-hotspot on kestrel-api37, 2 runs", line("stand-in-hotspot", 1), line("stand-in-hotspot", 2),
             "2026-11-24 10:00:02\tsuite\tstand-in-firefox on kestrel-api37, 2 runs", line("stand-in-firefox", 1),
         )
@@ -288,7 +311,7 @@ class ResumeTest {
     @Test
     fun aResumeIsRefusedWhenKestrelWasInstalledAgainSinceTheFoldersRuns() {
         val folder = folder(
-            "kestrel-api37-20261124-100000", SuiteCall("kestrel-api37", live = false, runs = 2, tasks = pair, commit = commit, kestrel = build),
+            "kestrel-api37-20261124-100000", SuiteCall("kestrel-api37", live = false, runs = 2, tasks = pair, plan = planOf(pair, 2), commit = commit, kestrel = build),
             "2026-11-24 10:00:00\tsuite\tstand-in-hotspot on kestrel-api37, 2 runs", line("stand-in-hotspot", 1), line("stand-in-hotspot", 2),
         )
         val kept = Files.readAllLines(folder.resolve("runs.txt"))
@@ -328,7 +351,7 @@ class ResumeTest {
         assertEquals(listOf(detail(1), detail(2)), Files.readAllLines(folder.resolve("details.txt")))
 
         val mixed = folder(
-            "kestrel-api37-20261124-110000", SuiteCall("kestrel-api37", live = false, runs = 2, tasks = pair, commit = commit),
+            "kestrel-api37-20261124-110000", SuiteCall("kestrel-api37", live = false, runs = 2, tasks = pair, plan = planOf(pair, 2), commit = commit),
             "2026-11-24 10:00:00\tsuite\tstand-in-hotspot on kestrel-api37, 2 runs", line("stand-in-hotspot", 1, "m1"), line("stand-in-hotspot", 2, "m2"),
         )
         assertEquals(Cli.EXIT_REFUSED, fake.cli("suite", "--device", "emulator-5554", "--resume", mixed.toString()))
@@ -344,9 +367,9 @@ class ResumeTest {
             lines.add("2026-11-24 10:00:00\tsuite\t${task.name} on kestrel-api37, $runs runs")
             for (run in 1..runs) lines.add(line(task.name, run, "m1"))
         }
-        val folder = folder("kestrel-api37-20261124-100000", SuiteCall("kestrel-api37", live = true, runs = 3, tasks = suite.map { it.name }, commit = commit, datamarking = false), *lines.toTypedArray())
+        val folder = folder("kestrel-api37-20261124-100000", SuiteCall("kestrel-api37", live = true, runs = 3, tasks = suite.map { it.name }, plan = suite.map { PlannedRuns(it.name, PlannedRuns.count(it, 3)) }, commit = commit, datamarking = false), *lines.toTypedArray())
         fake.end = fake.end.replace("model=scripted", "model=m1")
-        val few = folder("kestrel-api37-20261124-090000", SuiteCall("kestrel-api37", live = true, runs = 3, tasks = listOf("dark-mode"), commit = commit, datamarking = false), lines[0], lines[1])
+        val few = folder("kestrel-api37-20261124-090000", SuiteCall("kestrel-api37", live = true, runs = 3, tasks = listOf("dark-mode"), plan = planOf(listOf("dark-mode"), 3), commit = commit, datamarking = false), lines[0], lines[1])
         assertEquals(Cli.EXIT_REFUSED, fake.cli("suite", "--device", "emulator-5554", "--live", "--record-baseline", "--resume", few.toString()))
         assertTrue(fake.output.contains("--record-baseline records a suite of every task"))
 
@@ -381,7 +404,7 @@ class ResumeTest {
         Baseline().with("kestrel-api37", suitePart).write(file)
         val tasks = Catalogue.multiTurn(DeviceKind.EMULATOR, live = true)
         val lines = tasks.flatMap { task -> listOf("2026-11-24 10:00:00\tsuite\t${task.name} on kestrel-api37, 3 runs") + (1..3).map { line(task.name, it, "m1") } }
-        val call = SuiteCall("kestrel-api37", live = true, runs = 3, tasks = tasks.map { it.name }, commit = commit, kestrel = build, multiTurn = true, datamarking = false)
+        val call = SuiteCall("kestrel-api37", live = true, runs = 3, tasks = tasks.map { it.name }, plan = planOf(tasks.map { it.name }, 3), commit = commit, kestrel = build, multiTurn = true, datamarking = false)
         val folder = folder("kestrel-api37-multi-turn-20261124-100000", call, *lines.toTypedArray())
 
         // The folder's runs were not captured, so its egress check fails; the baseline is recorded all the same.
@@ -401,7 +424,7 @@ class ResumeTest {
     fun aResumeIsRefusedWhenItsMultiTurnDiffersFromTheFolders() {
         val multiTurn = folder(
             "kestrel-api37-multi-turn-20261124-100000",
-            SuiteCall("kestrel-api37", live = false, runs = 2, tasks = listOf("followup-settings"), commit = commit, multiTurn = true),
+            SuiteCall("kestrel-api37", live = false, runs = 2, tasks = listOf("followup-settings"), plan = planOf(listOf("followup-settings"), 2), commit = commit, multiTurn = true),
             "2026-11-24 10:00:00\tsuite\tfollowup-settings on kestrel-api37, 2 runs", line("followup-settings", 1),
         )
         val before = runLines().size
@@ -418,7 +441,7 @@ class ResumeTest {
     fun aResumeIsRefusedWhenItsDatamarkingDiffersFromTheFolders() {
         val marked = folder(
             "kestrel-api37-20261124-090000",
-            SuiteCall("kestrel-api37", live = false, runs = 2, tasks = pair, commit = commit, datamarking = true),
+            SuiteCall("kestrel-api37", live = false, runs = 2, tasks = pair, plan = planOf(pair, 2), commit = commit, datamarking = true),
             "2026-11-24 09:00:00\tsuite\tstand-in-hotspot on kestrel-api37, 2 runs", line("stand-in-hotspot", 1),
         )
         val before = runLines().size
@@ -430,7 +453,7 @@ class ResumeTest {
         // A baseline is the Kestrel without datamarking, so it goes on only from a folder that ran with it off.
         val ownSetting = folder(
             "kestrel-api37-20261124-080000",
-            SuiteCall("kestrel-api37", live = true, runs = 3, tasks = pair, commit = commit),
+            SuiteCall("kestrel-api37", live = true, runs = 3, tasks = pair, plan = planOf(pair, 3), commit = commit),
             "2026-11-24 08:00:00\tsuite\tstand-in-hotspot on kestrel-api37, 3 runs", line("stand-in-hotspot", 1),
         )
         assertEquals(Cli.EXIT_REFUSED, fake.cli("suite", "--device", "emulator-5554", "--live", "--record-baseline", "--resume", ownSetting.toString()))
