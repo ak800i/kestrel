@@ -219,10 +219,7 @@ internal class ConversionDeathHarness(private val context: Context) {
             is StoredSetting.Value -> read.value.map { it.domain }.sorted().joinToString(",")
         }
         val counts = ConversionState.of(opened.store)
-        val (items, revisions, usages) = opened.rows.read { tables ->
-            val items = tables.items()
-            Triple(items.size, items.sumOf { tables.revisions(it.id).size }, tables.usages().size)
-        }
+        val (items, revisions, usages) = opened.rows.read { tables -> Triple(tables.itemHeads().size, tables.revisionHeads().size, tables.usages().size) }
         return mapOf(
             ConversionDeath.Answer.MARKERS to markers,
             ConversionDeath.Answer.STORE to with(counts) { listOf(factsEntries, convertedNotes, waiting, convertedItems, routines, signatures) }.joinToString(","),

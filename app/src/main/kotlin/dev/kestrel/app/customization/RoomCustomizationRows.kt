@@ -4,7 +4,9 @@ import dev.kestrel.customization.conversion.LegacyMemory
 import dev.kestrel.customization.store.CandidateRow
 import dev.kestrel.customization.store.CustomizationRows
 import dev.kestrel.customization.store.CustomizationTables
+import dev.kestrel.customization.store.ItemHead
 import dev.kestrel.customization.store.ItemRow
+import dev.kestrel.customization.store.RevisionHead
 import dev.kestrel.customization.store.RevisionRow
 import dev.kestrel.customization.store.UsageRow
 import dev.kestrel.privacy.crypto.KeyErasure
@@ -34,13 +36,17 @@ internal class RoomCustomizationRows(private val archive: CustomizationArchive) 
     private class Tables(private val plain: CustomizationArchive.Tables) : CustomizationTables {
         override fun items(): List<ItemRow> = plain.items().map(::item)
 
+        override fun items(state: String): List<ItemRow> = plain.items(state).map(::item)
+
+        override fun itemHeads(): List<ItemHead> = plain.itemHeads().map { ItemHead(it.id, it.kind, it.state, it.changedMillis) }
+
         override fun item(id: String): ItemRow? = plain.item(id)?.let(::item)
 
         override fun putItem(row: ItemRow) = plain.putItem(PlainItem(row.id, row.kind, row.state, row.changedMillis, row.payload))
 
         override fun deleteItem(id: String) = plain.deleteItem(id)
 
-        override fun revisions(item: String): List<RevisionRow> = plain.revisions(item).map(::revision)
+        override fun revisionHeads(): List<RevisionHead> = plain.revisionHeads().map { RevisionHead(it.id, it.itemId, it.createdMillis) }
 
         override fun revision(id: String): RevisionRow? = plain.revision(id)?.let(::revision)
 

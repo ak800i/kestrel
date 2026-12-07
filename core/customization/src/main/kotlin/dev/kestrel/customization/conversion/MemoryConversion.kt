@@ -27,6 +27,7 @@ import dev.kestrel.customization.store.Provenance
 import dev.kestrel.customization.store.RowCodec
 import dev.kestrel.customization.store.StoreWrite
 import dev.kestrel.customization.store.UsageIds
+import dev.kestrel.customization.store.UsageReadOnce
 import dev.kestrel.customization.store.UsageRow
 import kotlin.coroutines.cancellation.CancellationException
 
@@ -49,11 +50,14 @@ import kotlin.coroutines.cancellation.CancellationException
  *   items' skill folders and the routines before it. The signature counts are added into the store's usage row.
  */
 class MemoryConversion(
-    private val rows: CustomizationRows,
+    rows: CustomizationRows,
     private val clock: () -> Long,
     private val newId: () -> String = Ids::random,
     private val gate: WriteGate = WriteGate(),
 ) {
+    // Each transaction reads the usage rows at most once (plan cln-99).
+    private val rows: CustomizationRows = UsageReadOnce.of(rows)
+
     /**
      * Converts the facts, the route notes and the routines (plan 8F), each when it is not converted yet and its old state
      * can be read, and answers each domain's outcome: a domain whose transaction fails is [DomainOutcome.Failed] and changed

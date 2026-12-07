@@ -61,7 +61,10 @@ class KestrelDatabaseTest {
 
         store.putItem(CustomizationItemRow("i1", "instructions", "active", 5, byteArrayOf(5)))
 
-        assertEquals(listOf("r1"), store.revisions("i1").map { it.id })
+        assertEquals(listOf("r1" to "i1"), store.revisionHeads().map { it.id to it.itemId })
+        assertEquals(listOf("i1" to "active"), store.itemHeads().map { it.id to it.state })
+        assertEquals(listOf("i1"), store.items("active").map { it.id })
+        assertEquals(emptyList<String>(), store.items("deleted").map { it.id })
         assertEquals(setOf("c1", "c2"), store.candidates().map { it.id }.toSet())
         assertEquals(5L, store.item("i1")!!.changedMillis)
         assertThrows(SQLiteConstraintException::class.java) { store.insertRevision(CustomizationRevisionRow("r2", "missing", 2, byteArrayOf(2))) }

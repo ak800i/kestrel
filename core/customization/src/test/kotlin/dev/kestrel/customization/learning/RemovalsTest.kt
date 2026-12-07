@@ -43,7 +43,8 @@ import org.junit.Test
 class RemovalsTest {
     private var now = 100 * DAY
     private var ids = 0
-    private val store = CustomizationStore(CustomizationContext.Owner, MemoryRows(), { now }, { "id${++ids}" })
+    private val rows = MemoryRows()
+    private val store = CustomizationStore(CustomizationContext.Owner, rows, { now }, { "id${++ids}" })
     private val ledger = UseLedger(store, LearningScope.FULL)
     private val operations = LearningOperations(store)
 
@@ -239,6 +240,22 @@ class RemovalsTest {
         assertEquals(listOf("skills/photos/SKILL.md", "skills/photos/routine.json"), store.view().items.map { it.path })
         assertEquals(emptyList<RemovalRecord>(), records())
         assertEquals(emptyList<DueFolder>(), operations.dueFolders())
+    }
+
+    // Plan cln-99 (review of 8H's Task 12): the removal of a due folder reads the usage rows once in its transaction, for
+    // the check of the mark's rule and for the members' rows that go with them, because each read decrypts every row.
+    @Test
+    fun removeDueReadsTheUsageRowsOnce() = runTest {
+        dueFolder("photos")
+        ageAll()
+        expire()
+        val marked = operations.dueFolders().single()
+        rows.reads.reset()
+
+        assertTrue(operations.removeDue(marked, emptyMap()))
+
+        assertEquals(1, rows.reads.usageLists)
+        assertEquals(emptyList<String>(), store.view().items.map { it.path })
     }
 
     private fun skill(name: String) = "---\nname: $name\ndescription: The $name skill.\n---\nSteps.\n"

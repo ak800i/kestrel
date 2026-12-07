@@ -63,7 +63,7 @@ class RoomCustomizationRowsTest {
         assertEquals(setOf(own.revision, approved.revision), store.pin().revisions.toSet())
 
         val dao = database.customizationDao()
-        val payloads = dao.items().map { it.payload } + dao.items().flatMap { item -> dao.revisions(item.id).map { it.payload } }
+        val payloads = dao.items().map { it.payload } + dao.revisions().map { it.payload }
         assertEquals(4, payloads.size)
         assertFalse(payloads.any { it.holds(MARK) || it.holds("travel.instructions") })
     }

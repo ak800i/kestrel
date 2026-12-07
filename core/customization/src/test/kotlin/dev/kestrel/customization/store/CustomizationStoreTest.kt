@@ -415,6 +415,20 @@ class CustomizationStoreTest {
         assertEquals(1, view.unreadable)
     }
 
+    // Plan cln-99: the view never lists a deleted item, so a deleted row that fails its check is not counted either.
+    @Test
+    fun anUnreadableDeletedRowIsNotCounted() = runTest {
+        val done = store.save(OwnEdit(null, TRAVEL, "---\ndescription: a\n---\nA\n", base = null)) as ChangeResult.Done
+        store.save(OwnEdit(null, OTHER, "---\ndescription: b\n---\nB\n", base = null))
+        assertTrue(store.delete(done.item, done.revision))
+        rows.damage(done.item)
+
+        val view = store.view()
+
+        assertEquals(listOf(OTHER), view.items.map { it.path })
+        assertEquals(0, view.unreadable)
+    }
+
     // Spec 22.5.1 and 22.5.3: the always-on file first, then by path; files that are not used are left out.
     @Test
     fun theGuidanceGivesThePinnedUsedFilesInTheStoresOrder() = runTest {
@@ -749,6 +763,86 @@ class CustomizationStoreTest {
 
         assertEquals(1, counting.reads)
         assertEquals(setOf("usage-${kept.item}"), rows.read(UseRows::items).keys)
+    }
+
+    // Plan cln-99 (on kestrel-api37, 378 deleted items made each command's end decrypt every item and every revision, about
+    // 5 s): a command's end decides from the plain columns which deleted items go and which revisions an item no longer
+    // holds, reads the revisions' table once, decrypts only the active items and no revision, and lets go of the same
+    // rows as before: the deleted items that no open pin names with their revisions, and each active item's revisions
+    // that are neither approved, previous nor pinned.
+    @Test
+    fun aCommandsEndDecryptsOnlyTheActiveItemsAndReadsEachTableOnce() = runTest {
+        val first = store.save(OwnEdit(null, TRAVEL, "---\ndescription: a\n---\nA\n", base = null)) as ChangeResult.Done
+        val second = store.save(OwnEdit(first.item, TRAVEL, "---\ndescription: a\n---\nB\n", base = first.revision)) as ChangeResult.Done
+        val held = store.save(OwnEdit(null, OTHER, "---\ndescription: o\n---\nO\n", base = null)) as ChangeResult.Done
+        val open = store.pin()
+        val third = store.save(OwnEdit(first.item, TRAVEL, "---\ndescription: a\n---\nC\n", base = second.revision)) as ChangeResult.Done
+        val gone = (1..5).map { store.save(OwnEdit(null, "instructions/gone$it.instructions.md", "---\ndescription: g\n---\nG\n", base = null)) as ChangeResult.Done }
+        val pin = store.pin()
+        (gone + held).forEach { assertTrue(store.delete(it.item, it.revision)) }
+        rows.reads.reset()
+
+        // TRAVEL's first revision, and each of the five deleted items with its one revision.
+        assertEquals(1 + 5 * 2, store.commandEnded(pin))
+
+        assertEquals(1, rows.reads.itemPayloads)
+        assertEquals(0, rows.reads.revisionPayloads)
+        assertEquals(1, rows.reads.revisionLists)
+        assertEquals(1, rows.reads.usageLists)
+        val heads = rows.read { tables -> tables.itemHeads().map { it.id }.toSet() to tables.revisionHeads().map { it.id }.toSet() }
+        assertEquals(setOf(first.item, held.item) to setOf(second.revision, third.revision, held.revision), heads)
+        assertEquals(1 + 1, store.commandEnded(open))
+        assertEquals(setOf(first.item) to setOf(second.revision, third.revision), rows.read { tables -> tables.itemHeads().map { it.id }.toSet() to tables.revisionHeads().map { it.id }.toSet() })
+    }
+
+    // Plan cln-99: a command's end lets go of a deleted item whose payload fails its check like any other deleted item,
+    // with its revisions and its usage rows, because it decides from the plain columns; before, it could not decode the
+    // item, which then stayed for good.
+    @Test
+    fun aCommandsEndLetsGoOfADeletedItemWhosePayloadFailsItsCheck() = runTest {
+        val first = store.save(OwnEdit(null, TRAVEL, "---\ndescription: a\n---\nA\n", base = null)) as ChangeResult.Done
+        val second = store.save(OwnEdit(first.item, TRAVEL, "---\ndescription: a\n---\nB\n", base = first.revision)) as ChangeResult.Done
+        val kept = store.save(OwnEdit(null, OTHER, "---\ndescription: o\n---\nO\n", base = null)) as ChangeResult.Done
+        val pin = store.pin()
+        assertTrue(store.delete(first.item, second.revision))
+        rows.write { tables -> listOf(first, kept).forEach { UseRows.putItem(tables, "usage-${it.item}", ItemUsage(it.item, Provenance.OWNER, uses = 1)) } }
+        rows.damage(first.item)
+
+        assertEquals(1 + 2, store.commandEnded(pin))
+
+        val heads = rows.read { tables -> tables.itemHeads().map { it.id }.toSet() to tables.revisionHeads().map { it.id }.toSet() }
+        assertEquals(setOf(kept.item) to setOf(kept.revision), heads)
+        assertEquals(setOf("usage-${kept.item}"), rows.read(UseRows::items).keys)
+    }
+
+    // Plan cln-99: a command's pin decrypts only the active items, whatever number of deleted items the store holds.
+    @Test
+    fun aCommandsPinDecryptsOnlyTheActiveItems() = runTest {
+        val kept = listOf(TRAVEL, OTHER).map { store.save(OwnEdit(null, it, "---\ndescription: a\n---\nA\n", base = null)) as ChangeResult.Done }
+        (1..5).map { store.save(OwnEdit(null, "instructions/gone$it.instructions.md", "---\ndescription: g\n---\nG\n", base = null)) as ChangeResult.Done }
+            .forEach { assertTrue(store.delete(it.item, it.revision)) }
+        rows.reads.reset()
+
+        val pin = store.pin()
+
+        assertEquals(kept.map { it.revision }.sorted(), pin.revisions)
+        assertEquals(2, rows.reads.itemPayloads)
+        assertEquals(0, rows.reads.revisionPayloads)
+    }
+
+    // Plan cln-99 (review of 8H's Task 12): an approval's commit follows its units' usage rows and makes the item's own row
+    // the owner's, and reads the usage rows once for both; "Approve all" is one such transaction per candidate.
+    @Test
+    fun anApprovalReadsTheUsageRowsOnceAndApproveAllOncePerCandidate() = runTest {
+        val staged = stage(file(TRAVEL, "---\ndescription: a\n---\n- A\n"), file(OTHER, "---\ndescription: b\n---\n- B\n"), file(THIRD, "---\ndescription: c\n---\n- C\n"))
+        val (first, others) = store.view().pending.map { store.review(it.id)!!.ref }.let { it.first() to it.drop(1) }
+        rows.reads.reset()
+
+        assertTrue(store.approve(first) is ChangeResult.Done)
+        assertEquals(1, rows.reads.usageLists)
+        rows.reads.reset()
+        assertTrue(store.approveAll(staged.importId, others).all { it is ChangeResult.Done })
+        assertEquals(others.size, rows.reads.usageLists)
     }
 
     // The store's rows, counting a write's reads of every usage row.

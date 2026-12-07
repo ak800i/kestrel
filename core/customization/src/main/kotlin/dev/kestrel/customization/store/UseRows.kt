@@ -96,9 +96,9 @@ object UseRows {
     }
 
     /**
-     * The usage rows of one transaction's [tables], read once, because each read of every row decrypts each of them (plan
-     * 8H, review I1 of Task 3): each line's row by its item and line fingerprint, each item's row by its item. Its puts
-     * write through to [tables] and keep the snapshot equal to them; only one writer of the usage rows uses it in a
+     * The usage rows of one transaction's [tables], decoded once (plan 8H, review I1 of Task 3; the store's transaction reads
+     * them from the database once, [UsageReadOnce]): each line's row by its item and line fingerprint, each item's row by its
+     * item. Its puts write through to [tables] and keep the snapshot equal to them; only one writer of the usage rows uses it in a
      * transaction.
      */
     class Snapshot internal constructor(
