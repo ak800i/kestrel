@@ -35,18 +35,26 @@ internal class FakeLogDao : LogDao {
             .sortedWith(compareByDescending<LogEntryRow> { it.timestampMillis }.thenByDescending { it.id })
             .take(limit)
 
-    // The largest number of rows that one export query asked for.
-    var largestExportRead = 0
+    // The largest number of rows that one paged query asked for, and that one returned.
+    var largestPageAsked = 0
+    var largestPageReturned = 0
+
+    // Every row that the paged queries returned, by its ID, so that a test sees which rows a paged read touched.
+    val pagedRowIds = mutableListOf<Long>()
 
     // How many export reads work before the next one fails, as a damaged database's would.
-    var exportReadsBeforeFailure = Int.MAX_VALUE
+    var pagedReadsBeforeFailure = Int.MAX_VALUE
 
     override suspend fun oldestAfter(log: String, afterMillis: Long, afterId: Long, limit: Int): List<LogEntryRow> {
-        if (exportReadsBeforeFailure-- <= 0) throw IllegalStateException("the disk is full")
-        largestExportRead = maxOf(largestExportRead, limit)
+        if (pagedReadsBeforeFailure-- <= 0) throw IllegalStateException("the disk is full")
+        largestPageAsked = maxOf(largestPageAsked, limit)
         return rows.filter { it.log == log && (it.timestampMillis > afterMillis || (it.timestampMillis == afterMillis && it.id > afterId)) }
             .sortedWith(compareBy<LogEntryRow> { it.timestampMillis }.thenBy { it.id })
             .take(limit)
+            .also { page ->
+                largestPageReturned = maxOf(largestPageReturned, page.size)
+                pagedRowIds += page.map { it.id }
+            }
     }
 
     override suspend fun deleteOutside(oldestMillis: Long, newestMillis: Long): Int {

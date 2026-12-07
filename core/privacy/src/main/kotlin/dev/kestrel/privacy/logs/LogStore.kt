@@ -143,6 +143,17 @@ class LogStore(
         withContext(dispatcher) { read(NETWORK, NetworkEvent.serializer(), limit) }
 
     /**
+     * Reads the activity log from [fromMillis] on (every entry with [Long.MIN_VALUE]), oldest first, and gives it to [page]
+     * one page of [PAGE] entries at a time, so that a reader that keeps only what it needs never holds the whole log, which
+     * can be tens of megabytes (design D32 item 47 of sub-project 5). The debug hook of the "Ask Kestrel?" offer's counts
+     * reads it so (plan 8I, Task 6). An entry that can never be read is left out and deleted, and the log says how many were.
+     */
+    suspend fun activityFrom(fromMillis: Long, page: suspend (List<LogEntry<ActivityEvent>>) -> Unit): Unit = withContext(dispatcher) {
+        purgeExpired()
+        noteUnreadable(ACTIVITY, pages(ACTIVITY, ActivityEvent.serializer(), fromMillis, page))
+    }
+
+    /**
      * Deletes the entries of both logs that are older than 7 days. It also deletes entries dated more than a
      * day ahead, which were written while the clock was wrong and would otherwise outlive the 7 days.
      */
@@ -181,7 +192,7 @@ class LogStore(
     /**
      * Writes both logs to [output] as a [LogExport] in JSON, with every entry, not only the newest. The logs leave the
      * phone only this way, when the owner exports them to a file of their choice (design spec, section 13.5). It reads and
-     * writes [EXPORT_PAGE] entries at a time, so that a log of tens of megabytes never has to fit into memory (design D32
+     * writes [PAGE] entries at a time, so that a log of tens of megabytes never has to fit into memory (design D32
      * item 47 of sub-project 5). An entry that can never be read is left out and deleted, as when the log is read. It
      * flushes [output] and leaves it open. When the export fails, it truncates a file's stream ([FileOutputStream], which
      * a document provider's file gives) to nothing before it throws, so that no cut-off JSON stays in the file; any other
@@ -218,26 +229,41 @@ class LogStore(
     }
 
     /** Writes the entries of [log], oldest first and separated by commas, page by page; returns how many were unreadable. */
-    private suspend fun <T> exportLog(writer: Writer, log: String, serializer: KSerializer<T>): Int {
+    private suspend fun <T : Any> exportLog(writer: Writer, log: String, serializer: KSerializer<T>): Int {
         val entry = LogExport.Entry.serializer(serializer)
-        var afterMillis = Long.MIN_VALUE
-        var afterId = Long.MIN_VALUE
         var first = true
+        return pages(log, serializer, fromMillis = Long.MIN_VALUE) { page ->
+            for (read in page) {
+                if (!first) writer.write(",")
+                first = false
+                writer.write(json.encodeToString(entry, LogExport.Entry(isoTime(read.timestampMillis), read.event)))
+            }
+        }
+    }
+
+    /**
+     * The one paged read of the logs, which [export] and [activityFrom] share: the entries of [log] from [fromMillis] on,
+     * oldest first, [PAGE] at a time, each page's readable entries given to [page] before the next page is read, so that no
+     * more than one page is ever held (design D32 item 47 of sub-project 5). The query starts at [fromMillis], and its cursor
+     * is the last row's time and ID, because several entries can have the same time. An entry that can never be read is
+     * left out and deleted, as [read] does; returns how many were, for [noteUnreadable].
+     */
+    private suspend fun <T : Any> pages(log: String, serializer: KSerializer<T>, fromMillis: Long, page: suspend (List<LogEntry<T>>) -> Unit): Int {
+        var afterMillis = fromMillis
+        var afterId = Long.MIN_VALUE
         var unreadable = 0
         while (true) {
-            val rows = dao.oldestAfter(log, afterMillis, afterId, EXPORT_PAGE)
-            for (row in rows) {
+            val rows = dao.oldestAfter(log, afterMillis, afterId, PAGE)
+            val entries = rows.mapNotNull { row ->
                 val event = decodeOrNull(log, serializer, row)
                 if (event == null) {
                     dao.delete(row.id)
                     unreadable++
-                    continue
                 }
-                if (!first) writer.write(",")
-                first = false
-                writer.write(json.encodeToString(entry, LogExport.Entry(isoTime(row.timestampMillis), event)))
+                event?.let { LogEntry(row.id, row.timestampMillis, it) }
             }
-            if (rows.size < EXPORT_PAGE) return unreadable
+            if (entries.isNotEmpty()) page(entries)
+            if (rows.size < PAGE) return unreadable
             afterMillis = rows.last().timestampMillis
             afterId = rows.last().id
         }
@@ -317,8 +343,8 @@ class LogStore(
         const val PURGE_CHECK_MILLIS = 60L * 60 * 1000
         const val DEFAULT_LIMIT = 500
 
-        /** How many entries the export reads and writes at a time (design D32 item 47 of sub-project 5). */
-        const val EXPORT_PAGE = 100
+        /** How many entries each paged read of the logs, the export's too, reads at a time (design D32 item 47 of sub-project 5). */
+        const val PAGE = 100
         private const val ACTIVITY = "activity"
         private const val NETWORK = "network"
 

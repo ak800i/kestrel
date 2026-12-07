@@ -27,11 +27,10 @@ internal data class WeekCounts(val week: String, val counts: Map<OfferNote, Int>
 internal object OfferWeeks {
     private val BY_TEXT = OfferNote.entries.associateBy { it.text }
 
-    /** The offer's notes of [entries] with their times, from [since] on (all when null); every other entry is left out. */
-    fun notes(entries: List<LogEntry<ActivityEvent>>, since: Instant?): List<Pair<Instant, OfferNote>> =
+    /** The offer's notes of one page of the activity log, with their times; every other entry is left out. */
+    fun notes(entries: List<LogEntry<ActivityEvent>>): List<Pair<Instant, OfferNote>> =
         entries.mapNotNull { entry ->
-            val note = BY_TEXT[entry.event.text]?.takeIf { entry.event.kind == ActivityKind.NOTE } ?: return@mapNotNull null
-            Instant.ofEpochMilli(entry.timestampMillis).takeIf { since == null || !it.isBefore(since) }?.let { it to note }
+            BY_TEXT[entry.event.text]?.takeIf { entry.event.kind == ActivityKind.NOTE }?.let { Instant.ofEpochMilli(entry.timestampMillis) to it }
         }
 
     /** [notes] counted per ISO week of [zone], the weeks in their order. */
@@ -59,11 +58,13 @@ internal object OfferWeeks {
 
 /**
  * The hook `OFFER_COUNTS [--es since <ISO-8601 instant>]` (plan 8I, Task 6): the offer's notes in the activity log, all of
- * them or from `since` on, counted by [OfferWeeks] in the device's zone. Only counts leave the phone, never a note's time
- * or another entry: the activity log is the owner's.
+ * them or from `since` on, counted by [OfferWeeks] in the device's zone. [activityFrom] reads the log from an instant on, a
+ * page at a time ([dev.kestrel.privacy.logs.LogStore.activityFrom]), and each page is folded into the notes' times and
+ * kinds as it arrives, so that the hook never holds more than one page of the log, which can be tens of megabytes. Only
+ * counts leave the phone, never a note's time or another entry: the activity log is the owner's.
  */
 internal class OfferHooks(
-    private val activity: suspend () -> List<LogEntry<ActivityEvent>>,
+    private val activityFrom: suspend (fromMillis: Long, page: suspend (List<LogEntry<ActivityEvent>>) -> Unit) -> Unit,
     private val zone: () -> ZoneId,
 ) {
     suspend fun run(command: String, extras: Bundle): String = when (command) {
@@ -73,8 +74,10 @@ internal class OfferHooks(
 
     /** The answer for the notes from [since], an ISO-8601 instant, on, or for all of them when it is null. */
     suspend fun answer(since: String?): String {
-        val from = since?.let(::instant)
-        return OfferWeeks.answer(OfferWeeks.count(OfferWeeks.notes(activity(), from), zone()))
+        val fromMillis = since?.let(::instant)?.toEpochMilli() ?: Long.MIN_VALUE
+        val notes = mutableListOf<Pair<Instant, OfferNote>>()
+        activityFrom(fromMillis) { page -> notes += OfferWeeks.notes(page) }
+        return OfferWeeks.answer(OfferWeeks.count(notes, zone()))
     }
 
     private fun instant(text: String): Instant = try {
@@ -87,8 +90,6 @@ internal class OfferHooks(
         val COMMANDS = setOf("OFFER_COUNTS")
         private const val EXTRA_SINCE = "since"
 
-        // Every entry that the log keeps (its 7 days), not only the newest page that a reader of the log shows: the agent's
-        // prompts and replies alone could push an offer's notes out of that page.
-        fun of(graph: AppGraph): OfferHooks = OfferHooks({ graph.logs.activity(limit = Int.MAX_VALUE) }, ZoneId::systemDefault)
+        fun of(graph: AppGraph): OfferHooks = OfferHooks(graph.logs::activityFrom, ZoneId::systemDefault)
     }
 }

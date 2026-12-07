@@ -71,7 +71,7 @@ class LogExportFileTest {
             }
         }
         val failingLogs = LogStore(failing, AesGcmFieldCipher { key }, System::currentTimeMillis)
-        repeat(LogStore.EXPORT_PAGE + 1) { failingLogs.append(ActivityEvent(ActivityKind.NOTE, "the test's entry $it " + "x".repeat(200))) }
+        repeat(LogStore.PAGE + 1) { failingLogs.append(ActivityEvent(ActivityKind.NOTE, "the test's entry $it " + "x".repeat(200))) }
 
         val failure = runCatching { writeLogExport(resolver, uri, failingLogs) }.exceptionOrNull()
 

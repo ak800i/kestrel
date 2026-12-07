@@ -174,15 +174,15 @@ class LogStoreTest {
     fun exportReadsTheLogsAPageAtATimeAndKeepsTheirOrder() = runTest {
         // Two pages and one entry more, and pairs of entries at the same time, as several entries of one step are; each
         // page ends with the first entry of a pair, so that the export's cursor must tell them apart by their IDs.
-        repeat(LogStore.EXPORT_PAGE * 2 + 1) {
+        repeat(LogStore.PAGE * 2 + 1) {
             store.append(ActivityEvent(ActivityKind.NOTE, "note $it"))
             if (it % 2 == 0) now += 1
         }
 
         val export = exported()
 
-        assertEquals((0..LogStore.EXPORT_PAGE * 2).map { "note $it" }, export.activity.map { it.event.text })
-        assertEquals(LogStore.EXPORT_PAGE, dao.largestExportRead)
+        assertEquals((0..LogStore.PAGE * 2).map { "note $it" }, export.activity.map { it.event.text })
+        assertEquals(LogStore.PAGE, dao.largestPageAsked)
     }
 
     @Test
@@ -191,6 +191,50 @@ class LogStoreTest {
         dao.rows += LogEntryRow(id = 100L, log = "activity", timestampMillis = now, payload = byteArrayOf(1, 2, 3))
 
         assertEquals(listOf("good"), exported().activity.map { it.event.text })
+        assertTrue(dao.rows.none { it.id == 100L })
+        assertEquals(listOf("Deleted 1 unreadable activity log entries", "good"), store.activity().map { it.event.text })
+    }
+
+    // Plan 8I, Task 6 (review I1): the offer's counts read the activity log from an instant on, a page at a time, so that
+    // the query starts at that instant and no read holds more than one page of the log.
+    @Test
+    fun theActivityLogIsReadFromAnInstantOnOnePageAtATime() = runTest {
+        repeat(3) {
+            store.append(ActivityEvent(ActivityKind.NOTE, "before $it"))
+            now += 1
+        }
+        val earlier = dao.rows.map { it.id }.toSet()
+        val since = now
+        // Pairs of entries at the same time, so that the pages' cursor must tell them apart by their IDs.
+        repeat(LogStore.PAGE * 2 + 1) {
+            store.append(ActivityEvent(ActivityKind.NOTE, "note $it"))
+            if (it % 2 == 0) now += 1
+        }
+        val pages = mutableListOf<Int>()
+        val texts = mutableListOf<String>()
+
+        store.activityFrom(since) { page ->
+            pages += page.size
+            texts += page.map { it.event.text }
+        }
+
+        assertEquals((0..LogStore.PAGE * 2).map { "note $it" }, texts)
+        assertEquals(listOf(LogStore.PAGE, LogStore.PAGE, 1), pages)
+        assertEquals(LogStore.PAGE, dao.largestPageReturned)
+        assertTrue(dao.pagedRowIds.isNotEmpty())
+        assertTrue(dao.pagedRowIds.none { it in earlier })
+    }
+
+    @Test
+    fun thePagedReadOfTheActivityLogLeavesOutAndDeletesAnUnreadableEntryAndSaysSo() = runTest {
+        store.append(ActivityEvent(ActivityKind.NOTE, "good"))
+        dao.rows += LogEntryRow(id = 100L, log = "activity", timestampMillis = now, payload = byteArrayOf(1, 2, 3))
+        val texts = mutableListOf<String>()
+
+        store.activityFrom(Long.MIN_VALUE) { page -> texts += page.map { it.event.text } }
+
+        assertEquals(listOf("good"), texts)
+        assertTrue(dao.rows.none { it.id == 100L })
         assertEquals(listOf("Deleted 1 unreadable activity log entries", "good"), store.activity().map { it.event.text })
     }
 
@@ -206,8 +250,8 @@ class LogStoreTest {
     @Test
     fun aFailedExportLeavesTheFileEmptyRatherThanCutOff() = runTest {
         // Entries long enough that the first page reaches the file before the second page's read fails.
-        repeat(LogStore.EXPORT_PAGE + 1) { store.append(ActivityEvent(ActivityKind.NOTE, "note $it " + "x".repeat(200))) }
-        dao.exportReadsBeforeFailure = 1
+        repeat(LogStore.PAGE + 1) { store.append(ActivityEvent(ActivityKind.NOTE, "note $it " + "x".repeat(200))) }
+        dao.pagedReadsBeforeFailure = 1
         val file = folder.newFile("export.json")
 
         val failure = runCatching { FileOutputStream(file).use { store.export(it) } }.exceptionOrNull()

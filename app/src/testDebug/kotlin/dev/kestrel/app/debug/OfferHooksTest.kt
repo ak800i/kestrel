@@ -47,13 +47,15 @@ class OfferHooksTest {
             entry(day, ActivityKind.NOTE, "Ask Kestrel offer: shown twice") +
             entry(day, ActivityKind.ACTION, OfferNote.ACCEPTED.text)
 
-        val weeks = OfferWeeks.count(OfferWeeks.notes(entries, since = null), zone)
+        val weeks = OfferWeeks.count(OfferWeeks.notes(entries), zone)
 
         assertEquals(listOf(WeekCounts("2026-W50", counts(shown = 2, accepted = 1, dismissed = 3, ended = 1, timedOut = 1))), weeks)
         assertEquals("weeks=2026-W50:2/1/3/1/1 total=2/1/3/1/1", OfferWeeks.answer(weeks))
         assertEquals("weeks=none total=0/0/0/0/0", OfferWeeks.answer(OfferWeeks.count(emptyList(), zone)))
     }
 
+    // The log's paged read starts at since (LogStoreTest shows that its query does), here two entries a page, so that the
+    // counts are folded over the pages.
     @Test
     fun theHooksAnswerWithSinceCountsOnlyTheNotesFromThatInstantOnByWeekWordsAndCounts() = runBlocking {
         val since = at("2026-12-07T10:00")
@@ -65,11 +67,19 @@ class OfferHooksTest {
             entry("2026-12-14T08:00", ActivityKind.NOTE, OfferNote.ACCEPTED.text),
             entry("2026-12-14T08:01", ActivityKind.NOTE, "Kestrel heard the owner's words"),
         )
-        val hooks = OfferHooks({ entries }, { zone })
+        val reads = mutableListOf<Long>()
+        val hooks = OfferHooks(
+            { fromMillis, page ->
+                reads += fromMillis
+                entries.filter { it.timestampMillis >= fromMillis }.chunked(2).forEach { page(it) }
+            },
+            { zone },
+        )
 
         val answer = hooks.answer(since.toString())
         val all = hooks.answer(since = null)
 
+        assertEquals(listOf(since.toEpochMilli(), Long.MIN_VALUE), reads)
         assertEquals("weeks=2026-W50:1/0/0/0/1,2026-W51:1/1/0/0/0 total=2/1/0/0/1", answer)
         assertEquals("weeks=2026-W50:2/0/0/0/1,2026-W51:1/1/0/0/0 total=3/1/0/0/1", all)
         val counts = "\\d+/\\d+/\\d+/\\d+/\\d+"
@@ -77,7 +87,7 @@ class OfferHooksTest {
         assertTrue(form.matches(answer))
         assertTrue(form.matches(all))
         assertThrows(TestHooks.HookError::class.java) { runBlocking { hooks.answer("yesterday") } }
-        Unit
+        assertEquals(2, reads.size)
     }
 
     private fun entry(local: String, kind: ActivityKind, text: String) = LogEntry(0, at(local).toEpochMilli(), ActivityEvent(kind, text))

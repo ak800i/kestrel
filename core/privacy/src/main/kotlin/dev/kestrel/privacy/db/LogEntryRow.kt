@@ -34,7 +34,7 @@ interface LogDao {
     @Query("SELECT * FROM log_entries WHERE log = :log ORDER BY timestamp_millis DESC, id DESC LIMIT :limit")
     suspend fun newest(log: String, limit: Int): List<LogEntryRow>
 
-    /** Up to [limit] entries of [log] that come after the entry at ([afterMillis], [afterId]), oldest first, for the export. */
+    /** Up to [limit] entries of [log] that come after the entry at ([afterMillis], [afterId]), oldest first, for the paged reads of the logs. */
     @Query(
         "SELECT * FROM log_entries WHERE log = :log AND (timestamp_millis > :afterMillis OR " +
             "(timestamp_millis = :afterMillis AND id > :afterId)) ORDER BY timestamp_millis ASC, id ASC LIMIT :limit",
