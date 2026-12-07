@@ -40,6 +40,14 @@ function Get-HookNeeds([string]$Command, [string]$On, [bool]$Live) {
     if ($owner) { 'owner' } else { 'clean' }
 }
 
+# Whether a hook is one of the clean guard's own reads, which change nothing: provider-standin without -On, through which
+# the guard reads Kestrel's profiles (Get-KestrelProfiles in scripts\lib\DeviceGuard.ps1), and customization-eval -Do
+# owner-check, through which it reads the owner's folder (Read-OwnerFolderAnswer). scripts\hook.ps1 checks a clean AVD
+# before every other hook (Assert-CleanAvd); a check before these would call itself.
+function Test-CleanGuardRead([string]$Command, [string]$On, [string]$Do) {
+    ($Command -eq 'provider-standin' -and -not $On) -or ($Command -eq 'customization-eval' -and $Do -eq 'owner-check')
+}
+
 # Stops with an error whose FullyQualifiedErrorId names the hook call's outcome, so that a caller can tell them apart:
 # KestrelHookSilent, KestrelHookCallerRefused or KestrelHookLost.
 function Stop-HookCall([string]$ErrorId, [string]$Message) {

@@ -104,4 +104,16 @@ Describe 'What each hook needs of a test AVD' {
     ) {
         Get-HookNeeds -Command $Command -On $On -Live $false | Should -BeExactly 'clean'
     }
+
+    It 'counts only the clean guard''s own reads as reads that skip the clean check' {
+        Test-CleanGuardRead -Command provider-standin | Should -BeTrue
+        Test-CleanGuardRead -Command customization-eval -Do owner-check | Should -BeTrue
+
+        Test-CleanGuardRead -Command provider-standin -On true | Should -BeFalse
+        Test-CleanGuardRead -Command provider-standin -On false | Should -BeFalse
+        foreach ($do in 'import', 'owner-store-state', 'owner-store-restore') { Test-CleanGuardRead -Command customization-eval -Do $do | Should -BeFalse }
+        Test-CleanGuardRead -Command tap | Should -BeFalse
+        Test-CleanGuardRead -Command agent-task | Should -BeFalse
+        Test-CleanGuardRead -Command goal-control -Do owner-check | Should -BeFalse
+    }
 }

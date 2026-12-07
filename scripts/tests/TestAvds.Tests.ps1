@@ -73,11 +73,8 @@ Describe 'The scripts'' needs' {
         foreach ($file in Get-ChildItem "$PSScriptRoot\..\*.ps1") { @{ Name = $file.Name; Path = $file.FullName } }
     ) {
         # The scripts that accept a clean AVD without checking it themselves, each with the reason.
+        # hook.ps1 is none of them: it checks before every hook but the clean guard's own reads (Test-CleanGuardRead).
         $exempt = @{
-            # It is the guards' own reader: Assert-CleanAvd reads Kestrel's profiles through its provider-standin, so a
-            # check there would call itself. The hooks that need the owner's AVD are refused on a clean one (Get-HookNeeds),
-            # and the scripts that call the others check the AVD around their runs.
-            'hook.ps1' = 'the reader of the clean guard'
             # :tools:eval checks a clean AVD before and after each command itself (CleanAvdGuard in tools\eval).
             'eval.ps1' = 'checked by :tools:eval'
         }
