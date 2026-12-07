@@ -456,15 +456,17 @@ function Find-EmulatorSerial([string]$AvdName) {
     return $null
 }
 
-# What holds the serial emulator-$Port now: the AVD that its console names, 'an emulator that does not answer', or $null
-# when adb does not list that serial.
+# What holds the serial emulator-$Port now: the AVD that its console names, 'an emulator that does not answer' when its
+# console does not answer within 30 s, as a frozen emulator's does not, or $null when adb does not list that serial.
+# Throws when 'adb devices' does not answer within 30 s.
 function Find-EmulatorOnPort([int]$Port) {
     $adb = Get-Adb
     $serial = "emulator-$Port"
-    # Windows PowerShell 5.1 would stop at adb's first error line.
-    $ErrorActionPreference = 'Continue'
-    if (-not (@(& $adb devices | Select-Object -Skip 1) -match "^$serial\s")) { return $null }
-    $name = ConvertFrom-AvdNameAnswer @(& $adb -s $serial emu avd name 2>$null)
+    $devices = Invoke-TimedProcess -FilePath $adb -ArgumentList 'devices' -TimeoutSeconds 30
+    if (-not $devices.Completed) { throw "'adb devices' did not answer within 30 s." }
+    if (-not (@("$($devices.Output)" -split '\r?\n' | Select-Object -Skip 1) -match "^$serial\s")) { return $null }
+    $console = Invoke-TimedProcess -FilePath $adb -ArgumentList '-s', $serial, 'emu', 'avd', 'name' -TimeoutSeconds 30
+    $name = if ($console.Completed) { ConvertFrom-AvdNameAnswer $console.Output }
     if ($name) { $name } else { 'an emulator that does not answer' }
 }
 

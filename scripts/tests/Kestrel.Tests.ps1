@@ -1214,6 +1214,18 @@ Describe 'The emulator''s window and clipboard sharing' {
         Get-AnsweredTestAvd $null | Should -BeNullOrEmpty
     }
 
+    It 'names what holds a fixed port, and does not wait without a limit on a console that does not answer' {
+        Mock Get-Adb { 'adb' }
+        $devices = [pscustomobject]@{ Completed = $true; ExitCode = 0; Output = "List of devices attached`r`nemulator-5554`tdevice`r`nemulator-5560`tdevice`r`n" }
+        Mock Invoke-TimedProcess { $devices } -ParameterFilter { $ArgumentList -contains 'devices' }
+        Mock Invoke-TimedProcess { [pscustomobject]@{ Completed = $true; ExitCode = 0; Output = "kestrel-api37b`r`nOK" } } -ParameterFilter { $ArgumentList -contains 'emulator-5560' }
+        Mock Invoke-TimedProcess { [pscustomobject]@{ Completed = $false; ExitCode = $null; Output = '' } } -ParameterFilter { $ArgumentList -contains 'emulator-5554' }
+
+        Find-EmulatorOnPort -Port 5560 | Should -BeExactly 'kestrel-api37b'
+        Find-EmulatorOnPort -Port 5554 | Should -BeExactly 'an emulator that does not answer'
+        Find-EmulatorOnPort -Port 5580 | Should -BeNullOrEmpty
+        Should -Invoke Invoke-TimedProcess -Times 5 -Exactly -ParameterFilter { $TimeoutSeconds -eq 30 }
+    }
     It 'closes nothing when the console does not name a shared test AVD exactly' {
         Mock Get-Adb { 'adb' }
         foreach ($name in 'zoran', 'kestrel-api37-old', 'kestrel-release-test') {
