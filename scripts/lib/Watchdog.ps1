@@ -70,6 +70,11 @@ $WatchdogQuerySeconds = 30
 # run waits for its own stop request to be carried out (Read-OwnerAnswer).
 $WatchdogStopFile = 'stop'
 $WatchdogOwnStopSeconds = 30
+# The file in a run's watch folder with which the run says that it has taken a stop (Stop-WatchedCommand), and how long the
+# watchdog waits for it before it ends the calls that the run waited for at the stall (Stop-WatchedRun); the run reads
+# the stop request every 250 ms.
+$WatchdogStopTakenFile = 'stopping'
+$WatchdogAcknowledgeSeconds = 10
 # The file in a run's watch folder in which the watchdog keeps the number of the run log's bytes that it has shown on the
 # console, and how long Write-OwnerConsole waits for the run's earlier output to be shown before it writes its text.
 $WatchdogShownFile = 'shown'
@@ -364,6 +369,14 @@ function Write-WatchStopRequest([string]$Folder, [string]$Why) {
     [IO.File]::WriteAllText((Join-Path $Folder $WatchdogStopFile), "$Why`n", [Text.UTF8Encoding]::new($false))
 }
 
+# Says in the run's watch folder, when it has one, that the run has taken its stop ($WatchdogStopTakenFile), so that its
+# watchdog ends the calls that it waited for only now (Stop-WatchedRun).
+function Write-WatchStopTaken {
+    $folder = Get-WatchFolder
+    if ($folder) { [IO.File]::WriteAllText((Join-Path $folder $WatchdogStopTakenFile), "taken
+", [Text.UTF8Encoding]::new($false)) }
+}
+
 # The reason of the stop request in the file $Path (Write-WatchStopRequest).
 function Read-WatchStopRequest([string]$Path) {
     $why = try { [IO.File]::ReadAllText($Path).Trim() } catch { '' }
@@ -476,6 +489,9 @@ function Wait-WatchedCommand($Invocation, $Watchdog) {
 function Stop-WatchedCommand($Shell, [string]$Reason, $Watchdog, [IntPtr]$Job, [int]$GraceSeconds) {
     Write-Host "Kestrel's watchdog: the run stops, because $Reason; its finally blocks run now."
     $stopping = $Shell.BeginStop($null, $null)
+    # Only now may the watchdog end the call that the command waits for: a stop that came after the call's end would cut
+    # the finally blocks that the call's end let start.
+    Write-WatchStopTaken
     $deadline = $null
     while (-not $stopping.IsCompleted) {
         if (-not $deadline -and $Watchdog -and $Watchdog.HasExited) { $deadline = [DateTime]::UtcNow.AddSeconds($GraceSeconds) }
@@ -513,6 +529,7 @@ function New-WatchTiming([TimeSpan]$Interval) {
         Confirm = [TimeSpan]::FromSeconds($WatchdogConfirmSeconds)
         Grace = [TimeSpan]::FromSeconds($WatchdogGraceSeconds)
         Leaf = [TimeSpan]::FromSeconds($WatchdogLeafSeconds)
+        Acknowledge = [TimeSpan]::FromSeconds($WatchdogAcknowledgeSeconds)
         Round = [TimeSpan]::FromSeconds($WatchdogRoundSeconds)
         Poll = [TimeSpan]::FromMilliseconds(250)
     }
@@ -1078,9 +1095,26 @@ function Stop-WatchedTree($Run) {
     [pscustomobject]@{ Killed = @($killed); Spared = @($spared) }
 }
 
-# Stops the stalled run. It asks the run to stop (Request-WatchedStop), which unwinds its script, and ends, by ID, the
-# processes at the end of the run's tree at that moment (Get-WatchLeaves): the calls that the run waits for, such as adb
-# on a frozen device or Gradle, which no stop of PowerShell ends. Then the run's finally blocks put the device back, under
+# Whether the run has taken its stop: its child wrote $WatchdogStopTakenFile into the run's watch folder after it began
+# the stop of the command (Stop-WatchedCommand).
+function Test-WatchStopTaken($Run) { Test-Path -LiteralPath (Join-Path $Run.Folder $WatchdogStopTakenFile) }
+
+# The processes of $Calls, read at the stall, that still run as the same processes: their ID with the same start time in
+# the run's tree now, so that a process that took the ID of one that ended is spared, as is every process that started
+# after the stall, such as a call of a finally block. None when the table of processes could not be read.
+function Select-WatchStalledCalls($Run, $Calls) {
+    $now = @(try { Get-WatchRunTree $Run } catch { @() })
+    foreach ($call in @($Calls)) {
+        if (@($now | Where-Object { $_.ProcessId -eq $call.ProcessId -and $_.CreationDate -eq $call.CreationDate }).Count -gt 0) { $call }
+    }
+}
+
+# Stops the stalled run. It reads the processes at the end of the run's tree (Get-WatchLeaves), the calls that the run
+# waits for at the stall, such as adb on a frozen device or Gradle, which no stop of PowerShell ends; asks the run to stop
+# (Request-WatchedStop), which unwinds its script; waits, for at most $Timing.Acknowledge, until the run has taken the stop
+# (Test-WatchStopTaken), and only then ends, by ID, those calls that still run (Select-WatchStalledCalls). In that order a
+# call's end lets the script go on only into its stop, whose finally blocks run whole: a call that ended before the run
+# took its stop would let a finally block start, which the stop would then cut. Then the run's finally blocks put the device back, under
 # their own limits: every $Timing.Round the watchdog checks the devices $Serial with $Probes, and only while one of them
 # fails that check (Test-WatchDeviceFailing) it also ends each new process at the end of the tree that has been there
 # for $Timing.Leaf, because a call to a device that does not answer would wait for its whole limit. With $Interrupted,
@@ -1093,9 +1127,13 @@ function Stop-WatchedRun($Run, $Tail, [scriptblock]$Echo, $Timing, [string[]]$Se
     $deadline = $started + $Timing.Grace
     $ended = [System.Collections.Generic.List[string]]::new()
     $endedLater = [System.Collections.Generic.List[string]]::new()
+    $stalledCalls = @(if (-not $Interrupted) { Get-WatchStopLeaves $Run })
     Request-WatchedStop -Run $Run -Why $(if ($Interrupted) { 'the watchdog was stopped' } else { 'the run stalled' })
-    if (-not $Interrupted) {
-        foreach ($leaf in Get-WatchStopLeaves $Run) { $ended.Add((Stop-WatchProcess $leaf)) }
+    if ($stalledCalls.Count -gt 0) {
+        $taken = $started + $Timing.Acknowledge
+        while (-not (Test-WatchStopTaken $Run) -and -not (Wait-WatchedProcess -Run $Run -Tail $Tail -Echo $Echo -Until ([DateTime]::UtcNow + $Timing.Poll) -Poll $Timing.Poll) -and
+            [DateTime]::UtcNow -lt $taken) { }
+        foreach ($call in Select-WatchStalledCalls -Run $Run -Calls $stalledCalls) { $ended.Add((Stop-WatchProcess $call)) }
     }
     $seen = @{}
     while (-not $Run.Process.HasExited -and [DateTime]::UtcNow -lt $deadline) {

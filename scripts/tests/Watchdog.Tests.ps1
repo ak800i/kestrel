@@ -17,6 +17,7 @@ BeforeAll {
         [pscustomobject]@{
             Interval = [TimeSpan]::FromSeconds($Interval); Confirm = [TimeSpan]::FromMilliseconds(500); Grace = [TimeSpan]::FromSeconds($Grace)
             Leaf = [TimeSpan]::FromSeconds(1); Round = [TimeSpan]::FromMilliseconds(300); Poll = [TimeSpan]::FromMilliseconds(100)
+            Acknowledge = [TimeSpan]::FromSeconds(2)
         }
     }
 
@@ -220,6 +221,7 @@ param([string]$Script, [string]$Marker, [switch]$InFinally, [int]$Grace, [string
 $timing = [pscustomobject]@{{
     Interval = [TimeSpan]::FromMinutes(1); Confirm = [TimeSpan]::FromSeconds(1); Grace = [TimeSpan]::FromSeconds($Grace)
     Leaf = [TimeSpan]::FromSeconds(1); Round = [TimeSpan]::FromMilliseconds(300); Poll = [TimeSpan]::FromMilliseconds(100)
+    Acknowledge = [TimeSpan]::FromSeconds(2)
 }}
 $parameters = @{{ Marker = $Marker }}
 if ($InFinally) {{ $parameters.InFinally = $true }}
@@ -505,6 +507,61 @@ exit 7
     }
 }
 
+Describe 'Stop-WatchedRun' {
+    BeforeEach {
+        $events = [System.Collections.Generic.List[string]]::new()
+        $folder = Join-Path $TestDrive "stop-$([guid]::NewGuid().ToString('N'))"
+        New-Item -ItemType Directory -Path $folder | Out-Null
+        # A run whose process never ends by itself, so that the stop ends after its grace period.
+        $process = [pscustomobject]@{ HasExited = $false; ExitCode = $null } | Add-Member -MemberType ScriptMethod -Name WaitForExit -Value { param($Milliseconds) Start-Sleep -Milliseconds ([math]::Min(20, $Milliseconds)); $false } -PassThru
+        $run = [pscustomobject]@{ Folder = $folder; Process = $process }
+        $timing = [pscustomobject]@{
+            Grace = [TimeSpan]::FromMilliseconds(600); Leaf = [TimeSpan]::FromSeconds(1); Round = [TimeSpan]::FromMilliseconds(100)
+            Poll = [TimeSpan]::FromMilliseconds(20); Acknowledge = [TimeSpan]::FromSeconds(2)
+        }
+        $call = [pscustomobject]@{ ProcessId = 4242; Name = 'adb.exe'; CreationDate = [datetime]::new(2026, 12, 7, 17, 0, 0) }
+        $script:reads = 0
+        Mock Send-WatchOutput { }
+        Mock Test-WatchDeviceFailing { $false }
+        Mock Stop-WatchedTree { [pscustomobject]@{ Killed = @(); Spared = @() } }
+        Mock Get-WatchStopLeaves { $events.Add('leaves read'); @($call) }
+        Mock Request-WatchedStop { $events.Add('stop asked') }
+        Mock Stop-WatchProcess { $events.Add("ended $($Process.ProcessId)"); "$($Process.Name) ($($Process.ProcessId))" }
+    }
+
+    It 'ends the calls that the run waited for at the stall only once the run has taken its stop, so that the stop never cuts its finally blocks' {
+        # The run takes the stop at the third look.
+        Mock Test-WatchStopTaken { $script:reads++; $taken = $script:reads -ge 3; if ($taken) { $events.Add('stop taken') }; $taken }
+        Mock Get-WatchRunTree { @($call) }
+
+        $stop = Stop-WatchedRun -Run $run -Tail $null -Echo { } -Timing $timing
+
+        @($events) | Should -Be @('leaves read', 'stop asked', 'stop taken', 'ended 4242')
+        $stop.Ended | Should -Be @('adb.exe (4242)')
+    }
+
+    It 'ends no process that took the ID of a call that has ended meanwhile, and none that started after the stall' {
+        Mock Test-WatchStopTaken { $true }
+        $later = [pscustomobject]@{ ProcessId = 4243; Name = 'adb.exe'; CreationDate = [datetime]::new(2026, 12, 7, 17, 5, 0) }
+        Mock Get-WatchRunTree { @([pscustomobject]@{ ProcessId = 4242; Name = 'adb.exe'; CreationDate = [datetime]::new(2026, 12, 7, 17, 4, 0) }, $later) }
+
+        $stop = Stop-WatchedRun -Run $run -Tail $null -Echo { } -Timing $timing
+
+        $stop.Ended | Should -BeNullOrEmpty
+        Should -Invoke Stop-WatchProcess -Times 0 -Exactly
+    }
+
+    It 'ends the stalled calls after its limit also when the run does not say that it took the stop' {
+        Mock Test-WatchStopTaken { $false }
+        Mock Get-WatchRunTree { @($call) }
+        $timing.Acknowledge = [TimeSpan]::FromMilliseconds(300)
+        $timing.Grace = [TimeSpan]::FromMilliseconds(900)
+
+        $stop = Stop-WatchedRun -Run $run -Tail $null -Echo { } -Timing $timing
+
+        $stop.Ended | Should -Be @('adb.exe (4242)')
+    }
+}
 Describe 'Watch-Run' {
     BeforeEach {
         $testRecord = Start-TestRecord
