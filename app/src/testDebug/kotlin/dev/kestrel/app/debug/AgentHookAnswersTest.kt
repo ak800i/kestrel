@@ -53,7 +53,7 @@ class AgentHookAnswersTest {
         assertEquals(
             "state=done end=FINISHED steps=5 workMs=41000 credits=0.50 confirmed=1 unconfirmed=0 shareItems=0 recipient=match marker=1 " +
                 "beforeTestMode=0 model=scripted-light in=5000 out=250 cacheRead=2500 cacheWrite=0 " +
-                "files=0 entries=0 skills=0 skillCalls=0 memoryCalls=0 standingTokens=0 guidanceTokens=0 context=none ownerTouches=2 signals=1 markerSaid=0 markerInData=none " +
+                "context=none ownerTouches=2 signals=1 markerSaid=0 markerInData=none " +
                 "path=type_text:screen>search+confirm,none!no-call",
             line,
         )
@@ -75,6 +75,13 @@ class AgentHookAnswersTest {
         )
         assertTrue(CONTEXT_KEYS.all { pairs[it]!!.all(Char::isDigit) })
         assertTrue(answer.endsWith(" path=none"))
+
+        // Final fix round of plan 8I (T3 M2): present means measured, so a report that no run measured, such as a held
+        // goal's end, answers none of the counts rather than zeros.
+        val unmeasured = AgentHookAnswers.result(AgentHookAnswers.Ended(report.copy(context = null), "Read it."), null, null)
+        val keys = unmeasured.split(' ').map { it.substringBefore('=') }
+        assertTrue(unmeasured, CONTEXT_KEYS.none { it in keys })
+        assertTrue(unmeasured, unmeasured.contains(" cacheWrite=0 context=none "))
     }
 
     // Behaviour 5 of plan 8I, Task 4 (change 7): agent-task answers the context that the command's pin names, by its fixed

@@ -542,6 +542,8 @@ class GoalRunnerTest {
         assertEquals(EndReason.PAUSED_TOO_LONG, end.report.end)
         assertEquals(listOf("opened Viber"), end.report.ledger)
         assertEquals(checklist, end.report.checklist)
+        // The end of a held goal measured no request, so its report holds no counts of what entered them (spec 22.9.4).
+        assertNull(end.report.context)
         assertEquals(FakeGoalEnvironment.sentenceOf(end.report) + ConversationTexts.tooLate(listOf(SteeringMessage.of("Make it 7:30", InputChannel.VOICE))), end.answer)
     }
 

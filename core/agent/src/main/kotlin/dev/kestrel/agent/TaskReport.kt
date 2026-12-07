@@ -93,11 +93,7 @@ data class ContextCounts(
     val memoryCalls: Int,
     val standingTokens: Int,
     val guidanceTokens: Int,
-) {
-    companion object {
-        val NONE = ContextCounts(0, 0, 0, 0, 0, 0, 0)
-    }
-}
+)
 
 /**
  * The end of one task (design D24 and D28), which `Agent.run` hands to its caller once on every path. [summary] is the
@@ -111,7 +107,9 @@ data class ContextCounts(
  * [EndReason.INTERRUPTED] run, and null for every other end. [path] names each of the run's steps for the evaluation's
  * record ([StepNote]; spec 16.5), which `agent-task -Result` answers. [suggestions] are the suggestions of a verified task:
  * its memory entries' first, then its routes', then its skill offer (plans 8E and 8H). [context] counts what entered the
- * run's sent requests (spec 22.9.4; plan 8I). toString prints only kinds and counts (D25).
+ * run's sent requests (spec 22.9.4; plan 8I): present means measured, so only the run's own `TaskRun` gives it, and a
+ * report built anywhere else (a refusal, a local end, a cancelled or failed round, a held goal's end) holds none rather
+ * than zeros that nothing measured. toString prints only kinds and counts (D25).
  */
 data class TaskReport(
     val end: EndReason,
@@ -142,7 +140,7 @@ data class TaskReport(
     val checklist: Checklist? = null,
     val interruption: Interruption? = null,
     val path: List<StepNote> = emptyList(),
-    val context: ContextCounts = ContextCounts.NONE,
+    val context: ContextCounts? = null,
 ) {
     init {
         require((end == EndReason.INTERRUPTED) == (interruption != null)) { "An interruption has a cause, and only it has one." }

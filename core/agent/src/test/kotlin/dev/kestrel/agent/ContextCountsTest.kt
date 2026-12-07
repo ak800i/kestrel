@@ -42,7 +42,7 @@ class ContextCountsTest {
             guidance.memory = listOf(facts)
         }
 
-        val context = harness.run("What is the gate code?").context
+        val context = harness.run("What is the gate code?").context!!
 
         assertEquals(ContextCounts(files = 2, entries = 1, skills = 0, skillCalls = 0, memoryCalls = 0, standingTokens = entering(always), guidanceTokens = entering(messenger)), context)
         assertTrue(context.standingTokens > 0)
@@ -65,7 +65,7 @@ class ContextCountsTest {
             guidance.skillTexts = mapOf(FakeGuidance.linkRevision("docs", "guide.md") to "Read the guide.")
         }
 
-        val context = harness.run("Sort my documents").context
+        val context = harness.run("Sort my documents").context!!
 
         assertEquals(1, context.skills)
         assertEquals(2, context.skillCalls)
@@ -82,7 +82,7 @@ class ContextCountsTest {
         val large = FakeGuidance.file("large", Applies.Always, "Read every word of this line. ".repeat(budgets.instructions))
         val harness = Harness(Screens.chats(), listOf(fail)).apply { guidance.files = listOf(always, large) }
 
-        val context = harness.run("Read my chats").context
+        val context = harness.run("Read my chats").context!!
 
         assertEquals(1, context.files)
         assertTrue(context.standingTokens >= entering(always))

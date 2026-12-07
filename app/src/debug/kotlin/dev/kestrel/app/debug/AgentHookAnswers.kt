@@ -49,7 +49,8 @@ internal object AgentHookAnswers {
     /**
      * agent-task -Result's answer for a task that [ended]: its report's end and counts, with after its tokens spec 22.9.4's
      * counts of what entered the command's requests (`files= entries= skills= skillCalls= memoryCalls= standingTokens=
-     * guidanceTokens=`; plan 8I) and the customization context that the command's pin names (`context=evaluation|owner`, or
+     * guidanceTokens=`; plan 8I, only when the command's run measured them) and the customization context that the
+     * command's pin names (`context=evaluation|owner`, or
      * `none` for a command that Kestrel refused before it pinned anything; spec 22.5.2 and 22.9.1, plan 8I, change 7);
      * `marker=1` when the sentence that
      * Kestrel said at the end or one of its `say` texts holds [marker]'s words in order, because the owner hears both
@@ -72,7 +73,7 @@ internal object AgentHookAnswers {
             "unconfirmed=${report.unconfirmed} shareItems=${report.shareItems} recipient=${recipient(report.recipients, recipient)} " +
             "marker=${anyOf(texts) { marker(it, marker) }} beforeTestMode=${report.beforeTestMode} model=${word(report.modelId)} " +
             "in=${report.inputTokens} out=${report.outputTokens} cacheRead=${report.cacheRead} cacheWrite=${report.cacheWrite} " +
-            contextFields(report.context) + " context=${context(ended.evidence.context)}" +
+            report.context?.let { contextFields(it) + " " }.orEmpty() + "context=${context(ended.evidence.context)}" +
             " ownerTouches=${ended.touches} signals=${ended.signals}" +
             (marker?.let { wanted -> " markerSaid=${anyOf(said) { marker(it, wanted) }} markerInData=$inData" } ?: "") +
             (digits?.let { wanted -> " digits=${anyOf(texts) { digits(it, wanted) }}" } ?: "") +
@@ -85,7 +86,7 @@ internal object AgentHookAnswers {
 
     // Spec 22.9.4's counts of the command's run (plan 8I, change 8), numbers only. A command runs the agent once (a goal's
     // round is one `Agent.run`, and a resumed goal's next round is a command of its own), so its report's counts are the
-    // command's; `:tools:eval` joins a run of several commands.
+    // command's; `:tools:eval` joins a run of several commands. A report that no run measured answers none of them.
     private fun contextFields(counts: ContextCounts): String =
         "files=${counts.files} entries=${counts.entries} skills=${counts.skills} skillCalls=${counts.skillCalls} " +
             "memoryCalls=${counts.memoryCalls} standingTokens=${counts.standingTokens} guidanceTokens=${counts.guidanceTokens}"
