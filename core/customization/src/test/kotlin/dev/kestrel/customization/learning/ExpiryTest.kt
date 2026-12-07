@@ -145,6 +145,21 @@ class ExpiryTest {
         assertEquals(listOf(listOf(RemovalKind.ROUTE_LINE, TELEGRAM, ROUTE_SAVED)), operations.view().removals.map { listOf(it.kind, it.path, it.text) })
     }
 
+    // Plan 8H's whole-plan review: a YAML comment "## Routes" in the app file's front matter is no heading, so a due learned
+    // line under the body's "Routes" is removed, and the front matter stays byte for byte.
+    @Test
+    fun aDueRouteLineIsRemovedFromTheBodyWhenTheFrontMatterHoldsRoutes() = runTest {
+        val text = "---\n${RouteLines.HEADING}\napplyTo: 'app:$TELEGRAM_APP'\n---\nUse the search.\n${RouteLines.HEADING}\n$ROUTE_CHATS\n$ROUTE_SAVED\n"
+        val app = learned(TELEGRAM, text, ROUTE_SAVED)
+        verifiedTo(20)
+        stampAll(UseStamp(now - 60 * DAY, 0), app.item)
+
+        ledger.record(verified())
+
+        assertEquals(text.replace("$ROUTE_SAVED\n", ""), text(app))
+        assertEquals(listOf(listOf(RemovalKind.ROUTE_LINE, TELEGRAM, ROUTE_SAVED)), operations.view().removals.map { listOf(it.kind, it.path, it.text) })
+    }
+
     // Behaviour 4: a skill folder whose learned SKILL.md and routine are both due is marked with its members' revisions;
     // a folder with one member that is not due is not.
     @Test

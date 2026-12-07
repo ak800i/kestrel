@@ -6,6 +6,8 @@ import dev.kestrel.agent.guidance.RouteDraft
 import dev.kestrel.agent.guidance.SuggestionAnswer
 import dev.kestrel.agent.guidance.SuggestionOutcome
 import dev.kestrel.agent.guidance.SuggestionRef
+import dev.kestrel.customization.format.FrontMatter
+import dev.kestrel.customization.format.FrontMatterRead
 import dev.kestrel.customization.guidance.StoreGuidance
 import dev.kestrel.customization.learning.LearningScope
 import dev.kestrel.customization.learning.WaitingSuggestions
@@ -109,6 +111,22 @@ class SuggestionDeskTest {
         // A route that the file holds is never proposed again.
         assertEquals(emptyList<Any>(), desk.proposeRoutes(listOf(chats, chats)))
         assertTrue(desk.proposeRoutes(listOf(chats)).isEmpty())
+    }
+
+    // Plan 8H's whole-plan review: a YAML comment "## Routes" in the owner's front matter is no heading, so Accept adds the
+    // line under the body's "Routes", the front matter stays byte for byte, and the file is still used.
+    @Test
+    fun acceptAddsTheLineUnderTheBodysRoutesWhenTheFrontMatterHoldsRoutes() = runTest {
+        val front = "---\n${RouteLines.HEADING}\napplyTo: 'app:$TELEGRAM'\n---\n"
+        store.save(OwnEdit(null, RouteLines.path(TELEGRAM), "${front}Use the search.\n${RouteLines.HEADING}\n- tap \"Saved\"\n\n## Other\n", null))
+        desk.proposeRoutes(listOf(chats))
+        val id = desk.proposeRoutes(listOf(chats)).single().id
+
+        assertEquals(SuggestionOutcome.Accepted(RouteLines.path(TELEGRAM)), desk.answer(id, SuggestionAnswer.ACCEPT))
+
+        val text = file()!!
+        assertEquals("${front}Use the search.\n${RouteLines.HEADING}\n- tap \"Saved\"\n- ${chats.path} (version 13.3.1, en-US)\n\n## Other\n", text)
+        assertTrue(FrontMatter.read(text) is FrontMatterRead.Fields)
     }
 
     // Plan 8H, decision 4 (behaviour 13): the accepted line's row is made by its commit's seed alone, with the suggestion's

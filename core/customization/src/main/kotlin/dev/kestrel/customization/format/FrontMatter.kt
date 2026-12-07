@@ -51,6 +51,15 @@ sealed interface FrontMatterRead {
     }
 }
 
+/**
+ * A text cut where its front matter ends, by the one rule of its fences: the front matter with both fences as the text
+ * writes it ([head], empty when the text has none or no line closes it) and the [body] after it, which is [FrontMatter.read]'s
+ * body; [head] followed by [body] is the text. toString prints only lengths.
+ */
+class FrontMatterParts(val head: String, val body: String) {
+    override fun toString(): String = "FrontMatterParts(head=${head.length}, body=${body.length})"
+}
+
 /** Where a text's front matter stands: the one rule of its fences, which every reader of front matter uses. */
 internal sealed interface Fenced {
     /** The text does not start with a fence, so no reader sees a front matter. */
@@ -106,6 +115,18 @@ object FrontMatter {
         } catch (e: YamlEngineException) {
             FrontMatterRead.Refused(null, FrontMatterProblem.SYNTAX, body)
         }
+    }
+
+    /**
+     * [text] as its front matter and its body (plan 8H's whole-plan review): what a writer of a file's body keeps byte for
+     * byte, and the body that [read] gives, without reading the front matter's YAML.
+     */
+    fun parts(text: String): FrontMatterParts {
+        val body = when (val fenced = fenced(text)) {
+            Fenced.None, Fenced.NotClosed -> text
+            is Fenced.Block -> fenced.body
+        }
+        return FrontMatterParts(text.substring(0, text.length - body.length), body)
     }
 
     internal fun fenced(text: String): Fenced {

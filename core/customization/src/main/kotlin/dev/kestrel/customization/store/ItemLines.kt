@@ -38,15 +38,15 @@ object ItemLines {
         }
     }
 
-    // An app file's route lines and its own text outside "Routes"; any other instructions file's own text. Both come from
-    // its body without front matter, the one source, so that nothing in the front matter reads as a heading or a line.
+    // An app file's route lines and its own text outside "Routes", by RouteLines' one rule of the section; any other
+    // instructions file's own text. Both come from its body after its front matter ([FrontMatter.parts]), so that nothing
+    // in the front matter reads as a heading or a line.
     private fun instructions(path: String, bytes: ByteArray): Lines {
         val text = (TextFile.read(bytes) as? TextRead.Text)?.text ?: return NONE
-        val body = FrontMatter.read(text).body
         return if (RouteLines.packageOf(path) != null) {
-            Lines(emptyList(), RouteLines.lines(body), own(RouteLines.outside(body)))
+            Lines(emptyList(), RouteLines.lines(text), own(RouteLines.outside(text)))
         } else {
-            Lines(emptyList(), emptyList(), own(body.lines()))
+            Lines(emptyList(), emptyList(), own(FrontMatter.parts(text).body.lines()))
         }
     }
 

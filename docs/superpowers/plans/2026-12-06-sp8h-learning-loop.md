@@ -798,3 +798,11 @@ The review of round 2 (`.superpowers\sdd\review-plan-8h-2.md`, "Ready after fixe
 | m7 | Decision 15 and Task 8 behaviour 8: a free slug also skips pending candidates, the folder's recorded documents and ignored new paths. |
 | m8 | Decision 17: the owner's own answers to waiting suggestions, "Draft it" included, work with the switch off; Task 8 behaviour 16. |
 | m9 | Task 8's stored shape: `made` keeps the newest 200 signatures. |
+
+## Changes after the whole-plan review
+
+The whole-plan review of the built plan (`.superpowers\sdd\ledger\plan-8h.md`, "Fix first", two Minors) and how the code answers it.
+
+| Finding | Fix |
+|---|---|
+| Two rules for the section "Routes" | `RouteLines` is the one rule of the section, and it reads and writes only the body after the front matter (`FrontMatter.parts`, the fences' one rule, whose body is `FrontMatter.read`'s); a writer puts the front matter back byte for byte. `ItemLines`, expiry, "Put back", Accept and Edit all use it, so a YAML comment `## Routes` in the front matter is no heading for any of them. Tests: `ItemLinesTest`, `ExpiryTest`, `RemovalsTest` and `SuggestionDeskTest`, each with `## Routes` in the front matter. |

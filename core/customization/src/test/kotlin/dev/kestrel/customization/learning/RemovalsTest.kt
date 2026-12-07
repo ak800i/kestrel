@@ -7,7 +7,10 @@ import dev.kestrel.agent.guidance.RunCourse
 import dev.kestrel.agent.guidance.RunUse
 import dev.kestrel.agent.memory.Routine
 import dev.kestrel.agent.memory.RoutineStep
+import dev.kestrel.customization.format.FrontMatter
+import dev.kestrel.customization.format.FrontMatterRead
 import dev.kestrel.customization.format.RoutineFormat
+import dev.kestrel.customization.routes.RouteLines
 import dev.kestrel.customization.store.ChangeResult
 import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.customization.store.DueFolder
@@ -141,6 +144,24 @@ class RemovalsTest {
         assertEquals(shown, detail(memory.item)!!.approved!!.id)
     }
 
+    // Plan 8H's whole-plan review: a YAML comment "## Routes" in the app file's front matter is no heading, so a route
+    // line is put back under the body's "Routes", and the front matter stays byte for byte and is read as before.
+    @Test
+    fun putBackOfARouteLineWritesItUnderTheBodysRoutesWhenTheFrontMatterHoldsRoutes() = runTest {
+        val text = "---\n${RouteLines.HEADING}\napplyTo: 'app:$TELEGRAM_APP'\n---\nUse the search.\n${RouteLines.HEADING}\n$ROUTE_CHATS\n$ROUTE_SAVED\n"
+        val app = learned(TELEGRAM, text, ROUTE_SAVED)
+        ageAll()
+        expire()
+        val saved = removals().single()
+        assertEquals(text.replace("$ROUTE_SAVED\n", ""), detail(app.item)!!.text)
+
+        assertEquals(PutBack.Done, operations.putBack(saved.id))
+
+        val again = detail(app.item)!!.text!!
+        assertEquals(text, again)
+        assertTrue(FrontMatter.read(again) is FrontMatterRead.Fields)
+    }
+
     // Behaviour 9: "Put back" of a skill makes its items again, private and learned, at their paths, and keeps the ignored
     // versions that its deletion recorded; with an active item under its folder it answers NameTaken and keeps the record.
     @Test
@@ -267,5 +288,9 @@ class RemovalsTest {
         const val MEMORY = "memory/owner.md"
         const val TRAVEL = "memory/travel.md"
         const val NOTES = "memory/notes.md"
+        const val TELEGRAM_APP = "org.telegram.messenger"
+        val TELEGRAM = RouteLines.path(TELEGRAM_APP)
+        const val ROUTE_CHATS = "- open \"Chats\" → tap \"New chat\""
+        const val ROUTE_SAVED = "- tap \"Saved\""
     }
 }
