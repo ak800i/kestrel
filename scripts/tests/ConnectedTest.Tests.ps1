@@ -289,6 +289,27 @@ Describe 'connected-test.ps1' {
             'emulator-5560 has 1 Google accounts. No script signs anything in there and none removes it: the operator checks how it got there (docs\testing.md, the test AVDs).')
     }
 
+    It 'leaves out the device tests marked OwnerOnly on a clean AVD, with the caller''s own notAnnotation, and none on kestrel-api37' {
+        $notAnnotation = '-Pandroid.testInstrumentationRunnerArguments.notAnnotation='
+        $caller = @(':app:connectedDebugAndroidTest', "${notAnnotation}androidx.test.filters.LargeTest", '-Pandroid.testInstrumentationRunnerArguments.class=dev.kestrel.app.debug.OwnerHooksTest')
+        Set-FakeDevice -Avd 'kestrel-api37b' -Accounts 0
+        Mock Get-KestrelProfiles { [pscustomobject]@{ Profile = 'none'; Copilot = 0; Id = 'none'; Credential = 'none' } }
+
+        (Invoke-ConnectedTest -Arguments ':app:connectedDebugAndroidTest' -Serial emulator-5560).Code | Should -Be 0
+        @(Get-Content -LiteralPath $arguments | Where-Object { $_ -like "$notAnnotation*" }) | Should -BeExactly @("${notAnnotation}dev.kestrel.devicetest.OwnerOnly")
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -like 'kestrel-api37b is a clean AVD, which never holds a Copilot profile or a Google account, so the device tests marked dev.kestrel.devicetest.OwnerOnly are left out;*' }
+
+        (Invoke-ConnectedTest -Arguments $caller -Serial emulator-5560).Code | Should -Be 0
+        $passed = @(Get-Content -LiteralPath $arguments)
+        @($passed | Where-Object { $_ -like "$notAnnotation*" }) | Should -BeExactly @("${notAnnotation}androidx.test.filters.LargeTest,dev.kestrel.devicetest.OwnerOnly")
+        $passed[1..3] | Should -BeExactly @(':app:connectedDebugAndroidTest', "${notAnnotation}androidx.test.filters.LargeTest,dev.kestrel.devicetest.OwnerOnly", $caller[2])
+
+        Set-FakeDevice
+        Mock Get-KestrelProfiles { [pscustomobject]@{ Profile = 'copilot'; Copilot = 1; Id = 'profile-1'; Credential = 'present' } }
+        (Invoke-ConnectedTest -Arguments ':app:connectedDebugAndroidTest').Code | Should -Be 0
+        @(Get-Content -LiteralPath $arguments | Where-Object { $_ -like "$notAnnotation*" }) | Should -BeNullOrEmpty
+    }
+
     It 'refuses, before Gradle and before any change, a clean AVD that holds a Google account or a Copilot profile' {
         Set-FakeDevice -Avd 'kestrel-api37b' -Accounts 1
         Mock Get-KestrelProfiles { [pscustomobject]@{ Profile = 'none'; Copilot = 0; Id = 'none'; Credential = 'none' } }

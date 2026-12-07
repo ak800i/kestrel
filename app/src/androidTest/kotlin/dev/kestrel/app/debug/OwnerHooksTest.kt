@@ -7,6 +7,7 @@ import dev.kestrel.app.KestrelApplication
 import dev.kestrel.app.SettingKeys
 import dev.kestrel.app.listen.ProblemNotifications
 import dev.kestrel.app.voice.VoiceTests
+import dev.kestrel.devicetest.OwnerOnly
 import dev.kestrel.providers.catalog.AuthMethod
 import dev.kestrel.providers.catalog.CatalogLoader
 import dev.kestrel.providers.profiles.Profile
@@ -56,6 +57,8 @@ class OwnerHooksTest {
         assertEquals("notices=0 kinds=none", hook("NOTICES", "clear" to true))
     }
 
+    // It stores a Copilot profile for a moment, which a clean AVD never holds.
+    @OwnerOnly
     @Test
     fun everyCopilotProfileIsDeletedAndTheOthersStay() = runBlocking {
         val before = graph.settings.get(SettingKeys.PROVIDERS)

@@ -210,6 +210,29 @@ function Get-ConnectedTestArguments([string[]]$Arguments, [string]$RunId) {
     @($passed) + $own + $runArgument
 }
 
+# The annotation of the device tests that run only where the owner's data may be: on kestrel-api37 and the A71, never on
+# a clean AVD, which never holds a Copilot profile or a Google account, not even for one test (the owner's decision of
+# 2026-12-06; :devicetest's OwnerOnly, docs\testing.md, the test AVDs).
+$OwnerOnlyAnnotation = 'dev.kestrel.devicetest.OwnerOnly'
+# The instrumentation argument with which AndroidJUnitRunner leaves out the tests that carry any of its annotations,
+# split by commas.
+$NotAnnotationArgument = '-Pandroid.testInstrumentationRunnerArguments.notAnnotation='
+
+# $Arguments, the Gradle arguments of Get-ConnectedTestArguments, with the device tests marked $OwnerOnlyAnnotation left
+# out, for a run on a clean AVD: one argument notAnnotation, in place of the caller's, that holds the caller's
+# annotations and $OwnerOnlyAnnotation, each once.
+function Add-OwnerOnlyExclusion([string[]]$Arguments) {
+    $given = @($Arguments | Where-Object { $_.StartsWith($NotAnnotationArgument, [StringComparison]::Ordinal) })
+    $names = @(@($given | ForEach-Object { $_.Substring($NotAnnotationArgument.Length) -split ',' }) + $OwnerOnlyAnnotation | Where-Object { $_ } | Select-Object -Unique)
+    $joined = "$NotAnnotationArgument$($names -join ',')"
+    $placed = $false
+    foreach ($argument in $Arguments) {
+        if (-not $argument.StartsWith($NotAnnotationArgument, [StringComparison]::Ordinal)) { $argument; continue }
+        if (-not $placed) { $joined; $placed = $true }
+    }
+    if (-not $placed) { $joined }
+}
+
 # The packages on the device ----------------------------------------------------------------------------------------
 
 # The packages that Gradle installs for connected tests besides Kestrel (dev.kestrel), which matches none of them: the
