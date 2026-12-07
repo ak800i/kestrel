@@ -11,7 +11,7 @@ import java.io.PrintStream
  */
 class ListCommand(private val environment: Environment, private val command: Command.ListTasks) {
     fun execute(out: PrintStream): Int {
-        val kind = command.device?.let { DeviceGuard(environment.clock).accept(environment.adb(it)).kind }
+        val kind = command.device?.let { DeviceGuard(environment.avds, environment.clock).accept(environment.adb(it)).kind }
         for (task in Catalogue.ALL.filter { kind == null || kind in it.devices }) {
             val dryRun = task.dryRun?.let { dry -> dry.script + (dry.standIn?.let { " on $it" } ?: "") } ?: "none"
             val rehearsal = if (task.rehearsal is Rehearsal.Steps) "steps" else "setup-only"

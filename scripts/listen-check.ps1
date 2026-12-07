@@ -102,7 +102,9 @@
 # Android says clearly that the PIN pad shows, never again after a typing that did not unlock the phone, and never
 # prints it. A phone that starts again but stays locked fails the reboot check with the reason, skips the role check, which
 # needs Kestrel running, and still gets its settings back through adb. It never waits for an Enter.
-# On kestrel-api37 it first checks the emulator's setup and health (Assert-EmulatorHealthy in
+# It runs on every test AVD, kestrel-api37 or a clean one such as kestrel-api37b, which it first checks to hold no Google
+# account and no Copilot profile (Assert-CleanAvd). On a test AVD it first checks the emulator's setup and health
+# (Assert-EmulatorHealthy in
 # scripts\lib\DeviceGuard.ps1), and stops before any check, with the advice to set it up when it does not run with its 6
 # CPUs and -gpu swiftshader, to cold-boot it when it has degraded, or to wait for the job that runs there when it stays
 # busy.
@@ -126,9 +128,13 @@ $ErrorActionPreference = 'Stop'
 # The watchdog of long device runs (scripts\lib\Watchdog.ps1) runs this script's work in a child process and watches it.
 if (-not (Test-WatchedRun)) { exit (Invoke-WatchedRun -Script $PSCommandPath -Parameters $PSBoundParameters -Serial $Serial -WatchIntervalMinutes $WatchIntervalMinutes -ProofInterval:$ProofInterval) }
 Use-KestrelToolchain
-# No command reaches the device before this check.
-Assert-TestDevice -Serial $Serial
-# A degraded kestrel-api37 would fail the checks for reasons that are not Kestrel's, so none starts on it.
+# No command reaches the device before this check. The checks need none of the owner's data, so they run on every test
+# AVD; a clean AVD must be clean.
+Assert-TestDevice -Serial $Serial -Needs clean
+# The test device that the script accepted: every later check of the serial asks for the same one (Assert-ListenDevice).
+$acceptedAvd = Get-AcceptedTestAvd -Serial $Serial
+Assert-CleanAvd -Serial $Serial
+# A degraded test AVD would fail the checks for reasons that are not Kestrel's, so none starts on it.
 Assert-EmulatorHealthy -Serial $Serial
 $adb = Get-Adb
 $service = $KestrelAccessibilityService
@@ -195,15 +201,20 @@ function Invoke-Check([scriptblock]$Check) {
     }
 }
 
-# Sends a command to the emulator's console, such as 'gsm call', after checking that the serial still names
-# kestrel-api37: only an emulator has a console. The console answers 'OK'.
+# Checks that the serial still names the test device that the script accepted at its start, after a step in which the
+# device can end and another one can take its serial, such as a reboot (Assert-SameTestDevice in scripts\lib\Kestrel.ps1).
+function Assert-ListenDevice { Assert-SameTestDevice -Serial $Serial -Avd $acceptedAvd -Needs clean }
+
+# Sends a command to the emulator's console, such as 'gsm call', after checking that the serial still names the test AVD
+# that Assert-TestDevice accepted: only an emulator has a console. The console answers 'OK'.
 function Invoke-Emulator([string]$Command) {
     # adb's error lines become part of the error message, as in Invoke-Once.
     $ErrorActionPreference = 'Continue'
     # Read before the if, because PSScriptAnalyzer takes a 2> in an if's condition for a comparison.
     $answer = @(& $adb -s $Serial emu avd name 2>$null)
-    if (-not (Test-KestrelAvdAnswer $answer)) {
-        throw "Refusing to send '$Command' to ${Serial}: it is no longer kestrel-api37."
+    $avd = Get-AcceptedTestAvd -Serial $Serial
+    if (-not $avd -or -not (Test-AvdNameAnswer $answer $avd.Name)) {
+        throw "Refusing to send '$Command' to ${Serial}: it is no longer the test AVD that Assert-TestDevice accepted."
     }
     $output = @(& $adb -s $Serial emu @($Command -split ' ') 2>&1)
     if ($LASTEXITCODE -ne 0 -or -not ($output -match '^OK')) { throw "The emulator did not take '$Command': $($output -join ' ')" }
@@ -897,7 +908,7 @@ function Invoke-RebootCheck {
                 return "failed: $Serial did not start again within 5 minutes of the reboot"
             }
             try {
-                Assert-TestDevice -Serial $Serial
+                Assert-ListenDevice
             } catch {
                 $script:deviceLost = $true
                 return "failed: $($_.Exception.Message)"
@@ -1254,7 +1265,7 @@ $restoresAtEnd = @(
     Register-ProcessRestores
     Register-Restore 'the Quick Settings tiles' $tilesByHand {
         # The restores below write to the device directly, so they first check that the serial still names a test device.
-        Assert-TestDevice -Serial $Serial
+        Assert-ListenDevice
         Invoke-Checked 'cmd statusbar collapse' | Out-Null
         # SystemUI removes only a tile that it has made. A tile that was in the list before stays, and set-tiles below
         # puts it back in its place.
@@ -1273,7 +1284,7 @@ $restoresAtEnd = @(
     }
     # Kestrel loses the role first, so that the settings below are those of the holders before the run.
     Register-Restore 'the holders of the assistant role and its settings' $assistantByHand {
-        Assert-TestDevice -Serial $Serial
+        Assert-ListenDevice
         if ((@(Get-AssistantHolders | Sort-Object) -join ',') -ne (@($assistantHolders | Sort-Object) -join ',')) {
             if ($assistantHolders -notcontains 'dev.kestrel') { Invoke-Checked "cmd role remove-role-holder $assistantRole dev.kestrel" | Out-Null }
             foreach ($holder in $assistantHolders) { Invoke-Checked "cmd role add-role-holder $assistantRole $holder" | Out-Null }
@@ -1296,12 +1307,12 @@ $restoresAtEnd = @(
         }
     }
     Register-Restore 'the accessibility settings' (Format-DeviceCommand $accessibilityByHand) {
-        Assert-TestDevice -Serial $Serial
+        Assert-ListenDevice
         if (-not (Restore-AccessibilitySettings -Serial $Serial -Saved $savedAccessibility)) { throw 'see the warning above' }
     }
     if ($idleAllowlisted) {
         Register-Restore 'Kestrel on the power-save allowlist ("Unrestricted" battery use)' (Format-DeviceCommand 'dumpsys deviceidle whitelist +dev.kestrel') {
-            Assert-TestDevice -Serial $Serial
+            Assert-ListenDevice
             if (@(Get-IdleAllowlistKind -Dump (Invoke-Checked 'dumpsys deviceidle whitelist') -Package dev.kestrel) -notcontains 'user') {
                 Invoke-Checked 'dumpsys deviceidle whitelist +dev.kestrel' | Out-Null
             }
@@ -1311,54 +1322,54 @@ $restoresAtEnd = @(
     # Get-UiDump deletes its file after each read; this also covers a Ctrl+C that came in between. On a phone the file
     # holds the text of the owner's notifications.
     Register-Restore 'the dump of the screen' (Format-DeviceCommand "rm -f $uiDumpFile") {
-        Assert-TestDevice -Serial $Serial
+        Assert-ListenDevice
         Invoke-Checked "rm -f $uiDumpFile" | Out-Null
     }
     # The call check's lock screen, calls and permission to answer calls, on an emulator only. The check turns the lock
     # screen off again itself; this restore also covers a Ctrl+C.
     if ($lockScreenOff) {
         Register-Restore 'the disabled lock screen' (Format-DeviceCommand 'cmd lock_settings set-disabled true') {
-            Assert-TestDevice -Serial $Serial
+            Assert-ListenDevice
             Invoke-Checked 'cmd lock_settings set-disabled true' | Out-Null
         }
     }
     if ($isEmulator) {
         Register-Restore 'the call log without the test calls' (Format-DeviceCommand $callLogDelete) {
-            Assert-TestDevice -Serial $Serial
+            Assert-ListenDevice
             Invoke-Checked $callLogDelete | Out-Null
         }
     }
     if ($answerCallsBefore) {
         Register-Restore "Kestrel's permission to answer calls" (Format-DeviceCommand "pm grant dev.kestrel $answerCallsPermission") {
-            Assert-TestDevice -Serial $Serial
+            Assert-ListenDevice
             Invoke-Checked "pm grant dev.kestrel $answerCallsPermission" | Out-Null
         }
     }
     # Revoking a permission ends Kestrel's process, so these come last.
     if (-not $notificationsBefore) {
         Register-Restore "Kestrel's notification permission" (Format-DeviceCommand "pm revoke dev.kestrel $notificationPermission") {
-            Assert-TestDevice -Serial $Serial
+            Assert-ListenDevice
             if (Test-KestrelPermission $notificationPermission) { Invoke-Checked "pm revoke dev.kestrel $notificationPermission" | Out-Null }
             if (Test-KestrelPermission $notificationPermission) { throw 'it is still granted' }
         }
     }
     if (-not $microphoneBefore) {
         Register-Restore "Kestrel's microphone permission" (Format-DeviceCommand "pm revoke dev.kestrel $microphonePermission") {
-            Assert-TestDevice -Serial $Serial
+            Assert-ListenDevice
             if (Test-KestrelPermission $microphonePermission) { Invoke-Checked "pm revoke dev.kestrel $microphonePermission" | Out-Null }
             if (Test-KestrelPermission $microphonePermission) { throw 'it is still granted' }
         }
     }
     if ($isEmulator -and -not $answerCallsBefore) {
         Register-Restore "Kestrel's permission to answer calls" (Format-DeviceCommand "pm revoke dev.kestrel $answerCallsPermission") {
-            Assert-TestDevice -Serial $Serial
+            Assert-ListenDevice
             if (Test-KestrelPermission $answerCallsPermission) { Invoke-Checked "pm revoke dev.kestrel $answerCallsPermission" | Out-Null }
             if (Test-KestrelPermission $answerCallsPermission) { throw 'it is still granted' }
         }
     }
     if ($isEmulator -and -not $phoneStateBefore) {
         Register-Restore "Kestrel's permission to read the phone state" (Format-DeviceCommand "pm revoke dev.kestrel $phoneStatePermission") {
-            Assert-TestDevice -Serial $Serial
+            Assert-ListenDevice
             if (Test-KestrelPermission $phoneStatePermission) { Invoke-Checked "pm revoke dev.kestrel $phoneStatePermission" | Out-Null }
             if (Test-KestrelPermission $phoneStatePermission) { throw 'it is still granted' }
         }
@@ -1420,8 +1431,8 @@ try {
         # The commands name the serial, which another emulator can have after this one ended.
         if ($pending.Count -gt 0 -and $isEmulator) {
             Write-Warning ("Before you run these commands, check with 'adb -s $Serial emu avd name' that $Serial is still " +
-                'kestrel-api37. If it is not, run scripts\start-emulator.ps1, which starts kestrel-api37 only if it is not running and ' +
-                "prints its serial, and use that serial instead of $Serial.")
+                "$($acceptedAvd.Name). If it is not, run scripts\start-emulator.ps1 -Avd $($acceptedAvd.Name), which starts it only if it is not " +
+                "running and prints its serial, and use that serial instead of $Serial.")
         }
         # After a stop, such as Ctrl+C, PowerShell would end the script with exit code 0. A failed run ends with its error.
         if (-not ($completed -or $failed) -or $pending.Reason -contains $stopReason) {

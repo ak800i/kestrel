@@ -805,12 +805,18 @@ if ($PrintCall) {
 }
 
 . "$PSScriptRoot\lib\Kestrel.ps1"
+# The clean guard below reads Kestrel's answers with Session.ps1's helpers.
+. "$PSScriptRoot\lib\Session.ps1"
 Use-KestrelToolchain
-Assert-TestDevice -Serial $Serial
+# Each hook states what it needs: those that call a provider or change profiles or accounts run only on kestrel-api37
+# and the A71, the others on every test AVD (Get-HookNeeds).
+Assert-TestDevice -Serial $Serial -Needs (Get-HookNeeds -Command $Command -On $On -Live $Live.IsPresent)
 if ($Command -eq 'clipboard' -and $Clear -and $KestrelTestDevices[$Serial].Property -ne 'ro.boot.qemu.avd_name') { throw $clipboardClearRefused }
 # kestrel-api37 keeps Kestrel's Copilot profile, so provider-delete never runs there.
 Assert-OwnerDataCommand -Serial $Serial -Command $Command
-
+# A clean AVD must hold no Google account and no Copilot profile before any hook acts there (Assert-CleanAvd), except the
+# clean guard's own reads, through which that check reads the AVD (Test-CleanGuardRead).
+if (-not (Test-CleanGuardRead -Command $Command -On $On -Do $Do)) { Assert-CleanAvd -Serial $Serial }
 # Runs adb and reads its output as UTF-8, because screen text can be in any language.
 function Invoke-Adb {
     $consoleEncoding = [Console]::OutputEncoding

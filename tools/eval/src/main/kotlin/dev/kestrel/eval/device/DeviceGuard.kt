@@ -3,26 +3,40 @@ package dev.kestrel.eval.device
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
-/** The two test devices (design D1 of sub-project 6), with the name that the results use and the results folder's prefix. */
+/** The two kinds of test device (design D1 of sub-project 6), with the name that the results use and the results folder's prefix. */
 enum class DeviceKind(val label: String, val folder: String) {
     EMULATOR("kestrel-api37", "kestrel-api37"),
     A71("the A71", "a71"),
 }
 
-/** A device that [DeviceGuard] accepted, with its Android API level. */
-data class TestDevice(val serial: String, val kind: DeviceKind, val sdk: Int)
+/**
+ * A device that [DeviceGuard] accepted, with its Android API level, and for an emulator the test AVD that it is ([avd]).
+ * [label] and [folder] name it in messages and in a results folder's name: the AVD's name for an emulator, the kind's
+ * otherwise.
+ */
+data class TestDevice(val serial: String, val kind: DeviceKind, val sdk: Int, val avd: TestAvd? = null) {
+    init {
+        require((kind == DeviceKind.EMULATOR) == (avd != null)) { "An emulator has its test AVD, and a phone none." }
+    }
+
+    val label: String get() = avd?.name ?: kind.label
+    val folder: String get() = avd?.name ?: kind.folder
+}
 
 /** A refusal before any run (exit code 2, design D2 of sub-project 6): a device, the live gate or a missing configuration. */
 class Refusal(message: String) : Exception(message)
 
 /**
- * Accepts only kestrel-api37, when `ro.boot.qemu.avd_name` and the console's `emu avd name` both say so, and the Galaxy
- * A71, by its serial and its model (design D3 of sub-project 6). The Galaxy S23+ is the owner's daily phone: it is
- * refused with its own message, and no option allows it. Every other device is refused too. A busy emulator sometimes
- * answers a query with nothing, so a refusal is checked twice more, 2 s apart, as Assert-TestDevice does.
+ * Accepts only the shared test AVDs of [avds] (scripts\lib\test-avds.json), when `ro.boot.qemu.avd_name` and the console's
+ * `emu avd name` both name the same one, and the Galaxy A71, by its serial and its model (design D3 of sub-project 6). A
+ * command states what it [needs] of an AVD: [AvdRole.OWNER] accepts only kestrel-api37, which holds the owner's Google
+ * account and Kestrel's Copilot profile, and refuses a clean AVD such as kestrel-api37b at once; [AvdRole.CLEAN] accepts
+ * every test AVD. The Galaxy S23+ is the owner's daily phone: it is refused with its own message, and no option allows it.
+ * Every other device is refused too. A busy emulator sometimes answers a query with nothing, so a refusal is checked twice
+ * more, 2 s apart, as Assert-TestDevice does.
  */
-class DeviceGuard(private val clock: Clock = SystemClock) {
-    fun accept(adb: Adb): TestDevice {
+class DeviceGuard(private val avds: List<TestAvd>, private val clock: Clock = SystemClock) {
+    fun accept(adb: Adb, needs: AvdRole = AvdRole.OWNER): TestDevice {
         var state = ""
         var model = ""
         var avd = ""
@@ -35,20 +49,30 @@ class DeviceGuard(private val clock: Clock = SystemClock) {
             if (model.startsWith(DAILY_PHONE)) {
                 throw Refusal("Refusing ${adb.serial}: it is the owner's Galaxy S23+ ($model), which :tools:eval never uses.")
             }
+            val testAvd = avds.firstOrNull { it.name == avd }?.takeIf { consoleName(adb) == it.name }
+            if (testAvd != null && !testAvd.role.serves(needs)) {
+                throw Refusal(
+                    "Refusing ${adb.serial} (${testAvd.name}): this command needs the owner's AVD ${owner().name}, which holds his Google account and Kestrel's " +
+                        "Copilot profile, and ${testAvd.name} is a clean AVD, which never holds them (docs/testing.md, the test AVDs).",
+                )
+            }
             val kind = when {
-                avd == EMULATOR_AVD && consoleName(adb) == EMULATOR_AVD -> DeviceKind.EMULATOR
+                testAvd != null -> DeviceKind.EMULATOR
                 adb.serial == A71_SERIAL && model.startsWith(A71_MODEL) -> DeviceKind.A71
                 else -> null
             }
             if (kind != null) {
                 val sdk = answer { adb.shell("getprop ro.build.version.sdk", QUICK) }.toIntOrNull()
                     ?: throw Refusal("${adb.serial} did not say its Android version.")
-                return TestDevice(adb.serial, kind, sdk)
+                return TestDevice(adb.serial, kind, sdk, testAvd)
             }
         }
         if (state != "device") throw Refusal("Device ${adb.serial} is not connected.")
-        throw Refusal("Refusing ${adb.serial} (model '$model', AVD '$avd'). :tools:eval runs only on kestrel-api37 and the Galaxy A71.")
+        val names = avds.filter { it.role.serves(needs) }.joinToString(", ") { it.name }
+        throw Refusal("Refusing ${adb.serial} (model '$model', AVD '$avd'). This command of :tools:eval runs only on the test AVDs $names and the Galaxy A71.")
     }
+
+    private fun owner(): TestAvd = avds.single { it.role == AvdRole.OWNER }
 
     private fun answer(call: () -> ShellResult): String = try {
         call().out.trim()
@@ -57,7 +81,6 @@ class DeviceGuard(private val clock: Clock = SystemClock) {
     }
 
     companion object {
-        const val EMULATOR_AVD = "kestrel-api37"
         const val A71_SERIAL = "R58N66RVD7Z"
         const val A71_MODEL = "SM-A715F"
         const val DAILY_PHONE = "SM-S916"

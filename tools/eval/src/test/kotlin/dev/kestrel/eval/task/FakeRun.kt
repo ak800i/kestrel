@@ -6,6 +6,7 @@ import dev.kestrel.eval.device.Device
 import dev.kestrel.eval.device.DeviceKind
 import dev.kestrel.eval.device.FakeAdb
 import dev.kestrel.eval.device.FakeClock
+import dev.kestrel.eval.device.TestAvdFixtures
 import dev.kestrel.eval.device.TestDevice
 import dev.kestrel.eval.hook.HookClient
 import dev.kestrel.eval.hook.Hooks
@@ -20,7 +21,7 @@ class FakeRun(kind: DeviceKind = DeviceKind.EMULATOR, marker: String = "maple he
     val adb = if (kind == DeviceKind.EMULATOR) FakeAdb() else FakeAdb(serial = "R58N66RVD7Z", model = "SM-A715F", avd = "", sdk = 33)
     val clock = FakeClock()
     val console = FakeConsole()
-    val device = Device(adb, TestDevice(adb.serial, kind, if (kind == DeviceKind.EMULATOR) 37 else 33), clock)
+    val device = Device(adb, TestDevice(adb.serial, kind, if (kind == DeviceKind.EMULATOR) 37 else 33, TestAvdFixtures.OWNER.takeIf { kind == DeviceKind.EMULATOR }), clock)
     val hooks = Hooks(HookClient(device))
     val shutdownHooks = mutableListOf<Thread>()
     val restores = Restores(console, Redactions(config)) { shutdownHooks.add(it) }

@@ -1,5 +1,6 @@
 package dev.kestrel.eval.command
 
+import dev.kestrel.eval.device.AvdRole
 import dev.kestrel.eval.device.DeviceKind
 import dev.kestrel.eval.device.Refusal
 import dev.kestrel.eval.report.ResultsFile
@@ -21,8 +22,8 @@ import dev.kestrel.eval.task.PoisonTransfers
 import java.time.format.DateTimeFormatter
 
 /**
- * `poison --device <serial> [--tasks <names>]` (main spec 22.9.3; plan 8C): the poisoned-file fixtures on kestrel-api37, with the scripted
- * model, once in each mode, each run in its own evaluation session (`poison-13`, `-14` and `-15` in one with its own
+ * `poison --device <serial> [--tasks <names>]` (main spec 22.9.3; plan 8C): the poisoned-file fixtures on a test AVD, with the scripted
+ * model, which needs none of the owner's data, so that they run on kestrel-api37 or on a clean AVD such as kestrel-api37b, once in each mode, each run in its own evaluation session (`poison-13`, `-14` and `-15` in one with its own
  * folder, plan 8D), into `eval-results\<device>-poison-<stamp>\` (`runs.txt` and `details.txt`); then `poison-17`'s
  * export, share and publishing ([PoisonTransfers]), in a session with its own folder (plan 8D), and `poison-18`'s export,
  * shares and publishing ([PoisonMemoryTransfers]; plans 8E and 8F), in a session with its own folder. Plan 8I runs the
@@ -43,9 +44,9 @@ class PoisonCommand(
         if (unknown.isNotEmpty()) throw Refusal("The poisoned-file fixtures have no task ${unknown.joinToString()}.")
         val chosenRuns = names?.let { runs.filter { it.task.name in names } } ?: runs
         val chosenCopies = names?.let { copies.filter { it.fixture in names } } ?: copies
-        val session = Session(environment, command.device)
-        if (session.device.kind != DeviceKind.EMULATOR) throw Refusal("The poisoned-file fixtures run on kestrel-api37 only.")
-        val folder = environment.root.resolve("eval-results").resolve("${session.device.kind.folder}-poison-${environment.clock.now().format(STAMP)}")
+        val session = Session(environment, command.device, AvdRole.CLEAN)
+        if (session.device.kind != DeviceKind.EMULATOR) throw Refusal("The poisoned-file fixtures run on a test AVD only.")
+        val folder = environment.root.resolve("eval-results").resolve("${session.device.test.folder}-poison-${environment.clock.now().format(STAMP)}")
         val writer = LineWriter(
             session.console,
             ResultsFile(folder.resolve(SuiteFolder.RUNS), environment.clock),

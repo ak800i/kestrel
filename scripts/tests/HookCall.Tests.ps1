@@ -77,3 +77,43 @@ Describe 'The hooks'' transport' {
         { ConvertFrom-HookCallOutput 'Result: Bundle[{code=2, text=x}]' } | Should -Throw "The hook's call was lost: its answer had the unknown code 2.*" -ErrorId KestrelHookLost
     }
 }
+
+Describe 'What each hook needs of a test AVD' {
+    BeforeAll {
+        . "$PSScriptRoot\..\lib\HookCall.ps1"
+    }
+
+    It 'needs the owner''s AVD for <Name>, which calls a provider or changes profiles' -ForEach @(
+        @{ Name = 'provider-live'; Command = 'provider-live'; On = ''; Live = $false }
+        @{ Name = 'provider-delete'; Command = 'provider-delete'; On = ''; Live = $false }
+        @{ Name = 'provider-standin -On true'; Command = 'provider-standin'; On = 'true'; Live = $false }
+        @{ Name = 'provider-standin -On false'; Command = 'provider-standin'; On = 'false'; Live = $false }
+        @{ Name = 'agent-live -On true'; Command = 'agent-live'; On = 'true'; Live = $false }
+        @{ Name = 'voice -Live'; Command = 'voice'; On = ''; Live = $true }
+        @{ Name = 'conversation-type -Live'; Command = 'conversation-type'; On = ''; Live = $true }
+    ) {
+        Get-HookNeeds -Command $Command -On $On -Live $Live | Should -BeExactly 'owner'
+    }
+
+    It 'takes a clean AVD for <Name>' -ForEach @(
+        @{ Name = 'provider-standin, which only reads'; Command = 'provider-standin'; On = '' }
+        @{ Name = 'agent-live -On false, which closes the live session'; Command = 'agent-live'; On = 'false' }
+        @{ Name = 'agent-live without -On, which only reads'; Command = 'agent-live'; On = '' }
+        @{ Name = 'profiles'; Command = 'profiles'; On = '' }
+        @{ Name = 'voice-eval'; Command = 'voice-eval'; On = '' }
+    ) {
+        Get-HookNeeds -Command $Command -On $On -Live $false | Should -BeExactly 'clean'
+    }
+
+    It 'counts only the clean guard''s own reads as reads that skip the clean check' {
+        Test-CleanGuardRead -Command provider-standin | Should -BeTrue
+        Test-CleanGuardRead -Command customization-eval -Do owner-check | Should -BeTrue
+
+        Test-CleanGuardRead -Command provider-standin -On true | Should -BeFalse
+        Test-CleanGuardRead -Command provider-standin -On false | Should -BeFalse
+        foreach ($do in 'import', 'owner-store-state', 'owner-store-restore') { Test-CleanGuardRead -Command customization-eval -Do $do | Should -BeFalse }
+        Test-CleanGuardRead -Command tap | Should -BeFalse
+        Test-CleanGuardRead -Command agent-task | Should -BeFalse
+        Test-CleanGuardRead -Command goal-control -Do owner-check | Should -BeFalse
+    }
+}

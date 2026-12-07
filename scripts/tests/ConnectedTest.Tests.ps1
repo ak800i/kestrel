@@ -17,9 +17,8 @@ Describe 'connected-test.ps1' {
         $root = Join-Path $TestDrive 'repository'
         New-Item -ItemType Directory -Path (Join-Path $root 'scripts\lib') | Out-Null
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\connected-test.ps1') -Destination (Join-Path $root 'scripts')
-        foreach ($library in 'Kestrel.ps1', 'Watchdog.ps1', 'WatchedRun.ps1', 'Session.ps1', 'Repository.ps1', 'DeviceGuard.ps1') {
-            Copy-Item -LiteralPath (Join-Path $PSScriptRoot "..\lib\$library") -Destination (Join-Path $root 'scripts\lib')
-        }
+        . "$PSScriptRoot\ScriptLibrary.ps1"
+        Copy-ScriptLibrary -Root $root -Library 'WatchedRun.ps1', 'Session.ps1', 'Repository.ps1', 'DeviceGuard.ps1'
         $connectedTest = Join-Path $root 'scripts\connected-test.ps1'
         $arguments = Join-Path $root 'gradlew-arguments.txt'
         $gradleSerial = Join-Path $root 'gradlew-serial.txt'
@@ -44,6 +43,7 @@ Describe 'connected-test.ps1' {
             '    ''reinstall'' { $state.packages.''dev.kestrel'' = ''2026-11-24 17:00:00'' }'
             '    ''test-apk'' { $state.packages | Add-Member -NotePropertyName ''dev.kestrel.test'' -NotePropertyValue ''2026-11-24 17:00:00'' }'
             '    ''account'' { $state.accounts = 0 }'
+            '    ''add-account'' { $state.accounts = 1 }'
             '    ''probe-dump'' { $state | Add-Member -NotePropertyName granted -NotePropertyValue @{ ''dev.kestrel.testapp'' = @(''android.permission.DUMP'') } -Force }'
             '}'
             '[IO.File]::WriteAllText($env:KESTREL_FAKE_ADB, (ConvertTo-Json -Depth 3 -InputObject $state))'
@@ -71,13 +71,13 @@ Describe 'connected-test.ps1' {
         Mock Start-Sleep {}
 
         # Gives the fake device Kestrel, whose APK records the database version -Record, the fixture app and one Google
-        # account; it is kestrel-api37, or the A71 with -A71.
-        function Set-FakeDevice([switch]$A71, [string]$Record = '6') {
+        # account, or -Accounts; it is kestrel-api37, the A71 with -A71, or the AVD -Avd.
+        function Set-FakeDevice([switch]$A71, [string]$Record = '6', [string]$Avd = 'kestrel-api37', [int]$Accounts = 1) {
             $state = [ordered]@{
-                avd = $(if ($A71) { '' } else { 'kestrel-api37' }); model = $(if ($A71) { 'SM-A715F' } else { 'sdk_gphone64_x86_64' })
+                avd = $(if ($A71) { '' } else { $Avd }); model = $(if ($A71) { 'SM-A715F' } else { 'sdk_gphone64_x86_64' })
                 settings = @{}; packages = [ordered]@{ 'dev.kestrel' = '2026-11-20 10:11:12'; 'dev.kestrel.testapp' = '2026-11-21 09:00:00' }
                 apks = @{ 'dev.kestrel' = @{ 'assets/kestrel/database-version.txt' = $Record } }
-                accounts = 1; keepsTiles = $false; failures = 0; calls = @(); refused = @()
+                accounts = $Accounts; keepsTiles = $false; failures = 0; calls = @(); refused = @()
             }
             [IO.File]::WriteAllText($env:KESTREL_FAKE_ADB, (ConvertTo-Json -Depth 3 -InputObject $state))
         }
@@ -274,6 +274,54 @@ Describe 'connected-test.ps1' {
         $env:ANDROID_SERIAL | Should -BeExactly 'caller-serial'
     }
 
+    It 'runs on the clean AVD kestrel-api37b after it checked that it holds no Google account and no Copilot profile, and fails when one came during the tests' {
+        Set-FakeDevice -Avd 'kestrel-api37b' -Accounts 0
+        Mock Get-KestrelProfiles { [pscustomobject]@{ Profile = 'none'; Copilot = 0; Id = 'none'; Credential = 'none' } }
+
+        $run = Invoke-ConnectedTest -Arguments ':app:connectedDebugAndroidTest' -Serial emulator-5560
+        $run.Code | Should -Be 0
+        $run.Errors | Should -BeNullOrEmpty
+        Get-Content -LiteralPath $gradleSerial | Should -BeExactly 'emulator-5560'
+
+        $run = Invoke-ConnectedTest -Arguments ':app:connectedDebugAndroidTest' -Serial emulator-5560 -Change 'add-account'
+        $run.Code | Should -Be 1
+        $run.Errors | Should -Contain ("kestrel-api37b on emulator-5560 is a clean AVD, which never holds a Google account or a Copilot profile, but after the tests: " +
+            'emulator-5560 has 1 Google accounts. No script signs anything in there and none removes it: the operator checks how it got there (docs\testing.md, the test AVDs).')
+    }
+
+    It 'leaves out the device tests marked OwnerOnly on a clean AVD, with the caller''s own notAnnotation, and none on kestrel-api37' {
+        $notAnnotation = '-Pandroid.testInstrumentationRunnerArguments.notAnnotation='
+        $caller = @(':app:connectedDebugAndroidTest', "${notAnnotation}androidx.test.filters.LargeTest", '-Pandroid.testInstrumentationRunnerArguments.class=dev.kestrel.app.debug.OwnerHooksTest')
+        Set-FakeDevice -Avd 'kestrel-api37b' -Accounts 0
+        Mock Get-KestrelProfiles { [pscustomobject]@{ Profile = 'none'; Copilot = 0; Id = 'none'; Credential = 'none' } }
+
+        (Invoke-ConnectedTest -Arguments ':app:connectedDebugAndroidTest' -Serial emulator-5560).Code | Should -Be 0
+        @(Get-Content -LiteralPath $arguments | Where-Object { $_ -like "$notAnnotation*" }) | Should -BeExactly @("${notAnnotation}dev.kestrel.devicetest.OwnerOnly")
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -like 'kestrel-api37b is a clean AVD, which never holds a Copilot profile or a Google account, so the device tests marked dev.kestrel.devicetest.OwnerOnly are left out;*' }
+
+        (Invoke-ConnectedTest -Arguments $caller -Serial emulator-5560).Code | Should -Be 0
+        $passed = @(Get-Content -LiteralPath $arguments)
+        @($passed | Where-Object { $_ -like "$notAnnotation*" }) | Should -BeExactly @("${notAnnotation}androidx.test.filters.LargeTest,dev.kestrel.devicetest.OwnerOnly")
+        $passed[1..3] | Should -BeExactly @(':app:connectedDebugAndroidTest', "${notAnnotation}androidx.test.filters.LargeTest,dev.kestrel.devicetest.OwnerOnly", $caller[2])
+
+        Set-FakeDevice
+        Mock Get-KestrelProfiles { [pscustomobject]@{ Profile = 'copilot'; Copilot = 1; Id = 'profile-1'; Credential = 'present' } }
+        (Invoke-ConnectedTest -Arguments ':app:connectedDebugAndroidTest').Code | Should -Be 0
+        @(Get-Content -LiteralPath $arguments | Where-Object { $_ -like "$notAnnotation*" }) | Should -BeNullOrEmpty
+    }
+
+    It 'refuses, before Gradle and before any change, a clean AVD that holds a Google account or a Copilot profile' {
+        Set-FakeDevice -Avd 'kestrel-api37b' -Accounts 1
+        Mock Get-KestrelProfiles { [pscustomobject]@{ Profile = 'none'; Copilot = 0; Id = 'none'; Credential = 'none' } }
+
+        { Invoke-ConnectedTest -Arguments ':app:connectedDebugAndroidTest' -Serial emulator-5560 } | Should -Throw '*is a clean AVD*but before the run: emulator-5560 has 1 Google accounts.*'
+
+        Set-FakeDevice -Avd 'kestrel-api37b' -Accounts 0
+        Mock Get-KestrelProfiles { [pscustomobject]@{ Profile = 'copilot'; Copilot = 1; Id = 'profile-1'; Credential = 'present' } }
+
+        { Invoke-ConnectedTest -Arguments ':app:connectedDebugAndroidTest' -Serial emulator-5560 } | Should -Throw '*but before the run: Kestrel on emulator-5560 has 1 Copilot profiles, and its default profile is copilot.*'
+        Test-Path -LiteralPath $arguments | Should -BeFalse
+    }
     It 'reads no owner''s data on the A71' {
         Set-FakeDevice -A71
 

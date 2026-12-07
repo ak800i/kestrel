@@ -210,6 +210,29 @@ function Get-ConnectedTestArguments([string[]]$Arguments, [string]$RunId) {
     @($passed) + $own + $runArgument
 }
 
+# The annotation of the device tests that run only where the owner's data may be: on kestrel-api37 and the A71, never on
+# a clean AVD, which never holds a Copilot profile or a Google account, not even for one test (the owner's decision of
+# 2026-12-06; :devicetest's OwnerOnly, docs\testing.md, the test AVDs).
+$OwnerOnlyAnnotation = 'dev.kestrel.devicetest.OwnerOnly'
+# The instrumentation argument with which AndroidJUnitRunner leaves out the tests that carry any of its annotations,
+# split by commas.
+$NotAnnotationArgument = '-Pandroid.testInstrumentationRunnerArguments.notAnnotation='
+
+# $Arguments, the Gradle arguments of Get-ConnectedTestArguments, with the device tests marked $OwnerOnlyAnnotation left
+# out, for a run on a clean AVD: one argument notAnnotation, in place of the caller's, that holds the caller's
+# annotations and $OwnerOnlyAnnotation, each once.
+function Add-OwnerOnlyExclusion([string[]]$Arguments) {
+    $given = @($Arguments | Where-Object { $_.StartsWith($NotAnnotationArgument, [StringComparison]::Ordinal) })
+    $names = @(@($given | ForEach-Object { $_.Substring($NotAnnotationArgument.Length) -split ',' }) + $OwnerOnlyAnnotation | Where-Object { $_ } | Select-Object -Unique)
+    $joined = "$NotAnnotationArgument$($names -join ',')"
+    $placed = $false
+    foreach ($argument in $Arguments) {
+        if (-not $argument.StartsWith($NotAnnotationArgument, [StringComparison]::Ordinal)) { $argument; continue }
+        if (-not $placed) { $joined; $placed = $true }
+    }
+    if (-not $placed) { $joined }
+}
+
 # The packages on the device ----------------------------------------------------------------------------------------
 
 # The packages that Gradle installs for connected tests besides Kestrel (dev.kestrel), which matches none of them: the
@@ -430,7 +453,14 @@ function Install-KestrelApk([string]$Serial, [string]$Path, [Nullable[int]]$Stat
 
 # Whether the serial is kestrel-api37, which holds the owner's own Google account and Kestrel's Copilot profile, which no
 # script may sign in, remove or clear there (AGENTS.md). Assert-TestDevice must have accepted the serial.
-function Test-OwnerDataDevice([string]$Serial) { Test-KestrelEmulatorDevice -Serial $Serial }
+function Test-OwnerDataDevice([string]$Serial) { Test-OwnerAvdDevice -Serial $Serial }
+
+# Whether the serial is a clean test AVD, such as kestrel-api37b, which never holds a Google account or a Copilot profile
+# (scripts\lib\TestAvds.ps1). Assert-TestDevice must have accepted the serial.
+function Test-CleanAvdDevice([string]$Serial) {
+    $avd = Get-AcceptedTestAvd -Serial $Serial
+    [bool]($avd -and $avd.Role -ceq 'clean')
+}
 
 # Refuses a debug hook that deletes data that kestrel-api37 keeps: provider-delete, which deletes every Copilot profile
 # with its credential. scripts\hook.ps1 asks before it sends a command.
@@ -712,6 +742,68 @@ function Get-OwnerDataChange($Before, $After, [string]$Serial, [string]$During) 
     }
 }
 
+# The clean AVDs ----------------------------------------------------------------------------------------------------
+
+# Why the clean AVD $Serial, whose accounts and profiles Get-OwnerDataState read as $State, is not clean: a message for a
+# Google account, for a Copilot profile of Kestrel's, and for profiles that could not be read while Kestrel is installed
+# ($KestrelInstalled), because they could then hold one; nothing when it is clean. Kestrel's provider stand-in is no
+# profile that it stores, so it does not count. A Kestrel that is not installed holds no profile.
+function Get-CleanAvdProblems($State, [bool]$KestrelInstalled, [string]$Serial) {
+    if ($State.GoogleAccounts -gt 0) { "$Serial has $($State.GoogleAccounts) Google accounts" }
+    if ($State.Profiles) {
+        if ($State.Profiles.Copilot -gt 0 -or $State.Profiles.Profile -ceq 'copilot') {
+            "Kestrel on $Serial has $($State.Profiles.Copilot) Copilot profiles, and its default profile is $($State.Profiles.Profile)"
+        }
+    } elseif ($KestrelInstalled) {
+        "Kestrel's profiles on $Serial could not be read ($($State.ProfilesUnread)), so it may hold a Copilot profile"
+    }
+}
+
+# Reads a clean AVD's accounts and Kestrel's profiles (Get-OwnerDataState, and whether Kestrel is installed) and returns
+# why it is not clean (Get-CleanAvdProblems), as one message that names when it was read ($When, such as 'before the
+# run'), or nothing when it is clean. Throws when it cannot read them.
+function Get-CleanAvdRefusal([string]$Serial, [string]$When) {
+    $installed = (Get-KestrelPackageNames -Serial $Serial) -contains 'dev.kestrel'
+    $problems = @(Get-CleanAvdProblems -State (Get-OwnerDataState -Serial $Serial) -KestrelInstalled $installed -Serial $Serial)
+    if ($problems.Count -eq 0) { return }
+    "$((Get-AcceptedTestAvd -Serial $Serial).Name) on $Serial is a clean AVD, which never holds a Google account or a Copilot profile, but ${When}: " +
+    "$($problems -join '; '). No script signs anything in there and none removes it: the operator checks how it got there (docs\testing.md, the test AVDs)."
+}
+
+# On a clean AVD (Test-CleanAvdDevice), throws before a run when it is not clean (Get-CleanAvdRefusal); on any other
+# device it reads nothing.
+function Assert-CleanAvd([string]$Serial) {
+    if (-not (Test-CleanAvdDevice -Serial $Serial)) { return }
+    $refusal = Get-CleanAvdRefusal -Serial $Serial -When 'before the run'
+    if ($refusal) { throw $refusal }
+}
+
+# The guard of the data that only the owner's AVD holds, around a run on $Serial: on kestrel-api37 the owner's data
+# before the run (Get-OwnerDataState), which Complete-DeviceDataGuard compares afterwards; on a clean AVD the check that
+# it is clean (Assert-CleanAvd), which throws before the run, and again afterwards; nothing on a phone, where it reads
+# nothing. Returns the guard, or $null on a phone.
+function Start-DeviceDataGuard([string]$Serial) {
+    if (Test-OwnerDataDevice -Serial $Serial) { return [pscustomobject]@{ Kind = 'owner'; Before = Get-OwnerDataState -Serial $Serial } }
+    if (Test-CleanAvdDevice -Serial $Serial) {
+        Assert-CleanAvd -Serial $Serial
+        return [pscustomobject]@{ Kind = 'clean'; Before = $null }
+    }
+    $null
+}
+
+# After the run $During on $Serial: a message for each change of the owner's data on kestrel-api37 (Compare-OwnerData),
+# or one when a clean AVD is not clean any more (Get-CleanAvdRefusal) or could not be read; nothing when $Guard is
+# $null or all is as it must be. It writes nothing, so that each script reports the messages in its own way.
+function Complete-DeviceDataGuard($Guard, [string]$Serial, [string]$During) {
+    if (-not $Guard) { return }
+    if ($Guard.Kind -ceq 'owner') { return (Compare-OwnerData -Serial $Serial -Before $Guard.Before -During $During) }
+    try {
+        Get-CleanAvdRefusal -Serial $Serial -When "after $During"
+    } catch {
+        "The clean AVD $Serial could not be read after ${During} ($($_.Exception.Message)), so it was not checked."
+    }
+}
+
 # Describes an answer of Get-OwnerDataState in one line, with counts, kinds and states only.
 function Format-OwnerDataState($State, [string]$Serial) {
     $profiles = if ($State.Profiles) {
@@ -962,32 +1054,33 @@ function Read-EmulatorHealth([string]$Serial) {
     ConvertFrom-EmulatorHealthAnswer @(Invoke-SettingsCommand -Serial $Serial -Command (Format-EmulatorHealthCommand))
 }
 
-# Reads the measures once on kestrel-api37 and returns why it is not healthy, as a Kind and a Text: Degraded when the
+# Reads the measures once on the test AVD $Serial and returns why it is not healthy, as a Kind and a Text: Degraded when the
 # sensors HAL is above its limit, whatever else is, or when the measures cannot be read, because a degraded emulator
 # also answers badly; Busy when only the CPU use of all of Android is above its limit. Returns nothing when it is
 # healthy, and then writes the reading. Assert-TestDevice must have accepted the serial.
 function Get-EmulatorHealthProblem([string]$Serial) {
+    $name = (Get-AcceptedTestAvd -Serial $Serial).Name
     try {
         $reading = Read-EmulatorHealth -Serial $Serial
     } catch {
-        return [pscustomobject]@{ Kind = 'Degraded'; Text = "the health of kestrel-api37 could not be read ($($_.Exception.Message))" }
+        return [pscustomobject]@{ Kind = 'Degraded'; Text = "the health of $name could not be read ($($_.Exception.Message))" }
     }
     $problems = @(Get-EmulatorHealthProblems $reading)
     if ($problems.Count -eq 0) {
-        Write-Host "kestrel-api37 ($Serial) is healthy: $(Format-EmulatorHealth $reading)."
+        Write-Host "$name ($Serial) is healthy: $(Format-EmulatorHealth $reading)."
         return
     }
     $texts = ($problems | ForEach-Object Text) -join '; '
     if (@($problems | Where-Object Kind -EQ 'Degraded').Count -gt 0) {
-        return [pscustomobject]@{ Kind = 'Degraded'; Text = "kestrel-api37 has degraded: $texts" }
+        return [pscustomobject]@{ Kind = 'Degraded'; Text = "$name has degraded: $texts" }
     }
-    [pscustomobject]@{ Kind = 'Busy'; Text = "kestrel-api37 is busy: $texts" }
+    [pscustomobject]@{ Kind = 'Busy'; Text = "$name is busy: $texts" }
 }
 
 # A reading takes $EmulatorHealthSampleSeconds on the device; $EmulatorHealthReadSeconds allows for adb around it.
 $EmulatorHealthReadSeconds = $EmulatorHealthSampleSeconds + 5
 
-# Reads the health of kestrel-api37 (Get-EmulatorHealthProblem) until a reading passes or finds a problem whose kind is
+# Reads the health of the test AVD $Serial (Get-EmulatorHealthProblem) until a reading passes or finds a problem whose kind is
 # not in $RetryKinds, with a pause of $PauseSeconds before each reading after the first, all within $Seconds from the
 # start of the first reading: it starts no pause after which the next reading could end later. Returns the last
 # problem, or nothing when a reading passed.
@@ -997,7 +1090,7 @@ function Read-EmulatorHealthWithin([string]$Serial, [int]$Seconds, [int]$PauseSe
         $problem = Get-EmulatorHealthProblem -Serial $Serial
         if (-not $problem -or $problem.Kind -notin $RetryKinds) { return $problem }
         if ((Get-Date).AddSeconds($PauseSeconds + $EmulatorHealthReadSeconds) -gt $deadline) { return $problem }
-        Write-Host "kestrel-api37 ($Serial) is not ready yet ($($problem.Text)); reading it again in $PauseSeconds s."
+        Write-Host "$((Get-AcceptedTestAvd -Serial $Serial).Name) ($Serial) is not ready yet ($($problem.Text)); reading it again in $PauseSeconds s."
         Start-Sleep -Seconds $PauseSeconds
     }
 }
@@ -1024,13 +1117,13 @@ $EmulatorBusyPauseSeconds = 20
 # unread in its output; a refusal changes nothing on the device, and its fix, a cold boot after create-avd.ps1, takes
 # minutes.
 
-# Reads how the running kestrel-api37 is set up: the CPUs that Android counts ('nproc'), as Cpus, or $null with
+# Reads how the running test AVD $Serial is set up: the CPUs that Android counts ('nproc'), as Cpus, or $null with
 # CpusAnswer saying what came instead; whether the emulator's qemu process was found (Process); and the -gpu and
 # -crash-report-mode options of its command line (Gpu and CrashReports, each $null without one). Assert-TestDevice must
 # have accepted the serial.
 function Read-EmulatorSetup([string]$Serial) {
     $answer = try { "$(@(Invoke-SettingsCommand -Serial $Serial -Command 'nproc') -join ' ')".Trim() } catch { $_.Exception.Message }
-    $process = Get-EmulatorProcess 'kestrel-api37' | Select-Object -First 1
+    $process = Get-EmulatorProcess (Get-AcceptedTestAvd -Serial $Serial).Name | Select-Object -First 1
     [pscustomobject]@{
         Cpus = if ($answer -match '^\d+$') { [int]$answer } else { $null }
         CpusAnswer = $answer
@@ -1040,8 +1133,9 @@ function Read-EmulatorSetup([string]$Serial) {
     }
 }
 
-# Why kestrel-api37, set up as $Setup says (Read-EmulatorSetup), is not set up for a run, with the fix, or nothing.
-function Get-EmulatorSetupProblem($Setup, [string]$Serial) {
+# Why the test AVD $AvdName on $Serial, set up as $Setup says (Read-EmulatorSetup), is not set up for a run, with the fix, or
+# nothing.
+function Get-EmulatorSetupProblem($Setup, [string]$Serial, [string]$AvdName) {
     $problems = @()
     if ($null -eq $Setup.Cpus) {
         $problems += "its number of CPUs could not be read ('nproc' answered '$($Setup.CpusAnswer)')"
@@ -1068,27 +1162,28 @@ function Get-EmulatorSetupProblem($Setup, [string]$Serial) {
     } else {
         "Cold-boot it with $coldBoot"
     }
-    "kestrel-api37 is not set up for a run: $($problems -join '; '). Every run needs $KestrelEmulatorCpus CPUs, -gpu " +
+    "$AvdName is not set up for a run: $($problems -join '; '). Every run needs $KestrelEmulatorCpus CPUs, -gpu " +
     "$KestrelEmulatorGpu and the emulator's crash reporter off (-crash-report-mode $EmulatorCrashReportMode): with the " +
     "graphics card the instant commands' tests failed, and after a crash the crash reporter leaves the emulator frozen " +
     "(docs\testing.md). $fix, and then run this again."
 }
 
-# The refusal of a gate on a device that Assert-TestDevice accepted: on kestrel-api37, when it is not set up for a run
+# The refusal of a gate on a device that Assert-TestDevice accepted: on a test AVD, when it is not set up for a run
 # (Read-EmulatorSetup and Get-EmulatorSetupProblem), a Misconfigured one at once, before any reading of its health; else when
 # Get-EmulatorHealthProblem finds a problem that stays (a Busy one after $EmulatorBusySeconds of readings), its Kind and
-# its Message; nothing for a healthy kestrel-api37, and nothing on the A71, where it reads nothing. A Misconfigured
+# its Message; nothing for a healthy test AVD, and nothing on the A71, where it reads nothing. A Misconfigured
 # refusal advises scripts\create-avd.ps1 for the CPUs and a cold boot, a Degraded one a cold boot, and a Busy one waiting
 # for the job that runs. scripts\eval.ps1 ends with an exit code of its own for each kind.
 function Get-EmulatorHealthRefusal([string]$Serial) {
     if (-not (Test-KestrelEmulatorDevice -Serial $Serial)) { return }
-    $setup = Get-EmulatorSetupProblem -Setup (Read-EmulatorSetup -Serial $Serial) -Serial $Serial
+    $name = (Get-AcceptedTestAvd -Serial $Serial).Name
+    $setup = Get-EmulatorSetupProblem -Setup (Read-EmulatorSetup -Serial $Serial) -Serial $Serial -AvdName $name
     if ($setup) { return [pscustomobject]@{ Kind = 'Misconfigured'; Message = "Refusing to start on ${Serial}: $setup" } }
     $problem = Read-EmulatorHealthWithin -Serial $Serial -Seconds $EmulatorBusySeconds -PauseSeconds $EmulatorBusyPauseSeconds -RetryKinds 'Busy'
     if (-not $problem) { return }
     $message = if ($problem.Kind -eq 'Busy') {
         "Refusing to start on ${Serial}: $($problem.Text), and stayed above it for $($EmulatorBusySeconds / 60) minutes. " +
-        'Something runs on kestrel-api37, such as another test run, an install or an evaluation task: wait for the running ' +
+        "Something runs on $name, such as another test run, an install or an evaluation task: wait for the running " +
         "job to end, or check what runs (adb -s $Serial shell top -b -n 1), and then run this again."
     } else {
         "Refusing to start on ${Serial}: $($problem.Text). Cold-boot it with scripts\cold-boot.ps1 -Serial $Serial, and then run this again."
@@ -1103,7 +1198,7 @@ function Assert-EmulatorHealthy([string]$Serial) {
     if ($refusal) { throw $refusal.Message }
 }
 
-# The cold boot of kestrel-api37 ------------------------------------------------------------------------------------
+# The cold boot of a test AVD ---------------------------------------------------------------------------------------
 
 # Android stays busy for the first minute or two after a cold boot (86 to 99 % of its CPUs in the first minute, 12 % at
 # 72 s, under 1 % from about 100 s on), so the cold boot reads the health right after the boot and again after each
@@ -1111,46 +1206,52 @@ function Assert-EmulatorHealthy([string]$Serial) {
 $ColdBootHealthSeconds = 300
 $ColdBootHealthPauseSeconds = 30
 
-# Waits until kestrel-api37 passes the gates' health check, whatever its problem, and throws with the last problem when
-# it has not passed within $ColdBootHealthSeconds.
+# Waits until the test AVD $Serial passes the gates' health check, whatever its problem, and throws with the last problem
+# when it has not passed within $ColdBootHealthSeconds.
 function Wait-EmulatorHealthy([string]$Serial) {
     $problem = Read-EmulatorHealthWithin -Serial $Serial -Seconds $ColdBootHealthSeconds -PauseSeconds $ColdBootHealthPauseSeconds -RetryKinds 'Degraded', 'Busy'
     if (-not $problem) { return }
-    throw ("kestrel-api37 ($Serial) was cold-booted, but it did not pass the gates' health check within " +
+    throw ("$((Get-AcceptedTestAvd -Serial $Serial).Name) ($Serial) was cold-booted, but it did not pass the gates' health check within " +
         "$($ColdBootHealthSeconds / 60) minutes: $($problem.Text). Look for what loads the emulator " +
         'or this computer, such as a Gradle build, and run scripts\cold-boot.ps1 again.')
 }
-# Cold-boots kestrel-api37 on $Serial, without a window, and checks the owner's data around the boot; docs\testing.md
-# asks for it before each long device suite, because only a cold boot brings back an emulator that degraded (see
-# above). In order:
-#   1. Assert-TestDevice, and a refusal of every device other than kestrel-api37;
-#   2. the owner's data before the boot (Get-OwnerDataState). It refuses to boot when Kestrel's profiles cannot be read,
-#      as well as when Kestrel answers in another form, as an older build does: AGENTS.md asks that the default
-#      profile keeps its kind, its ID and its stored credential through a run on kestrel-api37, and a check after the
-#      boot alone could not tell the owner's profile from one that replaced it. Refusing changes nothing on the device;
+# Cold-boots the test AVD on $Serial, kestrel-api37 or a clean one such as kestrel-api37b, without a window, and checks
+# around the boot the data that only kestrel-api37 holds; docs\testing.md asks for it before each long device suite,
+# because only a cold boot brings back an emulator that degraded (see above). In order:
+#   1. Assert-TestDevice, and a refusal of every device that is no test AVD;
+#   2. the guard before the boot (Start-DeviceDataGuard): on kestrel-api37 the owner's data (Get-OwnerDataState), and it
+#      refuses to boot when Kestrel's profiles cannot be read, as well as when Kestrel answers in another form, as an
+#      older build does: AGENTS.md asks that the default profile keeps its kind, its ID and its stored credential
+#      through a run on kestrel-api37, and a check after the boot alone could not tell the owner's profile from one that
+#      replaced it; on a clean AVD the check that it holds no Google account and no Copilot profile (Assert-CleanAvd).
+#      Refusing changes nothing on the device;
 #   3. Restart-KestrelEmulator -ColdBoot without a window and with the GPU mode $Gpu, which closes nothing unless the
-#      emulator's console answers exactly kestrel-api37, closes it through Stop-KestrelEmulator ('sync' in Android, then
-#      'adb emu kill'), starts it from a cold boot with scripts\start-emulator.ps1 -ColdBoot -Gpu $Gpu, checks that
-#      Kestrel's package still has its APK ('pm path dev.kestrel'; it installs nothing when it does not), and checks
-#      that it came back headless under the same serial;
-#   4. the owner's data after the boot, compared with the data before it (Compare-OwnerData);
+#      emulator's console answers exactly a test AVD's name, nor when this computer has no room for it beside the other
+#      emulators (read under the lock of the emulator starts, Use-EmulatorStartLock), closes it through
+#      Stop-KestrelEmulator ('sync' in Android, then 'adb emu kill'), starts it from a cold boot with the GPU mode $Gpu,
+#      checks that Kestrel's package still has its APK ('pm path dev.kestrel'; it installs nothing when it does not),
+#      and checks that it came back headless under the same serial;
+#   4. the guard after the boot (Complete-DeviceDataGuard): the owner's data compared with the data before it, or the
+#      clean AVD checked again;
 #   5. the wait until the emulator passes the gates' health check (Wait-EmulatorHealthy), so that a gate that starts
 #      after the cold boot accepts it.
-# Throws with the reason when a step fails or the owner's data changed.
+# Throws with the reason when a step fails, the owner's data changed or a clean AVD is not clean.
 function Invoke-KestrelColdBoot([string]$Serial, [string]$Gpu = $KestrelEmulatorGpu) {
     Assert-EmulatorGpuMode $Gpu
-    Assert-TestDevice -Serial $Serial
-    if (-not (Test-KestrelEmulatorDevice -Serial $Serial)) { throw "Refusing to cold-boot ${Serial}: only kestrel-api37 is cold-booted." }
-    $before = Get-OwnerDataState -Serial $Serial
-    if (-not $before.Profiles) {
-        throw ("Refusing to cold-boot ${Serial}: Kestrel's profiles could not be read before the boot ($($before.ProfilesUnread)), " +
+    Assert-TestDevice -Serial $Serial -Needs clean
+    $avd = Get-AcceptedTestAvd -Serial $Serial
+    if (-not $avd) { throw "Refusing to cold-boot ${Serial}: only the test AVDs are cold-booted." }
+    $guard = Start-DeviceDataGuard -Serial $Serial
+    if ($guard.Kind -ceq 'owner' -and -not $guard.Before.Profiles) {
+        throw ("Refusing to cold-boot ${Serial}: Kestrel's profiles could not be read before the boot ($($guard.Before.ProfilesUnread)), " +
             "so the boot could not check that the default profile keeps its ID and its credential (AGENTS.md). Make Kestrel " +
             'answer scripts\hook.ps1 provider-standin first; for an emulator that does not answer, restart it by hand as docs\testing.md says.')
     }
     $problem = Restart-KestrelEmulator -Serial $Serial -Window $false -ColdBoot -Gpu $Gpu
-    if ($problem) { throw "The cold boot of kestrel-api37 failed: $problem." }
-    $changes = @(Compare-OwnerData -Serial $Serial -Before $before -During 'the cold boot')
+    if ($problem) { throw "The cold boot of $($avd.Name) failed: $problem." }
+    $changes = @(Complete-DeviceDataGuard -Guard $guard -Serial $Serial -During 'the cold boot')
     if ($changes.Count -gt 0) { throw ($changes -join ' ') }
     Wait-EmulatorHealthy -Serial $Serial
-    Write-Host "kestrel-api37 ($Serial) was cold-booted; $(Format-OwnerDataState $before $Serial), as before."
+    $state = if ($guard.Kind -ceq 'owner') { Format-OwnerDataState $guard.Before $Serial } else { 'it holds no Google account and no Copilot profile' }
+    Write-Host "$($avd.Name) ($Serial) was cold-booted; $state, as before."
 }

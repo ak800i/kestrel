@@ -1,17 +1,25 @@
-# Runs Gradle's connected (on-device) tests on one test device only, and keeps Kestrel and the owner's data on it.
+# Runs Gradle's connected (on-device) tests on one test device only, and keeps Kestrel and the owner's data on it. The tests
+# need none of the owner's data (their stores are their own, and :app's OwnerStoreGuard keeps the owner's store), so they
+# run on every test AVD: kestrel-api37, or a clean one such as kestrel-api37b (Assert-TestDevice -Needs clean; docs\testing.md,
+# the test AVDs).
 # It accepts only connected test tasks, instrumentation arguments, '-x <task>' and a few flags that change only what
 # Gradle prints and caches, and it always passes the Gradle properties with which the Android Gradle plugin leaves
 # Kestrel installed after the tests and clears none of its data (Get-ConnectedTestArguments and $KestrelDataProperties
 # in scripts\lib\DeviceGuard.ps1). It refuses every other argument. It runs the Gradle build of the repository that it
 # belongs to, whatever the current folder is (Invoke-RepositoryGradle in scripts\lib\Repository.ps1).
-# On kestrel-api37 it first checks the emulator's setup and health (Assert-EmulatorHealthy in
+# On a test AVD it first checks the emulator's setup and health (Assert-EmulatorHealthy in
 # scripts\lib\DeviceGuard.ps1), and stops before any test with the advice to set it up when it does not run with its 6
 # CPUs and -gpu swiftshader, to cold-boot it when it has degraded, or to wait for the job that runs there when it stays
 # busy. On every device it then stops before any test when the repository's database version
 # (core\privacy\database-version.txt) is older than that of the Kestrel there, or when that one is unknown
 # (Assert-NoDatabaseDowngrade in scripts\lib\DeviceGuard.ps1), because :app's tests install the repository's Kestrel.
+# On a clean AVD it leaves out the device tests marked OwnerOnly (:devicetest), which may hold a Copilot profile or a
+# Google account for a moment and so run only on kestrel-api37 and the A71 (Add-OwnerOnlyExclusion).
 # Before the tests it reads the device's state; afterwards, also when the tests fail or Ctrl+C interrupts them, it checks
 # that the serial still names the test device, and then:
+#   - on a clean AVD, it checks before the tests that the AVD holds no Google account and no Copilot profile of Kestrel's,
+#     and stops before Gradle runs when it holds one, and checks it again afterwards (Start-DeviceDataGuard and
+#     Complete-DeviceDataGuard in scripts\lib\DeviceGuard.ps1);
 #   - on kestrel-api37, it checks what AGENTS.md asks for there: that the number of Google accounts in 'dumpsys account'
 #     and Kestrel's profiles, as scripts\hook.ps1 provider-standin answers (the default profile's kind and ID, whether
 #     its credential is stored, and the number of Copilot profiles), did not change, so that a profile that was
@@ -68,7 +76,7 @@ if (-not (Test-WatchedRun)) { exit (Invoke-WatchedRun -Script $PSCommandPath -Pa
 if ($PSCmdlet.ParameterSetName -eq 'RestoreOwnerStore') {
     Assert-OwnerStoreRunId $RestoreOwnerStore
     Use-KestrelToolchain
-    Assert-TestDevice -Serial $Serial
+    Assert-TestDevice -Serial $Serial -Needs clean
     # Kestrel stops before and after, so that nothing writes the owner's store while it is put back and Kestrel ends stopped.
     & (Get-Adb) -s $Serial shell am force-stop dev.kestrel | Out-Null
     $result = Invoke-OwnerStoreRestore -Serial $Serial -Run $RestoreOwnerStore
@@ -86,7 +94,15 @@ if ($PSCmdlet.ParameterSetName -eq 'RestoreOwnerStore') {
 $runId = New-OwnerStoreRunId
 $gradleArguments = Get-ConnectedTestArguments -Arguments $Tasks -RunId $runId
 Use-KestrelToolchain
-Assert-TestDevice -Serial $Serial
+Assert-TestDevice -Serial $Serial -Needs clean
+$acceptedAvd = Get-AcceptedTestAvd -Serial $Serial
+# A clean AVD never holds a Copilot profile or a Google account, not even for one test, so the device tests that may hold
+# one for a moment (OwnerOnly) run only on the owner's AVD and the A71.
+if (Test-CleanAvdDevice -Serial $Serial) {
+    $gradleArguments = @(Add-OwnerOnlyExclusion -Arguments $gradleArguments)
+    Write-Host ("$($acceptedAvd.Name) is a clean AVD, which never holds a Copilot profile or a Google account, so the device tests marked " +
+        "$OwnerOnlyAnnotation are left out; they run on $((Get-OwnerAvd).Name) and the A71 (docs\testing.md, the test AVDs).")
+}
 # Plan 8D: the first device action: the owner's folder must be unchosen on kestrel-api37 (AGENTS.md), before anything that
 # the tests change.
 Assert-NoOwnerFolder -Serial $Serial
@@ -108,12 +124,13 @@ if ($ownerStore.State -eq 'Unanswered') {
 # services that it turns off. So the accessibility settings are put back afterwards, even when the tests fail or are
 # interrupted. If they cannot be read, the tests do not start.
 $saved = Get-AccessibilitySettings -Serial $Serial
-# Kestrel's first-install time and the test packages before the tests, and on kestrel-api37 the owner's data. If they
-# cannot be read, the tests do not start, because the script could then not compare them afterwards.
+# Kestrel's first-install time and the test packages before the tests, on kestrel-api37 the owner's data, and on a clean
+# AVD the check that it is clean. If they cannot be read, the tests do not start, because the script could then not compare
+# them afterwards.
 $packagesBefore = Get-KestrelPackageState -Serial $Serial
-$ownerBefore = if (Test-OwnerDataDevice -Serial $Serial) { Get-OwnerDataState -Serial $Serial } else { $null }
-if ($ownerBefore -and -not $ownerBefore.Profiles) {
-    Write-Warning "Could not read Kestrel's profiles on $Serial before the tests ($($ownerBefore.ProfilesUnread)), so the script compares only the Google accounts there."
+$dataGuard = Start-DeviceDataGuard -Serial $Serial
+if ($dataGuard -and $dataGuard.Kind -ceq 'owner' -and -not $dataGuard.Before.Profiles) {
+    Write-Warning "Could not read Kestrel's profiles on $Serial before the tests ($($dataGuard.Before.ProfilesUnread)), so the script compares only the Google accounts there."
 }
 # The commands that put the device back by hand (Get-AccessibilityRestoreCommands): the list of services first, and
 # they delete the list and the switch if these were not there before.
@@ -153,20 +170,19 @@ try {
     # when the restore did not finish.
     try {
         # The tests take minutes, in which the device can end and another one can take its serial.
-        try { Assert-TestDevice -Serial $Serial } catch { $refusal = $_.Exception.Message; throw }
+        try { Assert-SameTestDevice -Serial $Serial -Avd $acceptedAvd -Needs clean } catch { $refusal = $_.Exception.Message; throw }
         # The restore must run even when a command before it fails.
         $ErrorActionPreference = 'Continue'
         # Plan 8H, Task 10: right after Gradle's run, Kestrel stops, and with it any test that still runs after an
         # interrupted Gradle, so that nothing writes the owner's store after its snapshot of this run is put back.
         & (Get-Adb) -s $Serial shell am force-stop dev.kestrel | Out-Null
         if (-not (Complete-OwnerStoreSnapshot -Serial $Serial -Run $runId -Answered ($ownerStore.State -ne 'Unanswered')) -and $code -eq 0) { $code = 1 }
-        # A run fails when the owner's data changed. Reading Kestrel's profiles starts Kestrel's process, so it comes
-        # before the stop below, after which Kestrel stays stopped on every device.
-        if ($ownerBefore) {
-            $problems = @(Compare-OwnerData -Serial $Serial -Before $ownerBefore -During 'the tests')
-            foreach ($problem in $problems) { Write-Error -Message $problem -ErrorAction Continue }
-            if ($problems.Count -gt 0 -and $code -eq 0) { $code = 1 }
-        }
+        # A run fails when the owner's data changed, or when a clean AVD holds an account or a profile now. Reading Kestrel's
+        # profiles starts Kestrel's process, so it comes before the stop below, after which Kestrel stays stopped on every
+        # device.
+        $problems = @(Complete-DeviceDataGuard -Guard $dataGuard -Serial $Serial -During 'the tests')
+        foreach ($problem in $problems) { Write-Error -Message $problem -ErrorAction Continue }
+        if ($problems.Count -gt 0 -and $code -eq 0) { $code = 1 }
         # Tests that still run on the device after Gradle was interrupted would replace the list again, so they stop
         # first. Android then removes Kestrel's service from the list itself, and the restore waits for that, so that
         # Android's change does not overwrite it.

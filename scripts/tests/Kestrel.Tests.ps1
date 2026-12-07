@@ -102,7 +102,7 @@ Describe 'The settings helpers' {
             $thrown = { Assert-TestDevice -Serial emulator-5554 } | Should -Throw -PassThru
 
             $watch.Elapsed.TotalSeconds | Should -BeLessThan 30
-            $thrown.Exception.Message | Should -BeLike ("Device emulator-5554 did not answer 'adb shell' within 1 s, 3 times, so it may have frozen. If kestrel-api37 does not answer 'adb shell', only the operator closes it, *")
+            $thrown.Exception.Message | Should -BeLike ("Device emulator-5554 did not answer 'adb shell' within 1 s, 3 times, so it may have frozen. If the emulator does not answer 'adb shell', only the operator closes it, *")
             $KestrelTestDevices.ContainsKey('emulator-5554') | Should -BeFalse
         }
         It 'runs commands only on the device that Assert-TestDevice accepted: <Name>' -ForEach @(
@@ -135,6 +135,44 @@ Describe 'The settings helpers' {
             $device = Get-FakeDevice
             $device.calls | Should -BeNullOrEmpty
             $device.refused | Should -BeNullOrEmpty
+        }
+
+        It 'accepts the clean AVD kestrel-api37b only for a run that needs no owner''s data, and refuses it at once for one that does' {
+            Set-FakeDevice -Avd 'kestrel-api37b'
+            $KestrelTestDevices.Clear()
+
+            Assert-TestDevice -Serial emulator-5560 -Needs clean
+            (Get-AcceptedTestAvd -Serial emulator-5560).Name | Should -BeExactly 'kestrel-api37b'
+            Test-KestrelEmulatorDevice -Serial emulator-5560 | Should -BeTrue
+            Test-OwnerAvdDevice -Serial emulator-5560 | Should -BeFalse
+
+            $thrown = { Assert-TestDevice -Serial emulator-5560 } | Should -Throw -PassThru
+            $thrown.Exception.Message | Should -BeExactly ("Refusing to use emulator-5560 (kestrel-api37b): this run needs the owner's AVD kestrel-api37, which holds his " +
+                "Google account and Kestrel's Copilot profile, and kestrel-api37b is a clean AVD, which never holds them (docs\testing.md, the test AVDs).")
+            $KestrelTestDevices.ContainsKey('emulator-5560') | Should -BeFalse
+            # Once: a refusal by the AVD's role is not tried again.
+            Should -Invoke Start-Sleep -Times 0 -Exactly
+        }
+
+        It 'accepts the owner''s AVD for both needs, and refuses zoran and the disposable kestrel-release-test for both' {
+            Assert-TestDevice -Serial emulator-5554 -Needs clean
+            Test-OwnerAvdDevice -Serial emulator-5554 | Should -BeTrue
+
+            foreach ($avd in 'zoran', 'kestrel-release-test') {
+                Set-FakeDevice -Avd $avd
+                foreach ($needs in 'owner', 'clean') {
+                    { Assert-TestDevice -Serial emulator-5554 -Needs $needs } | Should -Throw -ExpectedMessage "Refusing to use emulator-5554 (model 'sdk_gphone64_x86_64', AVD '$avd'). This run uses only the test AVDs *"
+                }
+            }
+        }
+
+        It 'checks after a long step that the serial still names the same test AVD' {
+            $before = Get-AcceptedTestAvd -Serial emulator-5554
+            Assert-SameTestDevice -Serial emulator-5554 -Avd $before -Needs clean
+
+            Set-FakeDevice -Avd 'kestrel-api37b'
+            { Assert-SameTestDevice -Serial emulator-5554 -Avd $before -Needs clean } | Should -Throw -ExpectedMessage 'emulator-5554 is kestrel-api37b now, not kestrel-api37 as before.'
+            $KestrelTestDevices.ContainsKey('emulator-5554') | Should -BeFalse
         }
     }
 
@@ -1086,7 +1124,7 @@ Describe 'Start-EmulatorProcess' {
     It 'starts the emulator detached and minimized, with the caller''s options, its crash reporter off and no usage metrics' {
         Mock Start-DetachedProcess { [pscustomobject]@{ FilePath = $FilePath; ArgumentList = $ArgumentList; WindowStyle = $WindowStyle } }
 
-        $started = Start-EmulatorProcess -ArgumentList '-avd', 'kestrel-api37', '-gpu', 'swiftshader'
+        $started = Start-EmulatorProcess -ArgumentList '-avd', 'kestrel-api37', '-gpu', 'swiftshader' -StartLock ([pscustomobject]@{ AvdName = 'kestrel-api37'; Held = $true })
 
         $started.FilePath | Should -BeExactly 'D:\sdk\emulator\emulator.exe'
         $started.ArgumentList | Should -Be @('-avd', 'kestrel-api37', '-gpu', 'swiftshader', '-crash-report-mode', 'disabled', '-no-metrics')
@@ -1154,27 +1192,49 @@ Describe 'The emulator''s window and clipboard sharing' {
             Should -BeNullOrEmpty
     }
 
-    It 'names kestrel-api37 only when the first line of the console''s answer to avd name is exactly that name' {
-        Test-KestrelAvdAnswer @('kestrel-api37', 'OK') | Should -BeTrue
-        Test-KestrelAvdAnswer "kestrel-api37`r`nOK" | Should -BeTrue
-        Test-KestrelAvdAnswer @(' kestrel-api37 ', 'OK') | Should -BeTrue
-        Test-KestrelAvdAnswer @('kestrel-api37-old', 'OK') | Should -BeFalse
-        Test-KestrelAvdAnswer "kestrel-api37 x`r`nOK" | Should -BeFalse
-        Test-KestrelAvdAnswer @('zoran', 'OK') | Should -BeFalse
-        Test-KestrelAvdAnswer @('OK', 'kestrel-api37') | Should -BeFalse
-        Test-KestrelAvdAnswer $null | Should -BeFalse
+    It 'names an AVD only when the first line of the console''s answer to avd name is exactly that name' {
+        Test-AvdNameAnswer @('kestrel-api37', 'OK') 'kestrel-api37' | Should -BeTrue
+        Test-AvdNameAnswer "kestrel-api37`r`nOK" 'kestrel-api37' | Should -BeTrue
+        Test-AvdNameAnswer @(' kestrel-api37 ', 'OK') 'kestrel-api37' | Should -BeTrue
+        Test-AvdNameAnswer @('kestrel-api37-old', 'OK') 'kestrel-api37' | Should -BeFalse
+        Test-AvdNameAnswer "kestrel-api37 x`r`nOK" 'kestrel-api37' | Should -BeFalse
+        Test-AvdNameAnswer @('kestrel-api37b', 'OK') 'kestrel-api37' | Should -BeFalse
+        Test-AvdNameAnswer @('KESTREL-API37', 'OK') 'kestrel-api37' | Should -BeFalse
+        Test-AvdNameAnswer @('zoran', 'OK') 'kestrel-api37' | Should -BeFalse
+        Test-AvdNameAnswer @('OK', 'kestrel-api37') 'kestrel-api37' | Should -BeFalse
+        Test-AvdNameAnswer $null 'kestrel-api37' | Should -BeFalse
         ConvertFrom-AvdNameAnswer @('zoran', 'OK') | Should -Be 'zoran'
     }
 
-    It 'closes nothing when the console does not name kestrel-api37 exactly' {
+    It 'knows the shared test AVDs from the console''s answer, and no other AVD' {
+        (Get-AnsweredTestAvd @('kestrel-api37', 'OK')).Role | Should -BeExactly 'owner'
+        (Get-AnsweredTestAvd @('kestrel-api37b', 'OK')).Role | Should -BeExactly 'clean'
+        Get-AnsweredTestAvd @('kestrel-release-test', 'OK') | Should -BeNullOrEmpty
+        Get-AnsweredTestAvd @('zoran', 'OK') | Should -BeNullOrEmpty
+        Get-AnsweredTestAvd $null | Should -BeNullOrEmpty
+    }
+
+    It 'names what holds a fixed port, and does not wait without a limit on a console that does not answer' {
         Mock Get-Adb { 'adb' }
-        foreach ($name in 'zoran', 'kestrel-api37-old') {
+        $devices = [pscustomobject]@{ Completed = $true; ExitCode = 0; Output = "List of devices attached`r`nemulator-5554`tdevice`r`nemulator-5560`tdevice`r`n" }
+        Mock Invoke-TimedProcess { $devices } -ParameterFilter { $ArgumentList -contains 'devices' }
+        Mock Invoke-TimedProcess { [pscustomobject]@{ Completed = $true; ExitCode = 0; Output = "kestrel-api37b`r`nOK" } } -ParameterFilter { $ArgumentList -contains 'emulator-5560' }
+        Mock Invoke-TimedProcess { [pscustomobject]@{ Completed = $false; ExitCode = $null; Output = '' } } -ParameterFilter { $ArgumentList -contains 'emulator-5554' }
+
+        Find-EmulatorOnPort -Port 5560 | Should -BeExactly 'kestrel-api37b'
+        Find-EmulatorOnPort -Port 5554 | Should -BeExactly 'an emulator that does not answer'
+        Find-EmulatorOnPort -Port 5580 | Should -BeNullOrEmpty
+        Should -Invoke Invoke-TimedProcess -Times 5 -Exactly -ParameterFilter { $TimeoutSeconds -eq 30 }
+    }
+    It 'closes nothing when the console does not name a shared test AVD exactly' {
+        Mock Get-Adb { 'adb' }
+        foreach ($name in 'zoran', 'kestrel-api37-old', 'kestrel-release-test') {
             Mock Invoke-TimedProcess { [pscustomobject]@{ Completed = $true; ExitCode = 0; Output = "$name`r`nOK" } }
 
-            Restart-KestrelEmulator -Serial 'emulator-5554' -Window $true | Should -Be 'emulator-5554 is not the emulator kestrel-api37, so it was not closed'
+            Restart-KestrelEmulator -Serial 'emulator-5554' -Window $true | Should -Be 'emulator-5554 is not a test emulator (kestrel-api37, kestrel-api37b), so it was not closed'
         }
 
-        Should -Invoke Invoke-TimedProcess -Times 2 -Exactly
+        Should -Invoke Invoke-TimedProcess -Times 3 -Exactly
         Should -Invoke Invoke-TimedProcess -Times 0 -Exactly -ParameterFilter { $ArgumentList -contains 'kill' }
     }
 
@@ -1183,7 +1243,8 @@ Describe 'The emulator''s window and clipboard sharing' {
         Mock Invoke-TimedProcess { [pscustomobject]@{ Completed = $true; ExitCode = 0; Output = "kestrel-api37`r`nOK" } }
         Mock Invoke-TimedProcess { [pscustomobject]@{ Completed = $true; ExitCode = 0; Output = "package:/data/app/~~a/dev.kestrel-b/base.apk`nkestrel-end" } } -ParameterFilter { $ArgumentList -contains 'pm path dev.kestrel; echo kestrel-end' }
         Mock Get-EmulatorProcess { }
-        Mock Start-KestrelEmulator { 'emulator-5554' }
+        Mock Use-EmulatorStartLock { & $Action ([pscustomobject]@{ AvdName = $AvdName; Held = $true }) }
+        Mock Start-TestAvdProcess { 'emulator-5554' }
         Mock Assert-TestDevice { }
         Mock Get-EmulatorWindowType { throw "Not an answer of the emulator's console to 'avd windowtype': 'KO'" }
 
@@ -1238,14 +1299,82 @@ Describe 'The emulator''s GPU mode' {
         Mock Invoke-TimedProcess { }
 
         Restart-KestrelEmulator -Serial 'emulator-5554' -Window $false -ColdBoot -Gpu 'Host' |
-            Should -BeExactly "'Host' is not a GPU mode of kestrel-api37; use one of: swiftshader, host. kestrel-api37 was not closed"
+            Should -BeExactly "'Host' is not a GPU mode of the test AVDs; use one of: swiftshader, host. The emulator on emulator-5554 was not closed"
         Should -Invoke Invoke-TimedProcess -Times 0 -Exactly
+    }
+}
+
+Describe 'Starting a test AVD' {
+    BeforeAll {
+        . "$PSScriptRoot\..\lib\Kestrel.ps1"
+        # A lock of the tests' own, so that no emulator start of this computer waits for them, nor they for one.
+        $EmulatorStartLockName = "Local\KestrelEmulatorStartTest-$([guid]::NewGuid().ToString('N'))"
+    }
+
+    BeforeEach {
+        $calls = [System.Collections.Generic.List[string]]::new()
+        Mock Assert-EmulatorCapacity { $calls.Add("room $AvdName") }
+        Mock Find-EmulatorSerial { $null }
+        Mock Get-EmulatorProcess { }
+        Mock Write-Warning { }
+    }
+
+    It 'starts a test AVD that does not run under the lock of the emulator starts, which reads the room first' {
+        Mock Start-TestAvdProcess { $calls.Add("start $($Avd.Name) held=$($StartLock.Held)"); 'emulator-5560' }
+
+        Start-KestrelEmulator -AvdName kestrel-api37b -Window $false | Should -BeExactly 'emulator-5560'
+
+        @($calls) | Should -Be @('room kestrel-api37b', 'start kestrel-api37b held=True')
+    }
+
+    It 'starts no second emulator of a test AVD that runs or still boots, and reads no room for it' {
+        Mock Start-TestAvdProcess { $calls.Add('start'); 'emulator-5560' }
+        Mock Get-EmulatorProcess { [pscustomobject]@{ CommandLine = 'qemu-system-x86_64-headless.exe -avd kestrel-api37b -gpu swiftshader' } }
+        Mock Wait-TestAvdBooted { 'emulator-5560' }
+        Mock Get-EmulatorWindowType { 'headless' }
+        Mock Test-EmulatorClipboardSharing { $false }
+
+        Start-KestrelEmulator -AvdName kestrel-api37b -Window $false | Should -BeExactly 'emulator-5560'
+
+        @($calls) | Should -BeNullOrEmpty
+        Should -Invoke Write-Warning -Times 0 -Exactly
+    }
+
+    It 'starts nothing when another start of the AVD ran while it waited for the lock' {
+        Mock Get-EmulatorProcess { [pscustomobject]@{ ProcessId = 7 } }
+        Mock Find-EmulatorOnPort { $null }
+        Mock Start-EmulatorProcess { }
+        Mock Wait-TestAvdBooted { 'emulator-5560' }
+
+        Start-TestAvdProcess -StartLock ([pscustomobject]@{ AvdName = 'kestrel-api37b'; Held = $true }) -Avd (Get-SharedTestAvd kestrel-api37b) -Window $false -Gpu swiftshader |
+            Should -BeNullOrEmpty
+
+        Should -Invoke Start-EmulatorProcess -Times 0 -Exactly
+    }
+
+    It 'starts the AVD on its fixed port, without a window and from a cold boot when asked, and waits for its boot under the lock' {
+        Mock Find-EmulatorOnPort { $null }
+        Mock Start-EmulatorProcess { $calls.Add("process $($ArgumentList -join ' ') held=$($StartLock.Held)"); [System.Diagnostics.Process]::GetCurrentProcess() }
+        Mock Wait-TestAvdBooted { $calls.Add("boot $Name $($Process.Id -eq $PID)"); 'emulator-5560' }
+
+        Start-TestAvdProcess -StartLock ([pscustomobject]@{ AvdName = 'kestrel-api37b'; Held = $true }) -Avd (Get-SharedTestAvd kestrel-api37b) -Window $false -ColdBoot -Gpu swiftshader |
+            Should -BeExactly 'emulator-5560'
+
+        @($calls) | Should -Be @('process -avd kestrel-api37b -no-boot-anim -gpu swiftshader -port 5560 -no-snapshot-load -no-window held=True', 'boot kestrel-api37b True')
+    }
+
+    It 'refuses an AVD that is no shared test AVD, before it reads anything' {
+        { Start-KestrelEmulator -AvdName zoran -Window $false } | Should -Throw 'zoran is not a test AVD that the scripts start; use one of: kestrel-api37, kestrel-api37b.'
+
+        Should -Invoke Find-EmulatorSerial -Times 0 -Exactly
     }
 }
 
 Describe 'Stopping kestrel-api37 after Android wrote its disk' {
     BeforeAll {
         . "$PSScriptRoot\..\lib\Kestrel.ps1"
+        # A lock of the tests' own, so that no emulator start of this computer waits for them, nor they for one.
+        $EmulatorStartLockName = "Local\KestrelEmulatorStartTest-$([guid]::NewGuid().ToString('N'))"
     }
 
     BeforeEach {
@@ -1263,7 +1392,8 @@ Describe 'Stopping kestrel-api37 after Android wrote its disk' {
             }
         }
         Mock Get-EmulatorProcess { }
-        Mock Start-KestrelEmulator { $calls.Add('start'); 'emulator-5554' }
+        Mock Assert-EmulatorCapacity { $calls.Add("room $AvdName replacing=$([bool]$Replacing)") }
+        Mock Start-TestAvdProcess { $calls.Add("start held=$($StartLock.Held)"); 'emulator-5554' }
         Mock Assert-TestDevice { }
         Mock Get-EmulatorWindowType { 'headless' }
     }
@@ -1291,7 +1421,7 @@ Describe 'Stopping kestrel-api37 after Android wrote its disk' {
     It 'closes nothing, and does not sync, on an emulator whose console does not name kestrel-api37' {
         Mock Invoke-TimedProcess { $calls.Add("$($ArgumentList | Select-Object -Skip 2)"); [pscustomobject]@{ Completed = $true; ExitCode = 0; Output = "zoran`r`nOK" } }
 
-        Stop-KestrelEmulator -Serial 'emulator-5554' | Should -BeExactly 'emulator-5554 is not the emulator kestrel-api37, so it was not closed'
+        Stop-KestrelEmulator -Serial 'emulator-5554' | Should -BeExactly 'emulator-5554 is not a test emulator (kestrel-api37, kestrel-api37b), so it was not closed'
 
         @($calls) | Should -BeExactly @('emu avd name')
     }
@@ -1299,20 +1429,29 @@ Describe 'Stopping kestrel-api37 after Android wrote its disk' {
     It 'restarts through the same stop: Kestrel''s APK read, sync, kill, the start, and the APK read again' {
         Restart-KestrelEmulator -Serial 'emulator-5554' -Window $false -ColdBoot | Should -BeNullOrEmpty
 
-        @($calls) | Should -BeExactly @('emu avd name', 'shell pm path dev.kestrel; echo kestrel-end', 'emu avd name', 'shell sync', 'emu kill', 'start',
-            'shell pm path dev.kestrel; echo kestrel-end')
+        @($calls) | Should -BeExactly @('emu avd name', 'shell pm path dev.kestrel; echo kestrel-end', 'room kestrel-api37 replacing=True', 'emu avd name', 'shell sync',
+            'emu kill', 'start held=True', 'shell pm path dev.kestrel; echo kestrel-end')
+    }
+
+    It 'reads this computer''s room before the close, and leaves the emulator running when there is none' {
+        Mock Assert-EmulatorCapacity { $calls.Add('room'); throw 'Refusing to start kestrel-api37 beside kestrel-api37b: no room.' }
+
+        Restart-KestrelEmulator -Serial 'emulator-5554' -Window $false -ColdBoot | Should -BeExactly 'Refusing to start kestrel-api37 beside kestrel-api37b: no room. kestrel-api37 on emulator-5554 was not closed'
+
+        @($calls) | Should -BeExactly @('emu avd name', 'shell pm path dev.kestrel; echo kestrel-end', 'room')
+        Should -Invoke Start-TestAvdProcess -Times 0 -Exactly
     }
 
     It 'starts the emulator again with the default GPU mode, or with the one that it was asked for' {
         Restart-KestrelEmulator -Serial 'emulator-5554' -Window $false -ColdBoot | Should -BeNullOrEmpty
         Restart-KestrelEmulator -Serial 'emulator-5554' -Window $false -ColdBoot -Gpu host | Should -BeNullOrEmpty
 
-        Should -Invoke Start-KestrelEmulator -Times 1 -Exactly -ParameterFilter { $Gpu -ceq $KestrelEmulatorGpu }
-        Should -Invoke Start-KestrelEmulator -Times 1 -Exactly -ParameterFilter { $Gpu -ceq 'host' }
+        Should -Invoke Start-TestAvdProcess -Times 1 -Exactly -ParameterFilter { $Gpu -ceq $KestrelEmulatorGpu }
+        Should -Invoke Start-TestAvdProcess -Times 1 -Exactly -ParameterFilter { $Gpu -ceq 'host' }
     }
 
     It 'stops with the reason, and installs nothing, when Kestrel''s package lost its APK in the boot' {
-        Mock Start-KestrelEmulator { $device.Apk = 'kestrel-end'; 'emulator-5554' }
+        Mock Start-TestAvdProcess { $device.Apk = 'kestrel-end'; 'emulator-5554' }
 
         $reason = Restart-KestrelEmulator -Serial 'emulator-5554' -Window $false -ColdBoot
 

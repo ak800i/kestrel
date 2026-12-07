@@ -1,6 +1,10 @@
 # Shared helpers for Kestrel's scripts. Dot-source this file; it changes only the current process. It loads the
-# watchdog of long device runs (Watchdog.ps1), whose notices its emulator restart gives.
+# watchdog of long device runs (Watchdog.ps1), whose notices its emulator restart gives, the registry of the test AVDs
+# (TestAvds.ps1), and the check of this computer's room for a second emulator with the lock of the emulator starts
+# (EmulatorCapacity.ps1), under which every emulator start runs (Start-EmulatorProcess).
 . "$PSScriptRoot\Watchdog.ps1"
+. "$PSScriptRoot\TestAvds.ps1"
+. "$PSScriptRoot\EmulatorCapacity.ps1"
 
 function Use-KestrelToolchain {
     # Gradle runs on the JDK that comes with Android Studio (design spec, section 6).
@@ -438,10 +442,6 @@ function ConvertFrom-AvdNameAnswer($Answer) {
     "$(@($Answer | ForEach-Object { "$_" -split '\r?\n' }) | Select-Object -First 1)".Trim()
 }
 
-# Whether an emulator console's answer to 'avd name' names exactly kestrel-api37, and not, for example,
-# kestrel-api37-old.
-function Test-KestrelAvdAnswer($Answer) { (ConvertFrom-AvdNameAnswer $Answer) -eq 'kestrel-api37' }
-
 function Find-EmulatorSerial([string]$AvdName) {
     $adb = Get-Adb
     # Windows PowerShell 5.1 would stop at adb's first error line.
@@ -456,16 +456,36 @@ function Find-EmulatorSerial([string]$AvdName) {
     return $null
 }
 
-# Kestrel is tested only on kestrel-api37 and the Galaxy A71 (SM-A715F). The Galaxy S23+ (SM-S916*) is the
-# owner's daily phone and is accepted only with -AllowDailyPhone (design spec, D20). Every other device is refused.
-# It remembers what it accepted, so that Invoke-SettingsCommand runs its commands only on that device. Each of its adb
-# calls may take $TestDeviceAnswerSeconds, because a frozen emulator, which adb still lists, never answers 'adb shell':
-# every script checks its device here first, and would otherwise wait without a limit (docs\testing.md, the emulator).
-function Assert-TestDevice([string]$Serial, [switch]$AllowDailyPhone) {
+# What holds the serial emulator-$Port now: the AVD that its console names, 'an emulator that does not answer' when its
+# console does not answer within 30 s, as a frozen emulator's does not, or $null when adb does not list that serial.
+# Throws when 'adb devices' does not answer within 30 s.
+function Find-EmulatorOnPort([int]$Port) {
+    $adb = Get-Adb
+    $serial = "emulator-$Port"
+    $devices = Invoke-TimedProcess -FilePath $adb -ArgumentList 'devices' -TimeoutSeconds 30
+    if (-not $devices.Completed) { throw "'adb devices' did not answer within 30 s." }
+    if (-not (@("$($devices.Output)" -split '\r?\n' | Select-Object -Skip 1) -match "^$serial\s")) { return $null }
+    $console = Invoke-TimedProcess -FilePath $adb -ArgumentList '-s', $serial, 'emu', 'avd', 'name' -TimeoutSeconds 30
+    $name = if ($console.Completed) { ConvertFrom-AvdNameAnswer $console.Output }
+    if ($name) { $name } else { 'an emulator that does not answer' }
+}
+
+# Kestrel is tested only on the shared test AVDs of scripts\lib\test-avds.json (Get-SharedTestAvds) and the Galaxy A71
+# (SM-A715F).
+# $Needs says what the run needs of an AVD: 'owner', the default, accepts only the owner's AVD kestrel-api37, which holds
+# his Google account and Kestrel's Copilot profile; 'clean' accepts every test AVD, because a run that needs none of the
+# owner's data runs on his AVD too (scripts\lib\TestAvds.ps1). It refuses a clean AVD for an owner's run at once. The
+# Galaxy S23+ (SM-S916*) is the owner's daily phone and is accepted only with -AllowDailyPhone (design spec, D20). Every
+# other device, zoran too, is refused. It remembers what it accepted, so that Invoke-SettingsCommand runs its commands
+# only on that device, and which test AVD it is (Get-AcceptedTestAvd). Each of its adb calls may take
+# $TestDeviceAnswerSeconds, because a frozen emulator, which adb still lists, never answers 'adb shell': every script
+# checks its device here first, and would otherwise wait without a limit (docs\testing.md, the emulator).
+function Assert-TestDevice([string]$Serial, [switch]$AllowDailyPhone, [ValidateSet('owner', 'clean')][string]$Needs = 'owner') {
     $adb = Get-Adb
     $KestrelTestDevices.Remove($Serial)
     $ask = { param([string[]]$Words) Invoke-TimedProcess -FilePath $adb -ArgumentList (@('-s', $Serial) + $Words) -TimeoutSeconds $TestDeviceAnswerSeconds }
     $silent = $false
+    $testAvd = $null
     # A busy emulator sometimes answers a query with nothing, so a refusal is checked twice more before it counts.
     foreach ($try in 1..3) {
         if ($try -gt 1) { Start-Sleep -Seconds 2 }
@@ -478,8 +498,10 @@ function Assert-TestDevice([string]$Serial, [switch]$AllowDailyPhone) {
         $silent = -not ($modelAnswer.Completed -and $avdAnswer.Completed)
         $model = "$($modelAnswer.Output)".Trim()
         $avd = "$($avdAnswer.Output)".Trim()
-        $device = if ($avd -eq 'kestrel-api37') {
-            @{ Property = 'ro.boot.qemu.avd_name'; Pattern = 'kestrel-api37' }
+        $testAvd = if ($avd) { Get-SharedTestAvd -Name $avd }
+        if ($testAvd -and -not (Test-AvdServesNeed -Role $testAvd.Role -Needs $Needs)) { break }
+        $device = if ($testAvd) {
+            @{ Property = 'ro.boot.qemu.avd_name'; Pattern = $testAvd.Name; Avd = $testAvd }
         } elseif ($model -like 'SM-A715F*') {
             @{ Property = 'ro.product.model'; Pattern = 'SM-A715F*' }
         } elseif ($model -like 'SM-S916*' -and $AllowDailyPhone) {
@@ -490,23 +512,54 @@ function Assert-TestDevice([string]$Serial, [switch]$AllowDailyPhone) {
             return
         }
     }
+    if ($testAvd) {
+        throw ("Refusing to use $Serial ($($testAvd.Name)): this run needs the owner's AVD $((Get-OwnerAvd).Name), which holds his Google " +
+            "account and Kestrel's Copilot profile, and $($testAvd.Name) is a clean AVD, which never holds them (docs\testing.md, the test AVDs).")
+    }
     if ($state -ne 'device') { throw "Device $Serial is not connected." }
     if ($silent) {
         throw ("Device $Serial did not answer 'adb shell' within $TestDeviceAnswerSeconds s, 3 times, so it may have frozen. " +
             "$(Get-UnansweredEmulatorAdvice -Serial $Serial).")
     }
-    throw "Refusing to use $Serial (model '$model', AVD '$avd'). Kestrel is tested only on kestrel-api37 and the Galaxy A71."
+    $avds = @(Get-SharedTestAvds | Where-Object { Test-AvdServesNeed -Role $_.Role -Needs $Needs } | ForEach-Object { $_.Name }) -join ', '
+    throw "Refusing to use $Serial (model '$model', AVD '$avd'). This run uses only the test AVDs $avds and the Galaxy A71."
 }
 
-# The longest that each adb call of Assert-TestDevice may take; kestrel-api37 and the A71 answer within a second.
+# The longest that each adb call of Assert-TestDevice may take; the test AVDs and the A71 answer within a second.
 $TestDeviceAnswerSeconds = 30
 
-# Whether Assert-TestDevice accepted the serial as the emulator kestrel-api37, and not as a phone. Throws when
+# The test AVD as which Assert-TestDevice accepted the serial (an entry of Get-TestAvds), or $null for a phone. Throws when
 # Assert-TestDevice has not accepted the serial.
-function Test-KestrelEmulatorDevice([string]$Serial) {
+function Get-AcceptedTestAvd([string]$Serial) {
     $device = if ($KestrelTestDevices) { $KestrelTestDevices[$Serial] }
     if (-not $device) { throw "Run Assert-TestDevice -Serial $Serial before asking which test device it is." }
-    $device.Pattern -eq 'kestrel-api37'
+    $device.Avd
+}
+
+# Whether Assert-TestDevice accepted the serial as one of the test AVDs, and not as a phone. Throws when
+# Assert-TestDevice has not accepted the serial.
+function Test-KestrelEmulatorDevice([string]$Serial) { [bool](Get-AcceptedTestAvd -Serial $Serial) }
+
+# Checks the serial again after a long step, in which the device can end and another one can take its serial: as
+# Assert-TestDevice with $Needs, and also that it is the same test AVD as $Avd, the one that Get-AcceptedTestAvd gave
+# before the step ($null for a phone), because a run that needs only a clean AVD accepts both kestrel-api37 and
+# kestrel-api37b. Throws when it is not.
+function Assert-SameTestDevice([string]$Serial, $Avd, [ValidateSet('owner', 'clean')][string]$Needs) {
+    Assert-TestDevice -Serial $Serial -Needs $Needs
+    $now = Get-AcceptedTestAvd -Serial $Serial
+    if ("$($now.Name)" -cne "$($Avd.Name)") {
+        $KestrelTestDevices.Remove($Serial)
+        $before = if ($Avd) { $Avd.Name } else { 'a phone' }
+        $after = if ($now) { $now.Name } else { 'a phone' }
+        throw "$Serial is $after now, not $before as before."
+    }
+}
+
+# Whether Assert-TestDevice accepted the serial as the owner's AVD kestrel-api37. Throws when Assert-TestDevice has not
+# accepted the serial.
+function Test-OwnerAvdDevice([string]$Serial) {
+    $avd = Get-AcceptedTestAvd -Serial $Serial
+    [bool]($avd -and $avd.Role -ceq 'owner')
 }
 
 # Adds up the results that Gradle's connected tests wrote as JUnit XML files below a folder: the numbers of tests,
@@ -712,9 +765,18 @@ function Start-DetachedProcess([string]$FilePath, [string[]]$ArgumentList = @(),
 
 # Starts Android's emulator with $ArgumentList, outside the caller's process tree and job (Start-DetachedProcess), in a
 # minimized console that shows its output, and returns its process. Every script starts an emulator only through this
-# function, so that ending a hung command never closes an emulator without the sync (Stop-KestrelEmulator), and so that
-# every emulator runs with its crash reporter off ($EmulatorCrashReportMode) and sends no usage metrics.
-function Start-EmulatorProcess([string[]]$ArgumentList) {
+# function, so that ending a hung command never closes an emulator without the sync (Stop-KestrelEmulator), so that
+# every emulator runs with its crash reporter off ($EmulatorCrashReportMode) and sends no usage metrics, and so that no
+# emulator starts beside another one unless this computer has room for it: it starts the AVD of the arguments' -avd only
+# under $StartLock, the held lock of the emulator starts for that AVD, which checked the room (Use-EmulatorStartLock in
+# scripts\lib\EmulatorCapacity.ps1), and throws otherwise.
+function Start-EmulatorProcess([string[]]$ArgumentList, $StartLock) {
+    $at = [array]::IndexOf(@($ArgumentList), '-avd')
+    if ($at -lt 0 -or $at + 1 -ge @($ArgumentList).Count) { throw 'Start-EmulatorProcess needs -avd <name> among its arguments.' }
+    $avd = $ArgumentList[$at + 1]
+    if (-not ($StartLock -and $StartLock.Held -and $StartLock.AvdName -ceq $avd)) {
+        throw "Start-EmulatorProcess starts $avd only under the lock of the emulator starts for $avd (Use-EmulatorStartLock), which checks this computer's room first."
+    }
     $options = @($ArgumentList) + @('-crash-report-mode', $EmulatorCrashReportMode, '-no-metrics')
     Start-DetachedProcess -FilePath (Join-Path $env:ANDROID_HOME 'emulator\emulator.exe') -ArgumentList $options -WindowStyle Minimized
 }
@@ -815,7 +877,8 @@ function Get-EmulatorWindowWarning([string]$AvdName, [string]$WindowType, [bool]
     return $null
 }
 
-# How the emulator renders kestrel-api37's screen: the value of its -gpu option, one of $EmulatorGpuModes.
+# How the emulator renders the screen of a test AVD, kestrel-api37 or its twin kestrel-api37b: the value of its -gpu
+# option, one of $EmulatorGpuModes.
 # scripts\start-emulator.ps1 starts it with $KestrelEmulatorGpu unless its -Gpu asks for another mode, and
 # scripts\cold-boot.ps1 passes its own -Gpu on to it.
 #   - swiftshader: software rendering on the host's CPUs. Plan 1B chose it, because with the computer's graphics card the
@@ -838,14 +901,14 @@ $KestrelEmulatorGpu = 'swiftshader'
 # (Application Error, event 1000) with a dump in %LOCALAPPDATA%\CrashDumps (docs\testing.md, the emulator).
 $EmulatorCrashReportMode = 'disabled'
 
-# The CPUs of kestrel-api37 (hw.cpu.ncore in its config.ini, which scripts\create-avd.ps1 writes): the most that the
-# emulator gives an x86_64 AVD. With 6 instead of 4 the instant commands' tests all passed and took 1 to 3 % less time
-# (emu-config-report.md). The gates refuse a kestrel-api37 that runs with another number, with another GPU mode than
+# The CPUs of kestrel-api37 and kestrel-api37b (hw.cpu.ncore in their config.ini, which scripts\create-avd.ps1 writes): the
+# most that the emulator gives an x86_64 AVD. With 6 instead of 4 the instant commands' tests all passed and took 1 to 3 %
+# less time (emu-config-report.md). The gates refuse a test AVD that runs with another number, with another GPU mode than
 # $KestrelEmulatorGpu, or with its crash reporter on (Get-EmulatorSetupProblem in scripts\lib\DeviceGuard.ps1).
 $KestrelEmulatorCpus = 6
 
-# The system image and the device profile of kestrel-api37, from which scripts\create-avd.ps1 makes kestrel-api37 and
-# scripts\upgrade-test.ps1 its disposable AVD (New-KestrelImageAvd).
+# The system image and the device profile of kestrel-api37, from which scripts\create-avd.ps1 makes kestrel-api37 and its
+# twin kestrel-api37b, and scripts\upgrade-test.ps1 its disposable AVD (New-KestrelImageAvd).
 $KestrelAvdImage = 'system-images;android-37.0;google_apis_playstore;x86_64'
 $KestrelAvdDevice = 'pixel_8'
 
@@ -863,11 +926,11 @@ function New-KestrelImageAvd([string]$Name, [string[]]$Extra = @()) {
     $output
 }
 
-# The settings of kestrel-api37's config.ini that scripts\create-avd.ps1 writes, for an AVD that exists ($New off) or a
-# new one: more memory than the default, for the test apps and the speech models, a hardware keyboard and
-# $KestrelEmulatorCpus CPUs for both, so that kestrel-api37 keeps them however it was made, and more storage only for a
-# new one: the data partition holds the owner's Google account and Kestrel's profile, and a new size would make the
-# emulator resize it at its next start.
+# The settings of the config.ini of kestrel-api37 and of its twin kestrel-api37b that scripts\create-avd.ps1 writes, for
+# an AVD that exists ($New off) or a new one: more memory than the default, for the test apps and the speech models, a
+# hardware keyboard and $KestrelEmulatorCpus CPUs for both, so that each keeps them however it was made, and more storage
+# only for a new one: kestrel-api37's data partition holds the owner's Google account and Kestrel's profile, and a new
+# size would make the emulator resize it at its next start.
 function Get-KestrelAvdSettings([switch]$New) {
     $settings = [ordered]@{ 'hw.ramSize' = '4096'; 'hw.keyboard' = 'yes'; 'hw.cpu.ncore' = "$KestrelEmulatorCpus" }
     if ($New) { $settings['disk.dataPartition.size'] = '16G' }
@@ -894,7 +957,7 @@ function Set-AvdConfigLines([string[]]$Lines, [System.Collections.Specialized.Or
 # Throws when $Gpu is not one of $EmulatorGpuModes.
 function Assert-EmulatorGpuMode([string]$Gpu) {
     if ($Gpu -cnotin $EmulatorGpuModes) {
-        throw "'$Gpu' is not a GPU mode of kestrel-api37; use one of: $($EmulatorGpuModes -join ', ')."
+        throw "'$Gpu' is not a GPU mode of the test AVDs; use one of: $($EmulatorGpuModes -join ', ')."
     }
 }
 
@@ -918,16 +981,100 @@ function Get-EmulatorGpuWarning([string]$AvdName, [string]$RunningGpu, [string]$
     "$AvdName runs $running, not with -gpu $Gpu. Close it with $CloseCommand and run scripts\start-emulator.ps1 -Gpu $Gpu."
 }
 
-# Starts kestrel-api37 through scripts\start-emulator.ps1, with its window when $Window, from a cold boot when $ColdBoot,
-# and with the GPU mode $Gpu, and returns the serial that the script prints last. Throws what the script throws.
-function Start-KestrelEmulator([bool]$Window, [switch]$ColdBoot, [string]$Gpu = $KestrelEmulatorGpu) {
-    "$(& "$PSScriptRoot\..\start-emulator.ps1" -ColdBoot:$ColdBoot -Window:$Window -Gpu $Gpu | Select-Object -Last 1)".Trim()
+# The longest that a test AVD may take from its start until adb lists it and Android has booted.
+$EmulatorBootMinutes = 5
+
+# Starts the shared test AVD $AvdName (Get-SharedTestAvd) if it is not running, with its window when $Window, from a
+# cold boot when $ColdBoot, and with the GPU mode $Gpu, waits until Android has booted and returns its adb serial;
+# scripts\start-emulator.ps1 is the operator's way to it. A start runs under the lock of the emulator starts, which
+# checks this computer's room first (Use-EmulatorStartLock), and holds it until Android has booted. An AVD that already
+# runs, or still boots, is not started again: it warns when that one runs otherwise than asked, by its console's window
+# type and its qemu's -gpu, and when -ColdBoot can do nothing. Throws when the AVD is no shared test AVD, when the start
+# is refused, or when it does not boot within $EmulatorBootMinutes.
+function Start-KestrelEmulator([string]$AvdName, [bool]$Window, [switch]$ColdBoot, [string]$Gpu = $KestrelEmulatorGpu) {
+    Assert-EmulatorGpuMode $Gpu
+    $avd = Get-SharedTestAvd -Name $AvdName
+    if (-not $avd) { throw "$AvdName is not a test AVD that the scripts start; use one of: $(@(Get-SharedTestAvds | ForEach-Object { $_.Name }) -join ', ')." }
+    $name = $avd.Name
+    $serial = Find-EmulatorSerial $name
+    if ($ColdBoot -and $serial) { Write-Warning "$name is already running, so -ColdBoot does nothing. Close it first: scripts\stop-emulator.ps1 -Serial $serial" }
+    # While the emulator boots, adb lists it as offline, so its process tells whether it runs.
+    if (-not $serial -and -not (Get-EmulatorProcess $name)) {
+        $started = Use-EmulatorStartLock -AvdName $name -Action {
+            param($StartLock)
+            Start-TestAvdProcess -StartLock $StartLock -Avd $avd -Window $Window -ColdBoot:$ColdBoot -Gpu $Gpu
+        }
+        if ($started) { return $started }
+    } elseif ($ColdBoot -and -not $serial) {
+        Write-Warning "$name is still starting or closing, so -ColdBoot does nothing."
+    }
+    $serial = Wait-TestAvdBooted -Name $name
+    # An emulator that this function did not start may run otherwise than asked, also one that was still booting.
+    $warning = Get-EmulatorWindowWarning -AvdName $name -WindowType (Get-EmulatorWindowType $serial) -Window $Window `
+        -ClipboardSharing (Test-EmulatorClipboardSharing) -CloseCommand "scripts\stop-emulator.ps1 -Serial $serial"
+    if ($warning) { Write-Warning $warning }
+    $process = Get-EmulatorProcess $name | Select-Object -First 1
+    if ($process) {
+        $warning = Get-EmulatorGpuWarning -AvdName $name -RunningGpu (ConvertFrom-EmulatorGpuCommandLine $process.CommandLine) `
+            -Gpu $Gpu -CloseCommand "scripts\stop-emulator.ps1 -Serial $serial"
+        if ($warning) { Write-Warning $warning }
+    }
+    $serial
 }
 
-# Whether the console of the emulator on $Serial answers 'avd name' with exactly kestrel-api37 within 30 s.
-function Test-KestrelEmulatorConsole([string]$Serial) {
+# Under $StartLock, the held lock of the emulator starts for the test AVD $Avd (an entry of Get-TestAvds), starts its
+# emulator (Start-EmulatorProcess) on its fixed console port when the registry gives one, with its window when $Window,
+# from a cold boot when $ColdBoot and with the GPU mode $Gpu, and waits until Android has booted (Wait-TestAvdBooted),
+# so that the lock is held until then. Returns the serial, or $null without starting anything when the AVD's emulator
+# runs already, because another start of it ran while this one waited for the lock. Throws when its port is taken by
+# another emulator, or when it does not start or boot.
+function Start-TestAvdProcess($StartLock, $Avd, [bool]$Window, [switch]$ColdBoot, [string]$Gpu) {
+    $name = $Avd.Name
+    if (Get-EmulatorProcess $name) { return $null }
+    $arguments = @('-avd', $name, '-no-boot-anim', '-gpu', $Gpu)
+    if ($Avd.Port) {
+        $taken = Find-EmulatorOnPort -Port $Avd.Port
+        if ($taken) { throw "$name starts on the port $($Avd.Port), but emulator-$($Avd.Port) is taken by $taken. Close that one first." }
+        $arguments += '-port', "$($Avd.Port)"
+    }
+    if ($ColdBoot) { $arguments += '-no-snapshot-load' }
+    if (-not $Window) { $arguments += '-no-window' }
+    $process = Start-EmulatorProcess -ArgumentList $arguments -StartLock $StartLock
+    Wait-TestAvdBooted -Name $name -Process $process
+}
+
+# Waits at most $EmulatorBootMinutes until adb lists the emulator of the AVD $Name and Android there has booted
+# (sys.boot_completed), and returns its serial. $Process, the emulator that the caller started, ends the wait at once
+# when it exits with an error. Throws when the time runs out. Each adb call may take 30 s, because a frozen emulator
+# never answers.
+function Wait-TestAvdBooted([string]$Name, [System.Diagnostics.Process]$Process) {
+    $deadline = (Get-Date).AddMinutes($EmulatorBootMinutes)
+    do {
+        Start-Sleep -Seconds 5
+        if ($Process -and $Process.HasExited -and $Process.ExitCode -ne 0) {
+            throw "The emulator exited with code $($Process.ExitCode) before $Name appeared in adb"
+        }
+        $serial = Find-EmulatorSerial $Name
+    } until ($serial -or (Get-Date) -gt $deadline)
+    if (-not $serial) { throw "$Name did not appear in adb within $EmulatorBootMinutes minutes" }
+    do {
+        Start-Sleep -Seconds 3
+        $booted = Invoke-TimedProcess -FilePath (Get-Adb) -ArgumentList '-s', $serial, 'shell', 'getprop sys.boot_completed' -TimeoutSeconds 30
+    } until ("$($booted.Output)".Trim() -eq '1' -or (Get-Date) -gt $deadline)
+    if ("$($booted.Output)".Trim() -ne '1') { throw "$Name ($serial) did not finish booting within $EmulatorBootMinutes minutes" }
+    $serial
+}
+
+# The test AVD (an entry of Get-TestAvds) whose name the console of the emulator on $Serial answers to 'avd name' within
+# 30 s, or $null when it answers another name, such as zoran's, or none.
+function Get-EmulatorConsoleAvd([string]$Serial) {
     $name = Invoke-TimedProcess -FilePath (Get-Adb) -ArgumentList '-s', $Serial, 'emu', 'avd', 'name' -TimeoutSeconds 30
-    $name.Completed -and (Test-KestrelAvdAnswer $name.Output)
+    if ($name.Completed) { Get-AnsweredTestAvd $name.Output }
+}
+
+# Why the emulator on $Serial was not closed when its console names no test AVD.
+function Format-NotTestEmulator([string]$Serial) {
+    "$Serial is not a test emulator ($(@(Get-SharedTestAvds | ForEach-Object { $_.Name }) -join ', ')), so it was not closed"
 }
 
 # Whether the answer of 'pm path dev.kestrel; echo kestrel-end' names an APK of Kestrel's package, as in
@@ -980,22 +1127,23 @@ function Install-DeviceApk([string]$Serial, [string]$Path) {
     0
 }
 
-# The one exception to closing kestrel-api37 through Stop-KestrelEmulator, as docs\testing.md and AGENTS.md give it: a
-# kestrel-api37 that does not answer 'adb shell', so that the sync cannot run. Only the operator closes it, with
-# 'emu kill' alone; an agent stops and reports it. That close can lose what Android had not written yet, such as the
-# last install, so the operator checks Kestrel's APK, the Google accounts and Kestrel's profile after the boot, and
-# decides whether to install Kestrel again. Ends without a full stop, as the reasons that hold it do.
-function Get-UnansweredEmulatorAdvice([string]$Serial) {
+# The one exception to closing a test AVD through Stop-KestrelEmulator, as docs\testing.md and AGENTS.md give it: an
+# emulator that does not answer 'adb shell', so that the sync cannot run. Only the operator closes it, with 'emu kill'
+# alone; an agent stops and reports it. That close can lose what Android had not written yet, such as the last install,
+# so the operator checks Kestrel's APK, the Google accounts and Kestrel's profile after the boot, and decides whether to
+# install Kestrel again. $AvdName names the emulator when it is known. Ends without a full stop, as the reasons that hold
+# it do.
+function Get-UnansweredEmulatorAdvice([string]$Serial, [string]$AvdName = 'the emulator') {
     $adb = (Get-Adb) -replace "'", "''"
-    "If kestrel-api37 does not answer 'adb shell', only the operator closes it, with & '$adb' -s $Serial emu kill, and an agent " +
+    "If $AvdName does not answer 'adb shell', only the operator closes it, with & '$adb' -s $Serial emu kill, and an agent " +
         "stops and reports it. Then wait until its qemu process has ended, start it with scripts\start-emulator.ps1 -ColdBoot, and " +
         "check & '$adb' -s $Serial shell pm path dev.kestrel (it must name a base.apk), the Google accounts and Kestrel's profile, " +
         'because that close can lose what Android had not written yet, such as the last install; whether to install Kestrel ' +
         'again with scripts\install.ps1 is the operator''s decision'
 }
 
-# Closes the emulator kestrel-api37 on $Serial: every script closes it only through this function, and
-# scripts\stop-emulator.ps1 is the operator's way to it. It closes nothing unless the console names kestrel-api37.
+# Closes the test AVD on $Serial, such as kestrel-api37: every script closes a test AVD only through this function, and
+# scripts\stop-emulator.ps1 is the operator's way to it. It closes nothing unless the console names a test AVD.
 # It first runs 'sync' in Android, which writes every file that Android still holds in its memory to the emulator's disk
 # and waits until the disk has it, and only then closes the emulator with 'adb emu kill'. A cold boot starts from the disk
 # alone, so without the sync it loses what was not written yet: a cold boot about 1 minute after an install left
@@ -1008,64 +1156,81 @@ function Get-UnansweredEmulatorAdvice([string]$Serial) {
 # data, and the reason gives the one exception to the rule (Get-UnansweredEmulatorAdvice). Returns nothing when the
 # emulator's process has ended, and otherwise why not.
 function Stop-KestrelEmulator([string]$Serial) {
-    if (-not (Test-KestrelEmulatorConsole -Serial $Serial)) { return "$Serial is not the emulator kestrel-api37, so it was not closed" }
+    $avd = Get-EmulatorConsoleAvd -Serial $Serial
+    if (-not $avd) { return (Format-NotTestEmulator -Serial $Serial) }
+    $name = $avd.Name
     $adb = Get-Adb
     $unsynced = Invoke-DeviceSync -Serial $Serial
     if ($unsynced) {
-        return "$unsynced, so kestrel-api37 was not closed, because what Android has not written to its disk yet would be lost. $(Get-UnansweredEmulatorAdvice -Serial $Serial)"
+        return "$unsynced, so $name was not closed, because what Android has not written to its disk yet would be lost. $(Get-UnansweredEmulatorAdvice -Serial $Serial -AvdName $name)"
     }
     $kill = Invoke-TimedProcess -FilePath $adb -ArgumentList '-s', $Serial, 'emu', 'kill' -TimeoutSeconds 30
     if (-not $kill.Completed) { return "'adb emu kill' did not return within 30 s, so the emulator may have frozen" }
     # The emulator saves its Quick Boot snapshot before it ends.
     $deadline = (Get-Date).AddMinutes(2)
-    while ((Get-EmulatorProcess 'kestrel-api37') -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 2 }
-    $left = @(Get-EmulatorProcess 'kestrel-api37')
-    if ($left) { return "kestrel-api37 did not close within 2 minutes of 'adb emu kill' (its qemu process has the ID $($left[0].ProcessId))" }
+    while ((Get-EmulatorProcess $name) -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 2 }
+    $left = @(Get-EmulatorProcess $name)
+    if ($left) { return "$name did not close within 2 minutes of 'adb emu kill' (its qemu process has the ID $($left[0].ProcessId))" }
 }
 
-# The longest that Restart-KestrelEmulator may take in a watched run: the close, at most about 5 minutes, the boot, at
-# most 5, and the checks after it, at most about 4.
-$EmulatorRestartMinutes = 20
+# The longest that Restart-KestrelEmulator may take in a watched run: the wait for the lock of the emulator starts, at
+# most $EmulatorStartLockWaitMinutes (15), the reading of this computer's room, 10 s, the close, at most about 5 minutes,
+# the boot, at most 5, and the checks after it, at most about 4.
+$EmulatorRestartMinutes = 30
 
-# Closes the emulator kestrel-api37 on $Serial (Stop-KestrelEmulator) and starts it again through
-# scripts\start-emulator.ps1, with its window when $Window, from a cold boot when $ColdBoot, and with the GPU mode $Gpu
-# ($KestrelEmulatorGpu unless asked otherwise). It reads and closes
-# nothing unless the console names kestrel-api37. A start that is not cold brings Android back from the Quick Boot
-# snapshot that the emulator saves when it closes, so its apps and settings are as they were. When Kestrel's package had
-# its APK before, it must have it after the start too: no script installs Kestrel again by itself, because that is the
-# operator's decision. Returns nothing when kestrel-api37 answers again with the same serial, Kestrel's APK and the asked
-# window type, and otherwise why not. In a watched run, the close and the start are a notice that kestrel-api37 is
-# offline for at most $EmulatorRestartMinutes (Open-WatchNotice).
+# Closes the test AVD on $Serial, such as kestrel-api37 (Stop-KestrelEmulator), and starts it again
+# (Start-TestAvdProcess), with its window when $Window, from a cold boot when $ColdBoot, and with the GPU mode $Gpu
+# ($KestrelEmulatorGpu unless asked otherwise). It reads and closes nothing unless the console names a test AVD. The
+# close and the start run under the lock of the emulator starts, which first checks that this computer has room for the
+# AVD beside the other emulators (Use-EmulatorStartLock -Replacing): a refusal leaves the AVD running. A start
+# that is not cold brings Android back from the Quick Boot snapshot that the emulator saves when it closes, so its apps
+# and settings are as they were. When Kestrel's package had its APK before, it must have it after the start too: no
+# script installs Kestrel again by itself, because that is the operator's decision. Returns nothing when the AVD answers
+# again with the same serial, Kestrel's APK and the asked window type, and otherwise why not. In a watched run, the close
+# and the start are a notice that the AVD is offline for at most $EmulatorRestartMinutes (Open-WatchNotice).
 function Restart-KestrelEmulator([string]$Serial, [bool]$Window, [switch]$ColdBoot, [string]$Gpu = $KestrelEmulatorGpu) {
-    try { Assert-EmulatorGpuMode $Gpu } catch { return "$($_.Exception.Message) kestrel-api37 was not closed" }
-    if (-not (Test-KestrelEmulatorConsole -Serial $Serial)) { return "$Serial is not the emulator kestrel-api37, so it was not closed" }
+    try { Assert-EmulatorGpuMode $Gpu } catch { return "$($_.Exception.Message) The emulator on $Serial was not closed" }
+    $avd = Get-EmulatorConsoleAvd -Serial $Serial
+    if (-not $avd) { return (Format-NotTestEmulator -Serial $Serial) }
     try {
         $hadApk = Test-KestrelApk -Serial $Serial
     } catch {
-        return "Kestrel's APK on $Serial could not be read before the restart ($($_.Exception.Message)), so kestrel-api37 was not closed"
+        return "Kestrel's APK on $Serial could not be read before the restart ($($_.Exception.Message)), so $($avd.Name) was not closed"
     }
-    $notice = Open-WatchNotice -Reason "the restart of kestrel-api37 ($Serial)" -Minutes $EmulatorRestartMinutes -Offline $Serial
+    $notice = Open-WatchNotice -Reason "the restart of $($avd.Name) ($Serial)" -Minutes $EmulatorRestartMinutes -Offline $Serial
     try {
-        Restart-AnsweringEmulator -Serial $Serial -Window $Window -ColdBoot:$ColdBoot -Gpu $Gpu -HadApk $hadApk
+        Restart-AnsweringEmulator -Serial $Serial -Avd $avd -Window $Window -ColdBoot:$ColdBoot -Gpu $Gpu -HadApk $hadApk
     } finally {
         Close-WatchNotice $notice
     }
 }
 
-# The part of Restart-KestrelEmulator after its checks, from the close on: returns nothing when kestrel-api37 answers
+# The part of Restart-KestrelEmulator after its checks, from the lock on: returns nothing when the test AVD $Avd answers
 # again with the same serial, Kestrel's APK when it had one before ($HadApk) and the asked window type, and otherwise why
-# not.
-function Restart-AnsweringEmulator([string]$Serial, [bool]$Window, [switch]$ColdBoot, [string]$Gpu, [bool]$HadApk) {
-    $stopped = Stop-KestrelEmulator -Serial $Serial
-    if ($stopped) { return $stopped }
-    try {
-        $started = Start-KestrelEmulator -Window $Window -ColdBoot:$ColdBoot -Gpu $Gpu
+# not. The device check after the start accepts the AVD for what it is, whatever the caller's run needs: the caller
+# checked that before.
+function Restart-AnsweringEmulator([string]$Serial, $Avd, [bool]$Window, [switch]$ColdBoot, [string]$Gpu, [bool]$HadApk) {
+    $name = $Avd.Name
+    $problem = try {
+        Use-EmulatorStartLock -AvdName $name -Replacing -Action {
+            param($StartLock)
+            $stopped = try { Stop-KestrelEmulator -Serial $Serial } catch { "the emulator could not be closed: $($_.Exception.Message)" }
+            if ($stopped) { return $stopped }
+            $started = try {
+                Start-TestAvdProcess -StartLock $StartLock -Avd $Avd -Window $Window -ColdBoot:$ColdBoot -Gpu $Gpu
+            } catch {
+                return "the emulator did not start again: $($_.Exception.Message)"
+            }
+            if (-not $started) { return "$name was closed, but its qemu process still ran, so it was not started again" }
+            if ($started -ne $Serial) { return "$name started again as '$started', not as $Serial" }
+        }
     } catch {
-        return "the emulator did not start again: $($_.Exception.Message)"
+        # The lock stayed taken or this computer has no room: nothing was closed.
+        return "$($_.Exception.Message) $name on $Serial was not closed"
     }
-    if ($started -ne $Serial) { return "kestrel-api37 started again as '$started', not as $Serial" }
+    if ($problem) { return $problem }
     # The serial now names a new emulator, so the device check runs again before any other command.
-    try { Assert-TestDevice -Serial $Serial } catch { return $_.Exception.Message }
+    try { Assert-TestDevice -Serial $Serial -Needs $Avd.Role } catch { return $_.Exception.Message }
     if ($HadApk) {
         $hasApk = try { Test-KestrelApk -Serial $Serial } catch { return "Kestrel's APK on $Serial could not be read after the restart ($($_.Exception.Message))" }
         if (-not $hasApk) {
@@ -1075,9 +1240,9 @@ function Restart-AnsweringEmulator([string]$Serial, [bool]$Window, [switch]$Cold
                 "scripts\install.ps1 -Serial $Serial is the operator's decision")
         }
     }
-    try { $type = Get-EmulatorWindowType $Serial } catch { return "kestrel-api37's window type could not be read: $($_.Exception.Message)" }
+    try { $type = Get-EmulatorWindowType $Serial } catch { return "$name's window type could not be read: $($_.Exception.Message)" }
     $wanted = if ($Window) { 'qtwindow' } else { 'headless' }
-    if ($type -ne $wanted) { return "kestrel-api37 started again as $type, not as $wanted" }
+    if ($type -ne $wanted) { return "$name started again as $type, not as $wanted" }
 }
 
 # Reads the index of a stream's volume from the answer of 'cmd media_session volume --stream <stream> --get', whose line

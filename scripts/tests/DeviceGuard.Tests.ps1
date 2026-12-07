@@ -889,8 +889,8 @@ Describe 'Invoke-KestrelColdBoot' {
     BeforeEach {
         $steps = [System.Collections.Generic.List[string]]::new()
         $state = [pscustomobject]@{ GoogleAccounts = 1; Profiles = [pscustomobject]@{ Profile = 'copilot'; Copilot = 1; Id = 'profile-1'; Credential = 'present' }; ProfilesUnread = $null }
-        Mock Assert-TestDevice { $steps.Add("Assert-TestDevice $Serial") }
-        Mock Test-KestrelEmulatorDevice { $true }
+        Mock Assert-TestDevice { $steps.Add("Assert-TestDevice $Serial needs=$Needs") }
+        Mock Get-AcceptedTestAvd { Get-OwnerAvd }
         Mock Get-OwnerDataState { $steps.Add("Get-OwnerDataState $Serial"); $state }
         Mock Restart-KestrelEmulator { $steps.Add("Restart-KestrelEmulator $Serial window=$Window cold=$ColdBoot gpu=$Gpu") }
         Mock Compare-OwnerData { $steps.Add("Compare-OwnerData $Serial during=$During") }
@@ -901,7 +901,7 @@ Describe 'Invoke-KestrelColdBoot' {
         Invoke-KestrelColdBoot -Serial emulator-5554
 
         @($steps) | Should -BeExactly @(
-            'Assert-TestDevice emulator-5554'
+            'Assert-TestDevice emulator-5554 needs=clean'
             'Get-OwnerDataState emulator-5554'
             'Restart-KestrelEmulator emulator-5554 window=False cold=True gpu=swiftshader'
             'Compare-OwnerData emulator-5554 during=the cold boot'
@@ -917,16 +917,16 @@ Describe 'Invoke-KestrelColdBoot' {
 
         $steps.Clear()
         { Invoke-KestrelColdBoot -Serial emulator-5554 -Gpu angle } |
-            Should -Throw -ExpectedMessage "'angle' is not a GPU mode of kestrel-api37; use one of: swiftshader, host."
+            Should -Throw -ExpectedMessage "'angle' is not a GPU mode of the test AVDs; use one of: swiftshader, host."
         @($steps) | Should -BeNullOrEmpty
     }
 
-    It 'refuses every device other than kestrel-api37 before it reads or closes anything' {
-        Mock Test-KestrelEmulatorDevice { $false }
+    It 'refuses every device other than a test AVD before it reads or closes anything' {
+        Mock Get-AcceptedTestAvd { $null }
 
-        { Invoke-KestrelColdBoot -Serial R58N66RVD7Z } | Should -Throw -ExpectedMessage 'Refusing to cold-boot R58N66RVD7Z: only kestrel-api37 is cold-booted.'
+        { Invoke-KestrelColdBoot -Serial R58N66RVD7Z } | Should -Throw -ExpectedMessage 'Refusing to cold-boot R58N66RVD7Z: only the test AVDs are cold-booted.'
 
-        @($steps) | Should -BeExactly @('Assert-TestDevice R58N66RVD7Z')
+        @($steps) | Should -BeExactly @('Assert-TestDevice R58N66RVD7Z needs=clean')
     }
 
     It 'does not close the emulator when the owner''s data cannot be read before the boot' {
@@ -961,7 +961,40 @@ Describe 'Invoke-KestrelColdBoot' {
         { Invoke-KestrelColdBoot -Serial emulator-5554 } | Should -Throw -ExpectedMessage ("Refusing to cold-boot emulator-5554: Kestrel's profiles could not be read before the boot " +
             '(scripts\hook.ps1 provider-standin did not end within 60 s), so the boot could not check that the default profile keeps its ID and its credential (AGENTS.md).*')
 
-        @($steps) | Should -BeExactly @('Assert-TestDevice emulator-5554', 'Get-OwnerDataState emulator-5554')
+        @($steps) | Should -BeExactly @('Assert-TestDevice emulator-5554 needs=clean', 'Get-OwnerDataState emulator-5554')
+    }
+
+    It 'cold-boots a clean AVD with the check that it holds no Google account and no Copilot profile before and after the boot, and compares no owner''s data' {
+        Mock Get-AcceptedTestAvd { Get-TestAvd -Name 'kestrel-api37b' }
+        Mock Get-KestrelPackageNames { @('dev.kestrel') }
+        Mock Get-OwnerDataState { $steps.Add("Get-OwnerDataState $Serial"); [pscustomobject]@{ GoogleAccounts = 0; Profiles = [pscustomobject]@{ Profile = 'none'; Copilot = 0; Id = 'none'; Credential = 'none' }; ProfilesUnread = $null } }
+
+        Invoke-KestrelColdBoot -Serial emulator-5560
+
+        @($steps) | Should -BeExactly @(
+            'Assert-TestDevice emulator-5560 needs=clean'
+            'Get-OwnerDataState emulator-5560'
+            'Restart-KestrelEmulator emulator-5560 window=False cold=True gpu=swiftshader'
+            'Get-OwnerDataState emulator-5560'
+            'Wait-EmulatorHealthy emulator-5560'
+        )
+        Should -Invoke Compare-OwnerData -Times 0 -Exactly
+    }
+
+    It 'refuses to cold-boot a clean AVD that holds a Google account, and fails the boot when one came during it' {
+        Mock Get-AcceptedTestAvd { Get-TestAvd -Name 'kestrel-api37b' }
+        Mock Get-KestrelPackageNames { @() }
+        Mock Get-OwnerDataState { [pscustomobject]@{ GoogleAccounts = 1; Profiles = $null; ProfilesUnread = 'Kestrel is not installed' } }
+
+        { Invoke-KestrelColdBoot -Serial emulator-5560 } | Should -Throw -ExpectedMessage ('kestrel-api37b on emulator-5560 is a clean AVD, which never holds a Google account or a Copilot profile, ' +
+            'but before the run: emulator-5560 has 1 Google accounts.*')
+        Should -Invoke Restart-KestrelEmulator -Times 0 -Exactly
+
+        $reads = [System.Collections.Generic.Queue[int]]::new([int[]]@(0, 1))
+        Mock Get-OwnerDataState { [pscustomobject]@{ GoogleAccounts = $reads.Dequeue(); Profiles = $null; ProfilesUnread = 'Kestrel is not installed' } }
+
+        { Invoke-KestrelColdBoot -Serial emulator-5560 } | Should -Throw -ExpectedMessage '*but after the cold boot: emulator-5560 has 1 Google accounts.*'
+        Should -Invoke Wait-EmulatorHealthy -Times 0 -Exactly
     }
 }
 

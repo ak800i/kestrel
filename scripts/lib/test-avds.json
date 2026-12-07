@@ -1,0 +1,7 @@
+{
+  "avds": [
+    { "name": "kestrel-api37", "role": "owner", "port": null, "disposable": false, "locks": ["emulator-kestrel-api37.lock", "emulator.lock"] },
+    { "name": "kestrel-api37b", "role": "clean", "port": 5560, "disposable": false, "locks": ["emulator-kestrel-api37b.lock"] },
+    { "name": "kestrel-release-test", "role": "clean", "port": 5580, "disposable": true, "locks": [] }
+  ]
+}

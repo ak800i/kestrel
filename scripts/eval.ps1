@@ -3,7 +3,7 @@
 # ends with the tool's exit code: 0 when every run passed or was skipped with a reason, 1 when a run failed, 2 for a
 # refusal before any run (a device, the live gate, a missing configuration, or a build of the tool that failed), 3
 # when the owner's open conversation with Kestrel stopped the runs (owner-busy), and three of this script's own, for which
-# the tool did not run (Get-EmulatorHealthRefusal in scripts\lib\DeviceGuard.ps1): 4 when kestrel-api37 has degraded,
+# the tool did not run (Get-EmulatorHealthRefusal in scripts\lib\DeviceGuard.ps1): 4 when the test AVD has degraded,
 # and the emulator must be cold-booted with scripts\cold-boot.ps1 before a run again, 5 when it stayed busy, because
 # another job runs on it, which a run must wait for and a cold boot would end, and 6 when it does not run with its 6 CPUs
 # and -gpu swiftshader (Get-EmulatorSetupProblem), which scripts\create-avd.ps1 and a cold boot set again; and 20 when
@@ -30,6 +30,7 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\lib\Kestrel.ps1"
 . "$PSScriptRoot\lib\Session.ps1"
 . "$PSScriptRoot\lib\DeviceGuard.ps1"
+. "$PSScriptRoot\lib\FileTime.ps1"
 
 # The serial that the arguments give with --device, which every command that uses a device takes; $null without one.
 function Get-EvalDevice([string[]]$Arguments) {
@@ -86,7 +87,7 @@ function Update-EvalTool([string]$Root) {
     if ($built -ne 0) { return $false }
     $stamp = Join-Path $Root 'tools\eval\build\eval-built.stamp'
     [IO.File]::WriteAllText($stamp, '')
-    (Get-Item -LiteralPath $stamp).LastWriteTimeUtc = $started
+    Set-ItemWriteTimeUtc -Path $stamp -Time $started
     $true
 }
 
@@ -114,7 +115,8 @@ function Invoke-Java([string]$Java, [string[]]$Arguments, [string]$Directory) {
 
 # Builds the tool when it is out of date and runs it in the repository's folder with the arguments. Returns its exit
 # code, or 2 when the build failed or threw, as for any refusal before a run. When the arguments name a device, it first
-# checks it (Assert-TestDevice), whose failure is a refusal too, and on kestrel-api37 that the emulator is healthy
+# checks it (Assert-TestDevice, which accepts every test AVD, because the tool decides by its command whether the run
+# needs the owner's AVD), whose failure is a refusal too, and on a test AVD that the emulator is healthy
 # (Get-EmulatorHealthRefusal), whose refusal ends with 4 for a degraded emulator, 5 for a busy one and 6 for one that is
 # not set up for a run, so that a caller such as scripts\a71-agent.ps1 can tell the cold boot, the wait or the setup that
 # it needs from a refusal. A device on which the owner has a folder, or on which Kestrel cannot tell, is a refusal too, with
@@ -134,7 +136,9 @@ function Invoke-EvalScript([string]$Root, [string[]]$Arguments) {
     $device = Get-EvalDevice $Arguments
     if ($device) {
         try {
-            Assert-TestDevice -Serial $device
+            # :tools:eval decides by its command whether a run needs the owner's AVD or takes a clean one (DeviceGuard and
+            # Session in tools\eval), so the script accepts every test AVD here.
+            Assert-TestDevice -Serial $device -Needs clean
         } catch {
             Write-Warning "scripts\eval.ps1 did not run :tools:eval: $($_.Exception.Message)"
             return 2

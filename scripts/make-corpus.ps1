@@ -20,10 +20,17 @@ param(
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\lib\Kestrel.ps1"
 . "$PSScriptRoot\lib\Corpus.ps1"
+. "$PSScriptRoot\lib\Session.ps1"
+. "$PSScriptRoot\lib\DeviceGuard.ps1"
 # The watchdog of long device runs (scripts\lib\Watchdog.ps1) runs this script's work in a child process and watches it.
 if (-not (Test-WatchedRun)) { exit (Invoke-WatchedRun -Script $PSCommandPath -Parameters $PSBoundParameters -Serial $Serial -WatchIntervalMinutes $WatchIntervalMinutes -ProofInterval:$ProofInterval) }
 Use-KestrelToolchain
-Assert-TestDevice -Serial $Serial
+# The corpus comes from Kestrel's voices only, with nothing of the owner's account, so it runs on every test AVD.
+Assert-TestDevice -Serial $Serial -Needs clean
+# The owner's data on kestrel-api37, or on a clean AVD the check that it holds no Google account and no Copilot profile
+# (Start-DeviceDataGuard), compared again at the end.
+$dataGuard = Start-DeviceDataGuard -Serial $Serial
+$dataProblems = @()
 $rows = @(Read-Corpus -Path (Join-Path $PSScriptRoot "..\corpus\$List.txt"))
 $folder = Join-Path $PSScriptRoot "..\corpus\generated\$Voice"
 New-Item -ItemType Directory -Force -Path $folder | Out-Null
@@ -55,5 +62,9 @@ try {
     } catch {
         Write-Warning "Could not delete the clips in $remote on $Serial. Run: & '$((Get-Adb) -replace "'", "''")' -s $Serial shell 'rm -f $remote/*.wav'"
     }
+    # The owner's data on kestrel-api37, or a clean AVD's lack of it, after the run.
+    $dataProblems = @(Complete-DeviceDataGuard -Guard $dataGuard -Serial $Serial -During 'the making of the corpus')
+    foreach ($problem in $dataProblems) { Write-Error -Message $problem -ErrorAction Continue }
 }
 Write-Host "Made $($rows.Count) clips in $((Resolve-Path -LiteralPath $folder).Path)."
+if ($dataProblems.Count -gt 0) { exit 1 }

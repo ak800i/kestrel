@@ -446,3 +446,86 @@ Describe 'hook.ps1' {
         $call | Should -BeExactly "content call --uri content://dev.kestrel.hooks --method FOLDER_SPIKE --extra 'label:s:a' --extra 'do:s:check'"
     }
 }
+
+Describe 'hook.ps1 on a clean AVD' {
+    BeforeAll {
+        . "$PSScriptRoot\FakeProgram.ps1"
+        # hook.ps1 runs in its own pwsh, so the fake adb stands where Get-Adb looks: in the SDK of ANDROID_HOME.
+        $sdk = Join-Path $TestDrive 'sdk'
+        New-Item -ItemType Directory -Path (Join-Path $sdk 'platform-tools') | Out-Null
+        New-FakeProgram -Name fake-adb -Folder $TestDrive | Out-Null
+        Copy-Item -LiteralPath (Join-Path $TestDrive 'fake-adb.exe') -Destination (Join-Path $sdk 'platform-tools\adb.exe')
+        $device = Join-Path $TestDrive 'device.json'
+        $saved = @{}
+        foreach ($name in 'JAVA_HOME', 'ANDROID_HOME', 'ANDROID_AVD_HOME', 'KESTREL_FAKE_ADB') { $saved[$name] = [Environment]::GetEnvironmentVariable($name) }
+        # Use-KestrelToolchain needs a JDK and an AVD folder, which the fake does not use.
+        $env:JAVA_HOME = $TestDrive
+        $env:ANDROID_HOME = $sdk
+        $env:ANDROID_AVD_HOME = $TestDrive
+        $env:KESTREL_FAKE_ADB = $device
+    }
+
+    AfterAll {
+        foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name, $saved[$name]) }
+    }
+
+    BeforeEach {
+        $state = [ordered]@{
+            avd = 'kestrel-api37b'; model = 'sdk_gphone64_x86_64'; settings = @{}; packages = [ordered]@{ 'dev.kestrel' = '2026-11-20 10:11:12' }
+            accounts = 0; keepsTiles = $false; failures = 0; calls = @(); refused = @()
+        }
+        [IO.File]::WriteAllText($device, (ConvertTo-Json -Depth 3 -InputObject $state))
+    }
+
+    It 'refuses <Name>, which needs the owner''s AVD, before it calls Kestrel' -ForEach @(
+        @{ Name = 'provider-live'; Arguments = @('provider-live', '-Case', 'text', '-Model', 'GPT-6 Luna') }
+        @{ Name = 'a task with -Live'; Arguments = @('voice', '-Send', 'heard', '-Text', 'Kestrel, open the clock.', '-Tag', 'k', '-Live') }
+        @{ Name = 'agent-live -On true'; Arguments = @('agent-live', '-On', 'true') }
+    ) {
+        $hook = Join-Path $PSScriptRoot '..\hook.ps1'
+        $ErrorActionPreference = 'Continue'
+
+        $output = (& pwsh -NoProfile -File $hook -Serial emulator-5560 @Arguments 2>&1) -join "`n"
+        $exit = $LASTEXITCODE
+
+        $exit | Should -Not -Be 0
+        $output | Should -BeLike "*Refusing to use emulator-5560 (kestrel-api37b): this run needs the owner's AVD kestrel-api37*"
+        @(([IO.File]::ReadAllText($device) | ConvertFrom-Json).calls | Where-Object { $_ -like 'content call*' }) | Should -BeNullOrEmpty
+    }
+    It 'refuses <Name> on a clean AVD that holds a Google account, before the hook reaches Kestrel' -ForEach @(
+        @{ Name = 'a tap'; Arguments = @('tap', '-Number', '3'); Method = 'TAP' }
+        @{ Name = 'typing'; Arguments = @('type', '-Text', 'hello'); Method = 'TYPE' }
+        @{ Name = 'customization-eval -Do owner-store-state'; Arguments = @('customization-eval', '-Do', 'owner-store-state'); Method = 'CUSTOMIZATION_EVAL' }
+    ) {
+        $hook = Join-Path $PSScriptRoot '..\hook.ps1'
+        $state = [IO.File]::ReadAllText($device) | ConvertFrom-Json
+        $state.accounts = 1
+        [IO.File]::WriteAllText($device, (ConvertTo-Json -Depth 3 -InputObject $state))
+        $ErrorActionPreference = 'Continue'
+
+        $output = (& pwsh -NoProfile -File $hook -Serial emulator-5560 @Arguments 2>&1) -join "`n"
+        $exit = $LASTEXITCODE
+
+        $exit | Should -Not -Be 0
+        # pwsh wraps an error's message at the console's width, so the test looks for parts that fit on one line.
+        $output | Should -BeLike '*kestrel-api37b on emulator-5560 is a clean AVD*'
+        $output | Should -BeLike '*emulator-5560 has 1 Google accounts*'
+        @(([IO.File]::ReadAllText($device) | ConvertFrom-Json).calls | Where-Object { $_ -like "*--method $Method*" }) | Should -BeNullOrEmpty
+    }
+
+    It 'runs the clean guard''s own read <Name> without the clean check, which reads through it' -ForEach @(
+        @{ Name = 'provider-standin'; Arguments = @('provider-standin'); Method = 'PROVIDER_STANDIN' }
+        @{ Name = 'customization-eval -Do owner-check'; Arguments = @('customization-eval', '-Do', 'owner-check'); Method = 'CUSTOMIZATION_EVAL' }
+    ) {
+        $hook = Join-Path $PSScriptRoot '..\hook.ps1'
+        $state = [IO.File]::ReadAllText($device) | ConvertFrom-Json
+        $state.accounts = 1
+        [IO.File]::WriteAllText($device, (ConvertTo-Json -Depth 3 -InputObject $state))
+        $ErrorActionPreference = 'Continue'
+
+        $output = (& pwsh -NoProfile -File $hook -Serial emulator-5560 @Arguments 2>&1) -join "`n"
+
+        $output | Should -Not -BeLike '*is a clean AVD*'
+        @(([IO.File]::ReadAllText($device) | ConvertFrom-Json).calls | Where-Object { $_ -like "*--method $Method*" }).Count | Should -Be 1
+    }
+}

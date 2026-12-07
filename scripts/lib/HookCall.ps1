@@ -28,6 +28,26 @@ function Format-HookCall([string]$Command, [string[]]$Extras = @()) {
     (@("content call --uri $KestrelHookUri --method $method") + $Extras) -join ' '
 }
 
+# What a hook needs of a test AVD (Assert-TestDevice -Needs; docs\testing.md, the test AVDs): 'owner' for every hook that
+# calls a provider or changes Kestrel's profiles or the device's accounts, which only kestrel-api37 and the A71 may do:
+# provider-live, which calls the default profile's provider; provider-delete, which deletes Copilot profiles; -On of
+# provider-standin, which readies provider-live; agent-live -On true, which opens the live session; and every hook with
+# -Live, which may call the provider. Every other hook, provider-standin without -On too, which only reads, needs
+# 'clean', so it runs on every test AVD, and the guards of a clean AVD read its profiles through it.
+function Get-HookNeeds([string]$Command, [string]$On, [bool]$Live) {
+    $owner = $Live -or $Command -in @('provider-live', 'provider-delete') -or
+        ($Command -eq 'provider-standin' -and $On) -or ($Command -eq 'agent-live' -and $On -eq 'true')
+    if ($owner) { 'owner' } else { 'clean' }
+}
+
+# Whether a hook is one of the clean guard's own reads, which change nothing: provider-standin without -On, through which
+# the guard reads Kestrel's profiles (Get-KestrelProfiles in scripts\lib\DeviceGuard.ps1), and customization-eval -Do
+# owner-check, through which it reads the owner's folder (Read-OwnerFolderAnswer). scripts\hook.ps1 checks a clean AVD
+# before every other hook (Assert-CleanAvd); a check before these would call itself.
+function Test-CleanGuardRead([string]$Command, [string]$On, [string]$Do) {
+    ($Command -eq 'provider-standin' -and -not $On) -or ($Command -eq 'customization-eval' -and $Do -eq 'owner-check')
+}
+
 # Stops with an error whose FullyQualifiedErrorId names the hook call's outcome, so that a caller can tell them apart:
 # KestrelHookSilent, KestrelHookCallerRefused or KestrelHookLost.
 function Stop-HookCall([string]$ErrorId, [string]$Message) {

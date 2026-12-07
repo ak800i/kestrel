@@ -4,6 +4,7 @@ import dev.kestrel.eval.device.Device
 import dev.kestrel.eval.device.DeviceKind
 import dev.kestrel.eval.device.FakeAdb
 import dev.kestrel.eval.device.FakeClock
+import dev.kestrel.eval.device.TestAvdFixtures
 import dev.kestrel.eval.device.TestDevice
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -18,7 +19,7 @@ import org.junit.Test
  */
 class HookClientTest {
     private val adb = FakeAdb()
-    private val hooks = Hooks(HookClient(Device(adb, TestDevice("emulator-5554", DeviceKind.EMULATOR, 37), FakeClock())))
+    private val hooks = Hooks(HookClient(Device(adb, TestDevice("emulator-5554", DeviceKind.EMULATOR, 37, TestAvdFixtures.OWNER), FakeClock())))
 
     @Test
     fun theCallQuotesEveryTextAsHookPs1Does() {

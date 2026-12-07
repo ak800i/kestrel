@@ -146,7 +146,7 @@ function Request-OwnerItem([string]$Prompt, [string]$DryRunAnswer = 'go') {
 # Refuses every device but the A71 and kestrel-api37; the daily phone would need -AllowDailyPhone, which this script
 # never passes.
 Assert-TestDevice -Serial $Serial
-$isEmulator = $KestrelTestDevices[$Serial].Pattern -eq 'kestrel-api37'
+$isEmulator = Test-OwnerAvdDevice -Serial $Serial
 if ($DryRun -and -not $isEmulator) { throw 'A dry run runs only on the emulator kestrel-api37.' }
 $adb = Get-Adb
 # The script and listen-check.ps1 unlock the A71 with the owner's test PIN; a missing file or key stops the session here,

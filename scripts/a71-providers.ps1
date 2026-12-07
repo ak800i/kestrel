@@ -44,8 +44,9 @@
 # code, a token or a key. The script refuses every device but the A71 and kestrel-api37, and -Serial must be the A71.
 # The A71's screen stays on while it is plugged in ("Stay awake"), and Kestrel's accessibility service is on on both
 # devices while the script taps through its pages; both are put back at the end. A real session runs inside the
-# emulator's lock .superpowers\sdd\emulator.lock (process rule 9), because other work shares the emulator: with
-# -LockHeld the controller holds the lock for the session, and the script only checks that its file exists; without it,
+# lock of kestrel-api37 (process rule 9), .superpowers\sdd\emulator-kestrel-api37.lock with its older name emulator.lock,
+# because other work shares the emulator: with -LockHeld the controller holds the lock for the session, and the script only
+# checks that one of its files exists; without it,
 # the script takes the lock itself, waits up to 60 minutes for another task's lock, and deletes its own at the end.
 # -Unattended runs without the owner: it skips the sign-in and the live cases (also on a Copilot profile that a device
 # kept), so that it spends none of his AI Credits, and says so in a result line.
@@ -151,7 +152,9 @@ $stayOn = [ordered]@{}
 # here, before any command reaches a device. Only Unlock-TestPhone and Send-TestPin read the PIN, when they type it.
 $pinConfig = if ($DryRun) { $null } else { Join-Path $owner 'a71-config.json' }
 if ($pinConfig) { Send-TestPin -ConfigPath $pinConfig -CheckOnly }
-$lockFile = Join-Path $PSScriptRoot '..\.superpowers\sdd\emulator.lock'
+# kestrel-api37's lock (Enter-AvdLock in scripts\lib\Session.ps1), in the main worktree's .superpowers\sdd.
+$lockFolder = Join-Path $PSScriptRoot '..\.superpowers\sdd'
+$lockAvd = (Get-OwnerAvd).Name
 $lockTaken = $false
 
 # One item of the owner's: this computer beeps, and the prompt says what he does and what the screens show; Enter starts
@@ -615,14 +618,14 @@ $ownerChanged = $false
 try {
     # The emulator's lock first, before any command reaches a device: other work shares the emulator, so the real session
     # runs inside the lock (process rule 9); the dry run runs inside the controller's lock and never touches it.
-    if (-not $DryRun -and (Test-Path -LiteralPath (Split-Path $lockFile))) {
+    if (-not $DryRun -and (Test-Path -LiteralPath $lockFolder)) {
         if ($LockHeld) {
-            if (-not (Test-Path -LiteralPath $lockFile)) { throw '-LockHeld says that the controller holds the emulator''s lock, but .superpowers\sdd\emulator.lock does not exist.' }
+            if (-not (Test-AvdLockHeld -AvdName $lockAvd -Folder $lockFolder)) { throw "-LockHeld says that the controller holds the emulator's lock, but neither $(Format-AvdLockNames $lockAvd) exists." }
         } else {
             $deadline = (Get-Date).AddMinutes(60)
-            while (-not (Enter-EmulatorLock -Path $lockFile -Owner 'a71-providers session')) {
+            while (-not (Enter-AvdLock -AvdName $lockAvd -Folder $lockFolder -Owner 'a71-providers session')) {
                 if ((Get-Date) -gt $deadline) { throw 'The emulator lock still exists after 60 minutes.' }
-                Write-Host 'Another task holds the emulator''s lock (.superpowers\sdd\emulator.lock); the session tries again in 2 minutes. If the controller holds it for this session, stop with Ctrl+C and start again with -LockHeld.'
+                Write-Host "Another task holds the emulator's lock ($(Format-AvdLockNames $lockAvd)); the session tries again in 2 minutes. If the controller holds it for this session, stop with Ctrl+C and start again with -LockHeld."
                 Start-Sleep -Seconds 120
             }
             $lockTaken = $true
@@ -633,7 +636,7 @@ try {
         # script never passes.
         Assert-TestDevice -Serial $device
     }
-    if ($KestrelTestDevices[$EmulatorSerial].Pattern -ne 'kestrel-api37') { throw "$EmulatorSerial is not kestrel-api37." }
+    if (-not (Test-OwnerAvdDevice -Serial $EmulatorSerial)) { throw "$EmulatorSerial is not kestrel-api37." }
     # Without -DryRun, the A71's steps must not run on the emulator.
     if (-not $DryRun -and $KestrelTestDevices[$Serial].Pattern -ne 'SM-A715F*') { throw "$Serial is not the Galaxy A71." }
     $how = @(if ($DryRun) { 'as a dry run on kestrel-api37' }; if ($Unattended) { 'without the owner' }) -join ', '
@@ -684,7 +687,7 @@ try {
     if (-not $DryRun) {
         try { Invoke-SettingsCommand -Serial $Serial -Command 'input keyevent KEYCODE_SLEEP' | Out-Null } catch { Write-Warning "Could not lock $Serial. Press its power button." }
     }
-    if ($lockTaken) { Remove-Item -LiteralPath $lockFile -ErrorAction SilentlyContinue }
+    if ($lockTaken) { Exit-AvdLock -AvdName $lockAvd -Folder $lockFolder }
     if (-not ($completed -or $stopped)) { Add-SessionResult -Path $resultsFile -Step session -Text 'stopped, as by Ctrl+C' }
     if ($gradleUsed) { & "$PSScriptRoot\gradle.ps1" --stop | Out-Null }
     if (Test-Path -LiteralPath $resultsFile) { Write-Host "The results are in $((Resolve-Path -LiteralPath $resultsFile).Path)." }

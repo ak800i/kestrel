@@ -447,6 +447,8 @@ Describe 'The host audio input of kestrel-api37 in the dry runs' {
 
     BeforeEach {
         $console = @{ Name = 'kestrel-api37'; Answer = @('OK'); Calls = [System.Collections.Generic.List[string]]::new() }
+        # As Assert-TestDevice accepts kestrel-api37.
+        $KestrelTestDevices['emulator-5554'] = @{ Property = 'ro.boot.qemu.avd_name'; Pattern = 'kestrel-api37'; Avd = Get-OwnerAvd }
     }
 
     It 'turns it off and on through the emulator''s console' {
@@ -456,13 +458,12 @@ Describe 'The host audio input of kestrel-api37 in the dry runs' {
         @($console.Calls) | Should -Be @('-s emulator-5554 emu avd name', '-s emulator-5554 emu avd hostmicoff', '-s emulator-5554 emu avd name', '-s emulator-5554 emu avd hostmicon')
     }
 
-    It 'refuses every device but kestrel-api37, before any change' {
-        $console.Name = 'zoran'
-
-        { Set-EmulatorHostMicrophone -Serial 'emulator-5554' -On $false } | Should -Throw 'emulator-5554 is not the emulator kestrel-api37.'
-        $console.Name = 'kestrel-api37-old'
-        { Set-EmulatorHostMicrophone -Serial 'emulator-5554' -On $false } | Should -Throw 'emulator-5554 is not the emulator kestrel-api37.'
-        { Set-EmulatorHostMicrophone -Serial 'R58N66RVD7Z' -On $false } | Should -Throw 'R58N66RVD7Z is not the emulator kestrel-api37.'
+    It 'refuses every device but a shared test AVD, before any change' {
+        foreach ($name in 'zoran', 'kestrel-api37-old', 'kestrel-release-test') {
+            $console.Name = $name
+            { Set-EmulatorHostMicrophone -Serial 'emulator-5554' -On $false } | Should -Throw 'emulator-5554 is not a test AVD.'
+        }
+        { Set-EmulatorHostMicrophone -Serial 'R58N66RVD7Z' -On $false } | Should -Throw 'R58N66RVD7Z is not a test AVD.'
         @($console.Calls | Where-Object { $_ -like '*hostmic*' }).Count | Should -Be 0
     }
 

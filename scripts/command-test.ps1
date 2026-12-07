@@ -1,5 +1,5 @@
-# Runs the device tests of the instant commands (the package dev.kestrel.app.commands) on the kestrel-api37 emulator
-# (design spec, section 16.3), and refuses every other device, because the tests change the device's state. It reads that
+# Runs the device tests of the instant commands (the package dev.kestrel.app.commands) on a test AVD, kestrel-api37 or a
+# clean one such as kestrel-api37b (design spec, section 16.3), and refuses every other device, because the tests change the device's state. It reads that
 # state first and puts it back at the end, also when the run failed or Ctrl+C interrupted it: a call that a test left
 # active (it ends it), Wi-Fi and Bluetooth, the
 # ringer mode and the volumes of the call, ring, music, alarm and notification streams, the list of Quick Settings tiles,
@@ -31,6 +31,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\lib\Kestrel.ps1"
+. "$PSScriptRoot\lib\Session.ps1"
 . "$PSScriptRoot\lib\DeviceGuard.ps1"
 
 # Runs a command that puts the device back, and returns whether it worked. When it did not, it warns with the command
@@ -70,6 +71,8 @@ $code = 1
 $ended = $false
 $failed = $false
 $saved = $null
+# The guard of the data that only the owner's AVD holds (Start-DeviceDataGuard); $null before the check.
+$dataGuard = $null
 # The streams whose volume the tests change: the call, ring, music, alarm and notification streams.
 $streams = @(0, 2, 3, 4, 5)
 $ringerModes = @{ '0' = 'SILENT'; '1' = 'VIBRATE'; '2' = 'NORMAL' }
@@ -81,10 +84,13 @@ $permissions = [ordered]@{
 }
 try {
     Use-KestrelToolchain
-    if ($Serial -notlike 'emulator-*') { throw "Refusing ${Serial}: the command tests run only on the kestrel-api37 emulator." }
-    Assert-TestDevice -Serial $Serial
+    if ($Serial -notlike 'emulator-*') { throw "Refusing ${Serial}: the command tests run only on a test AVD." }
+    # The command tests need none of the owner's data, so they run on every test AVD (docs\testing.md, the test AVDs).
+    Assert-TestDevice -Serial $Serial -Needs clean
     # Before the state is read, so that a degraded emulator stops the run with nothing to put back.
     Assert-EmulatorHealthy -Serial $Serial
+    # The owner's data on kestrel-api37, or on a clean AVD the check that it holds no Google account and no Copilot profile.
+    $dataGuard = Start-DeviceDataGuard -Serial $Serial
     $selection = Get-CommandTestSelection -Class $Class
     # Read whole before it counts, so that a read that fails leaves the restore nothing to put back.
     $before = [ordered]@{
@@ -132,6 +138,12 @@ try {
     # A stop, such as Ctrl+C, that comes while a finally block runs ends that block at once, so the restore runs in a try
     # block of its own, and the exit code is set in its finally block.
     try {
+        # The owner's data on kestrel-api37, or a clean AVD's lack of it, checked first, because the hook that reads
+        # Kestrel's profiles starts Kestrel's process, which the restores below may end.
+        foreach ($problem in @(Complete-DeviceDataGuard -Guard $dataGuard -Serial $Serial -During 'the command tests')) {
+            Write-Error -Message $problem -ErrorAction Continue
+            $code = 1
+        }
         if ($saved) {
             # A test that failed during a call can leave it active, and Android keeps a call that the emulator's console
             # dropped, so the call ends through Android. Before the call log, so that its row goes with the others.

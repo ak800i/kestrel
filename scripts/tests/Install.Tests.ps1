@@ -16,9 +16,8 @@ Describe 'install.ps1' {
         $root = Join-Path $TestDrive 'repository'
         New-Item -ItemType Directory -Path (Join-Path $root 'scripts\lib') | Out-Null
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\install.ps1') -Destination (Join-Path $root 'scripts')
-        foreach ($library in 'Kestrel.ps1', 'Watchdog.ps1', 'Session.ps1', 'Repository.ps1', 'DeviceGuard.ps1') {
-            Copy-Item -LiteralPath (Join-Path $PSScriptRoot "..\lib\$library") -Destination (Join-Path $root 'scripts\lib')
-        }
+        . "$PSScriptRoot\ScriptLibrary.ps1"
+        Copy-ScriptLibrary -Root $root -Library 'Session.ps1', 'Repository.ps1', 'DeviceGuard.ps1'
         $install = Join-Path $root 'scripts\install.ps1'
         $apk = Join-Path $root 'app\build\outputs\apk\debug\app-debug.apk'
         $gradleCall = Join-Path $root 'gradlew-call.txt'
