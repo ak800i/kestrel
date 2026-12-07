@@ -61,13 +61,12 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\lib\Session.ps1"
 . "$PSScriptRoot\lib\Repository.ps1"
 . "$PSScriptRoot\lib\DeviceGuard.ps1"
-# A run's id, by the one pattern that Kestrel holds too, is refused before any work, watched or not.
-if ($PSCmdlet.ParameterSetName -eq 'RestoreOwnerStore') { Assert-OwnerStoreRunId $RestoreOwnerStore }
 # The watchdog of long device runs (scripts\lib\Watchdog.ps1) runs this script's work in a child process and watches it,
 # also -RestoreOwnerStore.
 if (-not (Test-WatchedRun)) { exit (Invoke-WatchedRun -Script $PSCommandPath -Parameters $PSBoundParameters -Serial $Serial -WatchIntervalMinutes $WatchIntervalMinutes -ProofInterval:$ProofInterval) }
 
 if ($PSCmdlet.ParameterSetName -eq 'RestoreOwnerStore') {
+    Assert-OwnerStoreRunId $RestoreOwnerStore
     Use-KestrelToolchain
     Assert-TestDevice -Serial $Serial
     # Kestrel stops before and after, so that nothing writes the owner's store while it is put back and Kestrel ends stopped.
