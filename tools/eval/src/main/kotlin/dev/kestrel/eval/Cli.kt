@@ -38,8 +38,9 @@ import dev.kestrel.eval.run.Stopping
  * that runs the tool once per task, as scripts\a71-agent.ps1 does, stops too; the runs that it did not run have
  * `result=skipped reason=owner-busy`, which a resumed suite runs. A live series whose credit budget was spent
  * (`--credit-budget`; plan 8I, Task 4) starts no further run, writes its report, prints
- * `STOPPED: credit budget <limit> reached (<spent> spent)` and ends with 7 ([BudgetReached]); its runs left have
- * `reason=stopped`, which a resumed series runs. An error that came after the first one, such
+ * `STOPPED: credit budget <limit> reached (<spent> spent)` and ends with 7 ([BudgetReached]); the task under way has
+ * `reason=stopped` lines for its runs left and the later tasks have no lines, as after Ctrl+C, and a resumed series runs
+ * both. An error that came after the first one, such
  * as a change of kestrel-api37's accounts after a failed command, is printed after it, and makes a refusal an error (1).
  */
 class Cli(private val environment: Environment) {

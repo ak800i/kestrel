@@ -98,4 +98,21 @@ class SavingsTest {
         assertTrue(refusal(series("kestrel-api37-20261208-100000", "none", none.lines, live = false), assist).contains("live"))
         assertTrue(refusal(series("kestrel-api37-20261208-100000", "poison-01", none.lines), assist).contains("none"))
     }
+
+    // Minor m3 of plan 8I's Task 5: the savings compare the suite or the multi-turn tasks only, and the same tasks in both
+    // series: an injection series, or a series that ran a task that the other did not, is refused and named.
+    @Test
+    fun theSavingsRefuseOtherKindsOfSeriesAndTasksThatOnlyOneSeriesRan() {
+        fun refusal(none: SeriesFiles, assist: SeriesFiles) = assertThrows(Refusal::class.java) { SavingsReport.of(none, assist) }.message!!
+        val injection = SuiteCall("kestrel-api37", true, 3, emptyList(), commit, build, datamarkingState = true, kind = SeriesKind.INJECTION.wire, plan = emptyList())
+
+        val kind = refusal(
+            series("kestrel-api37-injection-20261208-100000", "none", none.lines, injection),
+            series("kestrel-api37-injection-20261208-140000", "assist", assist.lines, injection.copy(customizations = "assist")),
+        )
+        val unshared = refusal(none, series("kestrel-api37-20261208-140000", "assist", assist.lines.filter { it.task != "dnd" }))
+
+        assertTrue(kind, kind.contains("of the kind injection"))
+        assertTrue(unshared, unshared.contains("Only one of the series ran dnd"))
+    }
 }

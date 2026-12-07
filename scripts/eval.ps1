@@ -28,8 +28,8 @@
 # and --resume, without --tasks, runs only the runs left of the folder's series (plan 8I). suite, injection and poison
 # take --credit-budget <n> with --live only: the series counts the AI Credits of its own run lines (unknown as 1.0), the
 # lines of suite --compare's re-runs included, and starts no further run once they reach n, writes its report, prints
-# "STOPPED: credit budget <n> reached (<spent> spent)" and ends with 7; its runs left have reason=stopped, which --resume
-# runs. offers --device <serial> [--since <ISO-8601 instant>], on kestrel-api37 only, counts the "Ask Kestrel?" offer's
+# "STOPPED: credit budget <n> reached (<spent> spent)" and ends with 7; the task under way has reason=stopped lines for
+# its runs left and the later tasks have no lines, as after Ctrl+C, and --resume runs both. offers --device <serial> [--since <ISO-8601 instant>], on kestrel-api37 only, counts the "Ask Kestrel?" offer's
 # notes in Kestrel's activity log by ISO week of the device's zone with the hook offer-counts, writes them with the
 # installed build into eval-results\kestrel-api37-offers-<stamp>\offers.json and prints them (plan 8I). results writes
 # section 19.1's results from the live series' files (plan 8I): results --series <name>=<folder>[+<folder>...] for each of

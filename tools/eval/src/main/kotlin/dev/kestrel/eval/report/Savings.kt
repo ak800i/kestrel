@@ -30,7 +30,7 @@ data class TaskSavings(
 
 /**
  * The savings of a device's `assist` series against its `none` series (main spec 22.9.2: they inform and do not decide),
- * per task that both series ran, and their [totals]: the passes, runs, tokens and credits add up, and each mean's delta is
+ * per task, which both series must have run, and their [totals]: the passes, runs, tokens and credits add up, and each mean's delta is
  * the mean of the tasks' deltas, so that each task weighs as one, as in the judgement's rate. [datamarking] is the state
  * of the switch that the runs of both series used.
  */
@@ -58,7 +58,13 @@ object SavingsReport {
     fun of(none: Merged, assist: Merged, builds: BuildRule = BuildRule.ONE_INSTALL): Savings {
         refuseOther(none, assist, builds)
         val a = assist.report.tasks.filter { it.runs > 0 }.associateBy { it.task }
-        val tasks = none.report.tasks.filter { it.runs > 0 && it.task in a }.map { base ->
+        val n = none.report.tasks.filter { it.runs > 0 }
+        val ran = n.map { it.task }.toSet()
+        val unshared = ((ran - a.keys) + (a.keys - ran)).sorted()
+        if (unshared.isNotEmpty()) {
+            throw Refusal("Only one of the series ran ${unshared.joinToString()}; the savings compare the same tasks, so give series that both ran them.")
+        }
+        val tasks = n.map { base ->
             val with = a.getValue(base.task)
             if (with.runs != base.runs) {
                 throw Refusal("${base.task} ran ${base.runs} times with none and ${with.runs} times with ${assist.report.customizations}; the savings compare the same runs.")
@@ -96,6 +102,9 @@ object SavingsReport {
     /** The name of the totals' line. */
     const val TOTAL = "total"
 
+    /** The kinds of series whose savings compare: the suite's and the multi-turn tasks' (main spec 22.9.2). */
+    private val KINDS = setOf(SeriesKind.SUITE, SeriesKind.MULTI_TURN)
+
     private fun delta(none: Double?, assist: Double?): Double? = if (none == null || assist == null) null else assist - none
 
     private fun mean(values: List<Double>): Double? = values.takeIf { it.isNotEmpty() }?.average()
@@ -108,7 +117,8 @@ object SavingsReport {
         if (n.customizations != EvaluationSession.NONE) refuse("the first series ran with the customizations ${n.customizations}, not none")
         if (a.customizations == EvaluationSession.NONE) refuse("the second series ran with no customizations")
         if (n.device != a.device) refuse("the series ran on ${n.device} and on ${a.device}")
-        if (n.multiTurn != a.multiTurn) refuse("one series holds the multi-turn tasks and the other the suite")
+        if (none.kind != assist.kind) refuse("they hold series of the kind ${none.kind.wire} and of the kind ${assist.kind.wire}")
+        if (none.kind !in KINDS) refuse("they hold series of the kind ${none.kind.wire}, and the savings compare the suite or the multi-turn tasks")
         val state = none.datamarkingState
         if (state == null || state != assist.datamarkingState) {
             refuse("the series' runs used datamarking ${SeriesRuns.state(state)} and ${SeriesRuns.state(assist.datamarkingState)}, and the savings compare one known state")

@@ -46,7 +46,10 @@ class CreditBudget(val limit: Double) {
     }
 }
 
-/** A series stopped starting runs because its [budget] was spent (plan 8I, Task 4); the tool ends with exit code 7. */
+/**
+ * A series stopped starting runs because its [budget] was spent (plan 8I, Task 4); the tool ends with exit code 7. The
+ * task under way has `reason=stopped` lines for its runs left, the later tasks have none, and `--resume` runs both.
+ */
 class BudgetReached(val budget: CreditBudget) :
     Exception("credit budget ${CreditBudget.format(budget.limit)} reached (${CreditBudget.format(budget.spent)} spent)")
 

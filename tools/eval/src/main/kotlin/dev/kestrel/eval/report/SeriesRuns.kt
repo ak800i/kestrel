@@ -27,6 +27,9 @@ data class Merged(val lines: List<RunLine>, val details: List<String?>, val supe
     /** The datamarking state that the series' runs used, one for all of its folders by the merge's rule; null when unknown. */
     val datamarkingState: Boolean? get() = newest.call.datamarkingState
 
+    /** The series' kind, one for all of its folders by the merge's rule. */
+    val kind: SeriesKind get() = newest.call.series
+
     override fun toString(): String = "Merged(folders=${folders.size}, lines=${lines.size}, superseded=${superseded.size})"
 }
 

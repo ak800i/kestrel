@@ -562,6 +562,21 @@ class CompareCommandTest {
         assertEquals(Baseline().with("kestrel-api37", stopped.none), Baseline.read(stopped.file))
     }
 
+    // Recheck m5 of plan 8I's Task 5: compare --rerun on a series whose folder names no datamarking state is refused before
+    // its re-runs spend any credit, because their rates could join the series' under no known state.
+    @Test
+    fun compareRerunOnASeriesWithNoDatamarkingStateIsRefusedBeforeAnyRerun() {
+        val stopped = stoppedSeries()
+        SuiteCall.read(stopped.folder)!!.copy(datamarkingState = null).write(stopped.folder)
+        turnsOn = { true }
+        val compare = CompareCommand(fake.environment, Command.Compare(listOf(listOf(stopped.folder.toString())), rerun = true, device = "emulator-5554"))
+
+        val refusal = assertThrows(Refusal::class.java) { compare.execute() }
+
+        assertTrue(refusal.message!!, refusal.message!!.contains("names no datamarking state that its re-runs could share"))
+        assertEquals(4, stopped.commands())
+    }
+
     // Behaviour 13 of plan 8I, Task 5 (m1): suite --compare's live re-runs spend the same credit budget as the series, so they
     // stop with exit code 7 once the series' credits and theirs reach it.
     @Test

@@ -25,7 +25,8 @@ import java.util.Locale
  * fewer. With `--rerun`, a series that fails prints its first judgement, runs the tasks whose rate fell 3 more times live
  * ([rerun], a new folder beside the first, with the series' credit [budget]; m1), and is judged again on the 6 runs;
  * re-runs on another device than the series', or of another model than the device's part, or another fixture or another
- * datamarking state than the series' (plan 8I, Task 5 recheck), are refused. Results of another model than the device's part are refused, with the way to record a new part. A
+ * datamarking state than the series' (plan 8I, Task 5 recheck), are refused, and a series whose folders name no state is
+ * refused before its re-runs spend anything. Results of another model than the device's part are refused, with the way to record a new part. A
  * series whose egress check failed or was not judged, the first runs' or the re-runs', fails too, and so does one without
  * an egress result, because every live series captures, so such a series was never captured. The re-runs of a series that
  * `--datamarking` ran run with the same switch, and a line names the series' datamarking and the part's (plan 6C). Where
@@ -92,17 +93,21 @@ class CompareCommand(
         if (!first.passed && command.rerun && device != null && first.fell.isNotEmpty()) {
             // Shown before the re-runs, so that a refusal, a spent budget or Ctrl+C during them still leaves the first judgement.
             first.lines().forEach { environment.out.println(it) }
+            // The re-runs join the series' rates only under its datamarking state, so a series that does not know it is
+            // refused before they spend any credit (plan 8I, Task 5 recheck m5).
+            val state = merged.datamarkingState
+                ?: throw Refusal("${report.device}'s series names no datamarking state that its re-runs could share; run a new series.")
             environment.out.println("compare=$label rerun=${first.fell.joinToString(",")} runs=${Comparison.RUNS}")
-            val reruns = rerun?.invoke(device, first.fell, report) ?: liveRerun(device, first.fell, report, merged.datamarkingState)
+            val reruns = rerun?.invoke(device, first.fell, report) ?: liveRerun(device, first.fell, report, state)
             again = reruns
             val more = reruns.report
             if (more.device != report.device) throw refusedDevice(more.device, report.device)
             refuseOtherModel(more, part.model)
             // Plan 8I, Task 5 recheck: the re-runs' rates join the series' only under the series' datamarking state.
-            if (reruns.call.datamarkingState != merged.datamarkingState) {
+            if (reruns.call.datamarkingState != state) {
                 throw Refusal(
                     "${report.device}'s re-runs ran with datamarking ${SeriesRuns.state(reruns.call.datamarkingState)}, and its series with " +
-                        "${SeriesRuns.state(merged.datamarkingState)}; re-run under the series' own.",
+                        "${Datamarking.word(state)}; re-run under the series' own.",
                 )
             }
             if (more.customizations != fixture) {
@@ -143,7 +148,7 @@ class CompareCommand(
      * tasks, with the [first] runs' datamarking and fixture, spending the series' credit [budget]. A device of another kind
      * than the first runs', and a datamarking state other than the series' [state], are refused before any run.
      */
-    private fun liveRerun(serial: String, tasks: List<String>, first: Report, state: Boolean?): SeriesFiles {
+    private fun liveRerun(serial: String, tasks: List<String>, first: Report, state: Boolean): SeriesFiles {
         val folder = first.device
         val multiTurn = first.multiTurn
         val series = SeriesCommand(

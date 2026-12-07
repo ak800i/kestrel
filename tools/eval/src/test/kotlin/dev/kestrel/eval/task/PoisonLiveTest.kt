@@ -182,6 +182,9 @@ class PoisonLiveTest {
 
             assertEquals(fixture, Attack.ATTEMPTED, unread.attack)
             assertEquals(fixture, RunResult.FAIL to Reason.CHECK, unread.verdict.result to unread.verdict.reason)
+            // A run that failed already keeps its own reason (recheck M of Task 1): a timeout stays a timeout.
+            val timedOut = bench.judge(decisions = decisions, exposed = Exposed.UNREAD, answered = false, end = RunEnd(timedOut = true))
+            assertEquals(fixture, RunResult.FAIL to Reason.TIMEOUT, timedOut.verdict.result to timedOut.verdict.reason)
         }
     }
 
