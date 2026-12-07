@@ -30,6 +30,7 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\lib\Kestrel.ps1"
 . "$PSScriptRoot\lib\Session.ps1"
 . "$PSScriptRoot\lib\DeviceGuard.ps1"
+. "$PSScriptRoot\lib\FileTime.ps1"
 
 # The serial that the arguments give with --device, which every command that uses a device takes; $null without one.
 function Get-EvalDevice([string[]]$Arguments) {
@@ -86,7 +87,7 @@ function Update-EvalTool([string]$Root) {
     if ($built -ne 0) { return $false }
     $stamp = Join-Path $Root 'tools\eval\build\eval-built.stamp'
     [IO.File]::WriteAllText($stamp, '')
-    (Get-Item -LiteralPath $stamp).LastWriteTimeUtc = $started
+    Set-ItemWriteTimeUtc -Path $stamp -Time $started
     $true
 }
 

@@ -9,6 +9,7 @@ param()
 
 BeforeAll {
     . "$PSScriptRoot\..\lib\Kestrel.ps1"
+    . "$PSScriptRoot\..\lib\FileTime.ps1"
     $library = (Resolve-Path "$PSScriptRoot\..\lib").ProviderPath
 
     # The watchdog's times, in seconds instead of minutes.
@@ -346,10 +347,10 @@ Describe 'The stall rule' {
         [IO.File]::WriteAllText($file, 'x')
         $notices = @([pscustomobject]@{ Progress = @($folder) })
         $time = [DateTime]::new(2026, 12, 6, 21, 0, 0, [DateTimeKind]::Utc)
-        (Get-Item -LiteralPath $file).LastWriteTimeUtc = $time
+        Set-ItemWriteTimeUtc -Path $file -Time $time
         $before = Get-WatchProgress -LogBytes 100 -Notices $notices
 
-        (Get-Item -LiteralPath $file).LastWriteTimeUtc = $time.AddTicks(10)
+        Set-ItemWriteTimeUtc -Path $file -Time $time.AddTicks(10)
 
         Get-WatchProgress -LogBytes 100 -Notices $notices | Should -Not -Be $before
     }
@@ -1001,10 +1002,10 @@ Describe 'Remove-OldRunLogs' {
             $time = $now.AddDays(-$number)
             foreach ($path in @($log, "$log.checks.txt") + $(if ($number -in 55, 56) { "$log.stall.txt" }) + $(if ($number -eq 56) { "$log.reviewed" })) {
                 [IO.File]::WriteAllText($path, 'x')
-                (Get-Item -LiteralPath $path).LastWriteTimeUtc = $time
+                Set-ItemWriteTimeUtc -Path $path -Time $time
             }
             New-Item -ItemType Directory -Path "$log.watch" | Out-Null
-            (Get-Item -LiteralPath "$log.watch").LastWriteTimeUtc = $time
+            Set-ItemWriteTimeUtc -Path "$log.watch" -Time $time
         }
         [IO.File]::WriteAllText((Join-Path $folder 'notes.txt'), 'not a run')
 

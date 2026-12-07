@@ -7,6 +7,7 @@
 param()
 
 BeforeAll {
+    . "$PSScriptRoot\..\lib\FileTime.ps1"
     $tokens = $null
     $errors = $null
     $tree = [System.Management.Automation.Language.Parser]::ParseFile("$PSScriptRoot\..\eval.ps1", [ref]$tokens, [ref]$errors)
@@ -39,12 +40,12 @@ BeforeAll {
             $path = Join-Path $root $file
             New-Item -ItemType Directory -Force -Path (Split-Path -Parent $path) | Out-Null
             [IO.File]::WriteAllText($path, 'x')
-            (Get-Item -LiteralPath $path).LastWriteTimeUtc = $Time
+            Set-ItemWriteTimeUtc -Path $path -Time $Time
         }
         $root
     }
 
-    function Set-WriteTime([string]$Root, [string]$File, [datetime]$Time) { (Get-Item -LiteralPath (Join-Path $Root $File)).LastWriteTimeUtc = $Time }
+    function Set-WriteTime([string]$Root, [string]$File, [datetime]$Time) { Set-ItemWriteTimeUtc -Path (Join-Path $Root $File) -Time $Time }
 }
 
 Describe 'scripts\eval.ps1' {
