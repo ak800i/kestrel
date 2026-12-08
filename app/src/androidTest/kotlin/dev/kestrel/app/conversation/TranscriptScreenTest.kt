@@ -206,6 +206,10 @@ class TranscriptScreenTest {
         check(VoiceTests.waitUntil(30_000) { conversations.view.value.goal == null }) { "The goal did not end" }
         val id = checkNotNull(conversations.view.value.id)
         check(VoiceTests.waitUntil(15_000) { transcript(id).any { it.kind == EventKind.RUN_ENDED } }) { "The run's end was not stored" }
+        // The run's last words are its record's answer, which the step that ends the goal stores after the run's end, and
+        // which the list shows only once that write has reached its window (spec 22.2.4).
+        val lastWords = hasText("I stop here.", substring = true) and hasAnyAncestor(hasTestTag(TRANSCRIPT_TAG))
+        compose.waitUntil(15_000) { compose.onAllNodes(lastWords).fetchSemanticsNodes().isNotEmpty() }
 
         // The run's last words came after the open row, which is still open.
         compose.onNodeWithTag(TRANSCRIPT_TAG).performScrollToNode(hasText("I stop here.", substring = true))
