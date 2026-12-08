@@ -392,6 +392,31 @@ Describe 'Read-ReusableGradleRoom' {
         "$($room.MemoryMB) $($room.CommitMB) $($room.Daemons)" | Should -Be '0 0 0'
     }
 
+    # Gate 8H-3's review, Important 2: Kotlin daemons of other programs, such as Android Studio's or another project's, and
+    # a Kotlin daemon with other options, are none that the run reuses.
+    It 'counts only the Kotlin daemon that the counted Gradle daemon started with the repository''s options, and none of other programs' {
+        Mock Get-GradleDaemonStatus { @('  4100 IDLE     9.9.1') }
+        $script:java = @(
+            New-Java 4100 1 "java -Xmx2g -Dfile.encoding=UTF-8 -cp g.jar $gradleMain" 1500 1400
+            New-Java 5100 4100 "java -Xmx2g -XX:+UseParallelGC -cp k.jar $kotlinMain" 900 800
+            New-Java 5200 7000 "java -Xmx2g -cp k.jar $kotlinMain" 300 250
+            New-Java 5300 4100 "java -Xmx3g -cp k.jar $kotlinMain" 3000 2900
+        )
+
+        $room = Read-ReusableGradleRoom
+
+        "$($room.MemoryMB) $($room.CommitMB) $($room.Daemons)" | Should -Be '2400 2200 2'
+
+        # A repository's own kotlin.daemon.jvmargs, which its Kotlin daemon has instead of the Gradle daemon's -Xmx.
+        Mock Get-RepositoryGradleProperty { switch ($Name) { 'org.gradle.jvmargs' { '-Xmx2g -Dfile.encoding=UTF-8' } 'kotlin.daemon.jvmargs' { '-Xmx3g' } } }
+        $room = Read-ReusableGradleRoom
+        "$($room.MemoryMB) $($room.CommitMB) $($room.Daemons)" | Should -Be '4500 4300 2'
+
+        $script:java = @($script:java | Where-Object { $_.ProcessId -ne 5300 })
+        $room = Read-ReusableGradleRoom
+        "$($room.MemoryMB) $($room.CommitMB) $($room.Daemons)" | Should -Be '1500 1400 1'
+    }
+
     It 'counts nothing when no daemon of the repository''s Gradle is idle, not even a Kotlin daemon' {
         Mock Get-GradleDaemonStatus { @('No Gradle daemons are running.') }
 

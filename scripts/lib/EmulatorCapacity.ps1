@@ -252,26 +252,41 @@ function Test-JvmOptions([string]$CommandLine, [string[]]$Options) {
     @($Options | Where-Object { $words -cnotcontains $_ }).Count -eq 0
 }
 
+# The JVM options of this repository's Gradle daemon (org.gradle.jvmargs) and Kotlin daemon (kotlin.daemon.jvmargs, or
+# else the Gradle daemon's -Xmx, which the Kotlin Gradle plugin gives it then), from its gradle.properties
+# (Get-RepositoryGradleProperty in scripts\lib\Repository.ps1), as the lists Gradle and Kotlin.
+function Get-RepositoryDaemonOptions {
+    $gradle = @("$(Get-RepositoryGradleProperty 'org.gradle.jvmargs')" -split '\s+' | Where-Object { $_ })
+    $kotlinText = Get-RepositoryGradleProperty 'kotlin.daemon.jvmargs'
+    $kotlin = if ($kotlinText) { @("$kotlinText" -split '\s+' | Where-Object { $_ }) } else { @($gradle | Where-Object { $_ -clike '-Xmx*' }) }
+    [pscustomobject]@{ Gradle = $gradle; Kotlin = $kotlin }
+}
+
 # The room that the next Gradle run of this repository takes over from the resident daemons, which it reuses instead of
-# starting its own (gate 8H-3 and its review). A build reuses at most one Gradle daemon, so it counts at most one idle
-# daemon of the repository's Gradle version (Get-GradleDaemonStatus, which lists those of every worktree): one whose
-# command line has this repository's org.gradle.jvmargs (Get-RepositoryGradleProperty in scripts\lib\Repository.ps1),
-# the smallest such by its memory. While no daemon of that version is busy, it also counts the resident Kotlin daemons,
-# whose builds have ended; a busy daemon, and a Kotlin daemon that may serve it, belong to the run that holds them. It
-# returns MemoryMB (working sets), CommitMB (private bytes) and Daemons, the count of the daemons that it counted.
+# starting its own (gate 8H-3 and its review): a build reuses at most one Gradle daemon and that daemon's Kotlin daemon.
+# So it counts at most one idle daemon of the repository's Gradle version (Get-GradleDaemonStatus, which lists those of
+# every worktree): one whose command line has this repository's Gradle options (Get-RepositoryDaemonOptions), the
+# smallest such by its memory. With it, while no daemon of that version is busy, it counts at most one Kotlin daemon: one
+# that this Gradle daemon started (its parent process) with the repository's Kotlin options, the smallest such. Kotlin
+# daemons of other programs, such as Android Studio's or another project's, have other parents, and count for nothing; a
+# busy daemon may be compiling through the Kotlin daemon, whose own state cannot be read from outside. It returns
+# MemoryMB (working sets), CommitMB (private bytes) and Daemons, the count of the daemons that it counted.
 function Read-ReusableGradleRoom {
     $none = [pscustomobject]@{ MemoryMB = 0; CommitMB = 0; Daemons = 0 }
     $daemons = @(ConvertFrom-GradleStatus @(Get-GradleDaemonStatus))
     $idle = @($daemons | Where-Object { $_.Status -ceq 'IDLE' } | ForEach-Object { $_.Id })
     if ($idle.Count -eq 0) { return $none }
-    $gradleOptions = @("$(Get-RepositoryGradleProperty 'org.gradle.jvmargs')" -split '\s+' | Where-Object { $_ })
+    $options = Get-RepositoryDaemonOptions
     $java = @(Get-JavaProcesses)
-    $gradle = $java | Where-Object { [int]$_.ProcessId -in $idle -and (Test-JvmOptions $_.CommandLine $gradleOptions) } |
+    $gradle = $java | Where-Object { [int]$_.ProcessId -in $idle -and (Test-JvmOptions $_.CommandLine $options.Gradle) } |
         Sort-Object { [double]$_.WorkingSetSize } | Select-Object -First 1
     if (-not $gradle) { return $none }
     $counted = @($gradle)
     if (-not @($daemons | Where-Object { $_.Status -ceq 'BUSY' })) {
-        $counted += @($java | Where-Object { "$($_.CommandLine)" -cmatch '\borg\.jetbrains\.kotlin\.daemon\.KotlinCompileDaemon\b' })
+        $counted += @($java | Where-Object {
+                "$($_.CommandLine)" -cmatch '\borg\.jetbrains\.kotlin\.daemon\.KotlinCompileDaemon\b' -and [int]$_.ParentProcessId -eq [int]$gradle.ProcessId -and
+                (Test-JvmOptions $_.CommandLine $options.Kotlin)
+            } | Sort-Object { [double]$_.WorkingSetSize } | Select-Object -First 1)
     }
     [pscustomobject]@{
         MemoryMB = [int](($counted | Measure-Object -Property WorkingSetSize -Sum).Sum / 1MB)
