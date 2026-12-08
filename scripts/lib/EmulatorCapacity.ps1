@@ -379,7 +379,8 @@ $GradleRunLockSliceSeconds = 30
 # emulators needs room of its own anyway, which its wait reads once the first has ended, and the moment at which a
 # daemon takes a build cannot be read without starting Gradle apart from its output. It waits for the lock at most
 # $GradleMemoryWaitMinutes, and the wait for the room shares that deadline (Wait-GradleMemory); it throws when the lock
-# stays taken until then.
+# stays taken until then. A full connected run, such as :app's of about 30 minutes, holds the lock about as long as that,
+# so a run queued behind one is refused, and its message says so.
 function Invoke-GradleRunGuard([scriptblock]$Run) {
     $deadline = (Get-GradleWaitClock).AddMinutes($GradleMemoryWaitMinutes)
     $running = @(Get-RunningEmulatorAvds)
@@ -389,7 +390,9 @@ function Invoke-GradleRunGuard([scriptblock]$Run) {
     try {
         if (-not (Wait-GradleRunLock -Mutex $runLock -Deadline $deadline -Beside $beside)) {
             throw ("Refusing to start Gradle ${beside}: another Gradle run of the scripts beside two emulators held the lock $GradleRunLockName for " +
-                "$GradleMemoryWaitMinutes minutes. Wait until it has ended, or close one emulator with scripts\stop-emulator.ps1 (docs\testing.md, the test AVDs).")
+                "$GradleMemoryWaitMinutes minutes. A run waits at most that long for the lock, and a full connected run, such as :app's, takes about as " +
+                'long, so a run queued behind one is refused: wait until it has ended before starting another, or close one emulator with ' +
+                'scripts\stop-emulator.ps1 (docs\testing.md, the test AVDs).')
         }
         try {
             Wait-GradleMemory -Deadline $deadline -Beside $beside

@@ -546,7 +546,8 @@ Describe 'Invoke-GradleRunGuard' {
         $holder = Start-RunLockHolder -Seconds 20 -Released $released
         try {
             { Invoke-GradleRunGuard -Run { $steps.Add('run') } } |
-                Should -Throw "Refusing to start Gradle beside kestrel-api37 and kestrel-api37b: another Gradle run of the scripts beside two emulators held the lock $GradleRunLockName for 0.05 minutes*"
+                Should -Throw ("Refusing to start Gradle beside kestrel-api37 and kestrel-api37b: another Gradle run of the scripts beside two emulators held the lock $GradleRunLockName for 0.05 minutes. " +
+                    "A run waits at most that long for the lock, and a full connected run, such as :app's, takes about as long, so a run queued behind one is refused: *")
         } finally {
             Stop-Process -Id $holder.Id -ErrorAction SilentlyContinue
         }
