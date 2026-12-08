@@ -113,6 +113,7 @@ function Get-NonDeviceScripts {
         'make-room-sound.ps1' = 'makes a sound file'
         'sync-catalog.ps1' = 'updates the version catalog'
         'test-scripts.ps1' = 'tests the scripts'
+        'upgrade-rehearsal.ps1' = 'builds and signs the APKs of the upgrade test''s rehearsal'
     }
 }
 
