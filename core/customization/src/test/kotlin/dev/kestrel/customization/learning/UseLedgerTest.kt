@@ -15,7 +15,6 @@ import dev.kestrel.agent.memory.Slot
 import dev.kestrel.agent.memory.SlotType
 import dev.kestrel.customization.guidance.StoreGuidance
 import dev.kestrel.customization.routes.RouteLines
-import dev.kestrel.customization.routes.SuggestionDesk
 import dev.kestrel.customization.store.ChangeResult
 import dev.kestrel.customization.store.CustomizationRows
 import dev.kestrel.customization.store.CustomizationStore
@@ -32,6 +31,7 @@ import dev.kestrel.customization.store.UsageRow
 import dev.kestrel.customization.store.UseRows
 import dev.kestrel.customization.store.UseStamp
 import dev.kestrel.customization.testing.MemoryRows
+import dev.kestrel.customization.testing.testStore
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -45,7 +45,7 @@ class UseLedgerTest {
     private val counting = CountingRows(rows)
     private var now = 1_000L
     private var ids = 0
-    private val store = CustomizationStore(CustomizationContext.Owner, counting, { now }, { "id${++ids}" })
+    private val store = testStore(CustomizationContext.Owner, counting, { now }, { "id${++ids}" })
     private val ledger = UseLedger(store, LearningScope.FULL)
 
     // Kestrel's revision of [text] at [path] whose [learned] lines are learned with [strikes]; a new item.

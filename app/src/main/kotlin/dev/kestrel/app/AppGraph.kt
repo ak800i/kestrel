@@ -146,7 +146,8 @@ import dev.kestrel.customization.folder.FolderChoice
 import dev.kestrel.customization.folder.FolderOwnership
 import dev.kestrel.customization.folder.FolderSync
 import dev.kestrel.customization.folder.FolderTree
-import dev.kestrel.customization.routes.SuggestionDesk
+import dev.kestrel.customization.learning.LearningGroupSteps
+import dev.kestrel.customization.learning.SuggestionDesk
 import dev.kestrel.customization.store.CustomizationRows
 import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.customization.store.Ids
@@ -499,7 +500,7 @@ class AppGraph(context: Context) {
 
     /** The owner's store of customizations (main spec 22.3; plan 8C): the rounds, the Customizations screen and its transfers use it. */
     internal val customizations: CustomizationStore by lazy {
-        CustomizationStore(CustomizationContext.Owner, customizationRows, System::currentTimeMillis)
+        CustomizationStore(CustomizationContext.Owner, customizationRows, System::currentTimeMillis, LearningGroupSteps.all)
     }
 
     /** The owner's suggestions, route lines and memory entries (spec 22.5.7 and 22.8.1; plans 8E and 8H), which the transcript's card and the Review tab answer. */

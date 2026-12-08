@@ -26,11 +26,12 @@ import dev.kestrel.customization.folder.FolderChoice
 import dev.kestrel.customization.folder.FolderState
 import dev.kestrel.customization.folder.FolderSync
 import dev.kestrel.customization.format.Layout
-import dev.kestrel.customization.routes.SuggestionDesk
+import dev.kestrel.customization.learning.SuggestionDesk
 import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.customization.store.ItemKind
 import dev.kestrel.customization.store.publishable
 import dev.kestrel.customization.testing.MemoryFolderSettings
+import dev.kestrel.customization.testing.testStore
 import dev.kestrel.privacy.PrivacyStore
 import dev.kestrel.privacy.crypto.AesGcmFieldCipher
 import dev.kestrel.privacy.crypto.KeystoreErasableKey
@@ -73,7 +74,7 @@ class WriteToFolderDeviceTest {
     private val database = Room.inMemoryDatabaseBuilder(context, KestrelDatabase::class.java).build()
     private val legacy = SettingsStore(database.settingsDao(), AesGcmFieldCipher { KeystoreErasableKey.of(settingsAlias).get() })
     private val rows = RoomCustomizationRows(CustomizationArchiveStore(database.customizationDao(), PrivacyStore.transactionsOf(database), KeystoreErasableKey.of(alias), legacy))
-    private val store = CustomizationStore(CustomizationContext.Evaluation(EvaluationSessions.newId()), rows, System::currentTimeMillis)
+    private val store = testStore(CustomizationContext.Evaluation(EvaluationSessions.newId()), rows, System::currentTimeMillis)
     private val settings = MemoryFolderSettings()
     private val resolver = context.contentResolver
     private val scope = MainScope()

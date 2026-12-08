@@ -9,7 +9,7 @@ import dev.kestrel.agent.observe.Quoting
 import dev.kestrel.app.customization.SkillDrafting
 import dev.kestrel.app.debug.TestHooks.HookError
 import dev.kestrel.customization.learning.LearningOperations
-import dev.kestrel.customization.routes.SuggestionDesk
+import dev.kestrel.customization.learning.SuggestionDesk
 import dev.kestrel.customization.store.ApprovedFile
 import dev.kestrel.customization.store.ChangeResult
 import dev.kestrel.customization.store.CustomizationRows

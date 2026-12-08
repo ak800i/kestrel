@@ -14,6 +14,7 @@ import dev.kestrel.app.debug.TestHooks.HookError
 import dev.kestrel.customization.conversion.MemoryConversion
 import dev.kestrel.customization.folder.CleanupEnd
 import dev.kestrel.customization.folder.FolderTree
+import dev.kestrel.customization.learning.LearningGroupSteps
 import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.privacy.SessionStore
 import dev.kestrel.privacy.settings.SettingKey
@@ -222,7 +223,7 @@ internal class EvaluationSessions(
     // session opened again after a restart keeps it.
     private suspend fun opened(session: String, storage: SessionStore, converted: Boolean): Opened {
         val evaluation = CustomizationContext.Evaluation(session)
-        val store = CustomizationStore(evaluation, RoomCustomizationRows(storage.customizations), System::currentTimeMillis)
+        val store = CustomizationStore(evaluation, RoomCustomizationRows(storage.customizations), System::currentTimeMillis, LearningGroupSteps.all)
         val folder = SessionFolder(session, storage, store, context.contentResolver, owner)
         val learning = storage.settings.get(LEARNING)
         return Opened(storage, space(evaluation, storage, store, folder, learning), folder, converted)

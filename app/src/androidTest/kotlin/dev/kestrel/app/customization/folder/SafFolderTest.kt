@@ -16,6 +16,7 @@ import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.customization.store.OwnEdit
 import dev.kestrel.customization.testing.MemoryFolderSettings
 import dev.kestrel.customization.testing.MemoryRows
+import dev.kestrel.customization.testing.testStore
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -43,7 +44,7 @@ class SafFolderTest {
     private val resolver = context.contentResolver
 
     // An evaluation context of the test's own, never the owner's (review round 3).
-    private val store = CustomizationStore(CustomizationContext.Evaluation(EvaluationSessions.newId()), MemoryRows(), System::currentTimeMillis)
+    private val store = testStore(CustomizationContext.Evaluation(EvaluationSessions.newId()), MemoryRows(), System::currentTimeMillis)
     private val settings = MemoryFolderSettings()
     private val grants = SafGrants(resolver)
     private val sync = FolderSync(store, settings, grants, { SafFolder(resolver, it.tree) }, System::currentTimeMillis)

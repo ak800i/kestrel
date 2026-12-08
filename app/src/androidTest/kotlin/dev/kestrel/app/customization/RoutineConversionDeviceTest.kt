@@ -19,6 +19,7 @@ import dev.kestrel.customization.learning.LearningScope
 import dev.kestrel.customization.store.CustomizationRows
 import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.customization.store.ItemKind
+import dev.kestrel.customization.testing.testStore
 import dev.kestrel.privacy.PrivacyStore
 import dev.kestrel.privacy.crypto.AesGcmFieldCipher
 import dev.kestrel.privacy.crypto.KeystoreErasableKey
@@ -90,7 +91,7 @@ class RoutineConversionDeviceTest {
         return RoomCustomizationRows(archive) to settings
     }
 
-    private fun store(rows: CustomizationRows) = CustomizationStore(CustomizationContext.Owner, rows, System::currentTimeMillis)
+    private fun store(rows: CustomizationRows) = testStore(CustomizationContext.Owner, rows, System::currentTimeMillis)
 
     private suspend fun start(rows: CustomizationRows) = MemoryConversion(rows, System::currentTimeMillis).run()
 

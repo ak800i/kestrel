@@ -2,6 +2,7 @@ package dev.kestrel.customization.store
 
 import dev.kestrel.agent.guidance.CustomizationContext
 import dev.kestrel.customization.testing.MemoryRows
+import dev.kestrel.customization.testing.testStore
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -14,7 +15,7 @@ class FolderOperationsTest {
     private val rows = MemoryRows()
     private var now = 1_000L
     private var ids = 0
-    private val store = CustomizationStore(CustomizationContext.Owner, rows, { now }, { "id${++ids}" })
+    private val store = testStore(CustomizationContext.Owner, rows, { now }, { "id${++ids}" })
     private val folder = store.folder
 
     private suspend fun approvedItem(path: String, text: String): ChangeResult.Done =

@@ -12,6 +12,7 @@ import dev.kestrel.customization.store.Origin
 import dev.kestrel.customization.store.OwnEdit
 import dev.kestrel.customization.store.Privacy
 import dev.kestrel.customization.testing.MemoryRows
+import dev.kestrel.customization.testing.testStore
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -22,7 +23,7 @@ import org.junit.Test
 /** "Write to the folder…" for a `facts` item (main spec 22.5.6; plan 8F, "Changes to the design" 15), on the store in memory. */
 class FactsPublisherTest {
     private var ids = 0
-    private val store = CustomizationStore(CustomizationContext.Owner, MemoryRows(), { 1_000L }, { "id${++ids}" })
+    private val store = testStore(CustomizationContext.Owner, MemoryRows(), { 1_000L }, { "id${++ids}" })
     private val publisher = FactsPublisher(store)
 
     // A private facts item at [path], as the conversion makes one, with [entries] as facts in their order.

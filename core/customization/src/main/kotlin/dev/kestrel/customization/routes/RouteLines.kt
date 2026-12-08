@@ -3,12 +3,16 @@ package dev.kestrel.customization.routes
 import dev.kestrel.agent.memory.RoutePath
 import dev.kestrel.agent.memory.RouteStep
 import dev.kestrel.commands.text.Normalizer
+import dev.kestrel.customization.format.FrontMatter
 import dev.kestrel.customization.format.Layout
 
 /**
  * The one rule of a route's line (spec 22.5.7; plan 8E): `- <path> (version <version>, <language>)` under the heading
  * "Routes" of `instructions/apps/<package>.instructions.md`, whose `applyTo` names the app. A first route makes the file;
- * a later one goes after the last line under the heading, and the owner's other text stays as it is.
+ * a later one goes after the last line under the heading, and the owner's other text stays as it is. The section "Routes"
+ * is only ever in the file's body after its front matter ([FrontMatter.parts]), for every reader and writer (plan 8H's
+ * whole-plan review), so that a YAML comment "## Routes" in the front matter is no heading; a writer keeps the front matter
+ * byte for byte.
  */
 object RouteLines {
     const val HEADING = "## Routes"
@@ -51,27 +55,33 @@ object RouteLines {
     /** The most characters of a version or a language in a line's tail. */
     const val TAIL_VALUE_LIMIT = 40
 
-    /** [text] with [line] after the last line under "Routes"; the app's new file for a null [text]. */
+    /**
+     * [text] with [line] after the last line under "Routes" of its body, its front matter as it is; the app's new file for a
+     * null [text]. A body without "Routes" gets the section at its end, after a blank line when anything comes before it.
+     */
     fun withRoute(text: String?, packageName: String, line: String): String {
         if (text == null) return "---\napplyTo: 'app:$packageName'\n---\n$HEADING\n$line\n"
         val end = if ("\r\n" in text) "\r\n" else "\n"
-        val lines = text.split("\n").map { it.removeSuffix("\r") }.toMutableList()
-        val heading = lines.indexOfFirst { it.trim() == HEADING }
-        if (heading < 0) {
-            val body = text.trimEnd('\r', '\n')
-            return body + end + end + HEADING + end + line + end
+        val front = FrontMatter.parts(text)
+        val lines = front.body.split("\n").map { it.removeSuffix("\r") }.toMutableList()
+        val section = section(lines)
+        if (section == null) {
+            val before = front.body.trimEnd('\r', '\n')
+            // A front matter that the text ends with, without a line end, is ended by one before the section.
+            val start = if (front.head.isEmpty() || front.head.endsWith("\n")) front.head else front.head + end
+            val gap = when {
+                before.isNotEmpty() -> before + end + end
+                front.head.isNotEmpty() -> end
+                else -> ""
+            }
+            return start + gap + HEADING + end + line + end
         }
-        var after = heading
-        for (index in heading + 1 until lines.size) {
-            val current = lines[index]
-            if (isHeading(current)) break
-            if (current.startsWith(ITEM)) after = index
-        }
+        val after = section.drop(1).lastOrNull { lines[it].startsWith(ITEM) } ?: section.first
         lines.add(after + 1, line)
-        return lines.joinToString(end)
+        return front.head + lines.joinToString(end)
     }
 
-    /** The paths of the routes under "Routes" in [text], each in its one written form. */
+    /** The paths of the routes under "Routes" in [text]'s body, each in its one written form. */
     fun routes(text: String): Set<String> = routeLines(text).map { it.second }.toSet()
 
     /** Whether a line under "Routes" in [text] holds [route], by the route's identity ([RoutePath.key]). */
@@ -94,19 +104,20 @@ object RouteLines {
      * end as it is (plan 8H: the learning loop's expiry of a route line).
      */
     fun without(text: String, drop: (String) -> Boolean): String {
-        val parts = text.split("\n")
-        val lines = parts.map { it.removeSuffix("\r") }
+        val front = FrontMatter.parts(text)
+        val ended = front.body.split("\n")
+        val lines = ended.map { it.removeSuffix("\r") }
         val section = section(lines) ?: return text
         val gone = section.drop(1).filter { index -> lines[index].let { it.startsWith(ITEM) && split(it.removePrefix(ITEM)) != null && drop(it) } }.toSet()
-        return parts.filterIndexed { index, _ -> index !in gone }.joinToString("\n")
+        return front.head + ended.filterIndexed { index, _ -> index !in gone }.joinToString("\n")
     }
 
     /**
-     * The lines of [text] outside "Routes", without their line ends (plan 8H): every line but the heading "Routes" and the
-     * lines under it up to the next heading.
+     * The lines of [text]'s body outside "Routes", without their line ends (plan 8H): every line after the front matter but
+     * the heading "Routes" and the lines under it up to the next heading.
      */
     fun outside(text: String): List<String> {
-        val lines = text.lines().map { it.removeSuffix("\r") }
+        val lines = bodyLines(text)
         val section = section(lines) ?: return lines
         return lines.filterIndexed { index, _ -> index !in section }
     }
@@ -116,11 +127,14 @@ object RouteLines {
 
     // Each line under "Routes" in [text] that holds a route, as the file writes it, with its route in its one written form.
     private fun routeLines(text: String): List<Pair<String, String>> {
-        val lines = text.lines().map { it.removeSuffix("\r") }
+        val lines = bodyLines(text)
         val section = section(lines) ?: return emptyList()
         return lines.slice(section).drop(1).filter { it.startsWith(ITEM) }
             .mapNotNull { line -> split(line.removePrefix(ITEM))?.let { line to RoutePath.format(it) } }
     }
+
+    // The lines of [text]'s body, after its front matter, without their line ends.
+    private fun bodyLines(text: String): List<String> = FrontMatter.parts(text).body.lines().map { it.removeSuffix("\r") }
 
     // The indices of the section "Routes" in [lines]: its heading and the lines under it up to the next heading.
     private fun section(lines: List<String>): IntRange? {

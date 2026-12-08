@@ -19,6 +19,7 @@ import dev.kestrel.customization.memory.StoredFact
 import dev.kestrel.customization.review.DiffKind
 import dev.kestrel.customization.review.Notice
 import dev.kestrel.customization.testing.MemoryRows
+import dev.kestrel.customization.testing.testStore
 import dev.kestrel.customization.transfer.ZipExport
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -33,7 +34,7 @@ class CustomizationStoreTest {
     private val rows = MemoryRows()
     private var now = 1_000L
     private var ids = 0
-    private val store = CustomizationStore(CustomizationContext.Owner, rows, { now }, { "id${++ids}" })
+    private val store = testStore(CustomizationContext.Owner, rows, { now }, { "id${++ids}" })
 
     private fun file(path: String, text: String) = StagedFile(path, text.encodeToByteArray())
 
@@ -691,7 +692,7 @@ class CustomizationStoreTest {
     @Test
     fun eachTransactionReadsTheClockOnceAndStampsItsRowsWithThatTime() = runTest {
         var reads = 0L
-        val counted = CustomizationStore(CustomizationContext.Owner, rows, { ++reads * 1_000L }, { "id${++ids}" })
+        val counted = testStore(CustomizationContext.Owner, rows, { ++reads * 1_000L }, { "id${++ids}" })
         suspend fun <T> once(block: suspend () -> T): Pair<T, Long> {
             val before = reads
             val result = block()
@@ -733,7 +734,7 @@ class CustomizationStoreTest {
     @Test
     fun aCommandsEndDropsTheDeletedItemsUsageRowsByOneReadOfTheUsageRows() = runTest {
         val counting = UsageReadsCounted(rows)
-        val store = CustomizationStore(CustomizationContext.Owner, counting, { now }, { "id${++ids}" })
+        val store = testStore(CustomizationContext.Owner, counting, { now }, { "id${++ids}" })
         val deleted = listOf(TRAVEL, OTHER, THIRD).map { store.save(OwnEdit(null, it, "---\ndescription: a\n---\nA\n", base = null)) as ChangeResult.Done }
         val kept = store.save(OwnEdit(null, ALWAYS, "Answer in English.\n", base = null)) as ChangeResult.Done
         val pin = store.pin()
@@ -752,7 +753,7 @@ class CustomizationStoreTest {
     @Test
     fun aSkillFoldersDeletionDropsItsMembersUsageRowsByOneReadOfTheUsageRows() = runTest {
         val counting = UsageReadsCounted(rows)
-        val store = CustomizationStore(CustomizationContext.Owner, counting, { now }, { "id${++ids}" })
+        val store = testStore(CustomizationContext.Owner, counting, { now }, { "id${++ids}" })
         val members = listOf(PHOTOS to "---\nname: photos\ndescription: Photos.\n---\nSteps.\n", PHOTOS_NOTES to "Notes.\n", PHOTOS_MORE to "More.\n")
             .map { (path, text) -> store.save(OwnEdit(null, path, text, base = null)) as ChangeResult.Done }
         val kept = store.save(OwnEdit(null, ALWAYS, "Answer in English.\n", base = null)) as ChangeResult.Done
@@ -856,6 +857,23 @@ class CustomizationStoreTest {
                 },
             )
         }
+    }
+
+    // Plan 8H's whole-plan review: a store made without the steps of a drafted group's owner refuses loudly to approve or
+    // drop the group, and keeps it pending, instead of approving it without its owner's policy.
+    @Test
+    fun aStoreWithoutTheStepsOfADraftedGroupRefusesItsApprovalAndItsDrop() = runTest {
+        val bare = CustomizationStore(CustomizationContext.Owner, MemoryRows(), { now }, emptyList(), { "b${++ids}" })
+        val skill = "---\nname: mine\ndescription: Mine.\n---\nSteps.\n".encodeToByteArray()
+        bare.writing { it.stage(null, Layout.skillPath("mine"), skill, "group", Origin.Drafted("Mine"), 0) }
+        val candidate = bare.view().pending.single()
+        val ref = bare.review(candidate.id)!!.ref
+
+        assertTrue(runCatching { bare.approve(ref) }.exceptionOrNull() is IllegalStateException)
+        assertTrue(runCatching { bare.dropImport("group") }.exceptionOrNull() is IllegalStateException)
+
+        assertEquals(listOf(candidate.id), bare.view().pending.map { it.id })
+        assertTrue(bare.view().items.isEmpty())
     }
 
     private companion object {

@@ -28,6 +28,7 @@ import dev.kestrel.customization.store.RowCodec
 import dev.kestrel.customization.store.UsageIds
 import dev.kestrel.customization.store.UseRows
 import dev.kestrel.customization.testing.MemoryRows
+import dev.kestrel.customization.testing.testStore
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -39,7 +40,7 @@ import org.junit.Test
 class MemoryConversionTest {
     private val rows = MemoryRows()
     private var ids = 0
-    private val store = CustomizationStore(CustomizationContext.Owner, rows, { 1_000L }, { "s${++ids}" })
+    private val store = testStore(CustomizationContext.Owner, rows, { 1_000L }, { "s${++ids}" })
     private val conversion = MemoryConversion(rows, { 1_000L }, { "c${++ids}" })
     private val telegram = "org.telegram.messenger"
     private val app = RouteLines.path(telegram)

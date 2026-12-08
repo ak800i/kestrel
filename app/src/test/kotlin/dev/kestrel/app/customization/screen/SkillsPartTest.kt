@@ -17,13 +17,14 @@ import dev.kestrel.customization.folder.FolderStatus
 import dev.kestrel.customization.folder.GrantCheck
 import dev.kestrel.customization.folder.PickResult
 import dev.kestrel.customization.format.RoutineFormat
-import dev.kestrel.customization.routes.SuggestionDesk
+import dev.kestrel.customization.learning.SuggestionDesk
 import dev.kestrel.customization.store.ChangeResult
 import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.customization.store.LineOrigin
 import dev.kestrel.customization.store.OwnEdit
 import dev.kestrel.customization.store.Privacy
 import dev.kestrel.customization.testing.MemoryRows
+import dev.kestrel.customization.testing.testStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -65,7 +66,7 @@ class SkillsPartTest {
     }
 
     private var ids = 0
-    private val store = CustomizationStore(CustomizationContext.Owner, MemoryRows(), { 1_000L }, { "id${++ids}" })
+    private val store = testStore(CustomizationContext.Owner, MemoryRows(), { 1_000L }, { "id${++ids}" })
     private val sharesScope = CoroutineScope(Job())
     private val shares by lazy { ShareCache(temporary.newFolder(ShareCache.FOLDER), { 1_000L }, sharesScope, Dispatchers.Unconfined) }
     private val log = object : CustomizationsLog {

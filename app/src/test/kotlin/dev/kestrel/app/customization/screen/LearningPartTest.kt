@@ -22,9 +22,9 @@ import dev.kestrel.customization.folder.PickResult
 import dev.kestrel.customization.format.RoutineFormat
 import dev.kestrel.customization.guidance.StoreGuidance
 import dev.kestrel.customization.learning.LearningScope
+import dev.kestrel.customization.learning.SuggestionDesk
 import dev.kestrel.customization.learning.UnitKind
 import dev.kestrel.customization.routes.RouteLines
-import dev.kestrel.customization.routes.SuggestionDesk
 import dev.kestrel.customization.store.ChangeResult
 import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.customization.store.ItemLines
@@ -33,6 +33,7 @@ import dev.kestrel.customization.store.UsageIds
 import dev.kestrel.customization.store.UsageRow
 import dev.kestrel.customization.store.UseRows
 import dev.kestrel.customization.testing.MemoryRows
+import dev.kestrel.customization.testing.testStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -76,7 +77,7 @@ class LearningPartTest {
     private var now = 1_000L
     private var ids = 0
     private val rows = MemoryRows()
-    private val store = CustomizationStore(CustomizationContext.Owner, rows, { now }, { "id${++ids}" })
+    private val store = testStore(CustomizationContext.Owner, rows, { now }, { "id${++ids}" })
     private val desk = SuggestionDesk(store)
     private val sharesScope = CoroutineScope(Job())
     private val shares by lazy { ShareCache(temporary.newFolder(ShareCache.FOLDER), { now }, sharesScope, Dispatchers.Unconfined) }

@@ -41,6 +41,7 @@ import dev.kestrel.customization.store.UsageIds
 import dev.kestrel.customization.store.UsageRow
 import dev.kestrel.customization.store.UseRows
 import dev.kestrel.customization.testing.MemoryRows
+import dev.kestrel.customization.testing.testStore
 import dev.kestrel.customization.transfer.ImportRead
 import dev.kestrel.customization.transfer.LeftOut
 import dev.kestrel.customization.transfer.LeftOutReason
@@ -261,7 +262,7 @@ class CustomizationHookAnswersTest {
         while (true) {
             val rows = GatedRows(MemoryRows(), at = call)
             var time = 0L
-            val store = CustomizationStore(CustomizationContext.Owner, rows, { ++time })
+            val store = testStore(CustomizationContext.Owner, rows, { ++time })
             val set = async { runCatching { OwnerCanaries.set(store, OwnerScan(null), TOKEN, now = 1) } }
             runCurrent()
             if (!rows.reached.isCompleted) {
@@ -316,7 +317,7 @@ class CustomizationHookAnswersTest {
         val rows = object : CustomizationRows by tables {
             override suspend fun <T> converting(block: (CustomizationTables, LegacyMemory) -> T): T = tables.write { block(it, SettingsLegacyMemory(settings)) }
         }
-        val store = CustomizationStore(CustomizationContext.Owner, rows, { 1_000L })
+        val store = testStore(CustomizationContext.Owner, rows, { 1_000L })
 
         assertEquals(3, OwnerCanaries.removeFromOldKeys { change -> change(settings) })
         MemoryConversion(rows, { 1_000L }).run()
@@ -495,7 +496,7 @@ class CustomizationHookAnswersTest {
     }
 
     private fun owner(memory: String? = null, routines: List<Routine> = emptyList()): Owner = runBlocking {
-        val store = CustomizationStore(CustomizationContext.Owner, MemoryRows(), { 1_000L })
+        val store = testStore(CustomizationContext.Owner, MemoryRows(), { 1_000L })
         memory?.let { assertTrue(store.save(OwnEdit(null, OWNERS, it, null)) is ChangeResult.Done) }
         routines.forEach { store.skills.saveRoutine(it) }
         assertEquals(routines, store.skills.approvedRoutines())
@@ -608,7 +609,7 @@ class CustomizationHookAnswersTest {
     @Test
     fun theRoutineCanaryIsAPrivateItemUnderTheLockAndAConvertedOneIsFoundByItsShape() = runTest {
         val rows = GatedRows(MemoryRows(), at = 2)
-        val store = CustomizationStore(CustomizationContext.Owner, rows, { 1_000L })
+        val store = testStore(CustomizationContext.Owner, rows, { 1_000L })
         val scan = OwnerScan(null)
         val set = async { OwnerCanaries.set(store, scan, TOKEN, now = 1) }
         runCurrent()
@@ -631,7 +632,7 @@ class CustomizationHookAnswersTest {
         assertEquals(0, OwnerCanaries.routinesIn(store))
 
         val converted = MemoryRows()
-        val owners = CustomizationStore(CustomizationContext.Owner, converted, { 1_000L })
+        val owners = testStore(CustomizationContext.Owner, converted, { 1_000L })
         val morning = owned("morning", "good morning kestrel")
         converted.legacyRoutines = listOf(OwnerCanaries.routine(LEFT), morning)
         MemoryConversion(converted, { 1_000L }).run()
@@ -650,7 +651,7 @@ class CustomizationHookAnswersTest {
     fun aRoutineMatchReadsOnlyTheGivenContextsRoutines() = runTest {
         val owner = owner(routines = listOf(owned("evening", "turn the evening lights on")))
         val sessionRows = MemoryRows()
-        val session = CustomizationStore(CustomizationContext.Evaluation("0123456789abcdef"), sessionRows, { 1_000L })
+        val session = testStore(CustomizationContext.Evaluation("0123456789abcdef"), sessionRows, { 1_000L })
         val request = "Turn the evening lights on"
 
         assertEquals("match=yes", CustomizationHookAnswers.routineMatch(request, owner.store))
@@ -690,7 +691,7 @@ class CustomizationHookAnswersTest {
         val settings = table.store
         settings.set(LegacyKeys.ROUTINES, listOf(OwnerCanaries.routine(TOKEN), Routine("morning", listOf("good morning"), emptyList(), emptyList())))
         settings.set(LegacyKeys.SIGNATURES, mapOf("open-viber" to 2))
-        val store = CustomizationStore(CustomizationContext.Owner, MemoryRows(), { 1_000L })
+        val store = testStore(CustomizationContext.Owner, MemoryRows(), { 1_000L })
         val zeros = "read=0,0,0,0,0,0,0,0,0,0 store=0,0,0,0,0,0"
         fun routineParts() = runBlocking { OwnerDiagnostics.memory(settings).filter { it.startsWith("routine") } }
 
@@ -742,7 +743,7 @@ class CustomizationHookAnswersTest {
     @Test
     fun theOwnersCanariesLeaveTheUsageRowsAsTheyWere() = runTest {
         val rows = MemoryRows()
-        val store = CustomizationStore(CustomizationContext.Owner, rows, { 1_000L })
+        val store = testStore(CustomizationContext.Owner, rows, { 1_000L })
         assertTrue(store.save(OwnEdit(null, OWNERS, "- gate code = blue\n", null)) is ChangeResult.Done)
         rows.write { it.putUsage(UsageRow(UsageIds.VERIFIED_TASKS, "{\"verified\":3}".encodeToByteArray())) }
         val scan = OwnerScan(null)

@@ -23,6 +23,7 @@ import dev.kestrel.customization.store.Privacy
 import dev.kestrel.customization.store.Provenance
 import dev.kestrel.customization.store.UseRows
 import dev.kestrel.customization.testing.MemoryRows
+import dev.kestrel.customization.testing.testStore
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -34,7 +35,7 @@ import org.junit.Test
 class MemoryWriterTest {
     private val rows = MemoryRows()
     private var ids = 0
-    private val store = CustomizationStore(CustomizationContext.Owner, rows, { 1_000L }, { "id${++ids}" })
+    private val store = testStore(CustomizationContext.Owner, rows, { 1_000L }, { "id${++ids}" })
     private val writer = MemoryWriter(store)
 
     private suspend fun ready(change: MemoryChange) = writer.check(change) as MemoryCheck.Ready
@@ -50,7 +51,7 @@ class MemoryWriterTest {
     fun eachChangeWritesItsLineWithTheProvenanceOfWhoAskedForIt() = runTest {
         suspend fun provenance(line: String, change: (MemorySpot) -> MemoryChange): Provenance {
             var n = 0
-            val own = CustomizationStore(CustomizationContext.Owner, MemoryRows(), { 1_000L }, { "p${++n}" })
+            val own = testStore(CustomizationContext.Owner, MemoryRows(), { 1_000L }, { "p${++n}" })
             val seeds = mapOf("- tea = green" to LineSeed(Provenance.LEARNED))
             val done = own.commitKestrel(OwnEdit(null, Layout.OWNER_MEMORY, "- tea = green\n", null), Privacy.PRIVATE, LineOrigin.ByLine(Provenance.OWNER, seeds)) as ChangeResult.Done
             val ownWriter = MemoryWriter(own)

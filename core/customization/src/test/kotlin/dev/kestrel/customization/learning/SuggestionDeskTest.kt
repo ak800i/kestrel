@@ -1,4 +1,4 @@
-package dev.kestrel.customization.routes
+package dev.kestrel.customization.learning
 
 import dev.kestrel.agent.guidance.CustomizationContext
 import dev.kestrel.agent.guidance.NoLearning
@@ -6,9 +6,10 @@ import dev.kestrel.agent.guidance.RouteDraft
 import dev.kestrel.agent.guidance.SuggestionAnswer
 import dev.kestrel.agent.guidance.SuggestionOutcome
 import dev.kestrel.agent.guidance.SuggestionRef
+import dev.kestrel.customization.format.FrontMatter
+import dev.kestrel.customization.format.FrontMatterRead
 import dev.kestrel.customization.guidance.StoreGuidance
-import dev.kestrel.customization.learning.LearningScope
-import dev.kestrel.customization.learning.WaitingSuggestions
+import dev.kestrel.customization.routes.RouteLines
 import dev.kestrel.customization.store.CustomizationRows
 import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.customization.store.CustomizationTables
@@ -21,6 +22,7 @@ import dev.kestrel.customization.store.UsageIds
 import dev.kestrel.customization.store.UsageRow
 import dev.kestrel.customization.store.UseRows
 import dev.kestrel.customization.testing.MemoryRows
+import dev.kestrel.customization.testing.testStore
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -32,7 +34,7 @@ class SuggestionDeskTest {
     private val rows = MemoryRows()
     private var now = 1_000L
     private var ids = 0
-    private val store = CustomizationStore(CustomizationContext.Owner, rows, { now }, { "id${++ids}" })
+    private val store = testStore(CustomizationContext.Owner, rows, { now }, { "id${++ids}" })
     private val desk = SuggestionDesk(store)
     private val chats = RouteDraft(TELEGRAM, "Telegram", "open \"Chats\" → tap \"New chat\"", "13.3.1", "en-US")
 
@@ -42,7 +44,7 @@ class SuggestionDeskTest {
     @Test
     fun noRouteMakesNoTransaction() = runTest {
         var writes = 0
-        val counted = CustomizationStore(
+        val counted = testStore(
             CustomizationContext.Owner,
             object : CustomizationRows by rows {
                 override suspend fun <T> write(block: (CustomizationTables) -> T): T = rows.write(block).also { writes++ }
@@ -60,7 +62,7 @@ class SuggestionDeskTest {
     // rule of who learns is `CustomizationSpace.scope`), and else has no learning.
     @Test
     fun aGuidanceLearnsOnlyWhenItsSpaceSaysSo() = runTest {
-        val session = CustomizationStore(CustomizationContext.Evaluation("0123456789abcdef0123456789abcdef"), MemoryRows(), { now }, { "e${++ids}" })
+        val session = testStore(CustomizationContext.Evaluation("0123456789abcdef0123456789abcdef"), MemoryRows(), { now }, { "e${++ids}" })
 
         assertTrue(StoreGuidance(session, session.pin(), LearningScope.OFF).learning === NoLearning)
         assertTrue(StoreGuidance(session, session.pin(), LearningScope.FULL).learning is SuggestionDesk)
@@ -109,6 +111,22 @@ class SuggestionDeskTest {
         // A route that the file holds is never proposed again.
         assertEquals(emptyList<Any>(), desk.proposeRoutes(listOf(chats, chats)))
         assertTrue(desk.proposeRoutes(listOf(chats)).isEmpty())
+    }
+
+    // Plan 8H's whole-plan review: a YAML comment "## Routes" in the owner's front matter is no heading, so Accept adds the
+    // line under the body's "Routes", the front matter stays byte for byte, and the file is still used.
+    @Test
+    fun acceptAddsTheLineUnderTheBodysRoutesWhenTheFrontMatterHoldsRoutes() = runTest {
+        val front = "---\n${RouteLines.HEADING}\napplyTo: 'app:$TELEGRAM'\n---\n"
+        store.save(OwnEdit(null, RouteLines.path(TELEGRAM), "${front}Use the search.\n${RouteLines.HEADING}\n- tap \"Saved\"\n\n## Other\n", null))
+        desk.proposeRoutes(listOf(chats))
+        val id = desk.proposeRoutes(listOf(chats)).single().id
+
+        assertEquals(SuggestionOutcome.Accepted(RouteLines.path(TELEGRAM)), desk.answer(id, SuggestionAnswer.ACCEPT))
+
+        val text = file()!!
+        assertEquals("${front}Use the search.\n${RouteLines.HEADING}\n- tap \"Saved\"\n- ${chats.path} (version 13.3.1, en-US)\n\n## Other\n", text)
+        assertTrue(FrontMatter.read(text) is FrontMatterRead.Fields)
     }
 
     // Plan 8H, decision 4 (behaviour 13): the accepted line's row is made by its commit's seed alone, with the suggestion's

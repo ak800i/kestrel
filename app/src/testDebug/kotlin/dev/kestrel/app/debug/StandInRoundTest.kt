@@ -25,6 +25,7 @@ import dev.kestrel.conversation.goal.RoundSetup
 import dev.kestrel.conversation.goal.RoundStart
 import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.customization.testing.MemoryRows
+import dev.kestrel.customization.testing.testStore
 import dev.kestrel.safety.HandOverKind
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -113,7 +114,7 @@ class StandInRoundTest {
     }
 
     private fun space(context: CustomizationContext) =
-        CustomizationSpace(context, CustomizationStore(context, MemoryRows(), { 0L }), FakeRecentContacts(), FakeScreenshotConsent(), CustomizationsFolder.NONE, { false }) { RoundOverrides.NONE }
+        CustomizationSpace(context, testStore(context, MemoryRows(), { 0L }), FakeRecentContacts(), FakeScreenshotConsent(), CustomizationsFolder.NONE, { false }) { RoundOverrides.NONE }
 
     private fun TestScope.customizations() = RoundCustomizations(space(CustomizationContext.Owner), backgroundScope) { _, _ -> }
 

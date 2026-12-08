@@ -29,6 +29,7 @@ import dev.kestrel.customization.store.RemovalKind
 import dev.kestrel.customization.store.UsageRow
 import dev.kestrel.customization.store.UseRows
 import dev.kestrel.customization.store.UseStamp
+import dev.kestrel.customization.testing.testStore
 import dev.kestrel.privacy.PrivacyStore
 import dev.kestrel.privacy.crypto.AesGcmFieldCipher
 import dev.kestrel.privacy.crypto.KeystoreErasableKey
@@ -68,7 +69,7 @@ class LearningStoreDeviceTest {
         ),
     )
     private var now = START
-    private val store = CustomizationStore(CustomizationContext.Owner, rows, { now })
+    private val store = testStore(CustomizationContext.Owner, rows, { now })
     private val ledger = UseLedger(store, LearningScope.FULL)
     private val operations = LearningOperations(store)
 

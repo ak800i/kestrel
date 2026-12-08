@@ -1,4 +1,4 @@
-package dev.kestrel.customization.routes
+package dev.kestrel.customization.learning
 
 import dev.kestrel.agent.guidance.DraftStaging
 import dev.kestrel.agent.guidance.Learning
@@ -9,13 +9,10 @@ import dev.kestrel.agent.guidance.SuggestionRef
 import dev.kestrel.agent.memory.MemoryDraft
 import dev.kestrel.agent.memory.Recording
 import dev.kestrel.agent.memory.SkillDraft
-import dev.kestrel.customization.learning.MemorySuggestions
-import dev.kestrel.customization.learning.SkillOfferDraft
-import dev.kestrel.customization.learning.SkillOffers
-import dev.kestrel.customization.learning.WaitingSuggestions
 import dev.kestrel.customization.memory.EntryText
 import dev.kestrel.customization.memory.MemoryFormat
 import dev.kestrel.customization.memory.MemoryWriter
+import dev.kestrel.customization.routes.RouteLines
 import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.customization.store.Privacy
 
@@ -116,7 +113,7 @@ class SuggestionDesk(private val store: CustomizationStore) : Learning {
     override suspend fun offerSkill(signature: String, recording: Recording, conversation: String?): SuggestionRef? =
         store.writing { write -> ledger.propose(write, SkillOffers, listOf(SkillOfferDraft(signature, recording, conversation))).singleOrNull() }
 
-    override suspend fun stageDraft(offer: String, draft: SkillDraft): DraftStaging = store.stageDrafted(draft, offer)
+    override suspend fun stageDraft(offer: String, draft: SkillDraft): DraftStaging = store.writing { write -> DraftedSkills.stage(write, draft, offer) }
 
     override suspend fun answer(id: String, answer: SuggestionAnswer): SuggestionOutcome = store.writing { write -> ledger.answer(write, id, answer) }
 

@@ -27,6 +27,7 @@ import dev.kestrel.customization.store.RoutineOff
 import dev.kestrel.customization.store.StagedFile
 import dev.kestrel.customization.store.UseRows
 import dev.kestrel.customization.testing.MemoryRows
+import dev.kestrel.customization.testing.testStore
 import dev.kestrel.safety.Redactor
 import dev.kestrel.safety.Vault
 import kotlinx.coroutines.test.runTest
@@ -43,7 +44,7 @@ class SkillOperationsTest {
     private var now = 1_000L
     private var clockReads = 0
     private var ids = 0
-    private val store = CustomizationStore(CustomizationContext.Owner, MemoryRows(), { clockReads++.let { now } }, { "id${++ids}" })
+    private val store = testStore(CustomizationContext.Owner, MemoryRows(), { clockReads++.let { now } }, { "id${++ids}" })
 
     private suspend fun save(path: String, text: String) = store.save(OwnEdit(null, path, text, null)) as ChangeResult.Done
 
@@ -190,7 +191,7 @@ class SkillOperationsTest {
         val rows = object : CustomizationRows by memory {
             override suspend fun <T> read(block: (CustomizationTables) -> T): T = memory.read(block).also { reads++ }
         }
-        val counted = CustomizationStore(CustomizationContext.Owner, rows, { now }, { "id${++ids}" })
+        val counted = testStore(CustomizationContext.Owner, rows, { now }, { "id${++ids}" })
         val viber = counted.save(OwnEdit(null, "skills/viber-late/routine.json", RoutineFormat.write(VIBER).decodeToString(), null)) as ChangeResult.Done
         val late = VIBER.copy(name = "Late", phrasings = listOf("tell {contact} on telegram that i'm late"))
         counted.save(OwnEdit(null, "skills/late/routine.json", RoutineFormat.write(late).decodeToString(), null))
@@ -248,7 +249,7 @@ class SkillOperationsTest {
     // Section 11.9 (plan 8F): each signature is counted on its own, in its own context's store.
     @Test
     fun signaturesAreCountedApartAndPerStore() = runTest {
-        val other = CustomizationStore(CustomizationContext.Owner, MemoryRows(), { now }, { "other${++ids}" })
+        val other = testStore(CustomizationContext.Owner, MemoryRows(), { now }, { "other${++ids}" })
 
         val counts = listOf(store.skills.countSignature("a"), store.skills.countSignature("a"), store.skills.countSignature("b"), store.skills.countSignature("a"))
 

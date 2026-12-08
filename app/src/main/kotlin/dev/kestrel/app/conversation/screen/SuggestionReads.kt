@@ -6,7 +6,7 @@ import dev.kestrel.agent.guidance.SuggestionRef
 import dev.kestrel.agent.memory.OfferDraftState
 import dev.kestrel.app.customization.SkillDrafter
 import dev.kestrel.app.customization.screen.OfferDraft
-import dev.kestrel.customization.routes.SuggestionDesk
+import dev.kestrel.customization.learning.SuggestionDesk
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job

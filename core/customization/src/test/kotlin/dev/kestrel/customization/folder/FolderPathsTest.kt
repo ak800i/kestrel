@@ -9,6 +9,7 @@ import dev.kestrel.customization.store.ItemKind
 import dev.kestrel.customization.store.ItemKinds
 import dev.kestrel.customization.testing.MemoryFolder
 import dev.kestrel.customization.testing.MemoryRows
+import dev.kestrel.customization.testing.testStore
 import dev.kestrel.customization.transfer.ImportChecks
 import dev.kestrel.customization.transfer.ImportEntry
 import dev.kestrel.customization.transfer.LeftOutReason
@@ -144,7 +145,7 @@ class FolderPathsTest {
     // name is no skill's as not used, each with its kind.
     @Test
     fun aScanListsAFileOutsideEverySkillFolderAndABadFolderNameAsNotUsed() = runTest {
-        val store = CustomizationStore(CustomizationContext.Owner, MemoryRows(), { 1_000L })
+        val store = testStore(CustomizationContext.Owner, MemoryRows(), { 1_000L })
         val folder = MemoryFolder()
         folder.put("skills/Bad Name/SKILL.md", "---\nname: Bad Name\ndescription: x\n---\n")
         folder.put("skills/x.md", "Steps.\n")

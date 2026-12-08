@@ -16,7 +16,7 @@ import dev.kestrel.agent.tools.Tools
 import dev.kestrel.app.debug.TestHooks.HookError
 import dev.kestrel.customization.format.Layout
 import dev.kestrel.customization.format.RoutineFormat
-import dev.kestrel.customization.routes.SuggestionDesk
+import dev.kestrel.customization.learning.SuggestionDesk
 import dev.kestrel.customization.store.ChangeResult
 import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.customization.store.EntryUsage
@@ -28,6 +28,7 @@ import dev.kestrel.customization.store.Replays
 import dev.kestrel.customization.store.RoutineOff
 import dev.kestrel.customization.store.UseRows
 import dev.kestrel.customization.testing.MemoryRows
+import dev.kestrel.customization.testing.testStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.test.runTest
@@ -43,7 +44,7 @@ class LearningHooksTest {
     private val rows = MemoryRows()
     private var now = 1_000L
     private var ids = 0
-    private val store = CustomizationStore(CustomizationContext.Evaluation(SESSION), rows, { now }, { "id${++ids}" })
+    private val store = testStore(CustomizationContext.Evaluation(SESSION), rows, { now }, { "id${++ids}" })
     private val desk = SuggestionDesk(store)
     private val recording = Recording("open the fixture chat", listOf(RoutineStep(Tools.TAP, key = "chat", label = "\"Saved Messages\"")), SIGNATURE)
 

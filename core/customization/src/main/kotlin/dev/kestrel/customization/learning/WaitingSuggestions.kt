@@ -3,8 +3,6 @@ package dev.kestrel.customization.learning
 import dev.kestrel.agent.guidance.SuggestionAnswer
 import dev.kestrel.agent.guidance.SuggestionOutcome
 import dev.kestrel.agent.guidance.SuggestionRef
-import dev.kestrel.customization.routes.SuggestionEdit
-import dev.kestrel.customization.routes.SuggestionEditing
 import dev.kestrel.customization.store.Decoded
 import dev.kestrel.customization.store.Fingerprint
 import dev.kestrel.customization.store.RowCodec

@@ -15,6 +15,7 @@ import dev.kestrel.customization.testing.MemoryFolder
 import dev.kestrel.customization.testing.MemoryFolderSettings
 import dev.kestrel.customization.testing.MemoryGrants
 import dev.kestrel.customization.testing.MemoryRows
+import dev.kestrel.customization.testing.testStore
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -34,7 +35,7 @@ class FolderPassTest {
             PersistedGrant("content://old", read = true, write = true),
         )
         val folder = MemoryFolder()
-        val store = CustomizationStore(CustomizationContext.Owner, MemoryRows(), { 0L })
+        val store = testStore(CustomizationContext.Owner, MemoryRows(), { 0L })
         val sync = FolderSync(store, settings, grants, { folder }, { 0L })
         val relations = object : TreeRelations {
             override suspend fun contains(parent: FolderTree, child: FolderTree): Boolean? = false

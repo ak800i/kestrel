@@ -9,6 +9,7 @@ import dev.kestrel.customization.testing.MemoryFolder
 import dev.kestrel.customization.testing.MemoryFolderSettings
 import dev.kestrel.customization.testing.MemoryGrants
 import dev.kestrel.customization.testing.MemoryRows
+import dev.kestrel.customization.testing.testStore
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
@@ -21,7 +22,7 @@ import org.junit.Test
 
 /** The grant's checks before a new folder replaces the old one (main spec 22.4.2 and 22.9.1; plan 8D). */
 class FolderChoiceTest {
-    private val store = CustomizationStore(CustomizationContext.Owner, MemoryRows(), { 0L })
+    private val store = testStore(CustomizationContext.Owner, MemoryRows(), { 0L })
     private val folder = MemoryFolder()
     private val grants = MemoryGrants(PersistedGrant(OLD.tree.uri, read = true, write = true))
     private val settings = MemoryFolderSettings(FolderSetting(OLD, FolderState.READY))

@@ -26,6 +26,7 @@ import dev.kestrel.customization.store.UseRows
 import dev.kestrel.customization.store.UseStamp
 import dev.kestrel.customization.store.with
 import dev.kestrel.customization.testing.MemoryRows
+import dev.kestrel.customization.testing.testStore
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -36,7 +37,7 @@ import org.junit.Test
 class ExpiryTest {
     private var now = 100 * DAY
     private var ids = 0
-    private val store = CustomizationStore(CustomizationContext.Owner, MemoryRows(), { now }, { "id${++ids}" })
+    private val store = testStore(CustomizationContext.Owner, MemoryRows(), { now }, { "id${++ids}" })
     private val ledger = UseLedger(store, LearningScope.FULL)
     private val operations = LearningOperations(store)
 
@@ -142,6 +143,21 @@ class ExpiryTest {
         assertFalse(detail.approved!!.private)
         assertNull(line(app.item, ROUTE_SAVED))
         assertEquals(kept, listOf(ROUTE_CHATS, ROUTE_SEARCH).map { line(app.item, it)!!.provenance })
+        assertEquals(listOf(listOf(RemovalKind.ROUTE_LINE, TELEGRAM, ROUTE_SAVED)), operations.view().removals.map { listOf(it.kind, it.path, it.text) })
+    }
+
+    // Plan 8H's whole-plan review: a YAML comment "## Routes" in the app file's front matter is no heading, so a due learned
+    // line under the body's "Routes" is removed, and the front matter stays byte for byte.
+    @Test
+    fun aDueRouteLineIsRemovedFromTheBodyWhenTheFrontMatterHoldsRoutes() = runTest {
+        val text = "---\n${RouteLines.HEADING}\napplyTo: 'app:$TELEGRAM_APP'\n---\nUse the search.\n${RouteLines.HEADING}\n$ROUTE_CHATS\n$ROUTE_SAVED\n"
+        val app = learned(TELEGRAM, text, ROUTE_SAVED)
+        verifiedTo(20)
+        stampAll(UseStamp(now - 60 * DAY, 0), app.item)
+
+        ledger.record(verified())
+
+        assertEquals(text.replace("$ROUTE_SAVED\n", ""), text(app))
         assertEquals(listOf(listOf(RemovalKind.ROUTE_LINE, TELEGRAM, ROUTE_SAVED)), operations.view().removals.map { listOf(it.kind, it.path, it.text) })
     }
 

@@ -13,6 +13,7 @@ import dev.kestrel.customization.store.PublishTarget
 import dev.kestrel.customization.store.WriteState
 import dev.kestrel.customization.testing.MemoryFolder
 import dev.kestrel.customization.testing.MemoryRows
+import dev.kestrel.customization.testing.testStore
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancelAndJoin
@@ -29,7 +30,7 @@ import org.junit.Test
 class FolderScanTest {
     private val rows = MemoryRows()
     private var ids = 0
-    private val store = CustomizationStore(CustomizationContext.Owner, rows, { 1_000L }, { "id${++ids}" })
+    private val store = testStore(CustomizationContext.Owner, rows, { 1_000L }, { "id${++ids}" })
     private val folder = MemoryFolder()
     private val record = FolderRecord("folder-1", FolderTree("tree", "provider", "root"))
     private var cursor = ScanCursor()

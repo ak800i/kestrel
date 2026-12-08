@@ -23,9 +23,10 @@ import dev.kestrel.app.customization.screen.CustomizationsTab
 import dev.kestrel.app.customization.screen.OfferDraft
 import dev.kestrel.app.customization.transfer.ShareCache
 import dev.kestrel.conversation.ConversationTexts
-import dev.kestrel.customization.routes.SuggestionDesk
+import dev.kestrel.customization.learning.SuggestionDesk
 import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.customization.testing.MemoryRows
+import dev.kestrel.customization.testing.testStore
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -58,7 +59,7 @@ class SkillDraftingTest {
 
     private val rows = MemoryRows()
     private var ids = 0
-    private val store = CustomizationStore(CustomizationContext.Owner, rows, { 1_000L }, { "id${++ids}" })
+    private val store = testStore(CustomizationContext.Owner, rows, { 1_000L }, { "id${++ids}" })
     private val desk = SuggestionDesk(store)
     private val sharesScope = CoroutineScope(Job())
     private val shares by lazy { ShareCache(temporary.newFolder(ShareCache.FOLDER), { 1_000L }, sharesScope, Dispatchers.Unconfined) }

@@ -1,4 +1,4 @@
-package dev.kestrel.customization.routes
+package dev.kestrel.customization.learning
 
 import dev.kestrel.agent.guidance.RouteDraft
 import dev.kestrel.agent.guidance.SuggestionKind
@@ -7,8 +7,7 @@ import dev.kestrel.agent.guidance.SuggestionRef
 import dev.kestrel.agent.memory.RoutePath
 import dev.kestrel.customization.format.TextFile
 import dev.kestrel.customization.format.TextRead
-import dev.kestrel.customization.learning.SuggestionKindRules
-import dev.kestrel.customization.learning.WaitingSuggestions
+import dev.kestrel.customization.routes.RouteLines
 import dev.kestrel.customization.store.Decoded
 import dev.kestrel.customization.store.Item
 import dev.kestrel.customization.store.LineOrigin

@@ -8,9 +8,10 @@ import dev.kestrel.agent.memory.RoutineStep
 import dev.kestrel.agent.tools.Tools
 import dev.kestrel.app.customization.SkillDrafter
 import dev.kestrel.app.customization.screen.OfferDraft
-import dev.kestrel.customization.routes.SuggestionDesk
+import dev.kestrel.customization.learning.SuggestionDesk
 import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.customization.testing.MemoryRows
+import dev.kestrel.customization.testing.testStore
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -20,7 +21,7 @@ import org.junit.Test
 /** The transcript's Suggestions cards' "Draft it" (spec 22.8.1; plan 8H, Task 9's review, M2), with a drafter of the test's own. */
 class SuggestionReadsTest {
     private var ids = 0
-    private val store = CustomizationStore(CustomizationContext.Owner, MemoryRows(), { 1_000L }, { "id${++ids}" })
+    private val store = testStore(CustomizationContext.Owner, MemoryRows(), { 1_000L }, { "id${++ids}" })
     private val desk = SuggestionDesk(store)
     private val recording = Recording("Open the fixtures' button", listOf(RoutineStep(Tools.TAP, key = "open", label = "\"Open\"")), "fixtures.open.button")
 
