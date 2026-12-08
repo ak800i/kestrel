@@ -978,6 +978,90 @@ Describe 'The scripts of scripts\' {
         # Every script that is on neither list is a long device script, also one that a later plan adds.
         $unwatched = @((Get-ShortDeviceScripts).Keys) + @((Get-NonDeviceScripts).Keys)
         $long = @($scripts | Where-Object { $_.Name -notin $unwatched })
+
+        # A script's source as Find-PromptWrite takes it, with its name and its parsed tree.
+        function ConvertTo-ParsedScript([string]$Source) {
+            $tokens = $null
+            $errors = $null
+            [pscustomobject]@{ Name = 'source'; Tree = [System.Management.Automation.Language.Parser]::ParseInput($Source, [ref]$tokens, [ref]$errors) }
+        }
+
+        # The places in $Scripts, each with its Name and its parsed Tree, that write a prompt of the owner's where the run log
+        # can read it: a command that writes to a stream or to the host, with the prompt anywhere in its pipeline; a method
+        # of [Console] or of $Host that writes; and a statement that is only an expression, or the expression that a
+        # function returns, whose value is the function's or the script's output. Only Write-OwnerConsole writes to the
+        # console alone. A prompt is $Prompt, and any variable that a function gives to an asking command as its prompt, in
+        # the same function.
+        function Find-PromptWrite([object[]]$Scripts) {
+            $asking = 'Request-OwnerItem', 'Request-OwnerItemAnswer', 'Read-OwnerAnswer', 'Read-Choice', 'Read-YesNoAnswer'
+            $writing = 'Write-Host', 'Write-Output', 'Write-Warning', 'Write-Verbose', 'Write-Information', 'Write-Error', 'Write-Debug', 'echo', 'Out-Host', 'Out-Default'
+            foreach ($script in $Scripts) {
+                $tree = $script.Tree
+                # The function around a node, or the script itself.
+                $scopeOf = {
+                    param($Node)
+                    for ($parent = $Node.Parent; $parent; $parent = $parent.Parent) {
+                        if ($parent -is [System.Management.Automation.Language.FunctionDefinitionAst]) { return $parent.Extent.StartOffset }
+                    }
+                    -1
+                }
+                $variablesOf = { param($Node) @($Node.FindAll({ param($node) $node -is [System.Management.Automation.Language.VariableExpressionAst] }, $true)) }
+                $prompts = @{}
+                foreach ($command in @($tree.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -in $asking }, $true))) {
+                    $elements = @($command.CommandElements | Select-Object -Skip 1)
+                    $given = for ($index = 0; $index -lt $elements.Count; $index++) {
+                        $element = $elements[$index]
+                        if ($element -is [System.Management.Automation.Language.CommandParameterAst]) {
+                            if ($element.ParameterName -eq 'Prompt') { if ($element.Argument) { $element.Argument } else { $elements[$index + 1] } }
+                            if (-not $element.Argument) { $index++ }
+                            continue
+                        }
+                        $element
+                        break
+                    }
+                    foreach ($variable in @($given | ForEach-Object { & $variablesOf $_ })) {
+                        $prompts["$(& $scopeOf $command)/$($variable.VariablePath.UserPath)"] = $true
+                    }
+                }
+                # The expression's value is output when its statement is the body's own, in its function or script, or
+                # in an if, a loop or a try there, and not the value of an assignment.
+                $isOutput = {
+                    param($Pipeline)
+                    for ($parent = $Pipeline.Parent; $parent; $parent = $parent.Parent) {
+                        if ($parent -is [System.Management.Automation.Language.AssignmentStatementAst]) { return $false }
+                        if ($parent -is [System.Management.Automation.Language.ScriptBlockAst]) {
+                            return $null -eq $parent.Parent -or $parent.Parent -is [System.Management.Automation.Language.FunctionDefinitionAst]
+                        }
+                    }
+                    $false
+                }
+                $isConsoleWrite = {
+                    param($Node)
+                    $Node -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and $Node.Member.Extent.Text -match '^Write' -and
+                        $Node.Expression.Extent.Text -match '^(\[(System\.)?Console\]|\$Host\b)'
+                }
+                $writes = @(
+                    foreach ($command in @($tree.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -in $writing }, $true))) {
+                        if ($command.Parent -is [System.Management.Automation.Language.PipelineAst]) { $command.Parent } else { $command }
+                    }
+                    $tree.FindAll({ param($node) & $isConsoleWrite $node }, $true)
+                    # A console method's call is found above, also when it is a statement of its own.
+                    $tree.FindAll({
+                            param($node)
+                            $node -is [System.Management.Automation.Language.PipelineAst] -and $node.PipelineElements.Count -eq 1 -and
+                                $node.PipelineElements[0] -is [System.Management.Automation.Language.CommandExpressionAst] -and
+                                -not (& $isConsoleWrite $node.PipelineElements[0].Expression) -and
+                                ($node.Parent -is [System.Management.Automation.Language.NamedBlockAst] -or $node.Parent -is [System.Management.Automation.Language.StatementBlockAst] -or
+                                    $node.Parent -is [System.Management.Automation.Language.ReturnStatementAst]) -and (& $isOutput $node)
+                        }, $true)
+                )
+                foreach ($write in $writes) {
+                    $scope = & $scopeOf $write
+                    $named = @(& $variablesOf $write | Where-Object { $_.VariablePath.UserPath -eq 'Prompt' -or $prompts.ContainsKey("$scope/$($_.VariablePath.UserPath)") })
+                    if ($named) { "$($script.Name):$($write.Extent.StartLineNumber): $($write.Extent.Text)" }
+                }
+            }
+        }
     }
 
     It 'are found, and the listed ones exist and are on one list only' {
@@ -1013,52 +1097,47 @@ Describe 'The scripts of scripts\' {
         }
     }
 
-    It 'never write a prompt of the owner''s through Write-Host, Write-Output, Write-Warning or Write-Verbose, which reach the run log' {
-        # A prompt is $Prompt, and any variable that a function gives to one of these as its prompt, in the same function.
-        $asking = 'Request-OwnerItem', 'Request-OwnerItemAnswer', 'Read-OwnerAnswer', 'Read-Choice', 'Read-YesNoAnswer'
-        $writing = 'Write-Host', 'Write-Output', 'Write-Warning', 'Write-Verbose', 'Write-Information', 'echo'
+    It 'never write a prompt of the owner''s anywhere but through Write-OwnerConsole, because every other way can reach the run log' {
         $libraries = @(foreach ($file in Get-ChildItem "$PSScriptRoot\..\lib\*.ps1") {
                 $tokens = $null
                 $errors = $null
                 [pscustomobject]@{ Name = "lib\$($file.Name)"; Tree = [System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$tokens, [ref]$errors) }
             })
-        $found = foreach ($script in @($long) + $libraries) {
-            $commands = @($script.Tree.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] }, $true))
-            # The function around a node, or the script itself.
-            $scopeOf = {
-                param($Node)
-                for ($parent = $Node.Parent; $parent; $parent = $parent.Parent) {
-                    if ($parent -is [System.Management.Automation.Language.FunctionDefinitionAst]) { return $parent.Extent.StartOffset }
-                }
-                -1
-            }
-            $prompts = @{}
-            foreach ($command in @($commands | Where-Object { $_.GetCommandName() -in $asking })) {
-                $elements = @($command.CommandElements | Select-Object -Skip 1)
-                $given = for ($index = 0; $index -lt $elements.Count; $index++) {
-                    $element = $elements[$index]
-                    if ($element -is [System.Management.Automation.Language.CommandParameterAst]) {
-                        if ($element.ParameterName -eq 'Prompt') { if ($element.Argument) { $element.Argument } else { $elements[$index + 1] } }
-                        if (-not $element.Argument) { $index++ }
-                        continue
-                    }
-                    $element
-                    break
-                }
-                foreach ($variable in @($given | ForEach-Object { $_.FindAll({ param($node) $node -is [System.Management.Automation.Language.VariableExpressionAst] }, $true) })) {
-                    $prompts["$(& $scopeOf $command)/$($variable.VariablePath.UserPath)"] = $true
-                }
-            }
-            foreach ($command in @($commands | Where-Object { $_.GetCommandName() -in $writing })) {
-                $scope = & $scopeOf $command
-                foreach ($variable in @($command.FindAll({ param($node) $node -is [System.Management.Automation.Language.VariableExpressionAst] }, $true))) {
-                    $name = $variable.VariablePath.UserPath
-                    if ($name -eq 'Prompt' -or $prompts.ContainsKey("$scope/$name")) { "$($script.Name):$($command.Extent.StartLineNumber): $($command.Extent.Text)" }
-                }
-            }
+
+        @(Find-PromptWrite -Scripts (@($long) + $libraries)) | Should -BeNullOrEmpty -Because 'a prompt goes to the console only, through Write-OwnerConsole'
+    }
+
+    It 'find a prompt that a script writes in any way that reaches the run log' {
+        $writes = @(
+            'function F([string]$Prompt) { Write-Host "Asking: $Prompt" }'
+            'function F([string]$Prompt) { Write-Output $Prompt }'
+            'function F([string]$Prompt) { Write-Error $Prompt }'
+            'function F([string]$Prompt) { Write-Debug $Prompt }'
+            'function F([string]$Prompt) { $Prompt | Out-Host }'
+            'function F([string]$Prompt) { "Asking: $Prompt" | Out-Default }'
+            'function F([string]$Prompt) { "Asking: $Prompt" }'
+            'function F([string]$Prompt) { if ($Prompt) { $Prompt } }'
+            'function F([string]$Prompt) { return "Asking: $Prompt" }'
+            'function F([string]$Prompt) { [Console]::WriteLine($Prompt) }'
+            'function F([string]$Prompt) { $null = [System.Console]::Out.Write("$Prompt ") }'
+            'function F([string]$Prompt) { $null = $Host.UI.WriteLine($Prompt) }'
+            'function F([string]$Item) { $text = "Set $Item"; Read-OwnerAnswer $text; [Console]::Error.WriteLine($text) }'
+        )
+        foreach ($source in $writes) {
+            @(Find-PromptWrite -Scripts (ConvertTo-ParsedScript $source)).Count | Should -Be 1 -Because "'$source' writes its prompt"
         }
 
-        @($found) | Should -BeNullOrEmpty -Because 'a prompt goes to the console only, through Write-OwnerConsole'
+        $kept = @(
+            'function F([string]$Prompt) { Write-OwnerConsole "[dry run] $Prompt" }'
+            'function F([string]$Prompt) { $answer = "$(Read-OwnerAnswer $Prompt)".Trim(); if ($answer) { ''go'' } }'
+            'function F([string]$Prompt) { $text = if ($Prompt) { $Prompt } else { ''none'' }; Write-OwnerConsole $text }'
+            'function F([string]$Prompt) { @(''a'') | Where-Object { $_ -ne $Prompt } | Out-Null }'
+            'function F([string]$Prompt) { Read-Host $Prompt }'
+            'function F([string]$Item) { Read-OwnerAnswer $Item }; function G([string]$Item) { Write-Host $Item }'
+        )
+        foreach ($source in $kept) {
+            @(Find-PromptWrite -Scripts (ConvertTo-ParsedScript $source)) | Should -BeNullOrEmpty -Because "'$source' writes no prompt where the run log can read it"
+        }
     }
 
     It 'leave the watchdog''s rule to scripts\lib\Watchdog.ps1' {
