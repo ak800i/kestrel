@@ -430,6 +430,15 @@ Describe 'The memory of the update from 1.1.x' {
         Find-UpgradeFocusedField 'not xml' | Should -BeNullOrEmpty
     }
 
+    It 'scrolls a page inside its largest scrollable part, never where a soft keyboard covers the screen' {
+        $page = '<hierarchy><node class="android.view.View" scrollable="false" bounds="[0,0][1080,2400]">' +
+            '<node class="android.widget.HorizontalScrollView" scrollable="true" bounds="[0,132][1080,300]" />' +
+            '<node class="android.widget.ScrollView" scrollable="true" bounds="[0,132][1080,1517]" /></node></hierarchy>'
+        Get-UpgradeScrollSwipe $page | Should -Be @('540', '1240', '540', '409')
+        Get-UpgradeScrollSwipe $page.Replace('scrollable="true"', 'scrollable="false"') | Should -BeNullOrEmpty
+        Get-UpgradeScrollSwipe 'not xml' | Should -BeNullOrEmpty
+    }
+
     It 'runs the waits'' scriptblocks with the caller''s variables, also those named as a wait''s own' {
         $value = 'the caller''s value'
         $last = 'the caller''s last'

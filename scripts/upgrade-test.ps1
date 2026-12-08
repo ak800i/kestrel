@@ -129,12 +129,20 @@ function Wait-Shown([string]$Text, [int]$Seconds = 20) {
     if (-not (Wait-Node -Text $Text -Seconds $Seconds)) { throw "'$Text' did not show within $Seconds s." }
 }
 
-# Taps the node whose whole text is $Text, or whose content description is $Description, after one scroll when it does
-# not show.
+# Scrolls the page of the screen description $Dump towards its end inside its largest scrollable part
+# (Get-UpgradeScrollSwipe), in $Milliseconds, and returns whether the page has such a part.
+function Invoke-PageScroll([string]$Dump, [int]$Milliseconds = 300) {
+    $swipe = Get-UpgradeScrollSwipe $Dump
+    if (-not $swipe) { return $false }
+    Invoke-Device (@('shell', 'input', 'swipe') + $swipe + @("$Milliseconds")) | Out-Null
+    $true
+}
+
+# Taps the node whose whole text is $Text, or whose content description is $Description, after one scroll of the page
+# when it does not show.
 function Invoke-Tap([string]$Text, [string]$Description) {
     $centre = Wait-Node -Text $Text -Description $Description -Seconds 15
-    if (-not $centre) {
-        Invoke-Device @('shell', 'input', 'swipe', '540', '1700', '540', '900') | Out-Null
+    if (-not $centre -and (Invoke-PageScroll (Read-Screen))) {
         $centre = Wait-Node -Text $Text -Description $Description -Seconds 10
     }
     if (-not $centre) { throw "There is no '$(if ($Description) { $Description } else { $Text })' on the screen." }
@@ -299,13 +307,13 @@ function Read-StableScreen([int]$Seconds = 10) {
     $last
 }
 
-# The descriptions of the page in front from its top to its end: the screen, then the screen after each swipe up, until a
-# swipe changes nothing or after $Swipes swipes.
+# The descriptions of the page in front from its top to its end: the screen, then the screen after each scroll
+# (Invoke-PageScroll), until the page has nothing to scroll, a scroll changes nothing, or after $Swipes scrolls.
 function Read-ScrolledPage([int]$Swipes = 15) {
     $dumps = [System.Collections.Generic.List[string]]::new()
     $dumps.Add((Read-StableScreen))
     for ($i = 0; $i -lt $Swipes; $i++) {
-        Invoke-Device @('shell', 'input', 'swipe', '540', '1800', '540', '900', '300') | Out-Null
+        if (-not (Invoke-PageScroll $dumps[$dumps.Count - 1])) { break }
         $dump = Read-StableScreen
         if ($dump -ceq $dumps[$dumps.Count - 1]) { break }
         $dumps.Add($dump)
@@ -556,8 +564,8 @@ $failures = [System.Collections.Generic.List[string]]::new()
 $offline = Open-WatchNotice -Reason "the start of the disposable emulator $serial" -Minutes 25 -Offline $serial
 try {
     New-KestrelImageAvd -Name $UpgradeTestAvd | Out-Null
-    # kestrel-api37's memory, CPUs and hardware keyboard, so that Kestrel's agent has room and no soft keyboard covers
-    # the buttons that the test taps (Get-KestrelAvdSettings, as scripts\create-avd.ps1 writes them).
+    # kestrel-api37's memory, CPUs and hardware keyboard, so that Kestrel's agent has room and the disposable AVD runs as
+    # kestrel-api37 does (Get-KestrelAvdSettings, as scripts\create-avd.ps1 writes them).
     $config = Join-Path $avdHome "$UpgradeTestAvd.avd\config.ini"
     Set-Content -LiteralPath $config -Value @(Set-AvdConfigLines -Lines @(Get-Content -LiteralPath $config) -Settings (Get-KestrelAvdSettings)) -Encoding ascii
     # Under the lock of the emulator starts until the boot (Use-EmulatorStartLock), which first checks this computer's

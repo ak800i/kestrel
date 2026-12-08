@@ -565,6 +565,27 @@ function ConvertTo-UpgradeField($Node) {
     }
 }
 
+# The arguments of 'adb shell input swipe' that scroll the page of a 'uiautomator dump' towards its end: up the middle
+# of its largest scrollable node, from 80 % of its height to 20 %. A swipe at fixed places of the screen can start on a
+# soft keyboard, which shows below a page that a focused field has made shorter, and type there. $null when the dump
+# has no scrollable node, or is not XML. Like Find-UpgradeField, it only searches the dump.
+function Get-UpgradeScrollSwipe([string]$Dump) {
+    $xml = New-Object System.Xml.XmlDocument
+    try { $xml.LoadXml($Dump) } catch { return $null }
+    $largest = $null
+    foreach ($node in @($xml.SelectNodes("//node[@scrollable='true']"))) {
+        if ($node.GetAttribute('bounds') -notmatch '^\[(\d+),(\d+)\]\[(\d+),(\d+)\]$') { continue }
+        $box = [pscustomobject]@{ Left = [int]$Matches[1]; Top = [int]$Matches[2]; Right = [int]$Matches[3]; Bottom = [int]$Matches[4] }
+        $area = ($box.Right - $box.Left) * ($box.Bottom - $box.Top)
+        if (-not $largest -or $area -gt $largest.Area) { $largest = [pscustomobject]@{ Box = $box; Area = $area } }
+    }
+    if (-not $largest) { return $null }
+    $box = $largest.Box
+    $x = [int][math]::Floor(($box.Left + $box.Right) / 2)
+    $height = $box.Bottom - $box.Top
+    @("$x", "$($box.Top + [int][math]::Floor($height * 0.8))", "$x", "$($box.Top + [int][math]::Floor($height * 0.2))")
+}
+
 # The page of the add flow that a 'uiautomator dump' shows: 'form', the address form, by its two fields; 'method', the
 # sign-in method page, by its question and its card 'Server address'; 'provider', the provider list, by its search
 # field; or 'unknown'.
