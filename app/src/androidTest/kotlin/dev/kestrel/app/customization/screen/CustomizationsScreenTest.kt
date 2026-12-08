@@ -54,7 +54,7 @@ import dev.kestrel.customization.format.RoutineText
 import dev.kestrel.customization.guidance.StoreGuidance
 import dev.kestrel.customization.learning.LearningOperations
 import dev.kestrel.customization.learning.LearningScope
-import dev.kestrel.customization.routes.SuggestionDesk
+import dev.kestrel.customization.learning.SuggestionDesk
 import dev.kestrel.customization.store.ChangeResult
 import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.customization.store.ItemKind

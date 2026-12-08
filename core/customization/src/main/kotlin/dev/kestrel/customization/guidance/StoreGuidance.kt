@@ -18,9 +18,9 @@ import dev.kestrel.customization.format.InstructionsRead
 import dev.kestrel.customization.format.SkillFileText
 import dev.kestrel.customization.format.SkillRead
 import dev.kestrel.customization.learning.LearningScope
+import dev.kestrel.customization.learning.SuggestionDesk
 import dev.kestrel.customization.learning.UseLedger
 import dev.kestrel.customization.memory.MemoryWriter
-import dev.kestrel.customization.routes.SuggestionDesk
 import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.customization.store.ItemRead
 import dev.kestrel.customization.store.Revision

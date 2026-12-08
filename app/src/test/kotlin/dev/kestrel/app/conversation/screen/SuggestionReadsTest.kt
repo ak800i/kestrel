@@ -8,7 +8,7 @@ import dev.kestrel.agent.memory.RoutineStep
 import dev.kestrel.agent.tools.Tools
 import dev.kestrel.app.customization.SkillDrafter
 import dev.kestrel.app.customization.screen.OfferDraft
-import dev.kestrel.customization.routes.SuggestionDesk
+import dev.kestrel.customization.learning.SuggestionDesk
 import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.customization.testing.MemoryRows
 import kotlinx.coroutines.flow.MutableStateFlow

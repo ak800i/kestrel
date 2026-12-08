@@ -23,10 +23,10 @@ import dev.kestrel.customization.format.PathCheck
 import dev.kestrel.customization.learning.LearningView
 import dev.kestrel.customization.learning.OutOfDate
 import dev.kestrel.customization.learning.StoppedRoutine
+import dev.kestrel.customization.learning.SuggestionDesk
+import dev.kestrel.customization.learning.SuggestionEdit
+import dev.kestrel.customization.learning.SuggestionEditing
 import dev.kestrel.customization.memory.MemoryWriter
-import dev.kestrel.customization.routes.SuggestionDesk
-import dev.kestrel.customization.routes.SuggestionEdit
-import dev.kestrel.customization.routes.SuggestionEditing
 import dev.kestrel.customization.skills.SkillFolder
 import dev.kestrel.customization.store.CandidateRef
 import dev.kestrel.customization.store.CandidateReview

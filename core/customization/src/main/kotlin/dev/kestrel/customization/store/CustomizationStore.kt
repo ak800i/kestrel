@@ -2,13 +2,11 @@ package dev.kestrel.customization.store
 
 import dev.kestrel.agent.guidance.Applies
 import dev.kestrel.agent.guidance.CustomizationContext
-import dev.kestrel.agent.guidance.DraftStaging
 import dev.kestrel.agent.guidance.GuidancePin
 import dev.kestrel.agent.guidance.GuidanceText
 import dev.kestrel.agent.guidance.MemoryFile
 import dev.kestrel.agent.memory.Routine
 import dev.kestrel.agent.memory.RoutineMatcher
-import dev.kestrel.agent.memory.SkillDraft
 import dev.kestrel.commands.text.Normalizer
 import dev.kestrel.customization.conversion.MemoryConversion
 import dev.kestrel.customization.format.InstructionsFormat
@@ -17,14 +15,10 @@ import dev.kestrel.customization.format.Layout
 import dev.kestrel.customization.format.PathCheck
 import dev.kestrel.customization.format.RoutineFormat
 import dev.kestrel.customization.format.RoutineRead
-import dev.kestrel.customization.format.SkillNames
 import dev.kestrel.customization.format.SkillRead
 import dev.kestrel.customization.format.TextFile
 import dev.kestrel.customization.format.TextRead
 import dev.kestrel.customization.gate.WriteGate
-import dev.kestrel.customization.learning.DraftedSkill
-import dev.kestrel.customization.learning.SkillOffers
-import dev.kestrel.customization.learning.WaitingSuggestions
 import dev.kestrel.customization.memory.MemoryFiles
 import dev.kestrel.customization.review.LineDiff
 import dev.kestrel.customization.review.Notice
@@ -117,9 +111,10 @@ class CustomizationStore(
      * the transaction's one time and keep the order of [files] by their index (plan 8E).
      */
     suspend fun stage(name: String, files: List<StagedFile>): StageResult = rows.write { tables ->
-        val read = Decoded(tables, clock())
+        val write = transaction(tables)
+        val read = write.read
         val number = read.importsSeen() + 1
-        val importId = newId()
+        val importId = write.newId()
         val origin = Origin.Import(number, name)
         val staged = mutableListOf<String>()
         val skipped = mutableListOf<SkippedFile>()
@@ -139,12 +134,7 @@ class CustomizationStore(
                 skipped += SkippedFile(file.path, reason)
                 continue
             }
-            tables.putCandidate(
-                CandidateRow(
-                    newId(), item?.id, importId, read.now,
-                    RowCodec.candidatePayload(file.bytes, fingerprint, origin, item?.approved, file.path, gate.check(file.path, file.bytes), staged.size),
-                ),
-            )
+            write.stage(item, file.path, file.bytes, importId, origin, staged.size, fingerprint)
             pending += file.path to fingerprint
             staged += file.path
         }
@@ -154,29 +144,6 @@ class CustomizationStore(
 
     /** "Approve" (spec 22.3.4): one compare and set on what the screen showed ([ref]). */
     suspend fun approve(ref: CandidateRef): ChangeResult = rows.write { tables -> approveIn(transaction(tables), ref) }
-
-    /**
-     * Stages [draft], which the versatile model drafted after the owner's yes to the skill offer [offer] (spec 22.8.1 and
-     * 22.6.4; plan 8H, "Changes to the design" 15), in one transaction: the offer leaves the ledger of waiting suggestions,
-     * and the skill's `SKILL.md`, which Kestrel's code builds, and its `routine.json` become two pending candidates of
-     * [Origin.Drafted] in one group, named by the task kind's identity ([SkillOffers.fingerprint]), at the first skill
-     * folder's name under which the store holds nothing ([Decoded.skillNamesInUse]). Nothing is approved: the owner reads and approves
-     * them on the Review tab. [DraftStaging.Gone] when the offer no longer waits, or the draft is of another task kind.
-     */
-    suspend fun stageDrafted(draft: SkillDraft, offer: String): DraftStaging = rows.write { tables ->
-        val write = transaction(tables)
-        val waiting = WaitingSuggestions.take(write, SkillOffers, offer)?.takeIf { it.signature == draft.signature } ?: return@write DraftStaging.Gone
-        val read = write.read
-        val slug = SkillNames.slug(draft.name, read.skillNamesInUse())
-        val group = SkillOffers.fingerprint(waiting.signature)
-        val origin = Origin.Drafted(draft.name)
-        val files = listOf(Layout.skillPath(slug) to DraftedSkill.text(slug, draft), Layout.routinePath(slug) to RoutineFormat.write(draft.routine))
-        files.forEachIndexed { index, (path, bytes) ->
-            val gated = gate.check(path, bytes)
-            tables.putCandidate(CandidateRow(newId(), null, group, read.now, RowCodec.candidatePayload(bytes, Fingerprint.of(bytes), origin, null, path, gated, index)))
-        }
-        DraftStaging.Staged(group, files.size, draft.name)
-    }
 
     /** "Approve all" of import [importId] (spec 22.3.4): each candidate of [refs] that is still pending, by its own compare and set. */
     suspend fun approveAll(importId: String, refs: List<CandidateRef>): List<ChangeResult> = refs.map { ref ->
@@ -202,14 +169,13 @@ class CustomizationStore(
 
     /**
      * "Drop this import" (spec 22.3.4), or "Drop this draft" (plan 8H): the candidates of [importId] that are still pending;
-     * returns how many. A drafted skill's group is its task kind's identity, which the drop keeps among the rejected
-     * suggestions, as Reject of its offer does, because another draft would differ only by the model's words.
+     * returns how many. Whoever staged the group takes its steps in the same transaction ([CandidateGroupSteps.dropped]).
      */
     suspend fun dropImport(importId: String): Int = rows.write { tables ->
         val write = transaction(tables)
         val dropped = write.read.candidates().filter { it.importId == importId }
         dropped.forEach { tables.deleteCandidate(it.id) }
-        if (dropped.any { it.origin is Origin.Drafted }) WaitingSuggestions.reject(write, importId)
+        CandidateGroupSteps.installed.forEach { it.dropped(write, importId, dropped) }
         dropped.size
     }
 
@@ -407,7 +373,8 @@ class CustomizationStore(
     private fun approvedFile(item: Item, revision: Revision): ApprovedFile =
         ApprovedFile.checked(gate, item.id, item.path, revision.content, revision.private)
 
-    // A candidate applies at its item's path now, which the review showed: a rename of the item meanwhile stays.
+    // A candidate applies at its item's path now, which the review showed: a rename of the item meanwhile stays. Whoever
+    // staged its group takes its steps after the commit, in the same transaction ([CandidateGroupSteps.approved]).
     private fun approveIn(write: StoreWrite, ref: CandidateRef): ChangeResult {
         val read = write.read
         val candidate = shown(read, ref) ?: return ChangeResult.Changed
@@ -423,15 +390,17 @@ class CustomizationStore(
         val drafted = candidate.origin as? Origin.Drafted
         if (drafted != null && overlaps(read, path, candidate.bytes)) return ChangeResult.Overlaps
         write.tables.deleteCandidate(candidate.id)
-        if (drafted == null) {
+        val done = if (drafted == null) {
             // The owner's approval makes the candidate's lines his (plan 8H, "Changes to the design" 4).
-            return write.commit(item, path, candidate.bytes, candidate.origin, Privacy.INHERIT, LineOrigin.OWNER, candidate.fingerprint)
+            write.commit(item, path, candidate.bytes, candidate.origin, Privacy.INHERIT, LineOrigin.OWNER, candidate.fingerprint)
+        } else {
+            // Plan 8H, decision 15: a drafted file is the learning loop's idea, so its approval commits Kestrel's own
+            // private revision, learned, stamped now.
+            write.commit(item, path, candidate.bytes, Origin.Kestrel, Privacy.PRIVATE, LineOrigin.All(Provenance.LEARNED), candidate.fingerprint).also { learned ->
+                UseRows.putItem(write.tables, write.newId(), ItemUsage(learned.item, Provenance.LEARNED, since = UseStamp(read.now, UseRows.verified(write.tables))))
+            }
         }
-        // Plan 8H, decision 15: a drafted file is the learning loop's idea, so its approval commits Kestrel's own private
-        // revision, learned, stamped now; its task kind became a skill.
-        val done = write.commit(item, path, candidate.bytes, Origin.Kestrel, Privacy.PRIVATE, LineOrigin.All(Provenance.LEARNED), candidate.fingerprint)
-        UseRows.putItem(write.tables, write.newId(), ItemUsage(done.item, Provenance.LEARNED, since = UseStamp(read.now, UseRows.verified(write.tables))))
-        candidate.importId?.let { SkillOffers.made(write, it) }
+        CandidateGroupSteps.installed.forEach { it.approved(write, candidate) }
         return done
     }
 

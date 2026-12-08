@@ -21,7 +21,7 @@ import dev.kestrel.customization.folder.GrantCheck
 import dev.kestrel.customization.folder.Holding
 import dev.kestrel.customization.folder.PickResult
 import dev.kestrel.customization.format.Layout
-import dev.kestrel.customization.routes.SuggestionDesk
+import dev.kestrel.customization.learning.SuggestionDesk
 import dev.kestrel.customization.store.ChangeResult
 import dev.kestrel.customization.store.CustomizationRows
 import dev.kestrel.customization.store.CustomizationStore

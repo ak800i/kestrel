@@ -7,9 +7,6 @@ import dev.kestrel.agent.guidance.SuggestionOutcome
 import dev.kestrel.agent.guidance.SuggestionRef
 import dev.kestrel.agent.memory.MemoryDraft
 import dev.kestrel.customization.format.Layout
-import dev.kestrel.customization.routes.SuggestionDesk
-import dev.kestrel.customization.routes.SuggestionEdit
-import dev.kestrel.customization.routes.SuggestionEditing
 import dev.kestrel.customization.store.ChangeResult
 import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.customization.store.Origin

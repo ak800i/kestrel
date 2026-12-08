@@ -28,6 +28,16 @@ internal class StoreWrite(
     fun approvedOf(item: Item): Revision? = item.approved?.let(read::revision)
 
     /**
+     * A pending candidate of [bytes] at [path] (spec 22.3.4): for [item], against its approved revision, or a new file when
+     * [item] is null; the [index]th of group [group] from [origin], with the write gate's check of its bytes. The one rule
+     * of a staged candidate, an import's file and a drafted skill's file alike.
+     */
+    fun stage(item: Item?, path: String, bytes: ByteArray, group: String, origin: Origin, index: Int, fingerprint: String = Fingerprint.of(bytes)) {
+        val payload = RowCodec.candidatePayload(bytes, fingerprint, origin, item?.approved, path, gate.check(path, bytes), index)
+        tables.putCandidate(CandidateRow(newId(), item?.id, group, read.now, payload))
+    }
+
+    /**
      * A new approved revision of [item] with [bytes] at [path], or of a new item at [path] when [item] is null, from
      * [origin]. It is private when [privacy] is [Privacy.PRIVATE], when [item]'s approved revision is private (an item keeps
      * the privacy that it inherited; review), or when the write gate refuses [bytes]. Its new and changed lines have the

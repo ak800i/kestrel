@@ -1,4 +1,4 @@
-package dev.kestrel.customization.routes
+package dev.kestrel.customization.learning
 
 import dev.kestrel.agent.guidance.CustomizationContext
 import dev.kestrel.agent.guidance.NoLearning
@@ -9,8 +9,7 @@ import dev.kestrel.agent.guidance.SuggestionRef
 import dev.kestrel.customization.format.FrontMatter
 import dev.kestrel.customization.format.FrontMatterRead
 import dev.kestrel.customization.guidance.StoreGuidance
-import dev.kestrel.customization.learning.LearningScope
-import dev.kestrel.customization.learning.WaitingSuggestions
+import dev.kestrel.customization.routes.RouteLines
 import dev.kestrel.customization.store.CustomizationRows
 import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.customization.store.CustomizationTables

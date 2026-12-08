@@ -21,8 +21,8 @@ import dev.kestrel.customization.folder.FolderStatus
 import dev.kestrel.customization.folder.GrantCheck
 import dev.kestrel.customization.folder.PickResult
 import dev.kestrel.customization.format.Layout
+import dev.kestrel.customization.learning.SuggestionDesk
 import dev.kestrel.customization.memory.MemoryWriter
-import dev.kestrel.customization.routes.SuggestionDesk
 import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.customization.store.LineOrigin
 import dev.kestrel.customization.store.OwnEdit

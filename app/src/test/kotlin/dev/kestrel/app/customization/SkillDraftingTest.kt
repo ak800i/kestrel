@@ -23,7 +23,7 @@ import dev.kestrel.app.customization.screen.CustomizationsTab
 import dev.kestrel.app.customization.screen.OfferDraft
 import dev.kestrel.app.customization.transfer.ShareCache
 import dev.kestrel.conversation.ConversationTexts
-import dev.kestrel.customization.routes.SuggestionDesk
+import dev.kestrel.customization.learning.SuggestionDesk
 import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.customization.testing.MemoryRows
 import kotlinx.coroutines.CompletableDeferred

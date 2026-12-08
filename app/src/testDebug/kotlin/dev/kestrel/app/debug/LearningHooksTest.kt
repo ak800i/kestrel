@@ -16,7 +16,7 @@ import dev.kestrel.agent.tools.Tools
 import dev.kestrel.app.debug.TestHooks.HookError
 import dev.kestrel.customization.format.Layout
 import dev.kestrel.customization.format.RoutineFormat
-import dev.kestrel.customization.routes.SuggestionDesk
+import dev.kestrel.customization.learning.SuggestionDesk
 import dev.kestrel.customization.store.ChangeResult
 import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.customization.store.EntryUsage

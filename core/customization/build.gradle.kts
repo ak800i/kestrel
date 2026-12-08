@@ -31,4 +31,8 @@ tasks.test {
     val fixtures = rootProject.layout.projectDirectory.dir("eval/customizations")
     inputs.files(fileTree(fixtures)).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("evalFixtures")
     systemProperty("kestrel.evalFixtures", fixtures.asFile.absolutePath)
+    // PackageDependenciesTest reads the module's own sources for the packages' direction (plan 8H's whole-plan review).
+    val sources = layout.projectDirectory.dir("src/main/kotlin")
+    inputs.files(fileTree(sources)).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("customizationSources")
+    systemProperty("kestrel.customizationSources", sources.asFile.absolutePath)
 }

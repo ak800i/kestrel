@@ -17,7 +17,6 @@ import dev.kestrel.customization.memory.EntryParse
 import dev.kestrel.customization.memory.EntryText
 import dev.kestrel.customization.memory.MemoryFiles
 import dev.kestrel.customization.memory.MemoryWriter
-import dev.kestrel.customization.routes.SuggestionEdit
 import dev.kestrel.customization.store.Decoded
 import dev.kestrel.customization.store.Privacy
 import dev.kestrel.customization.store.RowCodec

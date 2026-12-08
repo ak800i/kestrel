@@ -19,8 +19,6 @@ import dev.kestrel.customization.format.RoutineFormat
 import dev.kestrel.customization.format.SkillFormat
 import dev.kestrel.customization.format.SkillRead
 import dev.kestrel.customization.guidance.StoreGuidance
-import dev.kestrel.customization.routes.SuggestionDesk
-import dev.kestrel.customization.routes.SuggestionEditing
 import dev.kestrel.customization.store.CandidateRef
 import dev.kestrel.customization.store.CandidateSummary
 import dev.kestrel.customization.store.ChangeResult

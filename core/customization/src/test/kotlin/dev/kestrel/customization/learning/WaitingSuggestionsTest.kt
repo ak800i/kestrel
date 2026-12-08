@@ -8,9 +8,6 @@ import dev.kestrel.agent.memory.MemoryDraft
 import dev.kestrel.agent.memory.RoutePath
 import dev.kestrel.customization.format.Layout
 import dev.kestrel.customization.routes.RouteLines
-import dev.kestrel.customization.routes.SuggestionDesk
-import dev.kestrel.customization.routes.SuggestionEdit
-import dev.kestrel.customization.routes.SuggestionEditing
 import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.customization.store.Fingerprint
 import dev.kestrel.customization.store.RowCodec

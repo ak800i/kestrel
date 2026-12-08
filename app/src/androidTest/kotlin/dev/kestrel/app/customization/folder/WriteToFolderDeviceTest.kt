@@ -26,7 +26,7 @@ import dev.kestrel.customization.folder.FolderChoice
 import dev.kestrel.customization.folder.FolderState
 import dev.kestrel.customization.folder.FolderSync
 import dev.kestrel.customization.format.Layout
-import dev.kestrel.customization.routes.SuggestionDesk
+import dev.kestrel.customization.learning.SuggestionDesk
 import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.customization.store.ItemKind
 import dev.kestrel.customization.store.publishable

@@ -15,7 +15,6 @@ import dev.kestrel.agent.memory.Slot
 import dev.kestrel.agent.memory.SlotType
 import dev.kestrel.customization.guidance.StoreGuidance
 import dev.kestrel.customization.routes.RouteLines
-import dev.kestrel.customization.routes.SuggestionDesk
 import dev.kestrel.customization.store.ChangeResult
 import dev.kestrel.customization.store.CustomizationRows
 import dev.kestrel.customization.store.CustomizationStore
