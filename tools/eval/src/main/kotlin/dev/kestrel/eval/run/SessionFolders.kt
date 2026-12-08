@@ -107,15 +107,8 @@ class SessionFolders(private val device: Device, private val hooks: Hooks, priva
         fun makeCommand(path: String): String =
             "if [ -e ${quoted(path)} ]; then echo $THERE; elif mkdir ${quoted(path)}; then echo $MADE; else echo failed; fi"
 
-        /**
-         * The start of Kestrel's picker activity for the pick's [request] and [generation], which `folder-pick` answered, with
-         * the generation as the intent's identity (`-i`), as PickerActivity.intent gives it to a start in Kestrel's process
-         * (gate 8H-3): Android compares a start's intent with the root intents of the tasks without their extras, so
-         * without its own identity a pick's start only brings the previous pick's task to the front, also while that
-         * activity is finishing, and no picker opens.
-         */
-        fun pickerCommand(request: String, generation: String): String =
-            "am start -W -n $PICKER --es request $request --es generation $generation -i $generation"
+        /** The start of Kestrel's picker activity for the pick's [request] and [generation], which `folder-pick` answered. */
+        fun pickerCommand(request: String, generation: String): String = "am start -W -n $PICKER --es request $request --es generation $generation"
 
         /** [path] below the primary storage as one quoted word of the device's shell, as `ShellFolders.quoted` gives it. */
         private fun quoted(path: String): String {

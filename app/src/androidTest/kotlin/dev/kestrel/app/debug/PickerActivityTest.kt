@@ -41,16 +41,31 @@ class PickerActivityTest {
     fun end() = folders.end()
 
     @Test
-    fun aPickStartedWhileThePreviousPicksActivityStillExistsOpensItsOwn() {
+    fun aPickStartedWhileThePreviousPicksActivityStillExistsOpensItsOwn() =
+        secondStartOpensItsOwn { second -> context.startActivity(PickerActivity.intent(context, second)) }
+
+    // The evaluation's sessions start the picker through adb's shell (:tools:eval's SessionFolders.pickerCommand), and so
+    // did spike S11: the start gets its own activity whoever starts it, because the activity's entry in the manifest says so.
+    @Test
+    fun aPickStartedThroughAdbsShellWhileThePreviousPicksActivityStillExistsOpensItsOwn() = secondStartOpensItsOwn { second ->
+        DeviceAutomation.shell(
+            "am start -n ${context.packageName}/${PickerActivity::class.java.name} " +
+                "--es ${PickerActivity.EXTRA_REQUEST} ${second.request} --es ${PickerActivity.EXTRA_GENERATION} ${second.generation}",
+        )
+    }
+
+    // Starts a first pick, waits until its PickerActivity stays stopped under Android's picker, which it opened, as a
+    // finishing one stays for a moment, starts a second pick with [start], and checks that the second got a PickerActivity
+    // of its own.
+    private fun secondStartOpensItsOwn(start: (DebugPicks.Asked) -> Unit) {
         val first = DebugPicks.expect(request(), folders.make()) {}
         val second = DebugPicks.expect(request(), folders.make()) {}
         try {
             context.startActivity(PickerActivity.intent(context, first))
-            // The first pick's activity stays, stopped under Android's picker, which it opened, as a finishing one stays for a moment.
             assertTrue("The first pick's picker did not open over its activity", VoiceTests.waitUntil(20_000) { stageOf(first) == Stage.STOPPED })
             val since = String.format(Locale.ROOT, "%.3f", System.currentTimeMillis() / 1000.0)
 
-            context.startActivity(PickerActivity.intent(context, second))
+            start(second)
 
             assertTrue(
                 "The second pick's start opened no PickerActivity of its own; the window manager's events since then: ${windowEvents(since)}",
@@ -63,7 +78,6 @@ class PickerActivityTest {
             repeat(2) { runCatching { DocumentsPicker.cancel(5_000) } }
         }
     }
-
     private fun request(): String = "picker-test:" + UUID.randomUUID().toString().replace("-", "")
 
     // The stage of the PickerActivity that a start for [asked] created, or null when no start created one that still exists.

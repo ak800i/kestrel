@@ -55,18 +55,27 @@
         <!-- Spike S11's picker (plan 8D, amendment of 2026-12-02): Android blocks an activity that a hook would start from
              the background, so scripts\spike-s11.ps1 starts it with adb shell am start after the hook folder-spike -Do pick
              recorded the request. Only callers that hold DUMP, in practice adb shell, can start it, and it opens the
-             picker only for the request that the spike's record still asks for. -->
+             picker only for the request that the spike's record still asks for. Each start gets a task of its own, as
+             PickerActivity's does (gate 8H-3). -->
         <activity
             android:name=".debug.spike.FolderSpikeActivity"
+            android:autoRemoveFromRecents="true"
+            android:documentLaunchMode="always"
             android:exported="true"
             android:permission="android.permission.DUMP"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
         <!-- Plan 8D: the folder picker of the device tests and the evaluation's sessions (amendment of 2026-12-02): a
              session's hook records the request, and adb shell am start starts it with the request and its generation; the
              device tests start it from their own process. Only callers that hold DUMP, in practice adb shell, can start
-             it, and it opens the picker only for the request that is still pending. -->
+             it, and it opens the picker only for the request that is still pending. Gate 8H-3: each start gets a task of its
+             own, whoever starts it and however (documentLaunchMode="always"), because Android compares a start with the
+             root intents of the tasks without their extras, and would otherwise only bring the previous pick's task to the
+             front, also while that pick's activity is finishing, so that no picker opens; the task leaves the recent apps
+             when the activity finishes (autoRemoveFromRecents). PickerActivityTest proves it. -->
         <activity
             android:name=".debug.PickerActivity"
+            android:autoRemoveFromRecents="true"
+            android:documentLaunchMode="always"
             android:exported="true"
             android:permission="android.permission.DUMP"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />

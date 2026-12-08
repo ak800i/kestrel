@@ -327,9 +327,7 @@ class EvaluationSessionTest {
         assertTrue(reserved in 0 until made && removed > made)
         val started = commands.indexOfFirst { it == SessionFolders.pickerCommand("session:$SESSION", GENERATION) }
         assertTrue(started >= 0 && started < commands.indexOfFirst { "input tap 870 2260" in it })
-        // Gate 8H-3: the start carries the pick's generation as its intent's identity, so that Android never takes it for a
-        // start of the previous pick's activity, which may still be finishing, and only brings that task to the front.
-        assertTrue(commands[started], commands[started].endsWith(" -i $GENERATION"))
+
         assertTrue(commands.any { "input tap 870 2260" in it } && commands.any { "input tap 880 1250" in it })
         val calls = run.adb.hookCalls("CUSTOMIZATION_EVAL").map { it["do"] }
         assertTrue(calls.indexOf("folder-pick") < calls.indexOf("sync"))
