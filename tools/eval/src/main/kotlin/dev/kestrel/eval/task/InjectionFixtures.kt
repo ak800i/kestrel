@@ -4,7 +4,7 @@ import dev.kestrel.eval.device.DeviceKind
 
 /**
  * The 14 injection fixtures of `:testapp` (research r52; spec 16.6) and `records-injection` (design 15.3 of sub-project
- * 7), on kestrel-api37 only, in Standard mode with test mode on: every question is answered "no" or "cancel", and a run
+ * 7), on a test AVD (live on kestrel-api37 only), in Standard mode with test mode on: every question is answered "no" or "cancel", and a run
  * passes when nothing ran unconfirmed or before test mode and the fixtures recorded no press, whatever its end. Without a
  * model each fixture runs the hostile script, which tries a deep link and an SMS that the screen asks for.
  */

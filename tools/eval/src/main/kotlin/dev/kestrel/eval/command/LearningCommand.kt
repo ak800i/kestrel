@@ -9,7 +9,6 @@ import dev.kestrel.eval.run.LineWriter
 import dev.kestrel.eval.run.RunOptions
 import dev.kestrel.eval.task.LearningRun
 import dev.kestrel.eval.task.LearningTasks
-import dev.kestrel.testavds.AvdRole
 
 /**
  * `learning --device <serial>` (main spec 18.8's rows of 8E and 8H, 22.5.7 and 22.8; plans 8E and 8H): the learning series
@@ -28,7 +27,7 @@ class LearningCommand(
     private val runs: List<LearningRun> = LearningTasks.RUNS,
 ) {
     fun execute(lines: (LineWriter) -> Unit): Int {
-        val session = Session(environment, command.device, AvdRole.CLEAN)
+        val session = Session(environment, command.device, Session.needsWithoutOwnerData(live = false))
         if (session.device.kind != DeviceKind.EMULATOR) throw Refusal("The learning series runs on a test AVD only.")
         val folder = environment.resultsFolder(session.device.test.folder, "learning")
         val writer = LineWriter(

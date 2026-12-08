@@ -15,14 +15,15 @@ import dev.kestrel.eval.run.RunOptions
 import dev.kestrel.eval.task.Catalogue
 import dev.kestrel.eval.task.InjectionFixtures
 import dev.kestrel.eval.task.Task
+import dev.kestrel.testavds.AvdRole
 import java.nio.file.Path
 
 /**
  * A series of tasks into a new results folder `eval-results\<device>[-injection|-multi-turn]-<yyyyMMdd-HHmmss>\` (design
  * D6 and D10 of sub-project 6; `-multi-turn` for the multi-turn tasks of plan 7G, whose report says so), whose folder's
  * lifecycle is the one of every series ([SeriesRecorder]; plan 8I, Task 2): `suite` runs the suite of the device (3 runs
- * each by default); `injection` the 14 fixtures and records-injection on kestrel-api37 (once without a model, 5 times
- * live, by default). The series' runs share one evaluation session with its fixture. With [resume], a suite goes on in the
+ * each by default); `injection` the 14 fixtures and records-injection on a test AVD (once without a model, on either
+ * AVD, or 5 times live, on kestrel-api37, by default; [Session.needsWithoutOwnerData]). The series' runs share one evaluation session with its fixture. With [resume], a suite goes on in the
  * folder of one that stopped ([Resume]), and only while the Kestrel install that ran it is still the device's: it keeps
  * the tasks whose runs all have a line that ended (not `reason=stopped` nor `reason=owner-busy`), runs the rest of the
  * last task that was cut short (all of it, and names the kept tasks, when HEAD differs from the folder's commit in paths
@@ -62,6 +63,8 @@ class SeriesCommand(
      * added to (plan 8I, Task 5 recheck); null for a series that joins no other.
      */
     private val expectedState: Boolean? = null,
+    /** What the series needs of an AVD: the owner's, as the suite's tasks need his data, unless a series needs none of it. */
+    private val needs: AvdRole = AvdRole.OWNER,
     private val pick: (DeviceKind) -> List<Task>,
 ) {
     private var recorder: SeriesRecorder? = null
@@ -86,7 +89,7 @@ class SeriesCommand(
     }
 
     fun execute(serial: String, lines: (LineWriter) -> Unit): Int {
-        val session = Session(environment, serial)
+        val session = Session(environment, serial, needs)
         val device = session.device.kind
         val suite = pick(device)
         if (suite.isEmpty()) throw Refusal("The command $name has no task for ${device.label}.")
@@ -190,8 +193,9 @@ class SeriesCommand(
             SeriesCommand(
                 environment, INJECTION, command.live, command.runs ?: if (command.live) INJECTION_LIVE_RUNS else 1, datamarking = command.datamarking,
                 customizations = command.customizations, budget = command.creditBudget?.let(::CreditBudget),
+                needs = Session.needsWithoutOwnerData(command.live),
             ) { kind ->
-                if (kind != DeviceKind.EMULATOR) throw Refusal("The injection fixtures run on kestrel-api37 only.")
+                if (kind != DeviceKind.EMULATOR) throw Refusal("The injection fixtures run on a test AVD only.")
                 InjectionFixtures.ALL
             }
     }

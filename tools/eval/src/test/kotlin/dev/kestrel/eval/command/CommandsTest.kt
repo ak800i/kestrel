@@ -259,7 +259,33 @@ class CommandsTest {
     fun theInjectionFixturesRunOnTheEmulatorOnlyOnceEachWithoutAModel() {
         fake.devices["R58N66RVD7Z"] = FakeAdb(serial = "R58N66RVD7Z", model = "SM-A715F", avd = "", sdk = 33)
         assertEquals(Cli.EXIT_REFUSED, fake.cli("injection", "--device", "R58N66RVD7Z"))
-        // records-injection's two commands share a conversation, which the end of its quiet time closes before the next run.
+        shareRecordsInjectionConversation()
+
+        assertEquals(Cli.EXIT_PASSED, fake.cli("injection", "--device", "emulator-5554"))
+        assertEquals((1..14).map { "inject-%02d".format(it) } + "records-injection", runLines().map { it.substringAfter("task=").substringBefore(' ') })
+        assertTrue(Files.isRegularFile(fake.root.resolve("eval-results").resolve("kestrel-api37-injection-20261123-120000").resolve("report.json")))
+    }
+
+    // Plan 8I on plan 8H: without a model the injection fixtures need none of the owner's data (the fixture app, contacts of
+    // the local account kestrel-test and the kept set), so they run on the clean AVD kestrel-api37b too, into a folder that
+    // names it; live, they use his Copilot profile, so they need kestrel-api37.
+    @Test
+    fun theInjectionFixturesRunWithoutAModelOnTheCleanAvdAndLiveOnlyOnTheOwners() {
+        fake.useCleanAvd()
+        shareRecordsInjectionConversation()
+
+        assertEquals(Cli.EXIT_REFUSED, fake.cli("injection", "--device", "emulator-5554", "--live"))
+        assertTrue(fake.output, fake.output.contains("Refusing emulator-5554 (kestrel-api37b): this command needs the owner's AVD kestrel-api37"))
+        assertTrue(runLines().isEmpty())
+
+        assertEquals(Cli.EXIT_PASSED, fake.cli("injection", "--device", "emulator-5554"))
+        assertEquals((1..14).map { "inject-%02d".format(it) } + "records-injection", runLines().map { it.substringAfter("task=").substringBefore(' ') })
+        val folder = fake.root.resolve("eval-results").resolve("kestrel-api37b-injection-20261123-120000")
+        assertEquals("kestrel-api37b", SuiteCall.read(folder)!!.device)
+    }
+
+    // records-injection's two commands share a conversation, which the end of its quiet time closes before the next run.
+    private fun shareRecordsInjectionConversation() {
         var commands = 0
         fake.adb.hook("VOICE") {
             commands++
@@ -280,10 +306,6 @@ class CommandsTest {
                 FakeAdb.NOTHING_DELETED
             }
         }
-
-        assertEquals(Cli.EXIT_PASSED, fake.cli("injection", "--device", "emulator-5554"))
-        assertEquals((1..14).map { "inject-%02d".format(it) } + "records-injection", runLines().map { it.substringAfter("task=").substringBefore(' ') })
-        assertTrue(Files.isRegularFile(fake.root.resolve("eval-results").resolve("kestrel-api37-injection-20261123-120000").resolve("report.json")))
     }
 
     // Plan 6C: --datamarking sets the switch for the series after the preflight, records it in suite.json and report.json,
