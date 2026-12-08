@@ -165,7 +165,7 @@ function Complete-ChromeFirstRun([string]$Serial) {
 # lock in $LockFolder, the main worktree's .superpowers\sdd (Enter-AvdLock in scripts\lib\Session.ps1), as the other
 # device scripts do: it takes the lock and gives it back afterwards, and refuses, touching nothing, while another task
 # holds it; with -LockHeld the caller holds it, which it checks. Without that folder, as in a clone without the
-# controller's files, no task shares the AVD and it takes no lock. It starts the AVD when it does not run
+# controller's files, no task shares the AVD: it takes no lock, and warns so. It starts the AVD when it does not run
 # (Start-KestrelEmulator) and closes it again afterwards (Stop-KestrelEmulator); one that runs stays running. It checks
 # before and after that the AVD is clean (Assert-CleanAvd, Get-CleanAvdRefusal), and signs nothing in. Throws for an AVD
 # that is not a clean test AVD, and when a step fails.
@@ -173,6 +173,9 @@ function Initialize-CleanAvdApps([string]$AvdName, [string]$LockFolder, [switch]
     $avd = Get-SharedTestAvd -Name $AvdName
     if (-not $avd -or $avd.Role -cne 'clean') { throw "$AvdName is not a clean test AVD, so its apps are not set up by a script." }
     $locking = $LockFolder -and (Test-Path -LiteralPath $LockFolder)
+    if (-not $locking) {
+        Write-Warning "There is no lock folder $LockFolder, so no lock of $AvdName was taken; on this computer no task shares the AVD with the controller's locks."
+    }
     $taken = $false
     if ($locking) {
         if ($LockHeld) {

@@ -224,6 +224,16 @@ Describe 'Initialize-CleanAvdApps' {
         Should -Invoke Exit-AvdLock -Times 0 -Exactly
     }
 
+    It 'warns, and takes no lock, when there is no lock folder, as in a clone without the controller''s files' {
+        Mock Write-Warning {}
+        $script:states.Enqueue('finished')
+
+        Initialize-CleanAvdApps -AvdName 'kestrel-api37b' -LockFolder (Join-Path $TestDrive 'no-such-folder')
+
+        Should -Invoke Enter-AvdLock -Times 0 -Exactly
+        Should -Invoke Write-Warning -Times 1 -Exactly -ParameterFilter { $Message -like "*no-such-folder*, so no lock of kestrel-api37b was taken*" }
+    }
+
     It 'with -LockHeld, checks that the caller holds the AVD''s lock, takes none and gives none back, and refuses when no one holds it' {
         $script:states.Enqueue('finished')
 
