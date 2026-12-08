@@ -57,11 +57,20 @@ function Get-UiClickableIds([string]$Dump) {
 }
 
 # What 'dumpsys activity activities' shows in front: 'first run' while Chrome's first-run screens, or Android's question
-# for Chrome's notifications, are in front, 'chrome' when Chrome shows a page, and 'other' for anything else.
+# for Chrome's notifications, are in front, 'chrome' when Chrome shows a page, and 'other' for anything else. Android's
+# question (GrantPermissionsActivity) is Chrome's only when it is in Chrome's task, whose affinity is Chrome's package
+# ('Task{... #<task> ... A=<uid>:com.android.chrome'), because the app that asks opens it in its own task; another app's
+# question is no step of Chrome's first run.
 function Get-ChromeFront([string[]]$Activities) {
-    $front = @($Activities | Where-Object { $_ -match '\btopResumedActivity=' }) | Select-Object -First 1
-    if ("$front" -match "$([regex]::Escape($ChromePackage))/\S*FirstRunActivity" -or "$front" -match 'permissioncontroller/\S*GrantPermissionsActivity') { return 'first run' }
-    if ("$front" -match "\b$([regex]::Escape($ChromePackage))/") { return 'chrome' }
+    $front = "$(@($Activities | Where-Object { $_ -match '\btopResumedActivity=' }) | Select-Object -First 1)"
+    $chrome = [regex]::Escape($ChromePackage)
+    if ($front -match "$chrome/\S*FirstRunActivity") { return 'first run' }
+    if ($front -match 'permissioncontroller/\S*GrantPermissionsActivity\b.*\bt(\d+)\}') {
+        $task = $Matches[1]
+        if (@($Activities | Where-Object { $_ -match "\bTask\{\S+ #$task\b.*\bA=\d+:$chrome(\s|\})" }).Count -gt 0) { return 'first run' }
+        return 'other'
+    }
+    if ($front -match "\b$chrome/") { return 'chrome' }
     'other'
 }
 

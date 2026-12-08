@@ -61,7 +61,10 @@ Describe 'Get-ChromeFirstRunTap' {
 Describe 'Get-ChromeFront' {
     It 'tells the first-run screens and Android''s question for Chrome from a page of Chrome and from another app' {
         Get-ChromeFront -Activities @('x', $firstRun) | Should -Be 'first run'
-        Get-ChromeFront -Activities @($asking) | Should -Be 'first run'
+        # Android's question is Chrome's when it is in Chrome's task, which Chrome's request opened it in.
+        Get-ChromeFront -Activities @('  * Task{383b66f #9 type=standard A=10168:com.android.chrome U=0 visible=true}', $asking) | Should -Be 'first run'
+        Get-ChromeFront -Activities @('  * Task{4a1 #9 type=standard A=10115:dev.kestrel U=0 visible=true}', $asking) | Should -Be 'other'
+        Get-ChromeFront -Activities @($asking) | Should -Be 'other'
         Get-ChromeFront -Activities @($page) | Should -Be 'chrome'
         Get-ChromeFront -Activities @($launcher) | Should -Be 'other'
     }
