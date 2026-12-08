@@ -11,6 +11,37 @@ $UpgradeTestAvd = 'kestrel-release-test'
 $UpgradeTestPort = (Get-TestAvd -Name $UpgradeTestAvd).Port
 function Get-UpgradeTestSerial { "emulator-$UpgradeTestPort" }
 
+# The test's waits. PowerShell runs a scriptblock in a child scope of the function that runs it, so a wait's own variable,
+# such as $value or $last, would take the place of the caller's variable of that name in the caller's $Read, $Ready or
+# $Locate. The waits live in a module of their own, whose variables no caller's scriptblock sees.
+New-Module -Name KestrelUpgradeWaits -ScriptBlock {
+    # Reads a value with $Read until $Ready holds for it or $Seconds have passed, trying again every
+    # $PauseMilliseconds, and returns the last value.
+    function Wait-UpgradeValue([scriptblock]$Read, [scriptblock]$Ready, [int]$Seconds, [int]$PauseMilliseconds = 1000) {
+        $deadline = (Get-Date).AddSeconds($Seconds)
+        while ($true) {
+            $value = & $Read
+            if ((& $Ready $value) -or (Get-Date) -ge $deadline) { return $value }
+            Start-Sleep -Milliseconds $PauseMilliseconds
+        }
+    }
+
+    # The place (X and Y) that $Locate finds, once it is the same in two readings in a row, so that a tap does not land
+    # on a screen that still moves; $null when it has not within $Seconds.
+    function Wait-UpgradeStablePlace([scriptblock]$Locate, [int]$Seconds, [int]$PauseMilliseconds = 500) {
+        $deadline = (Get-Date).AddSeconds($Seconds)
+        $last = $null
+        while ($true) {
+            $place = & $Locate
+            if ($place -and $last -and $place.X -eq $last.X -and $place.Y -eq $last.Y) { return $place }
+            if ((Get-Date) -ge $deadline) { return $null }
+            $last = $place
+            Start-Sleep -Milliseconds $PauseMilliseconds
+        }
+    }
+    Export-ModuleMember -Function Wait-UpgradeValue, Wait-UpgradeStablePlace
+} | Import-Module -Force
+
 # The key of the test's profile, which is no secret, and the one model that the stub model server lists.
 $UpgradeTestKey = 'kestrel-upgrade-test-key'
 $UpgradeTestModel = 'kestrel-upgrade-model'

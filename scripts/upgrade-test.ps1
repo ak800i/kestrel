@@ -98,17 +98,6 @@ function Invoke-Device([string[]]$Arguments, [int]$Seconds = 60, [switch]$AllowF
     $call.Output
 }
 
-# Reads a value with $Read until $Ready holds for it or $Seconds have passed, trying again every $PauseMilliseconds, and
-# returns the last value.
-function Wait-Value([scriptblock]$Read, [scriptblock]$Ready, [int]$Seconds, [int]$PauseMilliseconds = 1000) {
-    $deadline = (Get-Date).AddSeconds($Seconds)
-    while ($true) {
-        $value = & $Read
-        if ((& $Ready $value) -or (Get-Date) -ge $deadline) { return $value }
-        Start-Sleep -Milliseconds $PauseMilliseconds
-    }
-}
-
 # The screen's description, which the script only searches; not XML when uiautomator could not read the screen. The last
 # description that is XML stays in $script:lastScreen for Save-LastScreen.
 function Read-Screen {
@@ -128,26 +117,12 @@ function Save-LastScreen {
 }
 
 # Reads the screen until $Ready holds for its description, at most $Seconds, and returns the last description.
-function Read-ScreenUntil([scriptblock]$Ready, [int]$Seconds = 20) { Wait-Value { Read-Screen } $Ready $Seconds }
-
-# The place (X and Y) that $Locate finds in the screen's description, once it is the same in two descriptions in a row,
-# so that a tap does not land on a screen that still moves; $null when it has not within $Seconds.
-function Wait-StablePlace([scriptblock]$Locate, [int]$Seconds) {
-    $deadline = (Get-Date).AddSeconds($Seconds)
-    $last = $null
-    while ($true) {
-        $place = & $Locate (Read-Screen)
-        if ($place -and $last -and $place.X -eq $last.X -and $place.Y -eq $last.Y) { return $place }
-        if ((Get-Date) -ge $deadline) { return $null }
-        $last = $place
-        Start-Sleep -Milliseconds 500
-    }
-}
+function Read-ScreenUntil([scriptblock]$Ready, [int]$Seconds = 20) { Wait-UpgradeValue { Read-Screen } $Ready $Seconds }
 
 # The centre of the node whose whole text is $Text, or whose content description is $Description, once it holds still
-# (Wait-StablePlace); $null when it has not within $Seconds.
+# (Wait-UpgradeStablePlace); $null when it has not within $Seconds.
 function Wait-Node([string]$Text, [string]$Description, [int]$Seconds = 20) {
-    Wait-StablePlace { param($screen) Get-UiNodeCentre -Dump $screen -Text $Text -Description $Description } $Seconds
+    Wait-UpgradeStablePlace { Get-UiNodeCentre -Dump (Read-Screen) -Text $Text -Description $Description } $Seconds
 }
 
 function Wait-Shown([string]$Text, [int]$Seconds = 20) {
@@ -178,10 +153,10 @@ function Wait-AddPage([string]$Page, [int]$Seconds = 20) {
 # $Secret: a key's field shows dots in place of its text, so the stub's record of the profile's check shows whether the
 # key reached it.
 function Set-Field([string]$Label, [string]$Value, [switch]$Secret, [switch]$Last) {
-    $place = Wait-StablePlace { param($screen) Find-UpgradeField $screen $Label -Last:$Last } 15
+    $place = Wait-UpgradeStablePlace { Find-UpgradeField (Read-Screen) $Label -Last:$Last } 15
     if (-not $place) { throw "There is no field '$Label' on the screen." }
     Invoke-Device @('shell', 'input', 'tap', "$($place.X)", "$($place.Y)") | Out-Null
-    $field = Wait-Value { Find-UpgradeField (Read-Screen) $Label -Last:$Last } { param($now) $now -and $now.Focused } 10
+    $field = Wait-UpgradeValue { Find-UpgradeField (Read-Screen) $Label -Last:$Last } { param($now) $now -and $now.Focused } 10
     if (-not ($field -and $field.Focused)) { throw "The field '$Label' did not take the focus." }
     Invoke-Device @('shell', 'input', 'keyevent', 'KEYCODE_MOVE_END') | Out-Null
     if ($field.Text.Length -gt 0) {
@@ -193,7 +168,7 @@ function Set-Field([string]$Label, [string]$Value, [switch]$Secret, [switch]$Las
         if ($lines[$i]) { Invoke-Device @('shell', 'input', 'text', (ConvertTo-DeviceInputText $lines[$i])) -Seconds 120 | Out-Null }
     }
     if ($Secret) { return }
-    $held = Wait-Value { Find-UpgradeField (Read-Screen) $Label -Last:$Last } { param($now) $now -and $now.Text -ceq $Value } 10
+    $held = Wait-UpgradeValue { Find-UpgradeField (Read-Screen) $Label -Last:$Last } { param($now) $now -and $now.Text -ceq $Value } 10
     if (-not ($held -and $held.Text -ceq $Value)) { throw "The field '$Label' does not hold what the test typed." }
 }
 
@@ -269,7 +244,7 @@ function Start-ModelStub {
             $listener.Stop()
         }
     }
-    $state = Wait-Value { if (@($job.Output) -contains 'stub: listening') { 'listening' } else { "$($job.State)" } } { param($now) $now -in 'listening', 'Failed', 'Stopped', 'Completed' } 15
+    $state = Wait-UpgradeValue { if (@($job.Output) -contains 'stub: listening') { 'listening' } else { "$($job.State)" } } { param($now) $now -in 'listening', 'Failed', 'Stopped', 'Completed' } 15
     if ($state -ne 'listening') {
         $reason = $job.ChildJobs[0].JobStateInfo.Reason
         Remove-Job $job -Force
@@ -326,7 +301,7 @@ function Read-ScrolledPage([int]$Swipes = 15) {
 function Enable-AgentService {
     Invoke-Device @('shell', 'settings', 'put', 'secure', 'enabled_accessibility_services', $KestrelAccessibilityService) | Out-Null
     Invoke-Device @('shell', 'settings', 'put', 'secure', 'accessibility_enabled', '1') | Out-Null
-    $bound = Wait-Value { Test-ServiceRecordBound @("$(Invoke-Device @('shell', 'dumpsys', 'activity', 'services', $KestrelAccessibilityService) -Seconds 30 -AllowFailure)" -split '\r?\n') } { param($now) $now } 60
+    $bound = Wait-UpgradeValue { Test-ServiceRecordBound @("$(Invoke-Device @('shell', 'dumpsys', 'activity', 'services', $KestrelAccessibilityService) -Seconds 30 -AllowFailure)" -split '\r?\n') } { param($now) $now } 60
     if (-not $bound) { throw "Android did not bind Kestrel's accessibility service within 60 s." }
 }
 
@@ -368,7 +343,7 @@ function Open-ConversationScreen {
 # Types $Text into the conversation screen's field, by its placeholder 'Tell Kestrel what to do', which shows while the
 # field is empty and goes once it holds text, so the caller checks what the text did, not the field.
 function Write-ConversationField([string]$Text) {
-    $place = Wait-StablePlace { param($screen) Find-UpgradeField $screen 'Tell Kestrel what to do' } 15
+    $place = Wait-UpgradeStablePlace { Find-UpgradeField (Read-Screen) 'Tell Kestrel what to do' } 15
     if (-not $place) { throw 'The conversation screen shows no empty field for a task or an answer.' }
     Invoke-Device @('shell', 'input', 'tap', "$($place.X)", "$($place.Y)") | Out-Null
     Invoke-Device @('shell', 'input', 'text', (ConvertTo-DeviceInputText $Text)) -Seconds 120 | Out-Null
@@ -391,9 +366,9 @@ function Send-Task([string]$Task) {
 function Invoke-FixtureTask([string]$Task) {
     $finishes = Get-StubReplies $stub 'finish'
     Send-Task $Task
-    $finished = Wait-Value { Get-StubReplies $stub 'finish' } { param($count) $count -gt $finishes } 120
+    $finished = Wait-UpgradeValue { Get-StubReplies $stub 'finish' } { param($count) $count -gt $finishes } 120
     if ($finished -le $finishes) { throw "The task '$Task' reached no finish within 120 s ($(Format-StubReplies $stub))." }
-    $ended = Wait-Value { -not (Test-GoalServiceRuns) } { param($now) $now } 60
+    $ended = Wait-UpgradeValue { -not (Test-GoalServiceRuns) } { param($now) $now } 60
     if (-not $ended) { throw "The goal of the task '$Task' did not end within 60 s of its finish." }
 }
 
@@ -408,7 +383,7 @@ function Format-StubReplies($Stub) {
 function Save-OfferedRoutine {
     $finishes = Get-StubReplies $stub 'finish'
     Send-Task (Get-UpgradeTask Fixture)
-    $finished = Wait-Value { Get-StubReplies $stub 'finish' } { param($count) $count -gt $finishes } 120
+    $finished = Wait-UpgradeValue { Get-StubReplies $stub 'finish' } { param($count) $count -gt $finishes } 120
     if ($finished -le $finishes) { throw "The second run reached no finish within 120 s ($(Format-StubReplies $stub))." }
     $offer = 'Should I save this as a routine? Say yes or no.'
     $over = Read-ScreenUntil { param($dump) Test-UiTextHeld $dump $offer } 60
@@ -420,7 +395,7 @@ function Save-OfferedRoutine {
 
     $routines = Get-StubReplies $stub 'make_routine'
     Invoke-Tap 'Send'
-    $made = Wait-Value { Get-StubReplies $stub 'make_routine' } { param($count) $count -gt $routines } 60
+    $made = Wait-UpgradeValue { Get-StubReplies $stub 'make_routine' } { param($count) $count -gt $routines } 60
     if ($made -le $routines) { throw 'Kestrel did not ask the model for the routine within 60 s of its name.' }
     Wait-OwnerCard "I'll run this when you say: $(($UpgradeTestPhrasings | ForEach-Object { "'$_'" }) -join ' or '). Save it?"
     Invoke-Tap 'Yes'
@@ -496,7 +471,7 @@ function Invoke-ConvertedRoutine {
     Send-Task $UpgradeTestPhrasings[0]
     $views = Read-ScreenUntil { param($screen) [bool](Get-UiNodeCentre -Dump $screen -Text $UpgradeTestViewsTitle) } 60
     $front = [bool](Get-UiNodeCentre -Dump $views -Text $UpgradeTestViewsTitle)
-    $null = Wait-Value { -not (Test-GoalServiceRuns) } { param($now) $now } 60
+    $null = Wait-UpgradeValue { -not (Test-GoalServiceRuns) } { param($now) $now } 60
     Open-ConversationScreen
     $sentence = "I ran the routine '$UpgradeTestRoutineName'."
     $transcript = Read-ScreenUntil { param($screen) Test-UiTextHeld $screen $sentence } 30
@@ -550,9 +525,9 @@ function Stop-UpgradeTestEmulator($Emulator, [bool]$Kill) {
     $tree = @(Get-ProcessTree $processes $Emulator.Id) + @(Get-EmulatorProcess $UpgradeTestAvd)
     $tree = @($tree | Sort-Object ProcessId -Unique)
     if ($Kill) { Invoke-Device @('emu', 'kill') -Seconds 30 -AllowFailure | Out-Null }
-    $left = Wait-Value { Get-RunningProcess $tree } { param($running) -not $running } $(if ($Kill) { 60 } else { 0 })
+    $left = Wait-UpgradeValue { Get-RunningProcess $tree } { param($running) -not $running } $(if ($Kill) { 60 } else { 0 })
     foreach ($process in @($left | Where-Object { $_ })) { Stop-Process -Id $process.ProcessId -Force -ErrorAction SilentlyContinue }
-    Wait-Value { Get-RunningProcess $tree } { param($running) -not $running } 30 | Where-Object { $_ }
+    Wait-UpgradeValue { Get-RunningProcess $tree } { param($running) -not $running } 30 | Where-Object { $_ }
 }
 
 $emulator = $null
@@ -576,7 +551,7 @@ try {
         $script:emulator = Start-EmulatorProcess -StartLock $StartLock -ArgumentList @(
             '-avd', $UpgradeTestAvd, '-port', "$UpgradeTestPort", '-no-window', '-no-snapshot', '-no-boot-anim', '-no-audio',
             '-gpu', 'swiftshader_indirect')
-        $boot = Wait-Value { Get-BootState $script:emulator } { param($state) $state -ne 'booting' } 360 5000
+        $boot = Wait-UpgradeValue { Get-BootState $script:emulator } { param($state) $state -ne 'booting' } 360 5000
         if ($boot -eq 'ended') { throw "The emulator ended with exit code $($script:emulator.ExitCode) before $UpgradeTestAvd booted." }
         if ($boot -ne 'booted') { throw "$UpgradeTestAvd did not boot within 6 minutes." }
     }
@@ -651,7 +626,7 @@ try {
     Open-Page 'PROVIDERS'
     Invoke-Tap (Get-UpgradeProfileTitle)
     Invoke-Tap 'Refresh models'
-    $recordRefresh = Wait-Value { Get-StubRecord $stub } { param($record) $record.Authorized -gt $recordRefreshBase.Authorized } 30
+    $recordRefresh = Wait-UpgradeValue { Get-StubRecord $stub } { param($record) $record.Authorized -gt $recordRefreshBase.Authorized } 30
     "requests with the key after the refresh: $($recordRefresh.Authorized - $recordRefreshBase.Authorized)"
     $crashes = Get-KestrelCrashCount
     "kestrel crashes after the update: $crashes"

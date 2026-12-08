@@ -409,4 +409,22 @@ Describe 'The memory of the update from 1.1.x' {
         (Find-UpgradeField $page 'What it means').Y | Should -Be 150
         (Find-UpgradeField $page 'What it means' -Last).Y | Should -Be 450
     }
+
+    It 'runs the waits'' scriptblocks with the caller''s variables, also those named as a wait''s own' {
+        $value = 'the caller''s value'
+        $last = 'the caller''s last'
+        $deadline = 'the caller''s deadline'
+        $seen = [System.Collections.Generic.List[object]]::new()
+        Wait-UpgradeValue { $seen.Add($deadline); 'read' } { param($now) $seen.Add($value); $now -ceq 'read' } 5 | Should -Be 'read'
+        $place = Wait-UpgradeStablePlace { $seen.Add($last); [pscustomobject]@{ X = 1; Y = 2 } } 5 -PauseMilliseconds 1
+        $place.Y | Should -Be 2
+        @($seen) | Should -Be @('the caller''s deadline', 'the caller''s value', 'the caller''s last', 'the caller''s last')
+    }
+
+    It 'gives up a wait at its time limit with the last value read, and a place that never held still with none' {
+        $reads = [System.Collections.Generic.List[int]]::new()
+        Wait-UpgradeValue { $reads.Add(1); $reads.Count } { param($now) $now -gt 5 } 0 | Should -Be 1
+        $moving = [System.Collections.Generic.List[int]]::new()
+        Wait-UpgradeStablePlace { $moving.Add(1); [pscustomobject]@{ X = $moving.Count; Y = 0 } } 0 -PauseMilliseconds 1 | Should -BeNullOrEmpty
+    }
 }
