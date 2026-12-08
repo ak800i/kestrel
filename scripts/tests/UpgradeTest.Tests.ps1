@@ -439,6 +439,14 @@ Describe 'The memory of the update from 1.1.x' {
         Get-UpgradeScrollSwipe 'not xml' | Should -BeNullOrEmpty
     }
 
+    It 'sees the old release''s question card by its window in Android''s window list' {
+        $card = @('  Window #7 Window{4a8c2f1 u0 Kestrel question}:', '    mOwnerUid=10190 showForAllUsers=false package=dev.kestrel appop=NONE', '    mHasSurface=true')
+        $fixture = @('  Window #6 Window{51d0e2a u0 dev.kestrel.testapp/dev.kestrel.testapp.ViewsActivity}:', '    mHasSurface=true')
+        Test-UpgradeQuestionCard ($fixture + $card) | Should -BeTrue
+        Test-UpgradeQuestionCard $fixture | Should -BeFalse
+        Test-UpgradeQuestionCard ($fixture + @('  Window #8 Window{77 u0 Kestrel question bar}:')) | Should -BeFalse
+    }
+
     It 'runs the waits'' scriptblocks with the caller''s variables, also those named as a wait''s own' {
         $value = 'the caller''s value'
         $last = 'the caller''s last'

@@ -586,6 +586,13 @@ function Get-UpgradeScrollSwipe([string]$Dump) {
     @("$x", "$($box.Top + [int][math]::Floor($height * 0.8))", "$x", "$($box.Top + [int][math]::Floor($height * 0.2))")
 }
 
+# Whether 'dumpsys window windows' ($WindowDump, its lines) lists the window of the old release's question card, which
+# 1.1.0's QuestionCard names "Kestrel question" (CARD_TITLE). The card is an accessibility overlay, which 'uiautomator
+# dump' leaves out of the screen's description, so its window shows that the routine offer waits for its answer.
+function Test-UpgradeQuestionCard([string[]]$WindowDump) {
+    @($WindowDump | Where-Object { $_ -match '\bWindow\{[0-9a-f]+ u\d+ Kestrel question\}' }).Count -gt 0
+}
+
 # The page of the add flow that a 'uiautomator dump' shows: 'form', the address form, by its two fields; 'method', the
 # sign-in method page, by its question and its card 'Server address'; 'provider', the provider list, by its search
 # field; or 'unknown'.

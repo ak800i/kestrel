@@ -402,50 +402,49 @@ function Format-StubReplies($Stub) {
     (@((Get-StubRecord $Stub).Records | Where-Object { $_.Reply } | Group-Object Reply | ForEach-Object { "$($_.Name) $($_.Count)" }) -join ', ')
 }
 
-# Answers the routine offer after the second run: once the offer shows over the fixture app, after the run's completion
-# check, it brings the conversation screen to the front and answers there: Yes, the routine's name through the field, and
-# Yes to the read-back of its phrasings, after which the old release saves the routine.
+# Answers the routine offer after the second run: once the offer's card shows over the fixture app, after the run's
+# completion check, it brings the conversation screen to the front and answers there: Yes, the routine's name through
+# the field, and Yes to the read-back of its phrasings, after which the old release saves the routine, which its Memory
+# page then lists (New-OldMemory waits for it there; the screen does not say it again). The card is an
+# accessibility overlay, which 'uiautomator dump' leaves out, so its window in Android's window list shows it
+# (Test-UpgradeQuestionCard); the conversation screen then shows its words.
 function Save-OfferedRoutine {
     $finishes = Get-StubReplies $stub 'finish'
     Send-Task (Get-UpgradeTask Fixture)
     $finished = Wait-UpgradeValue { Get-StubReplies $stub 'finish' } { param($count) $count -gt $finishes } 120
     if ($finished -le $finishes) { throw "The second run reached no finish within 120 s ($(Format-StubReplies $stub))." }
-    $offer = 'Should I save this as a routine? Say yes or no.'
-    $over = Read-ScreenUntil { param($dump) Test-UiTextHeld $dump $offer } 60
-    if (-not (Test-UiTextHeld $over $offer)) { throw "The routine offer did not show over the fixture app within 60 s of the second run's finish." }
-    Wait-OwnerCard $offer
+    $card = Wait-UpgradeValue { Test-UpgradeQuestionCard @((Invoke-Device @('shell', 'dumpsys', 'window', 'windows') -Seconds 30 -AllowFailure) -split '\r?\n') } { param($now) $now } 60
+    if (-not $card) { throw "The routine offer's card did not show over the fixture app within 60 s of the second run's finish." }
+    Wait-ConversationShows 'Should I save this as a routine? Say yes or no.'
     Invoke-Tap 'Yes'
-    Wait-OwnerCard 'What should I call it?'
+    Wait-ConversationShows 'What should I call it?'
     Write-ConversationField $UpgradeTestRoutineName
 
     $routines = Get-StubReplies $stub 'make_routine'
     Invoke-Tap 'Send'
     $made = Wait-UpgradeValue { Get-StubReplies $stub 'make_routine' } { param($count) $count -gt $routines } 60
     if ($made -le $routines) { throw 'Kestrel did not ask the model for the routine within 60 s of its name.' }
-    Wait-OwnerCard "I'll run this when you say: $(($UpgradeTestPhrasings | ForEach-Object { "'$_'" }) -join ' or '). Save it?"
+    Wait-ConversationShows "I'll run this when you say: $(($UpgradeTestPhrasings | ForEach-Object { "'$_'" }) -join ' or '). Save it?"
     Invoke-Tap 'Yes'
-    $said = "Saved the routine '$UpgradeTestRoutineName'."
-    $saved = Read-ScreenUntil { param($dump) Test-UiTextHeld $dump $said } 30
-    if (-not (Test-UiTextHeld $saved $said)) { throw 'Kestrel did not say that it saved the routine.' }
 }
 
-# Brings the conversation screen to the front and waits until its card asks $Question, at most 60 s.
-function Wait-OwnerCard([string]$Question) {
+# Brings the conversation screen to the front and waits until it shows $Text, a card's question or Kestrel's words, at
+# most $Seconds. The old release's screen goes away once its card was answered, so each wait brings it back.
+function Wait-ConversationShows([string]$Text, [int]$Seconds = 60) {
     Open-ConversationScreen
-    $screen = Read-ScreenUntil { param($dump) Test-UiTextHeld $dump $Question } 60
-    if (-not (Test-UiTextHeld $screen $Question)) { throw "Kestrel's card did not ask '$Question' within 60 s." }
+    $screen = Read-ScreenUntil { param($dump) Test-UiTextHeld $dump $Text } $Seconds
+    if (-not (Test-UiTextHeld $screen $Text)) { throw "The conversation screen did not show '$Text' within $Seconds s." }
 }
 
 # Makes 1.1.0's memory in the old release (Test-UpgradeMemoryScenario): the alias and the fact, then two verified runs of
 # the fixture task, the first of which proposes the waiting route note, and the routine of the offer after the second.
-# Returns what its Memory page shows then (Get-UpgradeOldMemory).
+# Returns what its Memory page shows once it lists the routine, or after 60 s (Get-UpgradeOldMemory).
 function New-OldMemory {
     Add-OldMemory
     Enable-AgentService
     Invoke-FixtureTask (Get-UpgradeTask Fixture)
     Save-OfferedRoutine
-    Open-Page 'MEMORY'
-    Get-UpgradeOldMemory (Read-ScrolledPage)
+    Wait-UpgradeValue { Open-Page 'MEMORY'; Get-UpgradeOldMemory (Read-ScrolledPage) } { param($memory) $memory.Routine } 60
 }
 
 # The activity log's entries of the conversion (Get-UpgradeConversionLog), on the first screen of its page, where the
