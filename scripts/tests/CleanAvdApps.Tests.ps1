@@ -164,14 +164,20 @@ Describe 'Initialize-CleanAvdApps' {
         Mock Complete-ChromeFirstRun { $script:steps.Add('finish'); $script:taps }
         $script:taps = @('stay signed out')
         Mock Write-Host {}
+        # The AVD's lock in a folder of the test's own.
+        $script:lockFolder = Join-Path $TestDrive 'sdd'
+        New-Item -ItemType Directory -Path $script:lockFolder -Force | Out-Null
+        Mock Enter-AvdLock { $script:steps.Add("lock $AvdName by $Owner"); $true }
+        Mock Exit-AvdLock { $script:steps.Add("unlock $AvdName") }
+        Mock Test-AvdLockHeld { $true }
     }
 
     It 'starts the clean AVD, finishes Chrome''s first run between its clean checks, checks it again, and closes the AVD' {
         $script:states.Enqueue('finished')
 
-        Initialize-CleanAvdApps -AvdName 'kestrel-api37b'
+        Initialize-CleanAvdApps -AvdName 'kestrel-api37b' -LockFolder $lockFolder
 
-        $steps | Should -Be @('start', 'device', 'clean before', 'finish', 'check', 'clean after', 'stop')
+        $steps | Should -Be @('lock kestrel-api37b by create-avd.ps1', 'start', 'device', 'clean before', 'finish', 'check', 'clean after', 'stop', 'unlock kestrel-api37b')
         Should -Invoke Write-Host -ParameterFilter { $Object -like '*was not finished; it was finished signed out (stay signed out).' }
     }
 
@@ -180,28 +186,53 @@ Describe 'Initialize-CleanAvdApps' {
         $script:taps = @()
         $script:states.Enqueue('finished')
 
-        Initialize-CleanAvdApps -AvdName 'kestrel-api37b'
+        Initialize-CleanAvdApps -AvdName 'kestrel-api37b' -LockFolder $lockFolder
 
-        $steps | Should -Be @('device', 'clean before', 'finish', 'check', 'clean after')
+        $steps | Should -Be @('lock kestrel-api37b by create-avd.ps1', 'device', 'clean before', 'finish', 'check', 'clean after', 'unlock kestrel-api37b')
         Should -Invoke Write-Host -ParameterFilter { $Object -like '*was finished already.' }
     }
 
     It 'fails when the first run is still not finished, and closes the AVD that it started' {
         $script:states.Enqueue('not finished')
 
-        { Initialize-CleanAvdApps -AvdName 'kestrel-api37b' } | Should -Throw -ExpectedMessage '*still not finished after the steps: stay signed out.'
-        $steps[-1] | Should -Be 'stop'
+        { Initialize-CleanAvdApps -AvdName 'kestrel-api37b' -LockFolder $lockFolder } | Should -Throw -ExpectedMessage '*still not finished after the steps: stay signed out.'
+        $steps[-2..-1] | Should -Be @('stop', 'unlock kestrel-api37b')
     }
 
     It 'fails when the AVD is not clean afterwards' {
         Mock Get-CleanAvdRefusal { 'kestrel-api37b holds 1 Google account' }
         $script:states.Enqueue('finished')
 
-        { Initialize-CleanAvdApps -AvdName 'kestrel-api37b' } | Should -Throw -ExpectedMessage 'kestrel-api37b holds 1 Google account'
+        { Initialize-CleanAvdApps -AvdName 'kestrel-api37b' -LockFolder $lockFolder } | Should -Throw -ExpectedMessage 'kestrel-api37b holds 1 Google account'
     }
 
     It 'refuses the owner''s AVD and touches nothing' {
-        { Initialize-CleanAvdApps -AvdName 'kestrel-api37' } | Should -Throw -ExpectedMessage 'kestrel-api37 is not a clean test AVD*'
+        { Initialize-CleanAvdApps -AvdName 'kestrel-api37' -LockFolder $lockFolder } | Should -Throw -ExpectedMessage 'kestrel-api37 is not a clean test AVD*'
+        $steps | Should -BeNullOrEmpty
+    }
+
+    # Gate 8H-3's review: create-avd.ps1 starts and uses the AVD, so it works inside the AVD's lock, as the other device
+    # scripts do.
+    It 'refuses, touching nothing, while another task holds the AVD''s lock' {
+        Mock Enter-AvdLock { $false }
+
+        { Initialize-CleanAvdApps -AvdName 'kestrel-api37b' -LockFolder $lockFolder } | Should -Throw -ExpectedMessage 'Another task holds the lock of kestrel-api37b*-LockHeld*'
+        $steps | Should -BeNullOrEmpty
+        Should -Invoke Exit-AvdLock -Times 0 -Exactly
+    }
+
+    It 'with -LockHeld, checks that the caller holds the AVD''s lock, takes none and gives none back, and refuses when no one holds it' {
+        $script:states.Enqueue('finished')
+
+        Initialize-CleanAvdApps -AvdName 'kestrel-api37b' -LockFolder $lockFolder -LockHeld
+
+        $steps[0] | Should -Be 'start'
+        Should -Invoke Enter-AvdLock -Times 0 -Exactly
+        Should -Invoke Exit-AvdLock -Times 0 -Exactly
+
+        Mock Test-AvdLockHeld { $false }
+        $steps.Clear()
+        { Initialize-CleanAvdApps -AvdName 'kestrel-api37b' -LockFolder $lockFolder -LockHeld } | Should -Throw -ExpectedMessage '-LockHeld says that the caller holds the lock of kestrel-api37b, but*'
         $steps | Should -BeNullOrEmpty
     }
 }

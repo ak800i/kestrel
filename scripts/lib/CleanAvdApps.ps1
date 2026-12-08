@@ -152,34 +152,57 @@ function Complete-ChromeFirstRun([string]$Serial) {
 }
 # Sets up the apps of the clean test AVD $AvdName as on the owner's AVD apart from his account: finishes Chrome's first
 # run, signed out, where it is not finished (Complete-ChromeFirstRun), says whether it was, and then checks it
-# (Get-ChromeFirstRunState), which fails the setup when the first run is still not finished. It starts the AVD when it does not run (Start-KestrelEmulator) and closes it again afterwards
-# (Stop-KestrelEmulator); one that runs stays running. It checks before and after that the AVD is clean (Assert-CleanAvd,
-# Get-CleanAvdRefusal), and signs nothing in. Throws for an AVD that is not a clean test AVD, and when a step fails.
-function Initialize-CleanAvdApps([string]$AvdName) {
+# (Get-ChromeFirstRunState), which fails the setup when the first run is still not finished. It works inside the AVD's
+# lock in $LockFolder, the main worktree's .superpowers\sdd (Enter-AvdLock in scripts\lib\Session.ps1), as the other
+# device scripts do: it takes the lock and gives it back afterwards, and refuses, touching nothing, while another task
+# holds it; with -LockHeld the caller holds it, which it checks. Without that folder, as in a clone without the
+# controller's files, no task shares the AVD and it takes no lock. It starts the AVD when it does not run
+# (Start-KestrelEmulator) and closes it again afterwards (Stop-KestrelEmulator); one that runs stays running. It checks
+# before and after that the AVD is clean (Assert-CleanAvd, Get-CleanAvdRefusal), and signs nothing in. Throws for an AVD
+# that is not a clean test AVD, and when a step fails.
+function Initialize-CleanAvdApps([string]$AvdName, [string]$LockFolder, [switch]$LockHeld) {
     $avd = Get-SharedTestAvd -Name $AvdName
     if (-not $avd -or $avd.Role -cne 'clean') { throw "$AvdName is not a clean test AVD, so its apps are not set up by a script." }
-    $serial = Find-EmulatorSerial $AvdName
-    $started = -not $serial
-    if ($started) { $serial = Start-KestrelEmulator -AvdName $AvdName -Window $false }
-    try {
-        Assert-TestDevice -Serial $serial -Needs clean
-        if ((Get-AcceptedTestAvd -Serial $serial).Name -cne $AvdName) { throw "$serial is not $AvdName." }
-        Assert-CleanAvd -Serial $serial
-        $tapped = @(Complete-ChromeFirstRun -Serial $serial)
-        if ($tapped.Count -gt 0) {
-            Write-Host "Chrome's first run on $AvdName was not finished; it was finished signed out ($($tapped -join ', '))."
+    $locking = $LockFolder -and (Test-Path -LiteralPath $LockFolder)
+    $taken = $false
+    if ($locking) {
+        if ($LockHeld) {
+            if (-not (Test-AvdLockHeld -AvdName $AvdName -Folder $LockFolder)) {
+                throw "-LockHeld says that the caller holds the lock of $AvdName, but neither $(Format-AvdLockNames $AvdName) exists."
+            }
+        } elseif (Enter-AvdLock -AvdName $AvdName -Folder $LockFolder -Owner 'create-avd.ps1') {
+            $taken = $true
         } else {
-            Write-Host "Chrome's first run on $AvdName was finished already."
+            throw ("Another task holds the lock of $AvdName ($(Format-AvdLockNames $AvdName)), so its apps were not set up. Wait until it is free, " +
+                'or, when you hold it, run scripts\create-avd.ps1 again with -LockHeld.')
         }
-        if ((Get-ChromeFirstRunState -Serial $serial) -cne 'finished') {
-            throw "Chrome's first run on $AvdName is still not finished after the steps: $(if ($tapped) { $tapped -join ', ' } else { 'none' })."
+    }
+    try {
+        $serial = Find-EmulatorSerial $AvdName
+        $started = -not $serial
+        if ($started) { $serial = Start-KestrelEmulator -AvdName $AvdName -Window $false }
+        try {
+            Assert-TestDevice -Serial $serial -Needs clean
+            if ((Get-AcceptedTestAvd -Serial $serial).Name -cne $AvdName) { throw "$serial is not $AvdName." }
+            Assert-CleanAvd -Serial $serial
+            $tapped = @(Complete-ChromeFirstRun -Serial $serial)
+            if ($tapped.Count -gt 0) {
+                Write-Host "Chrome's first run on $AvdName was not finished; it was finished signed out ($($tapped -join ', '))."
+            } else {
+                Write-Host "Chrome's first run on $AvdName was finished already."
+            }
+            if ((Get-ChromeFirstRunState -Serial $serial) -cne 'finished') {
+                throw "Chrome's first run on $AvdName is still not finished after the steps: $(if ($tapped) { $tapped -join ', ' } else { 'none' })."
+            }
+            $refusal = Get-CleanAvdRefusal -Serial $serial -When 'after its apps were set up'
+            if ($refusal) { throw $refusal }
+        } finally {
+            if ($started) {
+                $unclosed = Stop-KestrelEmulator -Serial $serial
+                if ($unclosed) { Write-Warning "$AvdName was not closed: $unclosed" }
+            }
         }
-        $refusal = Get-CleanAvdRefusal -Serial $serial -When 'after its apps were set up'
-        if ($refusal) { throw $refusal }
     } finally {
-        if ($started) {
-            $unclosed = Stop-KestrelEmulator -Serial $serial
-            if ($unclosed) { Write-Warning "$AvdName was not closed: $unclosed" }
-        }
+        if ($taken) { Exit-AvdLock -AvdName $AvdName -Folder $LockFolder }
     }
 }

@@ -12,9 +12,10 @@
 # (Initialize-CleanAvdApps in scripts\lib\CleanAvdApps.ps1): it reports whether Chrome's first run is finished and, when
 # it is not, finishes it signed out, with the AVD's clean check before and after. Each step does only what is missing, so
 # the script can run again on an AVD that exists. It starts the AVD for that when it does not run, and closes it again
-# with scripts\stop-emulator.ps1's close afterwards; hold the AVD's lock while it runs (AGENTS.md).
+# with scripts\stop-emulator.ps1's close afterwards. It does this inside the AVD's lock (AGENTS.md), which it takes itself
+# and gives back, and refuses while another task holds it; -LockHeld says that the caller holds it, which it checks.
 # Example: scripts\create-avd.ps1 -Name kestrel-api37b
-param([string]$Name)
+param([string]$Name, [switch]$LockHeld)
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\lib\Kestrel.ps1"
 . "$PSScriptRoot\lib\Session.ps1"
@@ -68,4 +69,6 @@ if (($before -join "`n") -cne ($after -join "`n")) {
 $avds = & (Join-Path $env:ANDROID_HOME 'emulator\emulator.exe') -list-avds
 Write-Host "AVDs: $($avds -join ', ')"
 if ($avds -notcontains $name) { throw "$name is missing from the AVD list" }
-if ((Get-SharedTestAvd -Name $name).Role -ceq 'clean') { Initialize-CleanAvdApps -AvdName $name }
+if ((Get-SharedTestAvd -Name $name).Role -ceq 'clean') {
+    Initialize-CleanAvdApps -AvdName $name -LockFolder (Join-Path $PSScriptRoot '..\.superpowers\sdd') -LockHeld:$LockHeld
+}
