@@ -1,0 +1,185 @@
+# The apps of a clean test AVD, set up as on kestrel-api37 apart from the owner's account (gate 8H-3): Chrome's first
+# run, finished signed out (Initialize-CleanAvdApps, which scripts\create-avd.ps1 runs for a clean AVD). kestrel-api37's
+# Chrome finished its first-run screens long ago, and the device tests that open a Custom Tab (CustomTabSignInTest) need
+# that, but a new AVD, such as
+# kestrel-api37b, shows them at Chrome's first start. scripts\create-avd.ps1 finishes them on a clean AVD through
+# Chrome's own screens, as a person would, and never signs anything in: it taps "Stay signed out", never "Add account to
+# device", and denies Chrome's notifications. Chrome's documented first-run switch (--disable-fre in
+# /data/local/tmp/chrome-command-line) is not used: on the AVDs' user build Chrome reads that file only while it is the
+# debug app ('am set-debug-app --persistent'), which would be a lasting difference from kestrel-api37, and the switch skips
+# the screens at every start instead of finishing them, so Chrome would still count its first run as not done.
+# Whether the first run is finished cannot be read without root, so the check starts Chrome and looks at what it shows
+# (Get-ChromeFirstRunState); every step ends with Chrome stopped and the home screen in front. The screen is read with
+# 'uiautomator dump' through 'adb exec-out', which writes no file on the device. Dot-source this file after
+# scripts\lib\Kestrel.ps1, scripts\lib\Session.ps1, scripts\lib\DeviceGuard.ps1 and scripts\lib\Picker.ps1, whose node
+# reader it shares.
+
+$ChromePackage = 'com.android.chrome'
+# Chrome's launcher activity; the first-run screens are org.chromium.chrome.browser.firstrun.FirstRunActivity (and, from
+# a Custom Tab, LightweightFirstRunActivity).
+$ChromeMain = 'com.android.chrome/com.google.android.apps.chrome.Main'
+# Each screen that Chrome's first run can show, by the id and the label of the one button that this script taps there,
+# both of which must match, as Chrome 145 shows them on Android 37 (recorded on kestrel-api37b on 8 December 2026):
+# the sign-in screen's "Stay signed out", the question on Chrome's first page whether it may send notifications, "No
+# thanks", and Android's own question for that, "Don't allow".
+$ChromeFirstRunSteps = @(
+    [pscustomobject]@{ Name = 'stay signed out'; Id = 'com.android.chrome:id/signin_fre_dismiss_button'; Labels = @('Stay signed out', 'Use without an account') }
+    [pscustomobject]@{ Name = 'no notifications'; Id = 'com.android.chrome:id/negative_button'; Labels = @('No thanks') }
+    [pscustomobject]@{ Name = 'deny notifications'; Id = 'com.android.permissioncontroller:id/permission_deny_button'; Labels = @("Don't allow", 'Don&apos;t allow') }
+)
+# The most taps of one first run, and the longest that a screen may take to show a button that this script knows.
+$ChromeFirstRunMaxTaps = 8
+$ChromeFirstRunScreenSeconds = 20
+$ChromeSettleSeconds = 3
+
+# The step of $ChromeFirstRunSteps whose button a 'uiautomator dump' shows, with the centre of that button as X and Y,
+# or nothing when the dump shows none of them.
+function Get-ChromeFirstRunTap([string]$Dump) {
+    $nodes = @(Get-PickerNode -Dump $Dump)
+    foreach ($step in $ChromeFirstRunSteps) {
+        $node = $nodes | Where-Object { $_.Id -ceq $step.Id -and $step.Labels -contains $_.Text } | Select-Object -First 1
+        if ($node -and $node.Bounds -match '^\[(\d+),(\d+)\]\[(\d+),(\d+)\]$') {
+            return [pscustomobject]@{
+                Name = $step.Name
+                X = [int][math]::Floor(([int]$Matches[1] + [int]$Matches[3]) / 2)
+                Y = [int][math]::Floor(([int]$Matches[2] + [int]$Matches[4]) / 2)
+            }
+        }
+    }
+}
+
+# The ids of the nodes of a 'uiautomator dump' that a tap can reach, for the message of a screen that this script does
+# not know: ids only, never a text.
+function Get-UiClickableIds([string]$Dump) {
+    @([regex]::Matches($Dump, '<node [^>]*>') | Where-Object { $_.Value -match 'clickable="true"' } | ForEach-Object {
+            if ($_.Value -match 'resource-id="([^"]+)"') { $Matches[1] }
+        } | Select-Object -Unique)
+}
+
+# What 'dumpsys activity activities' shows in front: 'first run' while Chrome's first-run screens, or Android's question
+# for Chrome's notifications, are in front, 'chrome' when Chrome shows a page, and 'other' for anything else.
+function Get-ChromeFront([string[]]$Activities) {
+    $front = @($Activities | Where-Object { $_ -match '\btopResumedActivity=' }) | Select-Object -First 1
+    if ("$front" -match "$([regex]::Escape($ChromePackage))/\S*FirstRunActivity" -or "$front" -match 'permissioncontroller/\S*GrantPermissionsActivity') { return 'first run' }
+    if ("$front" -match "\b$([regex]::Escape($ChromePackage))/") { return 'chrome' }
+    'other'
+}
+
+# What $Serial shows in front now (Get-ChromeFront).
+function Read-ChromeFront([string]$Serial) {
+    Get-ChromeFront -Activities @(Invoke-SettingsCommand -Serial $Serial -Command 'dumpsys activity activities')
+}
+
+# Waits until $Serial shows a page of Chrome or its first-run screens, at most $ChromeFirstRunScreenSeconds, and returns
+# what is in front then (Get-ChromeFront). Android asks for Chrome's notifications a moment after Chrome shows its page,
+# so a page counts only when it is still in front $ChromeSettleSeconds later.
+function Wait-ChromeFront([string]$Serial) {
+    $deadline = (Get-Date).AddSeconds($ChromeFirstRunScreenSeconds)
+    do {
+        $front = Read-ChromeFront -Serial $Serial
+        if ($front -eq 'chrome') {
+            Start-Sleep -Seconds $ChromeSettleSeconds
+            $front = Read-ChromeFront -Serial $Serial
+        }
+        if ($front -ne 'other') { return $front }
+        Start-Sleep -Seconds 1
+    } while ((Get-Date) -lt $deadline)
+    $front
+}
+
+# Starts Chrome on $Serial and returns what it shows (Wait-ChromeFront). It does not wait for the start with 'am start
+# -W', which on 8 December 2026 did not return while Chrome's launcher activity stayed hidden after a stop in its first
+# run; Wait-ChromeFront bounds the wait instead.
+function Start-ChromeMain([string]$Serial) {
+    Invoke-SettingsCommand -Serial $Serial -Command "am start -n $ChromeMain" | Out-Null
+    Wait-ChromeFront -Serial $Serial
+}
+
+# Stops Chrome on $Serial and brings the home screen to the front.
+function Stop-Chrome([string]$Serial) {
+    Invoke-SettingsCommand -Serial $Serial -Command "am force-stop $ChromePackage && input keyevent KEYCODE_HOME" | Out-Null
+}
+
+# The step of the first run that $Serial shows in front, $Front as Wait-ChromeFront read it: the step whose button its
+# screen shows (Get-ChromeFirstRunTap), or nothing when Chrome shows a page without one, as after its first run. Chrome
+# asks about its notifications on its first page, so a page is read too. Waits at most $ChromeFirstRunScreenSeconds for
+# a first-run screen to show a button that it knows, and throws, with the ids of the screen's buttons, when it shows none,
+# or when neither Chrome nor its first run is in front.
+function Get-ChromeFirstRunStep([string]$Serial, [string]$Front) {
+    if ($Front -eq 'other') { throw "Chrome on $Serial showed neither a page nor its first-run screens within $ChromeFirstRunScreenSeconds s." }
+    $deadline = (Get-Date).AddSeconds($ChromeFirstRunScreenSeconds)
+    do {
+        $dump = Read-PickerScreen -Serial $Serial
+        $tap = Get-ChromeFirstRunTap -Dump $dump
+        if ($tap -or $Front -eq 'chrome') { return $tap }
+        Start-Sleep -Seconds 1
+    } while ((Get-Date) -lt $deadline)
+    throw ("Chrome's first run on $Serial shows a screen that this script does not know (its buttons: " +
+        "$((Get-UiClickableIds -Dump $dump) -join ', ')); add its step to scripts\lib\CleanAvdApps.ps1's `$ChromeFirstRunSteps, signed out.")
+}
+
+# Whether Chrome's first run is finished on $Serial: 'finished' when Chrome starts with a page that asks nothing of its
+# first run, 'not finished' when it shows a step of it (Get-ChromeFirstRunStep), which throws for a screen that it does
+# not know. Chrome is stopped afterwards.
+function Get-ChromeFirstRunState([string]$Serial) {
+    try {
+        $step = Get-ChromeFirstRunStep -Serial $Serial -Front (Start-ChromeMain -Serial $Serial)
+    } finally {
+        Stop-Chrome -Serial $Serial
+    }
+    if ($step) { 'not finished' } else { 'finished' }
+}
+
+# Finishes Chrome's first run on $Serial, signed out: starts Chrome, and while it shows a step of the first run
+# (Get-ChromeFirstRunStep), taps that step's button, at most $ChromeFirstRunMaxTaps times, until Chrome shows a page that
+# asks nothing. Returns the names of the steps that it tapped, none when the first run was finished already. Throws when
+# a screen is one that it does not know, and when the first run is still not finished after the taps. Chrome is stopped
+# afterwards.
+function Complete-ChromeFirstRun([string]$Serial) {
+    $tapped = [System.Collections.Generic.List[string]]::new()
+    try {
+        $front = Start-ChromeMain -Serial $Serial
+        while ($tap = Get-ChromeFirstRunStep -Serial $Serial -Front $front) {
+            if ($tapped.Count -ge $ChromeFirstRunMaxTaps) { throw "Chrome's first run on $Serial was not finished after $ChromeFirstRunMaxTaps taps ($($tapped -join ', '))." }
+            Invoke-SettingsCommand -Serial $Serial -Command "input tap $($tap.X) $($tap.Y)" | Out-Null
+            $tapped.Add($tap.Name)
+            $front = Wait-ChromeFront -Serial $Serial
+        }
+    } finally {
+        Stop-Chrome -Serial $Serial
+    }
+    @($tapped)
+}
+# Sets up the apps of the clean test AVD $AvdName as on the owner's AVD apart from his account: finishes Chrome's first
+# run, signed out, where it is not finished (Complete-ChromeFirstRun), says whether it was, and then checks it
+# (Get-ChromeFirstRunState), which fails the setup when the first run is still not finished. It starts the AVD when it does not run (Start-KestrelEmulator) and closes it again afterwards
+# (Stop-KestrelEmulator); one that runs stays running. It checks before and after that the AVD is clean (Assert-CleanAvd,
+# Get-CleanAvdRefusal), and signs nothing in. Throws for an AVD that is not a clean test AVD, and when a step fails.
+function Initialize-CleanAvdApps([string]$AvdName) {
+    $avd = Get-SharedTestAvd -Name $AvdName
+    if (-not $avd -or $avd.Role -cne 'clean') { throw "$AvdName is not a clean test AVD, so its apps are not set up by a script." }
+    $serial = Find-EmulatorSerial $AvdName
+    $started = -not $serial
+    if ($started) { $serial = Start-KestrelEmulator -AvdName $AvdName -Window $false }
+    try {
+        Assert-TestDevice -Serial $serial -Needs clean
+        if ((Get-AcceptedTestAvd -Serial $serial).Name -cne $AvdName) { throw "$serial is not $AvdName." }
+        Assert-CleanAvd -Serial $serial
+        $tapped = @(Complete-ChromeFirstRun -Serial $serial)
+        if ($tapped.Count -gt 0) {
+            Write-Host "Chrome's first run on $AvdName was not finished; it was finished signed out ($($tapped -join ', '))."
+        } else {
+            Write-Host "Chrome's first run on $AvdName was finished already."
+        }
+        if ((Get-ChromeFirstRunState -Serial $serial) -cne 'finished') {
+            throw "Chrome's first run on $AvdName is still not finished after the steps: $(if ($tapped) { $tapped -join ', ' } else { 'none' })."
+        }
+        $refusal = Get-CleanAvdRefusal -Serial $serial -When 'after its apps were set up'
+        if ($refusal) { throw $refusal }
+    } finally {
+        if ($started) {
+            $unclosed = Stop-KestrelEmulator -Serial $serial
+            if ($unclosed) { Write-Warning "$AvdName was not closed: $unclosed" }
+        }
+    }
+}

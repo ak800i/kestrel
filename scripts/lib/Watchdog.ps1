@@ -95,6 +95,7 @@ function Get-ShortDeviceScripts {
     @{
         'accessibility-settings.ps1' = 'one read or write of the accessibility settings'
         'cold-boot.ps1' = 'one cold boot, which its own limits bound'
+        'create-avd.ps1' = 'creates the AVD with the SDK''s tools, and on a clean AVD finishes Chrome''s first run in one start of the emulator, whose steps have their own limits'
         'hook.ps1' = 'one hook call'
         'install.ps1' = 'one build and install'
         'push-models.ps1' = 'one copy of the models'
@@ -107,7 +108,6 @@ function Get-ShortDeviceScripts {
 # them reaches a device.
 function Get-NonDeviceScripts {
     @{
-        'create-avd.ps1' = 'creates the AVD with the SDK''s tools'
         'draw-ocr-fixtures.ps1' = 'draws image files'
         'gradle.ps1' = 'runs Gradle, which reaches no device'
         'make-room-sound.ps1' = 'makes a sound file'

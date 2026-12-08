@@ -1,0 +1,207 @@
+# Tests of scripts\lib\CleanAvdApps.ps1: Chrome's first run on a clean test AVD, finished signed out, with the device's
+# answers faked, so the tests need no device. scripts\test-scripts.ps1 runs these tests in Windows PowerShell 5.1 and in
+# PowerShell 7.
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseDeclaredVarsMoreThanAssignments', '',
+    Justification = 'Pester shares the variables of BeforeAll with the It blocks.')]
+param()
+
+BeforeAll {
+    . "$PSScriptRoot\..\lib\Kestrel.ps1"
+    . "$PSScriptRoot\..\lib\Session.ps1"
+    . "$PSScriptRoot\..\lib\Repository.ps1"
+    . "$PSScriptRoot\..\lib\DeviceGuard.ps1"
+    . "$PSScriptRoot\..\lib\Picker.ps1"
+    . "$PSScriptRoot\..\lib\CleanAvdApps.ps1"
+    # Chrome 145's sign-in screen of its first run on kestrel-api37b, shortened, as recorded on 8 December 2026.
+    $script:signInDump = '<hierarchy><node index="0" text="Make Chrome your own" resource-id="com.android.chrome:id/title" clickable="false" bounds="[0,941][1080,1026]" />' +
+        '<node index="1" text="Add account to device" resource-id="com.android.chrome:id/signin_fre_continue_button" clickable="true" bounds="[63,1899][1017,2025]" />' +
+        '<node index="2" text="Stay signed out" resource-id="com.android.chrome:id/signin_fre_dismiss_button" clickable="true" bounds="[63,2025][1017,2151]" /></hierarchy>'
+    $script:notificationsDump = '<hierarchy><node index="0" text="Allow" resource-id="com.android.permissioncontroller:id/permission_allow_button" clickable="true" bounds="[100,1500][980,1600]" />' +
+        '<node index="1" text="Don&apos;t allow" resource-id="com.android.permissioncontroller:id/permission_deny_button" clickable="true" bounds="[100,1620][980,1720]" /></hierarchy>'
+    $script:rationaleDump = '<hierarchy><node index="0" text="Chrome notifications make things easier" resource-id="" clickable="false" bounds="[100,1000][980,1100]" />' +
+        '<node index="1" text="No thanks" resource-id="com.android.chrome:id/negative_button" clickable="true" bounds="[100,1300][500,1400]" />' +
+        '<node index="2" text="Continue" resource-id="com.android.chrome:id/positive_button" clickable="true" bounds="[580,1300][980,1400]" /></hierarchy>'
+    $script:pageDump = '<hierarchy><node index="0" text="" resource-id="com.android.chrome:id/toolbar" clickable="false" bounds="[0,0][1080,200]" /></hierarchy>'
+    $script:firstRun = '  topResumedActivity=ActivityRecord{1 u0 com.android.chrome/org.chromium.chrome.browser.firstrun.FirstRunActivity t9}'
+    $script:asking = '  topResumedActivity=ActivityRecord{2 u0 com.google.android.permissioncontroller/com.android.permissioncontroller.permission.ui.GrantPermissionsActivity t9}'
+    $script:page = '  topResumedActivity=ActivityRecord{3 u0 com.android.chrome/org.chromium.chrome.browser.ChromeTabbedActivity t9}'
+    $script:launcher = '  topResumedActivity=ActivityRecord{4 u0 com.google.android.apps.nexuslauncher/.NexusLauncherActivity t1}'
+}
+
+Describe 'Get-ChromeFirstRunTap' {
+    It 'taps "Stay signed out" on the sign-in screen, and never the button that adds an account' {
+        $tap = Get-ChromeFirstRunTap -Dump $signInDump
+
+        $tap.Name | Should -Be 'stay signed out'
+        "$($tap.X) $($tap.Y)" | Should -Be '540 2088'
+        $onlyAdd = $signInDump -replace '<node index="2"[^>]*>', ''
+        Get-ChromeFirstRunTap -Dump $onlyAdd | Should -BeNullOrEmpty
+    }
+
+    It 'denies Chrome''s notifications, and never allows them' {
+        $tap = Get-ChromeFirstRunTap -Dump $notificationsDump
+
+        $tap.Name | Should -Be 'deny notifications'
+        "$($tap.X) $($tap.Y)" | Should -Be '540 1670'
+    }
+
+    It 'answers "No thanks" to the question on Chrome''s first page, and never "Continue"' {
+        $tap = Get-ChromeFirstRunTap -Dump $rationaleDump
+
+        $tap.Name | Should -Be 'no notifications'
+        "$($tap.X) $($tap.Y)" | Should -Be '300 1350'
+        Get-ChromeFirstRunTap -Dump $pageDump | Should -BeNullOrEmpty
+    }
+
+    It 'needs the id and the label of a step: a button with the label but another id is not tapped' {
+        Get-ChromeFirstRunTap -Dump ($signInDump -replace 'signin_fre_dismiss_button', 'other_button') | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Get-ChromeFront' {
+    It 'tells the first-run screens and Android''s question for Chrome from a page of Chrome and from another app' {
+        Get-ChromeFront -Activities @('x', $firstRun) | Should -Be 'first run'
+        Get-ChromeFront -Activities @($asking) | Should -Be 'first run'
+        Get-ChromeFront -Activities @($page) | Should -Be 'chrome'
+        Get-ChromeFront -Activities @($launcher) | Should -Be 'other'
+    }
+}
+
+Describe 'Complete-ChromeFirstRun and Get-ChromeFirstRunState' {
+    BeforeEach {
+        $script:commands = [System.Collections.Generic.List[string]]::new()
+        $script:fronts = [System.Collections.Generic.Queue[string]]::new()
+        $script:dumps = [System.Collections.Generic.Queue[string]]::new()
+        Mock Start-Sleep {}
+        Mock Invoke-SettingsCommand { $script:commands.Add($Command) }
+        Mock Read-ChromeFront { if ($script:fronts.Count -gt 1) { $script:fronts.Dequeue() } else { $script:fronts.Peek() } }
+        Mock Read-PickerScreen { if ($script:dumps.Count -gt 1) { $script:dumps.Dequeue() } else { $script:dumps.Peek() } }
+    }
+
+    It 'taps through the sign-in screen and the questions for notifications, signed out, until Chrome shows a page that asks nothing, and stops Chrome' {
+        # The page asks first; after "No thanks" Android may ask too, a moment after the page shows again.
+        foreach ($front in 'first run', 'chrome', 'chrome', 'chrome', 'first run', 'chrome', 'chrome') { $script:fronts.Enqueue($front) }
+        foreach ($dump in $signInDump, $rationaleDump, $notificationsDump, $pageDump) { $script:dumps.Enqueue($dump) }
+
+        $tapped = @(Complete-ChromeFirstRun -Serial 'emulator-5560')
+
+        $tapped | Should -Be @('stay signed out', 'no notifications', 'deny notifications')
+        @($commands | Where-Object { $_ -like 'input tap *' }) | Should -Be @('input tap 540 2088', 'input tap 300 1350', 'input tap 540 1670')
+        $commands[0] | Should -Be 'am start -n com.android.chrome/com.google.android.apps.chrome.Main'
+        $commands[-1] | Should -Be 'am force-stop com.android.chrome && input keyevent KEYCODE_HOME'
+    }
+
+    It 'taps nothing when the first run is finished' {
+        $script:fronts.Enqueue('chrome')
+        $script:dumps.Enqueue($pageDump)
+
+        @(Complete-ChromeFirstRun -Serial 'emulator-5560') | Should -BeNullOrEmpty
+        @($commands | Where-Object { $_ -like 'input tap *' }) | Should -BeNullOrEmpty
+    }
+
+    It 'stops at a screen that it does not know, names its buttons'' ids, taps nothing and stops Chrome' {
+        $script:fronts.Enqueue('first run')
+        $script:dumps.Enqueue('<hierarchy><node text="Something new" resource-id="com.android.chrome:id/new_button" clickable="true" bounds="[0,0][10,10]" /></hierarchy>')
+        $ChromeFirstRunScreenSeconds = 0
+
+        { Complete-ChromeFirstRun -Serial 'emulator-5560' } | Should -Throw -ExpectedMessage '*does not know (its buttons: com.android.chrome:id/new_button)*'
+        @($commands | Where-Object { $_ -like 'input tap *' }) | Should -BeNullOrEmpty
+        $commands[-1] | Should -Be 'am force-stop com.android.chrome && input keyevent KEYCODE_HOME'
+    }
+
+    It 'stops after its most taps when the first run never ends' {
+        $script:fronts.Enqueue('first run')
+        $script:dumps.Enqueue($signInDump)
+
+        { Complete-ChromeFirstRun -Serial 'emulator-5560' } | Should -Throw -ExpectedMessage "*not finished after $ChromeFirstRunMaxTaps taps*"
+        @($commands | Where-Object { $_ -like 'input tap *' }).Count | Should -Be $ChromeFirstRunMaxTaps
+    }
+
+    It 'reports the state from what Chrome shows at its start, also a question on its page, and stops Chrome' {
+        $script:fronts.Enqueue('first run')
+        $script:dumps.Enqueue($signInDump)
+        Get-ChromeFirstRunState -Serial 'emulator-5560' | Should -Be 'not finished'
+        $commands[-1] | Should -Be 'am force-stop com.android.chrome && input keyevent KEYCODE_HOME'
+
+        $script:fronts.Clear()
+        $script:fronts.Enqueue('chrome')
+        $script:dumps.Clear()
+        $script:dumps.Enqueue($rationaleDump)
+        Get-ChromeFirstRunState -Serial 'emulator-5560' | Should -Be 'not finished'
+
+        $script:dumps.Clear()
+        $script:dumps.Enqueue($pageDump)
+        Get-ChromeFirstRunState -Serial 'emulator-5560' | Should -Be 'finished'
+    }
+
+    It 'fails the check when neither Chrome nor its first run comes to the front' {
+        $script:fronts.Enqueue('other')
+        $ChromeFirstRunScreenSeconds = 0
+
+        { Get-ChromeFirstRunState -Serial 'emulator-5560' } | Should -Throw -ExpectedMessage '*showed neither a page nor its first-run screens*'
+    }
+
+    It 'takes a page for Chrome''s front only when it is still in front a moment later' {
+        foreach ($front in 'chrome', 'first run') { $script:fronts.Enqueue($front) }
+
+        Wait-ChromeFront -Serial 'emulator-5560' | Should -Be 'first run'
+        Should -Invoke Start-Sleep -ParameterFilter { $Seconds -eq $ChromeSettleSeconds } -Times 1 -Exactly
+    }
+}
+
+Describe 'Initialize-CleanAvdApps' {
+    BeforeEach {
+        $script:steps = [System.Collections.Generic.List[string]]::new()
+        $script:states = [System.Collections.Generic.Queue[string]]::new()
+        Mock Find-EmulatorSerial { $null }
+        Mock Start-KestrelEmulator { $script:steps.Add('start'); 'emulator-5560' }
+        Mock Stop-KestrelEmulator { $script:steps.Add('stop') }
+        Mock Assert-TestDevice { $script:steps.Add('device') }
+        Mock Get-AcceptedTestAvd { Get-TestAvd -Name 'kestrel-api37b' }
+        Mock Assert-CleanAvd { $script:steps.Add('clean before') }
+        Mock Get-CleanAvdRefusal { $script:steps.Add('clean after') }
+        Mock Get-ChromeFirstRunState { $script:steps.Add('check'); $script:states.Dequeue() }
+        Mock Complete-ChromeFirstRun { $script:steps.Add('finish'); $script:taps }
+        $script:taps = @('stay signed out')
+        Mock Write-Host {}
+    }
+
+    It 'starts the clean AVD, finishes Chrome''s first run between its clean checks, checks it again, and closes the AVD' {
+        $script:states.Enqueue('finished')
+
+        Initialize-CleanAvdApps -AvdName 'kestrel-api37b'
+
+        $steps | Should -Be @('start', 'device', 'clean before', 'finish', 'check', 'clean after', 'stop')
+        Should -Invoke Write-Host -ParameterFilter { $Object -like '*was not finished; it was finished signed out (stay signed out).' }
+    }
+
+    It 'only checks a running AVD whose first run is finished, and leaves it running' {
+        Mock Find-EmulatorSerial { 'emulator-5560' }
+        $script:taps = @()
+        $script:states.Enqueue('finished')
+
+        Initialize-CleanAvdApps -AvdName 'kestrel-api37b'
+
+        $steps | Should -Be @('device', 'clean before', 'finish', 'check', 'clean after')
+        Should -Invoke Write-Host -ParameterFilter { $Object -like '*was finished already.' }
+    }
+
+    It 'fails when the first run is still not finished, and closes the AVD that it started' {
+        $script:states.Enqueue('not finished')
+
+        { Initialize-CleanAvdApps -AvdName 'kestrel-api37b' } | Should -Throw -ExpectedMessage '*still not finished after the steps: stay signed out.'
+        $steps[-1] | Should -Be 'stop'
+    }
+
+    It 'fails when the AVD is not clean afterwards' {
+        Mock Get-CleanAvdRefusal { 'kestrel-api37b holds 1 Google account' }
+        $script:states.Enqueue('finished')
+
+        { Initialize-CleanAvdApps -AvdName 'kestrel-api37b' } | Should -Throw -ExpectedMessage 'kestrel-api37b holds 1 Google account'
+    }
+
+    It 'refuses the owner''s AVD and touches nothing' {
+        { Initialize-CleanAvdApps -AvdName 'kestrel-api37' } | Should -Throw -ExpectedMessage 'kestrel-api37 is not a clean test AVD*'
+        $steps | Should -BeNullOrEmpty
+    }
+}

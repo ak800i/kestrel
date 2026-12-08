@@ -150,7 +150,7 @@ class CustomTabSignInTest {
 
     private fun waitForTab() = waitFor("Chrome's Custom Tab") {
         val dump = shell("dumpsys activity activities")
-        if ("FirstRunActivity" in dump) fail("Chrome shows its first-run screens: open Chrome on this device once and finish them")
+        if ("FirstRunActivity" in dump) fail("Chrome shows its first-run screens: on a clean AVD run scripts\\create-avd.ps1 -Name <AVD>, which finishes them signed out; elsewhere open Chrome once and finish them")
         dump.lines().any { "topResumedActivity" in it && CUSTOM_TAB in it }
     }
 

@@ -8,10 +8,20 @@
 # (Get-KestrelAvdSettings in scripts\lib\Kestrel.ps1, such as its 6 CPUs) into its config.ini also when the AVD exists
 # already; a running AVD takes them at its next start. It signs nothing in: a new AVD has no Google account, and only the
 # owner adds his to kestrel-api37.
+# For a clean AVD it then sets up its apps as on kestrel-api37 apart from the owner's account, and checks them
+# (Initialize-CleanAvdApps in scripts\lib\CleanAvdApps.ps1): it reports whether Chrome's first run is finished and, when
+# it is not, finishes it signed out, with the AVD's clean check before and after. Each step does only what is missing, so
+# the script can run again on an AVD that exists. It starts the AVD for that when it does not run, and closes it again
+# with scripts\stop-emulator.ps1's close afterwards; hold the AVD's lock while it runs (AGENTS.md).
 # Example: scripts\create-avd.ps1 -Name kestrel-api37b
 param([string]$Name)
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\lib\Kestrel.ps1"
+. "$PSScriptRoot\lib\Session.ps1"
+. "$PSScriptRoot\lib\Repository.ps1"
+. "$PSScriptRoot\lib\DeviceGuard.ps1"
+. "$PSScriptRoot\lib\Picker.ps1"
+. "$PSScriptRoot\lib\CleanAvdApps.ps1"
 Use-KestrelToolchain
 
 if (-not $Name) { $Name = (Get-OwnerAvd).Name }
@@ -58,3 +68,4 @@ if (($before -join "`n") -cne ($after -join "`n")) {
 $avds = & (Join-Path $env:ANDROID_HOME 'emulator\emulator.exe') -list-avds
 Write-Host "AVDs: $($avds -join ', ')"
 if ($avds -notcontains $name) { throw "$name is missing from the AVD list" }
+if ((Get-SharedTestAvd -Name $name).Role -ceq 'clean') { Initialize-CleanAvdApps -AvdName $name }
