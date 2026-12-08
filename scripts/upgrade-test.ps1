@@ -149,9 +149,10 @@ function Wait-AddPage([string]$Page, [int]$Seconds = 20) {
 
 # Types $Value into the editable field that $Label names (Find-UpgradeField; the last one of that label with $Last), in
 # place of what it held: it taps the field once it holds still, waits until it has the focus, deletes the text that it
-# held and types $Value, each line break as the Enter key. Then it waits until the field holds exactly $Value, unless
-# $Secret: a key's field shows dots in place of its text, so the stub's record of the profile's check shows whether the
-# key reached it.
+# held and types $Value, each line break as the Enter key and each line in parts (Split-UpgradeInputText). After each
+# part and line break it waits until the field holds what the test has typed so far, so that the field takes every key,
+# unless $Secret: a key's field shows dots in place of its text, so the stub's record of the profile's check shows
+# whether the key reached it.
 function Set-Field([string]$Label, [string]$Value, [switch]$Secret, [switch]$Last) {
     $place = Wait-UpgradeStablePlace { Find-UpgradeField (Read-Screen) $Label -Last:$Last } 15
     if (-not $place) { throw "There is no field '$Label' on the screen." }
@@ -162,14 +163,30 @@ function Set-Field([string]$Label, [string]$Value, [switch]$Secret, [switch]$Las
     if ($field.Text.Length -gt 0) {
         Invoke-Device (@('shell', 'input', 'keyevent') + @(1..$field.Text.Length | ForEach-Object { 'KEYCODE_DEL' })) | Out-Null
     }
+    $typed = ''
     $lines = @($Value -split "`n")
     for ($i = 0; $i -lt $lines.Count; $i++) {
-        if ($i -gt 0) { Invoke-Device @('shell', 'input', 'keyevent', 'KEYCODE_ENTER') | Out-Null }
-        if ($lines[$i]) { Invoke-Device @('shell', 'input', 'text', (ConvertTo-DeviceInputText $lines[$i])) -Seconds 120 | Out-Null }
+        if ($i -gt 0) {
+            Invoke-Device @('shell', 'input', 'keyevent', 'KEYCODE_ENTER') | Out-Null
+            $typed += "`n"
+            if (-not $Secret) { Wait-FieldHolds $Label $typed }
+        }
+        foreach ($part in Split-UpgradeInputText $lines[$i]) {
+            Invoke-Device @('shell', 'input', 'text', (ConvertTo-DeviceInputText $part)) | Out-Null
+            $typed += $part
+            if (-not $Secret) { Wait-FieldHolds $Label $typed }
+        }
     }
-    if ($Secret) { return }
-    $held = Wait-UpgradeValue { Find-UpgradeField (Read-Screen) $Label -Last:$Last } { param($now) $now -and $now.Text -ceq $Value } 10
-    if (-not ($held -and $held.Text -ceq $Value)) { throw "The field '$Label' does not hold what the test typed." }
+}
+
+# Waits until the field that has the focus, the field '$Label' that Set-Field types into, holds exactly $Text, at most
+# 10 s, and stops when it does not; the message gives counts only. It finds the field by its focus, because a field
+# that has grown with its text can push its label out of the screen.
+function Wait-FieldHolds([string]$Label, [string]$Text) {
+    $held = Wait-UpgradeValue { Find-UpgradeFocusedField (Read-Screen) } { param($now) $now -and $now.Text -ceq $Text } 10
+    if (-not ($held -and $held.Text -ceq $Text)) {
+        throw "The field '$Label' holds $(if ($held) { $held.Text.Length } else { 'no' }) characters, not the $($Text.Length) that the test typed."
+    }
 }
 
 # Opens Kestrel's page $Page with an intent to MainActivity, which is singleTop in v1.0.0 and 1.1.0: it starts Kestrel,

@@ -109,6 +109,18 @@ function ConvertTo-DeviceInputText([string]$Text) {
     "'" + $Text.Replace(' ', '%s') + "'"
 }
 
+# The most characters that one 'adb shell input text' types: a longer text's key events came faster than 1.1.0's
+# Memory field took them, and the field dropped the end of each line of the long fact. The test types such a text in
+# parts and waits until the field holds each part before it types the next.
+$UpgradeTestTypingPart = 100
+
+# $Text in parts of at most $UpgradeTestTypingPart characters, in order; none for an empty text.
+function Split-UpgradeInputText([string]$Text) {
+    for ($start = 0; $start -lt $Text.Length; $start += $UpgradeTestTypingPart) {
+        $Text.Substring($start, [Math]::Min($UpgradeTestTypingPart, $Text.Length - $start))
+    }
+}
+
 # Whether an emulator console's answer to 'avd name' names exactly the test's AVD.
 function Test-UpgradeTestAvdAnswer($Answer) { (ConvertFrom-AvdNameAnswer $Answer) -ceq $UpgradeTestAvd }
 
@@ -511,23 +523,46 @@ $UpgradeTestKeyLabel = 'Key (optional)'
 # whether it has the focus (Focused) and the text that it holds (Text); $null when no field has that label, or when the
 # dump is not XML. A dump can hold the owner's notifications, so this only searches it and never prints it.
 function Find-UpgradeField([string]$Dump, [string]$Label, [switch]$Last) {
-    $xml = New-Object System.Xml.XmlDocument
-    try { $xml.LoadXml($Dump) } catch { return $null }
     $found = $null
-    foreach ($field in @($xml.SelectNodes("//node[@class='android.widget.EditText']"))) {
+    foreach ($field in @(Get-UpgradeEditableNodes $Dump)) {
         $labelled = $field.GetAttribute('hint') -ceq $Label -or
             @($field.SelectNodes('.//node') | Where-Object { $_.GetAttribute('text') -ceq $Label }).Count -gt 0
-        if ($labelled -and $field.GetAttribute('bounds') -match '^\[(\d+),(\d+)\]\[(\d+),(\d+)\]$') {
-            $found = [pscustomobject]@{
-                X = [int][math]::Floor(([int]$Matches[1] + [int]$Matches[3]) / 2)
-                Y = [int][math]::Floor(([int]$Matches[2] + [int]$Matches[4]) / 2)
-                Focused = $field.GetAttribute('focused') -eq 'true'
-                Text = $field.GetAttribute('text')
-            }
-            if (-not $Last) { return $found }
+        if ($labelled) {
+            $place = ConvertTo-UpgradeField $field
+            if ($place) { $found = $place }
+            if ($found -and -not $Last) { return $found }
         }
     }
     $found
+}
+
+# The editable field of a 'uiautomator dump' that has the focus, which takes the keys that the test types, as
+# Find-UpgradeField gives it: also when a field that has grown with its text no longer shows its label. $null when no
+# field has the focus, or when the dump is not XML. Like Find-UpgradeField, it only searches the dump.
+function Find-UpgradeFocusedField([string]$Dump) {
+    foreach ($field in @(Get-UpgradeEditableNodes $Dump)) {
+        if ($field.GetAttribute('focused') -eq 'true') { return ConvertTo-UpgradeField $field }
+    }
+    $null
+}
+
+# The nodes of the class android.widget.EditText of a 'uiautomator dump', as which uiautomator shows Compose's
+# OutlinedTextField; none when the dump is not XML.
+function Get-UpgradeEditableNodes([string]$Dump) {
+    $xml = New-Object System.Xml.XmlDocument
+    try { $xml.LoadXml($Dump) } catch { return }
+    $xml.SelectNodes("//node[@class='android.widget.EditText']")
+}
+
+# An editable node's centre (X and Y), whether it has the focus (Focused) and its text (Text); $null without bounds.
+function ConvertTo-UpgradeField($Node) {
+    if ($Node.GetAttribute('bounds') -notmatch '^\[(\d+),(\d+)\]\[(\d+),(\d+)\]$') { return $null }
+    [pscustomobject]@{
+        X = [int][math]::Floor(([int]$Matches[1] + [int]$Matches[3]) / 2)
+        Y = [int][math]::Floor(([int]$Matches[2] + [int]$Matches[4]) / 2)
+        Focused = $Node.GetAttribute('focused') -eq 'true'
+        Text = $Node.GetAttribute('text')
+    }
 }
 
 # The page of the add flow that a 'uiautomator dump' shows: 'form', the address form, by its two fields; 'method', the

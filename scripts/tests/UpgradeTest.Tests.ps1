@@ -327,6 +327,16 @@ Describe 'The memory of the update from 1.1.x' {
         foreach ($text in "it's", '50%', "two`nlines", "m$([char]0x2192)n") { { ConvertTo-DeviceInputText $text } | Should -Throw '*cannot type*' }
     }
 
+    It 'types a long line in parts that a field takes one after the other' {
+        $line = (Get-UpgradeFactLines)[0]
+        $parts = @(Split-UpgradeInputText $line)
+        $parts.Count | Should -BeGreaterThan 1
+        ($parts -join '') | Should -BeExactly $line
+        foreach ($part in $parts) { $part.Length | Should -BeLessOrEqual $UpgradeTestTypingPart }
+        @(Split-UpgradeInputText 'short') | Should -Be @('short')
+        @(Split-UpgradeInputText '').Count | Should -Be 0
+    }
+
     It 'has the memory of 1.1.x to make for 1.2.0 and later only' {
         Test-UpgradeMemoryScenario -From '1.1.0' -To '1.2.0' | Should -BeTrue
         Test-UpgradeMemoryScenario -From '1.1.3' -To '1.3.0' | Should -BeTrue
@@ -408,6 +418,16 @@ Describe 'The memory of the update from 1.1.x' {
         $page = '<hierarchy>' + (& $field 'contact Upgrade Mom' 100) + (& $field '' 400) + '</hierarchy>'
         (Find-UpgradeField $page 'What it means').Y | Should -Be 150
         (Find-UpgradeField $page 'What it means' -Last).Y | Should -Be 450
+    }
+
+    It 'finds the focused field also when its label has scrolled out of the screen' {
+        $page = '<hierarchy><node class="android.widget.EditText" text="Upgrade Mom" focused="false" bounds="[0,0][100,100]"><node text="Name" bounds="[0,0][9,9]" /></node>' +
+            '<node class="android.widget.EditText" text="a long fact" focused="true" bounds="[42,69][1038,1517]" /></hierarchy>'
+        $field = Find-UpgradeFocusedField $page
+        $field.Text | Should -BeExactly 'a long fact'
+        $field.Y | Should -Be 793
+        Find-UpgradeFocusedField $page.Replace('focused="true"', 'focused="false"') | Should -BeNullOrEmpty
+        Find-UpgradeFocusedField 'not xml' | Should -BeNullOrEmpty
     }
 
     It 'runs the waits'' scriptblocks with the caller''s variables, also those named as a wait''s own' {
