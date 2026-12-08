@@ -338,11 +338,22 @@ Describe 'Read-ReusableGradleRoom' {
             '   PID STATUS   INFO'
             '  3900 STOPPED  (stop command received)'
         )
+        $gradleMain = 'org.gradle.launcher.daemon.bootstrap.GradleDaemon 9.9.1'
+        $kotlinMain = 'org.jetbrains.kotlin.daemon.KotlinCompileDaemon --daemon-runFilesPath x'
+        # A Java process of this computer, with its memory and commit in MB.
+        function New-Java([int]$Id, [int]$Parent, [string]$CommandLine, [int]$MemoryMB, [int]$CommitMB) {
+            [pscustomobject]@{ ProcessId = $Id; ParentProcessId = $Parent; CommandLine = $CommandLine; WorkingSetSize = [double]$MemoryMB * 1MB; PrivatePageCount = [double]$CommitMB * 1MB }
+        }
     }
 
     BeforeEach {
-        Mock Get-KotlinDaemonIds { @(5100) }
-        Mock Get-ProcessRoom { [pscustomobject]@{ MemoryMB = 1000 * @($Ids).Count; CommitMB = 900 * @($Ids).Count } }
+        Mock Get-RepositoryGradleProperty { if ($Name -ceq 'org.gradle.jvmargs') { '-Xmx2g -Dfile.encoding=UTF-8' } }
+        $script:java = @(
+            New-Java 4100 1 "java -Xmx2g -Dfile.encoding=UTF-8 -cp g.jar $gradleMain" 1500 1400
+            New-Java 4200 1 "java -Xmx2g -Dfile.encoding=UTF-8 -cp g.jar $gradleMain" 1600 1500
+            New-Java 5100 4100 "java -Xmx2g -XX:+UseParallelGC -cp k.jar $kotlinMain" 900 800
+        )
+        Mock Get-JavaProcesses { $script:java }
     }
 
     It 'reads the idle and the busy daemons of the repository''s Gradle, and none that stopped' {
@@ -352,16 +363,33 @@ Describe 'Read-ReusableGradleRoom' {
         $daemons.Status | Should -Be @('IDLE', 'BUSY')
     }
 
-    It 'counts the idle daemons, and the Kotlin daemons only while no daemon of the repository''s Gradle is busy' {
+    It 'counts the idle daemon, and its Kotlin daemon only while no daemon of the repository''s Gradle is busy' {
         Mock Get-GradleDaemonStatus { $status }
         $room = Read-ReusableGradleRoom
-        "$($room.MemoryMB) $($room.CommitMB) $($room.Daemons)" | Should -Be '1000 900 1'
-        Should -Invoke Get-ProcessRoom -ParameterFilter { "$Ids" -eq '4100' }
+        "$($room.MemoryMB) $($room.CommitMB) $($room.Daemons)" | Should -Be '1500 1400 1'
 
         Mock Get-GradleDaemonStatus { $status | Where-Object { $_ -notmatch 'BUSY' } }
         $room = Read-ReusableGradleRoom
-        "$($room.MemoryMB) $($room.CommitMB) $($room.Daemons)" | Should -Be '2000 1800 2'
-        Should -Invoke Get-ProcessRoom -ParameterFilter { "$Ids" -eq '4100 5100' }
+        "$($room.MemoryMB) $($room.CommitMB) $($room.Daemons)" | Should -Be '2400 2200 2'
+    }
+
+    # Gate 8H-3's review, Important 1: gradlew --status lists the idle daemons of every worktree of this Gradle version, but a
+    # build reuses one of them.
+    It 'counts one of two idle Gradle daemons, the smallest with the repository''s JVM options, and none with other options' {
+        Mock Get-GradleDaemonStatus { @('  4100 IDLE     9.9.1', '  4300 IDLE     9.9.1', '  4400 IDLE     9.9.1') }
+        $script:java = @(
+            New-Java 4100 1 "java -Xmx2g -Dfile.encoding=UTF-8 -cp g.jar $gradleMain" 1500 1400
+            New-Java 4300 1 "java -Xmx2g -Dfile.encoding=UTF-8 -cp g.jar $gradleMain" 1100 1000
+            New-Java 4400 1 "java -Xmx4g -Dfile.encoding=UTF-8 -cp g.jar $gradleMain" 700 600
+        )
+
+        $room = Read-ReusableGradleRoom
+
+        "$($room.MemoryMB) $($room.CommitMB) $($room.Daemons)" | Should -Be '1100 1000 1'
+
+        $script:java = @(New-Java 4400 1 "java -Xmx4g -Dfile.encoding=UTF-8 -cp g.jar $gradleMain" 700 600)
+        $room = Read-ReusableGradleRoom
+        "$($room.MemoryMB) $($room.CommitMB) $($room.Daemons)" | Should -Be '0 0 0'
     }
 
     It 'counts nothing when no daemon of the repository''s Gradle is idle, not even a Kotlin daemon' {
@@ -370,6 +398,6 @@ Describe 'Read-ReusableGradleRoom' {
         $room = Read-ReusableGradleRoom
 
         "$($room.MemoryMB) $($room.CommitMB) $($room.Daemons)" | Should -Be '0 0 0'
-        Should -Invoke Get-ProcessRoom -Times 0 -Exactly
+        Should -Invoke Get-JavaProcesses -Times 0 -Exactly
     }
 }

@@ -28,6 +28,17 @@ function Invoke-RepositoryGradle([string[]]$Arguments) {
     }
 }
 
+# The value of the property $Name in the repository's gradle.properties, as Gradle reads a 'name=value' line there, or
+# $null when the file has no such line.
+function Get-RepositoryGradleProperty([string]$Name) {
+    $path = Join-Path (Get-RepositoryRoot) 'gradle.properties'
+    if (-not (Test-Path -LiteralPath $path)) { return $null }
+    foreach ($line in [IO.File]::ReadAllLines($path)) {
+        if ($line -match '^\s*([^#!=:\s][^=:]*?)\s*[=:]\s*(.*)$' -and $Matches[1] -ceq $Name) { return $Matches[2].Trim() }
+    }
+    $null
+}
+
 # The answer of the repository's Gradle wrapper to --status: its daemons of the repository's Gradle version, each with its
 # process ID and whether it is IDLE or BUSY (ConvertFrom-GradleStatus in scripts\lib\EmulatorCapacity.ps1), as lines. It
 # starts no daemon and no build, and waits at most $GradleStatusSeconds (Invoke-TimedProcess in scripts\lib\Kestrel.ps1);

@@ -69,6 +69,20 @@ Describe 'Get-RepositoryRoot and Invoke-RepositoryGradle' {
     }
 }
 
+Describe 'Get-RepositoryGradleProperty' {
+    It 'reads a property of the repository''s gradle.properties as Gradle does, and nothing for one that it lacks' {
+        $path = Join-Path $root 'gradle.properties'
+        [IO.File]::WriteAllText($path, "# org.gradle.jvmargs=-Xmx9g`norg.gradle.jvmargs=-Xmx2g -Dfile.encoding=UTF-8`norg.gradle.parallel = true`n")
+        try {
+            Get-RepositoryGradleProperty 'org.gradle.jvmargs' | Should -BeExactly '-Xmx2g -Dfile.encoding=UTF-8'
+            Get-RepositoryGradleProperty 'org.gradle.parallel' | Should -BeExactly 'true'
+            Get-RepositoryGradleProperty 'kotlin.daemon.jvmargs' | Should -BeNullOrEmpty
+        } finally {
+            Remove-Item -LiteralPath $path
+        }
+    }
+}
+
 Describe 'The database version' {
     It 'reads the repository''s version, and refuses a text that is no version' {
         New-Item -ItemType Directory -Path (Join-Path $root 'core\privacy') -Force | Out-Null

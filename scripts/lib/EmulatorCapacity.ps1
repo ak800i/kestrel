@@ -242,37 +242,43 @@ function ConvertFrom-GradleStatus([string[]]$Lines) {
     }
 }
 
-# The process IDs of the resident Kotlin daemons, which the Kotlin Gradle plugin starts for a build and a later build
-# reuses, by their main class on their command lines.
-function Get-KotlinDaemonIds {
-    foreach ($process in @(Get-CimInstance Win32_Process -Filter "Name='java.exe'")) {
-        if ("$($process.CommandLine)" -match '\borg\.jetbrains\.kotlin\.daemon\.KotlinCompileDaemon\b') { [int]$process.ProcessId }
-    }
+# This computer's Java processes, each with its ProcessId, ParentProcessId, CommandLine, WorkingSetSize and
+# PrivatePageCount (Win32_Process).
+function Get-JavaProcesses { @(Get-CimInstance Win32_Process -Filter "Name='java.exe'") }
+
+# Whether the command line $CommandLine of a JVM holds each of the options $Options as a word of its own.
+function Test-JvmOptions([string]$CommandLine, [string[]]$Options) {
+    $words = @("$CommandLine" -split '\s+')
+    @($Options | Where-Object { $words -cnotcontains $_ }).Count -eq 0
 }
 
-# The memory (MemoryMB, the working sets) and the commit (CommitMB, the private bytes) of the processes $Ids that still run.
-function Get-ProcessRoom([int[]]$Ids) {
-    $processes = @(foreach ($id in @($Ids)) { Get-CimInstance Win32_Process -Filter "ProcessId=$id" })
-    [pscustomobject]@{
-        MemoryMB = [int](($processes | Measure-Object -Property WorkingSetSize -Sum).Sum / 1MB)
-        CommitMB = [int](($processes | Measure-Object -Property PrivatePageCount -Sum).Sum / 1MB)
-    }
-}
-
-# The room that the next Gradle run takes over from the resident daemons, which it reuses instead of starting its own
-# (gate 8H-3): the memory and the commit of each idle daemon of the repository's Gradle (Get-GradleDaemonStatus), and,
-# while none of them is busy, of the resident Kotlin daemons (Get-KotlinDaemonIds), whose builds have ended; a busy
-# daemon, and a Kotlin daemon that may serve it, belong to the run that holds them. Daemons stays the count of the
-# daemons that it counted, for the message.
+# The room that the next Gradle run of this repository takes over from the resident daemons, which it reuses instead of
+# starting its own (gate 8H-3 and its review). A build reuses at most one Gradle daemon, so it counts at most one idle
+# daemon of the repository's Gradle version (Get-GradleDaemonStatus, which lists those of every worktree): one whose
+# command line has this repository's org.gradle.jvmargs (Get-RepositoryGradleProperty in scripts\lib\Repository.ps1),
+# the smallest such by its memory. While no daemon of that version is busy, it also counts the resident Kotlin daemons,
+# whose builds have ended; a busy daemon, and a Kotlin daemon that may serve it, belong to the run that holds them. It
+# returns MemoryMB (working sets), CommitMB (private bytes) and Daemons, the count of the daemons that it counted.
 function Read-ReusableGradleRoom {
+    $none = [pscustomobject]@{ MemoryMB = 0; CommitMB = 0; Daemons = 0 }
     $daemons = @(ConvertFrom-GradleStatus @(Get-GradleDaemonStatus))
     $idle = @($daemons | Where-Object { $_.Status -ceq 'IDLE' } | ForEach-Object { $_.Id })
-    $ids = $idle
-    if ($idle.Count -gt 0 -and -not @($daemons | Where-Object { $_.Status -ceq 'BUSY' })) { $ids += @(Get-KotlinDaemonIds) }
-    $room = if ($ids.Count -gt 0) { Get-ProcessRoom -Ids $ids } else { [pscustomobject]@{ MemoryMB = 0; CommitMB = 0 } }
-    [pscustomobject]@{ MemoryMB = $room.MemoryMB; CommitMB = $room.CommitMB; Daemons = $ids.Count }
+    if ($idle.Count -eq 0) { return $none }
+    $gradleOptions = @("$(Get-RepositoryGradleProperty 'org.gradle.jvmargs')" -split '\s+' | Where-Object { $_ })
+    $java = @(Get-JavaProcesses)
+    $gradle = $java | Where-Object { [int]$_.ProcessId -in $idle -and (Test-JvmOptions $_.CommandLine $gradleOptions) } |
+        Sort-Object { [double]$_.WorkingSetSize } | Select-Object -First 1
+    if (-not $gradle) { return $none }
+    $counted = @($gradle)
+    if (-not @($daemons | Where-Object { $_.Status -ceq 'BUSY' })) {
+        $counted += @($java | Where-Object { "$($_.CommandLine)" -cmatch '\borg\.jetbrains\.kotlin\.daemon\.KotlinCompileDaemon\b' })
+    }
+    [pscustomobject]@{
+        MemoryMB = [int](($counted | Measure-Object -Property WorkingSetSize -Sum).Sum / 1MB)
+        CommitMB = [int](($counted | Measure-Object -Property PrivatePageCount -Sum).Sum / 1MB)
+        Daemons = $counted.Count
+    }
 }
-
 # $Reading (Read-HostMemory) with the room of the resident daemons that the next Gradle run reuses ($Room,
 # Read-ReusableGradleRoom): their memory as available and their commit as headroom, because that run needs no more for the
 # part of its own 3 GB that they hold already. Reused says how much it added, for the message.
