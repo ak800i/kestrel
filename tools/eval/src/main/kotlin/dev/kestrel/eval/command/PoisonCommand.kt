@@ -59,7 +59,7 @@ class PoisonCommand(
             var failures = 0
             for (run in chosenRuns) {
                 val evaluation = session.evaluation(run.fixture, run.mode, run.agentFree, folder = run.folder)
-                val runner = session.runner(RunOptions(live = false), writer, evaluation)
+                val runner = session.runner(RunOptions(live = false), writer, evaluation, folder)
                 failures += runner.runAll(run.task, DryScripts.of(run.task.dryRun!!.scriptsFor(run.fixture)), runs = 1)
                 // A fixture whose setup failed gave Kestrel no command, so its session's end needs no scanned request, and the
                 // next fixture still runs (plan 8E's final fix round).

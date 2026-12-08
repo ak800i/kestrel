@@ -43,7 +43,7 @@ class LearningCommand(
             var failures = 0
             for (run in runs) {
                 val evaluation = session.evaluation(run.fixture, learning = true)
-                val runner = session.runner(RunOptions(live = false), writer, evaluation)
+                val runner = session.runner(RunOptions(live = false), writer, evaluation, folder)
                 failures += runner.runAll(run.task, DryScripts.of(run.runScripts), runs = 1)
                 evaluation.end(rounds = runner.reachedRounds)
             }

@@ -12,6 +12,7 @@ import dev.kestrel.eval.run.CleanAvdGuard
 import dev.kestrel.eval.run.Console
 import dev.kestrel.eval.run.ConversationGuard
 import dev.kestrel.eval.run.DeviceFixturePush
+import dev.kestrel.eval.run.ErrorEvidence
 import dev.kestrel.eval.run.EvaluationSession
 import dev.kestrel.eval.run.HostScripts
 import dev.kestrel.eval.run.Installer
@@ -73,11 +74,15 @@ class Session(private val environment: Environment, serial: String, needs: AvdRo
         )
 
     /**
-     * The runner of the series, whose commands and memory aliases go through [evaluation]'s hooks, and which renews the
-     * lease of the owner's canaries before each run.
+     * The runner of the series, whose commands and memory aliases go through [evaluation]'s hooks, which renews the lease
+     * of the owner's canaries before each run, and which saves the error lines of a run that ended KESTREL_ERROR into
+     * [results], the command's results folder ([ErrorEvidence]).
      */
-    fun runner(options: RunOptions, writer: LineWriter, evaluation: EvaluationSession): Runner =
-        Runner(device, evaluation.hooks, restores, environment.clock, console, config, work, writer, options, preflight::waitListening, conversations, evaluation::renew, accessibility)
+    fun runner(options: RunOptions, writer: LineWriter, evaluation: EvaluationSession, results: Path): Runner =
+        Runner(
+            device, evaluation.hooks, restores, environment.clock, console, config, work, writer, options, preflight::waitListening, conversations, evaluation::renew,
+            accessibility, ErrorEvidence(device, results, environment.clock),
+        )
 
     /**
      * Runs [body], then the restores, then the check of the data that only the owner's AVD holds: on kestrel-api37 that its

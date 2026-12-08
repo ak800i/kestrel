@@ -18,7 +18,9 @@ import java.nio.file.Paths
  * console and appended to `--results` with the step `task`. Without `--live` the runs use the task's form without a
  * model: its stand-in with its script, as scripts\a71-agent.ps1's dry run needs, and `--dry-run` runs that form once; a
  * task without one writes `result=skipped reason=untestable`, as do a task that runs only with the scripted model with
- * `--live` and a task that the device does not run, before the preflight changes anything. Returns 0 when no run
+ * `--live` and a task that the device does not run, before the preflight changes anything. A run that ended KESTREL_ERROR
+ * leaves Kestrel's error lines in a file next to `--results`, or in `eval-results` without it
+ * ([dev.kestrel.eval.run.ErrorEvidence]). Returns 0 when no run
  * failed, else 1.
  */
 class RunCommand(private val environment: Environment, private val command: Command.Run) {
@@ -52,7 +54,9 @@ class RunCommand(private val environment: Environment, private val command: Comm
             session.prepare(listOf(executed), command.live, scripts)
             val evaluation = session.evaluation(command.customizations)
             val options = RunOptions(command.live, command.model, command.name)
-            val runner = session.runner(options, writer, evaluation)
+            // The error lines of a run that ended KESTREL_ERROR go next to the results file, or into eval-results without one.
+            val results = command.results?.let { Paths.get(it).toAbsolutePath().parent } ?: environment.root.resolve("eval-results")
+            val runner = session.runner(options, writer, evaluation, results)
             val failures = runner.runAll(executed, scripts.takeIf { !command.live }?.let(DryScripts::of), runs)
             evaluation.end(rounds = runner.reachedRounds)
             if (failures > 0) 1 else 0

@@ -34,6 +34,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.nio.file.Files
 import kotlin.random.Random
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
@@ -55,7 +56,8 @@ class RunnerTest {
         conversations: ConversationGuard = ConversationGuard(run.hooks, run.clock),
     ) = Runner(
         run.device, run.hooks, restores, run.clock, run.console, run.scope.config, run.scope.work, writer, RunOptions(live),
-        { listening() }, conversations, { lease() }, run.accessibility, Markers(Random(1)), { "t${++tagNumber}" },
+        { listening() }, conversations, { lease() }, run.accessibility, ErrorEvidence(run.device, run.scope.work, run.clock), Markers(Random(1)),
+        { "t${++tagNumber}" },
     )
 
     private fun task(
@@ -166,6 +168,36 @@ class RunnerTest {
         assertEquals(listOf(mapOf("do" to "stop-typed")), run.adb.hookCalls("GOAL_CONTROL"))
         assertEquals("none", goal)
         assertFalse(open)
+    }
+
+    // Gate 8H: a run that ended KESTREL_ERROR keeps Kestrel's own error lines in the results folder, read before its
+    // restores, so that the failure keeps its evidence.
+    @Test
+    fun aRunThatEndsKestrelErrorSavesKestrelsErrorLinesBeforeItsRestores() {
+        run.adb.hook("AGENT_TASK") { done.replace("end=FINISHED", "end=KESTREL_ERROR") }
+        run.adb.on("^date \\+%s$") { "1796716383" }
+        run.adb.on("^dumpsys package dev\\.kestrel$") { "    appId=10353" }
+        run.adb.on("^logcat ") { "         1796716390.101  1696  1720 W Kestrel : A goal's round failed: java.lang.IllegalStateException" }
+
+        val line = runner().run(task(), DryScripts("[]"), 1, "maple heron")
+
+        assertEquals(Reason.END, line.reason)
+        val saved = Files.list(run.scope.work).use { files -> files.filter { it.fileName.toString().startsWith("kestrel-error-stand-in-hotspot-run1-") }.toList() }
+        assertEquals(1, saved.size)
+        assertTrue(Files.readAllLines(saved.single()).contains("1796716390.101 1696 1720 W Kestrel: failed: java.lang.IllegalStateException"))
+        assertTrue(run.adb.commands.toString(), run.adb.commands.single { it.startsWith("logcat") }.contains("-t 1796716383.000"))
+        assertTrue(run.adb.commands.indexOfFirst { it.startsWith("logcat") } < run.adb.commands.indexOfFirst { "delete-typed" in it })
+        assertTrue(run.console.lines.toString(), "Task stand-in-hotspot, run 1 ended KESTREL_ERROR; Kestrel's error lines are in ${saved.single()}." in run.console.lines)
+    }
+
+    @Test
+    fun aRunThatDoesNotEndKestrelErrorReadsNoLog() {
+        run.adb.hook("AGENT_TASK") { done.replace("end=FINISHED", "end=CANCELLED") }
+        run.adb.on("^dumpsys package dev\\.kestrel$") { "    appId=10353" }
+
+        runner().run(task(), DryScripts("[]"), 1, "maple heron")
+
+        assertTrue(run.adb.commands.toString(), run.adb.commands.none { it.startsWith("logcat") })
     }
 
     // One rule for every stop (plan 7G): a run's restore stops only the goal of the hooks' own conversation. When the

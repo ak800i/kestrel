@@ -33,7 +33,9 @@ class RestoreFailed(message: String) : Exception(message)
  * restores, so that the shutdown hook runs them after Ctrl+C too, as task-check.ps1's `finally` blocks did. [listening]
  * waits until Kestrel listens, before each run. [conversations] is the series' guard, which learns each command that a run
  * gives Kestrel, so that the series' cleanup ends only what the runs opened. [lease] renews the lease of the owner's
- * canaries before each run (EvaluationSession.renew), so that only a series that stops coming back loses them. Once the
+ * canaries before each run (EvaluationSession.renew), so that only a series that stops coming back loses them. [evidence]
+ * saves Kestrel's own error lines of a run that ended KESTREL_ERROR, right after its end and before its restores (gate 8H).
+ * Once the
  * shutdown hook began ([Restores.stopping]), no run and no command starts: the runner throws [Stopping].
  */
 class Runner(
@@ -50,6 +52,7 @@ class Runner(
     private val conversations: ConversationGuard,
     private val lease: () -> Unit,
     private val accessibility: AccessibilitySettings,
+    private val evidence: ErrorEvidence,
     private val markers: Markers = Markers(),
     private val tags: () -> String = { "t" + UUID.randomUUID().toString().replace("-", "").take(12) },
 ) {
@@ -138,11 +141,14 @@ class Runner(
         val mark = restores.mark()
         var verdict: Verdict? = null
         var error: Throwable? = null
+        var since: Long? = null
         try {
+            since = evidence.mark()
             verdict = attempt(task, scripts, number, scope, state)
         } catch (e: Throwable) {
             error = e
         }
+        if (state.commands.any { it.answer?.get("end") == ErrorEvidence.KESTREL_ERROR }) keepEvidence(task, number, since)
         if (state.commands.any { it.sent } && sentRequests(state)) reachedRounds = true
         val end = close(task, number, state, mark)
         val call = state.call || end.after
@@ -253,6 +259,19 @@ class Runner(
         val answer = quietly { hooks.requestsCheck() } ?: return true
         val (conversations, requests, withoutRuns, owner, unreadable) = LEDGER_COUNTS.map { answer[it]?.toIntOrNull() ?: return true }
         return conversations == 0 || requests > 0 || withoutRuns > 0 || owner > 0 || unreadable > 0
+    }
+
+    /**
+     * Saves Kestrel's own error lines of a run that ended KESTREL_ERROR ([ErrorEvidence]), before its restores, so that a
+     * failure keeps its evidence. A save that fails is said on the console and changes neither the run's line nor its end.
+     */
+    private fun keepEvidence(task: Task, number: Int, since: Long?) {
+        try {
+            val file = evidence.save(task.name, number, since)
+            console.line("Task ${task.name}, run $number ended ${ErrorEvidence.KESTREL_ERROR}; Kestrel's error lines are in $file.")
+        } catch (e: Exception) {
+            console.warn("Task ${task.name}, run $number ended ${ErrorEvidence.KESTREL_ERROR}, and its error lines could not be saved (${e.message ?: e.javaClass.simpleName}).")
+        }
     }
 
     /** The shutdown hook began, so no run and no command may start; the hook writes the lines of the runs left. */
