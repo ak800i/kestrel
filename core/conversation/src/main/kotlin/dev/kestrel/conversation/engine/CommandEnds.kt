@@ -33,6 +33,15 @@ internal class CommandEnds(private val end: (CommandRecord) -> Unit, private val
 
     private val waiting = LinkedHashMap<Ended, Stage>()
 
+    // The commands that left [waiting] and whose [end] has not returned yet, so that [ending] has no gap between them.
+    private var releasing = 0
+
+    /**
+     * Whether a command's pin still waits to end or is ending now: from [noted] until its [end] has returned, so that a
+     * reader who waits until no command is ending knows that each ended command's end has reached [end].
+     */
+    fun ending(): Boolean = synchronized(waiting) { waiting.isNotEmpty() || releasing > 0 }
+
     /** The loop's step ended [record]'s command in [conversation] for good. */
     fun noted(conversation: ConversationId, record: CommandRecord) {
         synchronized(waiting) { waiting[Ended(conversation, record)] = Stage.NOTED }
@@ -52,14 +61,14 @@ internal class CommandEnds(private val end: (CommandRecord) -> Unit, private val
                 return
             }
             val failedBefore = waiting.entries.filter { it.key.conversation == conversation && it.value == Stage.FAILED }.map { it.key }
-            (taken.filter { it in waiting } + failedBefore).onEach { waiting.remove(it) }
+            (taken.filter { it in waiting } + failedBefore).onEach { waiting.remove(it) }.also { releasing += it.size }
         }
         release(done)
     }
 
     /** The store no longer holds the conversations that [gone] names, nor any goal of them that waited to be stored as ended. */
     fun deleted(gone: (ConversationId) -> Boolean) {
-        val done = synchronized(waiting) { waiting.keys.filter { gone(it.conversation) }.onEach { waiting.remove(it) } }
+        val done = synchronized(waiting) { waiting.keys.filter { gone(it.conversation) }.onEach { waiting.remove(it) }.also { releasing += it.size } }
         release(done)
     }
 
@@ -68,19 +77,24 @@ internal class CommandEnds(private val end: (CommandRecord) -> Unit, private val
 
     /** A deletion of every conversation, which started when [before] ([waitingNow]) waited, is done: those of them that still wait end. */
     fun deleted(before: List<Ended>) {
-        val done = synchronized(waiting) { before.filter { it in waiting }.onEach { waiting.remove(it) } }
+        val done = synchronized(waiting) { before.filter { it in waiting }.onEach { waiting.remove(it) }.also { releasing += it.size } }
         release(done)
     }
 
+    // Ends each of [done], which [releasing] counts until every one of their ends has returned, also when one throws.
     private fun release(done: List<Ended>) {
-        for (command in done) {
-            try {
-                end(command.record)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                report("Ending a command", e)
+        try {
+            for (command in done) {
+                try {
+                    end(command.record)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    report("Ending a command", e)
+                }
             }
+        } finally {
+            synchronized(waiting) { releasing -= done.size }
         }
     }
 

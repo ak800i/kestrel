@@ -60,6 +60,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
@@ -408,6 +409,23 @@ class RoundCustomizationsTest {
         assertEquals(emptyList<Any>(), ownerStore.pinned(pinned))
         val kept = GuidancePin(CustomizationContext.Owner, listOf(second.revision, third.revision))
         assertEquals(listOf(second.revision, third.revision).sortedBy { it }, ownerStore.pinned(kept).map { it.second.id }.sortedBy { it })
+        assertEquals(emptyList<String>(), failures)
+    }
+
+    // Gate 8H-2: a command's end is ending from its call until its pin's release and the upkeep have run, so that the
+    // device tests' guard of the owner's store waits for the store's write of the release.
+    @Test
+    fun aCommandsEndIsEndingUntilItsReleaseAndUpkeepHaveRun() = runTest {
+        val customizations = customizations()
+        val pinned = ownerStore.pin()
+        assertFalse(customizations.ending)
+
+        customizations.ended(pinned)
+        assertTrue(customizations.ending)
+        runCurrent()
+
+        assertFalse(customizations.ending)
+        assertEquals(noOpenPins(), openPins(ownerRows))
         assertEquals(emptyList<String>(), failures)
     }
 

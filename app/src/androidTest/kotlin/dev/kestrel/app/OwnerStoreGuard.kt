@@ -26,7 +26,8 @@ import org.junit.runners.model.Statement
  * (the instrumentation argument `kestrelRunId`, which `scripts\connected-test.ps1` passes), through the process's one
  * `KestrelDatabase`, so that Room's invalidation reaches the graph's flows; it builds no graph of its own. It fails the
  * test before its body when there is no run id, when a snapshot is there already, or when the rows cannot be read or
- * written. After the test, once the graph's conversation has no running goal round (within [ROUND_DEADLINE_MILLIS]; a
+ * written. After the test, once the graph's conversation has no running goal round and no command whose end still writes
+ * the store, its pin's release and the learning loop's upkeep after the goal's end (within [ROUND_DEADLINE_MILLIS]; a
  * round that still runs then is stopped as the owner's stop does, and the test fails), it puts the rows back in one
  * transaction, reads them again, and deletes the file only after that check. A round that runs on after the stop leaves
  * the snapshot for the script, which puts it back once the test's process has ended.
@@ -48,11 +49,16 @@ class OwnerStoreGuard internal constructor(
         GraphRounds,
     )
 
-    /** The goal rounds of the graph's conversation, which may write the owner's store while they run. */
+    /**
+     * Kestrel's goal work in the graph's conversation, which may write the owner's store while it runs: the goal rounds,
+     * and the ends of the commands whose goals ended (gate 8H-2), whose pins' release and learning upkeep write the store
+     * after the goal has left the conversation's view.
+     */
     interface GoalRounds {
         /** Returns once Kestrel's start has converted the owner's old memory and restored the conversation. */
         suspend fun settled()
 
+        /** Whether a goal round runs, or a command whose goal ended has not finished ending. */
         fun running(): Boolean
 
         /** Stops the running goal as the owner's "stop" does. */
@@ -93,15 +99,15 @@ class OwnerStoreGuard internal constructor(
         }
     }
 
-    // After the test: the goal rounds end first, so that none writes the owner's store after its rows went back.
+    // After the test: Kestrel's goal work ends first, so that none of it writes the owner's store after its rows went back.
     private fun putBack(snapshot: OwnerStoreSnapshots, run: String): List<Throwable> {
         val failures = mutableListOf<Throwable>()
         if (!endedWithin(roundDeadlineMillis)) {
             rounds.stop()
             if (!endedWithin(STOP_MILLIS)) {
-                return listOf(AssertionError("A goal round still ran after Kestrel stopped it, so the owner's store was not put back. ${OwnerStoreSnapshots.leftover(run)}"))
+                return listOf(AssertionError("Kestrel's goal work still ran after Kestrel stopped it, so the owner's store was not put back. ${OwnerStoreSnapshots.leftover(run)}"))
             }
-            failures += AssertionError("A goal round still ran $roundDeadlineMillis ms after the test, so Kestrel stopped it as the owner's stop does")
+            failures += AssertionError("Kestrel's goal work still ran $roundDeadlineMillis ms after the test, so Kestrel stopped it as the owner's stop does")
         }
         val restored = snapshot.restore(run)
         if (restored !is OwnerStoreSnapshots.Restore.Restored) {
@@ -110,7 +116,7 @@ class OwnerStoreGuard internal constructor(
         return failures
     }
 
-    // Whether the goal rounds ended within [millis], polled as a condition.
+    // Whether Kestrel's goal work ended within [millis], polled as a condition.
     private fun endedWithin(millis: Long): Boolean {
         val deadline = SystemClock.elapsedRealtime() + millis
         while (rounds.running()) {
@@ -124,13 +130,16 @@ class OwnerStoreGuard internal constructor(
     private fun byClass(text: String, cause: Exception): AssertionError =
         AssertionError("$text (${cause.javaClass.simpleName})").apply { stackTrace = cause.stackTrace }
 
-    // The graph's conversation in the instrumentation's process, which is Kestrel's.
+    // The graph's conversation in the instrumentation's process, which is Kestrel's: a goal round runs while the goal is in
+    // a round's phase, and a command's end runs from the goal's end until the conversation has handed it to the round's
+    // customizations and their release of its pin and upkeep have ended (gate 8H-2).
     private object GraphRounds : GoalRounds {
         private val graph: AppGraph get() = (InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as KestrelApplication).graph
 
         override suspend fun settled() = graph.conversations.awaitRestored()
 
-        override fun running(): Boolean = graph.conversations.view.value.goal in ROUND_PHASES
+        override fun running(): Boolean =
+            graph.conversations.view.value.goal in ROUND_PHASES || graph.conversations.commandsEnding || graph.roundCustomizations.ending
 
         override fun stop() = graph.conversations.submit(OwnerInput(InputIds.next(), InputChannel.VOICE, InputIntent.Stop, System.currentTimeMillis()))
     }

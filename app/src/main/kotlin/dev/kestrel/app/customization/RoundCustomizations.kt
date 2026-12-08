@@ -29,6 +29,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * What an evaluation session changes of the owner's safety settings, for its own rounds only (spec 22.9.3; plan 8C):
@@ -136,6 +137,9 @@ internal class RoundCustomizations(
     @Volatile
     internal var evaluations: EvaluationSpaces? = null
 
+    // The commands' ends ([ended]) whose work in [scope] has not ended yet.
+    private val endings = AtomicInteger()
+
     /** What a goal round's own preparation in its space gives: the round refused, or a round that waits only for its pin. */
     sealed interface Preparation {
         class Refused(val setup: RoundSetup.Refused) : Preparation {
@@ -211,15 +215,23 @@ internal class RoundCustomizations(
     /**
      * The command of [pin] ended: in [scope], the store of its pin's context lets go of what the pin held, and then the
      * learning loop's upkeep removes the skill folders that expiry marked ([LearningUpkeep]; plan 8H), outside the run.
-     * Each step's failure is reported by its class, and the next step and the next round still run.
+     * Each step's failure is reported by its class, and the next step and the next round still run. [ending] counts the end
+     * from this call until its work has ended, also when the scope cancels it.
      */
     fun ended(pin: GuidancePin) {
+        endings.incrementAndGet()
         scope.launch {
             val space = reporting("The end of a command's customizations") { space(pin.context) } ?: return@launch
             reporting("The end of a command's customizations") { space.store.commandEnded(pin) }
             reporting("The learning loop's upkeep") { LearningUpkeep(space).run() }
-        }
+        }.invokeOnCompletion { endings.decrementAndGet() }
     }
+
+    /**
+     * Whether the end of a command ([ended]) still runs, which writes its context's store after the command's goal has
+     * ended, so that the device tests' guard of the owner's store waits for it (gate 8H-2). Any thread.
+     */
+    val ending: Boolean get() = endings.get() > 0
 
     // [block]'s result, or null when it failed, which [report] names with [what].
     private suspend fun <T> reporting(what: String, block: suspend () -> T): T? = try {

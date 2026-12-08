@@ -71,6 +71,9 @@ class FakeGoalEnvironment(
 
     /** The pins of the commands that ended, in their order. */
     val ended = mutableListOf<GuidancePin>()
+
+    /** Runs as each command's end arrives, before [commandEnded] returns. */
+    var onEnded: (GuidancePin) -> Unit = {}
     var resolved: RunChoice? = null
     var images = false
 
@@ -106,6 +109,7 @@ class FakeGoalEnvironment(
 
     override fun commandEnded(pin: GuidancePin) {
         ended += pin
+        onEnded(pin)
     }
 
     override fun toString(): String = "FakeGoalEnvironment(starts=${starts.size})"

@@ -1334,6 +1334,34 @@ class ConversationEngineTest {
         assertEquals(listOf(environment.pin), environment.ended)
     }
 
+    // Gate 8H-2: from the step that ends a goal until the environment has its command's end, the engine says that a
+    // command is ending, also while the environment takes the end, so that a guard of the owner's store waits for the
+    // pin's release, which writes the store after the goal has left the view.
+    @Test
+    fun aCommandIsEndingFromItsGoalsEndUntilTheEnvironmentHasItsEnd() = scope.runTest {
+        val environment = offering()
+        val gated = GatedStore(store)
+        val engine = engine(environment, gated)
+        engine.restore()
+        engine.submit(spoken("Open it"))
+        runCurrent()
+        assertFalse(engine.commandsEnding)
+        val endingWhileTaken = mutableListOf<Boolean>()
+        environment.onEnded = { endingWhileTaken += engine.commandsEnding }
+
+        val gate = CompletableDeferred<Unit>()
+        gated.gate = gate
+        engine.submit(input(InputChannel.VOICE, InputIntent.Answer(ChannelAnswer.No)))
+        runCurrent()
+        assertNull(engine.view.value.goal)
+        assertTrue(engine.commandsEnding)
+
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(listOf(true), endingWhileTaken)
+        assertFalse(engine.commandsEnding)
+    }
+
     // A restart while the skill offer waits, before the store held the goal's end, resumes the goal with the command's
     // whole pin, which the earlier process never ended; the resumed round pins nothing new.
     @Test

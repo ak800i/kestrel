@@ -416,6 +416,15 @@ class ConversationEngine(
      */
     suspend fun awaitRestored() = started.await()
 
+    /**
+     * Whether a command whose goal ended still waits for its pin's end, or is handing it to the goal environment now
+     * (spec 22.5.2; [CommandEnds.ending]). A goal leaves [view] before its pin ends, once its conversation's next write has
+     * stored that end, and the environment then lets go of what the pin kept in the store, so a reader who must know that
+     * the store is no longer written for an ended goal, such as the device tests' guard of the owner's store, waits until
+     * this is false too. Any thread.
+     */
+    val commandsEnding: Boolean get() = ends.ending()
+
     /** The conversation screen's field holds text while the screen is in front (design 6.2). */
     fun composing(active: Boolean) = post(ConversationEvent.Composing(active))
 
