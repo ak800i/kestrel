@@ -1024,11 +1024,13 @@ Describe 'The scripts of scripts\' {
                     }
                 }
                 # The expression's value is output when its statement is the body's own, in its function or script, or
-                # in an if, a loop or a try there, and not the value of an assignment.
+                # in an if, a loop or a try there, and not the value of an assignment, nor a part of an expression or a
+                # command, such as a subexpression in a string or an argument.
                 $isOutput = {
                     param($Pipeline)
                     for ($parent = $Pipeline.Parent; $parent; $parent = $parent.Parent) {
                         if ($parent -is [System.Management.Automation.Language.AssignmentStatementAst]) { return $false }
+                        if ($parent -is [System.Management.Automation.Language.ExpressionAst] -or $parent -is [System.Management.Automation.Language.CommandBaseAst]) { return $false }
                         if ($parent -is [System.Management.Automation.Language.ScriptBlockAst]) {
                             return $null -eq $parent.Parent -or $parent.Parent -is [System.Management.Automation.Language.FunctionDefinitionAst]
                         }
@@ -1134,6 +1136,8 @@ Describe 'The scripts of scripts\' {
             'function F([string]$Prompt) { @(''a'') | Where-Object { $_ -ne $Prompt } | Out-Null }'
             'function F([string]$Prompt) { Read-Host $Prompt }'
             'function F([string]$Item) { Read-OwnerAnswer $Item }; function G([string]$Item) { Write-Host $Item }'
+            'function F([string]$Prompt) { Write-OwnerConsole "Asking: $($Prompt.Trim())" }'
+            'function F($Item) { Read-OwnerAnswer "Set $($Item.Name)" }'
         )
         foreach ($source in $kept) {
             @(Find-PromptWrite -Scripts (ConvertTo-ParsedScript $source)) | Should -BeNullOrEmpty -Because "'$source' writes no prompt where the run log can read it"
