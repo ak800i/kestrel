@@ -65,7 +65,7 @@
 #   reboot    with -Reboot: listening comes back after a reboot. On a phone, the script runs 'adb reboot'. On an
 #             emulator, 'adb reboot' has crashed or frozen this computer's emulator in about half of the runs, also soon
 #             after a cold boot, so the script instead closes it through Stop-KestrelEmulator ('sync' in Android, then
-#             'adb emu kill', and the wait until its qemu process has ended), and starts it again with
+#             'adb emu kill', and the wait until its qemu process has ended and adb lists it no more), and starts it again with
 #             scripts\start-emulator.ps1 -ColdBoot, which must give it the same serial and Kestrel's APK. For Kestrel,
 #             both end its process with the device and connect its accessibility service after the start. Start a run
 #             with -Reboot on an emulator from a cold boot too: run scripts\cold-boot.ps1 -Serial $serial first. When

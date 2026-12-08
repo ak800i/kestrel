@@ -460,14 +460,19 @@ function Find-EmulatorSerial([string]$AvdName) {
 # console does not answer within 30 s, as a frozen emulator's does not, or $null when adb does not list that serial.
 # Throws when 'adb devices' does not answer within 30 s.
 function Find-EmulatorOnPort([int]$Port) {
-    $adb = Get-Adb
     $serial = "emulator-$Port"
-    $devices = Invoke-TimedProcess -FilePath $adb -ArgumentList 'devices' -TimeoutSeconds 30
-    if (-not $devices.Completed) { throw "'adb devices' did not answer within 30 s." }
-    if (-not (@("$($devices.Output)" -split '\r?\n' | Select-Object -Skip 1) -match "^$serial\s")) { return $null }
-    $console = Invoke-TimedProcess -FilePath $adb -ArgumentList '-s', $serial, 'emu', 'avd', 'name' -TimeoutSeconds 30
+    if (-not (Test-AdbListsSerial -Serial $serial)) { return $null }
+    $console = Invoke-TimedProcess -FilePath (Get-Adb) -ArgumentList '-s', $serial, 'emu', 'avd', 'name' -TimeoutSeconds 30
     $name = if ($console.Completed) { ConvertFrom-AvdNameAnswer $console.Output }
     if ($name) { $name } else { 'an emulator that does not answer' }
+}
+
+# Whether 'adb devices' lists $Serial, in any state ('device', 'offline' and the others). Throws when it does not answer
+# within 30 s.
+function Test-AdbListsSerial([string]$Serial) {
+    $devices = Invoke-TimedProcess -FilePath (Get-Adb) -ArgumentList 'devices' -TimeoutSeconds 30
+    if (-not $devices.Completed) { throw "'adb devices' did not answer within 30 s." }
+    [bool](@("$($devices.Output)" -split '\r?\n' | Select-Object -Skip 1) -match "^$([regex]::Escape($Serial))\s")
 }
 
 # Kestrel is tested only on the shared test AVDs of scripts\lib\test-avds.json (Get-SharedTestAvds) and the Galaxy A71
@@ -1154,7 +1159,7 @@ function Get-UnansweredEmulatorAdvice([string]$Serial, [string]$AvdName = 'the e
 # (scripts\listen-check.ps1), so its power-off ('reboot -p'), which takes the same way through Android, is not used
 # either. When the sync fails or does not return, the emulator stays open, because closing it could lose the owner's
 # data, and the reason gives the one exception to the rule (Get-UnansweredEmulatorAdvice). Returns nothing when the
-# emulator's process has ended, and otherwise why not.
+# emulator's process has ended and adb lists its serial no more, and otherwise why not.
 function Stop-KestrelEmulator([string]$Serial) {
     $avd = Get-EmulatorConsoleAvd -Serial $Serial
     if (-not $avd) { return (Format-NotTestEmulator -Serial $Serial) }
@@ -1167,11 +1172,25 @@ function Stop-KestrelEmulator([string]$Serial) {
     $kill = Invoke-TimedProcess -FilePath $adb -ArgumentList '-s', $Serial, 'emu', 'kill' -TimeoutSeconds 30
     if (-not $kill.Completed) { return "'adb emu kill' did not return within 30 s, so the emulator may have frozen" }
     # The emulator saves its Quick Boot snapshot before it ends.
-    $deadline = (Get-Date).AddMinutes(2)
+    $deadline = (Get-Date).AddSeconds($EmulatorCloseSeconds)
     while ((Get-EmulatorProcess $name) -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 2 }
     $left = @(Get-EmulatorProcess $name)
-    if ($left) { return "$name did not close within 2 minutes of 'adb emu kill' (its qemu process has the ID $($left[0].ProcessId))" }
+    if ($left) { return "$name did not close within $EmulatorCloseSeconds s of 'adb emu kill' (its qemu process has the ID $($left[0].ProcessId))" }
+    # adb drops the serial only a moment after the qemu process has ended (about 0.5 s on 8 December 2026). A start on
+    # the AVD's fixed port in that moment found the serial listed and its console silent, and refused the port as taken
+    # by an emulator that does not answer (Start-TestAvdProcess), so the close ends only when adb lists it no more.
+    do {
+        $listed = Test-AdbListsSerial -Serial $Serial
+        if ($listed) { Start-Sleep -Milliseconds 250 }
+    } while ($listed -and (Get-Date) -lt $deadline)
+    if ($listed) {
+        return "$name's qemu process ended, but adb still listed $Serial $EmulatorCloseSeconds s after 'adb emu kill', so a start on its port would find it taken"
+    }
 }
+
+# The longest that Stop-KestrelEmulator waits after 'adb emu kill' until the emulator's qemu process has ended, which
+# takes the save of its Quick Boot snapshot, and adb lists its serial no more.
+$EmulatorCloseSeconds = 120
 
 # The longest that Restart-KestrelEmulator may take in a watched run: the wait for the lock of the emulator starts, at
 # most $EmulatorStartLockWaitMinutes (15), the reading of this computer's room, 10 s, the close, at most about 5 minutes,

@@ -1379,9 +1379,17 @@ Describe 'Stopping kestrel-api37 after Android wrote its disk' {
 
     BeforeEach {
         $calls = [System.Collections.Generic.List[string]]::new()
-        $device = @{ Apk = "package:/data/app/~~a/dev.kestrel-b/base.apk`nkestrel-end"; Sync = [pscustomobject]@{ Completed = $true; ExitCode = 0; Output = '' } }
+        # Listed: how many more reads of 'adb devices' still list the closed emulator, as adb does for a moment after its
+        # qemu process has ended.
+        $device = @{ Apk = "package:/data/app/~~a/dev.kestrel-b/base.apk`nkestrel-end"; Sync = [pscustomobject]@{ Completed = $true; ExitCode = 0; Output = '' }; Listed = 0 }
         Mock Get-Adb { 'adb' }
         Mock Invoke-TimedProcess {
+            if ("$ArgumentList" -eq 'devices') {
+                $calls.Add('devices')
+                $listed = $device.Listed -gt 0
+                if ($listed) { $device.Listed-- }
+                return [pscustomobject]@{ Completed = $true; ExitCode = 0; Output = "List of devices attached`r`n$(if ($listed) { "emulator-5554`toffline`r`n" })" }
+            }
             $words = $ArgumentList | Select-Object -Skip 2
             $calls.Add("$words")
             switch ("$words") {
@@ -1401,7 +1409,23 @@ Describe 'Stopping kestrel-api37 after Android wrote its disk' {
     It 'runs sync in Android before it closes the emulator with emu kill' {
         Stop-KestrelEmulator -Serial 'emulator-5554' | Should -BeNullOrEmpty
 
-        @($calls) | Should -BeExactly @('emu avd name', 'shell sync', 'emu kill')
+        @($calls) | Should -BeExactly @('emu avd name', 'shell sync', 'emu kill', 'devices')
+    }
+
+    It 'returns only once adb lists the closed emulator no more, so that a start on its port finds the port free' {
+        $device.Listed = 2
+
+        Stop-KestrelEmulator -Serial 'emulator-5554' | Should -BeNullOrEmpty
+
+        $device.Listed | Should -Be 0
+        @($calls) | Should -BeExactly @('emu avd name', 'shell sync', 'emu kill', 'devices', 'devices', 'devices')
+    }
+
+    It 'says why when adb still lists the closed emulator at the end of the close''s time' {
+        $EmulatorCloseSeconds = 1
+        $device.Listed = [int]::MaxValue
+
+        Stop-KestrelEmulator -Serial 'emulator-5554' | Should -BeExactly "kestrel-api37's qemu process ended, but adb still listed emulator-5554 1 s after 'adb emu kill', so a start on its port would find it taken"
     }
 
     It 'leaves the emulator open when sync fails or does not return, and names the operator''s close of an emulator that does not answer' {
@@ -1430,7 +1454,7 @@ Describe 'Stopping kestrel-api37 after Android wrote its disk' {
         Restart-KestrelEmulator -Serial 'emulator-5554' -Window $false -ColdBoot | Should -BeNullOrEmpty
 
         @($calls) | Should -BeExactly @('emu avd name', 'shell pm path dev.kestrel; echo kestrel-end', 'room kestrel-api37 replacing=True', 'emu avd name', 'shell sync',
-            'emu kill', 'start held=True', 'shell pm path dev.kestrel; echo kestrel-end')
+            'emu kill', 'devices', 'start held=True', 'shell pm path dev.kestrel; echo kestrel-end')
     }
 
     It 'reads this computer''s room before the close, and leaves the emulator running when there is none' {
