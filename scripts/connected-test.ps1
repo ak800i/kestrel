@@ -15,6 +15,9 @@
 # (Assert-NoDatabaseDowngrade in scripts\lib\DeviceGuard.ps1), because :app's tests install the repository's Kestrel.
 # On a clean AVD it leaves out the device tests marked OwnerOnly (:devicetest), which may hold a Copilot profile or a
 # Google account for a moment, or need the owner's, and so run only on kestrel-api37 and the A71 (Add-OwnerOnlyExclusion).
+# On a test AVD it passes the AVD's role from scripts\lib\test-avds.json as the instrumentation argument kestrelAvdRole,
+# by which a device test that needs a test AVD decides where it runs (:devicetest's AvdRole.assumeServes), so that one
+# rule decides, as for the scripts (Test-AvdServesNeed); on a phone it passes none, and those tests skip there.
 # Before the tests it reads the device's state; afterwards, also when the tests fail or Ctrl+C interrupts them, it checks
 # that the serial still names the test device, and then:
 #   - on a clean AVD, it checks before the tests that the AVD holds no Google account and no Copilot profile of Kestrel's,
@@ -92,10 +95,11 @@ if ($PSCmdlet.ParameterSetName -eq 'RestoreOwnerStore') {
 
 # Each run's own id, under which :app's OwnerStoreGuard keeps the owner's store.
 $runId = New-OwnerStoreRunId
-$gradleArguments = Get-ConnectedTestArguments -Arguments $Tasks -RunId $runId
 Use-KestrelToolchain
 Assert-TestDevice -Serial $Serial -Needs clean
 $acceptedAvd = Get-AcceptedTestAvd -Serial $Serial
+# The device tests decide by the test AVD's role where they run (:devicetest's AvdRole); a phone has none.
+$gradleArguments = Get-ConnectedTestArguments -Arguments $Tasks -RunId $runId -AvdRole $(if ($acceptedAvd) { $acceptedAvd.Role })
 # A clean AVD never holds a Copilot profile or a Google account, not even for one test, so the device tests that may hold
 # one for a moment, or that need the owner's (OwnerOnly), run only on the owner's AVD and the A71.
 if (Test-CleanAvdDevice -Serial $Serial) {

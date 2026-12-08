@@ -162,21 +162,27 @@ $KestrelDataProperties = [ordered]@{
 $ConnectedTestFlags = @('--info', '--quiet', '-q', '--stacktrace', '--console=plain', '--offline', '--continue', '--rerun-tasks',
     '--no-configuration-cache')
 
-# The instrumentation arguments that a caller may not give scripts\connected-test.ps1 (plan 8H, Task 10): the run's id,
-# which the script makes itself for each run and under which :app's OwnerStoreGuard keeps the owner's store, and the
-# runner builder that :app's build sets, which puts that guard around every :app device test and which a caller's value
-# would replace.
-$ConnectedTestOwnRunnerArguments = @('kestrelRunId', 'runnerBuilder')
+# The instrumentation arguments that a caller may not give scripts\connected-test.ps1, each with what it holds: the run's
+# id, which the script makes itself for each run (plan 8H, Task 10); the runner builder that :app's build sets, which a
+# caller's value would replace; and the role of the test AVD, which the script reads from the registry (gate 8H-3).
+$ConnectedTestOwnRunnerArguments = [ordered]@{
+    kestrelRunId = 'the run''s id, under which :app''s OwnerStoreGuard keeps the owner''s store around every device test'
+    runnerBuilder = 'the runner builder of :app''s build, which puts OwnerStoreGuard around every :app device test'
+    kestrelAvdRole = 'the role of the test AVD in scripts\lib\test-avds.json, by which the device tests decide where they run'
+}
 
 # Returns the Gradle arguments of scripts\connected-test.ps1: the caller's arguments, then the properties of
-# $KestrelDataProperties, then, when $RunId is given, the run's id as the instrumentation argument kestrelRunId. It
+# $KestrelDataProperties, then, when $AvdRole is given, the role of the test AVD that the tests run on (an entry's Role in
+# scripts\lib\test-avds.json; none on a phone) as the instrumentation argument kestrelAvdRole, which :devicetest's AvdRole
+# reads, so that a device test decides by the same role as the scripts where it runs, and then, when $RunId is given, the
+# run's id as the instrumentation argument kestrelRunId. It
 # accepts only connected test tasks by their full names, instrumentation arguments
 # (-Pandroid.testInstrumentationRunnerArguments.<name>=<value>) other than those of $ConnectedTestOwnRunnerArguments,
 # '-x <task>' or '--exclude-task <task>', the flags of $ConnectedTestFlags and the script's own properties as the script
 # passes them, which it then passes once. It refuses every other argument: one that sets a property of
 # $KestrelDataProperties otherwise, and also Gradle's other options, such as an init script, another project folder or
 # another Gradle user home, which could change what the plugin does.
-function Get-ConnectedTestArguments([string[]]$Arguments, [string]$RunId) {
+function Get-ConnectedTestArguments([string[]]$Arguments, [string]$RunId, [string]$AvdRole) {
     $own = @(foreach ($name in $KestrelDataProperties.Keys) { "-P$name=$($KestrelDataProperties[$name])" })
     $passed = [System.Collections.Generic.List[string]]::new()
     for ($index = 0; $index -lt $Arguments.Count; $index++) {
@@ -188,10 +194,9 @@ function Get-ConnectedTestArguments([string[]]$Arguments, [string]$RunId) {
                     'so that the run keeps Kestrel and its data.')
             }
         }
-        foreach ($name in $ConnectedTestOwnRunnerArguments) {
+        foreach ($name in $ConnectedTestOwnRunnerArguments.Keys) {
             if ($argument -like "*testInstrumentationRunnerArguments.$name=*") {
-                throw ("Refusing the Gradle argument '$argument'. connected-test.ps1 and :app's build set $name themselves, so that " +
-                    'OwnerStoreGuard keeps the owner''s store around every device test.')
+                throw "Refusing the Gradle argument '$argument'. connected-test.ps1 sets $name itself: $($ConnectedTestOwnRunnerArguments[$name])."
             }
         }
         if ($argument -like '--serial*') { throw "Refusing the Gradle argument '$argument'. Choose the device with -Serial." }
@@ -212,8 +217,9 @@ function Get-ConnectedTestArguments([string[]]$Arguments, [string]$RunId) {
         }
         $passed.Add($argument)
     }
+    $roleArgument = if ($AvdRole) { @("-Pandroid.testInstrumentationRunnerArguments.kestrelAvdRole=$AvdRole") } else { @() }
     $runArgument = if ($RunId) { @("-Pandroid.testInstrumentationRunnerArguments.kestrelRunId=$RunId") } else { @() }
-    @($passed) + $own + $runArgument
+    @($passed) + $own + $roleArgument + $runArgument
 }
 
 # The annotation of the device tests that run only where the owner's data may be: on kestrel-api37 and the A71, never on

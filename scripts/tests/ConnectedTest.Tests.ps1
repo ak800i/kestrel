@@ -121,12 +121,32 @@ Describe 'connected-test.ps1' {
         $run.Code | Should -Be 0
         $run.Errors | Should -BeNullOrEmpty
         $passed = @(Get-Content -LiteralPath $arguments)
-        $passed[0..($passed.Count - 2)] | Should -BeExactly (@('--console=plain') + $caller + $keep)
+        $passed[0..($passed.Count - 3)] | Should -BeExactly (@('--console=plain') + $caller + $keep)
+        $passed[-2] | Should -BeExactly '-Pandroid.testInstrumentationRunnerArguments.kestrelAvdRole=owner'
         $passed[-1] | Should -Match '^-Pandroid\.testInstrumentationRunnerArguments\.kestrelRunId=[0-9a-f]{32}$'
         (Get-Content -LiteralPath $gradleSerial) | Should -BeExactly 'emulator-5554'
         $env:ANDROID_SERIAL | Should -BeExactly 'caller-serial'
         Should -Invoke Get-KestrelProfiles -Times 2 -Exactly
     }
+
+    It 'passes the role of the test AVD from the registry, by which the device tests decide where they run, none on a phone, and refuses a caller''s role' {
+        $role = '-Pandroid.testInstrumentationRunnerArguments.kestrelAvdRole='
+        Set-FakeDevice -Avd 'kestrel-api37b' -Accounts 0
+        Mock Get-KestrelProfiles { [pscustomobject]@{ Profile = 'none'; Copilot = 0; Id = 'none'; Credential = 'none' } }
+
+        (Invoke-ConnectedTest -Arguments ':app:connectedDebugAndroidTest' -Serial emulator-5560).Code | Should -Be 0
+        @(Get-Content -LiteralPath $arguments | Where-Object { $_ -like "$role*" }) | Should -BeExactly @("${role}clean")
+
+        Set-FakeDevice -A71
+        Mock Get-KestrelProfiles { [pscustomobject]@{ Profile = 'copilot'; Copilot = 1; Id = 'profile-1'; Credential = 'present' } }
+        (Invoke-ConnectedTest -Arguments ':app:connectedDebugAndroidTest' -Serial R58N66RVD7Z).Code | Should -Be 0
+        @(Get-Content -LiteralPath $arguments | Where-Object { $_ -like "$role*" }) | Should -BeNullOrEmpty
+
+        Set-FakeDevice
+        { & $connectedTest -Serial emulator-5554 ':app:connectedDebugAndroidTest' "${role}owner" } |
+            Should -Throw -ExpectedMessage "Refusing the Gradle argument '${role}owner'. connected-test.ps1 sets kestrelAvdRole itself:*"
+    }
+
 
     It 'tells its watchdog, while Gradle runs, that the files of the tests'' results show their progress' {
         $run = Invoke-ConnectedTest -Arguments @(':app:connectedDebugAndroidTest')

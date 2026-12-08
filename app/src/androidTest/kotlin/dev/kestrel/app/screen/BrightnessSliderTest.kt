@@ -1,6 +1,7 @@
 package dev.kestrel.app.screen
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.kestrel.devicetest.AvdRole
 import dev.kestrel.screen.act.ActionMethod
 import dev.kestrel.screen.act.ActionResult
 import kotlinx.coroutines.delay
@@ -8,7 +9,6 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
-import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -29,7 +29,7 @@ class BrightnessSliderTest {
 
     @Test
     fun theBrightnessSliderFollowsAospsGammaCurve() = runBlocking<Unit> {
-        assumeTrue("Only on kestrel-api37", screen.shell("getprop ro.boot.qemu.avd_name").trim() == "kestrel-api37")
+        AvdRole.assumeServes(AvdRole.CLEAN)
         val mode = screen.shell("settings get system screen_brightness_mode").trim()
         val level = screen.shell("settings get system screen_brightness").trim()
         try {

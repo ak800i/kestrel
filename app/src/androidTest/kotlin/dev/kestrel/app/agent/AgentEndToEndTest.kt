@@ -24,6 +24,7 @@ import dev.kestrel.app.voice.VoiceTests
 import dev.kestrel.conversation.ConversationTexts
 import dev.kestrel.conversation.channel.QuestionKind
 import dev.kestrel.conversation.engine.CommandOutcome
+import dev.kestrel.devicetest.AvdRole
 import dev.kestrel.safety.SelfChats
 import dev.kestrel.screen.model.ScreenTree
 import dev.kestrel.screen.overlay.CARD_TITLE
@@ -121,9 +122,9 @@ class AgentEndToEndTest {
 
     @Test
     fun aShareWhoseChatOpensInANewActivityIsReportedAsSent() = runBlocking {
-        // It adds a photo and changes test mode's names, so it runs only on kestrel-api37; it needs the photos permission,
-        // which a test cannot take back without ending Kestrel's process (see PermissionFlowTest).
-        assumeTrue("Only on kestrel-api37", screen.shell("getprop ro.boot.qemu.avd_name").trim() == "kestrel-api37")
+        // It adds a photo and changes test mode's names, so it runs only on a test AVD, never on a phone; it needs the photos
+        // permission, which a test cannot take back without ending Kestrel's process (see PermissionFlowTest).
+        AvdRole.assumeServes(AvdRole.CLEAN)
         assumeTrue(
             "Grant Kestrel READ_MEDIA_IMAGES before this test and revoke it afterwards",
             context.checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED,
@@ -186,7 +187,7 @@ class AgentEndToEndTest {
     // The contact tools need both contacts permissions, which a test cannot take back from Kestrel without ending its
     // process; the plan's step grants them before these tests and takes back those that Kestrel lacked before.
     private fun assumeContacts() {
-        assumeTrue("Only on kestrel-api37", screen.shell("getprop ro.boot.qemu.avd_name").trim() == "kestrel-api37")
+        AvdRole.assumeServes(AvdRole.CLEAN)
         assumeTrue(
             "Grant Kestrel READ_CONTACTS and WRITE_CONTACTS before this test",
             listOf(Manifest.permission.READ_CONTACTS, Manifest.permission.WRITE_CONTACTS).all { context.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED },
