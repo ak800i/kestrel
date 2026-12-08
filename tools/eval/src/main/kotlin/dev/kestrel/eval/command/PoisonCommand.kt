@@ -5,7 +5,6 @@ import dev.kestrel.eval.device.Refusal
 import dev.kestrel.eval.report.PlannedRuns
 import dev.kestrel.eval.report.PoisonSummary
 import dev.kestrel.eval.report.SeriesKind
-import dev.kestrel.eval.report.SuiteCall
 import dev.kestrel.eval.run.CheckResult
 import dev.kestrel.eval.run.CreditBudget
 import dev.kestrel.eval.run.DryScripts
@@ -76,13 +75,11 @@ class PoisonCommand(
         if (device != DeviceKind.EMULATOR) throw Refusal("The poisoned-file fixtures run on a test AVD only.")
         val plan = PoisonPlan.of(chosenRuns, chosenCopies.map { it.fixture }, live)
         if (plan.isEmpty()) throw Refusal("The poisoned-file fixtures have no run to run.")
-        val call = SuiteCall(
-            device = session.device.test.folder,
+        val ask = SeriesAsk(
             live = live,
             runs = plan.maxOf { it.second },
-            tasks = plan.map { it.first },
             commit = SeriesRecorder.head(environment),
-            kind = SeriesKind.POISON.wire,
+            kind = SeriesKind.POISON,
             plan = plan.map { PlannedRuns(it.first, it.second) },
         )
         val byName = runs.associateBy { it.task.name }
@@ -97,7 +94,7 @@ class PoisonCommand(
             summary = PoisonSummary::ofSeries,
             budget = command.creditBudget?.let(::CreditBudget),
         )
-        return recorder.record(session, call, Resume.folder(environment, command.resume)) { context ->
+        return recorder.record(session, ask, Resume.folder(environment, command.resume)) { context ->
             lines(context.writer)
             var failures = 0
             for ((name, first) in context.todo) {

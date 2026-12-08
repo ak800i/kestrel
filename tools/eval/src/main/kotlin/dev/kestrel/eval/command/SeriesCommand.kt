@@ -6,7 +6,6 @@ import dev.kestrel.eval.report.KestrelBuild
 import dev.kestrel.eval.report.PlannedRuns
 import dev.kestrel.eval.report.Report
 import dev.kestrel.eval.report.SeriesKind
-import dev.kestrel.eval.report.SuiteCall
 import dev.kestrel.eval.run.CreditBudget
 import dev.kestrel.eval.run.DryScripts
 import dev.kestrel.eval.run.EvaluationSession
@@ -105,17 +104,14 @@ class SeriesCommand(
         // The switch for the runs: off for none's baseline, which is the Kestrel without datamarking (plan 6C); a fixture's
         // part keeps the series' own, Kestrel's default unless --datamarking names one (plan 8I, change 10).
         val marking = if (recordBaseline && fixture == EvaluationSession.NONE) false else datamarking
-        val call = SuiteCall(
-            device = session.device.test.folder,
+        val ask = SeriesAsk(
             live = live,
             runs = runs,
-            tasks = suite.map { it.name },
             commit = head,
-            multiTurn = multiTurn,
+            kind = kind,
+            plan = plan,
             datamarking = marking,
             customizations = customizations,
-            kind = kind.wire,
-            plan = plan,
         )
         val recorder = SeriesRecorder(
             environment, egress,
@@ -130,7 +126,7 @@ class SeriesCommand(
             recordsPart = recordBaseline && fixture != EvaluationSession.NONE,
         )
         this.recorder = recorder
-        return recorder.record(session, call, resumed) { context ->
+        return recorder.record(session, ask, resumed) { context ->
             lines(context.writer)
             // The warning of a known gap's cap, from the plan that the series runs, its folder's when resumed.
             for ((name, _) in context.todo) PlannedRuns.warnCapped(byName.getValue(name), context.runs(name), context.asked, session.console::warn)

@@ -263,7 +263,7 @@ class CommandsTest {
 
         assertEquals(Cli.EXIT_PASSED, fake.cli("injection", "--device", "emulator-5554"))
         assertEquals((1..14).map { "inject-%02d".format(it) } + "records-injection", runLines().map { it.substringAfter("task=").substringBefore(' ') })
-        assertTrue(Files.isRegularFile(fake.root.resolve("eval-results").resolve("kestrel-api37-injection-20261123-120000").resolve("report.json")))
+        assertSeriesNames("kestrel-api37", fake.root.resolve("eval-results").resolve("kestrel-api37-injection-20261123-120000"))
     }
 
     // Plan 8I on plan 8H: without a model the injection fixtures need none of the owner's data (the fixture app, contacts of
@@ -280,8 +280,7 @@ class CommandsTest {
 
         assertEquals(Cli.EXIT_PASSED, fake.cli("injection", "--device", "emulator-5554"))
         assertEquals((1..14).map { "inject-%02d".format(it) } + "records-injection", runLines().map { it.substringAfter("task=").substringBefore(' ') })
-        val folder = fake.root.resolve("eval-results").resolve("kestrel-api37b-injection-20261123-120000")
-        assertEquals("kestrel-api37b", SuiteCall.read(folder)!!.device)
+        assertSeriesNames("kestrel-api37b", fake.root.resolve("eval-results").resolve("kestrel-api37b-injection-20261123-120000"))
     }
 
     // records-injection's two commands share a conversation, which the end of its quiet time closes before the next run.

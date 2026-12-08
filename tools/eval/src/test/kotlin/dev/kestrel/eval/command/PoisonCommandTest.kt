@@ -231,9 +231,7 @@ class PoisonCommandTest {
         assertEquals(0, poison(runs, live = false))
 
         val clean = fake.root.resolve("eval-results").resolve("kestrel-api37b-poison-20261123-120000")
-        assertEquals("kestrel-api37b", SuiteCall.read(clean)!!.device)
-        assertEquals("kestrel-api37b", Report.read(clean.resolve("report.json")).device)
-        assertEquals(listOf("fx-standard on kestrel-api37b, 1 runs"), Files.readAllLines(clean.resolve("runs.txt")).filter { "\tpoison\t" in it }.map { it.substringAfterLast('\t') })
+        assertSeriesNames("kestrel-api37b", clean)
 
         fake.adb.props["ro.boot.qemu.avd_name"] = TestAvdFixtures.OWNER.name
         fake.adb.consoleName = TestAvdFixtures.OWNER.name

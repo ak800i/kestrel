@@ -6,9 +6,11 @@ import dev.kestrel.eval.egress.EgressPart
 import dev.kestrel.eval.egress.EgressParts
 import dev.kestrel.eval.egress.PcapdroidKeys
 import dev.kestrel.eval.report.KestrelBuild
+import dev.kestrel.eval.report.PlannedRuns
 import dev.kestrel.eval.report.PoisonSummary
 import dev.kestrel.eval.report.Report
 import dev.kestrel.eval.report.ResultsFile
+import dev.kestrel.eval.report.SeriesKind
 import dev.kestrel.eval.report.SuiteCall
 import dev.kestrel.eval.report.SuiteFolder
 import dev.kestrel.eval.run.BudgetReached
@@ -25,6 +27,35 @@ import dev.kestrel.eval.run.SessionRecords
 import dev.kestrel.eval.run.Stopping
 import java.nio.file.Path
 import kotlin.time.Duration.Companion.seconds
+
+/**
+ * What a series' command asks for (plan 8I on plan 8H): its call without the device, which [SeriesRecorder] adds from the
+ * session's device ([on]), so that the folder's name, `suite.json`, `report.json`, the block lines and `--resume` take the
+ * device from one source. The call's tasks are its [plan]'s run names, and its multi-turn flag is its [kind]'s.
+ */
+data class SeriesAsk(
+    val live: Boolean,
+    val runs: Int,
+    val commit: String,
+    val kind: SeriesKind,
+    val plan: List<PlannedRuns>,
+    val datamarking: Boolean? = null,
+    val customizations: String = EvaluationSession.NONE,
+) {
+    /** The call of this series on the [device] of that folder name ([dev.kestrel.eval.device.TestDevice.folder]). */
+    fun on(device: String): SuiteCall = SuiteCall(
+        device = device,
+        live = live,
+        runs = runs,
+        tasks = plan.map { it.task },
+        commit = commit,
+        multiTurn = kind == SeriesKind.MULTI_TURN,
+        datamarking = datamarking,
+        customizations = customizations,
+        kind = kind.wire,
+        plan = plan,
+    )
+}
 
 /**
  * What a series' command runs its runs with (plan 8I, Tasks 2 and 4): its results [folder], its [writer] of run and detail
@@ -190,14 +221,15 @@ class SeriesRecorder(
         private set
 
     /**
-     * Records the series of [call], whose plan holds its run names with their counts, or goes on in the [resumed] folder,
+     * Records the series that [ask] asks for, on the session's device, whose plan holds its run names with their counts, or goes on in the [resumed] folder,
      * which its command read once ([Resume.folder]), and runs [body] for the runs left, which returns how many failed.
      * Returns 0 when no run of the folder failed, its poisoned-file summary passes and its egress check, if any, passed;
      * else 1. A series that its credit budget stopped writes its report and throws [BudgetReached], after which the
      * command's restores run.
      */
-    fun record(session: Session, call: SuiteCall, resumed: SuiteFolder?, body: (SeriesContext) -> Int): Int {
+    fun record(session: Session, ask: SeriesAsk, resumed: SuiteFolder?, body: (SeriesContext) -> Int): Int {
         val device = session.device.test
+        val call = ask.on(device.folder)
         val console = session.console
         val head = call.commit
         val plan = call.plan.map { it.task to it.runs }

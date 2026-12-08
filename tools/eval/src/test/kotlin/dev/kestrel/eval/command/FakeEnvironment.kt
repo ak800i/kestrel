@@ -5,12 +5,33 @@ import dev.kestrel.eval.device.FakeClock
 import dev.kestrel.eval.device.Processes
 import dev.kestrel.eval.device.ShellResult
 import dev.kestrel.eval.device.TestAvdFixtures
+import dev.kestrel.eval.report.Report
+import dev.kestrel.eval.report.SuiteCall
+import dev.kestrel.eval.report.SuiteFolder
 import dev.kestrel.eval.run.FakeAgentSettings
 import dev.kestrel.eval.run.Installer
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import java.io.ByteArrayOutputStream
 import java.io.PrintStream
 import java.nio.file.Files
+import java.nio.file.Path
 import java.security.MessageDigest
+
+private val BLOCK_LINE = Regex(".+ on (.+), \\d+ runs")
+
+/**
+ * Asserts that the series in [folder] names one [device] everywhere (plan 8I on plan 8H): its folder's name, its
+ * suite.json, its report.json and the block lines of its runs.txt.
+ */
+fun assertSeriesNames(device: String, folder: Path) {
+    assertTrue(folder.fileName.toString(), folder.fileName.toString().startsWith("$device-"))
+    assertEquals(device, SuiteCall.read(folder)!!.device)
+    assertEquals(device, Report.read(folder.resolve("report.json")).device)
+    val blocks = Files.readAllLines(folder.resolve(SuiteFolder.RUNS)).mapNotNull { BLOCK_LINE.matchEntire(it.substringAfterLast('\t'))?.groupValues?.get(1) }
+    assertTrue(folder.toString(), blocks.isNotEmpty())
+    assertEquals(listOf(device), blocks.distinct())
+}
 
 /**
  * This computer and a scripted kestrel-api37 for the tests of the commands: Kestrel and `:testapp` installed (`:testapp` as
