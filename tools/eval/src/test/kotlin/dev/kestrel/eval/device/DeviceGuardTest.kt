@@ -1,5 +1,6 @@
 package dev.kestrel.eval.device
 
+import dev.kestrel.testavds.AvdRole
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue

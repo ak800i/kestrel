@@ -1,5 +1,7 @@
 package dev.kestrel.eval.device
 
+import dev.kestrel.testavds.AvdRole
+
 /**
  * The test AVDs of the repository's registry (scripts\lib\test-avds.json) for the tests that need no file;
  * TestAvdsTest checks that the registry names exactly these.

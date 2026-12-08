@@ -2,7 +2,6 @@ package dev.kestrel.eval.command
 
 import dev.kestrel.eval.config.LocalConfig
 import dev.kestrel.eval.config.Redactions
-import dev.kestrel.eval.device.AvdRole
 import dev.kestrel.eval.device.Device
 import dev.kestrel.eval.device.DeviceGuard
 import dev.kestrel.eval.hook.HookClient
@@ -28,6 +27,7 @@ import dev.kestrel.eval.run.ScriptAccessibilitySettings
 import dev.kestrel.eval.run.ScriptCheck
 import dev.kestrel.eval.run.ScriptInstaller
 import dev.kestrel.eval.task.Task
+import dev.kestrel.testavds.AvdRole
 import java.nio.file.Path
 
 /**

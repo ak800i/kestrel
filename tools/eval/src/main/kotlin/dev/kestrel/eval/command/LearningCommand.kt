@@ -1,6 +1,5 @@
 package dev.kestrel.eval.command
 
-import dev.kestrel.eval.device.AvdRole
 import dev.kestrel.eval.device.DeviceKind
 import dev.kestrel.eval.device.Refusal
 import dev.kestrel.eval.report.ResultsFile
@@ -10,6 +9,7 @@ import dev.kestrel.eval.run.LineWriter
 import dev.kestrel.eval.run.RunOptions
 import dev.kestrel.eval.task.LearningRun
 import dev.kestrel.eval.task.LearningTasks
+import dev.kestrel.testavds.AvdRole
 import java.time.format.DateTimeFormatter
 
 /**

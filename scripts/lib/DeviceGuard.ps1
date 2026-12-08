@@ -173,7 +173,7 @@ $ConnectedTestOwnRunnerArguments = [ordered]@{
 
 # Returns the Gradle arguments of scripts\connected-test.ps1: the caller's arguments, then the properties of
 # $KestrelDataProperties, then, when $AvdRole is given, the role of the test AVD that the tests run on (an entry's Role in
-# scripts\lib\test-avds.json; none on a phone) as the instrumentation argument kestrelAvdRole, which :devicetest's AvdRole
+# scripts\lib\test-avds.json; none on a phone) as the instrumentation argument kestrelAvdRole, which :devicetest's TestAvdRole
 # reads, so that a device test decides by the same role as the scripts where it runs, and then, when $RunId is given, the
 # run's id as the instrumentation argument kestrelRunId. It
 # accepts only connected test tasks by their full names, instrumentation arguments

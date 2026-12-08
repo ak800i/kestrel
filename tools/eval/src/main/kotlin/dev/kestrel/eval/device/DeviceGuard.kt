@@ -1,5 +1,6 @@
 package dev.kestrel.eval.device
 
+import dev.kestrel.testavds.AvdRole
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 

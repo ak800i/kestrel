@@ -38,9 +38,10 @@ import dev.kestrel.datatools.location.GpsLocation
 import dev.kestrel.datatools.media.MediaTool
 import dev.kestrel.datatools.navigation.NavigationIntents
 import dev.kestrel.datatools.sms.SmsTool
-import dev.kestrel.devicetest.AvdRole
 import dev.kestrel.devicetest.DeviceAutomation
 import dev.kestrel.devicetest.DeviceAutomation.shell
+import dev.kestrel.devicetest.TestAvdRole
+import dev.kestrel.testavds.AvdRole
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
@@ -71,7 +72,7 @@ import kotlin.math.abs
  * The data tools against Android's own providers (design D12 and D27 of sub-project 5): each case adds its own test data
  * under this test package and removes it again, also after a failure. `AndroidContacts.details()` reads every contact on
  * the device, which on a test AVD holds only test data, so on any other device [onlyOnATestAvd] skips every case before
- * it touches anything, by the AVD's role that scripts\connected-test.ps1 passes ([AvdRole]). The intents are built and
+ * it touches anything, by the AVD's role that scripts\connected-test.ps1 passes ([TestAvdRole]). The intents are built and
  * checked, never started.
  */
 @RunWith(AndroidJUnit4::class)
@@ -87,7 +88,7 @@ class DataToolsTest {
     val onlyOnATestAvd = TestRule { base, _ ->
         object : Statement() {
             override fun evaluate() {
-                AvdRole.assumeServes(AvdRole.CLEAN)
+                TestAvdRole.assumeServes(AvdRole.CLEAN)
                 base.evaluate()
             }
         }

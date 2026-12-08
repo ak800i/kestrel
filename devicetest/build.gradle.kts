@@ -9,6 +9,8 @@ android {
 }
 
 dependencies {
+    // The test AVDs' roles, which TestAvdRole's API names.
+    api(project(":testavds"))
     implementation(libs.androidx.test.runner)
     implementation(libs.junit)
 }

@@ -1,5 +1,6 @@
 package dev.kestrel.eval.device
 
+import dev.kestrel.testavds.AvdRole
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
@@ -10,20 +11,9 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 /**
- * What a test AVD may hold (scripts\lib\TestAvds.ps1): [OWNER], kestrel-api37, holds the owner's Google account and
- * Kestrel's Copilot profile; a [CLEAN] AVD, such as kestrel-api37b, never holds either. A command that needs the owner's
- * data runs only on the owner's AVD, and one that needs none of it on every test AVD.
+ * A test AVD that the scripts and the tool share, by its exact name, with its [role] (:testavds' [AvdRole]): a command that
+ * needs the owner's data runs only on the owner's AVD, and one that needs none of it on every test AVD.
  */
-enum class AvdRole(val wire: String) {
-    OWNER("owner"),
-    CLEAN("clean"),
-    ;
-
-    /** Whether an AVD of this role may serve a command that [needs] it. */
-    fun serves(needs: AvdRole): Boolean = needs == CLEAN || this == OWNER
-}
-
-/** A test AVD that the scripts and the tool share, by its exact name, with its [role]. */
 data class TestAvd(val name: String, val role: AvdRole)
 
 /**
@@ -51,7 +41,7 @@ object TestAvds {
         val shared = entries.mapNotNull { element ->
             val entry = element as? JsonObject ?: throw Refusal("$FILE has an entry that is no object.")
             val name = (entry["name"] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: throw Refusal("$FILE has an entry without a name.")
-            val role = AvdRole.entries.firstOrNull { it.wire == (entry["role"] as? JsonPrimitive)?.content }
+            val role = AvdRole.named((entry["role"] as? JsonPrimitive)?.content)
                 ?: throw Refusal("The test AVD $name in $FILE has no known role.")
             val disposable = (entry["disposable"]?.takeUnless { it is JsonNull } as? JsonPrimitive)?.booleanOrNull
                 ?: throw Refusal("The test AVD $name in $FILE does not say whether it is disposable.")
