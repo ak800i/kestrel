@@ -438,7 +438,7 @@ class RunUseTest {
     fun aRecordingThatBlocksPastTheBoundRunsUntilItsWriteReturns() = runTest {
         val harness = Harness(Screens.chats(), listOf(fail))
         val held = CountDownLatch(1)
-        harness.guidance.uses.onRecord = { check(held.await(HELD_SECONDS, TimeUnit.SECONDS)) { "The recording held the run's own thread" } }
+        harness.guidance.uses.onRecord = { check(held.await(BLOCKED_SECONDS, TimeUnit.SECONDS)) { "The recording held the run's own thread" } }
         val recordings = UseRecordings(Dispatchers.IO)
         val reports = mutableListOf<TaskReport>()
         try {
@@ -450,7 +450,7 @@ class RunUseTest {
         } finally {
             held.countDown()
         }
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(HELD_SECONDS)
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(ENDED_SECONDS)
         while (recordings.running && System.nanoTime() < deadline) Thread.sleep(10)
         assertFalse(recordings.running)
     }
@@ -458,5 +458,10 @@ class RunUseTest {
     private companion object {
         // How long the blocking recorder of test 15 waits at most; far past the bound, which the test's clock measures.
         const val HELD_SECONDS = 30L
+
+        // How long the blocked write of test 17 waits at most for its release, on the real clock, so that a recording on
+        // the run's own thread fails the test instead of hanging it, and how long the test then waits for that write to end.
+        const val BLOCKED_SECONDS = 30L
+        const val ENDED_SECONDS = 10L
     }
 }
