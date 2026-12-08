@@ -270,7 +270,6 @@ function Get-RepositoryDaemonOptions {
 # that this Gradle daemon started (its parent process) with the repository's Kotlin options, the smallest such. Kotlin
 # daemons of other programs, such as Android Studio's or another project's, have other parents, and count for nothing; a
 # busy daemon may be compiling through the Kotlin daemon, whose own state cannot be read from outside. It returns
-
 # MemoryMB (working sets), CommitMB (private bytes) and Daemons, the count of the daemons that it counted. Its reading of
 # 'gradlew --status' waits at most $TimeoutSeconds.
 function Read-ReusableGradleRoom([int]$TimeoutSeconds = $GradleStatusSeconds) {
@@ -296,6 +295,7 @@ function Read-ReusableGradleRoom([int]$TimeoutSeconds = $GradleStatusSeconds) {
         Daemons = $counted.Count
     }
 }
+
 # $Reading (Read-HostMemory) with the room of the resident daemons that the next Gradle run reuses ($Room,
 # Read-ReusableGradleRoom): their memory as available and their commit as headroom, because that run needs no more for the
 # part of its own 3 GB that they hold already. Reused says how much it added, or, when the daemons could not be read
@@ -363,6 +363,7 @@ function Wait-GradleMemory([DateTime]$Deadline, [string]$Beside) {
         Start-Sleep -Seconds ([int][math]::Max(1, [math]::Min($GradleMemorySliceSeconds, [math]::Ceiling($left))))
     }
 }
+
 # The lock of the Gradle runs of the scripts beside two emulators: a named mutex, which Windows frees when the process
 # that holds it ends, as the lock of the emulator starts is (Use-EmulatorStartLock).
 $GradleRunLockName = 'Global\KestrelGradleRun'
@@ -377,9 +378,8 @@ $GradleRunLockSliceSeconds = 30
 # until the run's daemon is busy, because that daemon holds its memory until the run ends: a second run beside two
 # emulators needs room of its own anyway, which its wait reads once the first has ended, and the moment at which a
 # daemon takes a build cannot be read without starting Gradle apart from its output. It waits for the lock at most
-
-# $GradleMemoryWaitMinutes, and the wait for the room shares that deadline (Wait-GradleMemory); it throws when the lock stays
-# taken until then.
+# $GradleMemoryWaitMinutes, and the wait for the room shares that deadline (Wait-GradleMemory); it throws when the lock
+# stays taken until then.
 function Invoke-GradleRunGuard([scriptblock]$Run) {
     $deadline = (Get-GradleWaitClock).AddMinutes($GradleMemoryWaitMinutes)
     $running = @(Get-RunningEmulatorAvds)
