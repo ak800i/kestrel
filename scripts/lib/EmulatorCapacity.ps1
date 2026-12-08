@@ -298,13 +298,19 @@ function Read-ReusableGradleRoom([int]$TimeoutSeconds = $GradleStatusSeconds) {
 }
 # $Reading (Read-HostMemory) with the room of the resident daemons that the next Gradle run reuses ($Room,
 # Read-ReusableGradleRoom): their memory as available and their commit as headroom, because that run needs no more for the
-# part of its own 3 GB that they hold already. Reused says how much it added, for the message.
+# part of its own 3 GB that they hold already. Reused says how much it added, or, when the daemons could not be read
+# ($Room.Unread, the reason), that it counted none and why, for the message.
 function Add-ReusableGradleRoom($Reading, $Room) {
+    $reused = if ($Room.PSObject.Properties['Unread']) {
+        "with no resident daemons counted, because they could not be read ($($Room.Unread))"
+    } else {
+        "with $($Room.MemoryMB) MB of memory and $($Room.CommitMB) MB of commit of $($Room.Daemons) resident daemons that the run reuses"
+    }
     [pscustomobject]@{
         AvailableMB = $Reading.AvailableMB + $Room.MemoryMB
         CommitLimitMB = $Reading.CommitLimitMB
         CommitHeadroomMB = $Reading.CommitHeadroomMB + $Room.CommitMB
-        Reused = "with $($Room.MemoryMB) MB of memory and $($Room.CommitMB) MB of commit of $($Room.Daemons) resident daemons that the run reuses"
+        Reused = $reused
     }
 }
 
@@ -325,7 +331,8 @@ function Get-GradleWaitClock { [DateTime]::UtcNow }
 # $GradleStatusSeconds), then every $GradleMemorySliceSeconds, or what is left, says what it waits for
 # (Write-RunProgress), and returns once there is room, or once fewer than two emulators run. The deadline is the clock's,
 # so a slow reading of the daemons counts as the time that it took. It throws, with the numbers, when the deadline has
-# passed or when it cannot read the memory, so that the run never starts; daemons that it cannot read count as none.
+# passed or when it cannot read the memory, so that the run never starts; daemons that it cannot read count as none, and
+# its message says so.
 function Wait-GradleMemory([DateTime]$Deadline, [string]$Beside) {
     for ($read = 0; ; $read++) {
         if (@(Get-RunningEmulatorAvds).Count -lt 2) { return }
@@ -336,7 +343,11 @@ function Wait-GradleMemory([DateTime]$Deadline, [string]$Beside) {
         }
         $left = ($Deadline - (Get-GradleWaitClock)).TotalSeconds
         $statusSeconds = [int][math]::Max(1, [math]::Min($GradleStatusSeconds, [math]::Floor($left)))
-        $room = try { Read-ReusableGradleRoom -TimeoutSeconds $statusSeconds } catch { [pscustomobject]@{ MemoryMB = 0; CommitMB = 0; Daemons = 0 } }
+        $room = try {
+            Read-ReusableGradleRoom -TimeoutSeconds $statusSeconds
+        } catch {
+            [pscustomobject]@{ MemoryMB = 0; CommitMB = 0; Daemons = 0; Unread = $_.Exception.Message }
+        }
         $reading = Add-ReusableGradleRoom -Reading $reading -Room $room
         $problems = @(Get-GradleMemoryProblems -Reading $reading)
         if ($problems.Count -eq 0) {

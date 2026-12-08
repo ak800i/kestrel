@@ -359,7 +359,8 @@ Describe 'Wait-GradleMemory' {
         Mock Read-HostMemory { $tight }
         Mock Read-ReusableGradleRoom { throw 'gradlew --status did not answer within 60 s.' }
 
-        { Wait-GradleMemory -Deadline $deadline -Beside $beside } | Should -Throw 'Refusing to start Gradle beside kestrel-api37 and kestrel-api37b: after *'
+        { Wait-GradleMemory -Deadline $deadline -Beside $beside } | Should -Throw ('Refusing to start Gradle beside kestrel-api37 and kestrel-api37b: after *' +
+            'with no resident daemons counted, because they could not be read (gradlew --status did not answer within 60 s.).*')
     }
 }
 Describe 'Read-ReusableGradleRoom' {
