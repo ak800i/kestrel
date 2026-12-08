@@ -1,8 +1,8 @@
 # The check of this computer's room for a second emulator (the owner's decision of 2026-12-06), and the lock of every
 # emulator start on this computer, under which the check runs (Use-EmulatorStartLock; Start-EmulatorProcess in
-# scripts\lib\Kestrel.ps1 starts an emulator only under it). With the same reading of the memory, scripts\gradle.ps1
-# waits before a Gradle run while two emulators run, until there is room for it (Wait-GradleMemory). Dot-source this
-# file; scripts\lib\Kestrel.ps1 does.
+# scripts\lib\Kestrel.ps1 starts an emulator only under it). With the same reading of the memory, every Gradle run of the
+# scripts waits while two emulators run, until there is room for it (Wait-GradleMemory, which Invoke-RepositoryGradle in
+# scripts\lib\Repository.ps1 calls). Dot-source this file; scripts\lib\Kestrel.ps1 does.
 #
 # The lock makes the starts on this computer one after the other, from the reading of its room until the started
 # emulator has booted: two starts at once would both read the room that only one of them may take, and a start while
@@ -292,7 +292,8 @@ function Format-GradleMemory($Reading) {
     $text
 }
 
-# Before a Gradle run starts (scripts\gradle.ps1): returns at once while fewer than two emulators run. Otherwise it reads this computer's memory (Read-HostMemory,
+# Before a Gradle run starts (Invoke-RepositoryGradle in scripts\lib\Repository.ps1, the one way of the scripts to
+# Gradle): returns at once while fewer than two emulators run. Otherwise it reads this computer's memory (Read-HostMemory,
 # the capacity check's reading) with the room of the resident daemons that the run reuses (Read-ReusableGradleRoom) every
 # $GradleMemorySliceSeconds until it has the room of a Gradle run (Get-GradleMemoryProblems), for at most
 # $GradleMemoryWaitMinutes, and says what it waits for (Write-RunProgress). It throws, with the numbers, when the time is

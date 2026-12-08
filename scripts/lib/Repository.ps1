@@ -1,8 +1,9 @@
 # The repository that the scripts belong to: the folder above scripts\, whatever the current folder is. Every script
 # builds and reads this repository only. Gradle builds the project of its working folder, so on 1 December 2026 a run of
 # scripts\install.ps1 by its full path from another worktree's folder built that folder's older Kestrel and installed it
-# on kestrel-api37, whose database that build could not open. Dot-source this file; Get-GradleDaemonStatus also needs
-# scripts\lib\Kestrel.ps1 (Invoke-TimedProcess).
+# on kestrel-api37, whose database that build could not open. Dot-source this file; Invoke-RepositoryGradle also needs
+# scripts\lib\Kestrel.ps1 (Wait-GradleMemory, and Invoke-TimedProcess for Get-GradleDaemonStatus) and
+# scripts\lib\DeviceGuard.ps1 (Test-GradleArgumentsNameTask).
 
 # The repository's root folder, as a full path.
 function Get-RepositoryRoot {
@@ -10,9 +11,14 @@ function Get-RepositoryRoot {
 }
 
 # Runs the repository's Gradle wrapper with --console=plain and the arguments, in the repository's root folder, so that
-# Gradle builds this repository's project. It stands in for the wrapper itself: Gradle's output is its output, and
-# $LASTEXITCODE is Gradle's exit code. The caller's current folder is put back afterwards.
+# Gradle builds this repository's project. It is the scripts' one way to Gradle (scripts\gradle.ps1, connected-test.ps1
+# and install.ps1 run Gradle only through it). It stands in for the wrapper itself: Gradle's output is its output, and
+# $LASTEXITCODE is Gradle's exit code. The caller's current folder is put back afterwards. A call that names a task waits
+# first, while two emulators run, until this computer has the room of a Gradle run beside them, and throws when it does
+# not get it in time (Wait-GradleMemory in scripts\lib\EmulatorCapacity.ps1); a call without a task, such as --stop, does
+# not wait.
 function Invoke-RepositoryGradle([string[]]$Arguments) {
+    if (Test-GradleArgumentsNameTask -Arguments $Arguments) { Wait-GradleMemory }
     $root = Get-RepositoryRoot
     Push-Location -LiteralPath $root
     try {

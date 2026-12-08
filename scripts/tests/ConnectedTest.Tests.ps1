@@ -19,6 +19,8 @@ Describe 'connected-test.ps1' {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\connected-test.ps1') -Destination (Join-Path $root 'scripts')
         . "$PSScriptRoot\ScriptLibrary.ps1"
         Copy-ScriptLibrary -Root $root -Library 'WatchedRun.ps1', 'Session.ps1', 'Repository.ps1', 'DeviceGuard.ps1'
+        # This computer for the memory guard of every Gradle run (Wait-GradleMemory), from the files of Set-FakeHostRoom.
+        Set-FakeHostRoom -Root $root
         $connectedTest = Join-Path $root 'scripts\connected-test.ps1'
         $arguments = Join-Path $root 'gradlew-arguments.txt'
         $gradleSerial = Join-Path $root 'gradlew-serial.txt'
@@ -147,6 +149,16 @@ Describe 'connected-test.ps1' {
             Should -Throw -ExpectedMessage "Refusing the Gradle argument '${role}owner'. connected-test.ps1 sets kestrelAvdRole itself:*"
     }
 
+    It 'waits for the room of a Gradle run beside two emulators, as every Gradle run of the scripts does, and fails without starting Gradle' {
+        Set-Content -LiteralPath (Join-Path $root 'fake-emulators.txt') -Value 'kestrel-api37', 'kestrel-api37b'
+        Set-Content -LiteralPath (Join-Path $root 'fake-memory.txt') -Value '1659', '19347'
+        try {
+            { Invoke-ConnectedTest -Arguments @(':app:connectedDebugAndroidTest') } | Should -Throw -ExpectedMessage 'Refusing to start Gradle beside kestrel-api37 and kestrel-api37b: *'
+        } finally {
+            Remove-Item -LiteralPath (Join-Path $root 'fake-emulators.txt'), (Join-Path $root 'fake-memory.txt') -ErrorAction SilentlyContinue
+        }
+        $arguments | Should -Not -Exist
+    }
 
     It 'tells its watchdog, while Gradle runs, that the files of the tests'' results show their progress' {
         $run = Invoke-ConnectedTest -Arguments @(':app:connectedDebugAndroidTest')

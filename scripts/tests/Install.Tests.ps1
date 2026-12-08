@@ -18,6 +18,8 @@ Describe 'install.ps1' {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\install.ps1') -Destination (Join-Path $root 'scripts')
         . "$PSScriptRoot\ScriptLibrary.ps1"
         Copy-ScriptLibrary -Root $root -Library 'Session.ps1', 'Repository.ps1', 'DeviceGuard.ps1'
+        # This computer for the memory guard of every Gradle run (Wait-GradleMemory), from the files of Set-FakeHostRoom.
+        Set-FakeHostRoom -Root $root
         $install = Join-Path $root 'scripts\install.ps1'
         $apk = Join-Path $root 'app\build\outputs\apk\debug\app-debug.apk'
         $gradleCall = Join-Path $root 'gradlew-call.txt'
@@ -114,6 +116,18 @@ Describe 'install.ps1' {
         $LASTEXITCODE | Should -Be 0
         (Get-Content -LiteralPath $gradleCall) | Should -BeExactly "$root --console=plain :app:assembleDebug kestrelAudit"
         Get-FakeInstall | Should -BeExactly @("install -r $apk")
+    }
+
+    It 'waits for the room of a Gradle run beside two emulators, as every Gradle run of the scripts does, and builds and installs nothing without it' {
+        Set-Content -LiteralPath (Join-Path $root 'fake-emulators.txt') -Value 'kestrel-api37', 'kestrel-api37b'
+        Set-Content -LiteralPath (Join-Path $root 'fake-memory.txt') -Value '1659', '19347'
+        try {
+            { & $install -Serial emulator-5554 } | Should -Throw -ExpectedMessage 'Refusing to start Gradle beside kestrel-api37 and kestrel-api37b: *'
+        } finally {
+            Remove-Item -LiteralPath (Join-Path $root 'fake-emulators.txt'), (Join-Path $root 'fake-memory.txt') -ErrorAction SilentlyContinue
+        }
+        $gradleCall | Should -Not -Exist
+        Get-FakeInstall | Should -BeNullOrEmpty
     }
 
     It 'refuses to install a build whose database is older than that of the Kestrel on the device' {

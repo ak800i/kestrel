@@ -12,17 +12,10 @@ Describe 'gradle.ps1' {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\gradle.ps1') -Destination (Join-Path $root 'scripts')
         . "$PSScriptRoot\ScriptLibrary.ps1"
         Copy-ScriptLibrary -Root $root -Library 'Repository.ps1', 'DeviceGuard.ps1'
-        # This computer for the memory guard (Wait-GradleMemory): the emulators that fake-emulators.txt names, none without
-        # it, the available memory and commit headroom in MB of fake-memory.txt's two lines, and no resident daemons; the
-        # guard waits no time.
+        # This computer for the memory guard (Wait-GradleMemory), from the files of Set-FakeHostRoom.
+        Set-FakeHostRoom -Root $root
         $emulators = Join-Path $root 'fake-emulators.txt'
         $memory = Join-Path $root 'fake-memory.txt'
-        Add-Content -LiteralPath (Join-Path $root 'scripts\lib\EmulatorCapacity.ps1') -Value @(
-            'function Get-RunningEmulatorAvds { $file = Join-Path $PSScriptRoot ''..\..\fake-emulators.txt''; if (Test-Path -LiteralPath $file) { Get-Content -LiteralPath $file } }'
-            'function Read-HostMemory { $lines = @(Get-Content -LiteralPath (Join-Path $PSScriptRoot ''..\..\fake-memory.txt'')); [pscustomobject]@{ AvailableMB = [int]$lines[0]; CommitLimitMB = 73000; CommitHeadroomMB = [int]$lines[1] } }'
-            'function Read-ReusableGradleRoom { [pscustomobject]@{ MemoryMB = 0; CommitMB = 0; Daemons = 0 } }'
-            '$GradleMemoryWaitMinutes = 0'
-        )
         $arguments = Join-Path $root 'gradlew-arguments.txt'
         $serial = Join-Path $root 'gradlew-serial.txt'
         $folder = Join-Path $root 'gradlew-folder.txt'

@@ -9,9 +9,13 @@ param()
 BeforeAll {
     $ErrorActionPreference = 'Stop'
     $root = Join-Path $TestDrive 'repository'
-    New-Item -ItemType Directory -Path (Join-Path $root 'scripts\lib') | Out-Null
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\lib\Repository.ps1') -Destination (Join-Path $root 'scripts\lib')
+    . "$PSScriptRoot\ScriptLibrary.ps1"
+    Copy-ScriptLibrary -Root $root -Library 'Repository.ps1', 'DeviceGuard.ps1'
+    # This computer for the memory guard of every Gradle run (Wait-GradleMemory), from the files of Set-FakeHostRoom.
+    Set-FakeHostRoom -Root $root
+    . (Join-Path $root 'scripts\lib\Kestrel.ps1')
     . (Join-Path $root 'scripts\lib\Repository.ps1')
+    . (Join-Path $root 'scripts\lib\DeviceGuard.ps1')
     # Another folder, with a gradlew.bat of its own, from which the tests call the library.
     $elsewhere = Join-Path $TestDrive 'elsewhere'
     New-Item -ItemType Directory -Path $elsewhere | Out-Null
@@ -39,6 +43,29 @@ Describe 'Get-RepositoryRoot and Invoke-RepositoryGradle' {
         }
         (Get-Content -LiteralPath (Join-Path $root 'gradlew-call.txt')) | Should -BeExactly "$root\ $root --console=plain :app:assembleDebug kestrelAudit"
         Join-Path $elsewhere 'gradlew-call.txt' | Should -Not -Exist
+    }
+
+    # Gate 8H-3: the memory guard of d26b33cc guarded only scripts\gradle.ps1; it is now in the scripts' one way to Gradle,
+    # so connected-test.ps1 and install.ps1 wait too.
+    It 'waits, before every Gradle run that names a task, for the room of a Gradle run beside two emulators, and refuses without it; --stop goes at once' {
+        $call = Join-Path $root 'gradlew-call.txt'
+        Remove-Item -LiteralPath $call -ErrorAction SilentlyContinue
+        Set-Content -LiteralPath (Join-Path $root 'fake-emulators.txt') -Value 'kestrel-api37', 'kestrel-api37b'
+        Set-Content -LiteralPath (Join-Path $root 'fake-memory.txt') -Value '1659', '19347'
+        try {
+            { Invoke-RepositoryGradle @(':app:connectedDebugAndroidTest') } | Should -Throw -ExpectedMessage 'Refusing to start Gradle beside kestrel-api37 and kestrel-api37b: after 0 minutes, 1659 MB of memory is available*'
+            $call | Should -Not -Exist
+
+            Invoke-RepositoryGradle @('--stop')
+            (Get-Content -LiteralPath $call) | Should -BeExactly "$root\ $root --console=plain --stop"
+
+            # The resident daemons of the last run hold most of what the next one needs, and it reuses them (gate 8H-3).
+            Set-Content -LiteralPath (Join-Path $root 'fake-gradle-room.txt') -Value '3600', '3200'
+            Invoke-RepositoryGradle @(':app:assembleDebug')
+            (Get-Content -LiteralPath $call) | Should -BeExactly "$root\ $root --console=plain :app:assembleDebug"
+        } finally {
+            Remove-Item -LiteralPath (Join-Path $root 'fake-emulators.txt'), (Join-Path $root 'fake-memory.txt'), (Join-Path $root 'fake-gradle-room.txt') -ErrorAction SilentlyContinue
+        }
     }
 }
 
