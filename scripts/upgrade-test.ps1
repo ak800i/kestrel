@@ -197,13 +197,16 @@ function Wait-FieldHolds([string]$Label, [string]$Text) {
     }
 }
 
-# Opens Kestrel's page $Page with an intent to MainActivity, which is singleTop in v1.0.0 and 1.1.0: it starts Kestrel,
-# brings its task to the front, or switches the activity in front to the page (onNewIntent and SettingsApp's request),
-# as "What can I say?" does. The script never presses Home before it: Android starts the launcher for that key after
-# 'input keyevent' has returned, and the launcher can then come over the activity that 'am start' started.
-# 'am start -W' returns once the activity shows, and each caller waits for its page's content.
+# Opens Kestrel's page $Page with an intent to MainActivity, in a new task that replaces Kestrel's task
+# (--activity-clear-task), so that the page shows its data as it is now, from its top. Without the flag, an intent equal
+# to the task's first one but for its extras only brings the task to the front, with the conversation screen, which
+# shares it, on top; and a page that MainActivity already shows keeps the data and the place that it had (1.1.0's
+# Memory page showed no route note and no routine of the runs since it opened). The script never presses Home before
+# it: Android starts the launcher for that key after 'input keyevent' has returned, and the launcher can then come over
+# the activity that 'am start' started. 'am start -W' returns once the activity shows, and each caller waits for its
+# page's content.
 function Open-Page([string]$Page) {
-    Invoke-Device @('shell', 'am', 'start', '-W', '-n', 'dev.kestrel/dev.kestrel.app.MainActivity', '--es', 'dev.kestrel.app.extra.PAGE', $Page) | Out-Null
+    Invoke-Device @('shell', 'am', 'start', '-W', '--activity-clear-task', '-n', 'dev.kestrel/dev.kestrel.app.MainActivity', '--es', 'dev.kestrel.app.extra.PAGE', $Page) | Out-Null
 }
 
 # Test mode as the home page shows it once it shows 'on' or 'off', or 'unknown' after 20 s.
