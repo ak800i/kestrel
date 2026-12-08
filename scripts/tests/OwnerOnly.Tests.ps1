@@ -166,7 +166,8 @@ Describe 'The owner-only device tests' {
         # The file names a Copilot profile, so every write of SettingKeys.PROVIDERS in it counts, the proxy's too.
         @(Find-UncoveredOwnerData -Lines $lines) |
             Should -Be @('7: a Copilot profile in SettingKeys.PROVIDERS', '11: a Copilot profile in SettingKeys.PROVIDERS', '15: a sign-in or a stored profile', '21: an account')
-        @(Find-UncoveredOwnerData -Lines @($lines[0], $lines[1], $lines[8], $lines[9], $lines[10], $lines[11], '}')) | Should -BeNullOrEmpty        @(Find-UncoveredOwnerData -Lines (@('@OwnerOnly') + $lines)) | Should -BeNullOrEmpty
+        @(Find-UncoveredOwnerData -Lines @($lines[0], $lines[1], $lines[8], $lines[9], $lines[10], $lines[11], '}')) | Should -BeNullOrEmpty
+        @(Find-UncoveredOwnerData -Lines (@('@OwnerOnly') + $lines)) | Should -BeNullOrEmpty
     }
 
     It 'finds the profile writes through the names that a file gives the real graph''s settings and providers, and the Copilot profile named anywhere in the file' {
