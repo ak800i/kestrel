@@ -17,7 +17,8 @@ import java.util.concurrent.ConcurrentHashMap
  * The folder picker for the device tests and the evaluation's sessions (plan 8D), in debug builds only. Android blocks an
  * activity that a hook would start from the background (plan 8D's amendment of 2026-12-02), so a session's hook only
  * records its request in [DebugPicks] and answers its generation, and adb's shell starts this activity with
- * `--es request` and `--es generation`; the device tests start it from their own process the same way ([intent]). It is
+ * `--es request` and `--es generation`, and the generation as the intent's identity (`-i`); the device tests start it
+ * from their own process the same way ([intent]). It is
  * exported only to callers that hold DUMP, in practice adb's shell, and opens Android's picker through [ChooseFolder]
  * only while [DebugPicks] still asks for that request's generation, at the folder that the request names; it finishes at
  * once for any other, such as a late, older or forgotten request. It runs the request's consumer with the result (null
@@ -52,10 +53,17 @@ class PickerActivity : ComponentActivity() {
         const val EXTRA_GENERATION = "generation"
         private const val CONSUMER = "A debug folder pick's consumer"
 
-        /** The picker for [asked], started from Kestrel's own process, as the device tests start it. */
+        /**
+         * The picker for [asked], started from Kestrel's own process, as the device tests start it. Each pick's start has its
+         * generation as its intent's identity, as adb's start of the evaluation's sessions has it (`am start -i`, the
+         * SessionFolders of :tools:eval), because Android compares a start with FLAG_ACTIVITY_NEW_TASK with the root intents
+         * of the tasks without their extras: a start that equals the previous pick's would only bring that pick's task to
+         * the front, also while its activity is finishing, and no picker would open (gate 8H-3).
+         */
         fun intent(context: Context, asked: DebugPicks.Asked): Intent =
             Intent(context, PickerActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 .putExtra(EXTRA_REQUEST, asked.request).putExtra(EXTRA_GENERATION, asked.generation)
+                .setIdentifier(asked.generation)
     }
 }
 

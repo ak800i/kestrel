@@ -459,7 +459,9 @@
 #                                           records the pick of the session's folder Documents/KestrelEval/<id>, which
 #                                           the series made (plan 8D); answers picking=yes request=<r> generation=<g>, and
 #                                           adb shell am start -n dev.kestrel/dev.kestrel.app.debug.PickerActivity
-#                                           --es request <r> --es generation <g> then opens the picker there
+#                                           --es request <r> --es generation <g> -i <g> then opens the picker there
+#                                           (-i: the pick's own identity, so that it never only brings the previous
+#                                           pick's task to the front)
 #   customization-eval -Do folder-state|sync|pending|folder-scan -Session <id>
 #                                           the session's folder by fixed words and counts: pick=<word> state=<state>;
 #                                           one sync's state=, staged=, written=, failed= and left=; the pending

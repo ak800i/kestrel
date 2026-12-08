@@ -85,8 +85,9 @@ import java.io.File
  *   `restored=failed reason=<class>`.
  * Plan 8D, the session's disposable folder ([SessionFolder]), each with `--es session s`, unless it says otherwise:
  * - `do=folder-pick`: records the pick's request at `Documents/KestrelEval/<session>`, which the series made, and answers
- *   `picking=yes request=<request> generation=<16 hex>`; adb's shell then starts [PickerActivity] with `--es request` and
- *   `--es generation`, because Android blocks an activity that a hook would start from the background.
+ *   `picking=yes request=<request> generation=<16 hex>`; adb's shell then starts [PickerActivity] with `--es request`,
+ *   `--es generation` and the generation as the identity (`-i`; [PickerActivity.intent]), because Android blocks an activity
+ *   that a hook would start from the background.
  * - `do=folder-state`: `pick=waiting|chosen|cancelled|refused:<check>|none state=<the folder's state>`, by fixed words;
  *   a pick of another folder than the session's is `refused:elsewhere`, and one that returns after the session's close
  *   began is `refused:closed`.
