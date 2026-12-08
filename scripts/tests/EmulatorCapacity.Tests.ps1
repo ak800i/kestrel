@@ -6,6 +6,7 @@ param()
 
 BeforeAll {
     . "$PSScriptRoot\..\lib\Kestrel.ps1"
+    . "$PSScriptRoot\..\lib\Repository.ps1"
     $roomy = [pscustomobject]@{ AvailableMB = 16000; CommitLimitMB = 73000; CommitHeadroomMB = 40000; CpuBusyPercent = 20.0 }
 }
 
@@ -241,6 +242,7 @@ Describe 'Wait-GradleMemory' {
 
     BeforeEach {
         Mock Get-RunningEmulatorAvds { @('kestrel-api37', 'kestrel-api37b') }
+        Mock Read-ReusableGradleRoom { [pscustomobject]@{ MemoryMB = 0; CommitMB = 0; Daemons = 0 } }
         Mock Start-Sleep {}
         Mock Write-RunProgress {}
         Mock Write-Host {}
@@ -293,7 +295,8 @@ Describe 'Wait-GradleMemory' {
 
         { Wait-GradleMemory } | Should -Throw ("Refusing to start Gradle beside kestrel-api37 and kestrel-api37b: after $GradleMemoryWaitMinutes minutes, " +
             "1659 MB of memory is available, and a Gradle run beside two emulators needs $GradleMemoryNeedMB MB. " +
-            'Measured: 1659 MB of memory available, 19347 MB of commit headroom (limit 73000 MB). Close one emulator with scripts\stop-emulator.ps1*')
+            'Measured: 1659 MB of memory available, 19347 MB of commit headroom (limit 73000 MB), with 0 MB of memory and 0 MB of commit of 0 resident daemons that the run reuses. ' +
+            'Close one emulator with scripts\stop-emulator.ps1*')
         Should -Invoke Start-Sleep -Times ($GradleMemoryWaitMinutes * 60 / $GradleMemorySliceSeconds) -Exactly
     }
 
@@ -301,5 +304,72 @@ Describe 'Wait-GradleMemory' {
         Mock Read-HostMemory { throw 'Invalid class' }
 
         { Wait-GradleMemory } | Should -Throw "Refusing to start Gradle beside kestrel-api37 and kestrel-api37b: this computer's memory could not be read (Invalid class)."
+    }
+
+    # Gate 8H-3's review: right after a run beside two emulators, its idle daemons stay resident for 15 minutes and hold the
+    # memory that the next run would wait for, though the next run reuses them.
+    It 'starts at once when the resident daemons that the run reuses hold the memory and the commit that it misses' {
+        Mock Read-HostMemory { $tight }
+        Mock Read-ReusableGradleRoom { [pscustomobject]@{ MemoryMB = 3600; CommitMB = 3200; Daemons = 2 } }
+
+        Wait-GradleMemory
+
+        Should -Invoke Start-Sleep -Times 0 -Exactly
+    }
+
+    It 'counts no daemons when it cannot read them, and waits as without them' {
+        Mock Read-HostMemory { $tight }
+        Mock Read-ReusableGradleRoom { throw 'gradlew --status did not answer within 60 s.' }
+
+        { Wait-GradleMemory } | Should -Throw 'Refusing to start Gradle beside kestrel-api37 and kestrel-api37b: after *'
+    }
+}
+
+Describe 'Read-ReusableGradleRoom' {
+    BeforeAll {
+        # The answer of gradlew --status in Gradle 9, with a daemon that stopped, which is no longer resident.
+        $script:status = @(
+            '   PID STATUS   INFO'
+            '  4100 IDLE     9.9.1'
+            '  4200 BUSY     9.9.1'
+            ''
+            'Only Daemons for the current Gradle version are displayed. See https://docs.gradle.org/9.9.1/userguide/gradle_daemon.html#sec:status'
+            ''
+            '   PID STATUS   INFO'
+            '  3900 STOPPED  (stop command received)'
+        )
+    }
+
+    BeforeEach {
+        Mock Get-KotlinDaemonIds { @(5100) }
+        Mock Get-ProcessRoom { [pscustomobject]@{ MemoryMB = 1000 * @($Ids).Count; CommitMB = 900 * @($Ids).Count } }
+    }
+
+    It 'reads the idle and the busy daemons of the repository''s Gradle, and none that stopped' {
+        $daemons = @(ConvertFrom-GradleStatus -Lines $status)
+
+        $daemons.Id | Should -Be @(4100, 4200)
+        $daemons.Status | Should -Be @('IDLE', 'BUSY')
+    }
+
+    It 'counts the idle daemons, and the Kotlin daemons only while no daemon of the repository''s Gradle is busy' {
+        Mock Get-GradleDaemonStatus { $status }
+        $room = Read-ReusableGradleRoom
+        "$($room.MemoryMB) $($room.CommitMB) $($room.Daemons)" | Should -Be '1000 900 1'
+        Should -Invoke Get-ProcessRoom -ParameterFilter { "$Ids" -eq '4100' }
+
+        Mock Get-GradleDaemonStatus { $status | Where-Object { $_ -notmatch 'BUSY' } }
+        $room = Read-ReusableGradleRoom
+        "$($room.MemoryMB) $($room.CommitMB) $($room.Daemons)" | Should -Be '2000 1800 2'
+        Should -Invoke Get-ProcessRoom -ParameterFilter { "$Ids" -eq '4100 5100' }
+    }
+
+    It 'counts nothing when no daemon of the repository''s Gradle is idle, not even a Kotlin daemon' {
+        Mock Get-GradleDaemonStatus { @('No Gradle daemons are running.') }
+
+        $room = Read-ReusableGradleRoom
+
+        "$($room.MemoryMB) $($room.CommitMB) $($room.Daemons)" | Should -Be '0 0 0'
+        Should -Invoke Get-ProcessRoom -Times 0 -Exactly
     }
 }

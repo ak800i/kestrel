@@ -1,7 +1,8 @@
 # The repository that the scripts belong to: the folder above scripts\, whatever the current folder is. Every script
 # builds and reads this repository only. Gradle builds the project of its working folder, so on 1 December 2026 a run of
 # scripts\install.ps1 by its full path from another worktree's folder built that folder's older Kestrel and installed it
-# on kestrel-api37, whose database that build could not open. Dot-source this file.
+# on kestrel-api37, whose database that build could not open. Dot-source this file; Get-GradleDaemonStatus also needs
+# scripts\lib\Kestrel.ps1 (Invoke-TimedProcess).
 
 # The repository's root folder, as a full path.
 function Get-RepositoryRoot {
@@ -20,6 +21,26 @@ function Invoke-RepositoryGradle([string[]]$Arguments) {
         Pop-Location
     }
 }
+
+# The answer of the repository's Gradle wrapper to --status: its daemons of the repository's Gradle version, each with its
+# process ID and whether it is IDLE or BUSY (ConvertFrom-GradleStatus in scripts\lib\EmulatorCapacity.ps1), as lines. It
+# starts no daemon and no build, and waits at most $GradleStatusSeconds (Invoke-TimedProcess in scripts\lib\Kestrel.ps1);
+# throws when the wrapper does not answer in time or fails.
+function Get-GradleDaemonStatus {
+    $root = Get-RepositoryRoot
+    Push-Location -LiteralPath $root
+    try {
+        $answer = Invoke-TimedProcess -FilePath (Join-Path $root 'gradlew.bat') -ArgumentList '--status', '--console=plain' -TimeoutSeconds $GradleStatusSeconds
+    } finally {
+        Pop-Location
+    }
+    if (-not $answer.Completed) { throw "gradlew --status did not answer within $GradleStatusSeconds s." }
+    if ($answer.ExitCode -ne 0) { throw "gradlew --status failed with exit code $($answer.ExitCode)." }
+    @("$($answer.Output)" -split '\r?\n')
+}
+
+# The longest that Get-GradleDaemonStatus waits for the wrapper's answer; it takes a few seconds.
+$GradleStatusSeconds = 60
 
 # The version of Kestrel's database: the one file that sets it in the repository (KestrelDatabase.VERSION reads it), the
 # asset that every build carries, and the path that held it in a commit before that file existed.

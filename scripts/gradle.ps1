@@ -16,8 +16,9 @@
 . "$PSScriptRoot\lib\Repository.ps1"
 . "$PSScriptRoot\lib\DeviceGuard.ps1"
 Assert-GradleBuildArguments -Arguments $args
-if (Test-GradleArgumentsNameTask -Arguments $args) { Wait-GradleMemory }
 Use-KestrelToolchain
+# gradlew --status, which counts the resident daemons that the run reuses, needs the toolchain.
+if (Test-GradleArgumentsNameTask -Arguments $args) { Wait-GradleMemory }
 # The script runs in the caller's PowerShell, so ANDROID_SERIAL is put back afterwards.
 $callerSerial = $env:ANDROID_SERIAL
 $code = 1

@@ -212,7 +212,8 @@ function Assert-EmulatorCapacity([string]$AvdName, [switch]$Replacing) {
 # measured 4789 MB at the lowest. A second Gradle run then would take Windows below its floor. A Gradle run takes about
 # 3 GB (the daemon's 2 GB heap and the Kotlin daemon) and 2 GB stay for Windows and its file cache, as in
 # $EmulatorMemoryMarginMB, so it waits while less than 5120 MB is available: beside two emulators and another Gradle run,
-# until that run ends.
+# until that run ends. The idle daemons of a run that ended stay resident (for 15 minutes, gradle.properties) and hold
+# much of those 3 GB, which the next run reuses, so their memory counts as available to it (Read-ReusableGradleRoom).
 $GradleMemoryNeedMB = 5120
 # The commit headroom that a Gradle run needs then: its own 3 GB and the swings of this computer's other programs, as in
 # $EmulatorCommitMarginMB, which holds both.
@@ -232,11 +233,70 @@ function Get-GradleMemoryProblems($Reading) {
     }
 }
 
-# Before a Gradle run starts (scripts\gradle.ps1): returns at once while fewer than two emulators run. Otherwise it reads
-# this computer's memory (Read-HostMemory, the capacity check's reading) every $GradleMemorySliceSeconds until it has the
-# room of a Gradle run (Get-GradleMemoryProblems), for at most $GradleMemoryWaitMinutes, and says what it waits for
-# (Write-RunProgress). It throws, with the numbers, when the time is up or when it cannot read them, so that the run never
-# starts.
+# The Gradle daemons in the answer of 'gradlew --status' (Get-GradleDaemonStatus in scripts\lib\Repository.ps1), each with
+# its process ID (Id) and Status, IDLE or BUSY; Gradle lists only the daemons of the repository's Gradle version there,
+# and those that stopped, which are no longer resident, with the status STOPPED, which is left out.
+function ConvertFrom-GradleStatus([string[]]$Lines) {
+    foreach ($line in $Lines) {
+        if ($line -match '^\s*(\d+)\s+(IDLE|BUSY)\b') { [pscustomobject]@{ Id = [int]$Matches[1]; Status = $Matches[2] } }
+    }
+}
+
+# The process IDs of the resident Kotlin daemons, which the Kotlin Gradle plugin starts for a build and a later build
+# reuses, by their main class on their command lines.
+function Get-KotlinDaemonIds {
+    foreach ($process in @(Get-CimInstance Win32_Process -Filter "Name='java.exe'")) {
+        if ("$($process.CommandLine)" -match '\borg\.jetbrains\.kotlin\.daemon\.KotlinCompileDaemon\b') { [int]$process.ProcessId }
+    }
+}
+
+# The memory (MemoryMB, the working sets) and the commit (CommitMB, the private bytes) of the processes $Ids that still run.
+function Get-ProcessRoom([int[]]$Ids) {
+    $processes = @(foreach ($id in @($Ids)) { Get-CimInstance Win32_Process -Filter "ProcessId=$id" })
+    [pscustomobject]@{
+        MemoryMB = [int](($processes | Measure-Object -Property WorkingSetSize -Sum).Sum / 1MB)
+        CommitMB = [int](($processes | Measure-Object -Property PrivatePageCount -Sum).Sum / 1MB)
+    }
+}
+
+# The room that the next Gradle run takes over from the resident daemons, which it reuses instead of starting its own
+# (gate 8H-3): the memory and the commit of each idle daemon of the repository's Gradle (Get-GradleDaemonStatus), and,
+# while none of them is busy, of the resident Kotlin daemons (Get-KotlinDaemonIds), whose builds have ended; a busy
+# daemon, and a Kotlin daemon that may serve it, belong to the run that holds them. Daemons stays the count of the
+# daemons that it counted, for the message.
+function Read-ReusableGradleRoom {
+    $daemons = @(ConvertFrom-GradleStatus @(Get-GradleDaemonStatus))
+    $idle = @($daemons | Where-Object { $_.Status -ceq 'IDLE' } | ForEach-Object { $_.Id })
+    $ids = $idle
+    if ($idle.Count -gt 0 -and -not @($daemons | Where-Object { $_.Status -ceq 'BUSY' })) { $ids += @(Get-KotlinDaemonIds) }
+    $room = if ($ids.Count -gt 0) { Get-ProcessRoom -Ids $ids } else { [pscustomobject]@{ MemoryMB = 0; CommitMB = 0 } }
+    [pscustomobject]@{ MemoryMB = $room.MemoryMB; CommitMB = $room.CommitMB; Daemons = $ids.Count }
+}
+
+# $Reading (Read-HostMemory) with the room of the resident daemons that the next Gradle run reuses ($Room,
+# Read-ReusableGradleRoom): their memory as available and their commit as headroom, because that run needs no more for the
+# part of its own 3 GB that they hold already. Reused says how much it added, for the message.
+function Add-ReusableGradleRoom($Reading, $Room) {
+    [pscustomobject]@{
+        AvailableMB = $Reading.AvailableMB + $Room.MemoryMB
+        CommitLimitMB = $Reading.CommitLimitMB
+        CommitHeadroomMB = $Reading.CommitHeadroomMB + $Room.CommitMB
+        Reused = "with $($Room.MemoryMB) MB of memory and $($Room.CommitMB) MB of commit of $($Room.Daemons) resident daemons that the run reuses"
+    }
+}
+
+# The memory numbers of a reading of Wait-GradleMemory, with what Add-ReusableGradleRoom added to it.
+function Format-GradleMemory($Reading) {
+    $text = Format-HostMemory $Reading
+    if ($Reading.PSObject.Properties['Reused']) { $text += ", $($Reading.Reused)" }
+    $text
+}
+
+# Before a Gradle run starts (scripts\gradle.ps1): returns at once while fewer than two emulators run. Otherwise it reads this computer's memory (Read-HostMemory,
+# the capacity check's reading) with the room of the resident daemons that the run reuses (Read-ReusableGradleRoom) every
+# $GradleMemorySliceSeconds until it has the room of a Gradle run (Get-GradleMemoryProblems), for at most
+# $GradleMemoryWaitMinutes, and says what it waits for (Write-RunProgress). It throws, with the numbers, when the time is
+# up or when it cannot read the memory, so that the run never starts; daemons that it cannot read count as none.
 function Wait-GradleMemory {
     $slices = [int][math]::Ceiling($GradleMemoryWaitMinutes * 60 / $GradleMemorySliceSeconds)
     for ($slice = 0; ; $slice++) {
@@ -248,13 +308,15 @@ function Wait-GradleMemory {
         } catch {
             throw "Refusing to start Gradle ${beside}: this computer's memory could not be read ($($_.Exception.Message))."
         }
+        $room = try { Read-ReusableGradleRoom } catch { [pscustomobject]@{ MemoryMB = 0; CommitMB = 0; Daemons = 0 } }
+        $reading = Add-ReusableGradleRoom -Reading $reading -Room $room
         $problems = @(Get-GradleMemoryProblems -Reading $reading)
         if ($problems.Count -eq 0) {
-            if ($slice -gt 0) { Write-Host "Gradle starts ${beside}: $(Format-HostMemory $reading)." }
+            if ($slice -gt 0) { Write-Host "Gradle starts ${beside}: $(Format-GradleMemory $reading)." }
             return
         }
         if ($slice -ge $slices) {
-            throw ("Refusing to start Gradle ${beside}: after $GradleMemoryWaitMinutes minutes, $($problems -join '; '). Measured: $(Format-HostMemory $reading). " +
+            throw ("Refusing to start Gradle ${beside}: after $GradleMemoryWaitMinutes minutes, $($problems -join '; '). Measured: $(Format-GradleMemory $reading). " +
                 'Close one emulator with scripts\stop-emulator.ps1, or wait until the other Gradle run has ended (docs\testing.md, the test AVDs).')
         }
         Write-RunProgress "Gradle waits ${beside} until this computer has room: $($problems -join '; ')."

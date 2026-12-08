@@ -13,12 +13,14 @@ Describe 'gradle.ps1' {
         . "$PSScriptRoot\ScriptLibrary.ps1"
         Copy-ScriptLibrary -Root $root -Library 'Repository.ps1', 'DeviceGuard.ps1'
         # This computer for the memory guard (Wait-GradleMemory): the emulators that fake-emulators.txt names, none without
-        # it, and the available memory and commit headroom in MB of fake-memory.txt's two lines; the guard waits no time.
+        # it, the available memory and commit headroom in MB of fake-memory.txt's two lines, and no resident daemons; the
+        # guard waits no time.
         $emulators = Join-Path $root 'fake-emulators.txt'
         $memory = Join-Path $root 'fake-memory.txt'
         Add-Content -LiteralPath (Join-Path $root 'scripts\lib\EmulatorCapacity.ps1') -Value @(
             'function Get-RunningEmulatorAvds { $file = Join-Path $PSScriptRoot ''..\..\fake-emulators.txt''; if (Test-Path -LiteralPath $file) { Get-Content -LiteralPath $file } }'
             'function Read-HostMemory { $lines = @(Get-Content -LiteralPath (Join-Path $PSScriptRoot ''..\..\fake-memory.txt'')); [pscustomobject]@{ AvailableMB = [int]$lines[0]; CommitLimitMB = 73000; CommitHeadroomMB = [int]$lines[1] } }'
+            'function Read-ReusableGradleRoom { [pscustomobject]@{ MemoryMB = 0; CommitMB = 0; Daemons = 0 } }'
             '$GradleMemoryWaitMinutes = 0'
         )
         $arguments = Join-Path $root 'gradlew-arguments.txt'
@@ -66,7 +68,8 @@ Describe 'gradle.ps1' {
 
         $run.Code | Should -Be 1
         $run.Output | Should -BeLike ('refused: Refusing to start Gradle beside kestrel-api37 and kestrel-api37b: after 0 minutes, 1659 MB of memory is available, ' +
-            'and a Gradle run beside two emulators needs 5120 MB. Measured: 1659 MB of memory available, 19347 MB of commit headroom (limit 73000 MB).*')
+            'and a Gradle run beside two emulators needs 5120 MB. Measured: 1659 MB of memory available, 19347 MB of commit headroom (limit 73000 MB), ' +
+            'with 0 MB of memory and 0 MB of commit of 0 resident daemons that the run reuses.*')
         $arguments | Should -Not -Exist
     }
 
