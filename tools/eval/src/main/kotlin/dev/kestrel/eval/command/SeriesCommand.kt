@@ -103,7 +103,7 @@ class SeriesCommand(
         // part keeps the series' own, Kestrel's default unless --datamarking names one (plan 8I, change 10).
         val marking = if (recordBaseline && fixture == EvaluationSession.NONE) false else datamarking
         val call = SuiteCall(
-            device = device.folder,
+            device = session.device.test.folder,
             live = live,
             runs = runs,
             tasks = suite.map { it.name },

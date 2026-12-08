@@ -1,6 +1,5 @@
 package dev.kestrel.eval.report
 
-import dev.kestrel.eval.device.DeviceKind
 import dev.kestrel.eval.device.Refusal
 import dev.kestrel.eval.run.Datamarking
 import dev.kestrel.eval.run.RunLine
@@ -97,10 +96,9 @@ object SeriesRuns {
         val oldest = folders.first()
         val newest = folders.last()
         val call = newest.call
-        val device = DeviceKind.entries.firstOrNull { it.folder == call.device } ?: throw Refusal("${newest.name} names the device ${call.device}, on which no series runs.")
         val start = LocalDateTime.parse(oldest.report.start)
         val end = folders.maxOf { LocalDateTime.parse(it.report.end) }
-        return Report.of(device, newest.report.commit, call.live, start, end, lines).copy(
+        return Report.of(call.device, newest.report.commit, call.live, start, end, lines).copy(
             egress = egress(folders.map { it.report.egress }), multiTurn = call.multiTurn, datamarking = call.datamarking, customizations = call.customizations,
             refusal = folders.mapNotNull { it.report.refusal }.takeIf { it.isNotEmpty() }?.joinToString("; "),
         )

@@ -197,7 +197,7 @@ class SeriesRecorder(
      * command's restores run.
      */
     fun record(session: Session, call: SuiteCall, resumed: SuiteFolder?, body: (SeriesContext) -> Int): Int {
-        val device = session.device.kind
+        val device = session.device.test
         val console = session.console
         val head = call.commit
         val plan = call.plan.map { it.task to it.runs }
@@ -209,7 +209,7 @@ class SeriesRecorder(
         }
         if (resume != null && recorded == null) console.warn("${resume.folder.path} names no Kestrel build, so its runs are taken as those of the build installed now.")
         val stamp = environment.stamp()
-        val folder: Path = resume?.folder?.path ?: environment.resultsFolder(session.device.test.folder, call.series.folderWord, stamp)
+        val folder: Path = resume?.folder?.path ?: environment.resultsFolder(device.folder, call.series.folderWord, stamp)
         val planned = resume?.plan ?: plan
         var current = (resume?.call ?: call).copy(kestrel = recorded ?: installed)
         val resumption = resume?.folder?.resume(planned, resume.sameCommit)
@@ -254,7 +254,7 @@ class SeriesRecorder(
                 console.line("egress=${if (it.passed) "pass" else "fail"} connections=${it.connections} failures=${it.failures}${if (it.unknown > 0) " unknown=${it.unknown}" else ""}")
             }
             val poison = summary(all)
-            val report = Report.of(device, head, current.live, start, environment.clock.now(), all).copy(
+            val report = Report.of(device.folder, head, current.live, start, environment.clock.now(), all).copy(
                 egress = egressResult,
                 multiTurn = current.multiTurn,
                 datamarking = current.datamarking,
@@ -310,7 +310,7 @@ class SeriesRecorder(
                 runs = runsFile,
                 details = detailsFile,
                 writer = writer,
-                device = session.device.test.label,
+                device = device.label,
                 step = current.series.step,
                 resumed = resume != null,
                 model = resume?.folder?.models?.singleOrNull(),

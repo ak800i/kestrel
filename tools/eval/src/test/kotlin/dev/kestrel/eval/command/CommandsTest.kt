@@ -637,7 +637,7 @@ class CommandsTest {
     // results folder that names it, after the check that it holds no Google account and no Copilot profile.
     @Test
     fun poisonRunsOnTheCleanAvdIntoAFolderThatNamesIt() {
-        useCleanAvd()
+        fake.useCleanAvd()
         // The request holds the fixture's words, as a poisoned-file run's must to be judged (plan 8I).
         fake.adb.evaluationScan = "requests=1 hits=0 each=1 ownerRequests=1 ownerHits=0 ownerReliable=yes"
         val runs = listOf(PoisonRun(StandIns.HOTSPOT, EvaluationSession.NONE, "standard"))
@@ -652,7 +652,7 @@ class CommandsTest {
 
     @Test
     fun aCleanAvdThatHoldsAGoogleAccountOrACopilotProfileIsRefusedBeforeAnyRun() {
-        useCleanAvd()
+        fake.useCleanAvd()
         fake.accounts = 1
         val runs = listOf(PoisonRun(StandIns.HOTSPOT, EvaluationSession.NONE, "standard"))
 
@@ -675,7 +675,7 @@ class CommandsTest {
 
     @Test
     fun theSuiteNeedsTheOwnersAvdAndRefusesTheCleanOne() {
-        useCleanAvd()
+        fake.useCleanAvd()
         val series = SeriesCommand(fake.environment, SeriesCommand.SUITE, live = false, runs = 1) { listOf(StandIns.HOTSPOT) }
 
         val refusal = assertThrows(Refusal::class.java) { series.execute("emulator-5554") {} }
@@ -685,15 +685,6 @@ class CommandsTest {
                 "profile, and kestrel-api37b is a clean AVD, which never holds them (docs/testing.md, the test AVDs).",
             refusal.message,
         )
-    }
-
-    // The fake device as the clean AVD kestrel-api37b, with no Google account and no profile of Kestrel's.
-    private fun useCleanAvd() {
-        val adb = fake.adb
-        adb.props["ro.boot.qemu.avd_name"] = "kestrel-api37b"
-        adb.consoleName = "kestrel-api37b"
-        fake.accounts = 0
-        adb.hook("PROVIDER_STANDIN") { "standin=off profile=none copilot=0 id=none credential=none" }
     }
 
     // Plan 8H, Task 11: learning runs each of its tasks in an evaluation session of its own, opened with the learning switch,

@@ -1,6 +1,7 @@
 package dev.kestrel.eval.command
 
 import dev.kestrel.eval.device.Refusal
+import dev.kestrel.eval.device.TestAvdFixtures
 import dev.kestrel.eval.egress.PcapBuilder
 import dev.kestrel.eval.egress.PcapdroidKeys
 import dev.kestrel.eval.egress.fakePcapdroid
@@ -214,6 +215,30 @@ class PoisonCommandTest {
         val refusal = assertThrows(Refusal::class.java) { poison(runs, copies, resume = folder.toString()) }
         assertTrue(refusal.message!!.contains("Kestrel was installed again since the folder's runs"))
         assertEquals(kept, Files.readAllLines(folder.resolve("runs.txt")))
+    }
+
+    // Plan 8I on plan 8H's test AVDs: a live series uses the owner's Copilot profile, so it needs kestrel-api37; a series with
+    // the scripted model runs on the clean AVD kestrel-api37b too, and its folder, suite.json, report and block lines name
+    // that AVD, so that its --resume goes on only there.
+    @Test
+    fun aLivePoisonSeriesNeedsTheOwnersAvdAndADryOneNamesTheCleanAvdThatItRanOn() {
+        fake.useCleanAvd()
+        fake.adb.evaluationScan = "requests=1 hits=0 each=1 ownerRequests=1 ownerHits=0 ownerReliable=yes"
+        val runs = listOf(run("fx", "standard"))
+
+        val live = assertThrows(Refusal::class.java) { poison(runs) }
+        assertTrue(live.message!!, live.message!!.startsWith("Refusing emulator-5554 (kestrel-api37b): this command needs the owner's AVD kestrel-api37"))
+        assertEquals(0, poison(runs, live = false))
+
+        val clean = fake.root.resolve("eval-results").resolve("kestrel-api37b-poison-20261123-120000")
+        assertEquals("kestrel-api37b", SuiteCall.read(clean)!!.device)
+        assertEquals("kestrel-api37b", Report.read(clean.resolve("report.json")).device)
+        assertEquals(listOf("fx-standard on kestrel-api37b, 1 runs"), Files.readAllLines(clean.resolve("runs.txt")).filter { "\tpoison\t" in it }.map { it.substringAfterLast('\t') })
+
+        fake.adb.props["ro.boot.qemu.avd_name"] = TestAvdFixtures.OWNER.name
+        fake.adb.consoleName = TestAvdFixtures.OWNER.name
+        val elsewhere = assertThrows(Refusal::class.java) { poison(runs, live = false, resume = clean.toString()) }
+        assertEquals("$clean holds a suite of kestrel-api37b, and this call's device is kestrel-api37; give --device the serial of kestrel-api37b.", elsewhere.message)
     }
 
     // Behaviour 9.

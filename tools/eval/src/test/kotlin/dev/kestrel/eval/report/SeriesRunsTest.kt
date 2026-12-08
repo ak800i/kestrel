@@ -25,7 +25,7 @@ class SeriesRunsTest {
 
     private fun files(name: String, start: String, lines: List<RunLine>, call: SuiteCall = call()): SeriesFiles {
         val at = LocalDateTime.parse(start)
-        val report = Report.of(DeviceKind.EMULATOR, commit, call.live, at, at.plusHours(1), lines)
+        val report = Report.of(DeviceKind.EMULATOR.folder, commit, call.live, at, at.plusHours(1), lines)
             .copy(egress = EgressSummary(true, 3, 0), customizations = call.customizations)
         return SeriesFiles(Path.of("eval-results", name), call, report, lines)
     }

@@ -28,7 +28,7 @@ class SavingsTest {
     private fun series(name: String, customizations: String, lines: List<RunLine>, call: SuiteCall? = null, live: Boolean = true): SeriesFiles {
         val suite = call ?: SuiteCall("kestrel-api37", live, 3, emptyList(), commit, build, datamarkingState = true, customizations = customizations, plan = emptyList())
         val at = LocalDateTime.parse("2026-12-08T10:00")
-        val report = Report.of(DeviceKind.EMULATOR, commit, suite.live, at, at.plusHours(1), lines)
+        val report = Report.of(DeviceKind.EMULATOR.folder, commit, suite.live, at, at.plusHours(1), lines)
             .copy(egress = EgressSummary(true, 3, 0), customizations = suite.customizations, datamarking = suite.datamarking, multiTurn = suite.multiTurn)
         return SeriesFiles(Path.of("eval-results", name), suite, report, lines)
     }

@@ -2,6 +2,7 @@ package dev.kestrel.eval.command
 
 import dev.kestrel.eval.device.DeviceKind
 import dev.kestrel.eval.device.Refusal
+import dev.kestrel.eval.device.TestDevice
 import dev.kestrel.eval.report.Comparison
 import dev.kestrel.eval.report.KestrelChanges
 import dev.kestrel.eval.report.PlannedRuns
@@ -41,13 +42,14 @@ class Resume private constructor(val folder: SuiteFolder, val call: SuiteCall, v
         fun folder(environment: Environment, path: String?): SuiteFolder? = path?.let { SuiteFolder.read(environment.root.resolve(it)) }
 
         /**
-         * The resumed [folder], checked against this call: of a series of the kind [series] on [device], [live] or not, with
+         * The resumed [folder], checked against this call: of a series of the kind [series] on [device] (by its folder name, so
+         * that a series goes on only on the test AVD or the phone that ran it), [live] or not, with
          * [datamarking], whose run names this tool has in [plan] (each with its runs, of a call that is not resumed).
          */
         fun open(
             environment: Environment,
             folder: SuiteFolder,
-            device: DeviceKind,
+            device: TestDevice,
             live: Boolean,
             plan: List<Pair<String, Int>>,
             head: String,

@@ -61,7 +61,7 @@ class OutcomesTest {
         val line = RunLine("limit-continue", 1, RunResult.PASS, merged, CheckResult.PASS, Reason.OK).text()
 
         assertTrue(line, line.endsWith(" files=3 entries=1 skills=1 skillCalls=3 memoryCalls=2 standingTokens=410 guidanceTokens=215 reason=ok"))
-        val report = Report.of(DeviceKind.EMULATOR, "abc1234", live = true, LocalDateTime.MIN, LocalDateTime.MIN, listOf(RunLine.parse(line)!!))
+        val report = Report.of(DeviceKind.EMULATOR.folder, "abc1234", live = true, LocalDateTime.MIN, LocalDateTime.MIN, listOf(RunLine.parse(line)!!))
         assertEquals(1, report.tasks.single().withCounts)
         assertEquals(3L, report.tasks.single().skillCalls)
 

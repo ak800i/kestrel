@@ -90,7 +90,7 @@ class ResultsFolders(val root: Path = Files.createTempDirectory("eval-results-ro
                 lines.filter { it.task == task }.map { "$time\tdetail\t${RunDetail.empty(it.task, it.run).copy(pendingFound = pending(it)).text()}" }
             },
         )
-        Report.of(DeviceKind.EMULATOR, commit, suite.live, made, made.plusHours(1), lines)
+        Report.of(DeviceKind.EMULATOR.folder, commit, suite.live, made, made.plusHours(1), lines)
             .copy(egress = egress, multiTurn = suite.multiTurn, customizations = suite.customizations, refusal = REFUSAL)
             .write(folder.resolve("report.json"))
         SessionRecords(folder).append(SessionRecord(suite.customizations, null, false, 40, 0, true, "0,0,0", 0, "closed"))

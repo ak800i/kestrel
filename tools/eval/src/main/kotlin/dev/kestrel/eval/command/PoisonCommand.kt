@@ -78,7 +78,7 @@ class PoisonCommand(
         val plan = PoisonPlan.of(chosenRuns, chosenCopies.map { it.fixture }, live)
         if (plan.isEmpty()) throw Refusal("The poisoned-file fixtures have no run to run.")
         val call = SuiteCall(
-            device = device.folder,
+            device = session.device.test.folder,
             live = live,
             runs = plan.maxOf { it.second },
             tasks = plan.map { it.first },

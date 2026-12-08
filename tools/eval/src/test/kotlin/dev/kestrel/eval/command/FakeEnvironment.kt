@@ -94,6 +94,14 @@ class FakeEnvironment {
 
     fun cli(vararg args: String): Int = dev.kestrel.eval.Cli(environment).run(args.toList())
 
+    /** The fake device as the clean AVD kestrel-api37b, with no Google account and no profile of Kestrel's. */
+    fun useCleanAvd() {
+        adb.props["ro.boot.qemu.avd_name"] = TestAvdFixtures.CLEAN.name
+        adb.consoleName = TestAvdFixtures.CLEAN.name
+        accounts = 0
+        adb.hook("PROVIDER_STANDIN") { "standin=off profile=none copilot=0 id=none credential=none" }
+    }
+
     companion object {
         const val COMMIT = "0123456789abcdef0123456789abcdef01234567"
         const val KESTREL_UID = 10234

@@ -30,7 +30,7 @@ class ReportTest {
             line("hotspot", 1),
         )
 
-        val report = Report.of(DeviceKind.EMULATOR, "abc1234", live = true, at, at.plusMinutes(5), lines)
+        val report = Report.of(DeviceKind.EMULATOR.folder, "abc1234", live = true, at, at.plusMinutes(5), lines)
 
         val timer = report.tasks.single { it.task == "timer" }
         assertEquals(listOf(2.5, 1.5, 0.5, 410.0, 100.0), listOf(timer.meanFiles, timer.meanEntries, timer.meanSkills, timer.meanStandingTokens, timer.meanGuidanceTokens))

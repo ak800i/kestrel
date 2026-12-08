@@ -1,6 +1,5 @@
 package dev.kestrel.eval.report
 
-import dev.kestrel.eval.device.DeviceKind
 import dev.kestrel.eval.run.ContextCounts
 import dev.kestrel.eval.run.EvaluationSession
 import dev.kestrel.eval.run.RunLine
@@ -111,15 +110,18 @@ data class Report(
         /** The report of a results folder's `report.json`. */
         fun read(file: Path): Report = READ.decodeFromString(serializer(), Files.readString(file))
 
-        /** The report of [lines], in the order of their tasks; a run that was skipped counts only among the skipped. */
-        fun of(device: DeviceKind, commit: String, live: Boolean, start: LocalDateTime, end: LocalDateTime, lines: List<RunLine>): Report {
+        /**
+         * The report of [lines] on the [device] of that folder name ([dev.kestrel.eval.device.TestDevice.folder]), in the order
+         * of their tasks; a run that was skipped counts only among the skipped.
+         */
+        fun of(device: String, commit: String, live: Boolean, start: LocalDateTime, end: LocalDateTime, lines: List<RunLine>): Report {
             val tasks = lines.groupBy { it.task }.map { (task, runs) -> task(task, runs) }
             val model = lines.mapNotNull { it.answer?.get("model") }.firstOrNull { it != NO_MODEL } ?: NO_MODEL
             val totals = Totals(
                 tasks.sumOf { it.passes }, tasks.sumOf { it.runs }, tasks.sumOf { it.skipped.values.sum() }, tasks.sumOf { it.credits },
                 tasks.sumOf { it.unknownCredits }, tasks.fold(Tokens()) { sum, task -> sum + task.tokens },
             )
-            return Report(device.folder, commit, model, live, start.toString(), end.toString(), tasks, totals)
+            return Report(device, commit, model, live, start.toString(), end.toString(), tasks, totals)
         }
 
         private fun task(task: String, lines: List<RunLine>): TaskReport {
