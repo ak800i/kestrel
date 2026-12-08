@@ -66,7 +66,7 @@ Kestrel changes your memory only after your yes to the whole entry: when the age
 
 A skill is a folder with a `SKILL.md` in the [agentskills.io](https://agentskills.io) format: `name` (lower-case letters, digits and hyphens, the folder's name) and `description` in its front matter, and its steps in the body. The model sees each skill's name and description, loads the body with its `skill` tool when the description fits the task, and then the files that `SKILL.md` links to. Type `/` and a skill's name on the conversation screen to start it yourself; `disable-model-invocation: true` keeps a skill for you alone, and `user-invocable: false` keeps it out of the `/` list. A skill's scripts are kept but never run, and its `allowed-tools` grants nothing.
 
-A skill folder can also hold a routine, `routine.json`: steps that Kestrel replays without a model when you say one of its phrasings. "Kestrel, save that as NAME" after a task, or your yes to Kestrel's offer after the second run of the same kind of task, saves one: one call of the versatile model turns the task's steps into the routine, and Kestrel reads its phrasings back and saves it only after your yes. A routine that you or another app wrote is used only when its `format` is `1` and it passes Kestrel's checks; the Skills tab names the check that failed.
+A skill folder can also hold a routine, `routine.json`: steps that Kestrel replays without a model when you say one of its phrasings. "Kestrel, save that as NAME" after a task saves one: one call of the versatile model turns the task's steps into the routine, and Kestrel reads its phrasings back and saves it only after your yes. A routine that you or another app wrote is used only when its `format` is `1` and it passes Kestrel's checks; the Skills tab names the check that failed.
 
 ## Learning
 
@@ -74,9 +74,15 @@ After a task that passed its completion check, Kestrel can suggest:
 
 - a **route**: a path through an app that two verified tasks took, such as `open "Chats" → tap "New chat" → tap "Search"`, as a line under "Routes" in that app's instructions file;
 - a **memory entry** made of your own words in the command;
-- a **skill**: "Should I save this as a skill?" Only after your yes does one call of the versatile model draft its `routine.json` and `SKILL.md`, which then wait on the Review tab until you approve them.
+- a **skill**, after the second verified task of the same kind: "Should I save this as a skill?", which replaces the routine offer of 1.1.0. Only after your yes ("Draft it") does one call of the versatile model draft its `routine.json` and `SKILL.md`, which then wait on the Review tab until you approve them.
 
-A suggestion shows as a card in the conversation with **Accept**, **Edit** and **Reject**, by voice as one question after the task's report, and on the Review tab, where it waits for 7 days. Kestrel counts each item's successful uses and the failed tasks in which it was used: a routine whose replay failed twice in a row is turned off, an item that keeps failing is listed as "May be out of date" with **Edit**, **Delete** and **Keep**, and an item that Kestrel learned and that has not helped for 60 days and 20 verified tasks is removed, with **Put back** on the Review tab. The switch "Suggest memories, instructions and skills" turns the learning loop off; what you approved stays.
+A suggestion shows as a card in the conversation with **Accept**, **Edit** and **Reject** (a skill offer with **Draft it** and **Reject**), by voice as one question after the task's report, and on the Review tab, where it waits for 7 days. Kestrel counts each item's successful uses and the failed tasks in which it was used:
+
+- a routine stops after its replay failed twice in a row, and the Review tab lists it with **Turn on again**;
+- an item that failed in three tasks since its last successful use is listed as "May be out of date", with **Edit**, **Delete** and **Keep**;
+- an item that Kestrel learned and that has not helped for 60 days and 20 verified tasks is removed, and the Review tab keeps it for 30 days with **Put back**.
+
+The switch "Suggest memories, instructions and skills", at the top of the Review tab, is on by default. Off, it stops what Kestrel does on its own: new suggestions, skill offers and removals. Your answers to what already waits still work, the counts, "May be out of date" and the stopping of a failing routine go on, and what you approved stays.
 
 ## Kestrel's folder
 
