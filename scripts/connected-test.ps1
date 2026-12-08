@@ -14,7 +14,7 @@
 # (core\privacy\database-version.txt) is older than that of the Kestrel there, or when that one is unknown
 # (Assert-NoDatabaseDowngrade in scripts\lib\DeviceGuard.ps1), because :app's tests install the repository's Kestrel.
 # On a clean AVD it leaves out the device tests marked OwnerOnly (:devicetest), which may hold a Copilot profile or a
-# Google account for a moment and so run only on kestrel-api37 and the A71 (Add-OwnerOnlyExclusion).
+# Google account for a moment, or need the owner's, and so run only on kestrel-api37 and the A71 (Add-OwnerOnlyExclusion).
 # Before the tests it reads the device's state; afterwards, also when the tests fail or Ctrl+C interrupts them, it checks
 # that the serial still names the test device, and then:
 #   - on a clean AVD, it checks before the tests that the AVD holds no Google account and no Copilot profile of Kestrel's,
@@ -97,7 +97,7 @@ Use-KestrelToolchain
 Assert-TestDevice -Serial $Serial -Needs clean
 $acceptedAvd = Get-AcceptedTestAvd -Serial $Serial
 # A clean AVD never holds a Copilot profile or a Google account, not even for one test, so the device tests that may hold
-# one for a moment (OwnerOnly) run only on the owner's AVD and the A71.
+# one for a moment, or that need the owner's (OwnerOnly), run only on the owner's AVD and the A71.
 if (Test-CleanAvdDevice -Serial $Serial) {
     $gradleArguments = @(Add-OwnerOnlyExclusion -Arguments $gradleArguments)
     Write-Host ("$($acceptedAvd.Name) is a clean AVD, which never holds a Copilot profile or a Google account, so the device tests marked " +

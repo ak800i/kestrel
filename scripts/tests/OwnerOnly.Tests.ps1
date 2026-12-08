@@ -1,8 +1,9 @@
-# Tests that the device tests which may hold the owner's kind of data carry :devicetest's OwnerOnly, which
+# Tests that the device tests which may hold the owner's kind of data, or need it, carry :devicetest's OwnerOnly, which
 # scripts\connected-test.ps1 leaves out on a clean AVD (docs\testing.md, the test AVDs), and that the script names the
 # annotation as :devicetest declares it. They read the Kotlin sources of every module's src\androidTest as text, so they
-# need no build: a clean AVD never holds a Copilot profile or a Google account, not even for one test, and the check after
-# a run sees only what a test left behind.
+# need no build: a clean AVD never holds a Copilot profile or a Google account, not even for one test, so a test that
+# writes one may not run there and a test that reads the owner's fails there, and the check after a run sees only what a
+# test left behind.
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseDeclaredVarsMoreThanAssignments', '',
     Justification = 'Pester shares the variables of BeforeAll with the It blocks.')]
 param()
@@ -60,16 +61,19 @@ BeforeAll {
     # The calls of the app's provider graph that start a sign-in or store a profile or its credential.
     $ProfileCalls = 'startSignIn|save|signInAgain|replaceCredential'
 
-    # The writes of the owner's kind of data in the Kotlin source $Lines that no OwnerOnly covers, each as
-    # '<line>: <what>'. A write is:
+    # The uses of the owner's kind of data in the Kotlin source $Lines that no OwnerOnly covers, each as '<line>: <what>'.
+    # A use is a write or a read that needs the owner's data:
     #   - SettingKeys.PROVIDERS set through the app's real settings store (Find-RealGraphNames), in a file that names a
     #     Copilot profile anywhere (CatalogLoader.COPILOT or "github-copilot");
     #   - a call of $ProfileCalls on the app's real provider graph, except a sign-in with the tenant "not a tenant", which
     #     fails at once, without a request (CustomTabSignInTest);
-    #   - AccountManager's addAccount or addAccountExplicitly.
+    #   - AccountManager's addAccount or addAccountExplicitly;
+    #   - a read of the real graph's model choices (appModels), which offers only the stored profiles' models: the
+    #     owner's Copilot models on kestrel-api37, none on a clean AVD (gate 8H's TranscriptScreenTest). Only AppGraph has
+    #     appModels, so the read counts through any name of the graph, also one that a helper such as TypedTests.graph gives.
     # It is covered when the function around it (the nearest fun above it that is indented less) or the file's class
     # carries @OwnerOnly.
-    function Find-UncoveredOwnerWrites([string[]]$Lines) {
+    function Find-UncoveredOwnerData([string[]]$Lines) {
         $text = $Lines -join "`n"
         $real = @(Find-RealGraphNames -Text $text)
         $receiver = if ($real.Count) { "(?:\b(?:$($real -join '|'))|KestrelApplication\)\.graph)" } else { 'KestrelApplication\)\.graph' }
@@ -85,6 +89,7 @@ BeforeAll {
             if ($namesCopilot -and $line -cmatch "$receiver(?:\.settings)?\.set\(\s*SettingKeys\.PROVIDERS\b") { $what = 'a Copilot profile in SettingKeys.PROVIDERS' }
             elseif ($line -cmatch "$receiver(?:\.providers)?\.(?:$ProfileCalls)\(" -and $line -cnotmatch 'tenant\s*=\s*"not a tenant"') { $what = 'a sign-in or a stored profile' }
             elseif ($line -cmatch '\.addAccount(?:Explicitly)?\(') { $what = 'an account' }
+            elseif ($line -cmatch '\.appModels\b') { $what = 'a read of the stored profiles'' models' }
             if (-not $what -or $classCovered) { continue }
             $function = -1
             for ($above = $index; $above -ge 0; $above--) {
@@ -96,10 +101,33 @@ BeforeAll {
     }
 }
 Describe 'The owner-only device tests' {
-    It 'marks OwnerOnly every device test that may write a Copilot profile, a sign-in or an account: <Name>' -ForEach $sources {
-        @(Find-UncoveredOwnerWrites -Lines ([IO.File]::ReadAllLines($Path))) | Should -BeNullOrEmpty -Because (
-            "$Name may hold a Copilot profile or an account for a moment, which a clean AVD never may, so the test carries " +
-            '@OwnerOnly (dev.kestrel.devicetest.OwnerOnly), which connected-test.ps1 leaves out there')
+    It 'marks OwnerOnly every device test that may write a Copilot profile, a sign-in or an account, or reads the stored profiles'' models: <Name>' -ForEach $sources {
+        @(Find-UncoveredOwnerData -Lines ([IO.File]::ReadAllLines($Path))) | Should -BeNullOrEmpty -Because (
+            "$Name may hold a Copilot profile or an account for a moment, which a clean AVD never may, or needs the owner's, which a clean AVD lacks, " +
+            'so the test carries @OwnerOnly (dev.kestrel.devicetest.OwnerOnly), which connected-test.ps1 leaves out there')
+    }
+
+    It 'finds a read of the stored profiles'' models through any name of the real graph, and none that OwnerOnly covers' {
+        $lines = @(
+            'class PickerTest {'
+            '    private val graph get() = TypedTests.graph'
+            '    @Test'
+            '    fun picksAModel() {'
+            '        val pin = runBlocking { graph.appModels.choices() }.flatMap { it.models }.first()'
+            '    }'
+            '    @OwnerOnly'
+            '    @Test'
+            '    fun picksTheOwnersModel() {'
+            '        val pin = runBlocking { graph.appModels.choices() }.flatMap { it.models }.first()'
+            '    }'
+            '    @Test'
+            '    fun readsTheVoiceModels() {'
+            '        val folder = graph.models.root'
+            '    }'
+            '}'
+        )
+
+        @(Find-UncoveredOwnerData -Lines $lines) | Should -Be @("5: a read of the stored profiles' models")
     }
 
     It 'finds each kind of write that no OwnerOnly covers, and none that one covers' {
@@ -136,9 +164,9 @@ Describe 'The owner-only device tests' {
         )
 
         # The file names a Copilot profile, so every write of SettingKeys.PROVIDERS in it counts, the proxy's too.
-        @(Find-UncoveredOwnerWrites -Lines $lines) |
+        @(Find-UncoveredOwnerData -Lines $lines) |
             Should -Be @('7: a Copilot profile in SettingKeys.PROVIDERS', '11: a Copilot profile in SettingKeys.PROVIDERS', '15: a sign-in or a stored profile', '21: an account')
-        @(Find-UncoveredOwnerWrites -Lines @($lines[0], $lines[1], $lines[8], $lines[9], $lines[10], $lines[11], '}')) | Should -BeNullOrEmpty        @(Find-UncoveredOwnerWrites -Lines (@('@OwnerOnly') + $lines)) | Should -BeNullOrEmpty
+        @(Find-UncoveredOwnerData -Lines @($lines[0], $lines[1], $lines[8], $lines[9], $lines[10], $lines[11], '}')) | Should -BeNullOrEmpty        @(Find-UncoveredOwnerData -Lines (@('@OwnerOnly') + $lines)) | Should -BeNullOrEmpty
     }
 
     It 'finds the profile writes through the names that a file gives the real graph''s settings and providers, and the Copilot profile named anywhere in the file' {
@@ -171,7 +199,7 @@ Describe 'The owner-only device tests' {
             '}'
         )
 
-        @(Find-UncoveredOwnerWrites -Lines $lines) | Should -Be @(
+        @(Find-UncoveredOwnerData -Lines $lines) | Should -Be @(
             '8: a Copilot profile in SettingKeys.PROVIDERS'
             '12: a sign-in or a stored profile'
             '16: a sign-in or a stored profile'

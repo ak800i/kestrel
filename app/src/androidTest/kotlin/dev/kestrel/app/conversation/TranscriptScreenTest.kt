@@ -70,6 +70,7 @@ import dev.kestrel.conversation.transcript.EventSummary
 import dev.kestrel.conversation.transcript.OwnerLineKind
 import dev.kestrel.conversation.transcript.PendingEvent
 import dev.kestrel.conversation.transcript.TranscriptEvent
+import dev.kestrel.devicetest.OwnerOnly
 import dev.kestrel.providers.chat.StopReason
 import dev.kestrel.providers.profiles.ModelRole
 import dev.kestrel.screen.overlay.CARD_ARMING_MILLIS
@@ -224,7 +225,9 @@ class TranscriptScreenTest {
     }
 
     // Spec 22.2.6: a model pinned on the empty screen goes into the next conversation's run with the pinned model's rules,
-    // and the conversation that closes leaves Auto behind.
+    // and the conversation that closes leaves Auto behind. It pins a model that the stored profiles offer, the owner's
+    // Copilot models on kestrel-api37, which a clean AVD lacks, so it is OwnerOnly (gate 8H).
+    @OwnerOnly
     @Test
     fun aModelPinnedOnTheEmptyScreenGoesIntoTheNextRunAndACloseLeavesAuto() {
         screen.open("ViewsActivity", "Views fixture")
