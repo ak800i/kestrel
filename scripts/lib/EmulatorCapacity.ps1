@@ -1,6 +1,8 @@
 # The check of this computer's room for a second emulator (the owner's decision of 2026-12-06), and the lock of every
 # emulator start on this computer, under which the check runs (Use-EmulatorStartLock; Start-EmulatorProcess in
-# scripts\lib\Kestrel.ps1 starts an emulator only under it). Dot-source this file; scripts\lib\Kestrel.ps1 does.
+# scripts\lib\Kestrel.ps1 starts an emulator only under it). With the same reading of the memory, scripts\gradle.ps1
+# waits before a Gradle run while two emulators run, until there is room for it (Wait-GradleMemory). Dot-source this
+# file; scripts\lib\Kestrel.ps1 does.
 #
 # The lock makes the starts on this computer one after the other, from the reading of its room until the started
 # emulator has booted: two starts at once would both read the room that only one of them may take, and a start while
@@ -87,21 +89,32 @@ function Wait-EmulatorStartLock([System.Threading.Mutex]$Mutex, [string]$AvdName
     }
 }
 
-# Reads this computer's room: the available physical memory (AvailableMB), the commit limit (CommitLimitMB) and the
-# commit headroom below it (CommitHeadroomMB), from Windows' raw memory counters, and the busy share of all CPUs over
-# $Seconds (CpuBusyPercent), from the raw processor counters of _Total, all of which read the same in every language of
-# Windows.
-function Read-HostCapacity([int]$Seconds = $EmulatorCapacitySampleSeconds) {
-    $first = Get-CimInstance Win32_PerfRawData_PerfOS_Processor -Filter "Name='_Total'"
-    Start-Sleep -Seconds $Seconds
-    $last = Get-CimInstance Win32_PerfRawData_PerfOS_Processor -Filter "Name='_Total'"
+# Reads this computer's memory: the available physical memory (AvailableMB), the commit limit (CommitLimitMB) and the
+# commit headroom below it (CommitHeadroomMB), from Windows' raw memory counters, which read the same in every language
+# of Windows. The one reading of the memory for the room of an emulator (Read-HostCapacity) and of a Gradle run
+# (Wait-GradleMemory).
+function Read-HostMemory {
     $memory = Get-CimInstance Win32_PerfRawData_PerfOS_Memory
-    # PercentProcessorTime counts the idle time in units of 100 ns, against the timestamp in the same units.
-    $idle = ([double]$last.PercentProcessorTime - [double]$first.PercentProcessorTime) / ([double]$last.Timestamp_Sys100NS - [double]$first.Timestamp_Sys100NS)
     [pscustomobject]@{
         AvailableMB = [int]([double]$memory.AvailableBytes / 1MB)
         CommitLimitMB = [int]([double]$memory.CommitLimit / 1MB)
         CommitHeadroomMB = [int](([double]$memory.CommitLimit - [double]$memory.CommittedBytes) / 1MB)
+    }
+}
+
+# Reads this computer's room: its memory (Read-HostMemory) and the busy share of all CPUs over $Seconds
+# (CpuBusyPercent), from the raw processor counters of _Total, which read the same in every language of Windows.
+function Read-HostCapacity([int]$Seconds = $EmulatorCapacitySampleSeconds) {
+    $first = Get-CimInstance Win32_PerfRawData_PerfOS_Processor -Filter "Name='_Total'"
+    Start-Sleep -Seconds $Seconds
+    $last = Get-CimInstance Win32_PerfRawData_PerfOS_Processor -Filter "Name='_Total'"
+    $memory = Read-HostMemory
+    # PercentProcessorTime counts the idle time in units of 100 ns, against the timestamp in the same units.
+    $idle = ([double]$last.PercentProcessorTime - [double]$first.PercentProcessorTime) / ([double]$last.Timestamp_Sys100NS - [double]$first.Timestamp_Sys100NS)
+    [pscustomobject]@{
+        AvailableMB = $memory.AvailableMB
+        CommitLimitMB = $memory.CommitLimitMB
+        CommitHeadroomMB = $memory.CommitHeadroomMB
         CpuBusyPercent = [math]::Round([math]::Min(100, [math]::Max(0, 100 * (1 - $idle))), 1)
     }
 }
@@ -116,10 +129,14 @@ function Get-AvdRamMB([string]$AvdName) {
     throw "The config.ini of the AVD $AvdName ($config) has no hw.ramSize."
 }
 
+# The memory numbers of a reading of Read-HostMemory or Read-HostCapacity in one line.
+function Format-HostMemory($Reading) {
+    "$($Reading.AvailableMB) MB of memory available, $($Reading.CommitHeadroomMB) MB of commit headroom (limit $($Reading.CommitLimitMB) MB)"
+}
+
 # The numbers of a reading of Read-HostCapacity in one line, with what Add-ReplacedEmulatorRoom added to it.
 function Format-HostCapacity($Reading) {
-    $text = "$($Reading.AvailableMB) MB of memory available, $($Reading.CommitHeadroomMB) MB of commit headroom (limit $($Reading.CommitLimitMB) MB), " +
-        "$($Reading.CpuBusyPercent) % of the CPUs busy over $EmulatorCapacitySampleSeconds s"
+    $text = "$(Format-HostMemory $Reading), $($Reading.CpuBusyPercent) % of the CPUs busy over $EmulatorCapacitySampleSeconds s"
     if ($Reading.PSObject.Properties['Replaced']) { $text += ", $($Reading.Replaced)" }
     $text
 }
@@ -187,4 +204,60 @@ function Assert-EmulatorCapacity([string]$AvdName, [switch]$Replacing) {
             'Run the emulators one after the other: close the other one with scripts\stop-emulator.ps1 first, or wait until this computer has room (docs\testing.md, the test AVDs).')
     }
     Write-Host "There is room for $AvdName ${beside}: $(Format-HostCapacity $reading)."
+}
+
+# The room that a Gradle run needs before it starts while two emulators run (Wait-GradleMemory; the controller's decision
+# after the gate of plan 8H). With both test AVDs and one connected run's Gradle, that gate measured about 4000 MB of
+# available memory for 40 minutes, 1659 MB at the lowest, and a commit headroom of 19347 MB at the lowest; avd-98 had
+# measured 4789 MB at the lowest. A second Gradle run then would take Windows below its floor. A Gradle run takes about
+# 3 GB (the daemon's 2 GB heap and the Kotlin daemon) and 2 GB stay for Windows and its file cache, as in
+# $EmulatorMemoryMarginMB, so it waits while less than 5120 MB is available: beside two emulators and another Gradle run,
+# until that run ends.
+$GradleMemoryNeedMB = 5120
+# The commit headroom that a Gradle run needs then: its own 3 GB and the swings of this computer's other programs, as in
+# $EmulatorCommitMarginMB, which holds both.
+$GradleCommitNeedMB = $EmulatorCommitMarginMB
+# The longest that a Gradle run waits for that room, and how often it reads the room and says what it waits for.
+$GradleMemoryWaitMinutes = 30
+$GradleMemorySliceSeconds = 30
+
+# Why this computer, as $Reading (Read-HostMemory) shows it, has no room for a Gradle run beside two emulators, one
+# message for each limit that it misses, or nothing.
+function Get-GradleMemoryProblems($Reading) {
+    if ($Reading.AvailableMB -lt $GradleMemoryNeedMB) {
+        "$($Reading.AvailableMB) MB of memory is available, and a Gradle run beside two emulators needs $GradleMemoryNeedMB MB"
+    }
+    if ($Reading.CommitHeadroomMB -lt $GradleCommitNeedMB) {
+        "the commit headroom is $($Reading.CommitHeadroomMB) MB, and a Gradle run beside two emulators needs $GradleCommitNeedMB MB"
+    }
+}
+
+# Before a Gradle run starts (scripts\gradle.ps1): returns at once while fewer than two emulators run. Otherwise it reads
+# this computer's memory (Read-HostMemory, the capacity check's reading) every $GradleMemorySliceSeconds until it has the
+# room of a Gradle run (Get-GradleMemoryProblems), for at most $GradleMemoryWaitMinutes, and says what it waits for
+# (Write-RunProgress). It throws, with the numbers, when the time is up or when it cannot read them, so that the run never
+# starts.
+function Wait-GradleMemory {
+    $slices = [int][math]::Ceiling($GradleMemoryWaitMinutes * 60 / $GradleMemorySliceSeconds)
+    for ($slice = 0; ; $slice++) {
+        $running = @(Get-RunningEmulatorAvds)
+        if ($running.Count -lt 2) { return }
+        $beside = "beside $($running -join ' and ')"
+        try {
+            $reading = Read-HostMemory
+        } catch {
+            throw "Refusing to start Gradle ${beside}: this computer's memory could not be read ($($_.Exception.Message))."
+        }
+        $problems = @(Get-GradleMemoryProblems -Reading $reading)
+        if ($problems.Count -eq 0) {
+            if ($slice -gt 0) { Write-Host "Gradle starts ${beside}: $(Format-HostMemory $reading)." }
+            return
+        }
+        if ($slice -ge $slices) {
+            throw ("Refusing to start Gradle ${beside}: after $GradleMemoryWaitMinutes minutes, $($problems -join '; '). Measured: $(Format-HostMemory $reading). " +
+                'Close one emulator with scripts\stop-emulator.ps1, or wait until the other Gradle run has ended (docs\testing.md, the test AVDs).')
+        }
+        Write-RunProgress "Gradle waits ${beside} until this computer has room: $($problems -join '; ')."
+        Start-Sleep -Seconds $GradleMemorySliceSeconds
+    }
 }

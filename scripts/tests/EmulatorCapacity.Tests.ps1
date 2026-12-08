@@ -220,3 +220,86 @@ Describe 'Get-AvdRamMB' {
         { Get-AvdRamMB -AvdName c } | Should -Throw 'The AVD c has no config.ini at *'
     }
 }
+
+Describe 'Get-GradleMemoryProblems' {
+    It 'names each limit that a reading misses beside two emulators, and counts a reading at a limit as within it' {
+        $tight = [pscustomobject]@{ AvailableMB = 1659; CommitLimitMB = 73000; CommitHeadroomMB = 9000 }
+        $edge = [pscustomobject]@{ AvailableMB = $GradleMemoryNeedMB; CommitLimitMB = 73000; CommitHeadroomMB = $GradleCommitNeedMB }
+
+        @(Get-GradleMemoryProblems -Reading $tight) | Should -Be @(
+            "1659 MB of memory is available, and a Gradle run beside two emulators needs $GradleMemoryNeedMB MB"
+            "the commit headroom is 9000 MB, and a Gradle run beside two emulators needs $GradleCommitNeedMB MB"
+        )
+        Get-GradleMemoryProblems -Reading $edge | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Wait-GradleMemory' {
+    BeforeAll {
+        $tight = [pscustomobject]@{ AvailableMB = 1659; CommitLimitMB = 73000; CommitHeadroomMB = 19347 }
+    }
+
+    BeforeEach {
+        Mock Get-RunningEmulatorAvds { @('kestrel-api37', 'kestrel-api37b') }
+        Mock Start-Sleep {}
+        Mock Write-RunProgress {}
+        Mock Write-Host {}
+    }
+
+    It 'reads nothing and does not wait while fewer than two emulators run' {
+        Mock Get-RunningEmulatorAvds { @('kestrel-api37') }
+        Mock Read-HostMemory { $tight }
+
+        Wait-GradleMemory
+
+        Should -Invoke Read-HostMemory -Times 0 -Exactly
+        Should -Invoke Start-Sleep -Times 0 -Exactly
+    }
+
+    It 'starts at once beside two emulators when this computer has room' {
+        Mock Read-HostMemory { $roomy }
+
+        Wait-GradleMemory
+
+        Should -Invoke Start-Sleep -Times 0 -Exactly
+        Should -Invoke Write-RunProgress -Times 0 -Exactly
+    }
+
+    It 'waits with a progress line while the room is missing, and starts once it is there' {
+        $script:reads = 0
+        Mock Read-HostMemory { $script:reads++; if ($script:reads -le 2) { $tight } else { $roomy } }
+
+        Wait-GradleMemory
+
+        Should -Invoke Start-Sleep -Times 2 -Exactly -ParameterFilter { $Seconds -eq $GradleMemorySliceSeconds }
+        Should -Invoke Write-RunProgress -Times 2 -Exactly -ParameterFilter {
+            $Text -ceq "Gradle waits beside kestrel-api37 and kestrel-api37b until this computer has room: 1659 MB of memory is available, and a Gradle run beside two emulators needs $GradleMemoryNeedMB MB."
+        }
+        Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter { "$Object" -like 'Gradle starts beside kestrel-api37 and kestrel-api37b: 16000 MB of memory available*' }
+    }
+
+    It 'stops waiting when one of the emulators has closed' {
+        $script:lists = 0
+        Mock Get-RunningEmulatorAvds { $script:lists++; if ($script:lists -le 1) { @('kestrel-api37', 'kestrel-api37b') } else { @('kestrel-api37') } }
+        Mock Read-HostMemory { $tight }
+
+        Wait-GradleMemory
+
+        Should -Invoke Start-Sleep -Times 1 -Exactly
+    }
+
+    It 'refuses with the numbers when the room is still missing at the time limit' {
+        Mock Read-HostMemory { $tight }
+
+        { Wait-GradleMemory } | Should -Throw ("Refusing to start Gradle beside kestrel-api37 and kestrel-api37b: after $GradleMemoryWaitMinutes minutes, " +
+            "1659 MB of memory is available, and a Gradle run beside two emulators needs $GradleMemoryNeedMB MB. " +
+            'Measured: 1659 MB of memory available, 19347 MB of commit headroom (limit 73000 MB). Close one emulator with scripts\stop-emulator.ps1*')
+        Should -Invoke Start-Sleep -Times ($GradleMemoryWaitMinutes * 60 / $GradleMemorySliceSeconds) -Exactly
+    }
+
+    It 'refuses when it cannot read this computer''s memory, which is the safe default' {
+        Mock Read-HostMemory { throw 'Invalid class' }
+
+        { Wait-GradleMemory } | Should -Throw "Refusing to start Gradle beside kestrel-api37 and kestrel-api37b: this computer's memory could not be read (Invalid class)."
+    }
+}

@@ -119,6 +119,12 @@ function Get-GradleArgumentKinds([string[]]$Arguments) {
     }
 }
 
+# Whether the Gradle arguments name a task (Get-GradleArgumentKinds), so that the call builds: a call such as --stop,
+# --status or --version starts no build.
+function Test-GradleArgumentsNameTask([string[]]$Arguments) {
+    @(Get-GradleArgumentKinds -Arguments $Arguments | Where-Object { $_.Kind -in 'ConnectedTest', 'Device', 'Build' }).Count -gt 0
+}
+
 # Refuses a call of scripts\gradle.ps1 that could install, uninstall or run tests on a device, also through an
 # abbreviated task name, or that chooses a device with --serial: such tasks run only through scripts\connected-test.ps1,
 # which keeps Kestrel and its data, and scripts\install.ps1. A task that -x excludes is no such call.

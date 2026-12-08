@@ -12,6 +12,15 @@ Describe 'gradle.ps1' {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\gradle.ps1') -Destination (Join-Path $root 'scripts')
         . "$PSScriptRoot\ScriptLibrary.ps1"
         Copy-ScriptLibrary -Root $root -Library 'Repository.ps1', 'DeviceGuard.ps1'
+        # This computer for the memory guard (Wait-GradleMemory): the emulators that fake-emulators.txt names, none without
+        # it, and the available memory and commit headroom in MB of fake-memory.txt's two lines; the guard waits no time.
+        $emulators = Join-Path $root 'fake-emulators.txt'
+        $memory = Join-Path $root 'fake-memory.txt'
+        Add-Content -LiteralPath (Join-Path $root 'scripts\lib\EmulatorCapacity.ps1') -Value @(
+            'function Get-RunningEmulatorAvds { $file = Join-Path $PSScriptRoot ''..\..\fake-emulators.txt''; if (Test-Path -LiteralPath $file) { Get-Content -LiteralPath $file } }'
+            'function Read-HostMemory { $lines = @(Get-Content -LiteralPath (Join-Path $PSScriptRoot ''..\..\fake-memory.txt'')); [pscustomobject]@{ AvailableMB = [int]$lines[0]; CommitLimitMB = 73000; CommitHeadroomMB = [int]$lines[1] } }'
+            '$GradleMemoryWaitMinutes = 0'
+        )
         $arguments = Join-Path $root 'gradlew-arguments.txt'
         $serial = Join-Path $root 'gradlew-serial.txt'
         $folder = Join-Path $root 'gradlew-folder.txt'
@@ -46,7 +55,35 @@ Describe 'gradle.ps1' {
     }
 
     BeforeEach {
-        Remove-Item -LiteralPath $arguments, $serial, $folder -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $arguments, $serial, $folder, $emulators, $memory -ErrorAction SilentlyContinue
+    }
+
+    It 'refuses a build beside two emulators when this computer has no room for it, and does not start Gradle' {
+        Set-Content -LiteralPath $emulators -Value 'kestrel-api37', 'kestrel-api37b'
+        Set-Content -LiteralPath $memory -Value '1659', '19347'
+
+        $run = Invoke-Gradle -Arguments @('check') -Serial ''
+
+        $run.Code | Should -Be 1
+        $run.Output | Should -BeLike ('refused: Refusing to start Gradle beside kestrel-api37 and kestrel-api37b: after 0 minutes, 1659 MB of memory is available, ' +
+            'and a Gradle run beside two emulators needs 5120 MB. Measured: 1659 MB of memory available, 19347 MB of commit headroom (limit 73000 MB).*')
+        $arguments | Should -Not -Exist
+    }
+
+    It 'starts a build beside two emulators when this computer has room for it, and a call without a task at once' {
+        Set-Content -LiteralPath $emulators -Value 'kestrel-api37', 'kestrel-api37b'
+        Set-Content -LiteralPath $memory -Value '8000', '30000'
+
+        $run = Invoke-Gradle -Arguments @('check') -Serial ''
+
+        $run.Code | Should -Be 0
+        (Get-Content -LiteralPath $arguments) | Should -BeExactly '--console=plain check'
+
+        Set-Content -LiteralPath $memory -Value '1659', '19347'
+        $run = Invoke-Gradle -Arguments @('--stop') -Serial ''
+
+        $run.Code | Should -Be 0
+        (Get-Content -LiteralPath $arguments) | Should -BeExactly '--console=plain --stop'
     }
 
     AfterAll {

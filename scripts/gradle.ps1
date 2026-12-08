@@ -8,11 +8,15 @@
 # data, and install with scripts\install.ps1.
 # While Gradle runs, ANDROID_SERIAL names a device that cannot exist, so that a device task that the check missed finds
 # no device.
+# A call that builds waits first, while two emulators run, until this computer has the memory and the commit headroom of
+# a Gradle run beside them, for at most 30 minutes with a progress line, and refuses with the numbers after that
+# (Wait-GradleMemory in scripts\lib\EmulatorCapacity.ps1). A call without a task, such as --stop, does not wait.
 # Example: scripts\gradle.ps1 check kestrelAudit
 . "$PSScriptRoot\lib\Kestrel.ps1"
 . "$PSScriptRoot\lib\Repository.ps1"
 . "$PSScriptRoot\lib\DeviceGuard.ps1"
 Assert-GradleBuildArguments -Arguments $args
+if (Test-GradleArgumentsNameTask -Arguments $args) { Wait-GradleMemory }
 Use-KestrelToolchain
 # The script runs in the caller's PowerShell, so ANDROID_SERIAL is put back afterwards.
 $callerSerial = $env:ANDROID_SERIAL
